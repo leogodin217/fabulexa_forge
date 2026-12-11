@@ -20,6 +20,8 @@ from _support.sidecar_builder import UNSUPPORTED_VERSION_SENTINEL, Defect
 from _support.sidecar_builder import write_emit as write_sidecar
 
 from fabulexa_forge import SUPPORTED_BASE_FORMAT_VERSION
+from fabulexa_forge.config.loader import load_corrupt_config
+from fabulexa_forge.config.models import CorruptConfig
 from fabulexa_forge.datasets.models import DatasetEntry, DatasetManifest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -70,6 +72,15 @@ streams:
   - name: patient
     kind: patient
     properties: [status]
+"""
+
+_CORRUPT_CONFIG_YAML = """\
+seed: 7
+operations:
+  - kind: null_cells
+    name: null_thing_label
+    target: {table: records__thing, columns: [prop__label]}
+    amount: {rate: 0.5}
 """
 
 
@@ -556,15 +567,79 @@ def test_malformed_config_yaml_carries_dataset_and_config_prefix(
         pack_builder.build_pack(_entry(), example_dir, tmp_path / "out.tar.gz")
 
 
-def test_config_neither_export_nor_stream_refused(tmp_path: Path) -> None:
+def test_config_neither_export_stream_nor_corrupt_refused(tmp_path: Path) -> None:
+    """A document with none of `mode`, `streams`, `operations` is refused."""
     example_dir = tmp_path / "example"
     _write_full_example(example_dir)
     (example_dir / "dimensional.yaml").write_text("grain: event\n", encoding="utf-8")
 
     with pytest.raises(
-        pack_builder.PackBuildError, match="neither an export nor a stream config"
+        pack_builder.PackBuildError,
+        match=(
+            r"dataset 'demo-pack': config 'dimensional\.yaml': "
+            r"neither an export, a stream nor a corrupt config$"
+        ),
     ):
         pack_builder.build_pack(_entry(), example_dir, tmp_path / "out.tar.gz")
+
+
+def _corrupt_entry() -> DatasetEntry:
+    """An entry packing an export config beside a corrupt config."""
+    return _entry(
+        configs=["dimensional.yaml", "corrupt.yaml"],
+        commands=[
+            "fabulexa-forge corrupt {dir}/bundle --config {dir}/corrupt.yaml"
+            " --out corrupted/"
+        ],
+    )
+
+
+def test_corrupt_config_packs_at_root_and_loads(tmp_path: Path) -> None:
+    """An entry listing `corrupt.yaml` packs it at the archive root, byte-identical
+    across two builds; the extracted file loads through load_corrupt_config."""
+    example_dir = tmp_path / "example"
+    _write_full_example(example_dir, ["dimensional.yaml", "corrupt.yaml"])
+    (example_dir / "corrupt.yaml").write_text(_CORRUPT_CONFIG_YAML, encoding="utf-8")
+
+    first_path = tmp_path / "first.tar.gz"
+    second_path = tmp_path / "second.tar.gz"
+    pack_builder.build_pack(_corrupt_entry(), example_dir, first_path)
+    pack_builder.build_pack(_corrupt_entry(), example_dir, second_path)
+
+    extract_dir = tmp_path / "extracted"
+    with tarfile.open(first_path, mode="r:gz") as archive:
+        names = sorted(m.name for m in archive.getmembers())
+        archive.extractall(extract_dir, filter="data")
+    assert names == [
+        "bundle/ATLAS.md",
+        "bundle/base.json",
+        "bundle/run.duckdb",
+        "corrupt.yaml",
+        "dimensional.yaml",
+    ]
+    assert first_path.read_bytes() == second_path.read_bytes()
+    loaded = load_corrupt_config(extract_dir / "corrupt.yaml")
+    assert isinstance(loaded, CorruptConfig)
+    assert [op.name for op in loaded.operations] == ["null_thing_label"]
+
+
+def test_corrupt_config_loader_refusal_is_build_refusal(tmp_path: Path) -> None:
+    """A `corrupt.yaml` its loader refuses (an empty `operations` list) refuses the
+    build with the loader's diagnostic under the dataset/config prefix."""
+    example_dir = tmp_path / "example"
+    _write_full_example(example_dir, ["dimensional.yaml", "corrupt.yaml"])
+    (example_dir / "corrupt.yaml").write_text(
+        "seed: 7\noperations: []\n", encoding="utf-8"
+    )
+
+    with pytest.raises(
+        pack_builder.PackBuildError,
+        match=(
+            r"(?s)^dataset 'demo-pack': config 'corrupt\.yaml': "
+            r"corrupt config validation failed: .*operations must not be empty"
+        ),
+    ):
+        pack_builder.build_pack(_corrupt_entry(), example_dir, tmp_path / "out.tar.gz")
 
 
 def test_config_loader_refusal_carries_dataset_and_config_prefix(

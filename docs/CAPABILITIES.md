@@ -822,7 +822,8 @@ it breaks. See [`architecture/corrupters.md`](architecture/corrupters.md).
   example commands. A hygiene test pins every entry's `base_format_version` to
   `SUPPORTED_BASE_FORMAT_VERSION`, so an install can only list datasets its own
   reader opens. Packs are built by a deterministic repo-side builder
-  (`tools/build_dataset_pack.py`). The shipped catalog is empty: no pack is
+  (`tools/build_dataset_pack.py`) that loads every packed config — export,
+  stream or corrupt — through its own loader. The shipped catalog is empty: no pack is
   published yet for base format 19, and the next dataset release carries one. It
   declares an `empty_reason` that `list` shows and `get <name>` names in its error
   (exit 1); the `datasets-v11` release holds the base format 15 packs, for forge

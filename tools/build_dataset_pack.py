@@ -5,8 +5,9 @@ Repo-side only — never shipped in the wheel; run through this repo's own
 venv (`uv run python tools/build_dataset_pack.py <name> --out DIR`), since it
 imports `open_emit`. Builds `<out>/<name>.tar.gz` from
 `docs/examples/<name>/`: `bundle/{run.duckdb,base.json,ATLAS.md}` plus the
-manifest entry's `configs` YAMLs at the example directory's root, and every
-config-relative file those configs name (file supplements, `readme_overlay`).
+manifest entry's `configs` YAMLs (export, stream and corrupt configs) at the
+example directory's root, and every config-relative file an export config
+names (file supplements, `readme_overlay`).
 
 Print, never edit: the stamped fields (sha256, size_bytes,
 base_format_version) are printed as a paste-ready YAML fragment for the
@@ -27,6 +28,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from fabulexa_forge.config.loader import (
+    load_corrupt_config,
     load_export_config,
     load_stream_config,
     load_yaml_mapping,
@@ -40,7 +42,7 @@ from fabulexa_forge.reader import ReaderError, open_emit
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from fabulexa_forge.config.models import StreamConfig
+    from fabulexa_forge.config.models import CorruptConfig, StreamConfig
     from fabulexa_forge.datasets.models import DatasetEntry
 
 _REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -96,13 +98,13 @@ def _resolve_bundle_paths(bundle_dir: Path) -> dict[str, Path]:
 
 def _load_packed_config(
     dataset_name: str, config_name: str, config_path: Path
-) -> "ExportConfig | StreamConfig":
+) -> "ExportConfig | StreamConfig | CorruptConfig":
     """Load one configs entry through the loader its top-level shape names.
 
-    Peeks the parsed YAML document's top-level keys to choose the loader — a
-    `mode` key means `load_export_config`, a `streams` key means
-    `load_stream_config` — then re-loads through that loader for its own
-    diagnostics (validation, duplicate keys, etc).
+    A top-level `mode` key means `load_export_config`, `streams`
+    `load_stream_config`, `operations` `load_corrupt_config` (the corrupt
+    grammar's required list); the document is then re-loaded through that
+    loader for its own diagnostics.
 
     Args:
         dataset_name: The manifest entry's name, for the error prefix.
@@ -110,12 +112,13 @@ def _load_packed_config(
         config_path: The config file's path.
 
     Returns:
-        The validated ExportConfig or StreamConfig.
+        The validated ExportConfig, StreamConfig or CorruptConfig.
 
     Raises:
-        PackBuildError: The document has neither a `mode` nor a `streams`
-            top-level key, or the chosen loader refuses it (the loader's own
-            diagnostic, prefixed `"dataset '{name}': config '{cfg}': "`).
+        PackBuildError: The document has none of `mode`, `streams`,
+            `operations` ("neither an export, a stream nor a corrupt
+            config"), or the chosen loader refuses it (its own diagnostic,
+            prefixed `"dataset '{name}': config '{cfg}': "`).
     """
     prefix = f"dataset '{dataset_name}': config '{config_name}': "
     raw = config_path.read_text(encoding="utf-8")
@@ -123,13 +126,17 @@ def _load_packed_config(
         data = load_yaml_mapping(raw, "config", config_path)
     except ConfigError as exc:
         raise PackBuildError(f"{prefix}{exc}") from exc
-    loader: Callable[[Path], ExportConfig | StreamConfig]
+    loader: Callable[[Path], ExportConfig | StreamConfig | CorruptConfig]
     if isinstance(data, dict) and "mode" in data:
         loader = load_export_config
     elif isinstance(data, dict) and "streams" in data:
         loader = load_stream_config
+    elif isinstance(data, dict) and "operations" in data:
+        loader = load_corrupt_config
     else:
-        raise PackBuildError(f"{prefix}neither an export nor a stream config")
+        raise PackBuildError(
+            f"{prefix}neither an export, a stream nor a corrupt config"
+        )
     try:
         return loader(config_path)
     except ConfigError as exc:
@@ -177,7 +184,10 @@ def _packed_config_members(
 
     A document with a top-level `mode` key loads through
     `load_export_config`; one with a top-level `streams` key through
-    `load_stream_config`; a document with neither is refused. For an export
+    `load_stream_config`; one with a top-level `operations` key through
+    `load_corrupt_config`; a document with none of them is refused. A stream
+    or corrupt config is its own member and nothing else (neither names a
+    file). For an export
     config, `load_supplements(config, example_dir)` resolves every file
     supplement and the config's `readme_overlay` resolves beside it, exactly
     as the CLI resolves them at export time; each is a member at its
@@ -197,7 +207,7 @@ def _packed_config_members(
 
     Raises:
         PackBuildError: A configs entry is absent, naming it; a config is
-            neither an export nor a stream config; a config its loader
+            neither an export, a stream nor a corrupt config; a config its loader
             refuses (the loader's diagnostic, prefixed `"dataset '{name}':
             config '{cfg}': "`); a supplement file or overlay file that is
             missing or whose resolved path is outside `example_dir`; two
@@ -338,7 +348,8 @@ def build_pack(entry: "DatasetEntry", example_dir: Path, out_path: Path) -> Pack
     Driven by the entry's authored fields: `configs` names the YAMLs packed;
     the entry's stamped fields (sha256, size_bytes, base_format_version) are
     ignored on read and recomputed. Archive layout: bundle/run.duckdb,
-    bundle/base.json, bundle/ATLAS.md, the configs at the archive root, and
+    bundle/base.json, bundle/ATLAS.md, the configs (export, stream, corrupt)
+    at the archive root, and
     (for an export config) any file supplement's source at its
     config-relative path — all member paths relative, no wrapper directory.
     Loaded through the loader its top-level shape names
@@ -363,8 +374,8 @@ def build_pack(entry: "DatasetEntry", example_dir: Path, out_path: Path) -> Pack
     Raises:
         PackBuildError: Bundle triple (run.duckdb / base.json / ATLAS.md)
             incomplete, naming the missing file; a configs file absent from
-            example_dir, naming it; a config neither an export nor a stream
-            config, or one its loader refuses (see
+            example_dir, naming it; a config neither an export, a stream nor
+            a corrupt config, or one its loader refuses (see
             `_packed_config_members`); a supplement file missing or outside
             example_dir; the bundle refuses to open under open_emit (version
             refusal included).

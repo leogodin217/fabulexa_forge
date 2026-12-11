@@ -40,7 +40,7 @@ phases:
     gate: "uv run pytest tests/exporters/source tests/integration tests/test_cli_init.py tests/qa tests/test_version_literal_hygiene.py"
     note: "Real runs after the synthetic twin passes: saas-billing merge-gate rows source, corrupt-every-op, corrupted-source (report the operations that reach, was 3/12); security-logs unedited init source peak (STOP and report to control if over 4 GiB)."
   3:
-    status: pending
+    status: complete
     name: "Dataset packs carry corrupt configs"
     demo: "docs/sprints/small-builds/demos/phase_3_corrupt_in_pack.py"
     gate: "uv run pytest tests/datasets tests/test_cli_datasets.py tests/test_version_literal_hygiene.py"
