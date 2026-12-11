@@ -4,7 +4,7 @@
 
 | topic | events | ops |
 |---|---:|---|
-| marketplace.driver | 16150 | c=2162, d=2153, u=11835 |
-| marketplace.match | 12463 | c=6233, d=6230 |
-| marketplace.rider | 22289 | c=2369, u=19920 |
-| marketplace.zone | 1543 | c=3, u=1540 |
+| marketplace.driver | 16422 | c=2073, d=2060, u=12289 |
+| marketplace.match | 13039 | c=6520, d=6519 |
+| marketplace.rider | 23167 | c=2421, u=20746 |
+| marketplace.zone | 1563 | c=3, u=1560 |

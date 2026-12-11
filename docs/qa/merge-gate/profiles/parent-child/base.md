@@ -21,9 +21,9 @@
 
 ### groups
 
-- deactivated_at (BIGINT): 100.0 %
+- deactivated_at (TIMESTAMP): 100.0 %
 - label (VARCHAR): 100.0 %
 
 ### members
 
-- deactivated_at (BIGINT): 100.0 %
+- deactivated_at (TIMESTAMP): 100.0 %

@@ -7,9 +7,9 @@
 | dispatch_queues | 1 | 10 | 1 |
 | drivers | 6 | 13 | 6 |
 | engine__pairing | 0 | 13 | 0 |
+| pickup_assignments | 1454 | 13 | 1454 |
 | riders | 12 | 9 | 12 |
-| trip_assignments | 2814 | 13 | 2814 |
-| trips | 1407 | 10 | 1407 |
+| trips | 1454 | 12 | 1454 |
 | zones | 5 | 9 | 5 |
 
 ## Signatures
@@ -19,9 +19,9 @@
 - drivers.deactivated_at: 100 % NULL
 - drivers.origin_number: 100 % NULL
 - engine__pairing: 0 rows
+- pickup_assignments.deactivated_at: 100 % NULL
 - riders.deactivated_at: 100 % NULL
 - riders.origin_number: 100 % NULL
-- trip_assignments.deactivated_at: 100 % NULL
 - zones.deactivated_at: 100 % NULL
 - zones.origin_number: 100 % NULL
 
@@ -37,14 +37,14 @@
 - deactivated_at (TIMESTAMP): 100.0 %
 - origin_number (BIGINT): 100.0 %
 
+### pickup_assignments
+
+- deactivated_at (TIMESTAMP): 100.0 %
+
 ### riders
 
 - deactivated_at (TIMESTAMP): 100.0 %
 - origin_number (BIGINT): 100.0 %
-
-### trip_assignments
-
-- deactivated_at (TIMESTAMP): 100.0 %
 
 ### zones
 

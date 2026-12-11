@@ -4,11 +4,11 @@
 
 | table | rows | columns | distinct first column |
 |---|---:|---:|---:|
-| drivers | 2162 | 28 | 2162 |
+| drivers | 2073 | 28 | 2073 |
 | engine__decision | 0 | 13 | 0 |
-| matches | 6233 | 13 | 6233 |
-| riders | 2369 | 32 | 2369 |
-| zones | 3 | 15 | 3 |
+| matches | 6520 | 13 | 6520 |
+| riders | 2421 | 32 | 2421 |
+| zones | 3 | 19 | 3 |
 
 ## Signatures
 

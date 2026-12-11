@@ -755,7 +755,7 @@ it breaks. See [`architecture/corrupters.md`](architecture/corrupters.md).
   memory limit and spill directory; impact resolves in a fixed number of statements per
   operation. On security-logs, 21 operations at about 1 % (53,118 defects) take 51.9 s
   at a 2.814 GiB peak, a 1 % `drop_events` 8.45 s at 2.24 GiB; on nhs the shipped
-  `corrupt.yaml` (1,373 defects) 7.49 s at 1.65 GiB on emit `5f64ab82` (THP `madvise`).
+  `corrupt.yaml` (1,349 defects) 7.1 s at 1.621 GiB on emit `4a284c048` (THP `madvise`).
 - ✓ **Bed-world corrupt recipes** — 27 recipes on the bed world, each with its lesson,
   what `validate` reports and what `defects.json` declares. See
   [`recipes/README.md`](recipes/README.md) § Corrupters.

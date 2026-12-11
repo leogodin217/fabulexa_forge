@@ -4,21 +4,19 @@
 
 | table | rows | columns | distinct first column |
 |---|---:|---:|---:|
-| company | 533 | 9 | 533 |
-| company_hub | 533 | 27 | 533 |
-| credit | 406 | 9 | 406 |
+| company | 533 | 28 | 533 |
+| credit | 370 | 9 | 370 |
 | plan_terms | 3 | 11 | 3 |
 | promotion | 5 | 10 | 5 |
 | rate_tier | 10 | 11 | 10 |
 | sku | 7 | 11 | 7 |
-| user | 9749 | 18 | 9749 |
-| versions | 995170 | 6 | 995170 |
+| user | 10132 | 18 | 10132 |
+| versions | 896208 | 6 | 896208 |
 
 ## Signatures
 
 - company.deactivated_at: 100 % NULL
-- company_hub.deactivated_at: 100 % NULL
-- company_hub.allowance_override: 85.4 % NULL
+- company.allowance_override: 87.1 % NULL
 - credit.deactivated_at: 100 % NULL
 - plan_terms.deactivated_at: 100 % NULL
 - rate_tier.deactivated_at: 90.0 % NULL
@@ -32,11 +30,7 @@
 ### company
 
 - deactivated_at (TIMESTAMP): 100.0 %
-
-### company_hub
-
-- deactivated_at (TIMESTAMP): 100.0 %
-- allowance_override (BIGINT): 85.4 %
+- allowance_override (BIGINT): 87.1 %
 
 ### credit
 

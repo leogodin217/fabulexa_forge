@@ -4,9 +4,9 @@
 
 | table | rows | columns | distinct first column |
 |---|---:|---:|---:|
-| appointments | 9554 | 18 | 9554 |
+| appointments | 9668 | 18 | 9668 |
 | cancer_clinics | 5 | 14 | 5 |
-| clinical_events | 118764 | 13 | 118764 |
+| clinical_events | 119968 | 13 | 119968 |
 | consultants | 30 | 15 | 30 |
 | diagnostic_tests | 12 | 13 | 12 |
 | engine__pairing | 0 | 13 | 0 |
@@ -14,11 +14,11 @@
 | medications | 10 | 12 | 10 |
 | operating_lists | 5 | 14 | 5 |
 | outpatient_clinics | 5 | 14 | 5 |
-| patients | 15313 | 52 | 15313 |
+| patients | 15481 | 52 | 15481 |
 | procedures | 30 | 14 | 30 |
-| specialty_queues | 6 | 10 | 6 |
+| specialty_queues | 11 | 10 | 11 |
 | theatres | 5 | 12 | 5 |
-| wards | 10 | 14 | 10 |
+| wards | 10 | 18 | 10 |
 
 ## Signatures
 
@@ -49,12 +49,12 @@
 - outpatient_clinics.min_lead_ns: 100 % NULL
 - outpatient_clinics.working_window: 100 % NULL
 - patients.deactivated_at: 99.5 % NULL
-- patients.state__ed_attendance: 57.2 % NULL
+- patients.state__ed_attendance: 57.3 % NULL
 - patients.state__inpatient_spell: 87.0 % NULL
 - patients.state__outpatient_pathway: 65.0 % NULL
 - patients.state__diagnostic_request: 69.6 % NULL
-- patients.state__cancer_pathway: 84.7 % NULL
-- patients.state__surgical_pathway: 87.9 % NULL
+- patients.state__cancer_pathway: 84.6 % NULL
+- patients.state__surgical_pathway: 87.8 % NULL
 - patients.state__post_discharge_followup: 87.4 % NULL
 - patients.state__fft_survey: 87.8 % NULL
 - procedures.deactivated_at: 100 % NULL
@@ -119,12 +119,12 @@
 ### patients
 
 - deactivated_at (TIMESTAMP): 99.5 %
-- state__ed_attendance (VARCHAR): 57.2 %
+- state__ed_attendance (VARCHAR): 57.3 %
 - state__inpatient_spell (VARCHAR): 87.0 %
 - state__outpatient_pathway (VARCHAR): 65.0 %
 - state__diagnostic_request (VARCHAR): 69.6 %
-- state__cancer_pathway (VARCHAR): 84.7 %
-- state__surgical_pathway (VARCHAR): 87.9 %
+- state__cancer_pathway (VARCHAR): 84.6 %
+- state__surgical_pathway (VARCHAR): 87.8 %
 - state__post_discharge_followup (VARCHAR): 87.4 %
 - state__fft_survey (VARCHAR): 87.8 %
 

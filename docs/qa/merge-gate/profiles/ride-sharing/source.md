@@ -4,25 +4,25 @@
 
 | table | rows | columns | distinct first column |
 |---|---:|---:|---:|
-| dispatch_queue_waits | 840 | 5 | 1 |
+| dispatch_queue_waits | 914 | 5 | 1 |
 | dispatch_queues | 1 | 5 | 1 |
-| driver_assignments | 1407 | 5 | 6 |
+| driver_assignments | 1454 | 5 | 6 |
 | drivers | 6 | 7 | 6 |
 | riders | 12 | 3 | 12 |
-| trip_parties | 4221 | 7 | 1407 |
-| trips | 1407 | 5 | 1407 |
-| versions | 8807 | 6 | 8807 |
+| trip_parties | 2908 | 7 | 1454 |
+| trips | 1454 | 7 | 1454 |
+| versions | 9054 | 6 | 9054 |
 | zones | 5 | 3 | 5 |
 
 ## Signatures
 
-- dispatch_queue_waits: 840 rows over 1 distinct dispatch_queue_id
-- driver_assignments: 1407 rows over 6 distinct driver_id
-- trip_parties.released_at: 66.7 % NULL
-- trip_parties: 4221 rows over 1407 distinct trip_id
+- dispatch_queue_waits: 914 rows over 1 distinct dispatch_queue_id
+- driver_assignments: 1454 rows over 6 distinct driver_id
+- trip_parties.released_at: 50.1 % NULL
+- trip_parties: 2908 rows over 1454 distinct trip_id
 
 ## Columns over 30 % NULL
 
 ### trip_parties
 
-- released_at (TIMESTAMP): 66.7 %
+- released_at (TIMESTAMP): 50.1 %
