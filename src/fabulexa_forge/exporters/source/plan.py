@@ -162,7 +162,7 @@ _IDENTITY_DEFAULT_OUTPUT = "id"
 
 #: The membership row's position in its owner's join order (contract §
 #: Membership-category tables); projects under its own name (source.md § The
-#: `junction` render).
+#: `junction` render) and is a membership events source's first audited name.
 _JOIN_INDEX_COLUMN = "join_index"
 
 #: Structural lifecycle columns renamed to their operational default. Neither
@@ -2207,11 +2207,11 @@ def _apply_membership_field_rename(
     rename: "dict[str, str] | None",
     owner: str,
 ) -> tuple[tuple[str, str], ...]:
-    """Resolve a membership source's (bare field, output key) pairs via `rename`.
+    """Resolve a membership source's (bare name, output key) pairs via `rename`.
 
     Args:
-        audited: The source's resolved (narrowed) audited bare field
-            names, element-schema order.
+        audited: The source's resolved (narrowed) audited bare names —
+            `join_index` and the fields — sidecar declaration order.
         rename: The source's `rename` map, or None.
         owner: The declaring events source's message label.
 
@@ -2221,8 +2221,8 @@ def _apply_membership_field_rename(
         pair expands at render to `<key>_kind` / `<key>_id`.
 
     Raises:
-        SourceColumnUnresolved: A rename key is not a real field, or is
-            excluded by `only` / `ignore`.
+        SourceColumnUnresolved: A rename key is neither `join_index` nor a
+            real field, or is excluded by `only` / `ignore`.
     """
     if rename is None:
         return tuple((name, name) for name in audited)
@@ -2287,21 +2287,29 @@ def _records_changes_keys(
     return tuple(keys)
 
 
-def _membership_field_names(sidecar: "Sidecar", table_name: str) -> tuple[str, ...]:
-    """Every element-schema field name of a membership table, bare, first-seen order.
+def _membership_audit_names(sidecar: "Sidecar", table_name: str) -> tuple[str, ...]:
+    """Every name a membership events source audits, sidecar declaration order.
+
+    `join_index` (the row's key with its owner, declared before every element
+    column) and each element-schema field name, bare, first-seen order. An
+    element field named `join_index` is listed beside the column, not merged
+    into it, so its `changes` key collides (SourceNameCollision).
 
     Args:
         sidecar: The open emit's sidecar.
         table_name: The `membership__<K>__<p>` table.
 
     Returns:
-        Bare field names — a reference field (`member__<f>__kind` /
-        `__id`) counted once, at its first-seen column.
+        Bare names — a reference field (`member__<f>__kind` / `__id`)
+        counted once, at its first-seen column.
     """
     names: list[str] = []
     seen: set[str] = set()
     for col in sidecar.columns(table_name):
         name = col.name
+        if name == _JOIN_INDEX_COLUMN:
+            names.append(name)
+            continue
         if name.startswith(_ELEM_PREFIX):
             field = name[len(_ELEM_PREFIX) :]
         elif name.startswith(_MEMBER_PREFIX) and name.endswith(_MEMBER_KIND_SUFFIX):
@@ -2323,7 +2331,9 @@ def _resolve_membership_audited_fields(
     ignore: "tuple[str, ...] | None",
     owner: str,
 ) -> tuple[str, ...]:
-    """The audited field set for one membership events source.
+    """The audited set for one membership events source: `join_index` and
+    the element-schema fields (`_membership_audit_names`), narrowed by `only`
+    or widened-by-subtraction via `ignore`.
 
     Args:
         sidecar: The open emit's sidecar.
@@ -2333,12 +2343,13 @@ def _resolve_membership_audited_fields(
         owner: The declaring events source's message label.
 
     Returns:
-        Bare audited field names, element-schema order.
+        Bare audited names, sidecar declaration order.
 
     Raises:
-        SourceColumnUnresolved: An `only` / `ignore` entry names no field.
+        SourceColumnUnresolved: An `only` / `ignore` entry names neither
+            `join_index` nor a field.
     """
-    all_fields = _membership_field_names(sidecar, table_name)
+    all_fields = _membership_audit_names(sidecar, table_name)
     all_fields_set = frozenset(all_fields)
     if only is not None:
         for name in only:
@@ -2561,7 +2572,7 @@ def _build_event_source_plan(
         notice_sink,
         owner,
         table_name,
-        frozenset(_membership_field_names(sidecar, table_name)),
+        frozenset(_membership_audit_names(sidecar, table_name)),
     )
     audited = _resolve_membership_audited_fields(
         sidecar,

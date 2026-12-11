@@ -446,7 +446,8 @@ class TestResolveStreamOutputColumns:
 
 class TestResolveMembershipOutputColumns:
     def test_order_owner_identity_then_scalar_field(self, tmp_path: Path) -> None:
-        """Owner identity first, then selected fields, element-schema order."""
+        """Owner identity first, then join_index, then selected fields,
+        element-schema order."""
         emit_dir = _write_membership_sidecar(
             tmp_path, "person", HOLDERS, _MEMBERSHIP_SCALAR_COLS
         )
@@ -460,6 +461,7 @@ class TestResolveMembershipOutputColumns:
             )
         assert [(e.source_kind, e.output_key) for e in entries] == [
             ("identity", "record_id"),
+            ("payload", "join_index"),
             ("payload", "priority"),
         ]
 
@@ -485,6 +487,7 @@ class TestResolveMembershipOutputColumns:
             )
         assert [(e.source_kind, e.output_key) for e in entries] == [
             ("identity", "id"),
+            ("payload", "join_index"),
             ("payload", "priority"),
         ]
 
@@ -503,6 +506,7 @@ class TestResolveMembershipOutputColumns:
             )
         assert [e.output_key for e in entries] == [
             "record_id",
+            "join_index",
             "captain_kind",
             "captain_id",
         ]
@@ -523,7 +527,12 @@ class TestResolveMembershipOutputColumns:
                 None,
                 _RECORD_ID_IDENTITY,
             )
-        assert [e.output_key for e in entries] == ["record_id", "priority", "note"]
+        assert [e.output_key for e in entries] == [
+            "record_id",
+            "join_index",
+            "priority",
+            "note",
+        ]
 
     def test_rename_key_not_selected_raises(self, tmp_path: Path) -> None:
         emit_dir = _write_membership_sidecar(
@@ -590,7 +599,8 @@ class TestResolveMembershipOutputColumns:
         self, tmp_path: Path
     ) -> None:
         """The owner projection's three published surfaces render in
-        sidecar column order, ahead of the selected scalar field."""
+        sidecar column order, ahead of join_index and the selected scalar
+        field."""
         emit_dir = _write_membership_sidecar(
             tmp_path, "person", HOLDERS, _MEMBERSHIP_SCALAR_COLS
         )
@@ -610,6 +620,7 @@ class TestResolveMembershipOutputColumns:
             ("identity", "record_id"),
             ("identity", "presentation_id"),
             ("identity", "record_index"),
+            ("payload", "join_index"),
             ("payload", "priority"),
         ]
 

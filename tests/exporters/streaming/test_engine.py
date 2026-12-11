@@ -1464,7 +1464,7 @@ class TestMembershipAfterImage:
         after = events[0].after
         assert after is not None
         assert list(after.keys()) == [entry.output_key for entry in resolved]
-        assert list(after.keys()) == ["record_id", "priority"]
+        assert list(after.keys()) == ["record_id", "join_index", "priority"]
         assert after["priority"] == "high"
 
     def test_after_keys_match_resolve_membership_columns_ref_field(
@@ -1505,6 +1505,7 @@ class TestMembershipAfterImage:
         assert list(after.keys()) == [entry.output_key for entry in resolved]
         assert list(after.keys()) == [
             "record_id",
+            "join_index",
             "subject_kind",
             "subject_id",
         ]

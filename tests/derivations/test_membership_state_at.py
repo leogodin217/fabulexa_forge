@@ -187,21 +187,38 @@ class TestShapeAndOrder:
         rows = _state_at(emit_dir, QUEUE_KIND, WAITERS, (), 200)
         assert rows == [("q1", 50, 0), ("q1", 100, 1), ("q2", 100, 0)]
 
-    def test_field_tail_orders_by_kind_then_id_nulls_first(
-        self, tmp_path: Path
-    ) -> None:
-        """Ties on (joined_sim_time, record_id) break on the field tail, NULLS
-        FIRST: q1's joins at 300 (queue order e2, p3, p2, then a NULL
-        subject) order NULL, customer p2, customer p3, staff e2."""
+    def test_joins_at_one_instant_follow_join_index(self, tmp_path: Path) -> None:
+        """Ties on (joined_sim_time, record_id) break on join_index before the
+        field tail: q1's joins at 300 (queue order e2, p3, p2, then a NULL
+        subject) come in that order, though the field tail would order NULL,
+        customer p2, customer p3, staff e2."""
         waiters = [*SCAFFOLD_WAITERS, waiter("q1", 300, None, 5, None, None)]
         emit_dir = build_membership_emit(tmp_path, waiters=waiters)
         assert_conformant(emit_dir)
         rows = _state_at(emit_dir, QUEUE_KIND, WAITERS, ("subject",), 301)
-        assert [row[3:] for row in rows if row[1] == 300] == [
-            (None, None),
-            ("customer", "p2"),
-            ("customer", "p3"),
-            ("staff", "e2"),
+        assert [row[2:] for row in rows if row[1] == 300] == [
+            (2, "staff", "e2"),
+            (3, "customer", "p3"),
+            (4, "customer", "p2"),
+            (5, None, None),
+        ]
+
+    def test_field_tail_orders_a_repeated_join_index_nulls_first(
+        self, tmp_path: Path
+    ) -> None:
+        """Deliberately non-conformant: q1 gains a NULL subject at 300 under
+        p2's join_index 4, which breaks C20 (a repeated join_index). The tie
+        on (joined_sim_time, record_id, join_index) breaks on the field
+        tail, NULLS FIRST: the NULL subject before customer p2."""
+        waiters = [*SCAFFOLD_WAITERS, waiter("q1", 300, None, 4, None, None)]
+        emit_dir = build_membership_emit(tmp_path, waiters=waiters)
+        assert failing_checks(emit_dir) == {"C20"}
+        rows = _state_at(emit_dir, QUEUE_KIND, WAITERS, ("subject",), 301)
+        assert [row[2:] for row in rows if row[1] == 300] == [
+            (2, "staff", "e2"),
+            (3, "customer", "p3"),
+            (4, None, None),
+            (4, "customer", "p2"),
         ]
 
     def test_other_fork_path_excluded(self, tmp_path: Path) -> None:

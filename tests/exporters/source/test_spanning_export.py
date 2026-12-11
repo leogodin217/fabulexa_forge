@@ -587,13 +587,20 @@ def test_origin_split_events_sources_partition_customer_events(
 # ---------------------------------------------------------------------------
 
 
-def test_membership_events_source_audits_no_join_index(spanning: Path) -> None:
-    """A membership events source over `capacity__holders` audits no
-    `join_index`: no join or leave carries the entry (claim 22)."""
+def test_membership_events_source_audits_join_index_first(spanning: Path) -> None:
+    """A membership events source over `capacity__holders` audits
+    `join_index` by default, first in `changes`: `[null, "<n>"]` on a join,
+    `["<n>", null]` on a leave (claim 22)."""
     rows = log_rows(spanning, SourceEventSourceDecl(membership=_HOLDERS_REF))
     assert [r["event"] for r in rows] == ["create", "create", "destroy"]
-    assert all("join_index" not in changes_of(r) for r in rows)
-    assert all(changes_of(r) for r in rows)
+    for row in rows:
+        changes = changes_of(row)
+        assert next(iter(changes)) == "join_index"
+        old, new = changes["join_index"]
+        value = new if row["event"] == "create" else old
+        assert (old if row["event"] == "create" else new) is None
+        assert isinstance(value, str)
+        assert value.isdigit()
 
 
 def test_tracked_any_kind_updates_carry_split_id_and_kind(spanning: Path) -> None:

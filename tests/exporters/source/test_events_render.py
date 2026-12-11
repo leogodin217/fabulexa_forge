@@ -1150,13 +1150,15 @@ class TestAnyKindPairChangeDetection:
 
 class TestMembershipNullFieldsOmitted:
     def test_join_and_leave_omit_null_fields(self, tmp_path: Path) -> None:
-        """Claim 37: g01's NULL-note member joins and leaves with `{}` — the
-        join omits the `NULL` field, the leave omits the field whose old
-        value is `NULL` — while the valued member's join carries its entry."""
+        """Claim 37: with `join_index` ignored, g01's NULL-note member joins
+        and leaves with `{}` — the join omits the `NULL` field, the leave
+        omits the field whose old value is `NULL` — while the valued member's
+        join carries its entry."""
         rows = _planned_log_rows(
             build_null_audited_emit(tmp_path),
             SourceEventSourceDecl(
-                membership=MembershipRef(kind="guest", property=MEMBERS_PROPERTY)
+                membership=MembershipRef(kind="guest", property=MEMBERS_PROPERTY),
+                ignore=("join_index",),
             ),
         )
 
@@ -1168,16 +1170,18 @@ class TestMembershipNullFieldsOmitted:
     def test_every_field_ignored_keeps_every_join_and_leave(
         self, tmp_path: Path
     ) -> None:
-        """A membership source whose `ignore` lists every element field audits
-        no field: each join and leave still logs, with `changes = {}`, under
-        the same ids and event set as the unfiltered source — the order key's
-        field tail is then NULL for every row of the source."""
+        """A membership source whose `ignore` lists `join_index` and every
+        element field audits nothing: each join and leave still logs, with
+        `changes = {}`, under the same ids and event set as the unfiltered
+        source — the order key's field tail is then empty, `join_index`
+        alone ordering the source's ties."""
         emit_dir = build_null_audited_emit(tmp_path)
         members = MembershipRef(kind="guest", property=MEMBERS_PROPERTY)
 
         audited = _planned_log_rows(emit_dir, SourceEventSourceDecl(membership=members))
         bare = _planned_log_rows(
-            emit_dir, SourceEventSourceDecl(membership=members, ignore=("note",))
+            emit_dir,
+            SourceEventSourceDecl(membership=members, ignore=("join_index", "note")),
         )
 
         assert {r["event"] for r in bare} == {"create", "destroy"}

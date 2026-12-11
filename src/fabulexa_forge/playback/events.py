@@ -454,9 +454,10 @@ def _membership_atom_read(
     element-schema field set (the order's field tail, and therefore seq,
     independent of `fields`; the `fields` projection applies to the
     after-image only). The fold carries join_index. Order: (event_sim_time,
-    event_class, record_id, then each field column in
-    resolve_membership_columns order as CAST(... AS VARCHAR) NULLS FIRST,
-    then join_index).
+    event_class, record_id, join_index, then each field column in
+    resolve_membership_columns order as CAST(... AS VARCHAR) NULLS FIRST) —
+    the fold's own order: the engine's join order, the field tail ordering
+    only a corrupted emit's repeated join_index.
 
     Args:
         sidecar: The emit's sidecar.
@@ -477,10 +478,9 @@ def _membership_atom_read(
         property_name,
         full_fields,
         ordered=False,
-        with_join_index=True,
     )
     col_names = membership_fold_row_column_names(
-        sidecar, owner_kind, property_name, full_fields, with_join_index=True
+        sidecar, owner_kind, property_name, full_fields
     )
     field_order = varchar_nulls_first_order(
         [name for name in col_names[4:] if name != JOIN_INDEX_COLUMN]
@@ -488,7 +488,7 @@ def _membership_atom_read(
     return _AtomRead(
         count_fold=fold,
         fold=fold,
-        order_by=(*_ATOM_ORDER_PREFIX, *field_order, f'"{JOIN_INDEX_COLUMN}"'),
+        order_by=(*_ATOM_ORDER_PREFIX, f'"{JOIN_INDEX_COLUMN}"', *field_order),
         copy_order=None,
         instance_ids=resolved_membership.owner_record_ids,
         to_event_row=partial(
@@ -678,9 +678,9 @@ def iter_playback_events(
          properties, change_scope = full properties, every identity surface among
          RECORD_IDENTITY_COLUMNS the kind's records table declares);
          copy_rank is dropped from the row read into Python;
-       - membership atom: (event_sim_time, event_class, record_id, then each field
-         column in resolve_membership_columns order as CAST(... AS VARCHAR) NULLS
-         FIRST, then join_index).
+       - membership atom: (event_sim_time, event_class, record_id, join_index,
+         then each field column in resolve_membership_columns order as
+         CAST(... AS VARCHAR) NULLS FIRST).
        Each SELECT is read through Emit.query_batches(sql, params, _BATCH_ROWS), on
        its own cursor.
     4. The atoms merge lazily (heapq.merge, stable) on the cross-atom key

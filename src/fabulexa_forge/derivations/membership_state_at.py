@@ -55,9 +55,13 @@ def build_membership_state_at_sql(
     member__<f>__kind / member__<f>__id) in resolve_membership_columns order,
     each cast to codec VARCHAR. left_sim_time is never projected (future state
     relative to the horizon). Declared order (joined_sim_time, record_id,
-    <field tail>, join_index), the tail compared as CAST(... AS VARCHAR) NULLS
-    FIRST. Total over structurally-conformant input: distorted intervals
-    answer deterministically, never error.
+    join_index, <field tail>): join_index, with record_id the row's key, orders
+    one owner's members by the engine's join order; the field tail (each
+    CAST(... AS VARCHAR) NULLS FIRST) only orders a corrupted emit's repeated
+    join_index. Matches build_membership_events_sql, so both halves of a
+    playback seek (snapshot, then events) agree on one order. Total over
+    structurally-conformant input: distorted intervals answer
+    deterministically, never error.
 
     Args:
         sidecar: The open emit's sidecar.
@@ -97,10 +101,9 @@ def build_membership_state_at_sql(
     ]
     select_sql = ", ".join(select_parts)
 
-    order_parts = ['"joined_sim_time"', '"record_id"']
+    order_parts = ['"joined_sim_time"', '"record_id"', f'"{JOIN_INDEX_COLUMN}"']
     for col in payload_cols[1:]:
         order_parts.append(f'CAST("{col}" AS VARCHAR) NULLS FIRST')
-    order_parts.append(f'"{JOIN_INDEX_COLUMN}"')
     order_by = ", ".join(order_parts)
 
     statement = (

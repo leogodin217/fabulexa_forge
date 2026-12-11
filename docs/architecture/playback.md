@@ -302,9 +302,10 @@ Within one atom the key continues:
   the key continues with `copy_rank`, the copy order below. On a conformant emit
   no record repeats and the three-column key is total.
 - **A membership atom** orders by the fold's own key, `(event_sim_time,
-  event_class, record_id, <field tail>)`, then `join_index`. `join_index` breaks
-  only ties that are byte-identical on every field (one owner joining equal
-  members at one instant); it never reorders rows the field tail decides.
+  event_class, record_id, join_index, <field tail>)`. With `record_id`,
+  `join_index` is the membership row's key, so one owner's same-instant joins come
+  in the engine's join order whatever their field values; the field tail orders
+  only a corrupted emit's repeated `join_index`.
 
 Across atoms no two events tie on the prefix, because family and source identity
 differ.
@@ -476,9 +477,9 @@ and ordering always keys on them.
   order, as `VARCHAR`, `NULLS FIRST` (the `_ts` siblings excluded; they render the
   raw columns). Two rows that still tie are identical in every published column. The
   order may depend on the projection; no `seq` rides it.
-- `membership_state` orders `(joined_sim_time, record_id, <field tail>,
-  join_index)`, the event order's rule: `join_index` breaks only ties the fields
-  leave.
+- `membership_state` orders `(joined_sim_time, record_id, join_index, <field
+  tail>)`, the event order's rule: one owner's members in the engine's join order,
+  the field tail ordering only a corrupted emit's repeated `join_index`.
 
 A containment row in `seek(T)`'s snapshot and that row's later `leave` in its events
 carry the same `join_index`.
@@ -818,8 +819,8 @@ two runs; and every event and table hash equal on a repeat.
 2. **Deterministic.** Same tape + selection + anchor + ask arguments + code
    version → identical events, `seq`, notices and tables. Corrupted tapes
    included: every tier-1 order is total, a duplicated record's copies included
-   (`copy_rank` in events, the published-column tail in `record_state`,
-   `join_index` last in membership answers).
+   (`copy_rank` in events, the published-column tail in `record_state`, the
+   field tail after `join_index` in membership answers).
 3. **Entry-point-invariant `seq`.** `seq` is a pure function of
    `(tape, selection)`; bounded and unbounded heads agree.
 4. **One event-time line, across both tiers.** On a temporally-intact tape the
@@ -1003,14 +1004,13 @@ any id.
   `ref_kind__<p>`. `ref_index__<p>` is not carried: for a tracked reference the
   records cell is the referent's index at the slice, not at T, and the as-of index is
   the referent's own `record_index`.
-- **`join_index` is always published, and last in the membership order.** It is the
+- **`join_index` is always published, and orders before the field tail.** It is the
   membership row's key with `record_id`; without it a `leave` cannot be paired with
   its `join` when an owner holds equal members twice. As a typed field it is the
-  pairing key. Placing it last breaks only ties that are otherwise byte-identical, so a
-  conformant emit's row order is the field order in both halves of `seek`; whether a
-  feed carries the engine's join order instead is the queue-state design's question
-  for every mode together ([`streaming.md`](streaming.md) § Forward constraints), and
-  both halves would move with it.
+  pairing key. Ordering by it right after `record_id` gives both halves of `seek` the
+  engine's join order — the owner's join-order ruling (sprint small-builds), which
+  streaming and the source event log follow too; the field tail stays only to keep a
+  corrupted emit's repeated `join_index` deterministic.
 - **Collections keep the engine's names.** `capacity__holders`, `waiters` and
   `roles__bound` are what `base.json` and the atlas document, so a student reading
   the sidecar finds the same name; a seam-side alias table would be forge inventing

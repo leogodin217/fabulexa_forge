@@ -1,7 +1,8 @@
 """The fold-builder goldens: `build_row_state_events_sql`, `build_state_at_sql`
 and `build_membership_events_sql` for every kind and collection of the recipe
-world and the spanning fixture equal the texts captured before the
-bounded-stream-engine sprint (`golden/fold_sql/<world>/`), one `.sql` file each.
+world and the spanning fixture equal their captured texts
+(`golden/fold_sql/<world>/`), one `.sql` file each. The membership-events texts
+were re-captured when the fold began always carrying `join_index`.
 
 Each kind's builders take every one of its properties (as both scopes of the
 row-state fold); `state_at` takes the sole branch's `slice_at` as its horizon;
@@ -114,7 +115,6 @@ def fold_texts(sidecar: Sidecar, *, ordered: bool) -> dict[str, str]:
                     table.property,
                     element_fields(table),
                     ordered=ordered,
-                    with_join_index=False,
                 )
             )
     return texts

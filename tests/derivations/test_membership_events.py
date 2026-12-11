@@ -46,29 +46,29 @@ FORK_PATH = "trunk"
 _WAITER_FIELDS = ["subject", "priority"]
 _HOLDER_FIELDS = ["subject", "claim"]
 
-_P1_JOIN = ("q1", 100, EVENT_CLASS_JOIN, "join", "customer", "p1", "high")
-_P1_LEAVE = ("q1", 200, EVENT_CLASS_LEAVE, "leave", "customer", "p1", "high")
+_P1_JOIN = ("q1", 100, EVENT_CLASS_JOIN, "join", 0, "customer", "p1", "high")
+_P1_LEAVE = ("q1", 200, EVENT_CLASS_LEAVE, "leave", 0, "customer", "p1", "high")
 
 _WAITER_EVENTS: list[tuple[Any, ...]] = [
     _P1_JOIN,
-    ("q2", 120, EVENT_CLASS_JOIN, "join", "customer", "p3", "high"),
-    ("q1", 200, EVENT_CLASS_JOIN, "join", "staff", "e1", None),
+    ("q2", 120, EVENT_CLASS_JOIN, "join", 0, "customer", "p3", "high"),
+    ("q1", 200, EVENT_CLASS_JOIN, "join", 1, "staff", "e1", None),
     _P1_LEAVE,
-    ("q2", 260, EVENT_CLASS_LEAVE, "leave", "customer", "p3", "high"),
-    ("q1", 300, EVENT_CLASS_JOIN, "join", "customer", "p2", "low"),
-    ("q1", 300, EVENT_CLASS_JOIN, "join", "customer", "p3", "low"),
-    ("q1", 300, EVENT_CLASS_JOIN, "join", "staff", "e2", "low"),
+    ("q2", 260, EVENT_CLASS_LEAVE, "leave", 0, "customer", "p3", "high"),
+    ("q1", 300, EVENT_CLASS_JOIN, "join", 2, "staff", "e2", "low"),
+    ("q1", 300, EVENT_CLASS_JOIN, "join", 3, "customer", "p3", "low"),
+    ("q1", 300, EVENT_CLASS_JOIN, "join", 4, "customer", "p2", "low"),
 ]
 """The scaffold's waiters events over `subject`, `priority`: record_id,
-event_sim_time, event_class, op, member__subject__kind, member__subject__id,
-elem__priority."""
+event_sim_time, event_class, op, join_index, member__subject__kind,
+member__subject__id, elem__priority."""
 
 _HOLDER_EVENTS: list[tuple[Any, ...]] = [
-    ("d1", 100, EVENT_CLASS_JOIN, "join", "customer", "p1", "seat"),
-    ("d2", 150, EVENT_CLASS_JOIN, "join", "customer", "p2", None),
-    ("d1", 250, EVENT_CLASS_JOIN, "join", "staff", "e1", "seat"),
-    ("d1", 250, EVENT_CLASS_LEAVE, "leave", "customer", "p1", "seat"),
-    ("d2", 400, EVENT_CLASS_LEAVE, "leave", "customer", "p2", None),
+    ("d1", 100, EVENT_CLASS_JOIN, "join", 0, "customer", "p1", "seat"),
+    ("d2", 150, EVENT_CLASS_JOIN, "join", 0, "customer", "p2", None),
+    ("d1", 250, EVENT_CLASS_JOIN, "join", 1, "staff", "e1", "seat"),
+    ("d1", 250, EVENT_CLASS_LEAVE, "leave", 0, "customer", "p1", "seat"),
+    ("d2", 400, EVENT_CLASS_LEAVE, "leave", 0, "customer", "p2", None),
 ]
 """The scaffold's holders events over `subject`, `claim`."""
 
@@ -85,7 +85,6 @@ def _events(
             property_name,
             fields,
             ordered=True,
-            with_join_index=False,
         )
         return emit.query(sql, ())
 
@@ -203,20 +202,21 @@ class TestBuildMembershipEventsSql:
 
     def test_waiters_events(self, tmp_path: Path) -> None:
         """The waiters table unpivots to its join and leave events, in
-        (event_sim_time, event_class, record_id, field tail) order."""
+        (event_sim_time, event_class, record_id, join_index, field tail)
+        order."""
         assert _waiter_events(build_membership_emit(tmp_path)) == _WAITER_EVENTS
 
     def test_closed_interval_joins_and_leaves(self, tmp_path: Path) -> None:
         """A closed interval (q1's p1, 100-200) gives a join at
         joined_sim_time and a leave at left_sim_time."""
         rows = _waiter_events(build_membership_emit(tmp_path))
-        assert [row for row in rows if row[5] == "p1"] == [_P1_JOIN, _P1_LEAVE]
+        assert [row for row in rows if row[6] == "p1"] == [_P1_JOIN, _P1_LEAVE]
 
     def test_open_interval_joins_only(self, tmp_path: Path) -> None:
         """An open interval (q1's e1, from 200) gives a join only."""
         rows = _waiter_events(build_membership_emit(tmp_path))
-        assert [row for row in rows if row[5] == "e1"] == [
-            ("q1", 200, EVENT_CLASS_JOIN, "join", "staff", "e1", None)
+        assert [row for row in rows if row[6] == "e1"] == [
+            ("q1", 200, EVENT_CLASS_JOIN, "join", 1, "staff", "e1", None)
         ]
 
     def test_join_ordered_before_leave_at_one_instant(self, tmp_path: Path) -> None:
@@ -224,27 +224,29 @@ class TestBuildMembershipEventsSql:
         rows = _waiter_events(build_membership_emit(tmp_path))
         assert [row[3] for row in rows if row[1] == 200] == ["join", "leave"]
 
-    def test_reference_field_orders_by_kind_then_id(self, tmp_path: Path) -> None:
-        """q1's three joins at 300 (queue order e2, p3, p2) order by
-        member__subject__kind then member__subject__id: customer p2, customer
-        p3, staff e2. An order by id alone would put e2 first."""
+    def test_joins_at_one_instant_follow_join_order(self, tmp_path: Path) -> None:
+        """q1's three joins at 300 come in join order e2, p3, p2 — join_index
+        2, 3, 4 — though member__subject__kind then member__subject__id would
+        order them customer p2, customer p3, staff e2."""
         rows = _events(
             build_membership_emit(tmp_path), QUEUE_KIND, WAITERS, ["subject"]
         )
         assert [row[4:] for row in rows if row[1] == 300] == [
-            ("customer", "p2"),
-            ("customer", "p3"),
-            ("staff", "e2"),
+            (2, "staff", "e2"),
+            (3, "customer", "p3"),
+            (4, "customer", "p2"),
         ]
 
     def test_times_and_classes_are_raw_integers(self, tmp_path: Path) -> None:
-        """event_sim_time and event_class are integers; the owner and every
-        payload column are VARCHAR or NULL."""
+        """event_sim_time, event_class and join_index are integers; the owner
+        and every payload column are VARCHAR or NULL."""
         for row in _waiter_events(build_membership_emit(tmp_path)):
             assert isinstance(row[1], int)
             assert isinstance(row[2], int)
+            assert isinstance(row[4], int)
             assert all(
-                value is None or isinstance(value, str) for value in (row[0], *row[3:])
+                value is None or isinstance(value, str)
+                for value in (row[0], row[3], *row[5:])
             )
 
     def test_holders_beside_waiters_two_tables_two_owners(self, tmp_path: Path) -> None:
@@ -293,6 +295,7 @@ _P2_LATE_JOIN = (
     VARIANT_JOINED,
     EVENT_CLASS_JOIN,
     "join",
+    5,
     "customer",
     "p2",
     "low",
@@ -311,6 +314,7 @@ class TestDistortionVariants:
             VARIANT_JOINED - 50,
             EVENT_CLASS_LEAVE,
             "leave",
+            5,
             "customer",
             "p2",
             "low",
@@ -332,6 +336,7 @@ class TestDistortionVariants:
             VARIANT_JOINED,
             EVENT_CLASS_LEAVE,
             "leave",
+            5,
             "customer",
             "p2",
             "low",

@@ -604,8 +604,8 @@ def test_audited_set_ignore_widens_by_subtraction(tmp_path: Path) -> None:
 
 
 def test_audited_set_membership_element_fields(tmp_path: Path) -> None:
-    """A membership events source's default audited set is every
-    element-schema field, bare names, first-seen order."""
+    """A membership events source's default audited set is `join_index`,
+    then every element-schema field, bare names, first-seen order."""
     plan = _open_plan(
         build_source_test_emit(tmp_path),
         _config(
@@ -623,6 +623,7 @@ def test_audited_set_membership_element_fields(tmp_path: Path) -> None:
     )
     assert plan.events is not None
     assert plan.events.sources[0].audited_properties == (
+        ("join_index", "join_index"),
         ("role_name", "role_name"),
         ("actor", "actor"),
     )

@@ -420,8 +420,11 @@ its history rows; an untracked `constant`-class property renders the current
 spine value in every after-image (the folds' type-1 path) — temporally honest
 precisely because `constant` means current equals genesis. Selecting by
 `history_tracked` instead of by class would silently drop untracked constants
-from `create` (and membership `destroy`) changesets. For a membership source, the
-element-schema fields. Each policy-omitted `slice_only` property emits one
+from `create` (and membership `destroy`) changesets. For a membership source,
+`join_index` and the element-schema fields, in the membership table's declaration
+order — `join_index` first, since the table declares it before every element column —
+and `only`, `ignore` and `rename` address `join_index` as they address a field
+(`ignore: [join_index]` drops it). Each policy-omitted `slice_only` property emits one
 `slice-only-column-omitted` notice per events source.
 
 | Event | `changes` content |
@@ -431,8 +434,8 @@ element-schema fields. Each policy-omitted `slice_only` property emits one
 | `update` where no *audited* property changed | The event row is suppressed — an audit log records what it tracks, nothing else |
 | records `d` (deactivation) | Exactly the deactivation changeset: `"active": ["true", "false"]`, `"deactivated_at": [null, <instant>]` — the fields deactivation writes, nothing else; payload properties are untouched by a soft delete and carry no entry |
 | `create` with an empty audited set, or whose every audited value is `NULL` | Emitted with `changes = {}` — the lifecycle event is itself information; the deactivation changeset is the event's own content, not an audited-set projection, so it is never empty |
-| membership `create` (join) | Every selected field whose value is not `NULL`: `[null, value]` |
-| membership `destroy` (leave) | Every selected field whose value is not `NULL`: `[value, null]` — the leave carries what left |
+| membership `create` (join) | `"join_index": [null, "<n>"]` first when audited (never `NULL`, so never omitted), then every selected field whose value is not `NULL`: `[null, value]` |
+| membership `destroy` (leave) | `"join_index": ["<n>", null]` first when audited — the `join_index` of the row the leave closes — then every selected field whose value is not `NULL`: `[value, null]` — the leave carries what left |
 
 Old values derive from the previous after-image per record (a lag over the
 fold's own output, audited subset) — a deterministic reshape of fold values,
@@ -475,11 +478,20 @@ of kind with the same id text would carry only `<p>_kind` while `<p>`'s rendered
 value — the new kind's elected surface — silently changed, and a replay would
 pair the new kind with the old kind's surface. An events-source `rename` of `<p>`
 renames the pair (`<r>`, `<r>_kind`); `only` / `ignore` address `<p>`; a records
-source's changes-key collision check includes `<p>_kind`. The event log does not
-audit `join_index`: `(item_type, item_id)` names the owner's collection and the
-changeset carries what joined or left, and the contract has the producer close
-the open row with the lowest `join_index` when one of several identical members
-leaves, so a replay is deterministic without it.
+source's changes-key collision check includes `<p>_kind`.
+
+**`join_index` in a membership changeset.** A membership source audits
+`join_index` by default: `(item_type, item_id)` names the owner's collection, the
+changeset says what joined or left, and `join_index` — the row's key with its
+owner — says which row: a replay pairs a leave with its join even when an owner
+holds equal members twice, and reads the engine's join order (the owner's
+join-order ruling, sprint small-builds). Its entry renders the `BIGINT` as
+digit-form text, `[null, "<n>"]` on a join and `["<n>", null]` on a leave, first in
+`changes`. `rename: {join_index: position}` renames it; an element field whose
+output key is `join_index` collides with it under the existing `changes`-key rule
+(`SourceNameCollision`, resolved by `rename`). The log's `id` numbers same-instant
+joins of one owner in `join_index` order whether or not the entry is audited
+(§ Ordering and determinism).
 
 **The deactivation changeset.** A record's end-of-life renders as an
 `update` whose changeset is exactly the state render's soft-delete pair,
@@ -886,7 +898,7 @@ nondeterministic):
 |---|---|
 | `state` | `(created_sim_time, record_id)` |
 | `junction` | `(record_id, join_index)`, then a tie-break only a corrupted emit's repeated `join_index` reaches: `joined_sim_time`, then every other non-structural column in table order, each `VARCHAR`-compared, `NULLS FIRST` |
-| event log | `id`, which is the row-number of `(event_sim_time, item_type, event_class, record_id, then a records source's row ordinal (1 on every row of a conformant emit) or a membership source's fields in element-schema declaration order, VARCHAR-compared, NULLS FIRST)` — the folds' raw keys (`event_class` is the folds' own ordering ordinal) with `item_type` (the *resolved* item-type — § Domain vocabulary) interposed to disambiguate across sources. Sorting by the ordinal rather than restating the key is what keeps emitted row order monotone in `id` where the key ties (§ The event log) |
+| event log | `id`, which is the row-number of `(event_sim_time, item_type, event_class, record_id, then a records source's row ordinal (1 on every row of a conformant emit) or a membership source's `join_index` — the engine's join order, in the ordinal's place — then its fields in element-schema declaration order, VARCHAR-compared, NULLS FIRST, which order only a corrupted emit's repeated `join_index`)` — the folds' raw keys (`event_class` is the folds' own ordering ordinal) with `item_type` (the *resolved* item-type — § Domain vocabulary) interposed to disambiguate across sources. Sorting by the ordinal rather than restating the key is what keeps emitted row order monotone in `id` where the key ties (§ The event log) |
 
 Determinism is judged per writer: **CSV output is byte-identical** across runs;
 **DuckDB output is content-identical** — the same tables, column names, types,

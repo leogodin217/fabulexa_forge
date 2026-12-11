@@ -1,4 +1,5 @@
-"""The fold keywords switched on: `record_identity` and `with_join_index`.
+"""The fold keywords switched on (`record_identity`), and join_index on the
+membership folds.
 
 `record_identity` on the record folds (`build_row_state_events_sql`,
 `build_state_at_sql`, the copy-ranked fold): the identity columns sit after
@@ -8,10 +9,10 @@ exactly the emitted columns, the event and row sets are the `()` fold's, and a
 name outside RECORD_IDENTITY_COLUMNS or one records__<kind> does not declare is
 an ExportError. The copy-ranked fold carries what it ranks and ranks by it.
 
-`with_join_index` on the membership fold and join_index on membership-state-at:
-the column's place and type, its value, its place as the last order component
-(an owner holding two equal rows at one instant, written join_index 1 first),
-and membership-state-at's `ordered=False` text.
+join_index on the membership-events and membership-state-at folds: the column's
+place and type, its value, its place in the order right after record_id, before
+the field tail (an owner holding two equal rows at one instant, written
+join_index 1 first), and membership-state-at's `ordered=False` text.
 
 Worlds: the spanning fixture (its `CONFLICTING_K01_ROW` variant, and a variant
 whose sidecar drops records__order's origin_number); a one-type `_fold_emits`
@@ -252,7 +253,7 @@ def membership_events_sql(
 ) -> str:
     """The ordered membership-events fold carrying join_index."""
     return build_membership_events_sql(
-        sidecar, FORK_PATH, owner, prop, fields, ordered=True, with_join_index=True
+        sidecar, FORK_PATH, owner, prop, fields, ordered=True
     )
 
 
@@ -438,14 +439,14 @@ def test_copy_ranked_fold_without_identity_ties(spanning: dict[str, Path]) -> No
 
 
 def test_join_index_follows_op_as_bigint(spanning: dict[str, Path]) -> None:
-    """with_join_index puts join_index, BIGINT, right after op; the name list
+    """The fold carries join_index, BIGINT, right after op; the name list
     names exactly the emitted columns; each join carries its row's join_index."""
     fields = list(COURIER_FIELDS)
     with open_emit(spanning["positive"]) as emit:
         sql = membership_events_sql(emit.sidecar, COURIER, "capacity__holders", fields)
         columns = described(emit, sql)
         expected = membership_events_mod.fold_row_column_names(
-            emit.sidecar, COURIER, "capacity__holders", fields, with_join_index=True
+            emit.sidecar, COURIER, "capacity__holders", fields
         )
         rows = keyed_rows(emit, sql)
     assert columns[len(MEMBERSHIP_EVENT_COLUMNS)] == (JOIN_INDEX_COLUMN, "BIGINT")
@@ -462,7 +463,7 @@ def test_join_index_follows_op_as_bigint(spanning: dict[str, Path]) -> None:
     [membership_events_sql, membership_state_at_sql],
     ids=["events", "state_at"],
 )
-def test_join_index_is_the_last_order_component(
+def test_join_index_orders_equal_rows(
     build: Callable[[Sidecar, str, str, list[str]], str], equal_holders: Path
 ) -> None:
     """d1's two equal rows at 100, written join_index 1 first, come out in
@@ -477,10 +478,10 @@ def test_join_index_is_the_last_order_component(
     ]
 
 
-def test_membership_state_at_lists_o01_before_o02(spanning: dict[str, Path]) -> None:
+def test_membership_state_at_lists_o02_before_o01(spanning: dict[str, Path]) -> None:
     """join_index is the third column, BIGINT; just after the joins at 30
-    r01's holders list o01 (join_index 1) before o02 (0): the field tail
-    orders before join_index."""
+    r01's holders list o02 (join_index 0) before o01 (1), though o01 sorts
+    first by field value: join_index orders before the field tail."""
     with open_emit(spanning["positive"]) as emit:
         sql = build_membership_state_at_sql(
             emit.sidecar,
@@ -496,8 +497,8 @@ def test_membership_state_at_lists_o01_before_o02(spanning: dict[str, Path]) -> 
     assert MEMBERSHIP_STATE_AT_COLUMNS[2] == JOIN_INDEX_COLUMN
     assert columns[2] == (JOIN_INDEX_COLUMN, "BIGINT")
     assert rows == [
-        ("r01", 30, 1, "order", "o01", "route:east"),
         ("r01", 30, 0, "order", "o02", "route:west"),
+        ("r01", 30, 1, "order", "o01", "route:east"),
     ]
 
 
@@ -505,7 +506,7 @@ def test_membership_state_at_unordered_drops_the_order_by(
     spanning: dict[str, Path],
 ) -> None:
     """The `ordered=False` text is the `ordered=True` text minus its trailing
-    ORDER BY, which ends in join_index."""
+    ORDER BY, which leads (joined_sim_time, record_id, join_index)."""
     with open_emit(spanning["positive"]) as emit:
         texts = {
             ordered: build_membership_state_at_sql(
@@ -522,4 +523,6 @@ def test_membership_state_at_unordered_drops_the_order_by(
     statement, separator, order_by = texts[True].rpartition(" ORDER BY ")
     assert separator
     assert statement == texts[False]
-    assert order_by.endswith(f'"{JOIN_INDEX_COLUMN}"')
+    assert order_by.startswith(
+        f'"joined_sim_time", "record_id", "{JOIN_INDEX_COLUMN}", '
+    )

@@ -108,7 +108,10 @@ def build_debezium_value_schema(
     Args:
         table: The table identity (route_table or topic per table_identity policy);
             the schema namespace component.
-        columns: The carried-column names in after-image order (resolve_stream_columns).
+        columns: The carried-column names in after-image order — the naming
+            authority's output keys (resolve_stream_output_columns, or
+            resolve_membership_output_columns behind `event`, `join_index`
+            included), so the schema equals the event's keys.
         source_name: The source.name; the envelope/value schema namespace.
         connector: The source.connector; names the source schema struct.
 

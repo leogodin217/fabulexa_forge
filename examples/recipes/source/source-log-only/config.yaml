@@ -12,6 +12,9 @@
 # properties. `item_id` is the OWNER's elected identity (the queue, not
 # the waiting patient); the member reference field (`subject`) expands in
 # the `changes` object into its `subject_kind` / `subject_id` entry pair.
+# Every membership create/destroy also carries the engine's join order:
+# a `join_index` entry, first in `changes` (`[null, n]` on create,
+# `[n, null]` on destroy).
 #
 # The default item-type of a membership source is `<K>.<property>` — here
 # `engine__queue.waiters`, engine vocabulary. The per-source `item_type`
@@ -24,9 +27,9 @@
 #     p002 priority 1: joined@2d, open    (open — join only)
 #
 # Output (3 rows, item_type "bed_wait", item_id q002 throughout):
-#   create  (p001 joins @1d)  changes [null, v] for each audited field
-#   create  (p002 joins @2d)  changes [null, v] for each audited field
-#   destroy (p001 leaves @2d) changes [v, null] for each audited field
+#   create  (p001 joins @1d)  join_index [null, "0"], then [null, v] for each audited field
+#   create  (p002 joins @2d)  join_index [null, "1"], then [null, v] for each audited field
+#   destroy (p001 leaves @2d) join_index ["0", null], then [v, null] for each audited field
 # (at 2d the join orders before the leave)
 
 mode: source

@@ -2,7 +2,7 @@ sprint: small-builds
 parent_branch: small-builds
 baseline_sha: c8670dda0e1a8a63a60228960016e67b0cedccb4
 started: 2026-12-11
-current_phase: 1
+current_phase: 2
 capabilities:
   - streaming: [membership streams publish join_index (digit text, renameable) and order same-instant ties by it; Debezium value schema; stream playback and mixer inherit]
   - source: [event-log membership changes carry join_index (addressable) and log order follows it; init --mode source proposes every engine kind active under its short name, versions sources for tracked engine kinds]
@@ -20,7 +20,7 @@ gates:
     - "uv run pytest tests/derivations tests/exporters/streaming tests/exporters/source tests/playback tests/datasets tests/test_cli_init.py tests/test_cli_stream.py tests/test_version_literal_hygiene.py"
 phases:
   1:
-    status: pending
+    status: complete
     name: "Membership feeds carry the engine's join order"
     demo: "docs/sprints/small-builds/demos/phase_1_join_order.py"
     gate: "~/.claude/handoffs/control2/gate make check"
