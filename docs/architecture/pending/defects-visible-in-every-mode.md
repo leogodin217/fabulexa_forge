@@ -71,7 +71,7 @@ mangles a declared defect:
    shared window carry, and every snapshot reads it through one as-of join. Both
    resolve a tie to the least value. The probe's series `placed@00:05,
    dispatched@00:30, delivered@01:00` became `placed@00:05, delivered@00:30`
-   (`dispatched` collided onto `delivered`'s tick and lost the tie). The source log
+   (`delivered` collided onto `dispatched`'s tick, and `dispatched` lost the tie). The source log
    showed one `update` `placed→delivered`. The `dispatched` state vanished from
    every mode: there was no second entry, no zero-length version and no second
    stream event.
@@ -126,7 +126,9 @@ bundle states it.**
   source log stops suppressing an `update` that changed nothing.
 - **`duplicate_rows`.** Every output row is one per bundle row of its grain, and no
   join multiplies it: every edge, lookup and identity relation an output joins is
-  one row per `record_id`.
+  one row per `record_id`, and a membership edge one row per membership row key.
+  A drip of a marked bundle whose window repeats a key replaces that table instead
+  of refusing.
 
 ```
 corrupted bundle            what each mode renders
@@ -164,24 +166,28 @@ is empty, and no record repeats. Clean exports are byte-identical to today's
     entry.
   - `defects.json` moves to version 3: `deleted_row` (records) and
     `dangling_reference` defects carry `orphan_key`.
-  - A chained run counts earlier orphans in `insert_rows`' id universe and its index
-    high-water mark, and refuses a marker with conflicting orphan keys.
+  - A chained run counts earlier orphans in `insert_rows`' id universe, its index
+    high-water mark and the dangle mint's absence domain, and refuses a marker with
+    conflicting orphan keys.
 - **Reader.** It parses `orphan_keys` in every `forge_corruption` entry and exposes
   their union as `Sidecar.orphan_keys`. A malformed or conflicting list is a
-  malformed marker and refuses, as today.
+  malformed marker and refuses; an entry without the member recorded none.
 
-- **Derivations.** Changes in four places:
+- **Derivations.** Changes in five places:
   - The window carry and its two folds (row-state-events and versioned-intervals)
     expand a same-instant tie into ordered sub-events or sub-versions. The fold
     rows carry a `tie_ordinal`.
   - Row-state-events gains an opt-in reconciliation event (`op` `r`,
     `event_class` 3) at `slice_at`.
-  - Versioned-intervals gains an opt-in closing version at `slice_at`.
+  - Versioned-intervals gains an opt-in closing version at `slice_at`, per records
+    row.
   - State-at, the truncated records presenter and the end-of-tape entry point read
     the records cells of tracked columns at every horizon past `slice_at`. The
-    reference-path and membership-edge relations are one row per anchor `record_id`
-    (per `(owner, member)` for a membership edge) on any bundle. A lookup over a
-    target's conflicting copies resolves to the least value.
+    presenter's `ref_index__` re-derivation at an earlier horizon takes the
+    translated-site order.
+  - The reference-path relation is one row per anchor `record_id`, and the
+    membership-edge relation one per `(owner, join_index)`, on any bundle. A lookup
+    over a target's conflicting copies resolves to the least value.
 - **Key election (shared rendering).** One shared edge-render rule decides every
   reference cell's value in every mode. A cell site reads its own cell. A translated
   site takes the key at the horizon, else a later record's key, else the recorded
@@ -204,9 +210,13 @@ is empty, and no record repeats. Clean exports are byte-identical to today's
   - A target present in the kind but outside the destination's population is still
     NULL.
   - Edges, lookups and the FK identity join never multiply a grain row.
-  - SCD-2 dimensions open a closing version where the records cells disagree with
-    the last version. Versions expand ties.
+  - SCD-2 dimensions open a closing version for each records row whose cells
+    disagree with its as-of values at `slice_at`. Versions expand ties.
   - The elected-key guard is a notice on a marked bundle.
+- **Incremental driver.** On a marked bundle, a window whose `state(h)` repeats an
+  `upsert` table's key delivers that table as a `snapshot`, with a
+  `window-key-duplicate` notice, instead of refusing (§ Drips over a corrupted
+  bundle).
 - **Base exporter.**
   - At the tape's end every value column reads its own records cell, and
     `<p>_key` reads the `ref_index__<p>` cell. This retires the marked-bundle
@@ -225,14 +235,15 @@ is empty, and no record repeats. Clean exports are byte-identical to today's
   - The elected-key guard is a notice on a marked bundle.
 - **Playback seam.**
   - Tier-1 events carry `r` (every records row, deactivated included) and tie
-    sub-events.
+    sub-events, ordered by `seq`. The published `PlaybackEvent` gains no field.
   - `snapshot(T)` for `T ≥ slice_at` reads records cells.
-  - The consistency algebra now holds across C6 disagreements and ties. It stays
-    conditional on inverted intervals and duplicated records, and gains one
-    condition: events stamped after `slice_at`.
+  - The consistency algebra keeps holding across C6 disagreements and ties once
+    snapshots read cells. It stays conditional on inverted intervals and duplicated
+    records, and gains one condition: events stamped after `slice_at`.
   - Tier-2 shapes inherit their mode's rules.
-- **Notice channel.** One new code, `reference-unrenderable`. `elected-key-duplicate`
-  gains emitters: base, dimensional and streaming on a marked bundle.
+- **Notice channel.** Two new codes: `reference-unrenderable` and
+  `window-key-duplicate`. `elected-key-duplicate` gains emitters: base,
+  dimensional and streaming on a marked bundle.
 - **Corrupter documentation surface.** `defects.json` moves to version 3 (the
   `orphan_key` field). The defect × mode visibility table below becomes forge's
   published promise to graders.
@@ -243,9 +254,10 @@ is empty, and no record repeats. Clean exports are byte-identical to today's
   `defect_id` derivation and ordering are unchanged; version 3 only adds
   `orphan_key`.
 - **Corrupter selection.** What each operation selects, rewrites and declares as
-  impact is unchanged. The only addition is the recorded keys, and the presentation
-  mint's extra absence condition on *n*, which changes *n* only on a kind whose
-  presentation column already holds `__dangling__<n>` or `-(n+1)`.
+  impact is unchanged. The only additions are the recorded keys and the mint's wider
+  absence domain. The domain changes *n* only on a kind whose presentation column
+  already holds `__dangling__<n>` or `-(n+1)`, where a run deleted a record holding
+  that key, or in a chained run.
 - **The base-format contract.** `contract/` is untouched. `orphan_keys` lives inside
   forge's own top-level member, which the contract leaves open. Every new read is
   through the reader.
@@ -298,7 +310,7 @@ data makes it visible.
 
 ### Visibility scope
 
-A mode can show only data it exports. Three limits follow from a mode's shape, not
+A mode can show only data it exports. Four limits follow from a mode's shape, not
 from a rendering choice. This design records them and does not change them:
 
 | Limit | Where the defect shows instead |
@@ -306,6 +318,7 @@ from a rendering choice. This design records them and does not change them:
 | Base exports no membership tables | Every membership defect (`distort_intervals`, membership `duplicate_rows`, `delete_rows`, `dangle_reference`, `null_cells`) shows in base only through what it does to records (none), and in every other mode's membership outputs |
 | A tape's-end snapshot has no time axis | A `history` defect whose damage lies before `slice_at` shows in base and source state only at an earlier horizon (`slice_at: T`, an incremental window, playback `state(T)`), and in every event or version output |
 | An audit log records writes, not table state | A records-cell defect on a tracked column (`null_cells` / `mutate_cells` / `dangle_reference` on a tracked reference) shows in source's state table, not in its event log; the log's replay disagreeing with the state table *is* the lesson |
+| A stream carries no state after a record's delete | A records-cell defect on a tracked column of a deactivated record (its `d` delivered, its after-image gone) shows in no streaming output; it shows in tier-1 playback's `r`, source state and base |
 
 A config that does not declare the damaged table (a source config with no state
 table for the kind, a dimensional config with no table over the property) shows
@@ -321,15 +334,20 @@ the declared defect. An export reads those keys and invents none.
 
 | Operation | Orphaned id | Recorded `record_index` | Recorded `presentation_id` (only when the target kind carries the column) |
 |---|---|---|---|
-| `delete_rows` on `records__<K>` | each removed row's `record_id` | the removed row's own `record_index`: the value every inbound `ref_index__` cell still holds | the removed row's own `presentation_id`: a real value |
+| `delete_rows` on `records__<K>` | each removed row's `record_id` that names no row of K after the run (deleting one copy of a duplicated record orphans nothing) | the removed row's own `record_index`: the value every inbound `ref_index__` cell still holds (copies share it) | the removed row's own `presentation_id`, a real value; when removed copies differ, the least, as a translated site reads a record's least key |
 | `dangle_reference` toward kind K (a records reference or a member id) | the sentinel `__dangling__<n>` | `-(n+1)`: the value it already co-writes into a records reference's `ref_index__` | minted with the same *n*: `__dangling__<n>` when the declared type is a `VARCHAR` type; `-(n+1)` when it is an integer type; none for any other scalar type |
 
 The mint:
 - *n* is the smallest non-negative integer such that `__dangling__<n>` is absent from
-  K's `record_id` column (today's rule).
+  K's `record_id` column (today's rule) and from every orphan id an earlier run
+  recorded for K.
 - Extended: the presentation key minted for *n* must also be absent from K's
-  `presentation_id` column.
-- Every dangle toward K shares one *n* and therefore one orphan key.
+  `presentation_id` column and from every presentation key recorded for an orphan of
+  K, earlier runs' and this run's deletions alike.
+- Every dangle toward K within one run shares one *n*, the run's first dangle's,
+  and therefore one orphan key (today's sharing). A chained run mints a fresh *n*.
+  Today it reuses `__dangling__0`, because an earlier sentinel is never a
+  `record_id`.
 - A negative integer is absent from the 0-based index domain by construction, and no
   later `insert_rows` can collide with it (phantoms mint upward).
 
@@ -337,14 +355,43 @@ The mint:
 - **`base.json`.** The run's `forge_corruption` entry gains `orphan_keys`: one object
   `{kind, record_id, record_index, presentation_id}` per distinct `(kind,
   record_id)`. `presentation_id` is omitted when the kind carries none or no key was
-  minted. The list is sorted by `(kind, record_id)`.
-- **The reader.** It exposes the union over every entry as `Sidecar.orphan_keys`.
+  minted. The list is sorted by `(kind, record_id)`. Every run this design ships
+  writes the member, an empty list when it orphans nothing. An entry without it (a run
+  by a forge before this design) recorded no orphan keys. Its orphans are
+  unrecorded orphans (the notice's first case below), and the bundle stays
+  exportable.
+- **The contract admits it.** The schema's top level is `additionalProperties: true`,
+  and § Schema says a reader meeting an unknown top-level member MAY warn but MUST NOT
+  fail. `forge_corruption` is such a member, and its contents are forge's own. So
+  composite's checker validates a marked sidecar unchanged. Its data checks already
+  fail on the defects themselves, C17 for a dangle, which is the marker's point.
+- **The reader.** It exposes the union over every entry as `Sidecar.orphan_keys`,
+  parsed with the rest of the marker at its first read. Today the marker parse
+  ignores unknown members of an entry. It now reads `orphan_keys` and refuses a
+  malformed one as a malformed marker (`SidecarStructureError`).
 - **`defects.json`.** Each records `deleted_row` and each `dangling_reference` defect
   names its key in a new field `orphan_key`, so the manifest moves to version 3
   (Decision 15).
 - **Consistency guarantee.** After a corrupt run, every `ref_index__` cell that names
   an orphan equals that orphan's recorded index, so cell sites and translated sites
-  render the same integer for the same orphan.
+  render the same integer for the same orphan. Each case holds by construction:
+  - `delete_rows` leaves inbound cells untouched;
+  - `dangle_reference` co-writes `-(n+1)`;
+  - a phantom clones its donor's cells verbatim;
+  - `null_cells` nulls the id and the index together;
+  - `mispoint_reference` points at a live record;
+  - `mutate_cells` refuses reference columns.
+
+  A recorded index never names a live row:
+  - no phantom reuses a deleted record's old index, because phantoms mint above the
+    high-water mark within a run and above every recorded orphan index in a chained
+    run;
+  - a minted index is negative.
+
+  A deleted record's recorded `presentation_id` can equal a live phantom's, because
+  a phantom clones its donor's `presentation_id` and the donor may be the deleted
+  record. That is the duplicate presentation key `insert_rows` already declares, not a
+  new collision.
 
 **Chained runs.** A corrupt run over a marked bundle:
 - keeps the earlier entries verbatim (today's rule);
@@ -352,6 +399,8 @@ The mint:
   resurrects an orphan;
 - raises each kind's index high-water mark to at least the largest earlier orphan
   index, so no phantom takes an orphan's index;
+- mints a fresh dangle *n*, absent from every earlier orphan id and key of the kind
+  (§ The mint), so each run's dangles keep their own orphan key;
 - refuses a source whose entries record one `(kind, record_id)` with two different
   keys. Such a marker is malformed; a malformed marker already refuses.
 
@@ -359,8 +408,23 @@ The mint:
 
 | Site | What is rendered | Where it occurs |
 |---|---|---|
-| **cell site** | a records reference's value at the tape's end, read from its own records row | source state table at the tape's end (or a horizon past `slice_at`); base at the tape's end; a dimensional FK or lookup hop resolved from a records row (dimensional is horizonless, so every records-row hop is a cell site); the after-image of a streaming / tier-1 `r` reconciliation |
-| **translated site** | an id that is not its own records row's tape's-end cell | a value reconstructed from `history` (any event after-image, any horizon before `slice_at`, any SCD-2 version, a point-in-time `as_of` FK); a membership member id; a junction owner id; an event-log `changes` value or a membership source's `item_id`; a dimensional membership FK |
+| **cell site** | a records reference's value at the tape's end, read from its own records row | source state table at the tape's end (or a horizon past `slice_at`); base at the tape's end; a dimensional FK or lookup hop resolved from a records row in the one-shot export or a drip window whose end horizon passes `slice_at`; the after-image of a streaming / tier-1 `r` reconciliation |
+| **translated site** | an id that is not its own records row's tape's-end cell | a value reconstructed from `history` (any event after-image, any horizon before `slice_at`, any SCD-2 version, a point-in-time `as_of` FK); a records-row hop in a drip window before `slice_at`; a membership member id; a junction owner id; an event-log `changes` value or a membership source's `item_id`; a dimensional membership FK |
+
+**The truncated presenter follows the same order.** At a horizon before `slice_at`,
+the truncated-records presenter re-derives each `ref_index__<p>` from the
+reconstructed id; today it is NULL beside an unresolvable reference. It now takes the
+translated-site order in the `record_index` surface. The first answer is the target
+spine at the horizon (one row per `record_id`, least index, as today). Then the
+spine at the tape's end, read from the emit's own `records__<K>` beneath the
+truncation's shadow (the presenter is built from it). Then the recorded orphan key,
+else NULL. Every horizoned
+site that reads the presenter's `ref_index__` (a dimensional drip window, base at
+`slice_at: T`, source state at a horizon) therefore renders what the one-shot
+renders at the tape's end: an orphan's recorded key at every horizon, a later
+record's own key. A foreign key's value is then horizon-invariant as the drip's
+delivery classes assume, and an append-delivered fact row carries the key the
+one-shot export carries.
 
 **The rendering**, for a non-NULL id in the elected surface *S* of the kind the row
 names (a NULL id renders NULL everywhere):
@@ -399,13 +463,20 @@ cases. Each reaches the notice only in a non-`VARCHAR` column:
 
 | Case | Why no key is knowable |
 |---|---|
-| an orphan no corrupt run recorded: an unmarked bundle carrying an unresolved id (hand-edited, or produced by another tool), or a marked bundle edited after `corrupt` | no record exists, and no corrupter kept its key |
+| an orphan no corrupt run recorded: an unmarked bundle carrying an unresolved id (hand-edited, or produced by another tool), a marked bundle edited after `corrupt`, or a marker entry written by a forge before this design | no record exists, and no corrupter kept its key |
 | a member pair whose kind half `null_cells` nulled, on a field with several declared targets of one integer surface type | the row names no kind, so no kind's key applies |
 | a row whose kind cell names a kind outside the column's declared targets | no corrupter writes a kind cell other than to NULL; only a hand edit produces this |
 | a dangled id under a `presentation_id` surface whose declared type is neither a `VARCHAR` nor an integer type | no value of that type is absent by construction, so the corrupter mints none |
 
-On a bundle a corrupt run made from a conformant emit, with no edits after it, only
-the second and fourth cases can occur.
+On a bundle that this design's corrupt runs made from a conformant emit, with no
+edits after them, only the second and fourth cases can occur. The fourth is reachable
+because the contract leaves `presentation_id`'s scalar type to the producer.
+
+**Clean output relies on no forward reference.** Step 2 changes a value only where a
+reference names a record created after the site's horizon. C17 checks resolution, not
+timing; the no-forward-reference guarantee comes from the base layer (Principle 4),
+and `mispoint_reference`'s `point_in_time_dangling_reference` is its declared break.
+On a conformant emit step 2 therefore never fires.
 
 What each mode does with the rule:
 
@@ -413,8 +484,8 @@ What each mode does with the rule:
 |---|---|---|
 | **source** | state-table reference columns at the tape's end: a `record_index` column shows `-1` for a dangle and the deleted target's old index for a delete | junction member `<f>_id` and owner `<K>_id`, a state table at a horizon before `slice_at`, every event-log `changes` reference entry, a membership source's `item_id`: the orphan key (`-1`, or the old index) under `record_index`; under `record_id` the id |
 | **base** | `<p>_key` reads the `ref_index__<p>` cell; `prop__<p>` reads the `prop__<p>` cell (`record_id` target surface) | at `slice_at: T` before the tape's end, and in incremental windows ending at or before `slice_at`: `<p>_key` takes the translated order (a deleted target's old index, a dangle's `-1`, a later record's own index); `prop__<p>` keeps the id when shipped, and under a `presentation_id` target election takes the order in that surface |
-| **dimensional** | an FK whose path ends at a records-row hop: the hop row's `prop__` / `ref_index__` cell per the FK's resolved surface | `via: membership` FKs, point-in-time `as_of` FKs, SCD-2 version FKs: the translated order |
-| **streaming** | the after-image of a closing `r` | every `c`/`u` after-image reference entry and member field: the translated order rendered as codec text (under `record_index` a dangle streams `"-1"` and a deleted target its old index, where today the raw `record_id` streams) |
+| **dimensional** | an FK whose path ends at a records-row hop, at the tape's end: the cell beside the last hop's reference column, on the row that holds it, per the FK's resolved surface | `via: membership` FKs, point-in-time `as_of` FKs, SCD-2 version FKs, and records-row hops in a drip window before `slice_at`: the translated order |
+| **streaming** | the after-image of a closing `r` | every `c`/`u` after-image reference entry and member field: the translated order rendered as codec text (under `record_index` a dangle streams `"-1"` and a deleted target its old index, where today the raw `record_id` streams). Every streamed field is an optional string, so a streamed column is a `VARCHAR` column for step 4: an orphan no corrupt run recorded streams its raw id, as today, and streaming emits no `reference-unrenderable` |
 | **playback** | tier 1 publishes raw ids (no translation); tier-2 shapes follow source / base | — |
 
 **Dimensional foreign keys** (the warehouse posture, reversed for unresolved
@@ -470,14 +541,17 @@ relation under an elected surface is not one-to-one with `record_id`: a
 The order is a function of the `history` row multiset.
 
 **Sub-events.** For one records row and one instant *t* that drives an event, let
-*k* be the largest number of rows any carried tracked property has at *t*. The
-carried properties are the projection ∪ change scope. The fold emits *k* events at
-*t*, with `tie_ordinal` 1…*k*:
+*k* be the largest number of rows any tracked property **of the change scope** has
+at *t*. The event set is a function of the change scope alone, never of the
+projection: that is the shipped two-scope contract of the row-state-events fold, and
+playback's event-count fold (empty projection, full change scope) relies on it to
+count the same events as tier 1. The fold emits *k* events at *t*, with
+`tie_ordinal` 1…*k*. Every projected tracked property is carried at each sub-event:
 
 | Condition | Result |
 |---|---|
-| No carried property has more than one row at *t* (every conformant emit, everywhere) | one event, `tie_ordinal` 1 — today's output |
-| Property *p* has *n* ≥ 1 rows at *t* | at sub-event *j*, *p* carries its row *min(j, n)* in tie order — its own sequence, then held at its winner |
+| No change-scope property has more than one row at *t* (every conformant emit, everywhere) | one event, `tie_ordinal` 1 — today's output |
+| Property *p* has *n* ≥ 1 rows at *t* | at sub-event *j* < *k*, *p* carries its row *min(j, n)* in tie order; at sub-event *k*, its row *n* (its winner). A change-scope property has *n* ≤ *k*, so this is its own sequence, then held at its winner. A projected property outside the change scope may have *n* > *k*; its rows *k*…*n−1* then show in no event, as any change of a property outside the change scope does not |
 | Property *p* has no row at *t* | *p* carries its previous value at every sub-event |
 | *t* is the record's creation instant | sub-event 1 is the `c`; sub-events 2…*k* are `u` |
 | After sub-event *k* | every carried property holds its as-of winner, so the last sub-event agrees with every snapshot at *t* |
@@ -486,7 +560,9 @@ Events at an instant order by
 `(event_sim_time, event_class, record_id, <copy order>, tie_ordinal)`. A duplicated
 record's copy plays all its sub-events before the next copy at the same
 `(event_sim_time, event_class)`. That preserves the existing total order among a
-record's copies, with sub-events nested inside each copy.
+record's copies, with sub-events nested inside each copy. Copies read one `history`,
+so their sub-events at one instant carry equal tracked values; the existing copy
+order (playback's `copy_rank`) decides between them exactly as it does today.
 
 **Versions.** Versioned-intervals deduplicates boundaries on
 `(record_id, sim_time, tie_ordinal)`. Versions 1…*k*−1 at *t* run from *t* to *t*
@@ -502,11 +578,11 @@ sub-event at *t*.
 
 | Mode | Visible form |
 |---|---|
-| source event log | two `update` rows for one `item_id` at `00:30`: `placed→dispatched` (`tie_ordinal` 1, `delivered` > `dispatched` sorts first) then `dispatched→delivered` |
+| source event log | two `update` rows for one `item_id` at `00:30`: `placed→dispatched` (tie ordinal 1: `dispatched` > `delivered` in `VARCHAR` order, so it sorts first) then `dispatched→delivered` |
 | streaming | two `u` events at `00:30`, consecutive `seq` |
-| playback tier 1 | two `u` events at `00:30`; `snapshot(00:30)` = `delivered` |
+| playback tier 1 | two `u` events at `00:30`, consecutive `seq`; `snapshot(00:30)` = `delivered` |
 | dimensional SCD-2 / `history_interval` | `dispatched` valid `00:30`–`00:30` (zero length), then `delivered` from `00:30` |
-| base / source state at a horizon in `[00:30, 01:00)` | `delivered` — a state that arrives an hour early |
+| base / source state at a horizon in `(00:30, 01:00]` | `delivered` — a state that arrives half an hour early |
 
 **Empty updates.** The source log renders every `update` the fold emits. One whose
 audited diff is empty (an exact duplicate tick, or a `drop_events` that brings two
@@ -556,7 +632,7 @@ prop__<p>)` with the split `history` value.
 | row-state-events with `reconcile=True` | one event per disagreeing records row: `op` `r`, `event_class` 3, `event_sim_time` = `slice_at`, after-image = the row's cells for every projected property (tracked and untracked), identity as on any event | every records row, deactivated included, each copy of a duplicated record separately |
 | streaming state-changes | the fold's `r` events, minus those of a records row that has a `d` (the stream delivered its delete; a snapshot read sees only live rows) | records live at `slice_at` |
 | playback tier 1 | the fold's `r` events | every records row (tier-1 state keeps deactivated rows) |
-| versioned-intervals with `reconcile=True` (the dimensional SCD-2 dimension) | a closing version from `slice_at`, open-ended, carrying the cells; the previous last version closes at `slice_at`; if the last version already starts at `slice_at`, the closing version is its next tie ordinal | every records row |
+| versioned-intervals with `reconcile=True` (the dimensional SCD-2 dimension) | per records row whose cells disagree on the **versioned** properties (the dimension's tracked columns, not every tracked property: a version that changes nothing would be a duplicate version): a closing version at `slice_at` carrying the cells. It is a boundary at `slice_at` ranked after every `history` row there: the version current at `slice_at` closes at `slice_at`; if a version already starts at `slice_at`, the closing version is its next tie ordinal; the closing version runs to the next boundary (a post-slice `history` row), else open-ended | every records row; each copy of a duplicated record separately |
 | source event log, dimensional `history_point` / `history_interval` facts, journey facts | none — these record writes, and `history` is their whole statement | — |
 
 Ordering:
@@ -565,6 +641,12 @@ Ordering:
   the seek phase's `r`, which sits outside `seq`.
 - Change scope does not govern the reconciliation set or image. An `r` publishes
   state, not change: the seek-phase rule.
+- Copies of a duplicated record order at `r` by the existing copy order, then by
+  their `r` after-image over every tracked property of the kind (codec `VARCHAR`,
+  ascending, `NULLS FIRST`, sidecar order). The copy order reads no tracked cell,
+  because copies share one `history` and their `c`/`u` events tie on it; a closing
+  `r` carries each copy's own tracked cells, so without the extra key two differing
+  `r` events could tie and `seq` would depend on DuckDB's row order.
 - Formats render a closing `r` as they render a seek `r`: JSONL `op: "r"` with the
   full after-image; Debezium `op: "r"`, `before: null`, `source.snapshot: "true"`,
   and `lsn` = the event's own `seq`.
@@ -590,16 +672,26 @@ its lifecycle. It holds on every tape whose manifest declares none of the follow
 | a duplicated record or membership row | ⊕ keys state on `record_id` / `(record_id, join_index)` (unchanged) | the duplicate's defect |
 | a `history` row stamped after `slice_at` | the event replays past the tape's end; no snapshot absorbs it (new) | a `shifted_event_time` defect whose post-corruption `sim_time` exceeds `slice_at` |
 
-C6 disagreements no longer condition it. The closing `r` carries exactly the
-difference, so replay to the end equals the tape's-end snapshot on a bundle with any
-records-cell or `history` defect. Ties do not condition it either, because the last
+C6 disagreements do not condition it. Today they cannot, because both sides read
+`history`. Once a snapshot past `slice_at` reads the cells, the closing `r` carries
+exactly the difference, so replay to the end still equals the tape's-end snapshot on
+a bundle with any records-cell or `history` defect. Ties do not condition it either, because the last
 sub-event at an instant equals the snapshot. A student who diffs replay against
 snapshot finds the reconciliation events. Those are exactly the records rows on which
 C6 fails, minus rows the manifest says had no tracked series to compare.
 
-**Incremental.** A window whose end lies past `slice_at` reads records cells; earlier
-windows read `history`. The closing `r` belongs to the window containing `slice_at`.
-A drip therefore equals its one-shot export, as today.
+**Incremental.** The drip drives source, base and dimensional, never streaming, so
+no drip carries an `r`. Each window compiles over the truncated tape at its
+horizons. Truncation at or past `slice_at` is the identity presentation, so a window
+whose end horizon passes `slice_at` reads records cells and carries any SCD-2
+closing version. An earlier window reads `history`: there the presented tape's own
+slice bound is the horizon, and the presenter derives the cells from `history`, so
+the two statements agree by construction and nothing reconciles. The SCD-2 closing
+version is a later version than every earlier one, so the versions at a horizon
+stay a prefix of those at every later horizon. The drip's delivery classes need no
+change: the prior version's `valid_to` is already a horizon-varying channel. A drip
+therefore equals its one-shot export, as today (see § Drips over a corrupted bundle
+for keyed delivery).
 
 ### Mechanism 4 — `duplicate_rows`
 
@@ -617,12 +709,48 @@ A drip therefore equals its one-shot export, as today.
 | every mode | an output row is one per bundle row of its grain; no join multiplies it |
 | source | two state rows; each copy logs its own `create` / `update` / deactivation (unchanged) |
 | base | two rows at every horizon, each with its own cells at the tape's end; no correlated lookup back into the records table remains |
-| dimensional | a records-grain table carries both copies; every edge, lookup and membership-edge relation is one row per anchor `record_id` (per `(owner, member)` for a membership edge), so a duplicated anchor adds exactly its copy and a duplicated target adds nothing to the rows that reference it; a lookup whose target's copies disagree on the terminal value resolves to the least value (the as-of tie rule), and the target's own dimension shows both copies, a duplicate dimension member |
+| dimensional | a records-grain table carries both copies; every edge and lookup relation is one row per anchor `record_id`, and a membership-edge relation one row per membership row key `(owner, join_index)`, so a duplicated anchor adds exactly its copy, a duplicated target adds nothing to the rows that reference it, and a duplicated membership row adds nothing; a lookup whose target's copies disagree on the terminal value resolves to the least value in `VARCHAR` order (the as-of tie rule), and the target's own dimension shows both copies, a duplicate dimension member. An SCD-2 dimension carries each copy's versions, as today (its untracked columns join per records row), and each copy's own closing version |
 | streaming / playback | each copy's events in copy order (unchanged) |
 
-Copies of one record always agree on every reference and identity column. No corrupter
-value operation writes one: `duplicate_rows` copies them whole, and `mutation` mode
-refuses reference columns. So "one row per anchor `record_id`" loses nothing.
+**What copies share.** Copies of one record always agree on every reference column
+(`prop__<p>` of a reference, `ref_kind__<p>`, `ref_index__<p>`) and on `record_index`.
+`duplicate_rows` copies them whole, near mode jitters only non-reference numeric
+value columns, and conflicting (`mutation`) mode refuses reference columns. So a hop
+read one row per `record_id` loses no reference. Copies **can** differ on
+`presentation_id` and on any non-reference value column, tracked columns included:
+conflicting mode may rewrite them. Every rule here allows for that:
+- a table's own identity column renders each copy's own `presentation_id`;
+- a translated site renders the record's least key;
+- a lookup takes the least terminal value;
+- each copy reconciles against `history` with its own tracked cells.
+
+**The membership edge.** It is one row per `(owner, join_index)`, not per distinct
+`(owner, member)`. On a conformant emit an owner can hold one member in several rows:
+a rejoin after a leave, or identical elements held at once (contract § Join order).
+Today's edge yields one row per such membership row. Collapsing them would change
+clean output, and that fan-out is the author's to narrow with `where`, as
+documented. `join_index` never repeats on a conformant emit (C20), so the key changes
+nothing there and drops exactly the copies `duplicate_rows` adds.
+
+### Drips over a corrupted bundle
+
+A drip delivers an `upsert` table by deleting each delta key and inserting the delta,
+so it refuses (`WindowKeyDuplicate`) a window whose state repeats a key. Corrupted
+bundles repeat keys in three ways:
+- a duplicated record repeats a records-grain key (today);
+- a tie's zero-length versions share their `valid_from` (this design);
+- a closing version at an instant where a version already starts shares its
+  `valid_from` (this design).
+
+`init` proposes `key: [id, valid_from]` for every SCD-2 dimension. So without a rule,
+this design would turn today's working drip of a tied bundle into a refusal.
+
+| Bundle | A window's `state(h)` repeats an `upsert` table's key |
+|---|---|
+| unmarked | `WindowKeyDuplicate` refusal (unchanged) |
+| marked | a `window-key-duplicate` notice naming the table and the count of repeated key values; that window delivers the table as a `snapshot` (replace with `state(h)`), which reconciles whatever the keys; later windows return to `upsert` |
+
+The drip's final state then equals the one-shot export on every corrupted bundle.
 
 ### Defect × mode visibility (the grader's table)
 
@@ -632,8 +760,8 @@ marks a § Visibility scope limit.
 | Operation (class) | Source | Dimensional | Base | Streaming | Playback |
 |---|---|---|---|---|---|
 | `null_cells` / `mutate_cells`, records, untracked column | state row | records-grain row, type-1 dim | every horizon | every `c`/`u` after-image | events, snapshot |
-| `null_cells` / `mutate_cells`, records, tracked column | state row at the tape's end (log: scope) | records-grain row; SCD-2 closing version | tape's end | closing `r` | closing `r`; `snapshot(T ≥ slice_at)` |
-| `null_cells` / `mutate_cells`, `history.value` | log entry at that event; state at a horizon after it | SCD-2 version; history facts | horizons after it (tape's end too, if it is no longer the latest row) | `u` after-image; closing `r` when it was the latest | events; snapshot |
+| `null_cells` / `mutate_cells`, records, tracked column | state row at the tape's end (log: scope) | records-grain row; SCD-2 closing version | tape's end | closing `r` (a deactivated record: scope) | closing `r`; `snapshot(T ≥ slice_at)` |
+| `null_cells` / `mutate_cells`, `history.value` | log entry at that event; state at a horizon after it, until the series' next row | SCD-2 version; history facts | horizons after it, until the series' next row (never the tape's end, which reads cells) | `u` after-image; closing `r` restoring the cell when it was the latest | events; `snapshot` before `slice_at` |
 | `null_cells` / `mutate_cells`, membership `elem__` | junction row; log join/leave entry | membership-grain row | (scope) | membership event | membership event and snapshot |
 | `duplicate_rows`, records (`duplicate_row`, `near_duplicate_row`, `conflicting_duplicate_row`) | two state rows; copies' log rows | two grain rows; duplicate dimension member | two rows | copies' events | copies' events and snapshot rows |
 | `duplicate_rows`, `history` | empty `update` (`{}`) at that instant | zero-length version | (scope: snapshot) | second `u` at that instant | second `u` |
@@ -655,7 +783,9 @@ marks a § Visibility scope limit.
 
 `defects.json` moves to version 3. Its one addition is `defects[].orphan_key`, an
 object `{kind, record_id, record_index, presentation_id}`:
-- present on every records `deleted_row` defect: the removed row's own keys;
+- present on every records `deleted_row` defect whose `record_id` names no row of the
+  kind after the run: the removed row's own keys (one copy of a duplicated record
+  deleted, its sibling kept, orphans nothing and carries none);
 - present on every `dangling_reference` defect: the sentinel's minted keys;
 - absent on every other defect.
 
@@ -677,11 +807,17 @@ Forge's promise to a grader is this design's table plus four rules:
      `sim_time`;
    - a membership locator maps to the `(owner, join_index)` row.
 3. An orphaned reference renders, in every integer- or presentation-surface column,
-   exactly the key the defect's `orphan_key` names. A grader can match a dangling
-   foreign key in any export to its defect by that key.
-4. A conformant bundle's exports carry nothing in this table: no reconciliation, no
-   `tie_ordinal` above 1, no empty `update`, no unresolved reference, no orphan key
-   and no `reference-unrenderable` notice.
+   exactly the key the defect's `orphan_key` names. The key names the orphan, and
+   every dangle of one run toward one kind shares it. The defect's locator names the
+   referencing row, so a grader matches a dangling foreign key to its defect by the
+   referencing row and checks the key.
+4. A conformant bundle's exports carry nothing in this table:
+   - no reconciliation `r` and no SCD-2 closing version;
+   - no two record events of one records row with one op at one instant;
+   - no zero-length version;
+   - no empty `update`;
+   - no unresolved reference and no orphan key;
+   - no `reference-unrenderable` or `window-key-duplicate` notice.
 
 ### What S4 needs from this design
 
@@ -699,9 +835,11 @@ five things from this design:
    chooses it absent from the kind's index set and records it. S4 also inherits the
    presentation mint rule. A typo that resolves by accident is a mis-point and
    records nothing.
-2. **The absence domain.** S4's typo candidates must avoid every recorded orphan id
-   and orphan index, as `insert_rows` does. Otherwise a typo would silently resolve
-   to, or collide with, another defect's orphan.
+2. **The absence domain.** S4's typo candidates must avoid every recorded orphan id,
+   orphan index and orphan presentation key, as `insert_rows` and the dangle mint
+   do. Otherwise a typo would silently resolve to, or collide with, another
+   defect's orphan. A typo that orphans an id records it, so later operations and
+   chained runs avoid it in turn.
 3. **Each encoding renders its own cell at the tape's end.** Under `record_id` the
    `prop__<p>` cell renders, and under `record_index` the `ref_index__<p>` cell. A
    typo written into one encoding shows only under the surfaces that read that
@@ -742,13 +880,17 @@ def build_tracked_carry_sql(
     rows per `record_id` and ordered by `(sim_time, tie rank)`, where a history
     row's tie rank is its position in its series' tie order at that instant
     (NULLs first, then non-NULL values in descending VARCHAR order — the as-of
-    winner last) and a probe's tie rank is its `probe_tie_column` value. A
-    history row sorts before a probe at the same instant and same-or-lower
-    rank (the inclusive bound), so a probe at `(t, j)` carries, per property,
-    that property's row `min(j, n)` of the `n` rows it has at `t`, or its
-    previous carried value when it has none. Each value is carried wrapped, so a
-    NULL value is a real carry. A probe with `tie_ordinal` 1 at an instant with
-    no tie carries exactly today's as-of value.
+    winner last) and a probe's tie rank is its `probe_tie_column` value, a NULL
+    rank sorting after every history row at its instant. A history row sorts
+    before a probe at the same instant and same-or-lower rank (the inclusive
+    bound), so a probe at `(t, j)` carries, per property, that property's row
+    `min(j, n)` of the `n` rows it has at `t`, and a probe at `(t, NULL)`
+    carries row `n`, the winner; with no row at `t`, its previous carried value.
+    The fold passes `j` for sub-events `j < k` and NULL for sub-event `k`, so
+    the last sub-event carries every property's winner. Each value is carried
+    wrapped, so a NULL value is a real carry. A probe with a NULL rank carries
+    exactly today's as-of value: today every history row at an instant sorts
+    before the probe.
 
     Args:
         fork_path: The sole branch.
@@ -756,8 +898,9 @@ def build_tracked_carry_sql(
         tracked_props: The history-tracked properties to carry, bare names.
         probes_cte: SQL of the probe relation (one row per probe).
         probe_time_column: The probe column holding the probe instant (raw ns).
-        probe_tie_column: The probe column holding the probe's tie ordinal
-            (BIGINT, >= 1).
+        probe_tie_column: The probe column holding the probe's tie rank
+            (BIGINT >= 1, or NULL for "after every history row at its
+            instant").
         probe_columns: The probe columns to pass through unchanged.
 
     Returns:
@@ -792,12 +935,18 @@ def build_row_state_events_sql(
     history-tracked property of the kind, projected or not, so the event set
     never depends on `properties` (the as-of value cast to the column's sidecar
     type, `IS DISTINCT FROM` the cell; an uncastable value disagrees; an
-    any-kind pair compares kind and id). At an instant where a carried tracked
-    property has `k > 1` history rows the fold emits `k` events with
-    `tie_ordinal` 1..k (at the creation instant the first is the `c`), each
-    after-image carrying every property's tie-order row `min(j, n)`; the last
-    sub-event's after-image equals the as-of value. An `r` after-image is the
-    row's records cells for every projected property, cast to codec VARCHAR.
+    any-kind pair compares kind and id). At an instant where a tracked property
+    of `change_scope` has `k > 1` history rows the fold emits `k` events with
+    `tie_ordinal` 1..k (at the creation instant the first is the `c`); `k`
+    never depends on `properties`. Sub-event `j < k` carries every projected
+    tracked property's tie-order row `min(j, n)`; sub-event `k` carries each
+    one's winner, so its after-image equals the as-of value. An `r`
+    after-image is the row's records cells for every projected property, cast
+    to codec VARCHAR. A repeated record's copies order, at one
+    `(event_sim_time, event_class)`, by the existing copy order; at `r`
+    (class 3) copies that tie on it continue by their `r` after-image over
+    every tracked property of the kind, each cell as codec VARCHAR, ascending,
+    NULLS FIRST, in sidecar order, so differing `r` events never tie.
 
     Output columns: `record_id`, `event_sim_time`, `event_class`, `op`,
     `tie_ordinal`, then `presentation_id` when the kind carries it, the
@@ -848,12 +997,18 @@ def build_versioned_intervals_sql(
     `k`-row tie, versions 1..k-1 are zero-length (`version_start` =
     `version_end` = t) and version k runs to the next boundary. Each property's
     value is its tie-order row `min(j, n)` at the boundary, read through the
-    window carry. When `reconcile`, a record whose records cells disagree with
-    its last version's values on any of `tracked_properties` (the disagreement
-    rule of `build_row_state_events_sql`) gets a closing version from
-    `slice_at`, open-ended, carrying the cells; the prior last version closes at
-    `slice_at`, and a last version already starting at `slice_at` is followed
-    at the next tie ordinal.
+    window carry. When `reconcile`, the relation is per records row: each row
+    of the kind carries its record's versions, keyed by the row ordinal the
+    row-state-events spine numbers (1 on every row of a conformant emit). A row
+    whose records cells disagree with its as-of values at `slice_at` (inclusive)
+    on any of `tracked_properties`, by the disagreement rule of
+    `build_row_state_events_sql`, gets a closing version: a boundary at
+    `slice_at` ranked after every history row there, carrying the row's cells.
+    The version current at `slice_at` closes there; a version already starting
+    at `slice_at` is followed at the next tie ordinal; the closing version runs
+    to the next boundary (a post-slice history row), else open-ended. A record
+    with no history row for `tracked_properties` has one version from its
+    creation, as today, and reconciles against it.
 
     Args:
         sidecar: The open emit's sidecar.
@@ -866,7 +1021,12 @@ def build_versioned_intervals_sql(
 
     Returns:
         A SELECT of `record_id`, `version_start`, `version_end` (NULL when
-        open), `tie_ordinal`, then one `prop__<p>` per tracked property.
+        open), `tie_ordinal`, then `row_ordinal` when `reconcile`, then one
+        `prop__<p>` per tracked property. Under `reconcile` the SCD-2 caller
+        joins its untracked columns on `(record_id, row_ordinal)` instead of
+        `record_id`. That is the same rows as today on every bundle (today's
+        join already repeats each version per copy) and byte-identical output
+        on a conformant emit.
 
     Raises:
         ExportError: A name in `tracked_properties` is not history-tracked on
@@ -885,12 +1045,20 @@ def build_reference_path_sql(
     One hop per reference column, joining the target kind on `record_id` (and,
     for an any-kind hop, the previous row's kind column). The relation is one
     row per anchor `record_id` on any bundle: a repeated anchor record's copies
-    agree on every reference column, and each hop reads its target kind
-    deduplicated on `record_id`. A `record_id` terminal is the target's id; a
-    `prop__<property>` terminal (lookup) over a target whose copies disagree
-    resolves to the least value in VARCHAR order. A hop's `prop__` and
-    `ref_index__` cells are carried to the caller when it renders a cell site
-    (the last hop's row at the tape's end). A broken chain resolves NULL.
+    agree on every reference column (§ What copies share), and each hop reads
+    its target kind deduplicated on `record_id`. A `record_id` terminal is the
+    id the last reference column names: the cell on the row that holds that
+    column (the anchor for a one-hop path), whether or not a target row exists,
+    so an orphan's id reaches the caller. For an any-kind last hop whose kind
+    cell names another kind, it is NULL. A `prop__<property>` terminal (lookup)
+    is the target row's value, the least in VARCHAR order over disagreeing
+    copies, and NULL when no target row exists. A hop before the last that
+    finds no row resolves NULL (the broken chain).
+    `resolved_exists` tells the caller whether the last hop found a row, so it
+    can tell "a record outside the destination's population" (NULL) from "not a
+    record of the kind" (the cell or the orphan key). Zero hops occur only on
+    a history or membership grain: a zero-hop self lookup on a records grain
+    is refused at load as redundant with `from`.
 
     Args:
         fork_path: The sole branch.
@@ -899,10 +1067,12 @@ def build_reference_path_sql(
         terminal_projection: 'record_id' (fk) or 'prop__<property>' (lookup).
 
     Returns:
-        A SELECT producing (record_id, resolved[, resolved_index]) with one row
-        per anchor record_id; `resolved_index` (the last hop row's
-        `ref_index__` cell) is present for a 'record_id' terminal with at least
-        one hop. No ORDER BY.
+        A SELECT producing (record_id, resolved[, resolved_index,
+        resolved_exists]) with one row per anchor record_id. For a 'record_id'
+        terminal with at least one hop it also carries `resolved_index`, the
+        `ref_index__` cell beside the last reference column on the row that
+        holds it, and `resolved_exists` (BOOLEAN), whether a target row
+        matched. No ORDER BY.
 
     Raises:
         ExportError: `terminal_projection` is neither 'record_id' nor
@@ -917,13 +1087,16 @@ def build_membership_edge_sql(
     member_kind: str,
     where_predicate: Mapping[str, str | list[str]],
 ) -> str:
-    """The membership-edge relation: one row per distinct (owner, member) pair.
+    """The membership-edge relation: one row per membership row key (owner, join_index).
 
     Narrows the located membership table to `member__<field>__kind` =
     `member_kind` and the author's `where_predicate`, and projects the owner
-    `record_id` and `member__<field>__id` as `resolved`, DISTINCT. An owner
-    bound to several distinct members still yields several rows (the author's
-    `where` governs that fan-out); a repeated membership row adds none.
+    `record_id` and `member__<field>__id` as `resolved`, one row per
+    `(record_id, join_index)`. A repeated `join_index` exists only on a
+    corrupted bundle; its copies agree on the member id, so the relation keeps
+    one row for that key, from any copy that passes `where`. An owner bound to several members, or to one member in
+    several rows, still yields several rows, as today (the author's `where`
+    governs that fan-out). A row copied by `duplicate_rows` adds none.
 
     Args:
         fork_path: The sole branch.
@@ -933,7 +1106,8 @@ def build_membership_edge_sql(
         where_predicate: The author's `elem__` predicate.
 
     Returns:
-        A SELECT producing (record_id, resolved). No ORDER BY.
+        A SELECT producing (record_id, resolved), one row per
+        (record_id, join_index) that passes the narrowing. No ORDER BY.
 
     Raises:
         ExportError: `member_field` is not a reference field of the table.
@@ -962,7 +1136,8 @@ class EdgeRender:
             or among the recorded orphan keys, in a column whose type cannot
             hold it); the literal `FALSE` when the column is VARCHAR or the
             site is a cell site under `record_id` / `record_index`.
-        column_type: The column's plan-fixed type (the rendered-type rule).
+        column_type: The column's plan-fixed type (the rendered-type rule);
+            VARCHAR for every streamed or tier-1 field, which is codec text.
     """
 
 
@@ -1110,12 +1285,15 @@ class Sidecar:
         """Every orphan key the bundle's corrupt runs recorded, by (kind, record_id).
 
         The union of the `orphan_keys` lists of every `forge_corruption` entry,
-        parsed when the sidecar is opened. Empty on an unmarked bundle and on a
-        marked bundle whose runs orphaned nothing.
+        parsed with the rest of `forge_corruption` when the marker is first
+        read. Empty on an unmarked bundle, on a marked bundle whose runs
+        orphaned nothing, and for an entry that carries no `orphan_keys` member
+        (a run by a forge before this design, which recorded none).
 
         Raises:
-            ReaderError: (at open) an entry's `orphan_keys` is malformed, names a
-                kind the sidecar does not declare, or two entries record one
+            SidecarStructureError: an entry's `orphan_keys` is not a list of
+                objects with the fields above in their types, names a kind the
+                sidecar does not declare, or two entries record one
                 `(kind, record_id)` with different keys.
         """
 
@@ -1123,8 +1301,9 @@ class Sidecar:
 class ManifestDefect(BaseModel):
     orphan_key: OrphanKeyModel | None
     """Version 3. The keys this defect's id kept: set on every records
-    `deleted_row` and every `dangling_reference`, None on every other defect.
-    Not part of `defect_id`, ordering or `counts`."""
+    `deleted_row` whose record_id names no row of the kind after the run and
+    on every `dangling_reference`; None on every other defect. Not part of
+    `defect_id`, ordering or `counts`."""
 ```
 
 `DEFECT_MANIFEST_VERSION` becomes 3. The published manifest JSON Schema is
@@ -1139,15 +1318,16 @@ run that orphans nothing writes an empty list.
 |---|---|---|
 | `reference-unrenderable` (new) | source, base, dimensional, the source horizon compile and tier-2 playback (any bundle) | `table '<t>' column '<c>': <n> reference(s) name no <kind> record and no corrupt run recorded a <surface> key for them (or the row names no declared kind); the column's type <type> cannot hold the id, so they render NULL. Elect record_id for <kind> to render them verbatim` |
 | `elected-key-duplicate` (extended) | source (any bundle, unchanged); base, dimensional, streaming (marked bundle) | the existing text; base, dimensional and streaming append `; the export proceeds with the emit's rows as they are` |
+| `window-key-duplicate` (new) | the incremental driver, marked bundle only | `window <i>: table '<t>': <n> key value(s) repeat in the window's state; the window delivers the table as a snapshot (replace) instead of an upsert` |
 
 ### Streaming and playback events
 
 `StreamEvent.op` and the tier-1 `PlaybackEvent.op` admit `r` from a whole-tape play.
 `StreamEvent` already admits it from seek. A closing `r` carries `event_sim_time` =
-`slice_at`, a full after-image, its elected message key, and an ordinary `seq`. The
-tier-1 event row gains `tie_ordinal` (`BIGINT`, 1 on every conformant event), placed
-after `event_class`. Streaming publishes no `tie_ordinal`, because `seq` already
-orders sub-events.
+`slice_at`, a full after-image, its elected message key, and an ordinary `seq`.
+Neither streaming nor tier-1 publishes `tie_ordinal`: `seq` already orders
+sub-events, and `PlaybackEvent`'s fields are unchanged, so a clean tier-1 play is
+byte-identical (Decision 18).
 
 ---
 
@@ -1159,7 +1339,8 @@ No parse-time rule changes, and no config key is added. Business rules:
 |---|---|---|
 | `ElectedKeyDuplicate` (base, dimensional, streaming) | refuses on any bundle | refuses on an unmarked bundle; on a marked bundle, `elected-key-duplicate` notice and proceed |
 | An unresolved reference | silent NULL (base, dimensional, source translated); id verbatim (streaming) | the cell, the translated key, a later record's key, the recorded orphan key, or the id verbatim (§ Mechanism 1); `reference-unrenderable` notice only in its four named cases |
-| `corrupt` over a marked source whose `forge_corruption` entries record one `(kind, record_id)` with different keys | — | refused as a malformed marker (`ReaderError` at open) |
+| `corrupt` or any export over a marked bundle whose `forge_corruption` entries record one `(kind, record_id)` with different keys, or a malformed `orphan_keys` | — | refused as a malformed marker (`SidecarStructureError` at the marker's first read) |
+| `WindowKeyDuplicate` (drip, `upsert` table) | refuses on any bundle | refuses on an unmarked bundle; on a marked bundle, `window-key-duplicate` notice and that window delivers the table as a snapshot |
 | Every other refusal | — | unchanged |
 
 ---
@@ -1305,12 +1486,31 @@ No parse-time rule changes, and no config key is added. Business rules:
     per-kind tie detection.**
     - The plan's principle is "working before fast"; detection adds a second fold
       path to test on every consumer.
-    - The real-emit check measures the source and streaming peaks against the
-      4 GiB bound and today's published figures.
-    - Would change the call: a measured peak over 4 GiB, or more than 10% above
-      today's figure, on a published world. The named remedy is to compose the
+    - **Growth with the tape.** No rule adds a stage larger than the carry, which
+      every event and version output already runs over the kind's `history`:
+      - the tie rank is a window over the same `history` rows the carry reads;
+      - the reconciliation's as-of at `slice_at` is one value per (records row,
+        tracked property), no more than the carry's input, since the creation seed
+        writes at least one `history` row per pair (C13);
+      - the translated-site joins and the per-`record_id` deduplication read the
+        target kinds' identity columns, a records-sized relation.
+
+      So a peak may grow by a constant factor of the carry stage, never by a new
+      term in the tape's length. The tie rank is a second sort of that input, and
+      it is the one figure to measure.
+    - **The trigger** (revised by the review). Sprint 4 measures, once each under
+      `gate --exclusive` on security-logs, every published export whose plan
+      composes the carry: source, streaming, and dimensional with an SCD-2
+      dimension or a `history_interval` fact. Each figure is compared with the same
+      export's figure at the tree this design starts from, measured in the same
+      session when none is recorded. The real-emit check repeats the comparison on
+      the final tree.
+    - Would change the call: a measured peak over 4 GiB, or more than 10% above the
+      starting figure, for any of those exports. The named remedy is to compose the
       ranking only for kinds whose `history` has a tie (one count per kind, the
-      copy-rank detection precedent).
+      copy-rank detection precedent). The same remedy, a one-row repeat count per
+      kind, applies to the per-`record_id` deduplication if its stage is the one
+      that grew.
 
 13. **The source log renders every fold update, including an empty one as
     `changes = {}`.**
@@ -1328,9 +1528,20 @@ No parse-time rule changes, and no config key is added. Business rules:
       tie rule). Sprint 5 removes the fill entirely under the tape's-end rule.
     - Lost: waiting for sprint 5. The brief schedules the crash first.
     - Lost: making the copies unique by `copy_rank` in every join. Copies agree on
-      every column a join reads, so deduplication loses nothing.
-    - Would change the call: a corrupter that rewrites reference or identity
-      columns of one copy.
+      every reference column and on `record_index`, so a hop read once per
+      `record_id` loses nothing. Where copies can differ (`presentation_id`, a
+      lookup's terminal value), the least is taken, the rule every translated
+      site already follows.
+    - **DISAGREEMENT (review): the membership edge is one row per
+      `(owner, join_index)`, not per distinct `(owner, member)`.** The designer's
+      DISTINCT also collapsed the rows of a conformant emit where an owner holds
+      one member twice (a rejoin, identical elements). That changes clean output,
+      which contradicts Claim 1, and it settles an author's `where` question the
+      design was not asked about. The membership row key drops exactly what
+      `duplicate_rows` adds. The clean fan-out is listed for control as a
+      pre-existing finding.
+    - Would change the call: a corrupter that rewrites reference columns or
+      `record_index` of one copy.
 
 15. **Orphan keys live in the run's `forge_corruption` entry in `base.json`, and
     `defects.json` names each defect's key in a new field, so the manifest moves to
@@ -1352,6 +1563,12 @@ No parse-time rule changes, and no config key is added. Business rules:
     - The presentation mint covers `VARCHAR` and integer types only. Those types have
       an absent-by-construction value tied to *n*; for any other scalar type a mint
       would be an arbitrary invented value.
+    - Review: agreed. `delete_rows` leaves a deleted record's `history` rows, so an
+      anti-join of `history` against records finds every deleted id too. The
+      marker adds only the old index and presentation key, and inbound
+      `ref_index__` cells already carry the index wherever a reference names the
+      record. The member reveals nothing a student hunting defects could not find
+      in the data.
     - Would change the call: a contract field for forge-local data, or an owner
       ruling that the bundle must not reveal orphan ids.
 
@@ -1370,6 +1587,87 @@ No parse-time rule changes, and no config key is added. Business rules:
     - Ties before authority: both rewrite the fold, and ties change only ordering
       while authority adds an event class and changes snapshots.
     - Lost: one sprint for both fold changes. That is too large to gate well.
+    - Review: the drip's key fallback (Decision 20) lands in sprint 1, because
+      duplicated records already trip `WindowKeyDuplicate` today; sprints 4 and 5
+      rely on it for zero-length and closing versions.
+
+Decisions 18–23 were taken in review round 1.
+
+18. **DISAGREEMENT: tier-1 playback publishes no `tie_ordinal`.** The designer added
+    a `tie_ordinal` field to the tier-1 event row.
+    - Lost: the field. `PlaybackEvent` has no `event_class` field to place it
+      after. `seq` already orders sub-events, the same reasoning that kept the
+      field out of streaming. And a new field changes every clean tier-1 play,
+      which contradicts Claim 1 and changes what loom and the mixer read, beyond
+      the Problem.
+    - Ties stay visible: two events of one op for one records row at one
+      instant, with consecutive `seq`.
+    - Would change the call: a tier-1 consumer that must tell sub-events apart
+      without `seq`.
+
+19. **A tie's sub-event count *k* is taken over the change scope; the last sub-event
+    carries every projected property's winner.** The designer took *k* over the
+    projection ∪ change scope.
+    - Lost: projection ∪ change scope. It makes the event set depend on the
+      projection, which breaks the shipped two-scope contract: "the projection
+      never widens or narrows the event set". A stream projecting one more tied
+      property would gain events. Any future count fold that narrows the
+      projection would then disagree with the play it counts.
+    - Lost: dropping a projected-only property's extra tied rows silently at the
+      last sub-event. Holding row *min(k, n)* would leave the last sub-event
+      disagreeing with the snapshot. Carrying the winner keeps the algebra.
+    - Would change the call: a change-scope contract that lets the projection add
+      events.
+
+20. **Drips over a corrupted bundle: on a marked bundle, a window that repeats an
+    `upsert` table's key delivers that table as a snapshot, with a
+    `window-key-duplicate` notice.**
+    - Lost: keeping the refusal. Today it already refuses a drip of a bundle with
+      a duplicated record; this design's zero-length and closing versions would
+      make it refuse a drip of any tied bundle, which works today. That contradicts
+      the corrupted-bundle posture.
+    - Lost: key-closing the delta (deliver every row sharing a delta key). It is
+      correct but adds delta machinery for corrupted bundles only. A replace
+      reconciles by construction, using a write path the writer already has.
+    - Lost: a notice on unmarked bundles too. A repeated key on a clean emit is a
+      config error (a rendered key colliding), and the refusal names its remedy.
+    - Would change the call: a drip of a corrupted published world whose
+      per-window replace is too slow to use; key-closing is the named
+      alternative.
+
+21. **A marker entry without `orphan_keys` recorded none.**
+    - Lost: refusing it as malformed. That would make every bundle a forge before
+      this design marked unexportable, an ability forge has today.
+    - Its orphans render by steps 4–5 and draw `reference-unrenderable`, whose
+      remedy names the fix. Every run this design ships writes the member, so no
+      new bundle reaches this case.
+    - Would change the call: an owner ruling that pre-design marked bundles must
+      be re-corrupted.
+
+22. **A chained run mints a fresh dangle *n*; within one run every dangle toward a
+    kind shares one.** The mint's absence domain gains every orphan id and key
+    recorded for the kind.
+    - Lost: reusing `__dangling__0` across runs, as today. It is harmless only
+      while both runs mint identical keys. A run that deleted a record holding
+      the minted presentation key would give two orphans one key, and a grader
+      could not tell the runs' dangles apart by key.
+    - Lost: a fresh *n* per operation within one run. It changes today's
+      corrupted output for configs with two dangle operations toward one kind,
+      with no gain the locators do not already give.
+    - Would change the call: a corrupter that must tell one run's dangle
+      operations apart by key.
+
+23. **The SCD-2 closing version is per records row and compares with the as-of
+    values at `slice_at`, not with "the last version".**
+    - Lost: per `record_id`. A conflicting duplicate can differ on a tracked cell,
+      and the dimension already carries each copy's versions. A per-record rule
+      would have to pick one copy's cells.
+    - Lost: comparing with the last version. Once a post-slice `history` row
+      exists, the last version starts after `slice_at`, and closing it at
+      `slice_at` would give a negative interval. The as-of comparison is the one
+      row-state-events uses, so a version output and an event output reconcile the
+      same rows.
+    - Would change the call: an SCD-2 dimension that collapses copies.
 
 ### Control rulings (2026-12-11)
 
@@ -1406,38 +1704,42 @@ synthetic run of the same commands. It must show:
    and its `defects.json` per world. The world's packed `corrupt.yaml` runs too.
 2. **Export the corrupted bundle in every mode** with the world's example configs:
    source, dimensional, base (tape's end and one `slice_at` before it, chosen
-   between two declared `history` defects) and streaming (JSONL). A checker, first
-   proven on the fixture with a mutant killed, asserts for every declared defect the
-   visible form its class has in the visibility table. For every `deleted_row` and
-   `dangling_reference` defect, the checker asserts that every integer- or
-   presentation-surface column referencing the orphan carries exactly the defect's
-   `orphan_key`. Each (defect, mode) pair is either found or listed against a scope
+   between two declared `history` defects), streaming (JSONL), and a whole-tape
+   tier-1 play through the library (the probe's `playback_probe.py` shape). A
+   checker, first proven on the fixture with a mutant killed, asserts for every
+   declared defect the visible form its class has in the visibility table. For every
+   `orphan_key`-carrying defect, it asserts that every integer- or
+   presentation-surface column referencing the orphan carries exactly that key. On
+   the tier-1 play it asserts that replay to the end differs from
+   `snapshot(slice_at)` only where the manifest declares one of the algebra's
+   conditions. Each (defect, mode) pair is either found or listed against a scope
    limit. The run also counts `reference-unrenderable` notices, which are expected
    only for a member kind nulled over several targets.
-3. **Export the clean world** in the same modes and assert:
-   - zero `r` events;
-   - no `tie_ordinal` above 1 in a tier-1 dump;
-   - no empty `update` in the source log;
-   - no `reference-unrenderable` notice;
-   - no closing SCD-2 version;
-   - an empty `Sidecar.orphan_keys`.
+3. **Export the clean world** in the same modes and assert every rule-4 absence of
+   § What `defects.json` promises a grader, and an empty `Sidecar.orphan_keys`.
 4. **Determinism.** A second run of every export is byte-identical, notices
    included.
 5. **Peaks.** Every export's peak RSS is under 4 GiB at the default thread cap, with
    `cat /sys/kernel/mm/transparent_hugepage/enabled` recorded beside each figure.
-   Source and streaming peaks are compared with today's published figures for
-   Decision 12's trigger.
+   The carry-composing exports are compared with their starting figures for
+   Decision 12's trigger (first measured in sprint 4).
+
+A pre-existing fan-out is not this design's to fix: a dimensional `via: membership`
+FK multiplies a fact row where an owner holds one member in several rows on a clean
+emit. It is reported to control, and the check does not count it as a defect.
 
 ## Proposed sprint cut
 
-| Sprint | Scope | Shared surfaces → gate |
-|---|---|---|
-| **1. `duplicate_rows`** (S) | Base's series-less fill reads one value per record (the crash). Dimensional's reference-path, lookup and membership-edge relations are one row per anchor; a lookup over disagreeing target copies takes the least value. Fixtures: a duplicated anchor, a duplicated target (exact and conflicting), a duplicated binding, base at the tape's end | derivations → full `gate make check` |
-| **2. Orphan keys** (S–M) | `delete_rows` and `dangle_reference` record orphan keys (the presentation mint and its absence condition on *n*); the base-emit writer's `orphan_keys`; `defects.json` version 3 (`orphan_key`, schema regenerated); the chained-run rules (id universe, high-water mark, conflict refusal); `Sidecar.orphan_keys` in the reader. Fixtures: a delete and a dangle toward a kind with and without `presentation_id`, a chained run, a conflicting marker | reader, corrupters → full `gate make check` |
-| **3. Unresolved references** (M) | The shared edge render (cell sites; the translated order through the orphan key; unrenderable) in source (state, junction, log; raw-value omission and diff), base (`<p>_key` from the cell at the tape's end), dimensional (raw FK, population closure unchanged), streaming (the shared rule), tier-2 shapes. The `reference-unrenderable` notice. The elected-key guard as a notice on marked bundles | election, every exporter → full `gate make check` |
-| **4. Same-instant ties** (M) | Tie order and `probe_tie_column` in the carry; `tie_ordinal` in row-state-events and versioned-intervals; the log's ordering and empty `update`; streaming and playback ordering; zero-length versions | derivations → full `gate make check` |
-| **5. Tape's-end authority** (M–L) | Records-cell snapshots past `slice_at` (state-at, truncated presenter, base, source state, playback `snapshot`); removal of base's series-less fill; `reconcile` in row-state-events (streaming live rows, tier-1 every row) and versioned-intervals (SCD-2); the `r` op in whole-tape plays; the algebra's new condition; incremental agreement | derivations, playback → full `gate make check` |
-| **Real-emit check, then fold** | § Evidence, on the final tree of sprint 5 | `gate --exclusive`, one run each |
+| Sprint | Scope | Claims | Shared surfaces → gate |
+|---|---|---|---|
+| **1. `duplicate_rows`** (S) | Base's series-less fill reads one value per record (the crash). Dimensional's reference-path and lookup relations are one row per anchor `record_id`, the membership edge one per `(owner, join_index)`; a lookup over disagreeing target copies takes the least value. The drip's marked-bundle key fallback (`window-key-duplicate`). Fixtures: a duplicated anchor, a duplicated target (exact and conflicting), a duplicated membership row beside a clean rejoin (unchanged), base at the tape's end, a drip of an `upsert` table over a duplicated record | 1, 20, 21, 24, 26 | derivations, incremental → full `gate make check` |
+| **2. Orphan keys** (S–M) | `delete_rows` and `dangle_reference` record orphan keys (a deleted copy with a surviving sibling records none; the mint's absence domain); the base-emit writer's `orphan_keys`; `defects.json` version 3 (`orphan_key`, schema regenerated); the chained-run rules (id universe, high-water mark, fresh *n*, conflict refusal); `Sidecar.orphan_keys` in the reader (an entry without the member recorded none). Fixtures: a delete and a dangle toward a kind with and without `presentation_id`, a deleted copy, a chained run, a conflicting marker | 1, 7 | reader, corrupters → full `gate make check` |
+| **3. Unresolved references** (M) | The shared edge render (cell sites; the translated order through the orphan key; unrenderable) in source (state, junction, log; raw-value omission and diff), base (`<p>_key` from the cell at the tape's end), dimensional (raw FK via `resolved` / `resolved_exists`, population closure unchanged), streaming (the shared rule, text columns), tier-2 shapes; the truncated presenter's `ref_index__` re-derivation. The `reference-unrenderable` notice. The elected-key guard as a notice on marked bundles | 1, 2, 4–6, 8–11, 25 | election, derivations, every exporter → full `gate make check` |
+| **4. Same-instant ties** (M) | Tie order and `probe_tie_column` in the carry (*k* over the change scope); `tie_ordinal` in row-state-events and versioned-intervals; the log's ordering and empty `update`; streaming and playback ordering; zero-length versions. Decision 12's peak measurement on security-logs (`gate --exclusive`, once per export) | 1–3, 12–14 | derivations → full `gate make check` |
+| **5. Tape's-end authority** (M–L) | Records-cell snapshots past `slice_at` (state-at, truncated presenter, base, source state, playback `snapshot`); removal of base's series-less fill; `reconcile` in row-state-events (streaming live rows, tier-1 every row; the copy order at `r`) and versioned-intervals (SCD-2, per records row); the `r` op in whole-tape plays; the algebra's new condition; incremental agreement | 1, 2, 15–19, 26 | derivations, playback → full `gate make check` |
+| **Real-emit check, then fold** | § Evidence, on the final tree of sprint 5 | 23 | `gate --exclusive`, one run each |
+
+Claim 22 holds in every sprint for that sprint's claims.
 
 ---
 
@@ -1446,10 +1748,12 @@ synthetic run of the same commands. It must show:
 1. On a conformant emit, every mode's output, notice sequence and exit status are
    byte-identical before and after this design. That covers source, dimensional,
    base (every horizon), streaming (both formats), the incremental driver, and
-   playback tiers 1 and 2.
+   playback tiers 1 and 2 (`PlaybackEvent` unchanged). A clean emit's
+   `via: membership` fan-out over an owner holding one member in several rows is
+   unchanged.
 2. On a conformant emit no reconciliation `r` event and no closing SCD-2 version is
-   produced. Every fold row has `tie_ordinal` 1. No `reference-unrenderable` notice
-   fires.
+   produced. Every fold row has `tie_ordinal` 1. No `reference-unrenderable` or
+   `window-key-duplicate` notice fires.
 3. On a conformant emit, no update in the source event log has an empty diff, so
    removing suppression changes no output.
 4. A `dangle_reference` on a records reference renders, at the tape's end, the
@@ -1467,11 +1771,13 @@ synthetic run of the same commands. It must show:
    integer `presentation_id`, at every cell and translated site. Under `record_id`
    it renders the sentinel.
 7. After every corrupt run, each `ref_index__` cell that names an orphan equals the
-   orphan's recorded `record_index`. Every records `deleted_row` and
-   `dangling_reference` defect in `defects.json` (version 3) carries the
-   `orphan_key` that `base.json`'s `forge_corruption` entry records. A chained run
-   neither resurrects an earlier orphan id nor reuses an earlier orphan index, and
-   refuses a marker with conflicting keys.
+   orphan's recorded `record_index`. Every `dangling_reference` defect, and every
+   records `deleted_row` defect whose `record_id` names no row after the run, carries
+   the `orphan_key` that `base.json`'s `forge_corruption` entry records in
+   `defects.json` (version 3). A deleted copy whose sibling survives carries none. A
+   chained run neither resurrects an earlier orphan id nor reuses an earlier orphan
+   index, mints a fresh dangle sentinel, and refuses a marker with conflicting keys.
+   A marker entry without `orphan_keys` reads as recording none.
 8. At a translated site whose id has no key at the horizon, at the tape's end or
    among the orphan keys, the id renders verbatim in a `VARCHAR` column. In a
    non-`VARCHAR` column it renders NULL and draws exactly one
@@ -1491,7 +1797,9 @@ synthetic run of the same commands. It must show:
 12. A `tick_collision` yields, for the record, one event per tied state at that
     instant: two source `update` rows, two streaming `u`, two tier-1 `u`, and one
     zero-length SCD-2 / `history_interval` version. The last sub-event's
-    after-image equals `snapshot` at that instant.
+    after-image equals `snapshot` at that instant. The number of events depends on
+    the change scope only: adding a tied property to a stream's projection alone
+    adds no event.
 13. An exact duplicate `history` row yields a second event at its instant. In the
     source log that event is an `update` with `changes = {}` and its own `id`.
 14. Tie sub-events are ordered by the tie order (NULLs first, values descending, the
@@ -1504,16 +1812,21 @@ synthetic run of the same commands. It must show:
 16. A records row whose tape's-end cells disagree with its as-of state at `slice_at`
     yields exactly one `r` at `slice_at` (`event_class` 3) in tier-1 playback. It
     yields one in streaming too, unless the stream delivered the row's `d`. Its
-    after-image is the row's cells, and it holds an ordinary `seq` position.
+    after-image is the row's cells, and it holds an ordinary `seq` position. Two
+    copies of one record whose tracked cells differ get their `r` events in one
+    fixed order on every run.
 17. A dimensional SCD-2 dimension shows a closing version from `slice_at` for every
-    record whose cells disagree with its last version. A `history_interval` fact
+    records row whose cells disagree with its as-of values at `slice_at` on the
+    dimension's tracked columns, each copy of a duplicated record separately; after
+    a post-slice `history` row it closes at that row. A `history_interval` fact
     does not.
 18. The playback consistency algebra holds on a corrupted tape carrying every
     records-cell, `history`, phantom and tie defect. It fails only where the
     manifest declares an inverted interval, a duplicated row, or a `history` row
     past `slice_at`.
-19. A drip of a corrupted bundle equals its one-shot export in base and source,
-    notices included, with the closing `r` in the window containing `slice_at`.
+19. A drip of a corrupted bundle equals its one-shot export in source, base and
+    dimensional. Only a window whose end horizon passes `slice_at` reads tracked
+    records cells or carries an SCD-2 closing version.
 20. Base exports a bundle carrying a duplicated records row at the tape's end
     without error, one output row per records row. Sprint 1 achieves this in the
     minimal form; sprint 5 keeps it with the fill removed.
@@ -1521,12 +1834,24 @@ synthetic run of the same commands. It must show:
     exactly one extra row in that anchor's records-grain tables. A duplicated target
     record adds no row to any table that references it. A lookup over its
     disagreeing copies renders the least value.
-22. Every behavior in Claims 4–21 is proven on a synthetic fixture emit, each test
-    killing a mutant that restores today's behavior.
+22. Every behavior in Claims 4–21 and 24–26 is proven on a synthetic fixture emit,
+    each test killing a mutant that restores today's behavior.
 23. The real-emit check on nhs and security-logs (§ Evidence):
     - finds every declared defect of the every-operation run in each mode cell of
       the visibility table not marked as a scope limit;
     - finds every orphaned reference rendering exactly its defect's `orphan_key`;
     - shows clean exports free of every Claim-2 artifact;
     - repeats byte-identically;
-    - peaks under 4 GiB at the default thread cap, with THP recorded.
+    - peaks under 4 GiB at the default thread cap, with THP recorded, and within
+      Decision 12's bound of its starting figure.
+24. A drip of a marked bundle whose window repeats an `upsert` table's key (a
+    duplicated record, a zero-length or closing version) delivers that table as a
+    snapshot with one `window-key-duplicate` notice, and the drip's final state equals
+    the one-shot export. On an unmarked bundle it still refuses with
+    `WindowKeyDuplicate`.
+25. At a horizon before `slice_at`, the truncated presenter's `ref_index__` and every
+    horizoned translated site render an orphan's recorded key and a later record's
+    own key, so a dimensional fact row carries the same foreign key in every drip
+    window as in the one-shot export.
+26. A dimensional `via: membership` FK over a bundle carrying a duplicated membership
+    row has one fact row per membership row key, as on the clean bundle.
