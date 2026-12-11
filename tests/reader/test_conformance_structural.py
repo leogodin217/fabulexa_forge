@@ -11,11 +11,14 @@ fixture, built into `tmp_path`; the pure column-list helpers
 from __future__ import annotations
 
 import copy
+import json
 from functools import partial
 from typing import TYPE_CHECKING
 
+import duckdb
 import pytest
 from _support.branches import SURGE_BRANCH
+from _support.capacity_origin_worlds import write_gated_world, write_rate_per_world
 from _support.sidecar_builder import Defect
 
 from fabulexa_forge.reader import (
@@ -40,6 +43,7 @@ from ._spanning_variants import (
     _append_column,
     _column,
     _database_defect,
+    _drop_column_defect,
     _drop_table,
     _execute,
     _set_column,
@@ -48,10 +52,8 @@ from ._spanning_variants import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping, Sequence
+    from collections.abc import Callable, Mapping, Sequence
     from pathlib import Path
-
-    import duckdb
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -799,6 +801,128 @@ class TestC12:
         _assert_variant(
             base_fixtures[name], _by_name(name), "C12", _C12_MESSAGE_PARTS[name]
         )
+
+
+_SERVERS = "records__server"
+_OPEN = "prop__capacity__open"
+
+_OPEN_DROPPED = _local(
+    _drop_column_defect("c12_open_column_dropped", _SERVERS, _OPEN),
+    "a gated type's records table without prop__capacity__open (its history "
+    "series now names no column, so C11 fails with C12)",
+    "C11",
+    "C12",
+)
+_OPEN_ON_UNGATED = _local(
+    _add_column_defect(
+        "c12_open_column_on_ungated",
+        "records__desk",
+        _OPEN,
+        "BOOLEAN",
+        {
+            "engine_written": "capacity",
+            "history_tracked": False,
+            "temporal_class": "slice_only",
+        },
+    ),
+    "an ungated unit-capacity type carrying prop__capacity__open",
+    "C12",
+)
+_OPEN_ENGINE_WRITTEN = _local(
+    _sidecar_defect(
+        "c12_open_column_engine_written",
+        partial(
+            _set_column,
+            table=_SERVERS,
+            column=_OPEN,
+            members={"engine_written": "booking_supply"},
+        ),
+    ),
+    "prop__capacity__open carrying an engine_written other than 'capacity'",
+    "C12",
+)
+
+
+def _write_world_variant(
+    tmp_path: Path, write_world: Callable[[Path], None], defect: Defect | None
+) -> Path:
+    """Write a `capacity_origin_worlds` world into tmp_path, then apply
+    `defect` to its written `base.json` and `run.duckdb`.
+
+    Returns:
+        The emit directory.
+    """
+    dest = tmp_path / write_world.__name__
+    dest.mkdir()
+    write_world(dest)
+    if defect is None:
+        return dest
+    if defect.sidecar is not None:
+        sidecar_path = dest / "base.json"
+        sidecar = json.loads(sidecar_path.read_text(encoding="utf-8"))
+        sidecar_path.write_text(
+            json.dumps(defect.sidecar(sidecar), sort_keys=True), encoding="utf-8"
+        )
+    if defect.database is not None:
+        conn = duckdb.connect(str(dest / "run.duckdb"))
+        try:
+            defect.database(conn)
+        finally:
+            conn.close()
+    return dest
+
+
+class TestC12CapacityAndOrigins:
+    """C12 over the gated-capacity and `rate_per` worlds: prop__capacity__open
+    is expected exactly on a gated unit-capacity type, by presence and value."""
+
+    @pytest.mark.parametrize("write_world", [write_gated_world, write_rate_per_world])
+    def test_world_passes(
+        self, tmp_path: Path, write_world: Callable[[Path], None]
+    ) -> None:
+        """The gated world (a gated and an ungated unit-capacity type) and the
+        rate_per world pass C12 with no message."""
+        result = _check(_write_world_variant(tmp_path, write_world, None), "C12")
+        assert (result.passed, result.messages) == (True, ())
+
+    @pytest.mark.parametrize(
+        ("variant", "parts"),
+        [
+            pytest.param(
+                _OPEN_DROPPED,
+                (
+                    "type 'server' table 'records__server'",
+                    "lacks column 'prop__capacity__open'",
+                    "'capacity'",
+                ),
+                id="dropped",
+            ),
+            pytest.param(
+                _OPEN_ON_UNGATED,
+                (
+                    "type 'desk' table 'records__desk' column 'prop__capacity__open'",
+                    "no engine-written column of the type",
+                ),
+                id="on_ungated",
+            ),
+            pytest.param(
+                _OPEN_ENGINE_WRITTEN,
+                (
+                    "type 'server' table 'records__server' column "
+                    "'prop__capacity__open'",
+                    "expected 'capacity'",
+                ),
+                id="engine_written",
+            ),
+        ],
+    )
+    def test_gated_world_variant_fails_naming_the_column(
+        self, tmp_path: Path, variant: SpanningVariant, parts: Sequence[str]
+    ) -> None:
+        """Each variant of the gated world fails exactly its declared checks,
+        C12's message naming the type, table and prop__capacity__open."""
+        dest = _write_world_variant(tmp_path, write_gated_world, variant.defect)
+        _assert_variant(dest, variant, "C12", parts)
 
 
 # ---------------------------------------------------------------------------

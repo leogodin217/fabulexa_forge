@@ -138,12 +138,15 @@ class OriginEntry:
     Attributes:
         origin_id: The entry's id — the value of the `origin` column on its rows.
             Opaque: never parsed.
-        form: Declared form, verbatim ("listed", "generated", "arrives", "made_by").
+        form: Declared form, verbatim ("listed", "generated", "arrives",
+            "made_by", "rate_per").
         position: The entry's index in the type's origin list; parent-link columns
             follow ascending `position`.
         name: The stream's or named generated entry's name; None otherwise.
-        parent: The parent type name on a made_by entry; None otherwise.
-        link: The link property a made_by entry fills; None otherwise.
+        parent: The parent type name on a made_by or rate_per entry; None
+            otherwise.
+        link: The link property a made_by or rate_per entry fills; None
+            otherwise.
         step: The creating step (`<lifecycle>.<state>.<step>`) on a made_by
             entry; None otherwise.
         copies: Property name -> source as the author wrote it; empty when the
@@ -167,12 +170,15 @@ class QueueSpec:
     Attributes:
         discipline: Declared discipline ("fifo", "priority", "preempt").
         on_full: Declared full-queue behaviour ("queue", "reject", "reroute", "retry").
-        shared_by: The type sharing this queue, or None.
+        shared_by: The properties whose values the rows sharing one queue have
+            alike, in declared order; None when the queue is not shared, or when
+            the member is present but not a list of strings (parses as absent,
+            C1 diagnoses it).
     """
 
     discipline: str
     on_full: str
-    shared_by: str | None
+    shared_by: tuple[str, ...] | None
 
 
 @dataclass(frozen=True)
@@ -182,10 +188,16 @@ class CapacitySpec:
     Attributes:
         form: "units" or "booking", verbatim.
         queue: The queue for form "units"; None for "booking".
+        gated: True exactly when the entry carries `open_when` as an object: the
+            type takes work only while a listed state of its gating lifecycle is
+            under way, and its records table carries prop__capacity__open.
+            A present but mis-typed `open_when` parses as absent (False).
+            `open_when`'s members and `on_close` are not parsed.
     """
 
     form: str
     queue: QueueSpec | None
+    gated: bool
 
 
 @dataclass(frozen=True)
@@ -425,6 +437,10 @@ def _parse_origin(origin_id: str, raw: Mapping[str, object], where: str) -> Orig
 def _parse_capacity(raw: Mapping[str, object], where: str) -> CapacitySpec | None:
     """Parse a type entry's `capacity` member: null, or an object at the floor.
 
+    `queue.shared_by` parses to a tuple when it is a list of strings; `gated` is
+    read from the presence of an `open_when` object. Neither is a floor member:
+    neither raises.
+
     Args:
         raw: The type entry.
         where: The registry and entry, for the message.
@@ -458,10 +474,12 @@ def _parse_capacity(raw: Mapping[str, object], where: str) -> CapacitySpec | Non
         queue = QueueSpec(
             discipline=_floor_str(raw_queue, "discipline", queue_where),
             on_full=_floor_str(raw_queue, "on_full", queue_where),
-            shared_by=_optional_str(raw_queue.get("shared_by")),
+            shared_by=_optional_str_tuple(raw_queue.get("shared_by")),
         )
     return CapacitySpec(
-        form=_floor_str(raw_capacity, "form", capacity_where), queue=queue
+        form=_floor_str(raw_capacity, "form", capacity_where),
+        queue=queue,
+        gated=isinstance(raw_capacity.get("open_when"), dict),
     )
 
 

@@ -171,6 +171,12 @@ _PS_CAPACITY_FORMS: dict[str, tuple[tuple[str, ...], str, tuple[str, ...]]] = {
     ),
 }
 
+# A gated unit-capacity type's open column, and the units-block column it
+# follows in schema order. The anchor sits only in the units block, so a gated
+# booking type expects no open column.
+_PS_CAPACITY_OPEN: str = "prop__capacity__open"
+_PS_CAPACITY_OPEN_AFTER: str = "prop__capacity__retiring"
+
 # The role collections of a type with lifecycles, in order (C12, C18).
 _PS_ROLE_COLLECTIONS: tuple[str, ...] = ("roles__bound", "roles__output")
 
@@ -1931,8 +1937,10 @@ def _c12_expected_engine_columns(
 ) -> dict[str, str]:
     """The engine-written columns a type's records table must carry.
 
-    Each lifecycle's state/run/entered columns; its capacity form's block; each
-    linked origin's prop__<link> and ref_index__<link>.
+    Each lifecycle's state/run/entered columns; its capacity form's block, plus
+    prop__capacity__open (engine_written "capacity") when the capacity is units
+    and gated; each linked origin's prop__<link> and ref_index__<link>,
+    whatever the origin's form (made_by or rate_per).
 
     Args:
         type_entry: The type.
@@ -1940,6 +1948,7 @@ def _c12_expected_engine_columns(
 
     Returns:
         Column name -> the engine_written value it must carry, in schema order.
+        C12 checks presence and value, not position.
     """
     expected: dict[str, str] = {}
     for lifecycle in type_entry.lifecycles:
@@ -1948,7 +1957,11 @@ def _c12_expected_engine_columns(
     capacity = _capacity_form(type_entry)
     if capacity is not None:
         block, written, _ = capacity
-        expected.update(dict.fromkeys(block, written))
+        gated = type_entry.capacity is not None and type_entry.capacity.gated
+        for column in block:
+            expected[column] = written
+            if gated and column == _PS_CAPACITY_OPEN_AFTER:
+                expected[_PS_CAPACITY_OPEN] = written
     for origin in origins:
         if origin.link is not None:
             expected[PROP_PREFIX + origin.link] = _PS_PARENT_LINK

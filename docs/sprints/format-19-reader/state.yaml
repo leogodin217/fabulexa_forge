@@ -2,7 +2,7 @@ sprint: format-19-reader
 parent_branch: revendor-19
 baseline_sha: 639c6e9042a93b3e1ef585cb2c95089d0d0910c8
 started: 2026-12-10
-current_phase: 2
+current_phase: 3
 capabilities:
   - reader: [version gate at the vendored contract, BranchEntry.forked_at (floor), QueueSpec.shared_by tuple, CapacitySpec.gated]
   - conformance: [C8 forked_at clauses, C12 prop__capacity__open by presence]
@@ -51,7 +51,7 @@ phases:
           - "tests/corrupters/test_base_writer.py"
           - "tests/_support/test_sidecar_builder.py"
   2:
-    status: pending
+    status: complete
     name: "Capacity and origins"
     demo: "docs/sprints/format-19-reader/demos/phase_2_capacity_and_origins.py"
     gate: "~/.claude/handoffs/control2/gate make check"

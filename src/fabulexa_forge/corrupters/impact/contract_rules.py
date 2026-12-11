@@ -78,6 +78,7 @@ _ENGINE_COLUMN_CONTRACT: dict[str, tuple[str, bool]] = {
     "prop__capacity__units": ("BIGINT", True),
     "prop__capacity__allocated": ("BIGINT", True),
     "prop__capacity__retiring": ("BOOLEAN", True),
+    "prop__capacity__open": ("BOOLEAN", True),
     "prop__capacity__queue": ("VARCHAR", True),
     "ref_index__capacity__queue": ("BIGINT", True),
     "prop__booking__slot_interval": ("BIGINT", True),
