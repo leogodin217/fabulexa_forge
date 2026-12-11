@@ -174,11 +174,12 @@ folding the `state-changes` stream as an upsert log keyed by the elected key
 T and every `end` (the full play when `end` is `None`). Byte equality holds
 over `[T + 1, end)`; the prefix is state-equivalent, not byte-equivalent,
 by design. The equivalence is
-**conditional** exactly as the seam's consistency algebra is: on a tape
-whose defect manifest declares family-C/E breakage there is no single
-consistent world-state, so seek and replay disagree exactly where the
-manifest says the data is broken — the manifest is the answer key, not a
-seam defect.
+**conditional** exactly as the seam's consistency algebra it is built on is
+([`playback.md`](playback.md) § One event-time line, inclusive T): an
+inverted interval the defect manifest declares (C10) breaks it on the rows
+the manifest names — the manifest is the answer key, not a seam defect —
+while history defects, which rewrite the one history seek and replay both
+read, do not.
 
 ### The render surface
 

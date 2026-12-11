@@ -114,10 +114,16 @@ matching `(record_id, join_index)` — the membership row's key, exact even when
 one owner holds two equal rows at once). A snapshot at T, a window ending at `T + 1`,
 and a stream advanced through T agree exactly, under every instance
 restriction (§ Snapshot). The algebra is **conditional**
-on temporal/interval integrity: on a tape whose defect manifest declares
-family-C or family-E breakage there is no single consistent world-state, so
-replay and snapshot disagree exactly where the manifest says the data is
-broken — the manifest is the answer key, not a seam defect. It is conditional
+on interval integrity (C10): on a tape whose defect manifest declares an
+inverted interval (`distort_intervals` `left_before_join`, impact `C10`), the
+leave replays before its join, so replay and snapshot disagree on exactly the
+membership rows the manifest names — the manifest is the answer key, not a
+seam defect. History defects do not break it: `drop_events`, `freeze_series`
+and `shift_sim_time` rewrite the one `history` both surfaces read, so replay
+and snapshot agree on the corrupted world, and the manifest names how that
+history departs from the world it was cut from (C6, C11, C13); `gap` and
+`overlap` intervals (impact `none`) leave it holding too. Both halves are
+tested (`tests/playback/test_corrupted_tape_consistency.py`). It is conditional
 in the same way on a duplicated record: ⊕ keys record state on `record_id`, so
 a kind that repeats a `record_id` has no single state per key, and a
 `duplicate_rows` copy of a membership row repeats its `(record_id,
