@@ -17,7 +17,7 @@
   "properties": {
     "base_format_version": {
       "type": "integer",
-      "const": 15
+      "const": 19
     },
     "surface": {
       "type": "string",
@@ -111,6 +111,7 @@
       "required": [
         "fork_path",
         "parent",
+        "forked_at",
         "slice_at",
         "replication"
       ],
@@ -127,6 +128,14 @@
           ],
           "description": "@-joined fork path of the parent branch, or null for a root (single-segment) branch."
         },
+        "forked_at": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "sim_time at which this branch forked from its parent: the instant it starts at, which for a decision-anchored branch is the capture it was forked from. null exactly for a root branch (parent null). Never later than slice_at.",
+          "minimum": 0
+        },
         "slice_at": {
           "type": "integer",
           "description": "sim_time of the slice emitted for this branch.",
@@ -136,6 +145,34 @@
           "type": "string",
           "description": "The branch's effective replication label: its own, or its nearest labelled ancestor's. Empty string for the empty label, which the trunk always has. Two branches with the same value are paired; different values are independent samples from the instant the differing label took effect.",
           "pattern": "^[A-Za-z0-9_-]*$"
+        },
+        "origins": {
+          "type": "object",
+          "minProperties": 1,
+          "propertyNames": {
+            "pattern": "^[a-z][a-z0-9]*(_[a-z0-9]+)*$"
+          },
+          "additionalProperties": {
+            "type": "object",
+            "minProperties": 1,
+            "additionalProperties": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "while",
+                "scale_by"
+              ],
+              "properties": {
+                "while": {
+                  "$ref": "#/$defs/origin_entry/properties/while"
+                },
+                "scale_by": {
+                  "$ref": "#/$defs/origin_entry/properties/scale_by"
+                }
+              }
+            }
+          },
+          "description": "This branch's own while and scale_by of each rate_per origin entry whose values on this branch differ from the scenario's: {<type>: {<origin id>: {while, scale_by}}}. Never present in a published emit: the values are written into the origin entry under types[T].origins, which then holds the values this branch ran with."
         }
       }
     },
@@ -169,7 +206,7 @@
         "minProperties": 1,
         "additionalProperties": {
           "type": "string",
-          "description": "Id portion of the record id minted for this (kind, label).",
+          "description": "Id portion of the record id of this (kind, label): an opaque digest fixed at run initialization, before the record exists; not an ordinal.",
           "minLength": 1
         }
       },
@@ -460,7 +497,7 @@
         },
         "history_tracked": {
           "type": "boolean",
-          "description": "SCD class for records-category prop__<name> columns. true = type-2 (priors recoverable from the history table); false = type-1 (current value only). Present on every records-category prop__<name> column of a base_format_version: 15 emit, and on presentation-property columns. Omitted on structural, provenance, fixed-table, membership, and presentation_id columns."
+          "description": "SCD class for records-category prop__<name> columns. true = type-2 (priors recoverable from the history table); false = type-1 (current value only). Present on every records-category prop__<name> column of a base_format_version: 17 emit, and on presentation-property columns. Omitted on structural, provenance, fixed-table, membership, and presentation_id columns."
         },
         "temporal_class": {
           "type": "string",
@@ -901,7 +938,8 @@
             "listed",
             "generated",
             "arrives",
-            "made_by"
+            "made_by",
+            "rate_per"
           ],
           "description": "How the entry's rows come to exist; also the first part of their origin value."
         },
@@ -919,6 +957,27 @@
           "type": "string",
           "description": "<lifecycle>.<state>.<step>, by current names. made_by only."
         },
+        "while": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9]*(_[a-z0-9]+)*\\.[a-z][a-z0-9]*(_[a-z0-9]+)*$"
+          },
+          "description": "The parent's states in which each parent's chain runs, <lifecycle>.<state>; null when the parent type has no lifecycle. rate_per only."
+        },
+        "scale_by": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9]*(_[a-z0-9]+)*$"
+          },
+          "description": "Parent properties whose product scales each parent's rate; empty when none. rate_per only."
+        },
         "copies": {
           "type": "object",
           "additionalProperties": {
@@ -935,7 +994,7 @@
         "name": {
           "type": "string",
           "pattern": "^[a-z][a-z0-9]*(_[a-z0-9]+)*$",
-          "description": "The stream's name (arrives) or a named generated entry's name. The origin id is built from the key and is never parsed."
+          "description": "The stream's name (arrives, rate_per) or a named generated entry's name. The origin id is built from the key and is never parsed."
         }
       },
       "allOf": [
@@ -943,7 +1002,10 @@
           "if": {
             "properties": {
               "form": {
-                "const": "made_by"
+                "enum": [
+                  "made_by",
+                  "rate_per"
+                ]
               }
             }
           },
@@ -995,7 +1057,10 @@
           "if": {
             "properties": {
               "form": {
-                "const": "arrives"
+                "enum": [
+                  "arrives",
+                  "rate_per"
+                ]
               }
             }
           },
@@ -1042,6 +1107,40 @@
               ]
             }
           }
+        },
+        {
+          "if": {
+            "properties": {
+              "form": {
+                "const": "rate_per"
+              }
+            },
+            "required": [
+              "form"
+            ]
+          },
+          "then": {
+            "required": [
+              "while",
+              "scale_by"
+            ]
+          },
+          "else": {
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "while"
+                  ]
+                },
+                {
+                  "required": [
+                    "scale_by"
+                  ]
+                }
+              ]
+            }
+          }
         }
       ]
     },
@@ -1074,8 +1173,13 @@
               ]
             },
             "shared_by": {
-              "type": "string",
-              "pattern": "^[a-z][a-z0-9]*(_[a-z0-9]+)*$"
+              "type": "array",
+              "minItems": 1,
+              "uniqueItems": true,
+              "items": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9]*(_[a-z0-9]+)*$"
+              }
             },
             "on_full": {
               "enum": [
@@ -1083,6 +1187,51 @@
                 "reject",
                 "reroute",
                 "retry"
+              ]
+            }
+          }
+        },
+        "open_when": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "lifecycle",
+            "states"
+          ],
+          "properties": {
+            "lifecycle": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9]*(_[a-z0-9]+)*$"
+            },
+            "states": {
+              "type": "array",
+              "minItems": 1,
+              "uniqueItems": true,
+              "items": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9]*(_[a-z0-9]+)*$"
+              }
+            }
+          }
+        },
+        "on_close": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "in_hand",
+            "waiting"
+          ],
+          "properties": {
+            "in_hand": {
+              "enum": [
+                "finish",
+                "evict"
+              ]
+            },
+            "waiting": {
+              "enum": [
+                "stay",
+                "leave"
               ]
             }
           }
@@ -1098,12 +1247,34 @@
       "then": {
         "required": [
           "queue"
-        ]
+        ],
+        "dependentRequired": {
+          "open_when": [
+            "on_close"
+          ],
+          "on_close": [
+            "open_when"
+          ]
+        }
       },
       "else": {
         "not": {
-          "required": [
-            "queue"
+          "anyOf": [
+            {
+              "required": [
+                "queue"
+              ]
+            },
+            {
+              "required": [
+                "open_when"
+              ]
+            },
+            {
+              "required": [
+                "on_close"
+              ]
+            }
           ]
         }
       }
