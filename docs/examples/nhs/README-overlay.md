@@ -132,6 +132,7 @@ Every derivation names only tables and columns in this export. An
    them full, and none is ever over (see the bed checks below).
 
    ```sql
+   -- on the dimensional.yaml export
    SELECT w.ward_id, d.date,
           count(s.ward_id) AS occupied, w.total_beds,
           round(100.0 * count(s.ward_id) / w.total_beds, 1) AS occupancy_pct
@@ -250,6 +251,7 @@ ends; at an instant where one patient leaves and another arrives, the leaver
 is counted out first.
 
 ```sql
+-- on the dimensional.yaml export
 -- expect: no rows
 WITH edges AS (
     SELECT ward_id, assigned_at AS instant, 1 AS delta FROM fact_ward_stay
@@ -272,6 +274,7 @@ A stay names no decision, but every stay starts at its spell's
 lacks one:
 
 ```sql
+-- on the dimensional.yaml export
 -- expect: no rows
 SELECT s.ward_id, s.join_index, s.patient_id, s.assigned_at
 FROM fact_ward_stay s
@@ -286,6 +289,7 @@ WHERE NOT EXISTS (
 and no `ward_assignment` milestone lacks its stay:
 
 ```sql
+-- on the dimensional.yaml export
 -- expect: no rows
 SELECT m.event_id, m.patient_id, m.occurred_at
 FROM fact_admitted_care m
@@ -315,6 +319,7 @@ There are only 52 waits in three years, and they are the winter pressure:
 44 of them start between November and March.
 
 ```sql
+-- on the dimensional.yaml export
 SELECT q.serves, q.main_specialty, w.seized_by,
        count(*) AS waits,
        round(median(epoch(w.left_at - w.enqueued_at)) / 3600, 1) AS median_hours,

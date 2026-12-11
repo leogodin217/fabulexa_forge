@@ -95,11 +95,35 @@ def not_clean(run: MatrixRun) -> list[str]:
     return [r["row"] for r in run.rows if r["clean"] != "yes"]
 
 
+#: The bed world's README: a dimensional block that holds, a prose name on
+#: the dimensional table, and a source block that would fail on any dataset
+#: (the source row is an `init` proposal, so its README check never runs).
+BED_README = """\
+# The bed world
+
+`dim_doctor.name` is each doctor's name.
+
+```sql
+-- on the dimensional.yaml export
+-- expect: no rows
+SELECT doctor_id FROM dim_doctor WHERE name IS NULL;
+```
+
+```sql
+-- on the source.yaml export
+SELECT * FROM no_such_table;
+```
+"""
+
+
 @pytest.fixture(scope="module")
 def clean_run(tmp_path_factory: pytest.TempPathFactory) -> MatrixRun:
-    """The full matrix on the bed world with one curated dimensional config."""
+    """The full matrix on the bed world with one curated dimensional config
+    and a README."""
     root = tmp_path_factory.mktemp("matrix")
-    return run_matrix(root, {"dimensional.yaml": CURATED_DIMENSIONAL})
+    return run_matrix(
+        root, {"dimensional.yaml": CURATED_DIMENSIONAL, "README.md": BED_README}
+    )
 
 
 # --- worlds -----------------------------------------------------------------
@@ -956,3 +980,40 @@ def test_usage_errors_exit_2_and_run_nothing(
     assert exit_info.value.code == 2
     assert message in capsys.readouterr().err
     assert not report.exists()
+
+
+# --- README check -------------------------------------------------------------
+
+
+def _gates(run: MatrixRun, row: str) -> dict[str, str]:
+    """One row's gate cells, gate -> cell."""
+    (found,) = [r for r in run.rows if r["row"] == row]
+    return dict(cell.split("=", 1) for cell in found["gates"].split())
+
+
+def test_readme_cell_on_the_curated_rows_only(clean_run: MatrixRun) -> None:
+    """The curated dimensional row runs the README's dimensional block and
+    checks its prose name: readme=PASS. The source block it skips would fail
+    anywhere; the `init` source and bare base rows carry no readme cell."""
+    assert _gates(clean_run, "dimensional")["readme"] == "PASS"
+    assert [r["row"] for r in clean_run.rows if "readme=" in r["gates"]] == [
+        "dimensional"
+    ]
+    log = clean_run.report.parent / "work" / WORLD / "logs" / "dimensional-readme.log"
+    assert "1 block(s) run, 1 with an expectation, 1 token(s) checked, 1 skipped" in (
+        log.read_text(encoding="utf-8")
+    )
+
+
+def test_a_broken_readme_block_makes_its_row_not_clean(tmp_path: Path) -> None:
+    """A dimensional block naming a column the export lacks: readme=FAIL, the
+    row not clean, the cause named."""
+    broken = BED_README.replace("WHERE name IS NULL", "WHERE specialty IS NULL")
+    run = run_matrix(
+        tmp_path, {"dimensional.yaml": CURATED_DIMENSIONAL, "README.md": broken}
+    )
+
+    assert _gates(run, "dimensional")["readme"] == "FAIL"
+    (row,) = [r for r in run.rows if r["row"] == "dimensional"]
+    assert row["clean"] == "no"
+    assert "gate readme FAIL" in row["causes"]

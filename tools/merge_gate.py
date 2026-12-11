@@ -20,7 +20,11 @@ cell is `timeout` and its row is not clean. Exports are gated by `tools/qa/run_g
 and profiled by `tools/qa/profile.py`; streams are profiled; a row its world's
 `labels.yaml` names under `unlabeled:` is label-checked: its data cells, and,
 on an export row when the world declares `prose_tokens:`, the companion README
-and manifest the export wrote beside its dataset (one cell covers both). The
+and manifest the export wrote beside its dataset (one cell covers both). A
+curated dimensional, source or base row of a world with a README.md or a
+README-*.md overlay runs `tools/qa/readme_sql.py` on them (its `readme` cell):
+every SQL block naming the row's config runs on the row's dataset, and every
+prose `table.column` token on one of its tables names a real column. The
 scd2 and refs gates check only what a dimensional config declares (`scd: type2` tables,
 `fk:` columns); a gate whose config declares nothing reads `PASS(none-declared)`
 (run_gates.sh's own cell): it passed with nothing to check. On `corrupted-source`
@@ -146,6 +150,8 @@ DECLARED_ONLY_GATES: Final[frozenset[str]] = frozenset({"scd2", "refs"})
 #: it checks (gate exit 4). No space, so the gates column still splits on
 #: whitespace.
 NOTHING_DECLARED: Final[str] = "PASS(none-declared)"
+#: The rows whose curated config a world README's SQL blocks name.
+README_ROWS: Final[frozenset[str]] = frozenset({"dimensional", "source", "base"})
 #: The config kinds the runner writes (copied into the report).
 WRITTEN_KINDS: Final[frozenset[str]] = frozenset({"init", "bare", "generated"})
 
@@ -647,6 +653,46 @@ def _label_check(
     return exit_cell(exit_code)
 
 
+def world_readmes(work: Path, world: str) -> list[Path]:
+    """The world's README.md and README-*.md overlays, in name order."""
+    return sorted(world_link(work, world).glob("README*.md"))
+
+
+def _checks_readmes(row: MatrixRow, work: Path) -> bool:
+    """Whether the row's README check runs: a curated dimensional, source or
+    base row of a world with a README."""
+    return (
+        row.row in README_ROWS
+        and row.config_kind == "curated"
+        and bool(world_readmes(work, row.world))
+    )
+
+
+def _readme_check(
+    row: MatrixRow, work: Path, wrap: Sequence[str], timeout_s: float
+) -> str:
+    """readme_sql.py over the world's READMEs on a curated mode row's dataset,
+    given as the export of the row's config file name: its cell. Blocks naming
+    another config are skipped (another row runs them)."""
+    assert row.config is not None
+    readmes = [
+        arg for r in world_readmes(work, row.world) for arg in ("--readme", str(r))
+    ]
+    exit_code, _, _, _ = measure(
+        [
+            sys.executable,
+            str(QA_TOOLS / "readme_sql.py"),
+            "--export",
+            f"{row.config.name}={row_output(work, row)}",
+            *readmes,
+        ],
+        wrap,
+        logs_dir(work, row.world) / f"{row.row}-readme.log",
+        timeout_s,
+    )
+    return exit_cell(exit_code)
+
+
 def _is_unlabeled(row: MatrixRow, work: Path) -> bool:
     """Whether the world's `labels.yaml` names the row's config under
     `unlabeled:` (as `<row>.yaml`)."""
@@ -674,6 +720,8 @@ def _row_checks(
         )
     if row.row in EXPORT_ROWS or row.row == "stream":
         gates["profile"], profile = _profile(row, work, report, wrap, timeout_s)
+    if _checks_readmes(row, work):
+        gates["readme"] = _readme_check(row, work, wrap, timeout_s)
     if row.row in ("corrupt", "corrupt-every-op"):
         notes.append(f"defects declared: {declared_defects(row_output(work, row))}")
     if row.row == "corrupt-every-op":
@@ -691,6 +739,8 @@ def _skipped_checks(row: MatrixRow, work: Path) -> _Checks:
         gates = dict.fromkeys(GATE_NAMES, _SKIPPED)
     if row.row in EXPORT_ROWS or row.row == "stream":
         gates["profile"] = _SKIPPED
+    if _checks_readmes(row, work):
+        gates["readme"] = _SKIPPED
     label = _SKIPPED if _is_unlabeled(row, work) else None
     return _Checks(gates, None, None, label, None, ())
 
@@ -877,7 +927,11 @@ def render_matrix(rows: Sequence[Mapping[str, str]], step_timeout_s: float) -> s
         " refs cells are `info:` (recorded, not counted). The scd2 and refs"
         " gates check only what a dimensional config declares (`scd: type2`"
         " tables, `fk:` columns); a gate whose config declares nothing passes"
-        f" with nothing to check: `{NOTHING_DECLARED}`. The label cell, on a row"
+        f" with nothing to check: `{NOTHING_DECLARED}`. The readme cell, on a"
+        " curated dimensional, source or base row, is `readme_sql.py` on the"
+        " world's README.md and README-*.md: the SQL blocks naming the row's"
+        " config, run on its dataset, and the prose names on its tables. The"
+        " label cell, on a row"
         " its world's `labels.yaml` declares unlabeled, is `label_free.py` on"
         " the row's data cells (dataset or stream events) and, on an export row"
         " when the world declares `prose_tokens:`, on the companion README and"

@@ -123,10 +123,12 @@ not only what it adds — the bump becomes a port, run as its own line of work:
   PAGE.md` (its version, branches, table census, and each type's tracked columns,
   capacity, gating, queue sharing and origins, read through the reader), and the
   config headers quote that page or a query on the emit. Each rewritten README and
-  overlay is checked on its export with `uv run python tools/qa/readme_sql.py
-  --dataset X.duckdb --readme FILE.md`: every SQL block runs, a block opening
-  `-- expect: no rows` must return nothing, and every `table.column` prose token
-  on an exported table must name its column. Both tools are tested on synthetic
+  overlay is checked on its exports with `uv run python tools/qa/readme_sql.py
+  --export CONFIG=X.duckdb [--export ...] --readme FILE.md`: every SQL block runs
+  on the export its `-- on the <config> export` line names, a block with a
+  leading `-- expect: no rows` line must return nothing, and every
+  `table.column` prose token on an exported table must name its column. The
+  merge-gate matrix runs the same check on every curated export row. Both tools are tested on synthetic
   emits and datasets before they meet real data.
 - **The merge-gate matrix run before the merge.** One command,
   `uv run python tools/merge_gate.py --work DIR --report DIR [--wrap CMD]`, runs

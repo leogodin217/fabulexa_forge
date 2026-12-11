@@ -1162,15 +1162,25 @@ columns its prose and SQL cite. `tools/qa/readme_sql.py` checks the SQL and the
 `table.column` names on the export:
 
 ```bash
-uv run python tools/qa/readme_sql.py --dataset <out>.duckdb \
+uv run python tools/qa/readme_sql.py --export my-config.yaml=<out>.duckdb \
     --readme <overlay>.md --readme <out>-<mode>-readme.md
 ```
 
 Every fenced ```sql block runs on a UTC cursor and fails when it raises; a block
-whose first non-blank line is exactly `-- expect: no rows` also fails when it
+with a leading comment line exactly `-- expect: no rows` also fails when it
 returns a row, so write a lesson's invariant that way ("no ward is ever over its
 beds" as the query for the over-full instants) and the text that teaches it is
-the check that holds it. Every backticked `table.column` token of the prose whose
+the check that holds it. Open every block with the export it runs on, the line
+the reader needs anyway: `-- on the dimensional.yaml export` (a `: note` may
+follow). A world README carries blocks for several exports; give each with its
+own `--export CONFIG=DATASET` and each block runs on the one it names (a block
+naming an export you did not give is skipped and counted; one naming none runs
+only when a single export is given). The example guard
+(`tests/recipes/test_example_configs.py`, rule R6, no bundle needed) refuses a
+world README or overlay block that names no export or a config the world lacks,
+and a prose `table.column` naming a table no config of the world publishes (or a
+column a dimensional table does not declare); the merge-gate matrix runs the SQL
+on every curated export row. Every backticked `table.column` token of the prose whose
 table is in the export must name one of its columns; a token on a table the
 export lacks (a sidecar column) is not checked. Ship at exit 0 (1 is a finding,
 3 an unreadable input). Bare `dim_*` / `fact_*` / `bridge_*` names are not

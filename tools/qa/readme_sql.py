@@ -233,20 +233,30 @@ def run_block(con: duckdb.DuckDBPyConnection, block: SqlBlock) -> str | None:
     return None
 
 
+def prose_tokens(markdown: str) -> list[tuple[int, str, str]]:
+    """Every backticked `table.column` token of the README's prose (outside
+    fences): (1-based line, table, column), in document order."""
+    _, prose = _split_fences(markdown)
+    return [
+        (line, table, column)
+        for line, text in prose
+        for table, column in _PROSE_TOKEN.findall(text)
+    ]
+
+
 def check_prose_tokens(
-    prose: list[tuple[int, str]], columns: Mapping[str, frozenset[str]]
+    tokens: list[tuple[int, str, str]], columns: Mapping[str, frozenset[str]]
 ) -> tuple[list[tuple[int, str]], int]:
     """The (line, cause) of every prose token naming an unknown column of a
     dataset table, and the number of tokens checked (those naming a table)."""
     causes: list[tuple[int, str]] = []
     checked = 0
-    for line, text in prose:
-        for table, column in _PROSE_TOKEN.findall(text):
-            if table not in columns:
-                continue
-            checked += 1
-            if column not in columns[table]:
-                causes.append((line, f"unknown column {table}.{column}"))
+    for line, table, column in tokens:
+        if table not in columns:
+            continue
+        checked += 1
+        if column not in columns[table]:
+            causes.append((line, f"unknown column {table}.{column}"))
     return causes, checked
 
 
@@ -300,7 +310,7 @@ def check_readme_on(
             if cause is not None:
                 causes.append((block.line, cause))
     token_causes, checked = check_prose_tokens(
-        _split_fences(markdown)[1], _union_columns(connections)
+        prose_tokens(markdown), _union_columns(connections)
     )
     findings = sorted(causes + token_causes, key=lambda cause: cause[0])
     return ReadmeReport(
