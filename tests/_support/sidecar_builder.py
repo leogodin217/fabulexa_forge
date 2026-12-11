@@ -74,7 +74,13 @@ _INSERT_BATCH_ROWS = 256
 """Rows per multi-row `INSERT ... VALUES` statement in `_write_database`."""
 
 _DEFAULT_BRANCHES: tuple[dict[str, object], ...] = (
-    {"fork_path": "trunk", "parent": None, "slice_at": 0, "replication": ""},
+    {
+        "fork_path": "trunk",
+        "parent": None,
+        "forked_at": None,
+        "slice_at": 0,
+        "replication": "",
+    },
 )
 
 _HISTORY_COLUMNS: tuple[tuple[str, str], ...] = (
@@ -1099,6 +1105,26 @@ def _derive_tables(
     ]
 
 
+def _branch_entry(branch: Mapping[str, object]) -> dict[str, object]:
+    """One `branches[]` entry as written: a root entry (parent None) that
+    omits `forked_at` gets `forked_at: None`, the one value the contract
+    allows it.
+
+    Raises:
+        ValueError: A non-root entry omits forked_at.
+    """
+    entry = dict(branch)
+    if "forked_at" not in entry:
+        if entry.get("parent") is not None:
+            raise ValueError(
+                f"branch {entry.get('fork_path')!r} has parent "
+                f"{entry['parent']!r} but no forked_at; a non-root branch "
+                "must state it"
+            )
+        entry["forked_at"] = None
+    return entry
+
+
 def write_emit(
     dest: Path,
     *,
@@ -1126,9 +1152,12 @@ def write_emit(
         engine_kinds: The engine kinds the emit carries.
         rows: Table name -> rows; each row maps every column of its table to a
             value. "history" carries the history rows. Absent tables are empty.
-        branches: The branches list; defaults to the single trunk entry,
-            `{"fork_path": "trunk", "parent": None, "slice_at": 0,
-            "replication": ""}` (the schema requires `replication`).
+        branches: The branches list; defaults to the single trunk entry
+            `{"fork_path": "trunk", "parent": None, "forked_at": None,
+            "slice_at": 0, "replication": ""}` (the schema requires
+            `replication`). A root entry (parent None) that omits `forked_at`
+            is written with `forked_at: None` (the contract fixes it); a
+            non-root entry must state it.
         extra: Further top-level blocks (runtime, pinned_ids, author
             enum_domains, presentation_keys, scenario prose), verbatim.
         defect: The one named defect of a negative fixture, applied after the
@@ -1139,7 +1168,8 @@ def write_emit(
 
     Raises:
         ValueError: A declaration or row fails a construction net; the message
-            names the type, table, row or column.
+            names the type, table, row or column. A non-root branch omits
+            forked_at.
         jsonschema.ValidationError: The written sidecar fails the vendored
             schema and the defect did not declare schema_valid=False.
     """
@@ -1179,7 +1209,7 @@ def write_emit(
         ),
         "surface": "published",
         "branches": [
-            dict(branch)
+            _branch_entry(branch)
             for branch in (_DEFAULT_BRANCHES if branches is None else branches)
         ],
         "types": {

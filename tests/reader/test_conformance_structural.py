@@ -15,6 +15,7 @@ from functools import partial
 from typing import TYPE_CHECKING
 
 import pytest
+from _support.branches import SURGE_BRANCH
 from _support.sidecar_builder import Defect
 
 from fabulexa_forge.reader import (
@@ -49,6 +50,8 @@ from ._spanning_variants import (
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
     from pathlib import Path
+
+    import duckdb
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -951,12 +954,14 @@ _TWO_BRANCHES = _local(
                 {
                     "fork_path": "trunk",
                     "parent": None,
+                    "forked_at": None,
                     "slice_at": 100,
                     "replication": "",
                 },
                 {
                     "fork_path": "trunk/a",
                     "parent": "trunk",
+                    "forked_at": 50,
                     "slice_at": 100,
                     "replication": "",
                 },
@@ -970,8 +975,77 @@ _TWO_BRANCHES = _local(
 )
 
 
+def _set_sole_branch(
+    sidecar: dict[str, object], *, members: Mapping[str, object]
+) -> dict[str, object]:
+    """Set members of the sidecar's sole `branches` entry."""
+    branches = sidecar["branches"]
+    assert isinstance(branches, list)
+    branches[0].update(members)
+    return sidecar
+
+
+def _rebranch_rows(conn: duckdb.DuckDBPyConnection, *, fork_path: str) -> None:
+    """Move every row of every table carrying `fork_path` onto `fork_path`."""
+    tables = conn.execute(
+        "SELECT table_name FROM information_schema.columns "
+        "WHERE column_name = 'fork_path'"
+    ).fetchall()
+    for (table,) in tables:
+        conn.execute(f'UPDATE "{table}" SET fork_path = ?', [fork_path])
+
+
+def _surge_variant(
+    name: str, clause: str, *fails: str, **members: object
+) -> SpanningVariant:
+    """The spanning fixture moved onto the non-root `SURGE_BRANCH` (sidecar and
+    rows), with `members` overriding its branch entry."""
+    return _local(
+        Defect(
+            name=name,
+            sidecar=partial(
+                _set_path, path=("branches",), value=[{**SURGE_BRANCH, **members}]
+            ),
+            database=partial(_rebranch_rows, fork_path=str(SURGE_BRANCH["fork_path"])),
+        ),
+        clause,
+        *fails,
+    )
+
+
+_NON_ROOT = _surge_variant(
+    "c8_non_root", "a non-root branch forked before its slice conforms"
+)
+_FORKED_AT_SLICE = _surge_variant(
+    "c8_forked_at_slice",
+    "a non-root branch sliced at its fork instant conforms",
+    forked_at=1000,
+)
+_NON_ROOT_NULL = _surge_variant(
+    "c8_non_root_null_forked_at",
+    "a non-root branch with a null forked_at (schema-valid; C8's pairing clause)",
+    "C8",
+    forked_at=None,
+)
+_FORKED_AFTER_SLICE = _surge_variant(
+    "c8_forked_after_slice",
+    "a branch forked after its slice (schema-valid; C8's ordering clause)",
+    "C8",
+    forked_at=1200,
+)
+_ROOT_INTEGER = _local(
+    _sidecar_defect(
+        "c8_root_integer_forked_at",
+        partial(_set_sole_branch, members={"forked_at": 50}),
+    ),
+    "a root branch with an integer forked_at (schema-valid; C8's pairing clause)",
+    "C8",
+)
+
+
 class TestC8:
-    """C8: exactly one branch; the data's fork_paths equal that branch's."""
+    """C8: exactly one branch; each branch's start is consistent; the data's
+    fork_paths equal that branch's."""
 
     def test_passes_on_spanning(self, base_fixtures: dict[str, Path]) -> None:
         """C8 passes on the spanning fixture (single trunk branch)."""
@@ -989,6 +1063,47 @@ class TestC8:
         """An emit whose branches has two entries fails C8."""
         _assert_variant(
             _write_variant(tmp_path, _TWO_BRANCHES), _TWO_BRANCHES, "C8", ("exactly 1",)
+        )
+
+    @pytest.mark.parametrize(
+        "variant", [_NON_ROOT, _FORKED_AT_SLICE], ids=lambda v: v.defect.name
+    )
+    def test_non_root_branch_start_passes(
+        self, variant: SpanningVariant, tmp_path: Path
+    ) -> None:
+        """A non-root branch forked at or before its slice validates clean: C8
+        passes, and so does every other check (C1 included)."""
+        emit_dir = _write_variant(tmp_path, variant)
+        assert _failed_checks(emit_dir) == frozenset()
+
+    def test_non_root_null_forked_at_fails(self, tmp_path: Path) -> None:
+        """A non-root branch with a null forked_at fails C8 alone, naming the
+        pairing clause."""
+        _assert_variant(
+            _write_variant(tmp_path, _NON_ROOT_NULL),
+            _NON_ROOT_NULL,
+            "C8",
+            ("'trunk@surge'", "null exactly on a root branch"),
+        )
+
+    def test_root_integer_forked_at_fails(self, tmp_path: Path) -> None:
+        """A root branch with an integer forked_at fails C8 alone, naming the
+        pairing clause."""
+        _assert_variant(
+            _write_variant(tmp_path, _ROOT_INTEGER),
+            _ROOT_INTEGER,
+            "C8",
+            ("'trunk'", "forked_at 50", "null exactly on a root branch"),
+        )
+
+    def test_forked_after_slice_fails(self, tmp_path: Path) -> None:
+        """A branch whose forked_at exceeds its slice_at fails C8 alone, naming
+        both instants."""
+        _assert_variant(
+            _write_variant(tmp_path, _FORKED_AFTER_SLICE),
+            _FORKED_AFTER_SLICE,
+            "C8",
+            ("forked_at 1200", "exceeds slice_at 1000"),
         )
 
 

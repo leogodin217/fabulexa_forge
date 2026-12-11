@@ -340,9 +340,9 @@ def _build_document(emit_dir: Path, report: ExportReport) -> "dict[str, object]"
         )
 
 
-def test_manifest_format_version_is_5(tmp_path: Path) -> None:
-    """`manifest_format_version` reads 5, the format the calendar/references
-    fields land in."""
+def test_manifest_format_version_is_6(tmp_path: Path) -> None:
+    """`manifest_format_version` reads 6: the calendar/references fields
+    landed in 5, and `emit.forked_at` bumped it to 6."""
     emit_dir = tmp_path / "emit"
     emit_dir.mkdir()
     write_minimal_emit(emit_dir)
@@ -351,7 +351,7 @@ def test_manifest_format_version_is_5(tmp_path: Path) -> None:
         emit_dir, ExportReport(tables=(_dim_date_table_report(),))
     )
 
-    assert document["manifest_format_version"] == 5
+    assert document["manifest_format_version"] == 6
 
 
 def test_calendar_present_on_dim_date_and_null_elsewhere(tmp_path: Path) -> None:

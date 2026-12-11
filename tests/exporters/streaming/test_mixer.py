@@ -773,10 +773,17 @@ def _build_two_kind_emit(
 ) -> Path:
     """Build a minimal two-kind emit with the standard record columns."""
     branches: list[dict[str, object]] = [
-        {"fork_path": "trunk", "parent": None, "slice_at": 9999}
+        {"fork_path": "trunk", "parent": None, "forked_at": None, "slice_at": 9999}
     ]
     if n_branches != 1:
-        branches.append({"fork_path": "trunk@alt", "parent": "trunk", "slice_at": 100})
+        branches.append(
+            {
+                "fork_path": "trunk@alt",
+                "parent": "trunk",
+                "forked_at": 0,
+                "slice_at": 100,
+            }
+        )
     return write_positional_emit(
         tmp_path,
         records={kind_a: (_RECORD_COLS, rows_a), kind_b: (_RECORD_COLS, rows_b)},

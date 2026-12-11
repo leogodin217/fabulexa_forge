@@ -650,7 +650,9 @@ def test_build_membership_edge_sql_prefix_passing_type_refused() -> None:
     sidecar = Sidecar.from_raw(
         {
             "base_format_version": SUPPORTED_BASE_FORMAT_VERSION,
-            "branches": [{"fork_path": "trunk", "parent": None, "slice_at": 0}],
+            "branches": [
+                {"fork_path": "trunk", "parent": None, "forked_at": None, "slice_at": 0}
+            ],
             "tables": [
                 _table_spec(
                     "membership__team__members",

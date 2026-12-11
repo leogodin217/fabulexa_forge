@@ -206,7 +206,11 @@ def _sidecar(
     return Sidecar(
         raw={},
         base_format_version=SUPPORTED_BASE_FORMAT_VERSION,
-        branches=(BranchEntry(fork_path=_FORK_PATH, parent=None, slice_at=_SLICE_AT),),
+        branches=(
+            BranchEntry(
+                fork_path=_FORK_PATH, parent=None, forked_at=None, slice_at=_SLICE_AT
+            ),
+        ),
         tables=(_patient_spec(), _actor_spec(), _membership_spec(), _history_spec()),
         runtime=None,
         pinned_ids={},

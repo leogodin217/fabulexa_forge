@@ -164,7 +164,13 @@ def _add_second_branch(sidecar: dict[str, object]) -> dict[str, object]:
     branches = sidecar["branches"]
     assert isinstance(branches, list)
     branches.append(
-        {"fork_path": "feature", "parent": "trunk", "slice_at": 0, "replication": ""}
+        {
+            "fork_path": "feature",
+            "parent": "trunk",
+            "forked_at": 0,
+            "slice_at": 0,
+            "replication": "",
+        }
     )
     return sidecar
 

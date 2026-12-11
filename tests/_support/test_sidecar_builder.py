@@ -288,8 +288,37 @@ def test_minimal_emit_writes_agreeing_valid_files(tmp_path: Path) -> None:
     assert sidecar["base_format_version"] == SUPPORTED_BASE_FORMAT_VERSION
     assert sidecar["surface"] == "published"
     assert sidecar["branches"] == [
-        {"fork_path": "trunk", "parent": None, "slice_at": 0, "replication": ""}
+        {
+            "fork_path": "trunk",
+            "parent": None,
+            "forked_at": None,
+            "slice_at": 0,
+            "replication": "",
+        }
     ]
+
+
+def test_non_root_branch_without_forked_at_raises(tmp_path: Path) -> None:
+    """A non-root branch that omits forked_at is refused with ValueError
+    naming it: the builder never picks a non-root branch's start."""
+    branch = {
+        "fork_path": "trunk@surge",
+        "parent": "trunk",
+        "slice_at": 1000,
+        "replication": "",
+    }
+    with pytest.raises(ValueError, match="'trunk@surge'.*forked_at"):
+        write_emit(tmp_path, types=(), rows={}, branches=[branch])
+
+
+def test_root_branch_without_forked_at_is_written_null(tmp_path: Path) -> None:
+    """A root branch passed without forked_at is written with forked_at null,
+    the one value the contract allows a root branch."""
+    branch = {"fork_path": "trunk", "parent": None, "slice_at": 7, "replication": ""}
+    write_emit(tmp_path, types=(), rows={}, branches=[branch])
+
+    sidecar = json.loads((tmp_path / "base.json").read_text(encoding="utf-8"))
+    assert sidecar["branches"] == [{**branch, "forked_at": None}]
 
 
 def test_format_15_emit_spanning_declarations_writes_agreeing_files(

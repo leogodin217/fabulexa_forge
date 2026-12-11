@@ -35,6 +35,7 @@ if TYPE_CHECKING:
 _TRUNK_BRANCH: dict[str, object] = {
     "fork_path": "trunk",
     "parent": None,
+    "forked_at": None,
     "slice_at": 0,
 }
 

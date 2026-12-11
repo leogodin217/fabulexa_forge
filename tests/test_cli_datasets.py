@@ -1,7 +1,7 @@
 """Tests for the `fabulexa-forge datasets` verb (list, get).
 
 Covers:
-- `datasets list` against the shipped manifest: text and json, exit 0
+- `datasets list` against the empty shipped manifest: text and json, exit 0
 - `datasets list` performs no network I/O (the transport seam is never called)
 - Bare `datasets` / unknown sub-verb: argparse usage error, exit 2
 - `datasets --help` / `-h`: usage on stdout, exit 0
@@ -24,6 +24,7 @@ import pytest
 from fabulexa_forge import SUPPORTED_BASE_FORMAT_VERSION
 from fabulexa_forge import cli as cli_mod
 from fabulexa_forge.cli import main
+from fabulexa_forge.datasets.manifest import load_manifest
 from fabulexa_forge.datasets.models import DatasetEntry, DatasetManifest
 
 _PACK_CONTENT = {
@@ -61,33 +62,33 @@ def _make_entry(archive_bytes: bytes) -> DatasetEntry:
     )
 
 
-def test_datasets_list_text_shipped_catalog_renders_every_entry(
+def test_datasets_list_text_shipped_catalog_renders_empty_reason(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """`datasets list` against the shipped catalog renders every entry to
-    stdout, in authored order."""
+    """`datasets list` against the empty shipped catalog renders no entry and
+    shows the catalog's declared empty_reason on stdout."""
+    reason = load_manifest().empty_reason
+    assert reason is not None
     exit_code = main(["datasets", "list"])
     captured = capsys.readouterr()
     assert exit_code == 0
-    assert captured.out.index("saas-billing") < captured.out.index("nhs")
+    assert "datasets-v11" in reason
+    assert reason in captured.out
     assert captured.err == ""
 
 
-def test_datasets_list_json_shipped_catalog(
+def test_datasets_list_json_shipped_catalog_is_empty_with_reason(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """`datasets list --format json` against the shipped catalog renders the
-    datasets list and nothing else — the undeclared empty_reason is excluded."""
+    """`datasets list --format json` against the empty shipped catalog renders
+    an empty datasets list and the declared empty_reason, nothing else."""
+    reason = load_manifest().empty_reason
+    assert reason is not None
     exit_code = main(["datasets", "list", "--format", "json"])
     captured = capsys.readouterr()
     assert exit_code == 0
     document = json.loads(captured.out)
-    assert [entry["name"] for entry in document["datasets"]] == [
-        "saas-billing",
-        "nhs",
-        "security-logs",
-    ]
-    assert set(document) == {"datasets"}
+    assert document == {"datasets": [], "empty_reason": reason}
     assert captured.err == ""
 
 

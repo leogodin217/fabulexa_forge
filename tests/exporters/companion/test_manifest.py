@@ -9,6 +9,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
+from _support.branches import SURGE_BRANCH
+
 from exporters.companion._fixtures import (
     ACTOR_TABLE_DESCRIPTION,
     EVENT_LOG_ITEM_TYPE_DESCRIPTION,
@@ -128,7 +130,7 @@ def test_full_export_field_set(tmp_path: Path) -> None:
 
     document = _build_document(emit_dir, anchor=_ANCHOR, windowed=None)
 
-    assert document["manifest_format_version"] == 5
+    assert document["manifest_format_version"] == 6
     assert document["mode"] == "base"
     assert document["format"] == "csv"
     assert document["forge_version"] == __version__
@@ -141,6 +143,7 @@ def test_full_export_field_set(tmp_path: Path) -> None:
     with open_emit(emit_dir) as emit:
         assert emit_block["sidecar_sha256"] == compute_sidecar_sha256(emit)
     assert emit_block["fork_path"] == "trunk"
+    assert emit_block["forked_at"] is None
     assert emit_block["slice_at"] == 0
     assert emit_block["runtime"] == {
         "timezone": "UTC",
@@ -213,6 +216,56 @@ def test_runtime_absent_is_null(tmp_path: Path) -> None:
     emit_block = document["emit"]
     assert isinstance(emit_block, dict)
     assert emit_block["runtime"] is None
+
+
+_EMIT_BLOCK_KEYS = (
+    "base_format_version",
+    "fork_path",
+    "forked_at",
+    "runtime",
+    "sidecar_sha256",
+    "slice_at",
+)
+"""The manifest `emit` block's keys, in the pinned (sorted) byte order."""
+
+
+def _rendered_emit_block(emit_dir: Path) -> dict[str, object]:
+    """The `emit` block of the manifest bytes rendered over `emit_dir`, parsed
+    back with its key order kept."""
+    document = _build_document(emit_dir, anchor=None, windowed=None)
+    rendered = json.loads(render_manifest_bytes(document).decode("utf-8"))
+    emit_block: dict[str, object] = rendered["emit"]
+    return emit_block
+
+
+def test_trunk_emit_block_carries_null_forked_at(tmp_path: Path) -> None:
+    """Over a trunk emit the rendered `emit` block carries `forked_at`
+    present and null (never omitted), its keys exactly the expected set in
+    sorted order."""
+    emit_dir = tmp_path / "emit"
+    emit_dir.mkdir()
+    write_minimal_emit(emit_dir)
+
+    emit_block = _rendered_emit_block(emit_dir)
+
+    assert tuple(emit_block) == _EMIT_BLOCK_KEYS
+    assert emit_block["forked_at"] is None
+
+
+def test_non_root_emit_block_carries_forked_at(tmp_path: Path) -> None:
+    """Over a non-root emit the rendered `emit` block carries the branch's
+    fork_path and integer forked_at, its keys exactly the expected set in
+    sorted order."""
+    emit_dir = tmp_path / "emit"
+    emit_dir.mkdir()
+    write_minimal_emit(emit_dir, branches=[SURGE_BRANCH])
+
+    emit_block = _rendered_emit_block(emit_dir)
+
+    assert tuple(emit_block) == _EMIT_BLOCK_KEYS
+    assert emit_block["fork_path"] == "trunk@surge"
+    assert emit_block["forked_at"] == 500
+    assert emit_block["slice_at"] == 1000
 
 
 # ---------------------------------------------------------------------------

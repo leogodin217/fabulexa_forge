@@ -28,6 +28,7 @@ if TYPE_CHECKING:
 
     from fabulexa_forge.reader.emit import Emit
     from fabulexa_forge.reader.sidecar import (
+        BranchEntry,
         LifecycleEntry,
         OriginEntry,
         TableSpec,
@@ -1373,12 +1374,48 @@ def _check_c7(emit: "Emit") -> CheckResult:
     )
 
 
-def _check_c8(emit: "Emit") -> CheckResult:
-    """C8: Exactly one branch; distinct fork_path across all tables equals that branch.
+def _c8_branch_start_messages(branches: list["BranchEntry"]) -> list[str]:
+    """C8's two branch-start clauses, read from the sidecar alone.
 
-    The sanitised subset mandates exactly one branch in `branches`. This check
-    first asserts cardinality, then verifies the set-equality of fork_paths across
-    catalog tables and the sidecar.
+    For every entry: `forked_at` is None exactly when `parent` is None; and
+    `forked_at` is None or `forked_at <= slice_at` (equality conforms: an emit
+    sliced at its fork instant).
+
+    Args:
+        branches: The sidecar's branch entries.
+
+    Returns:
+        One message per violated clause per entry; empty when all hold.
+    """
+    messages: list[str] = []
+    for branch in branches:
+        if (branch.forked_at is None) != (branch.parent is None):
+            messages.append(
+                f"C8: branch {branch.fork_path!r} has parent {branch.parent!r} "
+                f"but forked_at {branch.forked_at!r}; forked_at must be null "
+                "exactly on a root branch"
+            )
+        if branch.forked_at is not None and branch.forked_at > branch.slice_at:
+            messages.append(
+                f"C8: branch {branch.fork_path!r} forked_at {branch.forked_at} "
+                f"exceeds slice_at {branch.slice_at}"
+            )
+    return messages
+
+
+def _check_c8(emit: "Emit") -> CheckResult:
+    """C8: Exactly one branch; each branch's start is consistent; distinct
+    fork_path across all tables equals that branch.
+
+    Clauses, each reported on its own message:
+      - `branches` has exactly one entry;
+      - for every entry: `forked_at` is None exactly when `parent` is None;
+      - for every entry: `forked_at` is None or `forked_at <= slice_at`
+        (equality conforms: an emit sliced at its fork instant);
+      - every fork_path in the data is a sidecar branch's, and every sidecar
+        branch's fork_path is in the data.
+    The two forked_at clauses read only the sidecar and run whatever the
+    cardinality.
 
     Args:
         emit: An open emit.
@@ -1393,6 +1430,7 @@ def _check_c8(emit: "Emit") -> CheckResult:
     branches = list(emit.sidecar.branches())
     if len(branches) != 1:
         messages.append(f"C8: branches must have exactly 1 entry, got {len(branches)}")
+    messages.extend(_c8_branch_start_messages(branches))
 
     # Collect distinct fork_path values from all tables that have a fork_path column
     data_fork_paths: set[str] = set()

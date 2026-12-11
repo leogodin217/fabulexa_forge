@@ -149,7 +149,9 @@ def _scd2_column_expr_sidecar() -> Sidecar:
         "types": {},
         "lifecycles": {},
         "engine_kinds": {},
-        "branches": [{"fork_path": "trunk", "parent": None, "slice_at": 100}],
+        "branches": [
+            {"fork_path": "trunk", "parent": None, "forked_at": None, "slice_at": 100}
+        ],
         "tables": [
             {
                 "name": _SCD2_SOURCE_TABLE,
@@ -625,7 +627,9 @@ def _make_sidecar_with_flags(kind: str = "patient") -> Sidecar:
         "types": {},
         "lifecycles": {},
         "engine_kinds": {},
-        "branches": [{"fork_path": "trunk", "parent": None, "slice_at": 100}],
+        "branches": [
+            {"fork_path": "trunk", "parent": None, "forked_at": None, "slice_at": 100}
+        ],
         "tables": [
             {
                 "name": f"records__{kind}",
@@ -654,7 +658,9 @@ def _make_sidecar_no_flags(kind: str = "patient") -> Sidecar:
         "types": {},
         "lifecycles": {},
         "engine_kinds": {},
-        "branches": [{"fork_path": "trunk", "parent": None, "slice_at": 100}],
+        "branches": [
+            {"fork_path": "trunk", "parent": None, "forked_at": None, "slice_at": 100}
+        ],
         "tables": [
             {
                 "name": f"records__{kind}",
@@ -711,7 +717,9 @@ def test_scd2_needs_history_raises_no_tracked_column(tmp_path: Path) -> None:
         "types": {},
         "lifecycles": {},
         "engine_kinds": {},
-        "branches": [{"fork_path": "trunk", "parent": None, "slice_at": 100}],
+        "branches": [
+            {"fork_path": "trunk", "parent": None, "forked_at": None, "slice_at": 100}
+        ],
         "tables": [
             {
                 "name": "records__patient",

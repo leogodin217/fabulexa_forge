@@ -26,7 +26,9 @@ def test_single_branch_returns_fork_path() -> None:
     """require_single_branch on a single-branch emit returns the fork_path."""
     from fabulexa_forge.derivations import require_single_branch
 
-    sidecar = _make_sidecar([{"fork_path": "trunk", "parent": None, "slice_at": 100}])
+    sidecar = _make_sidecar(
+        [{"fork_path": "trunk", "parent": None, "forked_at": None, "slice_at": 100}]
+    )
     result = require_single_branch(sidecar)
     assert result == "trunk"
 
@@ -37,8 +39,13 @@ def test_two_branch_emit_raises_export_error() -> None:
 
     sidecar = _make_sidecar(
         [
-            {"fork_path": "trunk", "parent": None, "slice_at": 0},
-            {"fork_path": "trunk@branch_a", "parent": "trunk", "slice_at": 50},
+            {"fork_path": "trunk", "parent": None, "forked_at": None, "slice_at": 0},
+            {
+                "fork_path": "trunk@branch_a",
+                "parent": "trunk",
+                "forked_at": 0,
+                "slice_at": 50,
+            },
         ]
     )
     with pytest.raises(ExportError, match="export requires a single-branch emit"):

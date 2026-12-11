@@ -103,13 +103,23 @@ class TableSpec:
 
 @dataclass(frozen=True)
 class BranchEntry:
-    """One branch present in the emit."""
+    """One branch present in the emit.
+
+    Attributes:
+        fork_path: The @-joined fork path.
+        parent: The @-joined parent path, or None for the root branch.
+        forked_at: The sim_time this branch forked from its parent, the instant
+            it starts at; None exactly on a root branch (C8 holds the pairing
+            and forked_at <= slice_at). A floor field: the key must be present.
+        slice_at: The sim_time this branch was sliced at.
+        replication: The effective replication label, populated by presence
+            (C1 requires it); None when absent or mis-typed.
+    """
 
     fork_path: str
-    parent: str | None  # @-joined parent path, or None for the root branch
-    slice_at: int  # sim_time this branch was sliced at
-    # The effective replication label, populated by presence (C1 requires it);
-    # None when absent or mis-typed.
+    parent: str | None
+    forked_at: int | None
+    slice_at: int
     replication: str | None = None
 
 
@@ -661,6 +671,10 @@ def _parse_table(raw_table: object, table_idx: int) -> TableSpec:
 def _parse_branch(raw_branch: object, branch_idx: int) -> BranchEntry:
     """Parse a single branch entry from the sidecar branches list.
 
+    `forked_at` is a floor field like `parent`: the key must be present and its
+    value an integer (not a boolean) or null. Whether null pairs with a null
+    `parent`, and whether it exceeds `slice_at`, is C8's, not the floor's.
+
     Args:
         raw_branch: The raw branch object from the sidecar.
         branch_idx: The branch index, for error messages.
@@ -669,7 +683,10 @@ def _parse_branch(raw_branch: object, branch_idx: int) -> BranchEntry:
         A BranchEntry.
 
     Raises:
-        SidecarStructureError: The branch is not a mapping or missing required fields.
+        SidecarStructureError: The branch is not a mapping; `fork_path` is
+            missing or not a string; `parent` is missing or neither a string nor
+            null; `forked_at` is missing or neither an integer nor null;
+            `slice_at` is missing or not an integer.
     """
     if not isinstance(raw_branch, dict):
         raise SidecarStructureError(f"branches[{branch_idx}] is not an object")
@@ -691,6 +708,19 @@ def _parse_branch(raw_branch: object, branch_idx: int) -> BranchEntry:
         )
     parent: str | None = parent_raw
 
+    if "forked_at" not in raw_branch:
+        raise SidecarStructureError(
+            f"branches[{branch_idx}] '{fork_path_raw}' is missing 'forked_at' key"
+        )
+    forked_at_raw = raw_branch["forked_at"]
+    if forked_at_raw is not None and (
+        not isinstance(forked_at_raw, int) or isinstance(forked_at_raw, bool)
+    ):
+        raise SidecarStructureError(
+            f"branches[{branch_idx}] 'forked_at' must be an integer or null"
+        )
+    forked_at: int | None = forked_at_raw
+
     slice_at_raw = raw_branch.get("slice_at")
     if not isinstance(slice_at_raw, int) or isinstance(slice_at_raw, bool):
         raise SidecarStructureError(
@@ -700,6 +730,7 @@ def _parse_branch(raw_branch: object, branch_idx: int) -> BranchEntry:
     return BranchEntry(
         fork_path=fork_path_raw,
         parent=parent,
+        forked_at=forked_at,
         slice_at=slice_at_raw,
         replication=_optional_str(raw_branch.get("replication")),
     )
