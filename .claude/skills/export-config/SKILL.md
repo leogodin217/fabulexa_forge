@@ -1088,7 +1088,8 @@ is then empty, and any empty table fails). `--base-date` / `--timezone` are for 
 emit with no `runtime` anchor: give the ones you exported with, and the determinism
 gate re-exports under them (without them its re-export is refused and the cell
 reads FAIL). `tools/qa/determinism.sh --bundle DIR --config FILE` takes the same two
-flags. Ship at 5/5 PASS. A `STALE`, `UNGATED`,
+flags. Ship at 5/5 passing: `PASS`, or `PASS(none-declared)` on the scd2 or refs
+cell when your config declares nothing that gate checks. A `STALE`, `UNGATED`,
 `UNSTABLE` or `MISSING` cell is not a data defect but is not a pass either: rebuild
 and re-gate. `STALE` compares modification times: a config edited after the export
 you gate, a header comment included, makes that dataset stale. Finish the header
@@ -1099,8 +1100,11 @@ table it declares `scd: type2`, whatever its key and window columns are named
 (`driver_id`, `effective_from`), honouring an `as: date` election (same-day versions
 collapse to `valid_from = valid_to` and pass). A declared Type-2 table it cannot
 check (absent from the dataset, a declared column missing, no `valid_to` declared)
-is UNGATED, never PASS. A config declaring no Type-2 table passes with
-`scd2_tables_declared: []`: an absence of coverage, not evidence.
+is UNGATED, never PASS. A config declaring no Type-2 table reads
+`PASS(none-declared)` (the gate exits 4, `scd2_tables_declared: []`), and one
+declaring no `fk:` reads the same on the refs cell: an absence of coverage, not
+evidence. A dimensional star you expected to carry history or foreign keys that
+reads `PASS(none-declared)` is a config that forgot to declare them.
 
 **An unlabeled tier is checked on what was written.** When an example promises
 that no row names the answer (a source database or feed students hunt in), the

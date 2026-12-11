@@ -142,8 +142,10 @@ not only what it adds — the bump becomes a port, run as its own line of work:
   its whole process group is killed and its row is recorded `timeout`, not clean.
   The report carries each run's and its gates' resident peak and wall seconds.
   The scd2 and refs gates check only what a dimensional config declares
-  (`scd: type2` tables, `fk:` columns), so on source and base rows they read
-  `PASS(none-declared)`. The every-operation row's coverage counts the operations
+  (`scd: type2` tables, `fk:` columns); a gate whose config declares nothing
+  exits 4 and `run_gates.sh` prints `PASS(none-declared)` for it (on every
+  source and base row, and on a dimensional row without a Type-2 table or an
+  `fk:`). The every-operation row's coverage counts the operations
   that injected at least one defect (read from its `defects.json`) beside those
   targeted, and names each targeted operation that injected nothing. It
   exits 0 only when every row is clean, and its report (`matrix.md`, `matrix.tsv`,

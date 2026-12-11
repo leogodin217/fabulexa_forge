@@ -502,12 +502,14 @@ def test_corrupted_source_records_scd2_and_refs_as_info(clean_run: MatrixRun) ->
 
 
 def test_declared_only_gates_say_nothing_was_declared(clean_run: MatrixRun) -> None:
-    """The scd2 and refs cells read `PASS(none-declared)` on the source and
-    base rows (`info:` on corrupted-source) and plain PASS on the dimensional
-    row; every such row is clean, and `matrix.md`'s preamble says why."""
+    """The scd2 and refs cells read run_gates.sh's `PASS(none-declared)` on
+    every export row of the bed world (`info:` on corrupted-source): its
+    curated dimensional config declares no `scd: type2` table and no `fk:`,
+    and its source and base configs cannot. Every such row is clean, and
+    `matrix.md`'s preamble says why."""
     nothing = merge_gate.NOTHING_DECLARED
     expected = {
-        "dimensional": ("PASS", "PASS"),
+        "dimensional": (nothing, nothing),
         "source": (nothing, nothing),
         "base": (nothing, nothing),
         "corrupted-source": (f"info:{nothing}", f"info:{nothing}"),
@@ -526,22 +528,22 @@ def test_declared_only_gates_say_nothing_was_declared(clean_run: MatrixRun) -> N
     assert nothing in text
 
 
-def test_export_cells_keep_a_failure_on_a_non_dimensional_row() -> None:
-    """Only a PASS scd2 or refs cell off the dimensional row reads
-    none-declared; a FAIL or UNGATED stays as it is, and is still a cause."""
+def test_export_cells_keep_run_gates_cells_off_corrupted_source() -> None:
+    """An export row's cells are run_gates.sh's own, whatever the row: a PASS
+    stays PASS (the row never implies nothing was declared), a FAIL or
+    UNGATED stays and is still a cause. Only corrupted-source marks its
+    declared-only cells `info:`."""
     cells = {**dict.fromkeys(merge_gate.GATE_NAMES, "PASS"), "refs": "FAIL"}
     cells["scd2"] = "UNGATED"
-
-    source = merge_gate.export_cells("source", cells)
-    dimensional = merge_gate.export_cells("dimensional", cells)
-
-    assert source == cells
-    assert dimensional == cells
     passing = dict.fromkeys(merge_gate.GATE_NAMES, "PASS")
-    assert merge_gate.export_cells("base", passing) == {
+
+    for row in ("dimensional", "source", "base"):
+        assert merge_gate.export_cells(row, cells) == cells
+        assert merge_gate.export_cells(row, passing) == passing
+    assert merge_gate.export_cells("corrupted-source", passing) == {
         **passing,
-        "scd2": merge_gate.NOTHING_DECLARED,
-        "refs": merge_gate.NOTHING_DECLARED,
+        "scd2": "info:PASS",
+        "refs": "info:PASS",
     }
     result = _row_result("source", merge_gate.export_cells("source", cells))
     assert merge_gate.causes(result, merge_gate.PEAK_BOUND_GIB) == [

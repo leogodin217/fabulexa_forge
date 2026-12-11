@@ -6,6 +6,10 @@
 #
 # A gate cell is one of:
 #   PASS      the invariant holds
+#   PASS(none-declared)
+#             the gate checked nothing: the config declares nothing it
+#             checks (scd2: no `scd: type2` table; refs: no `fk:` column),
+#             so this is an absence of coverage, not evidence (gate exit 4)
 #   FAIL      the invariant is violated -- a real data defect
 #   UNGATED   the dataset could not be read (gate exit 3): locked by a
 #             concurrent writer, mid-write, or corrupt
@@ -108,11 +112,15 @@ TOTAL_UNGATED=0
 
 #: Gate exit code meaning "could not read the dataset" (see the gate scripts).
 UNGATED_EXIT=3
+#: Gate exit code meaning "the config declares nothing this gate checks".
+NOTHING_DECLARED_EXIT=4
 
 record() {  # row, gate, exit_code
   local key="${1}/${2}"
   if [[ "$3" -eq 0 ]]; then
     RESULT["$key"]="PASS"
+  elif [[ "$3" -eq "$NOTHING_DECLARED_EXIT" ]]; then
+    RESULT["$key"]="PASS(none-declared)"
   elif [[ "$3" -eq "$UNGATED_EXIT" ]]; then
     RESULT["$key"]="UNGATED"
     TOTAL_UNGATED=$((TOTAL_UNGATED + 1))
@@ -242,9 +250,9 @@ done
 
 echo ""
 echo "======================== GATE MATRIX ========================"
-printf "%-45s %-9s %-9s %-9s %-9s\n" "dataset" "scd2" "refs" "trace" "zero"
+printf "%-45s %-19s %-19s %-9s %-9s\n" "dataset" "scd2" "refs" "trace" "zero"
 for row in "${ROWS[@]}"; do
-  printf "%-45s %-9s %-9s %-9s %-9s\n" \
+  printf "%-45s %-19s %-19s %-9s %-9s\n" \
     "$row" \
     "${RESULT["${row}/scd2"]:-?}" \
     "${RESULT["${row}/refs"]:-?}" \

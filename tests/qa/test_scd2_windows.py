@@ -288,13 +288,14 @@ def test_type2_without_valid_to_is_ungated(bundle: Path, tmp_path: Path) -> None
     assert "valid_to" in unchecked["dim_patient"]
 
 
-def test_config_without_type2_tables_passes_declaring_none(
+def test_config_without_type2_tables_exits_nothing_declared(
     bundle: Path, tmp_path: Path
 ) -> None:
-    """A base config and its export declare no Type-2 table: exit 0."""
+    """A base config and its export declare no Type-2 table: exit 4, nothing
+    declared, never 0 (a pass with nothing behind it)."""
     config, dataset = export_recipe_config(bundle, "mode: base\n", tmp_path / "base")
     code, report = run_gate(_GATE, config, dataset)
-    assert code == 0, report
+    assert code == 4, report
     assert report["scd2_tables_declared"] == []
     assert report["scd2_tables_checked"] == []
 

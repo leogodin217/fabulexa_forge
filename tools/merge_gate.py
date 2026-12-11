@@ -22,8 +22,8 @@ and profiled by `tools/qa/profile.py`; streams are profiled; a row its world's
 on an export row when the world declares `prose_tokens:`, the companion README
 and manifest the export wrote beside its dataset (one cell covers both). The
 scd2 and refs gates check only what a dimensional config declares (`scd: type2` tables,
-`fk:` columns), so on every other export row a passing cell reads
-`PASS(none-declared)`: it passed with nothing to check. On `corrupted-source`
+`fk:` columns); a gate whose config declares nothing reads `PASS(none-declared)`
+(run_gates.sh's own cell): it passed with nothing to check. On `corrupted-source`
 the scd2 and refs cells are recorded `info:<cell>`, not counted: a declared
 dangling reference or shifted tick is the defect showing, not the exporter
 breaking. A `corrupt-every-op` row notes its coverage as the operations that
@@ -142,9 +142,9 @@ GATE_NAMES: Final[tuple[str, ...]] = ("scd2", "refs", "trace", "zero", "determin
 #: tables, `fk:` columns); also the gates recorded but not counted on
 #: `corrupted-source`.
 DECLARED_ONLY_GATES: Final[frozenset[str]] = frozenset({"scd2", "refs"})
-#: A declared-only gate's passing cell on an export row other than
-#: dimensional, whose config declares nothing it checks. No space, so the
-#: gates column still splits on whitespace.
+#: run_gates.sh's cell for a declared-only gate whose config declares nothing
+#: it checks (gate exit 4). No space, so the gates column still splits on
+#: whitespace.
 NOTHING_DECLARED: Final[str] = "PASS(none-declared)"
 #: The config kinds the runner writes (copied into the report).
 WRITTEN_KINDS: Final[frozenset[str]] = frozenset({"init", "bare", "generated"})
@@ -540,14 +540,11 @@ def every_op_coverage(config: Path, out_dir: Path) -> tuple[str, ...]:
 
 
 def export_cells(row: str, cells: Mapping[str, str]) -> dict[str, str]:
-    """An export row's gate cells as recorded: off the dimensional row a PASS
-    declared-only cell reads NOTHING_DECLARED (any other cell is kept); on
-    `corrupted-source` the declared-only cells are `info:<cell>`."""
+    """An export row's gate cells as recorded: run_gates.sh's cells, except
+    that on `corrupted-source` the declared-only cells are `info:<cell>`."""
     recorded = dict(cells)
-    for gate in DECLARED_ONLY_GATES:
-        if row != "dimensional" and recorded[gate] == "PASS":
-            recorded[gate] = NOTHING_DECLARED
-        if row == "corrupted-source":
+    if row == "corrupted-source":
+        for gate in DECLARED_ONLY_GATES:
             recorded[gate] = f"info:{recorded[gate]}"
     return recorded
 
@@ -879,8 +876,8 @@ def render_matrix(rows: Sequence[Mapping[str, str]], step_timeout_s: float) -> s
         f" rows run with `{' '.join(ANCHOR_ARGS)}`. On `corrupted-source` the scd2 and"
         " refs cells are `info:` (recorded, not counted). The scd2 and refs"
         " gates check only what a dimensional config declares (`scd: type2`"
-        " tables, `fk:` columns), so on source and base rows they pass with"
-        f" nothing to check: `{NOTHING_DECLARED}`. The label cell, on a row"
+        " tables, `fk:` columns); a gate whose config declares nothing passes"
+        f" with nothing to check: `{NOTHING_DECLARED}`. The label cell, on a row"
         " its world's `labels.yaml` declares unlabeled, is `label_free.py` on"
         " the row's data cells (dataset or stream events) and, on an export row"
         " when the world declares `prose_tokens:`, on the companion README and"
