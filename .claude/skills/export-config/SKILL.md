@@ -814,6 +814,30 @@ before you rely on it.
   not unique (say so in the header and overlay), and a windowed render of that
   table refuses (`WindowKeyDuplicate`). Elect `as: date` only when the consumer
   wants day grain; TIMESTAMP windows keep the key unique.
+- **Two tables over one kind must not be copies.** A Type-1 dim (one row per
+  record) and a Type-2 dim over a tracked subset of the same kind earn their place
+  only when the tracked columns change: count versions per record (distinct
+  `history.sim_time` per `record_id` over those properties) before shipping both.
+  When every record has one version, the Type-2 table repeats the Type-1 rows;
+  drop it or fold its columns into the Type-1 dim, and say which in the header.
+- **A dim repeats its own id as an `fk` with no path, never a second `from:`.**
+  When a dim must carry its key under a second name (an account's `company_id`
+  beside `account_id`, both the record's own id), write the second column
+  `fk: {to: <the other dim>, via: reference}` with no `path`: the reference is the
+  row's own record. Two `from:` columns of the elected surface carry the same
+  values, but the reference gate cannot tell which one is the key, and every fk
+  into that dim reads UNGATED.
+- **`origin_number` is a per-cause counter, not a key.** On a `rate_per` or
+  `made_by` row it numbers the row within its parent's chain, from 0 and
+  restarting under every parent; the contract does not make it dense. Ship it
+  `from: origin_number` as a within-parent ordinal beside the parent's `fk`, and
+  say in its `description` that it is unique only together with the parent.
+- **A duration element column ships as its integer.** A membership element the
+  sidecar declares with a `unit` (a queue waiter's `elem__acquired_delay`,
+  `unit: nanoseconds`) is a span, not an instant: `timestamp` would misread it
+  as a sim time, and `elapsed` measures between two correlated rows, never one
+  column. Ship it `from:` as the BIGINT and name the unit and its conversion in
+  the column's `description`.
 - **`date_dimension`** (`from` / `to`, ISO dates) generates `dim_date`
   (`examples/recipes/date-dimension/config.yaml`); `date_ref` columns key into it. Its
   range must cover every date a `date_ref` produces. Span the emit, not its

@@ -883,6 +883,20 @@ run caught that a phase gate missed.
     README.txt and `facts/break-list.md`. What would change it: composite stating that
     the mechanism checker is meant to accept published emits.
 
+15. **nhs's stream gains an `nhs.ward` state-changes topic, not a `ward_stays` membership
+    topic (re-decides decision 6's means, made during phase 2).** A `StreamConfig` carries
+    one `content` axis (`docs/architecture/streaming.md` § the axes table;
+    `streaming-mixer.md` § Multi-content runs), so a `membership-events` topic cannot ride
+    beside nhs's four state-changes topics. Options: (a) an `nhs.ward` topic whose `u`
+    events are `occupied_beds` changes (a bed taken or freed); (b) a second stream config
+    with `content: membership-events` for the holders; (c) switch the whole stream to
+    membership events. (b) publishes an example the merge-gate matrix never runs (it runs
+    `stream.yaml`) and needs its own preset; (c) loses the CDC lesson the stream teaches.
+    (a) keeps decision 6's purpose (the live feed shows bed taken and bed freed); which
+    patient took the bed stays in source's `ward_stays`, as the header says. Reported to
+    control as a disagreement with decision 6's text. What would change it: a stream that
+    may carry two content types, or a preset that needs the holders' join/leave events.
+
 ## What Doesn't Change
 
 - `src/` (unless the findings rule makes a mechanical fix), `contract/`, and

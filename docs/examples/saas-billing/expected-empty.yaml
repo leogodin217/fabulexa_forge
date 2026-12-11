@@ -2,11 +2,12 @@
 # mode -> {table: reason}. A table named here may export empty; every other
 # empty table fails the zero-row gate.
 #
-# Census of the 5f64ab82 emit (base.json row_census): three tables are
-# empty, records__engine__pairing (0 rows: the world declares no match) and
-# membership__company__roles__output / membership__user__roles__output
-# (0 rows each: no lifecycle makes an output-only select). Every other table
-# carries rows; the smallest the warehouse reads is records__plan_terms (3).
+# Census of the saas-billing emit built at composite 4a284c048 (base.json
+# row_census): three tables are empty, records__engine__pairing (0 rows: the
+# world declares no match) and membership__company__roles__output /
+# membership__user__roles__output (0 rows each: no lifecycle makes an
+# output-only select). Every other table carries rows; the smallest the
+# warehouse reads is records__plan_terms (3).
 #
 # dimensional: none. dimensional.yaml declares no table over
 # engine__pairing or either roles__output collection, and every table it

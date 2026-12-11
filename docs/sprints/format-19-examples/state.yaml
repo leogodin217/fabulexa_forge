@@ -2,7 +2,7 @@ sprint: format-19-examples
 parent_branch: revendor-19
 baseline_sha: 41582d687b199c35848610877165b21d963780f3
 started: 2026-12-11
-current_phase: 2
+current_phase: 3
 capabilities:
   - qa-tooling: [tools/qa/emit_facts.py (an emit's facts through the reader), tools/qa/readme_sql.py (README SQL blocks, expect-no-rows assertions, table.column tokens on an export), their synthetic suites and killed mutants]
   - real-emits: [nine emits built once at 4a284c048 from the freeze worktree, conformance + validate + facts pages, the pre-rewrite matrix as break list]
@@ -29,7 +29,7 @@ phases:
       - kind: source
         summary: "uv sync --locked in the freeze worktree; nine emits built once each under gate --exclusive with README.txt; composite conformance + forge validate + emit_facts page per emit; bundles copied into docs/examples/<world>/bundle (seven named worlds); the pre-rewrite matrix once (uncommitted) and facts/break-list.md"
   2:
-    status: pending
+    status: complete
     name: "nhs and saas-billing"
     demo: "docs/sprints/format-19-examples/demos/phase_2_nhs_and_saas_billing.py"
     gate: "uv run pytest tests/recipes tests/qa/test_readme_sql.py tests/test_version_literal_hygiene.py"
