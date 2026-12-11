@@ -54,6 +54,7 @@ from fabulexa_forge.config.models import (
 )
 from fabulexa_forge.derivations.guard import require_single_branch
 from fabulexa_forge.derivations.membership_events import (
+    JOIN_INDEX_COLUMN,
     build_membership_events_sql,
     field_resolves,
 )
@@ -144,15 +145,20 @@ _IDX_EVENT_CLASS = 2
 _IDX_OP = 3
 # The fold row's first after-image column (after the fixed 4-column prefix).
 _AFTER_IMAGE_START = 4
+# The membership-events fold's join_index: its first column after the prefix.
+_IDX_JOIN_INDEX = 4
 
 # Index into the state-at fold's row (STATE_AT_COLUMNS): the seek snapshot
 # phase's liveness flag.
 _IDX_STATE_ACTIVE = 2
 
-#: The live phase's per-stream order key (streaming.md § Bounded reading) and
-#: the seek snapshot's (stream-playback.md § Seek), as fold column indices;
-#: an `_OrderTail` follows either when composed.
+#: The live phase's per-stream order key (streaming.md § Bounded reading) — a
+#: kind stream's, then a membership stream's, which adds the row key's
+#: join_index (the engine's join order) — and the seek snapshot's
+#: (stream-playback.md § Seek), as fold column indices; an `_OrderTail`
+#: follows any of them when composed.
 _STREAM_ORDER_KEY = (_IDX_EVENT_SIM_TIME, _IDX_EVENT_CLASS, _IDX_RECORD_ID)
+_MEMBERSHIP_ORDER_KEY = (*_STREAM_ORDER_KEY, _IDX_JOIN_INDEX)
 _SNAPSHOT_ORDER_KEY = (_IDX_RECORD_ID,)
 
 #: What follows a fold query's order key: each after-image column as VARCHAR
@@ -1388,15 +1394,17 @@ def _stream_order_by_sql(
     """A fold query's ORDER BY list, over the fold's pre-render values.
 
     The fold columns at `key_indices`, then the tail: under "after_image",
-    each after-image column in fold column order compared as VARCHAR, NULLS
-    FIRST (Decisions 5, 8); under "copy_rank", the copy-ranked fold's
+    each after-image column not already in the key, in fold column order,
+    compared as VARCHAR, NULLS FIRST (Decisions 5, 8); under "copy_rank", the
+    copy-ranked fold's
     COPY_RANK_COLUMN (`build_copy_ranked_row_state_events_sql`), which orders a repeated
     record_id's copies exactly as the after-image tail would. The live
-    phase's key is `_STREAM_ORDER_KEY`, the seek snapshot's
-    `_SNAPSHOT_ORDER_KEY`. Only a records table that repeats a record_id
-    gives a kind query a tail (streaming.md § Bounded reading) — copy_rank
-    live, the after-image tail in the snapshot; a membership stream always
-    takes the after-image tail — its fold's own key, field tail included.
+    phase's key is `_STREAM_ORDER_KEY` (`_MEMBERSHIP_ORDER_KEY` for a
+    membership stream), the seek snapshot's `_SNAPSHOT_ORDER_KEY`. Only a
+    records table that repeats a record_id gives a kind query a tail
+    (streaming.md § Bounded reading) — copy_rank live, the after-image tail
+    in the snapshot; a membership stream always takes the after-image tail —
+    its fold's own key, join_index (as BIGINT) before the field tail.
 
     Args:
         col_names: The fold row's column names, in emission order.
@@ -1410,8 +1418,9 @@ def _stream_order_by_sql(
     terms = [f'"{_STREAM_FOLD_ALIAS}"."{col_names[i]}"' for i in key_indices]
     if tail == "after_image":
         terms.extend(
-            f'CAST("{_STREAM_FOLD_ALIAS}"."{name}" AS VARCHAR) NULLS FIRST'
-            for name in col_names[_AFTER_IMAGE_START:]
+            f'CAST("{_STREAM_FOLD_ALIAS}"."{col_names[i]}" AS VARCHAR) NULLS FIRST'
+            for i in range(_AFTER_IMAGE_START, len(col_names))
+            if i not in key_indices
         )
     elif tail == "copy_rank":
         terms.append(f'"{_STREAM_FOLD_ALIAS}"."{COPY_RANK_COLUMN}"')
@@ -1538,6 +1547,9 @@ class _StreamFold:
     """The fold row's column names, in emission order."""
     predicates: tuple[str, ...]
     """The stream's selection predicates (`_selection_predicates`)."""
+    order_key: tuple[int, ...]
+    """The live phase's order key: `_STREAM_ORDER_KEY` for a kind stream,
+    `_MEMBERSHIP_ORDER_KEY` for a membership stream."""
 
 
 def _build_stream_fold(
@@ -1563,8 +1575,8 @@ def _build_stream_fold(
         resolution: The pair's own eager-pass result.
 
     Returns:
-        The stream's fold (ordered=False), its column names and its
-        selection predicates.
+        The stream's fold (ordered=False), its column names, its selection
+        predicates and its order key.
     """
     predicates = _selection_predicates(resolution.selection_sql_by_stream[stream.name])
     fork_path = resolution.fork_path
@@ -1579,16 +1591,12 @@ def _build_stream_fold(
                 property_name,
                 stream.fields,
                 ordered=False,
-                with_join_index=False,
             ),
             membership_fold_row_column_names(
-                sidecar,
-                owner_kind,
-                property_name,
-                stream.fields,
-                with_join_index=False,
+                sidecar, owner_kind, property_name, stream.fields
             ),
             predicates,
+            _MEMBERSHIP_ORDER_KEY,
         )
     properties = frozenset(stream.properties)
     return _StreamFold(
@@ -1604,6 +1612,7 @@ def _build_stream_fold(
         ),
         record_fold_row_column_names(sidecar, stream.kind, properties, ()),
         predicates,
+        _STREAM_ORDER_KEY,
     )
 
 
@@ -1635,9 +1644,9 @@ def _compose_stream_query(
 
     Built in this order: the stream's fold and selection
     (`_build_stream_fold`); its render elections (`_render_select_list`); an
-    ORDER BY of the stream's order key `_STREAM_ORDER_KEY`
-    (`_stream_order_by_sql`) at the outermost SELECT, over the fold's
-    values before rendering — so the stream is sorted exactly once.
+    ORDER BY of the fold's order key (`_stream_order_by_sql`) at the outermost
+    SELECT, over the fold's values before rendering — so the stream is sorted
+    exactly once.
 
     Args:
         fold: The stream's fold and selection.
@@ -1658,7 +1667,7 @@ def _compose_stream_query(
         stream_name,
         anchor,
         fold.predicates,
-        _stream_order_by_sql(fold.col_names, _STREAM_ORDER_KEY, tail),
+        _stream_order_by_sql(fold.col_names, fold.order_key, tail),
     )
 
 
@@ -1850,7 +1859,9 @@ def _build_membership_after_image(
     """Build the after-image dict for one membership event row.
 
     Membership events always have a non-null after-image (both join and leave).
-    The after-image includes record_id and the payload field columns (elem__/member__).
+    The after-image includes record_id, join_index — the fold's BIGINT as its
+    digit-form codec text, like every other after-image value — and the
+    payload field columns (elem__/member__).
 
     Args:
         row: The membership fold output row.
@@ -1858,11 +1869,13 @@ def _build_membership_after_image(
 
     Returns:
         A dict[str, object] (str-or-null values) with record_id first, then
-        payload field columns in resolve_membership_columns order.
+        join_index, then payload field columns in resolve_membership_columns
+        order.
     """
     after: dict[str, object] = {}
     after["record_id"] = row[_IDX_RECORD_ID]
-    for i in range(_AFTER_IMAGE_START, len(col_names)):
+    after[JOIN_INDEX_COLUMN] = str(row[_IDX_JOIN_INDEX])
+    for i in range(_IDX_JOIN_INDEX + 1, len(col_names)):
         after[col_names[i]] = row[i]
     return after
 
@@ -2042,7 +2055,7 @@ def _iter_membership_streams_inner(
     stream's query is composed by `_compose_stream_query`: its render
     elections, its owner `where` as a semi-join (§ Row selection) — every
     `join`/`leave` of a non-satisfying owner's collection is absent — and
-    the membership fold's own order key, field tail included. Renders the
+    the membership fold's own order key, join_index before the field tail. Renders the
     owner's elected key and every published owner identity surface, and
     translates every reference-valued member field to its member row's own
     kind's elected surface, through the resolution's identity projections
@@ -2254,7 +2267,8 @@ def iter_resolved_stream_events(
     properties and no identity column, ordering copies
     exactly as each after-image column in fold column order as VARCHAR
     NULLS FIRST would. Membership stream key: the membership fold's own
-    key, field tail included. Each query is read through
+    key, (event_sim_time, event_class, record_id, join_index), then the
+    field tail. Each query is read through
     Emit.query_batches(sql, (), _BATCH_ROWS). The streams merge with
     heapq.merge on (event_sim_time, event_class, stream_name, record_id),
     stable within a stream; seq is stamped 1, 2, … over the in-scope events.

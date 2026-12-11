@@ -660,7 +660,7 @@ class TestMembershipOwnerRenameAddressesElectedSurface:
         msg = json.loads(lines[0])
         after_field = next(f for f in msg["schema"]["fields"] if f["field"] == "after")
         after_columns = [f["field"] for f in after_field["fields"]]
-        assert after_columns == ["event", "person_id", "priority"]
+        assert after_columns == ["event", "person_id", "join_index", "priority"]
         assert list(msg["payload"]["after"].keys()) == after_columns
 
 
@@ -981,6 +981,7 @@ class TestMembershipOwnerMultiSurfaceProjection:
             "record_id",
             "presentation_id",
             "record_index",
+            "join_index",
             "priority",
         ]
         assert join.after["record_id"] == "p1"
@@ -1000,6 +1001,7 @@ class TestMembershipOwnerMultiSurfaceProjection:
             "record_id",
             "presentation_id",
             "record_index",
+            "join_index",
             "priority",
         ]
         assert list(msg["payload"]["after"].keys()) == after_columns

@@ -6,6 +6,8 @@
 |---|---:|---:|---:|
 | company | 533 | 28 | 533 |
 | credit | 370 | 9 | 370 |
+| decision | 425794 | 11 | 425794 |
+| pairing | 0 | 10 | 0 |
 | plan_terms | 3 | 11 | 3 |
 | promotion | 5 | 10 | 5 |
 | rate_tier | 10 | 11 | 10 |
@@ -18,6 +20,8 @@
 - company.deactivated_at: 100 % NULL
 - company.allowance_override: 87.1 % NULL
 - credit.deactivated_at: 100 % NULL
+- decision.deactivated_at: 100 % NULL
+- pairing: 0 rows
 - plan_terms.deactivated_at: 100 % NULL
 - rate_tier.deactivated_at: 90.0 % NULL
 - rate_tier.to_units: 40.0 % NULL
@@ -33,6 +37,10 @@
 - allowance_override (BIGINT): 87.1 %
 
 ### credit
+
+- deactivated_at (TIMESTAMP): 100.0 %
+
+### decision
 
 - deactivated_at (TIMESTAMP): 100.0 %
 

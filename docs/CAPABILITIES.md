@@ -223,7 +223,10 @@ Each mode reads the same emit and writes a different target shape.
   row-state-events and membership-events folds, keyed by a dense tape-anchored
   `id` that publishes the log's total order and is its primary key under
   `declare_keys`; no `[null, null]` entry in any changeset), with `only` / `ignore`
-  audited-property filters per source. Row selection narrows a declared unit by
+  audited-property filters per source. A membership source's `create` / `destroy`
+  carries `"join_index": [null, "<n>"]` / `["<n>", null]` first in `changes`
+  (addressable by `only` / `ignore` / `rename`), and `id` numbers same-instant joins
+  of one owner in the engine's join order. Row selection narrows a declared unit by
   `where` — a scalar-or-list predicate keyed on source column names and gated to
   creation-constant columns (`constant` properties, `origin` / `origin_number`, a
   constant reference's kind column), so its row set is identical at every horizon; a
@@ -237,11 +240,14 @@ Each mode reads the same emit and writes a different target shape.
   declared type at plan time, and two event sources auditing one item space are
   legal only where a common predicated column's typed value sets are disjoint.
   `init` proposes from the registries: an active state table per type, named for it,
-  engine kinds and collections commented with the name left to the author, the
-  `versions` event log over each type with a tracked column, and never a `where`;
-  a type's reference whose every target kind it proposes commented out is written
-  as a commented `ignore:` on the type's table and its `versions` source, so the
-  unedited proposal ships no edge into a table it does not ship. An author-declared domain vocabulary
+  then per engine kind, named for the kind without its `engine__` namespace
+  (`decision`, `queue`), collections commented with the name left to the author,
+  the `versions` event log over each kind with a tracked column (an engine kind's
+  under that short name as `item_type`), and never a `where`; an engine kind
+  whose short name collides with a type's is proposed commented, and a reference
+  whose every target kind is then commented out is written as a commented
+  `ignore:` on the referencing table and its `versions` source, so the unedited
+  proposal ships no edge into a table it does not ship. An author-declared domain vocabulary
   resolves kind names and `changes` keys that would otherwise render engine
   vocabulary as data: `source.kind_labels` (engine kind → domain label,
   applied wherever a kind name renders as a value — item-type defaults,
@@ -275,7 +281,10 @@ Each mode reads the same emit and writes a different target shape.
   `history` + the records spine as a `c`/`u`/`d` CDC stream, one event per record state
   change; `membership-events` replays the `membership__<K>__<p>` interval tables,
   unpivoting each interval into a `join` (always) and a `leave` (when the element left
-  within the slice), keyed on the owner — an append-only fact log. The cross-mode `keys`
+  within the slice), keyed on the owner — an append-only fact log; every membership
+  event's after-image carries the row's `join_index` (digit-form text, renameable, not
+  droppable; a string field in the Debezium value schema), and one owner's
+  same-instant joins come in the engine's join order. The cross-mode `keys`
   election block elects the message key per kind (`record_id` default /
   `record_index` / `presentation_id`), with after-image references rendered in their
   target's elected surface ([`architecture/key-election.md`](architecture/key-election.md)).
@@ -371,10 +380,11 @@ Each mode reads the same emit and writes a different target shape.
   reference field is offered as a comment candidate; the active part exports unedited. Each SCD-2 column proposal states its versions-per-record ratio
   from the sidecar's advisory `row_census` — the evidence that a tracked column is
   operational state rather than a slowly-changing attribute — and says so
-  explicitly when the emit carries no census. Source proposes one state table per records kind, one junction table per
-  membership table, an `events` stub covering every tracked kind
-  (lifecycle-only kinds and membership sources commented out), and the election-menu
-  `keys` block; the emitted config always parses and plans clean. Streaming
+  explicitly when the emit carries no census. Source proposes one active state table per records kind (an engine kind's
+  named without its `engine__` namespace, so source differs from dimensional
+  here on purpose), one commented junction stub per membership table, an
+  `events` stub covering every tracked kind (lifecycle-only kinds and membership
+  sources commented out), and the election-menu `keys` block; the emitted config always parses and plans clean. Streaming
   proposes one live stream per records kind, named by its kind (types, then engine
   kinds), the membership-events alternative fully commented with each stream's name
   left to the author, a commented `debezium.source` skeleton for `--fmt debezium`, and
@@ -642,10 +652,15 @@ Each mode reads the same emit and writes a different target shape.
 Builds on the sanitised subset (one branch, no provenance); it needs no
 branch-awareness.
 
+- ✓ **Join order in the feeds** — shipped (sprint small-builds): the membership folds
+  always carry `join_index` and order same-instant ties by it; streaming's membership
+  events and the source event log publish it, and playback's tier-1 `events` and
+  `snapshot` order by it before the field tail.
 - ○ **Membership / queue export** — `membership__*` → queue-state facts (wait time,
   FIFO/priority order as SQL). Explicitly **not** subsumed by base: a different
   grain (member intervals, not per-record state) over a different derivation
-  (membership-state-at, not state-at).
+  (membership-state-at, not state-at). Deferred until a world has priority waits
+  (owner ruling); the join-order part shipped above.
 - ✓ **Point-in-time reconstruction** — *retired as a separate item; shipped as
   `mode: base` with `slice_at: T`* — replay `history` to any `sim_time` → one flat
   row per record, the ML feature-store shape. See
@@ -807,7 +822,8 @@ it breaks. See [`architecture/corrupters.md`](architecture/corrupters.md).
   example commands. A hygiene test pins every entry's `base_format_version` to
   `SUPPORTED_BASE_FORMAT_VERSION`, so an install can only list datasets its own
   reader opens. Packs are built by a deterministic repo-side builder
-  (`tools/build_dataset_pack.py`). The shipped catalog is empty: no pack is
+  (`tools/build_dataset_pack.py`) that loads every packed config — export,
+  stream or corrupt — through its own loader. The shipped catalog is empty: no pack is
   published yet for base format 19, and the next dataset release carries one. It
   declares an `empty_reason` that `list` shows and `get <name>` names in its error
   (exit 1); the `datasets-v11` release holds the base format 15 packs, for forge

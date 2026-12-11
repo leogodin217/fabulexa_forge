@@ -43,12 +43,12 @@ tables:
       - item_type: bed_queue.waiters
         item_id: q002
         event: create
-        changes: '{"subject_kind":[null,"person"],"subject_id":[null,"p001"],"priority":[null,"2"]}'
+        changes: '{"join_index":[null,"0"],"subject_kind":[null,"person"],"subject_id":[null,"p001"],"priority":[null,"2"]}'
       - item_type: bed_queue.waiters
         item_id: q002
         event: destroy
-        changes: '{"subject_kind":["person",null],"subject_id":["p001",null],"priority":["2",null]}'
+        changes: '{"join_index":["0",null],"subject_kind":["person",null],"subject_id":["p001",null],"priority":["2",null]}'
       - item_type: bed_queue.waiters
         item_id: q002
         event: create
-        changes: '{"subject_kind":[null,"person"],"subject_id":[null,"p002"],"priority":[null,"1"]}'
+        changes: '{"join_index":[null,"1"],"subject_kind":[null,"person"],"subject_id":[null,"p002"],"priority":[null,"1"]}'

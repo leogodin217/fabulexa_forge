@@ -72,7 +72,10 @@ from fabulexa_forge.config.models import (
     InstantElection,
     JsonPrecisionElection,
 )
-from fabulexa_forge.derivations.membership_events import build_membership_events_sql
+from fabulexa_forge.derivations.membership_events import (
+    JOIN_INDEX_COLUMN,
+    build_membership_events_sql,
+)
 from fabulexa_forge.derivations.row_state_events import (
     ROW_ORDINAL_COLUMN,
     build_row_state_events_sql,
@@ -149,13 +152,16 @@ class SourceEventSourcePlan:
     """The audited set as (source bare name, changes output key) pairs,
     sidecar column-declaration order — every tracked- and constant-class
     property (slice_only policy-omitted) narrowed
-    by only / widened-by-subtraction via ignore, for a records source; the
-    selected element-schema field names for a membership source. Output
+    by only / widened-by-subtraction via ignore, for a records source; for a
+    membership source, `join_index` (the membership table declares it
+    before every element column) and the element-schema field names, the
+    same narrowing selecting among them. Output
     key equals the bare name absent a rename entry. An audited any-kind
     property expands at render to `<key>` / `<key>_kind`; a membership
     reference field to `<key>_kind` / `<key>_id`. Folds keep receiving the
     bare names, never output keys
-    (`build_row_state_events_sql` / `build_membership_events_sql`)."""
+    (`build_row_state_events_sql` / `build_membership_events_sql`, which
+    carries `join_index` whatever the selection)."""
     kind_labels: "tuple[tuple[str, str], ...]"
     """The resolved (kind, label) map threaded to the render for
     `<f>_kind` entry values; identity fall-through for any value not
@@ -941,9 +947,8 @@ def _build_records_arm_sql(
             '"_events"."event_sim_time" AS "event_sim_time"',
             '"_events"."event_class" AS "event_class"',
             '"_events"."record_id" AS "_order_record_id"',
-            # Zero-padded to BIGINT's width so the text sorts in ordinal order.
-            f'lpad(CAST("_events"."{ROW_ORDINAL_COLUMN}" AS VARCHAR), 19, \'0\')'
-            ' AS "_order_fields"',
+            _ordinal_sort_text(f'"_events"."{ROW_ORDINAL_COLUMN}"')
+            + ' AS "_order_fields"',
         ]
     )
     return (
@@ -955,6 +960,22 @@ def _build_records_arm_sql(
 # ---------------------------------------------------------------------------
 # Membership-source arm
 # ---------------------------------------------------------------------------
+
+
+def _ordinal_sort_text(expr: str) -> str:
+    """A non-negative BIGINT as text that sorts in its numeric order.
+
+    Zero-padded to BIGINT's width, so the text compares as the integer does
+    — the `_order_fields` lead a records arm's row ordinal and a membership
+    arm's `join_index` share.
+
+    Args:
+        expr: The BIGINT SQL expression.
+
+    Returns:
+        A VARCHAR SQL expression.
+    """
+    return f"lpad(CAST({expr} AS VARCHAR), 19, '0')"
 
 
 def _join_leave_old_new(value_expr: str) -> "tuple[str, str]":
@@ -999,12 +1020,14 @@ def _membership_field_columns(
 def _membership_sort_key_expr(
     reference_fields: "tuple[str, ...]", fields: "tuple[str, ...]"
 ) -> str:
-    """The membership arm's synthesized field tie-break sort key.
+    """The membership arm's synthesized row-key and field tie-break sort key.
 
-    One VARCHAR column standing in for "membership fields in
-    element-schema declaration order, VARCHAR-compared, NULLS FIRST" (the
-    junction render's tie-break) across a UNION ALL whose branches may
-    carry differing field arities: each field's value is
+    One VARCHAR column standing in for "`join_index`, then the membership
+    fields in element-schema declaration order, VARCHAR-compared, NULLS
+    FIRST" (the fold's own order after its record_id) across a UNION ALL
+    whose branches may carry differing field arities: `join_index` leads as
+    `_ordinal_sort_text` (fixed width, so it decides before any field); each
+    field's value is
     NULLS-FIRST-encoded (a leading marker byte distinguishing NULL from any
     string) and the per-field encodings are joined by a delimiter byte, so
     lexicographic comparison of the combined key reproduces the per-field
@@ -1017,11 +1040,9 @@ def _membership_sort_key_expr(
         fields: The source's selected element-schema field names, order.
 
     Returns:
-        A VARCHAR SQL expression, or `'NULL'` when `fields` is empty.
+        A VARCHAR SQL expression.
     """
-    if not fields:
-        return "NULL"
-    parts = []
+    parts = [_ordinal_sort_text(f'"_fold"."{JOIN_INDEX_COLUMN}"')]
     for field in fields:
         for col in _membership_field_columns(reference_fields, field):
             expr = f'"_fold"."{col}"'
@@ -1049,7 +1070,9 @@ def _build_membership_arm_sql(
     op join/leave -> create/destroy. Every selected field's value lives on
     its own row (a membership row carries no history of its own), so
     old/new derive from the row's own op, not a lag: join -> `[null,
-    value]`, leave -> `[value, null]`; a field whose row value is NULL
+    value]`, leave -> `[value, null]`. An audited `join_index` renders its
+    BIGINT as digit text the same way (never NULL, so never omitted); a
+    field whose row value is NULL
     (both halves NULL for a reference pair) is omitted (doc § Source: the
     event log), decided on the raw value. A reference field's pair renders
     `<key>_kind` / `<key>_id`, its resolved `changes` output key; the
@@ -1080,7 +1103,9 @@ def _build_membership_arm_sql(
     owner_kind = source.kind
     property_name = source.property
     assert property_name is not None, "a membership source carries its property"
-    bare_fields = tuple(bare for bare, _output in source.audited_properties)
+    bare_fields = tuple(
+        bare for bare, _output in source.audited_properties if bare != JOIN_INDEX_COLUMN
+    )
     fold_sql = build_membership_events_sql(
         sidecar,
         fork_path,
@@ -1088,7 +1113,6 @@ def _build_membership_arm_sql(
         property_name,
         bare_fields,
         ordered=True,
-        with_join_index=False,
     )
     fold_sql = _narrow_fold_by_spine_sql(
         sidecar, fork_path, owner_kind, source, fold_sql
@@ -1112,6 +1136,12 @@ def _build_membership_arm_sql(
     election_by_bare = dict(source.render)
     groups: list[_ChangesGroup] = []
     for field, output in source.audited_properties:
+        if field == JOIN_INDEX_COLUMN:
+            pair = _join_leave_old_new(
+                f'CAST("_fold"."{JOIN_INDEX_COLUMN}" AS VARCHAR)'
+            )
+            groups.append(_ChangesGroup(raw=(pair,), entries=((output, *pair),)))
+            continue
         cols = _membership_field_columns(reference_fields, field)
         raw = tuple(_join_leave_old_new(f'"_fold"."{col}"') for col in cols)
         if len(cols) == 1:
@@ -1245,7 +1275,9 @@ def build_event_log_sql(
     `destroy` being reserved for an item the source shape actually drops.
     Per membership source: composes `build_membership_events_sql(sidecar,
     fork_path, owner_kind, property, bare field names)` (join -> create,
-    leave -> destroy — the association itself ends). Old values are a
+    leave -> destroy — the association itself ends); an audited
+    `join_index` is its `changes` entry `[null, "<n>"]` / `["<n>", null]`,
+    first by declaration order. Old values are a
     per-copy lag over the fold's own audited after-images (partitioned by
     `(record_id, row_ordinal)`, Decision 27); `changes` is
     the design-doc JSON changeset (create: [null, v] for every audited
@@ -1277,9 +1309,11 @@ def build_event_log_sql(
     type through the anchor renderer (the mode-definitional default
     `timestamp` absent an election). Sources UNION ALL in declaration order
     under the total ORDER BY `(event_sim_time, item_type, event_class,
-    record_id, the records arm's row ordinal or the membership fields in
-    element-schema declaration order, VARCHAR-compared, NULLS FIRST)` —
-    `item_type` the plan's resolved value.
+    record_id, the records arm's row ordinal or the membership arm's
+    `join_index` then its fields in element-schema declaration order,
+    VARCHAR-compared, NULLS FIRST)` — `item_type` the plan's resolved value;
+    same-instant joins of one owner number in the engine's join order,
+    whether or not `join_index` is audited.
 
     `id` is the event's 1-based position in that order over every row the
     log emits for the whole tape, across every source — a ROW_NUMBER,

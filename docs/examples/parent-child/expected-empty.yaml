@@ -1,6 +1,6 @@
-# Zero-row allowlist for the parent-child base export (base.yaml), read by
+# Zero-row allowlist for the parent-child exports, read by
 # tools/qa/zero_rows.py through run_gates.sh --expected-empty. Each entry is a
-# table base ships empty and the census line of the 4a284c048 emit that makes
+# table the mode ships empty and the census line of the 4a284c048 emit that makes
 # it so. Base writes one table per records kind and no membership-category
 # table, so the three empty collections (engine__decision.bindings,
 # member.roles__bound, member.roles__output, 0 rows each) reach no output and
@@ -15,3 +15,16 @@ base:
     The census counts 0 rows in records__engine__pairing: the world declares
     no match, so no pairing record is ever created; base ships every kind's
     table, empty ones included.
+# source: the merge gate's source rows export the unedited `init --mode
+# source` proposal, which ships every engine kind's table active under its
+# short name; the two empty engine kinds land as empty tables. The collection
+# junctions stay commented stubs, so the empty collections reach no output.
+source:
+  decision: >-
+    The census counts 0 rows in records__engine__decision (see base); the
+    unedited source proposal ships every engine kind's table, empty ones
+    included.
+  pairing: >-
+    The census counts 0 rows in records__engine__pairing (see base); the
+    unedited source proposal ships every engine kind's table, empty ones
+    included.

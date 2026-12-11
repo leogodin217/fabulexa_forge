@@ -24,8 +24,10 @@
 #                            b002 never held
 #
 # Output -- two topics:
-#   north_ward_beds.jsonl  seq 1 join  b001  after {subject: patient/p001, claim: inpatient}
-#                          seq 2 leave b001  after {subject: patient/p001, claim: inpatient}
+#   north_ward_beds.jsonl  seq 1 join  b001  after {record_id: b001, join_index: "0",
+#                                                   subject_kind: patient, subject_id: p001,
+#                                                   claim: inpatient}
+#                          seq 2 leave b001  after {same image as the join}
 #   south_ward_beds.jsonl  (empty)
 
 content: membership-events

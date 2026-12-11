@@ -136,13 +136,17 @@ substitutes to the path as given — never absolutized. Behavior cases:
   the tool never executes them and they carry no defaults into any config
   surface. They are authored per entry precisely so flag choices (`--fmt`,
   anchor flags, sink flags) are a maintainer decision, not a code invention.
+  A packed corrupt config's command (`fabulexa-forge corrupt {dir}/bundle
+  --config {dir}/corrupt.yaml --out <dir>`) is authored in the entry like any
+  other; no code derives a command from a config's kind.
 
 ### Pack
 
 - Layout: `bundle/run.duckdb`, `bundle/base.json`, `bundle/ATLAS.md`, the
-  manifest-named config YAMLs at the archive root, and every config-relative
-  file those configs name (file supplements, `readme_overlay`) at its
-  config-relative path. All member paths relative; no wrapper directory; no
+  manifest-named config YAMLs — export, stream and corrupt configs alike — at
+  the archive root, and every config-relative file an export config names
+  (file supplements, `readme_overlay`) at its config-relative path. A stream or
+  corrupt config is its own member and nothing else: neither names a file. All member paths relative; no wrapper directory; no
   `exports/`, no demo-glue files. Each archive path is one member: a file
   several configs name (security-logs' `dimensional.yaml` and `base.yaml`
   share `README-evaluate.md`) is packed once, and two different files at one
@@ -190,9 +194,13 @@ stderr, exit 1. It never talks to the network.
   field.
 - **Every packed config loads through its loader.** A document with a top-level
   `mode` key loads as an export config (`load_export_config`), one with a
-  top-level `streams` key as a stream config (`load_stream_config`); a document
-  with neither, or one its loader refuses, is a build refusal rendering the
-  loader's own diagnostic under a `dataset '<name>': config '<cfg>': ` prefix.
+  top-level `streams` key as a stream config (`load_stream_config`), one with a
+  top-level `operations` key — the corrupt grammar's required list — as a
+  corrupt config (`load_corrupt_config`). A document with none of the three is
+  a build refusal ("neither an export, a stream nor a corrupt config"), and one
+  its loader refuses (a `corrupt.yaml` with an empty `operations` list) is a
+  build refusal rendering the loader's own diagnostic; both under a
+  `dataset '<name>': config '<cfg>': ` prefix.
   The pack's configs therefore load under the wheel that publishes them by
   construction.
 - **Supplement files are pack members.** A packed export config's file

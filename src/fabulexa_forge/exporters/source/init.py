@@ -2,17 +2,21 @@
 
 `generate_source_init_config` is a pure function of `(emit, code version)`
 proposed from the registries, never from table names (source.md § `init
---mode source` inference contract): one active `state` table per type named for the
-type; every engine kind and every collection's junction offered commented,
-its name left for the author; one `events` stub named `versions` whose active
-sources are the types carrying a tracked property.
-A type's reference property whose every target kind gets no active table (today:
-a reference into engine kinds only) is written as an `ignore:` entry on the
-type's state table (`prop__<p>`, plus `ref_kind__<p>` for an any-kind
-reference) and on its active `versions` source (bare `<p>`), each preceded by a
-comment naming the property and its targets and saying to delete the entry when
-that table is uncommented; so the unedited proposal ships no reference into a
-table it comments out.
+--mode source` inference contract): one active `state` table per type named for
+the type, then one per engine kind named for the kind without the contract's
+engine namespace (`engine__decision` -> `decision`); every collection's junction
+offered commented, its name left for the author; one `events` stub named
+`versions` whose active sources are the shipped kinds carrying a tracked
+property, an engine kind's under its short name as `item_type`.
+A proposed name equal to an earlier active one is written commented with the
+collision note.
+A kind's reference property whose every target kind gets no active table
+(reachable only when a collision comments an engine kind's table) is written
+as an `ignore:` entry on the kind's state table (`prop__<p>`, plus
+`ref_kind__<p>` for an any-kind reference) and on its active `versions` source
+(bare `<p>`), each preceded by a comment naming the property and its targets
+and saying to delete the entry when that table is uncommented; so the unedited
+proposal ships no reference into a table it comments out.
 Absent `columns` / `where` propose the full classified default (source's own
 absent-selection rule), so no column enumeration is needed here; `slice_only`
 columns are never proposed and each gets one 'slice-only-column-omitted'
@@ -38,12 +42,18 @@ from fabulexa_forge.notices import Notice
 from fabulexa_forge.reader.records_columns import PROP_PREFIX, RECORDS_TABLE_PREFIX
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
+
     from fabulexa_forge.notices import NoticeSink
     from fabulexa_forge.reader.emit import Emit
-    from fabulexa_forge.reader.sidecar import Sidecar, TypeEntry
+    from fabulexa_forge.reader.sidecar import OriginEntry, Sidecar
 
 #: The events stub's name — the source mode's default event log.
 _EVENTS_NAME: Final[str] = "versions"
+
+#: The engine namespace: every engine kind's name is this plus its name
+#: (contract § Records-category tables; `engine_owned` ⇔ an `engine__` name).
+_ENGINE_NAMESPACE: Final[str] = "engine__"
 
 #: Indent of a `source.tables` entry line.
 _ENTRY_INDENT: Final[str] = "    "
@@ -79,7 +89,7 @@ def _has_tracked_property(sidecar: Sidecar, kind: str) -> bool:
 
     Args:
         sidecar: The open emit's sidecar.
-        kind: A type.
+        kind: A type or engine kind.
 
     Returns:
         True iff some `prop__` column declares `temporal_class: tracked`.
@@ -97,9 +107,69 @@ def _has_tracked_property(sidecar: Sidecar, kind: str) -> bool:
 
 
 @dataclass(frozen=True)
+class _KindProposal:
+    """One records kind's state-table proposal."""
+
+    kind: str
+    """The kind name, as the sidecar's registry keys it."""
+    name: str
+    """The proposed table name — and, for an engine kind, its `item_type`."""
+    engine: bool
+    """Whether the kind is an engine kind (its source carries `item_type`)."""
+    description: str | None
+    """The kind's registry description."""
+    origins: Mapping[str, OriginEntry]
+    """The kind's origin entries; empty for an engine kind."""
+    active: bool
+    """False when `name` equals an earlier active proposal's (the collision)."""
+
+
+def _kind_proposals(sidecar: Sidecar) -> tuple[_KindProposal, ...]:
+    """Every records kind's proposal: types, then engine kinds, each in name
+    order.
+
+    A type is named for itself; an engine kind for its name with the engine
+    namespace removed. A name equal to an earlier active proposal's is
+    inactive.
+
+    Args:
+        sidecar: The open emit's sidecar.
+
+    Returns:
+        The proposals.
+    """
+    proposals: list[_KindProposal] = [
+        _KindProposal(
+            kind=name,
+            name=name,
+            engine=False,
+            description=entry.description,
+            origins=entry.origins,
+            active=True,
+        )
+        for name, entry in sidecar.types().items()
+    ]
+    taken = {proposal.name for proposal in proposals}
+    for name, engine_entry in sidecar.engine_kinds().items():
+        short = name.removeprefix(_ENGINE_NAMESPACE)
+        proposals.append(
+            _KindProposal(
+                kind=name,
+                name=short,
+                engine=True,
+                description=engine_entry.description,
+                origins={},
+                active=short not in taken,
+            )
+        )
+        taken.add(short)
+    return tuple(proposals)
+
+
+@dataclass(frozen=True)
 class _UnshippedReference:
-    """A type's reference property whose every target kind the proposal ships no
-    active table for."""
+    """A kind's reference property whose every target kind the proposal ships
+    no active table for."""
 
     property: str
     """The bare property name `<p>` (the events-source `ignore` entry)."""
@@ -111,9 +181,9 @@ class _UnshippedReference:
 
 
 def _unshipped_references(
-    sidecar: Sidecar, type_name: str, shipped: frozenset[str]
+    sidecar: Sidecar, kind: str, shipped: frozenset[str]
 ) -> tuple[_UnshippedReference, ...]:
-    """A type's non-slice_only reference properties whose every target kind is
+    """A kind's non-slice_only reference properties whose every target kind is
     outside `shipped`, sidecar column order.
 
     A reference naming no target kind at all (an any-kind reference with an
@@ -121,7 +191,7 @@ def _unshipped_references(
 
     Args:
         sidecar: The open emit's sidecar.
-        type_name: A type with an active state stub.
+        kind: A kind with an active state stub.
         shipped: The kinds the proposal gives an active state table.
 
     Returns:
@@ -132,7 +202,7 @@ def _unshipped_references(
             unavailable (non-conformant emit).
     """
     found: list[_UnshippedReference] = []
-    for col in sidecar.columns(f"{RECORDS_TABLE_PREFIX}{type_name}"):
+    for col in sidecar.columns(f"{RECORDS_TABLE_PREFIX}{kind}"):
         if not col.name.startswith(PROP_PREFIX):
             continue
         if col.references is not None:
@@ -143,7 +213,7 @@ def _unshipped_references(
             continue
         if not targets or not shipped.isdisjoint(targets):
             continue
-        if is_slice_only(sidecar, type_name, col.name):
+        if is_slice_only(sidecar, kind, col.name):
             continue
         kind_column = col.references_kind_column
         found.append(
@@ -168,7 +238,7 @@ def _ignore_lines(
 
     Args:
         indent: The entry's key indent.
-        unshipped: The type's unshipped references, sidecar order.
+        unshipped: The kind's unshipped references, sidecar order.
         entries: The `ignore:` list, in the entry's vocabulary.
         where: Where the targets' commented-out table sits, `above` or `below`.
 
@@ -188,34 +258,55 @@ def _ignore_lines(
     return [*comments, f"{indent}ignore: [{', '.join(entries)}]"]
 
 
-def _type_stub(
-    sidecar: Sidecar, entry: TypeEntry, unshipped: tuple[_UnshippedReference, ...]
+def _collision_note(name: str) -> str:
+    """The note heading a proposal commented out for its name's collision.
+
+    Args:
+        name: The colliding proposed name.
+
+    Returns:
+        The note text, without indent or comment marker.
+    """
+    return (
+        f"NOTE: name '{name}' collides with an earlier proposal above;"
+        " rename one before uncommenting"
+    )
+
+
+def _state_stub(
+    sidecar: Sidecar,
+    proposal: _KindProposal,
+    unshipped: tuple[_UnshippedReference, ...],
 ) -> list[str]:
-    """One type's active `state` stub, named for the type.
+    """One kind's `state` stub: active, or commented under the collision note.
 
     Args:
         sidecar: The open emit's sidecar.
-        entry: The type's registry entry.
-        unshipped: The type's unshipped references (`_unshipped_references`).
+        proposal: The kind's proposal.
+        unshipped: The kind's unshipped references (`_unshipped_references`);
+            () for an inactive proposal.
 
     Returns:
-        The stub's lines: its comments, then `- name: <T>` / `kind: <T>`, then
-        the per-property comment lines and the `ignore:` line when `unshipped`
-        is non-empty.
+        The stub's lines: its comments, then `- name: <name>` / `kind: <kind>`
+        (commented when the proposal is inactive), then the per-property
+        comment lines and the `ignore:` line when `unshipped` is non-empty.
     """
     lines: list[str] = []
-    if entry.description is not None:
-        lines.append(f"{_ENTRY_INDENT}# {entry.description}")
-    if len(entry.origins) > 1:
-        lines.append(f"{_ENTRY_INDENT}# {origin_comment(entry.origins)}")
+    if not proposal.active:
+        lines.append(f"{_ENTRY_INDENT}# {_collision_note(proposal.name)}")
+    if proposal.description is not None:
+        lines.append(f"{_ENTRY_INDENT}# {proposal.description}")
+    if len(proposal.origins) > 1:
+        lines.append(f"{_ENTRY_INDENT}# {origin_comment(proposal.origins)}")
         lines.append(
             f"{_ENTRY_INDENT}# `columns` and `where` can read `origin`"
             " (e.g. to split this table by origin)"
         )
-    if sidecar.table(f"{RECORDS_TABLE_PREFIX}{entry.name}").rows == 0:
-        lines.append(f"{_ENTRY_INDENT}# {entry.name} has no rows in this emit")
-    lines.append(f"{_ENTRY_INDENT}- name: {entry.name}")
-    lines.append(f"{_ENTRY_INDENT}  kind: {entry.name}")
+    if sidecar.table(f"{RECORDS_TABLE_PREFIX}{proposal.kind}").rows == 0:
+        lines.append(f"{_ENTRY_INDENT}# {proposal.kind} has no rows in this emit")
+    marker = "" if proposal.active else "# "
+    lines.append(f"{_ENTRY_INDENT}{marker}- name: {proposal.name}")
+    lines.append(f"{_ENTRY_INDENT}{marker}  kind: {proposal.kind}")
     lines.extend(
         _ignore_lines(
             f"{_ENTRY_INDENT}  ",
@@ -225,22 +316,6 @@ def _type_stub(
         )
     )
     return lines
-
-
-def _engine_kind_stub(kind: str, description: str) -> list[str]:
-    """One engine kind's commented `state` stub, its name left for the author.
-
-    Args:
-        kind: The engine kind name.
-        description: The kind's registry description.
-
-    Returns:
-        The stub's lines, every one commented out.
-    """
-    return [
-        f"{_ENTRY_INDENT}# - name: <name this {kind} table>  # {description}",
-        f"{_ENTRY_INDENT}#   kind: {kind}",
-    ]
 
 
 def _collections(sidecar: Sidecar) -> list[tuple[str, str]]:
@@ -285,13 +360,16 @@ def _junction_stub(sidecar: Sidecar, owner: str, prop: str) -> list[str]:
 
 
 def _tables_block(
-    sidecar: Sidecar, unshipped: dict[str, tuple[_UnshippedReference, ...]]
+    sidecar: Sidecar,
+    proposals: tuple[_KindProposal, ...],
+    unshipped: dict[str, tuple[_UnshippedReference, ...]],
 ) -> list[str]:
-    """The `source.tables` proposal: type stubs, engine-kind stubs, junctions.
+    """The `source.tables` proposal: kind stubs, then junction stubs.
 
     Args:
         sidecar: The open emit's sidecar.
-        unshipped: Each type's unshipped references.
+        proposals: Every records kind's proposal (`_kind_proposals`).
+        unshipped: Each active proposal's kind's unshipped references.
 
     Returns:
         The block's lines; `[]` when the emit declares no type, engine kind
@@ -300,13 +378,8 @@ def _tables_block(
     body = [
         *(
             line
-            for name, entry in sidecar.types().items()
-            for line in _type_stub(sidecar, entry, unshipped[name])
-        ),
-        *(
-            line
-            for name, entry in sidecar.engine_kinds().items()
-            for line in _engine_kind_stub(name, entry.description)
+            for proposal in proposals
+            for line in _state_stub(sidecar, proposal, unshipped.get(proposal.kind, ()))
         ),
         *(
             line
@@ -317,22 +390,41 @@ def _tables_block(
     return ["  tables:", *body] if body else []
 
 
+def _source_entry(proposal: _KindProposal, comment: str | None) -> list[str]:
+    """One records `versions` source entry, unindented and uncommented.
+
+    Args:
+        proposal: The kind's proposal.
+        comment: A trailing comment on the `- kind:` line, or None.
+
+    Returns:
+        `- kind: <kind>`, then `  item_type: <name>` for an engine kind.
+    """
+    suffix = "" if comment is None else f"  # {comment}"
+    head = f"- kind: {proposal.kind}{suffix}"
+    return [head, f"  item_type: {proposal.name}"] if proposal.engine else [head]
+
+
 def _events_block(
-    sidecar: Sidecar, unshipped: dict[str, tuple[_UnshippedReference, ...]]
+    sidecar: Sidecar,
+    proposals: tuple[_KindProposal, ...],
+    unshipped: dict[str, tuple[_UnshippedReference, ...]],
 ) -> list[str]:
     """The `source.events` stub, named `versions`.
 
-    One active source per type with a tracked property (name order), each
-    carrying the per-property comment lines and the `ignore:` line of its
-    unshipped references; types
-    without one, engine kinds and every collection's membership source as
-    commented entries. The whole stub is commented when no type has a tracked
-    property, or when a type named `versions` already holds the name (with
-    the collision note); commented entries get no `ignore:`.
+    One active source per active proposal with a tracked property (types,
+    then engine kinds), each carrying the per-property comment lines and the
+    `ignore:` line of its unshipped references; untracked kinds, kinds whose
+    table is commented for a collision and every collection's membership
+    source as commented entries. The whole stub is commented when no active
+    proposal has a tracked property, or when an active table already holds
+    the name `versions` (with the collision note); commented entries get no
+    `ignore:`.
 
     Args:
         sidecar: The open emit's sidecar.
-        unshipped: Each type's unshipped references.
+        proposals: Every records kind's proposal (`_kind_proposals`).
+        unshipped: Each active proposal's kind's unshipped references.
 
     Returns:
         The stub's lines.
@@ -341,34 +433,46 @@ def _events_block(
         TemporalClassUnavailableError: A consulted column's temporal pair is
             unavailable (non-conformant emit).
     """
-    types = sidecar.types()
-    tracked = [name for name in types if _has_tracked_property(sidecar, name)]
+    tracked = [
+        proposal
+        for proposal in proposals
+        if proposal.active and _has_tracked_property(sidecar, proposal.kind)
+    ]
     alternatives = [
         *(
-            f"- kind: {name}  # lifecycle-only: no tracked property"
-            for name in types
-            if name not in tracked
+            line
+            for proposal in proposals
+            if proposal not in tracked
+            for line in _source_entry(
+                proposal,
+                (
+                    "lifecycle-only: no tracked property"
+                    if proposal.active
+                    else _collision_note(proposal.name)
+                ),
+            )
         ),
-        *(f"- kind: {name}  # engine kind" for name in sidecar.engine_kinds()),
         *(
             f"- membership: {{kind: {owner}, property: {prop}}}"
             for owner, prop in _collections(sidecar)
         ),
     ]
-    if tracked and _EVENTS_NAME not in types:
+    if tracked and not any(
+        proposal.active and proposal.name == _EVENTS_NAME for proposal in proposals
+    ):
         return [
             "  events:",
             f"    name: {_EVENTS_NAME}",
             "    sources:",
             *(
                 line
-                for name in tracked
+                for proposal in tracked
                 for line in (
-                    f"      - kind: {name}",
+                    *(f"      {entry}" for entry in _source_entry(proposal, None)),
                     *_ignore_lines(
                         "        ",
-                        unshipped[name],
-                        tuple(ref.property for ref in unshipped[name]),
+                        unshipped[proposal.kind],
+                        tuple(ref.property for ref in unshipped[proposal.kind]),
                         "above",
                     ),
                 )
@@ -376,66 +480,69 @@ def _events_block(
             *(f"      # {line}" for line in alternatives),
         ]
     if tracked:
-        note = [
-            f"  # NOTE: name '{_EVENTS_NAME}' collides with an earlier proposal"
-            " above; rename one before uncommenting"
-        ]
+        note = [f"  # {_collision_note(_EVENTS_NAME)}"]
     else:
         note = [
             "  # this emit's declared history is lifecycle-only (create/deactivation"
             " spine events only)",
-            "  # -- no type carries a tracked property; uncomment to opt in",
+            "  # -- no kind carries a tracked property; uncomment to opt in",
         ]
     return [
         *note,
         "  # events:",
         f"  #   name: {_EVENTS_NAME}",
         "  #   sources:",
-        *(f"  #     - kind: {name}" for name in tracked),
+        *(
+            f"  #     {entry}"
+            for proposal in tracked
+            for entry in _source_entry(proposal, None)
+        ),
         *(f"  #     {line}" for line in alternatives),
     ]
 
 
 def generate_source_init_config(emit: Emit, notice_sink: NoticeSink) -> str:
     """A commented candidate `mode: source` config, a pure function of
-    (emit, code version), proposed from the registries (source.md § `init --mode
-    source` inference contract).
+    (emit, code version), proposed from the registries, never from table names
+    (source.md § `init --mode source` inference contract).
 
     In order: the scenario comment block when declared; header comments;
     `mode: source`; the cross-mode `keys` block (unchanged); `source:
     tables:` holding
-    1. one active state stub per type (`Sidecar.types()`), name order,
-       `name: <type>`, `kind: <type>`; comments: `TypeEntry.description` when
+    1. one active `state` stub per type (`Sidecar.types()`) in name order,
+       then per engine kind (`Sidecar.engine_kinds()`) in name order; a
+       type's named for the type, an engine kind's for its kind name with the
+       contract's engine namespace removed (`engine__decision` ->
+       `decision`); `kind: <kind>`; comments: the registry description when
        present; on a type with more than one origin entry
        `origin_comment(...)` plus a note that `columns` and `where` can read
-       `origin`; on a type whose records table has zero rows a note saying so;
-    2. one commented state stub per engine kind (`Sidecar.engine_kinds()`),
-       name order, `name` left for the author, `EngineKindEntry.description`
-       beside it;
-    3. one commented junction stub per collection: owners in the order of 1
-       then 2, each owner's collections in registry order
+       `origin`; on a kind whose records table has zero rows a note saying
+       so. A proposed name equal to an earlier active proposal's (an engine
+       kind whose short name equals a type's) is written commented under the
+       collision note;
+    2. one commented junction stub per collection: owners in the order of
+       1, each owner's collections in registry order
        (`TypeEntry.collections` / `EngineKindEntry.collections`), each located
        through `Sidecar.membership_table(owner, property)` (its
        `description` beside it), `name` left for the author;
-    then the `versions` events stub: one active `- kind: <type>` per type
-    with a `tracked` `prop__` column (name order); types without one, engine
-    kinds, and every collection's membership source as commented entries;
-    the whole stub commented when no type has a tracked column. For each
-    type's non-`slice_only` reference property whose every target kind gets
-    no active table (`_unshipped_references`; shipped = the types), the
-    type's state stub carries `ignore:` listing `prop__<p>` (plus
-    `ref_kind__<p>` for an any-kind reference) and its active `versions`
-    source carries `ignore:` listing `<p>`, sidecar column order, each line
-    preceded per property by a comment naming the property, its target
-    kinds, that their table is proposed commented out, and that the entry is
-    deleted when that table is uncommented; a reference with a shipped
-    target is kept. Never proposes `where` or `columns`. One
-    `slice-only-column-omitted` notice per `slice_only` `prop__` column of
-    every kind that gets a stub, types then engine kinds. A proposed active
-    name equal to an earlier active one is written commented with the
-    collision note — the only reachable case is the `versions` events stub
-    beside a type named `versions` (source.md
-    § `init --mode source` inference contract).
+    then the `versions` events stub: one active source per active kind
+    proposal with a `tracked` `prop__` column (types, then engine kinds,
+    each in name order), an engine kind's carrying `item_type: <its short
+    name>`; untracked kinds, collision-commented engine kinds and every
+    collection's membership source as commented entries; the whole stub
+    commented when no active kind has a tracked column, or (with the
+    collision note) when an active table is named `versions`. For each
+    active kind's non-`slice_only` reference property whose every target
+    kind gets no active table (`_unshipped_references`; reachable only when
+    a collision comments an engine kind's table), the kind's state stub
+    carries `ignore:` listing `prop__<p>` (plus `ref_kind__<p>` for an
+    any-kind reference) and its active `versions` source carries `ignore:`
+    listing `<p>`, sidecar column order, each line preceded per property by
+    a comment naming the property, its target kinds, that their table is
+    proposed commented out, and that the entry is deleted when that table is
+    uncommented; a reference with a shipped target is kept. Never proposes
+    `where` or `columns`. One `slice-only-column-omitted` notice per
+    `slice_only` `prop__` column of every kind, types then engine kinds.
     Never composes a membership table name.
 
     Args:
@@ -451,13 +558,14 @@ def generate_source_init_config(emit: Emit, notice_sink: NoticeSink) -> str:
             unavailable (non-conformant emit).
     """
     sidecar = emit.sidecar
-    proposal = propose_key_election(sidecar)
+    keys_proposal = propose_key_election(sidecar)
     for kind in (*sidecar.types(), *sidecar.engine_kinds()):
         _slice_only_notices(sidecar, kind, notice_sink)
 
-    shipped = frozenset(sidecar.types())
+    proposals = _kind_proposals(sidecar)
+    shipped = frozenset(proposal.kind for proposal in proposals if proposal.active)
     unshipped = {
-        name: _unshipped_references(sidecar, name, shipped) for name in shipped
+        kind: _unshipped_references(sidecar, kind, shipped) for kind in shipped
     }
     scenario_lines = scenario_comment_lines(sidecar)
     lines = [
@@ -469,9 +577,9 @@ def generate_source_init_config(emit: Emit, notice_sink: NoticeSink) -> str:
         "",
         "mode: source",
         "",
-        *render_keys_block(proposal),
+        *render_keys_block(keys_proposal),
         "source:",
-        *_tables_block(sidecar, unshipped),
-        *_events_block(sidecar, unshipped),
+        *_tables_block(sidecar, proposals, unshipped),
+        *_events_block(sidecar, proposals, unshipped),
     ]
     return "".join(f"{line}\n" for line in lines)

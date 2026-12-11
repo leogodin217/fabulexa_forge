@@ -129,6 +129,10 @@ def _build_schema_map_membership(
 ) -> dict[_SchemaKey, dict[str, object]]:
     """Build the (topic, leaf) -> value schema map for membership-events content.
 
+    Each schema's columns are `event`, then the naming authority's output
+    keys — the owner identity entries, `join_index`, the selected fields — so
+    the schema equals the after-image the engine renders.
+
     Args:
         emit: The open emit.
         resolution: The pair's own eager-pass result.

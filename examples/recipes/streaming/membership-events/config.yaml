@@ -30,9 +30,12 @@
 #   leave.
 #
 # Output (one bed_waits.jsonl topic, global seq order):
-#   seq 1  join  q002  after {subject: patient/p001, priority: 2}  @2024-01-02
-#   seq 2  join  q002  after {subject: patient/p002, priority: 1}  @2024-01-03
-#   seq 3  leave q002  after {subject: patient/p001, priority: 2}  @2024-01-03
+#   seq 1  join  q002  after {record_id: q002, join_index: "0", subject_kind: patient,
+#                             subject_id: p001, priority: "2"}  @2024-01-02
+#   seq 2  join  q002  after {record_id: q002, join_index: "1", subject_kind: patient,
+#                             subject_id: p002, priority: "1"}  @2024-01-03
+#   seq 3  leave q002  after {record_id: q002, join_index: "0", subject_kind: patient,
+#                             subject_id: p001, priority: "2"}  @2024-01-03
 
 content: membership-events
 

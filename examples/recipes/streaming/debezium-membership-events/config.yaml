@@ -10,8 +10,8 @@
 # key-only tombstone.
 #
 # The domain op rides the after-image as its leading `event` column:
-#   join  -> op c, after {event: join,  record_id, subject_kind, subject_id, priority}
-#   leave -> op c, after {event: leave, record_id, subject_kind, subject_id, priority}
+#   join  -> op c, after {event: join,  record_id, join_index, subject_kind, subject_id, priority}
+#   leave -> op c, after {event: leave, record_id, join_index, subject_kind, subject_id, priority}
 #
 # `source.table` names the base relation the events come from -- the waiters
 # table `engine__queue__waiters` -- whatever the topic is called; the topic

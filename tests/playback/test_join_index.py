@@ -7,8 +7,8 @@ candidate rows for the `leave`, ⊕ keyed on (record_id, join_index) removes
 exactly one and reproduces the snapshot after it. On the bed world each of
 t002's `leave`s carries its `join`'s typed `join_index`, the second holding's
 1. On the spanning fixture at T = 30, `membership_state(courier,
-capacity__holders)` lists o01 (`join_index` 1) before o02 (0), the two `join`s
-in the same order. `join_index` is None on every record event and the after
+capacity__holders)` lists o02 (`join_index` 0) before o01 (1), the engine's join
+order though o01 sorts first by field value, the two `join`s in the same order. `join_index` is None on every record event and the after
 map's decimal string on every membership event.
 
 Claim 13: `record_ids` / `owner_record_ids` restrict `record_state` /
@@ -150,9 +150,10 @@ def test_bed_world_leave_carries_its_join_index(bed_world_dir: Path) -> None:
     ]
 
 
-def test_spanning_holders_at_30_list_o01_before_o02(spanning_dir: Path) -> None:
-    """membership_state(courier, capacity__holders) at 30 lists o01
-    (join_index 1) before o02 (0), and the two joins come in that order."""
+def test_spanning_holders_at_30_list_o02_before_o01(spanning_dir: Path) -> None:
+    """membership_state(courier, capacity__holders) at 30 lists o02
+    (join_index 0) before o01 (1) — join order, not field order — and the two
+    joins come in that order."""
     with open_emit(spanning_dir) as emit:
         playback = open_playback(
             emit, _memberships("courier"), None, discard_notice_sink
@@ -160,13 +161,13 @@ def test_spanning_holders_at_30_list_o01_before_o02(spanning_dir: Path) -> None:
         rows = playback.snapshot(30).membership_state("courier", HOLDERS).to_pylist()
         joins = [e for e in playback.events(30, 31) if e.op == "join"]
     assert [(row["member__holder__id"], row["join_index"]) for row in rows] == [
-        ("o01", 1),
         ("o02", 0),
+        ("o01", 1),
     ]
     assert [
         (e.after["member__holder__id"] if e.after else None, e.join_index)
         for e in joins
-    ] == [("o01", 1), ("o02", 0)]
+    ] == [("o02", 0), ("o01", 1)]
 
 
 def test_typed_join_index_is_the_after_maps_on_every_event(spanning_dir: Path) -> None:

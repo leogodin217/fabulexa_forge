@@ -295,8 +295,9 @@ def _build_membership_state_table(
         The membership-state-at fold's record_id, joined_sim_time, join_index
         and selected field columns, named at the outermost SELECT, restricted
         there to the selection's owner_record_ids when given and ordered by
-        (joined_sim_time, record_id, <field tail as VARCHAR NULLS FIRST>,
-        join_index), plus joined_sim_time_ts when anchor resolves.
+        (joined_sim_time, record_id, join_index, <field tail as VARCHAR NULLS
+        FIRST>) — the fold's own order — plus joined_sim_time_ts when anchor
+        resolves.
     """
     sidecar = emit.sidecar
     owner_kind = resolved_membership.owner_kind
@@ -319,8 +320,8 @@ def _build_membership_state_table(
     order = (
         '"joined_sim_time"',
         '"record_id"',
-        *varchar_nulls_first_order(field_columns),
         f'"{JOIN_INDEX_COLUMN}"',
+        *varchar_nulls_first_order(field_columns),
     )
     table = _query_state_table(
         emit,
@@ -404,8 +405,8 @@ class PlaybackSnapshot:
         element-schema order; and — when the anchor resolves —
         joined_sim_time_ts. Rows restricted to the selection's
         owner_record_ids when given; ordered (joined_sim_time, record_id,
-        <field tail>, join_index). left_sim_time is never present. Typed at
-        zero rows.
+        join_index, <field tail>): one owner's members in the engine's join
+        order. left_sim_time is never present. Typed at zero rows.
 
         Args:
             owner_kind: The owner kind of a selected membership table.

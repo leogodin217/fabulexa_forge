@@ -478,13 +478,14 @@ record_identity)`: `ROW_STATE_EVENT_COLUMNS` plus this list past `record_id`.
 ### The membership-events derivation
 
 `build_membership_events_sql(sidecar, fork_path, owner_kind, property_name, fields, *,
-ordered, with_join_index)` produces one `join`/`leave` event row per membership interval over a single
+ordered)` produces one `join`/`leave` event row per membership interval over a single
 `membership__<owner_kind>__<property_name>` table — the event stream the streaming
 exporter replays for `content: membership-events` (see [`streaming.md`](streaming.md)).
 Canonical columns are `MEMBERSHIP_EVENT_COLUMNS` — `record_id` (the collection owner),
-`event_sim_time` (raw ns), `event_class`, `op` — followed by one payload column per
-selected element-schema field, in element-schema declaration order. Rows are ordered
-`(event_sim_time, event_class, record_id, <selected-field columns>)`. It reads only the
+`event_sim_time` (raw ns), `event_class`, `op` — then `join_index` (`BIGINT`, never
+cast), then one payload column per selected element-schema field, in element-schema
+declaration order. Rows are ordered `(event_sim_time, event_class, record_id,
+join_index, <selected-field columns>)`. It reads only the
 one membership table (filtered to `fork_path`) and the sidecar — never `history` or the
 records spine, the distinguishing source from row-state-events. The membership table is
 the entry the reader's membership locator returns,
@@ -495,17 +496,17 @@ drives all discovery); its name is never composed. An absent pair raises
 truncated membership presenter and the reader's own membership relation locate their
 table the same way.
 
-`with_join_index` is a required keyword. `True` carries the row's `join_index`
-(`BIGINT`, never cast) as the first payload column after `op` and appends it as the
-last component of the `ORDER BY`, so ties the field tail leaves — one owner holding
-equal members at one instant — come in `join_index` order and are told apart; only the
-playback seam's tier 1 passes it. `False` carries no `join_index`: the fold's order is
-then total over the projected values — two rows tied on every ordered column are
-identical in every projected column — so the relation is deterministic without it.
-Streaming passes `False`; the junction render and the dimensional membership grain
-present `join_index` where an author reads it. The fold row's column names are
-membership-events' own `fold_row_column_names(sidecar, owner_kind, property_name,
-fields, *, with_join_index)`, `join_index` after `op` when carried.
+The fold always carries `join_index`, and orders by it right after `record_id`.
+`(record_id, join_index)` is the contract's row key, so on a conformant emit the order
+is total before the field tail: two joins of one owner at one instant come in the
+engine's join order (contract § Membership-category tables, Join order; C20), whatever
+their element values. The field tail — each column `CAST(... AS VARCHAR) NULLS FIRST`,
+a reference field by `member__<f>__kind` then `member__<f>__id` — orders only a
+corrupted emit's repeated `join_index`, keeping it deterministic. Every caller —
+streaming, the source event log, the playback seam's tier 1 — publishes or orders by
+it. The fold row's column names are membership-events' own
+`fold_row_column_names(sidecar, owner_kind, property_name, fields)`: the four prefix
+columns, `join_index`, then the field columns.
 
 **Interval → events (the unpivot).** Each membership interval row contributes one or two
 events:
@@ -674,9 +675,12 @@ element-schema field's column shape in `resolve_membership_columns` order
 pair for a reference field), each cast to codec `VARCHAR`. **`left_sim_time` is
 never projected**: for a contained interval it is `NULL` or strictly-future
 state relative to the horizon, and carrying it would break temporal honesty.
-Declared order is `(joined_sim_time, record_id, <field tail>, join_index)`, the tail
-compared `CAST(... AS VARCHAR) NULLS FIRST` (the membership-events tail rule) and
-`join_index` breaking only the ties the fields leave.
+Declared order is `(joined_sim_time, record_id, join_index, <field tail>)`:
+`join_index`, with `record_id` the row's key, orders one owner's members by the
+engine's join order; the tail, compared `CAST(... AS VARCHAR) NULLS FIRST` (the
+membership-events tail rule), orders only a corrupted emit's repeated `join_index`.
+It matches membership-events' order, so both halves of a playback seek (snapshot,
+then events) agree.
 The event-time key is the constant horizon; every projected field value is
 interval-constant by the same upstream guarantee membership-events relies on, so
 the fold is temporally honest. Totality holds as for every resident: an inverted
@@ -1100,11 +1104,14 @@ filter on; it raises `ExportError` on zero or more than one branch.
   columns cannot tell copies apart at one instant, so only the row-read columns rank,
   once per row. The rank lives beside the spine because it must number rows exactly as
   the spine does, and its consumers may not reach the spine's private builder.
-- **Identity and `join_index` are opt-in, required keywords.** `record_identity` and
-  `with_join_index` serve the one consumer that publishes them (playback's tier 1);
+- **Identity is an opt-in, required keyword; `join_index` is always carried.**
+  `record_identity` serves the one consumer that publishes it (playback's tier 1);
   every other caller states the off value and its output is byte-identical to the fold
-  without the keyword. Membership-state-at, whose only consumer is tier 1, carries
-  `join_index` unconditionally.
+  without the keyword. `join_index` was opt-in the same way until every membership
+  consumer — streaming, the source event log, playback — came to publish or order by
+  it (the join-order ruling, sprint small-builds): a keyword selecting "without" would
+  be an option nobody takes, so both membership folds carry it unconditionally and
+  order by it before the field tail.
 - **The membership locator, not name composition.** The contract identifies a table by
   its sidecar entry; names are composed by the producer and never parsed by a
   consumer, since a kind or property may itself contain `__`. Reading the entry gives

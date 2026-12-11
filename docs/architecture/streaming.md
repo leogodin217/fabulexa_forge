@@ -352,7 +352,8 @@ against the payload namespace:
 
 A membership stream's after-image carries the published **owner** identity
 surfaces (in the owner kind's sidecar column order, after the leading Debezium
-`event` column where that format applies), then the selected element fields.
+`event` column where that format applies), then the row's `join_index`, then the
+selected element fields.
 
 ### Output names and `rename`
 
@@ -364,6 +365,7 @@ reader plumbing and do not reach the wire.
 |---|---|---|
 | Kind-stream property `prop__<p>` | `<p>` | `<p>: <target>` → `<target>` |
 | Kind-stream any-kind reference `prop__<p>` with its `ref_kind__<p>` | `<p>` / `<p>_kind`, adjacent, at `<p>`'s position | `<p>: <target>` → `<target>` / `<target>_kind`, renamed in place as a pair |
+| Membership `join_index` (always published; not selectable through `fields`) | `join_index` | `join_index: <target>` → `<target>` (e.g. `join_index: queue_position`) — unless a selected element field is itself named `join_index`: that field takes the key, as every field does, and its default output key collides with the column's until the rename gives the field another name |
 | Membership scalar element field `elem__<f>` | `<f>` | `<f>: <target>` → `<target>` |
 | Membership reference field `member__<f>__kind` / `member__<f>__id` | `<f>_kind` / `<f>_id` — the event log's `changes` pair convention | `<f>: <target>` → `<target>_kind` / `<target>_id`, renamed in place as a pair |
 | A published identity surface (§ Identity projection), the membership owner identity entries included | The surface's contract column name | `<surface>: <target>` → `<target>` — the surface's contract column name is a legal `rename` key exactly when the stream publishes it |
@@ -377,7 +379,7 @@ renames a published surface the same way.
 | Condition | Result |
 |---|---|
 | No `rename`, or no entry keyed on a published surface | Each published surface ships under its contract column name |
-| `rename` key not in the stream's `properties` / `fields` and not a published surface's contract column name | Refused (`StreamRenameUnresolvable`) — when the key is an *unpublished* surface name the message names the stream's published set; a plain property-name typo does not advertise identity surfaces |
+| `rename` key not in the stream's `properties` / `fields`, not a published surface's contract column name and (membership stream) not `join_index` | Refused (`StreamRenameUnresolvable`) — when the key is an *unpublished* surface name the message names the stream's published set; a plain property-name typo does not advertise identity surfaces |
 | Two output keys collide (two targets; a target against an unrenamed bare default; a renamed pair member against anything) | Refused — never a silent collision |
 | An output key equals a reserved name on that stream — each published identity surface's **resolved** output key, or `event` on a membership stream | Refused (`StreamOutputNameCollision`). The reservation tracks what actually publishes, under its resolved name, so a rename moves the reservation with it. `event` is reserved on a membership stream under **both** formats: a config never knows its format, so one eager rule covers both (the topic-name-rule posture) |
 | Rename present, after-image order | The single column-order producer's order — rename relabels, never reorders |
@@ -603,10 +605,10 @@ current batch. The stream-name component is load-bearing twice over: `heapq.merg
 the key — so the engine injects it per-stream (it is constant within each stream and is
 not a fold column) — and, because two streams may cover one kind, `record_id`
 alone cannot break an inter-stream tie. For membership-events the merge key
-deliberately stops *before* the selected-field tail — the after-image field values that
+deliberately stops *before* `join_index` and the selected-field tail — the values that
 realize the rest of the canonical order. It can, because the stream name is unique per
 fold: two rows with an equal merge key always come from the same fold, where the stream's
-`ORDER BY` has already sorted them by the field tail and `heapq.merge` (being stable)
+`ORDER BY` has already sorted them by `join_index` and the field tail and `heapq.merge` (being stable)
 preserves that order; rows from different folds never tie on the merge key. So field
 values — including a SQL `NULL` or a reference `(kind, id)` pair, neither safely
 comparable in Python — are never compared across folds.
@@ -619,10 +621,12 @@ stream a record has at most one `c` (at its `created_sim_time`), one `d` (at its
 all four components and `seq` resolves nothing the key left ambiguous. On a corrupted
 emit that repeats a records row, the stream's order key carries a tail that leaves ties
 only between identical rows (§ Bounded reading), so the bytes never depend on which
-repeat DuckDB sorted first. For `membership-events` the order is
-total **up to byte-identical events**: the contract permits byte-identical intervals
-(same key, multiplicity ≥ 2), which produce byte-identical events (same time, class,
-owner, fields, op, payload) and so tie the canonical key — but whichever the merge
+repeat DuckDB sorted first. For `membership-events` on a conformant emit the key is
+total before the field tail: `(record_id, join_index)` is the membership row's key, so
+two joins of one owner at one instant come in the engine's join order, whatever their
+element values. On a corrupted emit that repeats a `join_index` the order is total
+**up to byte-identical events**: repeated intervals produce byte-identical events (same
+time, class, owner, `join_index`, fields, op, payload) and so tie the canonical key — but whichever the merge
 places first takes the lower `seq`, and because the two differ only in `seq` the
 emitted byte stream is identical regardless of which physical row sorted first. The
 merge reads its sort key — including `event_class` — from the fold rows; the
@@ -690,7 +694,7 @@ pull; from then on it holds one cursor per stream until it is exhausted or close
 | Stream shape | Order key |
 |---|---|
 | kind (`state-changes`) | `event_sim_time`, `event_class`, `record_id`; then, only for a kind whose records table repeats a `record_id`, the fold row's `copy_rank` — the order of its after-image columns in fold column order, compared as `VARCHAR`, `NULLS FIRST`, computed once per records row ([`derivations.md`](derivations.md) § The row-state-events derivation) |
-| membership (`membership-events`) | `event_sim_time`, `event_class`, `record_id`, then each selected field column in element-schema order, compared as `VARCHAR`, `NULLS FIRST` (a reference field by its kind, then its id) — the membership fold's own key |
+| membership (`membership-events`) | `event_sim_time`, `event_class`, `record_id`, `join_index` (as `BIGINT` — the engine's join order), then each selected field column in element-schema order, compared as `VARCHAR`, `NULLS FIRST` (a reference field by its kind, then its id), which orders only a corrupted emit's repeated `join_index` — the membership fold's own key |
 
 **The repeat tail is conditional.** At a kind stream's first pull the engine reads one
 row, `count(*) - count(DISTINCT record_id)` over the kind's records on the branch (about
@@ -761,8 +765,9 @@ render sites
 
 Two render facts span the table. **One codec:** elected values keep the streaming
 codec at every site — the key map, the after-image identity entry, reference `prop__`
-entries, membership `member__<f>` fields — codec `VARCHAR` (`str`) or `null`, exactly
-as every after-image value ships. `record_index` renders digit-form, `presentation_id`
+entries, membership `member__<f>` fields, membership `join_index` — codec `VARCHAR`
+(`str`) or `null`, exactly as every after-image value ships. `record_index` and
+`join_index` render digit-form, `presentation_id`
 the codec rendering of its sidecar-declared value; no site emits a typed JSON number,
 so serialization stays total and the byte-determinism invariant needs no extra case.
 **The membership owner entries key by election:** in both formats' membership `after`
@@ -914,14 +919,17 @@ difference; every other field carries its usual meaning. Per membership event:
 - `route_table` is `<owner_kind>__<property>` (§ Topics, empty streams, and `route_table`).
 - `after` is the published owner identity entries (§ Identity projection — the
   owner's elected surface alone absent an `identity` declaration, each under its
-  resolved output key) plus one entry per selected element-schema field under its
-  resolved output key (§ Output names and `rename`), each value codec `VARCHAR`
-  (`str`) or `null` — non-null on both `join` and `leave`.
+  resolved output key), then `join_index` — the membership row's key with its owner,
+  digit-form text, never null — then one entry per selected element-schema field
+  under its resolved output key (§ Output names and `rename`), each value codec
+  `VARCHAR` (`str`) or `null` — non-null on both `join` and `leave`. A `leave`
+  carries the `join_index` of the row it closes, so a consumer pairs a leave with its
+  join even when an owner holds equal members twice.
 
 **Both formats render a membership event.** `render_jsonl_object` writes `op` / `kind` /
 the elected key map / `after` verbatim — the domain op sits at the top level and `after`
-carries only the resolver's output keys, in `resolve_membership_columns` order (the
-transparent format).
+carries only the resolver's output keys — owner identity, `join_index`, then the
+fields in `resolve_membership_columns` order (the transparent format).
 `render_debezium_message` re-wraps the same event as a canonical insert (see § The Debezium
 format): envelope `op` is `c`, `before` is `null`, and `after` gains a leading `event`
 column carrying the `join` / `leave` op. The element-field portion of the
@@ -989,8 +997,8 @@ is no `d` and no key-only tombstone:
 
 | `StreamEvent.op` | envelope `op` | `before` | `after` |
 |---|---|---|---|
-| `join` | `c` | `null` | `{ event: "join", <owner identity>, <element fields> }` |
-| `leave` | `c` | `null` | `{ event: "leave", <owner identity>, <element fields> }` |
+| `join` | `c` | `null` | `{ event: "join", <owner identity>, join_index, <element fields> }` |
+| `leave` | `c` | `null` | `{ event: "leave", <owner identity>, join_index, <element fields> }` |
 
 Insert-only is the *faithful* Debezium rendering of an owner-keyed event log, not a
 simplification: a real Outbox/Event-Router connector over an append-only event table emits
@@ -1005,21 +1013,24 @@ resolving to `event` is refused at validation time, under both formats (§ Outpu
 
 After the leading `event` column the after-image is the membership after-image verbatim —
 the published owner identity entries (each under its resolved output key, in the
-owner kind's sidecar column order), then one column per selected element-schema
+owner kind's sidecar column order), then `join_index` under its resolved output
+key, then one column per selected element-schema
 field in `resolve_membership_columns` declaration order, each under its resolved
 output key (a scalar `f` → `<f>`; a reference `f` → the `<f>_kind` / `<f>_id`
 pair, both null or both non-null). With empty `fields` it is
-`{event, <owner identity>}` — owner identity only. The element-field portion equals the
+`{event, <owner identity>, join_index}`. The portion after `event` equals the
 JSONL `after` byte-for-byte; the `event` column is the Debezium home of the op JSONL
 carries at its top level. The full after-image order — `(event, <owner identity>,
-<element fields>)` — is the single order both the rendered map and the value schema
+join_index, <element fields>)` — is the single order both the rendered map and the value schema
 follow.
 
 Everything else derives exactly as for `state-changes`: `source`, `lsn` (=`seq`),
 `sequence`, `snapshot`, `txId`, the `table_identity` masquerade (over the membership
 `route_table` `<owner_kind>__<property>` — below), `ts_ms` (rebased event time), and
 `transaction` (`null`). The value schema is built from `event` followed by the naming
-authority's output keys for the membership stream; `event` goes through the same optional-string path as
+authority's output keys for the membership stream — `join_index` among them, a string
+field at its after-image position, so the schema's fields equal the event's `after`
+keys; `event` goes through the same optional-string path as
 every other after-image column — only the rendered payload, not the schema slot,
 guarantees it is always present, so it must not be special-cased as a required schema
 field — and the always-`null` membership `before` is schema-legal because the `before`
@@ -1791,14 +1802,11 @@ engine and the writers also assert the sink/out pairing defensively
 
 ## Forward constraints
 
-- **A membership feed orders same-instant events by field values, not by the engine's
-  join order.** Streaming's membership events and source's event log both order a
-  same-owner, same-instant tie by element values, and neither publishes `join_index`. A
-  consumer replaying a queue therefore cannot recover the engine's order among
-  simultaneous joins. Replay is still deterministic: when one of several identical
-  members leaves, the producer closes the open row with the lowest `join_index`. Whether
-  a feed carries the engine's join order is a fidelity question for both modes together.
-  *Retirement trigger:* the queue-state export design (stage 5), which decides it for both.
+None open. The join-order item (a membership feed ordered same-instant events by field
+values and published no `join_index`) retired with the owner's join-order ruling (forge
+decision sheet, S2; sprint small-builds): streaming's membership events and source's
+event log both publish `join_index` and order a same-owner, same-instant tie by it. The
+queue-state export (stage 5) stays deferred until a world has priority waits.
 
 ## Boundaries
 
@@ -1834,9 +1842,9 @@ What the streaming exporter deliberately does not own:
   reference's `ref_kind__<p>`. Selecting on a value that changes over the tape would make
   the event set horizon-dependent, and there is no as-of qualifier to disambiguate it —
   the gate refuses rather than picking an instant.
-- **Provenance and join order on the wire.** A stream publishes neither `origin` /
-  `origin_number` nor a membership row's `join_index` (§ Rationale, § Forward
-  constraints).
+- **Provenance on the wire.** A stream publishes neither `origin` nor `origin_number`
+  (§ Rationale). A membership row's `join_index` is published, always (§ Membership-events
+  content).
 - **Structural temporal elections and `date_parse`.** A stream `render:` map
   carries the text-only value elections — `decimal`, `json_precision`, and the
   payload `instant`

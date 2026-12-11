@@ -773,6 +773,16 @@ def test_mode_source_dispatches_to_source_engine(tmp_path: Path) -> None:
     assert "mode: dimensional" not in content
 
 
+def test_mode_source_proposes_engine_kind_table_active(tmp_path: Path) -> None:
+    """`init --mode source` over the membership emit carries the fact-role
+    engine kind `engine__zone` as the active `zone` state table."""
+    emit_dir = build_membership_emit(tmp_path / "emit")
+    out_path = tmp_path / "candidate.yaml"
+    assert main(["init", str(emit_dir), str(out_path), "--mode", "source"]) == 0
+    parsed = yaml.safe_load(out_path.read_text(encoding="utf-8"))
+    assert {"name": "zone", "kind": "engine__zone"} in parsed["source"]["tables"]
+
+
 def test_bare_init_byte_identical_to_dimensional_default(tmp_path: Path) -> None:
     """Bare `init` (no `--mode`) is byte-identical to `--mode dimensional`."""
     emit_dir = build_bare_dim_emit(tmp_path / "emit")

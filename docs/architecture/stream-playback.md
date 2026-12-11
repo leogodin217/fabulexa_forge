@@ -81,10 +81,12 @@ heads agree; `seek(T, end)` then iterate matches a full play byte-for-byte
 over `[T + 1, end)`.
 
 The count is well-defined under the one order-totality caveat the stream
-carries ([`streaming.md`](streaming.md) § Cross-stream merge): byte-identical
-membership events (contract-legal multiplicity ≥ 2) tie the canonical key,
-but they are counted by multiplicity and differ only in `seq`, so the
-emitted byte stream is unaffected by which physical row sorts first.
+carries ([`streaming.md`](streaming.md) § Cross-stream merge): on a conformant
+emit a membership stream's key is total — `(record_id, join_index)` is the
+row's key, so one owner's same-instant joins count in the engine's join order —
+and byte-identical membership events (a corrupted emit's repeated `join_index`)
+tie the canonical key, but they are counted by multiplicity and differ only in
+`seq`, so the emitted byte stream is unaffected by which physical row sorts first.
 
 ### Seek
 
@@ -150,8 +152,12 @@ ignored is still live and still snapshots with its state at T.
 | No record live at T | Empty phase, then the live stream |
 | Row outside the stream's `where` scope | Absent, as everywhere |
 
-**`membership-events` content — no snapshot phase.** `seek(T, end)` is
-`events(T + 1, end)` with an empty initial phase. The content is an
+**`membership-events` content — no snapshot phase.** A membership event's
+payload is streaming's own ([`streaming.md`](streaming.md) § Membership-events
+content): the owner identity entries, `join_index` (digit-form text, always
+published, renameable), then the selected fields; the stream-shaped render's
+Debezium value schema declares `join_index` as a string field at that position.
+`seek(T, end)` is `events(T + 1, end)` with an empty initial phase. The content is an
 owner-keyed append-only *fact log* — there is no per-key upsert state for a
 snapshot to seed, and a connector snapshot over an outbox table replays
 historical rows, which in this shape is a bounded replay the caller can

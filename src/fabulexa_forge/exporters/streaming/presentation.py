@@ -22,7 +22,10 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Literal, Mapping, Sequence
 
 from fabulexa_forge.config.models import KindStream, MembershipStream
-from fabulexa_forge.derivations.membership_events import resolve_membership_columns
+from fabulexa_forge.derivations.membership_events import (
+    JOIN_INDEX_COLUMN,
+    resolve_membership_columns,
+)
 from fabulexa_forge.derivations.row_state_events import resolve_stream_columns
 from fabulexa_forge.errors import (
     StreamKindLabelCollision,
@@ -257,10 +260,18 @@ def resolve_membership_output_columns(
     owner_identity: IdentityProjection,
 ) -> list[OutputEntry]:
     """The membership analog: published owner identity surfaces in the owner
-    kind's sidecar column order, then selected element fields in
+    kind's sidecar column order, then the row key's `join_index` (always
+    published, never selectable through `fields` — the contract's column
+    position, before every element column), then selected element fields in
     element-schema declaration order (never the config `fields` list's
     order) — a scalar field one entry, a reference field its `<f>_kind` /
     `<f>_id` pair renamed in place.
+
+    `rename` addresses `join_index` under its contract column name, unless an
+    element field named `join_index` is selected: that field takes the key,
+    as every field does, so the field's output key collides with the contract
+    column's (StreamOutputNameCollision) until a rename gives the field
+    another name.
 
     Args:
         sidecar: The typed sidecar.
@@ -277,13 +288,16 @@ def resolve_membership_output_columns(
         StreamRenameUnresolvable: A rename key names neither a selected
             field nor a published owner surface.
         StreamOutputNameCollision: Two output keys collide, or one collides
-            with a published owner identity key or with `event`.
+            with a published owner identity key, with `join_index` or with
+            `event`.
     """
     fold_columns = resolve_membership_columns(
         sidecar, membership.kind, membership.property, fields
     )
     selected = frozenset(fields)
-    _validate_rename_keys(rename, selected, owner_identity.published, "field")
+    _validate_rename_keys(
+        rename, selected | {JOIN_INDEX_COLUMN}, owner_identity.published, "field"
+    )
 
     entries: list[OutputEntry] = []
     claimed: dict[str, str] = {_MEMBERSHIP_EVENT_RESERVED: _MEMBERSHIP_EVENT_RESERVED}
@@ -292,6 +306,20 @@ def resolve_membership_output_columns(
         _record_output_entry(
             entries, claimed, "identity", surface, output_key, "identity"
         )
+
+    join_index_key = (
+        rename.get(JOIN_INDEX_COLUMN, JOIN_INDEX_COLUMN)
+        if rename and JOIN_INDEX_COLUMN not in selected
+        else JOIN_INDEX_COLUMN
+    )
+    _record_output_entry(
+        entries,
+        claimed,
+        "payload",
+        JOIN_INDEX_COLUMN,
+        join_index_key,
+        f"membership column '{JOIN_INDEX_COLUMN}'",
+    )
 
     payload_columns = fold_columns[1:]
     i = 0

@@ -68,6 +68,7 @@ def test_waiter_joins_carry_acquired_delay(tmp_path: Path) -> None:
     assert [event.after for event in events if event.op == "join"] == [
         {
             "record_id": "q01",
+            "join_index": "0",
             "waiter_kind": "patient",
             "waiter_id": "p01",
             "priority": "0",
@@ -75,6 +76,7 @@ def test_waiter_joins_carry_acquired_delay(tmp_path: Path) -> None:
         },
         {
             "record_id": "q01",
+            "join_index": "1",
             "waiter_kind": "patient",
             "waiter_id": "p02",
             "priority": "0",

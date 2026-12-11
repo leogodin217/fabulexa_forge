@@ -18,12 +18,9 @@
 #
 # In an export: Run `fabulexa-forge init --mode source` on the corrupted
 #   bundle, then `fabulexa-forge export --fmt csv` with the proposal unedited.
-#   No defect reaches it: the proposal comments out the engine__queue table
-#   and every holders junction, and ignores `capacity__queue` on bed, so
-#   bed.csv has no `capacity__queue` column. Uncomment the engine__queue
-#   table and delete the bed's `ignore:` entries (table and events), then
 #   bed.csv `capacity__queue` is blank on both rows (it was 1), with no
-#   notice: export blanks a reference it cannot resolve.
+#   notice: export blanks a reference it cannot resolve. The holders defects
+#   are hidden: init comments out every holders junction.
 
 seed: 3
 operations:

@@ -211,7 +211,7 @@ one external surface: adapting to its version bumps is versioning, not a shim.)
 | 2 | Dimensional exporter, config envelope, CSV/DuckDB writers, anchor, `export` + `init` | Shipped |
 | 3 | Source + base + streaming exporters, derivations layer, incremental driver, playback, mixer | Shipped |
 | 4 | Corrupter family + defect manifest | Shipped |
-| 5 | Queue-state export (`membership__*` → wait time, FIFO/priority) | Planned — next |
+| 5 | Queue-state export (`membership__*` → wait time, FIFO/priority) | Planned — the join order it needs ships in the membership feeds (`join_index`); the export waits for a world with priority waits |
 
 Per-feature status lives in `docs/architecture/README.md` § Status (authoritative);
 keep this table in step when a stage ships. Multi-branch / provenance export is

@@ -11,7 +11,8 @@ runs; each answer statement's columns are read back through
   does.
 - The record answer carries `record_index` / `origin` / `origin_number` as
   VARCHAR payload, never as outermost sort keys; the membership answer carries
-  `join_index` as one BIGINT payload column and as its last sort component.
+  `join_index` as one BIGINT payload column and as its sort component right
+  after `record_id`, before the field tail.
 - The record `seq` count statement carries no `prop__` and no identity column
   (playback.md § Canonical total order; mutant: the count over the answer's fold).
 """
@@ -211,11 +212,11 @@ def test_record_answer_carries_identity_as_varchar_payload(
         assert f'"{name}"' not in order
 
 
-def test_membership_answer_carries_join_index_as_last_sort_component(
+def test_membership_answer_orders_by_join_index_after_record_id(
     spy: StatementSpy, spanning_dir: Path
 ) -> None:
     """courier.capacity__holders' answer reads one BIGINT join_index and
-    orders by it last."""
+    orders by it right after record_id, before the field tail."""
     selection = PlaybackSelection(
         records=(),
         memberships=(
@@ -232,7 +233,9 @@ def test_membership_answer_carries_join_index_as_last_sort_component(
     columns = relation_columns(spanning_dir, sql, params)
     assert columns[JOIN_INDEX_COLUMN] == "int64"
     order = _order_terms(sql)
-    assert order.rsplit(", ", 1)[-1] == f'"{JOIN_INDEX_COLUMN}"'
+    terms = order.split(", ")
+    assert terms[terms.index('"record_id"') + 1] == f'"{JOIN_INDEX_COLUMN}"'
+    assert terms[-1].startswith("CAST(")
     assert order.count(JOIN_INDEX_COLUMN) == 1
 
 

@@ -3,7 +3,8 @@
 # The presence signal: which bed was taken or freed, and when.
 #
 # With `fields: []` each event's `after` image carries the owner's identity
-# only ({record_id}) -- no element fields, no member pair. The join/leave
+# and the engine's join order only ({record_id, join_index}) -- no element
+# fields, no member pair. The join/leave
 # shape, the seq order, the owner key and the event count are unchanged; only
 # the payload narrows. It is the membership analog of a state-changes
 # `properties: []` feed. Use it when the *fact that* a collection gained or lost
@@ -17,8 +18,8 @@
 #   b002 is never held                                  -> nothing
 #
 # Output (one bed_occupancy.jsonl topic):
-#   seq 1  join  b001  after {record_id: b001}   @2024-01-03  (taken)
-#   seq 2  leave b001  after {record_id: b001}   @2024-01-04  (freed)
+#   seq 1  join  b001  after {record_id: b001, join_index: "0"}   @2024-01-03  (taken)
+#   seq 2  leave b001  after {record_id: b001, join_index: "0"}   @2024-01-04  (freed)
 
 content: membership-events
 

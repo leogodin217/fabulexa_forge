@@ -4,7 +4,9 @@ What loom meets when it pins a forge built on base format 19, beside
 [`loom-base-format-15.md`](loom-base-format-15.md), which still states the playback
 seam and the stream head. Nothing on the playback call surface changes: every call,
 selection, answer shape, notice and error in that note holds as written. What moves
-is one key in the export manifest and the columns a selection can now meet.
+is one key in the export manifest, the columns a selection can now meet, and the
+order of same-instant membership events, with the stream head's payload key that
+publishes it.
 
 Loom's re-pin is loom's own step. Nothing here is a forge task.
 
@@ -45,6 +47,26 @@ no selection or call changes to reach it.
 
 A DuckDB or Postgres target loom provisioned over an emit without these columns does
 not match an emit with them; provision it afresh, as the base-format-15 note says.
+
+## Membership join order
+
+Every membership feed now carries the engine's join order (the join-order ruling,
+sprint small-builds):
+
+- **Tier 1.** A membership atom's `events` order `(event_sim_time, event_class,
+  record_id, join_index, <field tail>)` and `membership_state` orders
+  `(joined_sim_time, record_id, join_index, <field tail>)`: one owner's same-instant
+  joins come in `join_index` order, where they came in field-value order before.
+  `PlaybackEvent.join_index` and the `after` map's `join_index` entry are unchanged;
+  `seq` renumbers only where an emit's field-value order differed from its join
+  order.
+- **The stream head.** A `membership-events` stream's `after` gains a `join_index`
+  entry — digit-form text, after the owner identity entries and before the element
+  fields — on every event, JSONL and Debezium alike, and the Debezium value schema
+  declares it as a string field at that position. A loom check that pins the
+  payload's key set sees one more key. A stream's `rename: {join_index: <name>}`
+  renames it; it cannot be dropped. Same-instant events of one owner follow
+  `join_index`, the same order as tier 1.
 
 ## Packs
 
