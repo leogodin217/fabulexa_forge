@@ -1,13 +1,20 @@
 #!/usr/bin/env python3
 """README SQL check — DATA-ONLY (duckdb + stdlib only).
 
-Runs every fenced ```sql block of a README on an exported DuckDB dataset, and
-checks the README's prose names. A block whose first non-blank line is exactly
-`-- expect: no rows` states an invariant as a query that returns nothing; any
-row it returns is a finding. Every backticked `table.column` token of the
-prose (outside fences) whose table is in the dataset must name one of its
-columns; a token whose table is not in the dataset is not checked, since prose
-may name sidecar columns.
+Runs every fenced ```sql block of a README on the export it names, and checks
+the README's prose names. A world README carries blocks for several exports
+(dimensional and source), so each block names its own in a leading comment
+line the reader sees, `-- on the <config> export` (`-- on the dimensional.yaml
+export`, optionally followed by `:` and a note): it runs on the dataset given
+for that config, and a block naming a config not given is skipped and counted.
+A block naming none runs on the one export when exactly one is given (an
+overlay, or an export's own companion README), and is a finding when several
+are. A block with a leading comment line exactly `-- expect: no rows` states
+an invariant as a query that returns nothing; any row it returns is a finding.
+Every backticked `table.column` token of the prose (outside fences) whose
+table is in a given dataset must name one of that table's columns (in any
+dataset carrying the table); a token whose table is in none is not checked,
+since prose may name sidecar columns.
 
 Each block runs on a fresh cursor of a read-only connection, its time zone set
 to UTC on the cursor (a cursor does not inherit its connection's zone), so a
@@ -18,30 +25,42 @@ This script imports ONLY `duckdb`, Python stdlib and its stdlib-only sibling
 *output*, so trusting the exporter's own code would make the check circular.
 
 Usage:
-    readme_sql.py --dataset X.duckdb --readme FILE.md [--readme FILE.md ...]
+    readme_sql.py --export CONFIG=X.duckdb [--export CONFIG=Y.duckdb ...]
+        --readme FILE.md [--readme FILE.md ...]
+
+CONFIG is the config's file name as a block's header names it
+(`dimensional.yaml`).
 
 Exit codes:
     0  every README is clean
     1  any finding exists
     2  a usage error
-    3  the dataset or a README cannot be read -- NOT a data defect
+    3  a dataset or a README cannot be read -- NOT a data defect
 """
 
 from __future__ import annotations
 
 import argparse
+import contextlib
 import re
 import sys
 from dataclasses import dataclass
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import duckdb
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping
 
 #: Exit code for "could not read the input" (the QA gates' ungated code).
 UNREADABLE_EXIT = 3
 
-#: The first line that makes a block an expectation.
+#: The leading comment line that makes a block an expectation.
 EXPECT_NO_ROWS = "-- expect: no rows"
+
+#: The leading comment line naming the export a block runs on.
+_EXPORT_HEADER = re.compile(r"^-- on the (\S+) export\b")
 
 _FENCE_OPEN = re.compile(r"^\s*(`{3,})(.*)$")
 _PROSE_TOKEN = re.compile(r"`([A-Za-z_][A-Za-z0-9_]*)\.([A-Za-z_][A-Za-z0-9_]*)`")
@@ -50,19 +69,22 @@ _PROSE_TOKEN = re.compile(r"`([A-Za-z_][A-Za-z0-9_]*)\.([A-Za-z_][A-Za-z0-9_]*)`
 @dataclass(frozen=True)
 class SqlBlock:
     """One fenced ```sql block of a README: its 1-based ordinal, the README line its
-    fence opens on, its text, and whether its first non-blank line is exactly
-    `-- expect: no rows`."""
+    fence opens on, its text, whether a leading comment line is exactly
+    `-- expect: no rows`, and the config a leading `-- on the <config> export`
+    line names (None when no line does)."""
 
     ordinal: int
     line: int
     text: str
     expect_no_rows: bool
+    export: str | None
 
 
 @dataclass(frozen=True)
 class ReadmeFinding:
     """One failure: the README path, the line, and a one-line cause (`error: <duckdb
-    message>`, `expected no rows, got <n>: <first row>`, or `unknown column <t>.<c>`).
+    message>`, `expected no rows, got <n>: <first row>`, `unknown column <t>.<c>`, or
+    `names no export`).
     """
 
     readme: Path
@@ -81,12 +103,15 @@ class _Fence:
 
 @dataclass(frozen=True)
 class ReadmeReport:
-    """One README's check: its findings in README order, and what was checked."""
+    """One README's check: its findings in README order, and what was checked:
+    the blocks run, those of them with an expectation, the prose tokens
+    checked, and the blocks skipped because they name an export not given."""
 
     findings: tuple[ReadmeFinding, ...]
     blocks: int
     expectations: int
     tokens_checked: int
+    skipped: int
 
 
 def _split_fences(markdown: str) -> tuple[list[_Fence], list[tuple[int, str]]]:
@@ -122,15 +147,36 @@ def _closes(line: str, ticks: str) -> bool:
     return len(stripped) >= len(ticks) and set(stripped) == {"`"}
 
 
-def _first_non_blank(text: str) -> str | None:
-    """The first non-blank line of `text`, stripped; None when all are blank."""
-    return next((line.strip() for line in text.splitlines() if line.strip()), None)
+def _leading_comments(text: str) -> list[str]:
+    """The block's leading comment lines, stripped: every `--` line before the
+    first other non-blank line."""
+    comments: list[str] = []
+    for line in text.splitlines():
+        stripped = line.strip()
+        if not stripped:
+            continue
+        if not stripped.startswith("--"):
+            break
+        comments.append(stripped)
+    return comments
+
+
+def _named_export(comments: list[str]) -> str | None:
+    """The config the first `-- on the <config> export` line names, or None."""
+    for comment in comments:
+        named = _EXPORT_HEADER.match(comment)
+        if named is not None:
+            return named.group(1)
+    return None
 
 
 def extract_sql_blocks(markdown: str) -> list[SqlBlock]:
     """
     Every fenced block whose info string is exactly `sql`, in document order. Other
-    fences (```yaml, ```bash, a bare ```) are ignored.
+    fences (```yaml, ```bash, a bare ```) are ignored. A block's leading comment
+    lines (every `--` line before its first statement line) carry its expectation
+    (a line exactly `-- expect: no rows`) and its export (`-- on the <config>
+    export`), in either order.
 
     Args:
         markdown: The README's text.
@@ -140,15 +186,19 @@ def extract_sql_blocks(markdown: str) -> list[SqlBlock]:
     """
     fences, _ = _split_fences(markdown)
     sql = [fence for fence in fences if fence.info == "sql"]
-    return [
-        SqlBlock(
-            ordinal=ordinal,
-            line=fence.line,
-            text=fence.text,
-            expect_no_rows=_first_non_blank(fence.text) == EXPECT_NO_ROWS,
+    blocks = []
+    for ordinal, fence in enumerate(sql, start=1):
+        comments = _leading_comments(fence.text)
+        blocks.append(
+            SqlBlock(
+                ordinal=ordinal,
+                line=fence.line,
+                text=fence.text,
+                expect_no_rows=EXPECT_NO_ROWS in comments,
+                export=_named_export(comments),
+            )
         )
-        for ordinal, fence in enumerate(sql, start=1)
-    ]
+    return blocks
 
 
 def dataset_columns(con: duckdb.DuckDBPyConnection) -> dict[str, frozenset[str]]:
@@ -184,7 +234,7 @@ def run_block(con: duckdb.DuckDBPyConnection, block: SqlBlock) -> str | None:
 
 
 def check_prose_tokens(
-    prose: list[tuple[int, str]], columns: dict[str, frozenset[str]]
+    prose: list[tuple[int, str]], columns: Mapping[str, frozenset[str]]
 ) -> tuple[list[tuple[int, str]], int]:
     """The (line, cause) of every prose token naming an unknown column of a
     dataset table, and the number of tokens checked (those naming a table)."""
@@ -200,39 +250,97 @@ def check_prose_tokens(
     return causes, checked
 
 
-def check_readme_on(con: duckdb.DuckDBPyConnection, readme: Path) -> ReadmeReport:
-    """One README checked on an open dataset connection.
+def _union_columns(
+    connections: Mapping[str, duckdb.DuckDBPyConnection],
+) -> dict[str, frozenset[str]]:
+    """table -> the union of its columns over every dataset carrying it."""
+    union: dict[str, frozenset[str]] = {}
+    for con in connections.values():
+        for table, names in dataset_columns(con).items():
+            union[table] = union.get(table, frozenset()) | names
+    return union
+
+
+def _block_connection(
+    block: SqlBlock, connections: Mapping[str, duckdb.DuckDBPyConnection]
+) -> duckdb.DuckDBPyConnection | str | None:
+    """The connection `block` runs on; the cause of its finding when it names
+    no export and several are given; None when it names an export not given."""
+    if block.export is not None:
+        return connections.get(block.export)
+    if len(connections) == 1:
+        return next(iter(connections.values()))
+    return (
+        "names no export: add a leading `-- on the <config> export` line"
+        f" (exports given: {', '.join(sorted(connections))})"
+    )
+
+
+def check_readme_on(
+    connections: Mapping[str, duckdb.DuckDBPyConnection], readme: Path
+) -> ReadmeReport:
+    """One README checked on open dataset connections, keyed by config name.
 
     Raises:
         OSError: The README cannot be read.
     """
     markdown = readme.read_text(encoding="utf-8")
-    blocks = extract_sql_blocks(markdown)
-    found = [(block.line, run_block(con, block)) for block in blocks]
-    causes = [(line, cause) for line, cause in found if cause is not None]
+    causes: list[tuple[int, str]] = []
+    run: list[SqlBlock] = []
+    skipped = 0
+    for block in extract_sql_blocks(markdown):
+        target = _block_connection(block, connections)
+        if target is None:
+            skipped += 1
+        elif isinstance(target, str):
+            causes.append((block.line, target))
+        else:
+            run.append(block)
+            cause = run_block(target, block)
+            if cause is not None:
+                causes.append((block.line, cause))
     token_causes, checked = check_prose_tokens(
-        _split_fences(markdown)[1], dataset_columns(con)
+        _split_fences(markdown)[1], _union_columns(connections)
     )
     findings = sorted(causes + token_causes, key=lambda cause: cause[0])
     return ReadmeReport(
         findings=tuple(ReadmeFinding(readme, line, cause) for line, cause in findings),
-        blocks=len(blocks),
-        expectations=sum(block.expect_no_rows for block in blocks),
+        blocks=len(run),
+        expectations=sum(block.expect_no_rows for block in run),
         tokens_checked=checked,
+        skipped=skipped,
     )
 
 
-def check_readme(dataset: Path, readme: Path) -> list[ReadmeFinding]:
+def _connect_all(
+    stack: contextlib.ExitStack[bool | None], exports: Mapping[str, Path]
+) -> dict[str, duckdb.DuckDBPyConnection]:
+    """Each export's dataset opened read-only, closed with `stack`.
+
+    Raises:
+        duckdb.Error: A dataset cannot be opened read-only.
     """
-    Run every SQL block of `readme` on `dataset`, opened read-only, one fresh cursor per
-    block with its time zone set to UTC on the cursor. A block that raises is a finding;
-    a `-- expect: no rows` block that returns any row is a finding. Then every
-    backticked `a.b` token of the README's prose (outside fences) whose `a` names a
-    table of the dataset must name a column of that table; a token whose `a` is not a
-    table of the dataset is not checked (prose may name sidecar columns).
+    return {
+        config: stack.enter_context(duckdb.connect(str(path), read_only=True))
+        for config, path in exports.items()
+    }
+
+
+def check_readme(exports: Mapping[str, Path], readme: Path) -> list[ReadmeFinding]:
+    """
+    Run every SQL block of `readme` on the dataset of the export it names, each
+    opened read-only, one fresh cursor per block with its time zone set to UTC on
+    the cursor. A block naming an export not in `exports` is skipped; a block
+    naming none runs on the one export when `exports` holds exactly one, and is a
+    finding otherwise. A block that raises is a finding; a `-- expect: no rows`
+    block that returns any row is a finding. Then every backticked `a.b` token of
+    the README's prose (outside fences) whose `a` names a table of a dataset must
+    name a column of that table in some dataset carrying it; a token whose `a` is
+    a table of none is not checked (prose may name sidecar columns).
 
     Args:
-        dataset: An exported DuckDB file.
+        exports: Config file name (as a block header names it) -> its exported
+            DuckDB file.
         readme: A Markdown file (a world README, an overlay, or the companion README an
             export wrote).
 
@@ -240,33 +348,59 @@ def check_readme(dataset: Path, readme: Path) -> list[ReadmeFinding]:
         The findings in README order; [] when the README is clean.
 
     Raises:
-        duckdb.Error: The dataset cannot be opened read-only.
+        duckdb.Error: A dataset cannot be opened read-only.
         OSError: The README cannot be read.
     """
-    with duckdb.connect(str(dataset), read_only=True) as con:
-        return list(check_readme_on(con, readme).findings)
+    with contextlib.ExitStack() as stack:
+        connections = _connect_all(stack, exports)
+        return list(check_readme_on(connections, readme).findings)
+
+
+def _export_argument(value: str) -> tuple[str, Path]:
+    """`CONFIG=DATASET` as (config name, dataset path).
+
+    Raises:
+        argparse.ArgumentTypeError: The value has no `=`, or an empty side.
+    """
+    config, sep, dataset = value.partition("=")
+    if not sep or not config or not dataset:
+        raise argparse.ArgumentTypeError(f"expected CONFIG=DATASET, got {value!r}")
+    return config, Path(dataset)
 
 
 def main(argv: list[str]) -> int:
     """
-    `readme_sql.py --dataset X.duckdb --readme FILE.md [--readme FILE.md ...]`. Prints
-    each finding as `<readme>:<line>: <cause>` and a summary line (blocks run, blocks
-    with an expectation, tokens checked).
+    `readme_sql.py --export CONFIG=X.duckdb [--export ...] --readme FILE.md
+    [--readme FILE.md ...]`. Prints each finding as `<readme>:<line>: <cause>` and a
+    summary line (blocks run, blocks with an expectation, tokens checked, blocks
+    skipped for naming an export not given).
 
     Returns:
-        0 when every README is clean; 1 when any finding exists; 2 on a usage error;
-        3 when the dataset or a README cannot be read (NOT a data defect).
+        0 when every README is clean; 1 when any finding exists; 2 on a usage error
+        (a repeated CONFIG included); 3 when a dataset or a README cannot be read
+        (NOT a data defect).
     """
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--dataset", required=True, type=Path, help="A .duckdb export")
+    parser.add_argument(
+        "--export",
+        required=True,
+        action="append",
+        type=_export_argument,
+        metavar="CONFIG=DATASET",
+        help="A config file name and its .duckdb export",
+    )
     parser.add_argument(
         "--readme", required=True, action="append", type=Path, help="A Markdown file"
     )
     args = parser.parse_args(argv)  # exits 2 on a usage error
+    exports = dict(args.export)
+    if len(exports) != len(args.export):
+        parser.error("each CONFIG is given once")  # exits 2
 
     try:
-        with duckdb.connect(str(args.dataset), read_only=True) as con:
-            reports = [check_readme_on(con, readme) for readme in args.readme]
+        with contextlib.ExitStack() as stack:
+            connections = _connect_all(stack, exports)
+            reports = [check_readme_on(connections, readme) for readme in args.readme]
     except (duckdb.Error, OSError) as exc:
         print(f"unreadable input: {exc}")
         return UNREADABLE_EXIT
@@ -277,7 +411,8 @@ def main(argv: list[str]) -> int:
         f"{len(findings)} finding(s): "
         f"{sum(r.blocks for r in reports)} block(s) run, "
         f"{sum(r.expectations for r in reports)} with an expectation, "
-        f"{sum(r.tokens_checked for r in reports)} token(s) checked"
+        f"{sum(r.tokens_checked for r in reports)} token(s) checked, "
+        f"{sum(r.skipped for r in reports)} skipped (another export)"
     )
     return 1 if findings else 0
 
