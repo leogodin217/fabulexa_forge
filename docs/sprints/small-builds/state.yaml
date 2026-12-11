@@ -2,7 +2,7 @@ sprint: small-builds
 parent_branch: small-builds
 baseline_sha: c8670dda0e1a8a63a60228960016e67b0cedccb4
 started: 2026-12-11
-current_phase: 2
+current_phase: 3
 capabilities:
   - streaming: [membership streams publish join_index (digit text, renameable) and order same-instant ties by it; Debezium value schema; stream playback and mixer inherit]
   - source: [event-log membership changes carry join_index (addressable) and log order follows it; init --mode source proposes every engine kind active under its short name, versions sources for tracked engine kinds]
@@ -34,7 +34,7 @@ phases:
           - "tests/exporters/streaming/test_membership_join_index.py"
           - "tests/exporters/source/test_event_log_join_index.py"
   2:
-    status: pending
+    status: complete
     name: "Source init proposes every engine kind active"
     demo: "docs/sprints/small-builds/demos/phase_2_engine_kinds_in_source_init.py"
     gate: "uv run pytest tests/exporters/source tests/integration tests/test_cli_init.py tests/qa tests/test_version_literal_hygiene.py"

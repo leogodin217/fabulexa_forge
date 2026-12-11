@@ -16,6 +16,14 @@
 # gate run reads the same convention.
 dimensional: {}
 #
+# source: the one empty engine kind. The merge gate's source rows export the
+# unedited `init --mode source` proposal, which ships every engine kind's
+# table active under its short name, so the empty pairing kind lands as an
+# empty `pairing` table. The collection junctions stay commented stubs, so
+# neither empty roles__output collection reaches the export.
+source:
+  pairing: "the census counts 0 rows in records__engine__pairing: the world declares no match; the unedited source proposal ships every engine kind"
+#
 # base: the one empty records kind. The world has no committed base.yaml; a
 # bare `mode: base` config excludes nothing, so every kind ships, and this one
 # ships empty (a world fact, not a broken export). Base writes no

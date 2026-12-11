@@ -4,22 +4,29 @@ and the kept rules.
 
 Covers:
 - Claim 70: one active state stub per type, `name` = `kind` = the type, in
-  type-name order; every engine kind and every junction stub commented with
-  its name left for the author.
+  type-name order, then per engine kind named for it without the engine
+  namespace, headed by its registry description; every junction stub
+  commented with its name left for the author.
 - Claim 71: a multi-origin type's origin-id comment and `columns` / `where`
-  note; a zero-row type's no-rows note; a declared type description.
-- Claim 72: the `versions` stub's active sources are the tracked types;
-  engine kinds, untracked types and membership sources commented; the stub
-  fully commented when no type has a tracked column.
+  note; a zero-row kind's no-rows note; a declared type description.
+- Claim 72: the `versions` stub's active sources are the tracked kinds, an
+  engine kind's under its short name as `item_type`; untracked kinds and
+  membership sources commented; the stub fully commented when no kind has a
+  tracked column.
 - Claim 73: two runs are byte-identical.
 - Claim 74: the active proposal, unedited, exports clean on spanning to
-  DuckDB and CSV, every active table named for a type (plus `versions`),
-  with no `elected-key-duplicate` notice.
-- References into commented kinds: a type's reference whose every target
-  kind gets no active table is written as an `ignore:` on its state stub and
-  its active `versions` source, each under a comment naming the property and
-  its targets; a reference with a shipped target, or a `slice_only` one, is
-  not; the unedited proposal ships no edge into an unshipped kind.
+  DuckDB and CSV, every active table named for a kind (plus `versions`),
+  with no `elected-key-duplicate` notice; `decision` holds every decision
+  and the log's `engine__queue` rows carry item_type `queue`.
+- Name collisions: an engine kind whose short name equals a type's is
+  written commented under the collision note, its `versions` source a
+  commented alternative.
+- References into commented kinds: a kind's reference whose every target
+  kind gets no active table (a collision-commented engine kind) is written
+  as an `ignore:` on its state stub and its active `versions` source, each
+  under a comment naming the property and its targets; a reference with a
+  shipped target, or a `slice_only` one, is not; the unedited proposal ships
+  no edge into an unshipped kind.
 - Kept rules: no `where` / `columns` proposed; `slice_only` columns never
   proposed, one notice each; the keys proposal and the incoherent
   `presentation_keys` raise; the scenario comment iff declared; a type named
@@ -31,9 +38,9 @@ builders, and test-local `write_emit` emits of one listed-origin type.
 
 from __future__ import annotations
 
-import json
 import re
 from dataclasses import replace
+from datetime import datetime
 from typing import TYPE_CHECKING, Literal, cast
 
 import duckdb
@@ -90,8 +97,13 @@ if TYPE_CHECKING:
 #: The spanning fixture's types, in name order.
 _SPANNING_TYPES = ["courier", "customer", "depot", "order", "parcel"]
 
-#: The spanning fixture's engine kinds, in name order.
-_SPANNING_ENGINE_KINDS = ["engine__decision", "engine__pairing", "engine__queue"]
+#: The spanning fixture's engine kinds, in name order, each with its
+#: proposed table name (the kind without the engine namespace).
+_SPANNING_ENGINE_KINDS = [
+    ("engine__decision", "decision"),
+    ("engine__pairing", "pairing"),
+    ("engine__queue", "queue"),
+]
 
 #: The spanning fixture's collections, in junction-proposal order: owners as
 #: the state stubs (types, then engine kinds), collections in registry order.
@@ -126,21 +138,7 @@ _SPANNING_SLICE_ONLY = [
     ("order", "prop__entered__fulfilment"),
 ]
 
-#: The spanning fixture's per-type state-table `ignore:` proposal: `courier`'s
-#: `capacity__queue` references only `engine__queue`, whose table is
-#: proposed commented out.
-_SPANNING_TABLE_IGNORES: dict[str, dict[str, object]] = {
-    "courier": {"ignore": ["prop__capacity__queue"]}
-}
-
-#: The comment above each `courier` `ignore:` line; `{where}` is `below` on
-#: the state stub, `above` on the `versions` source.
-_QUEUE_COMMENT = (
-    "# capacity__queue references engine__queue, whose table is proposed"
-    " commented out {where}; delete this entry if you uncomment it"
-)
-
-_COMMENTED_STATE_STUB = re.compile(r"^    # - name: <name this (\S+) table>")
+_COMMENTED_STATE_STUB = re.compile(r"^    # - name: ")
 _COMMENTED_JUNCTION_STUB = re.compile(
     r"^    #   membership: \{kind: (\S+), property: (\S+)\}$"
 )
@@ -204,11 +202,11 @@ def _active_tables(content: str) -> list[dict[str, object]]:
     return parsed["source"]["tables"]
 
 
-def _stub(lines: list[str], name: str) -> list[str]:
+def _stub(lines: list[str], kind: str) -> list[str]:
     """An active state stub's lines: the comment lines directly above it
     (stopping at a commented-out stub line), then its `name:` / `kind:` lines.
     """
-    end = lines.index(f"      kind: {name}")
+    end = lines.index(f"      kind: {kind}")
     start = end - 1
     while lines[start - 1].startswith("    # ") and not lines[start - 1].startswith(
         "    # - "
@@ -289,32 +287,54 @@ def _widget_row(presentation_id: object = None) -> dict[str, object]:
 # ---------------------------------------------------------------------------
 
 
-def test_one_active_state_stub_per_type_named_for_it(spanning: Path) -> None:
+def test_one_active_state_stub_per_kind(spanning: Path) -> None:
     """The active `tables` are one stub per type, `name` = `kind` = the type,
-    in type-name order — no engine kind and no junction (claim 70); `courier`
-    alone carries the `ignore:` of its reference into a commented kind."""
+    in type-name order, then one per engine kind named for the kind without
+    the engine namespace, in name order — no junction and no `ignore:`
+    (claim 70)."""
     tables = _active_tables(_generate(spanning))
     assert tables == [
-        {"name": name, "kind": name, **_SPANNING_TABLE_IGNORES.get(name, {})}
-        for name in _SPANNING_TYPES
+        *({"name": name, "kind": name} for name in _SPANNING_TYPES),
+        *({"name": name, "kind": kind} for kind, name in _SPANNING_ENGINE_KINDS),
     ]
 
 
-def test_engine_kind_and_junction_stubs_commented_without_name(spanning: Path) -> None:
-    """Every engine kind's state stub and every collection's junction stub is
-    commented, its name left for the author, in registry order (claim 70)."""
+def test_engine_kind_stubs_headed_by_registry_description(spanning: Path) -> None:
+    """Each engine kind's active stub is headed by its `engine_kinds`
+    description; the zero-row `engine__pairing` also by the no-rows note
+    (claim 70, 71)."""
     lines = _generate(spanning).splitlines()
-    commented_kinds = [
-        match.group(1)
+    with open_emit(spanning) as emit:
+        engine_kinds = emit.sidecar.engine_kinds()
+    for kind, name in _SPANNING_ENGINE_KINDS:
+        rows_note = (
+            [f"    # {kind} has no rows in this emit"]
+            if kind == "engine__pairing"
+            else []
+        )
+        assert _stub(lines, kind) == [
+            f"    # {engine_kinds[kind].description}",
+            *rows_note,
+            f"    - name: {name}",
+            f"      kind: {kind}",
+        ]
+
+
+def test_junction_stubs_commented_without_name(spanning: Path) -> None:
+    """Every collection's junction stub is commented, its name left for the
+    author, in registry order; no state stub is commented (claim 70)."""
+    lines = _generate(spanning).splitlines()
+    commented_stubs = [
+        line
         for line in lines
-        if (match := _COMMENTED_STATE_STUB.match(line)) is not None
+        if _COMMENTED_STATE_STUB.match(line) is not None and "junction>" not in line
     ]
     junctions = [
         (match.group(1), match.group(2))
         for line in lines
         if (match := _COMMENTED_JUNCTION_STUB.match(line)) is not None
     ]
-    assert commented_kinds == _SPANNING_ENGINE_KINDS
+    assert commented_stubs == []
     assert junctions == _SPANNING_COLLECTIONS
     for owner, prop_name in _SPANNING_COLLECTIONS:
         assert f"    # - name: <name this {owner}.{prop_name} junction>" in lines
@@ -339,20 +359,13 @@ def _describe_waiters(sidecar: dict[str, object]) -> dict[str, object]:
     return sidecar
 
 
-def test_engine_kind_and_junction_stubs_carry_registry_descriptions(
-    tmp_path: Path,
-) -> None:
-    """An engine kind's stub carries its `engine_kinds` description, and a
-    junction stub its membership table's description, beside the name; a
-    junction whose table declares none carries no suffix (claim 70)."""
+def test_junction_stubs_carry_registry_descriptions(tmp_path: Path) -> None:
+    """A junction stub carries its membership table's description beside the
+    name; a junction whose table declares none carries no suffix (claim 70)."""
     emit_dir = tmp_path / "emit"
     emit_dir.mkdir()
     write_spanning(emit_dir, Defect("described waiters", sidecar=_describe_waiters))
     lines = _generate(emit_dir).splitlines()
-    assert (
-        "    # - name: <name this engine__queue table>  # A courier's request queue"
-        in lines
-    )
     assert (
         "    # - name: <name this engine__queue.waiters junction>"
         f"  # {_WAITERS_DESCRIPTION}" in lines
@@ -397,10 +410,12 @@ def test_zero_row_type_stub_says_it_has_no_rows(tmp_path: Path) -> None:
     ]
 
 
-def test_type_with_rows_carries_no_zero_row_note(spanning: Path) -> None:
-    """No spanning type is empty, so no stub carries the no-rows note — not
-    even beside the zero-row engine kind `engine__pairing` (claim 71)."""
-    assert "has no rows" not in _generate(spanning)
+def test_kind_with_rows_carries_no_zero_row_note(spanning: Path) -> None:
+    """Only the zero-row engine kind `engine__pairing` carries the no-rows
+    note; no spanning type is empty (claim 71)."""
+    assert [
+        line for line in _generate(spanning).splitlines() if "has no rows" in line
+    ] == ["    # engine__pairing has no rows in this emit"]
 
 
 def test_declared_type_description_is_written(tmp_path: Path) -> None:
@@ -420,26 +435,54 @@ def test_declared_type_description_is_written(tmp_path: Path) -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_versions_stub_active_for_tracked_types_rest_commented(spanning: Path) -> None:
-    """`versions` has one active source per type with a tracked column; the
-    untracked `parcel`, every engine kind (`engine__queue`'s tracked `head`
-    included) and every membership source are commented (claim 72); `courier`'s
-    source carries the `ignore:` of its reference into a commented kind."""
+def _tracked_kinds(emit_dir: Path) -> set[str]:
+    """The kinds whose records table has a `tracked` `prop__` column, read
+    from the sidecar's temporal classes."""
+    with open_emit(emit_dir) as emit:
+        sidecar = emit.sidecar
+        return {
+            kind
+            for kind in (*sidecar.types(), *sidecar.engine_kinds())
+            if any(
+                column.name.startswith("prop__")
+                and sidecar.temporal_class(f"records__{kind}", column.name) == "tracked"
+                for column in sidecar.columns(f"records__{kind}")
+            )
+        }
+
+
+def test_versions_stub_active_for_tracked_kinds_rest_commented(spanning: Path) -> None:
+    """`versions` has one active source per kind with a tracked column, types
+    then engine kinds, an engine kind's carrying its short name as
+    `item_type`; untracked kinds and every membership source are commented,
+    exactly as the sidecar's temporal classes say (claim 72)."""
+    tracked = _tracked_kinds(spanning)
+    assert "engine__queue" in tracked
+    assert "parcel" not in tracked
+    engine_entries = {
+        kind: (f"- kind: {kind}", f"  item_type: {name}")
+        for kind, name in _SPANNING_ENGINE_KINDS
+    }
+    kinds = [*_SPANNING_TYPES, *engine_entries]
+    entries = {kind: engine_entries.get(kind, (f"- kind: {kind}",)) for kind in kinds}
+    untracked_note = "  # lifecycle-only: no tracked property"
     content = _generate(spanning)
     assert content.endswith(
         "  events:\n"
         "    name: versions\n"
         "    sources:\n"
-        "      - kind: courier\n"
-        f"        {_QUEUE_COMMENT.format(where='above')}\n"
-        "        ignore: [capacity__queue]\n"
-        "      - kind: customer\n"
-        "      - kind: depot\n"
-        "      - kind: order\n"
-        "      # - kind: parcel  # lifecycle-only: no tracked property\n"
-        "      # - kind: engine__decision  # engine kind\n"
-        "      # - kind: engine__pairing  # engine kind\n"
-        "      # - kind: engine__queue  # engine kind\n"
+        + "".join(
+            f"      {line}\n"
+            for kind in kinds
+            if kind in tracked
+            for line in entries[kind]
+        )
+        + "".join(
+            f"      # {line}{untracked_note if at == 0 else ''}\n"
+            for kind in kinds
+            if kind not in tracked
+            for at, line in enumerate(entries[kind])
+        )
         + "".join(
             f"      # - membership: {{kind: {owner}, property: {prop_name}}}\n"
             for owner, prop_name in _SPANNING_COLLECTIONS
@@ -457,7 +500,7 @@ def test_no_tracked_type_fully_comments_versions_stub(tmp_path: Path) -> None:
     assert content.endswith(
         "  # this emit's declared history is lifecycle-only (create/deactivation"
         " spine events only)\n"
-        "  # -- no type carries a tracked property; uncomment to opt in\n"
+        "  # -- no kind carries a tracked property; uncomment to opt in\n"
         "  # events:\n"
         "  #   name: versions\n"
         "  #   sources:\n"
@@ -491,7 +534,7 @@ def test_unedited_proposal_exports_clean(
     spanning: Path, tmp_path: Path, fmt: Literal["duckdb", "csv"]
 ) -> None:
     """The proposal, unedited, plans and exports on spanning; every written
-    table is named for a type, plus the `versions` log, and no
+    table is named for a kind, plus the `versions` log, and no
     `elected-key-duplicate` notice is emitted (claim 74)."""
     content = _generate(spanning)
     _assert_plans_clean(spanning, content, tmp_path)
@@ -510,8 +553,31 @@ def test_unedited_proposal_exports_clean(
         if fmt == "csv"
         else [name for name, _, _ in duckdb_content(out)]
     )
-    assert written == sorted([*_SPANNING_TYPES, "versions"])
+    assert written == sorted(
+        [*_SPANNING_TYPES, *(name for _, name in _SPANNING_ENGINE_KINDS), "versions"]
+    )
     assert [n for n in sink.notices if n.code == ELECTED_KEY_DUPLICATE_CODE] == []
+
+
+def test_unedited_proposal_ships_engine_kind_rows(
+    spanning: Path, tmp_path: Path
+) -> None:
+    """Each engine-kind table holds its records table's row count, and the
+    log's `engine__queue` rows carry item_type `queue` (claim 74)."""
+    out = _export_duckdb(spanning, _generate(spanning), tmp_path)
+    with duckdb.connect(str(out), read_only=True) as conn, open_emit(spanning) as emit:
+        for kind, name in _SPANNING_ENGINE_KINDS:
+            row = conn.execute(f'SELECT count(*) FROM "{name}"').fetchone()
+            assert row is not None
+            assert row[0] == emit.sidecar.table(f"records__{kind}").rows, kind
+        item_types = {
+            str(item_type)
+            for (item_type,) in conn.execute(
+                'SELECT DISTINCT "item_type" FROM "versions"'
+            ).fetchall()
+        }
+    assert "queue" in item_types
+    assert "engine__queue" not in item_types
 
 
 # ---------------------------------------------------------------------------
@@ -565,8 +631,8 @@ def test_slice_only_column_of_tracked_type_one_notice(tmp_path: Path) -> None:
 def test_slice_only_column_of_commented_engine_kind_one_notice(
     tmp_path: Path,
 ) -> None:
-    """An engine kind's `slice_only` column draws one notice though its stub
-    is commented (Decision 11)."""
+    """An engine kind's `slice_only` column draws one notice and is never
+    proposed."""
     notices = _generate_notices(build_slice_only_kind_column_emit(tmp_path))
     assert [(n.code, n.message) for n in notices] == [
         (
@@ -655,7 +721,7 @@ def test_type_named_versions_comments_events_stub(tmp_path: Path) -> None:
 
 
 # ---------------------------------------------------------------------------
-# References into commented kinds: the `ignore:` proposal
+# Name collisions and references into commented kinds: the `ignore:` proposal
 # ---------------------------------------------------------------------------
 
 _ENGINE_A = EngineKindDecl(
@@ -672,28 +738,57 @@ _ENGINE_B = EngineKindDecl(
 )
 _GADGET = listed_type("gadget", (prop("label", "VARCHAR", "constant"),))
 
+#: Types named for `engine__a` / `engine__b`'s short names, so both engine
+#: kinds' tables are proposed commented out (the collision).
+_COLLIDING_TYPES = tuple(
+    listed_type(name, (prop("label", "VARCHAR", "constant"),)) for name in ("a", "b")
+)
 
-def _write_reference_emit(dest: Path, columns: Sequence[dict[str, object]]) -> Path:
+_ENGINE_DECISION = EngineKindDecl(
+    name="engine__decision",
+    role="fact",
+    description="A decision",
+    columns=(prop("note", "VARCHAR", "tracked"),),
+)
+_DECISION_TYPE = listed_type("decision", (prop("label", "VARCHAR", "constant"),))
+
+_TRUNK = {"fork_path": "trunk", "parent": None, "slice_at": 100 * MS, "replication": ""}
+
+
+def _write_reference_emit(
+    dest: Path,
+    columns: Sequence[dict[str, object]],
+    *,
+    types: Sequence[TypeDecl] = (*_COLLIDING_TYPES, _GADGET),
+    engine_kinds: Sequence[EngineKindDecl] = (_ENGINE_A, _ENGINE_B),
+) -> Path:
     """Write a row-less emit: a `widget` type carrying `columns` and a tracked
-    `status`, a `gadget` type, and the engine kinds `engine__a` /
-    `engine__b`. Creates `dest`."""
+    `status`, beside `types` and `engine_kinds` (by default the types `a`,
+    `b`, `gadget` and the engine kinds `engine__a` / `engine__b`, whose short
+    names collide). Creates `dest`."""
     dest.mkdir()
     widget = listed_type("widget", (*columns, prop("status", "VARCHAR", "tracked")))
     write_emit(
         dest,
-        types=(widget, _GADGET),
-        engine_kinds=(_ENGINE_A, _ENGINE_B),
+        types=(*types, widget),
+        engine_kinds=tuple(engine_kinds),
         rows={},
-        branches=(
-            {
-                "fork_path": "trunk",
-                "parent": None,
-                "slice_at": 100 * MS,
-                "replication": "",
-            },
-        ),
+        branches=(_TRUNK,),
     )
     return dest
+
+
+def _write_decision_collision_emit(dest: Path) -> Path:
+    """A type `decision` beside `engine__decision` (tracked `note`), and a
+    `widget` whose tracked `pick` references `engine__decision`."""
+    return _write_reference_emit(
+        dest,
+        reference_columns(
+            "pick", "engine__decision", history_tracked=True, temporal_class="tracked"
+        ),
+        types=(_DECISION_TYPE,),
+        engine_kinds=(_ENGINE_DECISION,),
+    )
 
 
 def _active_sources(content: str) -> list[dict[str, object]]:
@@ -711,52 +806,77 @@ def _following(lines: list[str], line: str, count: int) -> list[str]:
     return lines[at + 1 : at + 1 + count]
 
 
-def test_reference_into_commented_kind_gets_table_ignore(spanning: Path) -> None:
-    """The `courier` stub carries `ignore: [prop__capacity__queue]`, preceded
-    by a comment naming `capacity__queue` and `engine__queue`."""
-    lines = _generate(spanning).splitlines()
-    assert _following(lines, "      kind: courier", 3) == [
-        f"      {_QUEUE_COMMENT.format(where='below')}",
-        "      ignore: [prop__capacity__queue]",
-        "    # origin ids: listed (form listed);"
-        " arrives:signup (form arrives, name signup)",
+#: The collision note heading a proposal commented out for name `decision`.
+_DECISION_NOTE = (
+    "NOTE: name 'decision' collides with an earlier proposal above;"
+    " rename one before uncommenting"
+)
+
+#: The comment above each `widget` `ignore:` line; `{where}` is `below` on
+#: the state stub, `above` on the `versions` source.
+_PICK_COMMENT = (
+    "# pick references engine__decision, whose table is proposed"
+    " commented out {where}; delete this entry if you uncomment it"
+)
+
+
+def test_engine_kind_short_name_collision_comments_its_stub(tmp_path: Path) -> None:
+    """A type `decision` keeps its active stub; `engine__decision`'s stub is
+    written commented under the collision note, and its `versions` source is
+    a commented alternative under the same note; the active part plans
+    clean."""
+    emit_dir = _write_decision_collision_emit(tmp_path / "emit")
+    content = _generate(emit_dir)
+    lines = content.splitlines()
+    assert [table["name"] for table in _active_tables(content)] == [
+        "decision",
+        "widget",
     ]
-
-
-def test_reference_into_commented_kind_gets_events_ignore(spanning: Path) -> None:
-    """The active `- kind: courier` source carries `ignore:
-    [capacity__queue]`, under its comment."""
-    lines = _generate(spanning).splitlines()
-    assert _following(lines, "      - kind: courier", 3) == [
-        f"        {_QUEUE_COMMENT.format(where='above')}",
-        "        ignore: [capacity__queue]",
-        "      - kind: customer",
+    assert _following(lines, "      kind: widget", 5) == [
+        f"      {_PICK_COMMENT.format(where='below')}",
+        "      ignore: [prop__pick]",
+        f"    # {_DECISION_NOTE}",
+        "    # A decision",
+        "    # engine__decision has no rows in this emit",
     ]
-    assert _active_sources(_generate(spanning))[0] == {
-        "kind": "courier",
-        "ignore": ["capacity__queue"],
-    }
+    assert _following(lines, "    # engine__decision has no rows in this emit", 2) == [
+        "    # - name: decision",
+        "    #   kind: engine__decision",
+    ]
+    assert f"      # - kind: engine__decision  # {_DECISION_NOTE}" in lines
+    assert _following(
+        lines, f"      # - kind: engine__decision  # {_DECISION_NOTE}", 1
+    ) == ["      #   item_type: decision"]
+    assert _active_sources(content) == [{"kind": "widget", "ignore": ["pick"]}]
+    assert _following(lines, "      - kind: widget", 2) == [
+        f"        {_PICK_COMMENT.format(where='above')}",
+        "        ignore: [pick]",
+    ]
+    _assert_plans_clean(emit_dir, content, tmp_path)
 
 
-def test_reference_into_shipped_type_kept(spanning: Path) -> None:
-    """`order` (references `customer`, `courier`) and `parcel` (references
-    `order`) carry no `ignore:`, on their state stub or `versions` source."""
+def test_reference_into_shipped_kind_kept(spanning: Path) -> None:
+    """`order` (references `customer`, `courier`), `parcel` (references
+    `order`) and `courier` (references `engine__queue`, now shipped as
+    `queue`) carry no `ignore:` anywhere."""
     content = _generate(spanning)
-    tables = {table["name"]: table for table in _active_tables(content)}
-    assert tables["order"] == {"name": "order", "kind": "order"}
-    assert tables["parcel"] == {"name": "parcel", "kind": "parcel"}
+    assert "ignore:" not in content
     assert {"kind": "order"} in _active_sources(content)
     with open_emit(spanning) as emit:
         assert _reference_targets(
             emit.sidecar.column("records__order", "prop__courier")
         ) == ("courier",)
+        assert _reference_targets(
+            emit.sidecar.column("records__courier", "prop__capacity__queue")
+        ) == ("engine__queue",)
 
 
 def test_any_kind_reference_into_commented_kinds_ignores_pair(
     tmp_path: Path,
 ) -> None:
-    """An any-kind reference over two engine kinds -> the table `ignore` lists
-    `prop__slot, ref_kind__slot` and the events `ignore` lists `slot`."""
+    """An any-kind reference over two collision-commented engine kinds -> the
+    table `ignore` lists `prop__slot, ref_kind__slot` and the events `ignore`
+    lists `slot`."""
     columns = any_kind_reference_columns(
         "slot",
         ("engine__a", "engine__b"),
@@ -764,7 +884,8 @@ def test_any_kind_reference_into_commented_kinds_ignores_pair(
         temporal_class="tracked",
     )
     content = _generate(_write_reference_emit(tmp_path / "emit", columns))
-    assert _active_tables(content)[1] == {
+    tables = {table["name"]: table for table in _active_tables(content)}
+    assert tables["widget"] == {
         "name": "widget",
         "kind": "widget",
         "ignore": ["prop__slot", "ref_kind__slot"],
@@ -778,8 +899,8 @@ def test_any_kind_reference_into_commented_kinds_ignores_pair(
 
 
 def test_any_kind_reference_with_a_shipped_target_kept(tmp_path: Path) -> None:
-    """An any-kind reference over one type (`gadget`) and one engine kind ->
-    no `ignore:` anywhere."""
+    """An any-kind reference over one type (`gadget`) and one
+    collision-commented engine kind -> no `ignore:` anywhere."""
     columns = any_kind_reference_columns(
         "slot",
         ("engine__a", "gadget"),
@@ -788,12 +909,13 @@ def test_any_kind_reference_with_a_shipped_target_kept(tmp_path: Path) -> None:
     )
     content = _generate(_write_reference_emit(tmp_path / "emit", columns))
     assert "ignore:" not in content
-    assert _active_tables(content)[1] == {"name": "widget", "kind": "widget"}
+    tables = {table["name"]: table for table in _active_tables(content)}
+    assert tables["widget"] == {"name": "widget", "kind": "widget"}
 
 
 def test_slice_only_reference_not_named(tmp_path: Path) -> None:
-    """A `slice_only` reference into an engine kind -> no `ignore:` entry,
-    and its one `slice-only-column-omitted` notice."""
+    """A `slice_only` reference into a collision-commented engine kind -> no
+    `ignore:` entry, and its one `slice-only-column-omitted` notice."""
     columns = reference_columns(
         "hold", "engine__a", history_tracked=False, temporal_class="slice_only"
     )
@@ -833,32 +955,37 @@ def _unshipped_properties(
 
 
 def _export_duckdb(emit_dir: Path, content: str, tmp_path: Path) -> Path:
-    """Export the generated YAML over `emit_dir` to a DuckDB file."""
+    """Export the generated YAML over `emit_dir` to a DuckDB file, anchored
+    at the CLI's `--base-date 2024-01-01 --timezone UTC` (a `write_emit` emit
+    declares no runtime block)."""
     config = _load(content, tmp_path)
     out = tmp_path / "out.duckdb"
     with open_emit(emit_dir) as emit:
-        anchor = resolve_effective_anchor(emit.sidecar.runtime(), None, None, None)
+        anchor = resolve_effective_anchor(
+            emit.sidecar.runtime(), None, datetime(2024, 1, 1), "UTC"
+        )
         export_source(emit, config, out, "duckdb", anchor, discard_notice_sink, None)
     return out
 
 
 def test_unedited_proposal_ships_no_edge_into_an_unshipped_kind(
-    spanning: Path, tmp_path: Path
+    tmp_path: Path,
 ) -> None:
-    """Export the unedited proposal: no state table has an output column for
-    a reference whose targets are all unshipped, and no `versions.changes`
-    carries such a key (the proposal's closure; `courier.capacity__queue`
-    into `engine__queue` is the fixture's case)."""
-    content = _generate(spanning)
+    """Export the unedited collision proposal: no state table has an output
+    column for a reference whose targets are all unshipped, and the
+    `versions` log exports (the proposal's closure; `widget.pick` into the
+    collision-commented `engine__decision` is the case)."""
+    emit_dir = _write_decision_collision_emit(tmp_path / "emit")
+    content = _generate(emit_dir)
     tables = _active_tables(content)
     shipped = frozenset(str(table["kind"]) for table in tables)
     unshipped = {
-        str(table["kind"]): _unshipped_properties(spanning, str(table["kind"]), shipped)
+        str(table["kind"]): _unshipped_properties(emit_dir, str(table["kind"]), shipped)
         for table in tables
     }
-    assert unshipped["courier"] == ["capacity__queue"]
+    assert unshipped["widget"] == ["pick"]
 
-    out = _export_duckdb(spanning, content, tmp_path)
+    out = _export_duckdb(emit_dir, content, tmp_path)
 
     with duckdb.connect(str(out), read_only=True) as conn:
         for table in tables:
@@ -869,10 +996,10 @@ def test_unedited_proposal_ships_no_edge_into_an_unshipped_kind(
             for prop_name in unshipped[kind]:
                 assert prop_name not in columns, (name, prop_name)
                 assert f"{prop_name}_kind" not in columns, (name, prop_name)
-        changes = conn.execute(
-            'SELECT "item_type", "changes" FROM "versions"'
-        ).fetchall()
-    assert len(changes) == 16
-    for item_type, cell in changes:
-        keys = set(json.loads(str(cell))) if cell is not None else set()
-        assert not keys & set(unshipped.get(str(item_type), ())), (item_type, keys)
+        written = {
+            str(row[0])
+            for row in conn.execute(
+                "SELECT table_name FROM information_schema.tables"
+            ).fetchall()
+        }
+    assert written == {"decision", "widget", "versions"}

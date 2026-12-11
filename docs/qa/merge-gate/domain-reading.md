@@ -5,8 +5,14 @@ Every export and stream profile in `profiles/`, read against its world's `ATLAS.
 (`docs/sprints/format-19-examples/facts/<world>.md`: the sidecar's row census, types and
 membership tables), the config's header comment and the world's `expected-empty.yaml`.
 The profiles come from the real run on the seven named worlds at composite 4a284c048
-recorded in `matrix.md`: every row exit 0 and clean, every peak under 4 GiB, THP
-`madvise`.
+recorded in `matrix.md`: every row exit 0, every peak under 4 GiB, THP `madvise`.
+saas-billing's `source`, `corrupt-every-op` and `corrupted-source` rows are a re-run of
+2026-12-11 on the same emit, after source `init` began proposing every engine kind
+active (sprint small-builds, Phase 2). Both source rows were first red on the zero
+gate (the allowlist had no `source:` block for the empty `pairing`) and are clean
+after the allowlist gained one. corrupt-every-op ran twice, the second time only so
+corrupted-source could re-run; its `defects.json` was byte-identical between the runs.
+Every other row predates that change.
 
 Each entry states four things:
 
@@ -46,9 +52,15 @@ How to read two kinds of gate cell:
   the header does not say why the calendar is padded to whole months.
 - **Unedited `init` proposals, recorded:** parent-child's stream streams the two empty
   engine topics and saas-billing's streams `engine__pairing` (0 events each, census
-  facts). The source proposals of parent-child and saas-billing leave the engine
-  tables commented, so their `corrupted-source` rows carry only the defects that land
-  on the types (parent-child) or the history (saas-billing).
+  facts). Source `init` now proposes every engine kind active, each as a state table
+  (the collection junctions stay commented stubs). saas-billing's re-run source rows
+  carry `decision` and an empty `pairing`, and its `corrupted-source` row now shows 11
+  of the 12 operations (was 3). The empty `pairing` first failed the zero gate on both
+  source rows: `docs/examples/saas-billing/expected-empty.yaml` allowlisted
+  `engine__pairing` under `base:` only. It now has a `source:` block naming `pairing`,
+  and both rows re-ran clean. parent-child's source and
+  corrupted-source rows predate this change (their proposal still leaves the two
+  empty engine kinds commented); the §7 matrix refresh re-runs them.
 - **Matrix design, recorded:** the scd2 and refs gates cannot tell a checked PASS from
   a vacuous one. The matrix's cell text says which.
 
@@ -427,15 +439,15 @@ Config: curated `docs/examples/saas-billing/dimensional.yaml`. All gates PASS.
 
 ## saas-billing / source
 
-Unedited `init` proposal (`docs/qa/merge-gate/configs/saas-billing/source.yaml`). All gates PASS, with 4 `slice_only` notices.
+Unedited `init` proposal (`docs/qa/merge-gate/configs/saas-billing/source.yaml`), re-run 2026-12-11. All gates PASS, with 4 `slice_only` notices. The first re-run was red on the zero gate (the empty `pairing` had no `source:` allowlist entry); the re-run after the allowlist fix is clean.
 
-1. **Names.** Kind-shaped, as `init` proposes: company, credit, plan_terms, promotion, rate_tier, sku, user, versions. The world's type names are already billing words.
-2. **Populations.** Every state table equals its census kind (533 / 370 / 3 / 5 / 10 / 7 / 10,132). versions 896,208 = company 533 creates + 16,264 updates, user 10,132 + 869,279: the proposal audits the two types with tracked columns. By the proposal's construction the export holds no usage: the 425,794 usage events and the junctions stay commented until an author names them.
+1. **Names.** Kind-shaped, as `init` proposes: company, credit, decision, pairing, plan_terms, promotion, rate_tier, sku, user, versions. The world's type names are already billing words; `decision` and `pairing` are the engine kinds' names with the `engine__` prefix dropped. An author would rename `decision` (usage events, say).
+2. **Populations.** Every state table equals its census kind (533 / 370 / 425,794 / 0 / 3 / 5 / 10 / 7 / 10,132). versions 896,208 = company 533 creates + 16,264 updates, user 10,132 + 869,279: the proposal audits the two types with tracked columns; neither engine kind has a tracked property, so both stay commented alternatives in `versions` (lifecycle-only). The junctions stay commented stubs until an author names them (Decision 9).
 3. **Flags.** All explained.
-   - `deactivated_at` 100 % NULL on company, credit, plan_terms, sku and user: none of those records is ever deactivated. A cancelled company or an offboarded seat is a lifecycle state, not a deactivation.
+   - `deactivated_at` 100 % NULL on company, credit, decision, plan_terms, sku and user: none of those records is ever deactivated. A cancelled company or an offboarded seat is a lifecycle state, not a deactivation; a decision is archival and never rewritten.
    - rate_tier.deactivated_at 90 %: the 1 repriced band. rate_tier.to_units 40 %: the open top bands. sku.flat_fee 71.4 %: the metered SKUs.
    - company.allowance_override 87.1 %: the current state; most companies never had an enterprise review set it.
-4. **Empty tables.** None.
+4. **Empty tables.** pairing 0 rows: census records__engine__pairing 0 (the world declares no match); the proposal carries the comment `engine__pairing has no rows in this emit` above it. `expected-empty.yaml` allowlists it under `source:` with that census line.
 
 ## saas-billing / base
 
@@ -460,15 +472,20 @@ Unedited `init` proposal (`docs/qa/merge-gate/configs/saas-billing/stream.yaml`)
 
 ## saas-billing / corrupted-source
 
-The bundle was built by `docs/qa/merge-gate/configs/saas-billing/corrupt-every-op.yaml`: 30,543 defects, coverage `12/12 injected (12 targeted)`. Exported with the source row's `init` config. trace, zero, determinism and profile PASS; scd2 and refs read `info:PASS(none-declared)`. 4 notices, as clean.
+The bundle was built by `docs/qa/merge-gate/configs/saas-billing/corrupt-every-op.yaml`: 30,543 defects, coverage `12/12 injected (12 targeted)`. Exported with the source row's `init` config, re-run 2026-12-11. trace, zero, determinism and profile PASS; scd2 and refs read `info:PASS(none-declared)`. 4 notices, as clean. The first re-run was red on the zero gate (the empty `pairing` had no `source:` allowlist entry); the re-run after the fix, with corrupt-every-op run again (its `defects.json` byte-identical), is clean.
 
-1. **Names.** As in source.
-2. **Populations versus the clean source.** The state tables keep their counts; 190 users and 13 companies differ from clean (their current values or `updated_at`). versions has 854,690 rows instead of 896,208: company updates 16,264 → 15,792, user 869,279 → 828,233.
-3. **Where the declared defects show.** Only the history operations reach this export: drop_events, freeze_series and shift_sim_time on company and user history (most on `state__user_lifecycle`: 8,780 drops, 8,247 freezes, 8,509 collisions) show as the fall in versions' updates and in the changed state rows.
-4. **Not carried.** The 22 records-level defects target records__engine__decision, which the proposal leaves commented. distort_intervals (2,789 interval_gap on membership__user__roles__bound): the junctions are commented too.
-5. **Coverage.** 3 of the 12 operations reach the export.
-6. **Flags.** Identical to the source entry.
-7. **Empty tables.** None.
+1. **Names.** As in source, except that decision's lifecycle column arrives as `lifecycle__drifted`: the unedited proposal names no column list, so the drifted column passes through under its new name.
+2. **Populations versus the clean source.** decision has 425,797 rows over 425,794 distinct id (425,794 − 3 deleted + 3 phantoms + 3 duplicates). Against clean, 15 decision rows are gone or changed and 18 are new or changed, all accounted for below; every other decision row is identical. 190 users and 13 companies differ from clean (their current values or `updated_at`); credit, plan_terms, promotion, rate_tier, sku and pairing are identical. versions has 854,690 rows instead of 896,208: company updates 16,264 → 15,792, user 869,279 → 828,233.
+3. **Where each declared defect shows.**
+   - delete_rows (3): ids 125,385, 210,963 and 285,028 are absent. insert_rows (3): phantom ids 425,794–425,796. duplicate_rows (3): ids 136,758, 213,811 and 402,134 appear twice.
+   - dangle_reference (3) and null_cells (3) on prop__subject: decision.subject is NULL on those six rows (a dangled reference renders NULL under key election).
+   - mispoint_reference (3) on prop__subject: subject names another real user (2,061 → 6,525, 1,297 → 1,157, 6,334 → 6,917).
+   - schema_drift (1): the renamed column. mutate_cells typo (3) shows in it as `user_lfiecycle`, `user_lifceycle` and `user_ilfecycle`.
+   - drop_events, freeze_series and shift_sim_time on company and user history (most on `state__user_lifecycle`: 8,780 drops, 8,247 freezes, 8,509 collisions) show as the fall in versions' updates and in the changed state rows.
+4. **Not carried.** distort_intervals (2,789 interval_gap on membership__user__roles__bound): the collection junctions stay commented stubs (Decision 9).
+5. **Coverage.** 11 of the 12 operations reach the export (was 3, when the proposal left the engine kinds commented).
+6. **Flags.** The source entry's, plus decision's rows exceeding distinct id by the 3 duplicates.
+7. **Empty tables.** pairing 0 rows, allowlisted as in source.
 
 ### For a human (saas-billing)
 

@@ -14,10 +14,9 @@
 #
 # In an export: Run `fabulexa-forge init --mode source` on the corrupted
 #   bundle, then `fabulexa-forge export --fmt csv` with the proposal unedited.
-#   patient.csv `status` reads `dsicharged` (id 0) and `epnding` (id 1). The
-#   queue is hidden: init comments out the `engine__queue` table. Uncomment
-#   it, name it `queue` and export again: queue.csv `serves` reads `etam` and
-#   `bde`.
+#   patient.csv `status` reads `dsicharged` (id 0) and `epnding` (id 1), and
+#   queue.csv (init's `queue` table for `engine__queue`) `serves` reads `etam`
+#   and `bde`.
 
 seed: 3
 operations:

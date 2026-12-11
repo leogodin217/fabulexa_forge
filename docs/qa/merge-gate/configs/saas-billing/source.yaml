@@ -66,10 +66,13 @@ source:
     # A seat holder — an individual working inside a subscribing company, attached to that account and cycling between product use and idle weeks until the account is cancelled and the seat is released.
     - name: user
       kind: user
-    # - name: <name this engine__decision table>  # One event-shaped record of a decision a lifecycle made (a record step, a recurring behaviour's record, a select step with an output, or a recall step) — archival, immortal, never rewritten.
-    #   kind: engine__decision
-    # - name: <name this engine__pairing table>  # An exclusive claim between two records created by a match firing; active while claimed, deactivated on release.
-    #   kind: engine__pairing
+    # One event-shaped record of a decision a lifecycle made (a record step, a recurring behaviour's record, a select step with an output, or a recall step) — archival, immortal, never rewritten.
+    - name: decision
+      kind: engine__decision
+    # An exclusive claim between two records created by a match firing; active while claimed, deactivated on release.
+    # engine__pairing has no rows in this emit
+    - name: pairing
+      kind: engine__pairing
     # - name: <name this company.roles__bound junction>  # Membership table of the role bindings the record's lifecycles hold, each naming its lifecycle and run.
     #   membership: {kind: company, property: roles__bound}
     # - name: <name this company.roles__output junction>  # Membership table of the role bindings the record's lifecycles' output-only selects made, each naming its lifecycle and run.
@@ -90,8 +93,10 @@ source:
       # - kind: promotion  # lifecycle-only: no tracked property
       # - kind: rate_tier  # lifecycle-only: no tracked property
       # - kind: sku  # lifecycle-only: no tracked property
-      # - kind: engine__decision  # engine kind
-      # - kind: engine__pairing  # engine kind
+      # - kind: engine__decision  # lifecycle-only: no tracked property
+      #   item_type: decision
+      # - kind: engine__pairing  # lifecycle-only: no tracked property
+      #   item_type: pairing
       # - membership: {kind: company, property: roles__bound}
       # - membership: {kind: company, property: roles__output}
       # - membership: {kind: user, property: roles__bound}

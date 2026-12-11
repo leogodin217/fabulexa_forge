@@ -240,11 +240,14 @@ Each mode reads the same emit and writes a different target shape.
   declared type at plan time, and two event sources auditing one item space are
   legal only where a common predicated column's typed value sets are disjoint.
   `init` proposes from the registries: an active state table per type, named for it,
-  engine kinds and collections commented with the name left to the author, the
-  `versions` event log over each type with a tracked column, and never a `where`;
-  a type's reference whose every target kind it proposes commented out is written
-  as a commented `ignore:` on the type's table and its `versions` source, so the
-  unedited proposal ships no edge into a table it does not ship. An author-declared domain vocabulary
+  then per engine kind, named for the kind without its `engine__` namespace
+  (`decision`, `queue`), collections commented with the name left to the author,
+  the `versions` event log over each kind with a tracked column (an engine kind's
+  under that short name as `item_type`), and never a `where`; an engine kind
+  whose short name collides with a type's is proposed commented, and a reference
+  whose every target kind is then commented out is written as a commented
+  `ignore:` on the referencing table and its `versions` source, so the unedited
+  proposal ships no edge into a table it does not ship. An author-declared domain vocabulary
   resolves kind names and `changes` keys that would otherwise render engine
   vocabulary as data: `source.kind_labels` (engine kind → domain label,
   applied wherever a kind name renders as a value — item-type defaults,
@@ -377,10 +380,11 @@ Each mode reads the same emit and writes a different target shape.
   reference field is offered as a comment candidate; the active part exports unedited. Each SCD-2 column proposal states its versions-per-record ratio
   from the sidecar's advisory `row_census` — the evidence that a tracked column is
   operational state rather than a slowly-changing attribute — and says so
-  explicitly when the emit carries no census. Source proposes one state table per records kind, one junction table per
-  membership table, an `events` stub covering every tracked kind
-  (lifecycle-only kinds and membership sources commented out), and the election-menu
-  `keys` block; the emitted config always parses and plans clean. Streaming
+  explicitly when the emit carries no census. Source proposes one active state table per records kind (an engine kind's
+  named without its `engine__` namespace, so source differs from dimensional
+  here on purpose), one commented junction stub per membership table, an
+  `events` stub covering every tracked kind (lifecycle-only kinds and membership
+  sources commented out), and the election-menu `keys` block; the emitted config always parses and plans clean. Streaming
   proposes one live stream per records kind, named by its kind (types, then engine
   kinds), the membership-events alternative fully commented with each stream's name
   left to the author, a commented `debezium.source` skeleton for `--fmt debezium`, and

@@ -19,7 +19,9 @@ Five runs, one test:
   expected-empty allowlist naming `engine__pairing` under `base:` (the
   spanning fixture holds no pairing record, so its table is empty).
 - `source_init`: `generate_source_init_config`'s output over the spanning
-  fixture, written unedited (one table per type plus the `versions` log).
+  fixture, written unedited (one table per type and per engine kind plus the
+  `versions` log), gated with an expected-empty allowlist naming `pairing`
+  under `source:` (`engine__pairing`'s table, empty as in `base`).
 - `source_split`: the spanning fixture under `keys: {customer:
   record_index}`, `customer` split by `origin` into `listed` /
   `arrives:signup` tables; `orders`; `decisions` over `engine__decision`
@@ -37,9 +39,8 @@ scd2 cell to FAIL. A seventh exports an emit with no `runtime` anchor under
 cell passes, scd2 and refs with nothing declared.
 
 Order: the bundle, then the config, then the DuckDB export, so no input is
-newer than the dataset. The dimensional runs populate every table, so they
-and both source runs populate every table, so they pass no `--expected-empty`
-allowlist.
+newer than the dataset. The dimensional runs and `source_split` populate
+every table, so they pass no `--expected-empty` allowlist.
 """
 
 from __future__ import annotations
@@ -344,6 +345,11 @@ base:
   engine__pairing: "the spanning fixture fires no pairing, so the kind has no record"
 """
 
+_SOURCE_INIT_EXPECTED_EMPTY = """
+source:
+  pairing: "the spanning fixture fires no pairing, so the kind has no record"
+"""
+
 #: A run's (bundle, config, dataset, expected-empty allowlist or None).
 _Run = tuple["Path", "Path", "Path", "Path | None"]
 
@@ -373,10 +379,12 @@ def _base_run(root: Path) -> _Run:
 
 
 def _source_init_run(root: Path) -> _Run:
-    """Run (d)."""
+    """Run (d); `pairing` is allowlisted as expected-empty."""
     bundle = write_spanning_bundle(root / "bundle")
+    allowlist = root / "expected-empty.yaml"
+    allowlist.write_text(_SOURCE_INIT_EXPECTED_EMPTY, encoding="utf-8")
     config, dataset = export_to_duckdb(bundle, _source_init_proposal(bundle), root)
-    return bundle, config, dataset, None
+    return bundle, config, dataset, allowlist
 
 
 def _source_split_run(root: Path) -> _Run:

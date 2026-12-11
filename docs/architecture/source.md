@@ -914,8 +914,9 @@ resources). The driver is the event log's after-image width — an events source
 audited columns, not its rows — and within it the previous-after-image `LAG` and
 `changes` JSON stage. Measured on the security-logs emit (whose `host` type carries
 the widest lifecycle after-image) at the defaults (THP `madvise`): an authored
-source export peaks at 2.56 GiB and `init`'s unedited proposal at 2.80 GiB; on nhs,
-1.26 GiB and 1.35 GiB. A windowed export's peak is per window (§ Incremental
+source export peaks at 2.56 GiB and `init`'s unedited proposal (every engine kind
+active, `decision` 438,499 rows) at 2.65 GiB (2026-12-11, THP `madvise`); on nhs,
+1.26 GiB and 1.35 GiB (the latter before `init` proposed engine kinds active). A windowed export's peak is per window (§ Incremental
 composition).
 
 ### Delivery
@@ -1106,41 +1107,48 @@ untouched.
 | Emit condition | Proposal |
 |---|---|
 | Each type, in type-name order | One **active** state table: `name: <type>`, `kind: <type>`, with the type's description as a comment; on a multi-origin type, a comment listing each origin id with its form and name and noting that `columns` and `where` can read `origin`; on a zero-row type, a comment saying it has no rows in this emit |
-| Each engine kind, in name order | One state table, **commented out**, its `name` left for the author, the kind's registry description beside it |
+| Each engine kind, in name order, after the types | One **active** state table named for the kind without the contract's engine namespace (`engine__decision` → `name: decision`, `kind: engine__decision`: every engine kind's name is `engine__` plus its name), headed by the kind's registry description; on a zero-row kind, the no-rows comment |
 | Each collection — owners in the order above (types, then engine kinds), each owner's collections in registry order | One junction table, **commented out**, its `name` left for the author, the table's description beside it (every collection is engine-written) |
-| ≥ 1 type with a class-`tracked` property | One `events` stub named `versions`, one active source entry per such type; types with no tracked property, engine kinds, and membership sources as commented-out entries |
-| No type carries a tracked property | The `events` stub is emitted fully commented out, under a comment noting the emit's auditable history is lifecycle-only; uncommenting opts in |
+| ≥ 1 kind with an active table and a class-`tracked` property | One `events` stub named `versions`, one active source entry per such kind — types, then engine kinds — an engine kind's carrying `item_type: <its table name>`; untracked kinds, collision-commented engine kinds and membership sources as commented-out entries (an engine kind's with its `item_type` line) |
+| No such kind | The `events` stub is emitted fully commented out, under a comment noting the emit's auditable history is lifecycle-only; uncommenting opts in |
 | Every kind | One `keys` entry per the key-election `init` contract ([`key-election.md`](key-election.md) § `init` proposals) |
-| A proposed name equal to an earlier active proposal's | The later one emitted commented-out with a comment naming the collision. Active table names are distinct type names, so the reachable case is the `versions` stub beside a type named `versions` |
+| A proposed name equal to an earlier active proposal's | The later one emitted commented-out under a comment naming the collision: an engine kind whose short name equals a type's (its table, and its `versions` source as a commented alternative), or the `versions` stub beside an active table named `versions` |
 | `slice_only` columns | Never proposed; one `slice-only-column-omitted` notice each |
-| A type's non-`slice_only` reference property `prop__<p>` whose every target kind (`references`, or a non-empty `references_kinds`) gets no active state table — shipped kinds are the types, so today a reference into engine kinds only | The type's state table carries `ignore:` listing `prop__<p>` (plus `ref_kind__<p>` for an any-kind reference), and its active `versions` source carries `ignore:` listing `<p>`, sidecar column order across such properties; each `ignore:` line is preceded, per property, by a comment naming the property, its target kind(s), that their table is proposed commented out, and that the entry is deleted when that table is uncommented. A reference with at least one shipped target is kept (§ Boundaries' restricted extract); commented-out entries get no `ignore:` |
+| An active kind's non-`slice_only` reference property `prop__<p>` whose every target kind (`references`, or a non-empty `references_kinds`) gets no active state table — reachable only when a collision comments an engine kind's table | The kind's state table carries `ignore:` listing `prop__<p>` (plus `ref_kind__<p>` for an any-kind reference), and its active `versions` source carries `ignore:` listing `<p>`, sidecar column order across such properties; each `ignore:` line is preceded, per property, by a comment naming the property, its target kind(s), that their table is proposed commented out, and that the entry is deleted when that table is uncommented. A reference with at least one shipped target is kept (§ Boundaries' restricted extract); commented-out entries get no `ignore:` |
 
 No active name carries the base layer's machinery vocabulary: every active
-`tables` entry is named for a type the scenario named, and the active `versions`
-events stub keeps its mode-definitional name. The active part, unedited, parses,
-plans and exports clean on a conformant emit — the key-election `init`
-self-gating posture.
+`tables` entry is named for a type the scenario named or for an engine kind
+without its namespace, and the active `versions` events stub keeps its
+mode-definitional name. The namespace is contract-defined (`engine_owned` ⇔ an
+`engine__` name), so the short name composes nothing from a table name. An
+engine kind's `versions` source carries the same name as `item_type`, so the
+log's `(item_type, item_id)` dereferences against the table of that name. The
+active part, unedited, parses, plans and exports clean on a conformant emit —
+the key-election `init` self-gating posture.
 
 **A reference into a commented-out table is ignored.** An unedited proposal
-ships no column and no `changes` key referencing a kind it ships no table for:
-on the shared spanning fixture `courier.capacity__queue` names only
-`engine__queue`, whose state table is proposed commented out, so the proposal
-writes
+ships no column and no `changes` key referencing a kind it ships no table for.
+Every kind's table is active unless a name collides, so the case arises only
+there: beside a type named `decision`, `engine__decision`'s table is proposed
+commented out, and a `widget` whose `pick` names only `engine__decision` gets
 
 ```yaml
-    - name: courier
-      kind: courier
-      # capacity__queue references engine__queue, whose table is proposed commented out below; delete this entry if you uncomment it
-      ignore: [prop__capacity__queue]
+    - name: widget
+      kind: widget
+      # pick references engine__decision, whose table is proposed commented out below; delete this entry if you uncomment it
+      ignore: [prop__pick]
+    # NOTE: name 'decision' collides with an earlier proposal above; rename one before uncommenting
+    # - name: decision
+    #   kind: engine__decision
 ...
-      - kind: courier
-        # capacity__queue references engine__queue, whose table is proposed commented out above; delete this entry if you uncomment it
-        ignore: [capacity__queue]
+      - kind: widget
+        # pick references engine__decision, whose table is proposed commented out above; delete this entry if you uncomment it
+        ignore: [pick]
 ```
 
 The two entries speak their own declarations' vocabularies (a table's source
-column name, an events source's bare property name). An author who uncomments
-the queue table deletes both lines and the edge returns.
+column name, an events source's bare property name). An author who renames and
+uncomments the decision table deletes both lines and the edge returns.
 
 ## Invariants
 
@@ -1558,10 +1566,20 @@ writer semantics, CSV posture, and incremental gating are owned by
   emitted empty. A `NULL` state is the contract's value for a lifecycle not yet
   started; source cannot filter it (a state column is tracked) and keeps it out
   of changesets by the audit-entry rule.
-- **`init` mirrors dimensional's registry proposal.** Engine kinds and
-  engine-written collections have no domain name for `init` to propose, so they
-  are offered commented with the name left to the author, as dimensional's
-  `init` does for engine kinds.
+- **`init` proposes every engine kind's table active, unlike dimensional's.** A
+  first extract of a world without its decision log, bookings, queues and
+  waiters hides the very behaviour a student looks for, and streaming already
+  streams every engine kind. Source's table needs only a name, and the kind
+  without its contract-defined `engine__` namespace reads like the type tables
+  beside it; dimensional's stubs need a `dim_` / `fact_` role name and a grain
+  per kind, so `init --mode dimensional` keeps engine kinds commented. The
+  selection is every engine kind, not a named list (kind names in
+  domain-agnostic code) and not the registry `role` (which says warehouse
+  shape, not whether an app database holds the table). The verbatim kind name
+  would teach the base layer's vocabulary, not the domain. Engine-written
+  collections stay commented junction stubs with the name left to the author:
+  whether an extract wants a decision's bindings or a type's roles is the
+  author's call.
 - **A table's `ignore` speaks source column names and excludes `columns`.**
   Bare property names (the events-source vocabulary) cannot name the structural
   columns an author drops most (`deactivated_at`, `presentation_id`,
@@ -1581,14 +1599,15 @@ writer semantics, CSV posture, and incremental gating are owned by
   declaration model with the rules `columns` already has there; a state-only
   field would need an extra validator and an asymmetry `columns` does not have.
 - **`init` ignores an unshipped reference on the table and on its event-log
-  source.** A `tracked` reference into a commented-out kind (on the fixture, nhs
-  and ride-sharing, `capacity__queue` into `engine__queue`) reaches the unedited
-  `versions` log's `changes` as well as the state table; ignoring only the table
-  column would leave half the edge. Each entry uses its declaration's vocabulary,
-  so the two adjacent lines show the author the difference. A reference with a
-  shipped target stays (the restricted extract, § Boundaries); proposing the
-  engine kind's table active instead is not `init`'s design (engine kinds are
-  offered commented).
+  source.** Every kind's table is active, so a reference into a commented-out
+  kind arises only when a name collision comments an engine kind's table; the
+  mechanism stays for that case, since without it the proposal would ship a
+  reference into a table it comments out. A `tracked` such reference reaches
+  the unedited `versions` log's `changes` as well as the state table; ignoring
+  only the table column would leave half the edge. Each entry uses its
+  declaration's vocabulary, so the two adjacent lines show the author the
+  difference. A reference with a shipped target stays (the restricted extract,
+  § Boundaries).
 
 ## Forward constraints
 
