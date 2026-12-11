@@ -20,6 +20,12 @@ Owner rulings this design implements and does not reopen:
   that `corrupt` writes) gets notices where an unmarked bundle raises.
 - **S4:** a typo'd-reference-id corrupter comes after this design and builds on its
   raw-id rendering (§ What S4 needs).
+- **Control rulings on this design (2026-12-11).**
+  - Escalation 1, ruled by the owner: an orphan in an integer-surface column renders
+    the real orphan key that the corrupter keeps for every id it orphans. Export
+    invents nothing (§ Mechanism 1).
+  - Escalation 2: the visibility scope reading is accepted (§ Visibility scope).
+  - Escalation 3: `r` events in whole-tape plays are accepted.
 - Every published example export peaks under 4 GiB at the default thread cap; every
   memory figure records the host's transparent-huge-pages setting.
 
@@ -97,10 +103,14 @@ bundle states it.**
   tape's end the edge's own records cells are that value: the `prop__<p>` id under a
   `record_id` surface, the `ref_index__<p>` index under `record_index`. Elsewhere
   the id is translated through the target's identity relation. When translation
-  finds no target, the id renders verbatim in a column that can hold text. Where the
-  column's surface type cannot hold it, the cell is NULL and one notice counts the
-  loss. Dimensional renders the raw value in its foreign-key column: a corrupted
-  bundle's warehouse carries the corrupted bundle's dangling key.
+  finds no target, the id renders the orphan key the corrupter recorded for it:
+  `delete_rows` keeps the deleted record's keys, and `dangle_reference` mints `-1`
+  beside its sentinel id. Both are written into `base.json`'s `forge_corruption`
+  entry and named in `defects.json`. Failing that, the id renders verbatim in a
+  column that can hold text. A NULL with a notice remains only for orphans no corrupt
+  run recorded (hand edits) and two narrow corrupter cases. Dimensional renders the
+  orphan key in its foreign-key column: a corrupted bundle's warehouse carries the
+  corrupted bundle's dangling key.
 - **Tape's-end authority.** Every snapshot at or past `slice_at` reads the records
   cells: each row its own, tracked columns included. Every snapshot before
   `slice_at` reads `history`. Outputs whose consumer materializes state from changes
@@ -129,9 +139,10 @@ records cells  ─────────▶   snapshots at/after slice_at (sou
 history rows   ─────────▶   events and versions (log, stream, playback, SCD-2,
  (the trail)                history facts) — each tied state its own event; and
                             snapshots before slice_at
-reference cells ────────▶   raw id / raw index at the tape's end; translated or
- + identity relations       id-verbatim elsewhere; NULL + notice only where the
-                            column's type cannot hold the id
+reference cells ────────▶   raw id / raw index at the tape's end; elsewhere
+ + identity relations       translated, else the orphan key the corrupter
+ + orphan_keys (base.json)  recorded, else id-verbatim; NULL + notice only for
+                            an orphan no corrupt run recorded
 ```
 
 On a conformant emit every rule reduces to today's behavior. Records cells equal the
@@ -143,6 +154,21 @@ is empty, and no record repeats. Clean exports are byte-identical to today's
 ---
 
 ## Affected Subsystems
+
+- **Corrupters.**
+  - `delete_rows` and `dangle_reference` record an orphan key for each id they
+    orphan. `dangle_reference` mints a presentation key where the target kind carries
+    one of a `VARCHAR` or integer type, and the sentinel's *n* is chosen so that key
+    is absent too.
+  - The base-emit writer writes the run's `orphan_keys` into its `forge_corruption`
+    entry.
+  - `defects.json` moves to version 3: `deleted_row` (records) and
+    `dangling_reference` defects carry `orphan_key`.
+  - A chained run counts earlier orphans in `insert_rows`' id universe and its index
+    high-water mark, and refuses a marker with conflicting orphan keys.
+- **Reader.** It parses `orphan_keys` in every `forge_corruption` entry and exposes
+  their union as `Sidecar.orphan_keys`. A malformed or conflicting list is a
+  malformed marker and refuses, as today.
 
 - **Derivations.** Changes in four places:
   - The window carry and its two folds (row-state-events and versioned-intervals)
@@ -157,21 +183,24 @@ is empty, and no record repeats. Clean exports are byte-identical to today's
     (per `(owner, member)` for a membership edge) on any bundle. A lookup over a
     target's conflicting copies resolves to the least value.
 - **Key election (shared rendering).** One shared edge-render rule decides every
-  reference cell's value in every mode: cell site, translated site, fall-through,
-  unrenderable. The elected-key uniqueness guard becomes a notice on a marked bundle
+  reference cell's value in every mode. A cell site reads its own cell. A translated
+  site takes the key at the horizon, else a later record's key, else the recorded
+  orphan key, else the id verbatim in a `VARCHAR` column, else NULL with a notice. The elected-key uniqueness guard becomes a notice on a marked bundle
   in every mode. On an unmarked bundle it still refuses in base, dimensional and
   streaming, as today.
 - **Source exporter.**
   - State tables render references from their own cells at the tape's end.
-  - Junction member ids and history-valued sites translate, then fall through.
-  - The event log's `changes` entries render the raw id. Entry omission and update
+  - Junction member and owner ids and history-valued sites take the translated
+    order, so an orphan renders its recorded key.
+  - The event log's `changes` entries render by the same order (`-1` or the old
+    index under `record_index`). Entry omission and update
     detection compare raw bundle values, not translated ones.
   - The log no longer suppresses an `update` whose diff is empty; it renders
     `changes = {}`. The log orders tie sub-events and stays free of
     reconciliation events.
 - **Dimensional exporter.**
-  - A foreign key whose target is absent from the destination kind renders the raw
-    value instead of NULL.
+  - A foreign key whose target is absent from the destination kind renders the cell
+    or the recorded orphan key instead of NULL.
   - A target present in the kind but outside the destination's population is still
     NULL.
   - Edges, lookups and the FK identity join never multiply a grain row.
@@ -182,15 +211,17 @@ is empty, and no record repeats. Clean exports are byte-identical to today's
   - At the tape's end every value column reads its own records cell, and
     `<p>_key` reads the `ref_index__<p>` cell. This retires the marked-bundle
     "series-less" fill and its crash.
-  - At an earlier horizon `<p>_key` translates, then is NULL with a notice. The
-    `prop__<p>` beside it carries the raw id unless the election dropped it.
+  - At an earlier horizon `<p>_key` takes the translated order: an orphan renders
+    its recorded index. The `prop__<p>` beside it carries the raw id unless the
+    election dropped it.
   - The elected-key guard is a notice on a marked bundle.
 - **Streaming exporter.**
   - Whole-tape plays emit closing `r` events for records live at `slice_at` whose
     records cells disagree with their replayed state.
   - Tie sub-events stream as separate `u` events.
-  - Reference rendering follows the shared rule (unchanged in effect: streaming
-    already falls through).
+  - Reference rendering follows the shared rule. Under `record_index` an orphan
+    streams its recorded key (`"-1"`, or the old index) where today the raw
+    `record_id` streams.
   - The elected-key guard is a notice on a marked bundle.
 - **Playback seam.**
   - Tier-1 events carry `r` (every records row, deactivated included) and tie
@@ -202,15 +233,22 @@ is empty, and no record repeats. Clean exports are byte-identical to today's
   - Tier-2 shapes inherit their mode's rules.
 - **Notice channel.** One new code, `reference-unrenderable`. `elected-key-duplicate`
   gains emitters: base, dimensional and streaming on a marked bundle.
-- **Corrupter documentation surface.** `defects.json` is unchanged (version 2). The
-  defect × mode visibility table below becomes forge's published promise to graders.
+- **Corrupter documentation surface.** `defects.json` moves to version 3 (the
+  `orphan_key` field). The defect × mode visibility table below becomes forge's
+  published promise to graders.
 
 ## What Doesn't Change
 
-- **`defects.json`.** Schema, version (2), locators, impact codes and ordering are
-  unchanged. No corrupter operation changes.
-- **The base-format contract and the reader.** Every new read is through the reader;
-  `contract/` is untouched.
+- **`defects.json`'s existing fields.** Locators, classes, impact codes, the
+  `defect_id` derivation and ordering are unchanged; version 3 only adds
+  `orphan_key`.
+- **Corrupter selection.** What each operation selects, rewrites and declares as
+  impact is unchanged. The only addition is the recorded keys, and the presentation
+  mint's extra absence condition on *n*, which changes *n* only on a kind whose
+  presentation column already holds `__dangling__<n>` or `-(n+1)`.
+- **The base-format contract.** `contract/` is untouched. `orphan_keys` lives inside
+  forge's own top-level member, which the contract leaves open. Every new read is
+  through the reader.
 - **Conformant output.** On a conformant emit every mode's output, notices and exit
   status are byte-identical to today's (Claims 1–3).
 - **The as-of rule's winner.** A snapshot below `slice_at` still resolves a tie to
@@ -275,42 +313,108 @@ nothing for it. The defect lives in data the author chose not to export.
 
 ### Mechanism 1 — rendering a reference
 
+**Orphan keys: the corrupter keeps the integer** (owner ruling, 2026-12-11). Every id
+that names no record on a marked bundle was orphaned by forge's own corrupter:
+`delete_rows` removed its target, or `dangle_reference` invented it. So the corrupter
+records, for each id it orphans, the keys that id had or now stands for, as part of
+the declared defect. An export reads those keys and invents none.
+
+| Operation | Orphaned id | Recorded `record_index` | Recorded `presentation_id` (only when the target kind carries the column) |
+|---|---|---|---|
+| `delete_rows` on `records__<K>` | each removed row's `record_id` | the removed row's own `record_index`: the value every inbound `ref_index__` cell still holds | the removed row's own `presentation_id`: a real value |
+| `dangle_reference` toward kind K (a records reference or a member id) | the sentinel `__dangling__<n>` | `-(n+1)`: the value it already co-writes into a records reference's `ref_index__` | minted with the same *n*: `__dangling__<n>` when the declared type is a `VARCHAR` type; `-(n+1)` when it is an integer type; none for any other scalar type |
+
+The mint:
+- *n* is the smallest non-negative integer such that `__dangling__<n>` is absent from
+  K's `record_id` column (today's rule).
+- Extended: the presentation key minted for *n* must also be absent from K's
+  `presentation_id` column.
+- Every dangle toward K shares one *n* and therefore one orphan key.
+- A negative integer is absent from the 0-based index domain by construction, and no
+  later `insert_rows` can collide with it (phantoms mint upward).
+
+**Where they are recorded.**
+- **`base.json`.** The run's `forge_corruption` entry gains `orphan_keys`: one object
+  `{kind, record_id, record_index, presentation_id}` per distinct `(kind,
+  record_id)`. `presentation_id` is omitted when the kind carries none or no key was
+  minted. The list is sorted by `(kind, record_id)`.
+- **The reader.** It exposes the union over every entry as `Sidecar.orphan_keys`.
+- **`defects.json`.** Each records `deleted_row` and each `dangling_reference` defect
+  names its key in a new field `orphan_key`, so the manifest moves to version 3
+  (Decision 15).
+- **Consistency guarantee.** After a corrupt run, every `ref_index__` cell that names
+  an orphan equals that orphan's recorded index, so cell sites and translated sites
+  render the same integer for the same orphan.
+
+**Chained runs.** A corrupt run over a marked bundle:
+- keeps the earlier entries verbatim (today's rule);
+- adds every earlier orphan id to `insert_rows`' id universe, so no phantom
+  resurrects an orphan;
+- raises each kind's index high-water mark to at least the largest earlier orphan
+  index, so no phantom takes an orphan's index;
+- refuses a source whose entries record one `(kind, record_id)` with two different
+  keys. Such a marker is malformed; a malformed marker already refuses.
+
 **Sites.** Every place a mode renders a reference value is one of two sites:
 
 | Site | What is rendered | Where it occurs |
 |---|---|---|
 | **cell site** | a records reference's value at the tape's end, read from its own records row | source state table at the tape's end (or a horizon past `slice_at`); base at the tape's end; a dimensional FK or lookup hop resolved from a records row (dimensional is horizonless, so every records-row hop is a cell site); the after-image of a streaming / tier-1 `r` reconciliation |
-| **translated site** | an id that is not its own records row's tape's-end cell | a value reconstructed from `history` (any event after-image, any horizon before `slice_at`, any SCD-2 version, a point-in-time `as_of` FK); a membership member id; an event-log `changes` value; a dimensional membership FK |
+| **translated site** | an id that is not its own records row's tape's-end cell | a value reconstructed from `history` (any event after-image, any horizon before `slice_at`, any SCD-2 version, a point-in-time `as_of` FK); a membership member id; a junction owner id; an event-log `changes` value or a membership source's `item_id`; a dimensional membership FK |
 
-**Unresolved.** An id is unresolved at a translated site when the target kind's
-identity relation at that site's horizon has no row for it. That covers four cases:
-- the id names no record of the kind (deleted or dangled);
-- the id names a record created after the horizon (a point-in-time dangle);
-- the row's `ref_kind__<p>` names a kind outside the declared targets;
-- an any-kind row's kind is NULL while its id is not (a split pair).
-
-The rendering, for a non-NULL id in elected surface *S* of the kind the row names:
+**The rendering**, for a non-NULL id in the elected surface *S* of the kind the row
+names (a NULL id renders NULL everywhere):
 
 | Site | *S* = `record_id` | *S* = `record_index` | *S* = `presentation_id` |
 |---|---|---|---|
-| cell site | the `prop__<p>` cell | the `ref_index__<p>` cell | as a translated site (the bundle carries no presentation cell for an edge) |
-| translated site, resolved | the id | the target's least `record_index` in the relation | the target's least `presentation_id` in the relation |
-| translated site, unresolved, column type `VARCHAR` | the id verbatim | the id verbatim | the id verbatim |
-| translated site, unresolved, column type not `VARCHAR` | — (a `record_id` column is always `VARCHAR`) | `NULL`, counted by `reference-unrenderable` | `NULL`, counted by `reference-unrenderable` |
+| cell site | the `prop__<p>` cell | the `ref_index__<p>` cell | the translated-site order below (the bundle carries no presentation cell for an edge) |
+| translated site | the id (a `record_id` column is `VARCHAR` and holds any id) | the first answer in the order below | the first answer in the order below |
 
-A NULL id renders NULL everywhere. A column's type is fixed at plan time by the
-existing rendered-type rule over the declared targets' surfaces: one surface type
-gives that type; differing types give `VARCHAR` with a `record_index` rendered as
-digits. The data never changes a column's type.
+At a translated site the value is the first answer in this order:
+
+1. **Resolved at the horizon.** The target kind's identity relation at the site's
+   horizon holds the id: the target's key (its least key, one row per `record_id`).
+2. **A later record.** The relation at the tape's end holds it: the record exists but
+   was created after the horizon (a point-in-time dangle, `mispoint_reference`'s
+   `created_after_reference`). Its own key renders: a real key that joins no row at
+   that horizon.
+3. **A recorded orphan.** `Sidecar.orphan_keys` holds `(kind, id)` with a key in *S*:
+   that key. A deleted target renders its old key, and a dangle renders `-1` (or its
+   minted presentation key).
+4. **A `VARCHAR` column.** The id verbatim.
+5. **Otherwise.** NULL, counted by `reference-unrenderable`.
+
+"The kind the row names" is:
+- the fixed reference's target;
+- the row's `ref_kind__<p>`;
+- the member pair's `member__<f>__kind`.
+
+When a member pair's kind half is NULL on a field with exactly one declared target,
+that target is the kind. A column's type is fixed at plan time by the existing
+rendered-type rule over the declared targets' surfaces, and the data never changes
+it.
+
+**When step 5 can still occur.** These are the `reference-unrenderable` notice's
+cases. Each reaches the notice only in a non-`VARCHAR` column:
+
+| Case | Why no key is knowable |
+|---|---|
+| an orphan no corrupt run recorded: an unmarked bundle carrying an unresolved id (hand-edited, or produced by another tool), or a marked bundle edited after `corrupt` | no record exists, and no corrupter kept its key |
+| a member pair whose kind half `null_cells` nulled, on a field with several declared targets of one integer surface type | the row names no kind, so no kind's key applies |
+| a row whose kind cell names a kind outside the column's declared targets | no corrupter writes a kind cell other than to NULL; only a hand edit produces this |
+| a dangled id under a `presentation_id` surface whose declared type is neither a `VARCHAR` nor an integer type | no value of that type is absent by construction, so the corrupter mints none |
+
+On a bundle a corrupt run made from a conformant emit, with no edits after it, only
+the second and fourth cases can occur.
 
 What each mode does with the rule:
 
 | Mode | Cell sites | Translated sites |
 |---|---|---|
-| **source** | state-table reference columns at the tape's end (a `record_index` column shows `-1` for a dangle and the deleted target's old index for a delete) | junction member `<f>_id` (`BIGINT` under a single-kind `record_index` election → NULL + notice when unresolved; `VARCHAR` when the targets' surface types differ → id verbatim); a state table at a horizon before `slice_at`; every event-log `changes` reference entry (`VARCHAR` JSON text → id verbatim); event-log `item_id` (the audited record's own identity, never unresolved) |
-| **base** | `<p>_key` reads the `ref_index__<p>` cell; `prop__<p>` reads the `prop__<p>` cell (`record_id` target surface) | at `slice_at: T` before the tape's end and in incremental windows ending at or before `slice_at`: `<p>_key` → NULL + notice when unresolved; `prop__<p>` keeps the id when shipped, and under a `presentation_id` target election → presentation value or id verbatim (`VARCHAR`) or NULL + notice |
-| **dimensional** | an FK whose path ends at a records-row hop: the hop row's `prop__` / `ref_index__` cell per the FK's resolved surface | `via: membership` FKs and point-in-time `as_of` FKs; SCD-2 version FKs |
-| **streaming** | the after-image of a closing `r` | every `c`/`u` after-image reference entry and member field (codec `VARCHAR` → id verbatim, today's fallback, now the shared rule) |
+| **source** | state-table reference columns at the tape's end: a `record_index` column shows `-1` for a dangle and the deleted target's old index for a delete | junction member `<f>_id` and owner `<K>_id`, a state table at a horizon before `slice_at`, every event-log `changes` reference entry, a membership source's `item_id`: the orphan key (`-1`, or the old index) under `record_index`; under `record_id` the id |
+| **base** | `<p>_key` reads the `ref_index__<p>` cell; `prop__<p>` reads the `prop__<p>` cell (`record_id` target surface) | at `slice_at: T` before the tape's end, and in incremental windows ending at or before `slice_at`: `<p>_key` takes the translated order (a deleted target's old index, a dangle's `-1`, a later record's own index); `prop__<p>` keeps the id when shipped, and under a `presentation_id` target election takes the order in that surface |
+| **dimensional** | an FK whose path ends at a records-row hop: the hop row's `prop__` / `ref_index__` cell per the FK's resolved surface | `via: membership` FKs, point-in-time `as_of` FKs, SCD-2 version FKs: the translated order |
+| **streaming** | the after-image of a closing `r` | every `c`/`u` after-image reference entry and member field: the translated order rendered as codec text (under `record_index` a dangle streams `"-1"` and a deleted target its old index, where today the raw `record_id` streams) |
 | **playback** | tier 1 publishes raw ids (no translation); tier-2 shapes follow source / base | — |
 
 **Dimensional foreign keys** (the warehouse posture, reversed for unresolved
@@ -319,33 +423,32 @@ references only):
 | Condition | FK column |
 |---|---|
 | Reference property absent, or a hop before the last is unresolved (the destination kind is unreachable) | `NULL` (today's pathfind posture; the broken hop is visible in an FK into that hop's own dimension when one is declared) |
-| Target resolved and in the destination dimension's population | the target's value in the FK's resolved surface (cell site: the cell; translated site: translation) |
+| Target resolved and in the destination dimension's population | the target's value in the FK's resolved surface |
 | Target resolved but outside the destination's population (a `filter`) | `NULL` (unchanged: an author's modeling choice, not a defect) |
-| Target unresolved (no record of the destination kind with that id) | the raw value by the rendering table above |
+| Target not a record of the destination kind | the cell site's cell, or the translated order: an orphan key under `record_index` / `presentation_id`, the id under `record_id` |
 | `via: membership` member of a different kind | `NULL` (unchanged kind-mismatch posture) |
 
 A corrupted bundle's warehouse therefore contains fact rows whose foreign key matches
-no dimension row. The standard orphan check finds them: an outer join from fact to
-dimension that keeps unmatched keys. Nothing is fabricated: no unknown-member row and
-no sentinel key are added.
+no dimension row: a real key the corrupter kept, found by the standard orphan check.
+Export adds no unknown-member row and no sentinel key.
 
 **Raw values decide the event log.** An entry's omission from a `create`, join or
 leave (`[null, null]` records nothing), and an `update`'s changed-property set,
 compare the bundle's raw values before any translation. A dangled untracked
-reference therefore logs `"customer": [null, "__dangling__0"]` at `create`. This
-fixes the finding where the probe showed the entry missing. Translation is
-rendering only.
+reference therefore logs its entry at `create`: `"customer": [null, "-1"]` under
+`record_index`, `"customer": [null, "__dangling__0"]` under `record_id`. This fixes
+the finding where the probe showed the entry missing. Translation is rendering only.
 
 **The `reference-unrenderable` notice.** It is emitted once per (output table,
-column) that renders at least one NULL by the last row of the rendering table. The
-notice gives the count of rows, the column's surface, the target kind(s), and the
-remedy: an election of `record_id` for the target kind renders every unresolved
-reference verbatim. Like `elected-key-duplicate`, it is a data aggregate run after
-the compile and before any data is written, and it never changes the output or the
-exit status. It fires on any bundle, marked or not: it reports a policy outcome (a
-value the column's type cannot hold), not a config error. A rendered unresolved
-reference draws no notice. The data shows it, `defects.json` is the answer key, and
-a stderr count would hand a student the answer.
+column) that renders at least one NULL by step 5. The notice gives the count of rows,
+the column's surface, the target kind(s), and the remedy: an election of `record_id`
+for the target kind renders every unresolved reference verbatim. Like
+`elected-key-duplicate`, it is a data aggregate run after the compile and before any
+data is written, and it never changes the output or the exit status. It fires on any
+bundle, marked or not: it reports a policy outcome (a value the column's type cannot
+hold), not a config error. A reference rendered by steps 1–4 draws no notice. The
+data shows it, `defects.json` is the answer key, and a stderr count would hand a
+student the answer.
 
 **The elected-key guard on a marked bundle.** It applies when a kind's identity
 relation under an elected surface is not one-to-one with `record_id`: a
@@ -535,13 +638,13 @@ marks a § Visibility scope limit.
 | `duplicate_rows`, records (`duplicate_row`, `near_duplicate_row`, `conflicting_duplicate_row`) | two state rows; copies' log rows | two grain rows; duplicate dimension member | two rows | copies' events | copies' events and snapshot rows |
 | `duplicate_rows`, `history` | empty `update` (`{}`) at that instant | zero-length version | (scope: snapshot) | second `u` at that instant | second `u` |
 | `duplicate_rows`, membership | two junction rows; two join/leave | two grain rows | (scope) | two membership events | two events and rows |
-| `delete_rows`, records | row absent; inbound references raw (state); member ids raw or NULL + notice | row absent; inbound FKs raw (dangling) | row absent; inbound `prop__<p>` / `<p>_key` raw at the tape's end | `c`/`u` absent; inbound references verbatim | absent; raw ids |
+| `delete_rows`, records | row absent; every inbound reference (state, junction member and owner, log `changes`) renders the deleted record's id (`record_id`) or its old key (`record_index`, `presentation_id`) | row absent; inbound FKs carry the old key (dangling) | row absent; inbound `prop__<p>` the id, `<p>_key` the old index, at every horizon | `c`/`u` absent; inbound references the id or old key | absent; raw ids |
 | `delete_rows`, membership | junction row absent; join/leave absent | grain row absent | (scope) | events absent | absent |
 | `insert_rows` (`phantom_row`) | phantom state row; `create` without tracked entries | phantom grain row; SCD-2 closing version | phantom row (tape's end) | phantom `c`; closing `r` | phantom `c`, `r` |
 | `schema_drift` | drifted column name / type; `column-absent-from-corrupted-bundle` notice | same | same | same | same |
-| `dangle_reference`, records | `-1` / `__dangling__<n>` in state; log entry raw | dangling FK (raw) | `<p>_key` `-1`, `prop__<p>` sentinel | sentinel verbatim; closing `r` if tracked | raw id |
-| `dangle_reference`, member id | junction `<f>_id` raw (`VARCHAR`) or NULL + notice (`BIGINT`); log entry raw | membership FK raw or NULL + notice | (scope) | member field verbatim | raw id |
-| `mispoint_reference` (`mispointed_reference`, `point_in_time_dangling_reference`) | the donor's key (resolves); at a horizon before the donor's creation the reference is unresolved there: id verbatim (`VARCHAR`) or NULL + notice | FK to the donor; a point-in-time FK before the donor's creation renders by the unresolved rule | donor's key; before the donor's creation `prop__<p>` keeps the id and `<p>_key` is NULL + notice | donor's id or key | donor's id |
+| `dangle_reference`, records | `-1` (`record_index`) / `__dangling__<n>` (`record_id`) / minted presentation key in state and log | dangling FK (`-1` or sentinel) | `<p>_key` `-1`, `prop__<p>` sentinel | `-1` or sentinel; closing `r` if tracked | raw id |
+| `dangle_reference`, member id | junction `<f>_id` `-1` (`record_index`) or sentinel; log entry likewise | membership FK `-1` or sentinel | (scope) | member field `-1` or sentinel | raw id |
+| `mispoint_reference` (`mispointed_reference`, `point_in_time_dangling_reference`) | the donor's key (resolves); at a horizon before the donor's creation, the donor's own key: a forward reference | FK to the donor; a point-in-time FK before the donor's creation carries the donor's key | donor's key at every horizon (before its creation, a key that joins no row there) | donor's id or key | donor's id |
 | `drop_events` / `freeze_series` | log entries missing; state at horizons | SCD-2 versions missing + closing version; history facts missing | horizons after the gap | `u` missing; closing `r` | events missing; closing `r` |
 | `shift_sim_time` `offset` (`shifted_event_time`) | log entry at the shifted time (after `slice_at` if pushed past it) | versions / history facts at the shifted time | horizons | `u` at the shifted time | event at the shifted time |
 | `shift_sim_time` `collide` (`tick_collision`) | two `update` rows at one instant | zero-length version | horizons: the early state | two `u` at one instant | two `u`; snapshot = winner |
@@ -550,9 +653,18 @@ marks a § Visibility scope limit.
 
 ### What `defects.json` promises a grader
 
-The file is unchanged at version 2. Forge's promise to a grader (workshop's answer key
-reads `defects.json`; its port to version 2 is downstream) is this design's table
-plus three rules:
+`defects.json` moves to version 3. Its one addition is `defects[].orphan_key`, an
+object `{kind, record_id, record_index, presentation_id}`:
+- present on every records `deleted_row` defect: the removed row's own keys;
+- present on every `dangling_reference` defect: the sentinel's minted keys;
+- absent on every other defect.
+
+`presentation_id` is omitted when the kind carries none or none was minted. The
+field is not part of a defect's identity: `defect_id`, ordering and counts are
+computed as in version 2. Workshop's answer-key port, downstream of this plan,
+targets version 3.
+
+Forge's promise to a grader is this design's table plus four rules:
 
 1. Every declared defect is visible, by § Visibility, defined, in each mode cell of
    the table that is not marked (scope), provided the export declares the damaged
@@ -564,29 +676,42 @@ plus three rules:
    - a `history` locator maps to the event or version at its post-corruption
      `sim_time`;
    - a membership locator maps to the `(owner, join_index)` row.
-3. A conformant bundle's exports carry nothing in this table: no reconciliation, no
-   `tie_ordinal` above 1, no empty `update`, no unresolved reference and no
-   `reference-unrenderable` notice.
+3. An orphaned reference renders, in every integer- or presentation-surface column,
+   exactly the key the defect's `orphan_key` names. A grader can match a dangling
+   foreign key in any export to its defect by that key.
+4. A conformant bundle's exports carry nothing in this table: no reconciliation, no
+   `tie_ordinal` above 1, no empty `update`, no unresolved reference, no orphan key
+   and no `reference-unrenderable` notice.
 
 ### What S4 needs from this design
 
-S4 adds an operation that writes a wrong-but-plausible id into a reference. It
-inherits four guarantees:
+S4 adds an operation that writes a wrong-but-plausible id into a reference. It takes
+five things from this design:
 
-1. **An unresolved id renders raw** at every site where the column can hold it, with
-   the same rendering as a dangle (§ Mechanism 1). A typo'd id that resolves by
-   accident renders its accidental target, as a mis-point does.
-2. **Each encoding renders its own cell at the tape's end.** Under `record_id` the
+1. **The orphan-key obligation.** A typo'd id that resolves to no record is an
+   orphan forge made, so S4 records its keys exactly as `dangle_reference` does:
+   - an `orphan_keys` entry in its run's `forge_corruption` member;
+   - an `orphan_key` on its defect;
+   - a `record_index` that equals whatever S4 writes into the edge's `ref_index__`
+     cell (the consistency guarantee).
+
+   An integer typo of the index itself is a real integer key, not a sentinel; S4
+   chooses it absent from the kind's index set and records it. S4 also inherits the
+   presentation mint rule. A typo that resolves by accident is a mis-point and
+   records nothing.
+2. **The absence domain.** S4's typo candidates must avoid every recorded orphan id
+   and orphan index, as `insert_rows` does. Otherwise a typo would silently resolve
+   to, or collide with, another defect's orphan.
+3. **Each encoding renders its own cell at the tape's end.** Under `record_id` the
    `prop__<p>` cell renders, and under `record_index` the `ref_index__<p>` cell. A
-   typo written into one encoding therefore shows only under the surfaces that read
-   that encoding. S4 decides whether to co-write a typo'd index beside a typo'd id.
-   Each choice is rendered faithfully, so S4 states per election what a student sees.
-3. **Translated sites read the id.** At every translated site the id decides,
-   including history values, member ids and `changes`. A member id, which has one
-   encoding, renders raw in `VARCHAR` columns and NULL + `reference-unrenderable` in
-   `BIGINT` ones.
-4. **The visibility table** gains S4's class as one more row, built by the same
-   definition.
+   typo written into one encoding shows only under the surfaces that read that
+   encoding. S4 decides whether to co-write both, and its visibility row states per
+   election what a student sees.
+4. **Translated sites read the id**, then the recorded orphan key. A member id, which
+   has one encoding, therefore renders S4's recorded key in an integer column, and
+   never draws `reference-unrenderable`.
+5. **The visibility table and `defects.json` version 3.** S4 adds one row and uses
+   the `orphan_key` field as it stands, with no further manifest change.
 
 ---
 
@@ -832,9 +957,11 @@ class EdgeRender:
         expr: The SELECT-list expression rendering the value, ending in no
             alias.
         unrenderable: A boolean SQL predicate, over the same joins, true exactly
-            on rows whose value renders NULL by the unrenderable rule (an
-            unresolved non-NULL id in a column whose type cannot hold it); the
-            literal `FALSE` when the column is VARCHAR.
+            on rows whose value renders NULL by step 5 of the translated-site
+            order (a non-NULL id with no key at the horizon, at the tape's end
+            or among the recorded orphan keys, in a column whose type cannot
+            hold it); the literal `FALSE` when the column is VARCHAR or the
+            site is a cell site under `record_id` / `record_index`.
         column_type: The column's plan-fixed type (the rendered-type rule).
     """
 
@@ -855,11 +982,15 @@ def build_edge_render(
     At a cell site (`index_cell_expr` given: the edge's own records row at the
     tape's end) a `record_id` surface renders `id_expr` and a `record_index`
     surface renders `index_cell_expr`; a `presentation_id` surface translates.
-    At a translated site (`index_cell_expr` None) the id translates through
-    the target kind's identity relation at `horizon_ns` (one row per
-    `record_id`, its least key); an unresolved non-NULL id renders verbatim
-    when `column_type` is VARCHAR and NULL otherwise. A NULL id renders NULL.
-    A row whose `kind_expr` names a kind outside `target_kinds` is unresolved.
+    At a translated site (`index_cell_expr` None) a non-NULL id renders the
+    first of: its key in the target kind's identity relation at `horizon_ns`
+    (one row per `record_id`, its least key); its key in the relation at the
+    tape's end (a record created after the horizon); its key in
+    `sidecar.orphan_keys`; the id verbatim when `column_type` is VARCHAR;
+    NULL. Under a `record_id` surface the id renders at once. A NULL id renders
+    NULL. The kind is the row's `kind_expr` value, or the sole declared target
+    when `kind_expr` is NULL and `target_kinds` has exactly one entry; a kind
+    outside `target_kinds`, or a NULL kind over several targets, has no key.
 
     Args:
         sidecar: The open emit's sidecar.
@@ -944,6 +1075,10 @@ def report_unrenderable_references(
     Args:
         emit: The open emit.
         sites: The plan's translated sites whose column type is not VARCHAR.
+            The count is non-zero only for the four cases § Mechanism 1 names:
+            an unrecorded orphan, a NULL member kind over several targets, a
+            kind outside the declared targets, a dangle under a presentation
+            type with no mint.
         notice_sink: The caller's required notice sink.
 
     Raises:
@@ -951,11 +1086,58 @@ def report_unrenderable_references(
     """
 ```
 
+### Reader and corrupter
+
+```python
+@dataclass(frozen=True)
+class OrphanKey:
+    """The keys a corrupt run kept for one id it orphaned.
+
+    Attributes:
+        kind: The target kind (`record_kind` of its records table).
+        record_id: The orphaned id: a deleted record's id or a dangle sentinel.
+        record_index: The deleted record's own index, or the dangle's `-(n+1)`.
+        presentation_id: The deleted record's own `presentation_id`, or the
+            dangle's minted key (`__dangling__<n>` for a VARCHAR type,
+            `-(n+1)` for an integer type), in the kind's declared type; None when
+            the kind carries no `presentation_id` or the type admits no mint.
+    """
+
+
+class Sidecar:
+    @property
+    def orphan_keys(self) -> Mapping[tuple[str, str], OrphanKey]:
+        """Every orphan key the bundle's corrupt runs recorded, by (kind, record_id).
+
+        The union of the `orphan_keys` lists of every `forge_corruption` entry,
+        parsed when the sidecar is opened. Empty on an unmarked bundle and on a
+        marked bundle whose runs orphaned nothing.
+
+        Raises:
+            ReaderError: (at open) an entry's `orphan_keys` is malformed, names a
+                kind the sidecar does not declare, or two entries record one
+                `(kind, record_id)` with different keys.
+        """
+
+
+class ManifestDefect(BaseModel):
+    orphan_key: OrphanKeyModel | None
+    """Version 3. The keys this defect's id kept: set on every records
+    `deleted_row` and every `dangling_reference`, None on every other defect.
+    Not part of `defect_id`, ordering or `counts`."""
+```
+
+`DEFECT_MANIFEST_VERSION` becomes 3. The published manifest JSON Schema is
+regenerated from the models, and its drift guard still holds. The base-emit writer
+appends `orphan_keys` to the run's `forge_corruption` entry (sorted by
+`(kind, record_id)`, one per distinct pair, `presentation_id` omitted when None). A
+run that orphans nothing writes an empty list.
+
 ### Notices
 
 | `code` | Emitted by | Message |
 |---|---|---|
-| `reference-unrenderable` (new) | source, base, dimensional, the source horizon compile and tier-2 playback (any bundle) | `table '<t>' column '<c>': <n> reference(s) name no <kind> record at this horizon and the column's surface '<surface>' (<type>) cannot hold their id; rendered NULL. Elect record_id for <kind> to render them verbatim` |
+| `reference-unrenderable` (new) | source, base, dimensional, the source horizon compile and tier-2 playback (any bundle) | `table '<t>' column '<c>': <n> reference(s) name no <kind> record and no corrupt run recorded a <surface> key for them (or the row names no declared kind); the column's type <type> cannot hold the id, so they render NULL. Elect record_id for <kind> to render them verbatim` |
 | `elected-key-duplicate` (extended) | source (any bundle, unchanged); base, dimensional, streaming (marked bundle) | the existing text; base, dimensional and streaming append `; the export proceeds with the emit's rows as they are` |
 
 ### Streaming and playback events
@@ -976,7 +1158,8 @@ No parse-time rule changes, and no config key is added. Business rules:
 | Rule | Before | After |
 |---|---|---|
 | `ElectedKeyDuplicate` (base, dimensional, streaming) | refuses on any bundle | refuses on an unmarked bundle; on a marked bundle, `elected-key-duplicate` notice and proceed |
-| An unresolved reference | silent NULL (base, dimensional, source translated); id verbatim (streaming) | raw by § Mechanism 1; `reference-unrenderable` notice only where the column type cannot hold the id |
+| An unresolved reference | silent NULL (base, dimensional, source translated); id verbatim (streaming) | the cell, the translated key, a later record's key, the recorded orphan key, or the id verbatim (§ Mechanism 1); `reference-unrenderable` notice only in its four named cases |
+| `corrupt` over a marked source whose `forge_corruption` entries record one `(kind, record_id)` with different keys | — | refused as a malformed marker (`ReaderError` at open) |
 | Every other refusal | — | unchanged |
 
 ---
@@ -992,7 +1175,7 @@ No parse-time rule changes, and no config key is added. Business rules:
      the answer key.
    - The definition is mechanical, so the real-emit check can assert it per defect.
    - Would change the call: a ruling that base must carry membership tables.
-     Escalation 2 asks control to confirm the reading.
+     Control accepted this reading (Escalation 2).
 
 2. **At the tape's end a reference renders its own cells: the id under `record_id`,
    `ref_index__` under `record_index`.**
@@ -1004,20 +1187,25 @@ No parse-time rule changes, and no config key is added. Business rules:
      it equals the translation (C17).
    - Would change the call: a contract change that drops `ref_index__`.
 
-3. **At a translated site an unresolved id falls through verbatim in a `VARCHAR`
-   column and is NULL with a notice otherwise.** (Escalation 1.)
-   - Lost: widening the column to `VARCHAR` on a marked bundle. The schema would
-     depend on the marker, and the integer-keyed shape `record_index` stands for
-     would be lost exactly where its dangling-FK lesson lives.
-   - Lost: a bundle-wide id → index lookup assembled from other rows' `ref_index__`
-     cells. Its coverage would depend on unrelated rows: a member dangle would
-     render `-1` only if some records reference was dangled toward the same kind.
-   - Lost: a typed sentinel. That is fabrication.
-   - Would change the call: an owner ruling that the raw id must appear even at the
-     cost of a column type.
+3. **The corrupter keeps a real orphan key for every id it orphans. A translated
+   site renders, in order: the key at the horizon, a later record's key, the
+   recorded orphan key, the id verbatim (`VARCHAR`), NULL with a notice.** Owner
+   ruling on Escalation 1.
+   - Lost, by the ruling: NULL plus a notice, widening the column to `VARCHAR`, and
+     a bundle-wide lookup assembled from other rows' cells.
+   - The ruling's reason holds as architecture. The orphans are forge's own, so the
+     maker of a defect keeps its key and declares it. A deleted target's old
+     `record_index` and a dangle's `-1` are the integers the corrupter already
+     leaves in `ref_index__` cells. Cell sites and translated sites therefore render
+     one integer per orphan, and export invents nothing.
+   - A later record's own key (step 2) comes before the orphan record. A
+     point-in-time dangle is a real record, and its real key is what an
+     integer-keyed source would hold.
+   - Would change the call: a corrupter that orphans ids without recording them.
+     That would be a defect of that corrupter, not of the export.
 
-4. **Dimensional renders the raw value in its FK column; a target filtered out of a
-   dimension stays NULL.**
+4. **Dimensional renders the raw value (the cell or the orphan key) in its FK
+   column; a target filtered out of a dimension stays NULL.**
    - Lost: an unknown-member row (Kimball's `-1 / Unknown`). It fabricates a
      dimension row and key, a new Principle-3 exception, and it hides the defect
      behind a conformed pattern.
@@ -1028,14 +1216,23 @@ No parse-time rule changes, and no config key is added. Business rules:
      succeed.
    - Would change the call: a dimensional writer that enforces FK constraints.
 
-5. **No notice for a rendered unresolved reference; one notice per column for an
-   unrenderable one.**
+5. **No notice for a rendered unresolved reference; `reference-unrenderable` only
+   in its four named cases.** Those cases are:
+   - an orphan no corrupt run recorded;
+   - a NULL member kind over several targets;
+   - a kind outside the declared targets;
+   - a dangle under a presentation type with no mint.
+
+   Reasoning:
    - Lost: a notice per unresolved column. The data already shows the defect, and a
      count on stderr is the answer key.
-   - The unrenderable case loses a value the bundle has. That is a policy outcome
-     the author must hear, the same reason the `slice_only` omission is announced.
-   - Would change the call: a consumer that needs an unresolved-reference inventory
-     separate from `defects.json`.
+   - Lost: dropping the notice. Two of the cases arise from `corrupt` itself (a
+     nulled member kind, an exotic presentation type), and the others from hand
+     edits. A NULL there loses a value the bundle has, a policy outcome the author
+     must hear, like the `slice_only` omission.
+   - Would change the call: none of the four cases occurring on any published world
+     and hand-edited bundles leaving scope. The notice would then be dead code, and
+     Principle 8 would delete it.
 
 6. **The elected-key guard is a notice on a marked bundle in every mode.**
    - Lost: keeping the refusal. A marked bundle would export nothing in three modes,
@@ -1128,20 +1325,35 @@ No parse-time rule changes, and no config key is added. Business rules:
 14. **`duplicate_rows`: every output row is one per grain row; every joined relation
     is one per `record_id`. The base crash fix lands first in its minimal form.**
     - Sprint 1 makes the series-less fill read one value per record (least, the
-      tie rule). Sprint 4 removes the fill entirely under the tape's-end rule.
-    - Lost: waiting for sprint 4. The brief schedules the crash first.
+      tie rule). Sprint 5 removes the fill entirely under the tape's-end rule.
+    - Lost: waiting for sprint 5. The brief schedules the crash first.
     - Lost: making the copies unique by `copy_rank` in every join. Copies agree on
       every column a join reads, so deduplication loses nothing.
     - Would change the call: a corrupter that rewrites reference or identity
       columns of one copy.
 
-15. **`defects.json` stays at version 2; the visibility table is the grader's
-    promise.**
-    - Lost: per-mode locations in the manifest. The manifest is mode-agnostic and
-      written before any export; per-mode locators would couple `corrupt` to every
-      export config.
-    - Would change the call: workshop's version-2 port needs a machine-readable
-      visibility table, which would be added as a published artifact.
+15. **Orphan keys live in the run's `forge_corruption` entry in `base.json`, and
+    `defects.json` names each defect's key in a new field, so the manifest moves to
+    version 3.**
+    - Lost: a forge-owned table in `run.duckdb`. It is a table outside the sidecar's
+      registry, which risks the contract's table-set checks, and every reader would
+      have to know to skip it.
+    - Lost: a third file beside the bundle. An export would depend on a file outside
+      the contract's two, and a student given only the bundle would lose the keys:
+      the reason the marker itself lives in `base.json`.
+    - Lost: `defects.json` alone. A student's bundle has no answer key, so exports
+      would render differently with and without it.
+    - Lost: an additive field kept at version 2. The manifest's schema is published
+      and drift-guarded, and a strict version-2 reader would refuse the field.
+      Workshop has not ported yet, so it targets version 3 directly.
+    - Cost: someone reading `base.json` directly sees the orphaned ids. They name no
+      referencing row, and an anti-join over the data finds the same ids. No export
+      writes the member.
+    - The presentation mint covers `VARCHAR` and integer types only. Those types have
+      an absent-by-construction value tied to *n*; for any other scalar type a mint
+      would be an arbitrary invented value.
+    - Would change the call: a contract field for forge-local data, or an owner
+      ruling that the bundle must not reveal orphan ids.
 
 16. **The real-emit check runs on nhs and security-logs.**
     - nhs covers `presentation_id` elections, multi-hop dimensional paths, SCD-2,
@@ -1152,41 +1364,27 @@ No parse-time rule changes, and no config key is added. Business rules:
 
 17. **Sprint cut** (below):
     - Duplicates first, because the crash goes first.
-    - References next: they reach every mode but no shared fold.
+    - Orphan keys next: the corrupter, reader and manifest change that rendering
+      depends on, gated alone because it changes `defects.json`'s version.
+    - Reference rendering after that: it reaches every mode but no shared fold.
     - Ties before authority: both rewrite the fold, and ties change only ordering
       while authority adds an event class and changes snapshots.
     - Lost: one sprint for both fold changes. That is too large to gate well.
 
-### Escalations to control
+### Control rulings (2026-12-11)
 
-1. **Unrenderable references (kind 1: narrows the S5 ruling's text).**
-   - Under a `record_index` election, or a non-`VARCHAR` `presentation_id`, a
-     `BIGINT` column cannot hold the raw id. This happens at a translated site: a
-     junction member id, a value reconstructed before the tape's end, a dimensional
-     membership or point-in-time FK. The bundle carries no index for that id.
-   - The options are those of Decision 3:
-     - **NULL + `reference-unrenderable` (recommended).** The kind half of a member
-       pair still shows the break, and electing `record_id` shows the raw id.
-     - Widen such columns to `VARCHAR` on a marked bundle. The schema then follows
-       the marker.
-     - A bundle-wide index lookup. Coverage then depends on unrelated rows.
-   - Impact: source exports with junctions (the init default elects `record_index`)
-     show deleted or dangled members as NULL plus one notice.
-2. **The visibility scope (kind 1 / 4).**
-   - Three (defect, mode) pairs are visible only outside the mode's default output:
-     - membership defects never show in base, which exports no membership;
-     - `history`-tail defects show in base only at a horizon;
-     - records-cell defects on tracked columns show in source's state tables, not
-       its event log.
-   - **Recommendation: confirm "visible wherever the mode exports the damaged data"
-     as the ruling's reading.** Base membership tables would be their own feature.
-3. **Whole-tape plays may carry `r` (kind 3: consumers read a new op outside
-   seek).**
-   - On a corrupted bundle a stream, mixer feed or tier-1 play can end with `r`
-     events. Loom and the mixer already apply `r` from seek.
-   - **Recommendation: accept.** Alternatives: no reconciliation, which loses
-     records-cell visibility in streaming and the algebra's C6 coverage; or a `u`,
-     which misstates a change.
+1. **Escalation 1, unrenderable references: ruled by the owner.** The corrupter
+   keeps the integer for every id it orphans; translated sites render that real
+   orphan key. Applied as Decisions 3, 5 and 15. The same rule is applied to
+   `presentation_id`:
+   - a deleted target keeps its real key;
+   - a dangle gets a key minted with the sentinel's *n*, for `VARCHAR` and integer
+     types only.
+2. **Escalation 2, the visibility scope: accepted.** Visible wherever the mode
+   exports the damaged data.
+3. **Escalation 3, `r` in whole-tape plays: accepted.**
+
+No escalation remains open.
 
 ---
 
@@ -1210,14 +1408,19 @@ synthetic run of the same commands. It must show:
    source, dimensional, base (tape's end and one `slice_at` before it, chosen
    between two declared `history` defects) and streaming (JSONL). A checker, first
    proven on the fixture with a mutant killed, asserts for every declared defect the
-   visible form its class has in the visibility table. Each (defect, mode) pair is
-   either found or listed against a scope limit.
+   visible form its class has in the visibility table. For every `deleted_row` and
+   `dangling_reference` defect, the checker asserts that every integer- or
+   presentation-surface column referencing the orphan carries exactly the defect's
+   `orphan_key`. Each (defect, mode) pair is either found or listed against a scope
+   limit. The run also counts `reference-unrenderable` notices, which are expected
+   only for a member kind nulled over several targets.
 3. **Export the clean world** in the same modes and assert:
    - zero `r` events;
    - no `tie_ordinal` above 1 in a tier-1 dump;
    - no empty `update` in the source log;
    - no `reference-unrenderable` notice;
-   - no closing SCD-2 version.
+   - no closing SCD-2 version;
+   - an empty `Sidecar.orphan_keys`.
 4. **Determinism.** A second run of every export is byte-identical, notices
    included.
 5. **Peaks.** Every export's peak RSS is under 4 GiB at the default thread cap, with
@@ -1230,10 +1433,11 @@ synthetic run of the same commands. It must show:
 | Sprint | Scope | Shared surfaces → gate |
 |---|---|---|
 | **1. `duplicate_rows`** (S) | Base's series-less fill reads one value per record (the crash). Dimensional's reference-path, lookup and membership-edge relations are one row per anchor; a lookup over disagreeing target copies takes the least value. Fixtures: a duplicated anchor, a duplicated target (exact and conflicting), a duplicated binding, base at the tape's end | derivations → full `gate make check` |
-| **2. Unresolved references** (M) | The shared edge render (cell sites, translation, fall-through, unrenderable) in source (state, junction, log; raw-value omission and diff), base (`<p>_key` from the cell at the tape's end), dimensional (raw FK, population closure unchanged), streaming (the shared rule), tier-2 shapes. The `reference-unrenderable` notice. The elected-key guard as a notice on marked bundles | election, every exporter → full `gate make check` |
-| **3. Same-instant ties** (M) | Tie order and `probe_tie_column` in the carry; `tie_ordinal` in row-state-events and versioned-intervals; the log's ordering and empty `update`; streaming and playback ordering; zero-length versions | derivations → full `gate make check` |
-| **4. Tape's-end authority** (M–L) | Records-cell snapshots past `slice_at` (state-at, truncated presenter, base, source state, playback `snapshot`); removal of base's series-less fill; `reconcile` in row-state-events (streaming live rows, tier-1 every row) and versioned-intervals (SCD-2); the `r` op in whole-tape plays; the algebra's new condition; incremental agreement | derivations, playback → full `gate make check` |
-| **Real-emit check, then fold** | § Evidence, on the final tree of sprint 4 | `gate --exclusive`, one run each |
+| **2. Orphan keys** (S–M) | `delete_rows` and `dangle_reference` record orphan keys (the presentation mint and its absence condition on *n*); the base-emit writer's `orphan_keys`; `defects.json` version 3 (`orphan_key`, schema regenerated); the chained-run rules (id universe, high-water mark, conflict refusal); `Sidecar.orphan_keys` in the reader. Fixtures: a delete and a dangle toward a kind with and without `presentation_id`, a chained run, a conflicting marker | reader, corrupters → full `gate make check` |
+| **3. Unresolved references** (M) | The shared edge render (cell sites; the translated order through the orphan key; unrenderable) in source (state, junction, log; raw-value omission and diff), base (`<p>_key` from the cell at the tape's end), dimensional (raw FK, population closure unchanged), streaming (the shared rule), tier-2 shapes. The `reference-unrenderable` notice. The elected-key guard as a notice on marked bundles | election, every exporter → full `gate make check` |
+| **4. Same-instant ties** (M) | Tie order and `probe_tie_column` in the carry; `tie_ordinal` in row-state-events and versioned-intervals; the log's ordering and empty `update`; streaming and playback ordering; zero-length versions | derivations → full `gate make check` |
+| **5. Tape's-end authority** (M–L) | Records-cell snapshots past `slice_at` (state-at, truncated presenter, base, source state, playback `snapshot`); removal of base's series-less fill; `reconcile` in row-state-events (streaming live rows, tier-1 every row) and versioned-intervals (SCD-2); the `r` op in whole-tape plays; the algebra's new condition; incremental agreement | derivations, playback → full `gate make check` |
+| **Real-emit check, then fold** | § Evidence, on the final tree of sprint 5 | `gate --exclusive`, one run each |
 
 ---
 
@@ -1252,60 +1456,77 @@ synthetic run of the same commands. It must show:
    sentinel id under a `record_id` surface and `-1` (the `ref_index__` cell) under
    `record_index`. This holds in source state tables, base (`prop__<p>` and
    `<p>_key`) and dimensional FKs.
-5. A `delete_rows` of a referenced record renders each inbound records reference, at
-   the tape's end, as the deleted record's id (`record_id`) or its last
-   `record_index` (`record_index`), in source, base and dimensional.
-6. At a translated site an unresolved non-NULL id renders verbatim in a `VARCHAR`
-   column. That covers a source log `changes` entry, a streaming after-image entry
-   or member field, and a junction member column over mixed surfaces. In a
+5. A `delete_rows` of a referenced record renders each inbound reference as the
+   deleted record's id under `record_id`, its old `record_index` under
+   `record_index`, and its old `presentation_id` under `presentation_id`. This
+   holds at cell and translated sites alike: state tables, junction member and owner
+   columns, log `changes`, base at every horizon, dimensional FKs and streaming
+   after-images.
+6. A `dangle_reference` (records reference or member id) renders `-1` (`-(n+1)`)
+   under `record_index` and the minted presentation key under a `VARCHAR` or
+   integer `presentation_id`, at every cell and translated site. Under `record_id`
+   it renders the sentinel.
+7. After every corrupt run, each `ref_index__` cell that names an orphan equals the
+   orphan's recorded `record_index`. Every records `deleted_row` and
+   `dangling_reference` defect in `defects.json` (version 3) carries the
+   `orphan_key` that `base.json`'s `forge_corruption` entry records. A chained run
+   neither resurrects an earlier orphan id nor reuses an earlier orphan index, and
+   refuses a marker with conflicting keys.
+8. At a translated site whose id has no key at the horizon, at the tape's end or
+   among the orphan keys, the id renders verbatim in a `VARCHAR` column. In a
    non-`VARCHAR` column it renders NULL and draws exactly one
    `reference-unrenderable` notice per (table, column) with the correct count.
-7. The source event log's `create` row of a record whose untracked reference was
-   dangled carries `"<p>": [null, "<raw id>"]`.
-8. A dimensional FK whose target is absent from the destination kind renders the raw
-   value. A target present but outside the dimension's `filter` still renders NULL.
-9. On a marked bundle a nulled or mutated `presentation_id` under a
+   This happens only in the four named cases. A reference to a record created after
+   the horizon renders that record's own key.
+9. The source event log's `create` row of a record whose untracked reference was
+   dangled carries `"<p>": [null, "-1"]` under `record_index` and
+   `"<p>": [null, "__dangling__<n>"]` under `record_id`.
+10. A dimensional FK whose target is not a record of the destination kind renders
+    the cell or the orphan key. A target present but outside the dimension's
+    `filter` still renders NULL.
+11. On a marked bundle a nulled or mutated `presentation_id` under a
    `presentation_id` election draws `elected-key-duplicate` and exports in base,
    dimensional and streaming. On an unmarked bundle the same condition still raises
    `ElectedKeyDuplicate` there.
-10. A `tick_collision` yields, for the record, one event per tied state at that
+12. A `tick_collision` yields, for the record, one event per tied state at that
     instant: two source `update` rows, two streaming `u`, two tier-1 `u`, and one
     zero-length SCD-2 / `history_interval` version. The last sub-event's
     after-image equals `snapshot` at that instant.
-11. An exact duplicate `history` row yields a second event at its instant. In the
+13. An exact duplicate `history` row yields a second event at its instant. In the
     source log that event is an `update` with `changes = {}` and its own `id`.
-12. Tie sub-events are ordered by the tie order (NULLs first, values descending, the
+14. Tie sub-events are ordered by the tie order (NULLs first, values descending, the
     least non-NULL last). On a duplicated record, each copy's sub-events are
     contiguous and copies keep their existing relative order.
-13. At the tape's end (no horizon, or a horizon past `slice_at`), source state, base,
+15. At the tape's end (no horizon, or a horizon past `slice_at`), source state, base,
     and playback `snapshot` render a tracked column's records cell. That covers a
     `null_cells` / `mutate_cells` defect, and a series-less renamed column. Before
     `slice_at` they render the `history` as-of value.
-14. A records row whose tape's-end cells disagree with its as-of state at `slice_at`
+16. A records row whose tape's-end cells disagree with its as-of state at `slice_at`
     yields exactly one `r` at `slice_at` (`event_class` 3) in tier-1 playback. It
     yields one in streaming too, unless the stream delivered the row's `d`. Its
     after-image is the row's cells, and it holds an ordinary `seq` position.
-15. A dimensional SCD-2 dimension shows a closing version from `slice_at` for every
+17. A dimensional SCD-2 dimension shows a closing version from `slice_at` for every
     record whose cells disagree with its last version. A `history_interval` fact
     does not.
-16. The playback consistency algebra holds on a corrupted tape carrying every
+18. The playback consistency algebra holds on a corrupted tape carrying every
     records-cell, `history`, phantom and tie defect. It fails only where the
     manifest declares an inverted interval, a duplicated row, or a `history` row
     past `slice_at`.
-17. A drip of a corrupted bundle equals its one-shot export in base and source,
+19. A drip of a corrupted bundle equals its one-shot export in base and source,
     notices included, with the closing `r` in the window containing `slice_at`.
-18. Base exports a bundle carrying a duplicated records row at the tape's end
+20. Base exports a bundle carrying a duplicated records row at the tape's end
     without error, one output row per records row. Sprint 1 achieves this in the
-    minimal form; sprint 4 keeps it with the fill removed.
-19. A dimensional export of a bundle carrying one duplicated anchor record has
+    minimal form; sprint 5 keeps it with the fill removed.
+21. A dimensional export of a bundle carrying one duplicated anchor record has
     exactly one extra row in that anchor's records-grain tables. A duplicated target
     record adds no row to any table that references it. A lookup over its
     disagreeing copies renders the least value.
-20. Every behavior in Claims 4–19 is proven on a synthetic fixture emit, each test
+22. Every behavior in Claims 4–21 is proven on a synthetic fixture emit, each test
     killing a mutant that restores today's behavior.
-21. The real-emit check on nhs and security-logs (§ Evidence):
+23. The real-emit check on nhs and security-logs (§ Evidence):
     - finds every declared defect of the every-operation run in each mode cell of
       the visibility table not marked as a scope limit;
+    - finds every orphaned reference rendering exactly its defect's `orphan_key`;
     - shows clean exports free of every Claim-2 artifact;
     - repeats byte-identically;
     - peaks under 4 GiB at the default thread cap, with THP recorded.
