@@ -47,18 +47,18 @@ from fabulexa_forge.corrupters.impact.touched import (
     written_specs,
 )
 from fabulexa_forge.reader.conformance import (
-    _PS_ENGINE_LIFECYCLE_COLUMN,
-    _PS_ENGINE_RUN_COLUMN,
-    _PS_ENGINE_SUBJECT_COLUMN,
-    _PS_ENGINE_SUBJECT_KIND_COLUMN,
-    _PS_LIFECYCLE_COLUMNS,
-    _PS_LIFECYCLE_ENGINE_KINDS,
-    _PS_ROLE_COLLECTIONS,
-    _PS_ROLE_LIFECYCLE_COLUMN,
-    _PS_ROLE_RUN_COLUMN,
-    _PS_RUN_PREFIX,
-    _records_by_kind,
-    _run_sql,
+    PS_ENGINE_LIFECYCLE_COLUMN,
+    PS_ENGINE_RUN_COLUMN,
+    PS_ENGINE_SUBJECT_COLUMN,
+    PS_ENGINE_SUBJECT_KIND_COLUMN,
+    PS_LIFECYCLE_COLUMNS,
+    PS_LIFECYCLE_ENGINE_KINDS,
+    PS_ROLE_COLLECTIONS,
+    PS_ROLE_LIFECYCLE_COLUMN,
+    PS_ROLE_RUN_COLUMN,
+    PS_RUN_PREFIX,
+    records_by_kind,
+    run_sql,
 )
 from fabulexa_forge.reader.records_columns import (
     PROP_PREFIX,
@@ -353,7 +353,7 @@ def c17_declaring_drafts(scope: "ResolutionScope") -> frozenset[int]:
         Indices into scope.drafts.
     """
     tables = written_specs(scope)
-    records = _records_by_kind(tables)
+    records = records_by_kind(tables)
     targets = act_identities(scope, added=True, removed=True, columns=_TARGET_COLUMNS)
     declaring: set[int] = set()
     for spec in tables:
@@ -404,12 +404,12 @@ def _bound_sql(
     """
     declared = {c.name for c in holder.columns}
     lifecycles = tuple(
-        name for name in type_entry.lifecycles if _PS_RUN_PREFIX + name in declared
+        name for name in type_entry.lifecycles if PS_RUN_PREFIX + name in declared
     )
     if not lifecycles:
         return "NULL", ()
     whens = " ".join(
-        f"WHEN ? THEN {_run_sql(f'{alias}.{quote_identifier(_PS_RUN_PREFIX + name)}')}"
+        f"WHEN ? THEN {run_sql(f'{alias}.{quote_identifier(PS_RUN_PREFIX + name)}')}"
         for name in lifecycles
     )
     return f"CASE {lifecycle_expr} {whens} END", lifecycles
@@ -418,7 +418,7 @@ def _bound_sql(
 def _run_columns(type_entry: "TypeEntry") -> frozenset[str]:
     """A type's `prop__run__<L>` columns, which bound its roles and engine
     rows."""
-    return frozenset(_PS_RUN_PREFIX + name for name in type_entry.lifecycles)
+    return frozenset(PS_RUN_PREFIX + name for name in type_entry.lifecycles)
 
 
 def _held_run_sql(
@@ -450,7 +450,7 @@ def _held_run_sql(
         The clause's SQL and its parameters, in order.
     """
     lifecycle = quoted(lifecycle_column)
-    run = _run_sql(quoted(run_column))
+    run = run_sql(quoted(run_column))
     bound, bound_params = _bound_sql(holder, type_entry, alias, lifecycle)
     held = f"FROM {{{position}}} AS {alias} WHERE {join}"
     sql = (
@@ -467,9 +467,9 @@ def lifecycle_clause(lifecycle: "LifecycleEntry") -> RowClause:
     its run (cast) is NULL or negative, its state or entered is not NULL
     exactly when the run is 0, or its state is not a state of L."""
     state, run_column, entered = (
-        prefix + lifecycle.name for prefix, _ in _PS_LIFECYCLE_COLUMNS
+        prefix + lifecycle.name for prefix, _ in PS_LIFECYCLE_COLUMNS
     )
-    run = _run_sql(quoted(run_column))
+    run = run_sql(quoted(run_column))
     state_cell, entered_cell = quoted(state), quoted(entered)
     return RowClause(
         columns=(state, run_column, entered),
@@ -520,7 +520,7 @@ def _lifecycle_drafts(
             lifecycle = lifecycles.get(name)
             if lifecycle is None:
                 continue
-            block = (prefix + name for prefix, _ in _PS_LIFECYCLE_COLUMNS)
+            block = (prefix + name for prefix, _ in PS_LIFECYCLE_COLUMNS)
             if declared.issuperset(block):
                 clauses.append(lifecycle_clause(lifecycle))
             else:
@@ -545,12 +545,12 @@ def _roles_drafts(
     it."""
     types = scope.sidecar.types()
     declaring: set[int] = set()
-    columns = ("fork_path", "record_id", _PS_ROLE_LIFECYCLE_COLUMN, _PS_ROLE_RUN_COLUMN)
+    columns = ("fork_path", "record_id", PS_ROLE_LIFECYCLE_COLUMN, PS_ROLE_RUN_COLUMN)
     for spec in tables:
         owner = records.get(str(spec.record_kind))
         if (
             spec.category != "membership"
-            or spec.property not in _PS_ROLE_COLLECTIONS
+            or spec.property not in PS_ROLE_COLLECTIONS
             or spec.record_kind not in types
             or owner is None
         ):
@@ -565,8 +565,8 @@ def _roles_drafts(
             f'{SAME_FORK.format(alias="o")} AND o."record_id" = m."record_id"',
             owner,
             type_entry,
-            _PS_ROLE_LIFECYCLE_COLUMN,
-            _PS_ROLE_RUN_COLUMN,
+            PS_ROLE_LIFECYCLE_COLUMN,
+            PS_ROLE_RUN_COLUMN,
         )
         run_columns = _run_columns(type_entry)
         naming = holder_naming(
@@ -587,10 +587,10 @@ def _roles_drafts(
 
 
 _ENGINE_COLUMNS = (
-    _PS_ENGINE_LIFECYCLE_COLUMN,
-    _PS_ENGINE_RUN_COLUMN,
-    _PS_ENGINE_SUBJECT_COLUMN,
-    _PS_ENGINE_SUBJECT_KIND_COLUMN,
+    PS_ENGINE_LIFECYCLE_COLUMN,
+    PS_ENGINE_RUN_COLUMN,
+    PS_ENGINE_SUBJECT_COLUMN,
+    PS_ENGINE_SUBJECT_KIND_COLUMN,
 )
 """The columns C18 reads on an engine__decision or engine__waiter table."""
 
@@ -652,7 +652,7 @@ def _engine_drafts(
     a column act on a subject type's run columns."""
     types = scope.sidecar.types()
     declaring: set[int] = set()
-    for kind, lifecycle_rows_only in _PS_LIFECYCLE_ENGINE_KINDS:
+    for kind, lifecycle_rows_only in PS_LIFECYCLE_ENGINE_KINDS:
         spec = records.get(kind)
         if spec is None:
             continue
@@ -664,8 +664,8 @@ def _engine_drafts(
         naming = holder_naming(
             scope,
             working,
-            working.data.column(_PS_ENGINE_SUBJECT_KIND_COLUMN),
-            working.data.column(_PS_ENGINE_SUBJECT_COLUMN),
+            working.data.column(PS_ENGINE_SUBJECT_KIND_COLUMN),
+            working.data.column(PS_ENGINE_SUBJECT_COLUMN),
             IDENTITY_COLUMNS | run_columns,
         )
         reach: set[int] = set()
@@ -690,7 +690,7 @@ def c18_declaring_drafts(scope: "ResolutionScope") -> frozenset[int]:
     reads that fails on the post-operation state (a lifecycle row, a
     `state__<L>` history row, a roles row, an engine row), or a table entry
     lacking a column C18 reads. Every run value is read through the reader's
-    run cast (`_run_sql`), so a value that does not cast fails at its row.
+    run cast (`run_sql`), so a value that does not cast fails at its row.
 
     Args:
         scope: The operation's resolution scope.
@@ -699,7 +699,7 @@ def c18_declaring_drafts(scope: "ResolutionScope") -> frozenset[int]:
         Indices into scope.drafts.
     """
     tables = written_specs(scope)
-    records = _records_by_kind(tables)
+    records = records_by_kind(tables)
     return frozenset(
         _lifecycle_drafts(scope, records)
         | _roles_drafts(scope, tables, records)

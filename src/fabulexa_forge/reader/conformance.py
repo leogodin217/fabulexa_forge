@@ -131,17 +131,17 @@ _ROLE_VALUES: frozenset[str] = frozenset(get_args(Role))
 # ---------------------------------------------------------------------------
 
 # The prefix of a lifecycle L's run column, prop__run__<L>.
-_PS_RUN_PREFIX: str = "prop__run__"
+PS_RUN_PREFIX: str = "prop__run__"
 
 # A lifecycle L's column block: (column-name prefix before <L>, engine_written).
-_PS_LIFECYCLE_COLUMNS: tuple[tuple[str, str], ...] = (
+PS_LIFECYCLE_COLUMNS: tuple[tuple[str, str], ...] = (
     ("prop__state__", "lifecycle_state"),
-    (_PS_RUN_PREFIX, "lifecycle_run"),
+    (PS_RUN_PREFIX, "lifecycle_run"),
     ("prop__entered__", "lifecycle_entered"),
 )
 
 # The engine_written value of a parent link's prop__<link> / ref_index__<link>.
-_PS_PARENT_LINK: str = "parent_link"
+PS_PARENT_LINK: str = "parent_link"
 
 # capacity.form -> (its column block, the block's engine_written, its collections).
 _PS_CAPACITY_FORMS: dict[str, tuple[tuple[str, ...], str, tuple[str, ...]]] = {
@@ -178,7 +178,7 @@ _PS_CAPACITY_OPEN: str = "prop__capacity__open"
 _PS_CAPACITY_OPEN_AFTER: str = "prop__capacity__retiring"
 
 # The role collections of a type with lifecycles, in order (C12, C18).
-_PS_ROLE_COLLECTIONS: tuple[str, ...] = ("roles__bound", "roles__output")
+PS_ROLE_COLLECTIONS: tuple[str, ...] = ("roles__bound", "roles__output")
 
 # The presence collection of a type with an occupying state.
 _PS_PRESENCE_COLLECTION: str = "presence__claims"
@@ -201,25 +201,25 @@ _PS_ENGINE_NAME_MARK: str = "__"
 # ---------------------------------------------------------------------------
 
 # A role binding's element columns (§ Lifecycle columns).
-_PS_ROLE_LIFECYCLE_COLUMN: str = "elem__lifecycle"
-_PS_ROLE_RUN_COLUMN: str = "elem__run"
+PS_ROLE_LIFECYCLE_COLUMN: str = "elem__lifecycle"
+PS_ROLE_RUN_COLUMN: str = "elem__run"
 
 # The engine kinds whose rows name a lifecycle run of a subject, each with
 # whether only rows carrying a lifecycle are held (C18).
-_PS_LIFECYCLE_ENGINE_KINDS: tuple[tuple[str, bool], ...] = (
+PS_LIFECYCLE_ENGINE_KINDS: tuple[tuple[str, bool], ...] = (
     ("engine__decision", False),
     ("engine__waiter", True),
 )
 
 # The columns C18 reads on those engine kinds' tables.
-_PS_ENGINE_LIFECYCLE_COLUMN: str = "prop__lifecycle"
-_PS_ENGINE_RUN_COLUMN: str = "prop__run"
-_PS_ENGINE_SUBJECT_COLUMN: str = "prop__subject"
-_PS_ENGINE_SUBJECT_KIND_COLUMN: str = "ref_kind__subject"
+PS_ENGINE_LIFECYCLE_COLUMN: str = "prop__lifecycle"
+PS_ENGINE_RUN_COLUMN: str = "prop__run"
+PS_ENGINE_SUBJECT_COLUMN: str = "prop__subject"
+PS_ENGINE_SUBJECT_KIND_COLUMN: str = "ref_kind__subject"
 
 # The origin form whose rows carry no origin_number, and every engine row's origin.
-_PS_LISTED_FORM: str = "listed"
-_PS_ENGINE_ORIGIN: str = "engine"
+PS_LISTED_FORM: str = "listed"
+PS_ENGINE_ORIGIN: str = "engine"
 
 # ---------------------------------------------------------------------------
 # Catalog-probe helpers
@@ -317,7 +317,7 @@ def _catalog_ready(
     return True
 
 
-def _records_by_kind(tables: tuple["TableSpec", ...]) -> dict[str, "TableSpec"]:
+def records_by_kind(tables: tuple["TableSpec", ...]) -> dict[str, "TableSpec"]:
     """Each kind's records table entry, the first in sidecar order.
 
     Args:
@@ -338,7 +338,7 @@ def _records_by_kind(tables: tuple["TableSpec", ...]) -> dict[str, "TableSpec"]:
 # ---------------------------------------------------------------------------
 
 
-def _normalize_type(type_str: str) -> str:
+def normalize_type(type_str: str) -> str:
     """Normalize a DuckDB type literal for comparison.
 
     Uppercases and collapses internal whitespace.
@@ -447,7 +447,7 @@ def _check_c2(emit: "Emit") -> CheckResult:
                         f"table '{tname}' col[{idx}]: name mismatch "
                         f"(catalog={cat_name!r}, sidecar={sc_col.name!r})"
                     )
-                elif _normalize_type(cat_type) != _normalize_type(sc_col.type):
+                elif normalize_type(cat_type) != normalize_type(sc_col.type):
                     messages.append(
                         f"table '{tname}' col[{idx}] '{sc_col.name}': type mismatch "
                         f"(catalog={cat_type!r}, sidecar={sc_col.type!r})"
@@ -553,7 +553,7 @@ def _check_c3_kind_tables(
             )
 
 
-def _check_c3_column(
+def check_c3_column(
     table_spec: "TableSpec",
     idx: int,
     kinds: frozenset[str],
@@ -647,7 +647,7 @@ def _check_c3(emit: "Emit") -> CheckResult:
     for table_spec in tables:
         owner_columns = records_columns.get(table_spec.record_kind)
         for idx in range(len(table_spec.columns)):
-            _check_c3_column(
+            check_c3_column(
                 table_spec, idx, types | engine_kinds, owner_columns, messages
             )
 
@@ -688,7 +688,7 @@ def _check_pinned_columns(
                 f"table '{tname}' col[{idx}]: name mismatch "
                 f"(got={sc_col.name!r}, spec={ps_name!r})"
             )
-        elif _normalize_type(sc_col.type) != _normalize_type(ps_type):
+        elif normalize_type(sc_col.type) != normalize_type(ps_type):
             messages.append(
                 f"table '{tname}' col[{idx}] '{ps_name}': type mismatch "
                 f"(got={sc_col.type!r}, spec={ps_type!r})"
@@ -763,7 +763,7 @@ def _consume_identity_columns(
                 f"{name!r} (got={got!r})"
             )
             return pos
-        if _normalize_type(cols[pos].type) != _normalize_type(ps_type):
+        if normalize_type(cols[pos].type) != normalize_type(ps_type):
             messages.append(
                 f"table '{tname}' col[{pos}] '{name}': type mismatch "
                 f"(got={cols[pos].type!r}, spec={ps_type!r})"
@@ -912,7 +912,7 @@ def _check_c5(emit: "Emit") -> CheckResult:
 # CSV codec (C6)
 # ---------------------------------------------------------------------------
 
-_ROUND_TRIPPABLE_TYPES: frozenset[str] = frozenset(
+ROUND_TRIPPABLE_TYPES: frozenset[str] = frozenset(
     {"BIGINT", "DOUBLE", "BOOLEAN", "VARCHAR"}
 )
 
@@ -1073,7 +1073,7 @@ def _check_c6(emit: "Emit") -> CheckResult:
             )
             continue
 
-        if prop_col_type.upper().strip() not in _ROUND_TRIPPABLE_TYPES:
+        if prop_col_type.upper().strip() not in ROUND_TRIPPABLE_TYPES:
             skips.append(
                 f"column {prop_col!r} in {records_table!r} has non-round-trippable "
                 f"type {prop_col_type!r} — C6 series (kind={kind!r}, "
@@ -1313,7 +1313,7 @@ def _check_c7_membership_ref_pairs(
             )
 
 
-def _reference_groups(table_spec: "TableSpec") -> list[tuple[str, ...]]:
+def reference_groups(table_spec: "TableSpec") -> list[tuple[str, ...]]:
     """The NULL all-or-none reference groups of one records table.
 
     (prop__<n>, ref_kind__<n>, ref_index__<n>) per any-kind reference (its
@@ -1363,7 +1363,7 @@ def _check_c7(emit: "Emit") -> CheckResult:
     for table_spec in emit.sidecar.tables():
         if table_spec.category == "records":
             _check_c7_deactivated_at(emit, table_spec.name, catalog_tables, messages)
-            for group in _reference_groups(table_spec):
+            for group in reference_groups(table_spec):
                 _check_null_group(
                     emit, table_spec.name, group, messages, skips, catalog_tables
                 )
@@ -1841,7 +1841,7 @@ def _check_c11_converse(
             continue
         if col.history_tracked is not True:
             continue
-        if col.type.upper().strip() not in _ROUND_TRIPPABLE_TYPES:
+        if col.type.upper().strip() not in ROUND_TRIPPABLE_TYPES:
             continue
         prop = col.name[len(PROP_PREFIX) :]
         if (kind, prop) not in seen_pairs:
@@ -1923,7 +1923,7 @@ def _c12_expected_collections(
     """
     expected: list[str] = []
     if type_entry.lifecycles:
-        expected.extend(_PS_ROLE_COLLECTIONS)
+        expected.extend(PS_ROLE_COLLECTIONS)
     capacity = _capacity_form(type_entry)
     if capacity is not None:
         expected.extend(capacity[2])
@@ -1952,7 +1952,7 @@ def _c12_expected_engine_columns(
     """
     expected: dict[str, str] = {}
     for lifecycle in type_entry.lifecycles:
-        for prefix, written in _PS_LIFECYCLE_COLUMNS:
+        for prefix, written in PS_LIFECYCLE_COLUMNS:
             expected[prefix + lifecycle] = written
     capacity = _capacity_form(type_entry)
     if capacity is not None:
@@ -1964,8 +1964,8 @@ def _c12_expected_engine_columns(
                 expected[_PS_CAPACITY_OPEN] = written
     for origin in origins:
         if origin.link is not None:
-            expected[PROP_PREFIX + origin.link] = _PS_PARENT_LINK
-            expected[REF_INDEX_PREFIX + origin.link] = _PS_PARENT_LINK
+            expected[PROP_PREFIX + origin.link] = PS_PARENT_LINK
+            expected[REF_INDEX_PREFIX + origin.link] = PS_PARENT_LINK
     return expected
 
 
@@ -2016,7 +2016,7 @@ def _check_c12_type_columns(
             )
 
 
-def _check_c12_type(
+def check_c12_type(
     type_entry: "TypeEntry",
     types: "Mapping[str, TypeEntry]",
     lifecycles: "Mapping[str, LifecycleEntry]",
@@ -2222,9 +2222,9 @@ def _check_c12(emit: "Emit") -> CheckResult:
     types = sidecar.types()
     lifecycles = sidecar.lifecycles()
 
-    records = _records_by_kind(tables)
+    records = records_by_kind(tables)
     for type_entry in types.values():
-        _check_c12_type(type_entry, types, lifecycles, tables, records, messages)
+        check_c12_type(type_entry, types, lifecycles, tables, records, messages)
     for lifecycle in lifecycles.values():
         _check_c12_lifecycle(lifecycle, types, sidecar.enum_domains(), messages)
     for kind in sidecar.engine_kinds():
@@ -2469,7 +2469,7 @@ def _check_c13(emit: "Emit") -> CheckResult:
                     continue
                 if col.history_tracked is not True:
                     continue
-                if col.type.upper().strip() not in _ROUND_TRIPPABLE_TYPES:
+                if col.type.upper().strip() not in ROUND_TRIPPABLE_TYPES:
                     continue
                 prop = col.name[len(PROP_PREFIX) :]
                 _check_c13_genesis(
@@ -3037,7 +3037,7 @@ def _check_c17(emit: "Emit") -> CheckResult:
     skips: list[str] = []
     catalog_tables = _catalog_tables(emit)
     tables = emit.sidecar.tables()
-    records = _records_by_kind(tables)
+    records = records_by_kind(tables)
 
     for table_spec in tables:
         for col in table_spec.columns:
@@ -3066,7 +3066,7 @@ def _check_c17(emit: "Emit") -> CheckResult:
     )
 
 
-def _run_sql(column_expr: str) -> str:
+def run_sql(column_expr: str) -> str:
     """A run value read as BIGINT: `column_expr` through TRY_CAST, so a run
     column of any type compares numerically and a value that does not cast
     reads NULL.
@@ -3124,13 +3124,13 @@ def _run_bound_sql(
     """
     declared = {c.name for c in holder.columns}
     lifecycles = tuple(
-        name for name in type_entry.lifecycles if _PS_RUN_PREFIX + name in declared
+        name for name in type_entry.lifecycles if PS_RUN_PREFIX + name in declared
     )
     if not _catalog_ready(
         emit,
         catalog_tables,
         holder.name,
-        ("fork_path", "record_id") + tuple(_PS_RUN_PREFIX + n for n in lifecycles),
+        ("fork_path", "record_id") + tuple(PS_RUN_PREFIX + n for n in lifecycles),
         "C18",
         skips,
     ):
@@ -3138,7 +3138,7 @@ def _run_bound_sql(
     if not lifecycles:
         return "NULL", ()
     whens = " ".join(
-        f"WHEN ? THEN {_run_sql(f'{alias}.{_quote_identifier(_PS_RUN_PREFIX + name)}')}"
+        f"WHEN ? THEN {run_sql(f'{alias}.{_quote_identifier(PS_RUN_PREFIX + name)}')}"
         for name in lifecycles
     )
     return f"CASE {lifecycle_expr} {whens} END", lifecycles
@@ -3198,7 +3198,7 @@ def _check_c18_lifecycle_rows(
         skips: Accumulator for skip messages.
     """
     state_col, run_col, entered_col = (
-        prefix + lifecycle.name for prefix, _ in _PS_LIFECYCLE_COLUMNS
+        prefix + lifecycle.name for prefix, _ in PS_LIFECYCLE_COLUMNS
     )
     declared = {c.name for c in table_spec.columns}
     for column in (state_col, run_col, entered_col):
@@ -3222,7 +3222,7 @@ def _check_c18_lifecycle_rows(
     states = [state.name for state in lifecycle.states]
     rows = emit.query(
         f"SELECT * FROM ("
-        f'  SELECT "record_id" AS record_id, {rq} AS raw, {_run_sql(rq)} AS run, '
+        f'  SELECT "record_id" AS record_id, {rq} AS raw, {run_sql(rq)} AS run, '
         f"    {sq} AS state, {eq} AS entered "
         f"  FROM {_quote_identifier(table_spec.name)}"
         f") WHERE run IS NULL OR run < 0 OR (state IS NULL) <> (run = 0) "
@@ -3325,21 +3325,21 @@ def _check_c18_roles(
         emit,
         catalog_tables,
         membership.name,
-        ("fork_path", "record_id", _PS_ROLE_LIFECYCLE_COLUMN, _PS_ROLE_RUN_COLUMN),
+        ("fork_path", "record_id", PS_ROLE_LIFECYCLE_COLUMN, PS_ROLE_RUN_COLUMN),
         "C18",
         skips,
     ):
         return
-    lq = f"m.{_quote_identifier(_PS_ROLE_LIFECYCLE_COLUMN)}"
+    lq = f"m.{_quote_identifier(PS_ROLE_LIFECYCLE_COLUMN)}"
     bound_expr = _run_bound_sql(emit, catalog_tables, owner, type_entry, "o", lq, skips)
     if bound_expr is None:
         return
     bound_sql, bound_params = bound_expr
-    run_q = f"m.{_quote_identifier(_PS_ROLE_RUN_COLUMN)}"
+    run_q = f"m.{_quote_identifier(PS_ROLE_RUN_COLUMN)}"
     rows = emit.query(
         f"SELECT * FROM ("
         f'  SELECT m."record_id" AS record_id, {lq} AS lifecycle, '
-        f"    {run_q} AS raw, {_run_sql(run_q)} AS run, {bound_sql} AS bound "
+        f"    {run_q} AS raw, {run_sql(run_q)} AS run, {bound_sql} AS bound "
         f"  FROM {_quote_identifier(membership.name)} m "
         f"  LEFT JOIN {_quote_identifier(owner.name)} o "
         f'  ON o."fork_path" = m."fork_path" AND o."record_id" = m."record_id"'
@@ -3362,7 +3362,7 @@ def _check_c18_roles(
                     bound,
                     type_entry.lifecycles,
                     "owner",
-                    _PS_ROLE_RUN_COLUMN,
+                    PS_ROLE_RUN_COLUMN,
                 ),
             )
         )
@@ -3397,10 +3397,10 @@ def _check_c18_engine_rows(
         skips: Accumulator for skip messages.
     """
     columns = (
-        _PS_ENGINE_LIFECYCLE_COLUMN,
-        _PS_ENGINE_RUN_COLUMN,
-        _PS_ENGINE_SUBJECT_COLUMN,
-        _PS_ENGINE_SUBJECT_KIND_COLUMN,
+        PS_ENGINE_LIFECYCLE_COLUMN,
+        PS_ENGINE_RUN_COLUMN,
+        PS_ENGINE_SUBJECT_COLUMN,
+        PS_ENGINE_SUBJECT_KIND_COLUMN,
     )
     declared = {c.name for c in table_spec.columns}
     missing = [column for column in columns if column not in declared]
@@ -3458,7 +3458,7 @@ def _check_c18_engine_rows(
         rows = emit.query(
             f"SELECT * FROM ("
             f'  SELECT w."record_id" AS record_id, s."record_id" AS subject_id, '
-            f"    {lq} AS lifecycle, {rq} AS raw, {_run_sql(rq)} AS run, "
+            f"    {lq} AS lifecycle, {rq} AS raw, {run_sql(rq)} AS run, "
             f"    {bound_sql} AS bound "
             f"  FROM {wq} w LEFT JOIN {_quote_identifier(subject_table.name)} s "
             f'  ON s."fork_path" = w."fork_path" AND s."record_id" = {sq} '
@@ -3480,7 +3480,7 @@ def _check_c18_engine_rows(
                     bound,
                     subject.lifecycles,
                     "subject",
-                    _PS_ENGINE_RUN_COLUMN,
+                    PS_ENGINE_RUN_COLUMN,
                 )
             )
             messages.append(
@@ -3521,7 +3521,7 @@ def _check_c18(emit: "Emit") -> CheckResult:
     tables = sidecar.tables()
     types = sidecar.types()
     lifecycles = sidecar.lifecycles()
-    records = _records_by_kind(tables)
+    records = records_by_kind(tables)
 
     for kind, table_spec in records.items():
         type_entry = types.get(kind)
@@ -3546,7 +3546,7 @@ def _check_c18(emit: "Emit") -> CheckResult:
         owner = records.get(str(table_spec.record_kind))
         if (
             table_spec.category == "membership"
-            and table_spec.property in _PS_ROLE_COLLECTIONS
+            and table_spec.property in PS_ROLE_COLLECTIONS
             and table_spec.record_kind in types
             and owner is not None
         ):
@@ -3560,7 +3560,7 @@ def _check_c18(emit: "Emit") -> CheckResult:
                 skips,
             )
 
-    for kind, lifecycle_rows_only in _PS_LIFECYCLE_ENGINE_KINDS:
+    for kind, lifecycle_rows_only in PS_LIFECYCLE_ENGINE_KINDS:
         engine_table = records.get(kind)
         if engine_table is not None:
             _check_c18_engine_rows(
@@ -3598,7 +3598,7 @@ def _c19_entry_reasons(
         The reasons; empty when the row conforms.
     """
     reasons: list[str] = []
-    listed = origin.form == _PS_LISTED_FORM
+    listed = origin.form == PS_LISTED_FORM
     if (number is None) != listed:
         reasons.append(
             f"origin_number {number!r} is not NULL exactly on a listed row "
@@ -3730,7 +3730,7 @@ def _check_c19(emit: "Emit") -> CheckResult:
     types = sidecar.types()
     engine_kinds = sidecar.engine_kinds()
 
-    for kind, table_spec in _records_by_kind(sidecar.tables()).items():
+    for kind, table_spec in records_by_kind(sidecar.tables()).items():
         if kind in types:
             _check_c19_type(
                 emit, table_spec, types[kind], catalog_tables, messages, skips
@@ -3747,7 +3747,7 @@ def _check_c19(emit: "Emit") -> CheckResult:
                 f'SELECT "record_id", "origin" '
                 f"FROM {_quote_identifier(table_spec.name)} "
                 f'WHERE "origin" IS DISTINCT FROM ? ORDER BY "record_id"',
-                (_PS_ENGINE_ORIGIN,),
+                (PS_ENGINE_ORIGIN,),
             )
             for record_id, origin_value in rows:
                 messages.append(
@@ -3757,7 +3757,7 @@ def _check_c19(emit: "Emit") -> CheckResult:
                         "origin",
                         record_id,
                         f"an engine row's origin is {origin_value!r}, not "
-                        f"{_PS_ENGINE_ORIGIN!r}",
+                        f"{PS_ENGINE_ORIGIN!r}",
                     )
                 )
 

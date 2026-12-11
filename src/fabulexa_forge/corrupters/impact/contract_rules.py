@@ -49,13 +49,13 @@ from fabulexa_forge.corrupters.impact.touched import (
     written_specs,
 )
 from fabulexa_forge.reader.conformance import (
-    _PS_ENGINE_RUN_COLUMN,
-    _PS_LIFECYCLE_ENGINE_KINDS,
-    _PS_PARENT_LINK,
-    _PS_ROLE_COLLECTIONS,
-    _PS_ROLE_RUN_COLUMN,
-    _normalize_type,
-    _records_by_kind,
+    PS_ENGINE_RUN_COLUMN,
+    PS_LIFECYCLE_ENGINE_KINDS,
+    PS_PARENT_LINK,
+    PS_ROLE_COLLECTIONS,
+    PS_ROLE_RUN_COLUMN,
+    normalize_type,
+    records_by_kind,
 )
 from fabulexa_forge.reader.records_columns import REF_INDEX_PREFIX
 
@@ -92,7 +92,7 @@ _ENGINE_COLUMN_CONTRACT: dict[str, tuple[str, bool]] = {
 """§ Engine-written columns: each capacity and booking-supply column's type
 and whether its emitted values are never NULL."""
 
-_RUN_KINDS = frozenset(kind for kind, _ in _PS_LIFECYCLE_ENGINE_KINDS)
+_RUN_KINDS = frozenset(kind for kind, _ in PS_LIFECYCLE_ENGINE_KINDS)
 """The engine kinds whose `prop__run` names a lifecycle run (C18's run
 cast)."""
 
@@ -126,12 +126,12 @@ def engine_column_contract(
     run_type = _ENGINE_TAG_CONTRACT["lifecycle_run"][0]
     if (
         table.category == "membership"
-        and table.property in _PS_ROLE_COLLECTIONS
-        and column.name == _PS_ROLE_RUN_COLUMN
+        and table.property in PS_ROLE_COLLECTIONS
+        and column.name == PS_ROLE_RUN_COLUMN
     ) or (
         table.category == "records"
         and table.record_kind in _RUN_KINDS
-        and column.name == _PS_ENGINE_RUN_COLUMN
+        and column.name == PS_ENGINE_RUN_COLUMN
     ):
         return run_type, False
     tag = column.engine_written
@@ -139,7 +139,7 @@ def engine_column_contract(
         return None
     if tag in _ENGINE_TAG_CONTRACT:
         return _ENGINE_TAG_CONTRACT[tag]
-    if tag == _PS_PARENT_LINK:
+    if tag == PS_PARENT_LINK:
         linked = "BIGINT" if column.name.startswith(REF_INDEX_PREFIX) else "VARCHAR"
         return linked, False
     return _ENGINE_COLUMN_CONTRACT.get(column.name)
@@ -312,7 +312,7 @@ def _retype_drafts(scope: "ResolutionScope") -> frozenset[int]:
         spec = scope.state.tables[act.table].spec
         (column,) = (c for c in spec.columns if c.name == act.column_after)
         contract = engine_column_contract(spec, column)
-        if contract is not None and _normalize_type(column.type) != contract[0]:
+        if contract is not None and normalize_type(column.type) != contract[0]:
             declaring.add(draft)
     return frozenset(declaring)
 
@@ -335,7 +335,7 @@ def contract_rule_drafts(
         return frozenset()
     order = sorted(candidates)
     narrowed = replace(scope, drafts=tuple(scope.drafts[i] for i in order))
-    records = _records_by_kind(written_specs(narrowed))
+    records = records_by_kind(written_specs(narrowed))
     breaking = (
         _series_drafts(narrowed)
         | _records_drafts(narrowed, records)

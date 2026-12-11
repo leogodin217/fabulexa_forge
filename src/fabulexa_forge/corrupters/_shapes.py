@@ -16,7 +16,7 @@ import pyarrow as pa
 
 from fabulexa_forge.corrupters.manifest import ROW_REF_KEYS
 from fabulexa_forge.errors import CorruptError
-from fabulexa_forge.reader.conformance import _ROUND_TRIPPABLE_TYPES
+from fabulexa_forge.reader.conformance import ROUND_TRIPPABLE_TYPES
 
 if TYPE_CHECKING:
     from fabulexa_forge.corrupters.manifest import RowCategory
@@ -55,7 +55,7 @@ def is_round_trippable_type(type_string: str) -> bool:
     """Whether `type_string` names a C6 round-trippable column type.
 
     The one normalization every C6-mirroring gate shares — `.upper().strip()`
-    against `_ROUND_TRIPPABLE_TYPES`, exactly the real `_check_c6`'s own
+    against `ROUND_TRIPPABLE_TYPES`, exactly the real `_check_c6`'s own
     comparison. A `schema_drift` retype stores the author's raw type literal
     verbatim on the working spec, so incidental whitespace must not change
     the verdict.
@@ -67,7 +67,7 @@ def is_round_trippable_type(type_string: str) -> bool:
     Returns:
         True iff the normalized type is one C6 round-trips.
     """
-    return type_string.upper().strip() in _ROUND_TRIPPABLE_TYPES
+    return type_string.upper().strip() in ROUND_TRIPPABLE_TYPES
 
 
 def with_ordinal_column(table: pa.Table, name: str) -> pa.Table:
