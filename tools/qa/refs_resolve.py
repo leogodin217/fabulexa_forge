@@ -29,9 +29,10 @@ the second rule below — a checker that cannot run says so, and never says
 "defect".
 
 base/source auto modes declare no `fk:` (they are mechanical prop__ ->
-column maps, not FK-aware); for those this script reports "no declared FKs"
-and passes cleanly rather than inventing FK semantics for them. That is an
-absence of coverage, not evidence of integrity.
+column maps, not FK-aware); for those, and for a dimensional config declaring
+no `fk:`, this script reports "no declared FKs" and exits 4, NOTHING DECLARED,
+rather than inventing FK semantics for them. That is an absence of coverage,
+not evidence of integrity, and the distinct exit lets a harness say so.
 
 This script imports ONLY `duckdb`, `yaml` (pyyaml), and Python stdlib. It
 must never import `fabulexa_forge` — it verifies exporter *output*, so
@@ -47,12 +48,15 @@ Exit codes:
        declared FKs could not be checked at all (target table absent from the
        config, no projected grain key, query error). NOT a data defect.
        Failures outrank ungateable: a run with both exits 1.
+    4  nothing declared -- the config declares no `fk:` column, so the gate
+       checked nothing. NOT a data defect, and NOT evidence of integrity.
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import sys
 
 import duckdb
 import yaml
@@ -60,6 +64,10 @@ import yaml
 #: Exit code for "could not gate". Distinct from 1 so a harness never reports
 #: an unreadable dataset as an invariant violation.
 UNGATED_EXIT = 3
+
+#: Exit code for "the config declares nothing this gate checks": a pass with
+#: no evidence behind it, kept apart from 0 so a harness never shows it as one.
+NOTHING_DECLARED_EXIT = 4
 
 #: The default identity surface a population presents when the config's
 #: `keys:` block elects nothing for it.
@@ -181,11 +189,11 @@ def check_fk(
     }
 
 
-def main() -> int:
+def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("config", help="Path to the export config YAML")
     parser.add_argument("dataset", help="Path to the dataset .duckdb file")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)  # exits 2 on a usage error
 
     cfg = load_config(args.config)
     mode = cfg["mode"]
@@ -254,8 +262,10 @@ def main() -> int:
 
     if failures:
         return 1
-    return UNGATED_EXIT if ungated else 0
+    if ungated:
+        return UNGATED_EXIT
+    return NOTHING_DECLARED_EXIT if not results else 0
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(main(sys.argv[1:]))

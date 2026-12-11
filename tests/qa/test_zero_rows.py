@@ -1,8 +1,8 @@
 """Tests for the zero-row tripwire gate, `tools/qa/zero_rows.py`.
 
 The gate is a data-only script (duckdb + yaml + stdlib; never imports
-`fabulexa_forge`), so it is exercised the way the harness runs it: as a
-subprocess, judged on its exit code and its JSON report.
+`fabulexa_forge`); its `main` runs in-process (`qa._gate_runs.run_gate`),
+judged on its exit code and its JSON report as the harness judges it.
 
 Covers:
 - every table populated -> exit 0
@@ -17,14 +17,14 @@ Covers:
 
 from __future__ import annotations
 
-import json
-import subprocess
-import sys
-from pathlib import Path
+from typing import TYPE_CHECKING
 
 import duckdb
 
-_GATE = Path(__file__).resolve().parent.parent.parent / "tools" / "qa" / "zero_rows.py"
+from qa._gate_runs import run_gate
+
+if TYPE_CHECKING:
+    from pathlib import Path
 
 
 def _build(path: Path, tables: dict[str, int]) -> Path:
@@ -45,13 +45,7 @@ def _config(path: Path, mode: str = "dimensional") -> Path:
 
 
 def _run(*args: str | Path) -> tuple[int, dict[str, object]]:
-    proc = subprocess.run(
-        [sys.executable, str(_GATE), *map(str, args)],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    return proc.returncode, json.loads(proc.stdout)
+    return run_gate("zero_rows.py", *args)
 
 
 def test_all_tables_populated_passes(tmp_path: Path) -> None:

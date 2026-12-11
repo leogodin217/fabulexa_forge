@@ -15,6 +15,15 @@ returns `[]`):
 - R3 base excludes nothing.
 - R4 base names an engine kind in the domain's words iff it has rows.
 - R5 the calendar covers the emit's span (pinned per world, 4a284c048).
+- R6 the world's READMEs (README.md and every README-*.md overlay) name what
+  its configs declare: every prose `table.column` token names a table some
+  config of the world publishes (a file name such as `defects.json`, a stream
+  topic and a sidecar-shaped `records__x.prop__y` are not tables), and a
+  column that table declares when its columns are declared (dimensional,
+  the calendar, a supplement); every ```sql block opens with the export it
+  runs on, `-- on the <config> export`, naming a config file of the world.
+  The SQL itself runs on the real export in the merge-gate matrix
+  (`tools/qa/readme_sql.py`), which needs a bundle.
 
 Each rule has a negative test that builds one violation in a copy of a real
 world under tmp_path, so every run proves the rule non-vacuous.
@@ -31,6 +40,7 @@ from typing import TYPE_CHECKING, Any
 import pytest
 import yaml
 from _support.kind_vocabulary import ENGINE_PREFIX, kind_vocabulary_violation
+from qa._gate_runs import load_tool
 
 from fabulexa_forge.config.loader import (
     load_corrupt_config,
@@ -38,6 +48,10 @@ from fabulexa_forge.config.loader import (
     load_stream_config,
 )
 from fabulexa_forge.errors import ConfigError
+from fabulexa_forge.exporters.date_dimension import (
+    DATE_DIMENSION_COLUMNS,
+    DATE_DIMENSION_TABLE_NAME,
+)
 from fabulexa_forge.exporters.streaming.engine import build_topic_set
 
 if TYPE_CHECKING:
@@ -252,20 +266,105 @@ def check_calendar_covers_span(world: Path) -> list[str]:
     return violations
 
 
+#: readme_sql's block and prose-token parsers, shared with the SQL check.
+_README_SQL = load_tool("tools/qa/readme_sql.py", "qa_readme_sql")
+
+#: A dotted token whose second part is one of these names a file, not a column.
+_FILE_SUFFIXES = frozenset(
+    {"csv", "duckdb", "json", "jsonl", "md", "parquet", "py", "sh", "yaml", "yml"}
+)
+
+#: A sidecar-shaped name (`records__x`, `prop__y`) carries this mark.
+_SIDECAR_MARK = "__"
+
+
+def world_readmes(world: Path) -> list[Path]:
+    """The world's README.md and README-*.md overlays."""
+    return sorted(world.glob("README*.md"))
+
+
+def declared_tables(world: Path) -> dict[str, frozenset[str] | None]:
+    """Every table the world's export configs publish -> its declared columns,
+    or None when its columns come from the sidecar (source, base)."""
+    tables: dict[str, frozenset[str] | None] = {}
+    for _, config in export_configs(world):
+        if config.dimensional is not None:
+            for table in config.dimensional.tables:
+                tables[table.name] = frozenset(c.name for c in table.columns)
+        if config.date_dimension is not None:
+            tables[DATE_DIMENSION_TABLE_NAME] = frozenset(
+                name for name, _ in DATE_DIMENSION_COLUMNS
+            )
+        for supplement in config.supplements or ():
+            tables[supplement.name] = frozenset(supplement.columns)
+        for name in export_output_names(config):
+            tables.setdefault(name, None)
+    return tables
+
+
+def check_readme_names(world: Path) -> list[str]:
+    """R6: the world's READMEs name the tables and columns its configs declare,
+    and each SQL block names a config of the world as its export."""
+    tables = declared_tables(world)
+    topics = {
+        topic
+        for _, stream in stream_configs(world)
+        for topic in build_topic_set(stream)
+    }
+    configs = {path.name for path in config_files(world)}
+    violations: list[str] = []
+    for readme in world_readmes(world):
+        markdown = readme.read_text(encoding="utf-8")
+        where = f"{world.name}/{readme.name}"
+        for line, table, column in _README_SQL.prose_tokens(markdown):
+            token = f"{table}.{column}"
+            if column in _FILE_SUFFIXES or token in topics or _SIDECAR_MARK in table:
+                continue
+            if table not in tables:
+                violations.append(
+                    f"{where}:{line}: `{token}` names table '{table}',"
+                    " which no config of this world publishes"
+                )
+                continue
+            declared = tables[table]
+            if declared is not None and column not in declared:
+                violations.append(
+                    f"{where}:{line}: `{token}` names column '{column}',"
+                    f" which '{table}' does not declare"
+                )
+        for block in _README_SQL.extract_sql_blocks(markdown):
+            if block.export is None:
+                violations.append(
+                    f"{where}:{block.line}: sql block names no export"
+                    " (open it with `-- on the <config> export`)"
+                )
+            elif block.export not in configs:
+                violations.append(
+                    f"{where}:{block.line}: sql block runs on '{block.export}',"
+                    " which is not a config of this world"
+                )
+    return violations
+
+
 RULES: dict[str, Callable[[Path], list[str]]] = {
     "R1": check_known_shapes_load,
     "R2": check_no_kind_vocabulary_names,
     "R3": check_base_excludes_nothing,
     "R4": check_engine_kinds_named_iff_rows,
     "R5": check_calendar_covers_span,
+    "R6": check_readme_names,
 }
 
 
 def copy_world(name: str, dest: Path) -> Path:
-    """Copy a committed world's `.yaml` files to `dest/<name>` (no bundle)."""
+    """Copy a committed world's `.yaml` and README `.md` files to `dest/<name>`
+    (no bundle)."""
     world = dest / name
     world.mkdir()
-    for path in (_EXAMPLES_ROOT / name).glob("*.yaml"):
+    for path in (
+        *(_EXAMPLES_ROOT / name).glob("*.yaml"),
+        *world_readmes(_EXAMPLES_ROOT / name),
+    ):
         shutil.copy(path, world / path.name)
     return world
 
@@ -413,3 +512,86 @@ def test_calendar_refuses_one_day_short(tmp_path: Path) -> None:
         "nhs/dimensional.yaml: date_dimension.to 2025-12-30 is before the span"
         " end 2025-12-31"
     ]
+
+
+def _replace_in(path: Path, old: str, new: str) -> None:
+    """Replace the one occurrence of `old` in the file `path` with `new`."""
+    text = path.read_text(encoding="utf-8")
+    assert text.count(old) == 1, old
+    path.write_text(text.replace(old, new), encoding="utf-8")
+
+
+def test_readme_names_refuse_a_renamed_table(tmp_path: Path) -> None:
+    """R6: ride-sharing's `fact_trip` renamed in its config leaves the README's
+    `fact_trip.*` tokens naming a table no config publishes."""
+    world = copy_world("ride-sharing", tmp_path)
+    edit_yaml(
+        world / "dimensional.yaml",
+        lambda doc: next(
+            t for t in doc["dimensional"]["tables"] if t["name"] == "fact_trip"
+        ).update(name="fact_ride"),
+    )
+
+    violations = check_readme_names(world)
+
+    assert violations
+    assert all("names table 'fact_trip'" in v for v in violations), violations
+
+
+def test_readme_names_refuse_an_undeclared_column(tmp_path: Path) -> None:
+    """R6: a prose token naming a column the dimensional table does not declare
+    is refused, naming the line."""
+    world = copy_world("retail", tmp_path)
+    _replace_in(
+        world / "README.md",
+        "`dim_customer.acquisition_source`",
+        "`dim_customer.signup_channel`",
+    )
+
+    violations = check_readme_names(world)
+
+    assert len(violations) == 1, violations
+    assert violations[0].startswith("retail/README.md:")
+    assert (
+        "names column 'signup_channel', which 'dim_customer' does not declare"
+        in (violations[0])
+    )
+
+
+def test_readme_names_refuse_a_block_without_an_export(tmp_path: Path) -> None:
+    """R6: a SQL block whose export line is gone names no export."""
+    world = copy_world("retail", tmp_path)
+    readme = world / "README.md"
+    text = readme.read_text(encoding="utf-8")
+    readme.write_text(
+        text.replace("```sql\n-- on the dimensional.yaml export\n", "```sql\n", 1),
+        encoding="utf-8",
+    )
+
+    violations = check_readme_names(world)
+
+    assert len(violations) == 1, violations
+    assert violations[0].endswith(
+        "sql block names no export (open it with `-- on the <config> export`)"
+    )
+
+
+def test_readme_names_refuse_a_block_on_a_missing_config(tmp_path: Path) -> None:
+    """R6: a SQL block naming a config the world does not hold is refused."""
+    world = copy_world("retail", tmp_path)
+    readme = world / "README.md"
+    text = readme.read_text(encoding="utf-8")
+    readme.write_text(
+        text.replace(
+            "-- on the dimensional.yaml export", "-- on the warehouse.yaml export", 1
+        ),
+        encoding="utf-8",
+    )
+
+    violations = check_readme_names(world)
+
+    assert len(violations) == 1, violations
+    assert (
+        "runs on 'warehouse.yaml', which is not a config of this world"
+        in (violations[0])
+    )

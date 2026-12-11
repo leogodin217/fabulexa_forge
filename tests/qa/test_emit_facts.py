@@ -20,7 +20,7 @@ from _support.capacity_origin_worlds import (
 from _support.sidecar_builder import OriginDecl, TypeDecl, write_emit
 
 from fabulexa_forge import SUPPORTED_BASE_FORMAT_VERSION
-from qa._matrix_worlds import load_tool
+from qa._gate_runs import load_tool
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping, Sequence

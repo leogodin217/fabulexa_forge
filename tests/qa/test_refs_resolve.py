@@ -7,6 +7,7 @@ Covers:
 - the same FK made dangling in the dataset -> exit 1 naming the column
 - the elected surface comes from the `keys` entry alone: `record_index` for
   `customer` (elected), `record_id` for `order` (no entry)
+- a config declaring no `fk:` (a base export) -> exit 4, nothing declared
 """
 
 from __future__ import annotations
@@ -73,6 +74,19 @@ def test_dangling_filtered_dimension_fk_fails_naming_column(
     entry = _result(report, "fact_order", "staff_courier_key")
     assert entry["fail"] is True
     assert entry["orphan_sample"] == [_DANGLING_KEY]
+
+
+def test_config_without_fks_exits_nothing_declared(tmp_path: Path) -> None:
+    """A base config declares no `fk:`: exit 4, nothing declared, never 0 (a
+    pass with nothing behind it)."""
+    bundle = write_spanning_bundle(tmp_path / "bundle")
+    config, dataset = export_to_duckdb(bundle, "mode: base\n", tmp_path)
+
+    code, report = run_gate("refs_resolve.py", config, dataset)
+
+    assert code == 4, report
+    assert report["declared_fks"] == 0
+    assert report["pass"] is True
 
 
 @pytest.mark.parametrize(

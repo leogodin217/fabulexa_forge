@@ -9,11 +9,16 @@ a target forge's own `validate_corrupt_config` accepts as a one-operation
 config. Eligibility is forge's; an operation no target accepts is reported with
 the validator's reason. Among eligible targets the generator prefers one where
 the operation can land, read from the emit's data through forge's reader: a
-NULL cell is never nulled, mutated or dangled, and `distort_intervals`' `gap`
-shortens only closed intervals, so an all-NULL column or an all-open membership
-table would inject nothing. When no eligible target can land, the first is kept
-and the header says so. Doses are small and bounded so no table empties and an
-export of the corrupted bundle has something to read. The header names the emit
+NULL cell is never nulled, mutated or dangled; a reference is mis-pointed only
+to another real row of its target kind, so a cell whose kind holds no other
+record cannot be; `freeze_series` freezes only a history series of two or more
+events and `shift_sim_time`'s `collide` moves only an event with an earlier
+tick in its series, so a history of one-event series lands neither; and
+`distort_intervals`' `gap` shortens only closed intervals, so an all-NULL
+column or an all-open membership table would inject nothing. When no eligible
+target can land, the first is kept and the header says so. Doses are small
+and bounded so no table empties and an export of the corrupted bundle has
+something to read. The header names the emit
 by its `base.json` SHA-256 (forge's own sidecar digest), not its path, so the
 same bundle gives the same bytes wherever it lies.
 
@@ -114,9 +119,40 @@ _VALUE_CELL_OPERATIONS: Final[frozenset[str]] = frozenset(
 _GAP_UNIT_PREDICATE: Final[str] = (
     '"left_sim_time" IS NOT NULL AND "left_sim_time" - "joined_sim_time" >= 2'
 )
+#: The `history` series identity: a `(kind, record_id, property)` triple on
+#: one `fork_path` (corrupters.md § Family-C vocabulary and populations).
+_SERIES_KEY: Final[str] = '"fork_path", "kind", "record_id", "property"'
+#: `freeze_series`' unit: a series of at least 2 events.
+_FREEZE_UNITS_SQL: Final[str] = (
+    f'SELECT count(*) FROM (SELECT 1 FROM "history" GROUP BY {_SERIES_KEY}'
+    " HAVING count(*) >= 2)"
+)
+#: `shift_sim_time` `collide`'s unit: an event with a predecessor tick, one
+#: strictly earlier in its series.
+_COLLIDE_UNITS_SQL: Final[str] = (
+    'SELECT count(*) FROM (SELECT "sim_time", min("sim_time") OVER'
+    f' (PARTITION BY {_SERIES_KEY}) AS "first" FROM "history")'
+    ' WHERE "sim_time" > "first"'
+)
+#: The whole-table operations' units, by operation: `distort_intervals` on a
+#: membership table, the two history operations on `history`.
+_TABLE_UNITS_SQL: Final[dict[str, str]] = {
+    "freeze_series": _FREEZE_UNITS_SQL,
+    "shift_sim_time": _COLLIDE_UNITS_SQL,
+}
+#: The records-table name of a kind (`records__<kind>`).
+_RECORDS_PREFIX: Final[str] = "records__"
+#: A membership reference's id column and its kind partner: `member__<f>__id`,
+#: `member__<f>__kind`.
+_MEMBER_PREFIX: Final[str] = "member__"
+_MEMBER_ID_SUFFIX: Final[str] = "__id"
+_MEMBER_KIND_SUFFIX: Final[str] = "__kind"
 #: The operations whose eligible targets are ranked by the units they can land.
 _LANDING_OPERATIONS: Final[frozenset[str]] = _VALUE_CELL_OPERATIONS | {
-    "distort_intervals"
+    "mispoint_reference",
+    "distort_intervals",
+    "freeze_series",
+    "shift_sim_time",
 }
 #: The header note on an operation whose eligible targets all land nothing.
 _NO_LANDING: Final[str] = "no target where it can land; first eligible kept"
@@ -235,13 +271,70 @@ def candidates(sidecar: Sidecar, operation: str) -> Iterator[_Candidate]:
             yield _Candidate(table, None, table.name, _table_target(table, operation))
 
 
-def landing_units(emit: Emit, candidate: _Candidate) -> int:
+def _donor_cells_sql(table: str, id_column: str, target: str, kind_filter: str) -> str:
+    """The count of `table`'s non-NULL `id_column` cells (narrowed by
+    `kind_filter`) whose `target` records table holds another `record_id`:
+    the cells whose donor pool is not empty."""
+    return (
+        f"SELECT count(*) FROM {table} AS t WHERE t.{id_column} IS NOT NULL"
+        f"{kind_filter} AND EXISTS (SELECT 1 FROM {quote_identifier(target)} AS r"
+        f' WHERE r."record_id" <> t.{id_column})'
+    )
+
+
+def mispoint_units(emit: Emit, table: TableSpec, column: ColumnSpec) -> int:
+    """The reference cells `mispoint_reference` can land on `table`.`column`:
+    non-NULL cells (with a non-NULL kind, for an any-kind or membership edge)
+    whose target kind's records table holds a `record_id` other than the
+    cell's, the operation's donor pool (corrupters.md § What each operation
+    breaks). The target is `records__<references>` for a fixed reference, and
+    `records__<kind>` of the row's kind value (`ref_kind__<name>`, or a
+    membership id's `member__<f>__kind` partner) otherwise; a kind with no
+    records table lands nothing."""
+    name = quote_identifier(table.name)
+    id_column = quote_identifier(column.name)
+    present = {t.name for t in emit.sidecar.tables()}
+    kind_column = column.references_kind_column
+    if column.name.startswith(_MEMBER_PREFIX) and column.name.endswith(
+        _MEMBER_ID_SUFFIX
+    ):
+        kind_column = column.name[: -len(_MEMBER_ID_SUFFIX)] + _MEMBER_KIND_SUFFIX
+    if kind_column is None:
+        target = f"{_RECORDS_PREFIX}{column.references}"
+        if target not in present:
+            return 0
+        ((units,),) = emit.query(_donor_cells_sql(name, id_column, target, ""), ())
+        return cast("int", units)
+    kind = quote_identifier(kind_column)
+    kinds = emit.query(
+        f"SELECT DISTINCT {kind} FROM {name}"
+        f" WHERE {id_column} IS NOT NULL AND {kind} IS NOT NULL ORDER BY 1",
+        (),
+    )
+    total = 0
+    for (value,) in kinds:
+        target = f"{_RECORDS_PREFIX}{value}"
+        if target in present:
+            sql = _donor_cells_sql(name, id_column, target, f" AND t.{kind} = ?")
+            ((units,),) = emit.query(sql, (value,))
+            total += cast("int", units)
+    return total
+
+
+def landing_units(emit: Emit, operation: str, candidate: _Candidate) -> int:
     """The units a landing operation can land on `candidate`, read from the
-    emit's data: a column's non-NULL cells (a value-cell operation), a whole
-    table's closed intervals at least 2 ticks long (`distort_intervals`)."""
+    emit's data: a column's non-NULL cells (a value-cell operation), its
+    mis-pointable reference cells (`mispoint_reference`), a history's series
+    of 2 or more events (`freeze_series`) or events with an earlier tick in
+    their series (`shift_sim_time` `collide`), a membership table's closed
+    intervals at least 2 ticks long (`distort_intervals`)."""
     table = quote_identifier(candidate.table.name)
     if candidate.column is None:
-        sql = f"SELECT count(*) FROM {table} WHERE {_GAP_UNIT_PREDICATE}"
+        sql = _TABLE_UNITS_SQL.get(
+            operation, f"SELECT count(*) FROM {table} WHERE {_GAP_UNIT_PREDICATE}"
+        )
+    elif operation == "mispoint_reference":
+        return mispoint_units(emit, candidate.table, candidate.column)
     else:
         sql = f"SELECT count({quote_identifier(candidate.column.name)}) FROM {table}"
     ((units,),) = emit.query(sql, ())
@@ -302,7 +395,7 @@ def choose_target(
             if kept is None:
                 kept = (entry, candidate.label)
             amount = dose(candidate.table)
-            units = landing_units(emit, candidate)
+            units = landing_units(emit, operation, candidate)
             if units >= amount.get("count", 1):
                 landing.append((units, entry, candidate.label))
         if landing:
@@ -328,9 +421,11 @@ def propose_every_operation(
     forge's `validate_corrupt_config` accepts as a one-operation config: for
     `null_cells`, `mutate_cells` and `dangle_reference` the column in the first table
     with one holding at least the dose's count of non-NULL values (the most, ties by
-    sidecar order), for `distort_intervals` the first membership table with a closed
-    interval `gap` can shorten, else (and for every other operation) the first
-    eligible; the mutation kind of
+    sidecar order), for `mispoint_reference` likewise counting the cells with a
+    donor, for `distort_intervals` the first membership table with a closed
+    interval `gap` can shorten; for `freeze_series` and `shift_sim_time` `history`
+    when it holds a series of 2 or more events; else (when no target can land, and
+    for every other operation) the first eligible; the mutation kind of
     `mutate_cells`, the `shift` kind and the `distort_intervals` mode come from the
     target's column type and table class. Doses are small and bounded: a count of at
     most 3 and at most 5 % of a table's census rows (at least 1) on records tables, a

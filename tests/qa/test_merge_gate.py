@@ -25,10 +25,10 @@ from typing import TYPE_CHECKING
 import duckdb
 import pytest
 
+from qa._gate_runs import load_tool
 from qa._matrix_worlds import (
     CURATED_DIMENSIONAL,
     ITEM_SOURCE_CONFIG,
-    load_tool,
     write_item_emit,
     write_world,
 )
@@ -95,11 +95,35 @@ def not_clean(run: MatrixRun) -> list[str]:
     return [r["row"] for r in run.rows if r["clean"] != "yes"]
 
 
+#: The bed world's README: a dimensional block that holds, a prose name on
+#: the dimensional table, and a source block that would fail on any dataset
+#: (the source row is an `init` proposal, so its README check never runs).
+BED_README = """\
+# The bed world
+
+`dim_doctor.name` is each doctor's name.
+
+```sql
+-- on the dimensional.yaml export
+-- expect: no rows
+SELECT doctor_id FROM dim_doctor WHERE name IS NULL;
+```
+
+```sql
+-- on the source.yaml export
+SELECT * FROM no_such_table;
+```
+"""
+
+
 @pytest.fixture(scope="module")
 def clean_run(tmp_path_factory: pytest.TempPathFactory) -> MatrixRun:
-    """The full matrix on the bed world with one curated dimensional config."""
+    """The full matrix on the bed world with one curated dimensional config
+    and a README."""
     root = tmp_path_factory.mktemp("matrix")
-    return run_matrix(root, {"dimensional.yaml": CURATED_DIMENSIONAL})
+    return run_matrix(
+        root, {"dimensional.yaml": CURATED_DIMENSIONAL, "README.md": BED_README}
+    )
 
 
 # --- worlds -----------------------------------------------------------------
@@ -502,12 +526,14 @@ def test_corrupted_source_records_scd2_and_refs_as_info(clean_run: MatrixRun) ->
 
 
 def test_declared_only_gates_say_nothing_was_declared(clean_run: MatrixRun) -> None:
-    """The scd2 and refs cells read `PASS(none-declared)` on the source and
-    base rows (`info:` on corrupted-source) and plain PASS on the dimensional
-    row; every such row is clean, and `matrix.md`'s preamble says why."""
+    """The scd2 and refs cells read run_gates.sh's `PASS(none-declared)` on
+    every export row of the bed world (`info:` on corrupted-source): its
+    curated dimensional config declares no `scd: type2` table and no `fk:`,
+    and its source and base configs cannot. Every such row is clean, and
+    `matrix.md`'s preamble says why."""
     nothing = merge_gate.NOTHING_DECLARED
     expected = {
-        "dimensional": ("PASS", "PASS"),
+        "dimensional": (nothing, nothing),
         "source": (nothing, nothing),
         "base": (nothing, nothing),
         "corrupted-source": (f"info:{nothing}", f"info:{nothing}"),
@@ -526,22 +552,22 @@ def test_declared_only_gates_say_nothing_was_declared(clean_run: MatrixRun) -> N
     assert nothing in text
 
 
-def test_export_cells_keep_a_failure_on_a_non_dimensional_row() -> None:
-    """Only a PASS scd2 or refs cell off the dimensional row reads
-    none-declared; a FAIL or UNGATED stays as it is, and is still a cause."""
+def test_export_cells_keep_run_gates_cells_off_corrupted_source() -> None:
+    """An export row's cells are run_gates.sh's own, whatever the row: a PASS
+    stays PASS (the row never implies nothing was declared), a FAIL or
+    UNGATED stays and is still a cause. Only corrupted-source marks its
+    declared-only cells `info:`."""
     cells = {**dict.fromkeys(merge_gate.GATE_NAMES, "PASS"), "refs": "FAIL"}
     cells["scd2"] = "UNGATED"
-
-    source = merge_gate.export_cells("source", cells)
-    dimensional = merge_gate.export_cells("dimensional", cells)
-
-    assert source == cells
-    assert dimensional == cells
     passing = dict.fromkeys(merge_gate.GATE_NAMES, "PASS")
-    assert merge_gate.export_cells("base", passing) == {
+
+    for row in ("dimensional", "source", "base"):
+        assert merge_gate.export_cells(row, cells) == cells
+        assert merge_gate.export_cells(row, passing) == passing
+    assert merge_gate.export_cells("corrupted-source", passing) == {
         **passing,
-        "scd2": merge_gate.NOTHING_DECLARED,
-        "refs": merge_gate.NOTHING_DECLARED,
+        "scd2": "info:PASS",
+        "refs": "info:PASS",
     }
     result = _row_result("source", merge_gate.export_cells("source", cells))
     assert merge_gate.causes(result, merge_gate.PEAK_BOUND_GIB) == [
@@ -954,3 +980,40 @@ def test_usage_errors_exit_2_and_run_nothing(
     assert exit_info.value.code == 2
     assert message in capsys.readouterr().err
     assert not report.exists()
+
+
+# --- README check -------------------------------------------------------------
+
+
+def _gates(run: MatrixRun, row: str) -> dict[str, str]:
+    """One row's gate cells, gate -> cell."""
+    (found,) = [r for r in run.rows if r["row"] == row]
+    return dict(cell.split("=", 1) for cell in found["gates"].split())
+
+
+def test_readme_cell_on_the_curated_rows_only(clean_run: MatrixRun) -> None:
+    """The curated dimensional row runs the README's dimensional block and
+    checks its prose name: readme=PASS. The source block it skips would fail
+    anywhere; the `init` source and bare base rows carry no readme cell."""
+    assert _gates(clean_run, "dimensional")["readme"] == "PASS"
+    assert [r["row"] for r in clean_run.rows if "readme=" in r["gates"]] == [
+        "dimensional"
+    ]
+    log = clean_run.report.parent / "work" / WORLD / "logs" / "dimensional-readme.log"
+    assert "1 block(s) run, 1 with an expectation, 1 token(s) checked, 1 skipped" in (
+        log.read_text(encoding="utf-8")
+    )
+
+
+def test_a_broken_readme_block_makes_its_row_not_clean(tmp_path: Path) -> None:
+    """A dimensional block naming a column the export lacks: readme=FAIL, the
+    row not clean, the cause named."""
+    broken = BED_README.replace("WHERE name IS NULL", "WHERE specialty IS NULL")
+    run = run_matrix(
+        tmp_path, {"dimensional.yaml": CURATED_DIMENSIONAL, "README.md": broken}
+    )
+
+    assert _gates(run, "dimensional")["readme"] == "FAIL"
+    (row,) = [r for r in run.rows if r["row"] == "dimensional"]
+    assert row["clean"] == "no"
+    assert "gate readme FAIL" in row["causes"]

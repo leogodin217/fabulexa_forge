@@ -1,7 +1,7 @@
 """Tests for the label check, `tools/qa/label_free.py`.
 
 The check is a data-only script (duckdb + yaml + stdlib; never imports
-`fabulexa_forge`), so it is run the way the harness runs it: as a subprocess,
+`fabulexa_forge`); its `main` runs in-process (`qa._gate_runs.run_gate`),
 judged on its exit code and JSON report.
 
 Datasets are source exports of a synthetic builder emit shaped like
@@ -441,6 +441,17 @@ def test_empty_stream_dir_is_ungated(labels: Path, tmp_path: Path) -> None:
     assert code == 3, report
     assert report["gated"] is False
     assert "no *.jsonl" in str(report["reason"])
+
+
+def test_unreadable_dataset_is_ungated(labels: Path, tmp_path: Path) -> None:
+    """A dataset file DuckDB cannot open read-only: exit 3, named unreadable,
+    never a hit or a pass."""
+    garbage = tmp_path / "garbage.duckdb"
+    garbage.write_bytes(b"not a duckdb database")
+    code, report = run_gate(_GATE, "--labels", labels, "--dataset", garbage)
+    assert code == 3, report
+    assert report["gated"] is False
+    assert "could not be read" in str(report["reason"])
 
 
 def test_column_name_with_a_quote_is_scanned(labels: Path, tmp_path: Path) -> None:

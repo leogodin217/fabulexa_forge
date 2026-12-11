@@ -18,8 +18,9 @@ key, ordered by (valid_from, valid_to NULLS LAST):
 The "open version" convention (NULL valid_to vs. a max-sentinel value) is
 detected from the data itself, not assumed.
 
-A config declaring no Type-2 table (base, source, a star with none) passes,
-declaring none: an absence of coverage, not evidence of sanity. A declared
+A config declaring no Type-2 table (base, source, a star with none) exits 4,
+NOTHING DECLARED: the gate checked nothing, an absence of coverage, not
+evidence of sanity, so a harness can say so instead of printing PASS. A declared
 Type-2 table the gate cannot check (absent from the dataset, a declared key or
 window column absent, no valid_to column declared) is UNGATED, never PASS.
 
@@ -32,18 +33,21 @@ Usage:
     scd2_windows.py <config.yaml> <dataset.duckdb>
 
 Exit codes:
-    0  every declared Type-2 table was checked and is sane, or none is declared
+    0  every declared Type-2 table was checked and is sane
     1  at least one window violation in a checked table (a real data defect);
        outranks 3
     3  ungated -- the config could not be read, the dataset could not be
        opened read-only, or a declared Type-2 table could not be checked.
        NOT a data defect.
+    4  nothing declared -- the config declares no Type-2 table, so the gate
+       checked nothing. NOT a data defect, and NOT evidence of sanity.
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import sys
 from dataclasses import dataclass
 from typing import TypeVar
 
@@ -56,6 +60,10 @@ _T = TypeVar("_T")
 #: Exit code for "could not gate". Distinct from 1 so a harness never reports
 #: an unreadable dataset as an invariant violation.
 UNGATED_EXIT = 3
+
+#: Exit code for "the config declares nothing this gate checks": a pass with
+#: no evidence behind it, kept apart from 0 so a harness never shows it as one.
+NOTHING_DECLARED_EXIT = 4
 
 #: Rows kept per violation sample.
 _SAMPLE_LIMIT = 5
@@ -361,25 +369,25 @@ def _ungated(args: argparse.Namespace, reason: str) -> int:
     return UNGATED_EXIT
 
 
-def main() -> int:
+def main(argv: list[str]) -> int:
     """`scd2_windows.py <config.yaml> <dataset.duckdb>`.
 
     Prints JSON: dataset, config, `scd2_tables_declared`, `scd2_tables_checked`,
     `unchecked` (table -> reason), results, pass.
 
     Returns:
-        0: every declared Type-2 table was checked and is sane, or none is declared
-           (`scd2_tables_declared: []`, the "no declared FKs" posture of
-           refs_resolve).
+        0: every declared Type-2 table was checked and is sane.
         1: a window violation in a checked table (outranks 3).
         3: ungated: the dataset cannot be opened read-only, the config cannot be
            read, or a declared table cannot be checked: absent from the dataset, a
            declared key or window column absent, or no valid_to column declared.
+        4: nothing declared: the config declares no Type-2 table
+           (`scd2_tables_declared: []`), so nothing was checked.
     """
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("config", help="Path to the export config YAML")
     parser.add_argument("dataset", help="Path to the dataset .duckdb file")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)  # exits 2 on a usage error
 
     try:
         declared = load_type2_tables(args.config)
@@ -414,8 +422,10 @@ def main() -> int:
     print(json.dumps(summary, indent=2, default=str))
     if failed:
         return 1
-    return UNGATED_EXIT if unchecked else 0
+    if unchecked:
+        return UNGATED_EXIT
+    return NOTHING_DECLARED_EXIT if not declared else 0
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(main(sys.argv[1:]))

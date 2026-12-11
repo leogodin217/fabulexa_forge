@@ -6,8 +6,9 @@ to give you the data how you need it. It is in active development, so expect mor
 to come.
 
 Core Features
-* Four pre-simulated datasets that model a real world with causality. (Black friday produces
-more orders, a flu outbreak creates resource contention on hospital beds, etc.)
+* Pre-simulated example worlds that model a real world with causality. (Black friday produces
+more orders, a flu outbreak creates resource contention on hospital beds, etc.) Which of them
+are published as downloadable packs for this version is listed under § `datasets`.
 * Three export modes: streaming CDC (through Kafka), source (looks like OLTP), dimensional (An entire
 data warehouse)
 * Time rebasing that resets date ranges
@@ -40,9 +41,10 @@ creating your own bundles.
 
 ## Getting Started
 
-Start in docs/examples. You'll see four datasets minus the actual data. The data is in DuckDB and attached
-as artifacts. Copy the duckdb into the same directory as the example configs. /examples shows various recipes
-for configuration, or fetch a pack with `fabulexa-forge datasets get <name>` (see § Commands).
+Start in docs/examples. Each world's folder holds its configs and a README, minus the actual data
+(`bundle/` is not in git). The data ships as dataset packs on GitHub Releases: fetch one with
+`fabulexa-forge datasets get <name>` once a pack is published for this version (§ `datasets` lists
+what is). /examples shows various recipes for configuration.
 
 ### Streaming Demo
 
@@ -247,10 +249,12 @@ fabulexa-forge datasets get <name> [--dir DIR] [--force]
 pack from GitHub Releases, verifies its checksum and size, extracts it, and prints
 ready-to-run example commands.
 
-No pack is published yet for base format 19, the format this forge reads; the next
-dataset release carries one. Until then `list` shows no entries and says why, and
-`get <name>` fails (exit `1`) naming the same reason. The `datasets-v11` release holds
-the base format 15 packs, for forge commits before the re-vendor (tag `base-format-15`).
+The published packs, from the catalog this version ships (a test keeps this block equal
+to `src/fabulexa_forge/datasets/manifest.yaml`):
+
+<!-- datasets:begin -->
+`datasets list` shows no entries: no dataset pack is published yet for the supported base format; the datasets-v11 release holds the base format 15 packs, for forge commits before the re-vendor (tag base-format-15). Until a pack is published, `datasets get <name>` fails (exit `1`) naming the same reason.
+<!-- datasets:end -->
 
 | Option | Meaning |
 |---|---|

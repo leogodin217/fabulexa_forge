@@ -1088,7 +1088,8 @@ is then empty, and any empty table fails). `--base-date` / `--timezone` are for 
 emit with no `runtime` anchor: give the ones you exported with, and the determinism
 gate re-exports under them (without them its re-export is refused and the cell
 reads FAIL). `tools/qa/determinism.sh --bundle DIR --config FILE` takes the same two
-flags. Ship at 5/5 PASS. A `STALE`, `UNGATED`,
+flags. Ship at 5/5 passing: `PASS`, or `PASS(none-declared)` on the scd2 or refs
+cell when your config declares nothing that gate checks. A `STALE`, `UNGATED`,
 `UNSTABLE` or `MISSING` cell is not a data defect but is not a pass either: rebuild
 and re-gate. `STALE` compares modification times: a config edited after the export
 you gate, a header comment included, makes that dataset stale. Finish the header
@@ -1099,8 +1100,11 @@ table it declares `scd: type2`, whatever its key and window columns are named
 (`driver_id`, `effective_from`), honouring an `as: date` election (same-day versions
 collapse to `valid_from = valid_to` and pass). A declared Type-2 table it cannot
 check (absent from the dataset, a declared column missing, no `valid_to` declared)
-is UNGATED, never PASS. A config declaring no Type-2 table passes with
-`scd2_tables_declared: []`: an absence of coverage, not evidence.
+is UNGATED, never PASS. A config declaring no Type-2 table reads
+`PASS(none-declared)` (the gate exits 4, `scd2_tables_declared: []`), and one
+declaring no `fk:` reads the same on the refs cell: an absence of coverage, not
+evidence. A dimensional star you expected to carry history or foreign keys that
+reads `PASS(none-declared)` is a config that forgot to declare them.
 
 **An unlabeled tier is checked on what was written.** When an example promises
 that no row names the answer (a source database or feed students hunt in), the
@@ -1158,15 +1162,25 @@ columns its prose and SQL cite. `tools/qa/readme_sql.py` checks the SQL and the
 `table.column` names on the export:
 
 ```bash
-uv run python tools/qa/readme_sql.py --dataset <out>.duckdb \
+uv run python tools/qa/readme_sql.py --export my-config.yaml=<out>.duckdb \
     --readme <overlay>.md --readme <out>-<mode>-readme.md
 ```
 
 Every fenced ```sql block runs on a UTC cursor and fails when it raises; a block
-whose first non-blank line is exactly `-- expect: no rows` also fails when it
+with a leading comment line exactly `-- expect: no rows` also fails when it
 returns a row, so write a lesson's invariant that way ("no ward is ever over its
 beds" as the query for the over-full instants) and the text that teaches it is
-the check that holds it. Every backticked `table.column` token of the prose whose
+the check that holds it. Open every block with the export it runs on, the line
+the reader needs anyway: `-- on the dimensional.yaml export` (a `: note` may
+follow). A world README carries blocks for several exports; give each with its
+own `--export CONFIG=DATASET` and each block runs on the one it names (a block
+naming an export you did not give is skipped and counted; one naming none runs
+only when a single export is given). The example guard
+(`tests/recipes/test_example_configs.py`, rule R6, no bundle needed) refuses a
+world README or overlay block that names no export or a config the world lacks,
+and a prose `table.column` naming a table no config of the world publishes (or a
+column a dimensional table does not declare); the merge-gate matrix runs the SQL
+on every curated export row. Every backticked `table.column` token of the prose whose
 table is in the export must name one of its columns; a token on a table the
 export lacks (a sidecar column) is not checked. Ship at exit 0 (1 is a finding,
 3 an unreadable input). Bare `dim_*` / `fact_*` / `bridge_*` names are not

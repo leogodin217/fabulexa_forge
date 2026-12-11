@@ -1,0 +1,121 @@
+# nhs — an acute hospital trust, three years
+
+An acute NHS hospital trust from 2023-01-01 to 2025-12-31. 15,481 patients
+arrive in one stream and flow through A&E, inpatient wards, outpatient
+clinics, diagnostics, cancer and surgical pathways, then post-discharge
+follow-up and the Friends and Family Test. They compete for 30 consultants
+and 75 beds on 10 wards (the consultants of a specialty share one priority
+queue, and so do its wards) and for three kinds of booking diary: outpatient
+clinics, cancer clinics and operating lists. Seasonal pressure shapes the
+demand: a winter surge every year, one severe winter on top, a spring-2024
+infection outbreak, a 2024–25 cancer staffing shortage and a declining
+diagnostic capacity.
+
+Six configs read the same emit. The warehouse (`dimensional.yaml`) and the
+trust's app database (`source.yaml`) carry the care; the answer key
+(`base.yaml`) carries every column; the live feed (`stream.yaml`) and its
+mixer preset (`demo.yaml`) replay the app database as it changes; and
+`corrupt.yaml` breaks the emit the way a real trust's data arrives. Open
+`dimensional.yaml` first: its header is the world's census and maps the
+older nhs warehouse's 31 table names onto this one.
+
+## The bundle
+
+Every command reads one emit (`run.duckdb` + `base.json`, with `ATLAS.md`
+beside them) from `docs/examples/nhs/bundle`. The bundle is not committed.
+Build it with the simulation repo's `tools/regen_example_bundles.sh nhs`, or
+point the commands at any nhs emit.
+
+## The configs
+
+| Config | Shape | What it teaches |
+|---|---|---|
+| `dimensional.yaml` | The performance-pack star: `dim_patient` (Type 2, 55,298 versions), the catalogue dims, the three diary dims, `dim_specialty_queue`, `dim_date`; one milestone fact per clinical process (`fact_emergency_care`, `fact_admitted_care`, `fact_outpatient`, ...), nine journey facts (`fact_ed_attendance_state` and the rest, one per lifecycle), the catalogue bridges, `fact_booking`, and the capacity facts `fact_ward_stay`, `fact_consultant_allocation`, `fact_consultant_caseload` and `fact_specialty_queue_wait` | The A&E 4-hour standard, length of stay and bed occupancy, the DM01 diagnostic wait, the two-week-wait and 62-day cancer standards, referral-to-treatment, consultant utilisation, readmissions, Friends and Family Test rates, who waited for a bed or a consultant |
+| `source.yaml` | The trust's app database: `patients`, `consultants`, `wards`, the catalogues and diaries, `specialty_queues`, `clinical_events`, `clinical_event_resources`, `appointments`, `consultant_assignments`, `ward_stays`, `specialty_queue_waits` and the `versions` audit log (249,068 rows) | A normalized schema: things at their current state, the bed board and consultant assignments as junctions with a start and an end, every tracked change in the audit log |
+| `base.yaml` | The answer key: one table per kind, every column, the same ids as `source.yaml` (`patients`, `clinical_events`, `appointments`, `specialty_queues`, ..., `engine__pairing`, `engine__waiter`) | Checking a student's answer row by row, including the pathway dice rolled at arrival that the warehouse and the app database leave out |
+| `stream.yaml` | The live feed: `nhs.patient`, `nhs.appointment`, `nhs.consultant`, `nhs.ward` (the bed board) and `nhs.clinical_event` | The app database going live as CDC, joinable against the source export by the same ids |
+| `demo.yaml` | The mixer preset beside `stream.yaml`: two joins, `nhs.appointment` and `nhs.clinical_event` to `nhs.patient` | The enriched appointment and event feeds stall when the patient strip lags |
+| `corrupt.yaml` | A corrupted copy of the emit: missing ethnicity and GP practice codes, double-keyed appointments, an ADT feed outage; `defects.json` names every defect | Finding the defects a real trust extract carries, with the answer key beside it |
+
+`expected-empty.yaml` is the zero-row gate's allowlist: base's
+`engine__pairing` (the world declares no match) and `engine__waiter` (no
+booking demand ever went unmet) are the only tables any config writes empty.
+Each config's header records what it keeps, what it drops and why, with
+counts from the emit.
+
+## Running them
+
+From the repo root; output paths are yours. A `.duckdb` target must not exist
+yet, a stream's output directory must, and a corrupt output directory must
+not hold an emit.
+
+```bash
+uv run fabulexa-forge export docs/examples/nhs/bundle docs/examples/nhs/dimensional.yaml out/warehouse.duckdb --fmt duckdb
+uv run fabulexa-forge export docs/examples/nhs/bundle docs/examples/nhs/source.yaml      out/trustdb.duckdb   --fmt duckdb
+uv run fabulexa-forge export docs/examples/nhs/bundle docs/examples/nhs/base.yaml        out/answers.duckdb   --fmt duckdb
+mkdir -p out/feed
+uv run fabulexa-forge stream docs/examples/nhs/bundle docs/examples/nhs/stream.yaml --fmt jsonl --sink file --out out/feed --fast
+make mixer-demo EXAMPLE=nhs    # the live board; see dev/demo/README.md
+```
+
+Timestamps render as wallclock through the emit's own anchor
+(2023-01-01T00:00 UTC); no `rebase:` is needed.
+
+## Where the lessons live
+
+`README-overlay.md` lands in the dimensional export's README. It holds the
+NHS metric catalog with its national targets, the shape of the monthly
+performance pack's reference query, the deliberate ambiguities, three bed
+queries that must return nothing, how the specialty queue waits read, and
+the known traps. The exercises themselves live in the
+fabulexa_complex_queries repo, whose ready-made nhs warehouse is an older
+build that differs from this export; `dimensional.yaml`'s header maps its
+table names onto this one.
+
+## The corrupted extract
+
+```bash
+uv run fabulexa-forge corrupt docs/examples/nhs/bundle --config docs/examples/nhs/corrupt.yaml --out out/corrupt
+uv run fabulexa-forge export out/corrupt docs/examples/nhs/dimensional.yaml out/warehouse-corrupt.duckdb --fmt duckdb
+uv run fabulexa-forge validate out/corrupt    # fails; defects.json names the checks each defect breaks
+```
+
+The dose, from `corrupt.yaml`'s header: 928 patients (6%) lose their
+ethnic category, the draw weighted three times toward emergency arrivals, so 629
+of the losses (68%) are emergencies against their 43% share of patients;
+309 patients (2%) lose their GP practice code, uniformly; 26 bookings are
+keyed twice; and the admission/discharge/transfer feed is down for about two
+days twice (21–23 June 2024 and 24–26 June 2025), losing all 86
+inpatient-spell state changes inside those windows. In the dimensional
+export that shows as `dim_patient` rows with an empty `ethnic_category`, 26
+booking ids twice in `fact_booking`, and `fact_inpatient_spell_state` 86 rows
+short. No operation touches the bed stays or the queue waits.
+
+## Traps
+
+- `dim_patient` is Type 2: 55,298 versions of 15,481 patients. Count
+  patients by distinct `patient_id`.
+- Every journey fact but intake opens each patient with a NULL-state
+  interval, from arrival until that lifecycle first starts: filter
+  `state IS NOT NULL`.
+- One attendance, spell or referral is `patient_id` + `episode_number`, and
+  `episode_number` counts per lifecycle, not per patient.
+- `fact_booking` fills exactly one of its three diary keys per row.
+- `fact_ward_stay` names no clinical event: join it to `fact_admitted_care`
+  on `patient_id` and `assigned_at = occurred_at` (2,864 stays, one
+  milestone each). 19 stays are still open at the horizon, with `left_at`
+  NULL.
+- 949 bookings still confirmed at the horizon open after the calendar ends
+  (up to 2028-10-31), so a booking's opening carries no date key.
+- On the live feed, an `nhs.ward` update says a bed was taken or freed, not
+  by whom: the stays are a collection the feed does not carry.
+
+`README-overlay.md` lists the rest.
+
+## Pointers
+
+- `docs/examples/nhs/bundle/ATLAS.md`: the world's own description of its
+  types, capacity, lifecycles, streams and calendar events.
+- `docs/architecture/`: `source.md`, `streaming.md`, `dimensional.md` and
+  `base.md` for each mode's semantics; `docs/recipes/README.md` for the
+  corrupter recipes.

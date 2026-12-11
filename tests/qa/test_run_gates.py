@@ -27,10 +27,14 @@ Five runs, one test:
   junction; and a log of two disjoint `customer` sources split by `origin`
   plus `order`.
 
+The scd2 and refs cells read `PASS(none-declared)` (gate exit 4) where the
+config declares nothing they check: no type-2 table (every run but
+`init_proposal`), no `fk:` (every run but the two dimensional ones).
+
 A sixth test plants an overlap in a Type-2 recipe dataset and expects the
 scd2 cell to FAIL. A seventh exports an emit with no `runtime` anchor under
-`--base-date` / `--timezone` and gates it with the same two flags: all five
-cells PASS.
+`--base-date` / `--timezone` and gates it with the same two flags: every
+cell passes, scd2 and refs with nothing declared.
 
 Order: the bundle, then the config, then the DuckDB export, so no input is
 newer than the dataset. The dimensional runs populate every table, so they
@@ -382,13 +386,27 @@ def _source_split_run(root: Path) -> _Run:
     return bundle, config, dataset, None
 
 
+#: run_gates.sh's cell for a gate whose config declares nothing it checks.
+_NONE_DECLARED = "PASS(none-declared)"
+
+
 @pytest.mark.parametrize(
-    "build",
-    [_spanning_run, _init_proposal_run, _base_run, _source_init_run, _source_split_run],
+    ("build", "scd2", "refs"),
+    [
+        (_spanning_run, _NONE_DECLARED, "PASS"),
+        (_init_proposal_run, "PASS", "PASS"),
+        (_base_run, _NONE_DECLARED, _NONE_DECLARED),
+        (_source_init_run, _NONE_DECLARED, _NONE_DECLARED),
+        (_source_split_run, _NONE_DECLARED, _NONE_DECLARED),
+    ],
     ids=["spanning", "init_proposal", "base", "source_init", "source_split"],
 )
-def test_five_gates_pass(tmp_path: Path, build: Callable[[Path], _Run]) -> None:
-    """`run_gates.sh` exits 0 with PASS in all five cells."""
+def test_five_gates_pass(
+    tmp_path: Path, build: Callable[[Path], _Run], scd2: str, refs: str
+) -> None:
+    """`run_gates.sh` exits 0 with every cell passing; the scd2 and refs cells
+    read PASS where the config declares what they check (a type-2 table, an
+    `fk:`) and `PASS(none-declared)` where it declares nothing."""
     bundle, config, dataset, expected_empty = build(tmp_path)
     label = "gated"
 
@@ -400,7 +418,11 @@ def test_five_gates_pass(tmp_path: Path, build: Callable[[Path], _Run]) -> None:
     )
 
     assert proc.returncode == 0, proc.stdout + proc.stderr
-    assert matrix_cells(proc.stdout, label) == ["PASS"] * len(_GATES), proc.stdout
+    assert matrix_cells(proc.stdout, label) == [
+        scd2,
+        refs,
+        *["PASS"] * (len(_GATES) - 2),
+    ], proc.stdout
 
 
 #: The anchor an emit with no `runtime` block is exported and gated under.
@@ -437,7 +459,11 @@ def test_anchorless_dataset_gates_under_the_given_anchor(tmp_path: Path) -> None
     )
 
     assert proc.returncode == 0, proc.stdout + proc.stderr
-    assert matrix_cells(proc.stdout, label) == ["PASS"] * len(_GATES), proc.stdout
+    assert matrix_cells(proc.stdout, label) == [
+        _NONE_DECLARED,
+        _NONE_DECLARED,
+        *["PASS"] * (len(_GATES) - 2),
+    ], proc.stdout
 
 
 def test_dataset_mode_scd2_fails_on_planted_overlap(tmp_path: Path) -> None:

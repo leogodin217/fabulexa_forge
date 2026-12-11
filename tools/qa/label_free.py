@@ -65,6 +65,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import sys
 from collections import Counter
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -303,7 +304,7 @@ def scan_target(
         return scan_dataset(con, tokens)
 
 
-def main() -> int:
+def main(argv: list[str]) -> int:
     """`label_free.py --labels <labels.yaml> (--dataset <x.duckdb> | --stream-dir <dir>)
     [--readme <readme.md>] [--manifest <manifest.json>]`.
 
@@ -322,7 +323,7 @@ def main() -> int:
     target_group.add_argument("--stream-dir", help="A directory of JSONL streams")
     parser.add_argument("--readme", help="The export's companion README")
     parser.add_argument("--manifest", help="The export's companion manifest")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)  # exits 2 on a usage error
     target = args.dataset if args.dataset is not None else args.stream_dir
     prose = args.readme is not None or args.manifest is not None
 
@@ -352,4 +353,4 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(main(sys.argv[1:]))

@@ -1,16 +1,21 @@
-"""Shared steps of the QA-gate tests: write a bundle, export a config to
-DuckDB, run a gate script as a subprocess, and mutate an export output.
+"""Shared steps of the QA-gate tests: load a `tools/` script as a module,
+write a bundle, export a config to DuckDB, run a gate script, and mutate an
+export output.
 
-The gates are data-only scripts (duckdb + yaml + stdlib), so they are run the
-way the harness runs them: as subprocesses, judged on exit code and report.
-Only the export step imports `fabulexa_forge`; a negative case mutates the
-exported **dataset**, never the bundle.
+The gates are data-only scripts (duckdb + yaml + stdlib). A test runs a
+gate's `main(argv)` in-process (`run_gate`), so coverage measures the gate's
+own lines, judged on exit code and report as the harness judges it;
+`test_gate_scripts_cli.py` runs each one once as the subprocess the harness
+starts. Only the export step imports `fabulexa_forge`; a negative case
+mutates the exported **dataset**, never the bundle.
 """
 
 from __future__ import annotations
 
+import contextlib
+import importlib.util
+import io
 import json
-import subprocess
 import sys
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -24,9 +29,29 @@ from fabulexa_forge.cli import cmd_export
 if TYPE_CHECKING:
     from collections.abc import Sequence
     from datetime import datetime
+    from types import ModuleType
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 QA_TOOLS = REPO_ROOT / "tools" / "qa"
+
+
+def load_tool(relative: str, name: str) -> ModuleType:
+    """`REPO_ROOT / relative` loaded as the module `name`, registered in
+    `sys.modules` (its dataclasses resolve their module through it). The
+    tool's directory is appended to `sys.path`, as running it as a script puts
+    it first, so it imports its siblings (`tools/qa/qa_sql.py`); appended, so
+    a tool named like a stdlib module (`profile.py`) shadows nothing."""
+    if name in sys.modules:
+        return sys.modules[name]
+    path = REPO_ROOT / relative
+    if str(path.parent) not in sys.path:
+        sys.path.append(str(path.parent))
+    spec = importlib.util.spec_from_file_location(name, path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
+    spec.loader.exec_module(module)
+    return module
 
 
 def write_spanning_bundle(dest: Path) -> Path:
@@ -67,14 +92,13 @@ def export_to_duckdb(
 
 
 def run_gate(script: str, *args: str | Path) -> tuple[int, dict[str, object]]:
-    """Run `tools/qa/<script>` and return (exit code, parsed JSON report)."""
-    proc = subprocess.run(
-        [sys.executable, str(QA_TOOLS / script), *map(str, args)],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    return proc.returncode, json.loads(proc.stdout)
+    """Run `tools/qa/<script>`'s `main` in-process on `args` and return (exit
+    code, parsed JSON report). The script is loaded as `qa_gate_<stem>`."""
+    module = load_tool(f"tools/qa/{script}", f"qa_gate_{Path(script).stem}")
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        code = module.main([str(arg) for arg in args])
+    return code, json.loads(out.getvalue())
 
 
 def set_one_cell(dataset: Path, table: str, column: str, value: object) -> None:

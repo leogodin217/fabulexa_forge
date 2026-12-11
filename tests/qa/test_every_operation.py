@@ -5,7 +5,10 @@ twelve operations finds a target, and forge itself is the judge of the
 result: the written config loads and validates, and a real `corrupt` on it
 passes its own self-check and declares each operation. On `write_item_emit`
 (one records type, no membership table) `distort_intervals` has no target and
-says why. Doses are checked against the sidecar's census rows.
+says why. Where an operation cannot land on its first eligible target (an
+all-NULL column, an all-open membership table, a reference whose kind holds no
+other record, a history of one-event series), the generator moves on or says
+so. Doses are checked against the sidecar's census rows.
 """
 
 from __future__ import annotations
@@ -25,7 +28,8 @@ from fabulexa_forge.corrupters.validate import validate_corrupt_config
 from fabulexa_forge.reader import open_emit
 from fabulexa_forge.reader.emit import compute_sidecar_sha256
 from fabulexa_forge.reader.sidecar import TableSpec
-from qa._matrix_worlds import load_tool, write_item_emit, write_world
+from qa._gate_runs import load_tool
+from qa._matrix_worlds import write_item_emit, write_world
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -304,3 +308,64 @@ def test_unreadable_emit_exits_1_and_writes_nothing(
     assert code == 1
     assert capsys.readouterr().err.startswith("ERROR: ")
     assert not out.exists()
+
+
+def _column_units(emit_dir: Path, table: str, column: str) -> int:
+    """`mispoint_units` of `table`.`column` on the emit at `emit_dir`."""
+    with open_emit(emit_dir) as emit:
+        spec = next(t for t in emit.sidecar.tables() if t.name == table)
+        col = next(c for c in spec.columns if c.name == column)
+        return int(every_operation.mispoint_units(emit, spec, col))
+
+
+@pytest.mark.parametrize(
+    ("table", "column", "units"),
+    [
+        pytest.param("records__patient", "prop__doctor_id", 0, id="one_doctor"),
+        pytest.param("records__patient", "prop__primary_staff_id", 2, id="two_staff"),
+        pytest.param("records__bed", "prop__capacity__queue", 2, id="two_queues"),
+        pytest.param(
+            "membership__engine__queue__waiters",
+            "member__subject__id",
+            2,
+            id="member_pair",
+        ),
+    ],
+)
+def test_mispoint_lands_only_where_a_donor_exists(
+    bed: Path, table: str, column: str, units: int
+) -> None:
+    """A mis-point needs another real row of the cell's target kind: the bed
+    world's two patients both name its one doctor, so `prop__doctor_id` holds
+    two non-NULL cells and lands none; a kind of two records lands every cell,
+    for a fixed reference and a membership `member__<f>__id` (its kind read
+    from `member__<f>__kind`) alike."""
+    assert _column_units(bed, table, column) == units
+
+
+def _one_event_per_series(conn: duckdb.DuckDBPyConnection) -> None:
+    """Keep only the first event of every history series."""
+    conn.execute(
+        "DELETE FROM history WHERE rowid NOT IN (SELECT min(rowid) FROM history"
+        " GROUP BY fork_path, kind, record_id, property)"
+    )
+
+
+def test_history_of_one_event_series_says_freeze_and_collide_cannot_land(
+    tmp_path: Path,
+) -> None:
+    """Every history series holds one event: `freeze_series` has no series of
+    two to freeze and `shift_sim_time` `collide` no earlier tick to collide
+    onto, so both keep `history` and the header says they cannot land, while
+    `drop_events` (any event lands) is listed plainly."""
+    bundle = tmp_path / "bundle"
+    build_recipe_emit(
+        bundle, Defect("one-event-series", database=_one_event_per_series)
+    )
+
+    header = _write_config(bundle, tmp_path / "every.yaml").read_text(encoding="utf-8")
+
+    cannot = " -- no target where it can land; first eligible kept\n"
+    assert f"#   freeze_series: history{cannot}" in header
+    assert f"#   shift_sim_time: history{cannot}" in header
+    assert "#   drop_events: history\n" in header

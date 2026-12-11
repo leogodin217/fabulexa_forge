@@ -801,6 +801,9 @@ Two refinements keep the labels sound and tight:
 and duplicate handling exactly as forge's `validate` does, restricted to the operation's
 touched subjects; the C3 and C12 oracles read the post-operation `WorkingTable` specs,
 which are what the writer writes, and evaluate the reader's own clause functions on them.
+The oracles read those clauses and the contract names they key on through the
+conformance module's public rule surface ([`conformance.md`](conformance.md) § The rule
+surface the corrupter shares): one copy of each rule, never a mirror kept in step by hand.
 Where `validate` and the contract disagree, that is a reader defect, fixed in the reader,
 never mirrored. A draft no oracle returns is handed to the contract-rule oracle, which
 declares `contract-only` or `none` (§ The impact vocabulary).

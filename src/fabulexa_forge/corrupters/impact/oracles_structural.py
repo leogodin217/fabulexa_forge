@@ -21,9 +21,9 @@ from fabulexa_forge.corrupters.impact.touched import (
     written_specs,
 )
 from fabulexa_forge.reader.conformance import (
-    _check_c3_column,
-    _check_c12_type,
-    _records_by_kind,
+    check_c3_column,
+    check_c12_type,
+    records_by_kind,
 )
 
 if TYPE_CHECKING:
@@ -37,7 +37,7 @@ def _drifted_tables(scope: "ResolutionScope") -> set[str]:
 
 def c3_declaring_drafts(scope: "ResolutionScope") -> frozenset[int]:
     """The drafts declaring C3: a column act on a table whose column entry
-    fails C3's column clauses (`_check_c3_column`) after the operation, or on
+    fails C3's column clauses (`check_c3_column`) after the operation, or on
     the owning kind's records table of an `ids_of_kind_in` entry that fails
     (the named column renamed or dropped).
 
@@ -67,7 +67,7 @@ def c3_declaring_drafts(scope: "ResolutionScope") -> frozenset[int]:
             if not reaching:
                 continue
             messages: list[str] = []
-            _check_c3_column(spec, idx, kinds, owner_columns, messages)
+            check_c3_column(spec, idx, kinds, owner_columns, messages)
             if messages:
                 for table in reaching:
                     declaring |= column_act_drafts(scope, table, None)
@@ -76,7 +76,7 @@ def c3_declaring_drafts(scope: "ResolutionScope") -> frozenset[int]:
 
 def c12_declaring_drafts(scope: "ResolutionScope") -> frozenset[int]:
     """The drafts declaring C12: a column act on a type's records table whose
-    per-type clauses (`_check_c12_type`) fail after the operation.
+    per-type clauses (`check_c12_type`) fail after the operation.
 
     Args:
         scope: The operation's resolution scope.
@@ -91,14 +91,14 @@ def c12_declaring_drafts(scope: "ResolutionScope") -> frozenset[int]:
     types = sidecar.types()
     lifecycles = sidecar.lifecycles()
     tables = written_specs(scope)
-    records = _records_by_kind(tables)
+    records = records_by_kind(tables)
     declaring: set[int] = set()
     for name, type_entry in types.items():
         spec = records.get(name)
         if spec is None or spec.name not in drifted:
             continue
         messages: list[str] = []
-        _check_c12_type(type_entry, types, lifecycles, tables, records, messages)
+        check_c12_type(type_entry, types, lifecycles, tables, records, messages)
         if messages:
             declaring |= column_act_drafts(scope, spec.name, None)
     return frozenset(declaring)

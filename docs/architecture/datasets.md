@@ -143,7 +143,10 @@ substitutes to the path as given — never absolutized. Behavior cases:
   manifest-named config YAMLs at the archive root, and every config-relative
   file those configs name (file supplements, `readme_overlay`) at its
   config-relative path. All member paths relative; no wrapper directory; no
-  `exports/`, no demo-glue files.
+  `exports/`, no demo-glue files. Each archive path is one member: a file
+  several configs name (security-logs' `dimensional.yaml` and `base.yaml`
+  share `README-evaluate.md`) is packed once, and two different files at one
+  path refuse the build, so extraction order never decides a member's bytes.
 - Format: gzip-compressed tar. One archive per dataset per release; the
   manifest URL pins the exact asset.
 - The builder produces regular-file members only; `get` additionally accepts
@@ -209,7 +212,11 @@ stderr, exit 1. It never talks to the network.
   extracted pack, so every file it names travels with it.
 
 Publishing a dataset is: author configs in `docs/examples/<name>/` → run the
-pack builder → upload the archive to the release → commit the manifest entry.
+pack builder → upload the archive to the release → commit the manifest entry
+→ update README.md's catalog block (between `<!-- datasets:begin -->` and
+`<!-- datasets:end -->`) to the manifest's rendering, which
+`tests/datasets/test_readme_catalog.py` checks and prints when they differ, so
+README never lists a pack the catalog does not ship, or misses one it does.
 Uploading and tagging are manual/`gh`-driven; the order is enforced by the
 `Datasets` CI workflow (`.github/workflows/datasets.yml`), which on every PR
 and weekly runs the real `datasets get` against every manifest entry and then

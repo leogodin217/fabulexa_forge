@@ -29,7 +29,7 @@ from fabulexa_forge.corrupters.impact.touched import (
     identity_keys,
     naming_rows,
 )
-from fabulexa_forge.reader.conformance import _reference_groups
+from fabulexa_forge.reader.conformance import reference_groups
 from fabulexa_forge.reader.records_columns import PROP_PREFIX
 
 if TYPE_CHECKING:
@@ -131,7 +131,7 @@ def c7_clauses(working: "WorkingTable") -> tuple[RowClause, ...]:
                 reads=(),
             )
         )
-    for group in _reference_groups(spec):
+    for group in reference_groups(spec):
         present = [column for column in group if column in names]
         if len(present) >= 2:
             clauses.append(null_group_clause(present))

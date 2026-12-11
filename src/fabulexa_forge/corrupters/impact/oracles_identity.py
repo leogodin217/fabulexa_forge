@@ -29,9 +29,9 @@ from fabulexa_forge.corrupters.impact.oracles_rows import (
 )
 from fabulexa_forge.corrupters.impact.touched import act_images, written_specs
 from fabulexa_forge.reader.conformance import (
-    _PS_ENGINE_ORIGIN,
-    _PS_LISTED_FORM,
-    _records_by_kind,
+    PS_ENGINE_ORIGIN,
+    PS_LISTED_FORM,
+    records_by_kind,
 )
 from fabulexa_forge.reader.records_columns import PROP_PREFIX
 
@@ -95,7 +95,7 @@ def origin_clause(type_entry: "TypeEntry", links: "Sequence[str]") -> RowClause:
     terms = [f"{origin} IS NULL OR NOT list_contains(?::VARCHAR[], {origin})"]
     params: list[object] = [list(type_entry.origins)]
     for entry in _origins(type_entry):
-        numbered = "NOT NULL" if entry.form == _PS_LISTED_FORM else "NULL"
+        numbered = "NOT NULL" if entry.form == PS_LISTED_FORM else "NULL"
         own = PROP_PREFIX + entry.link if entry.link is not None else None
         reasons = [f"{number} IS {numbered}"] + [
             f"{quoted(link)} IS {'NULL' if link == own else 'NOT NULL'}"
@@ -116,7 +116,7 @@ def _engine_origin_clause() -> RowClause:
     return RowClause(
         columns=("origin",),
         failing_sql=f"{quoted('origin')} IS DISTINCT FROM ?",
-        params=(_PS_ENGINE_ORIGIN,),
+        params=(PS_ENGINE_ORIGIN,),
         reads=(),
     )
 
@@ -206,7 +206,7 @@ def c19_declaring_drafts(scope: "ResolutionScope") -> frozenset[int]:
     types = scope.sidecar.types()
     engine_kinds = scope.sidecar.engine_kinds()
     declaring: set[int] = set()
-    for kind, spec in _records_by_kind(written_specs(scope)).items():
+    for kind, spec in records_by_kind(written_specs(scope)).items():
         if kind in types:
             type_entry = types[kind]
             links = _links(spec, _origins(type_entry))

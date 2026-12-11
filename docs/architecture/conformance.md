@@ -33,9 +33,30 @@ open_emit(emit_dir) ─► Emit ─► validate(emit) ─► ConformanceReport (
 
 | Module | Owns |
 |---|---|
-| [`conformance.py`](../../src/fabulexa_forge/reader/conformance.py) | `validate`, `run_check`, `CheckResult`, `ConformanceReport`, the nineteen checks, the pinned spec (PS) column lists, the `to_csv_text` codec, identifier quoting |
+| [`conformance.py`](../../src/fabulexa_forge/reader/conformance.py) | `validate`, `run_check`, `CheckResult`, `ConformanceReport`, the nineteen checks, the pinned spec (PS) column lists, the `to_csv_text` codec, identifier quoting; and the **shared rule surface** (§ The rule surface the corrupter shares) |
 | [`_schema.py`](../../src/fabulexa_forge/reader/_schema.py) | Loads the vendored JSON Schema from package data (the C1 input); reads only the vendored `contract/`, no other tree |
 | [`cli.py`](../../src/fabulexa_forge/cli.py) | `fabulexa-forge validate` — the thin verb over `open_emit` → `validate` → report → exit code |
+
+### The rule surface the corrupter shares
+
+The corrupter's impact oracles ([`corrupters.md`](corrupters.md) § The impact model)
+declare the checks a defect breaks by evaluating each check's predicate exactly as
+`validate` does, so they read the clauses and contract names from here rather than
+keep a second copy that could drift. That set is public and is this module's surface,
+not its internals; renaming one is a change to both consumers:
+
+- the clause functions `check_c3_column` and `check_c12_type`, and the helpers
+  `records_by_kind`, `normalize_type`, `reference_groups` and `run_sql`;
+- the pinned contract names the oracles key on: `PS_RUN_PREFIX`,
+  `PS_LIFECYCLE_COLUMNS`, `PS_PARENT_LINK`, `PS_ROLE_COLLECTIONS`,
+  `PS_ROLE_LIFECYCLE_COLUMN`, `PS_ROLE_RUN_COLUMN`, `PS_LIFECYCLE_ENGINE_KINDS`,
+  `PS_ENGINE_LIFECYCLE_COLUMN`, `PS_ENGINE_RUN_COLUMN`, `PS_ENGINE_SUBJECT_COLUMN`,
+  `PS_ENGINE_SUBJECT_KIND_COLUMN`, `PS_LISTED_FORM`, `PS_ENGINE_ORIGIN`;
+- `ROUND_TRIPPABLE_TYPES`, the declared types C6 round-trips (the corrupter's
+  type-shape rules read it too).
+
+Every other name in the module stays private: a new oracle that needs one makes it
+public here and lists it above.
 
 ## Boundary
 
