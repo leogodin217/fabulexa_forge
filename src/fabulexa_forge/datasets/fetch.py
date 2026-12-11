@@ -125,10 +125,22 @@ def get_dataset(
 
 
 def _resolve_entry(manifest: "DatasetManifest", name: str) -> "DatasetEntry":
-    """Look up a dataset entry by name, or raise DatasetError naming valid names."""
+    """Look up a dataset entry by name.
+
+    Raises:
+        DatasetError: The name is not in the catalog. On a populated catalog the
+            message names the valid names. On an empty catalog that declares
+            `empty_reason`, the message is
+            "unknown dataset '<name>': no datasets are published; <empty_reason>".
+    """
     for entry in manifest.datasets:
         if entry.name == name:
             return entry
+    if manifest.empty_reason is not None:
+        raise DatasetError(
+            f"unknown dataset {name!r}: no datasets are published; "
+            f"{manifest.empty_reason}"
+        )
     valid = ", ".join(entry.name for entry in manifest.datasets)
     raise DatasetError(f"unknown dataset {name!r}; valid names: {valid}")
 

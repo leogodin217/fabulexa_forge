@@ -93,10 +93,13 @@ The structural parse has a **floor**: the keys without which a frozen descriptor
 cannot be constructed must be present and correctly typed — the required,
 non-defaulted fields of `TableSpec` (`name`, `category`, `columns`, `rows`),
 `ColumnSpec` (`name`, `type`), and `BranchEntry` (`fork_path`, `parent`,
-`slice_at`). Present-but-schema-invalid sits *above* the floor and opens (so C1
-diagnoses it); below the floor raises before conformance runs. `parent` is the one
-floor field whose value may be `null` — a root branch carries the key with value
-`null` (→ `None`); an *absent* `parent` key is below the floor and raises. The floor
+`forked_at`, `slice_at`). Present-but-schema-invalid sits *above* the floor and opens
+(so C1 diagnoses it); below the floor raises before conformance runs. `parent` and
+`forked_at` are the two floor fields whose value may be `null` — a root branch
+carries both keys with value `null` (→ `None`); an *absent* `parent` or `forked_at`
+key is below the floor and raises, so an absent start is never mistaken for a root
+branch's null. Whether a null `forked_at` pairs with a null `parent`, and whether
+`forked_at` exceeds `slice_at`, is C8's, not the floor's. The floor
 does not enforce schema patterns, enums, `const`, `minItems`, or conditional-required
 rules — those are C1's job. In particular the category↔`record_kind`/`property`
 correspondence is conditional-required, so the floor populates those fields by
@@ -115,7 +118,8 @@ the floor raises `SidecarStructureError` naming the registry, entry and member.
 Everything above it — names matching the author pattern, enum membership,
 conditional members, cross-registry consistency — is C1's and C12's. An optional
 registry member that is present but mis-typed (an origin entry's `name`, `parent`,
-`link`, `step` or `copies`; a queue's `shared_by`; a state's `deactivates_record`;
+`link`, `step` or `copies`; a queue's `shared_by` that is not a list of strings; a
+capacity's `open_when` that is not an object; a state's `deactivates_record`;
 any `description`) parses as absent, exactly as a column's optional attribute
 does. Enum-valued members — `role`, an origin's `form`, a capacity `form`,
 `discipline`, `on_full`, `engine_written` — are carried verbatim as strings: C1 must
@@ -137,11 +141,11 @@ learns what exists by reading the `Sidecar`:
 | What collection-struct property does a `membership__*` table project? | `TableSpec.property` |
 | Which membership table holds kind K's collection `p`? | `Sidecar.membership_table(K, p)` (raises `TableNotFoundError` when none); every collection K owns, in sidecar order: `Sidecar.membership_tables(K)` — the **membership locator**, selecting by the entry's `category`, `record_kind` and `property`, never by its name (a property name may itself contain `__`) |
 | Which fields of a membership table are references? | `membership_reference_fields(table)` — each `<f>` whose `member__<f>__kind` column carries `references_kinds` and whose `member__<f>__id` sibling is present, in column order |
-| Which branches, and where sliced? | `Sidecar.branches()` → `BranchEntry.{fork_path,parent,slice_at,replication}` |
+| Which branches, where each starts, and where sliced? | `Sidecar.branches()` → `BranchEntry.{fork_path,parent,forked_at,slice_at,replication}` (`forked_at` is the sim_time a branch forked from its parent, the instant it starts at; `None` on a root branch) |
 | Which kinds exist, and what is each? | `Sidecar.types()`, `Sidecar.engine_kinds()`, `Sidecar.lifecycles()` (§ The declared registries) |
 | Is kind K a dimension or a fact? | `Sidecar.role_of(K)` |
 | Wallclock anchor for `sim_time`? | `Sidecar.runtime()` (`None` when no `runtime:` block) |
-| Author label → minted record id? | `Sidecar.pinned_ids()` (`{kind: {label: id}}`; empty when absent) |
+| Author label → record id (an opaque digest fixed at run initialization)? | `Sidecar.pinned_ids()` (`{kind: {label: id}}`; empty when absent) |
 | Allowed values for a closed-domain property? | `Sidecar.enum_domains()` (`{kind: {prop: (opt,…)}}`; empty when absent) |
 | What is a column's point-in-time class? | `Sidecar.temporal_class(table, column)` — the single narrowing point; raises rather than infers (§ Per-column temporal semantics) |
 | What does a table, column, or declared value mean, in domain terms — and what is the run's narrative? | `Sidecar.documentation()` (§ The documentation view) |
@@ -281,6 +285,9 @@ The reader exposes each as a typed, frozen view, in name order:
 | Is kind K a dimension or a fact? | `Sidecar.role_of(K)` |
 | Which origin entry made a row? | `TypeEntry.origins[row.origin]` — the row's `origin` value is the key, opaque and never parsed |
 | In which order do a type's parent-link columns appear? | `OriginEntry.position` ascending — the key order of `origins` carries no meaning |
+| Which origin forms exist, and which carry a parent link? | `OriginEntry.form`, verbatim: `listed`, `generated`, `arrives`, `made_by`, `rate_per`. A `made_by` or a `rate_per` entry names its `parent` type and the `link` property it fills; `step` is `made_by`'s alone. A `rate_per` entry's `while` and `scale_by` are not parsed — nothing reads them |
+| Does a unit-capacity type share one queue across rows, and by what? | `CapacitySpec.queue` → `QueueSpec.shared_by`: a tuple of the properties the sharing rows have alike, in declared order; `None` when unshared |
+| Is a unit-capacity type gated (takes work only while a gating state is under way)? | `CapacitySpec.gated`: `True` exactly when the entry carries `open_when` as an object; its records table then carries `prop__capacity__open`. `open_when`'s members and `on_close` are not parsed |
 | Is this branch paired with a branch of another emit? | `BranchEntry.replication` |
 
 A **kind** is a key of `types` or of `engine_kinds`, and each kind has exactly one
@@ -845,7 +852,7 @@ the same compiles peaked between 5 % and 65 % higher.
 | 1. Locate | `emit_dir`, `run.duckdb`, or `base.json` missing | `EmitNotFoundError` |
 | 2. JSON parse | `base.json` is not valid JSON | `SidecarParseError` |
 | 3. Version gate | `base_format_version` is a present integer ≠ `SUPPORTED_BASE_FORMAT_VERSION` | `UnsupportedBaseFormatVersionError(found_version=…)` — no auto-upgrade |
-| 4. Structural floor | `base_format_version` absent or non-integer; or a required floor field absent/mis-typed (branches a non-empty list; tables a list; each table has `name`/`category`/`columns`/`rows`; each column object has `name`/`type`; each branch has `fork_path`/`parent`/`slice_at`, `parent` present and `str` or `null`); or a table's `category` is outside `{fixed, records, membership}`; or a registry (`types` / `lifecycles` / `engine_kinds`) is absent, not an object, or has an entry missing a floor member (§ Opening is light) | `SidecarStructureError` naming the table, branch, or registry entry and member |
+| 4. Structural floor | `base_format_version` absent or non-integer; or a required floor field absent/mis-typed (branches a non-empty list; tables a list; each table has `name`/`category`/`columns`/`rows`; each column object has `name`/`type`; each branch has `fork_path`/`parent`/`forked_at`/`slice_at`, `parent` present and `str` or `null`, `forked_at` present and an integer or `null`); or a table's `category` is outside `{fixed, records, membership}`; or a registry (`types` / `lifecycles` / `engine_kinds`) is absent, not an object, or has an entry missing a floor member (§ Opening is light) | `SidecarStructureError` naming the table, branch, or registry entry and member |
 | 5. Open DuckDB | an environment setting is refused (§ DuckDB resources) | `RuntimeEnvironmentError` |
 | | `run.duckdb` present but not a readable DuckDB database | `RunDatabaseError` |
 | else | all of the above pass | an open `Emit` |

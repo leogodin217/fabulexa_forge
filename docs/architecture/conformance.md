@@ -174,7 +174,7 @@ declare ([`corrupters.md`](corrupters.md) § The impact vocabulary).
 | C5 | structural | The records layout (§ C5 — the records layout), from the sidecar's column lists, classified through the reader's records-column taxonomy |
 | C6 | semantic | History-tracked property round-trip: for every `(fork_path, kind, record_id, property)` series, the latest pre-slice `history.value` decodes to the same value as the records cell at the same `(fork_path, record_id)` — text-compared via `to_csv_text(records cell)` when both are non-NULL; NULL against NULL passes (a never-supplied tracked property), NULL against non-NULL (either direction) fails. An any-kind reference compares `history.value` against `ref_kind__<n>` + `":"` + `prop__<n>` as text. "Latest pre-slice" = greatest `sim_time` `≤` `BranchEntry.slice_at` (sidecar-sourced, **not** `MAX(sim_time)`). A prop column outside `{BIGINT,DOUBLE,BOOLEAN,VARCHAR}` is not text-round-trippable → recorded in `skips` |
 | C7 | semantic | NULL all-or-none on column groups: `deactivated_at` NULL iff `active`; `(prop__<n>, ref_index__<n>)` together per fixed reference with a sibling; `(prop__<n>, ref_kind__<n>, ref_index__<n>)` together per any-kind reference; each membership reference pair `(member__f__kind, member__f__id)` together |
-| C8 | structural | Exactly one branch, and the single distinct `fork_path` across all tables equals that branch's; `parent` is **not** constrained |
+| C8 | structural | Exactly one branch, and the single distinct `fork_path` across all tables equals that branch's; `parent` is **not** constrained. Each branch's start pairs with its parent: `forked_at` is `null` exactly when `parent` is `null` (a root branch has no start, a non-root branch states one), and a non-null `forked_at` is at most `slice_at` (`forked_at == slice_at` passes). Both clauses read only `branches` |
 | C9 | semantic | Per pinned `(type, label, id)`: `records__<type>` exists (absence fails — a pin must resolve to a type's table); at most one row on the branch carries the id; a row that does has `created_sim_time ≤ slice_at`. A pinned id with zero rows conforms — a listed record the run never created |
 | C10 | semantic | Membership integrity: `left_sim_time IS NULL OR left_sim_time >= joined_sim_time`; each non-NULL member reference resolves to **some** row in `records__<member_kind>` on the same `fork_path`, by identity (regardless of `active`) |
 | C11 | semantic | `history_tracked` validity, **bidirectional**. Forward: every `(kind, property)` in `history` maps to a records table of that kind and a `prop__` column flagged `true` — a history kind with no records table fails. Converse: for each `records__<kind>` with at least one row, each round-trippable `prop__` column flagged `true` has at least one `history` row for `(kind, property)` — zero rows violates the unconditional creation seed ([`bundle.md`](bundle.md) § Column temporal classes); collection-struct properties emit membership tables, not `history` rows, and stay outside the converse. Iterates in sorted order for deterministic messages |
@@ -242,7 +242,11 @@ reads no data and never skips.
   origin's `parent` is a type, its link column references that parent, and the
   link's `prop__` and `ref_index__` columns carry `engine_written: parent_link`;
   the `capacity__` block (form `units`) or the `booking__` block (form `booking`)
-  is present with its `engine_written` values; `collections` equals, in order, the
+  is present with its `engine_written` values, and a gated `units` type (one whose
+  capacity carries `open_when`) carries `prop__capacity__open` with its
+  `engine_written` value, while an ungated type carries no such column. The clause
+  is presence and value, not position: C12 checks no engine column's place in the
+  schema, so a gated type's open column is held like every other capacity column; `collections` equals, in order, the
   collections the type's declarations imply (`roles__bound`, `roles__output` for a
   type with lifecycles; the capacity form's collections; `presence__claims` when a
   state of one of its lifecycles occupies), each membership entry carrying its

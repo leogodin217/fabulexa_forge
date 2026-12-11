@@ -164,6 +164,7 @@ on the fixtures (each line assumes a clean source and no earlier operation; your
 |---|---|---|
 | `prop__capacity__units` (tracked) | `mutate_cells` `scale` | C6 |
 | `prop__capacity__retiring` and the other never-NULL untracked engine-written columns | `null_cells` | `contract-only` (R8) |
+| `prop__capacity__open` (a gated type's never-NULL tracked BOOLEAN) | `null_cells` | the same contract-rule breakage (R8) as nulling `prop__capacity__retiring`, plus C6 because the column is tracked — the declaration `prop__capacity__allocated` gets |
 | `prop__capacity__queue` (tracked reference to `engine__queue`) | `dangle_reference` | C6, C17 |
 | `prop__capacity__queue` | `mispoint_reference` | C6 |
 | `records__engine__queue.prop__serves` (enum-domained) | `mutate_cells` `out_of_domain` | C16, plus C17 for each waiter whose non-NULL `elem__eligible` it governs |

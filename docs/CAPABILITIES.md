@@ -81,7 +81,9 @@ See [`architecture/reader.md`](architecture/reader.md) and
   resources.
 - ✓ **Sidecar parse + version-gate** — typed view of `base.json`; refuse any
   `base_format_version` the vendored contract does not define (no auto-upgrade).
-- ✓ **Typed accessors** — tables, columns, branches, `runtime` anchor, `pinned_ids`,
+- ✓ **Typed accessors** — tables, columns, branches (each with its start,
+  `forked_at`: the instant it forked from its parent, `None` on a root branch — a
+  floor field like `parent`), `runtime` anchor, `pinned_ids`,
   `enum_domains`, per-column `references`, and the per-column temporal pair
   (`history_tracked` + the `Sidecar.temporal_class` narrowing accessor — verbatim
   carry, never inferred) — all read from the sidecar, never hard-coded.
@@ -89,7 +91,10 @@ See [`architecture/reader.md`](architecture/reader.md) and
   C14), reimplemented independently of the producer (`fabulexa-forge validate
   <emit_dir>`), every one exhaustive: the registry-consistency check (C12), reference
   resolution (C17), lifecycle state (C18), origin and links (C19), and join order
-  (C20) among them. The producer's reference conformance checker is a reference to
+  (C20) among them. C8 holds each branch's start against its parent and its slice
+  (`forked_at` null exactly on a root branch, never past `slice_at`); C12 holds
+  `prop__capacity__open` exactly on a gated unit-capacity type, by presence and
+  value; C19 keys a `rate_per` origin's numbers per parent link. The producer's reference conformance checker is a reference to
   read, never a dependency. See [`architecture/conformance.md`](architecture/conformance.md).
 - ✓ **Records-column taxonomy** — `records_column_role` classifies every
   records-category column by name family (`identity` / `presentation` / `lifecycle` /
@@ -99,7 +104,9 @@ See [`architecture/reader.md`](architecture/reader.md) and
   `ref_index_sibling` owns the `prop__<name>` ↔ `ref_index__<name>` pairing rule.
 - ✓ **Declared registries** — `Sidecar.types()`, `Sidecar.lifecycles()` and
   `Sidecar.engine_kinds()` expose the sidecar's three registries as typed, verbatim,
-  slice-stable views (a type's role, origins, lifecycles, collections and capacity; a
+  slice-stable views (a type's role, origins — `rate_per` among the forms, carrying
+  its parent and link like `made_by` — lifecycles, collections and capacity, a gated
+  type's `CapacitySpec.gated` and a shared queue's `QueueSpec.shared_by` tuple; a
   lifecycle's states and subject; an engine kind's role and collections), checked at
   the structural floor. `Sidecar.role_of(kind)` is the one narrowing point for a
   kind's warehouse role (`dimension` / `fact`) — read, never inferred. `ColumnSpec` /
@@ -447,7 +454,9 @@ Each mode reads the same emit and writes a different target shape.
   asks taking about 1–15 s, tier-1 `snapshot` under 3 s and `events` / `seek` under
   30 s. See [`architecture/playback.md`](architecture/playback.md); loom's view of
   the surface, with every figure, is
-  [`migrations/loom-base-format-15.md`](migrations/loom-base-format-15.md).
+  [`migrations/loom-base-format-15.md`](migrations/loom-base-format-15.md), with
+  what base format 19 adds in
+  [`migrations/loom-base-format-19.md`](migrations/loom-base-format-19.md).
   *Teaches: CDC replay, point-in-time reconstruction, feeding a live consumer
   from a finished run at its own cadence, reading a corrupted feed.*
 - ✓ **Timestamp rebasing** *(Stage 2)* — map `sim_time` (ns offset) to wallclock
@@ -798,10 +807,11 @@ it breaks. See [`architecture/corrupters.md`](architecture/corrupters.md).
   example commands. A hygiene test pins every entry's `base_format_version` to
   `SUPPORTED_BASE_FORMAT_VERSION`, so an install can only list datasets its own
   reader opens. Packs are built by a deterministic repo-side builder
-  (`tools/build_dataset_pack.py`). The shipped catalog lists three packs:
-  `saas-billing` (a dimensional billing warehouse), `nhs` (dimensional, source,
-  base and stream configs over an acute hospital trust) and `security-logs` (a
-  SIEM corpus in two tiers — the unlabeled hunt and the labeled evaluation). See
+  (`tools/build_dataset_pack.py`). The shipped catalog is empty: no pack is
+  published yet for base format 19, and the next dataset release carries one. It
+  declares an `empty_reason` that `list` shows and `get <name>` names in its error
+  (exit 1); the `datasets-v11` release holds the base format 15 packs, for forge
+  commits before the re-vendor (tag `base-format-15`). See
   [`architecture/datasets.md`](architecture/datasets.md).
 
 ## CLI

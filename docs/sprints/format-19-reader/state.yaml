@@ -2,7 +2,7 @@ sprint: format-19-reader
 parent_branch: revendor-19
 baseline_sha: 639c6e9042a93b3e1ef585cb2c95089d0d0910c8
 started: 2026-12-10
-current_phase: 3
+current_phase: done
 capabilities:
   - reader: [version gate at the vendored contract, BranchEntry.forked_at (floor), QueueSpec.shared_by tuple, CapacitySpec.gated]
   - conformance: [C8 forked_at clauses, C12 prop__capacity__open by presence]
@@ -77,7 +77,7 @@ phases:
           - "tests/playback/test_capacity_and_origin_columns.py"
           - "tests/corrupters/test_capacity_and_origin_targets.py"
   3:
-    status: pending
+    status: complete
     name: "Docs and datasets"
     demo: "docs/sprints/format-19-reader/demos/phase_3_datasets_and_docs.py"
     gate: "uv run pytest tests/datasets tests/test_cli_datasets.py tests/test_contract_vendored.py tests/test_version_literal_hygiene.py"

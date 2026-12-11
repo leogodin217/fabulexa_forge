@@ -6,6 +6,8 @@ Covers:
 - Bare `datasets` / unknown sub-verb: argparse usage error, exit 2
 - `datasets --help` / `-h`: usage on stdout, exit 0
 - `datasets get nope`: unknown-name DatasetError to stderr, exit 1
+- `datasets get nhs` against the empty shipped manifest: the empty_reason on
+  stderr, exit 1
 - `datasets get <name>` success path (manifest + transport monkeypatched)
 - `datasets get` DatasetError mapping (a mismatched sha256)
 """
@@ -147,6 +149,21 @@ def test_datasets_get_unknown_name_names_it_and_valid_names_exit_one(
     captured = capsys.readouterr()
     assert exit_code == 1
     assert "nope" in captured.err
+    assert captured.out == ""
+
+
+def test_datasets_get_on_shipped_catalog_prints_empty_reason_exit_one(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """`datasets get nhs` against the empty shipped catalog prints the
+    catalog's declared empty_reason to stderr and exits 1, empty stdout."""
+    reason = load_manifest().empty_reason
+    assert reason is not None
+    exit_code = main(["datasets", "get", "nhs"])
+    captured = capsys.readouterr()
+    assert exit_code == 1
+    assert "'nhs'" in captured.err
+    assert reason in captured.err
     assert captured.out == ""
 
 

@@ -70,6 +70,11 @@ layouts. Loading is offline and deterministic.
   opens. A contract-version bump turns stale entries into a red hygiene test
   at bump time, naming each stale entry — never into a runtime surprise for an
   installed user.
+- An empty catalog may declare an **`empty_reason`** (valid only when `datasets`
+  is empty): one line saying why nothing is listed. The shipped catalog is empty
+  today: no pack is published yet for the supported base format — the next
+  dataset release carries one — and the `datasets-v11` release holds the base
+  format 15 packs, for forge commits before the re-vendor (tag `base-format-15`).
 
 ### `datasets list`
 
@@ -81,8 +86,9 @@ not a derivation), description. `--format json` renders the manifest itself as
 a byte-stable document: the model's field set verbatim, raw values
 (`size_bytes` as the integer), entries in authored order, keys sorted,
 separators `(",", ":")`, no trailing newline. An empty catalog is not an
-error: text renders a clear no-datasets line, JSON renders the model document
-verbatim (`{"datasets":[]}`), exit 0 either way. Renderer:
+error: text renders a clear no-datasets line followed by the declared
+`empty_reason`, JSON renders the model document verbatim
+(`{"datasets":[],"empty_reason":"..."}`), exit 0 either way. Renderer:
 [`render_dataset_listing`](../../src/fabulexa_forge/datasets/manifest.py);
 cases in [`tests/datasets/test_manifest.py`](../../tests/datasets/test_manifest.py).
 
@@ -96,7 +102,10 @@ directory (`--force` removal happens here, only after all verification passes)
 is never touched before the downloaded archive fully verifies** — every
 pre-extraction failure (unknown name, occupied target, download failure, size
 or digest mismatch, unsafe member) leaves it exactly as found, reported as
-`DatasetError` to stderr, exit 1. The temporary archive never survives `get`:
+`DatasetError` to stderr, exit 1. An unknown name on a populated catalog names
+the valid names; on an empty catalog that declares `empty_reason`, the message
+names the reason instead (`unknown dataset 'nhs': no datasets are published;
+<empty_reason>`). The temporary archive never survives `get`:
 deleted on success and on every failure path alike. The default target is
 `./<name>`; `--dir DIR` overrides it, and `{dir}` in the printed commands
 substitutes to the path as given — never absolutized. Behavior cases:
