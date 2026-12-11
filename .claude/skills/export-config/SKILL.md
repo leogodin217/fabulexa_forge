@@ -1124,10 +1124,24 @@ render: check each table once against the atlas's intent — every fact's row is
 unit the atlas names, every dim's row is one record (not one version of one), every
 FK names its target key, and any `readme_overlay` describes what this config builds.
 The export checks only the overlay's `## table:` slot names, not the tables and
-columns its prose and SQL cite, so check those yourself: list every
-`dim_*` / `fact_*` / `bridge_*` token and every `table.column` token in the overlay
-and look each up in `duckdb_columns()` of the export (and run each derivation's
-numbers there before you write them).
+columns its prose and SQL cite. `tools/qa/readme_sql.py` checks the SQL and the
+`table.column` names on the export:
+
+```bash
+uv run python tools/qa/readme_sql.py --dataset <out>.duckdb \
+    --readme <overlay>.md --readme <out>-<mode>-readme.md
+```
+
+Every fenced ```sql block runs on a UTC cursor and fails when it raises; a block
+whose first non-blank line is exactly `-- expect: no rows` also fails when it
+returns a row, so write a lesson's invariant that way ("no ward is ever over its
+beds" as the query for the over-full instants) and the text that teaches it is
+the check that holds it. Every backticked `table.column` token of the prose whose
+table is in the export must name one of its columns; a token on a table the
+export lacks (a sidecar column) is not checked. Ship at exit 0 (1 is a finding,
+3 an unreadable input). Bare `dim_*` / `fact_*` / `bridge_*` names are not
+checked: look each up in `duckdb_columns()` of the export, and run each
+derivation's numbers there before you write them.
 
 **The README repeats the emit's scenario narrative** (`scenario_description`)
 after the overlay's `## overview`, and the manifest mirrors it. When that narrative

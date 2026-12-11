@@ -870,6 +870,19 @@ run caught that a phase gate missed.
     catalog but the § Status row still says three packs are published; it is a
     mechanical doc fix in a doc this sprint touches.
 
+14. **Composite conformance on a published emit runs `tools/check_published_conformance.py`,
+    not `check_base_conformance.py` (made during phase 1).** The step-2 command (from SCOPE
+    § 7) named `check_base_conformance.py`, which checks composite's internal mechanism emit
+    and requires a `firings` table; on the published nhs bundle it failed with "base.json
+    missing required table 'firings'". The vendored contract names
+    `check_published_conformance.py` as the reference checker for a published emit
+    (`contract/base-format.md` § Status) and forbids `firings` in one. Options: (a) the
+    published checker; (b) escalate and wait; (c) skip composite's check and rely on
+    `validate`. (b) waits on a question the contract already answers; (c) drops the
+    independent check the spec asked for. nhs was not rebuilt; both runs are in its
+    README.txt and `facts/break-list.md`. What would change it: composite stating that
+    the mechanism checker is meant to accept published emits.
+
 ## What Doesn't Change
 
 - `src/` (unless the findings rule makes a mechanical fix), `contract/`, and

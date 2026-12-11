@@ -2,7 +2,7 @@ sprint: format-19-examples
 parent_branch: revendor-19
 baseline_sha: 41582d687b199c35848610877165b21d963780f3
 started: 2026-12-11
-current_phase: 1
+current_phase: 2
 capabilities:
   - qa-tooling: [tools/qa/emit_facts.py (an emit's facts through the reader), tools/qa/readme_sql.py (README SQL blocks, expect-no-rows assertions, table.column tokens on an export), their synthetic suites and killed mutants]
   - real-emits: [nine emits built once at 4a284c048 from the freeze worktree, conformance + validate + facts pages, the pre-rewrite matrix as break list]
@@ -19,7 +19,7 @@ gates:
     - "uv run pytest tests/qa tests/recipes tests/test_version_literal_hygiene.py"
 phases:
   1:
-    status: pending
+    status: complete
     name: "The checks, then the emits"
     demo: "docs/sprints/format-19-examples/demos/phase_1_emits_and_checks.py"
     gate: "uv run pytest tests/qa tests/test_version_literal_hygiene.py"
