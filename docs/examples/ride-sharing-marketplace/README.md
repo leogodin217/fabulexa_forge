@@ -1,11 +1,12 @@
 # ride-sharing-marketplace — thirty days of a two-sided market
 
-Three city zones, thirty days from 2026-01-09: 2,369 riders request 6,786
-trips and 2,162 drivers log on to carry them, and 6,233 matches tie one rider
-to one driver for one trip. Nothing about wait, match success or surge is
-written into the data: each emerges from the moment-to-moment balance of
-riders seeking and drivers free in each zone, which the zones publish as two
-pressure signals.
+Three city zones, thirty days from 2026-01-09: each zone makes its own
+riders and drivers, 2,421 riders request 7,045 trips and 2,073 drivers log on
+to carry them, and 6,520 matches tie one rider to one driver for one trip.
+Nothing about wait, match success or surge is written into the data: each
+emerges from the moment-to-moment balance of riders seeking and drivers free
+in each zone, which the zones publish as two pressure signals and answer
+with two pulls on their own signups and log-ons.
 
 Six configs read the same emit. The warehouse (`dimensional.yaml`) holds the
 matches and every timeline that explains them; the app database
@@ -27,7 +28,7 @@ commands at any ride-sharing-marketplace emit.
 
 | Config | Shape | What it teaches |
 |---|---|---|
-| `dimensional.yaml` | The analytics star: `dim_rider`, `dim_driver`, `dim_zone`, `dim_date`, `fact_match`, the two journeys (`fact_rider_journey`, `fact_driver_journey`), the two surge signals (`fact_zone_demand_pressure`, `fact_zone_supply_pressure`) and `fact_rider_loyalty` | Wait and match success by zone and hour, surge, supply deserts, loyalty churn |
+| `dimensional.yaml` | The analytics star: `dim_rider`, `dim_driver`, `dim_zone` (with each zone's shares), `dim_date`, `fact_match`, the two journeys (`fact_rider_journey`, `fact_driver_journey`), the two surge signals (`fact_zone_demand_pressure`, `fact_zone_supply_pressure`), the surge's two pulls (`fact_zone_rider_pull`, `fact_zone_driver_pull`) and `fact_rider_loyalty` | Wait and match success by zone and hour, surge and its response, supply deserts, loyalty churn |
 | `source.yaml` | The platform's app database: `riders`, `drivers`, `zones`, `matches` and the `versions` audit log | The state tables hold only the horizon; every timeline is in the audit log |
 | `base.yaml` | The answer key: one table per kind, every column, the same ids as `source.yaml` (`riders`, `drivers`, `zones`, `matches`, and the empty `engine__decision`) | Checking a student's answer row by row |
 | `stream.yaml` | The live feed: `marketplace.rider`, `marketplace.driver`, `marketplace.zone` and `marketplace.match` | The app database going live, in the same words |
@@ -84,13 +85,13 @@ join dim_zone on dim_zone.zone_id = dim_rider.pickup_zone_id
 where step = 'requesting'
 group by zone_name
 order by zone_name;
--- Downtown  2,881 requests, 2,814 matched (97.7%), 0.5 min mean wait
--- Midtown   2,370 requests, 2,133 matched (90.0%), 0.7 min
--- Riverside 1,535 requests, 1,286 matched (83.8%), 1.0 min
+-- Downtown  3,003 requests, 2,868 matched (95.5%), 0.6 min mean wait
+-- Midtown   2,436 requests, 2,260 matched (92.8%), 0.7 min
+-- Riverside 1,606 requests, 1,392 matched (86.7%), 1.0 min
 ```
 
-Riverside is the supply desert: it has the fewest drivers based in it (570
-of 2,162, by `dim_driver.base_zone_id`), and each trip moves its driver on to
+Riverside is the supply desert: it has the fewest drivers based in it (554
+of 2,073, by `dim_driver.base_zone_id`), and each trip moves its driver on to
 the rider's drop-off zone. By hour of day the same query, grouped on
 `hour(entered_at)` instead of the zone, shows the rush:
 
@@ -108,16 +109,17 @@ from (select rider_id, state as step, entered_at,
 where step = 'requesting'
 group by 1
 order by 1;
--- the evening peak is the busiest: 17:00 392 requests, 18:00 482,
--- 19:00 444, 20:00 480 (each 91 to 96% matched); the small hours match
--- least: 05:00 209 requests, 83.7% matched, 1.1 min mean wait
+-- the evening peak is the busiest: 17:00 439 requests, 18:00 432,
+-- 19:00 484, 20:00 471 (each 94 to 96% matched); the small hours match
+-- least: 04:00 196 requests, 83.7% matched, 1.0 min mean wait
 ```
 
-`fact_match` is the same 6,233 matches from the other side: one row per
+`fact_match` is the same 6,520 matches from the other side: one row per
 match, with `fact_match.rider_id`, `fact_match.driver_id`,
 `fact_match.pickup_zone_id`, `fact_match.matched_at` and
-`fact_match.released_at`. The 553 requests that never matched are 552 riders
-who gave up (`waiting` then `penalty`) and one still waiting at the horizon.
+`fact_match.released_at`. The 525 requests that never matched are the 525
+abandoned requests (`waiting` then `penalty`); none is still waiting at the
+horizon.
 
 ## Lesson two: surge, from the two pressures
 
@@ -145,16 +147,80 @@ where fact_zone_demand_pressure.entered_at < coalesce(fact_zone_supply_pressure.
   and cast(demand_pressure as double) > cast(supply_pressure as double)
 group by zone_name
 order by zone_name;
--- Downtown 18 intervals, 18.0 surge hours, peak 2.0
--- Midtown 51, 54.0 hours, peak 2.5
--- Riverside 67, 72.0 hours, peak 2.5
+-- Downtown 31 intervals, 33.0 surge hours, peak 2.5
+-- Midtown 54, 59.0 hours, peak 2.5
+-- Riverside 62, 68.0 hours, peak 2.0
 ```
 
 The zone that surges most is the zone that matches least: Riverside's riders
-outrun its drivers four times as long as Downtown's. Read the surge against
-`fact_driver_journey` (drivers `repositioning` home) and
-`fact_rider_loyalty` (a bad outcome drops a rider's band a tier before the
-rider lapses) for where the deserts come from and what they cost.
+outrun its drivers about twice as long as Downtown's.
+
+The market answers. Each zone makes its own riders and drivers at its share
+of the city's rates (`dim_zone.rider_share`, `dim_zone.driver_share`), and
+surge scales both: `fact_zone_rider_pull.rider_pull` drops below 1.0 to damp
+a surging zone's signups and `fact_zone_driver_pull.driver_pull` rises above
+1.0 to pull drivers in. The two pulls move together, so the hours a zone's
+driver pull is lifted are the hours its rider pull is damped. Set the shares
+each zone made against the shares it was given:
+
+```sql
+-- on the dimensional.yaml export
+select zone_name,
+       rider_share,
+       round(riders / sum(riders) over (), 3) as rider_share_made,
+       driver_share,
+       round(drivers / sum(drivers) over (), 3) as driver_share_made,
+       pulled_hours
+from dim_zone
+join (select pickup_zone_id as zone_id, count(*) as riders from dim_rider group by 1) using (zone_id)
+join (select base_zone_id as zone_id, count(*) as drivers from dim_driver group by 1) using (zone_id)
+join (select zone_id,
+             round(sum(epoch(coalesce(exited_at, timestamp '2026-02-08') - entered_at))
+                   filter (where cast(driver_pull as double) > 1) / 3600, 1) as pulled_hours
+      from fact_zone_driver_pull
+      group by 1) using (zone_id)
+order by zone_name;
+-- Downtown  0.4 riders 0.418, 0.4 drivers 0.378, pulled 50.0 hours
+-- Midtown   0.35 riders 0.345, 0.35 drivers 0.355, pulled 112.0 hours
+-- Riverside 0.25 riders 0.238, 0.25 drivers 0.267, pulled 152.0 hours
+```
+
+Riverside, pulled longest, made fewer riders and more drivers than its
+share; Downtown, pulled least, the reverse. Read the surge against
+`fact_driver_journey` (drivers `repositioning` home) for where the deserts
+come from.
+
+## Lesson three: who rides again?
+
+Every request that resolves ends in `idle`, whatever its outcome (one is
+still in flight at the horizon): a completed ride goes
+through `tally` (the band may climb a tier), a bad outcome through
+`penalty` (the band drops a tier). From `idle` the rider rides again (a new
+`requesting` row) or stays idle, and the band it holds keys the chance.
+An idle row still open at the horizon is a rider that has not come back:
+
+```sql
+-- on the dimensional.yaml export
+select fact_rider_loyalty.loyalty_band,
+       count(*) as idles,
+       count(fact_rider_journey.exited_at) as rode_again,
+       round(100.0 * count(fact_rider_journey.exited_at) / count(*), 1) as rode_again_pct
+from fact_rider_journey
+join fact_rider_loyalty
+  on fact_rider_loyalty.rider_id = fact_rider_journey.rider_id
+ and fact_rider_journey.entered_at >= fact_rider_loyalty.entered_at
+ and (fact_rider_loyalty.exited_at is null
+      or fact_rider_journey.entered_at < fact_rider_loyalty.exited_at)
+where fact_rider_journey.state = 'idle'
+group by 1
+order by 1;
+-- gold 1,100 idles, 999 rode again (90.8%); new 4,213, 2,305 (54.7%);
+-- silver 1,731, 1,320 (76.3%)
+```
+
+A bad outcome costs twice: the ride, and a tier of the band that brings the
+rider back. No rider is ever deactivated; a rider who stops riding simply
+stays `idle`.
 
 ## The traps
 
@@ -177,7 +243,7 @@ from (select state,
 where next_state = 'penalty'
 group by state
 order by bad_outcomes desc;
--- enroute 1,918 (declined), waiting 552 (abandoned), arrived 417 (no-show)
+-- enroute 1,954 (declined), waiting 525 (abandoned), arrived 465 (no-show)
 ```
 
 **The status column hides the wait.** In the app database `riders.status` is
@@ -192,7 +258,7 @@ select count(*) filter (where json_extract_string(changes, '$.status[1]') = 'wai
        count(*) filter (where json_extract_string(changes, '$.journey_state[1]') = 'requesting') as requests
 from versions
 where item_type = 'rider';
--- 0 status changes to waiting; 813 journey steps into waiting; 6,786 requests
+-- 0 status changes to waiting; 805 journey steps into waiting; 7,045 requests
 ```
 
 The live feed is the same: `marketplace.rider` carries the status and not the
@@ -200,11 +266,11 @@ journey, so the feed shows when a request resolved but not when it began.
 
 ## The corrupted extract
 
-`corrupt.yaml` writes a corrupted emit and `defects.json`, its answer key: 456
+`corrupt.yaml` writes a corrupted emit and `defects.json`, its answer key: 585
 defects in three families. Export the corrupted emit with any config; the
 queries below run on both exports and the comments give both answers.
 
-**Missing payment cards, not at random.** 94 riders lose their card, drawn
+**Missing payment cards, not at random.** 96 riders lose their card, drawn
 with a rider still in the `new` band weighted four times one in silver or
 gold, the cohort not yet onboarded:
 
@@ -219,30 +285,30 @@ where exited_at is null
 group by loyalty_band
 order by riders desc;
 -- clean: no rider without a card
--- corrupted: new 91 of 1,915, silver 3 of 355, gold 0 of 99
+-- corrupted: new 90 of 1,908, silver 5 of 411, gold 1 of 102
 ```
 
-118 riders lose their `dim_rider.app_user_agent`, uniformly.
+121 riders lose their `dim_rider.app_user_agent`, uniformly.
 
-**Double-recorded matches.** 12 matches are written twice. Every reference
+**Double-recorded matches.** 13 matches are written twice. Every reference
 `fact_match` resolves joins on the doubled id, so each shows as 32 rows:
 
 ```sql
 -- on the dimensional.yaml export
 select count(*) as match_rows, count(distinct match_id) as matches
 from fact_match;
--- clean: 6,233 rows, 6,233 matches; corrupted: 6,605 rows, 6,233 matches
+-- clean: 6,520 rows, 6,520 matches; corrupted: 6,923 rows, 6,520 matches
 ```
 
-**A telemetry outage.** Every rider journey step written in two evening
-windows (2026-01-30 17:01 to 18:30, 2026-02-01 18:59 to 20:58) is lost: 232
-steps. `fact_rider_journey` has 35,375 rows instead of 35,607, and on those
-two days `fact_rider_journey.entered_date_key` counts 1,068 and 927 steps
-instead of 1,190 and 1,037.
+**A telemetry outage.** Every rider journey step written in two windows
+(2026-01-30 18:41 to 20:38, the evening peak; 2026-02-01 13:19 to 15:19) is
+lost: 355 steps. `fact_rider_journey` has 36,768 rows instead of 37,123, and
+on those two days `fact_rider_journey.entered_date_key` counts 1,079 and
+1,214 steps instead of 1,314 and 1,334.
 
 `defects.json` lists every defect with the record it hit and the conformance
-checks it breaks (by class: missing_value 212, duplicate_row 12,
-dropped_event 232). Hand it out as the answer key, or withhold it as the
+checks it breaks (by class: missing_value 217, duplicate_row 13,
+dropped_event 355). Hand it out as the answer key, or withhold it as the
 exercise.
 
 ## What the configs cannot show

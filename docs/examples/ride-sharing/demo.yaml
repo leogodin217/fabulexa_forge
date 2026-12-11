@@ -6,17 +6,19 @@
 #
 # Topic set (stream.yaml's declared streams, named for the source extract's
 # tables):
-#   rides.trip    the trips table's changes (busiest strip): status and state
+#   rides.trip    the trips table's changes (busiest strip): rider, status and
+#                 state
 #   rides.driver  the fleet's allocation: busy flips on each match and drop-off
 #
 # A read-back preset: no joins. A join is a fact topic whose payload names
 # another topic's key, and no streamed payload here names another streamed
-# record's key. A trip's rider, pickup zone and driver are role bindings, not
-# fields of the trip, so rides.trip carries no driver_id; a driver's payload
-# names its dispatch queue, which is not streamed. The board shows the two
-# strips side by side, demand against supply, with no consumer join lag. That
-# is the lesson of a CDC feed over a normalized schema: the link table does
-# not ride along with the rows it links.
+# record's key. rides.trip names its rider (rider_id), but riders are not
+# streamed; a trip's pickup zone and driver are role bindings, not fields of
+# the trip, so rides.trip carries no driver_id; a driver's payload names its
+# dispatch queue, which is not streamed. The board shows the two strips side
+# by side, demand against supply, with no consumer join lag. That is the
+# lesson of a CDC feed over a normalized schema: the link table does not ride
+# along with the rows it links.
 
 windows:
   - 3600000             # 1h tumbling window

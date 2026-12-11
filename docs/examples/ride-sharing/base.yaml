@@ -2,35 +2,36 @@
 # =============================================================================
 # uv run fabulexa-forge export docs/examples/ride-sharing/bundle docs/examples/ride-sharing/base.yaml <out>.duckdb --fmt duckdb
 #
-# Written from the 5f64ab82 ride-sharing emit's sidecar, its ATLAS.md and the
+# Written from the 4a284c048 ride-sharing emit's sidecar, its ATLAS.md and the
 # export-config skill. Every count below was queried on that emit (row_census,
 # or run.duckdb opened read-only).
 #
-# Base mode reconstructs one flat table per records kind at the tape's end:
-# every tracked property carries its LATEST history value. No row filtering, no
-# splits, no joins: the bundle's own shape, one row per record.
+# What it teaches: the answer key. Base mode reconstructs one flat table per
+# records kind at the tape's end: every tracked property carries its LATEST
+# history value. No row filtering, no splits, no joins: the bundle's own
+# shape, one row per record, so a teacher checks a student's extract or
+# warehouse against it row by row.
 #
-# THIS IS THE ANSWER KEY. The warehouse (dimensional.yaml) and the app
-# database (source.yaml) leave things out on purpose: the trip assignment
-# decisions, the constant columns each drops. Base hides nothing. Every kind
-# ships, every column the emit carries ships (bar the slice_only ones, below),
-# and the ids are the ones source uses, so a teacher can check a student's
-# answer against it row by row.
+# The warehouse (dimensional.yaml) and the app database (source.yaml) leave
+# things out on purpose: the pickup assignment decisions, the constant
+# columns each drops. Base hides nothing. Every kind ships, every column the
+# emit carries ships (bar the slice_only ones, below), and the ids are the
+# ones source uses.
 #
 # Census (trunk, row_census):
-#   records__trip              1,407  completed 1,199, cancelled 208; every
-#                                     trip ended before the horizon
+#   records__trip              1,454  completed 1,246, cancelled 205, 3 still
+#                                     underway at the horizon; each made by
+#                                     its rider (rate_per, link rider)
 #   records__rider                12
 #   records__zone                  5
 #   records__driver                6  unit capacity, region metro; each
 #                                     references the one dispatch queue
-#   records__engine__decision  2,814  rider_assigned and pickup_assigned, one
-#                                     each per trip; subject a trip, context
-#                                     {} on every row
+#   records__engine__decision  1,454  pickup_assigned, one per trip; subject
+#                                     a trip, context {} on every row
 #   records__engine__queue         1  serves driver, fifo, on_full queue,
 #                                     region metro
 #   records__engine__pairing       0  the world declares no match
-#   history                   14,239  the tracked series base reads
+#   history                   14,675  the tracked series base reads
 #   membership__* (5 tables)          trip.roles__output 0 rows; base writes
 #                                     none
 #
@@ -51,30 +52,33 @@
 #   NAMES    every table takes the plural noun the source extract uses for
 #            the same rows: trips, riders, zones, drivers, dispatch_queues.
 #            The decisions, which the extract does not ship, take the
-#            atlas's words: each records which rider, or which pickup zone,
-#            a trip was assigned (trip_assignments). An answer key read
-#            beside a student's extract uses the extract's nouns, so a
-#            check needs no translation. engine__pairing has no rows to name
-#            and keeps its contract name: it says exactly which engine
-#            surface this world never uses.
+#            atlas's words: each records the pickup zone a trip was
+#            assigned (pickup_assignments). An answer key read beside a
+#            student's extract uses the extract's nouns, so a check needs no
+#            translation. engine__pairing has no rows to name and keeps its
+#            contract name: it says exactly which engine surface this world
+#            never uses.
 #   KEYS     the same election as source.yaml: trip, rider, zone and driver
 #            elect presentation_id, so trips.trip_id joins source's trips.id;
 #            the three engine kinds elect record_index. Every table still
 #            carries its compact <kind>_key integer (base always ships it),
 #            and every reference ships its <p>_key beside the id: one join
-#            surface in integers, one in readable ids. A reference whose
-#            every target elects record_index drops its id column for the key
-#            (drivers' dispatch queue).
+#            surface in integers, one in readable ids (trips.rider_id and
+#            trips.rider_key). A reference whose every target elects
+#            record_index drops its id column for the key (drivers' dispatch
+#            queue).
 #   RENAME   columns lose the prop__ prefix and take source.yaml's column
-#            words where it renames one (requested_at, ended_at, state,
-#            trip_capacity, busy, retiring, region); created_sim_time is the
-#            row's creation instant under the table's own word; each table's
-#            identity takes a domain name (trip_id, rider_id, zone_id,
-#            driver_id; assignment_key, dispatch_queue_key, pairing_key).
+#            words where it renames one (rider_id, rider_trip_number,
+#            requested_at, ended_at, state, trip_capacity, busy, retiring,
+#            region); created_sim_time is the row's creation instant under
+#            the table's own word; each table's identity takes a domain name
+#            (trip_id, rider_id, zone_id, driver_id; assignment_key,
+#            dispatch_queue_key, pairing_key).
 #   KEEP     the columns the extract drops as one value on every row: origin
-#            and origin_number, the trip's run (1), active (false on every
-#            trip, true elsewhere), and the decisions' subject_kind (trip),
-#            lifecycle (trip), run (1) and context ({}).
+#            (rate_per:trip_requests on every trip) and, on every table but
+#            trips, origin_number; the trip's run (1), active, and the
+#            decisions' subject_kind (trip), lifecycle (trip), run (1) and
+#            context ({}).
 #
 # Columns dropped, but not by us: a `temporal_class: slice_only` column is
 # always omitted with a notice: the trip's entered__trip and surge_tier. Watch
@@ -99,10 +103,13 @@ base:
     - table: records__trip
       name: trips
       description: >-
-        One ride request at the tape's end: when it was made and ended, and
-        its final status and lifecycle state.
+        One ride request at the tape's end: who made it, when it was made and
+        ended, and its final status and lifecycle state.
       columns:
         presentation_id: trip_id
+        prop__rider: rider_id
+        ref_index__rider: rider_key
+        origin_number: rider_trip_number
         created_sim_time: requested_at
         deactivated_at: ended_at
         prop__state__trip: state
@@ -112,13 +119,18 @@ base:
         record_index: Integer key of this trip; every trip_key joins it.
         presentation_id: >-
           The trip's number in request order, from 1; source's trips.id.
+        prop__rider: The rider who requested the trip; join to riders.rider_id.
+        ref_index__rider: Integer key of that rider; join to riders.rider_key.
+        origin_number: >-
+          The trip's place in its rider's chain of requests, from 0; unique
+          only together with rider_id.
         created_sim_time: When the rider requested the trip.
         deactivated_at: When the trip completed or was cancelled.
         prop__state__trip: >-
-          The trip lifecycle's last state (completed or cancelled at the
-          tape's end).
+          The trip lifecycle's last state (completed or cancelled, or
+          en_route / on_trip on a trip underway at the tape's end).
         prop__run__trip: How many times the trip lifecycle started (1).
-        prop__status: The app's trip status (completed or cancelled).
+        prop__status: The app's trip status at the tape's end.
 
     - table: records__rider
       name: riders
@@ -168,10 +180,10 @@ base:
           to dispatch_queues.dispatch_queue_key.
 
     - table: records__engine__decision
-      name: trip_assignments
+      name: pickup_assignments
       description: >-
         One assignment the trip lifecycle recorded when a trip was requested:
-        its rider (rider_assigned) or its pickup zone (pickup_assigned).
+        its pickup zone (pickup_assigned).
       columns:
         record_index: assignment_key
         created_sim_time: assigned_at
@@ -190,7 +202,7 @@ base:
         ref_index__subject: Integer key of that trip; join to trips.trip_key.
         prop__lifecycle: The lifecycle that recorded it (trip on every row).
         prop__run: The lifecycle's run on the trip (1 on every row).
-        prop__decision_type: rider_assigned or pickup_assigned.
+        prop__decision_type: pickup_assigned on every row.
         prop__context: Raw JSON detail, {} on every row.
 
     - table: records__engine__queue

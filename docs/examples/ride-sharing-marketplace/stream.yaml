@@ -3,10 +3,14 @@
 # uv run fabulexa-forge stream docs/examples/ride-sharing-marketplace/bundle docs/examples/ride-sharing-marketplace/stream.yaml --fmt jsonl --sink file --out <dir> [--fast]
 # uv run fabulexa-forge mixer  docs/examples/ride-sharing-marketplace/bundle docs/examples/ride-sharing-marketplace/stream.yaml --fmt jsonl --bootstrap-servers localhost:9092
 #
-# Written from `fabulexa-forge init --mode streaming` on the 5f64ab82
+# Written from `fabulexa-forge init --mode streaming` on the 4a284c048
 # ride-sharing-marketplace emit, its ATLAS.md and the export-config skill.
 # Every count below was queried on that emit (the sidecar's row_census, and
 # the feed written once with --fast).
+#
+# What it teaches: the app database going live in the same words, and the
+# market's surge as it happens: each zone's pressures and the pulls they
+# drive move on one strip that the rider and driver strips join to.
 #
 #   content: state-changes — the tape replayed as an ordered c/u/d CDC stream.
 #
@@ -26,30 +30,34 @@
 # number (from 1), a match its creation-order number (from 0), and every
 # payload reference renders the id of the record it names.
 #
-# Topic set (four topics, events on 5f64ab82)
-# -------------------------------------------
-#   marketplace.rider   22,289  the demand side (busiest strip): 2,369 c,
-#                               19,920 u; no rider leaves
-#   marketplace.driver  16,150  the supply side: 2,162 c, 11,835 u, 2,153 d
+# Topic set (four topics, events on 4a284c048)
+# --------------------------------------------
+#   marketplace.rider   23,167  the demand side (busiest strip): 2,421 c,
+#                               20,746 u; no rider leaves
+#   marketplace.driver  16,422  the supply side: 2,073 c, 12,289 u, 2,060 d
 #                               (a driver logging off for good)
-#   marketplace.match   12,463  the matches: 6,233 c, 6,230 d (three still
+#   marketplace.match   13,039  the matches: 6,520 c, 6,519 d (one still
 #                               held at the tape's end), no u
-#   marketplace.zone     1,543  the surge signal: 3 c, 1,540 u
+#   marketplace.zone     1,563  the surge signal: 3 c, 1,560 u
 #
 # - marketplace.rider: the trip stage (status: requesting, seeking, on_trip,
 #   then completed, declined, abandoned or no_show), the earned ride_count
 #   and loyalty_band, and the rider's two zones: pickup_zone_id (where the
-#   rider hails, fixed at signup) and dropoff_zone_id (where its trips end).
+#   rider hails: the zone whose signup chain made it) and dropoff_zone_id
+#   (where its trips end).
 #   Both are keys of marketplace.zone records.
 # - marketplace.driver: the online stage (status: available, driving,
 #   offline), current_zone_id (where the driver is now: each trip moves it
 #   to the rider's drop-off zone, each deadhead back to base), base_zone_id
-#   (its home zone) and session_rides. current_zone_id and base_zone_id are
+#   (its home zone, whose log-on chain made it) and session_rides. current_zone_id and base_zone_id are
 #   keys of marketplace.zone records.
 # - marketplace.zone: name, demand_pressure (from the riders seeking a
-#   match) and supply_pressure (from the drivers available); each change is
-#   a `u`. Local surge is read from the two together. Three zones: the
-#   laggable dimension strip.
+#   match), supply_pressure (from the drivers available), and the surge's
+#   response: rider_pull (below 1.0, the zone's rider signups are damped)
+#   and driver_pull (above 1.0, its driver log-ons are lifted). Each change
+#   is a `u`; the pulls move only at a pressure recompute, so they add no
+#   event. Local surge is read from the two pressures together. Three
+#   zones: the laggable dimension strip.
 # - marketplace.match: rider_id and driver_id, the two sides of the match
 #   (with rider_id_kind and driver_id_kind beside them: each side is an
 #   any-kind reference, so its kind rides along; rider and driver on every
@@ -65,9 +73,10 @@
 # Not streamed, and why (the init proposal streams five kinds):
 #   - engine__decision (0 rows: the world records no decision).
 # Not projected: each account's identity columns (names, phone, address,
-#   payment card, vehicle), the zone's place and dest_weight, the rider's
-#   propensity and the driver's strategy (constants the board never moves),
-#   and the match's match_type (ride_match on every match).
+#   payment card, vehicle), the zone's place, dest_weight and its two
+#   shares, the rider's propensity and the driver's strategy (constants the
+#   board never moves), and the match's match_type (ride_match on every
+#   match).
 #
 # Timestamps: no `rebase:`. The anchor is the sidecar runtime
 # (2026-01-09T00:00 UTC); the tape runs 30 days.
@@ -104,7 +113,8 @@ streams:
   - name: marketplace.zone
     kind: zone_market
     kind_label: zone
-    properties: [name, demand_pressure, supply_pressure]
+    properties: [name, demand_pressure, supply_pressure, rider_pull,
+                 driver_pull]
     rename:
       presentation_id: zone_id
 

@@ -3,43 +3,51 @@
 # uv run fabulexa-forge stream docs/examples/ride-sharing/bundle docs/examples/ride-sharing/stream.yaml --fmt jsonl --sink file --out <dir> [--fast]
 # uv run fabulexa-forge mixer  docs/examples/ride-sharing/bundle docs/examples/ride-sharing/stream.yaml --fmt jsonl --bootstrap-servers localhost:9092
 #
-# Written from `fabulexa-forge init --mode streaming` on the 5f64ab82
+# Written from `fabulexa-forge init --mode streaming` on the 4a284c048
 # ride-sharing emit, its ATLAS.md and the export-config skill. Every count
 # below was queried on that emit (run.duckdb opened read-only, and the feed
 # written once with --fast).
+#
+# What it teaches: a CDC feed over a normalized schema carries a record's own
+# fields (the trip's rider rides along) but no link table (its pickup zone
+# and driver do not), and a status field can hide the step that matters.
 #
 #   content: state-changes — the tape replayed as an ordered c/u/d CDC stream.
 #
 # The feed is the app database (source.yaml) going live: each topic is named
 # rides.<the source table's word>, its ids elect the same key surfaces (trip_id
-# is the trips.id it joins, driver_id the drivers.id), and its payload keys use
-# the source table's column names, so a consumer joins the feed against the
-# source export without meeting an engine noun.
+# is the trips.id it joins, rider_id the riders.id, driver_id the drivers.id),
+# and its payload keys use the source table's column names, so a consumer
+# joins the feed against the source export without meeting an engine noun.
 #
-# Topic set (two topics, events on 5f64ab82)
-# ------------------------------------------
-#   rides.trip      7,667  the trips table's changes: 1,407 c, 4,853 u, 1,407 d
-#   rides.driver    1,140  the fleet's allocation: 6 c, 1,134 u (each a busy
+# Topic set (two topics, events on 4a284c048)
+# -------------------------------------------
+#   rides.trip      7,971  the trips table's changes: 1,454 c, 5,066 u, 1,451 d
+#                          (3 trips still underway at the horizon)
+#   rides.driver    1,083  the fleet's allocation: 6 c, 1,077 u (each a busy
 #                          change); no driver leaves the fleet
 #
-# - rides.trip: the after-image is the trips row: status (the app's status)
-#   and state (the trip lifecycle's state). The `u` events are the trip's
-#   steps; the one where state goes requested -> matching changes no status,
-#   so a consumer watching status sees a trip go from requested to en_route
-#   and never sees it wait. The `d` is the trip's end (completed or
-#   cancelled). run__trip (1 on every trip) is not projected and never
-#   changes, so it spawns no `u`.
+# - rides.trip: the after-image is the trips row: rider_id (the rider who
+#   requested the trip, fixed at creation, so it is on every event), status
+#   (the app's status) and state (the trip lifecycle's state). The `u` events
+#   are the trip's steps; the one where state goes requested -> matching
+#   changes no status, so a consumer watching status sees a trip go from
+#   requested to en_route and never sees it wait. The `d` is the trip's end
+#   (completed or cancelled). run__trip (1 on every trip) is not projected
+#   and never changes, so it spawns no `u`. trips.rider_trip_number does not
+#   ride: a feed's identity is record_id, record_index or presentation_id, and
+#   its payload is properties, so origin_number has no place on the wire.
 # - rides.driver: the drivers row: name, region, trip_capacity, busy, retiring
 #   and dispatch_queue_id (the source extract's dispatch_queues.id). busy is
 #   the field that moves: 1 when the driver is matched to a trip, 0 when the
 #   trip ends. Read against rides.trip, it is supply against demand.
 #
 # What the feed cannot carry:
-#   - A trip's rider, pickup zone and driver. They are role bindings
+#   - A trip's pickup zone and driver. They are role bindings
 #     (trip.roles__bound), a collection, not fields of the trip record; a
 #     state-changes feed carries no collection, so no rides.trip payload
-#     names a rider, a zone or a driver. The source extract's trip_parties
-#     carries them.
+#     names a zone or a driver. The source extract's trip_parties carries
+#     them.
 #   - The waits. They are the dispatch queue's membership
 #     (engine__queue.waiters); a config carries one `content`, so they would
 #     be a separate `content: membership-events` config. The source
@@ -48,9 +56,10 @@
 #
 # Not streamed, and why (the init proposal streams seven kinds):
 #   - rider (12) and zone (5): no tracked property, created at seed and never
-#     changed; consumers take them from the source export's riders and zones.
-#   - engine__decision (2,814): the rider and pickup zone assignments, `c`
-#     only, whose payload names only the trip; they repeat trip_parties.
+#     changed; consumers take them from the source export's riders and zones
+#     (rides.trip's rider_id joins riders.id).
+#   - engine__decision (1,454): the pickup zone assignments, `c` only, whose
+#     payload names only the trip; they repeat trip_parties.
 #   - engine__queue (1 row of configuration, never changed): the source
 #     export's dispatch_queues.
 #   - engine__pairing (0 rows).
@@ -64,15 +73,17 @@ content: state-changes
 # shows.
 keys:
   trip: presentation_id
+  rider: presentation_id
   driver: presentation_id
   engine__queue: record_index
 
 streams:
   - name: rides.trip
     kind: trip
-    properties: [status, state__trip]
+    properties: [rider, status, state__trip]
     rename:
       presentation_id: trip_id
+      rider: rider_id
       state__trip: state
 
   - name: rides.driver

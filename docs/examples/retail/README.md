@@ -1,9 +1,9 @@
 # retail — TechMart's clickstream, three years
 
 TechMart Electronics sells consumer electronics online from 2022-03-01 to
-2025-01-01. 11,400 customers arrive over the three years and make 31,148
+2025-01-01. 11,447 customers arrive over the three years and make 31,300
 visits; each visit funnels from landing through product views, cart adds and
-comparisons to checkout and purchase, and 1,866 of them end in an order. One
+comparisons to checkout and purchase, and 1,891 of them end in an order. One
 storefront host serves the shop, and five incidents degrade it; while it is
 degraded, checkout completion collapses.
 
@@ -75,10 +75,10 @@ from fact_customer_action
 join dim_customer using (customer_id)
 group by acquisition_source
 order by acquisition_source;
--- organic      12,701 sessions, 7,434 carted, 852 checked out, 669 bought (5.3%)
--- paid_search   9,276 sessions, 7,091 carted, 742 checked out, 547 bought (5.9%)
--- referral      3,056 sessions, 2,065 carted, 250 checked out, 184 bought (6.0%)
--- social        6,115 sessions, 5,435 carted, 617 checked out, 466 bought (7.6%)
+-- organic      12,754 sessions, 7,494 carted, 868 checked out, 679 bought (5.3%)
+-- paid_search   9,343 sessions, 7,145 carted, 751 checked out, 554 bought (5.9%)
+-- referral      3,047 sessions, 2,063 carted, 244 checked out, 184 bought (6.0%)
+-- social        6,156 sessions, 5,479 carted, 622 checked out, 474 bought (7.7%)
 ```
 
 Social shoppers deep-link past the product pages and cart eagerly (89% of
@@ -107,8 +107,8 @@ join dim_storefront
 where action_type = 'begin_checkout'
 group by status
 order by status;
--- degraded     90 checkouts,    28 bought (31.1%)
--- healthy   2,371 checkouts, 1,838 bought (77.5%)
+-- degraded     91 checkouts,    25 bought (27.5%)
+-- healthy   2,394 checkouts, 1,866 bought (77.9%)
 ```
 
 In the shop database the same timeline is the `versions` rows whose
@@ -126,11 +126,11 @@ uv run fabulexa-forge export out/corrupt docs/examples/retail/dimensional.yaml o
 uv run fabulexa-forge validate out/corrupt    # fails C6, the one check defects.json declares
 ```
 
-`out/corrupt/defects.json` lists 974 defects, each with the record it hit and
+`out/corrupt/defects.json` lists 977 defects, each with the record it hit and
 the checks it breaks, in three families.
 
-Missing contact data, missing not at random: 456 phones are blank, drawn with
-a budget-segment shopper weighted four times any other, so 7.7% of budget
+Missing contact data, missing not at random: 457 phones are blank, drawn with
+a budget-segment shopper weighted four times any other, so 7.6% of budget
 shoppers have no phone against 2.1% of the rest; 228 street addresses are
 blank, uniformly. The shop database shows both in `customers.phone` and
 `customers.street_address`; group the gaps by `customers.price_segment`. The
@@ -138,20 +138,20 @@ answer key exported from the corrupted copy shows neither: base carries each
 history-tracked column's latest history value, and the phone and address were
 recorded there when the customer arrived.
 
-Double-fired actions: 245 actions are written twice. Count rows per action id:
+Double-fired actions: 247 actions are written twice. Count rows per action id:
 
 ```sql
 -- on the dimensional.yaml export
 select count(*) as action_rows, count(distinct action_id) as actions
 from fact_customer_action;
--- clean: 122,886 rows, 122,886 actions
--- corrupted: 123,621 rows, 122,886 actions (each doubled action shows four times)
+-- clean: 123,565 rows, 123,565 actions
+-- corrupted: 124,306 rows, 123,565 actions (each doubled action shows four times)
 ```
 
 A monitoring outage: two days at the onset of the May 2024 incident, 45
 health events lost from history. `dim_storefront` drops from 119 versions to
 104, the incident starts on 2024-05-21 at 18:27 instead of 2024-05-20 at
-07:45, and Lesson 2's degraded checkouts fall from 90 to 88:
+07:45, and Lesson 2's degraded checkouts fall from 91 to 89:
 
 ```sql
 -- on the dimensional.yaml export
@@ -167,8 +167,8 @@ exercise.
 ## Traps
 
 - A purchase row is one product line, not one order: count distinct
-  `fact_customer_action.session_key` for orders (1,866), rows for lines
-  (3,071).
+  `fact_customer_action.session_key` for orders (1,891), rows for lines
+  (3,056).
 - `fact_customer_action.product_id` is NULL on a comparison: its two
   products are in `fact_product_comparison`, one row per side.
 - `dim_storefront` has 119 rows for one host: join on time, not on

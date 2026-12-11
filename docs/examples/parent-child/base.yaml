@@ -2,8 +2,8 @@
 # ============================================================
 # `fabulexa-forge export <emit_dir> docs/examples/parent-child/base.yaml <out> --fmt duckdb`
 #
-# Base format 15. Every count below was queried on the published emit of
-# composite 5f64ab82 (world parent-child): its sidecar's row_census first,
+# Base format 19. Every count below was queried on the emit built at
+# composite 4a284c048 (world parent-child): its sidecar's row_census first,
 # then read-only SELECTs against run.duckdb.
 #
 # WHAT THIS SHOWS: the bundle's own shape. parent-child is the smallest world,
@@ -12,12 +12,14 @@
 # one group for life, and a rare second stream makes members with no group.
 # Base writes one flat table per records kind, reconstructed at the tape's
 # end (slice_at 5,000,000,000,000 ns), so every table here is a kind of the
-# emit and every row one record of it.
+# emit and every row one record of it. Its instants land as wallclock
+# TIMESTAMPs from the emit's own runtime anchor: the whole horizon is the
+# first 83 minutes of 2026-01-05 (00:00 to 01:23:20 UTC).
 #
 # Census (trunk):
-#   records__group             12  5 generated at sim time 0, 7 founded mid-run
-#                                  by group_arrivals (48,690,338,340 ns to
-#                                  3,909,886,058,137 ns). None deactivated;
+#   records__group             12  5 generated at the start (00:00:00), 7
+#                                  founded mid-run by group_arrivals (00:00:48
+#                                  to 01:05:09). None deactivated;
 #                                  label NULL on all 12 (name is the identity).
 #   records__member            27  23 from member_arrivals, each with a group;
 #                                  4 from solo_arrivals, group NULL. None
@@ -66,19 +68,10 @@
 # `temporal_class: slice_only` and is always omitted with a
 # `slice-only-column-omitted` notice.
 #
-# Timestamps: RAW SIM-TIME INTEGERS. This emit's sidecar carries no `runtime`
-# block, and this config declares no `rebase:`, so no anchor resolves and base
-# writes every instant (created_sim_time, deactivated_at) as the raw sim-time
-# BIGINT: nanoseconds from the run's start, the integer the bundle stores. A
-# `rebase:` date would be a date this world does not have; the world exists to
-# show the bundle's own shape, so none is declared. A teacher who wants
-# wallclock adds an origin instant and zone of their own, and says in the
-# header that the date is theirs:
-#     rebase:
-#       base_date: <ISO datetime>   # e.g. 2030-06-15T00:00:00
-#       timezone: <IANA zone>       # e.g. UTC
-# (or passes --base-date / --timezone to `export`); the same two columns then
-# land as TIMESTAMP.
+# Timestamps: no `rebase:` block. The anchor is the sidecar runtime
+# (2026-01-05T00:00 UTC): base renders every instant (created_sim_time,
+# deactivated_at) as a wallclock TIMESTAMP from it, and the tape runs 5,000
+# seconds to 2026-01-05T01:23:20.
 
 mode: base
 

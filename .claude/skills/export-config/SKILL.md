@@ -832,6 +832,12 @@ before you rely on it.
   restarting under every parent; the contract does not make it dense. Ship it
   `from: origin_number` as a within-parent ordinal beside the parent's `fk`, and
   say in its `description` that it is unique only together with the parent.
+  In source mode it is opt-in: name `origin_number` in the state table's
+  `columns` (it is not in the default set), beside the parent link's
+  `prop__<link>`. A state-changes stream cannot carry it: a stream's identity
+  is `record_id`, `record_index` or `presentation_id` and its payload is
+  properties, so say in the stream header that the number stays in the
+  extract.
 - **A duration element column ships as its integer.** A membership element the
   sidecar declares with a `unit` (a queue waiter's `elem__acquired_delay`,
   `unit: nanoseconds`) is a span, not an instant: `timestamp` would misread it

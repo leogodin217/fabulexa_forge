@@ -2,7 +2,7 @@
 # ============================================================================
 # uv run fabulexa-forge export docs/examples/retail/bundle docs/examples/retail/dimensional.yaml <out>.duckdb --fmt duckdb
 #
-# Written from `fabulexa-forge init --mode dimensional` on the 5f64ab82 retail
+# Written from `fabulexa-forge init --mode dimensional` on the 4a284c048 retail
 # emit, its ATLAS.md and the export-config skill. Every count below was queried
 # on that emit (row_census, or run.duckdb opened read-only).
 #
@@ -18,8 +18,8 @@
 #
 # Census
 # ------
-#   customer        11,400 records, all active, one shopping_session lifecycle
-#                   (31,148 runs: one per visit). 338 vip, 11,062 regular.
+#   customer        11,447 records, all active, one shopping_session lifecycle
+#                   (31,300 runs: one per visit). 339 vip, 11,108 regular.
 #   product         199 records: 149 accessories, 13 audio, 13 gaming, 9
 #                   smartphones, 8 laptops, 7 tablets. Origins: listed 4,
 #                   generated 40, minted over the run 155. 12 retired (11
@@ -28,16 +28,16 @@
 #                   history rows each, written together at the same 119
 #                   instants (59 degraded intervals, 60 healthy): each of the
 #                   five incidents flaps in and out before it holds.
-#   engine__decision  122,886: every customer action, each by one customer in
-#                   one session (session_key, 31,148 distinct = the runs).
-#                   visit 31,148, product_view 46,237, add_to_cart 36,045,
-#                   product_comparison 3,924, begin_checkout 2,461, purchase
-#                   3,071 (one row per product line bought, in 1,866 sessions).
-#   engine__decision.bindings  93,201: viewed_product 46,237 (one per view),
-#                   carted_product 39,116 (one per cart add and per purchase
-#                   line), compared_products 7,848 (two per comparison, pick 0
+#   engine__decision  123,565: every customer action, each by one customer in
+#                   one session (session_key, 31,300 distinct = the runs).
+#                   visit 31,300, product_view 46,492, add_to_cart 36,291,
+#                   product_comparison 3,941, begin_checkout 2,485, purchase
+#                   3,056 (one row per product line bought, in 1,891 sessions).
+#   engine__decision.bindings  93,721: viewed_product 46,492 (one per view),
+#                   carted_product 39,347 (one per cart add and per purchase
+#                   line), compared_products 7,882 (two per comparison, pick 0
 #                   and 1). Every binding names a product.
-#   customer.roles__bound  89,879, customer.state__shopping_session 399,022
+#   customer.roles__bound  90,408, customer.state__shopping_session 401,157
 #                   history rows; engine__pairing 0, customer.roles__output 0,
 #                   infrastructure.roles__bound and .roles__output 0.
 #
@@ -47,10 +47,10 @@
 #   codes the world mints (CUST_000001, SKU_00001, INFRA_0001). Every dim keys
 #   on it and every fact reaches a dim through `fk`.
 # - dim_customer is Type 1. init proposed Type 2 because total_purchases is
-#   tracked; its series is 13,266 rows over 11,400 customers (1.2x): the
-#   11,400 zeros at arrival and 1,866 increments, one per session that bought.
-#   1,590 customers ever buy. A lifetime counter that versions a sixth of the
-#   customers once is a current attribute: dim_customer carries its value at
+#   tracked; its series is 13,338 rows over 11,447 customers (1.2x): the
+#   11,447 zeros at arrival and 1,891 increments, one per session that bought.
+#   1,610 customers ever buy. A lifetime counter that versions one customer in
+#   seven once is a current attribute: dim_customer carries its value at
 #   the horizon, and its timeline is the customer's purchase sessions in
 #   fact_customer_action (count distinct session_key where action_type =
 #   'purchase'). Every other customer column is constant. store (the one
@@ -67,7 +67,7 @@
 #   action joins the version open at its occurred_at. primary_ip and domain
 #   (constant on the one host) do not ship.
 # - fact_customer_action: records grain over engine__decision, one row per
-#   action (122,886). action_id is the engine's record_id (a fact's id is
+#   action (123,565). action_id is the engine's record_id (a fact's id is
 #   record_id-space), action_number the world's 1-based number beside it.
 #   customer_id is an fk through the decision's subject (always a customer).
 #   session_key and session_number (the lifecycle run) name the visit.
@@ -77,16 +77,16 @@
 #   It is NULL on visits, checkouts and comparisons. lifecycle is
 #   shopping_session on every row: not shipped.
 # - fact_product_comparison: membership grain over engine__decision.bindings
-#   where the role is compared_products (7,848 rows, two per comparison). A
+#   where the role is compared_products (7,882 rows, two per comparison). A
 #   comparison binds two products, so a single product_id on the action would
 #   drop one: the binding is the grain. Keyed (action_id, pick_index); here
 #   join_index equals pick_index on every row.
-# - The shopping-session state journey (state__shopping_session, 399,022 rows)
+# - The shopping-session state journey (state__shopping_session, 401,157 rows)
 #   does not ship: most rows are gate and loop states a shop never observes
 #   (browse_view_gate, browse_loop), and its milestones repeat the actions.
 #   Abandonment is found by sessionizing fact_customer_action, as a real
 #   warehouse does. The base export keeps the journey. customer.roles__bound
-#   (the products bound into each session's roles; 13,286 cart bindings still
+#   (the products bound into each session's roles; 13,385 cart bindings still
 #   open at the horizon) is a session's working state, not an event: not
 #   declared either. The actions' bindings carry what was viewed, carted and
 #   compared.
@@ -98,24 +98,24 @@
 #
 # What each table teaches
 # -----------------------
-#   fact_customer_action: funnel conversion. Sessions with a visit 31,148,
-#     with a cart add 22,025, with a checkout 2,461, with a purchase 1,866.
+#   fact_customer_action: funnel conversion. Sessions with a visit 31,300,
+#     with a cart add 22,181, with a checkout 2,485, with a purchase 1,891.
 #   fact_customer_action + dim_storefront: incident impact on checkout. Join
 #     each begin_checkout to the storefront version open at occurred_at and
-#     count the sessions that went on to buy: 28 of 90 checkouts while
-#     degraded (31%), 1,838 of 2,371 while healthy (78%).
+#     count the sessions that went on to buy: 25 of 91 checkouts while
+#     degraded (27%), 1,866 of 2,394 while healthy (78%).
 #   fact_customer_action + dim_customer: the October 2024 VIP push. VIP
-#     visits rise to 61 of 1,210 in October 2024 (5.0%), against 43 of 1,252
-#     in September (3.4%).
-#   fact_customer_action + dim_date: Black Friday. 132 visits on 2024-11-29
-#     against 35 to 65 on each of the five days before it.
+#     visits rise to 68 of 1,161 in October 2024 (5.9%), against 41 of 1,229
+#     in September (3.3%).
+#   fact_customer_action + dim_date: Black Friday. 125 visits on 2024-11-29
+#     against 43 to 58 on each of the five days before it.
 #   fact_product_comparison + dim_product: which products are weighed against
 #     which.
 #
 # Traps
 # -----
 #   - A purchase row is one product line, not one order: count distinct
-#     session_key for orders (1,866), rows for lines (3,071).
+#     session_key for orders (1,891), rows for lines (3,056).
 #   - product_id is NULL on a comparison: the two products are in
 #     fact_product_comparison.
 #   - dim_storefront has 119 rows for one host: join on time, not on the id

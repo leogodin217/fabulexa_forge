@@ -2,17 +2,23 @@
 # =============================================================================
 # uv run fabulexa-forge export docs/examples/ride-sharing-marketplace/bundle docs/examples/ride-sharing-marketplace/source.yaml <out>.duckdb --fmt duckdb
 #
-# Written from `fabulexa-forge init --mode source` on the 5f64ab82
+# Written from `fabulexa-forge init --mode source` on the 4a284c048
 # ride-sharing-marketplace emit, its ATLAS.md and the export-config skill.
 # Every count below was queried on that emit (row_census, or run.duckdb
 # opened read-only).
 #
+# What it teaches: an app database holds only the horizon; every timeline
+# (each wait, the surge series and its pulls, a rider's loyalty band) is in
+# the audit log, and the app's status hides the wait that the dispatch
+# step shows.
+#
 # The world (ATLAS.md): thirty days of a two-sided ride-hailing market across
-# three city zones. Riders (demand) request trips, seek a free driver in
-# their zone, wait or give up; drivers (supply) log on, review a dispatch,
-# drive, reposition home, and log off. A match ties one rider to one driver
-# for one trip, and each zone publishes a demand and a supply pressure signal
-# that together are its local surge.
+# three city zones. Each zone makes its own riders and drivers at its share
+# of the city rates, scaled by its surge pulls. Riders (demand) request
+# trips, seek a free driver in their zone, wait or give up; drivers (supply)
+# log on, review a dispatch, drive, reposition home, and log off. A match
+# ties one rider to one driver for one trip, and each zone publishes a demand
+# and a supply pressure signal that together are its local surge.
 #
 # Source mode declares its own output shape (docs/architecture/source.md): each
 # `tables[]` entry is a state table (current state, one row per record) over a
@@ -40,9 +46,9 @@
 #   is empty): its events are the matches, and an app database keeps no
 #   empty log of something its domain never does.
 # - versions is kept: it is the only place the extract shows time. The
-#   pressures' surge series, a driver's moves between zones, a rider's
-#   loyalty band rising and falling, and each request's wait are update rows
-#   there; the state tables hold only the horizon.
+#   pressures' surge series and the pulls, a driver's moves between zones,
+#   a rider's loyalty band rising and falling, and each request's wait are
+#   update rows there; the state tables hold only the horizon.
 # - The journeys ship. riders.status and drivers.status are the app's stage
 #   (what the feed shows); riders.journey_state and drivers.journey_state are
 #   the dispatch system's step. The stage hides the wait: a rider's status
@@ -51,47 +57,52 @@
 #   journey_state's changes in versions. request_count (the rider journey's
 #   run) counts the rider's requests.
 #
-# Tables (rows on 5f64ab82)
-# -------------------------
-#   riders      2,369  records__rider (no rider leaves: every account active)
-#   drivers     2,162  records__driver (2,153 logged off for good, 9 online)
+# Tables (rows on 4a284c048)
+# --------------------------
+#   riders      2,421  records__rider (no rider leaves: every account active)
+#   drivers     2,073  records__driver (2,060 logged off for good, 13 online)
 #   zones           3  records__zone_market (Downtown, Midtown, Riverside)
-#   matches     6,233  records__engine__pairing (3 still held at the horizon)
-#   versions   62,506  the audit log (below)
+#   matches     6,520  records__engine__pairing (1 still held at the horizon)
+#   versions   64,680  the audit log (below)
 #
 # - riders: one rider account: contact, home and payment card, the two
-#   zones its trips run between (pickup_zone_id, dropoff_zone_id), status
-#   (at the horizon: completed 1,157, declined 810, abandoned 227, no_show
-#   171, seeking 2, on_trip 2), journey_state, request_count (6,786 requests
-#   in all), ride_count (3,895 completed rides in all) and loyalty_band (new
-#   1,915, silver 355, gold 99). Not shipped: active and deactivated_at (no
-#   rider leaves: true and NULL on every row), propensity (the generator's
-#   behaviour class, which no app records), home_place_subdivision (equal to
-#   home_state on every rider).
-# - drivers: one driver account: contact, vehicle, base_zone_id (home),
-#   current_zone_id (where the driver is now: each trip moves it to the
-#   rider's drop-off zone, each deadhead back to base), status (offline
-#   2,153, available 6, driving 3), journey_state and session_rides. A
+#   zones its trips run between (pickup_zone_id, the zone whose signup chain
+#   made the rider; dropoff_zone_id), status (at the horizon: completed
+#   1,174, declined 851, abandoned 216, no_show 179, seeking 1),
+#   journey_state (idle on all but one rider: every request that resolves
+#   ends in idle; 1 is still in flight),
+#   request_count (7,045 requests in all), ride_count (4,100 completed rides
+#   in all) and loyalty_band (new 1,908, silver 411, gold 102). Not shipped:
+#   active and deactivated_at (no rider leaves: true and NULL on every row),
+#   propensity (the generator's behaviour class, which no app records),
+#   home_place_subdivision (equal to home_state on every rider).
+# - drivers: one driver account: contact, vehicle, base_zone_id (home, the
+#   zone whose log-on chain made the driver), current_zone_id (where the
+#   driver is now: each trip moves it to the rider's drop-off zone, each
+#   deadhead back to base), status (offline 2,060, available 12, driving 1),
+#   journey_state and session_rides. A
 #   driver's account identifier prop__driver_id ships as account_id: driver_id
 #   is the key. Not shipped: strategy (the generator's behaviour class),
 #   full_name (first_name and last_name joined, on every driver), and the
 #   journey's run (1 on every driver: a driver logs on once).
 # - zones: name, the place each covers (neighborhood, state, postal_code,
-#   area_code) and the two pressure signals at the horizon. Not shipped:
-#   dest_weight (the generator's drop-off weight) and created_at (the anchor
-#   on all three).
+#   area_code), rider_share and driver_share (0.40, 0.35, 0.25: the zone's
+#   split of the city's signups and log-ons), and the two pressure signals
+#   and two pulls at the horizon. Not shipped: dest_weight (the generator's
+#   drop-off weight) and created_at (the anchor on all three).
 # - matches: one row per rider-to-driver match: rider_id, driver_id,
 #   matched_at, released_at (the trip completed, the driver declined or the
-#   rider did not show; NULL on the 3 held at the horizon). Not shipped: the
+#   rider did not show; NULL on the 1 held at the horizon). Not shipped: the
 #   two sides' kind columns (rider and driver on every row), match_type
 #   (ride_match on every row), active and updated_at (each read off
 #   matched_at and released_at).
 # - versions: the audit log of tracked changes, create and update rows:
-#   rider 35,607 (2,369 creates; 33,238 updates of status, journey_state,
-#   request_count, ride_count and loyalty_band), driver 25,356 (2,162
-#   creates; 21,041 updates of status, journey_state, current_zone_id and
-#   session_rides; 2,153 updates that end the driver, carrying active and
-#   deactivated_at), zone 1,543 (3 creates; 1,540 pressure updates). Each
+#   rider 37,123 (2,421 creates; 34,702 updates of status, journey_state,
+#   request_count, ride_count and loyalty_band), driver 25,994 (2,073
+#   creates; 21,861 updates of status, journey_state, current_zone_id and
+#   session_rides; 2,060 updates that end the driver, carrying active and
+#   deactivated_at), zone 1,563 (3 creates; 1,560 updates of the pressures,
+#   469 of them also moving the pulls). Each
 #   source ignores what its table drops, so the log audits what the tables
 #   ship, under the tables' column names. The update that ends a driver
 #   carries active and deactivated_at under those names, because a versions
@@ -155,13 +166,16 @@ source:
         last_mutation_sim_time: When this rider row last changed.
         prop__state__rider_journey: >-
           The dispatch system's step for the rider's latest request:
-          requesting, waiting, enroute, arrived, on_trip, tally, idle,
-          penalty or lapsed. Its changes in versions show every wait.
+          requesting, waiting, enroute, arrived, on_trip, tally, penalty or
+          idle (the request is over). Its changes in versions show every
+          wait.
         prop__run__rider_journey: Requests the rider has made.
         prop__status: >-
           The app's stage: requesting, seeking, on_trip, then completed,
           declined, abandoned or no_show. It never reads waiting.
-        prop__zone: The zone the rider hails from; join to zones.zone_id.
+        prop__zone: >-
+          The zone the rider hails from, whose signup chain made the rider;
+          join to zones.zone_id.
         prop__dest_zone: The zone the rider's trips end in; join to zones.zone_id.
         prop__ride_count: Completed rides; enough lift the loyalty band.
         prop__loyalty_band: >-
@@ -207,7 +221,9 @@ source:
           The dispatch system's step: available (idle supply), reviewing (a
           dispatch), driving, repositioning (deadheading home) or offline.
         prop__status: The app's stage (available, driving or offline).
-        prop__base_zone: The driver's home zone; join to zones.zone_id.
+        prop__base_zone: >-
+          The driver's home zone, whose log-on chain made the driver; join to
+          zones.zone_id.
         prop__zone: >-
           The zone the driver is in now; join to zones.zone_id. Its changes
           in versions are the driver's moves.
@@ -218,10 +234,11 @@ source:
     # ---- the zones and their surge signals -----------------------------------
     - name: zones
       kind: zone_market
-      columns: [last_mutation_sim_time, prop__name, prop__demand_pressure,
-                prop__supply_pressure, prop__place_city,
-                prop__place_subdivision, prop__place_postal_code,
-                prop__place_area_code]
+      columns: [last_mutation_sim_time, prop__name, prop__rider_share,
+                prop__driver_share, prop__rider_pull, prop__driver_pull,
+                prop__demand_pressure, prop__supply_pressure,
+                prop__place_city, prop__place_subdivision,
+                prop__place_postal_code, prop__place_area_code]
       rename:
         presentation_id: zone_id
         prop__place_city: neighborhood
@@ -229,12 +246,23 @@ source:
         prop__place_postal_code: postal_code
         prop__place_area_code: area_code
       description: >-
-        One city zone and its two pressure signals, the inputs of its local
-        surge.
+        One city zone: its share of the city's signups and log-ons, its two
+        pressure signals (the inputs of its local surge) and its two pulls
+        (the surge's response).
       descriptions:
         presentation_id: The zone's number (1 Downtown, 2 Midtown, 3 Riverside).
-        last_mutation_sim_time: When a pressure signal last changed.
+        last_mutation_sim_time: When a pressure signal or a pull last changed.
         prop__name: The zone's reporting label.
+        prop__rider_share: >-
+          The zone's share of the city's rider signups, before surge damps it.
+        prop__driver_share: >-
+          The zone's share of the city's driver log-ons, before surge lifts it.
+        prop__rider_pull: >-
+          Surge's factor on the zone's rider signups (1.0 none, below 1.0
+          damped). Its changes in versions are the response series.
+        prop__driver_pull: >-
+          Surge's factor on the zone's driver log-ons (1.0 none, above 1.0
+          lifted).
         prop__demand_pressure: >-
           The zone's pending riders through the surge transfer curve (1.0 is
           neutral). Its changes in versions are the demand series.

@@ -2,7 +2,7 @@
 # =============================================================================
 # uv run fabulexa-forge export docs/examples/retail/bundle docs/examples/retail/source.yaml <out>.duckdb --fmt duckdb
 #
-# Written from `fabulexa-forge init --mode source` on the 5f64ab82 retail emit,
+# Written from `fabulexa-forge init --mode source` on the 4a284c048 retail emit,
 # its ATLAS.md and the export-config skill. Every count below was queried on
 # that emit (row_census, or run.duckdb opened read-only).
 #
@@ -29,43 +29,43 @@
 # - keys: customer, product and infrastructure elect presentation_id, the
 #   codes the world mints (CUST_000001, SKU_00001, INFRA_0001), as the
 #   warehouse does. engine__decision elects presentation_id too: the action's
-#   number, 1 to 122,886 in time order, the id a shop's event table carries.
+#   number, 1 to 123,565 in time order, the id a shop's event table carries.
 #   Every reference and junction id renders its target's key, so
 #   customer_actions.customer_id joins customers.id and
 #   customer_action_products.customer_action_id joins customer_actions.id.
 # - customer.roles__bound is not shipped. It is not the cart: no binding is
-#   released by a purchase. Each of its 64,664 closed bindings ends at a later
-#   action of the same customer: 20,888 viewed products at the next product
-#   view (the role holds the product on screen), 43,776 viewed, carted and
+#   released by a purchase. Each of its 64,999 closed bindings ends at a later
+#   action of the same customer: 21,029 viewed products at the next product
+#   view (the role holds the product on screen), 43,970 viewed, carted and
 #   compared products at the customer's next visit, which clears the last
-#   session's roles. Its 25,215 open bindings (13,286 carted) are the
+#   session's roles. Its 25,409 open bindings (13,385 carted) are the
 #   customers' last sessions, open because no next visit came, not items
 #   still in a cart. Every binding is made at an action that
-#   customer_action_products already records (36,045 carted = the add_to_cart
-#   actions, 7,848 compared), so it repeats the clickstream with an engine
+#   customer_action_products already records (36,291 carted = the add_to_cart
+#   actions, 7,882 compared), so it repeats the clickstream with an engine
 #   release time. The answer key (base.yaml) writes no junctions, and the
 #   bindings stay in the bundle.
 # - The shopping-session state and run are not shipped, on customers or in
-#   versions (399,022 and 31,148 history rows). Most states are gate and loop
+#   versions (401,157 and 31,300 history rows). Most states are gate and loop
 #   steps the shop's site never observes (browse_view_gate, browse_loop); the
 #   milestones repeat the actions, and the run is the customer's visit count
 #   (count the visit actions). A shop finds abandonment by sessionizing
 #   customer_actions. The answer key keeps both.
 #
-# Tables (rows on 5f64ab82)
+# Tables (rows on 4a284c048)
 # -------------------------
-#   customers                 11,400  records__customer (338 vip, 11,062
-#                                     regular; US 8,010, UK 1,728, MX 1,662)
+#   customers                 11,447  records__customer (339 vip, 11,108
+#                                     regular; US 8,048, UK 1,731, MX 1,668)
 #   products                     199  records__product (12 retired)
 #   storefront_hosts               1  records__infrastructure
-#   customer_actions         122,886  records__engine__decision
-#   customer_action_products  93,201  engine__decision.bindings
-#   versions                  13,596  the audit log (below)
+#   customer_actions         123,565  records__engine__decision
+#   customer_action_products  93,721  engine__decision.bindings
+#   versions                  13,668  the audit log (below)
 #
 # - customers: one account per shopper: contact details, home place, birth
 #   date (a DATE), the commercial attributes (acquisition_source,
 #   loyalty_tier, price_segment, household_income), total_purchases (its
-#   value at the horizon: 1,590 customers bought, 1,866 purchasing sessions)
+#   value at the horizon: 1,610 customers bought, 1,891 purchasing sessions)
 #   and storefront_host_id (INFRA_0001 on every row: the one host).
 #   Not shipped: the session state and run (above), origin (one value,
 #   customer_arrivals) and updated_at (the last session step, which this table
@@ -78,24 +78,24 @@
 #   documentation name and address, techmart.example.com and 203.0.113.10),
 #   and status and error_rate at the horizon. The health lifecycle's state and run do not
 #   ship: the state equals status at all 119 changes, and the run is 1.
-# - customer_actions: the clickstream, one row per action: visit 31,148,
-#   product_view 46,237, add_to_cart 36,045, product_comparison 3,924,
-#   begin_checkout 2,461, purchase 3,071 (one row per product line bought, in
-#   1,866 sessions). action_type is its type, session_key the visit it belongs
-#   to (31,148 distinct), session_number the customer's visit count at the
+# - customer_actions: the clickstream, one row per action: visit 31,300,
+#   product_view 46,492, add_to_cart 36,291, product_comparison 3,941,
+#   begin_checkout 2,485, purchase 3,056 (one row per product line bought, in
+#   1,891 sessions). action_type is its type, session_key the visit it belongs
+#   to (31,300 distinct), session_number the customer's visit count at the
 #   action, details its JSON detail (stage on every action, quantity on a
 #   cart add, discount_pct on a purchase). Not shipped: the subject's kind
 #   (customer on every row) and the lifecycle (shopping_session on every
 #   row). active and deactivated_at: an action is never deactivated.
 # - customer_action_products: which product each action touched, one row per
-#   binding: role_name viewed_product (46,237, one per view), carted_product
-#   (39,116: one per cart add and per purchase line) or compared_products
-#   (7,848, two per comparison, position 0 and 1). Not shipped, each one value
+#   binding: role_name viewed_product (46,492, one per view), carted_product
+#   (39,347: one per cart add and per purchase line) or compared_products
+#   (7,882, two per comparison, position 0 and 1). Not shipped, each one value
 #   or a copy on every row: the member's kind (product), join_index (equal to
 #   position on every row), joined_sim_time (equal to the action's
 #   occurred_at) and left_sim_time (NULL: a binding is never released).
 # - versions: the audit log of tracked changes, create and update rows:
-#   customer 13,266 (11,400 creates; 1,866 total_purchases increments),
+#   customer 13,338 (11,447 creates; 1,891 total_purchases increments),
 #   product 211 (199 creates, 12 retirements), storefront_host 119 (1 create,
 #   118 status and error_rate changes; item_type names it storefront_host,
 #   not the type's word infrastructure). The ignored session

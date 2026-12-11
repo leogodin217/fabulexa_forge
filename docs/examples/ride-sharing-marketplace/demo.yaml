@@ -13,7 +13,7 @@
 #                       current zone
 #   marketplace.match   each rider-to-driver match, made and released
 #   marketplace.zone    the surge signal: each zone's demand and supply
-#                       pressure
+#                       pressure, and the rider and driver pulls they drive
 #
 # Four joins, each a payload field naming another streamed record's key:
 #   marketplace.rider  -> marketplace.zone    pickup_zone_id

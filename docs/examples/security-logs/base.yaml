@@ -2,9 +2,8 @@
 # ============================================================
 # `fabulexa-forge export <emit_dir> docs/examples/security-logs/base.yaml <out> --fmt duckdb`
 #
-# Base format 15. Written for the real-emit check against a fresh published
-# emit of composite d03cd379 (world security-logs); every count below was
-# queried on that emit, and holds on the re-pinned emit of composite 5f64ab82.
+# Base format 19. Every count below was queried on the emit built at
+# composite 4a284c048 (world security-logs).
 #
 # Base mode reconstructs one flat table per kind at the tape's end: every
 # tracked property carries its LATEST history value. No row filtering, no

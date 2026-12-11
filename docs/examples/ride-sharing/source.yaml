@@ -2,22 +2,27 @@
 # =============================================================================
 # uv run fabulexa-forge export docs/examples/ride-sharing/bundle docs/examples/ride-sharing/source.yaml <out>.duckdb --fmt duckdb
 #
-# Written from `fabulexa-forge init --mode source` on the 5f64ab82 ride-sharing
+# Written from `fabulexa-forge init --mode source` on the 4a284c048 ride-sharing
 # emit, its ATLAS.md and the export-config skill. Every count below was queried
 # on that emit (row_census, or run.duckdb opened read-only).
 #
-# The world (ATLAS.md): one week in one region. Riders request trips through
-# the day; a fleet of six drivers picks them up. Every driver shares one
-# dispatch queue, so when all six are busy a trip waits in `matching` until a
-# driver frees up. The atlas's headline is that wait.
+# What it teaches: a normalized app schema. The trip's own rider is a column
+# (each rider makes their own trips, numbered per rider), the pickup zone and
+# driver live in a link table, and the wait lives in the queue's table, not
+# in the app's status.
+#
+# The world (ATLAS.md): one week in one region. Each of twelve riders requests
+# trips through the day; a fleet of six drivers picks them up. Every driver
+# shares one dispatch queue, so when all six are busy a trip waits in
+# `matching` until a driver frees up. The atlas's headline is that wait.
 #
 # Source mode declares its own output shape (docs/architecture/source.md): each
 # `tables[]` entry is a state table (current state, one row per record) over a
 # `kind:`, or a junction over a `membership:`; `events:` is the one polymorphic
 # audit log. The shape here is the ride platform's operational database: its
-# trips, riders, zones and drivers, who rode where with whom, which driver
-# carried which trip, the dispatch queue and every wait on it, and the audit
-# trail of every tracked change.
+# trips and who requested each, riders, zones and drivers, where each trip
+# was picked up and by whom, which driver carried which trip, the dispatch
+# queue and every wait on it, and the audit trail of every tracked change.
 #
 # Decision log
 # ------------
@@ -33,49 +38,52 @@
 #   number the world mints for each (trips.id 1 is the first request,
 #   drivers.id 1 is Driver-1), as the warehouse does for rider, zone and
 #   driver. The queue mints none and elects record_index (0). Every reference
-#   and junction id renders its target's key, so trip_parties.trip_id joins
-#   trips.id.
+#   and junction id renders its target's key, so trips.rider_id joins
+#   riders.id and trip_parties.trip_id joins trips.id.
 #
-# Tables (rows on 5f64ab82)
-# -------------------------
-#   trips                  1,407  records__trip (completed 1,199, cancelled 208)
+# Tables (rows on 4a284c048)
+# --------------------------
+#   trips                  1,454  records__trip (completed 1,246, cancelled
+#                                 205, 3 underway at the horizon)
 #   riders                    12  records__rider
 #   zones                      5  records__zone
 #   drivers                    6  records__driver
-#   trip_parties           4,221  trip.roles__bound (rider, pickup_zone and
-#                                 driver: one each per trip)
-#   driver_assignments     1,407  driver.capacity__holders (one per trip)
+#   trip_parties           2,908  trip.roles__bound (pickup_zone and driver:
+#                                 one each per trip)
+#   driver_assignments     1,454  driver.capacity__holders (one per trip)
 #   dispatch_queues            1  records__engine__queue
-#   dispatch_queue_waits     840  engine__queue.waiters (840 distinct trips)
-#   versions               8,807  the audit log (below)
+#   dispatch_queue_waits     914  engine__queue.waiters (914 distinct trips)
+#   versions               9,054  the audit log (below)
 #
-# - trips: one row per ride request: requested_at, ended_at, status (the
-#   app's status: completed or cancelled at the horizon) and state (the trip
-#   lifecycle's current state). Not shipped: run__trip (1 on every trip: a
-#   trip runs its lifecycle once), origin (the request stream on every row),
-#   and updated_at (equal to ended_at on every trip: nothing changes a trip
-#   after it ends). surge_tier and entered__trip are slice_only: source omits
-#   them with a notice. A trip's rider, pickup zone and driver are not columns
-#   of the trip record: they are trip_parties.
+# - trips: one row per ride request: rider_id (the rider who requested it,
+#   the trip's own link, fixed at creation), rider_trip_number (origin_number:
+#   the trip's place in that rider's chain of requests, from 0, unique only
+#   with rider_id), requested_at, ended_at, status (the app's status:
+#   completed or cancelled, or en_route / on_trip on the 3 trips underway at
+#   the horizon) and state (the trip lifecycle's current state). Not shipped:
+#   run__trip (1 on every trip: a trip runs its lifecycle once), origin (the
+#   request stream on every row), and updated_at (equal to ended_at on every
+#   ended trip: nothing changes a trip after it ends). surge_tier and
+#   entered__trip are slice_only: source omits them with a notice.
 # - riders, zones: lookups, name and loyalty tier, name and zone type.
 # - drivers: capacity__units is trip_capacity (1 on every driver),
 #   capacity__allocated is busy (trips the driver carries now: 0 or 1; its
-#   1,134 changes are in the audit log), capacity__retiring is retiring (false
+#   1,077 changes are in the audit log), capacity__retiring is retiring (false
 #   on every driver), and capacity__queue is dispatch_queue_id, the queue the
 #   driver is dispatched from (0 on every driver).
 # - trip_parties: the trip -> party junction, one row per role a trip fills:
-#   role_name rider (party_type rider), pickup_zone (zone) or driver (driver),
-#   party_id the id in the table party_type names. A junction cannot be split
-#   by role (its `where` keys name owner columns only), so the role is a
-#   column. The rider and pickup zone are bound when the trip is requested and
-#   never released (released_at NULL on 2,814 rows); the driver is bound at
-#   the match and released when the trip ends (1,407 of 1,407). Dropped, each
-#   one value on every row: the lifecycle (trip), its run (1) and pick_index
-#   (0).
+#   role_name pickup_zone (party_type zone) or driver (driver), party_id the
+#   id in the table party_type names. A junction cannot be split by role (its
+#   `where` keys name owner columns only), so the role is a column. The
+#   pickup zone is bound when the trip is requested and never released
+#   (released_at NULL on 1,454 rows); the driver is bound at the match and
+#   released when the trip ends (1,451 of 1,454; 3 trips underway). Dropped,
+#   each one value on every row: the lifecycle (trip), its run (1) and
+#   pick_index (0).
 # - driver_assignments: one row per trip a driver carried: driver_id, trip_id,
 #   assigned_at (the match: the trip enters en_route) and released_at (the
-#   trip's end; none open at the horizon). Dropped, each one value on every
-#   row: the holder's kind (trip), the claim (trip:matching:dispatch_driver),
+#   trip's end; 3 open at the horizon). Dropped, each one value on every row:
+#   the holder's kind (trip), the claim (trip:matching:dispatch_driver),
 #   priority (0), on_preempted_rule (NULL), slots_held (1), and granted_at
 #   (equal to assigned_at on every row).
 # - dispatch_queues: the one queue: serves driver, discipline fifo, on_full
@@ -84,15 +92,16 @@
 # - dispatch_queue_waits: one row per trip that found every driver busy:
 #   dispatch_queue_id, trip_id, joined_at, left_at (when a driver freed up
 #   and the trip was matched; none open at the horizon) and join_index (the
-#   queue's join order, unique across the week). 567 trips never waited. Ignored, each one
-#   value on every row: the waiter's kind (trip), on_acquired_rule
-#   (trip:matching:dispatch_driver), on_preempted_rule (NULL), eligible (NULL:
-#   any driver), priority (0), requested_count (1), and enqueued_at (equal to
-#   joined_at on every row).
+#   queue's join order, unique across the week). 540 trips never waited.
+#   Ignored, each one value on every row: the waiter's kind (trip),
+#   on_acquired_rule (trip:matching:dispatch_driver), on_preempted_rule
+#   (NULL), eligible (NULL: any driver), priority (0), requested_count (1),
+#   acquired_delay (0: the dispatch seize declares no delay), and
+#   enqueued_at (equal to joined_at on every row).
 # - versions: the audit log of tracked changes, create and update rows: trip
-#   7,667 (1,407 creates; 4,853 state and status changes; 1,407 updates that
-#   end the trip, carrying active and deactivated_at), driver 1,140 (6
-#   creates; 1,134 busy changes). run__trip is ignored, as on trips. Riders
+#   7,971 (1,454 creates; 5,066 state and status changes; 1,451 updates that
+#   end the trip, carrying active and deactivated_at), driver 1,083 (6
+#   creates; 1,077 busy changes). run__trip is ignored, as on trips. Riders
 #   and zones have no tracked property, so neither is audited. Its changes
 #   keys use the tables' column names for every property; the update that
 #   ends a trip carries active and deactivated_at (trips.ended_at) under
@@ -106,10 +115,10 @@
 # `matching` at exactly each wait's joined_at.
 #
 # Not shipped:
-#   - engine__decision (2,814: rider_assigned and pickup_assigned, one each per
-#     trip) and its bindings: they repeat trip_parties' rider and pickup zone,
-#     lack the driver, and carry context {} on every row. The answer key
-#     (base.yaml) ships them as trip_assignments.
+#   - engine__decision (1,454: pickup_assigned, one per trip) and its
+#     bindings: they repeat trip_parties' pickup zone, lack the driver, and
+#     carry context {} on every row. The answer key (base.yaml) ships them as
+#     pickup_assignments.
 #   - Empty: engine__pairing (the world declares no match) and
 #     trip.roles__output.
 #
@@ -130,19 +139,26 @@ source:
     # ---- trips and the people and places they bind -------------------------
     - name: trips
       kind: trip
-      columns: [created_sim_time, deactivated_at, prop__status,
-                prop__state__trip]
+      columns: [prop__rider, origin_number, created_sim_time, deactivated_at,
+                prop__status, prop__state__trip]
       rename:
+        prop__rider: rider_id
+        origin_number: rider_trip_number
         created_sim_time: requested_at
         deactivated_at: ended_at
         prop__status: status
         prop__state__trip: state
       description: >-
-        One ride request: when it was made, when it ended, and its status.
+        One ride request: who made it, when it was made, when it ended, and
+        its status.
       descriptions:
         presentation_id: >-
           The trip's number in request order, from 1; join target of every
           trip_id.
+        prop__rider: The rider who requested the trip; join to riders.id.
+        origin_number: >-
+          The trip's place in its rider's chain of requests, from 0. Unique
+          only together with rider_id: every rider's chain starts at 0.
         created_sim_time: When the rider requested the trip.
         deactivated_at: When the trip completed or was cancelled.
         prop__status: >-
@@ -160,7 +176,7 @@ source:
         prop__name: name
         prop__loyalty: loyalty
       descriptions:
-        presentation_id: The rider's id; join target of trip_parties.party_id.
+        presentation_id: The rider's id; join target of trips.rider_id.
         prop__loyalty: Loyalty tier (gold, silver or bronze).
 
     - name: zones
@@ -211,18 +227,18 @@ source:
         joined_sim_time: bound_at
         left_sim_time: released_at
       description: >-
-        One party to a trip: its rider, its pickup zone and, once matched,
-        its driver.
+        One party to a trip: its pickup zone and, once matched, its driver.
       descriptions:
         record_id: The trip; join to trips.id.
         join_index: Position of this party among its trip's, from 0.
-        elem__role_name: What the party is to the trip (rider, pickup_zone or driver).
-        member__bound__kind: Which table party_id joins (rider, zone or driver).
+        elem__role_name: What the party is to the trip (pickup_zone or driver).
+        member__bound__kind: Which table party_id joins (zone or driver).
         member__bound__id: The party's id in the table party_type names.
         joined_sim_time: When the party was bound to the trip.
         left_sim_time: >-
           When the binding ended: the driver's at the trip's end; NULL on
-          every rider and pickup zone binding (never released).
+          every pickup zone binding (never released) and on the driver of a
+          trip still underway.
 
     # ---- the fleet ---------------------------------------------------------
     - name: driver_assignments
@@ -268,7 +284,7 @@ source:
       membership: {kind: engine__queue, property: waiters}
       ignore: [member__subject__kind, elem__on_acquired_rule,
                elem__enqueued_at, elem__priority, elem__on_preempted_rule,
-               elem__requested_count, elem__eligible]
+               elem__requested_count, elem__eligible, elem__acquired_delay]
       rename:
         record_id: dispatch_queue_id
         member__subject__id: trip_id

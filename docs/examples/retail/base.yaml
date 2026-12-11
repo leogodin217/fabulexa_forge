@@ -2,7 +2,7 @@
 # =============================================================================
 # uv run fabulexa-forge export docs/examples/retail/bundle docs/examples/retail/base.yaml <out>.duckdb --fmt duckdb
 #
-# Written from the 5f64ab82 retail emit's sidecar, its ATLAS.md and the
+# Written from the 4a284c048 retail emit's sidecar, its ATLAS.md and the
 # export-config skill. Every count below was queried on that emit (row_census,
 # or run.duckdb opened read-only).
 #
@@ -19,17 +19,17 @@
 # answer against it row by row.
 #
 # Census (trunk, row_census):
-#   records__customer           11,400  all active; 338 vip, 11,062 regular
+#   records__customer           11,447  all active; 339 vip, 11,108 regular
 #   records__product               199  12 retired
 #   records__infrastructure          1  the storefront host
-#   records__engine__decision  122,886  every customer action: visit 31,148,
-#                                       product_view 46,237, add_to_cart
-#                                       36,045, product_comparison 3,924,
-#                                       begin_checkout 2,461, purchase 3,071;
+#   records__engine__decision  123,565  every customer action: visit 31,300,
+#                                       product_view 46,492, add_to_cart
+#                                       36,291, product_comparison 3,941,
+#                                       begin_checkout 2,485, purchase 3,056;
 #                                       subject a customer on every row
 #   records__engine__pairing         0  the world declares no match
-#   history                    704,676  the tracked series base reads
-#                                       (state__shopping_session 399,022)
+#   history                    708,278  the tracked series base reads
+#                                       (state__shopping_session 401,157)
 #   membership__* (5 tables)            customer.roles__output and
 #                                       infrastructure.roles__bound and
 #                                       .roles__output 0 rows; base writes
