@@ -2,7 +2,7 @@ sprint: defects-visible-1
 parent_branch: defects-visible-1-work
 baseline_sha: 9bf4ee26e57408ab6318d9e3473cce49dbc1a626
 started: 2026-12-11
-current_phase: 2
+current_phase: 3
 capabilities:
   - dimensional: [total-grain-order, reference-path-per-anchor-row, membership-edge-per-row-key, lookup-least-copy]
   - base: [series-less-fill-one-value-per-record]
@@ -29,7 +29,7 @@ phases:
     name: "Total grain order"
     demo: "docs/sprints/defects-visible-1/demos/phase_1_grain_order.py"
   2:
-    status: pending
+    status: complete
     name: "Clean identity"
     demo: "docs/sprints/defects-visible-1/demos/phase_2_clean_identity.py"
   3:
