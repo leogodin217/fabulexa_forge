@@ -288,3 +288,22 @@ gate below.
 - Demo `docs/sprints/defects-visible-2/demos/phase_3_manifest_v3.py`: exit 0, `SUCCESS`.
 - Phase-end `~/.claude/handoffs/control2/gate make check` (orchestrator, on the Phase 3 tree,
   shuffled): exit 0, `9386 passed, 14 skipped, 1 warning in 1789.32s (0:29:49)`, 29.8 min.
+
+## Sprint end
+
+- Sprint-end `make check`: Phase 3's run stands (control's ruling on the plan's lever).
+  After 8019919 only `docs/sprints/` changed: `git diff --stat 8019919..HEAD` lists
+  `docs/sprints/defects-visible-2/review.md` (and this section). That run: exit 0,
+  `9386 passed, 14 skipped, 1 warning in 1789.32s (0:29:49)`.
+- `/review-sprint`: APPROVED-WITH-NOTES, 0 blockers, 10 observations
+  (`review.md`). Its coverage run, `~/.claude/handoffs/control2/gate uv run pytest
+  tests/corrupters tests/reader tests/test_sql.py --cov=... -q` (shuffled): exit 0,
+  `2838 passed in 1085.31s (0:18:05)`, TOTAL 99%. `pre-commit run --all-files`: exit 0.
+- Demos twice (orchestrator): each of the three exits 0 both runs; outputs identical
+  modulo temp paths.
+- Published-world identity compare: `REPO=<worktree>
+  ~/.claude/handoffs/s5-design/clean-identity/run_all.sh compare` on 8019919, each run
+  `gate --exclusive timeout 300`: 22 runs, every line `match`, status 0; peak max
+  1.28 GiB (nhs/source), every peak under 4 GiB; THP `always [madvise] never`. Per-run
+  lines: `~/.claude/handoffs/s5-design/clean-identity/logs/compare-baseline.txt`.
+- `git diff 29123ea -- tests/integration`: empty.
