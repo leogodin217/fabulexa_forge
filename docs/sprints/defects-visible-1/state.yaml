@@ -2,7 +2,7 @@ sprint: defects-visible-1
 parent_branch: defects-visible-1-work
 baseline_sha: 9bf4ee26e57408ab6318d9e3473cce49dbc1a626
 started: 2026-12-11
-current_phase: 3
+current_phase: 4
 capabilities:
   - dimensional: [total-grain-order, reference-path-per-anchor-row, membership-edge-per-row-key, lookup-least-copy]
   - base: [series-less-fill-one-value-per-record]
@@ -33,7 +33,7 @@ phases:
     name: "Clean identity"
     demo: "docs/sprints/defects-visible-1/demos/phase_2_clean_identity.py"
   3:
-    status: pending
+    status: complete
     name: "duplicate_rows in dimensional and base"
     demo: "docs/sprints/defects-visible-1/demos/phase_3_duplicate_rows.py"
     # Derivations are a shared surface: the full suite once at phase end.

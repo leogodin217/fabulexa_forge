@@ -719,10 +719,10 @@ def _binder_error(table: str, out: Path, detail: str) -> str:
 _FILTER_BINDER_DETAIL = (
     'Referenced column "origin_kind" not found in FROM clause!\n'
     'Candidate bindings: "origin", "origin_number", "record_id",'
-    ' "ref_index__primary_staff_id", "created_sim_time"\n\n'
-    'LINE 1: ..." FROM "records__patient" WHERE "fork_path" = \'trunk\' AND'
+    ' "ref_index__primary_staff_id", "row_ordinal"\n\n'
+    'LINE 1: ... BY "record_id" HAVING count(*) > 1)) AS "_numbered" WHERE'
     ' "origin_kind" = \'listed\') AS "_grain" ORDER BY "_grain"...\n'
-    "                                                                     ^"
+    "                                                                      ^"
 )
 
 _WHERE_BINDER_DETAIL = (

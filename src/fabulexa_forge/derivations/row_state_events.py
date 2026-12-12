@@ -4,7 +4,10 @@ Canonical relation, at records-row grain: per records row, a 'c' at its
 created_sim_time, a 'u' at each later distinct history sim_time of its record's
 selected history-tracked properties, and a 'd' at its deactivated_at when it is
 deactivated. After-image columns reconstruct the full row at the event sim_time.
-Ordered (event_sim_time, event_class, record_id). Beside it, the copy rank
+Ordered (event_sim_time, event_class, record_id). The fold's spine numbers
+each records row; build_records_row_ordinal_sql publishes that numbering as a
+relation (a records grain and the per-row reference path key on it). Beside
+it, the copy rank
 that orders a repeated record_id's rows (build_copy_rank_sql), the fold joined
 to it (build_copy_ranked_row_state_events_sql) and the one-row repeat check
 that decides when a head needs it (build_record_id_repeat_sql).
@@ -18,6 +21,8 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Final
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
+
     from fabulexa_forge.reader.sidecar import ColumnSpec, Sidecar
 
 from fabulexa_forge._sql import _sql_literal
@@ -32,6 +37,7 @@ from fabulexa_forge.derivations.properties import (
 )
 from fabulexa_forge.errors import ExportError
 from fabulexa_forge.reader.records_columns import PROP_PREFIX
+from fabulexa_forge.reader.relations import records_filter_conditions
 
 #: The fixed canonical prefix columns for row-state-events.
 #: 'op' is a SQL CASE recode of event_class (0→'c', 1→'u', 2→'d').
@@ -212,7 +218,8 @@ def _build_rows_cte(
     sort; UNION ALL the rows of a repeated record_id, numbered by row_number()
     over their full content in sidecar column order, ascending, NULLS FIRST.
     Identical copies tie and are interchangeable. On a conformant emit the
-    second arm reads no row.
+    second arm reads no row. The one numbering of records rows: the
+    row-ordinal relation (`build_records_row_ordinal_sql`) renders it here.
 
     Args:
         fork_path: The sole branch fork_path.
@@ -250,6 +257,48 @@ def _build_rows_cte(
         f' AND "record_id" IN ({repeated})'
     )
     return f"{unique_rows} UNION ALL {repeated_rows}"
+
+
+def build_records_row_ordinal_sql(
+    sidecar: "Sidecar",
+    fork_path: str,
+    kind: str,
+    records_filter: "Mapping[str, str | list[str]]",
+) -> str:
+    """Every records row of `kind`, carrying the fold spine's row ordinal.
+
+    The ordinal is the one `_build_rows_cte` numbers: 1 on a row whose
+    record_id is unique on the branch; on the rows of a repeated record_id,
+    row_number() over their full content in sidecar column order, ascending,
+    NULLS FIRST. It is numbered over every row of the kind on `fork_path`
+    before `records_filter` narrows, so a filter never renumbers a copy. Both
+    builders render the numbering through `_build_rows_cte`. Narrowing follows
+    `build_records_relation_sql`'s semantics (`records_filter_conditions`); a
+    marked bundle's absent filter key is the caller's, which drops it and
+    narrows the whole query to no row. Reads `records__<kind>` by name, so a
+    truncated-tape shadow substitutes into it.
+
+    Args:
+        sidecar: The open emit's sidecar.
+        fork_path: The sole branch.
+        kind: The records kind.
+        records_filter: The records-row restriction; empty applies none.
+
+    Returns:
+        A SELECT of every records__<kind> column in sidecar order, then
+        ROW_ORDINAL_COLUMN. No ORDER BY.
+
+    Raises:
+        TableNotFoundError: records__<kind> is absent.
+        ExportError: As build_records_relation_sql for a filter key.
+    """
+    cols = sidecar.columns(f"records__{kind}")
+    names = [col.name for col in cols]
+    numbered = _build_rows_cte(fork_path, kind, names, names)
+    conditions = records_filter_conditions(cols, records_filter)
+    if not conditions:
+        return numbered
+    return f'SELECT * FROM ({numbered}) AS "_numbered" WHERE {" AND ".join(conditions)}'
 
 
 def _build_fold_cte(

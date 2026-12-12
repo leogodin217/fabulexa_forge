@@ -677,11 +677,11 @@ def test_multi_process_fact_table_from_list_filter_end_to_end(tmp_path: Path) ->
         emergency_spec = next(s for s in specs if s.table_name == "fact_emergency_care")
         surgery_spec = next(s for s in specs if s.table_name == "fact_surgery")
 
-        assert "IN (" in emergency_spec.sql
+        assert '"prop__decision_type" IN (' in emergency_spec.sql
         emergency_rows = emit.query_arrow(emergency_spec.sql, ()).to_pydict()
 
-        assert " = " in surgery_spec.sql
-        assert "IN (" not in surgery_spec.sql
+        assert '"prop__decision_type" = ' in surgery_spec.sql
+        assert '"prop__decision_type" IN (' not in surgery_spec.sql
         surgery_rows = emit.query_arrow(surgery_spec.sql, ()).to_pydict()
 
     assert set(emergency_rows["milestone"]) == {

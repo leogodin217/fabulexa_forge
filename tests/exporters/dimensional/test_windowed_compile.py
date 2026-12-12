@@ -3,7 +3,8 @@
 Identity: a day drip of the recipe emit (bounded with `slice_emit` at the end
 of day 4: four day-windows) under a config holding type-1 dims (`snapshot`), a
 type-2 dim and records facts (`upsert`) and a history fact (`append`);
-`fact_patient_care` reads the `staff` presenter at two sites, so its horizon
+`fact_patient_care` reads the `patient` presenter at several sites (its
+row-ordinal grain and each fk's per-row reference path), so its horizon
 queries take the materialized binding. Every window's specs from
 `build_query_specs(..., window=w)` are checked against the composition the
 windowed compile used before this change, rebuilt here from public pieces: the
@@ -273,12 +274,13 @@ def test_every_window_delivers_the_pre_change_rows(emit: Emit) -> None:
 
 
 def test_fixture_reaches_the_materialized_binding(emit: Emit) -> None:
-    """`fact_patient_care` reads the staff presenter at two sites, so the
-    identity test covers the materialized binding, not only the inlined one."""
+    """`fact_patient_care` reads the patient presenter at several sites, so
+    the identity test covers the materialized binding, not only the inlined
+    one (the type-2 `dim_patient`)."""
     window = _windows(emit)[1]
     by_name = {spec.table_name: spec.sql for spec in _windowed_specs(emit, window)}
-    assert '"records__staff" AS MATERIALIZED (' in by_name["fact_patient_care"]
-    assert "AS MATERIALIZED" not in by_name["dim_staff"]
+    assert '"records__patient" AS MATERIALIZED (' in by_name["fact_patient_care"]
+    assert "AS MATERIALIZED" not in by_name["dim_patient"]
 
 
 def test_every_window_keeps_the_pre_change_write_metadata(emit: Emit) -> None:

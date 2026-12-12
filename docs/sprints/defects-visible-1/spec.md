@@ -281,10 +281,11 @@ def build_membership_edge_sql(
     The doc's § Interface Contracts › build_membership_edge_sql, verbatim:
     narrowed to `member__<f>__kind` = `member_kind` and `where_predicate`,
     one row per `(record_id, join_index)` that passes, the least member id in
-    VARCHAR order among that key's passing copies. Signature unchanged.
+    VARCHAR order among that key's passing copies. Signature unchanged; the
+    projection adds the row key's `join_index` (Sprint decision 6).
 
     Returns:
-        A SELECT of (record_id, resolved). No ORDER BY.
+        A SELECT of (record_id, join_index, resolved). No ORDER BY.
 
     Raises:
         ExportError: `member__<f>__id` or a predicate column is absent, or a
@@ -296,7 +297,10 @@ def build_membership_edge_sql(
   relation is `build_records_row_ordinal_sql(sidecar, fork_path, kind, filter)`; every
   reference-path FK, lookup and point-in-time member path on it passes
   `per_anchor_row=True` and joins on `(record_id, row_ordinal)`; its `ORDER BY` is
-  `(record_id, row_ordinal)`; `row_ordinal` is never an output column. History and
+  `(record_id, row_ordinal)`, then each `via: membership` FK edge's `join_index` in
+  column order (`fk.membership_edge_order_keys`), so a fan-out reads in the
+  membership's join order and the order is total with any number of fan-out FKs;
+  `row_ordinal` and `join_index` are never output columns. History and
   membership grains pass `per_anchor_row=False`.
 - **Base** (`exporters/base/renders.py`): the marked-bundle series-less fill reads one
   value per record, `MIN(CAST(cell AS VARCHAR))` over the record's rows (the least
@@ -446,6 +450,7 @@ dangled copy's FK beside its sibling's.
 | Modify | `src/fabulexa_forge/exporters/dimensional/fk.py` |
 | Modify | `src/fabulexa_forge/exporters/dimensional/lookup.py` |
 | Modify | `src/fabulexa_forge/exporters/base/renders.py` |
+| Modify | `src/fabulexa_forge/reader/relations.py` (extracts `records_filter_conditions`, shared with the row-ordinal relation; no behavior change) |
 | Modify | `tests/derivations/test_reference_resolution.py` |
 | Create | `tests/exporters/dimensional/test_duplicate_rows.py` |
 | Create | `tests/exporters/base/test_duplicate_rows.py` |
@@ -467,7 +472,9 @@ dangled copy's FK beside its sibling's.
   `dangle_reference` on one copy renders that copy's FK as the sentinel and its
   sibling's as the clean id under a `record_id` surface; a duplicated membership row
   adds no row to a `via: membership` fact, while the rejoin variant's fan-out is
-  unchanged; a history-point table over a duplicated anchor has no extra row.
+  unchanged; a history-point table over a duplicated anchor has no extra row; a clean
+  fan-out written in descending `join_index` order renders in join order on a
+  4-thread connection (mutant: `ORDER BY (record_id, row_ordinal)` alone).
 - `tests/exporters/base/test_duplicate_rows.py`: base at the tape's end exports a
   marked census-less bundle with a duplicated record (two rows, no error; mutant: the
   correlated subquery); likewise with a tracked column renamed by `schema_drift`; a
@@ -549,6 +556,17 @@ each claim above to its test or lists a gap.
 5. **The clean-identity goldens are digests plus notice lines, not full outputs.** A
    mismatch names the case and file; the outputs regenerate from the fixture in
    seconds. Lost: committed outputs (hundreds of KB per S5 sprint to review).
+6. **A records grain's fan-out reads in the membership's join order.** A
+   `via: membership` FK (no `as_of`) joins the edge one row per `(owner, join_index)`,
+   so `(record_id, row_ordinal)` ties across an owner's rows; the edge projects
+   `join_index` and the grain orders by each edge's, in column order — total with any
+   number of fan-out FKs (within one grain row each edge-row combination differs on
+   them), and the order a student can read off the membership. Lost: the resolved
+   member id (a rejoin's two rows tie, identical output but no meaning); every output
+   column (total in effect, teaches nothing). The clean-identity goldens are byte-
+   identical under it. Pending-doc fix: the edge's projection gains `join_index`.
+   Would change the call: an edge relation that collapses an owner's rows, or a
+   contract field that orders membership rows other than `join_index`.
 
 ## What Doesn't Change
 

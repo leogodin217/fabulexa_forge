@@ -20,6 +20,10 @@ if TYPE_CHECKING:
     from fabulexa_forge.exporters.query_spec import ColumnProvenance
     from fabulexa_forge.reader.sidecar import ColumnSpec, Sidecar
 
+from fabulexa_forge.derivations.row_state_events import (
+    ROW_ORDINAL_COLUMN,
+    build_records_row_ordinal_sql,
+)
 from fabulexa_forge.derivations.versioned_intervals import (
     build_versioned_intervals_sql,
 )
@@ -27,12 +31,14 @@ from fabulexa_forge.exporters.dimensional.columns import (
     build_column_expr,
     build_table_provenance,
 )
-from fabulexa_forge.exporters.dimensional.fk import find_membership_table
+from fabulexa_forge.exporters.dimensional.fk import (
+    find_membership_table,
+    membership_edge_order_keys,
+)
 from fabulexa_forge.exporters.dimensional.scd import build_scd2_sql
 from fabulexa_forge.reader.relations import (
     build_history_relation_sql,
     build_membership_relation_sql,
-    build_records_relation_sql,
 )
 
 
@@ -100,8 +106,15 @@ def build_records_sql(
 ) -> str:
     """Build the SELECT SQL for a records grain (Type-1 dim or fact).
 
-    Composes the reader records relation as a subquery aliased as "_grain".
-    The format authors no base-table SQL.
+    Composes the row-ordinal relation (`build_records_row_ordinal_sql`) as a
+    subquery aliased as "_grain": one row per records row, so a duplicated
+    record's copies are two grain rows. The format authors no base-table SQL.
+    Every reference-path join on it is per records row, on
+    `(record_id, row_ordinal)`. Rows are ordered by `(record_id, row_ordinal)`
+    then each via:membership FK edge's `join_index` in column order
+    (`membership_edge_order_keys`): an owner's fan-out reads in the
+    membership's join order. Total on any bundle (copies that tie are
+    identical).
 
     Applies the optional `source.filter` predicate.
     When config and sidecar are provided, resolves fk columns via JOIN.
@@ -138,21 +151,24 @@ def build_records_sql(
         col_exprs = [*col_exprs, *extra_col_exprs]
     select_list = ", ".join(col_exprs)
 
-    # Compose the reader relation: the format authors no base-table SQL.
-    # records_filter from source.filter; the reader relation handles
-    # the fork_path predicate internally.
+    # The grain relation: every records row with the fold spine's row ordinal,
+    # numbered before source.filter narrows. The format authors no base-table
+    # SQL; row_ordinal keys the per-row joins and the order, never an output.
     records_filter: dict[str, str | list[str]] = (
         dict(source.filter) if source.filter else {}
     )
-    reader_sql = build_records_relation_sql(
-        sidecar=sidecar,
-        fork_path=fork_path,
-        kind=source.kind,
-        records_filter=records_filter,
+    grain_sql = build_records_row_ordinal_sql(
+        sidecar, fork_path, source.kind, records_filter
     )
-    from_clause = f'FROM ({reader_sql}) AS "_grain"'
+    from_clause = f'FROM ({grain_sql}) AS "_grain"'
     join_sql = (" " + " ".join(join_clauses)) if join_clauses else ""
-    order_by = '"_grain"."record_id"'
+    order_by = ", ".join(
+        [
+            '"_grain"."record_id"',
+            f'"_grain"."{ROW_ORDINAL_COLUMN}"',
+            *membership_edge_order_keys(table_decl),
+        ]
+    )
     return f"SELECT {select_list} {from_clause}{join_sql} ORDER BY {order_by}"
 
 
