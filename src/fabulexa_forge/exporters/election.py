@@ -5,14 +5,16 @@ gate-checked `Election` view — one elected surface per kind — and carries th
 per-kind presentation-claim gate (`check_surface_declared`), the identity
 translation relation (`build_identity_translation_sql`), the least-key
 wrapping every translated site joins (`least_key_relation_sql`), the elected-key
-counts (`elected_key_counts`) and the render-time uniqueness guard built on
-them (`check_elected_key_unique`). Every mode engine imports this
+counts (`elected_key_counts`), the `elected-key-duplicate` notice text every
+mode shares (`elected_key_duplicate_notice`) and the render-time uniqueness
+guard built on them (`check_elected_key_unique`). Every mode engine imports this
 module; it never imports any mode's own package (`exporters.dimensional.*` /
 `exporters.source.*` / `exporters.base.*`), mirroring `exporters/query_spec.py`'s
 layering (`docs/sprints/key-election/contracts.md` § module placement).
 
 Layer-direction invariant: imports the reader (`Emit`, `Sidecar`,
 `reader.relations`), `config.models` (`KeySurface`), `fabulexa_forge.errors`,
+the notice channel,
 and the derivations layer's record-index / presentation-key entry points (for
 the shared horizon-dispatch helpers `_record_index_sql` /
 `_presentation_key_sql`, below). Never imports a mode package.
@@ -28,7 +30,10 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Literal, Mapping, cast
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
+
     from fabulexa_forge.config.models import KeySurface
+    from fabulexa_forge.notices import NoticeSink
     from fabulexa_forge.reader.emit import Emit
     from fabulexa_forge.reader.sidecar import Sidecar
 
@@ -45,6 +50,7 @@ from fabulexa_forge.errors import (
     ElectionKindUnknown,
     ElectionPresentationUndeclared,
 )
+from fabulexa_forge.notices import Notice
 from fabulexa_forge.reader.records_columns import RECORDS_TABLE_PREFIX
 from fabulexa_forge.reader.relations import build_records_relation_sql
 
@@ -408,21 +414,66 @@ def elected_key_counts(
     )
 
 
+ELECTED_KEY_DUPLICATE_CODE = "elected-key-duplicate"
+"""The notice code (doc § Source: the elected-key uniqueness notice)."""
+
+
+def elected_key_duplicate_notice(
+    kind: str,
+    surface: Literal["record_index", "presentation_id"],
+    counts: ElectedKeyCounts,
+    renderings: "Sequence[str]",
+) -> Notice:
+    """The notice for one failing identity relation (doc § Notice text).
+
+    Every mode's text: source names its rendering columns; base, dimensional
+    and streaming the guarded table, edge or stream.
+
+    Args:
+        kind: The checked kind.
+        surface: Its elected surface.
+        counts: The relation's four counts.
+        renderings: Where the pair is rendered, in naming order.
+
+    Returns:
+        The `elected-key-duplicate` notice; the least-key sentence is
+        appended when rows exceed distinct record_id.
+    """
+    message = (
+        f"elected key '{surface}' of kind '{kind}' is not one-to-one with"
+        f" record_id (rows={counts.rows}, distinct"
+        f" record_id={counts.distinct_record_ids}, distinct"
+        f" {surface}={counts.distinct_values}, NULL {surface}={counts.null_values});"
+        f" rendered by {', '.join(renderings)}; the export proceeds with the"
+        " emit's rows as they are"
+    )
+    if counts.rows > counts.distinct_record_ids:
+        message += (
+            f"; a reference to a record with more than one {surface} renders"
+            f" its least {surface}"
+        )
+    return Notice(code=ELECTED_KEY_DUPLICATE_CODE, message=message)
+
+
 def check_elected_key_unique(
     emit: "Emit",
     relation_sql: str,
+    kind: str,
     surface: Literal["record_index", "presentation_id"],
     context_label: str,
+    notice_sink: "NoticeSink",
 ) -> None:
-    """Assert one composed identity relation is a bijection on record_id.
+    """Guard one composed identity relation as a bijection on record_id.
 
     The render-time uniqueness guard (doc § The elected-key uniqueness guard;
-    business rule ElectedKeyUnique). Raises from `elected_key_counts` — the
-    one aggregate source's notice shares (source.md § Identity and key
-    election) — when the row
-    count, the count of distinct record_id and the count of distinct elected
-    values are not all equal, or an elected value is NULL. The check ranges
-    over the join relation, never output rows.
+    business rule ElectedKeyUnique), counted by `elected_key_counts` over the
+    DISTINCT relation, never the least-key relation — the one aggregate
+    source's notice shares. A bijection: nothing. Otherwise, on a marked
+    bundle (`emit.sidecar.forge_corruption` non-empty) delivers
+    `elected_key_duplicate_notice(kind, surface, counts, [context_label])`
+    and returns, so the export proceeds (doc § Notices); on an unmarked
+    bundle raises. The check ranges over the join relation, never output
+    rows.
 
     `record_id` needs no guard call (verbatim structural identity; the doc
     scopes the guard to non-record_id elections), hence the two-member
@@ -430,37 +481,44 @@ def check_elected_key_unique(
 
     Args:
         emit: The open emit (the engine's own handle).
-        relation_sql: The composed identity relation, verbatim — the exact
-            SELECT the consuming render joins (the record-index or
-            presentation-key derivation entry point at the table's horizon,
-            or its end-of-tape entry point for horizonless tables). Callers
-            pass the same string they embed in the render SQL; the guard
-            never re-derives a relation.
+        relation_sql: The composed identity relation, verbatim — the
+            DISTINCT record-index or presentation-key relation the render
+            composes (at the table's horizon, or its end-of-tape entry point
+            for horizonless tables). The guard never re-derives a relation.
+        kind: The guarded kind; the notice names it.
         surface: The elected surface — names the counted column on the
-            relation and appears in the error.
-        context_label: The table or edge identity for the error, rendered by
-            the caller (e.g. "orders.id", "fact_ride.driver_id",
+            relation and appears in the error and the notice.
+        context_label: The table, edge or stream identity, rendered by the
+            caller (e.g. "orders.id", "fact_ride.driver_id",
             "dim_driver (dim-side leg)", suffixed with the window label under
             an incremental invocation). Free text; the guard never parses it.
+        notice_sink: Receiver for the `elected-key-duplicate` notice.
 
     Returns:
         None.
 
     Raises:
-        ElectedKeyDuplicate: The relation is not a bijection; the message
-            names `context_label`, `surface`, and the four counts (rows,
-            distinct record_id, distinct elected value, NULL count) so a
-            corrupted emit is diagnosable without re-running.
+        ElectedKeyDuplicate: The relation is not a bijection and the bundle
+            is unmarked; the message names `context_label`, `surface`, and
+            the four counts (rows, distinct record_id, distinct elected
+            value, NULL count) so a corrupted emit is diagnosable without
+            re-running.
         RunDatabaseError: The aggregate fails to execute (propagated).
     """
     counts = elected_key_counts(emit, relation_sql, surface)
-    if not counts.is_bijection:
-        raise ElectedKeyDuplicate(
-            f"{context_label}: elected {surface} key is not a bijection on "
-            f"record_id — rows={counts.rows}, distinct record_id="
-            f"{counts.distinct_record_ids}, distinct {surface}="
-            f"{counts.distinct_values}, NULL {surface}={counts.null_values}"
+    if counts.is_bijection:
+        return
+    if emit.sidecar.forge_corruption:
+        notice_sink(
+            elected_key_duplicate_notice(kind, surface, counts, [context_label])
         )
+        return
+    raise ElectedKeyDuplicate(
+        f"{context_label}: elected {surface} key is not a bijection on "
+        f"record_id — rows={counts.rows}, distinct record_id="
+        f"{counts.distinct_record_ids}, distinct {surface}="
+        f"{counts.distinct_values}, NULL {surface}={counts.null_values}"
+    )
 
 
 def surface_type(sidecar: "Sidecar", kind: str, surface: "KeySurface") -> str:

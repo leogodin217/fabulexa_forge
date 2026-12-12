@@ -2,7 +2,7 @@ sprint: defects-visible-3
 parent_branch: defects-visible-3-work
 baseline_sha: fc183a14b46ce8d2f3912b57ae1fb570d9637091
 started: 2026-12-12
-current_phase: 3
+current_phase: 4
 capabilities:
   - key-election: [shared edge render, translated-site order through orphan keys, reference-unrenderable notice, elected-key guard as a notice on marked bundles, identity relations one row per record_id]
   - base: [ref_index cell at the tape's end, translated order at slice_at and windows, own self keys]
@@ -59,7 +59,7 @@ phases:
           - "tests/exporters/base/test_any_kind_references.py"
           - "tests/exporters/base/test_election_renders.py"
   3:
-    status: pending
+    status: complete
     name: "The elected-key guard as a notice; streaming's identity"
     demo: "docs/sprints/defects-visible-3/demos/phase_3_elected_key_notice.py"
     steps:

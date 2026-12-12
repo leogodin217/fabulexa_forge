@@ -109,10 +109,12 @@ def _guard_self_identity(
     table_spec: "BaseTableSpec",
     horizon_ns: int | None,
     window: "Window | None",
+    notice_sink: "NoticeSink",
 ) -> None:
     """Guard one table's self identity relation, when its election is non-`record_id`.
 
-    The self relation draws from the whole kind.
+    The self relation draws from the whole kind; on a marked bundle a broken
+    one is an `elected-key-duplicate` notice (`check_elected_key_unique`).
 
     Args:
         emit: The open emit.
@@ -121,10 +123,11 @@ def _guard_self_identity(
         table_spec: The resolved per-kind flat-output shape.
         horizon_ns: The render's horizon selection.
         window: The active window, or None for a full/sliced export.
+        notice_sink: Receiver for the `elected-key-duplicate` notice.
 
     Raises:
         ElectedKeyDuplicate: The elected self identity is not a bijection on
-            record_id over the kind.
+            record_id over the kind, and the bundle is unmarked.
     """
     surface = table_spec.identity_surface
     if surface == "record_id":
@@ -136,7 +139,9 @@ def _guard_self_identity(
     )
     id_out = table_spec.column_renames[surface]
     label = _guard_context_label(f"{table_spec.table_name}.{id_out}", window)
-    check_elected_key_unique(emit, relation_sql, surface, label)
+    check_elected_key_unique(
+        emit, relation_sql, table_spec.kind, surface, label, notice_sink
+    )
 
 
 def build_base_query_specs(
@@ -155,7 +160,8 @@ def build_base_query_specs(
     per surviving kind via `build_base_render_sql`. Immediately after composing each
     table's render SQL, guards the self identity relation when the kind's election is
     non-`record_id` (§ `_guard_self_identity`) before any writer runs, so a corrupted
-    elected key fails the export with nothing written. After every table
+    elected key fails the export with nothing written on an unmarked bundle and
+    draws an `elected-key-duplicate` notice on a marked one. After every table
     compiles, counts each reference column whose rendering can reach NULL
     (`build_base_unrenderable_sites`, tables in plan order, columns in output
     order) and delivers one `reference-unrenderable` notice per column with a
@@ -178,8 +184,8 @@ def build_base_query_specs(
             ns. Not required — unlike source, base falls back to raw ns.
         window: The window to snapshot at, or None for a full or sliced
             export.
-        notice_sink: Receiver for `slice-only-column-omitted` and
-            `reference-unrenderable` notices.
+        notice_sink: Receiver for `slice-only-column-omitted`,
+            `elected-key-duplicate` and `reference-unrenderable` notices.
 
     Returns:
         One QuerySpec per surviving kind, in deterministic sidecar order.
@@ -190,7 +196,7 @@ def build_base_query_specs(
 
     Raises:
         ElectedKeyDuplicate: A corrupted elected key fails the uniqueness
-            guard on some composed relation.
+            guard on some composed relation of an unmarked bundle.
         ElectionKindUnknown: A `keys` entry names a kind with no records
             table in the emit.
         ElectionPresentationUndeclared: A kind elects presentation_id
@@ -226,7 +232,9 @@ def build_base_query_specs(
     sites: list[UnrenderableSite] = []
     for table_spec in plan.tables:
         sql = build_base_render_sql(sidecar, fork_path, table_spec, anchor, horizon_ns)
-        _guard_self_identity(emit, sidecar, fork_path, table_spec, horizon_ns, window)
+        _guard_self_identity(
+            emit, sidecar, fork_path, table_spec, horizon_ns, window, notice_sink
+        )
         sites.extend(
             build_base_unrenderable_sites(sidecar, fork_path, table_spec, horizon_ns)
         )

@@ -37,6 +37,9 @@ from fabulexa_forge.errors import (
 )
 from fabulexa_forge.exporters.election import resolve_election
 from fabulexa_forge.exporters.streaming.engine import (
+    StreamIdentity,
+    StreamResolution,
+    build_stream_identity,
     build_topic_set,
     iter_resolved_stream_events,
     iter_stream_events,
@@ -48,7 +51,8 @@ from fabulexa_forge.exporters.streaming.presentation import (
     resolve_membership_output_columns,
     resolve_stream_output_columns,
 )
-from fabulexa_forge.reader.emit import open_emit
+from fabulexa_forge.notices import Notice
+from fabulexa_forge.reader.emit import Emit, open_emit
 from fabulexa_forge.reader.errors import TemporalClassUnavailableError
 
 from ._helpers import write_positional_emit
@@ -2074,6 +2078,12 @@ class TestIdentitySurfacesOutsideChangeScopeAndRender:
 # ---------------------------------------------------------------------------
 
 
+def _stream_identity(emit: Emit, resolution: StreamResolution) -> StreamIdentity:
+    """The prebuilt identity the resolved iterator renders through."""
+    notices: list[Notice] = []
+    return build_stream_identity(emit, resolution, notices.append)
+
+
 class TestResolvedBoundedIteration:
     """resolve_streams (the promoted eager pass) + iter_resolved_stream_events'
     (start, end) bounds — pure row selection over the whole in-scope set."""
@@ -2112,7 +2122,15 @@ class TestResolvedBoundedIteration:
             )
             resolution = resolve_streams(emit, config, None, discard_notice_sink)
             resolved = list(
-                iter_resolved_stream_events(emit, config, None, resolution, None, None)
+                iter_resolved_stream_events(
+                    emit,
+                    config,
+                    None,
+                    resolution,
+                    _stream_identity(emit, resolution),
+                    None,
+                    None,
+                )
             )
 
         assert resolved == whole_tape
@@ -2132,7 +2150,15 @@ class TestResolvedBoundedIteration:
             )
             resolution = resolve_streams(emit, config, None, discard_notice_sink)
             bounded = list(
-                iter_resolved_stream_events(emit, config, None, resolution, 15, 35)
+                iter_resolved_stream_events(
+                    emit,
+                    config,
+                    None,
+                    resolution,
+                    _stream_identity(emit, resolution),
+                    15,
+                    35,
+                )
             )
 
         by_seq = {e.seq: e for e in whole_tape}
@@ -2145,7 +2171,15 @@ class TestResolvedBoundedIteration:
         with open_emit(emit_dir) as emit:
             resolution = resolve_streams(emit, config, None, discard_notice_sink)
             events = list(
-                iter_resolved_stream_events(emit, config, None, resolution, 20, 20)
+                iter_resolved_stream_events(
+                    emit,
+                    config,
+                    None,
+                    resolution,
+                    _stream_identity(emit, resolution),
+                    20,
+                    20,
+                )
             )
         assert events == []
 
@@ -2157,7 +2191,15 @@ class TestResolvedBoundedIteration:
         with open_emit(emit_dir) as emit:
             resolution = resolve_streams(emit, config, None, discard_notice_sink)
             events = list(
-                iter_resolved_stream_events(emit, config, None, resolution, 30, 10)
+                iter_resolved_stream_events(
+                    emit,
+                    config,
+                    None,
+                    resolution,
+                    _stream_identity(emit, resolution),
+                    30,
+                    10,
+                )
             )
         assert events == []
 
@@ -2167,7 +2209,15 @@ class TestResolvedBoundedIteration:
         with open_emit(emit_dir) as emit:
             resolution = resolve_streams(emit, config, None, discard_notice_sink)
             events = list(
-                iter_resolved_stream_events(emit, config, None, resolution, 1_000, None)
+                iter_resolved_stream_events(
+                    emit,
+                    config,
+                    None,
+                    resolution,
+                    _stream_identity(emit, resolution),
+                    1_000,
+                    None,
+                )
             )
         assert events == []
 
@@ -2179,7 +2229,15 @@ class TestResolvedBoundedIteration:
         with open_emit(emit_dir) as emit:
             resolution = resolve_streams(emit, config, None, discard_notice_sink)
             events = list(
-                iter_resolved_stream_events(emit, config, None, resolution, 0, 15)
+                iter_resolved_stream_events(
+                    emit,
+                    config,
+                    None,
+                    resolution,
+                    _stream_identity(emit, resolution),
+                    0,
+                    15,
+                )
             )
         assert [e.topic for e in events] == ["alpha"]
         assert build_topic_set(config) == ("alpha", "beta")
@@ -2202,7 +2260,15 @@ class TestResolvedBoundedIteration:
             )
             resolution = resolve_streams(emit, config, None, discard_notice_sink)
             bounded = list(
-                iter_resolved_stream_events(emit, config, None, resolution, 20, None)
+                iter_resolved_stream_events(
+                    emit,
+                    config,
+                    None,
+                    resolution,
+                    _stream_identity(emit, resolution),
+                    20,
+                    None,
+                )
             )
 
         assert [e.record_id for e in bounded] == ["r2"]
@@ -2230,7 +2296,15 @@ class TestResolvedBoundedIteration:
             )
             resolution = resolve_streams(emit, config, None, discard_notice_sink)
             bounded = list(
-                iter_resolved_stream_events(emit, config, None, resolution, 0, None)
+                iter_resolved_stream_events(
+                    emit,
+                    config,
+                    None,
+                    resolution,
+                    _stream_identity(emit, resolution),
+                    0,
+                    None,
+                )
             )
 
         assert len(whole_tape) == 2
@@ -2261,7 +2335,15 @@ class TestResolvedBoundedIteration:
         with open_emit(emit_dir) as emit:
             resolution = resolve_streams(emit, config, None, discard_notice_sink)
             via_resolution = list(
-                iter_resolved_stream_events(emit, config, None, resolution, None, None)
+                iter_resolved_stream_events(
+                    emit,
+                    config,
+                    None,
+                    resolution,
+                    _stream_identity(emit, resolution),
+                    None,
+                    None,
+                )
             )
             via_entry_point = list(
                 iter_stream_events(emit, config, None, notice_sink=discard_notice_sink)

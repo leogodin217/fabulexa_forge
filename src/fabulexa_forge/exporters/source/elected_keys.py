@@ -5,17 +5,17 @@ broken one as an `elected-key-duplicate` notice — the export proceeds with
 the emit's rows as they are (doc § Source: the elected-key uniqueness notice;
 Decisions 13, 26, 28, 29, 31, 32). The counts come from the shared
 `elected_key_counts`, the one aggregate base, dimensional and streaming's
-refusing guard (`check_elected_key_unique`) also reads, so the two outcomes
-never drift.
+guard (`check_elected_key_unique`) also reads, and the text is the shared
+`elected_key_duplicate_notice`, so the modes never drift.
 
 Called by the two source entry points that hold the emit — `export_source`
 and the windowed compile (`engine.build_windowed_source_query_specs`); the
 connection-free compile (`build_source_query_specs`) runs no check.
 
 Layer-direction invariant: imports the mode-neutral election module, the
-base-relation shadow wrap, the notice channel, and the sibling source plan /
-events modules (TYPE_CHECKING only). Never imports exporters.dimensional.* or
-exporters.streaming.*.
+base-relation shadow wrap, the notice channel (TYPE_CHECKING only), and the
+sibling source plan / events modules (TYPE_CHECKING only). Never imports
+exporters.dimensional.* or exporters.streaming.*.
 """
 
 from __future__ import annotations
@@ -38,15 +38,11 @@ if TYPE_CHECKING:
 
 from fabulexa_forge.exporters.base_relations import shadow_base_relations
 from fabulexa_forge.exporters.election import (
-    ElectedKeyCounts,
     _identity_relation_end_sql,
     elected_key_counts,
+    elected_key_duplicate_notice,
 )
 from fabulexa_forge.exporters.source.plan import SourceStateTablePlan
-from fabulexa_forge.notices import Notice
-
-ELECTED_KEY_DUPLICATE_CODE = "elected-key-duplicate"
-"""The notice code (doc § Source: the elected-key uniqueness notice)."""
 
 #: The event log's two identity-rendering columns, in the order a notice
 #: names them (source.md § Identity and key election) — the log's published
@@ -150,40 +146,6 @@ def collect_elected_key_renderings(
     if plan.events is not None and (tables is None or plan.events.name in tables):
         _collect_log_renderings(renderings, plan.events)
     return renderings
-
-
-def elected_key_duplicate_notice(
-    kind: str,
-    surface: _CheckedSurface,
-    counts: ElectedKeyCounts,
-    renderings: "list[str]",
-) -> Notice:
-    """The notice for one failing identity relation (doc § Notice text).
-
-    Args:
-        kind: The checked kind.
-        surface: Its elected surface.
-        counts: The relation's four counts.
-        renderings: The `<table>.<column>` list rendering the pair.
-
-    Returns:
-        The `elected-key-duplicate` notice; the least-key sentence is
-        appended when rows exceed distinct record_id.
-    """
-    message = (
-        f"elected key '{surface}' of kind '{kind}' is not one-to-one with"
-        f" record_id (rows={counts.rows}, distinct"
-        f" record_id={counts.distinct_record_ids}, distinct"
-        f" {surface}={counts.distinct_values}, NULL {surface}={counts.null_values});"
-        f" rendered by {', '.join(renderings)}; the export proceeds with the"
-        " emit's rows as they are"
-    )
-    if counts.rows > counts.distinct_record_ids:
-        message += (
-            f"; a reference to a record with more than one {surface} renders"
-            f" its least {surface}"
-        )
-    return Notice(code=ELECTED_KEY_DUPLICATE_CODE, message=message)
 
 
 def check_source_elected_keys(

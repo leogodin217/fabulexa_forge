@@ -19,7 +19,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, cast
 
 import pytest
-from _support.notices import RecordingNoticeSink
+from _support.notices import RecordingNoticeSink, discard_notice_sink
 from _support.sidecar_builder import Defect
 from _support.spanning import (
     CONFLICTING_K01_ROW,
@@ -36,12 +36,12 @@ from fabulexa_forge.config.models import (
 from fabulexa_forge.errors import ElectedKeyDuplicate, ReadmeOverlayUnknownTable
 from fabulexa_forge.exporters.companion.overlay import ReadmeOverlay
 from fabulexa_forge.exporters.election import (
+    ELECTED_KEY_DUPLICATE_CODE,
     _record_index_sql,
     check_elected_key_unique,
     elected_key_counts,
     resolve_election,
 )
-from fabulexa_forge.exporters.source.elected_keys import ELECTED_KEY_DUPLICATE_CODE
 from fabulexa_forge.exporters.source.engine import (
     build_source_query_specs,
     build_windowed_source_query_specs,
@@ -465,7 +465,14 @@ def test_identity_and_reference_draw_one_notice_with_the_guard_counts(
         relation_sql = _record_index_sql(emit.sidecar, "trunk", "customer", None)
         counts = elected_key_counts(emit, relation_sql, "record_index")
         with pytest.raises(ElectedKeyDuplicate) as excinfo:
-            check_elected_key_unique(emit, relation_sql, "record_index", "customers")
+            check_elected_key_unique(
+                emit,
+                relation_sql,
+                "customer",
+                "record_index",
+                "customers",
+                discard_notice_sink,
+            )
     [notice] = notices
     reported = (
         f"rows={counts.rows}, distinct record_id={counts.distinct_record_ids},"

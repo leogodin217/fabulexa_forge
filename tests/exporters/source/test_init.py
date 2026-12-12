@@ -61,12 +61,14 @@ from _support.spanning import write_spanning
 
 from fabulexa_forge.anchor import resolve_effective_anchor
 from fabulexa_forge.config.loader import load_export_config
-from fabulexa_forge.exporters.election import resolve_election
+from fabulexa_forge.exporters.election import (
+    ELECTED_KEY_DUPLICATE_CODE,
+    resolve_election,
+)
 from fabulexa_forge.exporters.keys_init import (
     propose_key_election,
     render_keys_block,
 )
-from fabulexa_forge.exporters.source.elected_keys import ELECTED_KEY_DUPLICATE_CODE
 from fabulexa_forge.exporters.source.engine import export_source
 from fabulexa_forge.exporters.source.init import generate_source_init_config
 from fabulexa_forge.exporters.source.plan import build_source_plan

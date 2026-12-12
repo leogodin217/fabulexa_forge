@@ -1,8 +1,8 @@
 """The corrupt-run helpers the corrupter, reader and exporter tests share:
 write the spanning fixture or its presentation variant into a fresh
-directory, build the delete and dangle operations the unresolved-reference
-tests run, run author-shaped operations over a source into an output bundle,
-and hand-mark a bundle with an earlier run's orphan keys."""
+directory, build the delete, duplicate and dangle operations the
+unresolved-reference tests run, run author-shaped operations over a source
+into an output bundle, and hand-mark a bundle with an earlier run's orphan keys."""
 
 from __future__ import annotations
 
@@ -48,6 +48,23 @@ def delete_record(table: str, record_id: str) -> dict[str, object]:
         "kind": "delete_rows",
         "target": {"table": table, "where": {"record_id": record_id}},
         "amount": {"count": 1},
+    }
+
+
+def duplicate_record(
+    table: str, record_id: str, column: str, value: object
+) -> dict[str, object]:
+    """A duplicate_rows operation copying `record_id`'s one row of `table`,
+    the copy's `column` set to the sentinel `value`."""
+    return {
+        "kind": "duplicate_rows",
+        "target": {
+            "table": table,
+            "where": {"record_id": record_id},
+            "columns": [column],
+        },
+        "amount": {"count": 1},
+        "mutation": {"kind": "sentinel", "value": value},
     }
 
 

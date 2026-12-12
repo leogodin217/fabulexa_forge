@@ -26,8 +26,10 @@ from fabulexa_forge.derivations.truncated_tape import (
 from fabulexa_forge.errors import ExportError
 from fabulexa_forge.exporters.base_relations import apply_base_relations
 from fabulexa_forge.exporters.dimensional.engine import build_query_specs
-from fabulexa_forge.exporters.election import resolve_election
-from fabulexa_forge.exporters.source.elected_keys import ELECTED_KEY_DUPLICATE_CODE
+from fabulexa_forge.exporters.election import (
+    ELECTED_KEY_DUPLICATE_CODE,
+    resolve_election,
+)
 from fabulexa_forge.exporters.source.engine import build_source_query_specs
 from fabulexa_forge.exporters.source.plan import build_source_plan
 from fabulexa_forge.playback.errors import PlaybackError

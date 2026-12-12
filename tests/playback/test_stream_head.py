@@ -18,6 +18,7 @@ from _support.sidecar_builder import enum_options, identity_column, prop_column
 
 from fabulexa_forge.errors import ExportError
 from fabulexa_forge.exporters.streaming.engine import (
+    build_stream_identity,
     iter_resolved_stream_events,
     resolve_streams,
 )
@@ -129,8 +130,11 @@ class TestEvents:
             head = open_stream_playback(emit, config, None, discard_notice_sink)
             from_head = list(head.events(None, None))
             resolution = resolve_streams(emit, config, None, discard_notice_sink)
+            identity = build_stream_identity(emit, resolution, discard_notice_sink)
             from_engine = list(
-                iter_resolved_stream_events(emit, config, None, resolution, None, None)
+                iter_resolved_stream_events(
+                    emit, config, None, resolution, identity, None, None
+                )
             )
         assert from_head == from_engine
         assert len(from_head) == 3  # a1 create, a2 create, a2 update
@@ -142,8 +146,11 @@ class TestEvents:
             head = open_stream_playback(emit, config, None, discard_notice_sink)
             from_head = list(head.events(15, 30))
             resolution = resolve_streams(emit, config, None, discard_notice_sink)
+            identity = build_stream_identity(emit, resolution, discard_notice_sink)
             from_engine = list(
-                iter_resolved_stream_events(emit, config, None, resolution, 15, 30)
+                iter_resolved_stream_events(
+                    emit, config, None, resolution, identity, 15, 30
+                )
             )
         assert from_head == from_engine
         assert [e.record_id for e in from_head] == ["a2"]

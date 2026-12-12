@@ -56,6 +56,7 @@ from fabulexa_forge.exporters.dimensional.populations import (
     dim_identity_relation_at_end_sql,
     fk_destination_population_sql,
 )
+from fabulexa_forge.exporters.election import least_key_relation_sql
 from fabulexa_forge.exporters.selection_spine import matching_no_row_sql
 from fabulexa_forge.exporters.slice_only import (
     is_slice_only,
@@ -174,9 +175,11 @@ def _dispatch_fk_surface(
     local `target_key == 'presentation_id'` arm with (sprint contracts § 4):
     `record_id` projects `record_id_expr` verbatim, no extra join;
     `record_index` / `presentation_id` LEFT JOINs the target kind's identity
-    relation (`dim_identity_relation_at_end_sql`) keyed on `record_id_expr`
-    and projects the surface column — an unresolved target is NULL through
-    the LEFT JOIN, no CASE logic.
+    relation (`dim_identity_relation_at_end_sql`), wrapped one row per
+    `record_id` with its least key (`least_key_relation_sql`, so a record
+    carrying two keys fans no row), keyed on `record_id_expr` and projects
+    the surface column — an unresolved target is NULL through the LEFT JOIN,
+    no CASE logic.
 
     Args:
         record_id_expr: A qualified SQL expression producing the resolved,
@@ -194,8 +197,11 @@ def _dispatch_fk_surface(
     """
     if resolved_surface == "record_id":
         return f'{record_id_expr} AS "{output_name}"', None
-    relation_sql = dim_identity_relation_at_end_sql(
-        sidecar, fork_path, target_kind, resolved_surface
+    relation_sql = least_key_relation_sql(
+        dim_identity_relation_at_end_sql(
+            sidecar, fork_path, target_kind, resolved_surface
+        ),
+        resolved_surface,
     )
     join = (
         f'LEFT JOIN ({relation_sql}) AS "{ident_alias}"'

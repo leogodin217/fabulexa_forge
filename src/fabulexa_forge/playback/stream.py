@@ -12,12 +12,17 @@ recompute, seq stays entry-point-invariant, and a bounded ask stops reading
 at `end`. `StreamPlayback.seek()`
 composes the engine's snapshot phase (`iter_resolved_snapshot_events`) with
 the live phase (`events(T + 1, end)`) — Debezium snapshot-then-stream, with
-`end = T + 1` the snapshot phase alone (§ Seek).
+`end = T + 1` the snapshot phase alone (§ Seek). Every ask renders through
+one `StreamIdentity` — streaming's pre-pass (`build_stream_identity`), run
+at the first pull of the head's first ask with the sink the head was opened
+with and memoized on the head, so its guard notices are delivered once and
+no event precedes them.
 
 Layer-direction invariant: tier-2 sibling of `shaped.py` — imports `config`
 and streaming's pure surfaces only (`engine`'s `resolve_streams`,
-`iter_resolved_stream_events`, `iter_resolved_snapshot_events`,
-`build_topic_set`), never `driver`, `kafka_sink`, or `pacer`.
+`build_stream_identity`, `iter_resolved_stream_events`,
+`iter_resolved_snapshot_events`, `build_topic_set`), never `driver`,
+`kafka_sink`, or `pacer`.
 """
 
 from __future__ import annotations
@@ -26,7 +31,9 @@ from itertools import chain
 from typing import TYPE_CHECKING, Iterator
 
 from fabulexa_forge.exporters.streaming.engine import (
+    StreamIdentity,
     StreamResolution,
+    build_stream_identity,
     build_topic_set,
     iter_resolved_snapshot_events,
     iter_resolved_stream_events,
@@ -91,11 +98,73 @@ class StreamPlayback:
         config: "StreamConfig",
         anchor: "EffectiveAnchor | None",
         resolution: StreamResolution,
+        notice_sink: "NoticeSink",
     ) -> None:
         self._emit = emit
         self._config = config
         self._anchor = anchor
         self._resolution = resolution
+        self._notice_sink = notice_sink
+        self._identity: StreamIdentity | None = None
+
+    def _stream_identity(self) -> StreamIdentity:
+        """The head's stream identity, built on first use and memoized.
+
+        Returns:
+            `build_stream_identity` over the head's resolution, run once with
+            the sink the head was opened with.
+
+        Raises:
+            ElectedKeyDuplicate: An elected key the streams render is not a
+                bijection on record_id, and the bundle is unmarked.
+            RunDatabaseError: A pre-pass query fails.
+        """
+        if self._identity is None:
+            self._identity = build_stream_identity(
+                self._emit, self._resolution, self._notice_sink
+            )
+        return self._identity
+
+    def _live_events(
+        self, start: int | None, end: int | None
+    ) -> "Iterator[StreamEvent]":
+        """The engine's bounded resolved iterator, the identity built at the
+        first pull.
+
+        Args:
+            start: Inclusive lower bound (ns), or None for tape start.
+            end: Exclusive upper bound (ns), or None for tape end.
+
+        Yields:
+            The in-scope events, canonical order.
+        """
+        yield from iter_resolved_stream_events(
+            self._emit,
+            self._config,
+            self._anchor,
+            self._resolution,
+            self._stream_identity(),
+            start,
+            end,
+        )
+
+    def _snapshot_events(self, at_sim_time: int) -> "Iterator[StreamEvent]":
+        """The engine's snapshot phase, the identity built at the first pull.
+
+        Args:
+            at_sim_time: The snapshot position T (ns), inclusive.
+
+        Yields:
+            The 'r' events at T.
+        """
+        yield from iter_resolved_snapshot_events(
+            self._emit,
+            self._config,
+            self._anchor,
+            self._resolution,
+            self._stream_identity(),
+            at_sim_time,
+        )
 
     def topics(self) -> tuple[str, ...]:
         """The run's topic set: the declared stream names, declaration order.
@@ -117,8 +186,9 @@ class StreamPlayback:
         first event of a bounded ask carries 1 + N, N = in-scope events
         strictly before start). (None, None) is the whole tape,
         byte-identical to the shipped whole-tape run. Lazy: nothing computes
-        until the iterator is pulled; reading stops at the first event at or
-        past `end`.
+        until the iterator is pulled — the head's first pull of any ask runs
+        the streaming pre-pass (`build_stream_identity`) first; reading
+        stops at the first event at or past `end`.
 
         Args:
             start: Inclusive lower bound (ns), or None for tape start.
@@ -129,11 +199,10 @@ class StreamPlayback:
 
         Raises:
             PlaybackError: start > end, or a negative bound.
+            ElectedKeyDuplicate: From the first pull, as the pre-pass.
         """
         _validate_stream_event_bounds(start, end)
-        return iter_resolved_stream_events(
-            self._emit, self._config, self._anchor, self._resolution, start, end
-        )
+        return self._live_events(start, end)
 
     def seek(self, at_sim_time: int, end: int | None = None) -> "Iterator[StreamEvent]":
         """Snapshot-then-stream from position T (inclusive) to end (exclusive).
@@ -157,20 +226,13 @@ class StreamPlayback:
 
         Raises:
             PlaybackError: at_sim_time is negative, or end <= at_sim_time.
+            ElectedKeyDuplicate: From the first pull, as the pre-pass.
         """
         _validate_seek_position(at_sim_time, end)
-        snapshot_phase = iter_resolved_snapshot_events(
-            self._emit, self._config, self._anchor, self._resolution, at_sim_time
+        return chain(
+            self._snapshot_events(at_sim_time),
+            self._live_events(at_sim_time + 1, end),
         )
-        live_phase = iter_resolved_stream_events(
-            self._emit,
-            self._config,
-            self._anchor,
-            self._resolution,
-            at_sim_time + 1,
-            end,
-        )
-        return chain(snapshot_phase, live_phase)
 
 
 def open_stream_playback(
@@ -202,7 +264,8 @@ def open_stream_playback(
             discarding sink).
 
     Returns:
-        A StreamPlayback head bound to (emit, config, anchor, notice_sink).
+        A StreamPlayback head bound to (emit, config, anchor, notice_sink);
+        the sink also receives the pre-pass's notices at the first pull.
 
     Raises:
         ExportError: A streaming business rule failed (the existing gate
@@ -212,4 +275,4 @@ def open_stream_playback(
             slice_only check (a reader-domain identity, passed through).
     """
     resolution = resolve_streams(emit, config, anchor, notice_sink)
-    return StreamPlayback(emit, config, anchor, resolution)
+    return StreamPlayback(emit, config, anchor, resolution, notice_sink)

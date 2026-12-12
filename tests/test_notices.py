@@ -30,9 +30,9 @@ from fabulexa_forge.exporters.dimensional.engine import (
     build_query_specs,
     export_dimensional,
 )
+from fabulexa_forge.exporters.election import ELECTED_KEY_DUPLICATE_CODE
 from fabulexa_forge.exporters.query_spec import NOTICE_KEYS_NOT_DECLARABLE_CSV
 from fabulexa_forge.exporters.selection_spine import PREDICATE_VALUE_OUTSIDE_DOMAIN
-from fabulexa_forge.exporters.source.elected_keys import ELECTED_KEY_DUPLICATE_CODE
 from fabulexa_forge.incremental.driver import export_incremental_next, export_window
 from fabulexa_forge.incremental.windows import Window
 from fabulexa_forge.notices import (

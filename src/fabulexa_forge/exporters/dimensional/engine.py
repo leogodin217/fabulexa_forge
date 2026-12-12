@@ -100,6 +100,7 @@ def _guard_fk_columns(
     table_decl: "TableDecl",
     config: DimensionalConfig,
     election: "Election",
+    notice_sink: "NoticeSink",
 ) -> None:
     """Guard every non-`record_id` fk column's composed relation on one table.
 
@@ -107,7 +108,9 @@ def _guard_fk_columns(
     this table (`resolve_fk_surface` is pure, so the two computations agree
     by construction — sprint contracts § 5's recompute-not-thread posture)
     and guards the destination kind's identity relation — the relation the
-    FK render joins, which is also the destination dim's own key relation.
+    FK render joins (through `least_key_relation_sql`), which is also the
+    destination dim's own key relation. On a marked bundle a broken relation
+    is an `elected-key-duplicate` notice.
 
     Args:
         emit: The open emit.
@@ -116,10 +119,11 @@ def _guard_fk_columns(
         table_decl: The output table declaration whose fk columns to guard.
         config: The dimensional config.
         election: The resolved election.
+        notice_sink: Receiver for the `elected-key-duplicate` notices.
 
     Raises:
         ElectedKeyDuplicate: A guarded fk relation is not a bijection on
-            record_id.
+            record_id, and the bundle is unmarked.
     """
     for col_decl in table_decl.columns:
         if col_decl.fk is None:
@@ -137,8 +141,10 @@ def _guard_fk_columns(
         check_elected_key_unique(
             emit,
             relation_sql,
+            target_kind,
             resolved_surface,
             f"{table_decl.name}.{col_decl.name}",
+            notice_sink,
         )
 
 
@@ -340,7 +346,7 @@ def build_query_specs(
             refusal exists.
         ValueError: window is set and base_relations is not None.
         ElectedKeyDuplicate: A corrupted elected key fails the uniqueness
-            guard on some fk relation.
+            guard on some fk relation of an unmarked bundle.
         ElectionPresentationUndeclared: An fk column resolves
             presentation_id on a destination kind with no presentation_keys
             claim.
@@ -439,7 +445,9 @@ def _compile_tables(
         if resolution.matches_no_row:
             sql = matching_no_row_sql(sql)
         sql = apply_base_relations(sql, base_relations)
-        _guard_fk_columns(emit, sidecar, fork_path, table_decl, config, election)
+        _guard_fk_columns(
+            emit, sidecar, fork_path, table_decl, config, election, notice_sink
+        )
         spec = QuerySpec(
             table_name=table_decl.name,
             sql=sql,
