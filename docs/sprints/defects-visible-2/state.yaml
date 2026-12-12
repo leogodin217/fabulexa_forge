@@ -1,0 +1,53 @@
+sprint: defects-visible-2
+parent_branch: defects-visible-2-work
+baseline_sha: 29123eafadc931bc31518b83eae21174ecb5e8f8
+started: 2026-12-12
+current_phase: 1
+capabilities:
+  - corrupters: [orphan-keys-recorded, dangle-mint-absence-domain, base-writer-orphan-keys-carry, chained-run-orphan-universe, defects-json-v3]
+  - reader: [sidecar-orphan-keys, marker-conflict-refusal]
+  - verification: [spanning-presentation-variant]
+gates:
+  tests:
+    # READ EVERY GATE BEFORE ANY COMMIT: the command's own exit code (make's or
+    # pytest's, never a trailing echo's) and pytest's final summary line. Any
+    # failed/error count is red; nothing is committed on red, fixes included.
+    #
+    # Shuffled order (pytest-randomly's default): never pass -p no:randomly.
+    # Heavy runs go through composite control2's plain gate script (memory is
+    # shared). The only real-emit run is the sprint-end identity compare
+    # (gate --exclusive per invocation). Never flock the locks.
+    #
+    # The union of this sprint's area suites: everything that corrupts or reads a
+    # marker -- reader, corrupters, recipes, QA, integration (clean identity and the
+    # corrupt CLI paths), the fixture support, every mode's corrupted-bundle tests,
+    # test_base_relations.py (sprint 1's lesson: reader/derivation changes reach it),
+    # the CLI corrupt tests, notices, and the version-literal hygiene guard.
+    - "~/.claude/handoffs/control2/gate uv run pytest tests/reader tests/corrupters tests/recipes tests/qa tests/integration tests/_support tests/test_sql.py tests/exporters/test_base_relations.py tests/exporters/base/test_corrupted_bundle.py tests/exporters/base/test_duplicate_rows.py tests/exporters/dimensional/test_corrupted_bundle.py tests/exporters/dimensional/test_duplicate_rows.py tests/exporters/dimensional/test_window_key_fallback.py tests/exporters/source/test_corrupted_bundle.py tests/exporters/streaming/test_corrupted_bundle.py tests/incremental/test_corrupted_drip.py tests/playback/test_marked_bundle.py tests/playback/test_shaped_corrupted_bundle.py tests/derivations/test_fold_row_grain.py tests/test_cli_corrupt.py tests/test_cli_corrupted_bundle.py tests/test_notices.py tests/test_version_literal_hygiene.py -q"
+phases:
+  1:
+    status: pending
+    name: "The reader's orphan keys and the chained-run carry"
+    demo: "docs/sprints/defects-visible-2/demos/phase_1_marker_orphan_keys.py"
+    # The reader's sidecar is a shared surface: the full suite once at phase end.
+    extra_gates:
+      - "~/.claude/handoffs/control2/gate make check"
+  2:
+    status: pending
+    name: "Corrupt runs record orphan keys"
+    demo: "docs/sprints/defects-visible-2/demos/phase_2_recorded_orphans.py"
+    steps:
+      - kind: source
+        summary: "state.deleted_records/minted_orphans/run_orphan_keys, delete_rows recording, dangle _mint_orphan_key (absence domain + presentation mint), engine writes the run's orphan_keys; write_spanning_presentation (its conformance test is the author step's); migrate the three deleted_record_ids readers; regenerate golden base.json under the structural checker; create the demo"
+      - kind: author
+        summary: "test_orphan_keys.py: recording, survival, least keys, mint and absence domain, consistency guarantee over every orphaning op and seeds, chained run end to end, empty list; each test kills a named mutant"
+        files:
+          - "tests/corrupters/test_orphan_keys.py"
+          - "tests/reader/test_fixtures.py"
+  3:
+    status: pending
+    name: "defects.json version 3"
+    demo: "docs/sprints/defects-visible-2/demos/phase_3_manifest_v3.py"
+    # The manifest schema is a shared surface: the full suite once at phase end.
+    extra_gates:
+      - "~/.claude/handoffs/control2/gate make check"
