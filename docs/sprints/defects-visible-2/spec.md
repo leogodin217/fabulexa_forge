@@ -679,7 +679,7 @@ each claim above to its test or lists a gap.
    writer's carry come first (the recording needs `OrphanKey` and a mark that can hold
    it), then the recording, then the manifest that names the recording. Every phase
    ends on `make check` (decision 12). Lost: recording
-   and manifest in one phase (one golden regeneration and about 12 min less gate, but a
+   and manifest in one phase (one golden regeneration and one `make check` (about 30 min) less, but a
    source change over nine files with two golden sets in one review); one phase (too
    large for one reviewer pass). Would change the call: a manifest that can be built
    without the run's orphan set.
