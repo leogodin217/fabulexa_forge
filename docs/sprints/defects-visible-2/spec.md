@@ -72,19 +72,19 @@ fixture and the clean-identity goldens are untouched.
 - [ ] `write_spanning_presentation` passes C1–C20 and declares one `BIGINT` and one
   `VARCHAR` `presentation_id` kind; `tests/integration/test_clean_identity.py` and its
   goldens are unedited (`git diff 29123ea -- tests/integration` empty).
-- [ ] `gate make check` green after Phase 1, after Phase 3, and on the final committed
-  tree; the published-world identity compare matches the sprint-1 baseline for all 22
+- [ ] `gate make check` green at every phase end and on the final committed tree; the published-world identity compare matches the sprint-1 baseline for all 22
   (world, config), every peak under 4 GiB with THP recorded.
 
 ## Operating rules for every phase (put these in every agent prompt)
 
 - Read `~/.claude/handoffs/forge-control/RULES.md` § Safety, § Evidence and § Known
   traps.
-- The orchestrator's phase-end gate is `state.yaml`'s `gates.tests`: the union of this
-  sprint's area suites, shuffled (about 9 min; measured on the baseline). Phases 1 and 3
-  land shared surfaces (the reader's sidecar; the manifest schema) and add
-  `~/.claude/handoffs/control2/gate make check` (`phases.<N>.extra_gates`, about 29
-  min). Each phase's **Gate** line is what its implementer runs while working.
+- The orchestrator's phase-end gate is `state.yaml`'s `gates.tests`:
+  `~/.claude/handoffs/control2/gate make check` (about 29 min) at every phase end
+  (sprint decision 12). Each phase's **Gate** line names the narrower suites its
+  implementer runs while working; their minutes go in the phase note (the sprint's
+  whole area union measured 16.9 min on the baseline, so a working run of one or two
+  directories goes through the plain gate).
 - Area suites run shuffled: never `-p no:randomly`. Name the suites and their minutes in
   the phase note. A phase that adds or renames a test file also runs
   `uv run pytest tests/test_version_literal_hygiene.py`.
@@ -107,8 +107,11 @@ fixture and the clean-identity goldens are untouched.
   tests/corrupters/test_golden_output.py` rewrites and fails; then a structural checker
   (a scratch script outside the repo, its path and output quoted in `evidence.md`)
   parses every changed golden's old and new JSON and fails on any difference outside
-  the members the phase is allowed to change; the checker is first shown to fail on one
-  hand-made out-of-scope change. Then the golden test passes without the variable.
+  the members the phase is allowed to change, and on any change to a case's
+  `run.jsonl` (the corrupted data does not move in this sprint: no golden case's target
+  holds a would-be mint, so every sentinel stays); the checker is first shown to fail
+  on one hand-made out-of-scope change. Then the golden test passes without the
+  variable.
 - **Evidence file.** Each phase writes its claim → deciding test (file:line) → mutant →
   failing assertion rows, and its gate lines with minutes, to
   `docs/sprints/defects-visible-2/evidence.md` as it goes (one section per phase,
@@ -533,9 +536,9 @@ as none.
 - Existing: everything under the gate below.
 
 **Gate:** while working, `uv run pytest tests/reader tests/corrupters
-tests/test_sql.py` shuffled (about 6 min, through the plain gate); at phase end the
-orchestrator's union and `~/.claude/handoffs/control2/gate make check` (about 29 min;
-the reader's sidecar is a shared surface); `tests/test_version_literal_hygiene.py`.
+tests/test_sql.py` shuffled, through the plain gate; at phase end
+`~/.claude/handoffs/control2/gate make check` (about 29 min; the reader's sidecar is a
+shared surface); `tests/test_version_literal_hygiene.py`.
 
 ### Phase 2: Corrupt runs record orphan keys
 
@@ -606,8 +609,9 @@ would-be mint, showing *n* move to 1.
 - Existing: everything under the gate below; the clean-identity goldens unedited.
 
 **Gate:** while working, `uv run pytest tests/corrupters tests/reader tests/recipes
-tests/qa` shuffled (about 7 min, through the plain gate); at phase end the
-orchestrator's union (about 9 min); `tests/test_version_literal_hygiene.py`.
+tests/qa` shuffled, through the plain gate; at phase end
+`~/.claude/handoffs/control2/gate make check` (about 29 min);
+`tests/test_version_literal_hygiene.py`.
 
 ### Phase 3: `defects.json` version 3
 
@@ -656,9 +660,9 @@ regenerated.
 - Existing: everything under the gate below.
 
 **Gate:** while working, `uv run pytest tests/corrupters tests/recipes tests/qa`
-shuffled (about 6 min, through the plain gate); at phase end the orchestrator's union
-and `~/.claude/handoffs/control2/gate make check` (about 29 min; the manifest schema is
-a shared surface); `tests/test_version_literal_hygiene.py`.
+shuffled, through the plain gate; at phase end
+`~/.claude/handoffs/control2/gate make check` (about 29 min; the manifest schema is a
+shared surface); `tests/test_version_literal_hygiene.py`.
 
 ### Sprint end
 
@@ -673,8 +677,8 @@ each claim above to its test or lists a gap.
 
 1. **Three phases, split where each depends on the one before.** The reader and the
    writer's carry come first (the recording needs `OrphanKey` and a mark that can hold
-   it), then the recording, then the manifest that names the recording. Phases 1 and 3
-   each land a shared surface and take `make check`, as the brief asks. Lost: recording
+   it), then the recording, then the manifest that names the recording. Every phase
+   ends on `make check` (decision 12). Lost: recording
    and manifest in one phase (one golden regeneration and about 12 min less gate, but a
    source change over nine files with two golden sets in one review); one phase (too
    large for one reviewer pass). Would change the call: a manifest that can be built
@@ -749,11 +753,16 @@ each claim above to its test or lists a gap.
    outside the phase's allowed members, and is shown to fail on one planted
    out-of-scope change first. Lost: committing the regeneration on the golden test's
    pass alone (it passes by construction after regeneration).
-12. **Gates.** The orchestrator's union covers every suite that corrupts or reads a
-   marker (corrupters, reader, recipes, QA, integration, the corrupted-bundle tests of
-   every mode, `tests/exporters/test_base_relations.py` per sprint 1's lesson);
-   Phases 1 and 3 add `make check`. Lost: `make check` on Phase 2 too (it changes
-   only corrupters and a fixture function, both inside the union).
+12. **Gates: `make check` at every phase end, nothing else.** The sprint's area
+   union (every suite that corrupts or reads a marker: reader, corrupters, recipes,
+   QA, integration, support, the corrupted-bundle tests of every mode,
+   `tests/exporters/test_base_relations.py` per sprint 1's lesson) measured 16.9 min
+   on the baseline (3841 passed, 14 skipped), and `make check` (about 29 min) contains
+   it. Phases 1 and 3 must run `make check` (shared surfaces), so the union there would
+   be 17 redundant minutes each. Lost: the union on every phase plus `make check` on
+   1 and 3 (about 109 min of gates, against 87); the union on Phase 2 alone (12 min
+   cheaper there, but it needs a per-phase gate override the orchestrator does not
+   read, and RULES' tiering is met: no phase gates on less than its areas).
 
 ## What Doesn't Change
 
