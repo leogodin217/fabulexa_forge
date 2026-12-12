@@ -205,3 +205,86 @@ non-empty list, every other case `[]`. Then
   tree, shuffled): exit 0, `9379 passed, 14 skipped, 1 warning in 1762.41s (0:29:22)`,
   29.4 min. (A first run on the pre-fix tree was stopped by PID at about 2 min, since
   the fix cycle needed a fresh run.)
+
+## Phase 3 — `defects.json` version 3
+
+### Claim rows
+
+Mutants were run by a scratch runner outside the repo
+(`/tmp/claude-1000/s/529453901183/scratchpad/p3/mut/run_mutants.py`): it copies the
+file, applies one string replacement (asserted to match exactly once), runs the
+deciding test with `PYTHONDONTWRITEBYTECODE=1` and `-p no:cacheprovider`, restores the
+copy and proves the restore with `cmp` (every run printed `restored cmp=True`). 8
+mutants run, 8 killed.
+
+| Claim part (Claim 7, defects.json half) | Deciding test (file:line) | Mutant | Failing assertion under the mutant |
+|---|---|---|---|
+| every `dangling_reference` carries the run entry's key for its sentinel, of a kind its column can reference; every records `deleted_row` whose id is gone carries its id's entry (both k01 copies, deleted in two operations, the least key); the deleted o01 copy whose sibling survives, the membership `deleted_row` and every other defect carry none; every entry is carried; the report's `OperationOutcome` defects carry the same keys | `tests/corrupters/test_orphan_keys.py:655` `test_manifest_orphan_keys_equal_the_run_entry` | M3: attaching at operation time, before the survival check (the keys from `minted_orphans` and every `deleted_records` entry, no end-of-run filter) | `assert {'kind': 'order', 'record_id': 'o01', 'record_index': 0} == None` (the o01 copy whose sibling survives) |
+| | same | M4: attaching to every `deleted_row` (an unrecorded or membership deletion gets a key) | `assert {'kind': 'membership__engine__queue__waiters', 'record_id': '?', 'record_index': 0} is None` |
+| `DEFECT_MANIFEST_VERSION` is 3 and the built manifest is stamped 3 | `tests/corrupters/test_manifest_models.py:361` `test_built_manifest_is_version_three` | M5: the constant stays 2 | `assert 2 == 3` |
+| an `OrphanKeyModel` round-trips with an int, a str and no `presentation_id` (None omitted from the dump, int stays int, str stays str) | `tests/corrupters/test_manifest_models.py:372` `test_orphan_key_model_round_trips` (3 cases) | M6: `presentation_id: str \| None` | the `int` case fails at construction: `ValidationError: 1 validation error for OrphanKeyModel presentation_id` (a refusal, not an assertion; the other two cases pass) |
+| a written manifest omits `orphan_key` on a defect without one (and a None `presentation_id`), carries no `null`, and reads back None | `tests/corrupters/test_manifest_models.py:390` `test_written_manifest_omits_absent_orphan_keys` | M1: dumping without omitting None | `assert 'null' not in '{"code_vers...` |
+| the schema drift guard passes on the regenerated schema | `tests/corrupters/test_manifest_models.py:416` `test_schema_drift_guard` | M7: `orphan_key` without a default (required) | `AssertionError: defect_manifest.schema.json is stale` |
+| the checked-in schema names `orphan_key` and does not require it; an orphan key requires kind, record_id, record_index | `tests/corrupters/test_manifest_models.py:442` `test_schema_names_orphan_key_as_optional` | M8: the checked-in schema's `required` gains `orphan_key` | `assert 'orphan_key' not in ['class', 'rule', 'impact', 'location', 'orphan_key', 'defect_id']` |
+| two record sets equal but for one record's `orphan_key` get the same `defect_id`s, canonical order and counts; the built defect carries the key | `tests/corrupters/test_manifest_build.py:181` `test_orphan_key_is_outside_identity_order_and_counts` | M2: `orphan_key` in the id payload | `assert ['46b3d0a1051...119e328b9582'] == ['46b3d0a1051...fe1514b79a2b']` |
+
+### Golden regeneration under the structural checker
+
+`FORGE_REGENERATE_GOLDENS=1 uv run pytest tests/corrupters/test_golden_output.py -q`:
+`145 failed, 147 passed in 181.75s` (`git status` lists 145 `defects.json`, no
+`base.json`, no `run.jsonl`).
+
+Checker: `/tmp/claude-1000/s/529453901183/scratchpad/p3/golden_checker_p3.py OLD NEW`
+(scratch, outside the repo; adapted from Phase 2's). OLD is a copy of the committed
+(Phase 2) goldens taken before regeneration
+(`/tmp/claude-1000/s/529453901183/scratchpad/p3/golden_old`). It fails on an added or
+removed case; any byte change to `run.jsonl` or `base.json`; an old version other than
+2 or a new one other than 3; any `defects.json` difference outside `defects[]`; a defect
+count change; any defect difference other than an added `orphan_key` (so `defect_id`,
+order and every other member are unchanged); an `orphan_key` on a defect other than a
+`dangling_reference` or a records `deleted_row`; a `dangling_reference` without one; a
+records `deleted_row` whose key presence disagrees with its `(kind, record_id)` being in
+the run's `base.json` `orphan_keys`, or whose key names another id; a key unequal to the
+run entry's; a run-entry key no defect carries.
+
+Planted out-of-scope change first (a copy of the regenerated goldens,
+`/tmp/claude-1000/s/529453901183/scratchpad/p3/planted`, with an `orphan_key` added to
+`bed-distort-gap`'s first defect, an `interval_gap`):
+
+```
+cases: 145
+cases with orphan_key defects (23), 32 defects
+  ...
+FAIL (2):
+  bed-distort-gap: defect 0 (interval_gap): orphan_key on a non-orphaning defect
+  bed-distort-gap: defect 0 (interval_gap): orphan_key {'kind': 'x', 'record_id': 'y', 'record_index': 0} != run entry None
+exit=1
+```
+
+On the regeneration:
+
+```
+cases: 145
+cases with orphan_key defects (22), 31 defects
+  bed-dangle-clustered(1), bed-dangle-count(2), bed-dangle-membership(1), bed-dangle-queue-reference(1), bed-delete-engine-kind(1), bed-delete-patient(1), cspan-dangle-engine-kind(2), cspan-dangle-patient(5), cspan-delete-ward(1), dspan-dangle-engine-fixed(1), dspan-dangle-order(3), dspan-dangle-parcel(1), dspan-delete-customer(1), hs-composed-canonical-order(1), hs-composed-cross-operation(1), hs-composed-heal(1), hs-dangle-membership(1), hs-dangle-rate(1), hs-delete-count(2), hs-delete-entity-scoped(1), hs-delete-pinned(1), hs-delete-referenced(1)
+PASS: every change is defect_manifest_version 2 -> 3 and orphan_key on orphaning defects; run.jsonl and base.json byte-identical
+exit=0
+```
+
+The 22 cases are exactly Phase 2's 22 non-empty `orphan_keys` cases (every run-entry
+key is carried by a defect; a case with more defects than keys has several dangles
+sharing one sentinel). Then the golden test without the variable ran inside the area
+gate below.
+
+### Gate lines
+
+- `uv run pytest tests/corrupters/test_manifest_models.py
+  tests/corrupters/test_manifest_build.py tests/corrupters/test_orphan_keys.py -q`
+  (shuffled, after `ruff format`): `78 passed in 36.13s` (0.6 min).
+- `uv run pytest tests/test_version_literal_hygiene.py -q`: `2 passed in 0.32s`.
+- `uv run pytest tests/corrupters tests/recipes tests/qa -q` (plain, shuffled; includes
+  `test_golden_output.py` without `FORGE_REGENERATE_GOLDENS`): `2342 passed in 824.57s
+  (0:13:44)`, exit 0 (13.7 min).
+- Demo `docs/sprints/defects-visible-2/demos/phase_3_manifest_v3.py`: exit 0, `SUCCESS`.
+- Phase-end `~/.claude/handoffs/control2/gate make check` (orchestrator, on the Phase 3 tree,
+  shuffled): exit 0, `9386 passed, 14 skipped, 1 warning in 1789.32s (0:29:49)`, 29.8 min.

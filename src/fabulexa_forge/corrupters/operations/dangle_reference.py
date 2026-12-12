@@ -5,8 +5,8 @@ pairs: one edge, two encodings for the three-filter population, per-row
 target-kind resolution, and sentinel-value rule this handler implements. Each
 dangled cell is one defect whose draft carries a `CellAct` per cell it wrote
 (the id and its co-written `ref_index__` sibling; an any-kind reference's
-`ref_kind__` is kept, so the edge names a real kind and an absent id); the
-engine resolves its impact.
+`ref_kind__` is kept, so the edge names a real kind and an absent id) and names
+the (kind, sentinel) it orphans; the engine resolves its impact.
 """
 
 from __future__ import annotations
@@ -260,7 +260,7 @@ class DangleReferenceCorrupter:
         written_by_table: list[dict[tuple[int, str], object]] = [
             {} for _ in populations
         ]
-        dangled: list[tuple[int, int, tuple[str, ...]]] = []
+        dangled: list[tuple[int, int, tuple[str, ...], OrphanKey]] = []
         for table_idx, row_pos, column, target_kind in drawn:
             population = populations[table_idx]
             written = written_by_table[table_idx]
@@ -280,13 +280,14 @@ class DangleReferenceCorrupter:
                     table_idx,
                     row_pos,
                     (column,) if sibling is None else (column, sibling),
+                    orphan,
                 )
             )
 
         before = write_back_cells(state, populations, written_by_table)
 
         drafts: list[DefectDraft] = []
-        for table_idx, row_pos, columns in dangled:
+        for table_idx, row_pos, columns, orphan in dangled:
             population = populations[table_idx]
             table_spec = population.working_table.spec
             drafts.append(
@@ -303,6 +304,7 @@ class DangleReferenceCorrupter:
                     acts=written_cell_acts(
                         population, written_by_table[table_idx], row_pos, columns
                     ),
+                    orphaned=(orphan.kind, orphan.record_id),
                 )
             )
 

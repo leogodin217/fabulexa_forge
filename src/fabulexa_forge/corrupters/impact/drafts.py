@@ -90,6 +90,13 @@ class DefectDraft:
     location: "Locator"
     acts: tuple[DefectAct, ...]
     """Non-empty: every act this one defect performed."""
+    orphaned: tuple[str, str] | None = None
+    """(kind, record_id) this defect may orphan: set by delete_rows on a
+    records row (its kind and id) and by dangle_reference (the target kind and
+    the sentinel); None for every other draft. An internal runtime field with a
+    benign default, so the other operations construct drafts unchanged. The
+    engine attaches the run's orphan key for the pair, if the run recorded
+    one, after the last operation."""
 
 
 @dataclass(frozen=True)

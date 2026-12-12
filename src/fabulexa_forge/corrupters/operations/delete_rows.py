@@ -4,7 +4,8 @@ Each removed row is reported as one draft of one `RowRemovedAct`; the engine
 resolves its wake's impact. See `docs/architecture/corrupters.md` §
 `delete_rows` for the population/unit and tombstone rules this handler
 implements; each removed records row's keys are kept in
-`CorruptState.deleted_records` for the run's orphan keys.
+`CorruptState.deleted_records` for the run's orphan keys, and its draft names
+the (kind, record_id) it may orphan.
 """
 
 from __future__ import annotations
@@ -40,7 +41,7 @@ if TYPE_CHECKING:
     from fabulexa_forge.config.models import CorruptOperation
     from fabulexa_forge.corrupters.operations._units import TablePopulation
     from fabulexa_forge.corrupters.state import CorruptState
-    from fabulexa_forge.reader.sidecar import Sidecar
+    from fabulexa_forge.reader.sidecar import Sidecar, TableSpec
 
 _SelectedRow = tuple[int, int, dict[str, object]]
 """One drawn row: `(table_index, physical_row, row)`, in canonical pooled order."""
@@ -168,6 +169,27 @@ def _record_deleted_keys(
             deleted[key.record_id] = key
 
 
+def _orphaned_pair(
+    spec: "TableSpec", row: "Mapping[str, object]"
+) -> tuple[str, str] | None:
+    """The `(kind, record_id)` a removed row may orphan: a records row's kind
+    and id; None for a membership row (it orphans nothing).
+
+    Args:
+        spec: The removed row's table spec.
+        row: The removed row's content.
+
+    Returns:
+        The pair, or None.
+    """
+    if spec.category != "records":
+        return None
+    assert spec.record_kind is not None
+    record_id = row["record_id"]
+    assert isinstance(record_id, str)
+    return (spec.record_kind, record_id)
+
+
 def _remove_selected_rows(
     state: "CorruptState",
     populations: "Sequence[TablePopulation]",
@@ -250,6 +272,7 @@ class DeleteRowsCorrupter:
                         row,
                     ),
                     acts=(RowRemovedAct(table=population.table_name, row=row),),
+                    orphaned=_orphaned_pair(table_spec, row),
                 )
             )
 

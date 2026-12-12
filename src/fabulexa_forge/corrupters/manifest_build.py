@@ -175,7 +175,8 @@ def build_defect_manifest(
     Canonicalizes `records` (total order over table, locator-kind rank,
     RowRef.keys, column, class, rule, impact -- residual ties broken by
     occurrence ordinal), assigns each an occurrence ordinal and a content-
-    derived `defect_id`, computes the summary counts, stamps
+    derived `defect_id`, carries each record's `orphan_key` (read by neither
+    the order, the id nor the counts), computes the summary counts, stamps
     `defect_manifest_version` from the module constant
     `DEFECT_MANIFEST_VERSION`, and returns the frozen manifest. Pure and
     deterministic: identical inputs yield an identical manifest, with no
@@ -237,6 +238,7 @@ def build_defect_manifest(
                     "rule": record.rule,
                     "impact": record.impact,
                     "location": record.location,
+                    "orphan_key": record.orphan_key,
                     "defect_id": defect_id,
                 }
             )
@@ -259,7 +261,9 @@ def write_defect_manifest(manifest: DefectManifest, out_dir: Path) -> Path:
     """Serialize a manifest to `<out_dir>/defects.json`, byte-deterministically.
 
     Writes JSON with sorted object keys, fixed separators, and a trailing
-    newline, so the same manifest always produces the same bytes.
+    newline, so the same manifest always produces the same bytes. None
+    members are omitted: a defect's `orphan_key` and an orphan key's
+    `presentation_id` are the manifest's only optional members.
 
     Args:
         manifest: The assembled manifest.
@@ -275,7 +279,7 @@ def write_defect_manifest(manifest: DefectManifest, out_dir: Path) -> Path:
     path = out_dir / "defects.json"
     text = (
         json.dumps(
-            manifest.model_dump(mode="json", by_alias=True),
+            manifest.model_dump(mode="json", by_alias=True, exclude_none=True),
             sort_keys=True,
             separators=(",", ":"),
             ensure_ascii=True,

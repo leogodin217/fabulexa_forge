@@ -43,6 +43,6 @@ phases:
           - "tests/corrupters/test_orphan_keys.py"
           - "tests/reader/test_fixtures.py"
   3:
-    status: pending
+    status: complete
     name: "defects.json version 3"
     demo: "docs/sprints/defects-visible-2/demos/phase_3_manifest_v3.py"

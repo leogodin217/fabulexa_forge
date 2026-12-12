@@ -43,7 +43,7 @@ category: `history` tags the fixed-category `history` table's five-column tick
 identity, while `records` and `membership` tag those categories' identity
 prefixes."""
 
-DEFECT_MANIFEST_VERSION = 2
+DEFECT_MANIFEST_VERSION = 3
 """The manifest's own schema version (independent of base_format_version), a
 code constant stamped by build_defect_manifest -- never a caller input."""
 
@@ -172,6 +172,26 @@ Locator = Annotated[
 
 
 # ---------------------------------------------------------------------------
+# OrphanKeyModel
+# ---------------------------------------------------------------------------
+
+
+class OrphanKeyModel(StrictBaseModel):
+    """A defect's orphan key, as defects.json carries it: the keys the id it
+    orphans kept, equal to the run's `forge_corruption` `orphan_keys` entry for
+    `(kind, record_id)` (design doc `defects-visible-in-every-mode.md` § What
+    `defects.json` promises a grader)."""
+
+    model_config = ConfigDict(frozen=True)
+    kind: str
+    record_id: str
+    record_index: int
+    presentation_id: str | int | None = None
+    """An int under an integer `presentation_id` type, else a str; omitted from
+    the written JSON when None (the kind carries none, or none was minted)."""
+
+
+# ---------------------------------------------------------------------------
 # DefectRecord / ManifestDefect
 # ---------------------------------------------------------------------------
 
@@ -190,6 +210,11 @@ class DefectRecord(StrictBaseModel):
         impact: The complete set of guarantees this defect breaks; one or
             more ImpactCode, non-empty.
         location: The base coordinate where the defect was injected.
+        orphan_key: The keys the id this defect orphans kept: set on every
+            records `deleted_row` whose record_id names no row of the kind
+            after the run and on every `dangling_reference`; None on every
+            other defect, and then omitted from the written JSON. Not part of
+            defect_id, canonical order or counts.
     """
 
     model_config = ConfigDict(frozen=True)
@@ -197,6 +222,7 @@ class DefectRecord(StrictBaseModel):
     rule: str
     impact: tuple[ImpactCode, ...]
     location: Locator
+    orphan_key: OrphanKeyModel | None = None
 
     @field_validator("impact", mode="before")
     @classmethod

@@ -610,3 +610,109 @@ def test_run_orphaning_nothing_writes_an_empty_list(tmp_path: Path) -> None:
     )
 
     assert _marks(out)[-1]["orphan_keys"] == []
+
+
+_MANIFEST_RUN: list[dict[str, object]] = [
+    _delete("records__customer", {"record_id": "k02"}, _ONE),
+    _delete("records__courier", {"record_id": "r02"}, _ONE),
+    _duplicate_with_key("records__customer", "k01", 5),
+    _delete("records__customer", {"record_id": "k01", "presentation_id": "5"}, _ONE),
+    _delete("records__customer", {"record_id": "k01"}, _ONE),
+    _dangle("records__order", ["prop__customer"], _ONE),
+    _dangle("records__order", ["prop__courier"], _ONE),
+    _dangle("membership__engine__queue__waiters", ["member__waiter__id"], _ONE),
+    _operation(
+        "duplicate_rows",
+        {"table": "records__order", "where": {"record_id": "o01"}},
+        _ONE,
+    ),
+    _delete("records__order", {"record_id": "o01"}, _ONE),
+    _delete("membership__engine__queue__waiters", None, _ONE),
+]
+"""One run of every orphaning defect beside the non-orphaning ones: k02 and
+r02 deleted; k01's copy (presentation_id 5) and then its original deleted in
+two operations; dangles toward customer (a fixed reference), courier, and a
+waiter (a customer or an order); one copy of a duplicated o01 deleted (its sibling survives); a
+membership row deleted."""
+
+_DANGLED_KINDS = {
+    "prop__customer": {"customer"},
+    "prop__courier": {"courier"},
+    "member__waiter__id": {"customer", "order"},
+}
+"""The kinds each dangled column of `_MANIFEST_RUN` can reference (a waiter
+is a customer or an order)."""
+
+
+def _records_pair(location: Mapping[str, object]) -> tuple[str, str]:
+    """A records row locator's (kind, record_id)."""
+    table = location["table"]
+    row = location["row"]
+    assert isinstance(table, str) and isinstance(row, dict)
+    return (table.removeprefix("records__"), dict(row["keys"])["record_id"])
+
+
+def test_manifest_orphan_keys_equal_the_run_entry(tmp_path: Path) -> None:
+    """Claim 7, defects.json version 3: every dangling_reference carries the
+    run entry's key for its sentinel (of the kind its column references);
+    every records deleted_row whose id is gone carries its id's entry, both
+    copies of k01 the least key; the deleted o01 copy whose sibling survives,
+    the membership deleted_row and every other defect carry none; every entry
+    is carried, and the report's defects carry the same keys."""
+    out = tmp_path / "out"
+    config = CorruptConfig.model_validate({"seed": 7, "operations": _MANIFEST_RUN})
+    with open_emit(_variant(tmp_path / "src")) as emit:
+        report = corrupt_emit(emit, config, out)
+    recorded = {
+        (key["kind"], key["record_id"]): key for key in _marks(out)[-1]["orphan_keys"]
+    }
+    manifest = json.loads((out / "defects.json").read_text(encoding="utf-8"))
+    assert manifest["defect_manifest_version"] == 3
+
+    carried: dict[tuple[str, str], list[object]] = {}
+    unkeyed: list[str] = []
+    for defect in manifest["defects"]:
+        key = defect.get("orphan_key")
+        location = defect["location"]
+        if defect["class"] == "dangling_reference":
+            assert key["kind"] in _DANGLED_KINDS[location["column"]], defect
+            assert key == recorded[(key["kind"], key["record_id"])]
+            carried.setdefault((key["kind"], key["record_id"]), []).append(key)
+        elif (
+            defect["class"] == "deleted_row"
+            and location["row"]["category"] == "records"
+        ):
+            pair = _records_pair(location)
+            assert key == recorded.get(pair), defect
+            if key is None:
+                unkeyed.append(f"deleted_row {pair[0]}:{pair[1]}")
+            else:
+                carried.setdefault(pair, []).append(key)
+        else:
+            assert key is None, defect
+            unkeyed.append(f"{defect['class']} {location['table']}")
+
+    assert set(carried) == set(recorded)
+    assert (
+        carried[("customer", "k01")]
+        == [
+            {
+                "kind": "customer",
+                "record_id": "k01",
+                "record_index": 0,
+                "presentation_id": 5,
+            }
+        ]
+        * 2
+    )
+    assert "deleted_row order:o01" in unkeyed
+    assert "deleted_row membership__engine__queue__waiters" in unkeyed
+    reported = sorted(
+        json.dumps(defect.orphan_key.model_dump(exclude_none=True), sort_keys=True)
+        for outcome in report.outcomes
+        for defect in outcome.defects
+        if defect.orphan_key is not None
+    )
+    assert reported == sorted(
+        json.dumps(key, sort_keys=True) for keys in carried.values() for key in keys
+    )
