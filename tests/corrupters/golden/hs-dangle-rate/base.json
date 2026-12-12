@@ -45,7 +45,14 @@
   "forge_corruption": [
     {
       "code_version": "0.0.1",
-      "config_fingerprint": "568495b4b3e81527ee4a6ffe78705ff9d94fcebd83446e6cb85e8fd89587437a"
+      "config_fingerprint": "568495b4b3e81527ee4a6ffe78705ff9d94fcebd83446e6cb85e8fd89587437a",
+      "orphan_keys": [
+        {
+          "kind": "doctor",
+          "record_id": "__dangling__0",
+          "record_index": -1
+        }
+      ]
     }
   ],
   "lifecycles": {},

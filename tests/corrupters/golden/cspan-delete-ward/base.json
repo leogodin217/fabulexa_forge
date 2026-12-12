@@ -57,7 +57,15 @@
   "forge_corruption": [
     {
       "code_version": "0.0.1",
-      "config_fingerprint": "3bcb86693bccc23a4968d47fa01c0f2ed476761c6e834aca75c2edd0aafb7ee5"
+      "config_fingerprint": "3bcb86693bccc23a4968d47fa01c0f2ed476761c6e834aca75c2edd0aafb7ee5",
+      "orphan_keys": [
+        {
+          "kind": "ward",
+          "presentation_id": "W001",
+          "record_id": "b01",
+          "record_index": 0
+        }
+      ]
     }
   ],
   "lifecycles": {

@@ -27,6 +27,7 @@ from fabulexa_forge.corrupters.operations.dangle_reference import DANGLING_ID_PR
 from fabulexa_forge.corrupters.operations.delete_rows import DeleteRowsCorrupter
 from fabulexa_forge.corrupters.operations.insert_rows import InsertRowsCorrupter
 from fabulexa_forge.corrupters.state import CorruptState
+from fabulexa_forge.reader.sidecar import OrphanKey
 
 from .._helpers import (
     CallOrderRandom,
@@ -231,7 +232,7 @@ def _state(
     doctors: list[dict[str, object]] | None = None,
     history_rows: list[dict[str, object]] | None = None,
     ward_rows: list[dict[str, object]] | None = None,
-    deleted_record_ids: dict[str, set[str]] | None = None,
+    deleted_records: dict[str, dict[str, OrphanKey]] | None = None,
 ) -> CorruptState:
     """A working set holding every table `sc` declares; a table given no
     rows is empty."""
@@ -246,7 +247,7 @@ def _state(
             spec.name: working_table(spec, rows.get(spec.name, []))
             for spec in sc.tables()
         },
-        deleted_record_ids=deleted_record_ids or {},
+        deleted_records=deleted_records or {},
     )
 
 
@@ -468,7 +469,7 @@ def test_id_universe_kind_tombstones(sc: Sidecar) -> None:
     state = _state(
         sc,
         doctors=[_doctor_row("abc")],
-        deleted_record_ids={"doctor": {"bac"}},
+        deleted_records={"doctor": {"bac": OrphanKey("doctor", "bac", 1, None)}},
     )
     outcome = _apply(
         state,

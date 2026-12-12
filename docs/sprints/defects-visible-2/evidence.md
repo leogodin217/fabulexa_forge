@@ -47,3 +47,161 @@ record_id='p03', record_index=2, presentation_id=None)}`, chained phantoms
 - `uv run pytest tests/test_version_literal_hygiene.py`: `2 passed in 0.32s`.
 - Phase-end `~/.claude/handoffs/control2/gate make check` (orchestrator, on the Phase 1 tree,
   shuffled): exit 0, `9361 passed, 14 skipped, 1 warning in 1736.86s (0:28:56)`, 28.9 min.
+
+## Phase 2 — corrupt runs record orphan keys
+
+### Claim rows
+
+Mutants were run by a scratch runner outside the repo
+(`/tmp/claude-1000/s/529453901183/scratchpad/p2/mut.py`): it copies the file, applies
+one string replacement (asserted to match exactly once), runs the deciding test with
+`PYTHONDONTWRITEBYTECODE=1`, restores the copy and proves the restore with
+`filecmp.cmp(..., shallow=False)` (every run printed `restored, cmp equal: True`).
+Bytecode writes are off because a same-length mutant (M11) restored within one second
+left a stale `spanning.cpython-313.pyc` on a first attempt; that pyc was deleted and
+every mutant re-run. 18 mutants run (M14 added by the review fix), 18 killed.
+
+| Claim part (Claim 7 / 6 / 5 as the spec's table) | Deciding test (file:line) | Mutant | Failing assertion under the mutant |
+|---|---|---|---|
+| the presentation variant passes C1–C20 under both key-space parameter sets the tests use, its `presentation_keys` declares `courier` and `customer`, `presentation_id` `VARCHAR` / `BIGINT` | `tests/reader/test_fixtures.py:235` `TestSpanningPresentation::test_passes_every_check_and_declares_both_kinds` (2 cases) | M11c: customer's type `INTEGER` | 2 failed: `assert {..., 'customer': 'INTEGER'} == {..., 'customer': 'BIGINT'}` |
+| | same | M11b: the block drops `courier` | 2 failed: `PresentationKeysInvalidError: kind 'courier': records__courier carries a presentation_id column but no presentation_keys entry` (`assert_conformant` passes it: the kind-membership clause is the reader's `presentation_keys()` refusal, not a C-check) |
+| | same | M11: the two kinds' types swapped | 2 failed in the builder: `ConversionException: Could not convert string 'CR-01' to INT64` (a crash, not an assertion; M11c is the assertion kill) |
+| (5) deleted referenced `order` o02 records its own index 2; `customer` k02 and `courier` r02 record int `1002` and str `CR-02` | `tests/corrupters/test_orphan_keys.py:257` `test_deleted_referenced_records_record_their_own_keys` | M10: `run_orphan_keys` ignores `deleted_records` (today: deletes record nothing) | `assert () == (OrphanKey(...))` — right contains 3 more items |
+| | same | M10b: `_least_keys` records `presentation_id` None | `OrphanKey('courier','r02',1,None) != OrphanKey('courier','r02',1,'CR-02')` |
+| (7) least keys over removed copies: one operation removing every copy | `tests/corrupters/test_orphan_keys.py:297` `test_least_keys_over_conflicting_copies` (copy below / above the original) | M1 / M1b (`MIN(p)` -> `FIRST(p)`, integer / text path): **equivalent here** — the working table orders a record's copies by `presentation_id` (the column right after `record_id`), so within one operation the first removed copy is the least; both cases pass under M1 and M1b | — (killed by the next row) |
+| (7) deleting both copies in two operations records one entry with the least keys | `tests/corrupters/test_orphan_keys.py:341` `test_copies_deleted_in_two_operations_record_one_least_entry` | M1: first copy instead of least, integer path | `OrphanKey('customer','k02',1,1002) != OrphanKey('customer','k02',1,5)` |
+| | same | M1b: same, text path | `OrphanKey('courier','r02',1,'CR-02') != OrphanKey('courier','r02',1,'AA')` |
+| | same | M3: per-operation keys without the merge (`earlier = []`) | `OrphanKey('courier','r02',1,'CR-02') != ...'AA'` (and customer 1002 for 5) |
+| (7) `duplicate_rows` then `delete_rows` of one copy records nothing | `tests/corrupters/test_orphan_keys.py:322` `test_deleted_copy_whose_sibling_survives_records_nothing` | M2: recording at delete time, no end-of-run survival check | `assert (OrphanKey('order','o01',0,None),) == ()` |
+| (6) a dangle records `__dangling__0`, `-1`, and the presentation mint `-1` under `BIGINT`, `__dangling__0` under `VARCHAR`; two dangle operations toward one kind share one entry | `tests/corrupters/test_orphan_keys.py:371` `test_dangle_records_its_mint` | M4: no presentation mint (`minted = None`) | `OrphanKey('courier','__dangling__0',-1,None) != ...'__dangling__0')` |
+| | same | M13: each operation mints afresh (the kind's minted ids join the held ids) | left contains one more item `OrphanKey('customer','__dangling__1',-2,-2)` |
+| (6) on the plain spanning fixture the dangle records no `presentation_id` | `tests/corrupters/test_orphan_keys.py:391` `test_dangle_without_presentation_id_records_no_key` | M12: a kind without the column still mints `__dangling__<n>` | `SidecarStructureError: forge_corruption entry 0 orphan_keys[0] carries presentation_id, but records__customer has no presentation_id column` |
+| (6) absence domain, variant parameters: couriers holding `__dangling__0` and `__dangling__1` move n to 2 | `tests/corrupters/test_orphan_keys.py:403` `test_couriers_holding_the_mints_move_n` | M5: today's record_id-only rule (the presentation clause dropped) | `OrphanKey('courier','__dangling__0',-1,'__dangling__0') != ...'__dangling__2',-3,'__dangling__2')` |
+| (6) absence domain, one held mint: k01 holding `-1` and r01 holding `__dangling__0` move n to 1 for the id, the index and the key | `tests/corrupters/test_orphan_keys.py:416` `test_a_held_mint_moves_n_to_one` | M5 | `assert (... presentation_id=-1)) == (... presentation_id=-2))` — `__dangling__0` / -1 where `__dangling__1` / -2 is expected |
+| (6) absence domain, deleted holder: the record holding the would-be mint deleted before the dangle still moves n (customer to 1, courier to 2) | `tests/corrupters/test_orphan_keys.py:436` `test_a_deleted_holder_of_the_mint_still_moves_n` | M6: the column-only rule (deleted records' `presentation_id`s dropped from the domain) | `OrphanKey('courier','__dangling__0',-1,'__dangling__0') != ...'__dangling__2',-3,...)` |
+| (6) absence domain, deleted source id: a source customer named `__dangling__0` (k02 renamed, the copy C1–C20 clean), deleted before a dangle toward `customer`, moves the mint to `__dangling__1` / `-2`; every orphaning cell agrees with its recorded key | `tests/corrupters/test_orphan_keys.py:478` `test_a_deleted_source_record_named_like_the_mint_moves_n` | M14: the ids this run deleted dropped from the record_id domain (`) \| set(deleted)` -> `)`) | `Right contains one more item: OrphanKey(kind='customer', record_id='__dangling__1', record_index=-2, presentation_id=None)` — the mint reused `__dangling__0` and the deleted record's key (index 1) overwrote it |
+| (7) consistency guarantee: after runs of `delete_rows`, `dangle_reference` (fixed, any-kind `subject` / `head`, member id `waiters`), `duplicate_rows`, `insert_rows`, `null_cells`, `mispoint_reference` over the variant, seeds 0–3, every non-NULL reference (records fixed and any-kind columns, membership owner `record_id` and `member__<f>__id`, `history`'s `kind`/`record_id`) naming no row is recorded, its `ref_index__` equals the recorded `record_index`, every recorded id names no row; every seed orphans a cell and each scenario reaches a `ref_index__` cell | `tests/corrupters/test_orphan_keys.py:548` `test_every_orphaning_reference_agrees_with_its_recorded_key` (3 scenarios) | M7: the dangle records `-(n+2)` while writing `-(n+1)` | 3 failed, e.g. `AssertionError: (_ReferenceCell(where='records__engine__queue.prop__head', kind='customer', record_id='__dangling__0', ref_index=-1), OrphanKey(... record_index=-2 ...))`, `assert -1 == -2` |
+| (7) chained run end to end: real `delete_rows` of parcel p03 records `(parcel, p03, 2)`; a chained `insert_rows` over every parcel carries run 1's entry unchanged, gives no phantom `p03`, mints every phantom index above 2 | `tests/corrupters/test_orphan_keys.py:566` `test_chained_run_end_to_end` | M9: the engine writes `()` (no orphan keys recorded) | `assert () == (OrphanKey('parcel','p03',2,None),)` |
+| a run that orphans nothing writes `orphan_keys: []` | `tests/corrupters/test_orphan_keys.py:597` `test_run_orphaning_nothing_writes_an_empty_list` | M8: the engine's mark carries None (member absent) | `assert None is not None` (the parsed entry's `orphan_keys`) |
+
+### Author-step resolutions
+
+- **The `BIGINT` half of the absence domain.** A conformant `BIGINT` `presentation_id`
+  cannot hold a negative value: the contract's only integer key spaces are the
+  digit-rendered `counter` / `record_index` classes, whose `start` the schema bounds at
+  0 (`uuid` and `record_id` are not integer). So no source fixture can make `customer`
+  hold `-1`, and the mint's `-(n+1)` is absent from any conformant integer column by
+  construction. The held mint is reached instead the way it can arise in a real run:
+  an earlier operation of the same run, `mutate_cells` with a `sentinel` of `-1` on
+  k01's `presentation_id` (a `MutableColumns` member), puts `-1` in the working column
+  (`test_a_held_mint_moves_n_to_one`), and a following `delete_rows` of k01 carries it
+  into `deleted_records` (`test_a_deleted_holder_of_the_mint_still_moves_n`). The same
+  route sets r01 to `__dangling__0` for the `VARCHAR` half, so both kinds move n to
+  exactly 1 in one test; both kill M5, and the deleted-holder test kills M6 on both
+  kinds.
+- **The variant's parameters move n to 2, not 1.** `("__dangling__", 1, 0)` is
+  contiguous: r01 holds `__dangling__0`, r02 `__dangling__1`, and no counter parameter
+  puts exactly one courier on a mint (any width pads both; any prefix renders a digit
+  suffix). `test_couriers_holding_the_mints_move_n` asserts the n the parameters imply
+  (2, `-3`), which also shows n stepping past two consecutive held mints; the n-to-1
+  statement is decided by the in-run route above. With r01 deleted first, r02 still
+  holds `__dangling__1` and the deleted r01 holds `__dangling__0`, so n is 2 again; the
+  column-only mutant M6 drops to 0.
+- **Dangle ids avoid ids this run deleted** (source-step extension; review fix). The
+  review found the clause untested and claimed unreachable. It is reachable through
+  source data: `record_id` is opaque, so a conformant source can name a record
+  `__dangling__0`. Deleting it removes it from the working column; without the clause
+  the dangle mints the same id, and since `run_orphan_keys` keeps one entry per
+  `(kind, record_id)` the deleted record's key (index 1) overwrites the mint's (`-1`):
+  the dangled cells' `ref_index__` then disagrees with the recorded index, breaking the
+  consistency guarantee. (Not a duplicate the reader refuses, as the source step
+  stated: the mutant run shows one entry, the overwrite.) Options: (a) keep the clause
+  and test it through a renamed source record, (b) remove it as speculative. (a)
+  chosen: (b) ships a reachable inconsistency in the recorded keys. Decided by
+  `test_a_deleted_source_record_named_like_the_mint_moves_n` (its source renames k02
+  in every VARCHAR cell, `history`'s encoded `customer:k02` values included, and
+  asserts C1–C20 before the run); M14 killed, restore proven with `cmp`
+  (`PYTHONDONTWRITEBYTECODE=1`). 18 mutants run, 18 killed.
+
+### Golden regeneration under the structural checker
+
+`FORGE_REGENERATE_GOLDENS=1 uv run pytest tests/corrupters/test_golden_output.py -q`:
+`145 failed, 147 passed in 183.72s` (every case's `base.json` rewritten; `git status`
+lists 145 `base.json`, no `run.jsonl`, no `defects.json`).
+
+Checker: `/tmp/claude-1000/s/529453901183/scratchpad/golden_checker.py OLD NEW`
+(scratch, outside the repo). It parses every case's old and new `base.json`, removes the
+run's own (last) `forge_corruption` entry's `orphan_keys` from the new one (failing if
+absent, not a list, or already present in the old), and fails on any remaining
+difference; it fails on any byte change to `run.jsonl` or `defects.json` and on an
+added or removed case. OLD is a copy of the committed goldens taken before
+regeneration (`/tmp/claude-1000/s/529453901183/scratchpad/golden_old`).
+
+Planted out-of-scope change first (a copy of the regenerated goldens with
+`bed-delete-patient`'s run entry `code_version` set to `9.9.9`):
+
+```
+emptiness differs from defects.json's orphaning defects (0): none
+FAIL (1):
+  bed-delete-patient: base.json differs outside the run's orphan_keys
+checker exit: 1
+```
+
+On the regeneration:
+
+```
+cases: 145
+non-empty orphan_keys (22): bed-dangle-clustered(1), bed-dangle-count(2), bed-dangle-membership(1), bed-dangle-queue-reference(1), bed-delete-engine-kind(1), bed-delete-patient(1), cspan-dangle-engine-kind(1), cspan-dangle-patient(2), cspan-delete-ward(1), dspan-dangle-engine-fixed(1), dspan-dangle-order(2), dspan-dangle-parcel(1), dspan-delete-customer(1), hs-composed-canonical-order(1), hs-composed-cross-operation(1), hs-composed-heal(1), hs-dangle-membership(1), hs-dangle-rate(1), hs-delete-count(2), hs-delete-entity-scoped(1), hs-delete-pinned(1), hs-delete-referenced(1)
+empty orphan_keys (123)
+emptiness differs from defects.json's orphaning defects (0): none
+PASS: every change is confined to the run entry's orphan_keys
+checker exit: 0
+```
+
+Every case with a `dangling_reference` or a records `deleted_row` defect shows a
+non-empty list, every other case `[]`. Then
+`uv run pytest tests/corrupters/test_golden_output.py -q` without the variable:
+`292 passed in 184.39s` (3.1 min).
+
+### Source-step notes for the author step
+
+- `customer_start -1` is refused by the vendored schema (`key_space.start` minimum 0,
+  raised by `write_emit`'s schema validation), so a conformant counter cannot put
+  `-1` on a `BIGINT` customer key; the author step states its nearest choice.
+- `("__dangling__", 1, 0)` puts `__dangling__0` on r01 **and** `__dangling__1` on r02
+  (the counter is contiguous), so a courier dangle moves *n* to 2, not 1 (the demo
+  shows `__dangling__2`, `-3`). Both variants pass C1–C20 (`(1001, "CR-", 2, 1)` and
+  `(1001, "__dangling__", 1, 0)`, checked by a scratch run of `validate`).
+
+### Gate lines
+
+- `uv run pytest tests/corrupters/operations/test_delete_rows.py
+  tests/corrupters/operations/test_insert_rows.py
+  tests/corrupters/operations/test_dangle_reference.py tests/corrupters/test_engine.py
+  tests/corrupters/test_chained_orphans.py`: `109 passed in 87.15s` (1.5 min).
+- `uv run pytest tests/test_version_literal_hygiene.py -q`: `2 passed in 0.33s`.
+- `~/.claude/handoffs/control2/gate uv run pytest tests/corrupters tests/reader
+  tests/recipes tests/qa -q` (shuffled): `2 failed, 3325 passed in 931.79s (0:15:31)`
+  (15.5 min). The two failures were `tests/corrupters/test_corruption_mark.py`'s
+  Claim-47 tests, whose `_mark_of` expected the run's own mark to carry
+  `orphan_keys=None` (Phase 1's state); migrated to `()` (a typo run orphans nothing,
+  so its entry records `[]`). Re-run: `uv run pytest tests/corrupters/test_corruption_mark.py`
+  `16 passed in 9.72s`.
+- Every marked-bundle test outside the area (`tests/test_notices.py`,
+  `tests/test_cli_corrupted_bundle.py`, `tests/playback/test_marked_bundle.py`,
+  `tests/incremental/test_corrupted_drip.py`, the four modes'
+  `test_corrupted_bundle.py`, `tests/exporters/base/test_duplicate_rows.py`) plus
+  `test_corruption_mark.py` and `test_version_literal_hygiene.py`, through the gate:
+  `263 passed in 54.67s` (0.9 min).
+- Author step: `uv run pytest tests/corrupters/test_orphan_keys.py
+  tests/reader/test_fixtures.py -q`: `31 passed in 33.87s` (0.6 min);
+  `uv run pytest tests/test_version_literal_hygiene.py -q`: `2 passed in 0.32s`.
+- Author step: `~/.claude/handoffs/control2/gate uv run pytest tests/corrupters
+  tests/reader tests/recipes tests/qa -q` (shuffled): `3344 passed in 963.27s
+  (0:16:03)`, exit 0 (16.1 min).
+- Fix cycle 1 (M14 test): `uv run pytest tests/corrupters/test_orphan_keys.py
+  tests/corrupters/operations` (shuffled): `450 passed`.
+- Phase-end `~/.claude/handoffs/control2/gate make check` (orchestrator, on the fixed Phase 2
+  tree, shuffled): exit 0, `9379 passed, 14 skipped, 1 warning in 1762.41s (0:29:22)`,
+  29.4 min. (A first run on the pre-fix tree was stopped by PID at about 2 min, since
+  the fix cycle needed a fresh run.)

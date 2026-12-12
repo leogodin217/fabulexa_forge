@@ -2,7 +2,7 @@ sprint: defects-visible-2
 parent_branch: defects-visible-2-work
 baseline_sha: 29123eafadc931bc31518b83eae21174ecb5e8f8
 started: 2026-12-12
-current_phase: 2
+current_phase: 3
 capabilities:
   - corrupters: [orphan-keys-recorded, dangle-mint-absence-domain, base-writer-orphan-keys-carry, chained-run-orphan-universe, defects-json-v3]
   - reader: [sidecar-orphan-keys, marker-conflict-refusal]
@@ -31,7 +31,7 @@ phases:
     name: "The reader's orphan keys and the chained-run carry"
     demo: "docs/sprints/defects-visible-2/demos/phase_1_marker_orphan_keys.py"
   2:
-    status: pending
+    status: complete
     name: "Corrupt runs record orphan keys"
     demo: "docs/sprints/defects-visible-2/demos/phase_2_recorded_orphans.py"
     steps:

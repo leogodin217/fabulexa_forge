@@ -3,15 +3,19 @@
 Each removed row is reported as one draft of one `RowRemovedAct`; the engine
 resolves its wake's impact. See `docs/architecture/corrupters.md` §
 `delete_rows` for the population/unit and tombstone rules this handler
-implements.
+implements; each removed records row's keys are kept in
+`CorruptState.deleted_records` for the run's orphan keys.
 """
 
 from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+import pyarrow as pa
+
+from fabulexa_forge._sql import is_integer_type
 from fabulexa_forge.config.models import DeleteRows
-from fabulexa_forge.corrupters._shapes import row_category_for_table
+from fabulexa_forge.corrupters._shapes import presentation_type, row_category_for_table
 from fabulexa_forge.corrupters.impact.drafts import (
     AppliedOperation,
     DefectDraft,
@@ -27,12 +31,11 @@ from fabulexa_forge.corrupters.operations._units import (
 )
 from fabulexa_forge.corrupters.selection import resolve_target_tables
 from fabulexa_forge.corrupters.state import WorkingTable
+from fabulexa_forge.reader.sidecar import OrphanKey
 
 if TYPE_CHECKING:
     import random
-    from collections.abc import Sequence
-
-    import pyarrow as pa
+    from collections.abc import Mapping, Sequence
 
     from fabulexa_forge.config.models import CorruptOperation
     from fabulexa_forge.corrupters.operations._units import TablePopulation
@@ -68,13 +71,77 @@ def _select_rows(
     return selected
 
 
-def _record_tombstones(
+def _least_keys(
+    state: "CorruptState",
+    kind: str,
+    removed: "pa.Table",
+    prior: "Mapping[str, OrphanKey]",
+    presentation: str | None,
+) -> list[OrphanKey]:
+    """Per removed `record_id`, the least keys over this operation's removed
+    copies and the keys earlier operations recorded for it: the least
+    `record_index`, and the least non-NULL `presentation_id` in the column's
+    type order, rendered per OrphanKey (an int under an integer type, DuckDB's
+    `CAST(... AS VARCHAR)` text otherwise).
+
+    Args:
+        state: The working set (its connection runs the statement).
+        kind: The records kind.
+        removed: The removed rows, operation-start content.
+        prior: `state.deleted_records[kind]` before this operation.
+        presentation: The kind's `presentation_id` type, or None.
+
+    Returns:
+        One OrphanKey per distinct removed `record_id`.
+    """
+    removed_ids = set(removed.column("record_id").to_pylist())
+    earlier = [key for record_id, key in prior.items() if record_id in removed_ids]
+    earlier_rows = pa.table(
+        {
+            "record_id": pa.array([key.record_id for key in earlier], pa.string()),
+            "record_index": pa.array([key.record_index for key in earlier], pa.int64()),
+            "presentation_id": pa.array(
+                [
+                    None if key.presentation_id is None else str(key.presentation_id)
+                    for key in earlier
+                ],
+                pa.string(),
+            ),
+        }
+    )
+    if presentation is None:
+        removed_key = earlier_key = "NULL"
+    else:
+        removed_key = '"presentation_id"'
+        earlier_key = f'CAST("presentation_id" AS {presentation})'
+    least_key = (
+        "MIN(p)"
+        if presentation is not None and is_integer_type(presentation)
+        else "CAST(MIN(p) AS VARCHAR)"
+    )
+    with (
+        state.register_relation(removed) as removed_relation,
+        state.register_relation(earlier_rows) as earlier_relation,
+    ):
+        rows = state.connection.execute(
+            f'SELECT "record_id", MIN("record_index"), {least_key} FROM ('
+            f'SELECT "record_id", "record_index", {removed_key} AS p'
+            f" FROM {removed_relation}"
+            f' UNION ALL SELECT "record_id", "record_index", {earlier_key} AS p'
+            f" FROM {earlier_relation}"
+            ') GROUP BY "record_id"'
+        ).fetchall()
+    return [OrphanKey(kind, row[0], row[1], row[2]) for row in rows]
+
+
+def _record_deleted_keys(
     state: "CorruptState",
     populations: "Sequence[TablePopulation]",
     selected: "Sequence[_SelectedRow]",
 ) -> None:
-    """Write each removed `records__<K>` row's `record_id` into
-    `state.deleted_record_ids[K]`. Membership removals record nothing.
+    """Merge each removed `records__<K>` row's keys into
+    `state.deleted_records[K]` (`_least_keys`). Membership removals record
+    nothing. Runs before the rows leave their working tables.
 
     Args:
         state: The working set, mutated in place.
@@ -82,15 +149,23 @@ def _record_tombstones(
             table order.
         selected: The drawn rows, canonical pooled order.
     """
-    for table_idx, _physical_row, row in selected:
-        table_spec = populations[table_idx].working_table.spec
-        if table_spec.category != "records":
-            continue
-        kind = table_spec.record_kind
+    physical_rows_by_table: dict[int, list[int]] = {}
+    for table_idx, physical_row, _row in selected:
+        if populations[table_idx].working_table.spec.category == "records":
+            physical_rows_by_table.setdefault(table_idx, []).append(physical_row)
+    for table_idx, physical_rows in physical_rows_by_table.items():
+        working_table = populations[table_idx].working_table
+        kind = working_table.spec.record_kind
         assert kind is not None
-        record_id = row["record_id"]
-        assert isinstance(record_id, str)
-        state.deleted_record_ids.setdefault(kind, set()).add(record_id)
+        deleted = state.deleted_records.setdefault(kind, {})
+        for key in _least_keys(
+            state,
+            kind,
+            working_table.data.take(physical_rows),
+            deleted,
+            presentation_type(working_table.spec),
+        ):
+            deleted[key.record_id] = key
 
 
 def _remove_selected_rows(
@@ -158,7 +233,7 @@ class DeleteRowsCorrupter:
             )
 
         selected = _select_rows(populations, drawn)
-        _record_tombstones(state, populations, selected)
+        _record_deleted_keys(state, populations, selected)
         before = _remove_selected_rows(state, populations, selected)
         drafts: list[DefectDraft] = []
         for table_idx, _physical_row, row in selected:

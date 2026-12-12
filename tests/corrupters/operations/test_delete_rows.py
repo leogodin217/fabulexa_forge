@@ -268,11 +268,12 @@ def test_tombstone_records_record_id_membership_removal_records_nothing(
     state = _state(sc, patients=[_patient_row("p1", 0, age=30)])
     applied = _apply(state, _op(_PATIENTS, Amount(count=1)), sc, random.Random(1))
     assert applied.units_affected == 1
-    assert state.deleted_record_ids == {"patient": {"p1"}}
+    assert set(state.deleted_records) == {"patient"}
+    assert set(state.deleted_records["patient"]) == {"p1"}
 
     state2 = _state(sc, consultant_rows=[_consultant_row("w1", 10, "doctor", "d1")])
     _apply(state2, _op(_CONSULTANTS, Amount(count=1)), sc, random.Random(1))
-    assert state2.deleted_record_ids == {}
+    assert state2.deleted_records == {}
 
 
 # ---------------------------------------------------------------------------

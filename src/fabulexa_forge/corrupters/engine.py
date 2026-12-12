@@ -204,7 +204,9 @@ def corrupt_emit(
     slice_at) and builds its OperationOutcome, hands the result to
     write_base_emit (with the source's marks, as parsed, followed by this run's mark
     -- `__version__` and the config fingerprint, computed once and shared with the
-    manifest, recording no orphan keys -- and the fork_path as census branch when
+    manifest, and the run's orphan keys (`CorruptState.run_orphan_keys`,
+    computed after the last operation; an empty tuple when it orphans
+    nothing) -- and the fork_path as census branch when
     the source carries a row_census), closes the working set's connection (on
     failure too), then collects every operation's resolved DefectRecords, computes
     the manifest provenance (source sidecar SHA-256 + base_format_version, the
@@ -306,7 +308,10 @@ def corrupt_emit(
             state,
             emit.sidecar.raw,
             out_dir,
-            marks=(*source_marks, CorruptionMark(__version__, fingerprint, None)),
+            marks=(
+                *source_marks,
+                CorruptionMark(__version__, fingerprint, state.run_orphan_keys()),
+            ),
             census_branch=fork_path if emit.sidecar.row_census is not None else None,
         )
     except duckdb.OutOfMemoryException as exc:

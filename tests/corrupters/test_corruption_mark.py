@@ -78,13 +78,14 @@ def _rewrite_sidecar(emit_dir: Path, member: str, value: object) -> None:
 
 
 def _mark_of(defects_json: Path) -> CorruptionMark:
-    """The mark a run's `defects.json` provenance names."""
+    """The mark a run's `defects.json` provenance names, for a run that
+    orphans nothing (its entry records `orphan_keys: []`)."""
     defects = _load(defects_json)
     code_version = defects["code_version"]
     fingerprint = defects["config_fingerprint"]
     assert isinstance(code_version, str)
     assert isinstance(fingerprint, str)
-    return CorruptionMark(code_version, fingerprint, None)
+    return CorruptionMark(code_version, fingerprint, ())
 
 
 def _marks_of(emit_dir: Path) -> tuple[CorruptionMark, ...]:
