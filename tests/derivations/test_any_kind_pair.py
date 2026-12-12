@@ -87,7 +87,9 @@ def _state_at_sql(
 ) -> str:
     """State-at at horizon_ns, or the end-of-tape entry point when None."""
     if horizon_ns is None:
-        return build_state_at_end_sql(emit.sidecar, FORK_PATH, kind, props)
+        return build_state_at_end_sql(
+            emit.sidecar, FORK_PATH, kind, props, record_identity=(), index_cells=False
+        )
     return build_state_at_sql(
         emit.sidecar,
         FORK_PATH,

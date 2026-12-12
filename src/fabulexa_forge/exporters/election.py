@@ -3,7 +3,8 @@
 Resolves the config `keys` block against an emit's sidecar into a typed,
 gate-checked `Election` view — one elected surface per kind — and carries the
 per-kind presentation-claim gate (`check_surface_declared`), the identity
-translation relation (`build_identity_translation_sql`), the elected-key
+translation relation (`build_identity_translation_sql`), the least-key
+wrapping every translated site joins (`least_key_relation_sql`), the elected-key
 counts (`elected_key_counts`) and the render-time uniqueness guard built on
 them (`check_elected_key_unique`). Every mode engine imports this
 module; it never imports any mode's own package (`exporters.dimensional.*` /
@@ -308,11 +309,40 @@ def build_identity_translation_sql(
             ' CAST("_rec"."record_id" AS VARCHAR) AS "elected_value"'
             f' FROM ({records_sql}) AS "_rec"'
         )
-    relation_sql = _identity_relation_end_sql(sidecar, fork_path, kind, surface)
+    least_sql = least_key_relation_sql(
+        _identity_relation_end_sql(sidecar, fork_path, kind, surface), surface
+    )
     return (
         'SELECT "_ident"."record_id" AS "record_id",'
-        f' CAST(MIN("_ident"."{surface}") AS VARCHAR) AS "elected_value"'
-        f' FROM ({relation_sql}) AS "_ident" GROUP BY "_ident"."record_id"'
+        f' CAST("_ident"."{surface}" AS VARCHAR) AS "elected_value"'
+        f' FROM ({least_sql}) AS "_ident"'
+    )
+
+
+def least_key_relation_sql(
+    relation_sql: str,
+    surface: Literal["record_index", "presentation_id"],
+) -> str:
+    """One row per record_id over an identity relation, carrying its least key.
+
+    `SELECT record_id, MIN(<surface>) AS <surface> ... GROUP BY record_id`
+    over a record-index or presentation-key relation (typed MIN, NULLs
+    ignored; NULL only when the record carries no non-NULL key). Every
+    translated site joins this, never the DISTINCT relation itself; the
+    elected-key guard keeps counting the DISTINCT relation, so a record with
+    two keys stays visible to it (sprint decision 8).
+
+    Args:
+        relation_sql: A SELECT projecting (record_id, <surface>).
+        surface: The key column's name.
+
+    Returns:
+        The SELECT, same columns, typed as the input.
+    """
+    return (
+        f'SELECT "_least"."record_id" AS "record_id",'
+        f' MIN("_least"."{surface}") AS "{surface}"'
+        f' FROM ({relation_sql}) AS "_least" GROUP BY "_least"."record_id"'
     )
 
 

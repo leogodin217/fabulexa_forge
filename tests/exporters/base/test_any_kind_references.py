@@ -5,7 +5,9 @@ Every emit is `_base_emits.build_any_kind_reference_emit` (optionally with its
 over `customer` (VARCHAR `presentation_id`) and `order` (BIGINT
 `presentation_id`), and the any-kind `idle` with an empty `references_kinds`.
 Renders are built directly via build_base_plan + build_base_render_sql, with
-the key election resolved from the sidecar where a case elects one.
+the key election resolved from the sidecar where a case elects one; a case
+asserting `reference-unrenderable` notices compiles through the engine
+(`_support.base_export.export_base_table`).
 """
 
 from __future__ import annotations
@@ -13,6 +15,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 import pytest
+from _support.base_export import export_base_table
 from _support.notices import discard_notice_sink
 
 from fabulexa_forge.config.models import BaseConfig
@@ -117,12 +120,15 @@ def test_any_kind_reference_ships_pair_then_key(tmp_path: Path) -> None:
     }
 
 
-def test_key_null_before_target_creation_id_stays(tmp_path: Path) -> None:
+def test_key_before_target_creation_is_the_targets_own_index(
+    tmp_path: Path,
+) -> None:
     """Claim 59 (builder half): under a horizon before k02's creation, q03's
-    key is NULL and its id and kind stay."""
+    key is k02's own index 1 (translated-site step 2, a later record: design
+    doc § Mechanism 1, The rendering) and its id and kind stay."""
     _, rows = _queue_render(tmp_path, _HEAD_COLUMNS, horizon_ns=_BEFORE_K02)
 
-    assert rows["q03"] == ("k02", "customer", None)
+    assert rows["q03"] == ("k02", "customer", 1)
     assert rows["q01"] == ("k01", "customer", 0)
 
 
@@ -136,26 +142,51 @@ def test_empty_references_kinds_ships_bigint_null_key(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize(
-    ("elections", "value"),
+    ("elections", "value", "noticed"),
     [
-        (None, "o01"),
-        ({"customer": "presentation_id", "order": "presentation_id"}, "o01"),
-        ({"customer": "record_index", "order": "presentation_id"}, None),
+        (None, "o01", ["head_key"]),
+        (
+            {"customer": "presentation_id", "order": "presentation_id"},
+            "o01",
+            ["head_key"],
+        ),
+        (
+            {"customer": "record_index", "order": "presentation_id"},
+            None,
+            ["prop__head", "head_key"],
+        ),
     ],
     ids=["record_id", "mixed_types", "all_bigint"],
 )
 def test_undeclared_kind_cell_null_key_keeps_id(
-    tmp_path: Path, elections: dict[str, KeySurface] | None, value: str | None
+    tmp_path: Path,
+    elections: dict[str, KeySurface] | None,
+    value: str | None,
+    noticed: list[str],
 ) -> None:
     """Claim 61: q02, whose `ref_kind__head` names the undeclared `widget`,
     has a NULL key and keeps its id `o01` when `prop__head` is VARCHAR; under
     a non-VARCHAR `prop__head` its value is NULL. `ref_kind__head` still
-    names `widget`."""
-    _, rows = _queue_render(
-        tmp_path, _HEAD_COLUMNS, elections=elections, defect=UNDECLARED_KIND_CELL
-    )
+    names `widget`. A kind outside the declared targets has no key, so each
+    non-VARCHAR column rendering it NULL draws one `reference-unrenderable`
+    notice of count 1 (design doc § Mechanism 1, When step 5 can still
+    occur, its third case)."""
+    emit_dir = build_any_kind_reference_emit(tmp_path, defect=UNDECLARED_KIND_CELL)
+    config: dict[str, object] = {"mode": "base"}
+    if elections is not None:
+        config["keys"] = elections
 
-    assert rows["q02"] == (value, "widget", None)
+    table = export_base_table(emit_dir, config, QUEUE_KIND)
+
+    assert [table.column(name)["q02"] for name in _HEAD_COLUMNS] == [
+        value,
+        "widget",
+        None,
+    ]
+    assert [n.message.split(":", 1)[0] for n in table.unrenderable] == [
+        f"table '{QUEUE_KIND}' column '{name}'" for name in noticed
+    ]
+    assert all(" 1 reference(s) " in n.message for n in table.unrenderable)
 
 
 @pytest.mark.parametrize(
@@ -239,7 +270,14 @@ def _state_at_row_count(emit: Emit, horizon_ns: int | None) -> object:
     when None)."""
     props = frozenset({"head", "idle"})
     if horizon_ns is None:
-        sql = build_state_at_end_sql(emit.sidecar, "trunk", QUEUE_KIND, props)
+        sql = build_state_at_end_sql(
+            emit.sidecar,
+            "trunk",
+            QUEUE_KIND,
+            props,
+            record_identity=(),
+            index_cells=False,
+        )
     else:
         sql = build_state_at_sql(
             emit.sidecar,

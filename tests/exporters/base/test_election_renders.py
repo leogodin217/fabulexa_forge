@@ -179,10 +179,13 @@ def test_uniform_record_index_edge_drops_value_column(tmp_path: Path) -> None:
 
 
 def test_elected_edge_value_condition_table(tmp_path: Path) -> None:
-    """The elected edge value's four conditions, under a uniform
-    presentation_id election: absent property -> NULL; dangled sentinel ->
-    NULL; a pre-horizon (deactivated) target -> resolves; an at-or-after
-    horizon target -> NULL."""
+    """The elected edge value's four conditions, under a uniform VARCHAR
+    presentation_id election at a horizon, following the translated-site
+    order (design doc § Mechanism 1, The rendering): absent property -> NULL;
+    an unmarked dangle (t999, no record, no recorded key) -> the id verbatim
+    (step 4, a VARCHAR column); a pre-horizon (deactivated) target ->
+    resolves (step 1); an at-or-after horizon target -> its own key T003
+    (step 2)."""
     emit_dir = build_reference_edge_emit(
         tmp_path,
         target_presentation_id=True,
@@ -203,9 +206,9 @@ def test_elected_edge_value_condition_table(tmp_path: Path) -> None:
         backup_col = spec.column_renames.get("prop__backup_id", "prop__backup_id")
         by_id = _select_columns(emit, sql, id_col, (lead_col, backup_col))
     assert by_id["a003"][0] is None  # absent property
-    assert by_id["a002"][0] is None  # dangled sentinel (t999 does not exist)
+    assert by_id["a002"][0] == "t999"  # unmarked dangle: the id (step 4)
     assert by_id["a001"][1] == "T002"  # pre-horizon, deactivated target resolves
-    assert by_id["a004"][0] is None  # target created at-or-after the horizon
+    assert by_id["a004"][0] == "T003"  # created at-or-after the horizon (step 2)
 
 
 # ---------------------------------------------------------------------------

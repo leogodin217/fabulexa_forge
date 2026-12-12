@@ -4,8 +4,10 @@ Base's counterpart to the source engine: resolves the election
 (`exporters.election.resolve_election`), builds the base plan
 (`exporters.base.plan.build_base_plan`), compiles one render per surviving kind
 (`exporters.base.renders.build_base_render_sql`) at a single horizon, guards every
-elected self identity relation (`exporters.election.check_elected_key_unique`) before
-any writer runs, and dispatches to the fmt-selected writer via the shared
+elected self identity relation (`exporters.election.check_elected_key_unique`) and
+reports every reference column rendering NULL
+(`exporters.edge_render.report_unrenderable_references`) before any writer runs,
+and dispatches to the fmt-selected writer via the shared
 `write_query_specs`. Base never uses the compile-indirection (`base_relations`) wrapping
 and never requires a resolved anchor — unlike source, `anchor=None` renders lifecycle
 timestamps as raw sim-time ns instead of raising.
@@ -13,11 +15,10 @@ timestamps as raw sim-time ns instead of raising.
 Layer-direction invariant: imports the reader (TYPE_CHECKING only), the
 derivations layer's single-branch guard, the mode-neutral election module
 (including its record-index / presentation-key horizon dispatchers
-`_record_index_sql` / `_presentation_key_sql` — recomputed here, not
-re-derived from the sibling renders module, to guard the exact relation the
-render embeds; both are pure functions of their arguments, so the two
-computations cannot disagree, per the sprint contract's recompute-not-thread
-posture), the sibling base plan/renders modules, config.models and anchor
+`_record_index_sql` / `_presentation_key_sql`, composing the self identity
+relation the guard counts), the mode-neutral edge render module (the
+`reference-unrenderable` report), the sibling base plan/renders modules,
+config.models and anchor
 (TYPE_CHECKING only where runtime use is not needed), and the mode-neutral
 query_spec module. Never imports exporters.dimensional.* or
 exporters.source.*.
@@ -42,10 +43,17 @@ if TYPE_CHECKING:
 
 from fabulexa_forge.derivations.guard import require_single_branch
 from fabulexa_forge.exporters.base.plan import build_base_plan, resolve_base_table_keys
-from fabulexa_forge.exporters.base.renders import build_base_render_sql
+from fabulexa_forge.exporters.base.renders import (
+    build_base_render_sql,
+    build_base_unrenderable_sites,
+)
 from fabulexa_forge.exporters.companion import (
     validate_overlay_tables,
     write_companion_artifacts,
+)
+from fabulexa_forge.exporters.edge_render import (
+    UnrenderableSite,
+    report_unrenderable_references,
 )
 from fabulexa_forge.exporters.election import (
     _presentation_key_sql,
@@ -147,7 +155,12 @@ def build_base_query_specs(
     per surviving kind via `build_base_render_sql`. Immediately after composing each
     table's render SQL, guards the self identity relation when the kind's election is
     non-`record_id` (§ `_guard_self_identity`) before any writer runs, so a corrupted
-    elected key fails the export with nothing written. The horizon is `window.end_ns`
+    elected key fails the export with nothing written. After every table
+    compiles, counts each reference column whose rendering can reach NULL
+    (`build_base_unrenderable_sites`, tables in plan order, columns in output
+    order) and delivers one `reference-unrenderable` notice per column with a
+    non-zero count (`report_unrenderable_references`), per compile — each
+    window of an incremental run counts its own rows. The horizon is `window.end_ns`
     when `window` is set (a per-window snapshot), else `config.base.slice_at + 1` when
     `slice_at` is set, else None (the tape's end). Every base spec is view-less;
     `write_mode` is `'create'` for a full or sliced export and `'replace'` for a
@@ -165,7 +178,8 @@ def build_base_query_specs(
             ns. Not required — unlike source, base falls back to raw ns.
         window: The window to snapshot at, or None for a full or sliced
             export.
-        notice_sink: Receiver for `slice-only-column-omitted` notices.
+        notice_sink: Receiver for `slice-only-column-omitted` and
+            `reference-unrenderable` notices.
 
     Returns:
         One QuerySpec per surviving kind, in deterministic sidecar order.
@@ -188,6 +202,7 @@ def build_base_query_specs(
         PresentationKeysInvalidError: `declare_keys` is true, or some
             kind elects presentation_id, and the sidecar's
             `presentation_keys` block is present and incoherent.
+        SidecarStructureError: The marker's orphan keys are malformed.
         RenderKeyIsInstantColumn: A `render` key does not name an
             instant-carrying structural column of the records category.
         TableNotFoundError: A declared `records__<kind>` table is absent.
@@ -208,9 +223,13 @@ def build_base_query_specs(
     declare_keys = declare_keys_active(config)
 
     specs: list[QuerySpec] = []
+    sites: list[UnrenderableSite] = []
     for table_spec in plan.tables:
         sql = build_base_render_sql(sidecar, fork_path, table_spec, anchor, horizon_ns)
         _guard_self_identity(emit, sidecar, fork_path, table_spec, horizon_ns, window)
+        sites.extend(
+            build_base_unrenderable_sites(sidecar, fork_path, table_spec, horizon_ns)
+        )
         specs.append(
             QuerySpec(
                 table_name=table_spec.table_name,
@@ -226,6 +245,7 @@ def build_base_query_specs(
                 author_table_description=table_spec.description,
             )
         )
+    report_unrenderable_references(emit, sites, notice_sink)
     return specs
 
 

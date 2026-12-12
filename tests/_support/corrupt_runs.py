@@ -1,14 +1,15 @@
-"""The corrupt-run helpers the corrupter and reader tests share: write the
-spanning fixture into a fresh directory, run author-shaped operations over a
-source into an output bundle, and hand-mark a bundle with an earlier run's
-orphan keys."""
+"""The corrupt-run helpers the corrupter, reader and exporter tests share:
+write the spanning fixture or its presentation variant into a fresh
+directory, build the delete and dangle operations the unresolved-reference
+tests run, run author-shaped operations over a source into an output bundle,
+and hand-mark a bundle with an earlier run's orphan keys."""
 
 from __future__ import annotations
 
 import json
 from typing import TYPE_CHECKING
 
-from _support.spanning import write_spanning
+from _support.spanning import write_spanning, write_spanning_presentation
 from fabulexa_forge.config.models import CorruptConfig
 from fabulexa_forge.corrupters.engine import corrupt_emit
 from fabulexa_forge.reader.emit import open_emit
@@ -27,6 +28,36 @@ def spanning_dir(dest: Path) -> Path:
     dest.mkdir()
     write_spanning(dest, None)
     return dest
+
+
+def presentation_dir(dest: Path) -> Path:
+    """Create `dest` and write the presentation variant into it (customer
+    BIGINT 1001/1002, courier VARCHAR CR-01/CR-02).
+
+    Returns:
+        `dest`.
+    """
+    dest.mkdir()
+    write_spanning_presentation(dest, 1001, "CR-", 2, 1)
+    return dest
+
+
+def delete_record(table: str, record_id: str) -> dict[str, object]:
+    """A delete_rows operation removing `record_id`'s one row of `table`."""
+    return {
+        "kind": "delete_rows",
+        "target": {"table": table, "where": {"record_id": record_id}},
+        "amount": {"count": 1},
+    }
+
+
+def dangle_order_reference(column: str) -> dict[str, object]:
+    """A dangle_reference operation on one `records__order` row's `column`."""
+    return {
+        "kind": "dangle_reference",
+        "target": {"table": "records__order", "columns": [column]},
+        "amount": {"count": 1},
+    }
 
 
 def run_corrupt(

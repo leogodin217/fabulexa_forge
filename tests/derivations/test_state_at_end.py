@@ -7,10 +7,12 @@ Materialized through the reader against minimal emits built by `_fold_emits`
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import pytest
 from _support.emit_rows import history_row
+from _support.sidecar_builder import Defect
+from _support.spanning import write_spanning, write_spanning_presentation
 
 from fabulexa_forge.derivations.state_at import (
     STATE_AT_COLUMNS,
@@ -30,6 +32,9 @@ from ._fold_emits import (
     write_fold_emit,
 )
 
+if TYPE_CHECKING:
+    import duckdb
+
 pytestmark = pytest.mark.conformant_emits
 
 _REC_ID = STATE_AT_COLUMNS.index("record_id")
@@ -48,7 +53,14 @@ def _run_end(
 ) -> list[tuple[Any, ...]]:
     """Open the emit and materialize the end-of-tape state SQL."""
     with open_emit(emit_dir) as emit:
-        sql = build_state_at_end_sql(emit.sidecar, "trunk", kind, properties)
+        sql = build_state_at_end_sql(
+            emit.sidecar,
+            "trunk",
+            kind,
+            properties,
+            record_identity=(),
+            index_cells=False,
+        )
         return emit.query(sql, ())
 
 
@@ -396,7 +408,14 @@ class TestNoHorizonInSql:
             ],
         )
         with open_emit(emit_dir) as emit:
-            sql = build_state_at_end_sql(emit.sidecar, "trunk", "item", frozenset())
+            sql = build_state_at_end_sql(
+                emit.sidecar,
+                "trunk",
+                "item",
+                frozenset(),
+                record_identity=(),
+                index_cells=False,
+            )
         assert (
             "created_sim_time" not in sql.split("WHERE", 1)[1].split("ORDER BY", 1)[0]
         )
@@ -429,7 +448,12 @@ class TestErrors:
         with open_emit(emit_dir) as emit:
             with pytest.raises(TableNotFoundError):
                 build_state_at_end_sql(
-                    emit.sidecar, "trunk", "nonexistent_kind", frozenset()
+                    emit.sidecar,
+                    "trunk",
+                    "nonexistent_kind",
+                    frozenset(),
+                    record_identity=(),
+                    index_cells=False,
                 )
 
     def test_unknown_property_raises_export_error(self, tmp_path: Path) -> None:
@@ -453,7 +477,12 @@ class TestErrors:
         with open_emit(emit_dir) as emit:
             with pytest.raises(ExportError, match="has no prop__bogus column"):
                 build_state_at_end_sql(
-                    emit.sidecar, "trunk", "item", frozenset({"bogus"})
+                    emit.sidecar,
+                    "trunk",
+                    "item",
+                    frozenset({"bogus"}),
+                    record_identity=(),
+                    index_cells=False,
                 )
 
 
@@ -485,10 +514,20 @@ class TestDeterminism:
         )
         with open_emit(emit_dir) as emit:
             sql1 = build_state_at_end_sql(
-                emit.sidecar, "trunk", "item", frozenset({"status"})
+                emit.sidecar,
+                "trunk",
+                "item",
+                frozenset({"status"}),
+                record_identity=(),
+                index_cells=False,
             )
             sql2 = build_state_at_end_sql(
-                emit.sidecar, "trunk", "item", frozenset({"status"})
+                emit.sidecar,
+                "trunk",
+                "item",
+                frozenset({"status"}),
+                record_identity=(),
+                index_cells=False,
             )
         assert sql1 == sql2
 
@@ -529,3 +568,150 @@ class TestDeterminism:
         )
         rows = _run_end(emit_dir, "item", frozenset())
         assert [r[_REC_ID] for r in rows] == ["r1"]
+
+
+# ---------------------------------------------------------------------------
+# The row's own records cells (record_identity, index_cells)
+# ---------------------------------------------------------------------------
+
+
+def _dangle_o02_copy(conn: duckdb.DuckDBPyConnection) -> None:
+    """Insert a copy of order o02 whose `customer` names `__dangling__0` at
+    index -1, as a dangle rewriting one copy of a duplicated record leaves it."""
+    conn.execute(
+        'INSERT INTO "records__order" SELECT * REPLACE'
+        ' (\'__dangling__0\' AS "prop__customer", -1 AS "ref_index__customer")'
+        ' FROM "records__order" WHERE "record_id" = \'o02\''
+    )
+
+
+_DANGLED_O02_COPY = Defect(name="dangled_o02_copy", database=_dangle_o02_copy)
+"""A second o02 row whose `customer` cells differ from the first's."""
+
+
+def _end_relation(
+    emit_dir: Path,
+    kind: str,
+    properties: frozenset[str],
+    record_identity: tuple[str, ...],
+) -> tuple[list[str], list[tuple[Any, ...]]]:
+    """The end-of-tape state of `kind` with `index_cells`: its column names
+    and its rows."""
+    with open_emit(emit_dir) as emit:
+        sql = build_state_at_end_sql(
+            emit.sidecar,
+            "trunk",
+            kind,
+            properties,
+            record_identity=record_identity,
+            index_cells=True,
+        )
+        names = [str(row[0]) for row in emit.query(f"DESCRIBE {sql}", ())]
+        return names, emit.query(sql, ())
+
+
+def _spanning(tmp_path: Path, defect: Defect | None) -> Path:
+    """The spanning fixture under `tmp_path`, with `defect`."""
+    emit_dir = tmp_path / "spanning"
+    emit_dir.mkdir()
+    write_spanning(emit_dir, defect)
+    return emit_dir
+
+
+class TestRowCells:
+    """`index_cells` places each reference's `ref_index__<p>` after its fold
+    columns, read from the row's own records row; `record_identity` matches
+    the horizoned builder."""
+
+    def test_index_cell_follows_each_fixed_reference(self, tmp_path: Path) -> None:
+        """Each fixed reference's `ref_index__<p>` follows its `prop__<p>`."""
+        names, rows = _end_relation(
+            _spanning(tmp_path, None),
+            "order",
+            frozenset({"customer", "courier"}),
+            (),
+        )
+
+        assert names[_N_PREFIX:] == [
+            "prop__customer",
+            "ref_index__customer",
+            "prop__courier",
+            "ref_index__courier",
+        ]
+        assert {r[_REC_ID]: r[_N_PREFIX:] for r in rows}["o02"] == ("k02", 1, "r01", 0)
+
+    def test_index_cell_follows_an_any_kind_pair(self, tmp_path: Path) -> None:
+        """An any-kind pair's `ref_index__<p>` follows its `ref_kind__<p>`."""
+        names, rows = _end_relation(
+            _spanning(tmp_path, None), "engine__decision", frozenset({"subject"}), ()
+        )
+
+        assert names[_N_PREFIX:] == [
+            "prop__subject",
+            "ref_kind__subject",
+            "ref_index__subject",
+        ]
+        assert {r[_REC_ID]: r[_N_PREFIX:] for r in rows}["x02"] == ("o03", "order", 1)
+
+    @pytest.mark.nonconformant_emit(
+        checks=frozenset({"C2", "C17", "C19"}),
+        reason="a duplicated order whose copy names a dangle is the row whose own"
+        " index cell the projection must read",
+    )
+    def test_each_copy_carries_its_own_index_cell(self, tmp_path: Path) -> None:
+        """Both copies of a duplicated o02 carry their own `customer` cells:
+        (k02, 1) and (`__dangling__0`, -1), not an index joined from the
+        target."""
+        _, rows = _end_relation(
+            _spanning(tmp_path, _DANGLED_O02_COPY),
+            "order",
+            frozenset({"customer"}),
+            (),
+        )
+
+        o02 = sorted(r[_N_PREFIX:] for r in rows if r[_REC_ID] == "o02")
+        assert o02 == [("__dangling__0", -1), ("k02", 1)]
+
+    def test_record_identity_matches_the_horizoned_builder(
+        self, tmp_path: Path
+    ) -> None:
+        """`record_identity` projects the row's own identity cells after
+        `presentation_id`, as `build_state_at_sql` does beyond every
+        instant."""
+        emit_dir = tmp_path / "presentation"
+        emit_dir.mkdir()
+        write_spanning_presentation(emit_dir, 1001, "CR-", 2, 1)
+        identity = ("record_index", "origin", "origin_number")
+
+        names, rows = _end_relation(
+            emit_dir, "customer", frozenset({"segment"}), identity
+        )
+        with open_emit(emit_dir) as emit:
+            at_sql = build_state_at_sql(
+                emit.sidecar,
+                "trunk",
+                "customer",
+                frozenset({"segment"}),
+                _BEYOND_EVERYTHING,
+                ordered=True,
+                record_identity=identity,
+            )
+            at_names = [str(row[0]) for row in emit.query(f"DESCRIBE {at_sql}", ())]
+            at_rows = emit.query(at_sql, ())
+
+        assert names == at_names
+        assert names[_N_PREFIX:] == ["presentation_id", *identity, "prop__segment"]
+        assert rows == at_rows
+
+    def test_unknown_record_identity_raises(self, tmp_path: Path) -> None:
+        """A `record_identity` name outside the allowed subset raises."""
+        with open_emit(_spanning(tmp_path, None)) as emit:
+            with pytest.raises(ExportError):
+                build_state_at_end_sql(
+                    emit.sidecar,
+                    "trunk",
+                    "order",
+                    frozenset(),
+                    record_identity=("fork_path",),
+                    index_cells=False,
+                )

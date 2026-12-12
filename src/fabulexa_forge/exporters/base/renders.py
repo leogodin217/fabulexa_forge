@@ -1,6 +1,6 @@
 """Base-mode render SQL: state-at composition, horizon selection, anchor-or-raw-ns
-lifecycle rendering, cast-back to sidecar types, rename projection, election
-joins, and record-index key joins.
+lifecycle rendering, cast-back to sidecar types, rename projection, and every
+reference column rendered by the shared edge render.
 
 `build_base_render_sql` composes the shipped state-at derivation verbatim —
 `build_state_at_end_sql` at the tape's end (`horizon_ns is None`),
@@ -16,24 +16,24 @@ rendering (§ `_render_elected_column` — `date_parse` / `instant` / `decimal`
 (the state-at derivation's own native columns). `origin` / `origin_number`
 read the origin relation — the distinct `(record_id, origin,
 origin_number)` of the kind's records rows on the branch — LEFT JOINed on
-`record_id` (one row per record, so the join adds no rows). It also composes
-the record-index resident at the same horizon selection — once for the
-kind's own self key, once per declared target of each `spec.reference_keys`
-entry for its edge key (an any-kind target's join also matching the row's
-`ref_kind__<p>`) — and LEFT JOINs each onto the state-at spine: the self key
-ahead of `id`, an edge key after its own `prop__<p>` (and `ref_kind__<p>`)
-output column. A non-`record_id` election adds further joins onto the same
-spine (§ `_key_join_clauses`): the presentation-key resident for a
-`presentation_id` self election or a `presentation_id` target. Every column
-is projected under `spec.column_renames`. Base never uses the
+`record_id` (one row per record, so the join adds no rows). The self key
+(ahead of `id`) and an elected self `presentation_id` read the row's own
+cells, so a duplicated record's copies each keep their own. Each
+`spec.reference_keys` entry's `prop__<p>` value and `<p>_key` render through
+`exporters.edge_render.build_edge_render`: cell sites at the tape's end (the
+row's own `ref_index__<p>` cell), translated sites at a horizon (the target's
+least key at the horizon, then at the tape's end, the recorded orphan key,
+the id in a VARCHAR column, else NULL); `build_base_unrenderable_sites`
+gives the columns whose rendering can reach NULL, for the
+`reference-unrenderable` count. Every column is projected under
+`spec.column_renames`. Base never uses the
 compile-indirection (`base_relations`) wrapping.
 
 Layer-direction invariant: imports the reader (the structural-temporal
 surface at runtime; `Sidecar` TYPE_CHECKING only), the derivations layer (the
-state-at derivation and `partition_properties`), the mode-neutral election
-module (the record-index / presentation-key horizon-dispatch helpers
-`_record_index_sql` / `_presentation_key_sql`, shared with source's renders —
-doc § module placement), fabulexa_forge.anchor (`render_anchor_temporal_expr` — every
+state-at derivation and `partition_properties`), the mode-neutral edge
+render module (`build_edge_render`, `EdgeRender`, `UnrenderableSite`),
+fabulexa_forge.anchor (`render_anchor_temporal_expr` — every
 lifecycle instant renders through it, in the spec's resolved `render`
 election), fabulexa_forge._sql (`render_date_parse_expr` /
 `render_decimal_expr` / `render_json_precision_expr` — the three typed-
@@ -42,18 +42,19 @@ dispatch every render composes), config.models (the `RenderElection` typed-
 election classes — `DateParseElection` / `InstantElection` /
 `DecimalElection` / `JsonPrecisionElection` — imported at runtime for the
 render-map form dispatch; `RenderElection` TYPE_CHECKING only), the sibling
-base.plan module (`ORIGIN_COLUMNS` / `_self_identity` at runtime; `BaseTableSpec` /
-`ReferenceKey` TYPE_CHECKING only), and stdlib. Never imports
+base.plan module (`ORIGIN_COLUMNS` / `REF_INDEX_PREFIX` / `_self_identity` at
+runtime; `BaseTableSpec` / `ReferenceKey` TYPE_CHECKING only), and stdlib. Never imports
 exporters.dimensional.*, exporters.source.*, or exporters.streaming.*.
 """
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from fabulexa_forge.anchor import EffectiveAnchor
-    from fabulexa_forge.config.models import KeySurface, RenderElection
+    from fabulexa_forge.config.models import RenderElection
     from fabulexa_forge.exporters.base.plan import BaseTableSpec, ReferenceKey
     from fabulexa_forge.reader.sidecar import Sidecar
 
@@ -81,7 +82,11 @@ from fabulexa_forge.exporters.base.plan import (
     REF_INDEX_PREFIX,
     _self_identity,
 )
-from fabulexa_forge.exporters.election import _presentation_key_sql, _record_index_sql
+from fabulexa_forge.exporters.edge_render import (
+    EdgeRender,
+    UnrenderableSite,
+    build_edge_render,
+)
 from fabulexa_forge.reader.records_columns import structural_instant_columns
 
 #: The `records__<kind>` name prefix a base spec's kind is read against.
@@ -89,6 +94,9 @@ _RECORDS_PREFIX = "records__"
 
 #: The bare property-name prefix on a records-category column.
 _PROP_PREFIX = "prop__"
+
+#: The row's own records cells the spine carries for the self key.
+_SELF_KEY_IDENTITY: tuple[str, ...] = ("record_index",)
 
 #: State-at columns rendered verbatim — the derivation's own native
 #: passthrough (`record_id`) or computed value (`active`); never wallclock,
@@ -160,40 +168,8 @@ def _state_at_column_order(
     return tuple(identities)
 
 
-#: The self-key join's table alias (always-on record-index self key).
-_SELF_KEY_ALIAS = "_key_self"
-
-#: The self-value join's table alias (presentation-key self election only).
-_SELF_PID_ALIAS = "_pid_self"
-
 #: The origin relation's join alias.
 _ORIGIN_ALIAS = "_origin"
-
-
-def _edge_key_alias(property_name: str, target_position: int) -> str:
-    """The join alias for one reference target's edge-key relation.
-
-    Args:
-        property_name: The bare reference property name.
-        target_position: The target's position in `ReferenceKey.target_kinds`.
-
-    Returns:
-        A per-(property, target) alias, unique among a table's joins.
-    """
-    return f"_key_edge__{property_name}__{target_position}"
-
-
-def _edge_value_alias(property_name: str, target_position: int) -> str:
-    """The join alias for one reference target's elected edge-value relation.
-
-    Args:
-        property_name: The bare reference property name.
-        target_position: The target's position in `ReferenceKey.target_kinds`.
-
-    Returns:
-        A per-(property, target) alias, unique among a table's joins.
-    """
-    return f"_value_edge__{property_name}__{target_position}"
 
 
 def _origin_relation_sql(fork_path: str, kind: str) -> str:
@@ -218,37 +194,35 @@ def _origin_relation_sql(fork_path: str, kind: str) -> str:
     )
 
 
-def _edge_join_condition(rk: "ReferenceKey", alias: str, target_kind: str) -> str:
-    """The ON condition joining one reference target's relation to the spine.
+@dataclass(frozen=True)
+class _ReferenceRender:
+    """One reference key's two rendered columns.
 
-    Args:
+    Attributes:
         rk: The resolved reference key.
-        alias: The joined relation's alias.
-        target_kind: The declared target the relation belongs to.
-
-    Returns:
-        The row's `prop__<p>` equal to the relation's `record_id` and, for an
-        any-kind reference, the row's `ref_kind__<p>` naming `target_kind` —
-        one relation row at most per spine row.
+        value: The `prop__<p>` value column's render; None when the election
+            drops the value column.
+        key: The always-on `<p>_key` column's render.
     """
-    condition = f'"_base"."{_PROP_PREFIX}{rk.property_name}" = "{alias}"."record_id"'
-    if rk.kind_column is not None:
-        condition += f' AND "_base"."{rk.kind_column}" = {_sql_literal(target_kind)}'
-    return condition
+
+    rk: "ReferenceKey"
+    value: EdgeRender | None
+    key: EdgeRender
 
 
-def _reference_join_clauses(
+def _reference_render(
     sidecar: "Sidecar",
     fork_path: str,
     rk: "ReferenceKey",
     horizon_ns: int | None,
-) -> list[str]:
-    """The LEFT JOIN clauses one reference key's render needs.
+) -> _ReferenceRender:
+    """Render one reference key's value and key columns by the shared rule.
 
-    Per declared target, in `target_kinds` order: its record-index relation
-    (always — the key, and a record_index row's value), then its
-    presentation-key relation when that target elects presentation_id.
-    Every declared target joins, whether or not `exclude` drops its table.
+    At the tape's end (`horizon_ns` None) both are cell sites over the row's
+    own `prop__<p>` / `ref_kind__<p>` / `ref_index__<p>` cells; at a horizon
+    both are translated sites. The value column takes each target's elected
+    surface in `rk.rendered_type`; `<p>_key` takes `record_index` for every
+    target, in BIGINT.
 
     Args:
         sidecar: The open emit's sidecar.
@@ -257,46 +231,98 @@ def _reference_join_clauses(
         horizon_ns: The render's horizon selection.
 
     Returns:
-        The clauses, none for an empty `target_kinds`.
+        The reference's renders.
     """
-    clauses: list[str] = []
-    for position, (target_kind, surface) in enumerate(rk.per_kind_surfaces):
-        key_alias = _edge_key_alias(rk.property_name, position)
-        key_sql = _record_index_sql(sidecar, fork_path, target_kind, horizon_ns)
-        clauses.append(
-            f'LEFT JOIN ({key_sql}) AS "{key_alias}"'
-            f" ON {_edge_join_condition(rk, key_alias, target_kind)}"
+    id_expr = f'"_base"."{_PROP_PREFIX}{rk.property_name}"'
+    kind_expr = None if rk.kind_column is None else f'"_base"."{rk.kind_column}"'
+    index_cell_expr = (
+        f'"_base"."{REF_INDEX_PREFIX}{rk.property_name}"'
+        if horizon_ns is None
+        else None
+    )
+    value = (
+        build_edge_render(
+            sidecar,
+            fork_path,
+            rk.target_kinds,
+            rk.value_surfaces,
+            id_expr,
+            kind_expr,
+            index_cell_expr,
+            horizon_ns,
+            rk.rendered_type,
+            f"_value_edge__{rk.property_name}",
         )
-        if surface == "presentation_id":
-            value_alias = _edge_value_alias(rk.property_name, position)
-            value_sql = _presentation_key_sql(
-                sidecar, fork_path, target_kind, horizon_ns
-            )
-            clauses.append(
-                f'LEFT JOIN ({value_sql}) AS "{value_alias}"'
-                f" ON {_edge_join_condition(rk, value_alias, target_kind)}"
-            )
-    return clauses
+        if rk.value_column_shipped
+        else None
+    )
+    key = build_edge_render(
+        sidecar,
+        fork_path,
+        rk.target_kinds,
+        rk.key_surfaces,
+        id_expr,
+        kind_expr,
+        index_cell_expr,
+        horizon_ns,
+        "BIGINT",
+        f"_key_edge__{rk.property_name}",
+    )
+    return _ReferenceRender(rk=rk, value=value, key=key)
 
 
-def _key_join_clauses(
+def _reference_renders(
+    sidecar: "Sidecar",
+    fork_path: str,
+    spec: "BaseTableSpec",
+    horizon_ns: int | None,
+) -> dict[str, _ReferenceRender]:
+    """Every reference key's renders, by bare property name.
+
+    Args:
+        sidecar: The open emit's sidecar.
+        fork_path: The sole branch, from `require_single_branch`.
+        spec: The resolved per-kind flat-output shape.
+        horizon_ns: The render's horizon selection.
+
+    Returns:
+        {bare property name -> its renders}, in `spec.reference_keys` order.
+    """
+    return {
+        rk.property_name: _reference_render(sidecar, fork_path, rk, horizon_ns)
+        for rk in spec.reference_keys
+    }
+
+
+def _render_joins(renders: "dict[str, _ReferenceRender]") -> list[str]:
+    """Every edge render's LEFT JOIN clauses, value before key per reference.
+
+    Args:
+        renders: The table's reference renders.
+
+    Returns:
+        The clauses, in `spec.reference_keys` order.
+    """
+    return [
+        join
+        for render in renders.values()
+        for edge in (render.value, render.key)
+        if edge is not None
+        for join in edge.joins
+    ]
+
+
+def _state_at_relation_sql(
     sidecar: "Sidecar",
     fork_path: str,
     spec: "BaseTableSpec",
     horizon_ns: int | None,
 ) -> str:
-    """Build the LEFT JOIN clauses onto the record-index resident, the origin
-    relation and, under a non-`record_id` election, the elected-surface
-    relations: the kind's own self-key relation (always), the self-value
-    relation (`presentation_id` self election only), the origin relation,
-    then per `spec.reference_keys` entry its targets' relations
-    (§ `_reference_join_clauses`).
+    """The state-at spine base wraps, carrying the row's own key cells.
 
-    Each join is keyed one-to-one against a spine row — the self key and
-    the origin relation on `record_id`, an edge relation on the
-    horizon-reconstructed `prop__<p>` value (both sides VARCHAR, no cast)
-    plus, for an any-kind reference, its `ref_kind__<p>` — so key resolution
-    never fans the spine's row set out (invariant 7).
+    `build_state_at_end_sql` at the tape's end, with the row's own
+    `record_index` and every reference's `ref_index__<p>` cell;
+    `build_state_at_sql` at a horizon, with the row's own `record_index`.
 
     Args:
         sidecar: The open emit's sidecar.
@@ -305,122 +331,77 @@ def _key_join_clauses(
         horizon_ns: The render's horizon selection.
 
     Returns:
-        The SQL fragment joining `"_base"` to every relation this table's
-        render needs.
+        The spine SELECT.
     """
-    self_sql = _record_index_sql(sidecar, fork_path, spec.kind, horizon_ns)
-    clauses = [
-        f'LEFT JOIN ({self_sql}) AS "{_SELF_KEY_ALIAS}"'
-        f' ON "_base"."record_id" = "{_SELF_KEY_ALIAS}"."record_id"'
-    ]
-    if spec.identity_surface == "presentation_id":
-        self_pid_sql = _presentation_key_sql(sidecar, fork_path, spec.kind, horizon_ns)
-        clauses.append(
-            f'LEFT JOIN ({self_pid_sql}) AS "{_SELF_PID_ALIAS}"'
-            f' ON "_base"."record_id" = "{_SELF_PID_ALIAS}"."record_id"'
+    if horizon_ns is None:
+        return build_state_at_end_sql(
+            sidecar,
+            fork_path,
+            spec.kind,
+            spec.properties,
+            record_identity=_SELF_KEY_IDENTITY,
+            index_cells=True,
         )
-    clauses.append(
-        f"LEFT JOIN ({_origin_relation_sql(fork_path, spec.kind)})"
-        f' AS "{_ORIGIN_ALIAS}"'
-        f' ON "_base"."record_id" = "{_ORIGIN_ALIAS}"."record_id"'
+    return build_state_at_sql(
+        sidecar,
+        fork_path,
+        spec.kind,
+        spec.properties,
+        horizon_ns,
+        ordered=True,
+        record_identity=_SELF_KEY_IDENTITY,
     )
-    for rk in spec.reference_keys:
-        clauses.extend(_reference_join_clauses(sidecar, fork_path, rk, horizon_ns))
-    return " ".join(clauses)
 
 
-def _reference_keys_by_property(
+def build_base_unrenderable_sites(
+    sidecar: "Sidecar",
+    fork_path: str,
     spec: "BaseTableSpec",
-) -> dict[str, "ReferenceKey"]:
-    """Index `spec.reference_keys` by their bare property name.
+    horizon_ns: int | None,
+) -> tuple[UnrenderableSite, ...]:
+    """The table's reference columns whose rendering can reach step 5.
+
+    Recomputes the renders `build_base_render_sql` composes (pure functions
+    of the same arguments, so the two cannot disagree): one site per
+    non-VARCHAR reference column (`prop__<p>` then `<p>_key`, output order)
+    whose `unrenderable` predicate is not the literal `FALSE`, counting the
+    spine rows the predicate holds on.
 
     Args:
+        sidecar: The open emit's sidecar.
+        fork_path: The sole branch, from `require_single_branch`.
         spec: The resolved per-kind flat-output shape.
+        horizon_ns: The render's horizon selection.
 
     Returns:
-        {bare property name -> ReferenceKey}, for the render loop to look up
-        an edge key immediately after emitting its `prop__<p>` column.
+        The sites, in output column order.
     """
-    return {rk.property_name: rk for rk in spec.reference_keys}
-
-
-def _target_value_expr(rk: "ReferenceKey", position: int, surface: "KeySurface") -> str:
-    """One declared target's elected `prop__<p>` value, cast to the rendered type.
-
-    Args:
-        rk: The resolved reference key.
-        position: The target's position in `rk.per_kind_surfaces`.
-        surface: The target's elected surface.
-
-    Returns:
-        The id verbatim under record_id, the joined `presentation_id` under
-        presentation_id, the joined key under record_index (digit-rendered
-        when `rk.rendered_type` is VARCHAR) — each CAST to
-        `rk.rendered_type`.
-    """
-    if surface == "record_id":
-        source = f'"_base"."{_PROP_PREFIX}{rk.property_name}"'
-    elif surface == "presentation_id":
-        source = f'"{_edge_value_alias(rk.property_name, position)}"."presentation_id"'
-    else:
-        source = f'"{_edge_key_alias(rk.property_name, position)}"."record_index"'
-    return f"CAST({source} AS {rk.rendered_type})"
-
-
-def _render_reference_value(rk: "ReferenceKey", out: str) -> str:
-    """Render one surviving `prop__<p>` reference column's SELECT expression.
-
-    A fixed reference renders its one target's elected surface. An any-kind
-    reference renders, per row, the surface of the target its
-    `ref_kind__<p>` names; a row naming a kind outside the declared targets
-    (none, for an empty `references_kinds`) renders its id verbatim when the
-    column is VARCHAR, and NULL when the plan-fixed type cannot hold it.
-
-    Args:
-        rk: The resolved reference key.
-        out: The output column name.
-
-    Returns:
-        The SELECT-list fragment, cast to `rk.rendered_type`, ending in
-        `AS "<out>"`.
-    """
-    if rk.kind_column is None:
-        ((_, surface),) = rk.per_kind_surfaces
-        return f'{_target_value_expr(rk, 0, surface)} AS "{out}"'
-    verbatim = f'CAST("_base"."{_PROP_PREFIX}{rk.property_name}" AS {rk.rendered_type})'
-    if not rk.per_kind_surfaces:
-        return f'{verbatim} AS "{out}"'
-    branches = " ".join(
-        f"WHEN {_sql_literal(target_kind)}"
-        f" THEN {_target_value_expr(rk, position, surface)}"
-        for position, (target_kind, surface) in enumerate(rk.per_kind_surfaces)
-    )
-    undeclared = verbatim if rk.rendered_type == "VARCHAR" else "NULL"
-    return (
-        f'CASE "_base"."{rk.kind_column}" {branches} ELSE {undeclared} END AS "{out}"'
-    )
-
-
-def _edge_key_expr(rk: "ReferenceKey") -> str:
-    """One reference key's `<p>_key` expression.
-
-    Args:
-        rk: The resolved reference key.
-
-    Returns:
-        The joined target's `record_index` — the first non-NULL across the
-        declared targets' relations, at most one of which matches a row —
-        or a typed NULL BIGINT for an empty `target_kinds`.
-    """
-    if not rk.target_kinds:
-        return "CAST(NULL AS BIGINT)"
-    keys = [
-        f'"{_edge_key_alias(rk.property_name, position)}"."record_index"'
-        for position in range(len(rk.target_kinds))
-    ]
-    if len(keys) == 1:
-        return keys[0]
-    return f"COALESCE({', '.join(keys)})"
+    renders = _reference_renders(sidecar, fork_path, spec, horizon_ns)
+    spine_sql = _state_at_relation_sql(sidecar, fork_path, spec, horizon_ns)
+    sites: list[UnrenderableSite] = []
+    for render in renders.values():
+        rk = render.rk
+        columns = (
+            (render.value, f"{_PROP_PREFIX}{rk.property_name}", rk.value_surfaces),
+            (render.key, f"{REF_INDEX_PREFIX}{rk.property_name}", rk.key_surfaces),
+        )
+        for edge, identity, surfaces in columns:
+            if edge is None or edge.unrenderable == "FALSE":
+                continue
+            sites.append(
+                UnrenderableSite(
+                    table=spec.table_name,
+                    column=spec.column_renames.get(identity, identity),
+                    surfaces=surfaces,
+                    target_kinds=rk.target_kinds,
+                    column_type=edge.column_type,
+                    count_sql=(
+                        f'SELECT COUNT(*) FROM ({spine_sql}) AS "_base"'
+                        f" {' '.join(edge.joins)} WHERE {edge.unrenderable}"
+                    ),
+                )
+            )
+    return tuple(sites)
 
 
 def _render_elected_column(
@@ -542,10 +523,11 @@ def build_base_render_sql(
     """Render one `BaseTableSpec` to a complete, deterministic SELECT at a horizon.
 
     Base's counterpart to source's `build_snapshot_render_sql`. Composes the
-    shipped state-at derivation verbatim — `build_state_at_end_sql(sidecar,
-    fork_path, spec.kind, spec.properties)` when `horizon_ns is None` (the
-    structural tape's end, current state), `build_state_at_sql(sidecar,
-    fork_path, spec.kind, spec.properties, horizon_ns)` otherwise — then wraps
+    shipped state-at derivation verbatim (§ `_state_at_relation_sql`) —
+    `build_state_at_end_sql` with the row's own `record_index` and
+    `ref_index__<p>` cells when `horizon_ns is None` (the structural tape's
+    end, current state), `build_state_at_sql` with the row's own
+    `record_index` otherwise — then wraps
     the raw relation with base's own presentation: the lifecycle timestamps
     `created_sim_time` and `deactivated_at` render through
     `render_anchor_temporal_expr`, in `spec.render`'s elected rendering for
@@ -559,24 +541,21 @@ def build_base_render_sql(
     `spec.render`, which reads its elected typed rendering
     (§ `_render_elected_column` — `date_parse` / `instant` / `decimal` /
     `json_precision`) instead, and a `prop__<p>` reference column, which
-    reads, per row, the elected surface of the declared target the row
-    names, typed by the rendered-type rule (§ `_render_reference_value` —
-    takes priority over a `render` entry, mirroring source's precedent).
+    renders, per row, the elected surface of the declared target the row
+    names, typed by the rendered-type rule (§ `_reference_render` — takes
+    priority over a `render` entry, mirroring source's precedent).
     `origin` / `origin_number` read the origin relation (one row per
     record) and an any-kind reference's `ref_kind__<p>` reads state-at's
-    kind column, each cast to its sidecar type. Composes the record-index
-    resident at the same horizon selection (invariant 3) and `LEFT JOIN`s
-    it in: once for the kind's own self key (always), once per declared
-    target of each `spec.reference_keys` entry for its always-on `<p>_key`
-    (an any-kind key resolving in the relation of the kind the row's
-    `ref_kind__<p>` names; NULL for a kind outside the targets, a typed NULL
-    BIGINT for no target); under a non-`record_id` election it also joins
-    the elected-surface relations spec's identity_surface and each target's
-    surface resolve (§ `_key_join_clauses`). The self id-space
-    slot follows the doc's self-column table: `record_id` (unchanged
-    verbatim, ahead of `id`), `presentation_id` (the elected value in the id
-    slot, the standalone payload column absorbed), or `record_index` (the
-    slot dropped entirely — only `<kind>_key` ships). At the tape's end on a
+    kind column, each cast to its sidecar type. The self key `<kind>_key` is
+    the row's own `record_index` cell. Each reference's always-on `<p>_key`
+    renders in BIGINT under `record_index` for every target, and its
+    `prop__<p>` under each target's elected surface, both through the shared
+    edge render (§ `_reference_render`): the row's own cell at the tape's
+    end, the translated order at a horizon. The self id-space slot follows
+    the doc's self-column table: `record_id` (unchanged verbatim, ahead of
+    `id`), `presentation_id` (the row's own cell in the id slot, the
+    standalone payload column absorbed), or `record_index` (the slot dropped
+    entirely — only `<kind>_key` ships). At the tape's end on a
     marked bundle, a tracked column with no `history` series reads its
     records cell (§ `_seriesless_fill_exprs`). Every column — key or
     otherwise — is projected under `spec.column_renames`. Never uses the
@@ -602,43 +581,25 @@ def build_base_render_sql(
         TableNotFoundError: `records__<kind>` or a reference's declared
             target's `records__<target_kind>` is absent (propagated from state-at,
             the record-index resident, or the presentation-key resident).
+        SidecarStructureError: The marker's orphan keys are malformed, or a
+            target's `presentation_id` type is not a DuckDB type name.
     """
-    state_at_sql = (
-        build_state_at_sql(
-            sidecar,
-            fork_path,
-            spec.kind,
-            spec.properties,
-            horizon_ns,
-            ordered=True,
-            record_identity=(),
-        )
-        if horizon_ns is not None
-        else build_state_at_end_sql(sidecar, fork_path, spec.kind, spec.properties)
-    )
+    state_at_sql = _state_at_relation_sql(sidecar, fork_path, spec, horizon_ns)
     col_types = _column_types(sidecar, f"{_RECORDS_PREFIX}{spec.kind}")
     identities = _state_at_column_order(sidecar, spec)
-    reference_keys_by_property = _reference_keys_by_property(spec)
+    renders = _reference_renders(sidecar, fork_path, spec, horizon_ns)
     render_map: dict[str, "RenderElection"] = dict(spec.render)
     seriesless = _seriesless_fill_exprs(sidecar, fork_path, spec, horizon_ns)
 
     self_key_out = spec.column_renames.get("record_index", "record_index")
-    select_parts: list[str] = [
-        f'"{_SELF_KEY_ALIAS}"."record_index" AS "{self_key_out}"'
-    ]
+    select_parts: list[str] = [f'"_base"."record_index" AS "{self_key_out}"']
     for identity in identities:
         out = spec.column_renames.get(identity, identity)
         qualified = seriesless.get(identity, f'"_base"."{identity}"')
         is_prop = identity.startswith(_PROP_PREFIX)
-        prop = identity[len(_PROP_PREFIX) :] if is_prop else None
-        rk = reference_keys_by_property.get(prop) if prop is not None else None
-        is_elected_self = (
-            identity == "presentation_id" and spec.identity_surface == "presentation_id"
-        )
+        render = renders.get(identity[len(_PROP_PREFIX) :]) if is_prop else None
 
-        if is_elected_self:
-            select_parts.append(f'"{_SELF_PID_ALIAS}"."presentation_id" AS "{out}"')
-        elif identity in _VERBATIM_COLUMNS:
+        if identity in _VERBATIM_COLUMNS:
             select_parts.append(f'{qualified} AS "{out}"')
         elif identity in ORIGIN_COLUMNS:
             select_parts.append(
@@ -646,19 +607,19 @@ def build_base_render_sql(
                 f' AS "{out}"'
             )
         elif identity in _WALLCLOCK_COLUMNS:
-            render = render_map.get(identity, "timestamp")
-            assert isinstance(render, str), (
+            instant_render = render_map.get(identity, "timestamp")
+            assert isinstance(instant_render, str), (
                 f"structural render key {identity!r} must be shorthand"
             )
             select_parts.append(
-                render_anchor_temporal_expr(anchor, qualified, out, render)
+                render_anchor_temporal_expr(anchor, qualified, out, instant_render)
             )
-        elif rk is not None:
+        elif render is not None:
             # A dropped value column (every target elects record_index)
             # emits no SELECT part at all — the kind column and the
             # always-on `<p>_key` below are unaffected and still ship.
-            if rk.value_column_shipped:
-                select_parts.append(_render_reference_value(rk, out))
+            if render.value is not None:
+                select_parts.append(f'{render.value.expr} AS "{out}"')
         elif identity in render_map:
             select_parts.append(
                 _render_elected_column(
@@ -671,7 +632,8 @@ def build_base_render_sql(
                 )
             )
         else:
-            # presentation_id (standalone, non-elected) or a non-reference
+            # presentation_id (standalone, or the elected self value in the id
+            # slot — the row's own cell either way) or a non-reference
             # prop__<p> payload column with no declared render entry: the
             # state-at derivation's value is codec VARCHAR; CAST back to the
             # sidecar type.
@@ -679,7 +641,8 @@ def build_base_render_sql(
                 f'CAST({qualified} AS {col_types[identity]}) AS "{out}"'
             )
 
-        if rk is not None:
+        if render is not None:
+            rk = render.rk
             if rk.kind_column is not None:
                 kind_out = spec.column_renames.get(rk.kind_column, rk.kind_column)
                 select_parts.append(
@@ -688,11 +651,18 @@ def build_base_render_sql(
                 )
             key_identity = f"{REF_INDEX_PREFIX}{rk.property_name}"
             key_out = spec.column_renames.get(key_identity, key_identity)
-            select_parts.append(f'{_edge_key_expr(rk)} AS "{key_out}"')
+            select_parts.append(f'{render.key.expr} AS "{key_out}"')
 
     select_list = ", ".join(select_parts)
-    key_joins_sql = _key_join_clauses(sidecar, fork_path, spec, horizon_ns)
+    joins_sql = " ".join(
+        [
+            f"LEFT JOIN ({_origin_relation_sql(fork_path, spec.kind)})"
+            f' AS "{_ORIGIN_ALIAS}"'
+            f' ON "_base"."record_id" = "{_ORIGIN_ALIAS}"."record_id"',
+            *_render_joins(renders),
+        ]
+    )
     return (
-        f'SELECT {select_list} FROM ({state_at_sql}) AS "_base" {key_joins_sql}'
+        f'SELECT {select_list} FROM ({state_at_sql}) AS "_base" {joins_sql}'
         ' ORDER BY "_base"."created_sim_time", "_base"."record_id"'
     )

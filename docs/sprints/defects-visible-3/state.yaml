@@ -2,7 +2,7 @@ sprint: defects-visible-3
 parent_branch: defects-visible-3-work
 baseline_sha: fc183a14b46ce8d2f3912b57ae1fb570d9637091
 started: 2026-12-12
-current_phase: 2
+current_phase: 3
 capabilities:
   - key-election: [shared edge render, translated-site order through orphan keys, reference-unrenderable notice, elected-key guard as a notice on marked bundles, identity relations one row per record_id]
   - base: [ref_index cell at the tape's end, translated order at slice_at and windows, own self keys]
@@ -35,7 +35,7 @@ phases:
           - "tests/corrupters/test_orphan_keys.py"
           - "tests/corrupters/test_chained_orphans.py"
   2:
-    status: pending
+    status: complete
     name: "The shared edge render, in base"
     demo: "docs/sprints/defects-visible-3/demos/phase_2_edge_render_base.py"
     steps:

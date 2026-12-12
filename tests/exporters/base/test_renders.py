@@ -120,18 +120,28 @@ def _election_rows(emit: Emit, sql: str) -> list[dict[str, object]]:
 
 
 def test_horizon_none_composes_build_state_at_end_sql(tmp_path: Path) -> None:
-    """horizon_ns=None composes build_state_at_end_sql (no horizon predicate)."""
+    """horizon_ns=None composes build_state_at_end_sql (no horizon predicate),
+    carrying the row's own `record_index` and `ref_index__<p>` cells (spec
+    decision 9: the self key and each edge key at the tape's end read the
+    row's own cells)."""
     with _patient_emit(tmp_path) as (emit, spec, fork_path):
         anchor = resolve_effective_anchor(emit.sidecar.runtime(), None, None, None)
         sql = build_base_render_sql(emit.sidecar, fork_path, spec, anchor, None)
         expected = build_state_at_end_sql(
-            emit.sidecar, fork_path, spec.kind, spec.properties
+            emit.sidecar,
+            fork_path,
+            spec.kind,
+            spec.properties,
+            record_identity=("record_index",),
+            index_cells=True,
         )
     assert expected in sql
 
 
 def test_horizon_ns_composes_build_state_at_sql_at_exactly_t(tmp_path: Path) -> None:
-    """horizon_ns=T composes build_state_at_sql at exactly T."""
+    """horizon_ns=T composes build_state_at_sql at exactly T, carrying the
+    row's own `record_index` (spec decision 9: the self key reads the row's
+    own cell at every horizon)."""
     horizon = 2 * DAY_NS + 1
     with _patient_emit(tmp_path) as (emit, spec, fork_path):
         anchor = resolve_effective_anchor(emit.sidecar.runtime(), None, None, None)
@@ -143,7 +153,7 @@ def test_horizon_ns_composes_build_state_at_sql_at_exactly_t(tmp_path: Path) -> 
             spec.properties,
             horizon,
             ordered=True,
-            record_identity=(),
+            record_identity=("record_index",),
         )
     assert expected in sql
 
