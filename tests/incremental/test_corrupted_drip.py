@@ -33,6 +33,7 @@ from typing import TYPE_CHECKING
 import duckdb
 import pytest
 import yaml
+from _support.duckdb_introspect import canonical_tables
 from _support.notices import RecordingNoticeSink
 from _support.spanning import write_spanning
 from recipes._recipe_fixture import build_recipe_emit
@@ -258,28 +259,6 @@ def _drip(
     pytest.fail(f"the drip did not drain within {_MAX_WINDOWS} windows")
 
 
-def _canonical_tables(
-    db: Path,
-) -> dict[str, tuple[list[str], list[tuple[object, ...]]]]:
-    """Each author table (bookkeeping excluded) -> (its columns, its rows in
-    canonical order)."""
-    with duckdb.connect(str(db), read_only=True) as conn:
-        names = sorted(
-            str(row[0])
-            for row in conn.execute(
-                "SELECT table_name FROM information_schema.tables"
-                " WHERE table_type = 'BASE TABLE'"
-            ).fetchall()
-            if not str(row[0]).startswith("_export")
-        )
-        tables: dict[str, tuple[list[str], list[tuple[object, ...]]]] = {}
-        for name in names:
-            relation = conn.execute(f'SELECT * FROM "{name}" ORDER BY ALL')
-            columns = [str(column[0]) for column in relation.description or ()]
-            tables[name] = (columns, relation.fetchall())
-    return tables
-
-
 # ---------------------------------------------------------------------------
 # Claim 51
 # ---------------------------------------------------------------------------
@@ -300,7 +279,7 @@ def test_drip_to_drained_equals_the_one_shot(
     windows = _drip(bundle, config, tmp_path / "drip.duckdb", anchor)
 
     assert len(windows) > 1
-    assert _canonical_tables(tmp_path / "drip.duckdb") == _canonical_tables(
+    assert canonical_tables(tmp_path / "drip.duckdb") == canonical_tables(
         tmp_path / "one_shot.duckdb"
     )
 

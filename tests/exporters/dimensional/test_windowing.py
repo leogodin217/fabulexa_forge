@@ -23,7 +23,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 from _support.emit_rows import history_row, structural_row
-from _support.notices import discard_notice_sink
+from _support.notices import RecordingNoticeSink, discard_notice_sink
 from _support.sidecar_builder import (
     Defect,
     OriginDecl,
@@ -51,7 +51,7 @@ from fabulexa_forge.errors import ExportError
 from fabulexa_forge.exporters.dimensional.engine import build_query_specs
 from fabulexa_forge.exporters.dimensional.windowing import (
     check_key_columns_stable,
-    check_window_key_unique,
+    resolve_upsert_delivery,
     window_delivery_class,
 )
 from fabulexa_forge.exporters.horizon import compose_window_delta_sql
@@ -905,23 +905,45 @@ def _literal(rows: str, cols: str) -> str:
     return f"SELECT * FROM (VALUES {rows}) AS t({cols})"
 
 
+_KEY_WINDOW = Window(index=0, start_ns=0, end_ns=60, label="w0")
+
+
 def test_duplicate_key_at_horizon_refused(emit: Emit) -> None:
+    """The spanning fixture is unmarked: a repeated key refuses."""
     table = _records_fact()
     with pytest.raises(
         ExportError,
         match=r"key \['id'\] is not unique.*\(1 duplicated key values\)",
     ):
-        check_window_key_unique(emit, table, _literal("('a'), ('a'), ('b')", "id"))
+        resolve_upsert_delivery(
+            emit,
+            table,
+            _literal("('a'), ('a'), ('b')", "id"),
+            _KEY_WINDOW,
+            discard_notice_sink,
+        )
 
 
 def test_null_keys_count_as_equal(emit: Emit) -> None:
     table = _records_fact()
     with pytest.raises(ExportError, match="not unique"):
-        check_window_key_unique(emit, table, _literal("(NULL), (NULL)", "id"))
+        resolve_upsert_delivery(
+            emit,
+            table,
+            _literal("(NULL), (NULL)", "id"),
+            _KEY_WINDOW,
+            discard_notice_sink,
+        )
 
 
 def test_unique_key_passes(emit: Emit) -> None:
-    check_window_key_unique(emit, _records_fact(), _literal("('a'), ('b')", "id"))
+    """A unique key keeps 'upsert' delivery and draws no notice."""
+    sink = RecordingNoticeSink()
+    delivery = resolve_upsert_delivery(
+        emit, _records_fact(), _literal("('a'), ('b')", "id"), _KEY_WINDOW, sink
+    )
+    assert delivery == "upsert"
+    assert sink.notices == []
 
 
 def test_delta_is_ordered_multiset_difference(emit: Emit) -> None:

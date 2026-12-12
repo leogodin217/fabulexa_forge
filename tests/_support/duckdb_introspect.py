@@ -36,6 +36,35 @@ def constraint_types(db_path: Path, table_name: str) -> list[str]:
     return [str(row[0]) for row in rows]
 
 
+def canonical_tables(
+    db_path: Path,
+) -> dict[str, tuple[list[str], list[tuple[object, ...]]]]:
+    """Each author table of a warehouse, bookkeeping (`_export*`) excluded.
+
+    Args:
+        db_path: The DuckDB file to open read-only.
+
+    Returns:
+        Table name (sorted) -> (its columns, its rows in canonical order —
+        `ORDER BY ALL`).
+    """
+    with duckdb.connect(str(db_path), read_only=True) as conn:
+        names = sorted(
+            str(row[0])
+            for row in conn.execute(
+                "SELECT table_name FROM information_schema.tables"
+                " WHERE table_type = 'BASE TABLE'"
+            ).fetchall()
+            if not str(row[0]).startswith("_export")
+        )
+        tables: dict[str, tuple[list[str], list[tuple[object, ...]]]] = {}
+        for name in names:
+            relation = conn.execute(f'SELECT * FROM "{name}" ORDER BY ALL')
+            columns = [str(column[0]) for column in relation.description or ()]
+            tables[name] = (columns, relation.fetchall())
+    return tables
+
+
 RESOURCE_SETTINGS_SQL = (
     "SELECT current_setting('threads'), current_setting('memory_limit'),"
     " current_setting('temp_directory')"

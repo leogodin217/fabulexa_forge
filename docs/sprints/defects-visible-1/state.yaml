@@ -49,6 +49,6 @@ phases:
           - "tests/exporters/dimensional/test_duplicate_rows.py"
           - "tests/exporters/base/test_duplicate_rows.py"
   4:
-    status: pending
+    status: complete
     name: "The drip's marked-bundle fallback"
     demo: "docs/sprints/defects-visible-1/demos/phase_4_window_key_fallback.py"

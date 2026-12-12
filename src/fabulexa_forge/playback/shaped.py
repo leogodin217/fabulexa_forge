@@ -643,8 +643,11 @@ class ShapedPlayback:
                 str, or empty; a name tables() does not report. All before
                 any compile.
             ExportError: WindowKeyDuplicate for a selected 'upsert' table at
-                the end horizon; ElectedKeyDuplicate on a selected table's
-                guarded edge or a dim it reaches (dimensional); a source
+                the end horizon, on an unmarked bundle (on a marked bundle
+                the table is delivered 'snapshot' with one
+                `window-key-duplicate` notice); ElectedKeyDuplicate on a
+                selected table's guarded edge or a dim it reaches
+                (dimensional); a source
                 business rule for a plan at an opened horizon (source). The
                 ask is atomic: any of these refuses every selected table.
             TemporalClassUnavailableError: A consulted column's temporal pair
@@ -817,9 +820,9 @@ def open_shaped_playback(
     policy, inherited as a precondition), and an output column named
     last_mutation_sim_time by the mode's reserved output-name check (the
     presentation-name posture). After open, the only ask-time refusals are
-    the data guards (WindowKeyDuplicate, ElectedKeyDuplicate, a source
-    business rule) and the selection gates (`PlaybackError`). The shape is
-    the config's mode + mode
+    the data guards (WindowKeyDuplicate on an unmarked bundle,
+    ElectedKeyDuplicate, a source business rule) and the selection gates
+    (`PlaybackError`). The shape is the config's mode + mode
     section + shared exporter features; the config's rebase block is not
     read (the caller resolves the anchor) and its incremental block is not
     read (cadence-boundary sequences are the caller's job — the seam speaks
