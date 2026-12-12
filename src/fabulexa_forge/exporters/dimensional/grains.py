@@ -12,13 +12,13 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Mapping, Sequence
 
     from fabulexa_forge.anchor import EffectiveAnchor
     from fabulexa_forge.config.models import DimensionalConfig, TableDecl
     from fabulexa_forge.exporters.election import Election
     from fabulexa_forge.exporters.query_spec import ColumnProvenance
-    from fabulexa_forge.reader.sidecar import Sidecar
+    from fabulexa_forge.reader.sidecar import ColumnSpec, Sidecar
 
 from fabulexa_forge.derivations.versioned_intervals import (
     build_versioned_intervals_sql,
@@ -156,6 +156,44 @@ def build_records_sql(
     return f"SELECT {select_list} {from_clause}{join_sql} ORDER BY {order_by}"
 
 
+_HISTORY_POINT_ORDER_BY = (
+    '"_grain"."record_id", "_grain"."sim_time",'
+    ' CAST("_grain"."value" AS VARCHAR) DESC NULLS FIRST'
+)
+"""The history-point grain's total row order.
+
+`(record_id, sim_time)` is unique within the grain's one property on a
+conformant emit; rows tied on it (a duplicated or conflicting history row) take
+the same-instant tie order — NULL first, then values descending as VARCHAR — so
+rows that tie on every sort key are byte-identical and interchangeable.
+"""
+
+
+def _membership_order_by(columns: "Sequence[ColumnSpec]") -> str:
+    """Build the membership grain's total ORDER BY list.
+
+    `record_id`, then `join_index` (the contract's identity), then every
+    remaining membership column in sidecar order, ascending, NULLS FIRST: copies
+    of a repeated `(record_id, join_index)` can differ after a corrupter
+    operation, and the trailing columns order them, so rows that tie on every
+    sort key are identical.
+
+    Args:
+        columns: The membership table's sidecar column list.
+
+    Returns:
+        The ORDER BY expression list, qualified against "_grain".
+    """
+    identity = ("record_id", "join_index")
+    keys = [f'"_grain"."{name}"' for name in identity]
+    keys.extend(
+        f'"_grain"."{c.name}" ASC NULLS FIRST'
+        for c in columns
+        if c.name not in identity
+    )
+    return ", ".join(keys)
+
+
 def build_history_point_sql(
     table_decl: "TableDecl",
     anchor: "EffectiveAnchor | None",
@@ -170,7 +208,8 @@ def build_history_point_sql(
     Composes the reader history relation as a subquery aliased as "_grain".
     The format authors no base-table SQL.
 
-    Filters history by kind and property, and optionally by value.
+    Filters history by kind and property, and optionally by value. Rows are
+    ordered by `_HISTORY_POINT_ORDER_BY`, total on any bundle.
     When config and sidecar are provided, resolves fk columns via JOIN.
 
     Args:
@@ -205,7 +244,6 @@ def build_history_point_sql(
         col_exprs = [*col_exprs, *extra_col_exprs]
     select_list = ", ".join(col_exprs)
     join_sql = (" " + " ".join(join_clauses)) if join_clauses else ""
-    order_by = '"_grain"."record_id"'
 
     property_name = source.property
     assert property_name is not None, "history_point grain: parse requires 'property'"
@@ -222,7 +260,7 @@ def build_history_point_sql(
         f"SELECT {select_list}"
         f' FROM ({reader_sql}) AS "_grain"'
         f"{join_sql}"
-        f" ORDER BY {order_by}"
+        f" ORDER BY {_HISTORY_POINT_ORDER_BY}"
     )
 
 
@@ -375,8 +413,9 @@ def build_membership_sql(
     Locates the source table through `find_membership_table` (owner kind and
     property from the grain source) and composes the reader membership
     relation as a subquery aliased as "_grain". The format authors no
-    base-table SQL. Rows are ordered by the contract's identity: `record_id`,
-    then `join_index`.
+    base-table SQL. Rows are ordered by the contract's identity, `record_id`
+    then `join_index`, then every remaining column (`_membership_order_by`),
+    so the order is total on any bundle.
 
     Applies an optional where predicate over elem__ columns to restrict bindings.
     When config is provided, resolves fk columns via JOIN.
@@ -431,7 +470,7 @@ def build_membership_sql(
         f"SELECT {select_list}"
         f' FROM ({reader_sql}) AS "_grain"'
         f"{join_sql}"
-        f' ORDER BY "_grain"."record_id", "_grain"."join_index"'
+        f" ORDER BY {_membership_order_by(membership.columns)}"
     )
 
 
