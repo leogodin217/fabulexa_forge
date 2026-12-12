@@ -59,6 +59,7 @@ sibling: the extra copy carries record_index 7, so k01's rows carry 0 and 7.
 
 from __future__ import annotations
 
+import dataclasses
 from typing import TYPE_CHECKING
 
 from _support.emit_rows import (
@@ -77,6 +78,8 @@ from _support.sidecar_builder import (
     TypeDecl,
     any_kind_reference_columns,
     enum_options,
+    key_space,
+    partition_key,
     prop_column,
     reference_columns,
     write_emit,
@@ -655,5 +658,78 @@ def write_spanning_rejoin(dest: Path) -> None:
         },
         branches=_TRUNK,
         extra=_spanning_extra(),
+        defect=None,
+    )
+
+
+def write_spanning_presentation(
+    dest: Path,
+    customer_start: int,
+    courier_prefix: str,
+    courier_width: int,
+    courier_start: int,
+) -> None:
+    """The spanning fixture with presentation_id minted for two kinds:
+    `customer` carries a BIGINT presentation_id from a `counter` key space
+    (prefix "", width 0, start `customer_start`: k01 the start, k02 the next),
+    and `courier` a VARCHAR presentation_id from a `counter` key space
+    (prefix `courier_prefix`, width `courier_width`, start `courier_start`:
+    r01 the start, r02 the next, rendered). The presentation_keys block
+    declares both. Every other row, and the spanning fixture itself, is
+    unchanged. Passes C1-C20.
+
+    Sprint 3 reads it with (1001, "CR-", 2, 1). The absence-domain tests pass
+    keys that make a record already hold a dangle's mint: customer_start -1
+    puts -1 on k01; ("__dangling__", 1, 0) puts "__dangling__0" on r01.
+
+    Args:
+        dest: An existing, empty directory.
+        customer_start: The customer counter's start.
+        courier_prefix: The courier counter's rendering prefix.
+        courier_width: The courier counter's zero-pad width.
+        courier_start: The courier counter's start.
+    """
+    presentation_types = {"customer": "BIGINT", "courier": "VARCHAR"}
+    types = tuple(
+        dataclasses.replace(decl, presentation_id_type=presentation_types[decl.name])
+        if decl.name in presentation_types
+        else decl
+        for decl in _spanning_types()
+    )
+    records = _spanning_records()
+    for offset, row in enumerate(records["records__customer"]):
+        row["presentation_id"] = customer_start + offset
+    for offset, row in enumerate(records["records__courier"]):
+        number = str(courier_start + offset).zfill(courier_width)
+        row["presentation_id"] = f"{courier_prefix}{number}"
+    presentation_keys = {
+        "courier": {
+            "key": partition_key(
+                key_space(
+                    "counter",
+                    prefix=courier_prefix,
+                    width=courier_width,
+                    start=courier_start,
+                )
+            )
+        },
+        "customer": {
+            "key": partition_key(
+                key_space("counter", prefix="", width=0, start=customer_start)
+            )
+        },
+    }
+    write_emit(
+        dest,
+        types=types,
+        lifecycles=(_LOYALTY, _FULFILMENT),
+        engine_kinds=_spanning_engine_kinds(),
+        rows={
+            "history": _spanning_history(),
+            **records,
+            **_spanning_memberships(),
+        },
+        branches=_TRUNK,
+        extra={**_spanning_extra(), "presentation_keys": presentation_keys},
         defect=None,
     )

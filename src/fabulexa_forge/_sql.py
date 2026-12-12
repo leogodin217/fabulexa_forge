@@ -59,8 +59,39 @@ _INTEGER_TYPES = {
     "UHUGEINT",
 }
 
+# The signed integer families: the ones that can hold a negative value
+_SIGNED_INTEGER_TYPES = {"TINYINT", "SMALLINT", "INTEGER", "BIGINT", "HUGEINT"}
+
 # Floating-point families
 _FLOAT_TYPES = {"DOUBLE", "FLOAT", "REAL"}
+
+
+def is_integer_type(sql_type: str) -> bool:
+    """Whether `sql_type` is one of DuckDB's integer families (signed or
+    unsigned; the existing `_INTEGER_TYPES`).
+
+    Args:
+        sql_type: A DuckDB type name as the sidecar declares it.
+
+    Returns:
+        True for TINYINT ... UHUGEINT, False for every other type.
+    """
+    return sql_type.upper() in _INTEGER_TYPES
+
+
+def is_signed_integer_type(sql_type: str) -> bool:
+    """Whether `sql_type` is a signed DuckDB integer family (TINYINT, SMALLINT,
+    INTEGER, BIGINT, HUGEINT): the types that can hold a dangle's negative
+    presentation mint (sprint decision 5).
+
+    Args:
+        sql_type: A DuckDB type name as the sidecar declares it.
+
+    Returns:
+        True for the five signed families, False otherwise.
+    """
+    return sql_type.upper() in _SIGNED_INTEGER_TYPES
+
 
 # Strict grammar for the parameterized families. Anchored end-to-end: nothing
 # may follow the closing paren, so a payload that closes a CAST and appends

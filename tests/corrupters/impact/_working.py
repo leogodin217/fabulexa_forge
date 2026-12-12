@@ -221,7 +221,7 @@ def drifted_verdicts(
                 working.state,
                 emit.sidecar.raw,
                 output,
-                marks=(CorruptionMark("test", "test"),),
+                marks=(CorruptionMark("test", "test", None),),
                 census_branch=None,
             )
         finally:

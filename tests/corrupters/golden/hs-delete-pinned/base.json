@@ -45,7 +45,14 @@
   "forge_corruption": [
     {
       "code_version": "0.0.1",
-      "config_fingerprint": "80b490236aa9fc8bc9805b0754841bfb445992d7104a9f26e6095ec98992a1e6"
+      "config_fingerprint": "80b490236aa9fc8bc9805b0754841bfb445992d7104a9f26e6095ec98992a1e6",
+      "orphan_keys": [
+        {
+          "kind": "actor",
+          "record_id": "a001",
+          "record_index": 0
+        }
+      ]
     }
   ],
   "lifecycles": {},

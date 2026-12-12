@@ -169,6 +169,17 @@
           ],
           "title": "Location"
         },
+        "orphan_key": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/OrphanKeyModel"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "rule": {
           "title": "Rule",
           "type": "string"
@@ -182,6 +193,46 @@
         "defect_id"
       ],
       "title": "ManifestDefect",
+      "type": "object"
+    },
+    "OrphanKeyModel": {
+      "additionalProperties": false,
+      "description": "A defect's orphan key, as defects.json carries it: the keys the id it\norphans kept, equal to the run's `forge_corruption` `orphan_keys` entry for\n`(kind, record_id)` (design doc `defects-visible-in-every-mode.md` \u00a7 What\n`defects.json` promises a grader).",
+      "properties": {
+        "kind": {
+          "title": "Kind",
+          "type": "string"
+        },
+        "presentation_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Presentation Id"
+        },
+        "record_id": {
+          "title": "Record Id",
+          "type": "string"
+        },
+        "record_index": {
+          "title": "Record Index",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "kind",
+        "record_id",
+        "record_index"
+      ],
+      "title": "OrphanKeyModel",
       "type": "object"
     },
     "RowLocator": {

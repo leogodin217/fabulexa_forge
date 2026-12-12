@@ -23,7 +23,7 @@ from fabulexa_forge.corrupters.base_writer import write_base_emit
 from fabulexa_forge.corrupters.fingerprint import fingerprint_config
 from fabulexa_forge.corrupters.impact.drafts import ResolutionScope
 from fabulexa_forge.corrupters.impact.resolve import resolve_impacts
-from fabulexa_forge.corrupters.manifest import DefectSource
+from fabulexa_forge.corrupters.manifest import DefectSource, OrphanKeyModel
 from fabulexa_forge.corrupters.manifest_build import (
     build_defect_manifest,
     write_defect_manifest,
@@ -43,11 +43,14 @@ from fabulexa_forge.reader import CorruptionMark, run_database_error
 from fabulexa_forge.reader.conformance import validate as run_conformance
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping, Sequence
     from pathlib import Path
 
     from fabulexa_forge.config.models import CorruptConfig, CorruptOperation
+    from fabulexa_forge.corrupters.impact.drafts import AppliedOperation, DefectDraft
     from fabulexa_forge.corrupters.manifest import DefectRecord
     from fabulexa_forge.reader.emit import Emit
+    from fabulexa_forge.reader.sidecar import OrphanKey
 
 
 def _sidecar_sha256(emit: "Emit") -> str:
@@ -108,7 +111,9 @@ def _materialize_state(emit: "Emit") -> CorruptState:
     The corrupter's one faithful read: `Emit.query_arrow` over each sidecar
     table, in the sidecar's own (DuckDB-catalog) order. `CorruptState.tables`
     is a dict, whose insertion order therefore *is* source table order --
-    `write_base_emit` reuses that order directly.
+    `write_base_emit` reuses that order directly. The record_index high-water
+    marks are then floored over the source's recorded orphan keys, before any
+    operation, so no phantom takes an earlier run's orphan's index.
 
     Args:
         emit: The open source emit.
@@ -118,6 +123,8 @@ def _materialize_state(emit: "Emit") -> CorruptState:
 
     Raises:
         RunDatabaseError: Reading a source table fails.
+        SidecarStructureError: The source's forge_corruption member is
+            malformed or records conflicting orphan keys.
     """
     tables: dict[str, WorkingTable] = {}
     for table_spec in emit.sidecar.tables():
@@ -125,7 +132,9 @@ def _materialize_state(emit: "Emit") -> CorruptState:
             f"SELECT * FROM {quote_identifier(table_spec.name)}", ()
         )
         tables[table_spec.name] = WorkingTable(spec=table_spec, data=data)
-    return CorruptState(tables=tables)
+    state = CorruptState(tables=tables)
+    state.floor_record_index_marks(emit.sidecar.orphan_keys)
+    return state
 
 
 def _check_not_totally_erased(state: CorruptState) -> None:
@@ -163,6 +172,55 @@ def _resolve_rule(operation: "CorruptOperation", index: int) -> str:
     return operation.name if operation.name is not None else f"{operation.kind}#{index}"
 
 
+def _orphan_key_models(
+    orphans: "Sequence[OrphanKey]",
+) -> dict[tuple[str, str], OrphanKeyModel]:
+    """The run's orphan keys as defects.json carries them, by (kind, record_id).
+
+    Args:
+        orphans: The run's orphan keys (`CorruptState.run_orphan_keys`).
+
+    Returns:
+        One OrphanKeyModel per (kind, record_id).
+    """
+    return {
+        (key.kind, key.record_id): OrphanKeyModel(
+            kind=key.kind,
+            record_id=key.record_id,
+            record_index=key.record_index,
+            presentation_id=key.presentation_id,
+        )
+        for key in orphans
+    }
+
+
+def _attach_orphan_keys(
+    drafts: "Sequence[DefectDraft]",
+    defects: "Sequence[DefectRecord]",
+    orphans: "Mapping[tuple[str, str], OrphanKeyModel]",
+) -> tuple["DefectRecord", ...]:
+    """Give each defect whose draft's `orphaned` pair the run recorded that
+    pair's orphan key; every other defect is returned unchanged (no key).
+
+    Called after the last operation, so a deleted copy whose sibling survives
+    (a pair the run did not record) carries none.
+
+    Args:
+        drafts: One operation's drafts, in draft order.
+        defects: Their resolved records, in the same order.
+        orphans: The run's orphan keys, by (kind, record_id).
+
+    Returns:
+        The records, in draft order.
+    """
+    return tuple(
+        defect
+        if draft.orphaned is None or draft.orphaned not in orphans
+        else defect.model_copy(update={"orphan_key": orphans[draft.orphaned]})
+        for draft, defect in zip(drafts, defects, strict=True)
+    )
+
+
 def _operation_rng(seed: int, index: int) -> "random.Random":
     """The operation's deterministic RNG sub-stream, seeded from `(seed, index)`.
 
@@ -196,21 +254,25 @@ def corrupt_emit(
     resolve_impacts (over a ResolutionScope of the operation's replaced
     tables, the working state, the source sidecar, fork_path and the branch's
     slice_at) and builds its OperationOutcome, hands the result to
-    write_base_emit (with the source's marks followed by this run's mark --
-    `__version__` and the config fingerprint, computed once and shared with
-    the manifest -- and the fork_path as census branch when the source
-    carries a row_census), closes the working set's connection (on failure too),
-    then collects every operation's resolved DefectRecords, computes the
-    manifest provenance (source sidecar SHA-256 + base_format_version, the
+    write_base_emit (with the source's marks, as parsed, followed by this run's mark
+    -- `__version__` and the config fingerprint, computed once and shared with the
+    manifest, and the run's orphan keys (`CorruptState.run_orphan_keys`,
+    computed after the last operation; an empty tuple when it orphans
+    nothing) -- and the fork_path as census branch when
+    the source carries a row_census), closes the working set's connection (on
+    failure too), then gives each resolved DefectRecord whose draft's `orphaned`
+    pair is among the run's orphan keys that key (as OrphanKeyModel; the
+    OperationOutcome defects and the manifest carry the same records), collects
+    every operation's records, computes
+    the manifest provenance (source sidecar SHA-256 + base_format_version, the
     config fingerprint via fingerprint_config, and the code version), calls
-    build_defect_manifest with the source sidecar's table registry (each name
-    with its RowRef category), runs the self-check
-    (check_output_against_manifest: validate over the written emit, every
-    failing check declared), and writes defects.json beside run.duckdb +
-    base.json via write_defect_manifest. Every corrupt run that passes the
-    self-check writes the manifest. The output is a base emit that fails the
-    checks its operations break -- every break, structural or semantic, is
-    declared.
+    build_defect_manifest with the source sidecar's table registry (each name with
+    its RowRef category), runs the self-check (check_output_against_manifest:
+    validate over the written emit, every failing check declared), and writes
+    defects.json beside run.duckdb + base.json via write_defect_manifest. Every
+    corrupt run that passes the self-check writes the manifest. The output is a base
+    emit that fails the checks its operations break -- every break, structural or
+    semantic, is declared.
 
     out_dir is created if absent; if it already holds a run.duckdb or base.json the
     run refuses rather than overwrite (a corrupt run never clobbers an existing emit,
@@ -231,7 +293,8 @@ def corrupt_emit(
         ExportError: The emit is not single-branch (trunk-only stage; from
             require_single_branch).
         SidecarStructureError: The source's forge_corruption member is
-            malformed (before out_dir is touched).
+            malformed or records conflicting orphan keys (before out_dir is
+            touched).
         CorruptValidationError: The source emit fails a C1-C20 check, a business
             rule fails (checked against the per-operation evolved schema), a
             retype cast is impossible, out_dir already holds an emit, or the
@@ -264,8 +327,7 @@ def corrupt_emit(
     fingerprint = fingerprint_config(config)
     state = _materialize_state(emit)
 
-    outcomes: list[OperationOutcome] = []
-    records: list[DefectRecord] = []
+    resolved: list[tuple[AppliedOperation, tuple[DefectRecord, ...]]] = []
     try:
         for index, operation in enumerate(config.operations):
             rule = _resolve_rule(operation, index)
@@ -284,29 +346,37 @@ def corrupt_emit(
                     slice_at=slice_at,
                 )
             )
-            outcomes.append(
-                OperationOutcome(
-                    kind=applied.kind,
-                    tables=applied.tables,
-                    units_selected=applied.units_selected,
-                    units_affected=applied.units_affected,
-                    defects=defects,
-                )
-            )
-            records.extend(defects)
+            resolved.append((applied, defects))
 
         _check_not_totally_erased(state)
+        orphans = state.run_orphan_keys()
         write_base_emit(
             state,
             emit.sidecar.raw,
             out_dir,
-            marks=(*source_marks, CorruptionMark(__version__, fingerprint)),
+            marks=(*source_marks, CorruptionMark(__version__, fingerprint, orphans)),
             census_branch=fork_path if emit.sidecar.row_census is not None else None,
         )
     except duckdb.OutOfMemoryException as exc:
         raise run_database_error("corrupt failed", exc) from exc
     finally:
         state.close()
+
+    orphan_models = _orphan_key_models(orphans)
+    outcomes: list[OperationOutcome] = []
+    records: list[DefectRecord] = []
+    for applied, defects in resolved:
+        attached = _attach_orphan_keys(applied.drafts, defects, orphan_models)
+        outcomes.append(
+            OperationOutcome(
+                kind=applied.kind,
+                tables=applied.tables,
+                units_selected=applied.units_selected,
+                units_affected=applied.units_affected,
+                defects=attached,
+            )
+        )
+        records.extend(attached)
 
     source = DefectSource(
         sidecar_sha256=_sidecar_sha256(emit),

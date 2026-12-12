@@ -72,7 +72,14 @@
   "forge_corruption": [
     {
       "code_version": "0.0.1",
-      "config_fingerprint": "c7c9c19917c89c5be70abaa009c5cdf026adc5305a24556f9b02c4baa6a8ad85"
+      "config_fingerprint": "c7c9c19917c89c5be70abaa009c5cdf026adc5305a24556f9b02c4baa6a8ad85",
+      "orphan_keys": [
+        {
+          "kind": "courier",
+          "record_id": "__dangling__0",
+          "record_index": -1
+        }
+      ]
     }
   ],
   "lifecycles": {

@@ -11,7 +11,9 @@ import json
 from typing import TYPE_CHECKING, Any
 
 import pytest
+from _support.conformant import assert_conformant
 from _support.sidecar_builder import UNSUPPORTED_VERSION_SENTINEL, Defect, write_emit
+from _support.spanning import write_spanning_presentation
 
 from fabulexa_forge import SUPPORTED_BASE_FORMAT_VERSION
 from fabulexa_forge.reader import UnsupportedBaseFormatVersionError, open_emit
@@ -219,6 +221,38 @@ class TestSpanning:
             presentation_keys = emit.sidecar.presentation_keys()
         assert presentation_keys is not None
         assert presentation_keys.kinds() == ("ward",)
+
+
+class TestSpanningPresentation:
+    """The spanning fixture's presentation variant conforms and declares its
+    two minted kinds."""
+
+    @pytest.mark.parametrize(
+        "keys",
+        [(1001, "CR-", 2, 1), (1001, "__dangling__", 1, 0)],
+        ids=["sprint-3-keys", "held-mint-keys"],
+    )
+    def test_passes_every_check_and_declares_both_kinds(
+        self, tmp_path: Path, keys: tuple[int, str, int, int]
+    ) -> None:
+        """The variant passes C1-C20 under the key-space parameters the
+        corrupter tests use; its presentation_keys block declares `courier`
+        and `customer`, whose presentation_id columns are VARCHAR and
+        BIGINT."""
+        write_spanning_presentation(tmp_path, *keys)
+
+        assert_conformant(tmp_path)
+        with open_emit(tmp_path) as emit:
+            presentation_keys = emit.sidecar.presentation_keys()
+            types = {
+                spec.record_kind: col.type
+                for spec in emit.sidecar.tables()
+                for col in spec.columns
+                if col.name == "presentation_id"
+            }
+        assert presentation_keys is not None
+        assert presentation_keys.kinds() == ("courier", "customer")
+        assert types == {"courier": "VARCHAR", "customer": "BIGINT"}
 
 
 class TestVersionGate:

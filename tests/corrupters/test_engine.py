@@ -997,12 +997,13 @@ def test_emptying_one_table_is_a_noop_for_a_later_operation(tmp_path: Path) -> N
     assert (out_dir / "run.duckdb").exists()
 
 
-def test_deleted_record_ids_never_reaches_output(tmp_path: Path) -> None:
-    """The tombstone set is written by delete_rows and starts empty on every
-    fresh CorruptState, but is never a field of any output artifact."""
+def test_deleted_records_never_reaches_output(tmp_path: Path) -> None:
+    """The deleted-records map is written by delete_rows and starts empty on
+    every fresh CorruptState, but is never a field of any output artifact
+    (only the run's orphan keys, derived from it, are)."""
     from fabulexa_forge.corrupters.state import CorruptState
 
-    assert CorruptState(tables={}).deleted_record_ids == {}
+    assert CorruptState(tables={}).deleted_records == {}
 
     emit_dir = _history_series_emit(tmp_path)
     out_dir = tmp_path / "out"
@@ -1022,8 +1023,8 @@ def test_deleted_record_ids_never_reaches_output(tmp_path: Path) -> None:
 
     base_text = (out_dir / "base.json").read_text(encoding="utf-8")
     defects_text = (out_dir / "defects.json").read_text(encoding="utf-8")
-    assert "deleted_record_ids" not in base_text
-    assert "deleted_record_ids" not in defects_text
+    assert "deleted_records" not in base_text
+    assert "deleted_records" not in defects_text
 
 
 # ---------------------------------------------------------------------------

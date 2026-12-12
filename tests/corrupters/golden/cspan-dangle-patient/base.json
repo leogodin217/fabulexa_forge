@@ -57,7 +57,20 @@
   "forge_corruption": [
     {
       "code_version": "0.0.1",
-      "config_fingerprint": "a333a9ab349c809a60ee9e4a239248599306f1fd99dce1e4f791f43551e6b351"
+      "config_fingerprint": "a333a9ab349c809a60ee9e4a239248599306f1fd99dce1e4f791f43551e6b351",
+      "orphan_keys": [
+        {
+          "kind": "patient",
+          "record_id": "__dangling__0",
+          "record_index": -1
+        },
+        {
+          "kind": "ward",
+          "presentation_id": "__dangling__0",
+          "record_id": "__dangling__0",
+          "record_index": -1
+        }
+      ]
     }
   ],
   "lifecycles": {

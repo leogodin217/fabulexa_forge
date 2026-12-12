@@ -1,11 +1,12 @@
 """Working-table shape facts shared across the corrupter layers.
 
-The series and pair identity keys, a table's RowRef category, the C6
-round-trippable type gate, the physical-ordinal tag, and the contract-pinned
-`history` column guard. The operations, the set-based mirrors
-(`corrupters/mirrors.py`) and the impact oracles (`corrupters/impact/`) all
-read these; the module imports nothing from `corrupters.operations`, so the
-mirrors and oracles load without pulling in the operation handlers.
+The series and pair identity keys, a table's RowRef category, a records
+table's `presentation_id` type, the C6 round-trippable type gate, the
+physical-ordinal tag, and the contract-pinned `history` column guard. The
+operations, the set-based mirrors (`corrupters/mirrors.py`) and the impact
+oracles (`corrupters/impact/`) all read these; the module imports nothing from
+`corrupters.operations`, so the mirrors and oracles load without pulling in
+the operation handlers.
 """
 
 from __future__ import annotations
@@ -49,6 +50,20 @@ def row_category_for_table(spec: "TableSpec") -> "RowCategory":
     if spec.category == "membership":
         return "membership"
     return "history"
+
+
+def presentation_type(spec: "TableSpec") -> str | None:
+    """The declared type of a records table's `presentation_id` column.
+
+    Args:
+        spec: A records-category table's working TableSpec.
+
+    Returns:
+        The column's type, or None when the table carries no `presentation_id`.
+    """
+    return next(
+        (col.type for col in spec.columns if col.name == "presentation_id"), None
+    )
 
 
 def is_round_trippable_type(type_string: str) -> bool:

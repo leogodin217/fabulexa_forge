@@ -14,6 +14,7 @@ from fabulexa_forge.corrupters.manifest import (
     DefectManifest,
     DefectRecord,
     DefectSource,
+    OrphanKeyModel,
 )
 from fabulexa_forge.corrupters.manifest_build import (
     build_defect_manifest,
@@ -175,6 +176,32 @@ def test_derive_defect_id_deterministic() -> None:
     record = _record()
     assert derive_defect_id(record, 0) == derive_defect_id(record, 0)
     assert derive_defect_id(record, 0) != derive_defect_id(record, 1)
+
+
+def test_orphan_key_is_outside_identity_order_and_counts() -> None:
+    """Claim 7: two runs whose records are equal but for one record's
+    `orphan_key` get the same defect_ids, canonical order and counts; the
+    built defect carries the key."""
+    key = OrphanKeyModel(kind="patient", record_id="r1", record_index=0)
+    others = [_record(rule="a_rule"), _record(rule="z_rule")]
+    deleted = _record(
+        **{"class": "deleted_row"},
+        rule="m_rule",
+        impact=["contract-only"],
+        location=_row_locator(),
+    )
+
+    plain = _build([*others, deleted])
+    keyed = _build([*others, deleted.model_copy(update={"orphan_key": key})])
+
+    assert [d.defect_id for d in keyed.defects] == [d.defect_id for d in plain.defects]
+    assert [d.rule for d in keyed.defects] == [d.rule for d in plain.defects]
+    assert keyed.counts == plain.counts
+    assert {d.rule: d.orphan_key for d in keyed.defects} == {
+        "a_rule": None,
+        "m_rule": key,
+        "z_rule": None,
+    }
 
 
 # ---------------------------------------------------------------------------

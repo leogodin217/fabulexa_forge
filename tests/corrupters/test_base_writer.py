@@ -25,7 +25,7 @@ from fabulexa_forge.corrupters.base_writer import write_base_emit
 from fabulexa_forge.corrupters.engine import _materialize_state, corrupt_emit
 from fabulexa_forge.corrupters.state import CorruptState, WorkingTable
 from fabulexa_forge.errors import ExportRuntimeError
-from fabulexa_forge.reader import CorruptionMark, conformance
+from fabulexa_forge.reader import CorruptionMark, OrphanKey, conformance
 from fabulexa_forge.reader.emit import open_emit
 
 from ._helpers import column_spec, table_spec, working_table
@@ -34,8 +34,8 @@ if TYPE_CHECKING:
     from fabulexa_forge.reader.sidecar import ColumnSpec
 
 _MARKS = (
-    CorruptionMark(code_version="0.1.0", config_fingerprint="a" * 64),
-    CorruptionMark(code_version="0.2.0", config_fingerprint="b" * 64),
+    CorruptionMark(code_version="0.1.0", config_fingerprint="a" * 64, orphan_keys=None),
+    CorruptionMark(code_version="0.2.0", config_fingerprint="b" * 64, orphan_keys=None),
 )
 """Two marks, oldest first, for every write in this file."""
 
@@ -210,6 +210,58 @@ def test_source_forge_corruption_is_replaced_not_copied(tmp_path: Path) -> None:
     sidecar = json.loads((out_dir / "base.json").read_text(encoding="utf-8"))
     assert sidecar["forge_corruption"] == [
         {"code_version": "0.1.0", "config_fingerprint": "a" * 64}
+    ]
+
+
+def test_marks_render_orphan_keys(tmp_path: Path) -> None:
+    """Each mark renders its orphan_keys in tuple order, a key's
+    presentation_id omitted when None; `()` renders `[]`; None renders no
+    member."""
+    marks = (
+        CorruptionMark("0.1.0", "a" * 64, None),
+        CorruptionMark("0.2.0", "b" * 64, ()),
+        CorruptionMark(
+            "0.3.0",
+            "c" * 64,
+            (
+                OrphanKey("doctor", "d9", 3, None),
+                OrphanKey("actor", "__dangling__0", -1, "__dangling__0"),
+                OrphanKey("bed", "b2", 1, 17),
+            ),
+        ),
+    )
+    out_dir = tmp_path / "out"
+    write_base_emit(
+        _one_table_state(),
+        _source_sidecar(tmp_path),
+        out_dir,
+        marks=marks,
+        census_branch=None,
+    )
+
+    sidecar = json.loads((out_dir / "base.json").read_text(encoding="utf-8"))
+    assert sidecar["forge_corruption"] == [
+        {"code_version": "0.1.0", "config_fingerprint": "a" * 64},
+        {"code_version": "0.2.0", "config_fingerprint": "b" * 64, "orphan_keys": []},
+        {
+            "code_version": "0.3.0",
+            "config_fingerprint": "c" * 64,
+            "orphan_keys": [
+                {"kind": "doctor", "record_id": "d9", "record_index": 3},
+                {
+                    "kind": "actor",
+                    "record_id": "__dangling__0",
+                    "record_index": -1,
+                    "presentation_id": "__dangling__0",
+                },
+                {
+                    "kind": "bed",
+                    "record_id": "b2",
+                    "record_index": 1,
+                    "presentation_id": 17,
+                },
+            ],
+        },
     ]
 
 

@@ -18,13 +18,13 @@ from fabulexa_forge.errors import CorruptError
 from fabulexa_forge.reader import connect_configured
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Iterable, Iterator, Mapping
 
     import duckdb
     import pyarrow
 
     from fabulexa_forge.corrupters.manifest import DefectRecord
-    from fabulexa_forge.reader.sidecar import TableSpec
+    from fabulexa_forge.reader.sidecar import OrphanKey, TableSpec
 
 
 @dataclass
@@ -67,12 +67,20 @@ class CorruptState:
 
     tables: dict[str, "WorkingTable"]
     """Every source table by name; operations replace the entries they touch."""
-    deleted_record_ids: dict[str, set[str]] = field(default_factory=dict)
-    """Tombstones: kind -> the `record_id`s earlier `delete_rows` operations
-    removed from `records__<K>`. Starts empty; written only by the
-    `delete_rows` handler, read only by `insert_rows`' id universe. The
-    engine, writer, and manifest builder ignore it -- it never reaches any
-    output artifact."""
+    deleted_records: dict[str, dict[str, "OrphanKey"]] = field(default_factory=dict)
+    """kind -> record_id -> the keys of the `records__<K>` rows this run's
+    `delete_rows` removed under that id: `record_index` the least over the
+    removed copies, `presentation_id` the least non-NULL in the column's type
+    order (None when every removed copy's was NULL or the kind carries none),
+    rendered per OrphanKey. Written only by `delete_rows`; read by
+    `insert_rows`' id universe (its keys are the tombstones), the dangle
+    mint's absence domain, and `run_orphan_keys`. Never written to an
+    artifact directly."""
+    minted_orphans: dict[tuple[str, str], "OrphanKey"] = field(default_factory=dict)
+    """(kind, sentinel) -> the keys `dangle_reference` minted for it. One entry
+    per kind and sentinel: a second dangle operation toward K arriving at the
+    same n finds it present (one run's dangles toward K share one orphan key;
+    design doc `defects-visible-in-every-mode.md` § The mint)."""
     _record_index_marks: dict[str, int] = field(
         default_factory=dict, init=False, repr=False, compare=False
     )
@@ -128,6 +136,62 @@ class CorruptState:
     def close(self) -> None:
         """Close the working connection. Idempotent."""
         self.connection.close()
+
+    def run_orphan_keys(self) -> tuple["OrphanKey", ...]:
+        """This run's orphan keys, sorted by (kind, record_id): every minted
+        sentinel, and every deleted (kind, record_id) that names no row of the
+        final working `records__<K>` (a deleted copy whose sibling survives
+        orphans nothing; design doc `defects-visible-in-every-mode.md`
+        § Orphan keys). Earlier runs' orphans are never included.
+
+        Returns:
+            One OrphanKey per distinct (kind, record_id).
+        """
+        keys = dict(self.minted_orphans)
+        for kind, deleted in self.deleted_records.items():
+            surviving = self._surviving_ids(f"records__{kind}", deleted)
+            for record_id, key in deleted.items():
+                if record_id not in surviving:
+                    keys[(kind, record_id)] = key
+        return tuple(keys[pair] for pair in sorted(keys))
+
+    def _surviving_ids(self, table_name: str, record_ids: "Iterable[str]") -> set[str]:
+        """The `record_ids` the working `table_name` still holds a row for.
+
+        Args:
+            table_name: A `records__<K>` table name.
+            record_ids: The ids to look up.
+
+        Returns:
+            The subset of `record_ids` naming a row.
+        """
+        wanted = list(record_ids)
+        with self.register_relation(self.tables[table_name].data) as relation:
+            rows = self.connection.execute(
+                f'SELECT DISTINCT "record_id" FROM {relation}'
+                ' WHERE "record_id" IN (SELECT UNNEST(?))',
+                [wanted],
+            ).fetchall()
+        return {row[0] for row in rows}
+
+    def floor_record_index_marks(
+        self, orphan_keys: "Mapping[tuple[str, str], OrphanKey]"
+    ) -> None:
+        """Raise each `records__<K>` table's record_index high-water mark to at
+        least the largest record_index any given orphan of kind K recorded, so
+        no phantom takes an earlier orphan's index (design doc
+        `defects-visible-in-every-mode.md` § Chained runs). A kind with no
+        captured mark (no records table, or no record_index column) is
+        skipped. Never lowers a mark.
+
+        Args:
+            orphan_keys: The source sidecar's `orphan_keys`.
+        """
+        for key in orphan_keys.values():
+            table_name = f"records__{key.kind}"
+            mark = self._record_index_marks.get(table_name)
+            if mark is not None:
+                self._record_index_marks[table_name] = max(mark, key.record_index)
 
     def mint_record_index(self, table_name: str) -> int:
         """Mint the next fresh `record_index` for `table_name`, advancing its

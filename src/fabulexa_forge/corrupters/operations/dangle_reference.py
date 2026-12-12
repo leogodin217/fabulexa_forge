@@ -5,8 +5,8 @@ pairs: one edge, two encodings for the three-filter population, per-row
 target-kind resolution, and sentinel-value rule this handler implements. Each
 dangled cell is one defect whose draft carries a `CellAct` per cell it wrote
 (the id and its co-written `ref_index__` sibling; an any-kind reference's
-`ref_kind__` is kept, so the edge names a real kind and an absent id); the
-engine resolves its impact.
+`ref_kind__` is kept, so the edge names a real kind and an absent id) and names
+the (kind, sentinel) it orphans; the engine resolves its impact.
 """
 
 from __future__ import annotations
@@ -14,9 +14,9 @@ from __future__ import annotations
 from functools import partial
 from typing import TYPE_CHECKING
 
-from fabulexa_forge._sql import render_typed_literal
+from fabulexa_forge._sql import is_signed_integer_type, render_typed_literal
 from fabulexa_forge.config.models import DangleReference
-from fabulexa_forge.corrupters._shapes import row_category_for_table
+from fabulexa_forge.corrupters._shapes import presentation_type, row_category_for_table
 from fabulexa_forge.corrupters.impact.drafts import AppliedOperation, DefectDraft
 from fabulexa_forge.corrupters.operations._acts import (
     write_back_cells,
@@ -38,13 +38,14 @@ from fabulexa_forge.corrupters.selection import (
     resolve_target_tables,
 )
 from fabulexa_forge.corrupters.validate import is_reference_column
+from fabulexa_forge.reader.sidecar import OrphanKey
 
 if TYPE_CHECKING:
     import random
     from collections.abc import Iterator
 
     from fabulexa_forge.config.models import CorruptOperation
-    from fabulexa_forge.corrupters.state import CorruptState
+    from fabulexa_forge.corrupters.state import CorruptState, WorkingTable
     from fabulexa_forge.reader.sidecar import Sidecar
 
 DANGLING_ID_PREFIX = "__dangling__"
@@ -72,44 +73,134 @@ def _eligible_cells(
         yield table_idx, row_pos, column, target_kind
 
 
-def _taken_sentinels(state: "CorruptState", kind: str) -> set[str]:
-    """The `__dangling__`-prefixed `record_id`s currently in the working
-    `records__<kind>` table -- the only ids a sentinel can collide with."""
-    target = state.tables[f"records__{kind}"]
-    id_type = next(col.type for col in target.spec.columns if col.name == "record_id")
-    prefix = render_typed_literal(DANGLING_ID_PREFIX, id_type)
+def _held_values(
+    state: "CorruptState", target: "WorkingTable", column: str, where: str
+) -> set[object]:
+    """The distinct non-NULL `column` values of `target`'s rows matching
+    `where` -- the held values a mint could collide with.
+
+    Args:
+        state: The working set.
+        target: The working `records__<kind>` table.
+        column: The column to read.
+        where: A SQL predicate over `column`.
+
+    Returns:
+        The matching values, as DuckDB fetches them.
+    """
     with state.register_relation(target.data) as relation:
-        sql = (
-            f'SELECT "record_id" FROM {relation}'
-            f' WHERE starts_with("record_id", {prefix})'
-        )
-        rows = state.connection.execute(sql).fetchall()
+        rows = state.connection.execute(
+            f'SELECT DISTINCT "{column}" FROM {relation} WHERE {where}'
+        ).fetchall()
     return {row[0] for row in rows}
 
 
-def _smallest_absent_sentinel(taken: set[str]) -> str:
-    """The smallest-suffix `__dangling__<n>` id absent from `taken`."""
-    n = 0
-    while f"{DANGLING_ID_PREFIX}{n}" in taken:
-        n += 1
-    return f"{DANGLING_ID_PREFIX}{n}"
+def _is_varchar_type(sql_type: str) -> bool:
+    """Whether `sql_type` is DuckDB's VARCHAR, bare or length-parameterized."""
+    upper = sql_type.upper()
+    return upper == "VARCHAR" or upper.startswith("VARCHAR(")
 
 
-def _sentinel_ref_index(sentinel: str) -> int:
-    """The `ref_index__` sibling value paired with a `__dangling__<n>` id
-    sentinel: `-(n + 1)` -- negative, hence guaranteed absent from the
-    0-based `record_index` domain, and deterministic from the same suffix
-    `n` the id sentinel carries.
+def _presentation_mint(
+    state: "CorruptState", presentation_type: str | None, n: int
+) -> str | int | None:
+    """The presentation key a dangle with suffix `n` mints (sprint decision 5):
+    `__dangling__<n>` under a VARCHAR `presentation_id`, `-(n+1)` under a
+    signed integer one that can represent it (TRY_CAST succeeds), else None.
 
     Args:
-        sentinel: A `__dangling__<n>` id sentinel, as `_smallest_absent_sentinel`
-            builds it.
+        state: The working set (its connection evaluates the TRY_CAST).
+        presentation_type: The target kind's `presentation_id` type, or None
+            when its records table carries none.
+        n: The sentinel suffix.
 
     Returns:
-        `-(n + 1)`.
+        The minted key, or None when the type admits none.
     """
-    n = int(sentinel[len(DANGLING_ID_PREFIX) :])
-    return -(n + 1)
+    if presentation_type is None:
+        return None
+    if _is_varchar_type(presentation_type):
+        return f"{DANGLING_ID_PREFIX}{n}"
+    if not is_signed_integer_type(presentation_type):
+        return None
+    row = state.connection.execute(
+        f"SELECT TRY_CAST(? AS {presentation_type})", [-(n + 1)]
+    ).fetchone()
+    assert row is not None
+    return None if row[0] is None else -(n + 1)
+
+
+def _held_presentation_mints(
+    state: "CorruptState", target: "WorkingTable", presentation_type: str | None
+) -> set[object]:
+    """The working `presentation_id` values of `target` a presentation mint
+    could equal: the `__dangling__`-prefixed ones under a VARCHAR column, the
+    negative ones under a signed integer column, none otherwise.
+
+    Args:
+        state: The working set.
+        target: The working `records__<kind>` table.
+        presentation_type: Its `presentation_id` type, or None.
+
+    Returns:
+        The held candidate values.
+    """
+    if presentation_type is None:
+        return set()
+    if _is_varchar_type(presentation_type):
+        prefix = render_typed_literal(DANGLING_ID_PREFIX, presentation_type)
+        return _held_values(
+            state,
+            target,
+            "presentation_id",
+            f'starts_with("presentation_id", {prefix})',
+        )
+    if is_signed_integer_type(presentation_type):
+        return _held_values(state, target, "presentation_id", '"presentation_id" < 0')
+    return set()
+
+
+def _mint_orphan_key(state: "CorruptState", kind: str) -> OrphanKey:
+    """The sentinel and keys a dangle toward `kind` writes in this operation
+    (design doc `defects-visible-in-every-mode.md` § The mint, sprint
+    decision 5).
+
+    n is the smallest non-negative integer such that `__dangling__<n>` is
+    absent from the working `records__<kind>` record_id column and from the
+    ids this run deleted from it, and its presentation mint
+    (`_presentation_mint`), when there is one, is absent from the working
+    `presentation_id` column and from every `presentation_id` in
+    `state.deleted_records[kind]`.
+
+    Args:
+        state: The working set at the operation's start.
+        kind: The target kind.
+
+    Returns:
+        OrphanKey(kind, "__dangling__<n>", -(n+1), the presentation mint or
+        None). The caller writes the sentinel and its -(n+1) sibling and
+        records the key in `state.minted_orphans`.
+    """
+    target = state.tables[f"records__{kind}"]
+    deleted = state.deleted_records.get(kind, {})
+    id_type = next(col.type for col in target.spec.columns if col.name == "record_id")
+    id_prefix = render_typed_literal(DANGLING_ID_PREFIX, id_type)
+    held_ids = _held_values(
+        state, target, "record_id", f'starts_with("record_id", {id_prefix})'
+    ) | set(deleted)
+    presentation = presentation_type(target.spec)
+    held_keys = _held_presentation_mints(state, target, presentation) | {
+        key.presentation_id
+        for key in deleted.values()
+        if key.presentation_id is not None
+    }
+    n = 0
+    while True:
+        sentinel = f"{DANGLING_ID_PREFIX}{n}"
+        minted = _presentation_mint(state, presentation, n)
+        if sentinel not in held_ids and (minted is None or minted not in held_keys):
+            return OrphanKey(kind, sentinel, -(n + 1), minted)
+        n += 1
 
 
 class DangleReferenceCorrupter:
@@ -160,21 +251,22 @@ class DangleReferenceCorrupter:
         )
         units_selected = len(drawn)
 
-        sentinel_by_kind = {
-            kind: _smallest_absent_sentinel(_taken_sentinels(state, kind))
-            for kind in {target_kind for _t, _r, _c, target_kind in drawn}
-        }
+        orphan_by_kind: dict[str, OrphanKey] = {}
+        for kind in sorted({target_kind for _t, _r, _c, target_kind in drawn}):
+            orphan = _mint_orphan_key(state, kind)
+            state.minted_orphans.setdefault((kind, orphan.record_id), orphan)
+            orphan_by_kind[kind] = orphan
 
         written_by_table: list[dict[tuple[int, str], object]] = [
             {} for _ in populations
         ]
-        dangled: list[tuple[int, int, tuple[str, ...]]] = []
+        dangled: list[tuple[int, int, tuple[str, ...], OrphanKey]] = []
         for table_idx, row_pos, column, target_kind in drawn:
             population = populations[table_idx]
             written = written_by_table[table_idx]
-            sentinel = sentinel_by_kind[target_kind]
+            orphan = orphan_by_kind[target_kind]
 
-            written[(row_pos, column)] = sentinel
+            written[(row_pos, column)] = orphan.record_id
             col_spec = next(
                 col
                 for col in population.working_table.spec.columns
@@ -182,19 +274,20 @@ class DangleReferenceCorrupter:
             )
             sibling = records_reference_sibling(column, col_spec)
             if sibling is not None:
-                written[(row_pos, sibling)] = _sentinel_ref_index(sentinel)
+                written[(row_pos, sibling)] = orphan.record_index
             dangled.append(
                 (
                     table_idx,
                     row_pos,
                     (column,) if sibling is None else (column, sibling),
+                    orphan,
                 )
             )
 
         before = write_back_cells(state, populations, written_by_table)
 
         drafts: list[DefectDraft] = []
-        for table_idx, row_pos, columns in dangled:
+        for table_idx, row_pos, columns, orphan in dangled:
             population = populations[table_idx]
             table_spec = population.working_table.spec
             drafts.append(
@@ -211,6 +304,7 @@ class DangleReferenceCorrupter:
                     acts=written_cell_acts(
                         population, written_by_table[table_idx], row_pos, columns
                     ),
+                    orphaned=(orphan.kind, orphan.record_id),
                 )
             )
 

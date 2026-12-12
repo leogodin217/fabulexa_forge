@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from typing import Literal, Mapping, cast, get_args
 
 from fabulexa_forge import SUPPORTED_BASE_FORMAT_VERSION
+from fabulexa_forge._sql import is_integer_type
 from fabulexa_forge.reader._enum_domains import parse_enum_domains_glossed
 from fabulexa_forge.reader.documentation import Documentation
 from fabulexa_forge.reader.errors import (
@@ -923,6 +924,31 @@ def _parse_row_census(raw: object, fork_path: str) -> BranchCensus | None:
 
 
 @dataclass(frozen=True)
+class OrphanKey:
+    """The keys a corrupt run kept for one id it orphaned (design doc
+    `defects-visible-in-every-mode.md` § Mechanism 1, Orphan keys).
+
+    Attributes:
+        kind: The target kind (`record_kind` of its records table).
+        record_id: The orphaned id: a deleted record's id or a dangle sentinel.
+        record_index: The deleted record's own index (least over removed
+            copies), or the dangle's `-(n+1)`.
+        presentation_id: The deleted record's own `presentation_id` (least
+            non-NULL over removed copies), or the dangle's minted key; an int
+            when the kind's `presentation_id` type is an integer type, else a
+            str (verbatim for VARCHAR, DuckDB's `CAST(... AS VARCHAR)` text for
+            any other scalar type); None when the kind carries no
+            `presentation_id`, every removed copy's was NULL, or no key was
+            minted.
+    """
+
+    kind: str
+    record_id: str
+    record_index: int
+    presentation_id: str | int | None
+
+
+@dataclass(frozen=True)
 class CorruptionMark:
     """One corrupt run that produced this bundle, as base.json's forge_corruption
     records it."""
@@ -931,24 +957,159 @@ class CorruptionMark:
     """The forge package version of that run; equal to its defects.json code_version."""
     config_fingerprint: str
     """Equal to that run's defects.json config_fingerprint."""
+    orphan_keys: tuple[OrphanKey, ...] | None
+    """The keys that run recorded, in the entry's list order. None when the
+    entry carries no `orphan_keys` member (a run by a forge that recorded
+    none); () when the run orphaned nothing. The distinction is kept so a
+    chained run carries an older entry unchanged."""
+
+
+_ORPHAN_KEY_MEMBERS: frozenset[str] = frozenset(
+    {"kind", "record_id", "record_index", "presentation_id"}
+)
+"""The members an orphan-key object may carry; any other refuses."""
+
+
+def _parse_orphan_key(
+    raw: object, presentation_types: Mapping[str, str | None], where: str
+) -> OrphanKey:
+    """Parse one object of an entry's `orphan_keys` list, strictly.
+
+    Args:
+        raw: The list element.
+        presentation_types: Every records kind mapped to its `presentation_id`
+            column type, or None when its records table carries none.
+        where: The entry and list position, for the message.
+
+    Returns:
+        The parsed key.
+
+    Raises:
+        SidecarStructureError: The element is not an object, carries an
+            unknown member, lacks a string kind / record_id or an int
+            record_index, names an undeclared kind, or carries a
+            presentation_id the kind's type does not admit.
+    """
+    if not isinstance(raw, dict):
+        raise SidecarStructureError(f"{where} is not an object")
+    unknown = sorted(set(raw) - _ORPHAN_KEY_MEMBERS)
+    if unknown:
+        raise SidecarStructureError(f"{where} carries unknown members {unknown}")
+    kind = _floor_str(raw, "kind", where)
+    record_id = _floor_str(raw, "record_id", where)
+    record_index = _floor_int(raw, "record_index", where)
+    if kind not in presentation_types:
+        raise SidecarStructureError(
+            f"{where} names kind '{kind}', which has no records table"
+        )
+    if "presentation_id" not in raw:
+        return OrphanKey(kind, record_id, record_index, None)
+    presentation_type = presentation_types[kind]
+    if presentation_type is None:
+        raise SidecarStructureError(
+            f"{where} carries presentation_id, but records__{kind} has no"
+            " presentation_id column"
+        )
+    presentation_id = raw["presentation_id"]
+    if is_integer_type(presentation_type):
+        if not _is_plain_int(presentation_id):
+            raise SidecarStructureError(
+                f"{where} presentation_id is not an integer"
+                f" (records__{kind}.presentation_id is {presentation_type})"
+            )
+    elif not isinstance(presentation_id, str):
+        raise SidecarStructureError(
+            f"{where} presentation_id is not a string"
+            f" (records__{kind}.presentation_id is {presentation_type})"
+        )
+    return OrphanKey(kind, record_id, record_index, cast("str | int", presentation_id))
+
+
+def _parse_orphan_keys(
+    entry: Mapping[str, object],
+    presentation_types: Mapping[str, str | None],
+    where: str,
+) -> tuple[OrphanKey, ...] | None:
+    """Parse one forge_corruption entry's optional `orphan_keys` member.
+
+    Args:
+        entry: The entry object.
+        presentation_types: As `_parse_orphan_key`.
+        where: The entry, for the message.
+
+    Returns:
+        The keys in list order; None when the entry carries no member.
+
+    Raises:
+        SidecarStructureError: The member is not a list, or an element
+            refuses (`_parse_orphan_key`).
+    """
+    if "orphan_keys" not in entry:
+        return None
+    raw = entry["orphan_keys"]
+    if not isinstance(raw, list):
+        raise SidecarStructureError(f"{where} member 'orphan_keys' is not a list")
+    return tuple(
+        _parse_orphan_key(item, presentation_types, f"{where} orphan_keys[{position}]")
+        for position, item in enumerate(raw)
+    )
+
+
+def _check_orphan_conflicts(marks: tuple[CorruptionMark, ...]) -> None:
+    """Refuse two orphan keys, in one entry or in two, recording one
+    (kind, record_id) with different keys; an identical repeat is accepted.
+
+    Args:
+        marks: The parsed marks, oldest first.
+
+    Raises:
+        SidecarStructureError: Naming the entry index of the later key.
+    """
+    seen: dict[tuple[str, str], OrphanKey] = {}
+    for index, mark in enumerate(marks):
+        for key in mark.orphan_keys or ():
+            earlier = seen.setdefault((key.kind, key.record_id), key)
+            if earlier != key:
+                raise SidecarStructureError(
+                    f"forge_corruption entry {index} orphan_keys records kind"
+                    f" '{key.kind}' id '{key.record_id}' with keys"
+                    f" (record_index {key.record_index}, presentation_id"
+                    f" {key.presentation_id!r}), conflicting with an earlier"
+                    f" record of (record_index {earlier.record_index},"
+                    f" presentation_id {earlier.presentation_id!r})"
+                )
 
 
 def _parse_forge_corruption(
     sidecar_raw: Mapping[str, object],
+    presentation_types: Mapping[str, str | None],
 ) -> tuple[CorruptionMark, ...]:
-    """Parse the forge_corruption member: a list of {code_version, config_fingerprint}.
+    """Parse the forge_corruption member, `orphan_keys` included.
 
     Args:
         sidecar_raw: The whole parsed base.json mapping.
+        presentation_types: Every records kind the sidecar declares, mapped to
+            its records table's `presentation_id` column type, or None when the
+            table carries no `presentation_id`.
 
     Returns:
-        The marks in list order (oldest first); empty when the member is absent.
-        An entry's members other than the two are ignored.
+        The marks in list order (oldest first); empty when the member is
+        absent. An entry's members other than code_version, config_fingerprint
+        and orphan_keys are ignored.
 
     Raises:
-        SidecarStructureError: The member is present but is not a list, an entry
-            is not an object, or an entry's code_version or config_fingerprint
-            is missing or not a string.
+        SidecarStructureError: The member is not a list; an entry is not an
+            object or lacks a string code_version / config_fingerprint; an
+            entry's orphan_keys is present but not a list; an orphan key is not
+            an object, carries a member other than kind, record_id,
+            record_index and presentation_id, lacks kind / record_id (strings)
+            or record_index (an int, never a bool), names a kind not in
+            `presentation_types`, carries presentation_id for a kind whose type
+            is None, or carries a presentation_id that is not an int (never a
+            bool) for an integer type or not a str otherwise; or two orphan
+            keys, in one entry or in two, record one (kind, record_id) with
+            different keys (identical repeats are accepted). Each message
+            names the entry index.
     """
     if "forge_corruption" not in sidecar_raw:
         return ()
@@ -964,9 +1125,12 @@ def _parse_forge_corruption(
             CorruptionMark(
                 code_version=_floor_str(entry, "code_version", where),
                 config_fingerprint=_floor_str(entry, "config_fingerprint", where),
+                orphan_keys=_parse_orphan_keys(entry, presentation_types, where),
             )
         )
-    return tuple(marks)
+    parsed = tuple(marks)
+    _check_orphan_conflicts(parsed)
+    return parsed
 
 
 @dataclass(frozen=True)
@@ -1253,14 +1417,26 @@ def _parse_key_claim(kind: str, raw_entry: object) -> KeyClaim:
     )
 
 
+def _presentation_types(tables: tuple[TableSpec, ...]) -> dict[str, str | None]:
+    """Every records kind mapped to its records table's `presentation_id`
+    column type, or None when the table carries no `presentation_id`."""
+    types: dict[str, str | None] = {}
+    for table in tables:
+        if table.category != "records" or table.record_kind is None:
+            continue
+        types[table.record_kind] = next(
+            (col.type for col in table.columns if col.name == "presentation_id"),
+            None,
+        )
+    return types
+
+
 def _presentation_id_kinds(tables: tuple[TableSpec, ...]) -> frozenset[str]:
     """The kinds whose `records__<kind>` table carries a `presentation_id` column."""
     return frozenset(
-        table.record_kind
-        for table in tables
-        if table.category == "records"
-        and table.record_kind is not None
-        and any(col.name == "presentation_id" for col in table.columns)
+        kind
+        for kind, presentation_type in _presentation_types(tables).items()
+        if presentation_type is not None
     )
 
 
@@ -1491,15 +1667,31 @@ class Sidecar:
         `corrupt`'s source gate and every export whose config names only present
         columns never parse it, as the contract asks of a reader meeting an
         unknown top-level member. The truncated tape's sidecar shares `raw`, so a
-        windowed compile sees the same marks. An entry's members other than the
-        two are ignored.
+        windowed compile sees the same marks. An entry's members other than
+        code_version, config_fingerprint and orphan_keys are ignored.
 
         Raises:
-            SidecarStructureError: The member is present but is not a list of
-                objects each carrying a string code_version and a string
-                config_fingerprint.
+            SidecarStructureError: as `_parse_forge_corruption` (a malformed
+                entry or orphan key, or a conflicting orphan key).
         """
-        return _parse_forge_corruption(self._raw)
+        return _parse_forge_corruption(self._raw, _presentation_types(self._tables))
+
+    @property
+    def orphan_keys(self) -> Mapping[tuple[str, str], OrphanKey]:
+        """Every orphan key the bundle's corrupt runs recorded, by
+        (kind, record_id): the union over every forge_corruption entry's
+        orphan_keys. Empty on an unmarked bundle, on a marked bundle whose runs
+        orphaned nothing, and for entries without the member. Parsed on each
+        access, as forge_corruption.
+
+        Raises:
+            SidecarStructureError: as `_parse_forge_corruption`.
+        """
+        return {
+            (key.kind, key.record_id): key
+            for mark in self.forge_corruption
+            for key in mark.orphan_keys or ()
+        }
 
     @property
     def raw(self) -> Mapping[str, object]:

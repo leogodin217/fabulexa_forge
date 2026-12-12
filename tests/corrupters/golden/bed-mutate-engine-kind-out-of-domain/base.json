@@ -65,7 +65,8 @@
   "forge_corruption": [
     {
       "code_version": "0.0.1",
-      "config_fingerprint": "3e25bb8400c84883615656346f3c5760b111bde18b5f2ab3012da9c23332500a"
+      "config_fingerprint": "3e25bb8400c84883615656346f3c5760b111bde18b5f2ab3012da9c23332500a",
+      "orphan_keys": []
     }
   ],
   "lifecycles": {},

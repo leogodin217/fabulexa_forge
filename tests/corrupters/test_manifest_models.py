@@ -18,10 +18,14 @@ from fabulexa_forge.corrupters.manifest import (
     DefectSource,
     ImpactCode,
     ManifestDefect,
+    OrphanKeyModel,
     RowRef,
     normalize_impact,
 )
-from fabulexa_forge.corrupters.manifest_build import build_defect_manifest
+from fabulexa_forge.corrupters.manifest_build import (
+    build_defect_manifest,
+    write_defect_manifest,
+)
 
 _SCHEMA_PATH = (
     Path(__file__).resolve().parents[2]
@@ -342,19 +346,71 @@ def test_manifest_multi_code_impact_adds_one_per_code() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_built_manifest_is_version_two() -> None:
-    """Claim 30: build_defect_manifest stamps defect_manifest_version 2."""
-    manifest = build_defect_manifest(
+def _build_manifest(records: list[DefectRecord]) -> DefectManifest:
+    return build_defect_manifest(
         source=DefectSource(
             sidecar_sha256="a" * 64, base_format_version=SUPPORTED_BASE_FORMAT_VERSION
         ),
         config_fingerprint="b" * 64,
         code_version="0.0.1",
-        records=[DefectRecord.model_validate(_defect_record_kwargs())],
+        records=records,
         tables={"records__patient": "records"},
     )
-    assert DEFECT_MANIFEST_VERSION == 2
-    assert manifest.defect_manifest_version == 2
+
+
+def test_built_manifest_is_version_three() -> None:
+    """Claim 7: build_defect_manifest stamps defect_manifest_version 3, the
+    version that carries `orphan_key`."""
+    manifest = _build_manifest([DefectRecord.model_validate(_defect_record_kwargs())])
+    assert DEFECT_MANIFEST_VERSION == 3
+    assert manifest.defect_manifest_version == 3
+
+
+@pytest.mark.parametrize(
+    "presentation_id", [None, 1002, "CR-02"], ids=["absent", "int", "str"]
+)
+def test_orphan_key_model_round_trips(presentation_id: str | int | None) -> None:
+    """An OrphanKeyModel round-trips through its JSON dump with an int, a str
+    and no presentation_id; None is omitted from the dump, an int stays an
+    int and a str a str."""
+    key = OrphanKeyModel(
+        kind="customer",
+        record_id="k02",
+        record_index=1,
+        presentation_id=presentation_id,
+    )
+    dumped = key.model_dump(mode="json", exclude_none=True)
+
+    assert ("presentation_id" in dumped) is (presentation_id is not None)
+    read_back = OrphanKeyModel.model_validate(json.loads(json.dumps(dumped)))
+    assert read_back == key
+    assert type(read_back.presentation_id) is type(presentation_id)
+
+
+def test_written_manifest_omits_absent_orphan_keys(tmp_path: Path) -> None:
+    """A written manifest carries `orphan_key` only on the defect that has one
+    (its None presentation_id omitted too) and no `null` anywhere; reading it
+    back gives None on the other defect and the key on the first."""
+    key = OrphanKeyModel(kind="patient", record_id="r1", record_index=0)
+    keyed = DefectRecord.model_validate(
+        _defect_record_kwargs(rule="keyed", orphan_key=key)
+    )
+    plain = DefectRecord.model_validate(_defect_record_kwargs(rule="plain"))
+
+    path = write_defect_manifest(_build_manifest([keyed, plain]), tmp_path)
+
+    text = path.read_text(encoding="utf-8")
+    assert "null" not in text
+    written = {defect["rule"]: defect for defect in json.loads(text)["defects"]}
+    assert written["keyed"]["orphan_key"] == {
+        "kind": "patient",
+        "record_id": "r1",
+        "record_index": 0,
+    }
+    assert "orphan_key" not in written["plain"]
+    read_back = DefectManifest.model_validate_json(text)
+    by_rule = {defect.rule: defect.orphan_key for defect in read_back.defects}
+    assert by_rule == {"keyed": key, "plain": None}
 
 
 def test_schema_drift_guard() -> None:
@@ -381,3 +437,18 @@ def test_schema_drift_guard() -> None:
         "defect_manifest.schema.json is stale; regenerate it (see this test's "
         "docstring)"
     )
+
+
+def test_schema_names_orphan_key_as_optional() -> None:
+    """The checked-in schema names `orphan_key` on a manifest defect and does
+    not require it; an orphan key requires its three keys, not
+    presentation_id."""
+    schema = json.loads(_SCHEMA_PATH.read_text(encoding="utf-8"))
+    defect = schema["$defs"]["ManifestDefect"]
+    assert "orphan_key" in defect["properties"]
+    assert "orphan_key" not in defect["required"]
+    assert schema["$defs"]["OrphanKeyModel"]["required"] == [
+        "kind",
+        "record_id",
+        "record_index",
+    ]

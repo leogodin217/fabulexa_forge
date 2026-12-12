@@ -72,7 +72,9 @@ def _taken_ids(
     working `records__<K>` ids, `history.record_id` values for K, non-NULL
     `member__<f>__id` cells whose partner kind cell is K, non-NULL cells of
     every records `prop__` column whose `references` target is K, the
-    sidecar's pinned ids for K, and K's working tombstones.
+    sidecar's pinned ids for K, every id the sidecar's `orphan_keys` records
+    for K (an earlier run's orphan), and K's working tombstones (the ids
+    `state.deleted_records[K]` holds).
 
     Args:
         state: The working set, as of this operation's start.
@@ -100,8 +102,13 @@ def _taken_ids(
             if col.name.startswith("prop__") and col.references == kind:
                 taken |= column_values_among(state, working_table, col.name, candidates)
     pinned = set(sidecar.pinned_ids().get(kind, {}).values())
-    tombstones = state.deleted_record_ids.get(kind, set())
-    taken.update(id_ for id_ in candidates if id_ in pinned or id_ in tombstones)
+    orphan_keys = sidecar.orphan_keys
+    tombstones = state.deleted_records.get(kind, {})
+    taken.update(
+        id_
+        for id_ in candidates
+        if id_ in pinned or (kind, id_) in orphan_keys or id_ in tombstones
+    )
     return taken
 
 
