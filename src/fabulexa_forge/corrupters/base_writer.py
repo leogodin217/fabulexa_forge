@@ -28,7 +28,7 @@ if TYPE_CHECKING:
     import pyarrow
 
     from fabulexa_forge.corrupters.state import CorruptState, WorkingTable
-    from fabulexa_forge.reader import CorruptionMark
+    from fabulexa_forge.reader import CorruptionMark, OrphanKey
 
 _HistorySeriesCounts = dict[str, dict[str, dict[str, int]]]
 """A census `history_series` sub-block: {kind: {property: {"rows", "records"}}}."""
@@ -315,6 +315,33 @@ def _build_table_entry(
     return entry
 
 
+def _render_orphan_key(key: "OrphanKey") -> dict[str, object]:
+    """One orphan key as its `orphan_keys` object: kind, record_id and
+    record_index, plus presentation_id when not None."""
+    rendered: dict[str, object] = {
+        "kind": key.kind,
+        "record_id": key.record_id,
+        "record_index": key.record_index,
+    }
+    if key.presentation_id is not None:
+        rendered["presentation_id"] = key.presentation_id
+    return rendered
+
+
+def _render_mark(mark: "CorruptionMark") -> dict[str, object]:
+    """One mark as its `forge_corruption` entry: code_version and
+    config_fingerprint, plus `orphan_keys` (in tuple order) when the mark's
+    keys are not None -- so a carried entry without the member stays without
+    it, and `()` renders as `[]`."""
+    entry: dict[str, object] = {
+        "code_version": mark.code_version,
+        "config_fingerprint": mark.config_fingerprint,
+    }
+    if mark.orphan_keys is not None:
+        entry["orphan_keys"] = [_render_orphan_key(key) for key in mark.orphan_keys]
+    return entry
+
+
 def write_base_emit(
     state: "CorruptState",
     source_sidecar_raw: "Mapping[str, object]",
@@ -339,20 +366,21 @@ def write_base_emit(
     name, so they follow a rename and drop with a drop) -- never re-looked-up from
     the source sidecar by name. Two further top-level members are not copied
     from the source: `forge_corruption`, `marks` rendered as a list of
-    {code_version, config_fingerprint} objects in tuple order; and `row_census`,
-    recomputed from the database just written when `census_branch` is not None
-    ({census_branch: {"table_rows": {table: rows} for every written table,
+    {code_version, config_fingerprint} objects in tuple order, each plus its
+    `orphan_keys` list when the mark's keys are not None (`_render_mark`); and
+    `row_census`, recomputed from the database just written when `census_branch` is
+    not None ({census_branch: {"table_rows": {table: rows} for every written table,
     "history_series": {kind: {property: {"rows", "records"}}} over the written
     history's rows and distinct record_ids per (kind, property), series with zero
     rows absent}}, keys sorted at every level) and absent when it is None. Every
     other top-level sidecar field -- including `enum_domains` and the `types`
     registry -- is copied verbatim from `source_sidecar_raw`. Regenerating the
-    sidecar from the
-    written catalog makes C2 hold by construction; untouched structural columns make
-    C3/C4/C5 hold; the copied `branches` makes C8 hold. On any failure after output
-    files start being written, the partial `run.duckdb` / `base.json` are removed
-    (best-effort) before the error propagates, so a retry into the same `out_dir` is
-    not blocked by the engine's refuses-to-overwrite guard.
+    sidecar from the written catalog makes C2 hold by construction; untouched
+    structural columns make C3/C4/C5 hold; the copied `branches` makes C8 hold. On
+    any failure after output files start being written, the partial `run.duckdb` /
+    `base.json` are removed (best-effort) before the error propagates, so a retry
+    into the same `out_dir` is not blocked by the engine's refuses-to-overwrite
+    guard.
 
     Args:
         state: The final working set after all operations.
@@ -386,13 +414,7 @@ def write_base_emit(
         ]
         sidecar = dict(source_sidecar_raw)
         sidecar["tables"] = tables_entries
-        sidecar["forge_corruption"] = [
-            {
-                "code_version": mark.code_version,
-                "config_fingerprint": mark.config_fingerprint,
-            }
-            for mark in marks
-        ]
+        sidecar["forge_corruption"] = [_render_mark(mark) for mark in marks]
         sidecar.pop("row_census", None)
         if row_census is not None:
             sidecar["row_census"] = row_census

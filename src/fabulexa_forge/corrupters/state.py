@@ -18,13 +18,13 @@ from fabulexa_forge.errors import CorruptError
 from fabulexa_forge.reader import connect_configured
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Iterator, Mapping
 
     import duckdb
     import pyarrow
 
     from fabulexa_forge.corrupters.manifest import DefectRecord
-    from fabulexa_forge.reader.sidecar import TableSpec
+    from fabulexa_forge.reader.sidecar import OrphanKey, TableSpec
 
 
 @dataclass
@@ -128,6 +128,25 @@ class CorruptState:
     def close(self) -> None:
         """Close the working connection. Idempotent."""
         self.connection.close()
+
+    def floor_record_index_marks(
+        self, orphan_keys: "Mapping[tuple[str, str], OrphanKey]"
+    ) -> None:
+        """Raise each `records__<K>` table's record_index high-water mark to at
+        least the largest record_index any given orphan of kind K recorded, so
+        no phantom takes an earlier orphan's index (design doc
+        `defects-visible-in-every-mode.md` § Chained runs). A kind with no
+        captured mark (no records table, or no record_index column) is
+        skipped. Never lowers a mark.
+
+        Args:
+            orphan_keys: The source sidecar's `orphan_keys`.
+        """
+        for key in orphan_keys.values():
+            table_name = f"records__{key.kind}"
+            mark = self._record_index_marks.get(table_name)
+            if mark is not None:
+                self._record_index_marks[table_name] = max(mark, key.record_index)
 
     def mint_record_index(self, table_name: str) -> int:
         """Mint the next fresh `record_index` for `table_name`, advancing its

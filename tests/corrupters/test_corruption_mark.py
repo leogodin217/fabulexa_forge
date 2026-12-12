@@ -84,7 +84,7 @@ def _mark_of(defects_json: Path) -> CorruptionMark:
     fingerprint = defects["config_fingerprint"]
     assert isinstance(code_version, str)
     assert isinstance(fingerprint, str)
-    return CorruptionMark(code_version, fingerprint)
+    return CorruptionMark(code_version, fingerprint, None)
 
 
 def _marks_of(emit_dir: Path) -> tuple[CorruptionMark, ...]:
@@ -116,6 +116,43 @@ def test_corrupting_a_marked_bundle_appends(tmp_path: Path) -> None:
         _mark_of(twice / "defects.json"),
     )
     assert _marks_of(twice)[0] != _marks_of(twice)[1]
+
+
+_CARRIED_ENTRY: dict[str, object] = {
+    "code_version": "0.0.9",
+    "config_fingerprint": "c" * 64,
+    "orphan_keys": [
+        {"kind": "doctor", "record_id": "d_gone", "record_index": 41},
+        {"kind": "patient", "record_id": "p_gone", "record_index": 7},
+    ],
+}
+"""A hand-made earlier run's entry recording two orphans of the bed world."""
+
+
+@pytest.mark.parametrize(
+    "entry",
+    [
+        _CARRIED_ENTRY,
+        {**_CARRIED_ENTRY, "orphan_keys": []},
+        {"code_version": "0.0.9", "config_fingerprint": "c" * 64},
+    ],
+    ids=["with-keys", "empty", "without-member"],
+)
+def test_chained_run_carries_the_earlier_entry_unchanged(
+    tmp_path: Path, entry: dict[str, object]
+) -> None:
+    """A corrupt run over a marked source writes the source's entry first,
+    exactly as it was written: its orphan_keys carried, `[]` kept, and an
+    absent member kept absent."""
+    source = _bed_world(tmp_path)
+    _rewrite_sidecar(source, "forge_corruption", [entry])
+    out_dir = tmp_path / "out"
+    _corrupt(source, _TYPO_CONFIG, out_dir)
+
+    written = _load(out_dir / "base.json")["forge_corruption"]
+    assert isinstance(written, list)
+    assert len(written) == 2
+    assert written[0] == entry
 
 
 @pytest.mark.parametrize(

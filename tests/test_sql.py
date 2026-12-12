@@ -34,6 +34,8 @@ from fabulexa_forge._sql import (
     date_parse_denoted_type,
     date_parse_expr,
     forge_json_precision,
+    is_integer_type,
+    is_signed_integer_type,
     quote_identifier,
     register_render_functions,
     render_date_parse_expr,
@@ -953,3 +955,28 @@ def test_register_render_functions_twice_on_one_database(tmp_path: Path) -> None
         second.close()
         first.close()
     assert rows == ([('{"amount": 1.01}',)], [('{"amount": 1.01}',)])
+
+
+# ---------------------------------------------------------------------------
+# is_integer_type / is_signed_integer_type
+# ---------------------------------------------------------------------------
+
+_SIGNED_FAMILIES = ("TINYINT", "SMALLINT", "INTEGER", "BIGINT", "HUGEINT")
+_UNSIGNED_FAMILIES = ("UTINYINT", "USMALLINT", "UINTEGER", "UBIGINT", "UHUGEINT")
+_NON_INTEGER_TYPES = ("VARCHAR", "DOUBLE", "UUID")
+
+
+@pytest.mark.parametrize(
+    ("sql_type", "integer", "signed"),
+    [
+        *((family, True, True) for family in _SIGNED_FAMILIES),
+        *((family, True, False) for family in _UNSIGNED_FAMILIES),
+        *((other, False, False) for other in _NON_INTEGER_TYPES),
+    ],
+)
+def test_integer_type_predicates(sql_type: str, integer: bool, signed: bool) -> None:
+    """Every integer family is an integer type; only the five signed families
+    are signed (an unsigned type cannot hold a dangle's negative mint);
+    VARCHAR, DOUBLE and UUID are neither."""
+    assert is_integer_type(sql_type) is integer
+    assert is_signed_integer_type(sql_type) is signed
