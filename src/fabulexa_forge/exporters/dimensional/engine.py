@@ -73,7 +73,7 @@ from fabulexa_forge.exporters.dimensional.validation import (
     resolve_table,
 )
 from fabulexa_forge.exporters.dimensional.windowing import (
-    check_window_key_unique,
+    resolve_upsert_delivery,
     window_delivery_class,
 )
 from fabulexa_forge.exporters.election import (
@@ -267,7 +267,10 @@ def build_query_specs(
     `ReservedTableName` are always-on rules run by `resolve_table` inside
     every full-export compile — every horizon and the one-shot path alike —
     not windowed-only gates; before returning, the WindowKeyDuplicate guard
-    runs over every compiled 'upsert' table's end-horizon relation. Each
+    (`windowing.resolve_upsert_delivery`) runs over every compiled 'upsert'
+    table's end-horizon relation — on a marked bundle a repeated key
+    delivers that table's window as 'snapshot' with a `window-key-duplicate`
+    notice instead of refusing. Each
     horizon compile is the full-export compile over the same config and the
     same sidecar, so its plan notices are the end horizon's: they reach the
     sink once, from the end horizon; the start horizon's are asserted a
@@ -332,8 +335,9 @@ def build_query_specs(
         ExportError: An always-on business rule fails (including
             `KeyColumnsStable` and `ReservedTableName`, run by
             `resolve_table` for every horizon and the one-shot path
-            alike); or, under a window, WindowKeyDuplicate
-            (`windowing.py`). No other windowed-only refusal exists.
+            alike); or, under a window on an unmarked bundle,
+            WindowKeyDuplicate (`windowing.py`). No other windowed-only
+            refusal exists.
         ValueError: window is set and base_relations is not None.
         ElectedKeyDuplicate: A corrupted elected key fails the uniqueness
             guard on some fk relation.
@@ -587,13 +591,15 @@ def _build_windowed_query_specs(
 
     Returns:
         One QuerySpec per compiled table, declaration order; 'snapshot'
-        tables carry the end-horizon query with write_mode 'replace', every
+        tables — and an 'upsert' table whose end-horizon key repeats on a
+        marked bundle (`resolve_upsert_delivery`, one `window-key-duplicate`
+        notice) — carry the end-horizon query with write_mode 'replace', every
         other the `end EXCEPT ALL start` delta with write_mode 'append' /
-        'upsert' (+ `upsert_key`), guarded by WindowKeyDuplicate.
+        'upsert' (+ `upsert_key`).
 
     Raises:
-        ExportError: WindowKeyDuplicate on a compiled 'upsert' table; any
-            refusal the horizon compiles raise.
+        ExportError: WindowKeyDuplicate on a compiled 'upsert' table of an
+            unmarked bundle; any refusal the horizon compiles raise.
     """
     sidecar = emit.sidecar
     # Classification's own refusals of an invalid configured declaration come
@@ -639,13 +645,15 @@ def _build_windowed_query_specs(
     specs: list[QuerySpec] = []
     for (resolution, end_spec), delivery in zip(end_compiled, classes, strict=True):
         table_decl = resolution.table_decl
+        if delivery == "upsert":
+            delivery = resolve_upsert_delivery(
+                emit, table_decl, end_spec.sql, window, notice_sink
+            )
         if delivery == "snapshot":
             specs.append(replace(end_spec, write_mode="replace"))
             continue
         assert start_specs is not None
         start_spec = start_specs[end_spec.table_name]
-        if delivery == "upsert":
-            check_window_key_unique(emit, table_decl, end_spec.sql)
         specs.append(
             replace(
                 end_spec,

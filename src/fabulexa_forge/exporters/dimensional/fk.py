@@ -41,6 +41,7 @@ if TYPE_CHECKING:
     from fabulexa_forge.reader.sidecar import Sidecar, TableSpec
 
 from fabulexa_forge._sql import render_predicate_condition
+from fabulexa_forge.derivations.membership_events import JOIN_INDEX_COLUMN
 from fabulexa_forge.derivations.reference_resolution import (
     build_membership_edge_sql,
     build_reference_path_sql,
@@ -48,6 +49,7 @@ from fabulexa_forge.derivations.reference_resolution import (
     resolve_path_hint,
     resolve_reference_path,
 )
+from fabulexa_forge.derivations.row_state_events import ROW_ORDINAL_COLUMN
 from fabulexa_forge.errors import ExportError
 from fabulexa_forge.exporters.dimensional.populations import (
     absent_columns,
@@ -60,6 +62,60 @@ from fabulexa_forge.exporters.slice_only import (
     slice_only_refusal_message,
 )
 from fabulexa_forge.reader.errors import TableNotFoundError
+
+# ---------------------------------------------------------------------------
+# Reference-path wiring (shared by the reference FK, the point-in-time member
+# path and lookup)
+# ---------------------------------------------------------------------------
+
+
+def reference_path_join(
+    sidecar: "Sidecar",
+    fork_path: str,
+    anchor_kind: str,
+    hops: "Sequence[ReferenceHop]",
+    terminal_projection: str,
+    source_grain: str,
+    anchor_alias: str,
+    deriv_alias: str,
+) -> str:
+    """LEFT JOIN the reference-path relation onto the grain row.
+
+    On a records grain the relation is one row per anchor records row
+    (`per_anchor_row`), joined on `(record_id, row_ordinal)`, so each copy of
+    a repeated record reads its own reference cells and adds no row; on any
+    other grain it is one row per record_id, joined on `record_id`.
+
+    Args:
+        sidecar: The open emit's sidecar.
+        fork_path: The sole branch.
+        anchor_kind: The grain's record kind.
+        hops: The resolved hops; empty for the zero-hop case.
+        terminal_projection: 'record_id' (fk) or 'prop__<property>' (lookup).
+        source_grain: The grain type; 'records' joins per records row.
+        anchor_alias: SQL alias for the grain's base table (e.g. "_grain").
+        deriv_alias: A unique alias for the relation; its `resolved` column is
+            the caller's value.
+
+    Returns:
+        The LEFT JOIN clause.
+
+    Raises:
+        ExportError: As `build_reference_path_sql`.
+    """
+    per_anchor_row = source_grain == "records"
+    deriv_sql = build_reference_path_sql(
+        sidecar,
+        fork_path,
+        anchor_kind,
+        hops,
+        terminal_projection,
+        per_anchor_row=per_anchor_row,
+    )
+    keys = ("record_id", ROW_ORDINAL_COLUMN) if per_anchor_row else ("record_id",)
+    on = " AND ".join(f'"{deriv_alias}"."{k}" = "{anchor_alias}"."{k}"' for k in keys)
+    return f'LEFT JOIN ({deriv_sql}) AS "{deriv_alias}" ON {on}'
+
 
 # ---------------------------------------------------------------------------
 # FK surface dispatch (shared by all four builders)
@@ -213,18 +269,18 @@ def build_reference_fk_expr(
 ) -> tuple[str, list[str]]:
     """Build the SELECT expression + JOIN clauses for a via:reference FK column.
 
-    Composes the reference-path derivation: resolves the hop chain, calls
-    build_reference_path_sql to produce a subquery resolving to record_id,
-    and LEFT JOINs it on record_id. Fan-out-free: the derivation guarantees
-    at most one resolved per anchor record_id. The resolved record_id is
+    Composes the reference-path derivation: resolves the hop chain and LEFT
+    JOINs the relation resolving to record_id (`reference_path_join`: per
+    records row on a records grain, per record_id elsewhere). Fan-out-free:
+    the relation is one row per grain anchor row. The resolved record_id is
     narrowed to the destination's population (`_narrow_to_population`), then
     projected through `_dispatch_fk_surface` — verbatim under `record_id`, or
     LEFT JOINed against the target kind's identity relation under
     `record_index` / `presentation_id`.
 
     For any non-records grain (history_point, history_interval, membership) the
-    reference chain starts from records__<anchor_kind> joined on record_id; only
-    a records grain carries the anchor's prop__ columns on the grain row. Rows
+    reference chain starts from records__<anchor_kind> read one row per
+    record_id; only a records grain carries the anchor's own records row. Rows
     whose record_id has no matching records row emit NULL — the documented
     non-records-grain FK limitation. Every emitted JOIN alias is namespaced by
     the output column name, so multiple FK columns on one table never collide.
@@ -264,13 +320,17 @@ def build_reference_fk_expr(
     alias_ns = f"_fk_{col_decl.name}"
     fork_path = get_fork_path_from_sidecar(sidecar)
 
-    deriv_sql = build_reference_path_sql(
-        fork_path=fork_path,
-        anchor_kind=anchor_kind,
-        hops=hops,
-        terminal_projection="record_id",
-    )
     deriv_alias = f"{alias_ns}_rp"
+    path_join = reference_path_join(
+        sidecar,
+        fork_path,
+        anchor_kind,
+        hops,
+        "record_id",
+        source_grain,
+        anchor_alias,
+        deriv_alias,
+    )
 
     narrowed, narrow_joins = _narrow_to_population(
         f'"{deriv_alias}"."resolved"',
@@ -279,11 +339,7 @@ def build_reference_fk_expr(
         destination,
         f"{alias_ns}_pop",
     )
-    join_clauses = [
-        f'LEFT JOIN ({deriv_sql}) AS "{deriv_alias}"'
-        f' ON "{deriv_alias}"."record_id" = "{anchor_alias}"."record_id"',
-        *narrow_joins,
-    ]
+    join_clauses = [path_join, *narrow_joins]
     select_expr, extra_join = _dispatch_fk_surface(
         narrowed,
         sidecar,
@@ -647,7 +703,7 @@ def build_membership_fk_expr_on_records(
     )
     if matches_no_row:
         deriv_sql = matching_no_row_sql(deriv_sql)
-    mem_alias = f"_fk_{col_decl.name}_mem"
+    mem_alias = _membership_edge_alias(col_decl.name)
 
     narrowed, narrow_joins = _narrow_to_population(
         f'"{mem_alias}"."resolved"',
@@ -673,6 +729,36 @@ def build_membership_fk_expr_on_records(
     if extra_join is not None:
         join_clauses.append(extra_join)
     return select_expr, join_clauses
+
+
+def _membership_edge_alias(column_name: str) -> str:
+    """The membership-edge join alias of the via:membership FK `column_name`."""
+    return f"_fk_{column_name}_mem"
+
+
+def membership_edge_order_keys(table_decl: "TableDecl") -> list[str]:
+    """The fan-out order keys of a records grain: each edge's `join_index`.
+
+    A via:membership FK without `as_of` on a records grain LEFT JOINs the
+    membership edge (`build_membership_fk_expr_on_records`), one row per
+    `(owner, join_index)`, so an owner holding several rows fans the grain
+    row out. Ordering by each edge's `join_index`, in column order, reads
+    the fan-out in the membership's join order and makes the grain order
+    total: within one `(record_id, row_ordinal)` every combination of edge
+    rows is distinct on these keys.
+
+    Args:
+        table_decl: The records-grain output table declaration.
+
+    Returns:
+        The qualified `join_index` of every fanning edge, in column order;
+        empty when no column fans out.
+    """
+    return [
+        f'"{_membership_edge_alias(c.name)}"."{JOIN_INDEX_COLUMN}"'
+        for c in table_decl.columns
+        if c.fk is not None and c.fk.via == "membership" and c.fk.as_of is None
+    ]
 
 
 def build_membership_fk_expr_on_membership(
@@ -755,6 +841,7 @@ def build_membership_fk_expr_on_membership(
 def build_point_in_time_membership_fk_expr(
     col_decl: "ColumnDecl",
     table_decl: "TableDecl",
+    source_grain: str,
     anchor_kind: str,
     destination: "TableDecl",
     sidecar: "Sidecar",
@@ -779,6 +866,8 @@ def build_point_in_time_membership_fk_expr(
     Args:
         col_decl: The FK column declaration (fk.via=='membership', fk.as_of set).
         table_decl: The output table declaration (for error messages).
+        source_grain: The grain type; the member path joins per records row on
+            a records grain (`reference_path_join`).
         anchor_kind: The anchor grain's record kind.
         destination: The fk's destination dim declaration (its source kind is
             the OWNER kind in the membership).
@@ -824,16 +913,18 @@ def build_point_in_time_membership_fk_expr(
     hops = resolve_path_hint(fk.member_path, anchor_kind, None, sidecar, context_label)
     member_kind = hops[-1].target_kind if hops else anchor_kind
     fork_path = get_fork_path_from_sidecar(sidecar)
-    member_path_sql = build_reference_path_sql(
-        fork_path=fork_path,
-        anchor_kind=anchor_kind,
-        hops=hops,
-        terminal_projection="record_id",
-    )
     member_alias = f"_fk_{col_decl.name}_mp"
     join_clauses = [
-        f'LEFT JOIN ({member_path_sql}) AS "{member_alias}"'
-        f' ON "{member_alias}"."record_id" = "_grain"."record_id"'
+        reference_path_join(
+            sidecar,
+            fork_path,
+            anchor_kind,
+            hops,
+            "record_id",
+            source_grain,
+            "_grain",
+            member_alias,
+        )
     ]
     member_id_expr = f'"{member_alias}"."resolved"'
 
@@ -963,6 +1054,7 @@ def build_fk_expr(
         return build_point_in_time_membership_fk_expr(
             col_decl=col_decl,
             table_decl=table_decl,
+            source_grain=source_grain,
             anchor_kind=anchor_kind,
             destination=destination,
             sidecar=sidecar,

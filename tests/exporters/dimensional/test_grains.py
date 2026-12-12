@@ -645,7 +645,8 @@ def test_build_query_specs_deterministic_sql(spanning_dir: Path) -> None:
 
 def test_query_spec_order_by_record_id_then_join_index(spanning_dir: Path) -> None:
     """Claim 27: a membership grain's QuerySpec orders by record_id, then
-    join_index; no `elem__` column participates in the order."""
+    join_index; the remaining columns follow in sidecar order only as tie
+    breakers, so no `elem__` column reorders distinct join_index rows."""
     sql = _compile(
         spanning_dir,
         _holders_fact(
@@ -658,7 +659,17 @@ def test_query_spec_order_by_record_id_then_join_index(spanning_dir: Path) -> No
         ),
     )
     order_clause = sql[sql.rfind("ORDER BY") :]
-    assert order_clause == 'ORDER BY "_grain"."record_id", "_grain"."join_index"'
+    tie_breakers = (
+        "fork_path",
+        "joined_sim_time",
+        "left_sim_time",
+        "member__holder__kind",
+        "member__holder__id",
+        "elem__claim",
+    )
+    assert order_clause == 'ORDER BY "_grain"."record_id", "_grain"."join_index"' + (
+        "".join(f', "_grain"."{name}" ASC NULLS FIRST' for name in tie_breakers)
+    )
 
 
 def test_history_interval_multi_interval_order_by_record_id_then_version_start(

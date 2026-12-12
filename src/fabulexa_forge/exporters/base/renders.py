@@ -485,7 +485,11 @@ def _seriesless_fill_exprs(
     the tape's end, or a drip window reaching it) — such a column reads its
     records cell, the value as of the emit's `slice_at`, when `history`
     carries no row of its `(kind, property)` series; at an earlier horizon it
-    stays NULL. The unmarked path is untouched: the marker is read only once
+    stays NULL. The cell is read one value per record, the least non-NULL in
+    VARCHAR order over the record's rows (the tie rule), so a duplicated
+    record never answers the lookup with two rows; DuckDB evaluates it
+    whatever the `EXISTS` guard decides. The unmarked path is untouched: the
+    marker is read only once
     some selected tracked column is not already known — from the sidecar's
     advisory `row_census`, when present — to have a series, and the series'
     absence is checked in SQL only on a marked bundle, so no unmarked export
@@ -521,7 +525,7 @@ def _seriesless_fill_exprs(
             f' WHERE "fork_path" = {fp_lit} AND "kind" = {_sql_literal(spec.kind)}'
             f' AND "property" = {_sql_literal(prop)})'
             f' THEN "_base"."{identity}"'
-            f' ELSE (SELECT CAST("_cell"."{identity}" AS VARCHAR)'
+            f' ELSE (SELECT min(CAST("_cell"."{identity}" AS VARCHAR))'
             f' FROM "{table}" AS "_cell" WHERE "_cell"."fork_path" = {fp_lit}'
             ' AND "_cell"."record_id" = "_base"."record_id") END'
         )

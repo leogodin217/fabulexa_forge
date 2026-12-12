@@ -1086,6 +1086,7 @@ def build_versioned_intervals_sql(
 
 
 def build_reference_path_sql(
+    sidecar: Sidecar,
     fork_path: str,
     anchor_kind: str,
     hops: Sequence[ReferenceHop],
@@ -1121,6 +1122,8 @@ def build_reference_path_sql(
     is refused at load, as redundant with `from`.
 
     Args:
+        sidecar: The open emit's sidecar (the anchor's content columns, which
+            the row ordinal numbers over).
         fork_path: The sole branch.
         anchor_kind: The kind the chain starts from.
         hops: The resolved hops; empty for the zero-hop case.
@@ -1383,7 +1386,7 @@ run that orphans nothing writes an empty list.
 |---|---|---|
 | `reference-unrenderable` (new) | source, base, dimensional, the source horizon compile and tier-2 playback (any bundle) | `table '<t>' column '<c>': <n> reference(s) name no <kind> record and no corrupt run recorded a <surface> key for them (or the row names no declared kind); the column's type <type> cannot hold the id, so they render NULL. Elect record_id for <kind> to render them verbatim` |
 | `elected-key-duplicate` (extended) | source (any bundle, unchanged); base, dimensional, streaming (marked bundle) | source's existing text, which already ends `; the export proceeds with the emit's rows as they are`; base, dimensional and streaming emit the same text instead of raising. Streaming's guard runs lazily mid-render today, so it moves to a pre-pass before the first event, as source's does |
-| `window-key-duplicate` (new) | the incremental driver, marked bundle only | `window <i>: table '<t>': <n> key value(s) repeat in the window's state; the window delivers the table as a snapshot (replace) instead of an upsert` |
+| `window-key-duplicate` (new) | the incremental driver, marked bundle only | `window [<start_ns>, <end_ns>): table '<t>': <n> key value(s) repeat in the window's state; the window delivers the table as a snapshot (replace) instead of an upsert` |
 
 ### Streaming and playback events
 
@@ -1891,7 +1894,7 @@ base's least-value fill.
 - **Clean identity, real emits.** Source, dimensional and streaming over nhs and
   security-logs were byte-identical to today's, except one nhs dimensional
   table's row order. Today's code itself gives two different orders on two runs:
-  the history-point grain orders by `record_id` alone (reported to control). No
+  the history-point grain orders by `record_id` alone (fixed in sprint 1, a control ruling). No
   published world carries a tie or post-slice `history`, and none reconciles
   (Decision 10).
 - **Memory.** Decision 12.
@@ -1917,14 +1920,14 @@ base's least-value fill.
 
 | Sprint | Scope | Claims | Shared surfaces → gate |
 |---|---|---|---|
-| **1. `duplicate_rows`** (S) | Base's series-less fill reads one value per record (the crash). Dimensional's reference-path relation is one row per anchor records row on a records grain (each copy's own cells) and reads hop targets one row per `record_id`; the membership edge one per `(owner, join_index)`; the identity relations one per `record_id`; disagreeing copies read the least value (next hop, lookup terminal, member id, key). The drip's marked-bundle key fallback (`window-key-duplicate`). Fixtures: a duplicated anchor, one whose copies differ on a reference (duplicate then dangle), a duplicated target (exact and conflicting), a duplicated membership row beside a clean rejoin (unchanged), base at the tape's end on a census-less bundle, a drip of an `upsert` table over a duplicated record | 1, 20, 21, 24, 26 | derivations, incremental → full `gate make check` |
+| **1. `duplicate_rows`** (S) | Base's series-less fill reads one value per record (the crash). Dimensional's reference-path relation is one row per anchor records row on a records grain (each copy's own cells) and reads hop targets one row per `record_id`; the membership edge one per `(owner, join_index)`; disagreeing copies read the least value (next hop, lookup terminal, member id, key). The drip's marked-bundle key fallback (`window-key-duplicate`). A total row order in the dimensional history-point and membership grains (control ruling); the clean-identity test. Fixtures: a duplicated anchor, one whose copies differ on a reference (duplicate then dangle), a duplicated target (exact and conflicting), a duplicated membership row beside a clean rejoin (unchanged), base at the tape's end on a census-less bundle, a drip of an `upsert` table over a duplicated record | 1, 20, 21, 24, 26 | derivations, incremental → full `gate make check` |
 | **2. Orphan keys** (S–M) | `delete_rows` and `dangle_reference` record orphan keys (a deleted copy with a surviving sibling records none; the mint's absence domain); the base-emit writer's `orphan_keys`; `defects.json` version 3 (`orphan_key`, schema regenerated); the writer carrying earlier entries' `orphan_keys`; the chained-run rules (id universe and high-water mark over an unreferenced, history-less delete); the reader's conflict refusal; `Sidecar.orphan_keys` in the reader (an entry without the member recorded none). Fixtures: a delete and a dangle toward a kind with and without `presentation_id`, a deleted copy, a chained run, a conflicting marker | 1, 7 | reader, corrupters → full `gate make check` |
-| **3. Unresolved references** (M) | The shared edge render (cell sites; the translated order through the orphan key; unrenderable) in source (state, junction, log; raw-value omission and diff), base (`<p>_key` from the cell at the tape's end), dimensional (raw FK via `resolved` / `resolved_exists`, population closure unchanged), streaming (the shared rule, text columns), tier-2 shapes; the truncated presenter's `ref_index__` re-derivation. The `reference-unrenderable` notice. The elected-key guard as a notice on marked bundles | 1, 2, 4–6, 8–11, 25 | election, derivations, every exporter → full `gate make check` |
+| **3. Unresolved references** (M) | The shared edge render (cell sites; the translated order through the orphan key; unrenderable) in source (state, junction, log; raw-value omission and diff), base (`<p>_key` from the cell at the tape's end), dimensional (raw FK via `resolved` / `resolved_exists`, population closure unchanged), streaming (the shared rule, text columns), tier-2 shapes; the truncated presenter's `ref_index__` re-derivation. The identity relations a translated site joins one per `record_id` (least key; moved from sprint 1, where the guard's refusal makes them unreachable). The `reference-unrenderable` notice. The elected-key guard as a notice on marked bundles | 1, 2, 4–6, 8–11, 21, 25 | election, derivations, every exporter → full `gate make check` |
 | **4. Same-instant ties** (M) | Tie order and `probe_tie_column` in the carry (*k* over the change scope); `tie_ordinal` in row-state-events and versioned-intervals; the log's ordering and empty `update`; streaming and playback ordering; zero-length versions. The "ordinal window reads only repeated rows" profile guard revised for the always-ranked carry; test fixtures whose `history` ties without meaning to re-based. Decision 12's peak measurement on nhs and security-logs (`gate --exclusive`, median of three per export) | 1–3, 12–14 | derivations → full `gate make check` |
-| **5. Tape's-end authority** (M–L) | Records-cell snapshots past `slice_at` (state-at, truncated presenter, base, source state, playback `snapshot`); removal of base's series-less fill; `reconcile` in row-state-events (streaming live rows, tier-1 every row; the copy order at `r`) and versioned-intervals (SCD-2, per records row); the `r` op in whole-tape plays; the algebra's new condition and the replay model's ⊕ for `r`; incremental agreement. Builder fixtures whose `history` lies past their `slice_at` re-based (shared surface). Decision 12's peak measurement again, now with the reconciliation | 1, 2, 15–19, 26 | derivations, playback → full `gate make check` |
+| **5. Tape's-end authority** (M–L) | Records-cell snapshots past `slice_at` (state-at, truncated presenter, base, source state, playback `snapshot`); removal of base's series-less fill; `reconcile` in row-state-events (streaming live rows, tier-1 every row; the copy order at `r`) and versioned-intervals (SCD-2, per records row); the `r` op in whole-tape plays; the algebra's new condition and the replay model's ⊕ for `r`; incremental agreement. Builder fixtures whose `history` lies past their `slice_at` re-based (shared surface). Decision 12's peak measurement again, now with the reconciliation | 1, 2, 15–19, 20, 24 | derivations, playback → full `gate make check` |
 | **Real-emit check, then fold** | § Evidence, on the final tree of sprint 5 | 23 | `gate --exclusive`, one run each |
 
-Claim 22 holds in every sprint for that sprint's claims.
+Claim 22 holds in every sprint for that sprint's claims. The cut, with each split claim's parts and each sprint's gates, is `docs/sprints/defects-visible-in-every-mode-cut.md`.
 
 ---
 

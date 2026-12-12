@@ -10,10 +10,16 @@ Covers:
     any-kind names, `{column, kind}` hops, the destination check).
   - build_reference_path_sql: zero-hop ('record_id' and 'prop__<p>'
     terminals); an any-kind hop resolving only where `ref_kind__` matches;
-    one row per anchor over a multi-hop any-kind path; invalid terminal.
+    one row per anchor over a multi-hop any-kind path; invalid terminal. Over
+    repeated record_ids (copies inserted after the emit is written): per
+    anchor row, each copy's own first hop; per record_id, the least next-hop
+    id; a duplicated hop target adds no row; a lookup terminal reads the least
+    of conflicting copies (NULL last); zero hops per row and per record_id.
   - build_membership_edge_sql over a located membership TableSpec (an emit
     written through the sidecar builder): member_kind narrowing; scalar,
     list-valued (renders IN) and BIGINT-cast where predicate; not fan-out-free;
+    one row per repeated (owner, join_index), the least member id among the
+    copies passing `where`; one member in two rows is still two rows;
     absent member field → ExportError; a where_predicate column whose sidecar
     type passes a naive prefix test but fails the shared anchored grammar →
     ExportError. A missing membership table is `find_membership_table`'s case.
@@ -37,6 +43,7 @@ from __future__ import annotations
 import json
 from typing import TYPE_CHECKING, Any
 
+import duckdb
 import pytest
 from _support.emit_rows import member_columns, membership_row, structural_row
 from _support.sidecar_builder import (
@@ -60,6 +67,10 @@ from fabulexa_forge.derivations.reference_resolution import (
     column_target_kinds,
     find_reference_paths,
     resolve_path_hint,
+)
+from fabulexa_forge.derivations.row_state_events import (
+    ROW_ORDINAL_COLUMN,
+    build_records_row_ordinal_sql,
 )
 from fabulexa_forge.errors import ExportError
 from fabulexa_forge.reader.emit import open_emit
@@ -428,6 +439,29 @@ def test_resolve_path_hint_refuses(
 # ---------------------------------------------------------------------------
 
 
+def _path_relation(
+    emit_dir: Path,
+    anchor_kind: str,
+    hint: Sequence[str | HopHint],
+    destination: str,
+    terminal: str,
+    *,
+    per_anchor_row: bool,
+) -> list[tuple[Any, ...]]:
+    """The reference-path relation's rows over `hint`'s hops, sorted."""
+    with open_emit(emit_dir) as emit:
+        hops = resolve_path_hint(hint, anchor_kind, destination, emit.sidecar, _LABEL)
+        sql = build_reference_path_sql(
+            emit.sidecar,
+            "trunk",
+            anchor_kind,
+            hops,
+            terminal,
+            per_anchor_row=per_anchor_row,
+        )
+        return sorted(emit.query(sql, ()))
+
+
 def _resolved(
     emit_dir: Path,
     anchor_kind: str,
@@ -436,10 +470,9 @@ def _resolved(
     terminal: str,
 ) -> list[tuple[Any, ...]]:
     """The reference-path relation's rows over `hint`'s hops, by record_id."""
-    with open_emit(emit_dir) as emit:
-        hops = resolve_path_hint(hint, anchor_kind, destination, emit.sidecar, _LABEL)
-        sql = build_reference_path_sql("trunk", anchor_kind, hops, terminal)
-        return sorted(emit.query(sql, ()))
+    return _path_relation(
+        emit_dir, anchor_kind, hint, destination, terminal, per_anchor_row=False
+    )
 
 
 @pytest.mark.parametrize(
@@ -486,10 +519,180 @@ def test_build_reference_path_sql_multi_hop_one_row_per_anchor(
     ]
 
 
-def test_build_reference_path_sql_invalid_terminal_raises() -> None:
+def test_build_reference_path_sql_invalid_terminal_raises(
+    graph_sidecar: Sidecar,
+) -> None:
     """An invalid terminal_projection raises before any SQL is built."""
     with pytest.raises(ExportError, match="terminal_projection"):
-        build_reference_path_sql("trunk", "customer", (), "bad_column")
+        build_reference_path_sql(
+            graph_sidecar, "trunk", "customer", (), "bad_column", per_anchor_row=False
+        )
+
+
+# ---------------------------------------------------------------------------
+# build_reference_path_sql over repeated record_ids
+# ---------------------------------------------------------------------------
+
+
+def _execute(emit_dir: Path, *statements: str) -> None:
+    """Run `statements` against the emit's `run.duckdb` (a corrupted copy's rows)."""
+    with duckdb.connect(str(emit_dir / "run.duckdb")) as conn:
+        for statement in statements:
+            conn.execute(statement)
+
+
+def _copy_row(table: str, record_id: str, replace: str | None) -> str:
+    """An INSERT of one more copy of `record_id`'s row of `table`; `replace` is
+    a `SELECT * REPLACE` list rewriting the copy's cells, or None for an exact
+    copy."""
+    star = f"* REPLACE ({replace})" if replace is not None else "*"
+    return (
+        f'INSERT INTO "{table}" SELECT {star} FROM "{table}"'
+        f" WHERE \"record_id\" = '{record_id}'"
+    )
+
+
+def _graph_with(dest: Path, *statements: str) -> Path:
+    """The graph emit written to `dest`, then `statements` run on it."""
+    _write_graph_emit(dest)
+    _execute(dest, *statements)
+    return dest
+
+
+def _ordinal_cells(emit_dir: Path, kind: str, column: str) -> list[tuple[Any, ...]]:
+    """(record_id, row_ordinal, `column`) of every records row of `kind`, sorted:
+    each copy's own cell beside the row ordinal the fold spine numbers."""
+    with open_emit(emit_dir) as emit:
+        relation = build_records_row_ordinal_sql(emit.sidecar, "trunk", kind, {})
+        return sorted(
+            emit.query(
+                f'SELECT "record_id", "{ROW_ORDINAL_COLUMN}", "{column}"'
+                f" FROM ({relation})",
+                (),
+            )
+        )
+
+
+_ORDER_R01_TO_CUSTOMER_R01 = _copy_row(
+    "records__order", "r01", '\'r01\' AS "prop__customer", 0 AS "ref_index__customer"'
+)
+"""A conflicting copy of order r01 naming customer r01 (the original names r02)."""
+
+
+def test_per_anchor_row_reads_each_copys_own_first_hop(tmp_path: Path) -> None:
+    """Per anchor row, order r01's two copies are two rows, each resolving the
+    customer its own `prop__customer` names, keyed by its row ordinal.
+
+    Mutant: the anchor read one row per record_id (least copy, ordinal 1)."""
+    emit_dir = _graph_with(tmp_path, _ORDER_R01_TO_CUSTOMER_R01)
+
+    relation = _path_relation(
+        emit_dir,
+        "order",
+        ["prop__customer"],
+        "customer",
+        "record_id",
+        per_anchor_row=True,
+    )
+
+    assert relation == _ordinal_cells(emit_dir, "order", "prop__customer")
+    assert [resolved for _, _, resolved in relation] in (["r01", "r02"], ["r02", "r01"])
+
+
+def test_per_record_id_reads_the_least_next_hop_id(tmp_path: Path) -> None:
+    """Per record_id, order r01's disagreeing copies are one row: the copy whose
+    `prop__customer` is least, r01.
+
+    Mutant: every anchor copy read (no least-copy QUALIFY)."""
+    emit_dir = _graph_with(tmp_path, _ORDER_R01_TO_CUSTOMER_R01)
+
+    assert _resolved(
+        emit_dir, "order", ["prop__customer"], "customer", "record_id"
+    ) == [("r01", "r01")]
+
+
+def test_duplicated_hop_target_adds_no_row(tmp_path: Path) -> None:
+    """Over `subject` -> `order`, `customer`, an exact second copy of order r01
+    (x02's hop target) leaves one row per decision.
+
+    Mutant: every hop-target copy read (no least-copy QUALIFY)."""
+    emit_dir = _graph_with(tmp_path, _copy_row("records__order", "r01", None))
+    hint: list[str | HopHint] = [
+        PathHop(column="prop__subject", kind="order"),
+        "prop__customer",
+    ]
+
+    assert _resolved(emit_dir, _DECISION, hint, "customer", "record_id") == [
+        ("x01", None),
+        ("x02", "r02"),
+        ("x03", None),
+    ]
+
+
+@pytest.mark.parametrize("per_anchor_row", [True, False], ids=["per_row", "per_id"])
+@pytest.mark.parametrize(
+    ("copy_name", "expected"),
+    [
+        pytest.param("'Abe'", "Abe", id="least_of_conflicting"),
+        pytest.param("NULL", "Bob", id="null_copy_read_last"),
+    ],
+)
+def test_lookup_terminal_least_over_conflicting_copies(
+    tmp_path: Path, per_anchor_row: bool, copy_name: str, expected: str
+) -> None:
+    """Customer r02 (Bob) with a second copy whose name disagrees: order r01's
+    `prop__customer` -> `prop__name` lookup is one row carrying the least
+    name, a NULL copy read only when every copy is NULL.
+
+    Mutant: every hop-target copy read (no least-copy QUALIFY)."""
+    emit_dir = _graph_with(
+        tmp_path, _copy_row("records__customer", "r02", f'{copy_name} AS "prop__name"')
+    )
+
+    relation = _path_relation(
+        emit_dir,
+        "order",
+        ["prop__customer"],
+        "customer",
+        "prop__name",
+        per_anchor_row=per_anchor_row,
+    )
+
+    assert [row[-1] for row in relation] == [expected]
+
+
+_CUSTOMER_R01_AARON = _copy_row("records__customer", "r01", "'Aaron' AS \"prop__name\"")
+"""A conflicting copy of customer r01 (Alice) named Aaron."""
+
+
+def test_zero_hop_per_anchor_row_projects_each_copys_own_terminal(
+    tmp_path: Path,
+) -> None:
+    """Zero hops per anchor row: customer r01's two copies are two rows, each
+    projecting its own name.
+
+    Mutant: the anchor read one row per record_id (least copy, ordinal 1)."""
+    emit_dir = _graph_with(tmp_path, _CUSTOMER_R01_AARON)
+
+    relation = _path_relation(
+        emit_dir, "customer", [], "customer", "prop__name", per_anchor_row=True
+    )
+
+    assert relation == _ordinal_cells(emit_dir, "customer", "prop__name")
+    assert len(relation) == 3
+
+
+def test_zero_hop_per_record_id_projects_the_least_terminal(tmp_path: Path) -> None:
+    """Zero hops per record_id: customer r01's copies are one row, the least
+    name.
+
+    Mutant: every anchor copy read (no least-copy QUALIFY)."""
+    emit_dir = _graph_with(tmp_path, _CUSTOMER_R01_AARON)
+
+    assert _resolved(emit_dir, "customer", [], "customer", "prop__name") == [
+        ("r01", "Aaron"),
+        ("r02", "Bob"),
+    ]
 
 
 # ---------------------------------------------------------------------------
@@ -589,7 +792,7 @@ def _team_edge(
             member_kind="person",
             where_predicate=where_predicate,
         )
-        return sql, emit.query(sql, ())
+        return sql, emit.query(f'SELECT "record_id", "resolved" FROM ({sql})', ())
 
 
 def test_build_membership_edge_sql_narrows_by_kind(tmp_path: Path) -> None:
@@ -696,6 +899,93 @@ def test_build_membership_edge_sql_not_fan_out_free(tmp_path: Path) -> None:
         {},
     )
     assert sorted(result) == [("t01", "p001"), ("t01", "p002")]
+
+
+def _copy_member_row(join_index: int, member_id: str, role: str) -> str:
+    """An INSERT of one more copy of team t01's `members` row at `join_index`,
+    naming `member_id` in `role`."""
+    return (
+        f'INSERT INTO "{_TEAM_MEMBERS}" SELECT * REPLACE'
+        f" ('{member_id}' AS \"member__player__id\", '{role}' AS \"elem__role\")"
+        f' FROM "{_TEAM_MEMBERS}" WHERE "join_index" = {join_index}'
+    )
+
+
+def _repeated_team_edge(
+    tmp_path: Path,
+    members: list[dict[str, object]],
+    copies: Sequence[str],
+    where_predicate: dict[str, str | list[str]],
+) -> list[tuple[Any, ...]]:
+    """`_team_edge`'s rows, sorted, after `copies` repeat membership row keys."""
+    _write_team_emit(tmp_path, members)
+    _execute(tmp_path, *copies)
+    with open_emit(tmp_path) as emit:
+        sql = build_membership_edge_sql(
+            fork_path="trunk",
+            membership=emit.sidecar.table(_TEAM_MEMBERS),
+            member_field="player",
+            member_kind="person",
+            where_predicate=where_predicate,
+        )
+        return sorted(emit.query(f'SELECT "record_id", "resolved" FROM ({sql})', ()))
+
+
+def test_build_membership_edge_sql_one_row_per_row_key(tmp_path: Path) -> None:
+    """An exact second copy of the row at join_index 0 adds no row: one row per
+    (owner, join_index).
+
+    Mutant: the edge read every membership row (today's plain SELECT)."""
+    result = _repeated_team_edge(
+        tmp_path,
+        [_member("person", "p001", "lead", 1), _member("person", "p002", "member", 2)],
+        [_copy_member_row(0, "p001", "lead")],
+        {},
+    )
+    assert result == [("t01", "p001"), ("t01", "p002")]
+
+
+@pytest.mark.parametrize(
+    ("where_predicate", "expected"),
+    [
+        pytest.param({}, [("t01", "p001"), ("t01", "p001")], id="no_where"),
+        pytest.param({"elem__role": "lead"}, [("t01", "p002")], id="where_lead"),
+    ],
+)
+def test_build_membership_edge_sql_least_member_among_passing_copies(
+    tmp_path: Path,
+    where_predicate: dict[str, str | list[str]],
+    expected: list[tuple[str, str]],
+) -> None:
+    """join_index 0 holds p003 (lead) with copies naming p001 (observer) and
+    p002 (lead); join_index 1 holds p001 (member). Unnarrowed, key 0 reads the
+    least member p001; under `elem__role: lead` it reads p002, the least among
+    the copies that pass, and key 1 passes no row.
+
+    Mutant: the edge read every membership row (today's plain SELECT)."""
+    result = _repeated_team_edge(
+        tmp_path,
+        [_member("person", "p003", "lead", 1), _member("person", "p001", "member", 2)],
+        [_copy_member_row(0, "p001", "observer"), _copy_member_row(0, "p002", "lead")],
+        where_predicate,
+    )
+    assert result == expected
+
+
+def test_build_membership_edge_sql_one_member_in_two_rows_is_two_rows(
+    tmp_path: Path,
+) -> None:
+    """t01 holding p001 at join_index 0 and again at 1 (a clean rejoin) is two
+    rows: two row keys, not one member.
+
+    Mutant: the edge collapsed per (owner, member) (SELECT DISTINCT)."""
+    result = _repeated_team_edge(
+        tmp_path,
+        [_member("person", "p001", "lead", 1), _member("person", "p001", "lead", 2)],
+        [],
+        {},
+    )
+    assert result == [("t01", "p001"), ("t01", "p001")]
 
 
 def test_build_membership_edge_sql_bad_member_field(tmp_path: Path) -> None:

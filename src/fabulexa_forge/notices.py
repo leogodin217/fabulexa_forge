@@ -13,6 +13,8 @@ predicate matching no row, an omitted table), so that notice names a change
 to the output the corruption forced. `BundleTableSites` is that rule at the
 sites that drop a name (source and base column lists, maps and predicates),
 and the result-phrasing constants are the spec's exact `<result>` texts.
+`WINDOW_KEY_DUPLICATE` names a change to one drip window's delivery on a
+marked bundle (a snapshot in place of an upsert), never to the drained output.
 """
 
 from __future__ import annotations
@@ -33,6 +35,7 @@ __all__ = [
     "ENTRY_DROPPED",
     "MATCHES_NO_ROW",
     "OMITTED_FROM_OUTPUT",
+    "WINDOW_KEY_DUPLICATE",
     "BundleTableSites",
     "Notice",
     "NoticeSink",
@@ -43,6 +46,11 @@ __all__ = [
 
 COLUMN_ABSENT_FROM_CORRUPTED_BUNDLE: Final = "column-absent-from-corrupted-bundle"
 """The notice code for a column a marked bundle lacks (Decision 25)."""
+
+WINDOW_KEY_DUPLICATE: Final = "window-key-duplicate"
+"""The notice code for a drip window of a marked bundle whose state repeats an
+'upsert' table's key: the window delivers the table as a snapshot (doc
+Decision 20)."""
 
 OMITTED_FROM_OUTPUT: Final = "omitted from the output"
 """The result phrasing of an output column list's absent column."""

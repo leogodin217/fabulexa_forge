@@ -609,3 +609,51 @@ def write_spanning(dest: Path, defect: Defect | None) -> None:
         extra=_spanning_extra(),
         defect=defect,
     )
+
+
+_REJOIN_HOLDER_ROW = membership_row(
+    "r01",
+    70,
+    None,
+    2,
+    {
+        "member__holder__kind": "order",
+        "member__holder__id": "o01",
+        "elem__claim": "route:east",
+    },
+)
+"""The rejoin variant's one extra row: order o01 rejoins courier r01's
+`capacity__holders` at 70 (join_index 2), after leaving at 60 (join_index 1)."""
+
+
+def write_spanning_rejoin(dest: Path) -> None:
+    """The spanning fixture with one clean rejoin: courier r01's
+    `capacity__holders` holds order o01 in two rows (join_index 1, leaving at 60;
+    join_index 2, rejoining at 70), so a `via: membership` FK over r01 fans out by
+    one row, as it does today on a conformant emit (contract § Join order). Every
+    other row is `write_spanning(dest, None)`'s. Passes C1-C20 and keeps the
+    contract's § history statements (no tie, nothing past slice_at).
+
+    Its `history` rows are written in reverse (a physical order the contract
+    leaves free), so an output whose row order leans on the scan order rather
+    than a total ORDER BY differs from its golden.
+
+    Args:
+        dest: The emit directory to write (`run.duckdb` + `base.json`).
+    """
+    memberships = _spanning_memberships()
+    memberships["membership__courier__capacity__holders"].append(_REJOIN_HOLDER_ROW)
+    write_emit(
+        dest,
+        types=_spanning_types(),
+        lifecycles=(_LOYALTY, _FULFILMENT),
+        engine_kinds=_spanning_engine_kinds(),
+        rows={
+            "history": _spanning_history()[::-1],
+            **_spanning_records(),
+            **memberships,
+        },
+        branches=_TRUNK,
+        extra=_spanning_extra(),
+        defect=None,
+    )

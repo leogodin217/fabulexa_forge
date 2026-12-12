@@ -25,6 +25,7 @@ Public surface:
     build_copy_rank_sql       — a records row's rank among its record_id's copies
     build_copy_ranked_row_state_events_sql — the fold joined to its copy rank
     build_record_id_repeat_sql — the one-row repeat check over records__<kind>
+    build_records_row_ordinal_sql — every records row with the fold spine's row ordinal
     MEMBERSHIP_EVENT_COLUMNS  — canonical membership-events column prefix
     EVENT_CLASS_JOIN          — event_class value for join events (0)
     EVENT_CLASS_LEAVE         — event_class value for leave events (1)
@@ -72,6 +73,7 @@ from fabulexa_forge.derivations.row_state_events import (
     build_copy_rank_sql,
     build_copy_ranked_row_state_events_sql,
     build_record_id_repeat_sql,
+    build_records_row_ordinal_sql,
     build_row_state_events_sql,
 )
 from fabulexa_forge.derivations.truncated_tape import (
@@ -100,6 +102,7 @@ __all__ = [
     "build_copy_rank_sql",
     "build_copy_ranked_row_state_events_sql",
     "build_record_id_repeat_sql",
+    "build_records_row_ordinal_sql",
     "MEMBERSHIP_EVENT_COLUMNS",
     "EVENT_CLASS_JOIN",
     "EVENT_CLASS_LEAVE",

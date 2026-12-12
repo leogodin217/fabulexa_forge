@@ -14,7 +14,9 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Mapping
 
 if TYPE_CHECKING:
-    from fabulexa_forge.reader.sidecar import Sidecar
+    from collections.abc import Sequence
+
+    from fabulexa_forge.reader.sidecar import ColumnSpec, Sidecar
 
 from fabulexa_forge._sql import _sql_literal, render_predicate_condition
 from fabulexa_forge.reader.errors import TableNotFoundError
@@ -67,19 +69,44 @@ def build_records_relation_sql(
     cols = sidecar.columns(table_name)  # raises TableNotFoundError if absent
 
     col_list = ", ".join(f'"{c.name}"' for c in cols)
-
-    # Build a type lookup for literal typing
-    col_types: dict[str, str] = {c.name: c.type for c in cols}
-
-    conditions: list[str] = [
+    conditions = [
         f'"fork_path" = {_sql_literal(fork_path)}',
+        *records_filter_conditions(cols, records_filter),
     ]
-    for col_name, value in records_filter.items():
-        sql_type = col_types.get(col_name, "VARCHAR")
-        conditions.append(render_predicate_condition(col_name, value, sql_type, None))
-
     where = " AND ".join(conditions)
     return f'SELECT {col_list} FROM "{table_name}" WHERE {where}'
+
+
+def records_filter_conditions(
+    columns: "Sequence[ColumnSpec]",
+    records_filter: Mapping[str, str | list[str]],
+) -> list[str]:
+    """The unqualified SQL conditions of a records-row restriction.
+
+    One condition per entry, in mapping order, each rendered by
+    `render_predicate_condition` against the column's sidecar type (VARCHAR
+    for a column `columns` does not list). The narrowing every records
+    relation applies, `build_records_relation_sql`'s and the row-ordinal
+    relation's alike.
+
+    Args:
+        columns: The records table's sidecar columns.
+        records_filter: Column -> required value or list of alternatives.
+
+    Returns:
+        The conditions, to AND-join; empty for an empty mapping.
+
+    Raises:
+        ExportError: a predicate column's sidecar type is not one the shared
+            typed-literal renderer recognizes.
+    """
+    col_types = {c.name: c.type for c in columns}
+    return [
+        render_predicate_condition(
+            col_name, value, col_types.get(col_name, "VARCHAR"), None
+        )
+        for col_name, value in records_filter.items()
+    ]
 
 
 def build_history_relation_sql(

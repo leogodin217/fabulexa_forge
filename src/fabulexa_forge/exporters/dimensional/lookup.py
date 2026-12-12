@@ -19,11 +19,11 @@ if TYPE_CHECKING:
     from fabulexa_forge.reader.sidecar import Sidecar
 
 from fabulexa_forge.derivations.reference_resolution import (
-    build_reference_path_sql,
     get_fork_path_from_sidecar,
     resolve_reference_path,
 )
 from fabulexa_forge.errors import ExportError
+from fabulexa_forge.exporters.dimensional.fk import reference_path_join
 
 
 def lookup_terminal(col_decl: "ColumnDecl", anchor_kind: str) -> tuple[str, str]:
@@ -57,19 +57,18 @@ def build_lookup_expr(
 ) -> tuple[str, list[str]]:
     """Build the SELECT expression + JOIN clauses for a `lookup:` column.
 
-    Composes the reference-path derivation: resolves the hop chain, calls
-    build_reference_path_sql with terminal_projection='prop__<property>' to
-    produce a subquery, and LEFT JOINs it on record_id. The SELECT projects the
-    derivation's `resolved` column aliased to col_decl.name. Fan-out-free: the
-    derivation guarantees at most one resolved value per anchor record_id.
+    Composes the reference-path derivation: resolves the hop chain and LEFT
+    JOINs the relation with terminal_projection='prop__<property>'
+    (`reference_path_join`). The SELECT projects the derivation's `resolved`
+    column aliased to col_decl.name. Fan-out-free: the relation is one row per
+    grain anchor row, and where a target's copies disagree the least value
+    in VARCHAR order is read.
 
-    For a non-records grain, the derivation subquery already handles the preamble
-    records relation internally via records__<anchor_kind>; each reference hop
-    adds one LEFT JOIN internally. The grain's anchor_alias is joined only to
-    hook the derivation result by record_id. For a records grain the same
-    derivation subquery is used — zero-hop self projects the prop directly, and
-    multi-hop chains through records tables inside the subquery. All JOIN aliases
-    are namespaced by col_decl.name (`_lookup_<col>`); the result is fan-out-free.
+    On a records grain the relation is one row per anchor records row, joined
+    on `(record_id, row_ordinal)`; on any other grain one row per record_id,
+    joined on record_id. Each reference hop adds one LEFT JOIN inside the
+    subquery. All JOIN aliases are namespaced by col_decl.name
+    (`_lookup_<col>`).
 
     Args:
         col_decl: The column declaration (lookup mode set).
@@ -83,7 +82,7 @@ def build_lookup_expr(
     Returns:
         (select_expr, join_clauses) — insert join_clauses before the ORDER BY, use
         select_expr in the SELECT list. join_clauses contains the one derivation
-        subquery LEFT JOIN (or empty list for the zero-hop records-grain case).
+        subquery LEFT JOIN.
 
     Raises:
         ExportError: ReferencePathResolvable (`resolve_reference_path`).
@@ -101,17 +100,18 @@ def build_lookup_expr(
 
     fork_path = get_fork_path_from_sidecar(sidecar)
 
-    deriv_sql = build_reference_path_sql(
-        fork_path=fork_path,
-        anchor_kind=anchor_kind,
-        hops=hops,
-        terminal_projection=terminal_projection,
-    )
     deriv_alias = f"{alias_ns}_rp"
-
     join_clauses = [
-        f'LEFT JOIN ({deriv_sql}) AS "{deriv_alias}"'
-        f' ON "{deriv_alias}"."record_id" = "{anchor_alias}"."record_id"'
+        reference_path_join(
+            sidecar,
+            fork_path,
+            anchor_kind,
+            hops,
+            terminal_projection,
+            source_grain,
+            anchor_alias,
+            deriv_alias,
+        )
     ]
     select_expr = f'"{deriv_alias}"."resolved" AS "{col_decl.name}"'
     return select_expr, join_clauses

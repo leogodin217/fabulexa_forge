@@ -9,9 +9,11 @@ two horizon compiles into one delivered window:
   of the end-horizon state absent from the start-horizon state, reconciled
   by the declared key), or 'append' (an upsert whose delta never revises an
   earlier window's row — every value channel horizon-invariant).
-- `check_window_key_unique` — WindowKeyDuplicate: an 'upsert' table's key
+- `resolve_upsert_delivery` — WindowKeyDuplicate: an 'upsert' table's key
   must be unique in the end-horizon state, or delete-by-key removes a
-  sibling row the delta does not restore.
+  sibling row the delta does not restore; on a bundle `corrupt` marked, a
+  window whose state repeats the key delivers the table as a snapshot
+  instead, with a `window-key-duplicate` notice.
 
 A value channel is *horizon-invariant* when its value on a row cannot differ
 between two horizons at both of which the row exists. The reading per column
@@ -21,10 +23,12 @@ function so the two cannot drift.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 if TYPE_CHECKING:
     from fabulexa_forge.config.models import ColumnDecl, DimensionalConfig, TableDecl
+    from fabulexa_forge.incremental.windows import Window
+    from fabulexa_forge.notices import NoticeSink
     from fabulexa_forge.reader.emit import Emit
     from fabulexa_forge.reader.sidecar import Sidecar
 
@@ -43,6 +47,7 @@ from fabulexa_forge.exporters.dimensional.populations import (
 )
 from fabulexa_forge.exporters.dimensional.validation import check_source_table_exists
 from fabulexa_forge.exporters.horizon import WindowDelivery
+from fabulexa_forge.notices import WINDOW_KEY_DUPLICATE, Notice
 from fabulexa_forge.reader.errors import TableNotFoundError
 from fabulexa_forge.reader.records_columns import (
     PROP_PREFIX,
@@ -404,24 +409,38 @@ def check_key_columns_stable(
             )
 
 
-def check_window_key_unique(
+def resolve_upsert_delivery(
     emit: "Emit",
     table_decl: "TableDecl",
     end_sql: str,
-) -> None:
-    """Enforce WindowKeyDuplicate: the key is unique in the end-horizon relation.
+    window: "Window",
+    notice_sink: "NoticeSink",
+) -> Literal["upsert", "snapshot"]:
+    """WindowKeyDuplicate, with the marked-bundle fallback (doc Decision 20).
 
-    Counts key values occurring more than once under distinct semantics
-    (NULL equals NULL), agreeing with the writer's IS NOT DISTINCT FROM
-    delete. Executed at compile, before any write.
+    Counts the key values occurring more than once in the end-horizon
+    relation under distinct semantics (NULL equals NULL), agreeing with the
+    writer's IS NOT DISTINCT FROM delete. Executed at compile, before any
+    write. None: 'upsert'. Some, on an unmarked bundle
+    (`emit.sidecar.forge_corruption` empty): raises the refusal — a repeated
+    key on a clean emit is a config error. Some, on a marked bundle: delivers
+    one `window-key-duplicate` notice naming the window (its half-open
+    sim-time bounds), the table and the count, and returns 'snapshot' so this
+    window replaces the table with state(h), which reconciles whatever the
+    keys; the next window classifies afresh.
 
     Args:
         emit: The open physical emit.
         table_decl: The output table declaration (its key).
         end_sql: The end-horizon compiled, wrapped query.
+        window: The window being compiled.
+        notice_sink: The compile's notice sink.
+
+    Returns:
+        The delivery this window uses for the table.
 
     Raises:
-        ExportError: The key is not unique in the relation.
+        ExportError: The key repeats and the bundle is unmarked.
     """
     key = ", ".join(quote_identifier(c) for c in table_decl.key)
     (row,) = emit.query(
@@ -431,10 +450,24 @@ def check_window_key_unique(
     )
     duplicates = row[0]
     assert isinstance(duplicates, int)
-    if duplicates > 0:
+    if duplicates == 0:
+        return "upsert"
+    if not emit.sidecar.forge_corruption:
         raise ExportError(
             f"table '{table_decl.name}': key {list(table_decl.key)} is not unique at"
             f" the window horizon ({duplicates} duplicated key values); an"
             " upsert-delivered table reconciles by key, so declare a key that"
             " identifies one row"
         )
+    notice_sink(
+        Notice(
+            code=WINDOW_KEY_DUPLICATE,
+            message=(
+                f"window [{window.start_ns}, {window.end_ns}): table"
+                f" '{table_decl.name}': {duplicates} key value(s) repeat in the"
+                " window's state; the window delivers the table as a snapshot"
+                " (replace) instead of an upsert"
+            ),
+        )
+    )
+    return "snapshot"

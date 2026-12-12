@@ -1,0 +1,402 @@
+{
+  "drip-base": {
+    "exit": 0,
+    "files": {
+      ".fabulexa-forge-cursor.json": "1ae2cc920b5a7022c4506ff46f2afae6e9a85cf4f239188ff56cade2701a4be9",
+      "base-manifest.json": "4a918f2847287c2d7f138155292e621759328b2b7d41ae54b8ddc8c2b239c2ba",
+      "base-readme.md": "3050822a20b17854088b3bed98ba08d7cf69a1f880d4fdd015429e0ca6315536",
+      "w00000_ns0/courier.csv": "080ea235cb8f58113b9d102afd0061db95398835222facf49e0986ba28296060",
+      "w00000_ns0/customer.csv": "b65d69d5e1f11bec2ebf4cdb06a430b777bb94a993c6ca26e57dfe6664768c53",
+      "w00000_ns0/depot.csv": "e22ecb674c34aa506ce5396bddee900f2c758e9dbd6ef16e554603c8d10da918",
+      "w00000_ns0/engine__decision.csv": "f81c92d26747d163504e0e354e4beb052217beeb79af5b90d952c0bb8ac4691f",
+      "w00000_ns0/engine__pairing.csv": "0ed020dba0dc92fbc0cf48444e0656c374199f661ee413819eb6f14c8cfa2cb1",
+      "w00000_ns0/engine__queue.csv": "7200320f980dc0a37c6620255b07ad80195f998a17d48c30a43424101adcfaa8",
+      "w00000_ns0/order.csv": "0477d5aee23ef1cbe2ef3a502a468f0a8a91181a61c5127bd42d80e6d0a86f62",
+      "w00000_ns0/parcel.csv": "534de2a8555d83198789fd689386b95d4b34d29d9c1432a5328d4ccd35f50dbc",
+      "w00001_ns40/courier.csv": "1565c49e57f50f48423bf351c087daf00379bec99a439b6462cf1f79fdf773d3",
+      "w00001_ns40/customer.csv": "0fd6b2326362c7f6c6d55feaf481e587d9770d6e75138c2614c6facf9815001f",
+      "w00001_ns40/depot.csv": "25bb2fec455d7c4d24eebc6051a7deeae9e922d5541c4c46adf402bf301c0950",
+      "w00001_ns40/engine__decision.csv": "4d184fcf767c703694ecad99ec8ae4e61ca8752c1d40e54cb761085964921b32",
+      "w00001_ns40/engine__pairing.csv": "0ed020dba0dc92fbc0cf48444e0656c374199f661ee413819eb6f14c8cfa2cb1",
+      "w00001_ns40/engine__queue.csv": "4579b735a9818f226637c41f0c982dbea2e1cc73eb0b0853f810714ed8b24a89",
+      "w00001_ns40/order.csv": "039fd649aac8d68de0984d5407e8f606a7460a43b7acbc5557661275af6be706",
+      "w00001_ns40/parcel.csv": "534de2a8555d83198789fd689386b95d4b34d29d9c1432a5328d4ccd35f50dbc",
+      "w00002_ns80/courier.csv": "1565c49e57f50f48423bf351c087daf00379bec99a439b6462cf1f79fdf773d3",
+      "w00002_ns80/customer.csv": "0fd6b2326362c7f6c6d55feaf481e587d9770d6e75138c2614c6facf9815001f",
+      "w00002_ns80/depot.csv": "25bb2fec455d7c4d24eebc6051a7deeae9e922d5541c4c46adf402bf301c0950",
+      "w00002_ns80/engine__decision.csv": "4d184fcf767c703694ecad99ec8ae4e61ca8752c1d40e54cb761085964921b32",
+      "w00002_ns80/engine__pairing.csv": "0ed020dba0dc92fbc0cf48444e0656c374199f661ee413819eb6f14c8cfa2cb1",
+      "w00002_ns80/engine__queue.csv": "4579b735a9818f226637c41f0c982dbea2e1cc73eb0b0853f810714ed8b24a89",
+      "w00002_ns80/order.csv": "039fd649aac8d68de0984d5407e8f606a7460a43b7acbc5557661275af6be706",
+      "w00002_ns80/parcel.csv": "534de2a8555d83198789fd689386b95d4b34d29d9c1432a5328d4ccd35f50dbc"
+    },
+    "notices": [
+      "notice: kind 'courier': column 'prop__capacity__retiring' is temporal_class: slice_only; omitted from the base export",
+      "notice: kind 'customer': column 'prop__entered__loyalty' is temporal_class: slice_only; omitted from the base export",
+      "notice: kind 'depot': column 'prop__booking__slot_interval' is temporal_class: slice_only; omitted from the base export",
+      "notice: kind 'depot': column 'prop__booking__horizon' is temporal_class: slice_only; omitted from the base export",
+      "notice: kind 'depot': column 'prop__booking__min_lead' is temporal_class: slice_only; omitted from the base export",
+      "notice: kind 'depot': column 'prop__booking__discipline' is temporal_class: slice_only; omitted from the base export",
+      "notice: kind 'depot': column 'prop__booking__window' is temporal_class: slice_only; omitted from the base export",
+      "notice: kind 'depot': column 'prop__booking__retiring' is temporal_class: slice_only; omitted from the base export",
+      "notice: kind 'order': column 'prop__entered__fulfilment' is temporal_class: slice_only; omitted from the base export",
+      "notice: kind 'courier': column 'prop__capacity__retiring' is temporal_class: slice_only; omitted from the base export",
+      "notice: kind 'customer': column 'prop__entered__loyalty' is temporal_class: slice_only; omitted from the base export",
+      "notice: kind 'depot': column 'prop__booking__slot_interval' is temporal_class: slice_only; omitted from the base export",
+      "notice: kind 'depot': column 'prop__booking__horizon' is temporal_class: slice_only; omitted from the base export",
+      "notice: kind 'depot': column 'prop__booking__min_lead' is temporal_class: slice_only; omitted from the base export",
+      "notice: kind 'depot': column 'prop__booking__discipline' is temporal_class: slice_only; omitted from the base export",
+      "notice: kind 'depot': column 'prop__booking__window' is temporal_class: slice_only; omitted from the base export",
+      "notice: kind 'depot': column 'prop__booking__retiring' is temporal_class: slice_only; omitted from the base export",
+      "notice: kind 'order': column 'prop__entered__fulfilment' is temporal_class: slice_only; omitted from the base export",
+      "notice: kind 'courier': column 'prop__capacity__retiring' is temporal_class: slice_only; omitted from the base export",
+      "notice: kind 'customer': column 'prop__entered__loyalty' is temporal_class: slice_only; omitted from the base export",
+      "notice: kind 'depot': column 'prop__booking__slot_interval' is temporal_class: slice_only; omitted from the base export",
+      "notice: kind 'depot': column 'prop__booking__horizon' is temporal_class: slice_only; omitted from the base export",
+      "notice: kind 'depot': column 'prop__booking__min_lead' is temporal_class: slice_only; omitted from the base export",
+      "notice: kind 'depot': column 'prop__booking__discipline' is temporal_class: slice_only; omitted from the base export",
+      "notice: kind 'depot': column 'prop__booking__window' is temporal_class: slice_only; omitted from the base export",
+      "notice: kind 'depot': column 'prop__booking__retiring' is temporal_class: slice_only; omitted from the base export",
+      "notice: kind 'order': column 'prop__entered__fulfilment' is temporal_class: slice_only; omitted from the base export"
+    ],
+    "windows": 3
+  },
+  "drip-dimensional": {
+    "exit": 0,
+    "files": {
+      ".fabulexa-forge-cursor.json": "4284eec4f57e21008b2aa90236ad1412dc1dde8e3313e274eab74bd296dbc8b8",
+      "dimensional-manifest.json": "32aa1e6b96b301d4ea53f5e9c26b83d027df8e44850d12298b10eada7d1834c1",
+      "dimensional-readme.md": "def8701a7ef243b17f3beaf7c7cc762e8d3948323a23322e84827a4dd2c88181",
+      "w00000_ns0/dim_order.csv": "6622653740e96d7c9db83726dd3d9b7234803907394932cc0ffdb810318568ed",
+      "w00000_ns0/fact_allocation.csv": "d30b47e3905a782031195f681d4aae1225942d3d6290b81c17056ef74e41bd64",
+      "w00000_ns0/fact_holding.csv": "29f1e7833555cba681dbd0726f778daaea03681b028ce2626d91928fa9ff38c6",
+      "w00000_ns0/fact_order_state.csv": "42b56043dddfd82919c4f5c6648ca0e0f68ac94e1a2b5cfd20c0dc1619c156bc",
+      "w00000_ns0/fact_queue_head.csv": "d0164668c256142e49ccae9e094fa94cff6b1e0108bc608a9204a78a60631b9e",
+      "w00001_ns40/dim_order.csv": "89edc0754369715ff14699e26b044337fbae1ec02931997fdc2f8f48cc54749e",
+      "w00001_ns40/fact_allocation.csv": "8265c7690aeef4a6ccdd8111641352c4317235be90d8af3adcbb135deda13082",
+      "w00001_ns40/fact_holding.csv": "00aec56f03f4511298273e8b79de54ebed8971330af1a6e8f448a6e6e2eee1f9",
+      "w00001_ns40/fact_order_state.csv": "35de5021939e4542feba9692bf66b02b78e3f5bd47bd086dcf7e5acc283c2bc4",
+      "w00001_ns40/fact_queue_head.csv": "1e3c2120306a07d9fc8da6e45026d4e7c96a77831b9585f7202343a0ede7e725",
+      "w00002_ns80/dim_order.csv": "89edc0754369715ff14699e26b044337fbae1ec02931997fdc2f8f48cc54749e",
+      "w00002_ns80/fact_allocation.csv": "77dd33e463b1012c1ff5568dff9c8033c165f85bc64cfaf4bb32aabbbbe70c71",
+      "w00002_ns80/fact_holding.csv": "46f0edd509f1b6f1e14de63a5043e133703a5c05a04793a1b795b319a2459a4d",
+      "w00002_ns80/fact_order_state.csv": "fcfc69d38f674aac7a225d0930972c9ad64ca5662c0c666618b3dff76459fd6c",
+      "w00002_ns80/fact_queue_head.csv": "ef31f879f7f7217de6149c8ca431ecfa8893f2089f5cfda2e4dfaa9b11c283a2"
+    },
+    "notices": [],
+    "windows": 3
+  },
+  "drip-source": {
+    "exit": 0,
+    "files": {
+      ".fabulexa-forge-cursor.json": "953bda565f897ac4f2bc5bff46a9519ac6cc40a5e1f8e67bc8176ce612fb0ee9",
+      "source-manifest.json": "456c62aba399673379f3fc7aa2218be9fa0b48ec08bd81e078177ef5379ba0b2",
+      "source-readme.md": "9a0dcd8c80b20192972f0443e99ad35eadd9b6c69497935c3ba5fe809a66b77a",
+      "w00000_2024-01-01/courier.csv": "49b18ab7f679af956383b4cdd3cc728c2f9012bcab8da2d5109d827a15438fa3",
+      "w00000_2024-01-01/customer.csv": "a2869f6aa9e0ed9ee29e6b333c306c187eca12067e9cd275c229a1a7cceda019",
+      "w00000_2024-01-01/decision.csv": "2be7df874a9781576eee022b900c435b2f586e413de2a49dc6216a37dfb78fdb",
+      "w00000_2024-01-01/depot.csv": "c3895482854aac97e70ef622e18ae376c5be7a4ac69924dd612e12850cf47f83",
+      "w00000_2024-01-01/order.csv": "934a1cce4f67d396a4bf442df544808e4533935970b9d5a768d16c128a8efe45",
+      "w00000_2024-01-01/pairing.csv": "65bc922a5847554ffa7f8ba8490d5a1349af60be449fd8395d047df27a0d054d",
+      "w00000_2024-01-01/parcel.csv": "6ebe3680b3414bbb4c09af34d722d723a4324978544ede5bd6e36f4bc2577b76",
+      "w00000_2024-01-01/queue.csv": "273320928dc615db68d6d39c7defd60ecc804e9cee910409f0dcddd2ee9b424f",
+      "w00000_2024-01-01/versions.csv": "c82eba10f45b34fe11039ecb7bb7ac982850ede68bdec9bf172f612feb1c517d"
+    },
+    "notices": [],
+    "windows": 1
+  },
+  "export-base": {
+    "exit": 0,
+    "files": {
+      "base-manifest.json": "3988f4b6399990d0ce763910e759003d2ff77762293fbc504f324028d874b6e8",
+      "base-readme.md": "512e825b7af178f100c3136408415b40c889fb2c05f6c1fe55d7a3a758b6c023",
+      "courier.csv": "4c7b931e81a57db46826e07de2a24d22e427430f42ae0b01d2331297311ae4ea",
+      "customer.csv": "06652326efe00adf1464fca9d171a5356084903c01b603adbabb31ef5533b048",
+      "depot.csv": "7f4a7847fcc692a70119fc94727189047a158163d746cf3d1db13d5afaf4df28",
+      "engine__decision.csv": "8273f423ee4469b1af723e15a115d5f84160da11cbd7b19f26ea4c04dd1425e0",
+      "engine__pairing.csv": "0ed020dba0dc92fbc0cf48444e0656c374199f661ee413819eb6f14c8cfa2cb1",
+      "engine__queue.csv": "c84e671f9750fbd97719984521cdcdc1a2dee8fe5d0d4ef2a47cf6b99d6a8cf0",
+      "order.csv": "187f6539b8878828c983be7cd04e27d22d5845e2d039c1762f84122df1bd21f9",
+      "parcel.csv": "1694a0bcd7c904fd5cb8a921746ce2a7dad829c5ac9bbe20badb14529deda426"
+    },
+    "notices": [
+      "notice: kind 'courier': column 'prop__capacity__retiring' is temporal_class: slice_only; omitted from the base export",
+      "notice: kind 'customer': column 'prop__entered__loyalty' is temporal_class: slice_only; omitted from the base export",
+      "notice: kind 'depot': column 'prop__booking__slot_interval' is temporal_class: slice_only; omitted from the base export",
+      "notice: kind 'depot': column 'prop__booking__horizon' is temporal_class: slice_only; omitted from the base export",
+      "notice: kind 'depot': column 'prop__booking__min_lead' is temporal_class: slice_only; omitted from the base export",
+      "notice: kind 'depot': column 'prop__booking__discipline' is temporal_class: slice_only; omitted from the base export",
+      "notice: kind 'depot': column 'prop__booking__window' is temporal_class: slice_only; omitted from the base export",
+      "notice: kind 'depot': column 'prop__booking__retiring' is temporal_class: slice_only; omitted from the base export",
+      "notice: kind 'order': column 'prop__entered__fulfilment' is temporal_class: slice_only; omitted from the base export"
+    ]
+  },
+  "export-base-slice-50": {
+    "exit": 0,
+    "files": {
+      "base-manifest.json": "6871b9fb867fbd535805728e32183aa8ba9c3a01f5327d62c8d95d67bc3cd699",
+      "base-readme.md": "512e825b7af178f100c3136408415b40c889fb2c05f6c1fe55d7a3a758b6c023",
+      "courier.csv": "fd875afe7ea8f2ed1b7a88aed01b8e8a4ac7ede7854220c955b5e9b792b07162",
+      "customer.csv": "06652326efe00adf1464fca9d171a5356084903c01b603adbabb31ef5533b048",
+      "depot.csv": "7f4a7847fcc692a70119fc94727189047a158163d746cf3d1db13d5afaf4df28",
+      "engine__decision.csv": "8273f423ee4469b1af723e15a115d5f84160da11cbd7b19f26ea4c04dd1425e0",
+      "engine__pairing.csv": "0ed020dba0dc92fbc0cf48444e0656c374199f661ee413819eb6f14c8cfa2cb1",
+      "engine__queue.csv": "cc3cc7e5496f2178d78b5391e7eb903497d910d8ea3d660b4594e9ca10dd3bbd",
+      "order.csv": "2f16556c7506321f02f0f7bb6a9624c0f9c8794aba3ce518d163d5e10661023c",
+      "parcel.csv": "1694a0bcd7c904fd5cb8a921746ce2a7dad829c5ac9bbe20badb14529deda426"
+    },
+    "notices": [
+      "notice: kind 'courier': column 'prop__capacity__retiring' is temporal_class: slice_only; omitted from the base export",
+      "notice: kind 'customer': column 'prop__entered__loyalty' is temporal_class: slice_only; omitted from the base export",
+      "notice: kind 'depot': column 'prop__booking__slot_interval' is temporal_class: slice_only; omitted from the base export",
+      "notice: kind 'depot': column 'prop__booking__horizon' is temporal_class: slice_only; omitted from the base export",
+      "notice: kind 'depot': column 'prop__booking__min_lead' is temporal_class: slice_only; omitted from the base export",
+      "notice: kind 'depot': column 'prop__booking__discipline' is temporal_class: slice_only; omitted from the base export",
+      "notice: kind 'depot': column 'prop__booking__window' is temporal_class: slice_only; omitted from the base export",
+      "notice: kind 'depot': column 'prop__booking__retiring' is temporal_class: slice_only; omitted from the base export",
+      "notice: kind 'order': column 'prop__entered__fulfilment' is temporal_class: slice_only; omitted from the base export"
+    ]
+  },
+  "export-dimensional": {
+    "exit": 0,
+    "files": {
+      "dim_courier.csv": "2df3bacfcc95c1893112907c4c05145b0eb45f512e5d57c4d012f57389793eda",
+      "dim_customer.csv": "0b84b7fd528f24017588093a33ab200762a3e7ecb17e0c6597545d009bafe072",
+      "dim_depot.csv": "57848b9cd1302095cb0e3dda3edb49a11eb0187e5e976652b3be2bf23a243109",
+      "dimensional-manifest.json": "28b3f75006eb7a472e6e9361b74a17aac6d5c37170fec932b874610d4b05597f",
+      "dimensional-readme.md": "0d4d303383647df0ef147138e10e845ce5a3c901d6c7edd7f1dafa3695a54579",
+      "fact_customer_loyalty.csv": "0071dbbf66da95055aa1275046f6158cc24448967a9255054caf7b039639a5a8",
+      "fact_order.csv": "ba05425ae0a6091d3e84538f73459c0734e473d2b1a46acfcb0d7aad10d67535",
+      "fact_order_fulfilment.csv": "740f898e8fe33df3adacad781946c15870e4bfd604510f07c758ecb018ff7ffc",
+      "fact_parcel.csv": "1a2148825e64c7ce18e2f80579229ba3d6a9eead6468d13063bf191dbf5bf7db"
+    },
+    "notices": []
+  },
+  "export-dimensional-grains": {
+    "exit": 0,
+    "files": {
+      "dim_order.csv": "89edc0754369715ff14699e26b044337fbae1ec02931997fdc2f8f48cc54749e",
+      "dimensional-manifest.json": "e37fa4f85f8fce3850ffadc85a74364be91f039a94cca41a3e2910b39da9351a",
+      "dimensional-readme.md": "29b8f217e82ead0982b9d86f34ef92115632b89cd6cba5267331003f494c030a",
+      "fact_allocation.csv": "925b600fcf647d618f9ab6807f4e39e18fd8d82d5ff94cb2bde9e066a14e1709",
+      "fact_courier_holder.csv": "86bdd7ff64a775b8524abfb3646d0aed80930f3df0b6d2c48c83ba9e69aa1323",
+      "fact_holding.csv": "465bd5f33f8de36cfe1f0deda3c25143dd12d269add659da6d64cc19055dccc7",
+      "fact_order_state.csv": "1cd421731c5fac5c4323d53ac859fc8a8822e74ec9b86b9b5d98ed194129c1ae",
+      "fact_queue_head.csv": "a57c86bd632a1588ca45ca765ad5eb0796c2bc85237f2115f6b44d92609750b3"
+    },
+    "notices": []
+  },
+  "export-source": {
+    "exit": 0,
+    "files": {
+      "courier.csv": "49b18ab7f679af956383b4cdd3cc728c2f9012bcab8da2d5109d827a15438fa3",
+      "customer.csv": "a2869f6aa9e0ed9ee29e6b333c306c187eca12067e9cd275c229a1a7cceda019",
+      "decision.csv": "2be7df874a9781576eee022b900c435b2f586e413de2a49dc6216a37dfb78fdb",
+      "depot.csv": "c3895482854aac97e70ef622e18ae376c5be7a4ac69924dd612e12850cf47f83",
+      "order.csv": "934a1cce4f67d396a4bf442df544808e4533935970b9d5a768d16c128a8efe45",
+      "pairing.csv": "65bc922a5847554ffa7f8ba8490d5a1349af60be449fd8395d047df27a0d054d",
+      "parcel.csv": "6ebe3680b3414bbb4c09af34d722d723a4324978544ede5bd6e36f4bc2577b76",
+      "queue.csv": "273320928dc615db68d6d39c7defd60ecc804e9cee910409f0dcddd2ee9b424f",
+      "source-manifest.json": "44fbea7e65bfe68269adb651feed44ee6db24cad30a994290e3b9f4b4e52b2c0",
+      "source-readme.md": "0f382ee98112e0164d8b47b289372a04cc9a96c7e2839582e723303d77a65081",
+      "versions.csv": "c82eba10f45b34fe11039ecb7bb7ac982850ede68bdec9bf172f612feb1c517d"
+    },
+    "notices": [
+      "notice: table 'courier': column 'prop__capacity__retiring' is temporal_class: slice_only; omitted from the source export",
+      "notice: table 'customer': column 'prop__entered__loyalty' is temporal_class: slice_only; omitted from the source export",
+      "notice: table 'depot': column 'prop__booking__slot_interval' is temporal_class: slice_only; omitted from the source export",
+      "notice: table 'depot': column 'prop__booking__horizon' is temporal_class: slice_only; omitted from the source export",
+      "notice: table 'depot': column 'prop__booking__min_lead' is temporal_class: slice_only; omitted from the source export",
+      "notice: table 'depot': column 'prop__booking__discipline' is temporal_class: slice_only; omitted from the source export",
+      "notice: table 'depot': column 'prop__booking__window' is temporal_class: slice_only; omitted from the source export",
+      "notice: table 'depot': column 'prop__booking__retiring' is temporal_class: slice_only; omitted from the source export",
+      "notice: table 'order': column 'prop__entered__fulfilment' is temporal_class: slice_only; omitted from the source export",
+      "notice: events source #1: column 'prop__capacity__retiring' is temporal_class: slice_only; omitted from the source export",
+      "notice: events source #2: column 'prop__entered__loyalty' is temporal_class: slice_only; omitted from the source export",
+      "notice: events source #3: column 'prop__booking__slot_interval' is temporal_class: slice_only; omitted from the source export",
+      "notice: events source #3: column 'prop__booking__horizon' is temporal_class: slice_only; omitted from the source export",
+      "notice: events source #3: column 'prop__booking__min_lead' is temporal_class: slice_only; omitted from the source export",
+      "notice: events source #3: column 'prop__booking__discipline' is temporal_class: slice_only; omitted from the source export",
+      "notice: events source #3: column 'prop__booking__window' is temporal_class: slice_only; omitted from the source export",
+      "notice: events source #3: column 'prop__booking__retiring' is temporal_class: slice_only; omitted from the source export",
+      "notice: events source #4: column 'prop__entered__fulfilment' is temporal_class: slice_only; omitted from the source export"
+    ]
+  },
+  "init-dimensional": {
+    "exit": 0,
+    "files": {
+      "dimensional.yaml": "d4f516a0e99c50ba3e1f99adc8d3df2853525db34adda88b932598fe6aa34029"
+    },
+    "notices": [
+      "notice: kind 'courier': column 'prop__capacity__retiring' is temporal_class: slice_only; omitted from the stub's column proposal",
+      "notice: kind 'customer': column 'prop__entered__loyalty' is temporal_class: slice_only; omitted from the stub's column proposal",
+      "notice: kind 'depot': column 'prop__booking__slot_interval' is temporal_class: slice_only; omitted from the stub's column proposal",
+      "notice: kind 'depot': column 'prop__booking__horizon' is temporal_class: slice_only; omitted from the stub's column proposal",
+      "notice: kind 'depot': column 'prop__booking__min_lead' is temporal_class: slice_only; omitted from the stub's column proposal",
+      "notice: kind 'depot': column 'prop__booking__discipline' is temporal_class: slice_only; omitted from the stub's column proposal",
+      "notice: kind 'depot': column 'prop__booking__window' is temporal_class: slice_only; omitted from the stub's column proposal",
+      "notice: kind 'depot': column 'prop__booking__retiring' is temporal_class: slice_only; omitted from the stub's column proposal",
+      "notice: kind 'order': column 'prop__entered__fulfilment' is temporal_class: slice_only; omitted from the stub's column proposal"
+    ]
+  },
+  "init-source": {
+    "exit": 0,
+    "files": {
+      "source.yaml": "2fae9f579e38e0221eb6a1bcf2c9410677f3011e7498aeebed50d9266f88e080"
+    },
+    "notices": [
+      "notice: kind 'courier': column 'prop__capacity__retiring' is temporal_class: slice_only; omitted from the source init proposal",
+      "notice: kind 'customer': column 'prop__entered__loyalty' is temporal_class: slice_only; omitted from the source init proposal",
+      "notice: kind 'depot': column 'prop__booking__slot_interval' is temporal_class: slice_only; omitted from the source init proposal",
+      "notice: kind 'depot': column 'prop__booking__horizon' is temporal_class: slice_only; omitted from the source init proposal",
+      "notice: kind 'depot': column 'prop__booking__min_lead' is temporal_class: slice_only; omitted from the source init proposal",
+      "notice: kind 'depot': column 'prop__booking__discipline' is temporal_class: slice_only; omitted from the source init proposal",
+      "notice: kind 'depot': column 'prop__booking__window' is temporal_class: slice_only; omitted from the source init proposal",
+      "notice: kind 'depot': column 'prop__booking__retiring' is temporal_class: slice_only; omitted from the source init proposal",
+      "notice: kind 'order': column 'prop__entered__fulfilment' is temporal_class: slice_only; omitted from the source init proposal"
+    ]
+  },
+  "init-streaming": {
+    "exit": 0,
+    "files": {
+      "streaming.yaml": "b58bb0c86fc326c1c6c71116c0cd047a875fa0a4173e860480ac8fce4cb02b51"
+    },
+    "notices": [
+      "notice: kind 'courier': column 'prop__capacity__retiring' is temporal_class: slice_only; omitted from the streaming init proposal",
+      "notice: kind 'customer': column 'prop__entered__loyalty' is temporal_class: slice_only; omitted from the streaming init proposal",
+      "notice: kind 'depot': column 'prop__booking__slot_interval' is temporal_class: slice_only; omitted from the streaming init proposal",
+      "notice: kind 'depot': column 'prop__booking__horizon' is temporal_class: slice_only; omitted from the streaming init proposal",
+      "notice: kind 'depot': column 'prop__booking__min_lead' is temporal_class: slice_only; omitted from the streaming init proposal",
+      "notice: kind 'depot': column 'prop__booking__discipline' is temporal_class: slice_only; omitted from the streaming init proposal",
+      "notice: kind 'depot': column 'prop__booking__window' is temporal_class: slice_only; omitted from the streaming init proposal",
+      "notice: kind 'depot': column 'prop__booking__retiring' is temporal_class: slice_only; omitted from the streaming init proposal",
+      "notice: kind 'order': column 'prop__entered__fulfilment' is temporal_class: slice_only; omitted from the streaming init proposal"
+    ]
+  },
+  "playback-events": {
+    "exit": 0,
+    "files": {
+      "events": "a412cfb646427b9627feefd171c6b8160ddf8be1cb88fbc246ade71c41637fdc"
+    },
+    "notices": []
+  },
+  "playback-snapshot-50": {
+    "exit": 0,
+    "files": {
+      "membership_state/courier/capacity__holders": "bcc0b46ef3b0e4c50bd11c17ec074e0fcada6b8c7e2d65ca5a593290c9186935",
+      "membership_state/customer/roles__bound": "160f89de0c339dbbb04ed5174747c9d996c16c4523f2597b18b0ae68fc5ad572",
+      "membership_state/customer/roles__output": "160f89de0c339dbbb04ed5174747c9d996c16c4523f2597b18b0ae68fc5ad572",
+      "membership_state/depot/booking__free_list": "4da2d457d6f54c0682b93cb052ee1f17a2678c67ef61468f826b8d90819c42d4",
+      "membership_state/depot/booking__supply_modulations": "d574b42cf5ae0af25ec74eb0aecf6a608b9df10f8c457de0d5ae20e9b7cd5098",
+      "membership_state/engine__pairing/pairs": "0c45c932d8c3ca7fa74fe6dcd975ed53db375b3650171f71373218bb2796ad77",
+      "membership_state/engine__queue/waiters": "39467ca87548798b457f07cd9586b5e26872753840bedfd8e313b34f693b8d12",
+      "membership_state/order/roles__bound": "160f89de0c339dbbb04ed5174747c9d996c16c4523f2597b18b0ae68fc5ad572",
+      "membership_state/order/roles__output": "160f89de0c339dbbb04ed5174747c9d996c16c4523f2597b18b0ae68fc5ad572",
+      "record_state/courier": "356a5f14d3df3621f08d026f356c38885530dc1df16558786069b811cc90d80b",
+      "record_state/customer": "56ff071f92eba604432121ae95d2664da7f05cabdcf8e402a2b5b6bbc981b833",
+      "record_state/depot": "7d6fe1288092a3ad1d1d1bc1f72a8dfd67e9702725c5ff58430340424bc16d9b",
+      "record_state/engine__decision": "24bc3f3a82b34f8652a15a60f5b152663eb1e66c9bb3f685cef8e5d01acea347",
+      "record_state/engine__pairing": "c8be47bd1b07a8ec2bba3cff5c7e7220f193a639f76a30c4a53c41d0e16439e0",
+      "record_state/engine__queue": "0afd938f4796b1f17522fd94ae7a9ae5af82d312b23c975d53e8d85282c7bf8d",
+      "record_state/order": "c9cd96e375adf24218c1b0b891420d8b92bb7869c69f5e6115f55225f6149804",
+      "record_state/parcel": "8962fda39bc9dbcc888ecc1cbe45c9e3b9b29427a50eb5c2b9e5fe34c514adfe"
+    },
+    "notices": []
+  },
+  "playback-snapshot-end": {
+    "exit": 0,
+    "files": {
+      "membership_state/courier/capacity__holders": "8a873467341f28d10f64817d2bc9dca8ef0baa348f49ba508ef98f7b4974953d",
+      "membership_state/customer/roles__bound": "160f89de0c339dbbb04ed5174747c9d996c16c4523f2597b18b0ae68fc5ad572",
+      "membership_state/customer/roles__output": "160f89de0c339dbbb04ed5174747c9d996c16c4523f2597b18b0ae68fc5ad572",
+      "membership_state/depot/booking__free_list": "4da2d457d6f54c0682b93cb052ee1f17a2678c67ef61468f826b8d90819c42d4",
+      "membership_state/depot/booking__supply_modulations": "d574b42cf5ae0af25ec74eb0aecf6a608b9df10f8c457de0d5ae20e9b7cd5098",
+      "membership_state/engine__pairing/pairs": "0c45c932d8c3ca7fa74fe6dcd975ed53db375b3650171f71373218bb2796ad77",
+      "membership_state/engine__queue/waiters": "e68aa35d9c79d95cbad1a6526e78506bfa3f76cee33724b97b4319a3bfed97f1",
+      "membership_state/order/roles__bound": "160f89de0c339dbbb04ed5174747c9d996c16c4523f2597b18b0ae68fc5ad572",
+      "membership_state/order/roles__output": "160f89de0c339dbbb04ed5174747c9d996c16c4523f2597b18b0ae68fc5ad572",
+      "record_state/courier": "b2f7f2543e9494893f461183ea486e43b511aac70b65417078b0958bfcbecca0",
+      "record_state/customer": "56ff071f92eba604432121ae95d2664da7f05cabdcf8e402a2b5b6bbc981b833",
+      "record_state/depot": "7d6fe1288092a3ad1d1d1bc1f72a8dfd67e9702725c5ff58430340424bc16d9b",
+      "record_state/engine__decision": "24bc3f3a82b34f8652a15a60f5b152663eb1e66c9bb3f685cef8e5d01acea347",
+      "record_state/engine__pairing": "c8be47bd1b07a8ec2bba3cff5c7e7220f193a639f76a30c4a53c41d0e16439e0",
+      "record_state/engine__queue": "13dc7051e335723167cf9e0b337264f361fd6b627ef666c53c1f4d6084466e97",
+      "record_state/order": "b645b1f5a48fe963fc2d358f3d7a8ee5474f300d90ff8ff287c63aec9c97f38d",
+      "record_state/parcel": "8962fda39bc9dbcc888ecc1cbe45c9e3b9b29427a50eb5c2b9e5fe34c514adfe"
+    },
+    "notices": []
+  },
+  "shaped-dimensional": {
+    "exit": 0,
+    "files": {
+      "dim_order:snapshot": "535098367327f24066462ce4fec13aba310ccc6af9be61e83564c04c2175f60c",
+      "fact_allocation:append": "8aca7298c394e59905610779f22b17586c905f0d92c3852cdd129488b7f3586b",
+      "fact_holding:upsert": "8da8ca5c8b60ebb2d7192d2094f0bace06f1654357fbbf5bf657e5b349372383",
+      "fact_order_state:append": "b8ebc697153395470beec523d772a389455441aa1614860b9b8909e7321e6ab6",
+      "fact_queue_head:append": "9cc1ae7f44b0895f1dfd225aa25ffc1df055f625857916edb9d0fca779943cf4"
+    },
+    "notices": []
+  },
+  "shaped-source": {
+    "exit": 0,
+    "files": {
+      "courier:snapshot": "0a69964197b1a16ff213c891428529ba33a601352b9676a3b0b4b05702de30c4",
+      "customer:snapshot": "13c43c93df7a71a3522b639a4bb68a2a8d6558262d9a04cf172a27f710cf0714",
+      "decision:snapshot": "f20002d01b8ea0ab18bd06569c93f610800feadf21df8d017168cd272c27db1d",
+      "depot:snapshot": "002015cd2477121aaa0d3eeb315167edbcacabd1b54c809bf97e9db9c8ee663f",
+      "order:snapshot": "d6c97447734cff688118aacca68d3246c4ccf8fc8ca226fb761ea3422fa5e0a5",
+      "pairing:snapshot": "ae856c606f46e3f291bdbbe696aedb795c9f765ee0179be83c43de21673f5cfb",
+      "parcel:snapshot": "840f3af22dfc63720e5377ce5d458dbe413ef3c3bcd1cfdd1a690baa85a6606e",
+      "queue:snapshot": "4dacee46ebb0a4ab9cecda3d7c9c7052185c1c534ee89018ad72806708a27e16",
+      "versions:append": "a900d51d8b1df8970d802b10f5c1c95623bf91cf4e9d29bf5cd52e2baa017b8d"
+    },
+    "notices": [
+      "notice: table 'courier': column 'prop__capacity__retiring' is temporal_class: slice_only; omitted from the source export",
+      "notice: table 'customer': column 'prop__entered__loyalty' is temporal_class: slice_only; omitted from the source export",
+      "notice: table 'depot': column 'prop__booking__slot_interval' is temporal_class: slice_only; omitted from the source export",
+      "notice: table 'depot': column 'prop__booking__horizon' is temporal_class: slice_only; omitted from the source export",
+      "notice: table 'depot': column 'prop__booking__min_lead' is temporal_class: slice_only; omitted from the source export",
+      "notice: table 'depot': column 'prop__booking__discipline' is temporal_class: slice_only; omitted from the source export",
+      "notice: table 'depot': column 'prop__booking__window' is temporal_class: slice_only; omitted from the source export",
+      "notice: table 'depot': column 'prop__booking__retiring' is temporal_class: slice_only; omitted from the source export",
+      "notice: table 'order': column 'prop__entered__fulfilment' is temporal_class: slice_only; omitted from the source export",
+      "notice: events source #1: column 'prop__capacity__retiring' is temporal_class: slice_only; omitted from the source export",
+      "notice: events source #2: column 'prop__entered__loyalty' is temporal_class: slice_only; omitted from the source export",
+      "notice: events source #3: column 'prop__booking__slot_interval' is temporal_class: slice_only; omitted from the source export",
+      "notice: events source #3: column 'prop__booking__horizon' is temporal_class: slice_only; omitted from the source export",
+      "notice: events source #3: column 'prop__booking__min_lead' is temporal_class: slice_only; omitted from the source export",
+      "notice: events source #3: column 'prop__booking__discipline' is temporal_class: slice_only; omitted from the source export",
+      "notice: events source #3: column 'prop__booking__window' is temporal_class: slice_only; omitted from the source export",
+      "notice: events source #3: column 'prop__booking__retiring' is temporal_class: slice_only; omitted from the source export",
+      "notice: events source #4: column 'prop__entered__fulfilment' is temporal_class: slice_only; omitted from the source export"
+    ]
+  },
+  "stream-debezium": {
+    "exit": 0,
+    "files": {
+      "courier.jsonl": "8d6438e288ccc837e2c4068f0acfed17a9de32baa96256f232d791f8f21d8d53",
+      "customer.jsonl": "a42bf3561667f64a58688e927d4273a0a8fd7e08fbd41f0343a1660558604774",
+      "depot.jsonl": "eaaa4ec2e0638d7da5567a323995632851e87fb1a835753604c6c9c63a08b5fc",
+      "engine__decision.jsonl": "f5b9b9ff7867eaff29b7b94f29f3c61dcff100a1259ed0770b035d8268d7358a",
+      "engine__pairing.jsonl": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "engine__queue.jsonl": "9dcaf726474c8b16d282c8c6a4657e7fdc14eee984f9481ce2e64c37adc40892",
+      "order.jsonl": "8eb3fcf2b4afa543a905c036ef93630683f5f0391c84a7b23abd1a06ed3958c7",
+      "parcel.jsonl": "97eae5b1a4fa33a02f63650caf47bd1380688e3033cdbdc3ca3584962d4b2bef"
+    },
+    "notices": []
+  },
+  "stream-jsonl": {
+    "exit": 0,
+    "files": {
+      "courier.jsonl": "83ff418c2796756602a83b48c59a95fd346d81e5b1f98f90288ba425fcb97b11",
+      "customer.jsonl": "fd140604ede0333a7d3fc46fc0f01f98e77bbd2db7f63cbfc51296226c227609",
+      "depot.jsonl": "64a9c576b658e8767ff29884b484aa45ae83f071b195aab6dfc10e747eda88dd",
+      "engine__decision.jsonl": "fcaba67a4bef26d77a8671e6c26725268b0242839d6d59d05bfe78043cf21c96",
+      "engine__pairing.jsonl": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "engine__queue.jsonl": "93d9c9a58f8438598c3c19d6e47ae51b46519e00e9d1ad7ecd2c2be5e54a0cd2",
+      "order.jsonl": "978ede9c2bbd9a6ba0564662e79c5205ddc1cd9228593de6810b7ac860c9dac9",
+      "parcel.jsonl": "e227e69fb3c39aa0231f949b82e22c8422f6047b1f953b858347106ec42d4817"
+    },
+    "notices": []
+  }
+}

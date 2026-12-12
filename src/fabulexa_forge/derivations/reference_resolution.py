@@ -11,13 +11,17 @@ referencing column's declared targets from the same attributes.
 slice-only hop check, windowing): an author hint validated hop by hop, or a
 search that must find exactly one path.
 
-  - build_reference_path_sql — fan-out-free: every hop is keyed on record_id;
-    at most one resolved value per anchor record_id.
-  - build_membership_edge_sql — not fan-out-free; cardinality is the author's
-    responsibility via the where predicate.
+  - build_reference_path_sql — fan-out-free: one resolved value per anchor
+    records row (keyed by the row ordinal) or per anchor record_id; every hop
+    target is read one row per record_id, the least of disagreeing copies.
+  - build_membership_edge_sql — one row per membership row key (owner,
+    join_index); an owner's several keys are the author's to narrow via the
+    where predicate.
 
-Layer-direction invariant: imports only the reader, fabulexa_forge.errors,
-fabulexa_forge._sql, and stdlib. Never imports exporters.* or config; a hint's
+Layer-direction invariant: imports only the reader, the row-ordinal relation
+(derivations.row_state_events), the membership row key
+(derivations.membership_events), fabulexa_forge.errors, fabulexa_forge._sql,
+and stdlib. Never imports exporters.* or config; a hint's
 object entry is typed by shape (`HopHint`).
 """
 
@@ -32,7 +36,12 @@ if TYPE_CHECKING:
 
     from fabulexa_forge.reader.sidecar import ColumnSpec, Sidecar, TableSpec
 
-from fabulexa_forge._sql import render_predicate_condition
+from fabulexa_forge._sql import _sql_literal, render_predicate_condition
+from fabulexa_forge.derivations.membership_events import JOIN_INDEX_COLUMN
+from fabulexa_forge.derivations.row_state_events import (
+    ROW_ORDINAL_COLUMN,
+    build_records_row_ordinal_sql,
+)
 from fabulexa_forge.errors import ExportError
 from fabulexa_forge.reader.errors import TableNotFoundError
 from fabulexa_forge.reader.records_columns import PROP_PREFIX, RECORDS_TABLE_PREFIX
@@ -451,71 +460,145 @@ def resolve_reference_path(
 # ---------------------------------------------------------------------------
 
 
+def _least_copy_sql(fork_path: str, kind: str, columns: "Sequence[str]") -> str:
+    """`kind`'s records read one row per record_id, projecting `columns`.
+
+    Where a record_id's copies disagree on `columns`, the copy least by them
+    is read, each in VARCHAR order, NULLS LAST, so a NULL is read only when
+    every copy holds NULL (the as-of tie rule); copies that tie on them
+    project identically. With no columns, the distinct record_ids.
+
+    Args:
+        fork_path: The sole branch.
+        kind: The records kind.
+        columns: The columns the reader of this relation consumes, in the
+            order the least rule compares them.
+
+    Returns:
+        A SELECT of (record_id, *columns). No ORDER BY.
+    """
+    table = f"{RECORDS_TABLE_PREFIX}{kind}"
+    where = f'WHERE "fork_path" = {_sql_literal(fork_path)}'
+    if not columns:
+        return f'SELECT DISTINCT "record_id" FROM "{table}" {where}'
+    projected = ", ".join(f'"{col}"' for col in columns)
+    least = ", ".join(f'CAST("{col}" AS VARCHAR) ASC NULLS LAST' for col in columns)
+    return (
+        f'SELECT "record_id", {projected} FROM "{table}" {where}'
+        f' QUALIFY row_number() OVER (PARTITION BY "record_id" ORDER BY {least}) = 1'
+    )
+
+
+def _hop_cells(hop: ReferenceHop) -> list[str]:
+    """The cells a hop reads off the row that holds its reference column: the
+    any-kind kind cell, then the id cell."""
+    if hop.kind_column is None:
+        return [hop.column.name]
+    return [hop.kind_column, hop.column.name]
+
+
+def _kind_condition(hop: ReferenceHop, alias: str) -> str | None:
+    """Whether `alias`'s row names the hop's target kind: None for a fixed
+    reference (always); for an any-kind one, its kind cell equals the target
+    kind."""
+    if hop.kind_column is None:
+        return None
+    return f'"{alias}"."{hop.kind_column}" = {_sql_literal(hop.target_kind)}'
+
+
 def build_reference_path_sql(
+    sidecar: "Sidecar",
     fork_path: str,
     anchor_kind: str,
     hops: "Sequence[ReferenceHop]",
     terminal_projection: str,
+    *,
+    per_anchor_row: bool,
 ) -> str:
-    """The reference-path relation: one resolved value per anchor record.
+    """The reference-path relation: one row per anchor records row, or per record_id.
 
-    One LEFT JOIN per hop on the target's `record_id` and, for an any-kind
-    hop, the previous row's `kind_column` equal to the hop's `target_kind`.
-    Fan-out-free; a broken chain resolves NULL; zero hops project off the
-    anchor's own row.
+    Every hop's target kind is read one row per record_id: the copy whose
+    next-hop reference cell (for an any-kind next hop, its kind cell then its
+    id cell) or, on the last hop, whose terminal value is least in VARCHAR
+    order, NULLS LAST, so a NULL is read only when every copy is NULL. With
+    `per_anchor_row` the anchor is `build_records_row_ordinal_sql(sidecar,
+    fork_path, anchor_kind, {})`, one row per records row, and each row's
+    first hop reads that row's own cells; without it the anchor is read one
+    row per record_id by the same least rule. A `record_id` terminal is the
+    id the last reference column names on the row that holds it, whether or
+    not a target row exists (NULL when an any-kind cell names another kind,
+    or a hop before the last finds no row); the last hop's target is then not
+    read. A zero-hop path projects the anchor row's own terminal (per row, or
+    least per record_id). On a bundle with no repeated record_id the relation
+    equals one row per anchor record, each hop a LEFT JOIN on record_id.
 
     Args:
+        sidecar: The open emit's sidecar (the anchor's content columns).
         fork_path: The sole branch.
         anchor_kind: The kind the chain starts from.
         hops: The resolved hops; empty for the zero-hop case.
         terminal_projection: 'record_id' (fk) or 'prop__<property>' (lookup).
+        per_anchor_row: True on a records grain over `anchor_kind` (the caller
+            joins on `(record_id, row_ordinal)`); False elsewhere (on
+            `record_id`).
 
     Returns:
-        A complete SELECT producing (record_id, resolved), no ORDER BY — a
-        join relation is deterministic as a set and is consumed through a
-        LEFT JOIN, never read ordered.
+        A SELECT of (record_id[, row_ordinal], resolved); `row_ordinal` only
+        under `per_anchor_row`. No ORDER BY: a join relation, consumed through
+        a LEFT JOIN, never read ordered.
 
     Raises:
-        ExportError: `terminal_projection` is neither 'record_id' nor 'prop__<p>'.
+        ExportError: `terminal_projection` is neither 'record_id' nor
+            'prop__<p>'.
     """
-    if terminal_projection != "record_id" and not terminal_projection.startswith(
-        PROP_PREFIX
-    ):
+    by_record_id = terminal_projection == "record_id"
+    if not by_record_id and not terminal_projection.startswith(PROP_PREFIX):
         raise ExportError(
             f"terminal_projection must be 'record_id' or 'prop__<property>';"
             f" got '{terminal_projection}'"
         )
 
-    anchor_table = f"{RECORDS_TABLE_PREFIX}{anchor_kind}"
-    escaped_fp = fork_path.replace("'", "''")
+    # The hops whose target row is read: a record_id terminal is the last
+    # reference cell itself, so the last hop's target is not joined.
+    joined = hops[:-1] if by_record_id else hops
+    # The cells each read row supplies: the next hop's, or the terminal.
+    reads = [_hop_cells(hop) for hop in hops]
+    reads.append([] if by_record_id else [terminal_projection])
 
-    if not hops:
-        return (
-            f'SELECT "record_id", "{terminal_projection}" AS "resolved"'
-            f' FROM "{anchor_table}"'
-            f" WHERE \"fork_path\" = '{escaped_fp}'"
-        )
+    anchor = "_rp_anchor"
+    if per_anchor_row:
+        anchor_sql = build_records_row_ordinal_sql(sidecar, fork_path, anchor_kind, {})
+        keys = f'"{anchor}"."record_id", "{anchor}"."{ROW_ORDINAL_COLUMN}"'
+    else:
+        anchor_sql = _least_copy_sql(fork_path, anchor_kind, reads[0])
+        keys = f'"{anchor}"."record_id"'
 
     join_parts: list[str] = []
-    prev_alias = "_rp_anchor"
-    for i, hop in enumerate(hops):
+    prev_alias = anchor
+    for i, hop in enumerate(joined):
         hop_alias = f"_rp_hop_{i}"
         condition = f'"{hop_alias}"."record_id" = "{prev_alias}"."{hop.column.name}"'
-        if hop.kind_column is not None:
-            escaped_kind = hop.target_kind.replace("'", "''")
-            condition += f' AND "{prev_alias}"."{hop.kind_column}" = \'{escaped_kind}\''
-        join_parts.append(
-            f'LEFT JOIN "{RECORDS_TABLE_PREFIX}{hop.target_kind}" AS "{hop_alias}"'
-            f" ON {condition}"
-        )
+        kind_condition = _kind_condition(hop, prev_alias)
+        if kind_condition is not None:
+            condition += f" AND {kind_condition}"
+        target_sql = _least_copy_sql(fork_path, hop.target_kind, reads[i + 1])
+        join_parts.append(f'LEFT JOIN ({target_sql}) AS "{hop_alias}" ON {condition}')
         prev_alias = hop_alias
 
+    if not hops:
+        resolved = f'"{anchor}"."{terminal_projection}"'
+    elif by_record_id:
+        resolved = f'"{prev_alias}"."{hops[-1].column.name}"'
+        kind_condition = _kind_condition(hops[-1], prev_alias)
+        if kind_condition is not None:
+            resolved = f"CASE WHEN {kind_condition} THEN {resolved} END"
+    else:
+        resolved = f'"{prev_alias}"."{terminal_projection}"'
+
+    joins = "".join(f" {part}" for part in join_parts)
     return (
-        f'SELECT "_rp_anchor"."record_id",'
-        f' "{prev_alias}"."{terminal_projection}" AS "resolved"'
-        f' FROM "{anchor_table}" AS "_rp_anchor"'
-        f" {' '.join(join_parts)}"
-        f' WHERE "_rp_anchor"."fork_path" = \'{escaped_fp}\''
+        f'SELECT {keys}, {resolved} AS "resolved"'
+        f' FROM ({anchor_sql}) AS "{anchor}"{joins}'
     )
 
 
@@ -531,15 +614,22 @@ def build_membership_edge_sql(
     member_kind: str,
     where_predicate: Mapping[str, str | list[str]],
 ) -> str:
-    """The membership-edge relation over a located membership table.
+    """The membership-edge relation: one row per membership row key (owner, join_index).
 
     The table is the entry `find_membership_table` returned; its name and
     column types are read from it. Narrows by member__<field>__kind =
     member_kind (the interpretive act that keeps this out of the faithful
-    membership relation). Projects record_id (owner) and member__<field>__id
-    as resolved. Not fan-out-free: an owner matching several member rows
-    yields several result rows, and a list-valued predicate can admit more of
-    them than a scalar — narrowing is the author's responsibility via
+    membership relation) and `where_predicate`, and projects the owner
+    record_id, the row's join_index, and member__<field>__id as resolved, one
+    row per `(record_id, join_index)` that passes. `join_index` is the edge's
+    order: a records grain fanned out by an owner's several rows reads them in
+    the membership's join order. A repeated `join_index` exists only
+    on a corrupted bundle; the relation keeps one row for that key, the least
+    member id in VARCHAR order among the copies that pass (a later operation
+    can rewrite one copy's member id), so a row copied by `duplicate_rows`
+    adds none. An owner bound to several members, or to one member in several
+    rows, still yields several rows, and a list-valued predicate can admit
+    more of them than a scalar — narrowing is the author's responsibility via
     where_predicate.
 
     Args:
@@ -551,7 +641,8 @@ def build_membership_edge_sql(
             empty mapping applies no narrowing.
 
     Returns:
-        A complete SELECT producing (record_id, resolved).
+        A complete SELECT producing (record_id, join_index, resolved). No
+        ORDER BY.
 
     Raises:
         ExportError: `member__<f>__id` or a predicate column is absent from the
@@ -583,7 +674,19 @@ def build_membership_edge_sql(
         sql_type = col_types[col_name]
         conditions.append(render_predicate_condition(col_name, value, sql_type, None))
 
-    where = " AND ".join(conditions)
-    return (
-        f'SELECT "record_id", "{id_col}" AS "resolved" FROM "{mem_table}" WHERE {where}'
+    passing = f'FROM "{mem_table}" WHERE {" AND ".join(conditions)}'
+    row_key = f'"record_id", "{JOIN_INDEX_COLUMN}"'
+    repeated = f"GROUP BY {row_key} HAVING count(*) > 1"
+    # Two arms, as the fold spine's: a key that is not repeated passes as
+    # scanned; a repeated key's copies collapse to the least member id
+    # (arg_min skips a NULL key: NULL only when every passing copy's is). On
+    # a conformant emit the second arm reads no row.
+    unique_keys = (
+        f'SELECT {row_key}, "{id_col}" AS "resolved" {passing}'
+        f" AND ({row_key}) NOT IN (SELECT {row_key} {passing} {repeated})"
     )
+    repeated_keys = (
+        f'SELECT {row_key}, arg_min("{id_col}", CAST("{id_col}" AS VARCHAR))'
+        f' AS "resolved" {passing} {repeated}'
+    )
+    return f"{unique_keys} UNION ALL {repeated_keys}"

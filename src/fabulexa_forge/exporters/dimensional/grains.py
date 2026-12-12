@@ -12,14 +12,18 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Mapping, Sequence
 
     from fabulexa_forge.anchor import EffectiveAnchor
     from fabulexa_forge.config.models import DimensionalConfig, TableDecl
     from fabulexa_forge.exporters.election import Election
     from fabulexa_forge.exporters.query_spec import ColumnProvenance
-    from fabulexa_forge.reader.sidecar import Sidecar
+    from fabulexa_forge.reader.sidecar import ColumnSpec, Sidecar
 
+from fabulexa_forge.derivations.row_state_events import (
+    ROW_ORDINAL_COLUMN,
+    build_records_row_ordinal_sql,
+)
 from fabulexa_forge.derivations.versioned_intervals import (
     build_versioned_intervals_sql,
 )
@@ -27,12 +31,14 @@ from fabulexa_forge.exporters.dimensional.columns import (
     build_column_expr,
     build_table_provenance,
 )
-from fabulexa_forge.exporters.dimensional.fk import find_membership_table
+from fabulexa_forge.exporters.dimensional.fk import (
+    find_membership_table,
+    membership_edge_order_keys,
+)
 from fabulexa_forge.exporters.dimensional.scd import build_scd2_sql
 from fabulexa_forge.reader.relations import (
     build_history_relation_sql,
     build_membership_relation_sql,
-    build_records_relation_sql,
 )
 
 
@@ -100,8 +106,15 @@ def build_records_sql(
 ) -> str:
     """Build the SELECT SQL for a records grain (Type-1 dim or fact).
 
-    Composes the reader records relation as a subquery aliased as "_grain".
-    The format authors no base-table SQL.
+    Composes the row-ordinal relation (`build_records_row_ordinal_sql`) as a
+    subquery aliased as "_grain": one row per records row, so a duplicated
+    record's copies are two grain rows. The format authors no base-table SQL.
+    Every reference-path join on it is per records row, on
+    `(record_id, row_ordinal)`. Rows are ordered by `(record_id, row_ordinal)`
+    then each via:membership FK edge's `join_index` in column order
+    (`membership_edge_order_keys`): an owner's fan-out reads in the
+    membership's join order. Total on any bundle (copies that tie are
+    identical).
 
     Applies the optional `source.filter` predicate.
     When config and sidecar are provided, resolves fk columns via JOIN.
@@ -138,22 +151,63 @@ def build_records_sql(
         col_exprs = [*col_exprs, *extra_col_exprs]
     select_list = ", ".join(col_exprs)
 
-    # Compose the reader relation: the format authors no base-table SQL.
-    # records_filter from source.filter; the reader relation handles
-    # the fork_path predicate internally.
+    # The grain relation: every records row with the fold spine's row ordinal,
+    # numbered before source.filter narrows. The format authors no base-table
+    # SQL; row_ordinal keys the per-row joins and the order, never an output.
     records_filter: dict[str, str | list[str]] = (
         dict(source.filter) if source.filter else {}
     )
-    reader_sql = build_records_relation_sql(
-        sidecar=sidecar,
-        fork_path=fork_path,
-        kind=source.kind,
-        records_filter=records_filter,
+    grain_sql = build_records_row_ordinal_sql(
+        sidecar, fork_path, source.kind, records_filter
     )
-    from_clause = f'FROM ({reader_sql}) AS "_grain"'
+    from_clause = f'FROM ({grain_sql}) AS "_grain"'
     join_sql = (" " + " ".join(join_clauses)) if join_clauses else ""
-    order_by = '"_grain"."record_id"'
+    order_by = ", ".join(
+        [
+            '"_grain"."record_id"',
+            f'"_grain"."{ROW_ORDINAL_COLUMN}"',
+            *membership_edge_order_keys(table_decl),
+        ]
+    )
     return f"SELECT {select_list} {from_clause}{join_sql} ORDER BY {order_by}"
+
+
+_HISTORY_POINT_ORDER_BY = (
+    '"_grain"."record_id", "_grain"."sim_time",'
+    ' CAST("_grain"."value" AS VARCHAR) DESC NULLS FIRST'
+)
+"""The history-point grain's total row order.
+
+`(record_id, sim_time)` is unique within the grain's one property on a
+conformant emit; rows tied on it (a duplicated or conflicting history row) take
+the same-instant tie order — NULL first, then values descending as VARCHAR — so
+rows that tie on every sort key are byte-identical and interchangeable.
+"""
+
+
+def _membership_order_by(columns: "Sequence[ColumnSpec]") -> str:
+    """Build the membership grain's total ORDER BY list.
+
+    `record_id`, then `join_index` (the contract's identity), then every
+    remaining membership column in sidecar order, ascending, NULLS FIRST: copies
+    of a repeated `(record_id, join_index)` can differ after a corrupter
+    operation, and the trailing columns order them, so rows that tie on every
+    sort key are identical.
+
+    Args:
+        columns: The membership table's sidecar column list.
+
+    Returns:
+        The ORDER BY expression list, qualified against "_grain".
+    """
+    identity = ("record_id", "join_index")
+    keys = [f'"_grain"."{name}"' for name in identity]
+    keys.extend(
+        f'"_grain"."{c.name}" ASC NULLS FIRST'
+        for c in columns
+        if c.name not in identity
+    )
+    return ", ".join(keys)
 
 
 def build_history_point_sql(
@@ -170,7 +224,8 @@ def build_history_point_sql(
     Composes the reader history relation as a subquery aliased as "_grain".
     The format authors no base-table SQL.
 
-    Filters history by kind and property, and optionally by value.
+    Filters history by kind and property, and optionally by value. Rows are
+    ordered by `_HISTORY_POINT_ORDER_BY`, total on any bundle.
     When config and sidecar are provided, resolves fk columns via JOIN.
 
     Args:
@@ -205,7 +260,6 @@ def build_history_point_sql(
         col_exprs = [*col_exprs, *extra_col_exprs]
     select_list = ", ".join(col_exprs)
     join_sql = (" " + " ".join(join_clauses)) if join_clauses else ""
-    order_by = '"_grain"."record_id"'
 
     property_name = source.property
     assert property_name is not None, "history_point grain: parse requires 'property'"
@@ -222,7 +276,7 @@ def build_history_point_sql(
         f"SELECT {select_list}"
         f' FROM ({reader_sql}) AS "_grain"'
         f"{join_sql}"
-        f" ORDER BY {order_by}"
+        f" ORDER BY {_HISTORY_POINT_ORDER_BY}"
     )
 
 
@@ -375,8 +429,9 @@ def build_membership_sql(
     Locates the source table through `find_membership_table` (owner kind and
     property from the grain source) and composes the reader membership
     relation as a subquery aliased as "_grain". The format authors no
-    base-table SQL. Rows are ordered by the contract's identity: `record_id`,
-    then `join_index`.
+    base-table SQL. Rows are ordered by the contract's identity, `record_id`
+    then `join_index`, then every remaining column (`_membership_order_by`),
+    so the order is total on any bundle.
 
     Applies an optional where predicate over elem__ columns to restrict bindings.
     When config is provided, resolves fk columns via JOIN.
@@ -431,7 +486,7 @@ def build_membership_sql(
         f"SELECT {select_list}"
         f' FROM ({reader_sql}) AS "_grain"'
         f"{join_sql}"
-        f' ORDER BY "_grain"."record_id", "_grain"."join_index"'
+        f" ORDER BY {_membership_order_by(membership.columns)}"
     )
 
 

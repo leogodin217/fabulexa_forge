@@ -8,11 +8,12 @@ wrap, including a compiled query that already opens with its own `WITH`;
 the every-base-read-binds-physical binding rule (self-read and cross-read,
 the latter so a kind-reference cycle cannot become a circular CTE graph);
 total shadowing across a
-dimensional FK hop (via `build_query_specs`'s own `base_relations`
+dimensional FK's intermediate hop (via `build_query_specs`'s own `base_relations`
 parameter) and a source change-log read (history + records spine, each
 compiled spec wrapped by `shadow_base_relations` — the source engine itself
 carries no `base_relations` parameter, per § 2 of the source-declared-tables
-design doc), with an unmapped name falling back physical.
+design doc), with an unmapped name falling back physical; and a dimensional
+FK's `record_id` terminal, which reads no target row.
 """
 
 from __future__ import annotations
@@ -278,9 +279,65 @@ def test_replacing_relations_cross_read_binds_physical(tmp_path: Path) -> None:
 
 
 def test_dimensional_fk_hop_shadowed_total(tmp_path: Path) -> None:
-    """A single-hop reference FK's join read of the target kind's spine resolves
-    through the mapping; the anchor's own (unmapped) source table falls back
-    physical."""
+    """A two-hop reference FK's join read of the intermediate kind's spine
+    resolves through the mapping; the anchor's own (unmapped) source table
+    falls back physical."""
+    emit_dir = build_reference_chain_emit(tmp_path)
+    with open_emit(emit_dir) as emit:
+        config = DimensionalConfig(
+            tables=[
+                _dim("dim_customer", "customer", [_from_col("record_id", "record_id")]),
+                _fact(
+                    "fact_decision",
+                    "records",
+                    "engine__decision",
+                    [
+                        _from_col("record_id", "record_id"),
+                        _fk_col("customer_id", "dim_customer", "reference"),
+                    ],
+                ),
+            ]
+        )
+        # records__order mapped (excludes o002); records__engine__decision
+        # left unmapped — its own rows (d001-d003) must still surface
+        # physically. The replacing relation schema-qualifies its self-read
+        # (main.<table>) to reach the physical table under DuckDB's binder
+        # (see test_replacing_relations_self_read_binds_physical).
+        base_relations = {
+            "records__order": (
+                "SELECT * FROM main.records__order WHERE record_id <> 'o002'"
+            )
+        }
+        specs = build_query_specs(
+            emit,
+            config,
+            None,
+            None,
+            notice_sink=discard_notice_sink,
+            base_relations=base_relations,
+            tables=None,
+        )
+        fact_spec = next(s for s in specs if s.table_name == "fact_decision")
+        rows = emit.query_arrow(fact_spec.sql, ()).to_pydict()
+
+    customer_by_decision = dict(zip(rows["record_id"], rows["customer_id"]))
+    # Every decision still present (records__engine__decision unmapped, physical).
+    assert set(customer_by_decision) == {"d001", "d002", "d003"}
+    # d001 -> o001 -> c001 still resolves (o001 survives the replacing relation).
+    assert customer_by_decision["d001"] == "c001"
+    # d002 -> o002 resolves NULL: the FK's join read of the intermediate
+    # records__order went through the mapping, which excludes o002 — no
+    # physical leak (physically, d002 -> o002 -> c002).
+    assert customer_by_decision["d002"] is None
+
+
+def test_dimensional_fk_record_id_terminal_reads_no_target(tmp_path: Path) -> None:
+    """A `record_id` terminal is the id the last reference column names on the
+    row that holds it, whether or not a target row exists: a mapping that
+    excludes the target kind's row leaves the cell rendered. (Under a real
+    mapping — the truncated tape at a horizon — the holding row is presented
+    as of the same horizon, so on a conformant emit, which carries no forward
+    reference, its target is never excluded.)"""
     emit_dir = build_reference_chain_emit(tmp_path)
     with open_emit(emit_dir) as emit:
         config = DimensionalConfig(
@@ -297,11 +354,6 @@ def test_dimensional_fk_hop_shadowed_total(tmp_path: Path) -> None:
                 ),
             ]
         )
-        # records__customer mapped (excludes c002); records__order left
-        # unmapped — its own rows (o001, o002) must still surface physically.
-        # The replacing relation schema-qualifies its self-read (main.<table>)
-        # to reach the physical table under DuckDB's binder (see
-        # test_replacing_relations_self_read_binds_physical).
         base_relations = {
             "records__customer": (
                 "SELECT * FROM main.records__customer WHERE record_id <> 'c002'"
@@ -320,13 +372,7 @@ def test_dimensional_fk_hop_shadowed_total(tmp_path: Path) -> None:
         rows = emit.query_arrow(fact_spec.sql, ()).to_pydict()
 
     customer_by_order = dict(zip(rows["record_id"], rows["customer_id"]))
-    # Both orders still present (records__order unmapped, physical).
-    assert set(customer_by_order) == {"o001", "o002"}
-    # o001 -> c001 still resolves (c001 survives the replacing relation).
-    assert customer_by_order["o001"] == "c001"
-    # o002 -> c002 resolves NULL: the FK hop's join read of records__customer
-    # went through the mapping, which excludes c002 — no physical leak.
-    assert customer_by_order["o002"] is None
+    assert customer_by_order == {"o001": "c001", "o002": "c002"}
 
 
 # ---------------------------------------------------------------------------
