@@ -2,7 +2,7 @@ sprint: defects-visible-3
 parent_branch: defects-visible-3-work
 baseline_sha: fc183a14b46ce8d2f3912b57ae1fb570d9637091
 started: 2026-12-12
-current_phase: 1
+current_phase: 2
 capabilities:
   - key-election: [shared edge render, translated-site order through orphan keys, reference-unrenderable notice, elected-key guard as a notice on marked bundles, identity relations one row per record_id]
   - base: [ref_index cell at the tape's end, translated order at slice_at and windows, own self keys]
@@ -19,7 +19,7 @@ gates:
     - "~/.claude/handoffs/control2/gate make check"
 phases:
   1:
-    status: pending
+    status: complete
     name: "Orphan-key plumbing and the scheduled corrupter items"
     demo: "docs/sprints/defects-visible-3/demos/phase_1_orphan_key_plumbing.py"
     steps:

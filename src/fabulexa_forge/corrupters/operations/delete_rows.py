@@ -16,7 +16,7 @@ import pyarrow as pa
 
 from fabulexa_forge._sql import is_integer_type
 from fabulexa_forge.config.models import DeleteRows
-from fabulexa_forge.corrupters._shapes import presentation_type, row_category_for_table
+from fabulexa_forge.corrupters._shapes import row_category_for_table
 from fabulexa_forge.corrupters.impact.drafts import (
     AppliedOperation,
     DefectDraft,
@@ -32,6 +32,10 @@ from fabulexa_forge.corrupters.operations._units import (
 )
 from fabulexa_forge.corrupters.selection import resolve_target_tables
 from fabulexa_forge.corrupters.state import WorkingTable
+from fabulexa_forge.reader.records_columns import (
+    cast_to_declared_type,
+    presentation_id_type,
+)
 from fabulexa_forge.reader.sidecar import OrphanKey
 
 if TYPE_CHECKING:
@@ -114,7 +118,9 @@ def _least_keys(
         removed_key = earlier_key = "NULL"
     else:
         removed_key = '"presentation_id"'
-        earlier_key = f'CAST("presentation_id" AS {presentation})'
+        earlier_key = cast_to_declared_type(
+            '"presentation_id"', presentation, try_cast=False
+        )
     least_key = (
         "MIN(p)"
         if presentation is not None and is_integer_type(presentation)
@@ -164,7 +170,7 @@ def _record_deleted_keys(
             kind,
             working_table.data.take(physical_rows),
             deleted,
-            presentation_type(working_table.spec),
+            presentation_id_type(working_table.spec),
         ):
             deleted[key.record_id] = key
 

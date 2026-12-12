@@ -14,9 +14,13 @@ from __future__ import annotations
 from functools import partial
 from typing import TYPE_CHECKING
 
-from fabulexa_forge._sql import is_signed_integer_type, render_typed_literal
+from fabulexa_forge._sql import (
+    is_signed_integer_type,
+    is_varchar_type,
+    render_typed_literal,
+)
 from fabulexa_forge.config.models import DangleReference
-from fabulexa_forge.corrupters._shapes import presentation_type, row_category_for_table
+from fabulexa_forge.corrupters._shapes import row_category_for_table
 from fabulexa_forge.corrupters.impact.drafts import AppliedOperation, DefectDraft
 from fabulexa_forge.corrupters.operations._acts import (
     write_back_cells,
@@ -38,11 +42,15 @@ from fabulexa_forge.corrupters.selection import (
     resolve_target_tables,
 )
 from fabulexa_forge.corrupters.validate import is_reference_column
+from fabulexa_forge.reader.records_columns import (
+    cast_to_declared_type,
+    presentation_id_type,
+)
 from fabulexa_forge.reader.sidecar import OrphanKey
 
 if TYPE_CHECKING:
     import random
-    from collections.abc import Iterator
+    from collections.abc import Iterator, Mapping
 
     from fabulexa_forge.config.models import CorruptOperation
     from fabulexa_forge.corrupters.state import CorruptState, WorkingTable
@@ -95,12 +103,6 @@ def _held_values(
     return {row[0] for row in rows}
 
 
-def _is_varchar_type(sql_type: str) -> bool:
-    """Whether `sql_type` is DuckDB's VARCHAR, bare or length-parameterized."""
-    upper = sql_type.upper()
-    return upper == "VARCHAR" or upper.startswith("VARCHAR(")
-
-
 def _presentation_mint(
     state: "CorruptState", presentation_type: str | None, n: int
 ) -> str | int | None:
@@ -119,12 +121,13 @@ def _presentation_mint(
     """
     if presentation_type is None:
         return None
-    if _is_varchar_type(presentation_type):
+    if is_varchar_type(presentation_type):
         return f"{DANGLING_ID_PREFIX}{n}"
     if not is_signed_integer_type(presentation_type):
         return None
     row = state.connection.execute(
-        f"SELECT TRY_CAST(? AS {presentation_type})", [-(n + 1)]
+        f"SELECT {cast_to_declared_type('?', presentation_type, try_cast=True)}",
+        [-(n + 1)],
     ).fetchone()
     assert row is not None
     return None if row[0] is None else -(n + 1)
@@ -147,7 +150,7 @@ def _held_presentation_mints(
     """
     if presentation_type is None:
         return set()
-    if _is_varchar_type(presentation_type):
+    if is_varchar_type(presentation_type):
         prefix = render_typed_literal(DANGLING_ID_PREFIX, presentation_type)
         return _held_values(
             state,
@@ -160,21 +163,28 @@ def _held_presentation_mints(
     return set()
 
 
-def _mint_orphan_key(state: "CorruptState", kind: str) -> OrphanKey:
+def _mint_orphan_key(
+    state: "CorruptState",
+    kind: str,
+    earlier: "Mapping[tuple[str, str], OrphanKey]",
+) -> OrphanKey:
     """The sentinel and keys a dangle toward `kind` writes in this operation
     (design doc `defects-visible-in-every-mode.md` § The mint, sprint
-    decision 5).
+    decision 5; Decision 22 as amended by defects-visible-3 sprint decision 2).
 
     n is the smallest non-negative integer such that `__dangling__<n>` is
-    absent from the working `records__<kind>` record_id column and from the
-    ids this run deleted from it, and its presentation mint
+    absent from the working `records__<kind>` record_id column, from the ids
+    this run deleted from it, and from every `record_id` of `kind` an earlier
+    run recorded as an orphan; and its presentation mint
     (`_presentation_mint`), when there is one, is absent from the working
-    `presentation_id` column and from every `presentation_id` in
-    `state.deleted_records[kind]`.
+    `presentation_id` column, from every `presentation_id` in
+    `state.deleted_records[kind]`, and from every `presentation_id` of `kind`
+    an earlier run recorded.
 
     Args:
         state: The working set at the operation's start.
         kind: The target kind.
+        earlier: The source sidecar's `orphan_keys` (earlier runs' orphans).
 
     Returns:
         OrphanKey(kind, "__dangling__<n>", -(n+1), the presentation mint or
@@ -182,17 +192,18 @@ def _mint_orphan_key(state: "CorruptState", kind: str) -> OrphanKey:
         records the key in `state.minted_orphans`.
     """
     target = state.tables[f"records__{kind}"]
-    deleted = state.deleted_records.get(kind, {})
+    recorded = [
+        *state.deleted_records.get(kind, {}).values(),
+        *(key for (key_kind, _), key in earlier.items() if key_kind == kind),
+    ]
     id_type = next(col.type for col in target.spec.columns if col.name == "record_id")
     id_prefix = render_typed_literal(DANGLING_ID_PREFIX, id_type)
     held_ids = _held_values(
         state, target, "record_id", f'starts_with("record_id", {id_prefix})'
-    ) | set(deleted)
-    presentation = presentation_type(target.spec)
+    ) | {key.record_id for key in recorded}
+    presentation = presentation_id_type(target.spec)
     held_keys = _held_presentation_mints(state, target, presentation) | {
-        key.presentation_id
-        for key in deleted.values()
-        if key.presentation_id is not None
+        key.presentation_id for key in recorded if key.presentation_id is not None
     }
     n = 0
     while True:
@@ -252,8 +263,9 @@ class DangleReferenceCorrupter:
         units_selected = len(drawn)
 
         orphan_by_kind: dict[str, OrphanKey] = {}
+        earlier = sidecar.orphan_keys
         for kind in sorted({target_kind for _t, _r, _c, target_kind in drawn}):
-            orphan = _mint_orphan_key(state, kind)
+            orphan = _mint_orphan_key(state, kind, earlier)
             state.minted_orphans.setdefault((kind, orphan.record_id), orphan)
             orphan_by_kind[kind] = orphan
 

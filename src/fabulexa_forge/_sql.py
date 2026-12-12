@@ -93,6 +93,25 @@ def is_signed_integer_type(sql_type: str) -> bool:
     return sql_type.upper() in _SIGNED_INTEGER_TYPES
 
 
+# VARCHAR, bare or length-parameterized; anchored, so 'VARCHAR2' is not VARCHAR.
+_VARCHAR_TYPE_RE = re.compile(r"VARCHAR(?:\(\s*\d+\s*\))?", re.IGNORECASE)
+
+
+def is_varchar_type(sql_type: str) -> bool:
+    """Whether `sql_type` is DuckDB's VARCHAR, bare or length-parameterized.
+
+    The one VARCHAR test: `render_typed_literal`, the second `_sql.py` site
+    and `dangle_reference` all call it (vault O2.2).
+
+    Args:
+        sql_type: A DuckDB type name as the sidecar or config declares it.
+
+    Returns:
+        True for 'VARCHAR' and 'VARCHAR(<n>)' in any case, False otherwise.
+    """
+    return _VARCHAR_TYPE_RE.fullmatch(sql_type) is not None
+
+
 # Strict grammar for the parameterized families. Anchored end-to-end: nothing
 # may follow the closing paren, so a payload that closes a CAST and appends
 # SQL (e.g. "VARCHAR(10)) FROM read_csv(...) --") can never pass the gate.
@@ -131,7 +150,7 @@ def is_recognized_sql_type(sql_type: str) -> bool:
 def render_typed_literal(value: str, sql_type: str) -> str:
     """Render a scalar value as a SQL literal typed to sql_type.
 
-    VARCHAR (or VARCHAR( prefix) → single-quoted with '' escaping.
+    VARCHAR (bare or VARCHAR(n)) → single-quoted with '' escaping.
     Integer family (TINYINT/SMALLINT/INTEGER/BIGINT/HUGEINT + unsigned variants)
     / DOUBLE/FLOAT/REAL / DECIMAL(p,s) / BOOLEAN → CAST('<escaped>' AS <type>).
     Unknown types → raise ExportError.
@@ -153,9 +172,8 @@ def render_typed_literal(value: str, sql_type: str) -> str:
         )
 
     escaped = value.replace("'", "''")
-    upper = sql_type.upper()
 
-    if upper == "VARCHAR" or upper.startswith("VARCHAR("):
+    if is_varchar_type(sql_type):
         return f"'{escaped}'"
 
     return f"CAST('{escaped}' AS {sql_type})"
@@ -244,10 +262,10 @@ def cast_predicate_element(element: str, sql_type: str) -> object:
             " — no silent VARCHAR fallback"
         )
 
-    upper = sql_type.upper()
-
-    if upper == "VARCHAR" or upper.startswith("VARCHAR("):
+    if is_varchar_type(sql_type):
         return element
+
+    upper = sql_type.upper()
 
     if upper in _INTEGER_TYPES:
         try:
