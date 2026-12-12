@@ -798,6 +798,10 @@ hand-dangled id at `slice_at` prints NULL with one `reference-unrenderable` noti
     under `record_id` the id. Mutant: the translated order without step 3 (NULL).
   - Claim 6: dangle under `presentation_id` renders -1 (BIGINT customer) and
     '__dangling__0' (VARCHAR courier), at the tape's end and at `slice_at`.
+  - Cast rule in an export (O2.3): on the UUID variant with k02 deleted, under a
+    `presentation_id` election on customer, `prop__customer` of o02 renders k02's UUID
+    and the output column's type is UUID. Mutant: the orphan relation's value left as
+    VARCHAR text (the column type or the value assertion fails).
   - Claim 8 (base parts): a target created after `slice_at` renders its own index
     (step 2); an unmarked bundle with a hand-dangled id at `slice_at` renders NULL with
     exactly one `reference-unrenderable` notice naming the table, column and count 1;
