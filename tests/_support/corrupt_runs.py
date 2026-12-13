@@ -2,7 +2,8 @@
 write the spanning fixture or its presentation variant into a fresh
 directory, build the delete, duplicate, mispoint and dangle operations (an
 order's reference, a queue waiter's member id) the unresolved-reference tests
-run, run author-shaped operations over a source into an output bundle, and
+run and the history-row collide and duplicate the same-instant tie tests run,
+run author-shaped operations over a source into an output bundle, and
 hand-mark a bundle with an earlier run's orphan keys."""
 
 from __future__ import annotations
@@ -66,6 +67,48 @@ def duplicate_record(
         },
         "amount": {"count": 1},
         "mutation": {"kind": "sentinel", "value": value},
+    }
+
+
+def _history_row_target(
+    kind: str, record_id: str, property_name: str, value: str
+) -> dict[str, object]:
+    """The `history` target selecting the one row of `record_id`'s
+    `property_name` series whose value is `value`."""
+    return {
+        "table": "history",
+        "where": {
+            "kind": kind,
+            "record_id": record_id,
+            "property": property_name,
+            "value": value,
+        },
+    }
+
+
+def collide_history(
+    kind: str, record_id: str, property_name: str, value: str
+) -> dict[str, object]:
+    """A shift_sim_time `collide` on the one history row of `record_id`'s
+    `property_name` series whose value is `value`: the row moves onto its
+    predecessor tick (a `tick_collision` defect)."""
+    return {
+        "kind": "shift_sim_time",
+        "target": _history_row_target(kind, record_id, property_name, value),
+        "amount": {"count": 1},
+        "shift": {"kind": "collide"},
+    }
+
+
+def duplicate_history_row(
+    kind: str, record_id: str, property_name: str, value: str
+) -> dict[str, object]:
+    """A duplicate_rows operation copying that one history row exactly (a
+    `duplicate_row` defect: an exact duplicate tick)."""
+    return {
+        "kind": "duplicate_rows",
+        "target": _history_row_target(kind, record_id, property_name, value),
+        "amount": {"count": 1},
     }
 
 

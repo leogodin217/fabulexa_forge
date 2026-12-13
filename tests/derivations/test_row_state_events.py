@@ -104,7 +104,7 @@ _REC_ID = ROW_STATE_EVENT_COLUMNS.index("record_id")
 _EVT = ROW_STATE_EVENT_COLUMNS.index("event_sim_time")
 _CLS = ROW_STATE_EVENT_COLUMNS.index("event_class")
 _OP = ROW_STATE_EVENT_COLUMNS.index("op")
-_N_PREFIX = len(ROW_STATE_EVENT_COLUMNS)  # 4
+_N_PREFIX = len(ROW_STATE_EVENT_COLUMNS)  # 5
 
 
 # ---------------------------------------------------------------------------
@@ -219,7 +219,7 @@ class TestCreateEvents:
         rows = _run(emit_dir, "item", frozenset({"status"}))
         creates = [r for r in rows if r[_OP] == "c" and r[_REC_ID] == "r1"]
         assert len(creates) == 1
-        # prop__status is at index _N_PREFIX (4)
+        # prop__status is at index _N_PREFIX
         assert creates[0][_N_PREFIX] == "seed_value"
 
     def test_no_separate_update_at_created_sim_time(self, tmp_path: Path) -> None:
@@ -686,7 +686,7 @@ class TestPresentationId:
         )
         rows = _run(emit_dir, "item", frozenset())
         assert len(rows) > 0
-        # presentation_id is at _N_PREFIX (index 4) for no-prop case
+        # presentation_id is at _N_PREFIX for no-prop case
         row = rows[0]
         assert row[_N_PREFIX] == "99"
 
@@ -800,9 +800,9 @@ class TestCombinedDeleteNulling:
         )
         rows = _run(emit_dir, "widget", frozenset({"alpha", "beta", "gamma"}))
 
-        # After-image layout: prefix(4) + presentation_id, prop__alpha,
+        # After-image layout: prefix + presentation_id, prop__alpha,
         # prop__beta, prop__gamma (sidecar declaration order)
-        pid_idx, alpha_idx, beta_idx, gamma_idx = 4, 5, 6, 7
+        pid_idx, alpha_idx, beta_idx, gamma_idx = range(_N_PREFIX, _N_PREFIX + 4)
         r1_rows = [r for r in rows if r[_REC_ID] == "r1"]
         assert [r[_OP] for r in r1_rows] == ["c", "u", "d"]
         create, update, delete = r1_rows
@@ -850,6 +850,7 @@ class TestColumnList:
             "event_sim_time",
             "event_class",
             "op",
+            "tie_ordinal",
         )
 
     def test_prop_columns_in_sidecar_order(self, tmp_path: Path) -> None:
@@ -873,8 +874,8 @@ class TestColumnList:
         )
         # Both props selected; status is tracked, score is not
         rows = _run(emit_dir, "item", frozenset({"status", "score"}))
-        # Row has: prefix(4) + prop__status + prop__score
-        assert len(rows[0]) == 6
+        # Row has: prefix + prop__status + prop__score
+        assert len(rows[0]) == _N_PREFIX + 2
 
     def test_history_tracked_false_treated_as_type1(self, tmp_path: Path) -> None:
         """A prop with history_tracked=False is treated as current-value (type-1)."""
@@ -1167,7 +1168,7 @@ class TestInterleavedPropAfterImageOrder:
         # Build after-image dict from fold row (col_names = ROW_STATE_EVENT_COLUMNS + expected_order[1:])
         col_names = list(ROW_STATE_EVENT_COLUMNS) + expected_order[1:]
         after: dict[str, object] = {"record_id": row[_REC_ID]}
-        for i in range(4, len(col_names)):
+        for i in range(_N_PREFIX, len(col_names)):
             after[col_names[i]] = row[i]
 
         # Key order must match resolve_stream_columns order
@@ -1689,15 +1690,22 @@ def _alpha_after_images(
 
 
 class TestSameInstantTies:
-    """Two history rows for one record, property and instant: least value wins.
+    """Two history rows for one record, property and instant: two sub-events.
 
-    A tied series's records cell is the value written last; where that differs
-    from the value C6's own tie-break reads as the series' latest, the emit
-    breaks C6's round-trip, which each tie test pins per write order.
+    The design doc's § Mechanism 2: a series' tied rows play as sub-events in
+    the tie order (NULLs first, then values descending as VARCHAR), so the
+    last carries the as-of winner (the least non-NULL value, NULL only when
+    every tied row is NULL), whatever the write order. A tied series's records
+    cell is the value written last; where that differs from the value C6's
+    own tie-break reads as the series' latest, the emit breaks C6's
+    round-trip, which each tie test pins per write order.
     """
 
-    def test_least_value_wins_independent_of_write_order(self, tmp_path: Path) -> None:
-        """`b` and `a` at 5, written in both orders, read `a` at 5 and 6."""
+    def test_tie_plays_in_tie_order_independent_of_write_order(
+        self, tmp_path: Path
+    ) -> None:
+        """`b` and `a` at 5, written in both orders, read `b` then `a` at 5
+        (§ Mechanism 2: values descending, the least last), `a` at 6."""
         for order, failing in (
             (("b", "a"), frozenset({"C6"})),
             (("a", "b"), frozenset()),
@@ -1707,10 +1715,11 @@ class TestSameInstantTies:
                 [(0, "seed"), (5, order[0]), (5, order[1])],
                 failing=failing,
             )
-            assert images == [(0, "seed"), (5, "a"), (6, "a")], order
+            assert images == [(0, "seed"), (5, "b"), (5, "a"), (6, "a")], order
 
-    def test_value_beats_null_at_the_same_instant(self, tmp_path: Path) -> None:
-        """NULL and `x` at 5, written in both orders, read `x`."""
+    def test_null_plays_before_the_value(self, tmp_path: Path) -> None:
+        """NULL and `x` at 5, written in both orders, read NULL then `x` at 5
+        (§ Mechanism 2: NULLs first, the winner last), `x` at 6."""
         for name, tied, failing in (
             ("null-first", (None, "x"), frozenset()),
             ("x-first", ("x", None), frozenset({"C6"})),
@@ -1720,12 +1729,13 @@ class TestSameInstantTies:
                 [(0, "seed"), (5, tied[0]), (5, tied[1])],
                 failing=failing,
             )
-            assert images == [(0, "seed"), (5, "x"), (6, "x")], name
+            assert images == [(0, "seed"), (5, None), (5, "x"), (6, "x")], name
 
-    def test_all_null_tie_reads_null(self, tmp_path: Path) -> None:
-        """Two NULLs at 5 read NULL."""
+    def test_all_null_tie_reads_null_twice(self, tmp_path: Path) -> None:
+        """Two NULLs at 5 are two sub-events reading NULL (§ Mechanism 2:
+        byte-identical rows are interchangeable, each its own sub-event)."""
         images = _alpha_after_images(tmp_path, [(0, "seed"), (5, None), (5, None)])
-        assert images == [(0, "seed"), (5, None), (6, None)]
+        assert images == [(0, "seed"), (5, None), (5, None), (6, None)]
 
 
 class TestNullCarry:

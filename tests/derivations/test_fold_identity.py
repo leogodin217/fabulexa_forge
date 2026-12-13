@@ -9,9 +9,13 @@ list), each with the kind's full history-tracked list as its change scope.
 Both lists are written out below as they stand at the capture, not read from
 the sidecar, so a property a world gains later does not move a golden.
 
-Under `with_row_ordinal=False` the fold equals each golden; under `True` it
-equals the golden plus a last `row_ordinal` column, 1 on every row (claim 59's
-second half: no conformant row is numbered).
+The goldens predate the fold's `tie_ordinal` column (after `op`) and stay as
+captured: every fold row's `tie_ordinal` is 1 (Claim 2, S4: no conformant row
+is a same-instant sub-event, on all three worlds), and the rows with that
+column removed equal the golden. Under `with_row_ordinal=False` they equal
+each golden; under `True` they equal the golden plus a last `row_ordinal`
+column, 1 on every row (claim 59's second half: no conformant row is
+numbered).
 
 A golden file holds one JSON array per fold row, in the fold's order, each
 followed by a newline. Regenerating a golden is explicit and never passes: see
@@ -29,7 +33,11 @@ from _support.golden import assert_matches_golden
 from _support.spanning import write_spanning
 from recipes._recipe_fixture import build_recipe_emit
 
-from fabulexa_forge.derivations.row_state_events import build_row_state_events_sql
+from fabulexa_forge.derivations.row_state_events import (
+    ROW_STATE_EVENT_COLUMNS,
+    TIE_ORDINAL_COLUMN,
+    build_row_state_events_sql,
+)
 from fabulexa_forge.reader.emit import open_emit
 
 from ._fold_emits import write_wide_fold_emit
@@ -180,6 +188,16 @@ def canonical_rows(rows: Sequence[Sequence[Any]]) -> bytes:
     return "".join(f"{json.dumps(list(row))}\n" for row in rows).encode()
 
 
+_TIE = ROW_STATE_EVENT_COLUMNS.index(TIE_ORDINAL_COLUMN)
+
+
+def untied_rows(rows: Sequence[Sequence[Any]]) -> list[tuple[Any, ...]]:
+    """`rows` without their `tie_ordinal` column, asserting it is 1 on every
+    row (Claim 2, S4): the shape the goldens were captured in."""
+    assert {row[_TIE] for row in rows} <= {1}
+    return [(*row[:_TIE], *row[_TIE + 1 :]) for row in rows]
+
+
 def fold_rows(
     emit_dir: Path,
     kind: str,
@@ -227,7 +245,7 @@ def test_fold_output_matches_golden(
     world: str, kind: str, projection: str, world_dirs: dict[str, Path]
 ) -> None:
     """The fold's ordered rows under the projection, with the kind's tracked
-    list as change scope, equal its golden."""
+    list as change scope, are tie_ordinal 1 and otherwise equal its golden."""
     scopes = KIND_SCOPES[world][kind]
     rows = fold_rows(
         world_dirs[world],
@@ -238,7 +256,7 @@ def test_fold_output_matches_golden(
     )
     assert_matches_golden(
         FOLD_IDENTITY_GOLDEN_DIR / world / f"{kind}__{projection}.jsonl",
-        canonical_rows(rows),
+        canonical_rows(untied_rows(rows)),
     )
 
 
@@ -247,7 +265,7 @@ def test_fold_with_row_ordinal_is_golden_plus_ordinal_one(
     world: str, kind: str, projection: str, world_dirs: dict[str, Path]
 ) -> None:
     """Under `with_row_ordinal=True` the fold's rows are its golden's rows,
-    each with a last `row_ordinal` of 1."""
+    each with `tie_ordinal` 1 after `op` and a last `row_ordinal` of 1."""
     scopes = KIND_SCOPES[world][kind]
     rows = fold_rows(
         world_dirs[world],
@@ -257,5 +275,7 @@ def test_fold_with_row_ordinal_is_golden_plus_ordinal_one(
         with_row_ordinal=True,
     )
     golden = FOLD_IDENTITY_GOLDEN_DIR / world / f"{kind}__{projection}.jsonl"
-    assert canonical_rows([row[:-1] for row in rows]) == golden.read_bytes()
+    assert canonical_rows(untied_rows([row[:-1] for row in rows])) == (
+        golden.read_bytes()
+    )
     assert {row[-1] for row in rows} <= {1}

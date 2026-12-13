@@ -7,7 +7,8 @@ after-image from the same sidecar-declared classes: history-tracked properties (
 `presentation_id` surrogate. This module is the single implementation both derivations
 call, so the classification rule never drifts between them. It also holds the
 as-of rule's two builders — the single-horizon history as-of join and the
-window carry onto probe rows — the any-kind `<kind>:<id>` history-value split the
+tie-ranked window carry onto probe rows — the same-instant tie count and probe
+rank both folds expand ties with, the any-kind `<kind>:<id>` history-value split the
 point-in-time reconstructions share, and the per-property fold columns (the
 any-kind id / kind pair) both folds select.
 
@@ -205,22 +206,31 @@ def build_tracked_carry_sql(
     tracked_props: Sequence[str],
     probes_cte: str,
     probe_time_column: str,
+    probe_tie_column: str,
     probe_columns: Sequence[str],
 ) -> str:
-    """Carry each tracked property's as-of value onto every probe row.
+    """Carry each tracked property's as-of value onto every probe row, tie-ranked.
 
     The one window carry behind row-state-events' tracked after-image and the
     SCD-2 version reconstruction. The kind's history rows for tracked_props
-    are interleaved with the probe rows per record_id and ordered by time, a
-    history row sorting before a probe at the same instant (the bound is
-    inclusive) and tied history rows sorting by value descending, NULLs
-    first, so the carried one — the last — is the least non-NULL value, or
-    NULL when every tied row is NULL. Each property's value is carried under
+    are interleaved with the probe rows per record_id and ordered by
+    (sim_time, tie rank). A history row's tie rank is its position in its
+    series' tie order at its instant: row_number() over (record_id, property,
+    sim_time) ordered by the value as VARCHAR DESC NULLS FIRST, so NULLs rank
+    first and the as-of winner (the least non-NULL value, or NULL when every
+    tied row is NULL) ranks last; byte-identical rows are interchangeable. A
+    probe's tie rank is its probe_tie_column value; a NULL rank sorts after
+    every history row at its instant. A history row sorts before a probe at
+    the same instant and the same or a lower rank (the inclusive bound). So a
+    probe at (t, j) carries, per property with n rows at t, that property's
+    row min(j, n); a probe at (t, NULL) carries row n, the winner; with no row
+    at t, the previous carried value. Each property's value is carried under
     that one window, wrapped in a one-element list so a NULL history value is
     a real carry (IGNORE NULLS skips only other properties' rows and the
-    probes). One sort however many properties. Exactly one output row per
-    probe row. Reads "history" unqualified, so under the base_relations shadow
-    wrap it reads the truncated presentation, as its callers do.
+    probes). One sort however many properties. With every probe rank NULL the
+    output equals the untied as-of carry. Exactly one output row per probe
+    row. Reads "history" unqualified, so under the base_relations shadow wrap
+    it reads the truncated presentation, as its callers do.
 
     Args:
         fork_path: The sole branch fork_path.
@@ -229,14 +239,16 @@ def build_tracked_carry_sql(
             in output order; may be empty (the probes pass through alone).
         probes_cte: The name of a CTE in the enclosing WITH holding the probe
             rows; it has a record_id column.
-        probe_time_column: The probe CTE's sim-time column (ns) each probe is
-            read at.
+        probe_time_column: The probe CTE's sim-time column (ns).
+        probe_tie_column: The probe CTE's tie-rank column (BIGINT >= 1, or
+            NULL for "after every history row at its instant"). It need not
+            be one of probe_columns.
         probe_columns: The probe CTE's columns passed through, in order,
             record_id and probe_time_column included.
 
     Returns:
-        A SELECT body: probe_columns, then one VARCHAR column "_v<i>" per
-        tracked_props[i] holding its as-of value at the probe's time.
+        A SELECT body emitting exactly one row per probe row: probe_columns,
+        then one VARCHAR column "_v<i>" per tracked_props[i]. No ORDER BY.
     """
     probe_cols = ", ".join(f'"{col}"' for col in probe_columns)
     if not tracked_props:
@@ -249,11 +261,15 @@ def build_tracked_carry_sql(
         history_sources.get(col, f'NULL AS "{col}"') for col in probe_columns
     )
     prop_list = ", ".join(_sql_literal(p) for p in sorted(tracked_props))
+    history_tie_rank = (
+        'row_number() OVER (PARTITION BY "record_id", "property", "sim_time"'
+        ' ORDER BY CAST("value" AS VARCHAR) DESC NULLS FIRST)'
+    )
     stream_sql = (
-        f'SELECT {probe_cols}, TRUE AS "_probe",'
+        f'SELECT {probe_cols}, "{probe_tie_column}" AS "_tie", TRUE AS "_probe",'
         f' NULL AS "property", CAST(NULL AS VARCHAR) AS "value"'
         f' FROM "{probes_cte}"'
-        f" UNION ALL SELECT {history_cols}, FALSE,"
+        f" UNION ALL SELECT {history_cols}, {history_tie_rank}, FALSE,"
         f' "property", CAST("value" AS VARCHAR)'
         f' FROM "history"'
         f' WHERE "fork_path" = {_sql_literal(fork_path)}'
@@ -269,10 +285,65 @@ def build_tracked_carry_sql(
         f"SELECT {probe_cols}, {carried}"
         f" FROM ({stream_sql})"
         f' WINDOW "_w" AS (PARTITION BY "record_id"'
-        f' ORDER BY "{probe_time_column}", "_probe",'
-        f' "value" DESC NULLS FIRST'
+        f' ORDER BY "{probe_time_column}", "_tie" ASC NULLS LAST, "_probe"'
         f" ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW)"
         f' QUALIFY "_probe"'
+    )
+
+
+def build_tie_counts_sql(
+    fork_path: str, kind: str, tracked_props: Sequence[str]
+) -> str:
+    """Each instant at which tracked_props change, with its sub-event count.
+
+    One row per (record_id, sim_time) where some of tracked_props has a
+    history row: `tie_count`, the largest number of history rows any one of
+    tracked_props has there (1 on every row of an emit without same-instant
+    ties). The k of the doc's § Mechanism 2, shared by both folds so the
+    sub-event count cannot drift between events and versions. Reads "history"
+    unqualified, as the carry does.
+
+    Args:
+        fork_path: The sole branch fork_path.
+        kind: The record kind.
+        tracked_props: Non-empty history-tracked property names (bare).
+
+    Returns:
+        A SELECT of record_id, sim_time, tie_count (BIGINT). No ORDER BY.
+    """
+    prop_list = ", ".join(_sql_literal(p) for p in sorted(tracked_props))
+    return (
+        'SELECT "record_id", "sim_time", max("_rows") AS "tie_count"'
+        ' FROM (SELECT "record_id", "sim_time", count(*) AS "_rows"'
+        ' FROM "history"'
+        f' WHERE "fork_path" = {_sql_literal(fork_path)}'
+        f' AND "kind" = {_sql_literal(kind)}'
+        f' AND "property" IN ({prop_list})'
+        ' GROUP BY "record_id", "property", "sim_time")'
+        ' GROUP BY "record_id", "sim_time"'
+    )
+
+
+#: The probe column a fold names its tie_probe_rank_sql value under; never an
+#: output column.
+TIE_PROBE_RANK_COLUMN = "_tie_rank"
+
+
+def tie_probe_rank_sql(tie_ordinal_expr: str, tie_count_expr: str) -> str:
+    """The carry probe rank of sub-event tie_ordinal of tie_count.
+
+    Sub-event j < k reads the carry at tie rank j; sub-event k at NULL rank,
+    so the last sub-event carries every property's winner (the as-of value).
+
+    Args:
+        tie_ordinal_expr: The sub-event's tie ordinal j (BIGINT SQL expression).
+        tie_count_expr: The instant's sub-event count k (BIGINT SQL expression).
+
+    Returns:
+        A BIGINT SQL expression: j when j < k, else NULL.
+    """
+    return (
+        f"CASE WHEN {tie_ordinal_expr} < {tie_count_expr} THEN {tie_ordinal_expr} END"
     )
 
 

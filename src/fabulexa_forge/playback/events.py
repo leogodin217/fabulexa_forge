@@ -33,6 +33,7 @@ from fabulexa_forge.derivations.membership_events import (
 from fabulexa_forge.derivations.row_state_events import (
     COPY_RANK_COLUMN,
     RECORD_IDENTITY_COLUMNS,
+    ROW_STATE_EVENT_COLUMNS,
     build_copy_ranked_row_state_events_sql,
     build_record_id_repeat_sql,
     build_row_state_events_sql,
@@ -59,8 +60,8 @@ _BATCH_ROWS: Final[int] = 8192
 """Rows per batch of a tier-1 atom query: the stream engine's figure. Not a knob; no
 output depends on it (the goldens are met at 1, 2 and this value)."""
 
-# Indices into a fold output row (record and membership folds share this
-# fixed four-column prefix): record_id, event_sim_time, event_class, op.
+# Indices into a fold output row (record and membership folds share these
+# leading prefix columns): record_id, event_sim_time, event_class, op.
 _IDX_RECORD_ID = 0
 _IDX_EVENT_SIM_TIME = 1
 _IDX_EVENT_CLASS = 2
@@ -148,16 +149,16 @@ def _build_record_after_image(
 ) -> dict[str, str | None] | None:
     """Build one record event's after-image, projected to identity + properties.
 
-    None on a 'd' event. Otherwise record_id, then each fold column after the
-    four-column prefix, in col_names order, published by its category: an
-    identity column (presentation_id or a RECORD_IDENTITY_COLUMNS member) when
-    it is a published identity surface (resolve_selection guarantees each
-    published surface is available); a prop__<p> or ref_kind__<p> when <p> is
-    a selected property. col_names order is the contract's: record_id,
-    presentation_id, the identity columns, then the kind's properties in
-    sidecar declaration order, each any-kind prop__<p> followed by its
-    ref_kind__<p> (selected_properties is always a subset of the full set the
-    fold row was built from).
+    None on a 'd' event. Otherwise record_id, then each fold column after
+    ROW_STATE_EVENT_COLUMNS (tie_ordinal is never published), in col_names
+    order, published by its category: an identity column (presentation_id or
+    a RECORD_IDENTITY_COLUMNS member) when it is a published identity surface
+    (resolve_selection guarantees each published surface is available); a
+    prop__<p> or ref_kind__<p> when <p> is a selected property. col_names
+    order is the contract's: record_id, presentation_id, the identity
+    columns, then the kind's properties in sidecar declaration order, each
+    any-kind prop__<p> followed by its ref_kind__<p> (selected_properties is
+    always a subset of the full set the fold row was built from).
 
     Args:
         row: The fold output row.
@@ -175,7 +176,7 @@ def _build_record_after_image(
 
     selected = frozenset(selected_properties)
     after: dict[str, str | None] = {"record_id": str(row[_IDX_RECORD_ID])}
-    for idx in range(4, len(col_names)):
+    for idx in range(len(ROW_STATE_EVENT_COLUMNS), len(col_names)):
         name = col_names[idx]
         if name == "presentation_id" or name in RECORD_IDENTITY_COLUMNS:
             published = name in identity

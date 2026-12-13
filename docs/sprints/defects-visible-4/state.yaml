@@ -2,7 +2,7 @@ sprint: defects-visible-4
 parent_branch: defects-visible-4-work
 baseline_sha: b683357e78c337138a5e54cff5aae2e4eb8d7d0d
 started: 2026-12-12
-current_phase: 1
+current_phase: 2
 capabilities:
   - derivations: [tie-ranked window carry (probe_tie_column), row-state-events sub-events over the change scope with tie_ordinal, versioned intervals with zero-length versions]
   - source: [event log tie order and empty update, state copy order total]
@@ -23,7 +23,7 @@ gates:
     - "REPO=/home/leo/projects/worktrees/defects-visible-4 ~/.claude/handoffs/s5-design/clean-identity/run_all.sh compare"
 phases:
   1:
-    status: pending
+    status: complete
     name: "The ranked carry and the two folds"
     demo: "docs/sprints/defects-visible-4/demos/phase_1_tie_expansion.py"
     steps:

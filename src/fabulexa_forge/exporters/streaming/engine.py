@@ -56,6 +56,7 @@ from fabulexa_forge.config.models import (
 from fabulexa_forge.derivations.guard import require_single_branch
 from fabulexa_forge.derivations.membership_events import (
     JOIN_INDEX_COLUMN,
+    MEMBERSHIP_EVENT_COLUMNS,
     build_membership_events_sql,
     field_resolves,
 )
@@ -66,6 +67,7 @@ from fabulexa_forge.derivations.properties import has_presentation_id
 from fabulexa_forge.derivations.row_state_events import (
     COPY_RANK_COLUMN,
     ROW_ORDINAL_COLUMN,
+    ROW_STATE_EVENT_COLUMNS,
     build_copy_rank_sql,
     build_copy_ranked_row_state_events_sql,
     build_record_id_repeat_sql,
@@ -152,10 +154,17 @@ _IDX_RECORD_ID = 0
 _IDX_EVENT_SIM_TIME = 1
 _IDX_EVENT_CLASS = 2
 _IDX_OP = 3
-# The fold row's first after-image column (after the fixed 4-column prefix).
-_AFTER_IMAGE_START = 4
+# The record fold row's first after-image column: past ROW_STATE_EVENT_COLUMNS,
+# so its tie_ordinal never reaches an after-image.
+_FOLD_AFTER_IMAGE_START = len(ROW_STATE_EVENT_COLUMNS)
+# The seek snapshot's state-at row's first after-image column.
+_STATE_AFTER_IMAGE_START = len(STATE_AT_COLUMNS)
 # The membership-events fold's join_index: its first column after the prefix.
-_IDX_JOIN_INDEX = 4
+_IDX_JOIN_INDEX = len(MEMBERSHIP_EVENT_COLUMNS)
+# The first after-image column of the rows an after-image order tail reads: the
+# seek snapshot's state-at row and a membership stream's fold, whose fixed
+# prefixes (STATE_AT_COLUMNS, MEMBERSHIP_EVENT_COLUMNS) are equally long.
+_ORDER_TAIL_START = _STATE_AFTER_IMAGE_START
 
 # Index into the state-at fold's row (STATE_AT_COLUMNS): the seek snapshot
 # phase's liveness flag.
@@ -1704,7 +1713,7 @@ def _stream_order_by_sql(
     if tail == "after_image":
         terms.extend(
             f'CAST("{_STREAM_FOLD_ALIAS}"."{col_names[i]}" AS VARCHAR) NULLS FIRST'
-            for i in range(_AFTER_IMAGE_START, len(col_names))
+            for i in range(_ORDER_TAIL_START, len(col_names))
             if i not in key_indices
         )
     elif tail == "copy_rank":
@@ -2110,13 +2119,16 @@ def _merge_stream_rows(
 def _build_after_image(
     row: tuple[object, ...],
     col_names: list[str],
+    after_image_start: int,
 ) -> dict[str, object]:
     """Build the raw after-image dict for one row whose after-image columns
-    start at index 4.
+    start at `after_image_start`.
 
-    Shared by the row-state-events fold's 'c'/'u' rows and the seek snapshot
-    phase's state-at fold 'r' rows — both column layouts carry record_id
-    first (index 0) and after-image columns from index 4: presentation_id
+    Shared by the row-state-events fold's 'c'/'u' rows (from
+    `_FOLD_AFTER_IMAGE_START`, past tie_ordinal) and the seek snapshot
+    phase's state-at fold 'r' rows (from `_STATE_AFTER_IMAGE_START`) — both
+    column layouts carry record_id first (index 0), then after-image
+    columns: presentation_id
     (when the kind carries one) and all prop__<p> columns, keyed by fold
     column name. An intermediate value: `_apply_output_columns` re-keys it
     to the published, output-named after-image; an unpublished raw entry
@@ -2126,13 +2138,14 @@ def _build_after_image(
     Args:
         row: The fold output row.
         col_names: Column names parallel to the row tuple.
+        after_image_start: The row's first after-image column index.
 
     Returns:
         A dict[str, object] (str-or-null values), record_id first.
     """
     after: dict[str, object] = {}
     after["record_id"] = row[_IDX_RECORD_ID]
-    for i in range(_AFTER_IMAGE_START, len(col_names)):
+    for i in range(after_image_start, len(col_names)):
         after[col_names[i]] = row[i]
     return after
 
@@ -2338,7 +2351,11 @@ def _iter_kind_streams_inner(
         )
         key_value = identity_values[projection.elected]
 
-        after = None if op == "d" else _build_after_image(row, col_names)
+        after = (
+            None
+            if op == "d"
+            else _build_after_image(row, col_names, _FOLD_AFTER_IMAGE_START)
+        )
         after = _translate_reference_columns(
             after,
             reference_targets_by_stream[stream_name],
@@ -2809,7 +2826,9 @@ def _iter_kind_snapshot_events(
             )
             key_value = identity_values[projection.elected]
 
-            after: dict[str, object] | None = _build_after_image(row, col_names)
+            after: dict[str, object] | None = _build_after_image(
+                row, col_names, _STATE_AFTER_IMAGE_START
+            )
             after = _translate_reference_columns(
                 after, reference_targets, election, identity
             )

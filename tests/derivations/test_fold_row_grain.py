@@ -6,8 +6,9 @@ mutation on `prop__name` (the conflicting copy), and `a002` (the deactivated
 admission). A record with n rows yields n·(1 + U + D) events under every
 projection (claim 38); each copy's events read its own row's current values
 (claim 39); the ordinal's `row_number` window reads only the rows of a
-repeated record_id, measured by DuckDB's profiled operator cardinality on one
-thread (claim 59, decision 4).
+repeated record_id, and the carry's tie-rank window only the change scope's
+tracked history rows, measured by DuckDB's profiled operator cardinality on
+one thread (claim 59, decision 4; the tie rank, the design doc's Decision 12).
 
 `build_bed_worlds` and `typo_name` are shared with the source and streaming
 tests of the same duplicated worlds.
@@ -25,6 +26,7 @@ from recipes._recipe_fixture import build_recipe_emit
 
 from fabulexa_forge.config.models import CorruptConfig
 from fabulexa_forge.corrupters.engine import corrupt_emit
+from fabulexa_forge.derivations.properties import partition_properties
 from fabulexa_forge.derivations.row_state_events import (
     build_row_state_events_sql,
     fold_row_column_names,
@@ -156,9 +158,16 @@ def record_ops(
     return Counter(str(row[op]) for row in rows if row[0] == record_id)
 
 
-def row_number_cardinalities(emit_dir: Path, sql: str, profile: Path) -> list[int]:
+_TIE_RANK_PARTITION = "PARTITION BY record_id, property, sim_time"
+"""How the profile prints the carry's tie-rank window's partition."""
+
+
+def row_number_cardinalities(
+    emit_dir: Path, sql: str, profile: Path
+) -> dict[str, list[int]]:
     """`sql` profiled on one thread: each `ROW_NUMBER` window operator's
-    cardinality, in the profile tree's order."""
+    cardinality in the profile tree's order, keyed `tie_rank` (the carry's
+    window over a series' rows at one instant) or `ordinal` (every other)."""
     conn = duckdb.connect(str(emit_dir / "run.duckdb"), read_only=True)
     try:
         conn.execute("SET threads = 1")
@@ -167,15 +176,29 @@ def row_number_cardinalities(emit_dir: Path, sql: str, profile: Path) -> list[in
         conn.execute(sql).fetchall()
     finally:
         conn.close()
-    found: list[int] = []
+    found: dict[str, list[int]] = {"tie_rank": [], "ordinal": []}
     stack = [json.loads(profile.read_text())]
     while stack:
         node = stack.pop()
         projections = str(node.get("extra_info", {}).get("Projections", ""))
         if node.get("operator_name") == "WINDOW" and "ROW_NUMBER()" in projections:
-            found.append(int(node["operator_cardinality"]))
+            window = "tie_rank" if _TIE_RANK_PARTITION in projections else "ordinal"
+            found[window].append(int(node["operator_cardinality"]))
         stack.extend(node.get("children", []))
     return found
+
+
+def tracked_history_rows(emit_dir: Path, kind: str, scope: frozenset[str]) -> int:
+    """The number of `kind`'s history rows of `scope`'s tracked properties."""
+    with open_emit(emit_dir) as emit:
+        tracked, _ = partition_properties(emit.sidecar, kind, scope)
+        ((count,),) = emit.query(
+            'SELECT count(*) FROM "history" WHERE "kind" = ?'
+            ' AND list_contains(?, "property")',
+            (kind, tracked),
+        )
+    assert isinstance(count, int)
+    return count
 
 
 @pytest.fixture(scope="module")
@@ -249,9 +272,12 @@ def test_repeat_runs_give_identical_rows(world: str, worlds: dict[str, Path]) ->
 def test_ordinal_window_reads_only_repeated_rows(
     worlds: dict[str, Path], tmp_path: Path
 ) -> None:
-    """Claim 59: profiled on one thread, every `row_number` window operator
-    reports cardinality 0 on the clean bed world and on a 2,000-record wide
-    emit, and 2 on the `t001` copy."""
+    """Claim 59: profiled on one thread, every spine
+    ordinal `row_number` window reports cardinality 0 on the clean bed world
+    and on a 2,000-record wide emit, and 2 on the `t001` copy; the carry's
+    tie-rank window reads exactly the change scope's tracked history rows (the
+    design doc's Decision 12: a window over the same `history` rows the carry
+    reads); there is no other `ROW_NUMBER` window."""
     wide = tmp_path / "wide"
     wide.mkdir()
     wide_names = write_wide_fold_emit(
@@ -273,5 +299,8 @@ def test_ordinal_window_reads_only_repeated_rows(
             fold_sql(emit_dir, kind, scope, scope),
             tmp_path / f"{emit_dir.name}.profile.json",
         )
-        assert found, f"no ROW_NUMBER window in the profile of {emit_dir}"
-        assert found == [want] * len(found), emit_dir
+        assert found["ordinal"], f"no ordinal window in the profile of {emit_dir}"
+        assert found["ordinal"] == [want] * len(found["ordinal"]), emit_dir
+        assert found["tie_rank"] == [tracked_history_rows(emit_dir, kind, scope)], (
+            emit_dir
+        )
