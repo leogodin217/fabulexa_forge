@@ -13,6 +13,7 @@ emit for the instant a deactivation shares with `slice_at`.
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -35,6 +36,7 @@ from fabulexa_forge.derivations.versioned_intervals import (
     build_versioned_intervals_sql,
     build_versions_per_row_sql,
 )
+from fabulexa_forge.errors import ExportError
 from fabulexa_forge.reader.emit import open_emit
 from fabulexa_forge.reader.records_columns import PROP_PREFIX
 
@@ -285,6 +287,40 @@ def test_tie_winner_equals_state_at(bundles: dict[str, Path]) -> None:
     assert state_at_o01(bundles["collided"], STATE, SLICE_AT) == "delivered"
     assert disagreeing(bundles["collided"], "order") == []
     assert disagreeing(bundles["collided_other"], "order") == _ORDER_ROW_ONE
+
+
+def test_untracked_property_raises(bundles: dict[str, Path]) -> None:
+    """`customer` is not a history-tracked property of `order`: the relation
+    refuses it rather than comparing a cell with no series."""
+    with (
+        open_emit(bundles["clean"]) as emit,
+        pytest.raises(ExportError, match=r"\['customer'\] are not history-tracked"),
+    ):
+        build_tape_end_disagreement_sql(
+            emit.sidecar, "trunk", "order", ["customer"], SLICE_AT
+        )
+
+
+def test_unrecognized_declared_type_raises(
+    bundles: dict[str, Path], tmp_path: Path
+) -> None:
+    """A tracked property whose sidecar-declared type is not a recognized SQL
+    type (`run__fulfilment` hand-declared BLOB) raises: no silent VARCHAR
+    fallback in the as-of cast."""
+    emit_dir = hand_edited(bundles["clean"], tmp_path / "blob_typed", ())
+    sidecar_path = emit_dir / "base.json"
+    sidecar = json.loads(sidecar_path.read_text(encoding="utf-8"))
+    (order,) = [t for t in sidecar["tables"] if t["name"] == "records__order"]
+    (column,) = [c for c in order["columns"] if c["name"] == "prop__run__fulfilment"]
+    column["type"] = "BLOB"
+    sidecar_path.write_text(json.dumps(sidecar), encoding="utf-8")
+    with (
+        open_emit(emit_dir) as emit,
+        pytest.raises(ExportError, match="unrecognized SQL type 'BLOB'"),
+    ):
+        build_tape_end_disagreement_sql(
+            emit.sidecar, "trunk", "order", ["run__fulfilment"], SLICE_AT
+        )
 
 
 # ---------------------------------------------------------------------------

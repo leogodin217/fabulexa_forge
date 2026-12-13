@@ -12,7 +12,7 @@
 | 2. Consistency / DRY | observations | 2 | `branch_slice_at` duplicates the corrupters' copy verbatim; tracked-property listing written twice |
 | 3. Test names | clean | 0 | Spot-read 6 tests against name, docstring and body (state-at-end cell, relations in order, one `r` per row with seq, own untracked columns, marked drip, post-slice history); each pins what its name says. The 3-run determinism tests also assert content, not only equality |
 | 4. Test value | clean | 0 | Weak-assertion grep hits are `is not None` type narrowings on a following assertion and list comparisons (not transitive-None); 4 mutants re-run, all killed (below) |
-| 5. Coverage | pending: orchestrator coverage run | - | Not run by this reviewer (orchestrator is running the gate); severity left for the orchestrator to fill |
+| 5. Coverage | blockers | 2 | Orchestrator's run (`gate uv run pytest --cov=src/fabulexa_forge`, shuffled, 2bfb1e6): 9770 passed / 14 skipped, 48.2 min, TOTAL 99%; every sprint-changed src line covered except two contract error paths (below) |
 | 6. Type-ignore density | clean | 0 | 0 `type: ignore` added in tests or src by the diff |
 | 7. Spec <-> codebase | observations | 2 | Signatures checked against spec (build_row_state_events_sql `reconcile` kw, build_tape_end_disagreement_sql, build_translation_relations, least_key_relation_sql); evidence.md "Sprint end" section is empty headings only |
 | 8. Workspace | clean | 0 | `git status --porcelain` empty before and after the mutant edits |
@@ -54,6 +54,11 @@ Config boundary: new code adds no author-config defaults. `reconcile` / `reconci
 - Demos: phase_1/2/3 each run twice under `timeout 300 uv run python`, exit 0, outputs identical (`cmp`), logs in the scratchpad.
 - Equivalent mutant (`_compile_horizon`) and function-local `tape_end` import in `row_state_events.py:538` (breaks an import cycle, commented): accepted, not findings.
 
+### Gate 5: Coverage (orchestrator)
+
+- **finding 5.1**: `src/fabulexa_forge/derivations/tape_end.py:61` — the `ExportError` raised when a name in `tracked_properties` is not a history-tracked property of the kind (the contract's Raises clause) is never executed by a test; blocker.
+- **finding 5.2**: `src/fabulexa_forge/derivations/properties.py:415` — the `ExportError` for an unrecognized declared SQL type in the sprint's new helper (reached through `build_tape_end_disagreement_sql`'s Raises clause: "its declared type is not a recognized SQL type") is never executed by a test; blocker.
+
 ## Recommendation
 
-**APPROVED-WITH-NOTES** (Gate 5 pending the orchestrator's coverage run; a coverage shortfall there would be a blocker the orchestrator adds). No blockers from gates 1-4, 6-10; 6 observations (1+2+2+1).
+**REVISIONS NEEDED** (Gate 5: two untested contract error paths, findings 5.1 and 5.2; fix loop cycle 1). No blockers from gates 1-4, 6-10; 6 observations (1+2+2+1).
