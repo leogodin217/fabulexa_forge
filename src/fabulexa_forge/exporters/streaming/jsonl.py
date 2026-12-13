@@ -21,9 +21,11 @@ def render_jsonl_object(event: "StreamEvent") -> dict[str, object]:
     surface — {record_id} under no election (§ Keying), or one entry keyed by
     the elected surface's contract column name. `after` is the reconstructed
     row map (all values str-or-null, codec VARCHAR) on c/u/r and null on d.
-    On 'r' (the seek snapshot-read op) `after` is the record's full
-    published image at the snapshot position; `seq` is the shared snapshot
-    position N and `ts` renders event_sim_time = N's read position T.
+    On 'r' (the snapshot-read op) `after` is the record's full published
+    image: on a seek's snapshot 'r', at the snapshot position — `seq` is the
+    shared snapshot position N and `ts` renders its read position T; on a
+    closing tape's-end 'r', the row's cells at slice_at — `seq` is ordinary
+    and `ts` renders slice_at.
 
     Args:
         event: The event to render.

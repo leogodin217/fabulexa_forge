@@ -83,12 +83,41 @@ Phase-end compare (match / wall and peak vs 067f16e): 22/22 match, status 0 (hea
 
 | Claim part | Deciding test | Mutant | Failing assertion |
 |---|---|---|---|
+| Claim 16, streaming: one `r` per disagreeing live records row (both `copied_null` copies), at `slice_at`, consecutive ordinary `seq` after every event at or before `slice_at` | `tests/exporters/streaming/test_reconciliation.py:193::test_one_r_per_disagreeing_live_row` | the plain stream fold without `reconcile` (`exporters/streaming/engine.py:_build_stream_fold`, `reconcile=None`) — not spec-named, run for the plain fold's own coverage | `assert [] == ['o01']` [mutated, null_post_slice]; 9 of 15 fail |
+| Claim 16, streaming: the `r`'s after-image is the cells (o01 nulled; a post-slice `u` follows it) | `tests/exporters/streaming/test_reconciliation.py:211::test_r_after_image_is_the_cells` | the plain stream fold without `reconcile` (`engine.py:_build_stream_fold`) | `ValueError: not enough values to unpack (expected 1, got 0)` |
+| Claim 16, streaming: no `r` for the golden scenario's deactivated room p1 with its tracked `status` nulled (tier 1 has it) | `tests/exporters/streaming/test_reconciliation.py:222::test_deactivated_row_streams_no_r` | `live_rows_only=False` in streaming (`engine.py:_stream_reconciliation`) | `assert 'r' == 'd'` (p1's last event is an `r`) |
+| Claim 16, streaming: a projection excluding the corrupted property still gets the `r`, its image o01's last streamed image | `tests/exporters/streaming/test_reconciliation.py:232::test_projection_without_the_corrupted_property_still_reconciles` | the plain stream fold without `reconcile` (`engine.py:_build_stream_fold`); the projection-independent disagreement is Phase 1's row 39 | `ValueError: not enough values to unpack (expected 1, got 0)` |
+| Claim 16, streaming (decision 6): a duplicated record's copies differing on a tracked cell stream two `r` in one order across two runs and a reversed physical order | `tests/exporters/streaming/test_reconciliation.py:249::test_duplicated_record_r_order_is_stable` | the copy-ranked fold without `reconcile` (`engine.py:_kind_stream_fold`, `reconcile=None`) | `assert [] == ["{'record_id': 'o01', 'state__fulfilment': None}", ...]`; `test_one_r_per_disagreeing_live_row[copied_null_reversed]` fails too |
+| Formats: the whole-tape `r` renders byte-for-byte as the seek-at-`slice_at` `r` (JSONL `op "r"`, full after-image; Debezium `before` null, `source.snapshot` "true", `lsn` = `seq`) | `tests/exporters/streaming/test_reconciliation.py:266::test_closing_r_renders_as_the_seek_r` | none needed in the renderers (unchanged, spec); the plain fold without `reconcile` (`engine.py:_build_stream_fold`) fails it | `ValueError: not enough values to unpack (expected 1, got 0)` [jsonl, debezium] |
+| Seek: at `T >= slice_at` (100, 150) the seek `r` reads the mutated cell; its `seq` N counts the whole-tape `r` | `tests/exporters/streaming/test_reconciliation.py:297::test_seek_at_or_past_slice_at_reads_the_cell` | the bounded fold without `reconcile` (`engine.py:_iter_kind_streams_inner` flags `end is not None`, `_stream_reconciliation` returns None under it) | `assert 7 == 8` [100, 150] |
+| Bounded head: ending at `slice_at + 1` includes the closing `r` | `tests/exporters/streaming/test_reconciliation.py:312::test_bounded_head_past_slice_at_includes_the_r` | the bounded fold without `reconcile` (as above) | `Right contains one more item: StreamEvent(seq=7, op='r', ... record_id='o01' ...)` |
+| Claim 2 (S5), streaming: the clean spanning `init` proposal and the clean golden scenario stream no `r` | `tests/exporters/streaming/test_reconciliation.py:324::test_clean_streams_have_no_r` | none named by the spec; not run (the clean-identity goldens pin the bytes) | - |
+| Decision 15: the streaming goldens hold under the 10 MiB memory limit with the fold's `r` (the single grouped aggregate) | `tests/exporters/streaming/test_golden_output.py:157::test_goldens_hold_under_memory_limit` | none (a guard the source must satisfy); the planning prototype's one as-of join per property failed it [10MiB] (out of memory) | - |
 
 Re-based or flipped tests:
 
-Citation check over every row:
+tests/exporters/streaming/test_change_scope.py::_build_emit (all 6 failing tests: TestDefaultScope, TestOnlyNarrowing, TestIgnoreNarrowing) → re-based: r1 cells `a0`/`l0` → latest history `a2`/`l2`, r2 tracked cells (no history) → NULL; sprint decision 11
+tests/exporters/streaming/test_driver.py::TestKafkaJsonlRenderValue → re-based `_build_emit`: slice_at 9999 (before the day-scale history) → 10 days, past the last history row; sprint decision 11
+tests/exporters/streaming/test_driver.py::TestKafkaDebeziumRules → re-based `_build_emit`: slice_at 9999 → 10 days, past the last history row; sprint decision 11
+tests/exporters/streaming/test_driver.py::TestDebeziumFileDelivery → re-based `_build_emit`: slice_at 9999 → 10 days, past the last history row; sprint decision 11
+tests/exporters/streaming/test_driver.py::TestDebeziumStdoutDelivery (2 tests) → re-based `_build_emit`: slice_at 9999 → 10 days, past the last history row; sprint decision 11
+tests/exporters/streaming/test_engine.py::TestSeq → re-based `_build_single_kind_emit` / `_build_two_kind_emit`: r1 `status` 'a' against 'c'@30, a1/b1 `status` with no history → latest history at slice_at (NULL with none); sprint decision 11
+tests/exporters/streaming/test_engine.py::TestStreamNameInterleave (3 tests) → re-based `_build_two_kind_emit`: `status` cells with no history → NULL; sprint decision 11
+tests/exporters/streaming/test_engine.py::TestOverlappingStreamMultiplicity → re-based `_build_single_kind_emit`: r1 `status` 'a' with no history → NULL; sprint decision 11
+tests/exporters/streaming/test_engine.py::TestPayloadIndependentEventSet → re-based `_build_single_kind_emit`: r1 `status` 'a' against 'b'@20 → 'b'; sprint decision 11
+tests/exporters/streaming/test_engine.py::TestLayerAOnlyRouting → re-based `_build_single_kind_emit`: r1 `status` 'a' with no history → NULL; sprint decision 11
+tests/exporters/streaming/test_engine.py::TestStreamPropertySliceOnly → re-based `_build_single_kind_emit`: r1 `status` 'a' with no history → NULL; sprint decision 11
+tests/exporters/streaming/test_engine.py::TestFoldColOrder → re-based `_build_single_kind_emit`: r1 `status` 'a' against 'b'@20 → 'b'; sprint decision 11
+tests/exporters/streaming/test_engine.py::TestStateChangesRegression → re-based `_build_single_kind_emit`: r1 `status` 'a' against 'b'@20 → 'b'; sprint decision 11
+tests/exporters/streaming/test_engine.py::TestResolvedBoundedIteration → re-based `_build_two_kind_emit`: a1/a2/b1/b2 `status` with no history → NULL; sprint decision 11
+tests/exporters/streaming/test_mixer.py::test_seed_feed_events_route_to_buffer_topics → re-based `_build_two_kind_emit` callers' rows: r1/r2/r3 `status` 'a'/'b'/'c' with no history → NULL; sprint decision 11
+tests/exporters/streaming/test_mixer.py::test_seed_feed_seq_order → re-based `_build_two_kind_emit` callers' rows: r1/r2/r3 `status` 'a'/'b'/'c' with no history → NULL; sprint decision 11
 
-Phase-end compare (match / wall and peak vs 067f16e):
+Citation check over every row (Phases 1 and 2): `cite_check.py` — 59 citations, 0 misses.
+
+Working suites (shuffled): `tests/exporters/streaming tests/playback tests/derivations tests/test_cli_stream.py tests/test_cli_mixer.py tests/integration tests/test_version_literal_hygiene.py` 2131 passed / 0 failed / 14 skipped, 9.8 min. `gate make check` on the P2 tree: exit 0, 9748 passed / 14 skipped, 33.4 min.
+
+Phase-end compare (match / wall and peak vs 067f16e): 22/22 match, status 0 (header @7b2fa66, the P2 working tree), THP `always [madvise] never`. Wall all within +7.5% (ride-sharing/stream 0.40 → 0.43 s; nhs/stream 7.08 → 7.52 s, +6.2%). Peak max 1.33 GiB; no rise over 20%; largest rise retail/stream 0.51 → 0.57 (+11.8%), the streaming disagreement aggregate.
 
 ## Phase 3: Closing versions in SCD-2
 

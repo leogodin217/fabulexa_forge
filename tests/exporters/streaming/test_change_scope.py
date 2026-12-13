@@ -68,9 +68,12 @@ _RECORD_COLS: list[dict[str, object]] = [
 #     coincide at t=300 -- the scope-narrowing matrix.
 # r2: created t=5, deactivated t=50, no property changes -- the c/d-never-
 #     affected control.
+# Contract-honest cells (sprint decision 11): r1's tracked cells were `a0`/`l0`
+# against latest history `a2`/`l2`, now the latest history value; r2's tracked
+# cells were `b0`/`m0` with no history row, now NULL.
 _RECORD_ROWS: list[tuple[Any, ...]] = [
-    ("trunk", "r1", 10, True, None, 10, 0, "a0", "l0", "const", "s0"),
-    ("trunk", "r2", 5, False, 50, 50, 1, "b0", "m0", "const2", "s1"),
+    ("trunk", "r1", 10, True, None, 10, 0, "a2", "l2", "const", "s0"),
+    ("trunk", "r2", 5, False, 50, 50, 1, None, None, "const2", "s1"),
 ]
 
 _HISTORY_ROWS: list[tuple[Any, ...]] = [

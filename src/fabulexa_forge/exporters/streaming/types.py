@@ -26,10 +26,14 @@ class StreamEvent:
     content uses 'c'/'u'/'d'; membership-events content uses 'join'/'leave'. event_class
     is deliberately not carried here: the cross-stream merge consumes it from the
     materialized fold rows, and once `seq` is stamped the order lives in `seq`.
-    'r' is the seek snapshot-read op: the record's published state at the seek
-    position, emitted once per covering stream for each record live at T. All
-    other fields keep their shipped contracts; on an 'r', seq is the shared
-    snapshot position N and event_sim_time is T."""
+    'r' is the snapshot-read op, with two sources. A seek's snapshot phase
+    emits the record's published state at the seek position, once per covering
+    stream for each record live at T; there seq is the shared snapshot position
+    N and event_sim_time is T. A whole-tape stream closes with an 'r' at the
+    tape's end (slice_at) for each live records row whose cells disagree with
+    its `history` there — the cells as the after-image, an ordinary consecutive
+    seq, event_sim_time = slice_at. All other fields keep their shipped
+    contracts."""
     kind: str
     """The stream's resolved envelope value (§ Kind vocabulary): the
     stream's own `kind_label` when declared, else the record kind's
