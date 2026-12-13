@@ -1,0 +1,76 @@
+sprint: defects-visible-4
+parent_branch: defects-visible-4-work
+baseline_sha: b683357e78c337138a5e54cff5aae2e4eb8d7d0d
+started: 2026-12-12
+current_phase: 1
+capabilities:
+  - derivations: [tie-ranked window carry (probe_tie_column), row-state-events sub-events over the change scope with tie_ordinal, versioned intervals with zero-length versions]
+  - source: [event log tie order and empty update, state copy order total]
+  - base: [records copy order total]
+  - streaming: [sub-event order with consecutive seq, copies contiguous]
+  - playback: [tier-1 sub-event order, count fold under ties]
+  - dimensional: [SCD-2 and history_interval zero-length versions, merge over zero-length versions, history-point total order, tied drips through the window-key-duplicate fallback]
+  - corrupters: [created_after_reference pinned on the spanning fixture]
+gates:
+  # Control's ruling: sprint 4 rewrites the fold (a shared surface), so every phase
+  # ends on the full make check. The published-world compare runs at every phase end
+  # too (sprint-3 lesson: its wall column is the only timing signal); each of its 22
+  # runs is its own `gate --exclusive`. Read the wall column against sprint 3's
+  # compare (block repo=...@a0af07f in clean-identity/logs/compare-baseline.txt).
+  # Pre-commit runs in the implementer and reviewer agents on touched files.
+  tests:
+    - "~/.claude/handoffs/control2/gate make check"
+    - "REPO=/home/leo/projects/worktrees/defects-visible-4 ~/.claude/handoffs/s5-design/clean-identity/run_all.sh compare"
+phases:
+  1:
+    status: pending
+    name: "The ranked carry and the two folds"
+    demo: "docs/sprints/defects-visible-4/demos/phase_1_tie_expansion.py"
+    steps:
+      - kind: source
+        summary: "build_tracked_carry_sql probe_tie_column and the tie rank; row-state-events k sub-events over the change scope, tie_ordinal after op, ORDER BY with row_ordinal and tie_ordinal; versioned intervals tie boundaries and zero-length versions; streaming engine and tier-1 playback read fold rows past tie_ordinal; collide_history and duplicate_history_row in tests/_support/corrupt_runs.py; the demo"
+      - kind: author
+        summary: "Carry, sub-event, version and Claim 2 S4 tests; the probe's ten tie flips (TestSameInstantTies, duplicate-history version, fold goldens re-captured, profile guard revised), each citing the doc"
+        files:
+          - "tests/derivations/test_tie_expansion.py"
+          - "tests/derivations/test_row_state_events.py"
+          - "tests/derivations/test_versioned_intervals.py"
+          - "tests/derivations/test_fold_row_grain.py"
+          - "tests/derivations/golden/fold_sql/recipe"
+          - "tests/derivations/golden/fold_sql/spanning"
+  2:
+    status: pending
+    name: "Event outputs: source log, streaming, tier-1 playback"
+    demo: "docs/sprints/defects-visible-4/demos/phase_2_tie_events.py"
+    steps:
+      - kind: source
+        summary: "copy-ranked relation keeps row_ordinal; source log pairing and id by tie_ordinal, empty update rendered; streaming and tier-1 order tail (copy_rank, row_ordinal, tie_ordinal) with both ordinals projected out; source and base records ORDER BY total over copies; the demo"
+      - kind: author
+        summary: "Claims 12, 13, 14 in source (log, drip), streaming (seq, projection, copies, seek/bounded head) and tier 1 (snapshot agreement, PlaybackEvent fields); copy-ranked columns"
+        files:
+          - "tests/exporters/source/test_same_instant_ties.py"
+          - "tests/exporters/streaming/test_same_instant_ties.py"
+          - "tests/playback/test_same_instant_ties.py"
+          - "tests/derivations/test_fold_keywords.py"
+      - kind: author
+        summary: "Scheduled vault items: source/base copy-order determinism over a reversed physical order, created_after_reference on spanning, junction where matching no row"
+        files:
+          - "tests/exporters/source/test_corrupted_bundle.py"
+          - "tests/exporters/base/test_duplicate_rows.py"
+          - "tests/exporters/source/test_renders.py"
+          - "tests/corrupters/operations/test_mispoint_reference.py"
+  3:
+    status: pending
+    name: "Versions in dimensional"
+    demo: "docs/sprints/defects-visible-4/demos/phase_3_zero_length_versions.py"
+    steps:
+      - kind: source
+        summary: "SCD-2 merge window and order by (version_start, tie_ordinal), one-version tie_ordinal 1; history_interval grain order; history-point order total over every projected column; the demo"
+      - kind: author
+        summary: "Zero-length SCD-2 and history_interval versions, the merge over an exact duplicate, tied drips (marked fallback, unmarked refusal), history-point trailing order, history-grain notice count, test_scd text updates"
+        files:
+          - "tests/exporters/dimensional/test_same_instant_ties.py"
+          - "tests/exporters/dimensional/test_window_key_fallback.py"
+          - "tests/exporters/dimensional/test_grain_order.py"
+          - "tests/exporters/dimensional/test_unresolved_references.py"
+          - "tests/exporters/dimensional/test_scd.py"
