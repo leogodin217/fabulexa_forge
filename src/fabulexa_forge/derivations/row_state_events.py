@@ -3,8 +3,10 @@
 Canonical relation, at records-row grain: per records row, a 'c' at its
 created_sim_time, a 'u' at each later distinct history sim_time of its record's
 selected history-tracked properties, and a 'd' at its deactivated_at when it is
-deactivated. After-image columns reconstruct the full row at the event sim_time.
-Ordered (event_sim_time, event_class, record_id). The fold's spine numbers
+deactivated; an instant where a tracked property has k tied history rows
+yields k sub-events, numbered by tie_ordinal. After-image columns reconstruct
+the full row at the event sim_time. Ordered (event_sim_time, event_class,
+record_id, row_ordinal, tie_ordinal). The fold's spine numbers
 each records row; build_records_row_ordinal_sql publishes that numbering as a
 relation (a records grain and the per-row reference path key on it). Beside
 it, the copy rank
@@ -27,19 +29,25 @@ if TYPE_CHECKING:
 
 from fabulexa_forge._sql import _sql_literal
 from fabulexa_forge.derivations.properties import (
+    TIE_PROBE_RANK_COLUMN,
     _validate_selected_properties,
+    build_tie_counts_sql,
     build_tracked_carry_sql,
     fold_property_column_names,
     fold_property_exprs,
     has_presentation_id,
     partition_properties,
     selected_property_columns,
+    tie_probe_rank_sql,
 )
 from fabulexa_forge.errors import ExportError
 from fabulexa_forge.reader.records_columns import PROP_PREFIX
 from fabulexa_forge.reader.relations import records_filter_conditions
 
-#: The fixed canonical prefix columns for row-state-events.
+TIE_ORDINAL_COLUMN: Final[str] = "tie_ordinal"
+"""A fold event's or version's position among the sub-events of its instant:
+1..k, 1 on every row of an emit without same-instant ties."""
+
 #: 'op' is a SQL CASE recode of event_class (0→'c', 1→'u', 2→'d').
 #: 'presentation_id' and prop__<p> columns follow when applicable.
 ROW_STATE_EVENT_COLUMNS: tuple[str, ...] = (
@@ -47,7 +55,11 @@ ROW_STATE_EVENT_COLUMNS: tuple[str, ...] = (
     "event_sim_time",
     "event_class",
     "op",
+    TIE_ORDINAL_COLUMN,
 )
+"""The fold's fixed prefix columns; fold_row_column_names and every positional
+reader of fold rows (streaming engine, tier-1 playback) follow it."""
+
 
 #: event_class value for a create event (genesis on created_sim_time).
 EVENT_CLASS_CREATE: int = 0
@@ -170,7 +182,7 @@ def fold_row_column_names(
 ) -> list[str]:
     """The row-state-events fold's row column names, in emission order.
 
-    ROW_STATE_EVENT_COLUMNS (the four fixed prefix columns) followed by
+    ROW_STATE_EVENT_COLUMNS (the fixed prefix columns) followed by
     resolve_stream_columns' after-image columns after its leading
     'record_id' (already covered by the prefix) — the single column-name
     list matching build_row_state_events_sql's SELECT order. Shared by every
@@ -186,7 +198,7 @@ def fold_row_column_names(
 
     Returns:
         Ordered column names: 'record_id', 'event_sim_time', 'event_class',
-        'op', then 'presentation_id' (when the kind carries one), then
+        'op', 'tie_ordinal', then 'presentation_id' (when the kind carries one), then
         record_identity's columns in contract order, then one 'prop__<p>' per
         selected property in sidecar declaration order, each any-kind one
         followed by its 'ref_kind__<p>'.
@@ -309,9 +321,10 @@ def _build_fold_cte(
     """Build the _fold CTE: the event rows, each carrying its tracked after-image.
 
     The as-of rule's window carry (build_tracked_carry_sql) over the _events
-    rows as probes, read at event_sim_time: one sort, however many tracked
-    properties; NULL carried as NULL; same-instant ties to the least value.
-    Every copy of a record reads its record's history.
+    rows as probes, read at (event_sim_time, the event's probe tie rank): one
+    sort, however many tracked properties; NULL carried as NULL; sub-event j
+    of k reads each property's tie-order row min(j, n), sub-event k its
+    winner. Every copy of a record reads its record's history.
 
     Args:
         fork_path: The sole branch fork_path.
@@ -321,7 +334,8 @@ def _build_fold_cte(
 
     Returns:
         SQL for the _fold CTE body: record_id, row_ordinal, event_sim_time,
-        event_class, then one VARCHAR column "_v<i>" per tracked_props[i].
+        event_class, tie_ordinal, then one VARCHAR column "_v<i>" per
+        tracked_props[i].
     """
     return build_tracked_carry_sql(
         fork_path,
@@ -329,61 +343,86 @@ def _build_fold_cte(
         tracked_props,
         "_events",
         "event_sim_time",
-        ("record_id", ROW_ORDINAL_COLUMN, "event_sim_time", "event_class"),
+        TIE_PROBE_RANK_COLUMN,
+        (
+            "record_id",
+            ROW_ORDINAL_COLUMN,
+            "event_sim_time",
+            "event_class",
+            TIE_ORDINAL_COLUMN,
+        ),
     )
 
 
-def _build_events_cte(
-    fork_path: str,
-    kind: str,
-    tracked_props: list[str],
-) -> str:
-    """Build the _events CTE: the union of create, update, and delete event times.
+def _build_events_cte(has_instants: bool) -> str:
+    """Build the _events CTE: the create, update, and delete events, ties expanded.
 
     Read off the _rows spine, one event set per records row: genesis (c) at the
-    row's created_sim_time; updates (u) at the distinct later history sim_times
-    of its record's tracked props; deletes (d) at its deactivated_at when
-    non-NULL. Each event carries its row's ordinal.
+    row's created_sim_time; at each "_instants" row (a change-scope instant of
+    its record, with its sub-event count k) at or after created_sim_time, k
+    sub-events with tie_ordinal 1..k, all u, except at the creation instant,
+    where the c is tie_ordinal 1 and 2..k are u (no u there when k = 1);
+    deletes (d) at its deactivated_at when non-NULL. The c and d are
+    tie_ordinal 1. Each event carries its row's ordinal and its carry probe
+    rank (tie_probe_rank_sql: j for sub-event j < k, NULL for the last; NULL
+    on a d).
 
     Args:
-        fork_path: The sole branch fork_path.
-        kind: The record kind.
-        tracked_props: History-tracked property names (may be empty).
+        has_instants: Whether the enclosing WITH holds an "_instants" CTE
+            (build_tie_counts_sql over the change scope's tracked properties);
+            False when the change scope tracks none (no u event).
 
     Returns:
         SQL for the _events CTE body: record_id, row_ordinal, event_sim_time,
-        event_class.
+        event_class, tie_ordinal, _tie_rank.
     """
-    fp_lit = _sql_literal(fork_path)
-    kind_lit = _sql_literal(kind)
     ordinal = f'"{ROW_ORDINAL_COLUMN}"'
+    tie = f'"{TIE_ORDINAL_COLUMN}"'
+    one = "CAST(1 AS BIGINT)"
+    no_rank = "CAST(NULL AS BIGINT)"
 
-    # c events: genesis on created_sim_time for every row
+    # c events: genesis on created_sim_time for every row, sub-event 1 of the
+    # creation instant's tie
+    if has_instants:
+        create_rank = tie_probe_rank_sql(one, '"i"."tie_count"')
+        create_join = (
+            ' LEFT JOIN "_instants" AS "i" ON "i"."record_id" = "r"."record_id"'
+            ' AND "i"."sim_time" = "r"."created_sim_time"'
+        )
+    else:
+        create_rank = no_rank
+        create_join = ""
     create_sel = (
-        f'SELECT "record_id", {ordinal},'
-        f' "created_sim_time" AS "event_sim_time",'
-        f' {EVENT_CLASS_CREATE} AS "event_class"'
-        f' FROM "_rows"'
+        f'SELECT "r"."record_id", "r".{ordinal},'
+        f' "r"."created_sim_time" AS "event_sim_time",'
+        f' {EVENT_CLASS_CREATE} AS "event_class", {one} AS {tie},'
+        f' {create_rank} AS "{TIE_PROBE_RANK_COLUMN}"'
+        f' FROM "_rows" AS "r"{create_join}'
     )
 
     parts = [create_sel]
 
-    # u events: later distinct history change points (strictly after created_sim_time)
-    if tracked_props:
-        prop_filters = " OR ".join(
-            f'"property" = {_sql_literal(p)}' for p in sorted(tracked_props)
+    # u events: the sub-events of every change instant at or after creation,
+    # the creation instant's first sub-event being the c
+    if has_instants:
+        first_update = (
+            'CAST(CASE WHEN "i"."sim_time" = "r"."created_sim_time"'
+            " THEN 2 ELSE 1 END AS BIGINT)"
         )
+        expanded = (
+            f'SELECT "i"."record_id", "r".{ordinal},'
+            f' "i"."sim_time" AS "event_sim_time", "i"."tie_count",'
+            f' unnest(generate_series({first_update}, "i"."tie_count")) AS {tie}'
+            f' FROM "_instants" AS "i"'
+            f' JOIN "_rows" AS "r" ON "r"."record_id" = "i"."record_id"'
+            f' WHERE "i"."sim_time" >= "r"."created_sim_time"'
+        )
+        update_rank = tie_probe_rank_sql(tie, '"tie_count"')
         update_sel = (
-            f'SELECT DISTINCT "h"."record_id", "r".{ordinal},'
-            f' "h"."sim_time" AS "event_sim_time",'
-            f' {EVENT_CLASS_UPDATE} AS "event_class"'
-            f' FROM "history" AS "h"'
-            f' JOIN "_rows" AS "r"'
-            f' ON "r"."record_id" = "h"."record_id"'
-            f' WHERE "h"."fork_path" = {fp_lit}'
-            f' AND "h"."kind" = {kind_lit}'
-            f" AND ({prop_filters})"
-            f' AND "h"."sim_time" > "r"."created_sim_time"'
+            f'SELECT "record_id", {ordinal}, "event_sim_time",'
+            f' {EVENT_CLASS_UPDATE} AS "event_class", {tie},'
+            f' {update_rank} AS "{TIE_PROBE_RANK_COLUMN}"'
+            f" FROM ({expanded})"
         )
         parts.append(update_sel)
 
@@ -391,7 +430,8 @@ def _build_events_cte(
     delete_sel = (
         f'SELECT "record_id", {ordinal},'
         f' "deactivated_at" AS "event_sim_time",'
-        f' {EVENT_CLASS_DELETE} AS "event_class"'
+        f' {EVENT_CLASS_DELETE} AS "event_class", {one} AS {tie},'
+        f' {no_rank} AS "{TIE_PROBE_RANK_COLUMN}"'
         f' FROM "_rows"'
         f' WHERE "deactivated_at" IS NOT NULL'
     )
@@ -420,7 +460,8 @@ def build_row_state_events_sql(
     created_sim_time, one 'u' at each distinct later change instant of its
     record's `change_scope` history-tracked subset, and one 'd' at its
     deactivated_at when non-NULL. A record with n rows yields n·(1 + U + D)
-    events under every `properties`. The after-image columns are
+    events under every `properties` on an emit without same-instant ties.
+    The after-image columns are
     `properties` resolved by resolve_stream_columns — the projection scope
     never widens or narrows the event set, and the change scope never adds a
     column to the SELECT.
@@ -437,11 +478,23 @@ def build_row_state_events_sql(
     (the inclusive bound), and each property's latest value is carried forward
     under that single window — one sort, however many tracked columns are
     selected. The carried value is the latest row's, NULL included: a NULL
-    history value reads NULL, as the contract's point-in-time lookup does. Two
-    history rows for one record, property and instant (a non-conformant emit)
-    resolve to the least value (VARCHAR order); a non-NULL value beats NULL,
-    and NULL results only when every tied row is NULL — independent of row
-    order in the emit. The identity after-image columns are likewise cast to
+    history value reads NULL, as the contract's point-in-time lookup does.
+
+    Same-instant ties (a non-conformant emit; the design doc's § Mechanism 2)
+    expand into sub-events. At an instant t >= created_sim_time where
+    `change_scope`'s tracked properties have history rows, k is the largest
+    number of rows any one of them has at t (k never depends on `properties`):
+    k events with tie_ordinal 1..k, all 'u' at a later instant; at the
+    creation instant the 'c' is tie_ordinal 1 and 2..k are 'u' (no 'u' there
+    when k = 1). The 'd' is tie_ordinal 1. A series' tie order is NULLs
+    first, then values descending in VARCHAR order, so its as-of winner (the
+    least non-NULL value, or NULL when every tied row is NULL) is last;
+    byte-identical rows are interchangeable. Sub-event j < k carries every
+    projected tracked property's tie-order row min(j, n), sub-event k each
+    one's winner (equal to every snapshot at t). A projected property outside
+    `change_scope` with n > k rows shows rows k..n-1 in no event. On an emit
+    without same-instant ties every row is tie_ordinal 1 and the rows are the
+    untied fold's. The identity after-image columns are likewise cast to
     codec VARCHAR (a BIGINT presentation_id is cast, not assumed
     already-string), so every after-image column is VARCHAR (str-or-NULL). An
     any-kind reference's prop__<p> is followed by ref_kind__<p>: the records
@@ -484,8 +537,7 @@ def build_row_state_events_sql(
             drives 'u' event membership; may equal `properties` (the shipped
             single-scope behavior, byte-identical) and may be a superset or
             disjoint. Callers state both scopes explicitly — no default.
-        ordered: True returns the statement with its declared `ORDER BY`,
-            byte-identical to the builder's text before this option existed;
+        ordered: True returns the statement with its declared `ORDER BY`;
             False returns the same statement without its trailing `ORDER BY`,
             for a caller that states the order at its own outermost `SELECT`.
             Required: every caller states it.
@@ -505,10 +557,13 @@ def build_row_state_events_sql(
 
     Returns:
         A complete SELECT producing fold_row_column_names' columns
-        (ROW_STATE_EVENT_COLUMNS, presentation_id when present, record_identity's
-        columns, the selected properties' fold columns), plus `row_ordinal` last under
-        `with_row_ordinal`; under `ordered`, ordered by
-        (event_sim_time, event_class, record_id).
+        (ROW_STATE_EVENT_COLUMNS — tie_ordinal BIGINT after op —, presentation_id
+        when present, record_identity's columns, the selected properties' fold
+        columns), plus `row_ordinal` last under `with_row_ordinal`; under
+        `ordered`, ordered by (event_sim_time, event_class, record_id,
+        row_ordinal, tie_ordinal): row_ordinal is ordered whether or not it is
+        projected (1 on every row of a conformant emit), so a repeated record's
+        copies are contiguous, each playing its sub-events in tie order.
 
     Raises:
         TableNotFoundError: records__<kind> is not in the sidecar. Defensive: the
@@ -565,10 +620,16 @@ def build_row_state_events_sql(
         [col.name for col in cols],
         ["record_id", "created_sim_time", "deactivated_at", *rec_columns],
     )
-    events_cte_sql = _build_events_cte(fork_path, kind, change_tracked_props)
+    instants_cte_sql = (
+        f' "_instants" AS'
+        f" ({build_tie_counts_sql(fork_path, kind, change_tracked_props)}),"
+        if change_tracked_props
+        else ""
+    )
+    events_cte_sql = _build_events_cte(bool(change_tracked_props))
     fold_cte_sql = _build_fold_cte(fork_path, kind, after_image_tracked_props)
 
-    # Fixed prefix: record_id, event_sim_time, event_class, op
+    # Fixed prefix: record_id, event_sim_time, event_class, op, tie_ordinal
     select_parts: list[str] = [
         '"_fold"."record_id"',
         '"_fold"."event_sim_time"',
@@ -580,6 +641,7 @@ def build_row_state_events_sql(
             f" WHEN {EVENT_CLASS_DELETE} THEN 'd'"
             ' END AS "op"'
         ),
+        f'"_fold"."{TIE_ORDINAL_COLUMN}"',
     ]
     select_parts.extend(
         f'CASE WHEN "_fold"."event_class" = {EVENT_CLASS_DELETE}'
@@ -602,7 +664,8 @@ def build_row_state_events_sql(
         join_clause = ""
 
     statement = (
-        f'WITH "_rows" AS ({rows_cte_sql}), "_events" AS ({events_cte_sql}),'
+        f'WITH "_rows" AS ({rows_cte_sql}),{instants_cte_sql}'
+        f' "_events" AS ({events_cte_sql}),'
         f' "_fold" AS ({fold_cte_sql})'
         f" SELECT {select_sql}"
         f' FROM "_fold"'
@@ -612,7 +675,8 @@ def build_row_state_events_sql(
         return statement
     return (
         f'{statement} ORDER BY "_fold"."event_sim_time", "_fold"."event_class",'
-        f' "_fold"."record_id"'
+        f' "_fold"."record_id", "_fold"."{ROW_ORDINAL_COLUMN}",'
+        f' "_fold"."{TIE_ORDINAL_COLUMN}"'
     )
 
 
@@ -757,7 +821,7 @@ def build_copy_ranked_row_state_events_sql(
     change_scope: frozenset[str],
     record_identity: tuple[str, ...],
 ) -> str:
-    """The row-state-events fold with each row's copy rank appended.
+    """The row-state-events fold with each row's row_ordinal and copy rank.
 
     The fold (build_row_state_events_sql, ordered=False, with_row_ordinal=True,
     carrying `record_identity`) joined on (record_id, ROW_ORDINAL_COLUMN) to
@@ -767,6 +831,13 @@ def build_copy_ranked_row_state_events_sql(
     published after-image tail would. The single definition every head
     that orders a repeated record_id's copies by COPY_RANK_COLUMN reads; each
     states its own order at its own outermost SELECT.
+
+    Heads order a repeated record_id's events by (copy_rank, row_ordinal,
+    tie_ordinal) after (event_sim_time, event_class, record_id), so each copy plays
+    all its sub-events before the next copy and copies keep their copy_rank order;
+    copies equal on copy_rank publish equal after-images at every sub-event, so
+    row_ordinal only makes them contiguous. Each head projects row_ordinal,
+    copy_rank and tie_ordinal out before publishing.
 
     Args:
         sidecar: The emit's sidecar.
@@ -781,7 +852,8 @@ def build_copy_ranked_row_state_events_sql(
 
     Returns:
         A SELECT of fold_row_column_names(sidecar, kind, properties,
-        record_identity)'s columns, then COPY_RANK_COLUMN; unordered.
+        record_identity)'s columns, then ROW_ORDINAL_COLUMN, then
+        COPY_RANK_COLUMN; unordered.
 
     Raises:
         TableNotFoundError: records__<kind> is not in the sidecar.
@@ -801,8 +873,7 @@ def build_copy_ranked_row_state_events_sql(
         sidecar, fork_path, kind, properties, record_identity
     )
     return (
-        f'SELECT "_fold".* EXCLUDE ("{ROW_ORDINAL_COLUMN}"),'
-        f' "_rank"."{COPY_RANK_COLUMN}"'
+        f'SELECT "_fold".*, "_rank"."{COPY_RANK_COLUMN}"'
         f' FROM ({fold}) AS "_fold"'
         f' JOIN ({copy_rank}) AS "_rank"'
         ' ON "_rank"."record_id" = "_fold"."record_id"'

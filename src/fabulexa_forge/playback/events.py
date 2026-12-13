@@ -33,6 +33,9 @@ from fabulexa_forge.derivations.membership_events import (
 from fabulexa_forge.derivations.row_state_events import (
     COPY_RANK_COLUMN,
     RECORD_IDENTITY_COLUMNS,
+    ROW_ORDINAL_COLUMN,
+    ROW_STATE_EVENT_COLUMNS,
+    TIE_ORDINAL_COLUMN,
     build_copy_ranked_row_state_events_sql,
     build_record_id_repeat_sql,
     build_row_state_events_sql,
@@ -59,8 +62,8 @@ _BATCH_ROWS: Final[int] = 8192
 """Rows per batch of a tier-1 atom query: the stream engine's figure. Not a knob; no
 output depends on it (the goldens are met at 1, 2 and this value)."""
 
-# Indices into a fold output row (record and membership folds share this
-# fixed four-column prefix): record_id, event_sim_time, event_class, op.
+# Indices into a fold output row (record and membership folds share these
+# leading prefix columns): record_id, event_sim_time, event_class, op.
 _IDX_RECORD_ID = 0
 _IDX_EVENT_SIM_TIME = 1
 _IDX_EVENT_CLASS = 2
@@ -77,11 +80,26 @@ _ATOM_ORDER_PREFIX: Final[tuple[str, ...]] = (
     '"record_id"',
 )
 
-#: A record atom's copy tail, ordering a repeated record_id's copies.
-_COPY_RANK_ORDER: Final[str] = f'"{COPY_RANK_COLUMN}"'
+#: A record atom's order: the prefix, then an instant's sub-events in tie order.
+_RECORD_ORDER: Final[tuple[str, ...]] = (
+    *_ATOM_ORDER_PREFIX,
+    f'"{TIE_ORDINAL_COLUMN}"',
+)
 
-#: The copy-ranked answer's projection: the fold row, without its copy rank.
-_COPY_RANKED_PROJECTION: Final[str] = f'* EXCLUDE ("{COPY_RANK_COLUMN}")'
+#: A repeated record_id's order: the prefix, then the copy tail — copies in
+#: copy_rank order, each copy's sub-events contiguous, in tie order.
+_COPY_RANKED_ORDER: Final[tuple[str, ...]] = (
+    *_ATOM_ORDER_PREFIX,
+    f'"{COPY_RANK_COLUMN}"',
+    f'"{ROW_ORDINAL_COLUMN}"',
+    f'"{TIE_ORDINAL_COLUMN}"',
+)
+
+#: The copy-ranked answer's projection: the fold row, without its row ordinal
+#: and copy rank.
+_COPY_RANKED_PROJECTION: Final[str] = (
+    f'* EXCLUDE ("{ROW_ORDINAL_COLUMN}", "{COPY_RANK_COLUMN}")'
+)
 
 #: The canonical merge key: (event_sim_time, event_class, family, identity,
 #: record_id). identity is a same-arity tuple within a family — (kind,) for
@@ -148,16 +166,16 @@ def _build_record_after_image(
 ) -> dict[str, str | None] | None:
     """Build one record event's after-image, projected to identity + properties.
 
-    None on a 'd' event. Otherwise record_id, then each fold column after the
-    four-column prefix, in col_names order, published by its category: an
-    identity column (presentation_id or a RECORD_IDENTITY_COLUMNS member) when
-    it is a published identity surface (resolve_selection guarantees each
-    published surface is available); a prop__<p> or ref_kind__<p> when <p> is
-    a selected property. col_names order is the contract's: record_id,
-    presentation_id, the identity columns, then the kind's properties in
-    sidecar declaration order, each any-kind prop__<p> followed by its
-    ref_kind__<p> (selected_properties is always a subset of the full set the
-    fold row was built from).
+    None on a 'd' event. Otherwise record_id, then each fold column after
+    ROW_STATE_EVENT_COLUMNS (tie_ordinal is never published), in col_names
+    order, published by its category: an identity column (presentation_id or
+    a RECORD_IDENTITY_COLUMNS member) when it is a published identity surface
+    (resolve_selection guarantees each published surface is available); a
+    prop__<p> or ref_kind__<p> when <p> is a selected property. col_names
+    order is the contract's: record_id, presentation_id, the identity
+    columns, then the kind's properties in sidecar declaration order, each
+    any-kind prop__<p> followed by its ref_kind__<p> (selected_properties is
+    always a subset of the full set the fold row was built from).
 
     Args:
         row: The fold output row.
@@ -175,7 +193,7 @@ def _build_record_after_image(
 
     selected = frozenset(selected_properties)
     after: dict[str, str | None] = {"record_id": str(row[_IDX_RECORD_ID])}
-    for idx in range(4, len(col_names)):
+    for idx in range(len(ROW_STATE_EVENT_COLUMNS), len(col_names)):
         name = col_names[idx]
         if name == "presentation_id" or name in RECORD_IDENTITY_COLUMNS:
             published = name in identity
@@ -263,8 +281,7 @@ class _CopyOrder:
     """A record atom's copy order, read only when its kind repeats a record_id.
 
     repeat_check: the one-row repeat check (build_record_id_repeat_sql).
-    fold: the fold row with row_ordinal dropped and copy_rank appended
-        (unordered).
+    fold: the fold row with row_ordinal and copy_rank appended (unordered).
     """
 
     repeat_check: str
@@ -375,8 +392,9 @@ def _record_atom_read(
     copy rank reads, every RECORD_IDENTITY_COLUMNS member the kind's records
     table declares; the count's fold carries none. Order: (event_sim_time,
     event_class, record_id), then — when the kind repeats a record_id —
-    copy_rank over the full property set and that identity (doc decisions 3,
-    24).
+    copy_rank over the full property set and that identity, then row_ordinal
+    (doc decisions 3, 24) — then tie_ordinal, so an instant's sub-events play
+    in tie order, each copy's contiguous.
 
     Args:
         sidecar: The emit's sidecar.
@@ -419,7 +437,7 @@ def _record_atom_read(
             with_row_ordinal=False,
             record_identity=record_identity,
         ),
-        order_by=_ATOM_ORDER_PREFIX,
+        order_by=_RECORD_ORDER,
         copy_order=_CopyOrder(
             repeat_check=build_record_id_repeat_sql(fork_path, kind),
             fold=build_copy_ranked_row_state_events_sql(
@@ -579,7 +597,8 @@ def _answer_sql(emit: "Emit", atom: _AtomRead) -> tuple[str, str, tuple[str, ...
 
     A record atom runs its one-row repeat check through Emit.query; when the
     kind repeats a record_id the answer reads the copy-ranked fold, ordered
-    on by copy_rank, which the projection drops. Otherwise — and for a
+    by `_COPY_RANKED_ORDER`; the projection drops its row_ordinal and
+    copy_rank. Otherwise — and for a
     membership atom, which runs no statement here — the atom's own fold.
 
     Args:
@@ -597,7 +616,7 @@ def _answer_sql(emit: "Emit", atom: _AtomRead) -> tuple[str, str, tuple[str, ...
         return (
             _COPY_RANKED_PROJECTION,
             copy_order.fold,
-            atom.order_by + (_COPY_RANK_ORDER,),
+            _COPY_RANKED_ORDER,
         )
     return "*", atom.fold, atom.order_by
 

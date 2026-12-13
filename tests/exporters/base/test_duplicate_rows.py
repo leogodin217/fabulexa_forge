@@ -11,6 +11,11 @@ record, so a duplicated record answers it once:
   away from its `history` series by `schema_drift`;
 - `conflict`: k01 copied with a `typo`-mutated `prop__state__loyalty`, then
   the same rename.
+
+Copy order (sprint decision 8): the bed world with `records__team` `t001`
+duplicated (`_support.copy_order`, exactly and under a `typo`) exports
+byte-identically to its twin with every `records__*` table physically
+reversed, run after run.
 """
 
 from __future__ import annotations
@@ -20,6 +25,11 @@ from typing import TYPE_CHECKING
 
 import pytest
 import yaml
+from _support.copy_order import (
+    COPY_BUNDLES,
+    copy_order_differences,
+    write_copy_order_bundles,
+)
 from _support.notices import discard_notice_sink
 from _support.spanning import write_spanning
 
@@ -93,12 +103,11 @@ def bundles(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Path]:
     }
 
 
-def _export_rows(bundle: Path, kind: str, out: Path) -> list[dict[str, str]]:
-    """Export `mode: base` over `bundle` at the tape's end to CSV in `out`;
-    `kind`'s rows."""
+def _export_csv(bundle: Path, out: Path) -> None:
+    """Export `mode: base` over the marked `bundle` at the tape's end to CSV
+    in `out`."""
     with open_emit(bundle) as emit:
         assert emit.sidecar.forge_corruption
-        assert emit.sidecar.row_census is None
         export_base(
             emit,
             ExportConfig(mode="base"),
@@ -108,6 +117,14 @@ def _export_rows(bundle: Path, kind: str, out: Path) -> list[dict[str, str]]:
             discard_notice_sink,
             None,
         )
+
+
+def _export_rows(bundle: Path, kind: str, out: Path) -> list[dict[str, str]]:
+    """Export `mode: base` over `bundle` (census-less) at the tape's end to
+    CSV in `out`; `kind`'s rows."""
+    with open_emit(bundle) as emit:
+        assert emit.sidecar.row_census is None
+    _export_csv(bundle, out)
     with (out / f"{kind}.csv").open(encoding="utf-8", newline="") as handle:
         return list(csv.DictReader(handle))
 
@@ -166,3 +183,30 @@ def test_conflicting_copy_fill_renders_the_least_value_on_both_rows(
     rows = _export_rows(bundle, "customer", tmp_path)
 
     assert [row[_RENAMED] for row in rows if row["id"] == "k01"] == [cells[0]] * 2
+
+
+@pytest.fixture(scope="module")
+def copy_bundles(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Path]:
+    """The bed world's copy-order bundles and their reversed twins."""
+    return write_copy_order_bundles(tmp_path_factory.mktemp("copy_order"))
+
+
+@pytest.mark.parametrize("name", list(COPY_BUNDLES))
+def test_copies_export_identically_whatever_the_physical_order(
+    name: str,
+    copy_bundles: dict[str, Path],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`t001` copied (exactly, or with a typo'd `prop__name`): the bundle and
+    its physically reversed twin each export twice on 4-thread connections
+    to the same bytes in every file, `team.csv` included.
+
+    Mutant: the records render's ORDER BY `(created_sim_time, record_id)`
+    alone (`records_render_order_by_sql`) -- the typo twin's `team.csv`
+    then lists `Alpha` before `Alpah`."""
+    differing = copy_order_differences(
+        copy_bundles, name, _export_csv, tmp_path, monkeypatch
+    )
+
+    assert differing == set()

@@ -45,6 +45,31 @@ def _sql_literal(value: str) -> str:
     return "'" + value.replace("'", "''") + "'"
 
 
+def records_render_order_by_sql(
+    created_sim_time: str, record_id: str, width: int
+) -> str:
+    """A records render's total ORDER BY: its creation key, then every column.
+
+    `(created_sim_time, record_id)` — raw keys, never rendered values — then
+    each of the SELECT's `width` output columns by position, in output order,
+    ASC NULLS FIRST. On a conformant emit a record_id has one row, so the key
+    alone is total and the column tail is never reached; a corrupted bundle's
+    copies of one record_id are ordered by their output values, so copies
+    equal on every column are byte-identical and any physical row order gives
+    the same bytes.
+
+    Args:
+        created_sim_time: The qualified raw created_sim_time expression.
+        record_id: The qualified record_id expression.
+        width: The number of output columns the SELECT projects.
+
+    Returns:
+        The clause, with its leading ' ORDER BY '.
+    """
+    columns = [f"{position} ASC NULLS FIRST" for position in range(1, width + 1)]
+    return f" ORDER BY {', '.join([created_sim_time, record_id, *columns])}"
+
+
 # Integer families recognized by DuckDB
 _INTEGER_TYPES = {
     "TINYINT",

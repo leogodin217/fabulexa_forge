@@ -44,6 +44,14 @@ _HISTORY_FIXED_COLS: tuple[str, ...] = (
 _WRITTEN_BY_PREFIX = "written_by_"
 
 
+def is_history_relation_column(name: str) -> bool:
+    """Whether build_history_relation_sql projects the sidecar history column `name`.
+
+    The six fixed history columns and the written_by_* provenance columns.
+    """
+    return name in _HISTORY_FIXED_COLS or name.startswith(_WRITTEN_BY_PREFIX)
+
+
 def build_records_relation_sql(
     sidecar: "Sidecar",
     fork_path: str,
@@ -159,7 +167,7 @@ def build_history_relation_sql(
     # Project in sidecar order; only include fixed + written_by_* columns
     projected: list[str] = []
     for col_name in col_names:
-        if col_name in _HISTORY_FIXED_COLS or col_name.startswith(_WRITTEN_BY_PREFIX):
+        if is_history_relation_column(col_name):
             projected.append(f'"{col_name}"')
 
     # If we only got the fixed columns (e.g. table not in sidecar), emit them

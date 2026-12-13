@@ -40,6 +40,10 @@ from recipes._recipe_fixture import build_recipe_emit
 from fabulexa_forge.anchor import resolve_effective_anchor
 from fabulexa_forge.config.models import StreamConfig
 from fabulexa_forge.derivations import COPY_RANK_COLUMN
+from fabulexa_forge.derivations.row_state_events import (
+    ROW_ORDINAL_COLUMN,
+    TIE_ORDINAL_COLUMN,
+)
 from fabulexa_forge.errors import (
     StreamWhereColumnUnresolved,
     StreamWhereNotConstant,
@@ -597,13 +601,18 @@ def test_conditional_copy_order_equals_unconditional_copy_order(
 ) -> None:
     """Output under the conditional copy order (copy_rank only where the
     repeat check is positive) is byte-identical to output with the check
-    forced positive, so every kind stream orders by copy_rank (Claim 52)."""
+    forced positive, so every kind stream orders by the copy tail (Claim 52)."""
     emit_dir = cast("Path", request.getfixturevalue(emit_fixture))
     config = _config(config_text)
     conditional = capture_stdout(emit_dir, config, "jsonl")
     monkeypatch.setattr(engine, "build_record_id_repeat_sql", _always_repeats)
     forced = _stream_queries(emit_dir, config)
-    assert all(_order_by(sql).endswith(f'"{COPY_RANK_COLUMN}"') for sql in forced)
+    # Spec decision 4: the copy tail is (copy_rank, row_ordinal, tie_ordinal).
+    copy_tail = ", ".join(
+        f'"_render"."{name}"'
+        for name in (COPY_RANK_COLUMN, ROW_ORDINAL_COLUMN, TIE_ORDINAL_COLUMN)
+    )
+    assert all(_order_by(sql).endswith(copy_tail) for sql in forced)
     assert capture_stdout(emit_dir, config, "jsonl") == conditional
 
 

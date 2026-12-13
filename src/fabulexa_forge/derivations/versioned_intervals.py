@@ -2,9 +2,11 @@
 
 Canonical relation: one row per (record_id, version) interval for a kind, over a
 set of history-tracked properties. Version boundaries are the union of the tracked
-properties' change points in history, set-deduplicated on (record_id, sim_time).
-Each prop__<p> is the property's value at version_start by the as-of rule
-(the shared window carry; codec VARCHAR). Ordered (record_id, version_start).
+properties' change points in history, deduplicated on (record_id, sim_time,
+tie_ordinal): a same-instant tie of k rows gives k boundaries, versions 1..k-1
+zero-length. Each prop__<p> is the property's value at its boundary by the
+tie-ranked window carry (codec VARCHAR). Ordered (record_id, version_start,
+tie_ordinal).
 
 Layer-direction invariant: imports only the reader, fabulexa_forge.errors,
 and stdlib. Never imports exporters.* or config.
@@ -17,8 +19,13 @@ from typing import TYPE_CHECKING, Mapping
 if TYPE_CHECKING:
     from fabulexa_forge.reader.sidecar import Sidecar
 
-from fabulexa_forge._sql import _sql_literal
-from fabulexa_forge.derivations.properties import build_tracked_carry_sql
+from fabulexa_forge.derivations.properties import (
+    TIE_PROBE_RANK_COLUMN,
+    build_tie_counts_sql,
+    build_tracked_carry_sql,
+    tie_probe_rank_sql,
+)
+from fabulexa_forge.derivations.row_state_events import TIE_ORDINAL_COLUMN
 from fabulexa_forge.reader.relations import build_records_relation_sql
 
 #: The fixed canonical columns; one prop__<p> column per tracked property follows,
@@ -27,6 +34,7 @@ VERSIONED_INTERVAL_COLUMNS: tuple[str, ...] = (
     "record_id",
     "version_start",
     "version_end",
+    TIE_ORDINAL_COLUMN,
 )
 
 
@@ -36,14 +44,15 @@ def _build_boundaries_cte(
     tracked_properties: frozenset[str],
     records_filter_sql: str | None,
 ) -> str:
-    """Build the _boundaries CTE: deduplicated (record_id, sim_time) change points.
+    """Build the _boundaries CTE: (record_id, sim_time) change points, tie-counted.
 
-    UNIONs history rows for every tracked property under the given kind and
-    fork_path, then SELECT DISTINCTs on (record_id, sim_time) to collapse
-    same-sim_time boundaries from different properties into one. When a records
-    filter is supplied, boundaries are restricted (semi-join) to the record_ids
-    that filter selects — history carries no records columns to filter on, so
-    the restriction reads through the reader records relation.
+    One row per (record_id, sim_time) where some tracked property has a
+    history row under the given kind and fork_path, with tie_count, the
+    largest number of rows any one of them has there (build_tie_counts_sql).
+    When a records filter is supplied, boundaries are restricted (semi-join)
+    to the record_ids that filter selects — history carries no records columns
+    to filter on, so the restriction reads through the reader records
+    relation.
 
     Args:
         fork_path: The sole branch fork_path (from require_single_branch).
@@ -54,40 +63,47 @@ def _build_boundaries_cte(
             records of the kind.
 
     Returns:
-        SQL for the _boundaries CTE body (without the WITH keyword).
+        SQL for the _boundaries CTE body (without the WITH keyword): record_id,
+        sim_time, tie_count.
     """
-    selects: list[str] = []
-    for prop in sorted(tracked_properties):
-        selects.append(
-            f'SELECT "record_id", "sim_time" FROM "history"'
-            f' WHERE "fork_path" = {_sql_literal(fork_path)}'
-            f' AND "kind" = {_sql_literal(kind)}'
-            f' AND "property" = {_sql_literal(prop)}'
-        )
-    union_sql = " UNION ALL ".join(selects)
-    boundaries = f'SELECT DISTINCT "record_id", "sim_time" FROM ({union_sql})'
+    boundaries = build_tie_counts_sql(fork_path, kind, sorted(tracked_properties))
     if records_filter_sql is not None:
-        boundaries += (
+        boundaries = (
+            f"SELECT * FROM ({boundaries})"
             f' WHERE "record_id" IN (SELECT "record_id" FROM ({records_filter_sql}))'
         )
     return boundaries
 
 
 def _build_versioned_cte(boundaries_alias: str) -> str:
-    """Build the _versioned CTE: boundaries with LEAD(sim_time) as version_end.
+    """Build the _versioned CTE: each boundary's k sub-boundaries and their ends.
+
+    A boundary of tie_count k expands into tie_ordinal 1..k; version_end is
+    LEAD(sim_time) in (sim_time, tie_ordinal) order, so versions 1..k-1 end at
+    their own instant (zero length) and version k at the next instant's
+    boundary. Each row carries its carry probe rank (tie_probe_rank_sql).
 
     Args:
         boundaries_alias: The alias of the boundaries CTE to read from.
 
     Returns:
-        SQL for the _versioned CTE body.
+        SQL for the _versioned CTE body: VERSIONED_INTERVAL_COLUMNS, then the
+        probe rank.
     """
+    tie = f'"{TIE_ORDINAL_COLUMN}"'
+    probe_rank = tie_probe_rank_sql(tie, '"tie_count"')
+    expanded = (
+        f'SELECT "record_id", "sim_time", "tie_count",'
+        f' unnest(generate_series(CAST(1 AS BIGINT), "tie_count")) AS {tie}'
+        f' FROM "{boundaries_alias}"'
+    )
     return (
         f'SELECT "record_id", "sim_time" AS "version_start",'
-        f' LEAD("sim_time") OVER ('
-        f'PARTITION BY "record_id" ORDER BY "sim_time"'
-        f') AS "version_end"'
-        f' FROM "{boundaries_alias}"'
+        ' LEAD("sim_time") OVER ('
+        f'PARTITION BY "record_id" ORDER BY "sim_time", {tie}'
+        f') AS "version_end", {tie},'
+        f' {probe_rank} AS "{TIE_PROBE_RANK_COLUMN}"'
+        f" FROM ({expanded})"
     )
 
 
@@ -135,20 +151,24 @@ def build_versioned_intervals_sql(
     tracked_properties: frozenset[str],
     records_filter: Mapping[str, str | list[str]],
 ) -> str:
-    """Build the canonical versioned-intervals SELECT for a kind over history.
+    """One row per (record_id, version) over tracked_properties, ties expanded.
 
-    One row per (record_id, version_start). Version boundaries are the union
-    of the tracked properties' change points, set-deduplicated on (record_id,
-    sim_time) and, when records_filter is non-empty, restricted to the
-    record_ids it selects (a semi-join on the reader records relation).
-    version_end is the next boundary (NULL on a record's last version). Each
-    tracked property's value at version_start is read by the as-of rule
-    through build_tracked_carry_sql (probes: the versioned rows, probe time
-    version_start): the latest row at or before version_start, NULL carried
-    as NULL, same-instant ties to the least value. No ASOF JOIN remains.
-    Projected as prop__<p>, codec VARCHAR, in sidecar column order. A
-    duplicated history or records row adds no version row. Ordered by
-    (record_id, version_start).
+    Version boundaries are the union of the tracked properties' change
+    points, deduplicated on (record_id, sim_time, tie_ordinal) and, when
+    records_filter is non-empty, restricted to the record_ids it selects (a
+    semi-join on the reader records relation): at an instant where some
+    tracked property has k history rows the record has k boundaries,
+    tie_ordinal 1..k. Versions 1..k-1 at t are zero-length (version_start =
+    version_end = t); version k runs to the next boundary (NULL when last).
+    Each tracked property's value at boundary (t, j) is read through
+    build_tracked_carry_sql at tie rank j for j < k and NULL rank for j = k:
+    its tie-order row min(j, n) (NULLs first, then values descending in
+    VARCHAR order), the as-of winner at k; NULL carried as NULL. Projected as
+    prop__<p>, codec VARCHAR, in sidecar column order. An exact duplicate
+    history row is a k = 2 tie: it adds a zero-length version carrying the
+    same value; a duplicated records row adds no version row. On an emit
+    without same-instant ties every row is tie_ordinal 1. Ordered by
+    (record_id, version_start, tie_ordinal).
 
     Static columns and per-source-type CAST are the mode's representation,
     not this relation: the mode composes the reader records relation
@@ -166,8 +186,8 @@ def build_versioned_intervals_sql(
             empty mapping applies no restriction. Passed explicitly; no default.
 
     Returns:
-        A complete SELECT: record_id, version_start, version_end, then
-        prop__<p> per tracked property.
+        A complete SELECT: VERSIONED_INTERVAL_COLUMNS, then prop__<p> per
+        tracked property in sidecar order.
 
     Raises:
         TableNotFoundError: records__<kind> is not in the sidecar.
@@ -196,6 +216,7 @@ def build_versioned_intervals_sql(
         ordered_props,
         "_versioned",
         "version_start",
+        TIE_PROBE_RANK_COLUMN,
         VERSIONED_INTERVAL_COLUMNS,
     )
 
@@ -210,5 +231,5 @@ def build_versioned_intervals_sql(
         f' "_versioned" AS ({versioned_sql})'
         f" SELECT {select_cols}"
         f" FROM ({carry_sql})"
-        f' ORDER BY "record_id", "version_start"'
+        f' ORDER BY "record_id", "version_start", "{TIE_ORDINAL_COLUMN}"'
     )

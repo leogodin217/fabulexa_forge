@@ -2,8 +2,10 @@
 write the spanning fixture or its presentation variant into a fresh
 directory, build the delete, duplicate, mispoint and dangle operations (an
 order's reference, a queue waiter's member id) the unresolved-reference tests
-run, run author-shaped operations over a source into an output bundle, and
-hand-mark a bundle with an earlier run's orphan keys."""
+run and the history-row collide and duplicate the same-instant tie tests run,
+write the spanning fixture's same-instant tie bundles, run author-shaped
+operations over a source into an output bundle, and hand-mark a bundle with
+an earlier run's orphan keys."""
 
 from __future__ import annotations
 
@@ -52,6 +54,16 @@ def delete_record(table: str, record_id: str) -> dict[str, object]:
     }
 
 
+def copy_record(table: str, record_id: str) -> dict[str, object]:
+    """A duplicate_rows operation copying `record_id`'s one row of `table`
+    exactly."""
+    return {
+        "kind": "duplicate_rows",
+        "target": {"table": table, "where": {"record_id": record_id}},
+        "amount": {"count": 1},
+    }
+
+
 def duplicate_record(
     table: str, record_id: str, column: str, value: object
 ) -> dict[str, object]:
@@ -66,6 +78,48 @@ def duplicate_record(
         },
         "amount": {"count": 1},
         "mutation": {"kind": "sentinel", "value": value},
+    }
+
+
+def _history_row_target(
+    kind: str, record_id: str, property_name: str, value: str
+) -> dict[str, object]:
+    """The `history` target selecting the one row of `record_id`'s
+    `property_name` series whose value is `value`."""
+    return {
+        "table": "history",
+        "where": {
+            "kind": kind,
+            "record_id": record_id,
+            "property": property_name,
+            "value": value,
+        },
+    }
+
+
+def collide_history(
+    kind: str, record_id: str, property_name: str, value: str
+) -> dict[str, object]:
+    """A shift_sim_time `collide` on the one history row of `record_id`'s
+    `property_name` series whose value is `value`: the row moves onto its
+    predecessor tick (a `tick_collision` defect)."""
+    return {
+        "kind": "shift_sim_time",
+        "target": _history_row_target(kind, record_id, property_name, value),
+        "amount": {"count": 1},
+        "shift": {"kind": "collide"},
+    }
+
+
+def duplicate_history_row(
+    kind: str, record_id: str, property_name: str, value: str
+) -> dict[str, object]:
+    """A duplicate_rows operation copying that one history row exactly (a
+    `duplicate_row` defect: an exact duplicate tick)."""
+    return {
+        "kind": "duplicate_rows",
+        "target": _history_row_target(kind, record_id, property_name, value),
+        "amount": {"count": 1},
     }
 
 
@@ -104,6 +158,47 @@ def dangle_waiter(member_kind: str) -> dict[str, object]:
         },
         "amount": {"count": 1},
     }
+
+
+SPANNING_TIE_BUNDLES: dict[str, tuple[dict[str, object], ...]] = {
+    "collide_k01": (collide_history("customer", "k01", "state__loyalty", "gold"),),
+    "collide_o01": (collide_history("order", "o01", "state__fulfilment", "delivered"),),
+    "duplicate_o02": (
+        duplicate_history_row("order", "o02", "state__fulfilment", "dispatched"),
+    ),
+    "run_tie_o03": (collide_history("order", "o03", "run__fulfilment", "1"),),
+    "copy_then_collide_o01": (
+        copy_record("records__order", "o01"),
+        collide_history("order", "o01", "state__fulfilment", "delivered"),
+    ),
+}
+"""The spanning fixture's same-instant tie bundles, by name -> the corrupt
+operations run over it. `collide_k01` moves customer k01's `state__loyalty`
+`gold` onto its predecessor tick 0 (`member@0, gold@0`). The orders are `o01` (`placed@5, dispatched@30,
+delivered@60`), `o02` (`placed@25, dispatched@30`) and `o03` (`NULL@20,
+placed@50`; `run__fulfilment` `0@20, 1@50`): `collide_o01` moves o01's
+`delivered` onto 30 (two sub-events at 30); `duplicate_o02` writes o02's
+`dispatched@30` twice (an empty second sub-event); `run_tie_o03` moves o03's
+`run__fulfilment` `1` onto 20 (a tie on `run__fulfilment` only);
+`copy_then_collide_o01` copies o01's records row exactly, then collides."""
+
+
+def write_spanning_tie_bundles(
+    root: Path, names: Sequence[str], seed: int
+) -> dict[str, Path]:
+    """Write the spanning fixture into `root / "clean"` and each named
+    `SPANNING_TIE_BUNDLES` bundle into `root / <name>`.
+
+    Returns:
+        "clean" and each name -> its bundle directory.
+    """
+    clean = spanning_dir(root / "clean")
+    bundles = {"clean": clean}
+    for name in names:
+        bundles[name] = run_corrupt(
+            clean, SPANNING_TIE_BUNDLES[name], root / name, seed
+        )
+    return bundles
 
 
 def run_corrupt(

@@ -287,12 +287,18 @@ def test_no_last_mutation_sim_time_or_updated_at_column(tmp_path: Path) -> None:
 
 
 def test_ordered_by_created_sim_time_record_id_over_raw_ns(tmp_path: Path) -> None:
-    """The emitted SQL orders by (created_sim_time, record_id) over raw ns."""
+    """The emitted SQL orders by (created_sim_time, record_id) over raw ns,
+    then by every output column in output order."""
     with _patient_emit(tmp_path) as (emit, spec, fork_path):
         anchor = resolve_effective_anchor(emit.sidecar.runtime(), None, None, None)
         sql = build_base_render_sql(emit.sidecar, fork_path, spec, anchor, None)
+        width = len(emit.query(sql, ())[0])
     order_clause = sql.rsplit("ORDER BY", 1)[1]
-    assert order_clause.strip() == '"_base"."created_sim_time", "_base"."record_id"'
+    # Sprint decision 8: the raw key, then every output column ASC NULLS FIRST.
+    tail = [f"{position} ASC NULLS FIRST" for position in range(1, width + 1)]
+    assert order_clause.strip() == ", ".join(
+        ['"_base"."created_sim_time"', '"_base"."record_id"', *tail]
+    )
 
 
 def test_empty_property_set_renders_identity_and_lifecycle_only(

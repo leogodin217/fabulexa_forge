@@ -8,6 +8,13 @@ is 'upsert', keyed on `order_id` (`from: record_id`). The drips run the
 sim-time regime at `_PERIOD_NS` with no anchor: windows [0, 20), [20, 40), …,
 [100, 120) over the tape's `slice_at` 100 — the first window's state holds
 o01 only, every later one o02's two rows.
+
+The tied bundles (`_support.corrupt_runs.SPANNING_TIE_BUNDLES`) are
+`collide_k01` (customer k01 `member@0, gold@0`) and `collide_o01` (order o01
+`dispatched@30, delivered@30`): a collision's zero-length version shares its
+`valid_from` with the version after it, so from the tie instant on every
+window's state repeats a `[id, valid_from]` key of the table versioned by the
+collided property (`_TIE_CONFIG`).
 """
 
 from __future__ import annotations
@@ -16,6 +23,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 import yaml
+from _support.corrupt_runs import SPANNING_TIE_BUNDLES, run_corrupt
 from _support.duckdb_introspect import canonical_tables
 from _support.notices import RecordingNoticeSink, discard_notice_sink
 from _support.spanning import write_spanning, write_spanning_rejoin
@@ -98,12 +106,53 @@ operations:
 )
 """One exact extra copy of order o02's records row."""
 
-_UNMARKED_MESSAGE = (
-    "table 'fact_order': key ['order_id'] is not unique at the window horizon"
-    " (1 duplicated key values); an upsert-delivered table reconciles by key,"
-    " so declare a key that identifies one row"
+_TIE_CONFIG = ExportConfig.model_validate(
+    yaml.safe_load(
+        f"""
+mode: dimensional
+incremental: {{sim_period_ns: {_PERIOD_NS}}}
+dimensional:
+  tables:
+    - name: dim_customer
+      role: dim
+      scd: type2
+      source: {{grain: records, kind: customer}}
+      key: [customer_id, valid_from]
+      columns:
+        - {{name: customer_id, from: record_id}}
+        - {{name: loyalty, from: prop__state__loyalty}}
+        - {{name: valid_from, derived: {{scd_window: valid_from}}}}
+        - {{name: valid_to, derived: {{scd_window: valid_to}}}}
+    - name: fact_fulfilment
+      role: fact
+      source: {{grain: history_interval, kind: order, property: state__fulfilment}}
+      key: [order_id, valid_from]
+      columns:
+        - {{name: order_id, from: record_id}}
+        - {{name: fulfilment, from: value}}
+        - {{name: valid_from, from: sim_time}}
+        - {{name: valid_to, from: lead_sim_time}}
+"""
+    )
 )
-"""Today's WindowKeyDuplicate refusal, verbatim."""
+"""An SCD-2 customer dimension versioned by `state__loyalty` and a
+`history_interval` fact over order `state__fulfilment`."""
+
+_TIES = {
+    "collide_k01": ("dim_customer", "['customer_id', 'valid_from']", 0),
+    "collide_o01": ("fact_fulfilment", "['order_id', 'valid_from']", 30),
+}
+"""Tied bundle -> the table whose key it repeats, that key as the refusal
+names it, and the tie instant."""
+
+
+def _unmarked_message(table: str, key: str) -> str:
+    """Today's WindowKeyDuplicate refusal for `table` keyed `key`, verbatim."""
+    return (
+        f"table '{table}': key {key} is not unique at the window horizon"
+        " (1 duplicated key values); an upsert-delivered table reconciles by key,"
+        " so declare a key that identifies one row"
+    )
 
 
 def _window_key_notices(notices: list[Notice]) -> list[Notice]:
@@ -111,10 +160,11 @@ def _window_key_notices(notices: list[Notice]) -> list[Notice]:
     return [notice for notice in notices if notice.code == WINDOW_KEY_DUPLICATE]
 
 
-def _expected_notice_message(start_ns: int, end_ns: int) -> str:
-    """The `window-key-duplicate` text for `fact_order` over [start, end)."""
+def _expected_notice_message(start_ns: int, end_ns: int, table: str) -> str:
+    """The `window-key-duplicate` text for `table` over [start, end), one
+    repeated key value."""
     return (
-        f"window [{start_ns}, {end_ns}): table 'fact_order': 1 key value(s)"
+        f"window [{start_ns}, {end_ns}): table '{table}': 1 key value(s)"
         " repeat in the window's state; the window delivers the table as a"
         " snapshot (replace) instead of an upsert"
     )
@@ -124,7 +174,8 @@ def _expected_notice_message(start_ns: int, end_ns: int) -> str:
 def bundles(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Path]:
     """`clean` (the spanning fixture), `rejoin` (its rejoin variant),
     `marked` (o02 duplicated) and `unmarked` (the marked copy, marker
-    stripped)."""
+    stripped); each `_TIES` bundle and its unmarked copy
+    (`<name>_unmarked`)."""
     root = tmp_path_factory.mktemp("window_key_fallback")
     clean = root / "clean"
     clean.mkdir()
@@ -135,23 +186,31 @@ def bundles(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Path]:
     marked = root / "marked"
     with open_emit(clean) as emit:
         corrupt_emit(emit, _DUPLICATE_ORDER, marked)
-    return {
+    written = {
         "clean": clean,
         "rejoin": rejoin,
         "marked": marked,
         "unmarked": unmarked_copy(marked),
     }
+    for name in _TIES:
+        tied = run_corrupt(clean, SPANNING_TIE_BUNDLES[name], root / name, 1)
+        written[name] = tied
+        written[f"{name}_unmarked"] = unmarked_copy(tied)
+    return written
 
 
-def _drip(bundle: Path, warehouse: Path) -> list[tuple[Window, list[Notice]]]:
-    """`--next` over `bundle` into the DuckDB `warehouse` until drained; per
-    emitting invocation, its window and every notice it delivered."""
+def _drip(
+    bundle: Path, warehouse: Path, config: ExportConfig = _CONFIG
+) -> list[tuple[Window, list[Notice]]]:
+    """`--next` over `bundle` under `config` into the DuckDB `warehouse`
+    until drained; per emitting invocation, its window and every notice it
+    delivered."""
     windows: list[tuple[Window, list[Notice]]] = []
     with open_emit(bundle) as emit:
         for _ in range(_MAX_WINDOWS):
             sink = RecordingNoticeSink()
             outcome = export_incremental_next(
-                emit, _CONFIG, warehouse, "duckdb", None, sink, None, supplements=()
+                emit, config, warehouse, "duckdb", None, sink, None, supplements=()
             )
             if outcome.status == "drained":
                 return windows
@@ -160,23 +219,29 @@ def _drip(bundle: Path, warehouse: Path) -> list[tuple[Window, list[Notice]]]:
     pytest.fail(f"the drip did not drain within {_MAX_WINDOWS} windows")
 
 
-def _one_shot(bundle: Path, out: Path) -> None:
-    """Export `_CONFIG` over `bundle` into the DuckDB file `out`."""
+def _one_shot(bundle: Path, out: Path, config: ExportConfig = _CONFIG) -> None:
+    """Export `config` over `bundle` into the DuckDB file `out`."""
     with open_emit(bundle) as emit:
         export_dimensional(
-            emit, _CONFIG, out, "duckdb", None, discard_notice_sink, None, ()
+            emit, config, out, "duckdb", None, discard_notice_sink, None, ()
         )
 
 
-def _fact_order_write_mode(bundle: Path, window: Window, sink: NoticeSink) -> str:
-    """`fact_order`'s write mode in `window`'s compile over `bundle`."""
-    dimensional = _CONFIG.dimensional
+def _write_mode(
+    bundle: Path,
+    window: Window,
+    sink: NoticeSink,
+    config: ExportConfig = _CONFIG,
+    table: str = "fact_order",
+) -> str:
+    """`table`'s write mode in `window`'s compile of `config` over `bundle`."""
+    dimensional = config.dimensional
     assert dimensional is not None
     with open_emit(bundle) as emit:
         specs = build_query_specs(
             emit, dimensional, None, window, sink, base_relations=None, tables=None
         )
-    return next(spec.write_mode for spec in specs if spec.table_name == "fact_order")
+    return next(spec.write_mode for spec in specs if spec.table_name == table)
 
 
 # ---------------------------------------------------------------------------
@@ -206,9 +271,11 @@ def test_marked_drip_snapshots_each_repeating_window(
     assert len(windows) > 2
     for window, notices in windows:
         sink = RecordingNoticeSink()
-        write_mode = _fact_order_write_mode(bundles["marked"], window, sink)
+        write_mode = _write_mode(bundles["marked"], window, sink)
         if window.end_ns > _O02_CREATED:
-            expected = [_expected_notice_message(window.start_ns, window.end_ns)]
+            expected = [
+                _expected_notice_message(window.start_ns, window.end_ns, "fact_order")
+            ]
             assert write_mode == "replace"
         else:
             expected = []
@@ -260,7 +327,7 @@ def test_unmarked_drip_refuses_as_today(
         _drip(bundles["unmarked"], tmp_path / "drip.duckdb")
 
     assert type(excinfo.value) is ExportError
-    assert str(excinfo.value) == _UNMARKED_MESSAGE
+    assert str(excinfo.value) == _unmarked_message("fact_order", "['order_id']")
 
 
 # ---------------------------------------------------------------------------
@@ -279,10 +346,7 @@ def test_clean_drip_draws_no_window_key_notice(
     assert len(windows) > 2
     for window, notices in windows:
         assert _window_key_notices(notices) == []
-        assert (
-            _fact_order_write_mode(bundles[name], window, discard_notice_sink)
-            == "upsert"
-        )
+        assert _write_mode(bundles[name], window, discard_notice_sink) == "upsert"
 
 
 # ---------------------------------------------------------------------------
@@ -304,5 +368,58 @@ def test_shaped_window_delivers_the_notice(bundles: dict[str, Path]) -> None:
     assert table.delivery == "snapshot"
     assert table.table.column("order_id").to_pylist().count("o02") == 2
     assert [n.message for n in _window_key_notices(sink.notices)] == [
-        _expected_notice_message(_PERIOD_NS, 2 * _PERIOD_NS)
+        _expected_notice_message(_PERIOD_NS, 2 * _PERIOD_NS, "fact_order")
     ]
+
+
+# ---------------------------------------------------------------------------
+# Claim 24, S4: a drip of a marked tied bundle (zero-length versions)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("name", list(_TIES))
+def test_marked_tie_drip_snapshots_every_window_from_the_tie(
+    name: str, bundles: dict[str, Path], tmp_path: Path
+) -> None:
+    """Once the zero-length version exists, every window's state repeats its
+    (id, valid_from), so every window from the tie instant on delivers the
+    table as 'replace' with exactly one `window-key-duplicate` notice for it
+    (and none for the other table); each window before the tie stays
+    'upsert' with none. The drained warehouse equals the one-shot export.
+
+    Mutant: the fallback forced off (the marked drip raises)."""
+    table, _, tie_ns = _TIES[name]
+    windows = _drip(bundles[name], tmp_path / "drip.duckdb", _TIE_CONFIG)
+
+    assert any(window.end_ns > tie_ns for window, _ in windows)
+    for window, notices in windows:
+        if window.end_ns > tie_ns:
+            expected = [_expected_notice_message(window.start_ns, window.end_ns, table)]
+            write_mode = "replace"
+        else:
+            expected = []
+            write_mode = "upsert"
+        assert [n.message for n in _window_key_notices(notices)] == expected
+        assert (
+            _write_mode(bundles[name], window, discard_notice_sink, _TIE_CONFIG, table)
+            == write_mode
+        )
+
+    _one_shot(bundles[name], tmp_path / "one_shot.duckdb", _TIE_CONFIG)
+    assert canonical_tables(tmp_path / "drip.duckdb") == canonical_tables(
+        tmp_path / "one_shot.duckdb"
+    )
+
+
+@pytest.mark.parametrize("name", list(_TIES))
+def test_unmarked_tie_drip_refuses_as_today(
+    name: str, bundles: dict[str, Path], tmp_path: Path
+) -> None:
+    """The tied bundle with its marker stripped refuses with today's
+    WindowKeyDuplicate message at the first window from the tie."""
+    table, key, _ = _TIES[name]
+    with pytest.raises(ExportError) as excinfo:
+        _drip(bundles[f"{name}_unmarked"], tmp_path / "drip.duckdb", _TIE_CONFIG)
+
+    assert type(excinfo.value) is ExportError
+    assert str(excinfo.value) == _unmarked_message(table, key)

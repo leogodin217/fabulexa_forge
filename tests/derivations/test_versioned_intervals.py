@@ -108,6 +108,11 @@ def _build_emit(
 _REC_ID = VERSIONED_INTERVAL_COLUMNS.index("record_id")
 _VS = VERSIONED_INTERVAL_COLUMNS.index("version_start")
 _VE = VERSIONED_INTERVAL_COLUMNS.index("version_end")
+_TIE = VERSIONED_INTERVAL_COLUMNS.index("tie_ordinal")
+_STATUS = len(VERSIONED_INTERVAL_COLUMNS)
+"""prop__status's index: the first prop__ column (sidecar order, _RECORD_COLS)."""
+_SCORE = _STATUS + 1
+"""prop__score's index when both properties are tracked."""
 
 
 def _run(
@@ -192,9 +197,8 @@ class TestSingleProperty:
         )
         rows = _run(emit_dir, "item", frozenset({"status"}))
         r1_rows = sorted([r for r in rows if r[_REC_ID] == "r1"], key=lambda r: r[_VS])
-        # prop__status is the 4th column (index 3, after record_id, version_start, version_end)
-        assert r1_rows[0][3] == "alpha"
-        assert r1_rows[1][3] == "beta"
+        assert r1_rows[0][_STATUS] == "alpha"
+        assert r1_rows[1][_STATUS] == "beta"
 
     def test_null_history_value_passthrough(self, tmp_path: Path) -> None:
         """A NULL history.value yields a NULL prop__<p> (codec passthrough)."""
@@ -209,7 +213,7 @@ class TestSingleProperty:
         rows = _run(emit_dir, "item", frozenset({"status"}))
         r1_rows = [r for r in rows if r[_REC_ID] == "r1"]
         assert len(r1_rows) == 1
-        assert r1_rows[0][3] is None
+        assert r1_rows[0][_STATUS] is None
 
     def test_no_history_record_absent(self, tmp_path: Path) -> None:
         """A record with no tracked history rows is absent from the relation.
@@ -286,17 +290,12 @@ class TestMultiProperty:
         # At version_start=10 (creation): score's creation seed is NULL
         # At version_start=20 (score change): status = 'a' (last known)
         assert len(r1_rows) == 2
-        # Find prop__status and prop__score column indices
-        # Columns: record_id(0), version_start(1), version_end(2), prop__score(3 or 4), prop__status(3 or 4)
-        # The order is sidecar declaration order: prop__status before prop__score in _RECORD_COLS
-        status_idx = 3  # prop__status comes before prop__score in _RECORD_COLS
-        score_idx = 4
         # At boundary 10 (creation): score's seed carries NULL
-        assert r1_rows[0][status_idx] == "a"
-        assert r1_rows[0][score_idx] is None
+        assert r1_rows[0][_STATUS] == "a"
+        assert r1_rows[0][_SCORE] is None
         # At boundary 20 (score changes): status last known = 'a'
-        assert r1_rows[1][status_idx] == "a"
-        assert r1_rows[1][score_idx] == "99"
+        assert r1_rows[1][_STATUS] == "a"
+        assert r1_rows[1][_SCORE] == "99"
 
     def test_prop_null_before_first_history_row(self, tmp_path: Path) -> None:
         """version_start predates a property's first row → prop__<p> is NULL."""
@@ -315,10 +314,8 @@ class TestMultiProperty:
         r1_rows = sorted([r for r in rows if r[_REC_ID] == "r1"], key=lambda r: r[_VS])
         # At boundary 10 (status only): score's only row at or before 10 is
         # its NULL creation seed → NULL
-        status_idx = 3  # prop__status before prop__score in sidecar
-        score_idx = 4
-        assert r1_rows[0][score_idx] is None
-        assert r1_rows[0][status_idx] == "first_status"
+        assert r1_rows[0][_SCORE] is None
+        assert r1_rows[0][_STATUS] == "first_status"
 
 
 # ---------------------------------------------------------------------------
@@ -387,11 +384,12 @@ class TestErrors:
                 )
 
     def test_versioned_interval_columns_constant(self) -> None:
-        """VERSIONED_INTERVAL_COLUMNS has the canonical three fixed columns."""
+        """VERSIONED_INTERVAL_COLUMNS has the canonical four fixed columns."""
         assert VERSIONED_INTERVAL_COLUMNS == (
             "record_id",
             "version_start",
             "version_end",
+            "tie_ordinal",
         )
 
 
@@ -453,9 +451,7 @@ class TestAsofShape:
         )
         rows = _run(emit_dir, "item", frozenset({"status", "score"}))
         rows = sorted(rows, key=lambda r: r[_VS])
-        # Columns: record_id, version_start, version_end, prop__status, prop__score
-        # (sidecar declaration order: prop__status before prop__score).
-        assert [(r[_VS], r[3], r[4]) for r in rows] == [
+        assert [(r[_VS], r[_STATUS], r[_SCORE]) for r in rows] == [
             (10, "a", None),
             (20, "a", "7"),
             (30, "b", "7"),
@@ -542,8 +538,8 @@ _DUP_RECORDS: list[tuple[Any, ...]] = [
 ]
 
 
-def _version_keys(rows: list[tuple[Any, ...]]) -> list[tuple[Any, Any]]:
-    return [(r[_REC_ID], r[_VS]) for r in rows]
+def _version_keys(rows: list[tuple[Any, ...]]) -> list[tuple[Any, Any, Any]]:
+    return [(r[_REC_ID], r[_VS], r[_TIE]) for r in rows]
 
 
 def _subdir(tmp_path: Path, name: str) -> Path:
@@ -553,15 +549,19 @@ def _subdir(tmp_path: Path, name: str) -> Path:
 
 
 class TestDuplicateRows:
-    """An exact duplicate history or records row adds no version row."""
+    """An exact duplicate history row is a k = 2 tie (one zero-length version
+    more); an exact duplicate records row adds no version row."""
 
     @pytest.mark.parametrize(
         "records_filter", [{}, {"prop__status": ["b", "x"]}], ids=["all", "filtered"]
     )
-    def test_duplicate_history_row_adds_no_version(
+    def test_duplicate_history_row_adds_a_zero_length_version(
         self, tmp_path: Path, records_filter: dict[str, str | list[str]]
     ) -> None:
-        """A doubled history row gives the twin's rows, one per version key.
+        """A doubled history row gives the twin's rows with the doubled
+        instant's version split in two: a zero-length version 1 and version 2
+        to the next boundary, both carrying the doubled value (the design
+        doc's § Mechanism 2, Versions: versions 1..k-1 at t run from t to t).
 
         The doubled row is a write defect no C1–C20 check catches (validate
         passes the emit), so it is written unchecked through
@@ -581,7 +581,16 @@ class TestDuplicateRows:
             record_rows=_DUP_RECORDS,
         )
         rows = _run(dup, "item", frozenset({"status", "score"}), records_filter)
-        assert rows == twin
+        doubled = ("r1", 20)
+        expected: list[tuple[Any, ...]] = []
+        for row in twin:
+            if (row[_REC_ID], row[_VS]) == doubled:
+                assert row[_TIE] == 1
+                props = row[_TIE + 1 :]
+                expected += [(*doubled, 20, 1, *props), (*doubled, row[_VE], 2, *props)]
+            else:
+                expected.append(row)
+        assert rows == expected
         assert len(set(_version_keys(rows))) == len(rows)
 
     @pytest.mark.parametrize(

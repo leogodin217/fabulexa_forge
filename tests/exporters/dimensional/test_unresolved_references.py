@@ -26,6 +26,7 @@ from _support.corrupt_runs import (
     run_corrupt,
 )
 from _support.dimensional_export import (
+    ORDER_CUSTOMER_FK,
     dimensional_config,
     export_dimensional_tables,
     order_customer_config,
@@ -364,3 +365,56 @@ def test_ubigint_dangle_under_presentation_id_draws_one_notice(tmp_path: Path) -
         "table 'fact_order' column 'customer_key'"
     ]
     assert " 1 reference(s) " in tables.unrenderable[0].message
+
+
+def _history_fact(name: str, grain: str) -> dict[str, object]:
+    """A `grain` fact over order `state__fulfilment` keyed by
+    (`id`, `at`), with `customer_key` fk into `dim_customer`."""
+    return {
+        "name": name,
+        "role": "fact",
+        "source": {"grain": grain, "kind": "order", "property": "state__fulfilment"},
+        "key": ["id", "at"],
+        "columns": [
+            {"name": "id", "from": "record_id"},
+            {"name": "at", "from": "sim_time"},
+            {"name": "customer_key", "fk": ORDER_CUSTOMER_FK},
+        ],
+    }
+
+
+@pytest.mark.parametrize("grain", ["history_point", "history_interval"])
+def test_history_grain_notice_counts_history_rows(tmp_path: Path, grain: str) -> None:
+    """Claim 8 on a history grain: the UBIGINT variant's dangled o03 renders
+    no presentation key, so a `grain` fact's `customer_key` fk is NULL on
+    each of o03's history-grain rows (`NULL@20`, `placed@50`: two) and the
+    one notice counts those rows, not o03's one record.
+
+    Mutant: the history arms of `build_grain_count_sql` counted over
+    `_records_query` (one per record)."""
+    source = tmp_path / "source"
+    source.mkdir()
+    write_spanning_presentation_typed(source, "UBIGINT")
+    bundle = run_corrupt(
+        source, [dangle_order_reference("prop__customer")], tmp_path / "out", _SEED
+    )
+    config = dimensional_config(
+        {"customer": "presentation_id"},
+        [
+            records_dim("dim_customer", "customer", "presentation_id"),
+            _history_fact("fact_fulfilment", grain),
+        ],
+    )
+
+    tables = export_dimensional_tables(bundle, config)
+
+    o03 = [
+        row["customer_key"]
+        for row in tables.rows["fact_fulfilment"]
+        if row["id"] == "o03"
+    ]
+    assert o03 == [None, None]
+    assert [_subject(n.message) for n in tables.unrenderable] == [
+        "table 'fact_fulfilment' column 'customer_key'"
+    ]
+    assert " 2 reference(s) " in tables.unrenderable[0].message

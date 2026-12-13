@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping, Sequence
+    from collections.abc import Collection, Mapping, Sequence
 
     from fabulexa_forge.anchor import EffectiveAnchor
     from fabulexa_forge.config.models import DimensionalConfig, TableDecl
@@ -23,6 +23,7 @@ if TYPE_CHECKING:
 
 from fabulexa_forge.derivations.row_state_events import (
     ROW_ORDINAL_COLUMN,
+    TIE_ORDINAL_COLUMN,
     build_records_row_ordinal_sql,
 )
 from fabulexa_forge.derivations.versioned_intervals import (
@@ -40,6 +41,7 @@ from fabulexa_forge.exporters.dimensional.scd import build_scd2_sql
 from fabulexa_forge.reader.relations import (
     build_history_relation_sql,
     build_membership_relation_sql,
+    is_history_relation_column,
 )
 
 
@@ -212,17 +214,42 @@ def build_records_sql(
     ).sql(extra_col_exprs)
 
 
-_HISTORY_POINT_ORDER_BY = (
-    '"_grain"."record_id", "_grain"."sim_time",'
-    ' CAST("_grain"."value" AS VARCHAR) DESC NULLS FIRST'
-)
-"""The history-point grain's total row order.
+def _trailing_order_keys(
+    columns: "Sequence[ColumnSpec]", identity: "Collection[str]"
+) -> list[str]:
+    """Every column of `columns` not in `identity`, sidecar order, ascending,
+    NULLS FIRST, qualified against "_grain": the keys that make a grain's
+    order total, so rows that tie on every sort key are identical."""
+    return [
+        f'"_grain"."{c.name}" ASC NULLS FIRST'
+        for c in columns
+        if c.name not in identity
+    ]
 
-`(record_id, sim_time)` is unique within the grain's one property on a
-conformant emit; rows tied on it (a duplicated or conflicting history row) take
-the same-instant tie order — NULL first, then values descending as VARCHAR — so
-rows that tie on every sort key are byte-identical and interchangeable.
-"""
+
+def _history_point_order_by(columns: "Sequence[ColumnSpec]") -> str:
+    """The history-point grain's total ORDER BY list.
+
+    `record_id`, `sim_time`, the value as VARCHAR DESC NULLS FIRST (the
+    same-instant tie order: NULL first, then values descending), then every
+    remaining projected history column in sidecar order, ASC NULLS FIRST
+    (`_trailing_order_keys`), so rows that tie on every sort key are identical
+    in every column, written_by_* included. `(record_id, sim_time)` is unique
+    within the grain's one property on a conformant emit.
+
+    Args:
+        columns: The history relation's projected columns, sidecar order.
+
+    Returns:
+        The ORDER BY expression list, qualified against "_grain".
+    """
+    keys = [
+        '"_grain"."record_id"',
+        '"_grain"."sim_time"',
+        'CAST("_grain"."value" AS VARCHAR) DESC NULLS FIRST',
+    ]
+    keys.extend(_trailing_order_keys(columns, ("record_id", "sim_time", "value")))
+    return ", ".join(keys)
 
 
 def _membership_order_by(columns: "Sequence[ColumnSpec]") -> str:
@@ -232,7 +259,7 @@ def _membership_order_by(columns: "Sequence[ColumnSpec]") -> str:
     remaining membership column in sidecar order, ascending, NULLS FIRST: copies
     of a repeated `(record_id, join_index)` can differ after a corrupter
     operation, and the trailing columns order them, so rows that tie on every
-    sort key are identical.
+    sort key are identical (`_trailing_order_keys`).
 
     Args:
         columns: The membership table's sidecar column list.
@@ -242,11 +269,7 @@ def _membership_order_by(columns: "Sequence[ColumnSpec]") -> str:
     """
     identity = ("record_id", "join_index")
     keys = [f'"_grain"."{name}"' for name in identity]
-    keys.extend(
-        f'"_grain"."{c.name}" ASC NULLS FIRST'
-        for c in columns
-        if c.name not in identity
-    )
+    keys.extend(_trailing_order_keys(columns, identity))
     return ", ".join(keys)
 
 
@@ -281,10 +304,13 @@ def _history_point_query(
         property_name=property_name,
         value_filter=source.value,
     )
+    projected = [
+        c for c in sidecar.columns("history") if is_history_relation_column(c.name)
+    ]
     return _GrainQuery(
         col_exprs,
         f'FROM ({reader_sql}) AS "_grain"{_join_sql(join_clauses)}',
-        _HISTORY_POINT_ORDER_BY,
+        _history_point_order_by(projected),
     )
 
 
@@ -303,7 +329,7 @@ def build_history_point_sql(
     The format authors no base-table SQL.
 
     Filters history by kind and property, and optionally by value. Rows are
-    ordered by `_HISTORY_POINT_ORDER_BY`, total on any bundle.
+    ordered by `_history_point_order_by`, total on any bundle.
     When config and sidecar are provided, resolves fk columns via JOIN.
 
     Args:
@@ -349,7 +375,8 @@ def _build_history_interval_grain_inner(
     """Build the inner subquery for the history-interval grain (_grain alias).
 
     Maps versioned-interval derivation columns to the history-grain projectable
-    surface (sim_time, lead_sim_time, value, kind, property, fork_path).
+    surface (sim_time, lead_sim_time, value, kind, property, fork_path), and
+    passes tie_ordinal through for the grain's order (never an output column).
 
     Args:
         derivation_sql: The versioned-intervals derivation SELECT.
@@ -369,6 +396,7 @@ def _build_history_interval_grain_inner(
         f'SELECT "record_id",'
         f' "version_start" AS "sim_time",'
         f' "version_end" AS "lead_sim_time",'
+        f' "{TIE_ORDINAL_COLUMN}",'
         f' "{prop_col}" AS "value",'
         f' {k_lit} AS "kind",'
         f' {p_lit} AS "property",'
@@ -392,7 +420,9 @@ def build_history_interval_sql(
     version_start → sim_time, version_end → lead_sim_time, prop__<p> → value.
     The format authors no base-table SQL.
 
-    Row order is (record_id, version_start) — the grain's true identity.
+    Row order is (record_id, version_start, tie_ordinal) — the grain's true
+    identity: a same-instant tie's zero-length versions precede the version
+    that runs on. tie_ordinal is never an output column.
 
     When config and sidecar are provided, resolves fk columns via JOIN.
 
@@ -467,7 +497,7 @@ def _history_interval_query(
     return _GrainQuery(
         col_exprs,
         f'FROM ({grain_inner}) AS "_grain"{_join_sql(join_clauses)}',
-        '"_grain"."record_id", "_grain"."sim_time"',
+        f'"_grain"."record_id", "_grain"."sim_time", "_grain"."{TIE_ORDINAL_COLUMN}"',
     )
 
 

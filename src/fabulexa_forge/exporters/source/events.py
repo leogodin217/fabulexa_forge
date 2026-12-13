@@ -80,6 +80,7 @@ from fabulexa_forge.derivations.membership_events import (
 )
 from fabulexa_forge.derivations.row_state_events import (
     ROW_ORDINAL_COLUMN,
+    TIE_ORDINAL_COLUMN,
     build_row_state_events_sql,
 )
 from fabulexa_forge.exporters.edge_render import (
@@ -304,8 +305,8 @@ def build_changes_object_expr(
 
     Mode-owned SQL: builds a VARCHAR expression rendering
     `{"<key>": [old, new], ...}` from (key, old_value_expr, new_value_expr)
-    triples, in the given order — entry inclusion (the update diff, the
-    suppressed no-change row) is the caller's WHERE/CASE concern; this owns
+    triples, in the given order — entry inclusion (the update diff) is the
+    caller's CASE concern; this owns
     only object construction: JSON string escaping of keys and of the
     VARCHAR value expressions, `null` for SQL NULL, `{}` for an empty
     tuple. Never the conformance codec.
@@ -748,11 +749,13 @@ def _build_records_arm_sql(
     `(record_id, row_ordinal)` — the
     fold's `with_row_ordinal` column, so each copy of a repeated record_id
     diffs against that copy's own previous event (Decision 27) — and ordered
-    by `(event_sim_time, event_class)` — the fold's own canonical order, and
-    total within a copy because the fold emits at most one event per
-    (record_id, row_ordinal, event_sim_time, event_class). The ordinal fills
-    the log's `_order_fields` slot, so a record's copies number in ordinal
-    order. Ordering on `event_sim_time` alone would be non-deterministic: a record
+    by `(event_sim_time, event_class, tie_ordinal)` — the fold's own canonical
+    order, and total within a copy because the fold emits at most one event
+    per (record_id, row_ordinal, event_sim_time, event_class, tie_ordinal):
+    each of a same-instant tie's sub-events diffs against the one before it.
+    The row ordinal then the tie ordinal fill the log's `_order_fields` slot,
+    so a record's copies number in ordinal order, each copy's sub-events in
+    tie order. Ordering on `event_sim_time` alone would be non-deterministic: a record
     whose update and deactivation land on the same sim_time has two events
     at that instant, and swapping them silently corrupts the payload
     update's before-image (it would read the `d` row's nulled after-image).
@@ -761,8 +764,10 @@ def _build_records_arm_sql(
     audited property for change detection. `changes` is every group but
     those whose raw new values are all NULL (`_build_create_changes_expr`)
     for create rows — `{}` when every audited value is NULL — the
-    differing-only object (`_build_diff_changes_expr`) for update rows — an
-    update row touching no audited property is dropped — and, for
+    differing-only object (`_build_diff_changes_expr`) for update rows —
+    every fold update renders, one touching no audited property as `{}`
+    with its own `id` (a same-instant duplicate on a corrupted bundle; the
+    fold yields none on a conformant emit) — and, for
     a deactivation row, exactly the soft-delete pair
     (`DEACTIVATION_CHANGES_KEYS`): `active` `["true","false"]` and
     `deactivated_at` `[null, <text>]`, the text the log's elected instant
@@ -858,7 +863,8 @@ def _build_records_arm_sql(
         (
             f'LAG("_valued"."{column}") OVER (PARTITION BY "_valued"."record_id",'
             f' "_valued"."{ROW_ORDINAL_COLUMN}"'
-            f' ORDER BY "_valued"."event_sim_time", "_valued"."event_class")'
+            f' ORDER BY "_valued"."event_sim_time", "_valued"."event_class",'
+            f' "_valued"."{TIE_ORDINAL_COLUMN}")'
             f' AS "{lagged}"'
         )
         for column, lagged in lagged_columns
@@ -936,13 +942,12 @@ def _build_records_arm_sql(
             '"_events"."event_class" AS "event_class"',
             '"_events"."record_id" AS "_order_record_id"',
             _ordinal_sort_text(f'"_events"."{ROW_ORDINAL_COLUMN}"')
+            + " || "
+            + _ordinal_sort_text(f'"_events"."{TIE_ORDINAL_COLUMN}"')
             + ' AS "_order_fields"',
         ]
     )
-    return (
-        f'SELECT {final_select} FROM ({events_sql}) AS "_events"'
-        ' WHERE NOT ("_events"."_event" = \'update\' AND "_events"."_changes" = \'{}\')'
-    )
+    return f'SELECT {final_select} FROM ({events_sql}) AS "_events"'
 
 
 # ---------------------------------------------------------------------------
@@ -954,8 +959,8 @@ def _ordinal_sort_text(expr: str) -> str:
     """A non-negative BIGINT as text that sorts in its numeric order.
 
     Zero-padded to BIGINT's width, so the text compares as the integer does
-    — the `_order_fields` lead a records arm's row ordinal and a membership
-    arm's `join_index` share.
+    — the `_order_fields` lead a records arm's row and tie ordinals and a
+    membership arm's `join_index` share.
 
     Args:
         expr: The BIGINT SQL expression.
@@ -1330,8 +1335,8 @@ def build_event_log_sql(
     per-copy lag over the fold's own audited after-images (partitioned by
     `(record_id, row_ordinal)`, Decision 27); `changes` is
     the design-doc JSON changeset (create: [null, v] for every audited
-    property; update: exactly the differing entries, all-equal rows
-    suppressed; deactivation: exactly the soft-delete pair `active`
+    property; update: exactly the differing entries, `{}` when none differs;
+    deactivation: exactly the soft-delete pair `active`
     ["true","false"] / `deactivated_at` [null, <elected pinned text>]; empty
     audited set: '{}' on create), keyed by each `audited_properties` pair's
     resolved output key (sidecar column-declaration order — rename relabels,
@@ -1359,7 +1364,7 @@ def build_event_log_sql(
     `log.render`'s elected instant type through the anchor renderer (the
     mode-definitional default `timestamp` absent an election). Sources UNION ALL in
     declaration order under the total ORDER BY `(event_sim_time, item_type, event_class,
-    record_id, the records arm's row ordinal or the membership arm's
+    record_id, the records arm's row ordinal then tie ordinal or the membership arm's
     `join_index` then its fields in element-schema declaration order,
     VARCHAR-compared, NULLS FIRST)` — `item_type` the plan's resolved value;
     same-instant joins of one owner number in the engine's join order,
@@ -1377,9 +1382,8 @@ def build_event_log_sql(
     its log's numbering is a prefix of the full tape's; a windowed export
     therefore renders the window's end horizon only, narrowed to the
     window's events (`build_event_log_window_sql`), each with its
-    whole-tape `id`. `id` sits above the arms' update
-    suppression, so a suppressed update consumes no number and `id` stays
-    dense.
+    whole-tape `id`. Every fold row the arms render takes a number, so `id`
+    stays dense.
 
     Args:
         sidecar: The plan's sidecar.
