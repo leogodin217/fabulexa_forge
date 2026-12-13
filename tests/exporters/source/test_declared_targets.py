@@ -6,7 +6,8 @@ Each test exports to DuckDB through `export_source` under one key election
 and reads the written tables back: the rendered type of each referencing
 column follows the shared rule over the column's declared targets, a cell
 naming a kind outside them falls through without error, and the log's
-`item_id` follows the same rule over its sources' elected surfaces.
+`item_id` follows the same rule over its sources' elected surfaces. A
+`NULL` rendering draws one `reference-unrenderable` notice per column.
 """
 
 from __future__ import annotations
@@ -15,7 +16,7 @@ from typing import TYPE_CHECKING
 
 import duckdb
 import pytest
-from _support.notices import discard_notice_sink
+from _support.notices import RecordingNoticeSink, discard_notice_sink
 
 from fabulexa_forge.anchor import resolve_effective_anchor
 from fabulexa_forge.config.models import (
@@ -27,6 +28,7 @@ from fabulexa_forge.config.models import (
     SourceTableDecl,
 )
 from fabulexa_forge.exporters.source.engine import export_source
+from fabulexa_forge.notices import REFERENCE_UNRENDERABLE
 from fabulexa_forge.reader.emit import open_emit
 
 from ._source_emits import (
@@ -42,6 +44,7 @@ if TYPE_CHECKING:
     from _support.sidecar_builder import Defect
 
     from fabulexa_forge.config.models import KeySurface
+    from fabulexa_forge.notices import NoticeSink
 
 _LINKS = SourceTableDecl(name="links", kind=LINK_KIND)
 _SLOTS = SourceTableDecl(
@@ -62,6 +65,7 @@ def export_link_tables(
     tmp_path: Path,
     keys: "dict[str, KeySurface] | None",
     defect: Defect | None,
+    notice_sink: NoticeSink = discard_notice_sink,
 ) -> dict[str, tuple[dict[str, str], list[dict[str, object]]]]:
     """Export `links` and `slots` over the declared-targets emit to DuckDB.
 
@@ -69,6 +73,7 @@ def export_link_tables(
         tmp_path: A scratch directory receiving the emit and the export.
         keys: The key election, or None for every kind at `record_id`.
         defect: A named defect of the emit, or None.
+        notice_sink: Receiver for the export's notices.
 
     Returns:
         Each table's (output column -> DuckDB type, rows keyed by column),
@@ -80,13 +85,17 @@ def export_link_tables(
     config = ExportConfig(
         mode="source", source=SourceConfig(tables=(_LINKS, _SLOTS)), keys=keys
     )
-    return export_to_duckdb(emit_dir, config, tmp_path / "out.duckdb")
+    return export_to_duckdb(emit_dir, config, tmp_path / "out.duckdb", notice_sink)
 
 
 def export_to_duckdb(
-    emit_dir: Path, config: ExportConfig, out: Path
+    emit_dir: Path,
+    config: ExportConfig,
+    out: Path,
+    notice_sink: NoticeSink = discard_notice_sink,
 ) -> dict[str, tuple[dict[str, str], list[dict[str, object]]]]:
-    """Export `config` over the emit at `emit_dir` to the DuckDB file `out`.
+    """Export `config` over the emit at `emit_dir` to the DuckDB file `out`,
+    its notices to `notice_sink`.
 
     Returns:
         Each written table's (output column -> DuckDB type, rows keyed by
@@ -94,7 +103,7 @@ def export_to_duckdb(
     """
     with open_emit(emit_dir) as emit:
         anchor = resolve_effective_anchor(emit.sidecar.runtime(), None, None, None)
-        export_source(emit, config, out, "duckdb", anchor, discard_notice_sink, None)
+        export_source(emit, config, out, "duckdb", anchor, notice_sink, None)
     conn = duckdb.connect(str(out), read_only=True)
     try:
         names = [str(row[0]) for row in conn.execute("SHOW TABLES").fetchall()]
@@ -116,6 +125,20 @@ def read_table(
         for row in conn.execute(f'SELECT * FROM "{name}"').fetchall()
     ]
     return types, rows
+
+
+def unrenderable_columns(sink: RecordingNoticeSink, table: str) -> list[str]:
+    """The columns of `table` the sink's `reference-unrenderable` notices
+    name, delivery order, each notice counting exactly one row."""
+    columns = []
+    for notice in sink.notices:
+        head = f"table '{table}' column '"
+        if notice.code != REFERENCE_UNRENDERABLE or not notice.message.startswith(head):
+            continue
+        column, rest = notice.message[len(head) :].split("': ", 1)
+        assert rest.startswith("1 reference(s) "), notice.message
+        columns.append(column)
+    return columns
 
 
 def link(rows: list[dict[str, object]], record_id: str) -> dict[str, object]:
@@ -219,12 +242,21 @@ def test_state_cell_naming_undeclared_kind_falls_through(
 ) -> None:
     """A state-table cell naming a kind outside its column's declared targets
     renders its id verbatim under a `VARCHAR` column and `NULL` under a
-    `BIGINT` one, without error — the one-target `solo` included (claim 12)."""
-    types, rows = export_link_tables(tmp_path, keys, UNDECLARED_KIND_CELLS)["links"]
+    `BIGINT` one, without error — the one-target `solo` included (claim 12).
+    Each `NULL` column draws one `reference-unrenderable` notice counting
+    the row (design doc `docs/architecture/pending/defects-visible-in-every-mode.md`
+    § Notices: a row naming no declared kind)."""
+    sink = RecordingNoticeSink()
+    types, rows = export_link_tables(tmp_path, keys, UNDECLARED_KIND_CELLS, sink)[
+        "links"
+    ]
     l02 = link(rows, "l02")
     assert {column: l02[column] for column in expected} == expected
     for column, value in expected.items():
         assert types[column] == ("BIGINT" if value is None else "VARCHAR")
+    assert unrenderable_columns(sink, "links") == [
+        column for column, value in expected.items() if value is None
+    ]
 
 
 @pytest.mark.parametrize(
@@ -243,12 +275,20 @@ def test_junction_cell_naming_undeclared_kind_falls_through(
 ) -> None:
     """A junction member cell naming a kind outside its field's declared
     targets renders its id verbatim under a `VARCHAR` column and `NULL` under
-    a `BIGINT` one, without error (claim 12)."""
-    types, rows = export_link_tables(tmp_path, keys, UNDECLARED_KIND_CELLS)["slots"]
+    a `BIGINT` one, without error (claim 12). Each `NULL` column draws one
+    `reference-unrenderable` notice counting the row (design doc
+    `docs/architecture/pending/defects-visible-in-every-mode.md` § Notices)."""
+    sink = RecordingNoticeSink()
+    types, rows = export_link_tables(tmp_path, keys, UNDECLARED_KIND_CELLS, sink)[
+        "slots"
+    ]
     row = slot(rows, "l01", 0)
     assert {column: row[column] for column in expected} == expected
     for column, value in expected.items():
         assert types[column] == ("BIGINT" if value is None else "VARCHAR")
+    assert unrenderable_columns(sink, "slots") == [
+        column for column, value in expected.items() if value is None
+    ]
 
 
 # ---------------------------------------------------------------------------

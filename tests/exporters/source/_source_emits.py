@@ -1905,3 +1905,74 @@ def build_value_election_events_emit(tmp_path: Path) -> Path:
     return write_source_emit(
         tmp_path, (widget,), rows, 300 * MS, timezone="America/New_York"
     )
+
+
+# ---------------------------------------------------------------------------
+# Tracked fixed reference
+# ---------------------------------------------------------------------------
+
+TRACKED_REFERENCE_KIND = "ticket"
+"""The kind whose tracked fixed reference `owner` names a `customer`."""
+
+
+def build_tracked_reference_emit(tmp_path: Path) -> Path:
+    """Build an emit whose `ticket` carries a tracked fixed reference `owner`
+    to `customer`, sliced at 30ms.
+
+    - customer: c01, c02, c03 (record_index 0-2, `presentation_id` 1001-1003
+      under a counter claim), created at 0.
+    - ticket: t01 (record_index 0) created at 10ms naming c01; its `owner`
+      moves to c02 at 20ms (one history row each).
+
+    Args:
+        tmp_path: Directory to write the emit artifacts into.
+
+    Returns:
+        tmp_path (the emit directory).
+    """
+    tmp_path.mkdir(parents=True, exist_ok=True)
+    customer = listed_type(
+        "customer",
+        (prop("name", "VARCHAR", "constant"),),
+        presentation_id_type="BIGINT",
+    )
+    ticket = listed_type(
+        TRACKED_REFERENCE_KIND,
+        reference_columns(
+            "owner", "customer", history_tracked=True, temporal_class="tracked"
+        ),
+    )
+    rows = {
+        "records__customer": [
+            listed_row(
+                f"c0{index + 1}",
+                index,
+                0,
+                0,
+                {"prop__name": f"customer {index + 1}"},
+                presentation_id=1001 + index,
+            )
+            for index in range(3)
+        ],
+        f"records__{TRACKED_REFERENCE_KIND}": [
+            listed_row(
+                "t01",
+                0,
+                10 * MS,
+                20 * MS,
+                {"prop__owner": "c02", "ref_index__owner": 1},
+            ),
+        ],
+        "history": [
+            history_row(TRACKED_REFERENCE_KIND, "t01", "owner", 10 * MS, "c01"),
+            history_row(TRACKED_REFERENCE_KIND, "t01", "owner", 20 * MS, "c02"),
+        ],
+    }
+    claim = {"key": partition_key(key_space("counter", prefix="", width=0, start=1001))}
+    return write_source_emit(
+        tmp_path,
+        (customer, ticket),
+        rows,
+        30 * MS,
+        presentation_keys={"customer": claim},
+    )

@@ -2,7 +2,7 @@ sprint: defects-visible-3
 parent_branch: defects-visible-3-work
 baseline_sha: fc183a14b46ce8d2f3912b57ae1fb570d9637091
 started: 2026-12-12
-current_phase: 4
+current_phase: 5
 capabilities:
   - key-election: [shared edge render, translated-site order through orphan keys, reference-unrenderable notice, elected-key guard as a notice on marked bundles, identity relations one row per record_id]
   - base: [ref_index cell at the tape's end, translated order at slice_at and windows, own self keys]
@@ -79,7 +79,7 @@ phases:
           - "tests/exporters/streaming/test_unresolved_references.py"
           - "tests/exporters/streaming/test_mixer_feed.py"
   4:
-    status: pending
+    status: complete
     name: "Source"
     demo: "docs/sprints/defects-visible-3/demos/phase_4_source_unresolved.py"
     steps:

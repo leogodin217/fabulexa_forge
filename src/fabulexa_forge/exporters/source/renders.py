@@ -29,17 +29,18 @@ An elected identity column (`table.identity_surface`, `state` only) is the
 records row's own `record_index` / `presentation_id` column, projected
 verbatim — never a join, so the table's rows are the emit's rows each with
 the key it carries (source.md § Identity and key election). Edge
-(`table.edge_surfaces`) columns are rendered via
-`build_identity_translation_sql` (`exporters.election`, § 3a) — the shared
-one-row-per-record_id identity-translation relation — LEFT JOINed onto the
-render's own relation: one join per
-referencing/member column resolving a non-default surface
-(`events.edge_translation_join`, the join the event log's change edges
-share), keyed on `record_id` (a fixed reference, the junction owner) or
-`(kind column, record_id)` via a `UNION ALL` across the column's declared
-targets (an any-kind `prop__<p>` or a junction member field — the target
-kind is per-row). A table with every surface at its default `record_id`
-composes byte-identical SQL — no join, no CASE. A projected
+(`table.edge_surfaces`) columns resolving a non-default surface render
+through the shared edge render (`exporters.edge_render.build_edge_render`,
+design doc § Mechanism 1): a state table's reference column at the
+one-shot export is a cell site (its own `ref_index__<p>` cell); a junction
+owner or member column, and a state table under the horizon compile's
+shadow, is a translated site (the target's key at the tape's end of the
+relations the query binds, then at the emit's own tape's end, then the
+recorded orphan key, then the id in a VARCHAR column, else NULL). Each
+column whose rendering can reach NULL that way is an `UnrenderableSite`
+(`build_state_unrenderable_sites` / `build_junction_unrenderable_sites`).
+A table with every surface at its default `record_id` composes
+byte-identical SQL — no join, no CASE. A projected
 `last_mutation_sim_time` joins the recorded trail
 (`derivations.recorded_trail`).
 
@@ -52,11 +53,12 @@ via `build_recorded_trail_end_sql` / `RECORDED_TRAIL_COLUMNS` (the
 `_render_elected_column` dispatches to — the one dispatch every render
 composes), the mode-neutral
 `exporters.selection_spine` (`build_selection_spine_sql` — the promoted
-row-selection device), the sibling source.events (`edge_translation_join` —
-the identity-translation join the event log's change edges share),
-source.columns (the one labeling authority `build_kind_label_expr` the
-junction render's `member__<f>__kind` and the state render's
-`ref_kind__<p>` columns render through) and source.plan modules (the
+row-selection device), the mode-neutral `exporters.edge_render`
+(`build_edge_render`, `EdgeRender`, `UnrenderableSite`), the reader's
+`REF_INDEX_PREFIX`, source.columns (`_PROP_PREFIX`, and the one labeling
+authority `build_kind_label_expr` the junction render's
+`member__<f>__kind` and the state render's `ref_kind__<p>` columns render
+through) and source.plan modules (the
 `_MEMBER_PREFIX` / `_MEMBER_KIND_SUFFIX` / `_JOIN_INDEX_COLUMN` name
 constants at runtime; `SourceEdgeSurface` / `SourceStateTablePlan` /
 `SourceJunctionTablePlan` TYPE_CHECKING only), config.models (the
@@ -99,18 +101,23 @@ from fabulexa_forge.derivations.recorded_trail import (
     RECORDED_TRAIL_COLUMNS,
     build_recorded_trail_end_sql,
 )
+from fabulexa_forge.exporters.edge_render import (
+    EdgeRender,
+    UnrenderableSite,
+    build_edge_render,
+)
 from fabulexa_forge.exporters.selection_spine import (
     build_selection_spine_sql,
     matching_no_row_sql,
 )
-from fabulexa_forge.exporters.source.columns import build_kind_label_expr
-from fabulexa_forge.exporters.source.events import edge_translation_join
+from fabulexa_forge.exporters.source.columns import _PROP_PREFIX, build_kind_label_expr
 from fabulexa_forge.exporters.source.plan import (
     _JOIN_INDEX_COLUMN,
     _MEMBER_KIND_SUFFIX,
     _MEMBER_PREFIX,
 )
 from fabulexa_forge.reader.records_columns import (
+    REF_INDEX_PREFIX,
     REF_KIND_PREFIX,
     structural_instant_columns,
 )
@@ -132,6 +139,12 @@ _RECORDS_WALLCLOCK_COLUMNS: frozenset[str] = frozenset(
 _JUNCTION_WALLCLOCK_COLUMNS: frozenset[str] = frozenset(
     structural_instant_columns("membership")
 )
+
+#: The `state` render's records-relation alias.
+_STATE_ALIAS = "_rec"
+
+#: The junction render's membership-relation alias.
+_JUNCTION_ALIAS = "_mem"
 
 #: The records slot the `state` render fills from the recorded trail (doc §
 #: Source: `updated_at` is the recorded trail).
@@ -259,93 +272,126 @@ def _render_elected_column(
 # ---------------------------------------------------------------------------
 
 
-def _edge_alias(source_column: str) -> str:
-    """The join alias for one referencing/member column's elected relation.
-
-    Args:
-        source_column: The referencing/member column's source identity.
-
-    Returns:
-        A per-column alias, unique among a table's joins.
-    """
-    return f"_edge__{source_column}"
-
-
-def _edge_join_and_expr(
-    sidecar: "Sidecar",
-    fork_path: str,
-    edge: "SourceEdgeSurface",
-    relation_alias: str,
-) -> tuple[str, str] | None:
-    """Resolve one edge's LEFT JOIN clause and CAST-to-rendered_type value expr.
-
-    Composes `edge_translation_join` over the render's own relation: the
-    edge's id column, keyed per row on its `kind_column` when it has one
-    (an any-kind `prop__<p>` or a junction member field — a row naming a
-    kind outside the declared targets falls through, claim 12), on the id
-    alone otherwise (a fixed reference, the junction owner column).
-
-    Args:
-        sidecar: The open emit's sidecar.
-        fork_path: The sole branch, from `require_single_branch`.
-        edge: The resolved edge.
-        relation_alias: The SQL alias of the render's own relation, which
-            carries the edge's id and kind columns.
-
-    Returns:
-        None when every declared target elects record_id, or there is none
-        (byte-identical — no join, the render's own verbatim column already
-        carries the value); else `(join clause, value expression)`, the
-        value CAST to `edge.rendered_type` when it is not `'VARCHAR'`.
-    """
-    if all(surface == "record_id" for _, surface in edge.per_kind_surfaces):
-        return None
-
-    kind_expr = (
-        f'"{relation_alias}"."{edge.kind_column}"'
-        if edge.kind_column is not None
-        else None
-    )
-    join, value_expr = edge_translation_join(
-        sidecar,
-        fork_path,
-        edge,
-        _edge_alias(edge.source_column),
-        f'"{relation_alias}"."{edge.source_column}"',
-        kind_expr,
-    )
-    if edge.rendered_type != "VARCHAR":
-        value_expr = f"CAST({value_expr} AS {edge.rendered_type})"
-    return join, value_expr
-
-
-def _edge_joins_and_exprs(
+def _edge_renders(
     sidecar: "Sidecar",
     fork_path: str,
     edges: "tuple[SourceEdgeSurface, ...]",
     relation_alias: str,
-) -> tuple[list[str], dict[str, str]]:
-    """Every edge's join clause and value expression over one render relation.
+    *,
+    cell_sites: bool,
+) -> dict[str, EdgeRender]:
+    """Every translating edge's shared edge render over one render relation.
+
+    An edge whose every declared target (or none) elects `record_id` gets
+    none: the render's own verbatim id column already carries the value
+    (join-free SQL). Every other edge renders through `build_edge_render`
+    over the relation's id column, keyed per row on its `kind_column` when
+    it has one, typed `edge.rendered_type`, at the tape's end of the
+    relations the query binds. At a cell site (`cell_sites`, a records
+    reference read from its own records row at the tape's end) the render
+    reads the row's own `ref_index__<p>` cell; otherwise (a junction column,
+    or a state table under the horizon compile's shadow) the translated
+    order.
 
     Args:
         sidecar: The open emit's sidecar.
-        fork_path: The sole branch.
+        fork_path: The sole branch, from `require_single_branch`.
         edges: The table's resolved edges.
-        relation_alias: The SQL alias of the render's own relation.
+        relation_alias: The SQL alias of the render's own relation, which
+            carries each edge's id, kind and index columns.
+        cell_sites: True for a state table's one-shot render (each edge a
+            `prop__<p>` of the relation's records row).
 
     Returns:
-        The join clauses, edge order, and source column -> value expression,
-        for every edge that needs a join (§ `_edge_join_and_expr`).
+        Source column -> its render, edge order, for every translating edge.
     """
-    joins: list[str] = []
-    edge_exprs: dict[str, str] = {}
+    renders: dict[str, EdgeRender] = {}
     for edge in edges:
-        resolved = _edge_join_and_expr(sidecar, fork_path, edge, relation_alias)
-        if resolved is not None:
-            join_clause, value_expr = resolved
-            joins.append(join_clause)
-            edge_exprs[edge.source_column] = value_expr
-    return joins, edge_exprs
+        if not edge.translates:
+            continue
+        kind_expr = (
+            None
+            if edge.kind_column is None
+            else f'"{relation_alias}"."{edge.kind_column}"'
+        )
+        index_cell_expr = (
+            f'"{relation_alias}"."{REF_INDEX_PREFIX}'
+            f'{edge.source_column[len(_PROP_PREFIX) :]}"'
+            if cell_sites
+            else None
+        )
+        renders[edge.source_column] = build_edge_render(
+            sidecar,
+            fork_path,
+            edge.target_kinds,
+            edge.surfaces,
+            f'"{relation_alias}"."{edge.source_column}"',
+            kind_expr,
+            index_cell_expr,
+            None,
+            edge.rendered_type,
+            f"_edge__{edge.source_column}",
+        )
+    return renders
+
+
+def _edge_joins_sql(renders: "Mapping[str, EdgeRender]") -> str:
+    """Every edge render's LEFT JOIN clauses, each with a leading space.
+
+    Args:
+        renders: The table's edge renders.
+
+    Returns:
+        The clauses, edge order.
+    """
+    return "".join(f" {join}" for render in renders.values() for join in render.joins)
+
+
+def _unrenderable_sites(
+    table_name: str,
+    columns: "tuple[tuple[str, str], ...]",
+    edges: "tuple[SourceEdgeSurface, ...]",
+    renders: "Mapping[str, EdgeRender]",
+    from_sql: str,
+    conditions: "list[str]",
+) -> tuple[UnrenderableSite, ...]:
+    """One site per rendered column whose rendering can reach step 5.
+
+    Args:
+        table_name: The output table name.
+        columns: The table's (source, output) column pairs.
+        edges: The table's resolved edges.
+        renders: The table's edge renders (`_edge_renders`).
+        from_sql: The render's `FROM (<relation>) AS "<alias>"` clause.
+        conditions: The render's own row-selection conditions, AND-joined
+            with each site's predicate.
+
+    Returns:
+        The sites, output column order, each counting the table's rows whose
+        `unrenderable` predicate holds; none for a predicate that is the
+        literal `FALSE` (a VARCHAR column, or a cell site that cannot miss).
+    """
+    outputs = dict(columns)
+    sites: list[UnrenderableSite] = []
+    for edge in edges:
+        render = renders.get(edge.source_column)
+        if render is None or render.unrenderable == "FALSE":
+            continue
+        where = " AND ".join([*conditions, render.unrenderable])
+        sites.append(
+            UnrenderableSite(
+                table=table_name,
+                column=outputs[edge.source_column],
+                surfaces=edge.surfaces,
+                target_kinds=edge.target_kinds,
+                column_type=render.column_type,
+                count_sql=(
+                    f"SELECT COUNT(*) FROM {from_sql}"
+                    f"{_edge_joins_sql({edge.source_column: render})} WHERE {where}"
+                ),
+            )
+        )
+    return tuple(sites)
 
 
 #: The recorded-trail join's table alias in the `state` render.
@@ -385,11 +431,72 @@ def _recorded_trail_join_clause(
 # ---------------------------------------------------------------------------
 
 
+def _state_from_and_conditions(
+    sidecar: "Sidecar", fork_path: str, table: "SourceStateTablePlan"
+) -> tuple[str, list[str]]:
+    """The `state` render's relation clause and its row-selection conditions.
+
+    Args:
+        sidecar: The plan's sidecar.
+        fork_path: The sole branch.
+        table: The resolved state-table unit.
+
+    Returns:
+        (`(<records relation>) AS "_rec"`, each `where` entry's
+        `render_predicate_condition`, declaration order).
+    """
+    relation_sql = build_records_relation_sql(sidecar, fork_path, table.kind, {})
+    conditions = [
+        render_predicate_condition(
+            entry.source_column, entry.value, entry.sql_type, _STATE_ALIAS
+        )
+        for entry in table.where
+    ]
+    return f'({relation_sql}) AS "{_STATE_ALIAS}"', conditions
+
+
+def build_state_unrenderable_sites(
+    sidecar: "Sidecar",
+    fork_path: str,
+    table: "SourceStateTablePlan",
+    *,
+    cell_sites: bool,
+) -> tuple[UnrenderableSite, ...]:
+    """The state table's reference columns whose rendering can reach step 5.
+
+    Recomputes the edge renders `build_state_render_sql` composes (pure
+    functions of the same arguments, so the two cannot disagree) and counts,
+    per typed column, the table's rows (its `where` applied) rendering NULL
+    by step 5.
+
+    Args:
+        sidecar: The plan's sidecar.
+        fork_path: The sole branch.
+        table: The resolved state-table unit.
+        cell_sites: As `build_state_render_sql`.
+
+    Returns:
+        The sites, output column order; none under
+        `table.where_matches_no_row` (the table has no row).
+    """
+    if table.where_matches_no_row:
+        return ()
+    renders = _edge_renders(
+        sidecar, fork_path, table.edge_surfaces, _STATE_ALIAS, cell_sites=cell_sites
+    )
+    from_sql, conditions = _state_from_and_conditions(sidecar, fork_path, table)
+    return _unrenderable_sites(
+        table.name, table.columns, table.edge_surfaces, renders, from_sql, conditions
+    )
+
+
 def build_state_render_sql(
     sidecar: "Sidecar",
     fork_path: str,
     table: "SourceStateTablePlan",
     anchor: "EffectiveAnchor",
+    *,
+    cell_sites: bool = True,
 ) -> str:
     """The `state` render: one current row per record of the table's kind.
 
@@ -405,8 +512,12 @@ def build_state_render_sql(
     the anchor renderer, identity column per `table.identity_surface`
     (the row's own surface column, projected verbatim — never a join, source.md
     § Identity and key election), reference columns per
-    `table.edge_surfaces` (LEFT JOIN on `build_identity_translation_sql` per
-    non-default edge, CAST to the edge's rendered_type), NULL stays NULL.
+    `table.edge_surfaces` through the shared edge render (`_edge_renders`,
+    typed the edge's rendered_type): at the one-shot export a cell site
+    (`cell_sites`: a `record_index` target reads the row's own
+    `ref_index__<p>` cell, a `presentation_id` target the translated
+    order), under the horizon compile's shadow a translated site; NULL
+    stays NULL.
     When `table.where` is non-empty, each entry's
     `render_predicate_condition` (source column, sidecar type, base-relation
     alias) AND-composes into the WHERE clause; under
@@ -423,31 +534,32 @@ def build_state_render_sql(
         fork_path: The sole branch.
         table: The resolved state-table unit.
         anchor: The resolved wallclock anchor.
+        cell_sites: True for the one-shot export (the records rows at the
+            tape's end); False for the horizon compile, whose shadow
+            presents the truncated tape's records.
 
     Returns:
         The render SELECT.
     """
-    kind = table.kind
+    base_alias = _STATE_ALIAS
+    from_sql, conditions = _state_from_and_conditions(sidecar, fork_path, table)
 
-    base_alias = "_rec"
-    relation_sql = build_records_relation_sql(sidecar, fork_path, kind, {})
-
-    joins, edge_exprs = _edge_joins_and_exprs(
-        sidecar, fork_path, table.edge_surfaces, base_alias
+    edge_renders = _edge_renders(
+        sidecar, fork_path, table.edge_surfaces, base_alias, cell_sites=cell_sites
     )
+    joins_sql = _edge_joins_sql(edge_renders)
     trail_expr: str | None = None
     if any(src == _TRAIL_SLOT for src, _ in table.columns):
         trail_join, trail_expr = _recorded_trail_join_clause(
-            fork_path, kind, base_alias
+            fork_path, table.kind, base_alias
         )
-        joins.append(trail_join)
-    joins_sql = "".join(joins)
+        joins_sql += trail_join
 
     render_map = dict(table.render)
     select_parts: list[str] = []
     for src, out in table.columns:
-        if src in edge_exprs:
-            select_parts.append(f'{edge_exprs[src]} AS "{out}"')
+        if src in edge_renders:
+            select_parts.append(f'{edge_renders[src].expr} AS "{out}"')
         elif src == _TRAIL_SLOT:
             assert trail_expr is not None, "a projected trail slot joins the trail"
             select_parts.append(
@@ -478,17 +590,10 @@ def build_state_render_sql(
                 )
             )
     select_list = ", ".join(select_parts)
-
-    conditions = [
-        render_predicate_condition(
-            entry.source_column, entry.value, entry.sql_type, base_alias
-        )
-        for entry in table.where
-    ]
     where_clause = f" WHERE {' AND '.join(conditions)}" if conditions else ""
 
     sql = (
-        f'SELECT {select_list} FROM ({relation_sql}) AS "{base_alias}"{joins_sql}'
+        f"SELECT {select_list} FROM {from_sql}{joins_sql}"
         f"{where_clause}"
         f' ORDER BY "{base_alias}"."created_sim_time", "{base_alias}"."record_id"'
     )
@@ -498,6 +603,63 @@ def build_state_render_sql(
 # ---------------------------------------------------------------------------
 # `junction` render
 # ---------------------------------------------------------------------------
+
+
+def _junction_from_and_conditions(
+    sidecar: "Sidecar", fork_path: str, table: "SourceJunctionTablePlan"
+) -> tuple[str, list[str]]:
+    """The junction render's relation clause and its owner-selection condition.
+
+    Args:
+        sidecar: The plan's sidecar.
+        fork_path: The sole branch.
+        table: The resolved junction unit.
+
+    Returns:
+        (`(<membership relation>) AS "_mem"`, the owner `record_id`
+        semi-join against `build_selection_spine_sql` when `table.where`
+        restricts, else no condition).
+    """
+    relation_sql = build_membership_relation_sql(
+        sidecar, fork_path, table.owner_kind, table.property, {}
+    )
+    spine_sql = build_selection_spine_sql(
+        sidecar, fork_path, table.owner_kind, table.where
+    )
+    if spine_sql is None:
+        conditions = []
+    else:
+        conditions = [f'"{_JUNCTION_ALIAS}"."record_id" IN ({spine_sql})']
+    return f'({relation_sql}) AS "{_JUNCTION_ALIAS}"', conditions
+
+
+def build_junction_unrenderable_sites(
+    sidecar: "Sidecar", fork_path: str, table: "SourceJunctionTablePlan"
+) -> tuple[UnrenderableSite, ...]:
+    """The junction's owner and member columns whose rendering can reach step 5.
+
+    Recomputes the edge renders `build_junction_render_sql` composes (pure
+    functions of the same arguments) and counts, per typed column, the
+    table's rows (its owner selection applied) rendering NULL by step 5.
+
+    Args:
+        sidecar: The plan's sidecar.
+        fork_path: The sole branch.
+        table: The resolved junction unit.
+
+    Returns:
+        The sites, edge order (the owner column first); none under
+        `table.where_matches_no_row`.
+    """
+    if table.where_matches_no_row:
+        return ()
+    renders = _edge_renders(
+        sidecar, fork_path, table.edge_surfaces, _JUNCTION_ALIAS, cell_sites=False
+    )
+    from_sql, conditions = _junction_from_and_conditions(sidecar, fork_path, table)
+    return _unrenderable_sites(
+        table.name, table.columns, table.edge_surfaces, renders, from_sql, conditions
+    )
 
 
 def build_junction_render_sql(
@@ -510,7 +672,8 @@ def build_junction_render_sql(
 
     Carried over from the current junction render in shape (faithful membership
     relation, wallclock `joined_at` / `left_at` with open intervals NULL, member ids in
-    the target kind's elected surface per row) — now projection-aware: renders exactly
+    the target kind's elected surface per row, owner and member ids translated
+    sites through the shared edge render) — now projection-aware: renders exactly
     `table.columns` (the owner column always present; a member pair's two columns
     project independently; per-row election resolution consults the member kind
     internally even when `<f>_kind` is omitted). A projected `member__<f>__kind`
@@ -537,20 +700,16 @@ def build_junction_render_sql(
     Returns:
         The render SELECT.
     """
-    relation_sql = build_membership_relation_sql(
-        sidecar, fork_path, table.owner_kind, table.property, {}
+    from_sql, conditions = _junction_from_and_conditions(sidecar, fork_path, table)
+    edge_renders = _edge_renders(
+        sidecar, fork_path, table.edge_surfaces, _JUNCTION_ALIAS, cell_sites=False
     )
-
-    joins, edge_exprs = _edge_joins_and_exprs(
-        sidecar, fork_path, table.edge_surfaces, "_mem"
-    )
-    joins_sql = "".join(joins)
 
     render_map = dict(table.render)
     select_parts: list[str] = []
     for src, out in table.columns:
-        if src in edge_exprs:
-            select_parts.append(f'{edge_exprs[src]} AS "{out}"')
+        if src in edge_renders:
+            select_parts.append(f'{edge_renders[src].expr} AS "{out}"')
         elif src in render_map and not isinstance(render_map[src], str):
             select_parts.append(
                 _render_elected_column(
@@ -567,13 +726,7 @@ def build_junction_render_sql(
                 )
             )
     select_list = ", ".join(select_parts)
-
-    spine_sql = build_selection_spine_sql(
-        sidecar, fork_path, table.owner_kind, table.where
-    )
-    where_clause = (
-        f' WHERE "_mem"."record_id" IN ({spine_sql})' if spine_sql is not None else ""
-    )
+    where_clause = f" WHERE {' AND '.join(conditions)}" if conditions else ""
 
     element_columns = [
         col.name
@@ -590,7 +743,7 @@ def build_junction_render_sql(
     )
 
     sql = (
-        f'SELECT {select_list} FROM ({relation_sql}) AS "_mem"{joins_sql}'
+        f"SELECT {select_list} FROM {from_sql}{_edge_joins_sql(edge_renders)}"
         f"{where_clause}"
         f" ORDER BY {', '.join(order_terms)}"
     )
