@@ -1,7 +1,6 @@
 """Same-instant ties: the tie-ranked carry and the two folds that expand them.
 
-The design doc (`docs/architecture/pending/defects-visible-in-every-mode.md`,
-§ Mechanism 2) gives the rule these tests hold: all `history` rows of one
+The derivations doc (`docs/architecture/derivations.md` § Same-instant ties) gives the rule these tests hold: all `history` rows of one
 series at one instant sort in the tie order (NULLs first, then values
 descending as VARCHAR, so the as-of winner is last); an instant where some
 change-scope property has k rows yields k fold sub-events and k versions,

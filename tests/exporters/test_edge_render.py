@@ -3,8 +3,7 @@
 Each render is composed over a small spine SELECT (`id`, `kind`, `cell` per
 numbered row) and run against a bundle, the way a mode composes it into its
 own SELECT (design doc
-`docs/architecture/pending/defects-visible-in-every-mode.md` § Mechanism 1,
-The rendering). Bundles, each the presentation variant (`customer` BIGINT
+`docs/architecture/key-election.md` § Rendering a reference). Bundles, each the presentation variant (`customer` BIGINT
 1001/1002, `courier` VARCHAR CR-01/CR-02) unless named otherwise:
 
 - `marked`: one corrupt run deleting k02 and r02 and dangling

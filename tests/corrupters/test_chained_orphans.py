@@ -1,8 +1,8 @@
 """Tests for a chained corrupt run over a source whose `forge_corruption`
 marker records orphan keys: no phantom takes an earlier orphan's id, every
 phantom's `record_index` lies above an earlier orphan's (design doc
-`defects-visible-in-every-mode.md` § Chained runs), and a chained dangle's mint
-avoids every earlier orphan's id and presentation key (Decision 22 as amended
+`docs/architecture/corrupters.md` § Orphan keys), and a chained dangle's mint
+avoids every earlier orphan's id and presentation key (the S5 design's Decision 22 as amended
 by defects-visible-3 sprint decision 2)."""
 
 from __future__ import annotations

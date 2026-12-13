@@ -23,8 +23,8 @@ drips do.
 
 Bundles come from `_corrupted_bundles` (real `corrupt` runs).
 
-Claim 25 (design doc `docs/architecture/pending/defects-visible-in-every-mode.md`
-§ The truncated presenter): a dimensional drip of a bundle whose references
+the S5 design's Claim 25 (`docs/architecture/derivations.md`
+§ The truncated-tape surface): a dimensional drip of a bundle whose references
 are unresolved delivers, in every window, the foreign keys the one-shot export
 carries. The bundle is the presentation variant after one corrupt run, seed 2:
 order o01's `customer` mispointed to k02 (created at 15, after the first

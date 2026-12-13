@@ -8,8 +8,8 @@ the records cell of the tracked `prop__state__loyalty` (the fold reads that
 property's history, so its events equal the exact copy's, and then that copy
 alone closes with its own `r` at `slice_at`: each copy reconciles against
 `history` with its own tracked cells, design doc
-`docs/architecture/pending/defects-visible-in-every-mode.md` § Mechanism 4,
-What copies share).
+`docs/architecture/defect-visibility.md` § The four rules,
+rule 4).
 
 Every assertion holds in each of RUNS runs, a fresh head per run. The deciding
 assertion is the stated order, not the run count: at every (event_sim_time,

@@ -1,6 +1,5 @@
 """Tier-2 shaped playback over unresolved references (design doc
-`docs/architecture/pending/defects-visible-in-every-mode.md` § Mechanism 1,
-The rendering, and § Notices; spec decision 16: `reference-unrenderable` is
+`docs/architecture/key-election.md` § Rendering a reference; spec decision 16: `reference-unrenderable` is
 per compile, so each `state(T)` and `window()` ask delivers its own).
 
 The marked bundle is the presentation variant after one corrupt run, seed 1:

@@ -161,7 +161,7 @@ frontier by the lag) while an un-lagged topic stays near zero.
 | `SIGINT` / Ctrl-C | The server begins shutdown; the lifespan hook cancels the `schedule_releases` task (cancellation lands on its per-tick `await sleep`), closes the feed — releasing its cursors before the emit closes — then `KafkaSink.aclose()` flushes and closes the producer. | 0 |
 | Buffers fully drain | `schedule_releases` returns on its own; the server keeps serving (meters show `backlog 0`, frozen delivery edges) until the operator interrupts. | 0 (on later interrupt) |
 | `KafkaDeliveryError` inside the sink | The release task fails; its done-callback flips the server's `should_exit` to begin shutdown; the feed closes; `aclose()` flushes / closes; after `server.serve()` returns, `serve_mixer` re-raises the stored exception, which the funnel maps to exit 1. | 1 |
-| An engine error during a fill — a batch read's `RunDatabaseError`, or `ElectedKeyDuplicate` when a corrupted emit's kind is first used mid-tape | The same path: the release task fails, the server shuts down, the feed closes, and `serve_mixer` re-raises the error. Events released before it stay delivered. | 1 |
+| An engine error during a fill — a batch read's `RunDatabaseError` (an unmarked bundle's `ElectedKeyDuplicate` raises at seed, before serving, [`streaming.md`](streaming.md) § Message key) | The same path: the release task fails, the server shuts down, the feed closes, and `serve_mixer` re-raises the error. Events released before it stay delivered. | 1 |
 | Never drains (permanent mute / launched paused, never played) | Runs until interrupted — the intended live-performance steady state. | 0 (on interrupt) |
 
 ### Edge cases

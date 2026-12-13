@@ -27,7 +27,7 @@ phases:
   2:
     status: complete
     name: "The fold at row grain and the per-copy event log"
-    demo: "docs/sprints/fold-bed-world-recipes/demos/phase_2_fold_row_grain.py"
+    demo: null  # phase_2_fold_row_grain.py removed in the S5 docs fold: it pinned this sprint's fold snapshot (ROW_NUMBER cardinality 0 on a clean emit, golden moves, the phase-1 identity baseline), which the S5 always-ranked carry and tie/reconcile columns change by design; tests/derivations owns the current contract
     areas: "uv run pytest tests/derivations tests/exporters/streaming tests/exporters/source tests/playback tests/test_cli_stream.py -q  # ~3 min"
     gate: "~/.claude/handoffs/control2/gate make check  # ~20 min; shared surface: the fold, source's event log"
     real_emit: "after the gate: ~/.claude/handoffs/corrupters/real-emit/selftest_fold.sh (SELFTEST OK, 3 mutants killed), then fold_measure.sh once per run of spec decision 6 (5 runs), each through ~/.claude/handoffs/control2/gate --exclusive, THP recorded"

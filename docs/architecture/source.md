@@ -142,7 +142,7 @@ render for the same source shape ships.
 ### The `state` render
 
 The faithful records relation — the reader's records builder, narrowed by the
-table's `where`, if any (§ Row selection). One row per record,
+table's `where`, if any (§ Row selection). One row per records row,
 current state, with soft-delete lifecycle. The column set is classified through
 the reader's records-column taxonomy
 ([`reader.md`](reader.md) § The records-column taxonomy), never enumerated.
@@ -164,6 +164,17 @@ opt-in identity labels `origin` and `origin_number`:
 | `fork_path`, `record_index`, `ref_index__<name>` | no — never projectable (`SourceColumnNotAddressable`) | Mechanism columns no operational system carries. `record_index` renders only as a table's elected identity, never as payload (its one addressable use is the identity rename key, below) |
 | `slice_only` columns | no | Omitted with a `slice-only-column-omitted` notice (§ The `slice_only` posture); an any-kind `slice_only` property is omitted with its kind column under its one notice |
 | A records column with no taxonomy role | — | Error `SourceUnclassifiedColumn` |
+
+**Current state is the records cells.** The full export renders the tape's end, where
+the records table is the bundle's own statement of every value: each row reads its own
+cells, tracked columns included, and each reference column is a cell site (§ Identity
+and key election). Under the horizon compile (§ Incremental composition) a cutoff
+past the emit's `slice_at` is the tape's end as well — the truncated presenter is the
+identity there — and a cutoff at or before it reads each tracked column's `history`
+as-of value, which on a conformant emit equals the cell at the tape's end (the
+contract's C6) ([`derivations.md`](derivations.md) § The state-at derivation). So a
+nulled or mutated tracked cell shows in the state table, and the log's replay of
+`history` disagreeing with it is the lesson (§ The event log).
 
 **An any-kind reference is a polymorphic pair.** A property whose sidecar entry
 carries `references_kinds` (and `references_kind_column`) projects as `<p>`, the
@@ -404,7 +415,7 @@ idiom. Fixed columns; the author names the table, not the columns:
 
 | Column | Content |
 |---|---|
-| `id` | `BIGINT`, the audit table's key. The event's 1-based position in the log's total order (below) over the **whole tape** — every row the log emits, across every source, one counter. A row-number, never a value-based rank: two rows tying the order key take consecutive numbers. Assigned above changeset resolution (a suppressed update consumes no number, so `id` is dense) and beneath the window predicate (so an event's number does not depend on which window or invocation exported it). The log's emitted row order is `ORDER BY id` |
+| `id` | `BIGINT`, the audit table's key. The event's 1-based position in the log's total order (below) over the **whole tape** — every row the log emits, across every source, one counter. A row-number, never a value-based rank: two rows tying the order key take consecutive numbers. Assigned above changeset resolution (every row the fold yields renders and takes a number, so `id` is dense) and beneath the window predicate (so an event's number does not depend on which window or invocation exported it). The log's emitted row order is `ORDER BY id` |
 | `item_type` | The source's **resolved** item-type: an events source's declared `item_type` override, else its kind's `source.kind_labels` label (the owner kind's label for a membership source, forming `<label>.<property>`), else the kind name verbatim (`<K>.<property>` for membership) — sidecar-derived by default, independent of which thing-tables are declared, unless an author declares it otherwise (§ Domain vocabulary). The contract identity everywhere item-type governs: this stamped column, the `item_id` dereference key, and the order-key component |
 | `item_id` | For a records source: the record's identity in its kind's elected surface (`record_id` verbatim absent an election); on a `d` (deactivation) row the value comes from the identity join relation, not the fold's nulled after-image, so it is never NULL. For a membership source: the **owner** record's identity in the owner kind's election — the junction-owner-column render. Column type over every source's elected surface: the common declared type when all agree, else `VARCHAR` with `record_index` digit-rendered |
 | `event` | `create` / `update` / `destroy` — deterministic recode of the folds' ops: `c` → `create`; `u` → `update`; a records source's `d` (the record's deactivation) → `update` carrying the deactivation changeset (below) — the state render's lifecycle is soft-delete, so the log records the UPDATE the application actually wrote, never a hard delete the state tables refute. `destroy` is reserved for an item the source shape actually drops: membership `join` → `create`, `leave` → `destroy` of a membership in the named collection (the association itself ends; its closed interval is the *record of* that ended association), recorded against the owner — `item_type` is what separates collection changes from the owner's own lifecycle rows |
@@ -430,8 +441,8 @@ and `only`, `ignore` and `rename` address `join_index` as they address a field
 | Event | `changes` content |
 |---|---|
 | `create` | Every audited property whose value is not `NULL`: `[null, value]` from the `c` after-image |
-| `update` | Exactly the audited properties whose after-image value differs from the record's previous event's after-image: `[old, new]`. Coincident changes coalesce into one event (the fold's per-`(record, sim_time)` grain) |
-| `update` where no *audited* property changed | The event row is suppressed — an audit log records what it tracks, nothing else |
+| `update` | Exactly the audited properties whose after-image value differs from the record's previous event's after-image: `[old, new]`. Coincident changes of different properties coalesce into one event (the fold's per-`(record, sim_time)` grain); a same-instant tie of one property logs one `update` per tied state (below) |
+| `update` whose audited diff is empty | Emitted with `changes = {}` and its own `id` — a duplicated audit write (an exact duplicate tick, or a `drop_events` that brings two equal values together). On a conformant emit consecutive `history` values differ and the fold's change scope is the audited set, so no `update` is empty |
 | records `d` (deactivation) | Exactly the deactivation changeset: `"active": ["true", "false"]`, `"deactivated_at": [null, <instant>]` — the fields deactivation writes, nothing else; payload properties are untouched by a soft delete and carry no entry |
 | `create` with an empty audited set, or whose every audited value is `NULL` | Emitted with `changes = {}` — the lifecycle event is itself information; the deactivation changeset is the event's own content, not an audited-set projection, so it is never empty |
 | membership `create` (join) | `"join_index": [null, "<n>"]` first when audited (never `NULL`, so never omitted), then every selected field whose value is not `NULL`: `[null, value]` |
@@ -440,6 +451,29 @@ and `only`, `ignore` and `rename` address `join_index` as they address a field
 Old values derive from the previous after-image per record (a lag over the
 fold's own output, audited subset) — a deterministic reshape of fold values,
 nothing recomputed from base state.
+
+**The log renders `history` alone.** Every `update` is a change `history` records, so
+the log carries no reconciliation event at the tape's end. On a corrupted bundle whose
+records cells disagree with `history` — a nulled or mutated tracked cell, a dropped or
+frozen tail — the state table shows the cells and the log the trail: replaying the log
+does not reach the state table, and that disagreement is the lesson. An audit log
+records the writes an application made; an out-of-band write to the table is exactly
+what it does not see.
+
+**A same-instant tie logs one `update` per tied state.** A corrupted bundle can carry
+several `history` rows of one series at one instant (`shift_sim_time` `collide`,
+`duplicate_rows` on `history`). The fold expands such an instant into consecutive
+sub-events in the tie order — `NULL` values first, then non-`NULL` values in descending
+`VARCHAR` order, so the as-of winner comes last
+([`derivations.md`](derivations.md) § The row-state-events derivation). The log renders
+each: `placed@00:05, dispatched@00:30, delivered@00:30` logs two `update` rows for one
+`item_id` at `00:30`, `placed→dispatched` then `dispatched→delivered`, with consecutive
+`id`s. The lag pairs each sub-event with the one before it, ordered by
+`(event_sim_time, event_class, tie_ordinal)` within a copy, and the row ordinal then the
+tie ordinal fill the log's order key, so a record's copies number in ordinal order and
+each copy's sub-events in tie order. An exact duplicate tick logs its second row as an
+empty `update`, and every later `id` on that bundle shifts by one per such row; the
+drip's window log numbers identically.
 
 **A repeated record diffs each copy against itself.** The row-state-events fold
 carries each records row once ([`derivations.md`](derivations.md)), so a records
@@ -454,15 +488,15 @@ with n rows therefore logs n `create` rows and n `update` rows per change instan
 of the source's audited properties. A lag keyed on `record_id` alone, ordered by
 `(event_sim_time, event_class)`, is total only while the fold emits at most one
 event per `(record_id, event_sim_time, event_class)`; copies break that, so an
-exact copy's updates would diff to `{}` against the other copy's and be
-suppressed, and a conflicting copy would log phantom flips between the copies'
+exact copy's updates would diff to `{}` against the other copy's, and a
+conflicting copy would log phantom flips between the copies'
 values in an order the window leaves open. Breaking the tie afterwards, by the
 rendered `changes`, cannot repair this: the tie is upstream of `changes`, which
 the lag has already computed from the wrong neighbour.
 
 **An entry records a change.** `[null, null]` records nothing, so no `create`,
 join or leave carries one. Omission is decided on raw values before rendering,
-like update suppression, so the event set and `id` numbering are unaffected, and
+like the update diff, so the event set and `id` numbering are unaffected, and
 a replay reads an absent key at `create` as `NULL`, losing nothing. A record whose
 lifecycle starts after creation therefore shows no `state__<L>` entry at its
 `create` and `[null, <first state>]` at its start, while its `run__<L>` shows
@@ -508,7 +542,7 @@ NULL while active by contract) — the same fidelity class as the op → event
 recode, never an invention. The pair is outside the audited property set and
 outside `only` / `ignore` / `rename` reach: it is the event's own content —
 what deactivation writes — not an audited-set projection, so narrowing never
-suppresses it and the update-suppression rule never fires on it. A records
+removes it and it is never an empty changeset. A records
 source's final `changes`-key surface includes both keys, so an audited
 property's output key landing on `active` or `deactivated_at` is refused at
 plan time (`SourceNameCollision` — resolve by renaming the property); a
@@ -523,13 +557,26 @@ invented (CLAUDE.md Principle #8).
 renders its old/new values in the elected surface of the kind each value names —
 the every-referencing-column rule applied to the diff — and a membership reference
 field's `<f>_id` entry renders the member kind's election (`<f>_kind` is
-the qualifier, as in the junction render). Elected surfaces are
-creation-constant, so the translation is one fan-out-free identity join per
-referenced kind, horizon-free, applied before the lag (lag-then-translate and
-translate-then-lag agree); `NULL` stays `NULL`. No type rule is needed: `changes` values are `VARCHAR`
+the qualifier, as in the junction render). Every `changes` reference entry is a
+translated site of the shared edge render (§ Identity and key election): a deleted
+target renders its old key, a dangle its recorded orphan key (`-1` for the run's
+first sentinel under `record_index`), and an id no step resolves renders verbatim,
+because `changes` is a text carrier — an unrecorded orphan logs `"k99"` under
+`record_index`, and `changes` never draws `reference-unrenderable`. `NULL` stays
+`NULL`. No type rule is needed: `changes` values are `VARCHAR`
 strings, so a digit-rendered `record_index` is just another string. The
 `changes` column is plain `VARCHAR` JSON text rendered in the SELECT, so writers
 serialize it as any other column — no writer extension, no JSON column type.
+
+**Raw values decide the log.** An entry's omission from a `create`, join or leave and
+an `update`'s changed-property set compare the bundle's raw values before any
+translation — a fixed reference's raw `prop__<p>` lag pair, as for any-kind and
+membership entries. Translation is rendering only. A dangled untracked reference
+therefore logs its entry at `create`: `"customer": [null, "-1"]` under
+`record_index`, `"customer": [null, "__dangling__0"]` under `record_id`. A reference
+to a present record whose elected key is `NULL` logs `[null, null]` at `create` (the
+raw id is not `NULL`), and an `update` between two such records is logged
+(`"owner": [null, null]`): two raw ids that render one key are still a change.
 
 **Render elections inside `changes`.** A render-elected property — every
 election kind, the temporal spellings included — carries its elected text
@@ -540,7 +587,7 @@ rendering authority to the folds' codec strings cast back to their declared
 source types, at the same site key election renders reference entries; the
 export-time guards (parse mismatch, decimal overflow, the JSON payload
 guards) fire at the log site exactly as at a table site. The audited-property
-diff — changeset membership, update suppression, `id` numbering — compares
+diff — changeset membership, the empty `update`, `id` numbering — compares
 raw, unrendered values, so the event set is election-invariant. In-JSON
 temporal text is pinned to the writers' per-type forms. The full reach rule,
 its scoping to what the log renders, and the pinned forms:
@@ -563,9 +610,9 @@ contract guarantee or an author's claim ([`declared-keys.md`](declared-keys.md)
 
 **`id` numbers this log's configured events.** It is the event's position among
 the rows *this* log emits, not an absolute address for an event in the emit.
-Narrowing the audited set with `only` / `ignore` suppresses update rows, and a
-suppressed row consumes no number, so two configs over one emit number
-differently. A selection-excluded record's events consume no number for the same
+Narrowing the audited set with `only` / `ignore` narrows the fold's change scope, so
+a change to an unaudited property is no event of this log and takes no number, and
+two configs over one emit number differently. A selection-excluded record's events consume no number for the same
 reason — a log numbers what it was configured to audit. The guarantee is
 per-export monotonicity, not cross-export
 identity — an application's audit-table key numbers what that application chose
@@ -573,8 +620,8 @@ to audit and is not comparable to another's.
 
 **`id` is not a `seq`.** Three sequence numbers exist in the package and they
 are deliberately distinct. The log's `id` orders by `(event_sim_time,
-item_type, event_class, record_id, records row ordinal or membership field
-tail)` over the log's
+item_type, event_class, record_id, records row ordinal and tie ordinal or
+membership field tail)` over the log's
 configured event set; the [stream](streaming.md)'s `seq` and the
 [playback seam](playback.md)'s `seq` order by the seam's canonical order over
 their own selections. The log and the stream differ only in the relative
@@ -758,16 +805,44 @@ The source-mode summary:
 | Rule | Behavior |
 |---|---|
 | State-table identity | The identity column renders the kind's one elected surface, read from each records row's own surface column (`record_index` or `presentation_id`) — never joined — so the table's rows are the emit's rows, each with the key it carries |
-| Referencing columns | Render, per row, the elected surface of the kind the row names, over the column's **declared targets** — a fixed reference's one kind, an any-kind `prop__<p>`'s `references_kinds` (the row's `ref_kind__<p>` naming its kind), a member field's `member__<f>__kind` `references_kinds`, a junction owner's `record_kind` — never which tables exist. The column's type follows the rendered-type rule ([`key-election.md`](key-election.md) § Referencing columns over declared targets) |
+| Referencing columns | Render, per row, the elected surface of the kind the row names, over the column's **declared targets** — a fixed reference's one kind, an any-kind `prop__<p>`'s `references_kinds` (the row's `ref_kind__<p>` naming its kind), a member field's `member__<f>__kind` `references_kinds`, a junction owner's `record_kind` — never which tables exist. The column's type follows the rendered-type rule ([`key-election.md`](key-election.md) § Referencing columns over declared targets). Every value goes through the shared edge render, at a cell site or a translated site (below) |
 | Event log `item_id` / `changes` | Kind-targeted edge renders: `item_id` in the audited (or owner) kind's surface, typed by the same rule over every source's surface; each audited reference property in the surface of the kind it names (§ The event log) |
 | `declare_keys` | State tables declare the identity-column primary key, plus `presentation_id` uniqueness when the kind's `presentation_keys` claim carries a `unique_within` and the column survives un-absorbed ([`declared-keys.md`](declared-keys.md) § Key resolution per output table). The event log declares `PRIMARY KEY (id)`; junction tables declare nothing |
 
-Every referencing column, junction owner and member column, `item_id` and
-`changes` reference translates through one `record_id` → elected-key lookup per
-kind (`build_identity_translation_sql`), built from the kind's identity relation
-alone and one row per `record_id` on any emit: its value is the record's least
-key, so no translation multiplies a row even over a corrupted emit
-([`key-election.md`](key-election.md) § The identity join relations).
+**Cell sites and translated sites.** Every reference value source renders goes through
+the shared edge render ([`key-election.md`](key-election.md) § Rendering a reference: cell sites and translated sites; the cell sites and the
+translated order):
+
+| Site | Where in source | Value |
+|---|---|---|
+| Cell site | A state table's reference columns at the full export, and under the horizon compile at a cutoff past the emit's `slice_at` | The row's own cells: under `record_index` its `ref_index__<p>` cell (a dangle's `-1`, a deleted target's old index); under `record_id` the id (a dangle's sentinel); under `presentation_id` the translated order, since the bundle carries no presentation cell for an edge |
+| Translated site | A junction's owner `<K>_id` and member `<f>_id`; every `changes` reference entry; a membership source's `item_id`; a state table under the horizon compile at a cutoff at or before `slice_at` | The first of: the target's least key at the horizon; a later record's own key at the emit's tape's end; the key a corrupt run recorded for the orphaned id (`Sidecar.orphan_keys`); the id verbatim in a `VARCHAR` column; else `NULL` |
+
+A deleted target therefore renders its old keys at every site — `k02`, `1` or `1002`
+under `record_id`, `record_index` or `presentation_id` — and a dangle its recorded
+mint. The keyword `cell_sites` on `build_source_query_specs` (and on the state render
+and its site builder) selects the state table's site: `True` at `export_source`, and at
+the horizon compile `tape.tape_end is not None` — the truncated tape exposes a
+tape's-end cell only past `slice_at`. A records source's `item_id` names the event's own
+record, which always exists: it joins the kind's identity translation
+(`build_identity_translation_sql`) on the fold's own `record_id`, one row per
+`record_id` at the record's least key. A column whose every declared target elects
+`record_id` (or that has none) composes plain SQL — no join and no `CASE` — so an
+all-`record_id` export's SQL is the id read verbatim. Every translated join is one row
+per `record_id`, the record's least key, so no translation multiplies a row even over a
+corrupted emit ([`key-election.md`](key-election.md) § The identity join relations).
+
+**The `reference-unrenderable` notice.** A typed reference column (a state column, a
+junction owner or member column, a membership source's `item_id`) that renders `NULL`
+for an id no step resolves draws one `reference-unrenderable` [notice](notices.md) per
+(table, column) with the row count, its surface and target kinds, and the remedy
+`Elect record_id for <kind> to render them verbatim`. It is counted at the full export
+after the elected-key check and before any data, and at every horizon compile — each
+drip window and each tier-2 `state(T)` / `window()` ask its own; the log's `item_id`
+count covers only the rows the compile delivers (`event_sim_time >=
+log_from_sim_time`). `changes` is text, so step 4 renders every unresolved id there
+verbatim and `changes` never draws the notice. The notice changes neither the output
+nor the exit status; a reference the order renders draws none.
 
 The election's gates — `ElectionKindUnknown` and `ElectionPresentationUndeclared` —
 run once when the export resolves its `keys` block, before the plan; the plan
@@ -809,10 +884,13 @@ many `changes` keys carry the kind.
 
 A creation-constant surface unique over a horizon's rows is unique over any
 earlier horizon's, so one end-horizon check covers both horizons of a windowed
-compile. A `duplicate_rows` defect never draws the notice — the identity
+compile. A `duplicate_rows` defect alone never draws the notice — the identity
 relations are `DISTINCT` over `(record_id, <surface>)` and the operation copies
-identity columns whole — so it fires on a `presentation_id` nulled by
-`null_cells` or on a hand-edited emit.
+identity columns whole — so it fires on a `presentation_id` nulled or mutated by a
+corrupt run (a duplicated record's copy included) or on a hand-edited emit. Source's
+check is the shared guard ([`key-election.md`](key-election.md) § The elected-key
+uniqueness guard): base, dimensional and streaming give the same notice on a marked
+bundle and refuse on an unmarked one, where source notices on every bundle.
 
 ### The `slice_only` posture
 
@@ -896,9 +974,9 @@ nondeterministic):
 
 | Render | Total order |
 |---|---|
-| `state` | `(created_sim_time, record_id)` |
+| `state` | `(created_sim_time, record_id)`, then every output column by select-list position, ascending, `NULLS FIRST` (`_sql.records_render_order_by_sql`, shared with base). The tail orders only a corrupted bundle's copies of one `record_id`: copies equal on every column are byte-identical, so any physical row order gives the same bytes |
 | `junction` | `(record_id, join_index)`, then a tie-break only a corrupted emit's repeated `join_index` reaches: `joined_sim_time`, then every other non-structural column in table order, each `VARCHAR`-compared, `NULLS FIRST` |
-| event log | `id`, which is the row-number of `(event_sim_time, item_type, event_class, record_id, then a records source's row ordinal (1 on every row of a conformant emit) or a membership source's `join_index` — the engine's join order, in the ordinal's place — then its fields in element-schema declaration order, VARCHAR-compared, NULLS FIRST, which order only a corrupted emit's repeated `join_index`)` — the folds' raw keys (`event_class` is the folds' own ordering ordinal) with `item_type` (the *resolved* item-type — § Domain vocabulary) interposed to disambiguate across sources. Sorting by the ordinal rather than restating the key is what keeps emitted row order monotone in `id` where the key ties (§ The event log) |
+| event log | `id`, which is the row-number of `(event_sim_time, item_type, event_class, record_id, then a records source's row ordinal (1 on every row of a conformant emit) and tie ordinal (1 on every row of a conformant emit) or a membership source's `join_index` — the engine's join order, in the ordinal's place — then its fields in element-schema declaration order, VARCHAR-compared, NULLS FIRST, which order only a corrupted emit's repeated `join_index`)` — the folds' raw keys (`event_class` is the folds' own ordering ordinal) with `item_type` (the *resolved* item-type — § Domain vocabulary) interposed to disambiguate across sources. Sorting by the ordinal rather than restating the key is what keeps emitted row order monotone in `id` where the key ties (§ The event log) |
 
 Determinism is judged per writer: **CSV output is byte-identical** across runs;
 **DuckDB output is content-identical** — the same tables, column names, types,
@@ -941,10 +1019,12 @@ structure, and the corrupted bundle's sidecar declares the drifted structure, so
 structural break reaches a source export only through a config naming a column
 the bundle lacks — the marked-bundle rule below. Injected defects flow
 through faithfully: schema-drifted columns export under their drifted names,
-duplicated/deleted/phantom rows land in the dump, mutated and nulled values ride
-the state tables and the log's after-images, dangling references survive as
-unjoinable ids under a `record_id` surface (§ Forward constraints for an elected
-one), distorted intervals land in the junction tables. A defect that reaches an
+duplicated/deleted/phantom rows land in the dump, a mutated or nulled records cell
+rides the state table and a mutated or nulled `history` value the log's after-images,
+collided and duplicated ticks land as their own `update` rows, dangling references render the key the
+corrupt run recorded for the orphan — the id under a `record_id` surface, the old or
+minted key under `record_index` and `presentation_id` (§ Identity and key election) —
+distorted intervals land in the junction tables. A defect that reaches an
 elected key is reported by the `elected-key-duplicate` notice, never refused, so
 the dump still lands (§ Identity and key election); every identity translation and
 the recorded trail are one row per `record_id`, so a duplicated record lands as its
@@ -954,7 +1034,7 @@ branch exists in the render; the guarantee holds by construction, verified by
 
 The event log numbers whatever emit it is given. Removed history rows and
 dropped events renumber densely; added rows — a duplicated record, a phantom
-insert — take numbers of their own. The log's `id` is dense, monotone, and per-row
+insert, a tie's second sub-event, an empty `update` — take numbers of their own. The log's `id` is dense, monotone, and per-row
 unique whatever the emit, because the render constructs it, so the declared
 primary key survives a corrupted emit where a contract-guarantee key would not: a
 duplicated `record_id` lands as distinctly-numbered rows rather than a load
@@ -1001,6 +1081,18 @@ type is read as for any column. One example line, a state table `patient` listin
 
 `notice: table 'records__patient': column 'prop__name' is named by table 'patient' (columns) but is absent from this corrupted bundle (base.json carries forge_corruption: a corrupt run dropped or renamed it, or the config misspells it); omitted from the output`
 
+**What a corrupted bundle shows.** These rules are bundle-agnostic; on a corrupted
+bundle they put each declared defect where source exports it — the state table at the
+tape's end for a records cell, the event log at its instant for a `history` row, the
+junction for a membership row, every referencing column for an orphan — and the
+defect × mode table states it per operation
+([`defect-visibility.md`](defect-visibility.md) § The defect × mode table). A
+records-cell defect on a tracked column shows in the state table, not in the log (an
+audit log records writes, not table state), and a `history` defect before the tape's end
+shows in the state table only at an earlier horizon
+([`defect-visibility.md`](defect-visibility.md) § Visibility scope). A config that
+declares no table or source over the damaged data shows nothing for it.
+
 ### Incremental composition
 
 `--next` / `--from` / `--to` work over source exports through the cross-mode
@@ -1028,7 +1120,7 @@ are delivered. Each unit of a window is delivered by a static class:
 
 | Render | Class | Window k delivers |
 |---|---|---|
-| `state` | `snapshot` | The current-row table as a producer slice at the cutoff would have written it — records created by the cutoff, tracked properties as of it, `active` / `deactivated_at` rendered at it, `updated_at` the recorded trail — replaced whole every window |
+| `state` | `snapshot` | The current-row table as a producer slice at the cutoff would have written it — records created by the cutoff, tracked properties as of it (the records cells once the cutoff passes the emit's `slice_at`), references at translated sites (cell sites past `slice_at`), `active` / `deactivated_at` rendered at it, `updated_at` the recorded trail — replaced whole every window |
 | `junction` | `snapshot` | Every interval joined by the cutoff, an interval still open at the cutoff carrying a NULL `left_at` — replaced whole every window |
 | event log | `append` | The log over the tape at the cutoff, narrowed to the events at or after the window's start (`build_event_log_window_sql`): exactly the events in the window, each carrying its whole-tape `id`. This equals the log at the cutoff minus the log at the previous cutoff, because the log over a tape at a cutoff is a prefix of the log over a longer tape (below) |
 
@@ -1038,10 +1130,13 @@ once per window, and its notices reach the sink once per window. Its `tables`
 selection — the shaped playback head's per-ask projection
 ([`playback.md`](playback.md) § Shaped window); the incremental driver passes
 `None` — decides only which units' specs are returned. The floor of a source
-horizon compile is therefore one whole-config plan build. The one data-reading
-step, the elected-key check, runs once per invocation after the compile
-(§ Identity and key election) and reports by notice, so a source shape has no
-data-level refusal.
+horizon compile is therefore one whole-config plan build. The data-reading
+steps, the elected-key check and the `reference-unrenderable` count, run once per
+invocation after the compile (§ Identity and key election) and report by notice, so a
+source shape has no data-level refusal. A drip of a corrupted bundle drains to its
+one-shot export: only a window whose cutoff passes `slice_at` reads the records cells
+of tracked columns, every earlier window delivering `history`'s as-of state, and every
+translated reference renders the same key in every window.
 
 **The event log's horizon wrap is materialized.** The horizon compile wraps a
 spec so its base-table reads resolve to the tape's replacing relations
@@ -1209,7 +1304,9 @@ uncomments the decision table deletes both lines and the edge returns.
    would have written. The full export renders the same trail at the tape's
    end, so after the tape drains the warehouse equals the one-shot export by
    construction, on any conformant emit
-   (`tests/incremental/test_horizon_acceptance.py`).
+   (`tests/incremental/test_horizon_acceptance.py`) and on a corrupted bundle, where
+   only a window whose cutoff passes `slice_at` reads the tape's-end cells
+   (`tests/incremental/test_corrupted_drip.py`).
 10. **Determinism.** Same emit + export config + code version → identical output
     (CLAUDE.md § Key Invariants). `init` output is likewise a pure function of
     `(emit, code version)` and always parses and plans clean. Where the log's
@@ -1238,20 +1335,31 @@ uncomments the decision table deletes both lines and the edge returns.
     referencing column can name come from the sidecar's reference declarations,
     never from which tables exist or from data; a row naming a kind outside them
     renders its id verbatim under a `VARCHAR` column and `NULL` under a column
-    whose plan-fixed type cannot hold it, and never errors.
+    whose plan-fixed type cannot hold it (counted by `reference-unrenderable`), and
+    never errors.
 16. **Identity joins never multiply rows.** Every relation source joins for
-    identity — the `record_id` → elected-key lookup and the recorded trail — is
-    one row per `record_id` on any emit, and a state table's identity reads its
-    own row, so every output table's rows are the emit's rows.
+    identity — every translated site's identity relations and the recorded trail —
+    is one row per `record_id` on any emit, and a state table's identity and its
+    cell-site references read its own row, so every output table's rows are the
+    emit's rows.
 17. **An elected-key breach is reported, never refused.** The check runs before
     any write, once per invocation per rendered `(kind, surface)`, and its
-    notice changes neither the data nor the exit status.
+    notice changes neither the data nor the exit status; nor does
+    `reference-unrenderable`.
 18. **A corrupted bundle exports best-effort.** On a marked bundle a column the
     config names and the bundle's table lacks is dropped from its site with one
     `column-absent-from-corrupted-bundle` notice per (bundle table, column,
     config site), and the export carries on; on an unmarked bundle the same name
     raises. Kinds, memberships and every identity and election surface are
     strict on every bundle (§ Over a corrupted bundle).
+19. **The state table reads the tape's end; the log reads `history`.** At the tape's
+    end a state row's values are its records cells and its references its own cells;
+    every `update` the log carries is a `history` change, and the log renders every
+    one the fold yields, an empty one as `changes = {}`. A conformant emit gives no
+    empty `update` and no second `update` of one record at one instant.
+20. **Raw values decide the event set.** Entry omission and the `update` diff compare
+    raw bundle values before any translation, so the event set and `id` numbering do
+    not depend on the key election.
 
 ## Validation Rules
 
@@ -1301,6 +1409,7 @@ for a `tables` entry, `events source #<n>` (1-based, declaration order) for an
 | `SourceNameCollision` | Output table names (the event log's included) and per-table column names unique after defaults + renames, `<p>_kind` included; within one events source, resolved `changes` keys are distinct after renames (a membership pair's expanded `_kind` / `_id` names and an any-kind pair's `<p>_kind` included; a records source's surface includes the fixed deactivation changeset keys `active` / `deactivated_at` — § The event log) | `"output name collision: {names}; resolve via rename"`; the `changes`-key case: `"{owner}: changes key collision: {keys}; resolve via rename"` |
 | Reserved-name check (`exporters/reserved_names.py`, raised as `ExportError`) | No output table name collides with bookkeeping names / suffixes; no output column named `last_mutation_sim_time` (§ Presentation-name posture) — checked at plan build over all output names, so a full export and a later `--next` on the same target agree | — |
 | `ElectionKindUnknown` / `ElectionPresentationUndeclared` | Resolved once per export, before the plan: every `keys` entry names a records kind, and a `presentation_id` election names a kind carrying a `presentation_keys` claim (§ Identity and key election) | Per [`key-election.md`](key-election.md) |
+| `reference-unrenderable` (notice) | A typed reference column — state, junction owner or member, a membership source's `item_id` — renders `NULL` for an id no step of the translated order resolves; one notice per (table, column) with the count, per compile, after the elected-key check and before any data; `changes` never draws it (§ Identity and key election) | Through the [notice channel](notices.md): the table, column, count, surface, target kinds and the remedy; never changes output or exit status |
 | `elected-key-duplicate` (notice) | Before any write, every rendered `(kind, non-record_id surface)` identity relation is a bijection on `record_id` with no `NULL` value (§ Identity and key election); a failure is reported, never refused | Through the [notice channel](notices.md): the kind, the surface, the four counts, the rendering tables and columns |
 | `column-absent-from-corrupted-bundle` (notice, marked bundle only) | A `columns`, `ignore`, `rename`, `descriptions`, `render` or `where` name of a table, or an `only`, `ignore`, `rename` or `where` name of an events source, that the bundle's table lacks; on a marked bundle the name is dropped with its site's result (§ Over a corrupted bundle) in place of the resolution error an unmarked bundle raises for it (`SourceColumnUnresolved` for a `columns`, `ignore` or `rename` name); a table `ignore` name's result is "omitted from the output", like `columns` | Through the [notice channel](notices.md): the bundle table, the column, the site label and the result |
 | `TemporalClassUnavailableError` (reader-owned; see [`reader.md`](reader.md)) | Every consulted flagged column declares an in-enum `temporal_class` — audited-set resolution and the row-selection gate alike — a C13 breach surfaced on the consuming path | `"… declares history_tracked but no temporal_class; the emit is non-conformant (C13). Run \`fabulexa-forge validate\`."` |
@@ -1439,11 +1548,28 @@ writer semantics, CSV posture, and incremental gating are owned by
   validation runs against the sidecar; render-time values may be corrupted
   by design (the dirty source dump, § Corrupter composition). A total
   mapping preserves declared defects and keeps the render infallible.
-- **Suppressing empty updates.** An audit log records what it tracks: an
-  `update` event none of whose audited properties changed carries no
-  information and would leak the existence of unaudited changes; lifecycle
-  events are information in themselves — a `create` emits even with an empty
-  changeset, and the deactivation update always carries the soft-delete pair.
+- **Every fold update renders, an empty one as `changes = {}`.** The fold's change
+  scope is the audited set, so a change to an unaudited property is no event of the
+  log and nothing about it leaks; and on a conformant emit consecutive `history`
+  values differ, so no `update` the fold yields is empty. An empty one therefore
+  exists only where the bundle repeats a write — an exact duplicate tick, or a
+  `drop_events` that brings two equal values together — and suppressing it would hide
+  exactly that defect. Rendering `[v, v]` for the written property instead would
+  need a per-property "written here" flag carried through the window carry, widening
+  the stage that already dominates a source export's peak. Lifecycle events are
+  information in themselves — a `create` emits even with an empty changeset, and the
+  deactivation update always carries the soft-delete pair.
+- **The audit log renders `history` alone.** A reconciliation event at the tape's end
+  would put a write in the audit trail that the application never made; a real audit
+  log does not see an out-of-band write to the table, and its replay disagreeing with
+  the state table is what a student hunting a nulled or mutated tracked cell finds.
+  Streaming, tier-1 playback and SCD-2 dimensions, whose consumers materialize state
+  from changes, close with the reconciliation instead
+  ([`defect-visibility.md`](defect-visibility.md) § The four rules).
+- **A tie is several `update` rows, not one.** Folding a collided instant into one
+  row resolves the tie to one value and loses the other state from the log; one row
+  per tied state, in a fixed tie order with the as-of winner last, keeps every
+  written state and ends on the value every snapshot at that instant shows.
 - **End-of-life is an update, not a destroy.** One database tells one
   lifecycle story. The state render presents soft deletion — deactivated rows
   persist with `active = false` / `deactivated_at` set — so the log records
@@ -1556,6 +1682,17 @@ writer semantics, CSV posture, and incremental gating are owned by
   from its own row, keeps every table at the emit's rows. The least key is a value
   the emit carries, so nothing is fabricated, and on a conformant emit the output
   is the joined value exactly.
+- **A state table's reference is its own cell.** At the tape's end the row's
+  `ref_index__<p>` cell is the bundle's statement of the edge, equal to the
+  translation on a conformant emit (C17). Translating there would blank an orphaned
+  reference that the cell holds as a real key, and would hide an edge whose two
+  encodings a corrupt run made disagree. Junction, log and horizon sites have no
+  tape's-end cell of their own, so they translate, and the orphan key the corrupt run
+  recorded keeps them on the same integer the cell carries.
+- **`changes` is text, so an unresolved id renders verbatim.** Step 4 of the
+  translated order applies to any `VARCHAR` carrier; the log's `changes` values are
+  codec text, so an orphan no corrupt run recorded keeps its id there rather than
+  becoming `null`, and the notice is reserved for typed columns that cannot hold it.
 - **An audit entry is a change.** `[null, null]` records nothing — the
   ActiveRecord audit idiom omits unset attributes from a create — and at the
   supported format every never-started lifecycle and every `NULL` engine column
@@ -1616,22 +1753,6 @@ writer semantics, CSV posture, and incremental gating are owned by
   of a source export's peak memory (§ Ordering and determinism). Any performance
   work on source starts there, on measured evidence. Retirement trigger: a
   measured source-memory design.
-- **An unresolved reference is blanked with no notice.** On a corrupted bundle a
-  reference whose target a corrupt run deleted or dangled has no row in the target
-  kind's identity-translation relation. Where the target elects a surface other
-  than `record_id`, the render's `LEFT JOIN` onto that relation
-  (`edge_translation_join` in
-  [`exporters/source/events.py`](../../src/fabulexa_forge/exporters/source/events.py),
-  shared by the `state`, `junction` and event-log edges) yields `NULL`, so the cell
-  is blank and nothing says why; under a `record_id` surface no join is composed
-  and the dangling id survives verbatim. The `hard-deleted-parents` recipe
-  (`doctor_id`) and `target-glob-and-record-kind` (`capacity__queue`, both beds)
-  show it. It sits against the best-effort rule's purpose, that a student learns
-  from the export what the bundle is missing (§ Over a corrupted bundle).
-  Dimensional fk rendering does the same: an edge whose target lies outside the
-  destination's population is `NULL`, with no notice ([`dimensional.md`](dimensional.md)
-  § Foreign keys — the labeled-edge pathfind). Retirement trigger: a design that
-  gives an unresolved reference on a marked bundle a notice, or its own rendering.
 
 ## Boundaries
 
@@ -1703,6 +1824,7 @@ writer semantics, CSV posture, and incremental gating are owned by
 | [`bundle.md`](bundle.md) | The column temporal classes and the genesis guarantee behind the audited set's temporal honesty |
 | [`derivations.md`](derivations.md) | The row-state-events and membership-events folds the event log composes, and the truncated tape the windowed compile runs over |
 | [`dimensional.md`](dimensional.md) | The contrasting mode — reconstructed star schema vs. source's app-database shape; both compile to the mode-neutral `QuerySpec` |
+| [`defect-visibility.md`](defect-visibility.md) | Where each declared defect of a corrupted bundle shows in source — state table, event log, junction — and the scope limits (an audit log records writes, not table state) |
 | [`streaming.md`](streaming.md) | The owner of the CDC extraction archetype — the same folds, replayed as a live event feed instead of landed as an app schema |
 | [`incremental.md`](incremental.md) | The cross-mode window/cursor/fingerprint driver source's windowed compile plugs into |
 | [`playback.md`](playback.md) | The seam whose tier-2 `state` compiles this mode over a truncated tape via the post-compile relation rewrite; the presentation-name posture's companion |

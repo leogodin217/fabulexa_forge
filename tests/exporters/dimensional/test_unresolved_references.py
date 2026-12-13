@@ -1,6 +1,6 @@
 """Dimensional's rendering of unresolved references (design doc
-`docs/architecture/pending/defects-visible-in-every-mode.md` § Mechanism 1,
-The rendering; Claims 4, 5, 6, 8, 10 and 21's dimensional parts; spec decision
+`docs/architecture/key-election.md` § Rendering a reference;
+the S5 design's Claims 4, 5, 6, 8, 10 and 21's dimensional parts; spec decision
 15: `resolved_exists` routes a records-row hop between the population closure
 and the edge render).
 

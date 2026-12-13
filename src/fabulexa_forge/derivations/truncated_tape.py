@@ -18,8 +18,8 @@ windowed-rank pattern never drifts between the two point-in-time
 reconstructions, and its ref_index__ re-derivation takes the translated-site
 order from derivations.translated_order, the one the shared edge render
 takes. At T at or past the sole branch's slice_at the records presentation is
-the identity on every bundle (design doc
-docs/architecture/pending/defects-visible-in-every-mode.md § Mechanism 3):
+the identity on every bundle (see
+docs/architecture/derivations.md § The truncated-tape surface):
 tracked cells and ref_index__ cells verbatim, no history join.
 
 Layer-direction invariant: imports only the reader, fabulexa_forge.errors,

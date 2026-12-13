@@ -1,15 +1,15 @@
 #!/usr/bin/env python
 """
-Demo: the fold keywords record_identity, with_join_index and ordered.
+Demo: the fold keywords record_identity and ordered, and the membership folds'
+join_index.
 
 On the spanning fixture: prints one `courier` row-state-events fold row under
 `record_identity=()` and under all three RECORD_IDENTITY_COLUMNS (the identity
 columns land after the prefix, in contract order, as VARCHAR); the
-`courier.capacity__holders` membership events under `with_join_index=True`
-(`join_index` after `op`, the order ending in it); the membership-state-at rows at
+`courier.capacity__holders` membership events (`join_index` after `op`, the order
+ending in it; every membership fold carries it); the membership-state-at rows at
 T = 30 (horizon 31), `join_index` third. Then checks that every fold text built
-with the off values (`record_identity=()`, `with_join_index=False`) equals its
-fold-SQL golden, ordered and unordered.
+with `record_identity=()` equals its fold-SQL golden, ordered and unordered.
 
 Sprint: playback-selection-surface
 Phase: 2
@@ -63,7 +63,7 @@ AT = 30
 
 
 def off_fold_texts(sidecar: Sidecar, *, ordered: bool) -> dict[str, str]:
-    """Every fold text of the emit under the off values, by golden file name."""
+    """Every fold text of the emit with `record_identity=()`, by golden file name."""
     (branch,) = sidecar.branches()
     texts: dict[str, str] = {}
     for kind in sidecar.record_kinds():
@@ -98,14 +98,13 @@ def off_fold_texts(sidecar: Sidecar, *, ordered: bool) -> dict[str, str]:
                     table.property,
                     element_fields(table),
                     ordered=ordered,
-                    with_join_index=False,
                 )
             )
     return texts
 
 
 def off_texts_match_goldens(sidecar: Sidecar) -> bool:
-    """Whether every off-value text equals its golden (ordered) and the golden
+    """Whether every record_identity=() text equals its golden (ordered) and the golden
     minus its trailing ORDER BY (unordered)."""
     golden_dir = FOLD_SQL_GOLDEN_DIR / "spanning"
     ordered = off_fold_texts(sidecar, ordered=True)
@@ -144,17 +143,15 @@ def show_record_fold(emit: Emit, fork_path: str) -> None:
 
 
 def show_membership(emit: Emit, fork_path: str) -> None:
-    """Print the capacity__holders events (with_join_index) and state at AT."""
+    """Print the capacity__holders events (with join_index) and state at AT."""
     sidecar = emit.sidecar
     table = sidecar.membership_table(OWNER, PROPERTY)
     fields = element_fields(table)
-    names = membership_fold_row_column_names(
-        sidecar, OWNER, PROPERTY, fields, with_join_index=True
-    )
+    names = membership_fold_row_column_names(sidecar, OWNER, PROPERTY, fields)
     events_sql = build_membership_events_sql(
-        sidecar, fork_path, OWNER, PROPERTY, fields, ordered=True, with_join_index=True
+        sidecar, fork_path, OWNER, PROPERTY, fields, ordered=True
     )
-    print(f"\n{OWNER}.{PROPERTY} events, with_join_index=True: {names}")
+    print(f"\n{OWNER}.{PROPERTY} events: {names}")
     for row in emit.query(events_sql, ()):
         print(f"  {row}")
 
@@ -167,7 +164,7 @@ def show_membership(emit: Emit, fork_path: str) -> None:
 
 
 def main() -> int:
-    """Run the demonstration; 0 when the off-value texts equal the goldens."""
+    """Run the demonstration; 0 when the record_identity=() texts equal the goldens."""
     with tempfile.TemporaryDirectory() as tmp:
         dest = Path(tmp)
         write_spanning(dest, None)
@@ -176,11 +173,13 @@ def main() -> int:
             show_record_fold(emit, branch.fork_path)
             show_membership(emit, branch.fork_path)
             matches = off_texts_match_goldens(emit.sidecar)
-    print(f"\noff-value fold texts equal the fold-SQL goldens: {matches}")
+    print(f"\nrecord_identity=() fold texts equal the fold-SQL goldens: {matches}")
     if not matches:
-        print("FAIL: an off-value fold text differs from its golden")
+        print("FAIL: a record_identity=() fold text differs from its golden")
         return 1
-    print("SUCCESS: fold keywords carry identity and join_index; off values unchanged")
+    print(
+        "SUCCESS: record_identity carries identity, membership folds carry join_index"
+    )
     return 0
 
 

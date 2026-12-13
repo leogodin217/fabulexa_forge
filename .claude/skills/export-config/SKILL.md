@@ -812,7 +812,10 @@ before you rely on it.
   attribute (`status`) partitions by it and fails the one-open-version check.
   Under `as: date`, same-day versions share `(id, valid_from)`; the key is then
   not unique (say so in the header and overlay), and a windowed render of that
-  table refuses (`WindowKeyDuplicate`). Elect `as: date` only when the consumer
+  table refuses (`WindowKeyDuplicate`). (On a `corrupt`-marked bundle a window whose
+  state repeats the key delivers that table as a snapshot with a
+  `window-key-duplicate` notice instead; that is the corrupted bundle's defect, not
+  a config fix.) Elect `as: date` only when the consumer
   wants day grain; TIMESTAMP windows keep the key unique.
 - **Two tables over one kind must not be copies.** A Type-1 dim (one row per
   record) and a Type-2 dim over a tracked subset of the same kind earn their place

@@ -77,8 +77,9 @@ run.duckdb + base.json (conformant)
         │                      touched subjects → codes; else contract-only | none
         ▼
    write_base_emit        →  run.duckdb + base.json (row_census recomputed,
-        │                                        forge_corruption entry appended)
-   build_defect_manifest  →  canonicalised, id-assigned DefectManifest (version 2)
+        │                                        forge_corruption entry appended,
+        │                                        carrying the run's orphan_keys)
+   build_defect_manifest  →  canonicalised, id-assigned DefectManifest (version 3)
    self-check             →  validate(output) failing ⊆ declared codes, else CorruptError
    write_defect_manifest  →  defects.json (deterministic, label-grade ground truth)
 ```
@@ -108,8 +109,8 @@ out/
 | [`corrupters/mirrors.py`](../../src/fabulexa_forge/corrupters/mirrors.py) | The set-based `history` mirrors the history oracles and the handlers read, each one statement over a relation of touched keys whatever the key count: each series' anchor (`series_anchors`), the C6 round-trip verdict (`c6_failures`), C13's genesis clause (`c13_genesis_failures`), a `(kind, property)` pair's presence (`pairs_present`) and the series timelines (`series_timelines`) |
 | [`corrupters/self_check.py`](../../src/fabulexa_forge/corrupters/self_check.py) | `check_output_against_manifest` — the runtime agreement guarantee (§ The self-check and the agreement harness) |
 | [`corrupters/engine.py`](../../src/fabulexa_forge/corrupters/engine.py) | `corrupt_emit` — the driver: guard single-branch, verify source conformance, validate the config, materialize the working set and open the working connection, thread the operations and resolve each one's impact, write the output, assemble the manifest, run the self-check, write the manifest |
-| [`corrupters/base_writer.py`](../../src/fabulexa_forge/corrupters/base_writer.py) | `write_base_emit` — the base-emit writer (the output opened through `connect_configured`, `row_census` recomputed, the `forge_corruption` marker written); the one place in the package that writes base-format knowledge, deliberately kept out of the schema-agnostic `writers/` |
-| [`corrupters/manifest.py`](../../src/fabulexa_forge/corrupters/manifest.py) | The manifest value/model types — `CheckCode`, `Sentinel`, `ImpactCode`, `DEFECT_MANIFEST_VERSION` (2), `normalize_impact`, `RowCategory`, `RowRef`, `Locator` (`ColumnLocator` / `RowLocator` / `CellLocator`), `DefectRecord`, `ManifestDefect`, `DefectSource`, `DefectCounts`, `DefectManifest` |
+| [`corrupters/base_writer.py`](../../src/fabulexa_forge/corrupters/base_writer.py) | `write_base_emit` — the base-emit writer (the output opened through `connect_configured`, `row_census` recomputed, the `forge_corruption` marker written with each run's `orphan_keys`); the one place in the package that writes base-format knowledge, deliberately kept out of the schema-agnostic `writers/` |
+| [`corrupters/manifest.py`](../../src/fabulexa_forge/corrupters/manifest.py) | The manifest value/model types — `CheckCode`, `Sentinel`, `ImpactCode`, `DEFECT_MANIFEST_VERSION` (3), `normalize_impact`, `RowCategory`, `RowRef`, `Locator` (`ColumnLocator` / `RowLocator` / `CellLocator`), `OrphanKeyModel`, `DefectRecord`, `ManifestDefect`, `DefectSource`, `DefectCounts`, `DefectManifest` |
 | [`corrupters/manifest_build.py`](../../src/fabulexa_forge/corrupters/manifest_build.py) | `build_defect_manifest`, `write_defect_manifest`, `derive_defect_id` — canonicalization, id assignment, locator checks against the source sidecar's table registry, and byte-deterministic serialization |
 | [`corrupters/fingerprint.py`](../../src/fabulexa_forge/corrupters/fingerprint.py) | `fingerprint_config` — the config fingerprint |
 | [`corrupters/defect_manifest.schema.json`](../../src/fabulexa_forge/corrupters/defect_manifest.schema.json) | The manifest's published JSON Schema, generated from `DefectManifest.model_json_schema(by_alias=True)`; a drift-guard test regenerates it and asserts byte-equality with the checked-in file |
@@ -140,8 +141,10 @@ out/
   corrupt run exactly as they govern an export, with the same refusals; an out-of-memory
   failure surfaces as `RunDatabaseError` carrying the reader's memory-limit sentence.
 - **The Principle #3 exception.** A corrupter is the one place in the package that
-  fabricates a value: a `dangle_reference` sentinel id guaranteed absent from its target
-  table, a `mutate_cells` `sentinel` mutation's author-specified literal (Principle #7
+  fabricates a value: a `dangle_reference` sentinel guaranteed absent from its target
+  kind — the id `__dangling__<n>`, its index `-(n+1)` and, where the target's
+  `presentation_id` type admits one, a presentation key minted with the same `n`
+  (§ Orphan keys: the keys an orphaned id kept) — a `mutate_cells` `sentinel` mutation's author-specified literal (Principle #7
   keeps that literal author-chosen, never a built-in default), and an `insert_rows`
   phantom `record_id` — deterministically derived from a real donor id by adjacent-
   character transposition and guaranteed absent from the kind's id universe (§
@@ -151,7 +154,8 @@ out/
   resampled (`insert_rows`' non-id payload, its donor's `origin` and `origin_number`
   included), or, for `mispoint_reference`, a real donor id drawn from the reference's own
   target kind — only the three invented values above break the
-  tracing rule, and only on purpose.
+  tracing rule, and only on purpose. A recorded orphan key invents nothing beyond them: a
+  deleted record's keys are its own stored values, and a dangle's are the sentinel's.
 - **`defects.json` is this package's own artifact.** Its schema is ours, checked in at
   `corrupters/defect_manifest.schema.json`. It is never a `base.json` top-level field and
   never enters `contract/` — either would redefine the external base-format contract.
@@ -1101,7 +1105,8 @@ working-set scan; deriving it from the id sentinel's suffix `n` keeps the edge v
 defect and preserves determinism. `n` is minted once **per target kind** and shared by that
 kind's dangles, so every row dangled toward the same kind carries the same
 (`__dangling__<n>`, `-(n+1)`) pair — harmless, since edge consistency is a per-row property
-and each dangled row has its own `DefectRecord`.
+and each dangled row has its own `DefectRecord`. How `n` is chosen, and the presentation
+key minted beside it, is § Orphan keys: the keys an orphaned id kept.
 
 Row-scoped operations keep the edge whole by construction. `delete_rows` removes whole
 rows: inbound `ref_index__` cells elsewhere dangle *alongside* their `prop__` siblings —
@@ -1112,6 +1117,79 @@ both encodings of the same now-broken edge, which C17 finds and the delete decla
 to the same targets the donor's do. An element column carrying `ids_of_kind_in`
 (`elem__eligible`) is element payload, not an edge: it holds ids as text, one field of a
 struct, and its breaks are C17's, found by the oracle.
+
+### Orphan keys: the keys an orphaned id kept
+
+Every id on a marked bundle that names no record was orphaned by a corrupt run:
+`delete_rows` removed its target, or `dangle_reference` invented it. The corrupter keeps,
+for each id it orphans, the keys that id had or stands for, and declares them with the
+defect. An export renders those keys where it would render the target's key, so an
+integer- or presentation-keyed column shows a real orphan key at every site and export
+invents nothing ([`key-election.md`](key-election.md) for the rendering,
+[`defect-visibility.md`](defect-visibility.md) § The four rules for what a student sees).
+
+| Operation | Orphaned id | `record_index` kept | `presentation_id` kept (only when the target kind carries the column) |
+|---|---|---|---|
+| `delete_rows` on `records__<K>` | each removed row's `record_id` that names no row of K after the run's last operation (deleting one copy of a duplicated record, its sibling kept, orphans nothing) | the removed row's own `record_index` — the value every inbound `ref_index__` cell still holds; over several removed copies, the least | the removed row's own value; over several removed copies, the least non-NULL in the column's type order; none when every copy's is NULL |
+| `dangle_reference` toward kind K (a records reference or a member id) | the sentinel `__dangling__<n>` | `-(n+1)`, the value it co-writes into a records reference's `ref_index__` | minted with the same `n`: `__dangling__<n>` under a `VARCHAR` or `VARCHAR(n)` type; `-(n+1)` under a signed integer type that can hold it (`TRY_CAST`); none under any other type (an unsigned integer, `UUID`, `DATE`, …) |
+
+A membership removal orphans nothing: no entity id is removed. Every cast to a
+`presentation_id` type — `delete_rows`' least key, the mint's `TRY_CAST` — goes through the
+reader's `cast_to_declared_type`, which refuses a declared type that is not a DuckDB type
+name by shape ([`reader.md`](reader.md) § The records-column taxonomy).
+
+**The mint.** `n` is the smallest non-negative integer such that `__dangling__<n>` is
+absent from all of:
+
+- K's working `record_id` column at the operation's start;
+- the `record_id`s this run deleted from K (`record_id` is opaque, so a source record may
+  itself be named `__dangling__0`; minting its id after deleting it would give one id two
+  keys);
+- every `record_id` an earlier corrupt run recorded as an orphan of K (the source's
+  `Sidecar.orphan_keys`);
+
+and such that the presentation key minted for `n`, when one is minted, is absent from K's
+working `presentation_id` column, from the presentation keys this run recorded for a
+deleted record of K, and from every presentation key an earlier run recorded for K. Each
+dangle operation computes `n` at its own start; within one run every dangle toward K
+arrives at the same `n`, because no operation writes a `record_id` of the sentinel's form,
+so one run's dangles toward K share one orphan key. A negative index is absent from the
+0-based domain by construction, and no later phantom collides with it (phantoms mint
+upward).
+
+**Where the keys are recorded.**
+
+- **`base.json`.** The run's `forge_corruption` entry carries `orphan_keys`: one object
+  `{kind, record_id, record_index[, presentation_id]}` per distinct `(kind, record_id)`
+  the run orphaned, sorted by `(kind, record_id)`, an empty list when it orphans nothing
+  (§ The base-emit writer). Earlier runs' orphans are never re-recorded in a later run's
+  entry. The reader exposes the union over every entry as `Sidecar.orphan_keys`
+  ([`reader.md`](reader.md) § The corruption marks).
+- **`defects.json`.** Each records `deleted_row` defect whose id is orphaned and each
+  `dangling_reference` defect carries the same key as `orphan_key` (§ `defects.json`
+  version 3: what a consumer reads).
+
+**The consistency guarantee.** After a corrupt run, every `ref_index__` cell that names an
+orphan equals that orphan's recorded `record_index`, so cell sites and translated sites
+render one integer per orphan. Each case holds by construction: `delete_rows` leaves
+inbound cells untouched; `dangle_reference` co-writes `-(n+1)`; a phantom copies its
+donor's reference and `ref_index__` cells verbatim; `null_cells` nulls the id and the
+index together; `mispoint_reference` points at a live record; every value operation
+refuses reference columns. A recorded index never names a live row: phantoms mint above
+the high-water mark within a run and above every earlier recorded orphan index in a
+chained run (§ `insert_rows`), and a minted index is negative. A deleted record's recorded
+`presentation_id` can equal a live phantom's — a phantom may copy its donor's
+`presentation_id` and the donor may be the deleted record — which is the duplicate
+presentation key `insert_rows` already declares, not a further collision.
+
+**Chained runs.** `corrupt` refuses a source that fails any C1–C13, C15–C20 check, so a
+chained run meets an earlier orphan in one case: a deleted record that nothing references
+and that has no `history` row (a kind with no tracked property). A bundle carrying a
+dangle, a referenced delete, a phantom or a duplicate fails a check and is refused as a
+source. For the reachable case the chained run keeps every earlier entry exactly as
+written (§ The base-emit writer), adds every earlier orphan id to `insert_rows`' id
+universe, floors each kind's index high-water mark over the earlier orphan indexes, and
+mints dangle sentinels past every earlier orphan id and presentation key (above).
 
 ### `duplicate_rows` — the `mutation` mode
 
@@ -1158,9 +1236,13 @@ removal touches no specific column.
 Every drawn row is removed from its working table, all removals within one operation
 applying as a single simultaneous set (multiset semantics: two byte-identical drawn rows
 remove two copies, ties interchangeable). Each removed `records__<K>` row also records
-its `record_id` in the working state's kind-K tombstone set
-(`CorruptState.deleted_record_ids`) — read only by `insert_rows`' id universe (§
-`insert_rows`); a membership removal records nothing, since no entity id is removed.
+its `record_id` and keys in the working state's kind-K tombstones
+(`CorruptState.deleted_records`: per id, the least `record_index` and the least non-NULL
+`presentation_id` over the removed copies) — read by `insert_rows`' id universe (§
+`insert_rows`), by the dangle mint's absence domain, and, after the run's last operation,
+by the run's orphan keys: a tombstoned id that names no surviving row is recorded as an
+orphan (§ Orphan keys: the keys an orphaned id kept). A membership removal records
+nothing, since no entity id is removed.
 
 **The wake.** Each removal is one `RowRemovedAct`; the oracles evaluate it on the state
 *after* the operation's own removals apply, so same-operation removals compose correctly:
@@ -1201,8 +1283,9 @@ table — a verbatim clone (`fork_path`, `origin`, `origin_number`, lifecycle, p
   the operation's *i*-th phantom in assignment order (ascending selected-unit
   order, matching the id-assignment discipline). The high-water mark is engine
   state per `records__<K>` working table — initialized to the table's maximum
-  `record_index` when the working set loads (`rows − 1`, by input density),
-  advanced past each minted phantom, never lowered — so a fresh ordinal is
+  `record_index` when the working set loads (`rows − 1`, by input density), raised
+  then to at least the largest `record_index` an earlier corrupt run recorded as an
+  orphan of K, advanced past each minted phantom, never lowered — so a fresh ordinal is
   strictly above every ordinal that has *ever* appeared in the working table,
   not merely above the current maximum, which an earlier `delete_rows` may have
   lowered. Deletion gaps are never reused, suffix gaps included: `max` over the
@@ -1231,9 +1314,10 @@ union, over the working state at the operation's start, of: the working `records
 `member__<f>__id` whose partner kind cell is K, in every working membership table; every
 non-NULL cell of every records `prop__` column whose `references` target is K; the
 sidecar's pinned ids for K; the working state's kind-K tombstones
-(`CorruptState.deleted_record_ids` — every id an earlier `delete_rows` removed from
-`records__<K>`; § `delete_rows`); and the ids already assigned to earlier phantoms of the
-same operation. This buys **phantom isolation** (§ Invariants): no history series, no
+(`CorruptState.deleted_records` — every id an earlier `delete_rows` removed from
+`records__<K>`; § `delete_rows`); every id an earlier corrupt run recorded as an orphan of
+K (the source's `Sidecar.orphan_keys`, § Orphan keys: the keys an orphaned id kept); and
+the ids already assigned to earlier phantoms of the same operation. This buys **phantom isolation** (§ Invariants): no history series, no
 inbound reference, no pin — and, because referencing cells and tombstones are in the
 universe, no accidental healing of an earlier `dangle_reference` sentinel and no
 resurrection of an id an earlier `delete_rows` removed.
@@ -1294,8 +1378,20 @@ same atomic set-semantics stance as `schema_drift`'s maps).
   locator, **post-corruption** coordinate.
 - `shift.kind: collide` — the selected event's `sim_time` becomes its predecessor tick:
   two changes now share one tick. One defect per selected event: `class: tick_collision`,
-  row locator, post-corruption coordinate (which now names the colliding group — the
-  shipped coarse-localization stance for identity-coincident rows).
+  row locator, post-corruption coordinate (which names the colliding group — the
+  shipped coarse-localization stance for identity-coincident rows). A collision is
+  visible in every event and version output as one event or version per tied state
+  ([`defect-visibility.md`](defect-visibility.md) § The four rules). **Known defect:**
+  collide resolves every predecessor against the operation's starting timeline and has
+  no chained rule, unlike swap. When the predecessor tick is itself another collide of
+  the same operation, that predecessor has moved, and the defect names a tick holding
+  one row, which no mode can show. On the real-emit check this is 211 declared
+  `tick_collision` defects (21 nhs every-operation, 96 security-logs every-operation, 94
+  security-logs packed), and the defect-visibility check is met except for them
+  ([`defect-visibility.md`](defect-visibility.md) § Evidence: the real-emit check). Open
+  vault finding
+  `chained-shift-sim-time-collide-declares-tick-collision-on-a-tick-holding-one-row`
+  (§ Forward constraints).
 - `shift.kind: swap` — the selected event and its **partner** — the first row in
   canonical content order at the predecessor tick — exchange `sim_time` values,
   scrambling the value timeline while preserving the series' tick set. The partner is
@@ -1528,26 +1624,43 @@ de-duplicates them, and rejects an empty set, a sentinel mixed with a code, and 
 sentinels together, so two declarations naming the same checks render byte-identically,
 which is what lets `impact` serve as the final canonical-order discriminator.
 
-### `defects.json` version 2: what a consumer reads
+A record may also carry `orphan_key` (`DefectRecord.orphan_key`, an `OrphanKeyModel`,
+inherited by `ManifestDefect`): the keys the id it orphans kept (§ Orphan keys: the keys
+an orphaned id kept). It is a value the defect declares, not a coordinate: no locator,
+order key or `defect_id` reads it.
 
-`defects.json` is at `defect_manifest_version` 2. Its JSON Schema is
+### `defects.json` version 3: what a consumer reads
+
+`defects.json` is at `defect_manifest_version` 3. Its JSON Schema is
 [`defect_manifest.schema.json`](../../src/fabulexa_forge/corrupters/defect_manifest.schema.json);
 this section is the contract a consumer (a grader, workshop's answer key, a student given
 the key) reads it by.
 
 | Field | Contract |
 |---|---|
-| `defect_manifest_version` | `2` |
+| `defect_manifest_version` | `3` |
 | `source` | the input sidecar's SHA-256 and its `base_format_version` |
 | `config_fingerprint`, `code_version` | the run's provenance; equal to the values of the `forge_corruption` entry this run appended to the bundle's `base.json` (§ The marked bundle) |
 | `defects[].class`, `rule`, `defect_id` | the defect's class (§ What each operation breaks), the config operation that requested it, its content-derived id |
 | `defects[].location.table` | a table name of the source `base.json`, verbatim; read `record_kind` and `property` from that `base.json`'s entry, never by splitting the name |
 | `defects[].location.row.keys` | records: `fork_path`, `record_id`; `history`: `fork_path`, `kind`, `record_id`, `property`, `sim_time`; membership: `fork_path`, `record_id`, `join_index` — each `[name, codec_text]` |
+| `defects[].orphan_key` | the keys the id this defect orphans kept: `{kind, record_id, record_index[, presentation_id]}` (§ Orphan keys: the keys an orphaned id kept). Present on every `dangling_reference` defect (the sentinel's minted keys) and on every records `deleted_row` defect whose `record_id` names no row of the kind after the run (the removed row's keys); absent on every other defect — a deleted duplicate copy whose sibling survives and every membership `deleted_row` included. It equals the run's `base.json` `forge_corruption` `orphan_keys` element for the same `(kind, record_id)`, so one run's dangles toward one kind share it. `presentation_id` is a JSON integer under an integer `presentation_id` type, a string otherwise (verbatim for `VARCHAR`, DuckDB's `CAST(… AS VARCHAR)` text for another scalar type), and is omitted when the kind carries none or none was kept or minted |
 | `defects[].impact` | a non-empty list of check codes sorted by number, or exactly one sentinel. Codes: `C3`, `C12` (structural, only from `schema_drift`); `C6`, `C7`, `C9`, `C10`, `C11`, `C13`, `C16`, `C17`, `C18`, `C19`, `C20` (semantic) |
 | `contract-only` | `validate` passes this defect, but it breaks a rule the contract states and its conformance procedure does not check (R1–R8, § The impact vocabulary): a careful reader of the contract catches it |
 | `none` | `validate` passes this defect and no contract rule is broken: the values are legal and wrong; only domain knowledge or the key catches it |
 | `counts.by_class`, `counts.by_impact` | defect counts keyed by class and by each `impact` entry |
 | order of `defects` | by table, locator kind (column < row < cell), `RowRef` keys, column, class, rule, then `impact` compared as a sequence — check codes by number, then the sentinels after every code, `contract-only` before `none` |
+
+An absent member is omitted, never written as `null`: a defect without an orphan key has no
+`orphan_key` member, and an orphan key without a presentation key has no
+`presentation_id`. These are the manifest's only optional members. `orphan_key` is not
+part of a defect's identity: `defect_id`, canonical order and `counts` are computed without
+it, so every defect that carries none is byte-for-byte what version 2 wrote for it. The key
+is attached after the run's last operation from the draft's `(kind, record_id)` pair —
+`delete_rows` names the records row's kind and id, `dangle_reference` the target kind and
+the sentinel — so an id deleted in one operation is checked against the final working
+state. Where each orphan key shows in each export mode is
+[`defect-visibility.md`](defect-visibility.md) § What defects.json promises a grader.
 
 Two guarantees bind the file to the bundle: every check `validate` fails on the bundle is a
 code some defect declares — `corrupt` writes no `defects.json` otherwise (§ The self-check
@@ -1557,7 +1670,8 @@ One defect of each locator kind, on the bed world:
 ```json
 {"class": "dangling_reference", "defect_id": "…", "impact": ["C6", "C17"], "rule": "lose_the_beds_queue",
  "location": {"kind": "cell", "table": "records__bed", "column": "prop__capacity__queue",
-              "row": {"category": "records", "keys": [["fork_path", "trunk"], ["record_id", "b001"]]}}}
+              "row": {"category": "records", "keys": [["fork_path", "trunk"], ["record_id", "b001"]]}},
+ "orphan_key": {"kind": "engine__queue", "record_id": "__dangling__0", "record_index": -1}}
 {"class": "deleted_row", "defect_id": "…", "impact": ["C20"], "rule": "drop_first_hold",
  "location": {"kind": "row", "table": "membership__team__capacity__holders",
               "row": {"category": "membership",
@@ -1566,7 +1680,8 @@ One defect of each locator kind, on the bed world:
  "location": {"kind": "column", "table": "records__team", "column": "prop__unit_count"}}
 ```
 
-A reader written for version 1 does not read version 2: version 1's single sentinel
+A strict version-2 reader refuses version 3: its schema admits no `orphan_key`. A reader
+written for version 1 does not read version 2 either: version 1's single sentinel
 `beyond-c1-c12` does not exist (its defects declare `contract-only` or `none`); a membership
 row's keys end in `join_index`, not `joined_sim_time`, so those defects' `defect_id`s differ;
 codes sort by number, not as text, so two defects sharing class, rule and locator can take
@@ -1703,11 +1818,21 @@ recomputed, and `forge_corruption` is written.
   keys sorted at every level. A source with no census gives an output with none: a census
   is optional, and the writer computes only what its input had.
 - **`forge_corruption` names the runs that made the bundle.** One entry per corrupt run,
-  oldest first, each `{"code_version", "config_fingerprint"}` equal to that run's
-  `defects.json` values. The engine reads the source's marks through the reader
-  (`Sidecar.forge_corruption`) before any work, so a malformed source member refuses the
-  run before `out_dir` is created, and passes the writer the source's marks followed by
-  this run's; the writer never copies the member itself (§ The marked bundle).
+  oldest first, each `{"code_version", "config_fingerprint", "orphan_keys"}`: the first two
+  equal to that run's `defects.json` values, `orphan_keys` the ids the run orphaned with
+  their kept keys, sorted by `(kind, record_id)`, one object per distinct pair, an empty
+  list when the run orphans nothing (§ Orphan keys: the keys an orphaned id kept). The
+  engine reads the source's marks through the reader (`Sidecar.forge_corruption`) before
+  any work, so a malformed source member — an ill-formed or conflicting `orphan_keys`
+  included — refuses the run before `out_dir` is created, and passes the writer the
+  source's marks followed by this run's; the writer never copies the member itself
+  (§ The marked bundle). An earlier entry is written exactly as the source carried it: its
+  `orphan_keys` kept, an empty list kept, an absent member left absent.
+- **Known limit: a `UUID` `presentation_id` column is written back as `VARCHAR`**,
+  declared and physical, so a corrupted bundle types such a key as text (open vault
+  finding
+  `a-corrupt-run-writes-a-uuid-presentation-id-column-back-as-varchar-declared-and-physical`;
+  no published world declares `UUID` or `DATE`).
 
 **The writer round-trips every sidecar attribute the reader models** — a declared
 attribute is carried verbatim, an absent attribute stays absent. Identity columns
@@ -1752,7 +1877,11 @@ and a reader meeting an unknown top-level member may warn but must not fail, so 
 checker and every contract reader accept the bundle. Its name carries forge's prefix so a
 future contract field cannot collide with it. The reader exposes it as
 `Sidecar.forge_corruption` ([`reader.md`](reader.md)); `validate` never reads it, so a
-marked bundle's verdict is its data's. No exporter writes the member into its output.
+marked bundle's verdict is its data's. No exporter writes the member into its output. The
+exports read its `orphan_keys` (through `Sidecar.orphan_keys`) to render an orphaned
+reference as the key the corrupter kept ([`key-election.md`](key-election.md)); every
+declared defect is visible in each export mode, within the scope the mode exports
+([`defect-visibility.md`](defect-visibility.md)).
 
 **A corrupted bundle exports as well as it can, warts and all.** On a marked bundle, a
 column an export or stream config names that the bundle's table lacks — dropped or renamed
@@ -1825,7 +1954,12 @@ key `class` (a Python reserved word) via a pydantic field alias (`alias="class"`
 serialization-only alias), with `populate_by_name=True` so both spellings round-trip, and
 `by_alias=True` on both `model_dump` and JSON-Schema generation — the plain `alias` is
 what makes the generated schema, `defects.json`, the round-trip read, and the
-`counts.by_class` grouping key all agree on `class`. No other field is aliased.
+`counts.by_class` grouping key all agree on `class`. No other field is aliased. The
+serializer omits every `None` member (`exclude_none`); `orphan_key` and its
+`presentation_id` are the only members that can be `None`, and the schema marks
+`orphan_key` optional and `OrphanKeyModel` as requiring `kind`, `record_id` and
+`record_index`. A future nullable manifest field meets the same rule: absent, never
+`null`.
 
 ## Invariants
 
@@ -1956,7 +2090,16 @@ what makes the generated schema, `defects.json`, the round-trip read, and the
 30. **The written sidecar describes the written bundle.** `row_census`, when present, is
     the contract's derivation over the rows written; `forge_corruption` lists every corrupt
     run that produced the bundle, oldest first, its last entry equal to this run's
-    `defects.json` `code_version` and `config_fingerprint`.
+    `defects.json` `code_version` and `config_fingerprint` and carrying this run's
+    `orphan_keys`.
+31. **Orphan-key consistency.** After a corrupt run, every `ref_index__` cell naming an
+    orphaned id equals that id's recorded `record_index`; no recorded index names a live
+    row; and `Sidecar.orphan_keys` of the output never records one `(kind, record_id)`
+    with two keys (§ Orphan keys: the keys an orphaned id kept).
+32. **Answer key and marker agree on orphans.** Every `dangling_reference` defect and
+    every records `deleted_row` defect whose id names no row after the run carries the
+    `orphan_key` its run's `forge_corruption` entry records for that `(kind, record_id)`;
+    no other defect carries one.
 
 ## Validation Rules
 
@@ -2077,7 +2220,7 @@ Two rules run on the run itself, each raising through the CLI's funnel to exit 1
 
 | Rule | Checks | Error |
 |---|---|---|
-| the source's marks are well-formed | before any work and before `out_dir` is created, the source sidecar's `forge_corruption`, when present, is a list of objects each carrying a string `code_version` and `config_fingerprint` (read through `Sidecar.forge_corruption`) | `SidecarStructureError`: `forge_corruption is not a list`; `forge_corruption entry <i> is not an object`; `forge_corruption entry <i> member 'code_version' missing or not a string`; the same for `config_fingerprint` |
+| the source's marks are well-formed | before any work and before `out_dir` is created, the source sidecar's `forge_corruption`, when present, is a list of objects each carrying a string `code_version` and `config_fingerprint`, and each entry's optional `orphan_keys` is well-formed and agrees with every other entry's (read through `Sidecar.forge_corruption`; the `orphan_keys` rules are [`reader.md`](reader.md) § The corruption marks) | `SidecarStructureError`: `forge_corruption is not a list`; `forge_corruption entry <i> is not an object`; `forge_corruption entry <i> member 'code_version' missing or not a string`; the same for `config_fingerprint`; a `forge_corruption entry <i>` message for a malformed or conflicting `orphan_keys` |
 | `ManifestCoversValidate` | on the written output, every failing check, structural or semantic, is declared (§ The self-check and the agreement harness) | `CorruptError: corrupted emit fails <codes> but defects.json would not declare them; this is a forge defect (run.duckdb and base.json were written to <out_dir>, defects.json was not)` — codes joined `, ` in check-number order |
 
 ## Rationale
@@ -2354,6 +2497,49 @@ Two rules run on the run itself, each raising through the CLI's funnel to exit 1
 - **The dangling member is not re-delivered by `distort_intervals`.** `dangle_reference`
   on a membership `member__<f>__id` already declares `C10` with a guaranteed-absent
   sentinel; a second mechanism would create two rules for one defect.
+- **The corrupter keeps the key of every id it orphans** (owner ruling). Every unresolved
+  id on a marked bundle is forge's own, so the maker of the defect keeps its key and
+  declares it, and an export reads that key instead of inventing one. A deleted target's
+  old `record_index` and a dangle's `-(n+1)` are the integers the corrupter already leaves
+  in `ref_index__` cells, so every site renders one integer per orphan, and an
+  integer-keyed column shows a real orphan key the standard orphan check finds. A NULL
+  with a notice would hide the defect in every integer-keyed column; widening the column
+  to text would change a clean export's types; a lookup assembled from other rows' cells
+  would invent an answer for ids no cell carries.
+- **Orphan keys live in the run's `forge_corruption` entry, and `defects.json` names each
+  defect's key.** A forge-owned table in `run.duckdb` would sit outside the sidecar's
+  registry and risk the contract's table-set checks; a third file beside the bundle would
+  make an export depend on a file outside the contract's two and would vanish from a
+  student's bundle, the reason the marker itself lives in `base.json`; `defects.json`
+  alone would make an export render differently with and without the answer key. The
+  contract admits the member: the sidecar's top level is open, so composite's checker
+  validates a marked sidecar as it is. Someone reading `base.json` directly sees the
+  orphaned ids, but they name no referencing row, and an anti-join of `history` or of
+  inbound references against records finds the same ids; the marker adds only the old
+  index and presentation key, which inbound `ref_index__` cells already carry.
+- **`orphan_key` moves the manifest to version 3.** The manifest's schema is published and
+  drift-guarded, and a strict version-2 reader refuses an unknown field, so an additive
+  field kept at version 2 would break exactly the readers that gate on the version.
+- **The presentation mint covers `VARCHAR` and signed integer types.** Those types have an
+  absent-by-construction value tied to `n`; an unsigned integer cannot store a negative
+  and has no positive value absent by construction, and for any other scalar type a mint
+  would be an arbitrary invented value. Such a dangle records no presentation key, and an
+  export column of that type renders it NULL with a `reference-unrenderable` notice
+  ([`key-election.md`](key-election.md)).
+- **A marker entry without `orphan_keys` recorded none.** Refusing it would make every
+  bundle an earlier forge marked unexportable; its orphans render by the id-verbatim or
+  NULL-with-notice steps, whose notice names the remedy. A chained run carries such an
+  entry without the member rather than rewriting it as `[]`, so the entry stays what its
+  run wrote.
+- **The dangle mint avoids every recorded orphan, this run's and earlier runs'.** A
+  `record_id` is opaque, so a conformant source may hold a record named
+  `__dangling__0`; deleted while unreferenced and history-less, it leaves a valid chained
+  source. A mint that read only the working column would re-mint that id with different
+  keys, and the reader would refuse the output's marker (one id, two keys) or, within one
+  run, the deleted record's keys would overwrite the mint's and the dangled cells'
+  `ref_index__` would disagree with the recorded index. One run's dangles toward a kind
+  still share one `n`: a fresh `n` per operation would change corrupted output for configs
+  with two dangles toward one kind, with nothing the locators do not already give.
 
 ## Forward constraints
 
@@ -2365,17 +2551,39 @@ Two rules run on the run itself, each raising through the CLI's funnel to exit 1
   accident, it splits a multi-encoding edge unless every encoding moves with it, and what it
   breaks depends on the consumer's join. It needs its own design (vault finding
   `corrupters-break-conformance-on-purpose-structural-breaks-declared-and-exported-best-effort-and-typo-d-reference-ids-need-their-own-design`,
-  part 2). *Retirement trigger:* that design ships an operation, or a `mutate_cells`
-  mode, that dirties reference ids with a declared impact.
+  part 2). Such an operation inherits the orphan-key obligations (§ Orphan keys: the
+  keys an orphaned id kept): a typo'd id that resolves to no record is an orphan forge
+  made, so it records an `orphan_keys` entry and an `orphan_key` on its defect exactly as
+  `dangle_reference` does, with a `record_index` equal to whatever it writes into the
+  edge's `ref_index__` cell (an integer typo of the index itself is a real integer chosen
+  absent from the kind's index set, not a sentinel; a typo that resolves by accident is a
+  mis-point and records nothing). Its candidates avoid every recorded orphan id, index
+  and presentation key, as `insert_rows` and the dangle mint do, and an id it orphans is
+  recorded so later operations and chained runs avoid it in turn. At the tape's end each
+  encoding renders its own cell — `prop__<p>` under a `record_id` surface, `ref_index__<p>`
+  under `record_index` — so a typo written into one encoding shows only under the surfaces
+  that read it, and the design decides whether to co-write both; a translated site reads
+  the id, then the recorded key, so a member id renders the recorded key in an integer
+  column. The design adds one row to [`defect-visibility.md`](defect-visibility.md)
+  § The defect × mode table and uses `orphan_key` as it stands. *Retirement trigger:* that
+  design ships an operation, or a `mutate_cells` mode, that dirties reference ids with a
+  declared impact.
+- **A chained collide can declare a tick holding one row.** `shift_sim_time` `collide`
+  resolves every predecessor against the operation's starting timeline, with no chained
+  rule; when the predecessor is another collide of the same operation, the declared
+  `tick_collision` names a tick holding one row, visible in no mode (§ What
+  freeze_series, drop_events, and shift_sim_time do; 211 such defects on the real-emit
+  check). Open vault finding
+  `chained-shift-sim-time-collide-declares-tick-collision-on-a-tick-holding-one-row`.
+  *Retirement trigger:* a chained-collide rule in `_resolve_collide` ships, with its
+  corrupters.md text and a spanning-fixture test.
 - **The working set is Arrow.** The corrupter holds every table in memory as Arrow (391 MB
   on security-logs, the largest published emit; § The working set, the working
   connection, and scale). *Retirement trigger:* a published emit whose Arrow working set
   passes 1.5 GiB, or a real-emit check whose peak the working set dominates — either
   reopens a DuckDB-held working set (§ Rationale).
 
-The constraints this subsystem raises in other subsystems' docs are stated there: an export
-blanks a reference it cannot resolve on a corrupted bundle with no notice
-([`source.md`](source.md) § Forward constraints); composite's C3 accepting a second fixed table
+The constraints this subsystem raises in other subsystems' docs are stated there: composite's C3 accepting a second fixed table
 ([`conformance.md`](conformance.md) § Forward constraints); the export writers opening
 DuckDB outside the reader's settings ([`writers.md`](writers.md) § Forward constraints).
 
@@ -2467,9 +2675,12 @@ What the corrupter family deliberately does not own:
 | [`../../contract/base-format.md`](../../contract/base-format.md) | The base format the writer regenerates and the operations break; base row identity columns and the duplicate-tick / multiplicity legality the locator scheme accounts for |
 | [`reader.md`](reader.md) | `Emit.query_arrow` (the one faithful materialization), the typed `Sidecar` the selector reads metadata from, the `to_csv_text` codec `RowRef` renders through, and the row-order / binary-determinism caveat |
 | [`conformance.md`](conformance.md) | The C1–C13, C15–C20 checks the oracles mirror and the self-check runs, C18's run cast, and the conformance-is-narrower-than-QA boundary the `contract-only` and `none` sentinels build on |
-| [`notices.md`](notices.md) | The `column-absent-from-corrupted-bundle` notice a mode emits on a marked bundle |
+| [`notices.md`](notices.md) | The `column-absent-from-corrupted-bundle`, `elected-key-duplicate` and `window-key-duplicate` notices a mode emits on a marked bundle, and `reference-unrenderable` |
 | [`dimensional.md`](dimensional.md), [`source.md`](source.md), [`streaming.md`](streaming.md), [`base.md`](base.md), [`incremental.md`](incremental.md) | Each mode's sites, results and strict sites over a marked bundle |
 | [`derivations.md`](derivations.md) | The row-state-events fold: a duplicated record's n rows yield n·(1 + U + D) events in every projection |
+| [`defect-visibility.md`](defect-visibility.md) | Where each declared defect is visible in each export mode — the grader's table — and the real-emit check of it |
+| [`key-election.md`](key-election.md) | How every mode renders a reference to an orphaned id: the cell, then the translated order ending in the recorded orphan key |
+| [`../migrations/corrupted-bundle-exports.md`](../migrations/corrupted-bundle-exports.md) | What a consumer of `defects.json` version 3 and of corrupted-bundle exports reads |
 | [`../recipes/README.md`](../recipes/README.md) § Corrupters | The 27 corrupt recipes on the bed world, each with its lesson |
 | [`config-docstrings.md`](config-docstrings.md) | The three-channel docstring convention the corrupter config models adopt |
 | [`../CAPABILITIES.md`](../CAPABILITIES.md) | Stage 4 corrupter inventory and status |

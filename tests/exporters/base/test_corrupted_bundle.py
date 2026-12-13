@@ -409,9 +409,9 @@ def test_unmarked_loyalty_rename_carries_the_renamed_column_cells(
     column's records cells at the tape's end, as the marked bundle does: a
     tracked column with no `history` series reads its cell there on any
     bundle (design doc
-    `docs/architecture/pending/defects-visible-in-every-mode.md`
-    § Mechanism 3, Snapshots: the special case base handled on a marked
-    bundle, now the general rule)."""
+    `docs/architecture/derivations.md`
+    § The tape's end and reconciliation: the tape's-end rule covers a
+    series-less column on every bundle)."""
     bundle_cells = dict(
         _bundle_query(
             unmarked[_LOYALTY],

@@ -14,9 +14,9 @@ past the tape's end); build_state_at_end_sql reconstructs at the tape's end
 (every record, spine lifecycle verbatim, every property the row's own records
 cell) — no horizon parameter, no horizon predicate, so composing it over a
 truncated base relation bounds the answer at the truncation. The tape's end
-is the sole branch's slice_at (design doc
-docs/architecture/pending/defects-visible-in-every-mode.md § Mechanism 3,
-Snapshots): past it the records cells, not `history`, are authoritative.
+is the sole branch's slice_at (docs/architecture/derivations.md § The tape's
+end and reconciliation): past it the records cells, not `history`, are
+authoritative.
 
 Layer-direction invariant: imports only the reader, fabulexa_forge.errors, and
 stdlib. Never imports exporters.* or config.

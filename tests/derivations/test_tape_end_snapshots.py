@@ -1,6 +1,5 @@
 """Claim 15 in the derivations: snapshots at the tape's end read the records
-cells (design doc `docs/architecture/pending/defects-visible-in-every-mode.md`
-§ Mechanism 3, Snapshots; sprint decisions 2-4).
+cells (`docs/architecture/derivations.md` § The tape's end and reconciliation; sprint decisions 2-4).
 
 Both state-at entry points and the truncated presenter, over the spanning
 fixture's tape's-end bundles (`_tape_end_bundles`): past `slice_at` (100) a

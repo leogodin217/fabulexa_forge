@@ -68,7 +68,7 @@ format: jsonl {seq, op, ts, kind, key:{<elected>}, after}
 |---|---|
 | [`config/models.py`](../../src/fabulexa_forge/config/models.py) | `StreamConfig` (the `content` axis, the `streams` declaration list, and the cross-mode `keys` election block), the `StreamDeclaration` union — `KindStream` (name / kind / `identity` / `properties`) and `MembershipStream` (name / `MembershipRef` / `identity` / `fields`), discriminated on which of `kind` / `membership` an entry carries so a shape-mixing declaration is unrepresentable — the optional `DebeziumConfig` (home of `table_identity`) / `DebeziumSourceIdentity` block, and the optional `KafkaConfig` connection block — the top-level streaming envelope and its parse-time validators |
 | [`config/loader.py`](../../src/fabulexa_forge/config/loader.py) | `load_stream_config` — YAML → validated `StreamConfig`, hard-bound (no mode dispatch) |
-| [`exporters/streaming/types.py`](../../src/fabulexa_forge/exporters/streaming/types.py) | `StreamEvent` (one format-agnostic change event — `op` admits `c`/`u`/`d`, `join`/`leave`, and the seek snapshot-read `r` ([`stream-playback.md`](stream-playback.md) § Seek); carries `topic`, `route_table`, and the rendered `key_column` / `key_value` pair) and `StreamOutcome` (run counts) |
+| [`exporters/streaming/types.py`](../../src/fabulexa_forge/exporters/streaming/types.py) | `StreamEvent` (one format-agnostic change event — `op` admits `c`/`u`/`d`, `join`/`leave`, and the snapshot-read `r` — a seek's ([`stream-playback.md`](stream-playback.md) § Seek) or a whole-tape play's closing `r` (§ Per-stream folds and after-images); carries `topic`, `route_table`, and the rendered `key_column` / `key_value` pair) and `StreamOutcome` (run counts) |
 | [`exporters/streaming/engine.py`](../../src/fabulexa_forge/exporters/streaming/engine.py) | `iter_stream_events` — the up-front business-rule pass (per-stream resolvability, the vocabulary / naming / selection / change-scope gates, the election gates), then per-stream query composition (kind-shaped: the row-state-events fold with change scope = the stream's declared audited set and projection = the declared `properties`; membership-shaped: the membership-events fold over the located table and `fields`; each built unordered, wrapped by its render elections and its `where` semi-join, and ordered by the stream's order key at the outermost `SELECT`), batched reads through `Emit.query_batches`, the lazy cross-stream k-way merge, `seq` stamping, per-event `topic` / `route_table` stamping, identity-projection resolution and gating (`resolve_identity_projection` / `resolve_stream_identities` — the per-stream gated published-surface set), elected-key rendering, output-key assembly, and Python-side `ts` rendering; `resolve_streams` — the eager pass factored as a standalone resolution (`StreamResolution`, a pure function of sidecar and config that reads no row) the playback surfaces run at open; `iter_resolved_stream_events` — the bounded post-pass iterator (pure row selection, entry-point-invariant `seq`, reading stopped at `end`) and `iter_resolved_snapshot_events` — the seek `r` phase, both promoted by the stream head ([`stream-playback.md`](stream-playback.md)); `streams_with_events` — the declared streams with at least one event, one `SELECT EXISTS` per stream over its fold and selection, no event row read (the mixer's `--consumer` gating set, [`mixer-control-plane.md`](mixer-control-plane.md)); `build_topic_set` — the run's topic set (the declared names, declaration order) |
 | [`exporters/streaming/presentation.py`](../../src/fabulexa_forge/exporters/streaming/presentation.py) | The per-stream naming and vocabulary resolution — `IdentityProjection` / `OutputEntry` (the runtime types), `resolve_identity_output_key` (the single producer of every published identity surface's wire name), `resolve_stream_output_columns` / `resolve_membership_output_columns` (the single naming authority: the ordered `OutputEntry` list — identity entries and payload entries with their resolved output keys — both the after-image assembly and the Debezium value-schema build read), `resolve_stream_kind_vocabulary` (the run's kind vocabulary, validated and returned as the declared value mapping), `resolve_stream_envelope_kind`, and `apply_kind_vocabulary` (the per-value identity-fall-through map). Pure config + sidecar; imports neither the engine nor the drivers |
 | [`exporters/streaming/selection.py`](../../src/fabulexa_forge/exporters/streaming/selection.py) | `resolve_stream_selection` — a stream's declared `where` resolved to its selection-spine SQL (the satisfying record ids; owner ids, membership-shaped) for the engine to compose as a semi-join: the base-column key walk, the constant-column gate and plan-time literal casts over the shared parent-lookup relation ([`selection-spine.md`](selection-spine.md)), and the per-element out-of-domain notice. Reads the sidecar only |
@@ -128,7 +128,7 @@ The streaming exporter is organized along three independent axes:
 
 | Axis | Value | Meaning |
 |---|---|---|
-| `content` | `state-changes` | The event content: per-record `c`/`u`/`d` full-row reconstruction from `history` + the records spine. Selects the row-state-events fold; every declaration must be kind-shaped (`KindStream`). |
+| `content` | `state-changes` | The event content: per-record `c`/`u`/`d` full-row reconstruction from `history` + the records spine, closed by an `r` at `slice_at` wherever a live row's records cells disagree with that reconstruction. Selects the row-state-events fold; every declaration must be kind-shaped (`KindStream`). |
 | `content` | `membership-events` | The event content: per-interval `join`/`leave` events from the `membership__<K>__<p>` tables. Selects the membership-events fold; every declaration must be membership-shaped (`MembershipStream`). |
 | format | `jsonl` / `debezium` | How each event is rendered — a flat JSONL object, or a Debezium value message (see § The Debezium format). Both formats render both content types. |
 | sink | `stdout` / `file` / `kafka` | Where the rendered stream is delivered — interleaved on stdout, one `<topic>.jsonl` per topic, or one Kafka message per event (see § The Kafka sink). |
@@ -245,6 +245,33 @@ defect of n−1 copies adds (n−1)·(1 + U + D) events, whichever columns the s
 publishes. The stream carries the injected duplicate rather than collapsing it, and
 `defects.json` names it.
 
+**A same-instant tie streams as several `u` events.** Where a property of the
+change scope has several `history` rows of one series at one instant (a corrupted
+bundle's `tick_collision` or duplicated `history` row), the fold emits one event
+per tied state, in tie order with the as-of winner last, and each is its own `u`
+at consecutive `seq` (the first is the `c` at a creation instant). The last one's
+after-image equals the state at that instant. No event carries a tie ordinal:
+`seq` orders the sub-events. The number of events depends on the change scope
+only ([`derivations.md`](derivations.md) § The row-state-events derivation).
+
+**A `state-changes` stream closes with `r` where the bundle disagrees with
+itself.** Each kind stream's fold reconciles at the tape's end
+(`TapeEndReconciliation(slice_at, live_rows_only=True)`, the sole branch's
+`slice_at` read from the physical sidecar): one `r` event per records row live at
+`slice_at` whose records cells disagree with its `history` as-of values there, over
+every history-tracked property of the kind. A row with a `d` gets none — the stream
+delivered its delete, and a snapshot read sees only live rows. The `r` has
+`event_sim_time` = `slice_at`, sorts after every event at or before it, takes an
+ordinary consecutive `seq`, and carries the row's records cells as its after-image
+(each published identity surface and every projected property). It fires under any
+projection: an `r` whose disagreement lies only in a property the stream does not
+project carries the last streamed image unchanged, so the event set and `seq`
+never depend on `properties`. A duplicated record whose copies differ on a tracked
+cell streams one `r` per disagreeing copy, in the copy order (§ Bounded reading).
+On a conformant emit the cells equal `history` (C6) and no closing `r` occurs.
+Which defects the closing `r` shows is [`defect-visibility.md`](defect-visibility.md)
+§ The four rules.
+
 **Engine-written columns are ordinary payload.** The lifecycle columns (`state__<L>`,
 `run__<L>`, `entered__<L>`) and the capacity, booking and parent-link columns the engine
 writes are `prop__` columns like any other: selectable in `properties` under their
@@ -297,14 +324,15 @@ published set must contain the elected surface — a topic must publish its own 
 `record_id`, then `presentation_id`, then `record_index`, the contract's own
 positions. A declaration's list order never reaches output; the list is a set.
 
-**Values come through the election relations.** Every published non-`record_id`
-surface renders through key election's identity join relation for that surface,
-keyed on the fold's `record_id` and composed at the end-of-tape entry point — the
-record-index derivation for `record_index`, the presentation-key derivation for
-`presentation_id` — exactly as the elected surface renders. A published surface is
-never read from the fold's after-image and never from a `ref_index__` column, the
-election's standing rule. `record_id` is the fold's own column verbatim and
-composes no relation.
+**Values are the row's own cells, or its owner's translated key.** A kind stream's
+published non-`record_id` surfaces are the event's own records row's identity cells
+(`record_index`, `presentation_id`), joined to the fold row by `record_id` — or, for
+a kind whose records table repeats a `record_id`, by `record_id` and copy rank — so
+each copy of a duplicated record carries its own key, and a nulled key renders
+`null`. A membership stream's owner surfaces translate the owner `record_id`
+through the stream identity index (§ Message key). Neither is read from the fold's
+after-image, and a reference's `ref_index__` column is never read. `record_id` is
+the fold's own column verbatim and composes no relation.
 
 **Every published surface runs the election's gates**, not only the elected one —
 a published identity column cannot reach a row unexamined. This is a widening of
@@ -314,7 +342,7 @@ the gated surface set, not a new gate ([`key-election.md`](key-election.md)
 | Gate | Ranges over | On violation |
 |---|---|---|
 | `presentation_id` declared | The stream's kind (kind-shaped) or owner kind (membership-shaped), when `presentation_id` is published | `ElectionPresentationUndeclared`, naming the stream and the surface |
-| Published-key uniqueness | Render time, per composed identity relation: `rows = DISTINCT record_id = DISTINCT value`, value non-NULL | `ElectedKeyDuplicate`, naming the kind and the surface |
+| Published-key uniqueness | The identity pre-pass, before the first event, per rendered (kind, surface): `rows = DISTINCT record_id = DISTINCT value`, value non-NULL | On an unmarked bundle `ElectedKeyDuplicate`, naming the kind and the surface; on a marked bundle one `elected-key-duplicate` notice and the stream proceeds |
 
 Two consequences worth naming. Publishing `presentation_id` requires the registry
 to declare the kind — the claim-consuming-path posture the election and
@@ -397,7 +425,7 @@ cannot join the id.
 |---|---|
 | `properties` selects an any-kind `<p>` | The after-image carries `<p>` and then `<p>_kind`, adjacent, at `<p>`'s position in column order; the Debezium value schema lists both, optional strings like every after-image field |
 | The row names kind `K` | `<p>` is the id rendered in `K`'s elected surface — per-row translation, the rule membership member fields follow (§ Message key). Under the default `record_id` election it is the id verbatim |
-| The id has no entry in `K`'s identity index (a dangling or unknown id on a corrupted emit) | `<p>` renders the base `record_id` verbatim, the fixed-reference fallback |
+| The id names no record of `K` on a corrupted emit | `<p>` renders the orphan key the corrupter recorded for it under `K`'s surface (`"-1"` for a dangle, the deleted record's old key for a delete); an id no corrupt run recorded renders the base `record_id` verbatim, the fixed-reference fallback (§ Message key) |
 | `<p>` is `NULL` | Both entries are `null`; the contract's three columns are `NULL` together |
 | `kind_labels` maps `K` | `<p>_kind` renders the label; a per-stream `kind_label` is envelope-only and does not reach it |
 | `rename: {<p>: <r>}` | The pair becomes `<r>` and `<r>_kind`. A `rename` key `<p>_kind` names no property: `StreamRenameUnresolvable` |
@@ -406,6 +434,7 @@ cannot join the id.
 | `<p>` is `slice_only` | `StreamPropertySliceOnly`; `init` omits the pair under one `slice-only-column-omitted` notice |
 | A `d` event | `after: null`, as for every `d` |
 | A seek `r` event | The same pair, from the state-at relation ([`stream-playback.md`](stream-playback.md) § Seek) |
+| A closing `r` event | The same pair, from the row's records cells (§ Per-stream folds and after-images) |
 
 Shaped playback's stream render names its payload keys through the same function, so
 the pair reaches every rendered surface alike.
@@ -619,9 +648,10 @@ the whole stream, not reset per stream — stamped once as the engine merges. Fo
 stream a record has at most one `c` (at its `created_sim_time`), one `d` (at its
 `deactivated_at`), and one `u` per distinct history `sim_time`, so no two events share
 all four components and `seq` resolves nothing the key left ambiguous. On a corrupted
-emit that repeats a records row, the stream's order key carries a tail that leaves ties
-only between identical rows (§ Bounded reading), so the bytes never depend on which
-repeat DuckDB sorted first. For `membership-events` on a conformant emit the key is
+emit the stream's order key carries a tail (§ Bounded reading): a same-instant tie's
+sub-events follow the tie ordinal, a closing `r` (class 3) follows every `d` at
+`slice_at`, and a repeated records row leaves ties only between identical rows, so the
+bytes never depend on which repeat DuckDB sorted first. For `membership-events` on a conformant emit the key is
 total before the field tail: `(record_id, join_index)` is the membership row's key, so
 two joins of one owner at one instant come in the engine's join order, whatever their
 element values. On a corrupted emit that repeats a `join_index` the order is total
@@ -693,20 +723,24 @@ pull; from then on it holds one cursor per stream until it is exhausted or close
 
 | Stream shape | Order key |
 |---|---|
-| kind (`state-changes`) | `event_sim_time`, `event_class`, `record_id`; then, only for a kind whose records table repeats a `record_id`, the fold row's `copy_rank` — the order of its after-image columns in fold column order, compared as `VARCHAR`, `NULLS FIRST`, computed once per records row ([`derivations.md`](derivations.md) § The row-state-events derivation) |
+| kind (`state-changes`) | `event_sim_time`, `event_class`, `record_id`; then, only for a kind whose records table repeats a `record_id`, the fold row's `copy_rank` — the order of its after-image columns in fold column order, compared as `VARCHAR`, `NULLS FIRST`, computed once per records row — and its records row ordinal; then the fold's tie ordinal, so a same-instant tie's sub-events stream in tie order and each copy's sub-events are contiguous ([`derivations.md`](derivations.md) § The row-state-events derivation) |
 | membership (`membership-events`) | `event_sim_time`, `event_class`, `record_id`, `join_index` (as `BIGINT` — the engine's join order), then each selected field column in element-schema order, compared as `VARCHAR`, `NULLS FIRST` (a reference field by its kind, then its id), which orders only a corrupted emit's repeated `join_index` — the membership fold's own key |
 
 **The repeat tail is conditional.** At a kind stream's first pull the engine reads one
 row, `count(*) - count(DISTINCT record_id)` over the kind's records on the branch (about
 20 ms over security-logs' 438,499 decisions). A tie on `(event_sim_time, event_class,
-record_id)` needs a repeated `record_id` — `u` events are distinct per
-`(record_id, sim_time)` — so when the count is 0, as on every conformant emit, the short
-key is already total and the stream sorts on three columns. When it is positive the
-stream reads the copy-ranked fold (`build_copy_ranked_row_state_events_sql`, over the
-stream's projected properties and no carried identity) and sorts on `copy_rank` after
-the three columns; ties remain only between rows whose output is identical, so the order
-among a corrupted emit's repeated events never reaches the bytes: a conflicting copy's
-events sort by their after-image values. The rank is that order computed once per
+record_id)` needs a repeated `record_id` or a same-instant tie — `u` events are
+otherwise distinct per `(record_id, sim_time)` — so when the count is 0, the stream
+sorts on the three columns and the tie ordinal, which is 1 on every row of a
+conformant emit. When it is positive the stream reads the copy-ranked fold
+(`build_copy_ranked_row_state_events_sql`, over the stream's projected properties,
+carrying `record_index` when the stream publishes it) and sorts on `copy_rank`, the
+records row ordinal and the tie ordinal after the three columns. The row ordinal
+numbers a repeated record's rows over their full content, tracked cells included,
+so copies that tie on `copy_rank` still come in one order: their `c`/`u`/`d` events
+are byte-identical, and their closing `r` events, which carry each copy's own
+tracked cells, keep one order across runs and physical row orders. A conflicting
+copy's events sort by their after-image values. The rank is that order computed once per
 records row rather than as after-image sort keys on every event: at full projection on
 security-logs with 19 duplicated hosts the after-image tail peaked at 4.30 GiB, the
 rank at 2.92 GiB, output byte-identical. The seek snapshot orders its one row per live
@@ -724,7 +758,7 @@ is byte-identical to its whole-tape self.
 | Holder | Size |
 |---|---|
 | Python, per live stream | one batch of fold rows and one merge-heap entry. The batch size is an engine constant (8,192 rows), not a config knob; output does not depend on it |
-| Python, per kind whose elected or published surface is not `record_id` | one identity index, and the reference translation's index for a translated target, each built whole on the kind's first use — one entry per record, not per event |
+| Python, per (kind, surface) a stream renders other than `record_id` | one identity index, built whole by the identity pre-pass before the first event (§ Message key) — one entry per record and per recorded orphan, not per event |
 | DuckDB, per live stream query | its sort state, columnar, under DuckDB's buffer manager, spilled past the reader's memory limit ([`reader.md`](reader.md) § DuckDB resources) |
 | The mixer | the events between each topic's release edge and the frontier ([`streaming-mixer.md`](streaming-mixer.md) § Seeding and filling) |
 | Stream playback, the driver, the pacer, the sinks | one event at a time; the Kafka producer's own queue; each file topic's open handle and its write buffer |
@@ -757,10 +791,10 @@ render sites
 
 | Render site | Rendering |
 |---|---|
-| Message key (every op, including the `d` tombstone) | The record's elected surface: the Kafka key and the `key: {…}` map (one entry, keyed by the elected surface's **resolved output key** — its contract column name, or its `rename` target — § Output names and `rename`), never schema-wrapped (the value-only stream emits no key message). The Debezium `d` key-only before-image carries the same one entry under the same key. For `membership-events`, the **owner's** elected surface. The key stays single: publishing several identity surfaces widens the after-image, never the key |
-| After-image identity (`c`/`u` rows; the membership `after`'s owner entries) | One entry per published surface (§ Identity projection), each via its identity join at the fold's `record_id` (`record_id` itself verbatim), each under its resolved output key, in sidecar column order ahead of the payload entries. A state-changes `d` keeps `after: null` — its identity lives in the message key and the Debezium key-only before-image, both elected-surface-rendered. Under a `presentation_id` election the surface publishes once, as identity; under any other election `presentation_id` ships only when the stream's `identity` declares it |
-| Fixed-reference `prop__<p>` entries in the after-image (the column's sidecar `references` names a kind in the emit) | The **target's** elected surface, translated through the target's identity join — referential integrity is non-negotiable: a consumer must be able to join any stream against any other elected output on equal values |
-| Any-kind reference `<p>` entries | Per row, the elected surface of the kind its `ref_kind__<p>` cell names (§ Output names and `rename`); an id absent from that kind's identity index renders verbatim |
+| Message key (every op, including the `d` tombstone) | The record's elected surface: the Kafka key and the `key: {…}` map (one entry, keyed by the elected surface's **resolved output key** — its contract column name, or its `rename` target — § Output names and `rename`), never schema-wrapped (the value-only stream emits no key message). The Debezium `d` key-only before-image carries the same one entry under the same key. On a kind stream the value is the event's own records row's cell — each copy of a duplicated record its own, `null` for a nulled key (a NULL key is legal on every sink). For `membership-events`, the **owner's** elected surface, through the identity index. The key stays single: publishing several identity surfaces widens the after-image, never the key |
+| After-image identity (`c`/`u`/`r` rows; the membership `after`'s owner entries) | One entry per published surface (§ Identity projection) — on a kind stream the event's own records row's cell, on a membership stream the owner's key through the identity index (`record_id` itself verbatim) — each under its resolved output key, in sidecar column order ahead of the payload entries. A state-changes `d` keeps `after: null` — its identity lives in the message key and the Debezium key-only before-image, both elected-surface-rendered. Under a `presentation_id` election the surface publishes once, as identity; under any other election `presentation_id` ships only when the stream's `identity` declares it |
+| Fixed-reference `prop__<p>` entries in the after-image (the column's sidecar `references` names a kind in the emit) | The **target's** elected surface, translated through the target's identity index — referential integrity is non-negotiable: a consumer must be able to join any stream against any other elected output on equal values |
+| Any-kind reference `<p>` entries | Per row, the elected surface of the kind its `ref_kind__<p>` cell names (§ Output names and `rename`), through that kind's identity index |
 | Membership `member__<f>` reference fields | The member row's kind's elected surface (the `__kind` component remains the disambiguator, and its *value* renders through the kind vocabulary — § Kind vocabulary), the junction-member analog. The pair ships under its resolved output keys, `<f>_kind` / `<f>_id` by default |
 
 Two render facts span the table. **One codec:** elected values keep the streaming
@@ -791,12 +825,36 @@ Contract consequences, all inherited from the cross-mode election surface:
 - **The uniqueness guard runs — over every published surface.** Every composed
   identity relation, elected or published through `identity`, asserts
   `rows = DISTINCT record_id = DISTINCT value`, value non-NULL, over the kind
-  drawn through it (`ElectedKeyDuplicate` on violation, naming the surface).
-  Streaming composes every relation at the end-of-tape entry point: a record's
-  creation precedes its every event, the same argument that fixes the source event
-  log's horizon.
-- **Ordering is untouched.** The canonical order and merge key still read the fold's
+  drawn through it, in the identity pre-pass below. Streaming composes every
+  relation at the end-of-tape entry point: a record's creation precedes its every
+  event, the same argument that fixes the source event log's horizon.
+- **Ordering is untouched.** The canonical order and merge key read the fold's
   `record_id`; the election renders identity, it does not re-sort.
+
+**The identity pre-pass.** Before the first event — right after the eager pass
+(`resolve_streams`) — `build_stream_identity` collects, statically from the
+resolution, every (kind, surface) other than `record_id` that any stream renders:
+a kind stream's elected and published surfaces, each reference's target kinds'
+surfaces, each membership stream's owner and member-field kinds' surfaces. For each,
+in sorted order, it runs the elected-key uniqueness guard over the kind's
+end-of-tape relation, then builds the kind's `record_id` → text index in the
+translated order ([`key-election.md`](key-election.md)): the record's least key at
+the tape's end; else, for an id that names no record, the orphan key a corrupt run
+recorded for it (`"-1"` for a dangle under `record_index`, the deleted record's old
+key for a delete); else the raw id. Every streamed field is codec text, so the raw
+id always fits and streaming draws no `reference-unrenderable` notice. A record
+whose every key is NULL maps to `null`, so a reference to it streams `null`, as the
+table modes render it; the raw id would leak `record_id` under a `presentation_id`
+election and hide the nulled key.
+
+| Bundle | A composed relation not one-to-one with `record_id` |
+|---|---|
+| unmarked | `ElectedKeyDuplicate`, naming the kind and the surface, before any event is produced — the mixer releases nothing (`seed_mixer_run` raises) |
+| marked (`forge_corruption` present) | one `elected-key-duplicate` notice per guarded (kind, surface), labelled `kind '<kind>'`, and the stream proceeds: each kind-stream row's message key and identity entries are its own cells, every translated reference the record's least key |
+
+The stream head runs the pre-pass once, at the first pull of any ask, and memoizes it,
+so a seek's two phases and later asks deliver its notices once
+([`stream-playback.md`](stream-playback.md) § Seek).
 
 No `keys` block → `record_id` throughout: every identity render site — the key map,
 the after-image identity entry, reference `prop__` entries, membership `member__<f>`
@@ -944,7 +1002,8 @@ stream's resolved envelope value (§ Kind vocabulary). The key map is the one-en
 elected-surface map `{<elected surface's resolved output key>: <codec value>}` —
 `{record_id: …}` under the default. `after` is the reconstructed full-row map, keyed by
 the stream's resolved output keys (§ Output names and `rename`) — every value codec
-`VARCHAR` (`str`) or `null` — on `c`/`u`, and `null` on `d`.
+`VARCHAR` (`str`) or `null` — on `c`/`u`/`r`, and `null` on `d`. A closing `r` renders
+exactly as a seek's `r`: `op: "r"` with the full after-image.
 The key-plus-after nesting matches the Debezium format's re-wrap of the same
 after-image (see § The Debezium format), so both formats render one event stream.
 
@@ -979,15 +1038,19 @@ elected message key, with `d` retiring the key:
 | `c` | `null` | full-row after-image, reconstructed at `created_sim_time` |
 | `u` | `null` | full-row after-image at the event `sim_time` |
 | `d` | the one-entry elected key map (`{ "record_id": <id> }` under the default) | `null` |
+| `r` | `null` | the full-row after-image a snapshot read gives: the closing `r` carries the row's records cells at `slice_at`, a seek's `r` the state at T |
 
 The key-only `before` on `d` is canonical Debezium under `REPLICA IDENTITY DEFAULT`,
 where a delete carries only the primary key. The elected key is creation-constant,
 known at every time ≤ the event, so it is the one before-image producible without state
 reconstruction — it keeps the deleted identity visible in the value even though the
 value-only stream emits no separate key message. No before-image reconstruction, no
-`t`/`m`; the snapshot-read `r` exists only in the playback seam's `seek` phase
-([`stream-playback.md`](stream-playback.md) § Seek) — a whole-tape play never emits
-one.
+`t`/`m`. The snapshot-read `r` comes from two places: a whole-tape play's closing `r`
+at `slice_at` (§ Per-stream folds and after-images) and the playback seam's `seek`
+phase ([`stream-playback.md`](stream-playback.md) § Seek). Both render alike —
+`before: null`, `source.snapshot: "true"`, and an `lsn` from the event's own `seq`; a
+whole-tape `r` and a seek `r` at `slice_at` over the same row render byte-for-byte
+equal in both formats.
 
 **Membership-events content.** For `content: membership-events` the Debezium stream is an
 **append-only event log**, not an upsert log. Every `join` / `leave` event renders as a
@@ -1045,7 +1108,8 @@ key, then one entry per selected property under its resolved output key) is code
 is the author-supplied identity plus the derived `ts_ms` / `lsn` / `sequence` /
 `snapshot` / `txId` / `table`: `lsn` is `StreamEvent.seq`, `sequence` is
 `"[null,\"<seq>\"]"` (mimicking Postgres `[last_commit, current]`), `snapshot` is
-`"false"` on every op except the seek snapshot-read `r`, which renders `"true"`
+`"false"` on every op except the snapshot-read `r` — a seek's or a whole-tape play's
+closing `r` — which renders `"true"`
 ([`stream-playback.md`](stream-playback.md) § Rendering `r`), `txId` is `null`, and
 `table` follows `debezium.table_identity` (below). Two
 values are declared deviations from canonical Debezium: `payload.transaction` is always
@@ -1243,6 +1307,19 @@ bundle that dropped `prop__name`:
 
 `notice: table 'records__patient': column 'name' is named by stream 'patient' (properties) but is absent from this corrupted bundle (base.json carries forge_corruption: a corrupt run dropped or renamed it, or the config misspells it); omitted from the output`
 
+Beyond absent names, a corrupted bundle's defects reach the stream as the bundle
+states them ([`defect-visibility.md`](defect-visibility.md) § The defect × mode
+table):
+
+| Defect | What the stream carries |
+|---|---|
+| A reference whose target was deleted or dangled | the orphan key the corrupter recorded under the target's surface (`"-1"` for a dangle under `record_index`, the deleted record's old index or key), under `record_id` the id; an id no corrupt run recorded streams raw (§ Message key) |
+| A records cell of a tracked column nulled, mutated or dangled; a phantom's cloned cells; a tracked column renamed by `schema_drift` | a closing `r` at `slice_at` carrying the cell, for a live record (§ Per-stream folds and after-images); a deactivated record's delivered `d` leaves no state to reconcile, so the stream shows none |
+| A `history` defect (`drop_events`, `freeze_series`, `shift_sim_time`, a nulled or mutated `history.value`) | the `u` events as the damaged series states them; a closing `r` restoring the cell where the series' last value changed |
+| A same-instant tie (`tick_collision`, a duplicated `history` row) | one `u` per tied state at that instant, consecutive `seq` |
+| A duplicated records row | each copy's events, in copy order; each copy's own message key |
+| A nulled, mutated or duplicated elected key | the `elected-key-duplicate` notice; each row keys by its own cell |
+
 ### `init --mode streaming`
 
 `init` proposes; the author edits and owns. The proposal is a commented candidate
@@ -1310,8 +1387,10 @@ message with a non-zero exit.
    across overlapping declared streams is declared intent, each copy tracing to the
    same base values. Projection never invents and never hides a value: an identity
    surface's entry ships iff the stream publishes it — an unpublished surface is
-   absent, not null-filled; a published one is the election relation's value
-   verbatim under the codec.
+   absent, not null-filled; a published one is the row's own identity cell, or on a
+   membership stream the owner's translated key, verbatim under the codec. An
+   unresolved reference renders the orphan key the corrupter recorded, else its raw
+   id — a value the bundle holds, never an invented one.
 3. **Temporal honesty.** No value on an event derives from base state later than the
    event's `sim_time`, except selected type-1 properties (carried at current value on
    every event by their current-value-only contract). Elected identity surfaces are
@@ -1366,9 +1445,10 @@ message with a non-zero exit.
     by construction: one topic = one stream = one column list.
 11. **Epoch-millis honesty (Debezium).** `ts_ms` is epoch-milliseconds whenever it is
     emitted; the format is unavailable when no anchor can produce epoch-milliseconds.
-12. **Upsert-log shape (Debezium).** Per record the message sequence is one `c`, zero
-    or more `u`, optionally one terminal `d`; `before` is `null` except the key-only
-    image on `d`.
+12. **Upsert-log shape (Debezium).** Per records row the message sequence is one `c`,
+    zero or more `u`, then optionally one terminal `d` or, for a live row whose
+    records cells disagree with its `history` at `slice_at`, one closing `r`;
+    `before` is `null` except the key-only image on `d`.
 13. **Deterministic produced messages (Kafka).** Same emit + same config + same code →
     the identical produced message sequence: per topic, ordered `(key, value bytes,
     timestamp_ms)` tuples. Wall-clock produce timing (governed by the clock) and
@@ -1410,14 +1490,23 @@ message with a non-zero exit.
     reference's id it publishes the kind beside it, and the id is rendered in that kind's
     elected surface.
 25. **A repeated records row is carried per row.** A record with n records rows yields
-    n·(1 + U + D) `state-changes` events under every `properties` projection; the
-    conditional repeat tail orders a conflicting copy's tied events by after-image.
+    n·(1 + U + D) `state-changes` events under every `properties` projection, plus one
+    closing `r` per live copy whose cells disagree with `history`; the conditional
+    repeat tail orders a conflicting copy's tied events by after-image, then by the
+    records row ordinal.
 26. **A corrupted bundle streams best-effort.** On a marked bundle a name a stream gives
     that the bundle's table lacks is dropped from its site with one
     `column-absent-from-corrupted-bundle` notice per (bundle table, column, stream site),
     and the stream carries on; on an unmarked bundle the same name raises. The stream's
     kind or membership table, its key, every identity surface name and `keys:` are
-    strict on every bundle (§ Over a corrupted bundle).
+    strict on every bundle (§ Over a corrupted bundle). A broken elected key is a
+    notice on a marked bundle and a refusal, before any event, on an unmarked one
+    (§ Message key).
+27. **The bundle's own statement, where it states it.** A `state-changes` stream closes
+    with one `r` at `slice_at` per live records row whose cells disagree with its
+    `history` as-of values, whatever the projection, and a same-instant tie streams as
+    one `u` per tied state with the as-of winner last. On a conformant emit neither
+    occurs, and the stream is the clean stream byte for byte.
 
 ## Validation Rules
 
@@ -1514,7 +1603,7 @@ and dropped. The mixer discards its render pass's notices likewise.
 | Election resolution gates | `ElectionKindUnknown` / `ElectionPresentationUndeclared` — the election surface's gates, reused verbatim ([`key-election.md`](key-election.md) § Static gates) | Those messages |
 | Stream render elections | each `render:` key names a declared property (or membership field) of the stream's projection, and its source column carries the election's admitted sidecar type — `DecimalSourceIsDouble` / `InstantSourceIsBigint` / `JsonPrecisionSourceIsVarchar`, run per declared stream; an `instant` entry additionally requires a resolved anchor (`TemporalRenderRequiresAnchor`) ([`value-rendering-elections.md`](value-rendering-elections.md) § Validation Rules) | Leads with `stream '{name}'`; names the property and the type |
 | Identity projection gates | every **published** surface (§ Identity projection) runs the election's own gate over the stream's kind (owner kind, membership-shaped): `presentation_id` published only where the registry declares the kind | `ElectionPresentationUndeclared`, naming the stream and the surface |
-| Published-key uniqueness | render-time, per composed identity relation (elected or published) at the end-of-tape entry point, when the kind's identity index is first built during the merge: `rows = DISTINCT record_id = DISTINCT value`, value non-NULL | `ElectedKeyDuplicate`, naming the kind and the surface — a violation on a published non-elected surface reads as that surface's, never as an election the author did not declare. Raised from the pull that first uses the kind, which on a corrupted emit can be mid-tape |
+| Published-key uniqueness | the identity pre-pass, before the first event, per composed identity relation (elected, published or a reference target's) at the end-of-tape entry point: `rows = DISTINCT record_id = DISTINCT value`, value non-NULL | On an unmarked bundle `ElectedKeyDuplicate`, naming the kind and the surface — a violation on a published non-elected surface reads as that surface's, never as an election the author did not declare — raised before any event; on a marked bundle the `elected-key-duplicate` notice, and the stream proceeds (§ Message key) |
 | `DebeziumRequiresConfig` | format `debezium` carries a `debezium` config block (both content types) | `"format 'debezium' requires a 'debezium' config block with a 'source' identity (connector, name, db, schema, version)"` |
 | `DebeziumRequiresAnchor` | format `debezium` has a resolved `EffectiveAnchor` | `"format 'debezium' requires a resolved effective anchor (set rebase.base_date / rebase.timezone, or rely on the sidecar runtime anchor); ts_ms must be epoch-milliseconds"` |
 | `KafkaRequiresAnchor` | sink `kafka` has a resolved `EffectiveAnchor` — for **all** formats, `jsonl` included | `ExportError` — `"sink 'kafka' requires a resolved effective anchor …; the Kafka record timestamp must be epoch-milliseconds"` |
@@ -1569,6 +1658,19 @@ engine and the writers also assert the sink/out pairing defensively
 
 ## Rationale
 
+- **A corrupted stream carries the bundle's own statement.** A reference that names
+  no record streams the orphan key the corrupter kept for it, so a stream and the
+  table modes render one key for one orphan and a consumer joining a stream against
+  a warehouse finds the same dangling key; the raw id is the last answer only for an
+  id no corrupt run recorded, and it always fits because every streamed field is
+  text, so streaming never renders an unresolvable reference as NULL and draws no
+  `reference-unrenderable` notice. A records-cell defect on a tracked column shows
+  only through the closing `r`: a stream materializes state from changes, and the
+  `r` is the snapshot read every CDC format already renders, where a `u` at
+  `slice_at` would claim a change happened then. A deactivated row gets no `r`,
+  because the stream delivered its `d`. The identity pre-pass guards and builds
+  every index before the first event so an unmarked bundle's broken key refuses
+  before any release, rather than mid-tape after events a mixer has delivered.
 - **A delivery driver, not a shape-mode.** Streaming produces no target schema — no
   grain, no tables, no `mode` — so `StreamConfig` is a top-level envelope, a sibling of
   `ExportConfig`, not another `mode` value. Folding it into `ExportConfig` would force

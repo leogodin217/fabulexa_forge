@@ -1,6 +1,6 @@
 """Same-instant ties as zero-length versions in dimensional output (design doc
-`docs/architecture/pending/defects-visible-in-every-mode.md` § Mechanism 2,
-Versions; Claim 12's dimensional parts; spec sprint decision 5).
+`docs/architecture/derivations.md` § Same-instant ties;
+the S5 design's Claim 12's dimensional parts; spec sprint decision 5).
 
 Every tied bundle is a real `corrupt` run over the spanning fixture
 (`_support.corrupt_runs.SPANNING_TIE_BUNDLES`): `collide_k01` (customer k01

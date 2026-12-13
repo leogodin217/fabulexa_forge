@@ -61,7 +61,7 @@ emit (run.duckdb + base.json @ the supported `base_format_version`)
 | [`config/models.py`](../../src/fabulexa_forge/config/models.py) | `IncrementalConfig` — the cross-mode `incremental` cadence block (sibling of `mode` and `rebase`) and its parse-time validator |
 | [`exporters/query_spec.py`](../../src/fabulexa_forge/exporters/query_spec.py) | `QuerySpec` (`write_mode` / `upsert_key`) and `write_query_specs` — the mode-neutral compiled-table shape and full-export write dispatch every mode's windowed compile produces and this driver consumes |
 | [`exporters/dimensional/engine.py`](../../src/fabulexa_forge/exporters/dimensional/engine.py) | `build_query_specs(…, window)` — the dimensional horizon compile: the full-export compile over the truncated tape at each of the window's two horizons, composed per delivery class, a records presenter read at more than one site bound `AS MATERIALIZED` |
-| [`exporters/dimensional/windowing.py`](../../src/fabulexa_forge/exporters/dimensional/windowing.py) | `window_delivery_class` (the static per-table delivery class) and `check_key_columns_stable` (`KeyColumnsStable`, the always-on key rule `resolve_table` runs — [`dimensional.md`](dimensional.md) § Validation Rules), both over the one horizon-invariance reading `_channel_variance`; `check_window_key_unique` (`WindowKeyDuplicate`); `compose_window_delta_sql` |
+| [`exporters/dimensional/windowing.py`](../../src/fabulexa_forge/exporters/dimensional/windowing.py) | `window_delivery_class` (the static per-table delivery class) and `check_key_columns_stable` (`KeyColumnsStable`, the always-on key rule `resolve_table` runs — [`dimensional.md`](dimensional.md) § Validation Rules), both over the one horizon-invariance reading `_channel_variance`; `resolve_upsert_delivery` (one window's delivery of an `upsert` table: `upsert`, the marked-bundle `snapshot` fallback with its `window-key-duplicate` notice, or `WindowKeyDuplicate`); `compose_window_delta_sql` |
 | [`derivations/truncated_tape.py`](../../src/fabulexa_forge/derivations/truncated_tape.py) | `open_truncated_tape` / `TruncatedTape` — the emit presented as a producer slice at a horizon ([`derivations.md`](derivations.md) § The truncated-tape surface) |
 | [`exporters/source/engine.py`](../../src/fabulexa_forge/exporters/source/engine.py) | `build_windowed_source_query_specs` — the source horizon compile (the plan and full-export renders over the truncated tape at the window's end horizon; `state` / `junction` snapshot, the event log narrowed to the window's events and appended), `source_window_delivery` |
 | [`writers/duckdb.py`](../../src/fabulexa_forge/writers/duckdb.py) | `write_duckdb_window` — one-transaction-per-window append / replace / keyed upsert, bookkeeping tables |
@@ -107,8 +107,11 @@ table is delta-bearing, each a full-export compile over the same config and
 sidecar; the end horizon's plan notices reach the sink, and the start
 horizon's (the same set, asserted a subset) are dropped, so a plan notice
 reaches the sink once per window — `predicate-value-outside-domain` and, on a
-marked bundle, `column-absent-from-corrupted-bundle`, the two codes the
-dimensional compile emits. Source compiles the end horizon only; base
+marked bundle, `column-absent-from-corrupted-bundle` and `elected-key-duplicate`.
+The end horizon's compile also counts its `reference-unrenderable` sites
+([`key-election.md`](key-election.md)), and a window that falls back to a
+snapshot emits one `window-key-duplicate` per such table (§ Horizon windowing),
+so each window delivers its own. Source compiles the end horizon only; base
 compiles once. A `--next` drip re-emits its compile's notices each
 invocation; the sequence is deterministic and the repetition is the
 contract.
@@ -178,7 +181,7 @@ bound's for the bound shape — so a `date_ref` over a source that can change,
 or over the `valid_to` bound, makes its table `upsert`, never `append`. The range guard (`check_date_refs_in_range`)
 runs per window over that window's compiled relations — the delta or the
 snapshot the window delivers — before the window's write, after the
-`WindowKeyDuplicate` guard and the overlay check.
+upsert-delivery check (`resolve_upsert_delivery`) and the overlay check.
 
 | Condition | Result |
 |---|---|
@@ -219,7 +222,8 @@ both are checked:
 |---|---|
 | Any table; a `key` column is not a horizon-invariant channel | Refused when the config loads, by the dimensional mode's always-on `KeyColumnsStable` rule ([`dimensional.md`](dimensional.md) § Validation Rules) — one-shot export, this driver, and the shaped playback head alike, naming the table, the column, and the varying source — so no config with an unstable key reaches a windowed compile. Without it the drip silently diverges: a row keyed `(A, NULL)` at `h'` re-keys to `(A, 588)` at `h`; delete-by-key removes nothing and no later delta carries `(A, NULL)`, so the open row persists in the warehouse while the full export closes it |
 | `upsert` table; `key` unique in `state(h)` | Reconciles: after every window is applied the target equals `state(h)` as a multiset |
-| `upsert` table; `key` **not** unique in `state(h)` | Refused at that window's compile before any write — `WindowKeyDuplicate`, naming the table and the number of duplicated key values (delete-by-key would remove a sibling row the delta does not restore). A rendered key (a µs-truncated `derived: timestamp`) collides when two ticks share a microsecond; key on the raw `from: sim_time` instead |
+| `upsert` table; `key` **not** unique in `state(h)`; unmarked bundle | Refused at that window's compile before any write — `WindowKeyDuplicate`, naming the table and the number of duplicated key values (delete-by-key would remove a sibling row the delta does not restore). A rendered key (a µs-truncated `derived: timestamp`) collides when two ticks share a microsecond; key on the raw `from: sim_time` instead |
+| `upsert` table; `key` **not** unique in `state(h)`; marked bundle (`base.json` carries `forge_corruption`) | That window delivers the table as a `snapshot` — `write_mode: replace` with `state(h)` whole, which reconciles whatever the keys — and the sink receives one `window-key-duplicate` notice naming the window, the table and the number of repeated key values; tier 2's `window()` reports the table's delivery as `snapshot` |
 | `append` / `snapshot` table | The uniqueness guard does not run — an insert-only write reconciles regardless of the key; a replace ignores it. The stability rule holds regardless of class: the key is the table's declared row identity |
 
 Uniqueness is evaluated over `state(h)` only: uniqueness at every end horizon
@@ -227,6 +231,55 @@ implies uniqueness at every start horizon the drip has used. Key identity —
 in the guard's count, the writer's delete (`IS NOT DISTINCT FROM`), and the
 `EXCEPT ALL` difference — is DuckDB's distinct semantics: `NULL` equals
 `NULL`.
+
+**The marked-bundle fallback.** `windowing.resolve_upsert_delivery` decides each
+`upsert` table's delivery per window, statelessly: no repeated key value in the
+end-horizon relation → `upsert`; some, on an unmarked bundle → `WindowKeyDuplicate`;
+some, on a marked bundle → the notice and `snapshot`. The next window classifies
+afresh. The static class (`window_delivery_class`, tier 2's `tables()`) is the
+table's declared class whatever a window falls back to: the fallback changes one
+window's delivery, not the class. The notice text:
+
+`window [<start_ns>, <end_ns>): table '<t>': <n> key value(s) repeat in the window's state; the window delivers the table as a snapshot (replace) instead of an upsert`
+
+(the CLI prefixes `notice: `). A corrupted bundle repeats an `upsert` table's key in
+three ways, each a declared defect the export renders as the bundle states it
+([`dimensional.md`](dimensional.md) § SCD-2 wide reconstruction, § Over a corrupted
+bundle):
+
+| Cause | Repeated key | Windows that snapshot |
+|---|---|---|
+| a duplicated record (`duplicate_rows` on a records table) | the records-grain key of its two copies | every window from the record's creation on |
+| a same-instant tie (`tick_collision`, a duplicated `history` row) | an SCD-2 dimension's `[id, valid_from]`, which `init` proposes for every type-2 dimension: a tie's zero-length versions share their `valid_from` | every window from the tie's instant on, since every later state still holds the zero-length version; windows before it upsert |
+| a closing version at an instant where a version already starts | `[id, valid_from]` of the two versions at `slice_at` | the window whose end horizon passes `slice_at` |
+
+The drip's final state equals the one-shot export on every corrupted bundle. An
+unmarked bundle with the same repetition refuses, a tied bundle included: a tie
+passes C1–C20, so an unmarked emit carrying one refuses to drip an SCD-2 dimension
+keyed `[id, valid_from]` (§ Rationale).
+
+**Corrupted bundles and the tape's end.** A drip never carries an `r` event: the drip
+drives the source, base and dimensional modes, never streaming. Each window compiles
+over the truncated tape at its horizons, and truncation at or past `slice_at` is the
+identity presentation, so only a window whose end horizon passes `slice_at` reads
+tracked records cells and carries an SCD-2 closing version — the dimensional compile
+reconciles at the truncated tape's `tape_end` (`TruncatedTape.tape_end`, `None` below
+`slice_at`), never at the physical `slice_at`, so an earlier window reconciles nothing
+([`derivations.md`](derivations.md) § The truncated-tape surface). Every earlier window
+reads `history`, where the presented cells are derived from `history` and the two
+statements agree. The closing version is later than every earlier version, so the
+versions at a horizon stay a prefix of those at every later horizon, and the prior
+version's `valid_to`, already a horizon-varying channel, carries the closing boundary;
+the delivery classes need nothing more. A reference renders the same key in every
+window: the truncated presenter re-derives a reconstructed reference's `ref_index__`
+by the translated order — the key at the horizon, else a later record's own key, else
+the corrupter's recorded orphan key — so an orphan renders its recorded key and a
+reference to a record created after the horizon its own key in every window, and an
+append-delivered fact row carries the key the one-shot export carries. A target that
+is a record at the emit's end but not at the window's horizon takes the destination's
+population closure as the one-shot evaluates it, so a `filter`-excluded target renders
+`NULL` in every window ([`dimensional.md`](dimensional.md) § Foreign keys). A drip of a
+corrupted bundle drains to its one-shot export in source, base and dimensional.
 
 **The two-horizon compile.** Each horizon compile is the shipped full-export
 compile run against the truncated emit view (`Emit.with_sidecar` over the
@@ -281,7 +334,7 @@ the window rather than subtracting a start-horizon log. The delivered content is
 the same either way (a `snapshot` spec is the end-horizon query in both cases),
 and no verdict is lost: dimensional elected-key uniqueness is monotone under
 row-subsetting (a creation-constant surface unique over the rows at `h` is unique
-over the subset at `h'`) and `WindowKeyDuplicate` is defined over `state(h)`
+over the subset at `h'`) and the upsert-delivery check is defined over `state(h)`
 alone; the source plan reads no rows, and source's one data check — the
 elected-key check — runs once per invocation at the end horizon after the
 compile, reporting a corrupted elected key by the `elected-key-duplicate` notice
@@ -303,7 +356,7 @@ omits or refuses ([`slice-only.md`](slice-only.md)).
 |---|---|
 | Empty window | Header-only delta drops; snapshot tables re-emitted whole; a zero-row DuckDB transaction logging the window row |
 | Author table named `_export_meta` / `_export_windows` | Refused when the config loads — the dimensional mode's always-on `ReservedTableName` rule ([`dimensional.md`](dimensional.md) § Validation Rules), the source mode's plan-build rule — so a full export and a later drip on the same target agree by construction |
-| Semantically defective data (a corrupted emit) | Total: the horizon compile is the full-export compile, which already tolerates it; the only data-level refusal is `WindowKeyDuplicate` |
+| Semantically defective data (a corrupted emit) | Total: the horizon compile is the full-export compile, which already tolerates it; the only data-level refusal is `WindowKeyDuplicate`, on an unmarked bundle — a marked bundle's repeated key snapshots that window (§ Horizon windowing, the marked-bundle fallback) |
 | A marked (corrupted) bundle whose config names a column the bundle lacks | The horizon compile is the mode's full-export compile, so it inherits the mode's best-effort rule ([`dimensional.md`](dimensional.md), [`source.md`](source.md), [`base.md`](base.md) § Over a corrupted bundle): the column is dropped with its `column-absent-from-corrupted-bundle` notice, each invocation prints the same notices as the one-shot, and a drip to drained equals the one-shot export. A dimensional table the rule omits is omitted from every window |
 | An emit whose sidecar declares no `history` table | The trail is `greatest(created_sim_time, deactivated_at when ≤ T)`; a tracked property implies a `history` table by contract |
 
@@ -497,13 +550,15 @@ a sibling `<out parent>/.tmp_<label>` and atomically renamed to `out`.
    window: the static facts a window relies on — every `key` a stable row identity
    (`KeyColumnsStable`), no table named for a bookkeeping table — are always-on
    load-time rules of the mode, so no static windowed-only refusal exists; the only
-   data-level refusal is `WindowKeyDuplicate`.
+   data-level refusal is `WindowKeyDuplicate`, on an unmarked bundle.
 7. **Determinism.** Same emit + config + code version → byte-identical CSV drops,
    identical labels and cursor contents, identical warehouse query results (DuckDB file
    bytes excluded, per the repo-wide stance).
 8. **A marked bundle drips as it exports.** A drip of a marked bundle to drained equals
-   its one-shot export, and each invocation emits the one-shot's
-   `column-absent-from-corrupted-bundle` notices, once each.
+   its one-shot export — repeated keys, tie versions, closing versions and orphaned
+   references included — and each invocation emits the one-shot's
+   `column-absent-from-corrupted-bundle` notices, once each. No window refuses a
+   repeated `upsert` key on a marked bundle, and no drip carries an `r` event.
 
 **Relied on (upstream guarantees).** The sole branch's `slice_at` bounds all data
 `sim_time`s; the run-level `runtime` anchor is never altered by resume/fork; the
@@ -545,7 +600,7 @@ Rules), so no static windowed-only refusal exists.
 
 | Rule | Rejects | Error message |
 |---|---|---|
-| `WindowKeyDuplicate` | Against the data, `upsert` tables only: the declared `key` is not unique in the end-horizon relation | `"table '{table}': key {key} is not unique at the window horizon ({n} duplicated key values); an upsert-delivered table reconciles by key, so declare a key that identifies one row"` |
+| `WindowKeyDuplicate` | Against the data, `upsert` tables only, on an unmarked bundle: the declared `key` is not unique in the end-horizon relation. On a marked bundle the window delivers the table as a snapshot with a `window-key-duplicate` notice instead (§ Horizon windowing, the marked-bundle fallback) | `"table '{table}': key {key} is not unique at the window horizon ({n} duplicated key values); an upsert-delivered table reconciles by key, so declare a key that identifies one row"` |
 
 **Invocation rules (driver).** Regime match (`period` ⇒ anchor resolved;
 `sim_period_ns` ⇒ no anchor); fingerprint stored == computed before any window is
@@ -612,6 +667,17 @@ usage error on stderr, exit 1, before the emit opens).
   correct for every table with a stable unique key; insert-only is an optimization
   admitted only where every channel is provably invariant, because a wrong `append`
   leaves a stale row the reconciliation test catches but a consumer would not.
+- **A marked bundle's repeated key snapshots the window; an unmarked one refuses.** A
+  corrupted bundle exports as well as it can, and a duplicated record, a tie's
+  zero-length versions and a closing version all repeat a key a drip delivers by key;
+  refusing would leave a corrupted bundle undrippable that exports one-shot. A
+  replace reconciles by construction through a write path the writer already has.
+  Key-closing the delta (delivering every row that shares a delta key) is also correct,
+  but adds delta machinery used only by corrupted bundles. On an unmarked bundle a
+  repeated key is a config error — a rendered key colliding — and the refusal names its
+  remedy, so the fallback is marked-only. A drip of a corrupted published world
+  whose per-window replace is too slow to use would reopen this, with key-closing as
+  the named alternative.
 - **The ordinal amendment is regime-uniform.** An `ordinal.order_by` naming a
   rendered-time column orders by its raw-ns source in **both** full and windowed export
   (see [`dimensional.md`](dimensional.md) § Derived columns); it is what lets an
@@ -630,7 +696,7 @@ usage error on stderr, exit 1, before the emit opens).
 
 - **A fanning membership FK on a records grain has no stable row identity.** A
   records-grain fact whose `fk via: membership` `where` selects more than one binding
-  fans one record into several rows; keyed on the record it fails `WindowKeyDuplicate`,
+  fans one record into several rows; keyed on the record it fails `WindowKeyDuplicate` (an unmarked bundle),
   keyed on the FK it fails `KeyColumnsStable` at load (the binding is not invariant on
   a records grain). Declare it as a membership-grain fact — the binding *is* the row
   there, keyed `(record_id, joined_sim_time, …)`.
@@ -659,5 +725,6 @@ usage error on stderr, exit 1, before the emit opens).
 | [`supplements.md`](supplements.md) | Supplement tables — `snapshot` every window, the fingerprint's `supplements` map, the removed-directory naming the source-is-output gate reads |
 | [`date-dimension.md`](date-dimension.md) | The generated calendar — `snapshot` every window, the per-window range guard, the `date_ref` value-channel reading |
 | [`reader.md`](reader.md) | The `Emit` / `Sidecar` surface the driver reads through |
-| [`derivations.md`](derivations.md) | The truncated tape every horizon compile runs over |
+| [`derivations.md`](derivations.md) | The truncated tape every horizon compile runs over, its `tape_end`, and the presenter's translated `ref_index__` order |
+| [`defect-visibility.md`](defect-visibility.md) | Where each declared defect shows in each mode, drips included |
 | [`../../contract/base-format.md`](../../contract/base-format.md) | The vendored contract carrying the relied-on `slice_at` and row-order guarantees |

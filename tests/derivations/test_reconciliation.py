@@ -1,6 +1,6 @@
 """The tape's-end reconciliation in the derivations (design doc
-`docs/architecture/pending/defects-visible-in-every-mode.md` § Mechanism 3,
-Reconciliation; Decisions 10, 23; sprint decisions 6, 15).
+`docs/architecture/derivations.md` § The tape's end and reconciliation;
+the S5 design's Decisions 10, 23; sprint decisions 6, 15).
 
 The disagreement relation (`build_tape_end_disagreement_sql`), the fold's
 closing `r` (`build_row_state_events_sql(..., reconcile=...)`) and the

@@ -1,7 +1,7 @@
 """A whole-tape stream closes with an `r` per live records row whose cells
 disagree with `history` at the tape's end (design doc
-`docs/architecture/pending/defects-visible-in-every-mode.md` § Mechanism 3,
-Reconciliation; Claim 16, streaming; Claim 2 (S5), streaming).
+`docs/architecture/derivations.md` § The tape's end and reconciliation;
+the S5 design's Claim 16, streaming; Claim 2 (S5), streaming).
 
 Both kind folds (the plain stream fold and the copy-ranked one) pass
 `TapeEndReconciliation(slice_at, live_rows_only=True)`: the stream already

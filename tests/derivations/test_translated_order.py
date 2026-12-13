@@ -1,6 +1,5 @@
 """The translated-site order, written once (`derivations/translated_order.py`;
-design doc `docs/architecture/pending/defects-visible-in-every-mode.md`
-§ Mechanism 1; sprint decision 8, the scheduled finding).
+`docs/architecture/key-election.md` § Rendering a reference; sprint decision 8, the scheduled finding).
 
 One bundle, `translated`: the spanning fixture corrupted by deleting customer
 k01 (o01 and o03 name it: an orphan, recorded at record_index 0) and dangling

@@ -109,28 +109,41 @@ any `0 ≤ T1 ≤ T2`, with `snapshot(−1)` the empty state,
 > applied in `seq` order)
 
 where ⊕ applies each op (a `c` inserts the after-image, a `u` replaces it, a
-`d` deactivates, a `join` adds a containment row, a `leave` removes the row
-matching `(record_id, join_index)` — the membership row's key, exact even when
-one owner holds two equal rows at once). A snapshot at T, a window ending at `T + 1`,
-and a stream advanced through T agree exactly, under every instance
-restriction (§ Snapshot). The algebra is **conditional**
-on interval integrity (C10): on a tape whose defect manifest declares an
-inverted interval (`distort_intervals` `left_before_join`, impact `C10`), the
-leave replays before its join, so replay and snapshot disagree on exactly the
-membership rows the manifest names — the manifest is the answer key, not a
-seam defect. History defects do not break it: `drop_events`, `freeze_series`
-and `shift_sim_time` rewrite the one `history` both surfaces read, so replay
-and snapshot agree on the corrupted world, and the manifest names how that
-history departs from the world it was cut from (C6, C11, C13); `gap` and
-`overlap` intervals (impact `none`) leave it holding too. Both halves are
-tested (`tests/playback/test_corrupted_tape_consistency.py`). It is conditional
-in the same way on a duplicated record: ⊕ keys record state on `record_id`, so
-a kind that repeats a `record_id` has no single state per key, and a
-`duplicate_rows` copy of a membership row repeats its `(record_id,
-join_index)`. The duplicate is a declared defect (`defects.json` names the check
-it breaks). Determinism holds unconditionally. Because
-`snapshot(T)` consumes every event stamped exactly T, coincident events at one
-instant are never split across a snapshot boundary.
+`d` deactivates, an `r` replaces the values of its records row — its own copy on
+a duplicated record — and keeps its lifecycle, a `join` adds a containment row, a
+`leave` removes the row matching `(record_id, join_index)` — the membership row's
+key, exact even when one owner holds two equal rows at once). A snapshot at T, a
+window ending at `T + 1`, and a stream advanced through T agree exactly, under
+every instance restriction (§ Snapshot).
+
+The algebra is **conditional**. It holds on every tape whose defect manifest
+declares none of these four conditions; on a tape that declares one, replay and
+snapshot disagree on exactly the rows the condition reaches, and the manifest is
+the answer key, not a seam defect:
+
+| Condition | Why replay and snapshot differ | Declared by |
+|---|---|---|
+| An inverted interval (`distort_intervals` `left_before_join`) | the leave replays before its join | the defect's impact `C10` |
+| A duplicated record or membership row (`duplicate_rows`) | ⊕ keys state on `record_id` / `(record_id, join_index)`, so a repeated key has no single state | the duplicate's defect |
+| A `history` row stamped after `slice_at` (`shift_sim_time` `offset` past the tape's end) | the event replays past the tape's end; no snapshot absorbs it (§ Snapshot) | a `shifted_event_time` defect whose post-corruption `sim_time` exceeds `slice_at` |
+| A history-tracked column retyped by `schema_drift` | the snapshot renders the retyped cell, the events the `history` text (`'1.0'` against `'1'`), and the typed reconciliation finds the two equal as values, so no `r` reconciles them | the column's `column_retype` defect |
+
+Every other defect leaves the algebra holding. A records-cell or `history`
+defect makes the bundle's two statements disagree (C6), and a whole-tape play
+closes with an `r` at `slice_at` carrying exactly the difference (§ The event
+stream), so replay to the end equals the tape's-end snapshot; the rows a student
+finds reconciling are the rows on which C6 fails. A same-instant tie replays as
+several sub-events whose last equals the snapshot at that instant. `gap` and
+`overlap` intervals (impact `none`) leave it holding too. The holding cases and
+the first three conditions are tested
+(`tests/playback/test_corrupted_tape_consistency.py`); the fourth was found by the
+real-emit check (security-logs' packed corrupt run: 27 hosts, finding
+`retyped-history-tracked-column-breaks-the-playback-consistency-algebra-with-no-declared-condition`);
+which defect shows where in
+every mode is [`defect-visibility.md`](defect-visibility.md) § The defect × mode
+table. Determinism holds unconditionally. Because `snapshot(T)` consumes every
+event stamped exactly T, coincident events at one instant are never split across
+a snapshot boundary.
 
 ### The atom selection surface
 
@@ -286,7 +299,7 @@ The seam owns the canonical total order over all in-scope events:
 > `(event_sim_time, event_class, family, source_identity, record_id[, field-value tail])`
 
 `event_class` is one shared integer domain across both families
-(`c`=0 < `u`=1 < `d`=2; `join`=0 < `leave`=1); `family` ranks record events
+(`c`=0 < `u`=1 < `d`=2 < `r`=3; `join`=0 < `leave`=1); `family` ranks record events
 (0) before membership events (1); `source_identity` is compared within one
 family only (the kind, or the `(owner_kind, property)` pair). The family rank
 keeps the comparison total on every legal tape — a kind name may contain
@@ -299,8 +312,12 @@ Within one atom the key continues:
 
 - **A record atom** orders `(event_sim_time, event_class, record_id)`. When the
   kind's records table repeats a `record_id` on the branch (a corrupted bundle),
-  the key continues with `copy_rank`, the copy order below. On a conformant emit
-  no record repeats and the three-column key is total.
+  the key continues with `copy_rank`, then the records row's ordinal (the copy
+  order below). It ends with the fold's tie ordinal, so the sub-events of a
+  same-instant tie play in tie order and each copy's sub-events are contiguous
+  ([`derivations.md`](derivations.md) § The row-state-events derivation). On a
+  conformant emit no record repeats, no series ties, and the three-column key is
+  total.
 - **A membership atom** orders by the fold's own key, `(event_sim_time,
   event_class, record_id, join_index, <field tail>)`. With `record_id`,
   `join_index` is the membership row's key, so one owner's same-instant joins come
@@ -325,9 +342,11 @@ and cannot decide the comparison, and no corrupter writes an identity column, so
 the first column that tells two copies apart is a row-read column, the same at
 every instant. A copy that leads at one instant therefore leads at every instant
 where both have an event. Copies that tie on every row-read column take one rank
-and give byte-identical events, so their relative order cannot show — this
-includes copies that differ only in a column the fold does not carry (a tracked
-column's records cell, a `slice_only` or provenance column). The fold is invoked
+and continue by the records row's ordinal, which numbers a repeated record's rows
+over their full content, tracked cells included. Their `c`/`u`/`d` events are
+byte-identical, so that order cannot show there; it decides the closing `r`
+events, which carry each copy's own tracked cells, so two copies that differ only
+in a tracked cell reconcile in one fixed order on every run. The fold is invoked
 over the full property set and every identity surface, so the copy order, like
 `seq`, never depends on `properties` or `identity`. The repeat is detected once
 per atom at its first pull by a one-row count (`count(*) - count(DISTINCT
@@ -339,6 +358,7 @@ record_id)` over the kind's records on the branch); only then is the rank built.
 | n identical copies | n·(1 + U + D) | byte-identical events; order invisible |
 | n conflicting copies | n·(1 + U + D) | ascending `copy_rank`; the same at every instant both copies share |
 | a `d` from each of n copies at one instant | n `d` events | identical (`after` is `None`) |
+| copies whose tracked cells disagree with `history` | one closing `r` per disagreeing copy, besides the above | ascending `copy_rank`, then row ordinal |
 
 So a duplicated record's events come n at a time with consecutive `seq`, in the
 same order every run, and the manifest (`defects.json`) names the duplicated record.
@@ -347,7 +367,8 @@ the stream head sorts copies by its own projected after-image (it agrees with ti
 when a stream projects the kind's full property set), and source's event log numbers
 them by records-row ordinal (whole records rows by typed value, which can disagree:
 a numeric constant sorts `9` before `10` there and `'10'` before `'9'` here, and a
-tracked column's records cell counts there and not here).
+tracked column's records cell counts there among every column, here only after the
+row-read columns tie).
 The relative order of a defect's copies is not a fact the surfaces promise to share.
 
 `seq` is the event's 1-based position in that order over the **whole in-scope
@@ -380,6 +401,25 @@ per row-state-events, `join`/`leave` per membership-events
 ([`derivations.md`](derivations.md)); after-image keys are the column-order
 producers' names verbatim; every value is codec `VARCHAR` or `None`, and a `d`
 event's `after` is `None`.
+
+- **A same-instant tie** (several `history` rows of one series at one instant, a
+  corrupted bundle's `tick_collision` or duplicated `history` row) plays as one
+  event per tied state, in tie order with the as-of winner last, at consecutive
+  `seq`; at the record's creation instant the first is the `c` and the rest are
+  `u`. The last sub-event's after-image equals `snapshot` at that instant.
+  `PlaybackEvent` carries no tie ordinal: `seq` orders the sub-events.
+- **The closing `r`.** A whole-tape play closes with one `r` event at the sole
+  branch's `slice_at` (`event_class` 3, after every `d` at that instant) for each
+  records row whose tape's-end cells disagree with its `history` as-of values
+  there, over every history-tracked property of the kind, whatever the selection
+  projects — every records row, deactivated included, and each copy of a
+  duplicated record separately. Its after-image is the row's records cells; it
+  takes an ordinary `seq`, and the count fold reconciles too, so a bounded head's
+  `seq` counts the `r` events before its bound. On a conformant emit the cells
+  equal `history` (C6) and no `r` occurs. The disagreement rule and the fold are
+  [`derivations.md`](derivations.md) § The row-state-events derivation; which
+  defects it shows is [`defect-visibility.md`](defect-visibility.md) § The
+  four rules.
 
 - **A record `after` map** is the published identity surfaces in contract order
   (`record_id`, `presentation_id`, `record_index`, `origin`, `origin_number`,
@@ -452,7 +492,13 @@ membership-containment tables the membership-state-at fold at the same horizon,
 each built unordered and restricted to the selection's population — instance axis
 included — at tier 1's own outermost `SELECT`, which also states the column order
 and the row order. A record created after T is absent, not present-with-nulls; a
-zero-width membership interval (`joined = left`) contains no T. **Wallclock
+zero-width membership interval (`joined = left`) contains no T. **Tracked values
+follow the tape's-end rule**: for `T ≥ slice_at` (horizon past the tape's end) a
+record-state table reads every value column from the row's own records cell,
+tracked columns included; before it, a tracked column is its `history` as-of
+value ([`derivations.md`](derivations.md) § The state-at derivation). A `history`
+row stamped after `slice_at` is an event past the tape's end, which no snapshot
+absorbs. **Wallclock
 siblings**: when the anchor resolves, each raw-ns lifecycle column gains a
 `<name>_ts` sibling through the tier-1 rule; the raw ns columns are always present
 and ordering always keys on them.
@@ -510,12 +556,21 @@ of the mode's always-on validation. A shape that opens has no static reason any
 table cannot be windowed: `tables()` carries the complete windowability surface
 (the delivery class), and no `window()` ask raises a rule the one-shot export
 of the same config would not. The only ask-time refusals are a dimensional shape's
-data guards (`WindowKeyDuplicate` over an `upsert` table's end-horizon relation,
-`ElectedKeyDuplicate` on a guarded fk edge or a reached dim) and the selection gates
-below. A source shape has no data-level refusal: its `window()` runs the windowed
-source compile's elected-key check, which reports a corrupted elected key by the
+data guards on an unmarked bundle (`WindowKeyDuplicate` over an `upsert` table's
+end-horizon relation, `ElectedKeyDuplicate` on a guarded fk edge or a reached dim)
+and the selection gates below. On a bundle `corrupt` marked, neither guard refuses:
+a window whose end-horizon state repeats an `upsert` table's key delivers that table
+as a `snapshot` with one `window-key-duplicate` notice, and a broken elected key
+draws the `elected-key-duplicate` notice and answers
+([`incremental.md`](incremental.md) § Validation Rules,
+[`key-election.md`](key-election.md) § The elected-key uniqueness guard). A source
+shape has no data-level refusal: its `window()` runs the windowed source compile's
+elected-key check, which reports a corrupted elected key by the
 `elected-key-duplicate` notice and answers ([`source.md`](source.md) § Identity and
-key election).
+key election). Every ask runs its own compile, so each `window()` and each
+`state(T)` delivers its own `reference-unrenderable` notices — one per output
+column whose typed rendering of an unresolvable reference reaches NULL
+([`key-election.md`](key-election.md)) — after the compile and before the answer.
 
 **Supplement tables.** A dimensional shape's table set includes its supplements
 ([`supplements.md`](supplements.md)): `open_shaped_playback` binds the
@@ -570,7 +625,8 @@ guard failing on any selected table — or on a dim a selected table's guarded
 edge reaches — refuses the whole ask, naming the offending table, and no
 sibling in that ask is delivered. Isolation is the caller's, by asking
 separately: two tables asked together share one fate; asked in two calls, a
-key duplicate on one refuses that one alone. An unselected table's own gates
+key duplicate on one refuses that one alone (an unmarked bundle; a marked one
+answers with notices, above). An unselected table's own gates
 never affect a selected table. The one way an unselected table's name appears
 in a selected ask's refusal is the dim-side leg guard: a selected table's fk
 edge reaches a dim whose declared `key` projects the edge's resolved surface
@@ -615,6 +671,15 @@ rules: type-1 dims read as-of-T values, SCD-2's `LEAD` over truncated `history`
 yields change points ≤ T, records-grain facts reconstruct as of T, source's
 state tables read the truncated records spine (current-at-T), and its event
 log's folds range over exactly the events ≤ T.
+
+**The tape's end inside `state(T)`.** At `T ≥ slice_at` the truncated tape is the
+identity presentation for every tracked cell and every `ref_index__` cell, so a
+tracked column reads its records cell and a reference key is the row's own cell,
+as in the one-shot export; below `slice_at` tracked values come from `history`
+and references take the translated order ([`derivations.md`](derivations.md)
+§ The truncated-tape surface). The compile reconciles at the truncated tape's own
+end (`TruncatedTape.tape_end`, `None` below `slice_at`), so an SCD-2 dimension's
+closing version appears from `T = slice_at` and in no earlier `state(T)`.
 
 **The compile indirection.** A `base_relations: Mapping[str, str]` mapping —
 physical base-table name to a replacing relation — redirects a compiled
@@ -686,12 +751,15 @@ per mapped name (`WITH history AS (<replacing SELECT>), ... SELECT * FROM
 reads a base table other than the one it presents, the read carries
 truncated-world semantics — its result equals a read of that table's truncated
 presentation, never the physical table. This is load-bearing for the
-`ref_index__<name>` re-derivation: the physical spine would mint an index from
-a record created after T (future base state and a dangling index in the
-delivered dataset), so a reconstructed reference resolving to no truncated
-spine row re-derives `ref_index__` as `NULL` beside the verbatim reference — a
-faithful break of the physical pair-agreement where the manifest is the answer
-key.
+`ref_index__<name>` re-derivation's first answer: a reconstructed reference
+resolves against the truncated spine at T. A reference that resolves there to no
+row takes the rest of the translated order: the spine at the emit's own tape's
+end (a record created after T renders its own index, a real key that joins no row
+at T — the point-in-time dangle a forward-reference defect declares), then the
+orphan key the corrupter recorded, else `NULL` beside the verbatim reference. A
+foreign key's value is therefore horizon-invariant, and a drip window or a
+`state(T)` carries the key the one-shot export carries
+([`derivations.md`](derivations.md) § The truncated-tape surface).
 
 **The recorded trail.** The physical `last_mutation_sim_time` advances on every
 content event and the contract binds it only as a high-water mark, so a
@@ -765,9 +833,10 @@ a pull raises `RunDatabaseError` from the pull that ran it; a source shape with
 `anchor=None` raises at `open_shaped_playback`; a
 tier-2 table selection that is a bare `str`, empty, or names an undeclared
 table raises `PlaybackError` before any compile; a dimensional shape's data
-guards (`WindowKeyDuplicate` / `ElectedKeyDuplicate`) raise on the ask whose
-selection runs them and refuse that ask whole, while a source shape's elected-key
-check notices and answers; `window(T, T)` (the empty tape
+guards (`WindowKeyDuplicate` / `ElectedKeyDuplicate`) raise on an unmarked
+bundle's ask whose selection runs them and refuse that ask whole, and on a marked
+bundle deliver their notices and answer, while a source shape's elected-key
+check notices and answers on any bundle; `window(T, T)` (the empty tape
 at both horizons for `T = 0`) answers empty deltas and whole snapshots. Upstream guard/reader
 errors (`ExportError`, `TableNotFoundError`, the version gate) pass through
 untouched.
@@ -818,13 +887,16 @@ two runs; and every event and table hash equal on a repeat.
    the seam. Outstanding lazy answers are independently pullable.
 2. **Deterministic.** Same tape + selection + anchor + ask arguments + code
    version → identical events, `seq`, notices and tables. Corrupted tapes
-   included: every tier-1 order is total, a duplicated record's copies included
-   (`copy_rank` in events, the published-column tail in `record_state`, the
+   included: every tier-1 order is total, a duplicated record's copies and a
+   same-instant tie's sub-events included (`copy_rank`, the row ordinal and the
+   tie ordinal in events, the published-column tail in `record_state`, the
    field tail after `join_index` in membership answers).
 3. **Entry-point-invariant `seq`.** `seq` is a pure function of
    `(tape, selection)`; bounded and unbounded heads agree.
-4. **One event-time line, across both tiers.** On a temporally-intact tape the
-   tier-1 consistency algebra holds for every `(selection, T1, T2)`; tier-2
+4. **One event-time line, across both tiers.** On a tape whose manifest declares
+   none of the algebra's four conditions (§ One event-time line, inclusive T) the
+   tier-1 consistency algebra holds for every `(selection, T1, T2)`, the closing
+   `r` included; tier-2
    agreement is exact at every horizon for both shapes (a `snapshot` table is
    `state(T2 − 1)`; successive `upsert` / `append` deltas reconciled equal
    `state()`). A shaped
@@ -874,7 +946,7 @@ two runs; and every event and table hash equal on a repeat.
     `tables()` carries everything about windowability that is knowable without
     data, and every table that opens windows. No `window()` ask raises a rule
     the one-shot export of the same config would not; the only ask-time
-    refusals are the data guards and the selection gates.
+    refusals are the data guards on an unmarked bundle and the selection gates.
 13. **Horizon economy (tier 2).** A dimensional `window()` ask opens the start
     horizon if and only if it delivers a delta; a source ask never opens it.
     Skipping it is verdict-preserving, not
@@ -933,7 +1005,8 @@ runs the mode's own full config validation at open (passed through as
 table-selection gates on every `window` / `state` ask — a bare `str`, an empty
 collection, an undeclared name (§ Shaped window). Every static rule of the
 mode runs at open; the data guards keep their `ExportError` identities and run
-on the ask whose selection reaches them. Unknown record ids are deliberately
+on the ask whose selection reaches them, refusing on an unmarked bundle and
+delivering their notice on a marked one. Unknown record ids are deliberately
 not a rule — an id filter is a predicate, and a corrupted tape may have deleted
 any id.
 
@@ -980,6 +1053,33 @@ any id.
   tail in the sort peaked at 4.47 GiB (DuckDB at its limit), and `copy_rank` gave the
   same events at 2.94 GiB. A change payload (a before-image) would pair events by
   `(record_id, row_ordinal)`, as source's log does, and make the ordinal the order.
+  The row ordinal does follow `copy_rank`: copies that tie on every row-read column
+  can still differ in a tracked cell, which only their closing `r` shows, and the
+  ordinal (over the full content, tracked cells included) orders those `r` events
+  without a second after-image sort key.
+- **Ties play as several events, published through `seq` alone.** A tied instant
+  expands into one event per tied state with the as-of winner last, so the last
+  sub-event agrees with `snapshot` at that instant and the algebra survives ties.
+  A `tie_ordinal` field on `PlaybackEvent` would change every clean tier-1 play and
+  what loom and the mixer read, and `seq` already orders the sub-events
+  (consecutive positions for one record at one instant are the tie). Carrying tied
+  values as an array would change column types; ordering ties by emit row order is
+  not a function of the bundle. A tier-1 consumer that must tell sub-events apart
+  without `seq` would reopen the field.
+- **A whole-tape play closes with `r` where the bundle's two statements disagree.**
+  Records cells state the world at the tape's end and `history` states how it got
+  there; a corrupted bundle can make them disagree. An output whose consumer
+  materializes state from changes (tier 1, streaming, the SCD-2 dimension) closes
+  with the cells at `slice_at` wherever they disagree, so a records-cell defect is
+  visible in the play and replay to the end equals the tape's-end snapshot. `r` is
+  the snapshot-read op every format already renders; a `u` at `slice_at` would claim
+  a change happened then, and a full closing snapshot of every record would change
+  every clean play. Tier 1 reconciles every records row, deactivated included,
+  because its state keeps deactivated rows; streaming reconciles live rows only,
+  because it delivered the `d`. The source event log and history facts record
+  writes and render `history` alone: a real audit log does not record an
+  out-of-band write, and its replay disagreeing with the state table is the
+  lesson. Loom asking that whole-tape plays never carry `r` would reopen this.
 - **`record_state` sorts copies by what it publishes.** The snapshot has no `seq`,
   so its order need not be projection-independent; sorting by the published columns
   makes any remaining tie identical in every published column, and avoids building
@@ -1067,8 +1167,8 @@ any id.
   validation per ask. Projecting over the whole-shape compile keeps
   declaration resolution exactly as the full export sees it.
 - **Ask-scoped, atomic guards.** Scoping data guards to the selection is what
-  makes independently-asked tables independent — one table's key duplicate
-  refuses that table's ask and no other — and is exact because every guard is
+  makes independently-asked tables independent — on an unmarked bundle one table's
+  key duplicate refuses that table's ask and no other — and is exact because every guard is
   per table or per reached dim. An ask is atomic rather than partial because
   a partial answer would need a per-table error channel on a value-returning
   call, and grouping is already the caller's choice: a caller that wants
@@ -1166,7 +1266,8 @@ any id.
 | [`date-dimension.md`](date-dimension.md) | The generated calendar a dimensional shape carries — in the table set and the selection domain; the per-ask range guard |
 | [`anchor.md`](anchor.md) | The `EffectiveAnchor` both tiers render wallclock through |
 | [`temporal-elections.md`](temporal-elections.md) | The election vocabulary tier 2 renders by reusing the modes' own compile and validation surfaces directly |
-| [`notices.md`](notices.md) | The mode-neutral notice channel both tiers deliver through; `column-absent-from-corrupted-bundle` and `elected-key-duplicate` |
+| [`notices.md`](notices.md) | The mode-neutral notice channel both tiers deliver through; `column-absent-from-corrupted-bundle`, `elected-key-duplicate`, and tier 2's `reference-unrenderable` and `window-key-duplicate` |
+| [`defect-visibility.md`](defect-visibility.md) | Where each declared defect shows in each mode, tier 1 and tier 2 included; the algebra's conditions are this doc's (§ One event-time line, inclusive T) |
 | [`corrupters.md`](corrupters.md) | The marked bundle and the `duplicate_rows` copies tier 1 plays with notices and a fixed copy order |
 | [`migrations/loom-base-format-15.md`](../migrations/loom-base-format-15.md) | What loom meets on this surface: changed calls, columns, notices, and the real-scale latency figures |
 | [`migrations/loom-base-format-19.md`](../migrations/loom-base-format-19.md) | What the move to base format 19 adds for loom: the manifest's `emit.forked_at` and the pass-through columns a selection can meet; no call changes |

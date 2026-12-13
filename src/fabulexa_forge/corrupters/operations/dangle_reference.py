@@ -169,8 +169,9 @@ def _mint_orphan_key(
     earlier: "Mapping[tuple[str, str], OrphanKey]",
 ) -> OrphanKey:
     """The sentinel and keys a dangle toward `kind` writes in this operation
-    (design doc `defects-visible-in-every-mode.md` § The mint, sprint
-    decision 5; Decision 22 as amended by defects-visible-3 sprint decision 2).
+    (`docs/architecture/corrupters.md` § Orphan keys; defects-visible-2 sprint
+    decision 5; the S5 design's Decision 22 as amended by defects-visible-3
+    sprint decision 2).
 
     n is the smallest non-negative integer such that `__dangling__<n>` is
     absent from the working `records__<kind>` record_id column, from the ids

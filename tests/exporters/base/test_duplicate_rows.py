@@ -4,8 +4,8 @@ Every bundle is a real `corrupt` run over the spanning fixture
 (`_support.spanning`), so it is marked (`forge_corruption`) and, like the
 fixture, carries no `row_census`. At the tape's end every column, tracked or
 not, reads the row's own records cell (design doc
-`docs/architecture/pending/defects-visible-in-every-mode.md` § Mechanism 3,
-Snapshots; Decision 14, Claim 20): no lookup back into the records table
+`docs/architecture/derivations.md` § The tape's end and reconciliation;
+the S5 design's Decision 14, Claim 20): no lookup back into the records table
 remains, so each copy of a duplicated record renders its own cells:
 
 - `order`: order o02 copied exactly;

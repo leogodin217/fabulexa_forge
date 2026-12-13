@@ -21,7 +21,13 @@ block, every mode keys and renders record identity by `record_id`.
 (`resolve_election`, the `Election` view, the presentation-claim gate
 `check_surface_declared`, the identity-translation relation
 `build_identity_translation_sql`, the render-time uniqueness guard
-`check_elected_key_unique`),
+`check_elected_key_unique` and its `elected-key-duplicate` notice),
+[`exporters/edge_render.py`](../../src/fabulexa_forge/exporters/edge_render.py)
+(`build_edge_render` — the shared reference rendering every mode but streaming
+composes — `EdgeRender`, `UnrenderableSite`, `report_unrenderable_references`),
+[`derivations/translated_order.py`](../../src/fabulexa_forge/derivations/translated_order.py)
+(`build_translation_relations` — steps 1–3 of the translated order, shared with the
+truncated presenter — and `least_key_relation_sql`),
 [`exporters/dimensional/populations.py`](../../src/fabulexa_forge/exporters/dimensional/populations.py)
 (`resolve_fk_surface` — an FK edge's resolved surface),
 [`derivations/presentation_key.py`](../../src/fabulexa_forge/derivations/presentation_key.py)
@@ -37,7 +43,11 @@ menu, § `init` proposals),
 [`tests/derivations/test_presentation_key.py`](../../tests/derivations/test_presentation_key.py),
 plus per-mode suites (`tests/exporters/{source,base}/test_election_{plan,renders}.py`,
 [`tests/exporters/dimensional/test_election_fk.py`](../../tests/exporters/dimensional/test_election_fk.py),
-[`tests/exporters/streaming/test_election_stream.py`](../../tests/exporters/streaming/test_election_stream.py)).
+[`tests/exporters/streaming/test_election_stream.py`](../../tests/exporters/streaming/test_election_stream.py)),
+the reference-rendering suites ([`tests/exporters/test_edge_render.py`](../../tests/exporters/test_edge_render.py),
+[`tests/derivations/test_translated_order.py`](../../tests/derivations/test_translated_order.py),
+`tests/exporters/{source,base,dimensional,streaming}/test_unresolved_references.py`)
+and [`tests/exporters/test_elected_key_guard.py`](../../tests/exporters/test_elected_key_guard.py).
 
 ## Boundary
 
@@ -48,10 +58,13 @@ plus per-mode suites (`tests/exporters/{source,base}/test_election_{plan,renders
   presentation-key join relations from the derivations layer.
 - **Out:** the resolved, gate-checked `Election` view every mode plan consumes
   (none re-derives it); refusals (`ExportError` subclasses); identity and
-  referencing columns rendered in elected surfaces. Election emits no notices —
-  its failure modes are errors, not degradations.
+  referencing columns rendered in elected surfaces; two data-level notices — the
+  uniqueness guard's `elected-key-duplicate` (on a marked bundle in every mode, and
+  in source on any bundle) and the rendering's `reference-unrenderable`
+  ([`notices.md`](notices.md)). Every static gate's failure is an error.
 - Election resolution is a pure function of (sidecar, config); the uniqueness
-  guard is its single data-touching check.
+  guard and the `reference-unrenderable` count are its data-touching checks, and
+  neither changes a rendered value.
 
 ## Semantics
 
@@ -113,26 +126,30 @@ none is reachable.
 
 ### The identity join relations
 
-A non-`record_id` elected value is always **re-derived at the export horizon**
-through a join relation keyed on `record_id` — never read from a physical
-`ref_index__` column, never trusted from an after-image:
+A table's own identity column reads its own records row's surface column, each row
+its own key (a duplicated record's copies each their own, a nulled key `NULL`). A
+referencing value in a non-`record_id` surface is read from the edge's own
+`ref_index__` cell at a cell site, and otherwise **re-derived at the site's horizon**
+through a join relation keyed on `record_id` — never trusted from an after-image
+(§ Rendering a reference: cell sites and translated sites):
 
 | Surface | Relation | Provenance |
 |---|---|---|
 | `record_index` | the record-index derivation | verbatim, creation-constant |
 | `presentation_id` | the presentation-key derivation — the record-index relation's exact sibling: horizoned + end-of-tape entry points, creation-time filter, verbatim projection, `DISTINCT`, `active` never a predicate ([`derivations.md`](derivations.md) § The presentation-key derivation) | genesis-minted, never re-minted, never in `history` — creation-constant by the same argument that makes the record-index projection temporally honest |
 
-Both relations are fan-out-free on a conformant emit (`record_id` unique per
-kind per branch). Source translates through a lookup built from the identity
-relation alone (`build_identity_translation_sql`) — the end-of-tape record-index or
-presentation-key relation grouped by `record_id`, its value the record's **least
-key** (`MIN` over the typed surface before the `VARCHAR` cast, `NULL`s ignored), or
-for a `record_id` surface the records spine's distinct `record_id`s — so the lookup
-is one row per `record_id` on *any* emit and no referencing column, junction owner or
-member column, `item_id` or `changes` reference multiplies a row. A source state
-table's identity column reads its own records row's surface column instead of
-joining. On a conformant emit both equal the joined value; the least key is a value
-the emit carries. The relations compose at the same horizon as the table's
+Both relations are `DISTINCT (record_id, key)`, and the uniqueness guard counts
+them as they are (§ The elected-key uniqueness guard). A translated site never joins
+them directly: it joins `least_key_relation_sql` over them
+([`translated_order.py`](../../src/fabulexa_forge/derivations/translated_order.py)) —
+one row per `record_id`, its value the record's **least key** (a typed `MIN` over the
+surface, `NULL`s ignored; `NULL` only when the record carries no non-`NULL` key) — so
+no referencing column, junction owner or member column, `item_id`, `changes` reference
+or foreign key multiplies a row on *any* emit, a conflicting duplicate's two keys
+included. A records source's event-log `item_id` (the event's own record) translates
+through `build_identity_translation_sql`, the same least key as a `VARCHAR` lookup.
+On a conformant emit every form equals the joined value; the least key is a value the
+emit carries. The relations compose at the same horizon as the table's
 value reconstruction — end-of-tape, `slice_at: T`, or the incremental window's
 end — the modes' horizon-binding rule. A table with no value-reconstruction
 horizon composes the end-of-tape entry point: the event log (its span
@@ -140,6 +157,103 @@ horizon composes the end-of-tape entry point: the event log (its span
 resolution is slice-state). For a windowed event log the window's horizon and
 end-of-tape are provably equal — a record's creation precedes its every event —
 so this is one rule, not two.
+
+### Rendering a reference: cell sites and translated sites
+
+One rule decides every reference cell's value in every mode
+(`build_edge_render`, [`edge_render.py`](../../src/fabulexa_forge/exporters/edge_render.py);
+streaming applies the same order through its identity index, § Rendering:
+streaming). It renders the bundle's own statement of the edge: the edge's own
+records cells where they are the statement (the tape's end), the target's
+identity elsewhere, and on a corrupted bundle the orphan key the corrupter
+recorded for an id that names no record. Every place a mode renders a reference
+value is one of two sites:
+
+| Site | What is rendered | Where it occurs |
+|---|---|---|
+| **cell site** | a records reference's value at the tape's end, read from its own records row | a source state table at the tape's end (or a horizon past `slice_at`); base at the tape's end; a dimensional FK or lookup hop resolved from a records row in the one-shot export or a drip window whose end passes `slice_at`; the after-image of a streaming or tier-1 closing `r` |
+| **translated site** | an id that is not its own records row's tape's-end cell | a value reconstructed from `history` (any event after-image, any horizon before `slice_at`, any SCD-2 version, a point-in-time `as_of` FK); a records-row hop in a drip window before `slice_at`; a membership member id; a junction owner id; an event-log `changes` value; a membership source's `item_id`; a dimensional membership FK |
+
+For a non-`NULL` id in the surface *S* the kind the row names elects (a `NULL` id
+renders `NULL` everywhere):
+
+| Site | *S* = `record_id` | *S* = `record_index` | *S* = `presentation_id` |
+|---|---|---|---|
+| cell site | the `prop__<p>` cell | the `ref_index__<p>` cell | the translated order (the bundle carries no presentation cell for an edge) |
+| translated site | the id (a `record_id` column holds any id) | the translated order | the translated order |
+
+**The translated order.** At a translated site the value is the first answer of:
+
+1. **Resolved at the horizon.** The target kind's identity relation at the site's
+   horizon holds the id: its least key. The relation is read by unqualified table
+   name, so it binds a truncation shadow when one wraps the query.
+2. **A later record.** The target's identity relation at the emit's own tape's end,
+   read schema-qualified from the physical `main."records__<K>"` beneath any shadow,
+   holds it: the record exists but was created after the horizon (a point-in-time
+   dangle, `mispoint_reference`'s `created_after_reference`). Its own key renders — a
+   real key that joins no row at that horizon.
+3. **A recorded orphan.** `Sidecar.orphan_keys` holds `(kind, id)` with a key in *S*
+   (`build_orphan_key_relation_sql`): that key. A deleted target renders its old key;
+   a dangle renders `-(n+1)` (`-1` for the run's first sentinel) or its minted
+   presentation key ([`corrupters.md`](corrupters.md)).
+4. **A `VARCHAR` column.** The id verbatim.
+5. **Otherwise** `NULL`, counted by the `reference-unrenderable` notice.
+
+A step answers when its relation holds the id, so a record whose least key is `NULL`
+(a nulled `presentation_id`) renders `NULL` at the step that holds it, never a later
+step's value. Steps 1–3 are `build_translation_relations`
+([`derivations.md`](derivations.md) § The truncated-tape surface composes the same
+relations for its `ref_index__` re-derivation, so the two cannot drift); steps 4–5
+depend on the column type, which only the render knows. Every step's key is cast to the
+column's type through `cast_to_declared_type` ([`reader.md`](reader.md)), so a
+`VARCHAR` column receives each kind's key as text and a UUID-keyed target renders a
+UUID.
+
+- **The kind the row names** is the fixed reference's target, the row's
+  `ref_kind__<p>`, or the member pair's `member__<f>__kind`; when that kind half is
+  `NULL` on a column with exactly one declared target, that target. A kind outside the
+  declared targets, or a `NULL` kind over several targets, has no key (steps 4–5).
+- **The column type is an input** (`column_type`): the mode's plan-fixed type from the
+  rendered-type rule (§ Referencing columns over declared targets), `BIGINT` for
+  base's `<p>_key` whatever the election. The data never changes it.
+- **Each step joins on one equality.** An any-kind or member column's kind match is
+  folded into each step's join key (`CASE WHEN <kind matches> THEN <id> END =
+  step.record_id`), not added to the `ON` as a left-only conjunct, which DuckDB plans
+  as a nested-loop join. The joins are one-to-one per spine row, so no step
+  multiplies a row.
+- **Step 2 is silent on a clean emit.** It changes a value only where a reference
+  names a record created after the site's horizon; C17 checks resolution, not timing,
+  and the base layer's no-forward-reference guarantee (Principle 4) is what keeps it
+  silent. `mispoint_reference`'s `point_in_time_dangling_reference` is its declared
+  break. Steps 3–5 need an id that names no record, which no conformant emit carries.
+
+**When step 5 occurs.** Each case reaches `NULL` only in a non-`VARCHAR` column:
+
+| Case | Why no key is knowable |
+|---|---|
+| an orphan no corrupt run recorded: an unmarked bundle carrying an unresolved id (hand-edited, or made by another tool), a marked bundle edited after `corrupt`, or a `forge_corruption` entry written without `orphan_keys` | no record exists and no corrupter kept its key |
+| a member pair whose kind half `null_cells` nulled, on a field with several declared targets of one non-`VARCHAR` surface type | the row names no kind, so no kind's key applies |
+| a row whose kind cell names a kind outside the column's declared targets | no corrupter writes a kind cell other than to `NULL`; only a hand edit produces it |
+| a dangled id under a `presentation_id` surface whose declared type is neither a `VARCHAR` nor a signed integer type | no value of that type is absent by construction, so the corrupter mints none |
+
+On a bundle that `corrupt` made from a conformant emit, with no edit after it, only
+the second and fourth cases occur.
+
+**The `reference-unrenderable` notice.** `report_unrenderable_references` delivers one
+notice per output (table, column) whose rendering reaches step 5 on at least one row,
+with the row count, the column's surface and type, the target kind(s), and the
+remedy: an election of `record_id` for the target kind renders every unresolved
+reference verbatim. Each site (`UnrenderableSite`) carries the count over the
+compiled table's own `FROM` and joins, so a fan-out counts each rendered row. The
+count runs after the compile and before any data is written, per compile — each drip
+window and each tier-2 ask delivers its own — in table, then output-column order. It
+fires on any bundle, marked or not: it reports a policy outcome (a value the column's
+type cannot hold), not a config error, and never changes output or exit status. The
+remedy text is the same on every column; on base's `BIGINT` `<p>_key` it shows the
+ids in the `prop__<p>` column beside it, not in the key. A reference rendered by steps
+1–4 draws no notice: the data shows it, `defects.json` is the answer key, and a stderr
+count would hand a student the answer. A text carrier never draws it — a streamed
+field, an event-log `changes` entry.
 
 ### The elected-key uniqueness guard
 
@@ -161,29 +275,48 @@ relation spans the whole kind. Where it runs, per mode:
 |---|---|
 | Base | Each emitted table's self identity relation, when its kind's election is non-`record_id` — before any writer runs |
 | Dimensional | Every FK column whose resolved surface is non-`record_id`: the destination dim's source kind's identity relation — the relation the FK render joins, which is also the dim's own key relation, so one check covers both sides of the join |
-| Streaming | Every (kind, surface) relation a stream composes — the message key, each published identity surface, and each reference translation — once per relation |
-| Source | Every `(kind, surface)` the invocation renders — a state table's identity, a referencing column's declared target, a junction owner or member target, the event log's `item_id` or a `changes` reference — once per invocation, at the end horizon. A failure is the `elected-key-duplicate` notice, never a refusal ([`source.md`](source.md) § Identity and key election) |
+| Streaming | Every (kind, surface) a stream renders — the message key, each published identity surface, and each reference translation — once per pair, in a pre-pass before the first event (§ Rendering: streaming) |
+| Source | Every `(kind, surface)` the invocation renders — a state table's identity, a referencing column's declared target, a junction owner or member target, the event log's `item_id` or a `changes` reference — once per invocation, at the end horizon ([`source.md`](source.md) § Identity and key election) |
 
 The three-way equality is deliberate: distinct-values-versus-rows alone would
 pass the one corrupted shape `DISTINCT` cannot collapse — a duplicated row
 whose elected value was then mutated (`duplicate_rows` + `mutate_cells`
 reaches `presentation_id`, unlike `record_index`, whose identity columns sit
 outside every cell operation's eligible population) yields two relation rows
-for one `record_id` with *distinct* values, which fans the identity join's
-spine out.
+for one `record_id` with *distinct* values. A nulled or mutated `presentation_id`
+fails it too.
 
 The guard is deterministic (no sampling) and runs per window under an
-incremental invocation. In base, dimensional and streaming a violation fails the
-export loudly (`ElectedKeyDuplicate`, raised by `check_elected_key_unique` from
-the counts) naming the table, edge, or kind and the surface. Source reports the
-same counts as a notice and proceeds, because `corrupt → source` is a teaching
-pipeline whose dirty dump must land; its referencing columns then render a
-record's least key. This
-is the one data check election performs, and it is deliberate: election makes
-the surface *the* join identity of the output, and emitting silently-broken
-joins would violate integrity preservation (Principle #4). It complements, not
-replaces, the static gates — the registry describes the emit as produced, and a
-downstream corruption may falsify it (the contract anticipates exactly this).
+incremental invocation. `check_elected_key_unique(emit, relation_sql, kind, surface,
+context_label, notice_sink)` counts the `DISTINCT` relation, never the least-key
+relation, so a record with two keys remains visible to it. What a violation does
+depends on the bundle and the mode:
+
+| Bundle | Source | Base, dimensional, streaming |
+|---|---|---|
+| marked (`base.json` carries `forge_corruption`) | `elected-key-duplicate` notice; the export proceeds | `elected-key-duplicate` notice; the export proceeds |
+| unmarked | `elected-key-duplicate` notice; the export proceeds | `ElectedKeyDuplicate` refusal naming the table, edge or kind, the surface and the four counts |
+
+The notice text is one (`elected_key_duplicate_notice`): `elected key '<surface>' of
+kind '<kind>' is not one-to-one with record_id (rows=…, distinct record_id=…, distinct
+<surface>=…, NULL <surface>=…); rendered by <label>; the export proceeds with the
+emit's rows as they are`, with `; a reference to a record with more than one
+<surface> renders its least <surface>` appended when rows exceed distinct
+`record_id`s. Source's label names its rendering columns; base's the table's
+identity column (`customer.id`), dimensional's the FK column
+(`fact_order.customer_key`), streaming's the kind (`kind 'customer'`). When the
+export proceeds, each table's own identity column renders each row's own key (`NULL`
+renders `NULL`; a duplicated record's copies keep their own), every translated site
+renders the record's least key, and a stream's message key is the row's own key (a
+`NULL` key is legal on every sink).
+
+The guard complements, not replaces, the static gates — the registry describes the
+emit as produced, and a downstream corruption may falsify it (the contract
+anticipates exactly this). Election makes the surface *the* join identity of the
+output, so on an unmarked bundle — where no corrupt run declared the break — emitting
+silently-broken joins would violate integrity preservation (Principle #4), and base,
+dimensional and streaming refuse. A marked bundle carries its own answer key, and
+the corrupted-bundle posture applies: it exports as well as it can.
 
 ### Identity publication
 
@@ -241,16 +374,22 @@ target kind's election:
 | Render site | No election / `record_id` | `record_index` | `presentation_id` |
 |---|---|---|---|
 | State-table `id` | `record_id` verbatim | `BIGINT` index, the row's own `record_index` | declared type, the row's own `presentation_id`; the standalone `presentation_id` payload column is absorbed (it *is* `id` — emitting both would duplicate a column) |
-| Reference-valued `prop__<p>` → `<p>` (state render) | verbatim | target's index through the lookup | target's `presentation_id` through the lookup |
+| Reference-valued `prop__<p>` → `<p>` (state render) | verbatim | at the tape's end the row's own `ref_index__<p>` cell (cell site); at an earlier horizon the translated order | the translated order at every horizon |
 | Any-kind `prop__<p>` → `<p>` beside `<p>_kind` | verbatim | per the row's named kind's election, typed by the rendered-type rule (§ Referencing columns over declared targets) | same |
-| Junction owner `<K>_id` | verbatim | owner kind's election, same lookup | same |
+| Junction owner `<K>_id` | verbatim | owner kind's election, the translated order | same |
 | Junction member `<f>_id` | verbatim | per the member row's kind's election over the field's declared targets, typed by the rendered-type rule (the `<f>_kind` column is the disambiguator; cross-kind columns carry no uniqueness claim, per the contract's consumer rules) | same |
-| Event-log `item_id` | fold's `record_id` (owner's, for a membership source) | the audited kind's election via the identity join — populated on deactivation rows too (identity is not an after-image) | same |
-| Reference-valued entries inside event-log `changes` | verbatim after-image strings | target's index, translated before the diff's lag | target's `presentation_id`, same |
+| Event-log `item_id` | fold's `record_id` (owner's, for a membership source) | the audited kind's election via the identity join — populated on deactivation rows too (identity is not an after-image); a membership source's owner by the translated order | same |
+| Reference-valued entries inside event-log `changes` | verbatim after-image strings | the translated order as text (`changes` is a text carrier, so step 4 renders an id no step resolves verbatim and `changes` never draws `reference-unrenderable`); entry omission and update detection compare the raw values before translation | same |
 
 Absorption is the `presentation_id` election's effect alone: under a
 `record_id` or `record_index` election the standalone `presentation_id`
 payload column ships verbatim.
+
+The junction member and owner columns and every state table under the horizon compile
+(a drip window or a tier-2 `state(T)` before `slice_at`) are translated sites; a state
+table at the one-shot export, or at a horizon past `slice_at`, is a cell site
+([`source.md`](source.md) § The `state` render). So a dangle renders `-1` under
+`record_index` and a deleted target its old index, at every site.
 
 The event log's `item_id` is a kind-targeted edge render, not a thing-table
 identity column: each row's `item_id` renders its item-type's one elected
@@ -296,25 +435,27 @@ rendered-type rule over the declared targets, and is dropped only when its
 rename key is the elected surface's contract column name, and a rename keyed
 on a column the election absorbed or dropped is unsatisfiable and errors.
 
-Dropping is reshaping, not fabrication; what is lost is the id-space NULL
-separation (a dangled sentinel and an unresolvable edge both render `NULL`
-under a joined surface, where a verbatim id column separates them). The
-condition table for an elected edge value column:
+Dropping is reshaping, not fabrication. Base's `<p>_key` is a `record_index`-surface
+site whatever the election (`BIGINT`): at the tape's end it is the row's own
+`ref_index__<p>` cell (a cell site, on any bundle), at `slice_at: T` before the tape's
+end and in an incremental window ending at or before `slice_at` the translated order.
+`prop__<p>` reads its own cell under `record_id`, and under a `presentation_id` target
+election takes the translated order in that surface at every horizon. The condition
+table for an elected edge value column:
 
 | Condition | `prop__<p>` under the target's `presentation_id` election |
 |---|---|
 | Property absent on the record | `NULL` |
-| Target created before the horizon | target's `presentation_id` |
-| Target created at-or-after the horizon | `NULL` |
-| Dangled sentinel (no such record) | `NULL` |
+| Target created before the horizon | target's least `presentation_id` |
+| Target created at-or-after the horizon (a forward reference: only a corrupted bundle) | the target's own `presentation_id` (step 2) |
+| Deleted target, or dangled sentinel, on a marked bundle | the key the corrupt run recorded (its old key, or the minted key) |
+| An orphan no corrupt run recorded | the id verbatim when the column is `VARCHAR`, else `NULL` with `reference-unrenderable` |
 
-No row renders `NULL` for *undeclaredness*: a kind electing
-`presentation_id` is registry-claimed (gate), and a claimed kind's
-`presentation_id` is total non-NULL (the contract) — a `NULL` inside one is a
-corruption, which the uniqueness guard refuses loudly on the target kind's own
-table when that table is emitted (§ The elected-key uniqueness guard). An author who needs the
-separations keeps the default election; the pair `prop__<p>` + `<p>_key`
-under `record_id` election is the maximally-informative shape.
+A conformant emit reaches only the first two rows. A `NULL` key on the target kind is
+a corruption, which the uniqueness guard reports or refuses on the target kind's own
+table when that table is emitted (§ The elected-key uniqueness guard). The pair
+`prop__<p>` + `<p>_key` under the default `record_id` election is the
+maximally-informative shape: the raw id beside its index.
 
 ### Rendering: dimensional
 
@@ -338,18 +479,15 @@ kind registry-claimed (`check_surface_declared`, naming the edge). The explicit
 present — its column-presence condition is the registry-membership gate
 (statically earlier than any data read).
 
-Under a non-`record_id` resolved surface, the FK condition table:
-
-| Condition | FK column |
-|---|---|
-| Reference property absent, or path unresolvable | `NULL` (the pathfind posture) |
-| Resolved target of the dim's source kind | the target's elected-surface value |
-| `via: membership` member of a different kind | `NULL` (the kind-mismatch posture) |
-| Dangled sentinel (no such record) | `NULL` |
-
-The `NULL` conflates absent, dangled, and kind-mismatched — the same trade base
-accepts, with the same escapes: no election, or an explicit
-`target_key: record_id` (a dangling reference is visible as a verbatim id).
+Under a non-`record_id` resolved surface, a target that is a record of the
+destination kind renders its key in that surface; a target that is no record of it —
+a deleted or dangled target, or a later record at a drip window's horizon — renders
+the cell or the translated order, an orphan's recorded key, so a corrupted bundle's
+warehouse carries the corrupted bundle's dangling key. A target filtered out of the
+destination's population renders `NULL`. The full FK condition table, the cell site
+(`resolved_index`) and the drip-window closure are
+[`dimensional.md`](dimensional.md) § Foreign keys — the labeled-edge pathfind. An
+explicit `target_key: record_id` renders every unresolved reference as its id.
 
 **Dim-key agreement.** An FK's value is only useful if the destination dim is
 keyed on the same surface. When the destination dim's source kind
@@ -382,10 +520,28 @@ are:
 Elected values keep the streaming codec at every site — codec `VARCHAR`
 (`str`) or `null`, `record_index` digit-form, `presentation_id` its declared
 value's codec rendering — so no site emits a typed JSON number and streaming's
-byte-determinism needs no extra case. Streaming composes every identity
-relation at the **end-of-tape entry point** (a record's creation precedes its
-every event — the event-log argument), and the uniqueness guard runs per
-composed relation naming the kind and surface. The per-stream `identity`
+byte-determinism needs no extra case. A kind stream's message key and identity
+fields are the event's own records row's cells (`null` for a nulled key; each copy of
+a duplicated record its own); a membership stream keys by its owner through the
+identity index below.
+
+**The identity index.** `build_stream_identity(emit, resolution, notice_sink)`
+([`streaming/engine.py`](../../src/fabulexa_forge/exporters/streaming/engine.py))
+collects, statically from the resolved streams, every (kind, non-`record_id` surface)
+the streams render, runs the uniqueness guard on each in sorted order, and builds each
+pair's `record_id` → text index by the translated order at the tape's end: the
+record's least key at the **end-of-tape entry point** (a record's creation precedes
+its every event — the event-log argument), then the recorded orphan key, else the
+raw id. Every streamed field is an optional string, so a streamed column is a
+`VARCHAR` column for step 4: an id no step resolves streams verbatim, and streaming
+emits no `reference-unrenderable`. A record present in the index with a `NULL` least
+key streams `null` there, as the edge render renders `NULL` — streaming the raw id
+would leak `record_id` under a `presentation_id` election and hide the nulled key.
+The index is a pre-pass: the stream engine builds it right after resolving the
+streams and before the first event, so an unmarked bundle's `ElectedKeyDuplicate`
+comes before any event is released (the mixer raises at its seed); the playback
+head builds it at the first pull of any ask and keeps it, so a seek's two phases and
+later asks deliver one notice. The per-stream `identity`
 projection widens the gated set: every published surface, elected or not, runs
 the presentation-claim gate and the uniqueness guard (§ Identity
 publication). The canonical order and merge key
@@ -415,8 +571,9 @@ column, and source's event-log `item_id` over its sources' surfaces:
 A row whose kind column names a kind outside the declared targets (a corrupted cell)
 renders its id verbatim, untranslated, when the column is `VARCHAR` — the label
 render's identity fall-through applied to identity — and `NULL` when the column's
-plan-fixed type cannot hold it, its kind column still naming the undeclared kind; the
-render never errors on it. The no-target column is the same rule: every non-`NULL`
+plan-fixed type cannot hold it, its kind column still naming the undeclared kind,
+counted by `reference-unrenderable` (steps 4–5 of the translated order); the render
+never errors on it. The no-target column is the same rule: every non-`NULL`
 value names a kind outside the empty set. Cross-kind values carry no uniqueness claim;
 the kind column disambiguates. Streaming's membership `member__<f>` fields are codec
 `VARCHAR` like every streaming site, so the rule does not reach them.
@@ -488,7 +645,7 @@ edit, and own it.
 | `declare_keys` | On a DuckDB export with both features, the declared primary key follows the elected identity column; its table-wide uniqueness is guard-established in base, and in source — whose elected-key check reports by notice rather than refusing — the declared constraint itself is the enforcement point ([`declared-keys.md`](declared-keys.md) § Key resolution per output table). |
 | `slice_only` | Prior and independent: an omitted reference property omits its edge in every encoding, election included. |
 | Playback (tier 2) | Shaped playback compiles the same relations; a `slice_at: T` export and the base-shape compile over the tape truncated at `T` are column-for-column equal with election in the config — the end-of-tape entry points are structural, so truncation bounds them with no horizon computed. |
-| Corrupt→export composition | Election composes over a corrupted emit like any config. Two sharpenings: a corruption that leaves the carried `presentation_keys` block incoherent fails the strict accessor on election-bearing exports (the claim-consuming-path posture); a corruption that falsifies the elected key itself (e.g. `mutate_cells` on `presentation_id`) fails the uniqueness guard loudly wherever the mode guards that relation (§ The elected-key uniqueness guard). To surface such defects as data, export without election — the default. |
+| Corrupt→export composition | Election composes over a corrupted emit like any config. Three sharpenings: a corruption that leaves the carried `presentation_keys` block incoherent fails the strict accessor on election-bearing exports (the claim-consuming-path posture); a corruption that falsifies the elected key itself (e.g. `mutate_cells` on `presentation_id`) draws the `elected-key-duplicate` notice on the marked bundle `corrupt` writes, and every table shows each row's own key (§ The elected-key uniqueness guard); an orphaned reference renders the key the corrupter recorded for it (§ Rendering a reference: cell sites and translated sites). Which defect shows where in each mode is [`defect-visibility.md`](defect-visibility.md). |
 | `exclude` | An excluded target kind keeps its edge columns in every encoding (the base posture: the author who excluded the kind chose the dangling edge). The election gates still apply to the edge — exclusion changes emitted tables, not the reference graph. A `keys` entry naming an excluded kind is legal and composes the same way: the kind's own tables are not emitted, but edges into it render its elected surface (the records table is still in the emit — exclusion is an output choice, not an input one). |
 
 ## Invariants
@@ -497,8 +654,10 @@ edit, and own it.
    config); rendered values are a pure function of (emit, config, code) —
    identical across runs.
 2. **Faithful selection.** Every elected value traces verbatim to a base-layer
-   cell (`record_id`, `record_index`, `presentation_id`); forge mints,
-   formats, and renumbers nothing.
+   cell (`record_id`, `record_index`, `presentation_id`, an edge's `ref_index__`
+   cell) or, for an id a corrupt run orphaned, to the key that run recorded in the
+   sidecar's `forge_corruption` member; forge mints, formats, and renumbers
+   nothing.
 3. **One kind, one surface.** Each kind carries exactly one elected surface,
    so no output table's identity column — and no declared stream's message
    key — mixes surfaces; a dimensional identity column is a single
@@ -506,17 +665,27 @@ edit, and own it.
    varies per row, by member kind.
 4. **Edges agree with identities.** Within one export, a referencing column
    and its target table's identity column render the same surface per
-   kind, at the same horizon — a join between them succeeds or the
-   export failed loudly.
+   kind, at the same horizon, so a join between them succeeds wherever the
+   reference resolves. A reference that names no record renders a key that
+   joins no row — the orphan the corrupter declared — never a fabricated match.
 5. **Gates precede data.** Every election refusal except the uniqueness guard
    is static — load/plan time, sidecar-only, before any output exists. The
-   guard is the single data-touching check and it can only fail the export,
-   never mend it.
+   guard and the `reference-unrenderable` count are the data-touching checks;
+   they report or refuse, and never change a rendered value.
 6. **Absence composes to identity.** A config without a `keys` block (or
    without an entry for some kind) resolves the affected kinds to the
    default `record_id` rendering. The one carve-out is dimensional's explicit
    `target_key: presentation_id`, whose registry gating applies with or
    without a `keys` block (§ Rendering: dimensional).
+7. **One rendering rule.** Every reference value in every mode is a cell site or a
+   translated site rendered by § Rendering a reference: cell sites and translated
+   sites. Cell sites and translated sites render the same integer for the same
+   orphan, because every `ref_index__` cell naming an orphan equals its recorded
+   index ([`corrupters.md`](corrupters.md)).
+8. **A conformant emit renders as the translation.** There every reference
+   resolves (C17) and names no record created after its horizon, so each cell
+   equals its translation and steps 2–5 never fire: no orphan key, no
+   `reference-unrenderable`.
 
 ## Validation Rules
 
@@ -532,9 +701,15 @@ run inside `resolve_election`; the presentation-claim gate
 (`check_surface_declared`) also runs in dimensional's per-table validation for
 every FK's resolved surface and in streaming's identity-projection resolution
 for every published surface; dimensional additionally runs the dim-key
-agreement check (`check_dim_key_agreement` — § Rendering: dimensional). The
-render-time uniqueness guard (§ The elected-key uniqueness guard) is the single
-data-touching rule, raising `ElectedKeyDuplicate`.
+agreement check (`check_dim_key_agreement` — § Rendering: dimensional).
+
+Render-time, two data rules:
+
+| Rule | Bundle | Outcome |
+|---|---|---|
+| `ElectedKeyUnique` (§ The elected-key uniqueness guard) | unmarked | `ElectedKeyDuplicate` in base, dimensional and streaming; the `elected-key-duplicate` notice in source |
+| `ElectedKeyUnique` | marked | the `elected-key-duplicate` notice in every mode; the export proceeds |
+| A translated site reaches step 5 | any | the `reference-unrenderable` notice; the value is `NULL`, the export proceeds |
 
 ## Rationale
 
@@ -563,17 +738,48 @@ data-touching rule, raising `ElectedKeyDuplicate`.
   any horizon.
 - **The guard exists because the registry describes the emit as produced.** A
   downstream corruption may falsify a claim the static gates accepted;
-  emitting silently-broken joins would violate integrity preservation
-  (Principle #4). The guard refuses instead — and an author who wants defects
-  *surfaced as data* exports without election, the default.
+  emitting silently-broken joins from a bundle nothing declared broken would
+  violate integrity preservation (Principle #4), so base, dimensional and
+  streaming refuse an unmarked bundle. On a marked bundle the guard is a notice in
+  every mode: a refusal would export nothing in three modes, against the
+  corrupted-bundle posture (a corrupted bundle exports as well as it can), and the
+  bundle's `defects.json` already declares the break. A notice on every bundle would
+  reverse the deliberate refusal on bundles no corrupt run marked; an owner ruling
+  that base, dimensional and streaming should match source there would change the
+  call.
 - **`init` proposes `record_index`** because every emit carries it, it needs
   no registry claim, and it is one dense, creation-constant space per kind —
   no gate can reject it.
-- **The NULL conflation trade is accepted** (absent / dangled / kind-mismatched
-  all render `NULL` under a joined surface) because the escapes are cheap and
-  explicit: no election or `target_key: record_id` — and
-  the maximally-informative shape (`prop__<p>` + `<p>_key` under `record_id`)
-  is the default.
+- **At the tape's end a reference renders its own cells.** The `prop__<p>` id
+  under `record_id`, the `ref_index__<p>` cell under `record_index`. Translating
+  everywhere and falling back to the cell only when the translation misses would be
+  two rules for one site, and it would hide an edge whose two encodings disagree.
+  Never reading `ref_index__` is right only before the tape's end, where the cell is
+  wrong; at the tape's end it is the bundle's statement, and on a conformant emit it
+  equals the translation (C17). A contract change that dropped `ref_index__` would
+  change the call.
+- **The corrupter keeps a real orphan key for every id it orphans** (owner ruling).
+  The orphans on a marked bundle are forge's own, so the maker of a defect keeps and
+  declares its key: a deleted target's old `record_index` and a dangle's `-(n+1)` are
+  the integers the corrupter already leaves in `ref_index__` cells, so cell sites and
+  translated sites render one integer per orphan and export invents nothing. A `NULL`
+  plus a notice, widening the column to `VARCHAR`, and a bundle-wide lookup assembled
+  from other rows' cells all lost to it. A later record's own key (step 2) comes
+  before the recorded orphan: a point-in-time dangle is a real record, and its real
+  key is what an integer-keyed source would hold. A corrupter that orphaned ids
+  without recording them would change the call — as a defect of that corrupter, not
+  of the export.
+- **No notice for a rendered unresolved reference; `reference-unrenderable` only at
+  step 5.** A notice per unresolved column would repeat what the data already shows,
+  and a count on stderr is the answer key. Dropping the notice would let a `NULL`
+  lose a value the bundle has without the author hearing it — two of its four cases
+  arise from `corrupt` itself (a nulled member kind, an unmintable presentation
+  type). None of the four cases occurring on any published world, with hand-edited
+  bundles out of scope, would make the notice dead code to delete.
+- **The escapes for an unrenderable reference are explicit.** An author who wants
+  every unresolved reference as its id elects `record_id` (or sets
+  `target_key: record_id`); the pair `prop__<p>` + `<p>_key` under the default
+  `record_id` election is the maximally-informative shape.
 
 ## Boundaries
 
@@ -607,27 +813,35 @@ data-touching rule, raising `ElectedKeyDuplicate`.
   `origin_number` — published verbatim from the row, so tier 1 sources every
   surface without composing an election relation; a caller wanting elected
   rendering uses tier 2, which inherits the modes'.
-- **No new notice codes.** Election's failure modes are errors, not
-  degradations; `rename`, `exclude`, `slice_only`, anchor resolution, and the
-  notice channel compose with their own semantics.
+- **Two notice codes, both data-level.** Every static gate's failure is an
+  error; the only notices election emits are the uniqueness guard's
+  `elected-key-duplicate` and the rendering's `reference-unrenderable`. `rename`,
+  `exclude`, `slice_only`, anchor resolution, and the notice channel compose with
+  their own semantics.
 - **Corrupters carry no election surface.** No corrupter reads the `keys`
   block and the `defects.json` vocabulary names no election concept; a
   corrupted emit flows through an election-bearing export under the gates and
-  guard above.
+  guard above. The orphan keys a corrupt run records name each orphan's
+  `record_index` and `presentation_id` whatever the export elects; the rendering
+  reads the one its site's surface needs.
+- **Tier 1 translates nothing.** Playback tier 1 publishes raw ids; only tier-2
+  shapes, which compile their mode's export, render references by this rule.
 
 ## Related
 
 | Document | Why |
 |---|---|
 | [`reader.md`](reader.md) | The strict `presentation_keys` accessor every claim gate composes |
-| [`derivations.md`](derivations.md) | The record-index and presentation-key join relations elected values resolve through |
+| [`derivations.md`](derivations.md) | The record-index and presentation-key join relations elected values resolve through; the truncated presenter, which composes the same translated order for its `ref_index__` |
 | [`source.md`](source.md) · [`base.md`](base.md) | The kind-targeted modes — identity columns rendered from the election, per-declared-table / per-kind-table render surfaces; source's event-log `item_id` edge render |
 | [`streaming.md`](streaming.md) | The fourth consuming mode — the elected surface as the message key, the per-stream `identity` projection and its gate widening, the after-image render sites |
 | [`dimensional.md`](dimensional.md) | The FK pathfind the resolved surface rides; author-declared keys, `target_key`, `init` stubs |
 | [`declared-keys.md`](declared-keys.md) | The declared primary key follows the elected identity column |
 | [`incremental.md`](incremental.md) | The window driver; elected values are creation-constant merge keys |
 | [`playback.md`](playback.md) | Tier-2 shaped compile over the same relations; truncated-tape equivalence |
-| [`corrupters.md`](corrupters.md) | The compositions the guard defends against — falsified claims, duplicated-and-mutated identity |
+| [`corrupters.md`](corrupters.md) | The compositions the guard defends against — falsified claims, duplicated-and-mutated identity — and the orphan keys a corrupt run records for the translated order's step 3 |
+| [`defect-visibility.md`](defect-visibility.md) | The cross-mode promise this rendering serves: where each declared defect shows in each mode |
+| [`notices.md`](notices.md) | The `elected-key-duplicate` and `reference-unrenderable` codes |
 | [`../../contract/base-format.md`](../../contract/base-format.md) | `record_id` / `record_index` / `presentation_id` and the `presentation_keys` claims |
 | [`config/models.py`](../../src/fabulexa_forge/config/models.py) | The `keys` / `target_key` grammar these semantics bind |
 | [`../CAPABILITIES.md`](../CAPABILITIES.md) | Feature inventory and status |
