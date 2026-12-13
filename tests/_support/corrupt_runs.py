@@ -161,6 +161,7 @@ def dangle_waiter(member_kind: str) -> dict[str, object]:
 
 
 SPANNING_TIE_BUNDLES: dict[str, tuple[dict[str, object], ...]] = {
+    "collide_k01": (collide_history("customer", "k01", "state__loyalty", "gold"),),
     "collide_o01": (collide_history("order", "o01", "state__fulfilment", "delivered"),),
     "duplicate_o02": (
         duplicate_history_row("order", "o02", "state__fulfilment", "dispatched"),
@@ -172,7 +173,8 @@ SPANNING_TIE_BUNDLES: dict[str, tuple[dict[str, object], ...]] = {
     ),
 }
 """The spanning fixture's same-instant tie bundles, by name -> the corrupt
-operations run over it. The orders are `o01` (`placed@5, dispatched@30,
+operations run over it. `collide_k01` moves customer k01's `state__loyalty`
+`gold` onto its predecessor tick 0 (`member@0, gold@0`). The orders are `o01` (`placed@5, dispatched@30,
 delivered@60`), `o02` (`placed@25, dispatched@30`) and `o03` (`NULL@20,
 placed@50`; `run__fulfilment` `0@20, 1@50`): `collide_o01` moves o01's
 `delivered` onto 30 (two sub-events at 30); `duplicate_o02` writes o02's

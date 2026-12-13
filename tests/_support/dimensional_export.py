@@ -155,7 +155,7 @@ def dimensional_config(
 
 
 #: The spanning order's `customer` reference as a fk into `dim_customer`.
-_ORDER_CUSTOMER_FK = {
+ORDER_CUSTOMER_FK = {
     "to": "dim_customer",
     "via": "reference",
     "path": ["prop__customer"],
@@ -172,6 +172,6 @@ def order_customer_config(
         {"customer": surface},
         [
             records_dim("dim_customer", "customer", surface, customer_filter),
-            records_fact("fact_order", "order", {"customer_key": _ORDER_CUSTOMER_FK}),
+            records_fact("fact_order", "order", {"customer_key": ORDER_CUSTOMER_FK}),
         ],
     )

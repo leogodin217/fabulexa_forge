@@ -60,7 +60,7 @@ phases:
           - "tests/exporters/source/test_renders.py"
           - "tests/corrupters/operations/test_mispoint_reference.py"
   3:
-    status: pending
+    status: complete
     name: "Versions in dimensional"
     demo: "docs/sprints/defects-visible-4/demos/phase_3_zero_length_versions.py"
     steps:

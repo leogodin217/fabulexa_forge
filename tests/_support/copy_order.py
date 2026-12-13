@@ -20,7 +20,7 @@ from recipes._recipe_fixture import build_recipe_emit
 from _support.corrupt_runs import copy_record, run_corrupt
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Mapping
+    from collections.abc import Callable, Mapping, Sequence
     from pathlib import Path
 
     import pytest
@@ -82,15 +82,14 @@ def physical_rows(bundle: Path, table: str) -> list[tuple[object, ...]]:
         return conn.execute(f'SELECT * FROM "{table}" ORDER BY rowid').fetchall()
 
 
-def write_reversed_twin(bundle: Path, twin: Path) -> Path:
+def write_reversed_twin(bundle: Path, twin: Path, tables: Sequence[str]) -> Path:
     """Copy `bundle` to `twin` (must not exist) and rewrite each of its
-    `records__*` tables with its rows in reverse physical order.
+    `tables` with its rows in reverse physical order.
 
     Returns:
         `twin`.
     """
     shutil.copytree(bundle, twin)
-    tables = records_tables(twin)
     with duckdb.connect(str(twin / "run.duckdb")) as conn:
         conn.execute("SET threads = 1")
         for table in tables:
@@ -123,7 +122,9 @@ def write_copy_order_bundles(root: Path) -> dict[str, Path]:
     for name, operations in COPY_BUNDLES.items():
         bundles[name] = run_corrupt(clean, operations, root / name, _SEED)
         twin = root / reversed_name(name)
-        bundles[reversed_name(name)] = write_reversed_twin(bundles[name], twin)
+        bundles[reversed_name(name)] = write_reversed_twin(
+            bundles[name], twin, records_tables(bundles[name])
+        )
     return bundles
 
 
