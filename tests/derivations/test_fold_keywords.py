@@ -44,6 +44,7 @@ from fabulexa_forge.derivations.membership_state_at import (
     build_membership_state_at_sql,
 )
 from fabulexa_forge.derivations.row_state_events import (
+    ROW_ORDINAL_COLUMN,
     fold_row_column_names,
     resolve_stream_columns,
 )
@@ -423,7 +424,8 @@ def test_copy_ranked_fold_carries_and_ranks_identity(spanning: dict[str, Path]) 
             emit.sidecar, CUSTOMER, CUSTOMER_PROPERTIES, RECORD_IDENTITY_COLUMNS
         )
     names, ranks = k01_identity_ranks(spanning["conflicting"], RECORD_IDENTITY_COLUMNS)
-    assert names == [*expected, COPY_RANK_COLUMN]
+    # The copy-ranked relation keeps row_ordinal for the heads' copy tail.
+    assert names == [*expected, ROW_ORDINAL_COLUMN, COPY_RANK_COLUMN]
     assert ranks == {("0", "listed", None, 1), ("7", "listed", None, 2)}
 
 

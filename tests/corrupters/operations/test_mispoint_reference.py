@@ -1,9 +1,12 @@
 """Tests for the `mispoint_reference` corrupter handler (unconstrained mode,
-Phase 1, plus the `created_after_reference` constraint, Phase 2)."""
+Phase 1, plus the `created_after_reference` constraint, Phase 2), and the
+constraint's selection on the spanning fixture end to end (sprint decision
+12: `records__order` has no eligible target; three tables have one each)."""
 
 from __future__ import annotations
 
 import functools
+import json
 import random
 import tempfile
 from collections.abc import Sequence
@@ -11,6 +14,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
+from _support.corrupt_runs import run_corrupt, spanning_dir
 from _support.emit_rows import member_columns
 from _support.sidecar_builder import (
     EngineKindDecl,
@@ -44,6 +48,7 @@ from fabulexa_forge.corrupters.operations.mispoint_reference import (
 )
 from fabulexa_forge.corrupters.state import CorruptState
 from fabulexa_forge.errors import CorruptError
+from fabulexa_forge.reader.emit import open_emit
 
 from .._helpers import CallOrderRandom, declared_sidecar, working_table
 
@@ -1287,3 +1292,128 @@ def test_rerun_with_mixed_constrained_and_unconstrained_operations_is_identical(
     state_b, defects_b = _run()
     assert defects_a == defects_b
     assert state_a.tables[_MEMBERSHIP].data.equals(state_b.tables[_MEMBERSHIP].data)
+
+
+# ---------------------------------------------------------------------------
+# `created_after_reference` on the spanning fixture (sprint decision 12)
+# ---------------------------------------------------------------------------
+
+_SPANNING_REFERENCES: dict[str, list[str]] = {
+    "records__order": ["prop__customer", "prop__courier"],
+    "records__courier": ["prop__capacity__queue"],
+    "records__engine__queue": ["prop__courier"],
+    "membership__engine__queue__waiters": ["member__waiter__id"],
+}
+"""Each spanning table's reference columns, each mis-pointed at rate 1 under
+`created_after_reference`."""
+
+_ELIGIBLE: dict[str, tuple[str, tuple[tuple[str, str], ...], str, str]] = {
+    "records__courier": (
+        "prop__capacity__queue",
+        (("fork_path", "trunk"), ("record_id", "r01")),
+        "q01",
+        "q02",
+    ),
+    "records__engine__queue": (
+        "prop__courier",
+        (("fork_path", "trunk"), ("record_id", "q01")),
+        "r01",
+        "r02",
+    ),
+    "membership__engine__queue__waiters": (
+        "member__waiter__id",
+        (("fork_path", "trunk"), ("record_id", "q02"), ("join_index", "0")),
+        "o03",
+        "o02",
+    ),
+}
+"""Per table with one eligible cell: (column, the row's defect keys, the
+clean id, the one donor created after its write anchor). r01's queue is
+written at 0 (q02 created at 10); q01's courier last mutates at 0 (r02
+created at 10); o03 joins q02's waiters at 20 (o02 created at 25)."""
+
+_SPANNING_SEEDS = (1, 2, 3)
+
+
+@pytest.fixture(scope="module")
+def constrained_spanning(tmp_path_factory: pytest.TempPathFactory) -> dict[int, Path]:
+    """Seed -> the spanning fixture with every `_SPANNING_REFERENCES` table
+    mis-pointed under `created_after_reference` (one operation per table)."""
+    root = tmp_path_factory.mktemp("constrained_spanning")
+    clean = spanning_dir(root / "clean")
+    operations = [
+        {
+            "kind": "mispoint_reference",
+            "target": {"table": table, "columns": columns},
+            "amount": {"rate": 1.0},
+            "constraint": "created_after_reference",
+        }
+        for table, columns in _SPANNING_REFERENCES.items()
+    ]
+    return {
+        seed: run_corrupt(clean, operations, root / f"seed{seed}", seed)
+        for seed in _SPANNING_SEEDS
+    }
+
+
+def _defect_sites(
+    bundle: Path, table: str
+) -> list[tuple[str, str, tuple[tuple[str, str], ...]]]:
+    """`table`'s defects in `bundle`'s defects.json: (class, column, row
+    keys) each, manifest order."""
+    manifest = json.loads((bundle / "defects.json").read_text(encoding="utf-8"))
+    return [
+        (
+            defect["class"],
+            defect["location"]["column"],
+            tuple((key, value) for key, value in defect["location"]["row"]["keys"]),
+        )
+        for defect in manifest["defects"]
+        if defect["location"]["table"] == table
+    ]
+
+
+def _cell(
+    bundle: Path, table: str, column: str, keys: tuple[tuple[str, str], ...]
+) -> object:
+    """The one `column` cell of `table` in `bundle` at the row `keys` name
+    (each compared as text)."""
+    where = " AND ".join(f'CAST("{key}" AS VARCHAR) = ?' for key, _ in keys)
+    with open_emit(bundle) as emit:
+        ((cell,),) = emit.query(
+            f'SELECT "{column}" FROM "{table}" WHERE {where}',
+            tuple(value for _, value in keys),
+        )
+    return cell
+
+
+@pytest.mark.parametrize("seed", _SPANNING_SEEDS)
+def test_constrained_spanning_order_references_select_nothing(
+    seed: int, constrained_spanning: dict[int, Path]
+) -> None:
+    """Every customer and courier is created at 15 or earlier, before each
+    order's write anchor (its last mutation, 30-60): no `records__order`
+    reference cell has an eligible donor, so none is mis-pointed.
+
+    Mutant: the write anchor read as the row's `created_sim_time`
+    (`resolve_reference_write_anchor`) -- o01 (created 5) gains k02 / r02
+    and `records__order` draws defects."""
+    assert _defect_sites(constrained_spanning[seed], "records__order") == []
+
+
+@pytest.mark.parametrize("table", list(_ELIGIBLE))
+@pytest.mark.parametrize("seed", _SPANNING_SEEDS)
+def test_constrained_spanning_mispoints_each_eligible_cell_once(
+    seed: int, table: str, constrained_spanning: dict[int, Path]
+) -> None:
+    """Each of the three tables with one eligible cell draws exactly one
+    `point_in_time_dangling_reference` there, rewriting it to the one donor
+    created after its write anchor."""
+    column, keys, clean_id, donor = _ELIGIBLE[table]
+    bundle = constrained_spanning[seed]
+
+    assert _defect_sites(bundle, table) == [
+        ("point_in_time_dangling_reference", column, keys)
+    ]
+    assert _cell(bundle.parent / "clean", table, column, keys) == clean_id
+    assert _cell(bundle, table, column, keys) == donor

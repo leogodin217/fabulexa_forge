@@ -45,10 +45,48 @@ Phase-end compare (match / wall vs a0af07f / peak): run on the P1 working tree (
 
 ## Phase 2: Event outputs: source log, streaming, tier-1 playback
 
-| Claim part | Deciding test | Mutant | Failing assertion |
-|---|---|---|---|
+### Ties (author step 1)
 
-Phase-end compare (match / wall vs a0af07f / peak):
+Mutant protocol: edit the src file, run the deciding test under `timeout 300`, restore from a saved copy, `cmp` exit 0 (every row below: RESTORE cmp exit 0). Runner: /tmp/claude-1000/s/101672418057/scratchpad/mut.py.
+
+Adversarial order: on the spanning fixture every stage hands sub-events on already in tie order, so the order mutants survive a plain result test. The tie-order tests are parametrized `[as_built, ties_reversed]`; `ties_reversed` patches the consumer's `build_row_state_events_sql` with `tests/_support/fold_order.py::ties_reversed_fold` (and, in the source log, each records arm with `reversed_arm`), so only an order that names `tie_ordinal` survives.
+
+| Claim part | Deciding test (file:line of def) | Mutant (what, where) | Failing assertion |
+|---|---|---|---|
+| Claim 12 source: LAG pairs sub-events in tie order | tests/exporters/source/test_same_instant_ties.py:165 `test_collide_renders_two_updates_in_tie_order[ties_reversed]` | `_build_records_arm_sql` LAG `ORDER BY event_sim_time, event_class` without `tie_ordinal` (src/fabulexa_forge/exporters/source/events.py) | `At index 0 diff: {'state__fulfilment': ['delivered', 'dispatched']} != {'state__fulfilment': ['placed', 'dispatched']}` |
+| Claim 12 source: id key numbers sub-events in tie order | same test `[ties_reversed]` | `_order_fields` = row ordinal only (no `\|\| _ordinal_sort_text(tie_ordinal)`), events.py records arm | `At index 0 diff: {'state__fulfilment': ['dispatched', 'delivered']} != {'state__fulfilment': ['placed', 'dispatched']}` |
+| Claim 13 source: empty update renders `{}` with its own id | tests/exporters/source/test_same_instant_ties.py:180 `test_duplicate_renders_an_empty_update_with_its_own_id` | `WHERE NOT (_event = 'update' AND _changes = '{}')` restored on the records arm's return | `Right contains one more item: {}` |
+| Source drip: windowed log = one-shot, ids included | tests/exporters/source/test_same_instant_ties.py:204 `test_drip_log_equals_the_one_shot_log[ties_reversed]` | window log ordered without `tie_ordinal` — the shared `_build_numbered_log_sql` id key (same edit as the id-key row; the drip and one-shot share the builder, so both mis-number alike and `drip == one_shot` holds; the tie-order assertion on the drip kills it) | `At index 0 diff: {'state__fulfilment': ['dispatched', 'delivered']} != {'state__fulfilment': ['placed', 'dispatched']}` |
+| Claim 12 streaming: stream order ends in tie_ordinal | tests/exporters/streaming/test_same_instant_ties.py:155 `test_collide_streams_two_updates_in_tie_order[ties_reversed]` | `_stream_order_by_sql` "tie" branch appends nothing (src/fabulexa_forge/exporters/streaming/engine.py) | `assert ['delivered', 'dispatched'] == ['dispatched', 'delivered']` |
+| Claim 12 streaming: no ordinal reaches an after-image | tests/exporters/streaming/test_same_instant_ties.py:199 `test_no_raw_after_image_carries_an_ordinal` | `_FOLD_AFTER_IMAGE_START = 4` (engine.py) | `Extra items in the left set: 'tie_ordinal'` |
+| (equivalent at the published surface) | tests/exporters/streaming/test_same_instant_ties.py:169 `test_no_line_or_schema_carries_an_ordinal[jsonl/debezium]` | `_FOLD_AFTER_IMAGE_START = 4` | survives (2 passed): EQUIVALENT at every JSONL line and Debezium schema — `_apply_output_columns` re-keys the raw after-image to the resolved output entries only, so the leaked raw `tie_ordinal` entry is dropped before publishing. Killed by `test_no_raw_after_image_carries_an_ordinal` (row above), which spies the raw after-image before re-keying. |
+| Claim 14 streaming: copies contiguous | tests/exporters/streaming/test_same_instant_ties.py:249 `test_copies_stream_contiguously` | copy tail `(copy_rank, tie_ordinal)` without `row_ordinal` (engine.py `_stream_order_by_sql`) | `At index 1 diff: 'dispatched' != 'delivered'` |
+| Claim 12 tier 1: order ends in tie_ordinal; last after-image = snapshot(30) | tests/playback/test_same_instant_ties.py:107 `test_collide_plays_two_updates_agreeing_with_the_snapshot[ties_reversed]` | `_RECORD_ORDER = (*_ATOM_ORDER_PREFIX,)` (src/fabulexa_forge/playback/events.py) | `assert ['delivered', 'dispatched'] == ['dispatched', 'delivered']` |
+| Claim 14 tier 1: copies contiguous | tests/playback/test_same_instant_ties.py:143 `test_copies_play_contiguously` | `_COPY_RANKED_ORDER` without `row_ordinal` (playback/events.py) | `At index 1 diff: 'dispatched' != 'delivered'` |
+| Seek and bounded heads: same seq as the whole play | tests/playback/test_same_instant_ties.py:153 `test_bounded_heads_keep_the_whole_play_seq[copy_then_collide_o01]` | count fold given the projection (`frozenset()`) as change scope (playback/events.py `_record_atom_read` `count_fold`) | `AssertionError: 31 … PlaybackEvent(seq=5, … o03 …) != PlaybackEvent(seq=10, … o03 …)` |
+| Copy-ranked relation ends `row_ordinal, copy_rank` | tests/derivations/test_fold_keywords.py:419 `test_copy_ranked_fold_carries_and_ranks_identity` | `SELECT "_fold".* EXCLUDE ("row_ordinal"), "_rank"."copy_rank"` restored (src/fabulexa_forge/derivations/row_state_events.py) | `At index 11 diff: 'copy_rank' != 'row_ordinal'` |
+
+Streaming seek / bounded head (tests/exporters/streaming/test_same_instant_ties.py:270 `test_bounded_heads_and_seek_keep_the_whole_play_seq`) has no count fold to mutate: the streaming engine stamps `seq` by reading from the tape's start and skipping rows before `start`. The named count-fold mutant lives in tier 1 and is killed by the tier-1 bounded-head row above.
+
+Flipped pinned tests (orchestrator ruling 1), each with its one-line reason comment:
+- tests/exporters/base/test_renders.py:289 `test_ordered_by_created_sim_time_record_id_over_raw_ns` — raw key then every output column ASC NULLS FIRST (spec sprint decision 8).
+- tests/exporters/source/test_events_render.py:617 `TestEventLogId::test_empty_update_takes_its_own_id_density_holds` (renamed from `test_suppressed_update_consumes_no_id_density_holds`; the old name asserted the removed suppression) — doc Decision 13 / spec decision 7.
+- tests/exporters/streaming/test_bounded_engine.py:596 `test_conditional_copy_order_equals_unconditional_copy_order[recipe, staff_repeat]` — order ends (copy_rank, row_ordinal, tie_ordinal) (spec decision 4).
+- tests/derivations/test_fold_keywords.py:419 — columns end row_ordinal, copy_rank.
+
+### Scheduled vault items (author step 2)
+
+| Item | Deciding test (file:line of `def`) | Mutant | Failing assertion (under mutant) | Restore |
+|---|---|---|---|---|
+| Copy order, source (decision 8) | tests/exporters/source/test_corrupted_bundle.py:515 `test_copies_export_identically_whatever_the_physical_order[typo]` | `_sql.py` `records_render_order_by_sql` returns ` ORDER BY {created_sim_time}, {record_id}` alone | `assert {'team.csv'} == set()` (`[exact]` passes: its copies are byte-equal) | `cp` saved copy; `cmp` exit 0 |
+| Copy order, base (decision 8) | tests/exporters/base/test_duplicate_rows.py:195 `test_copies_export_identically_whatever_the_physical_order[typo]` | same mutant, same run | `assert {'team.csv'} == set()` | same run's restore; `cmp` exit 0 |
+| created_after_reference (decision 12) | tests/corrupters/operations/test_mispoint_reference.py:1391 `test_constrained_spanning_order_references_select_nothing[1,2,3]` (positive half: :1406 `test_constrained_spanning_mispoints_each_eligible_cell_once`, 9 cases) | `mispoint_reference.py` `resolve_reference_write_anchor` records branch returns `_row_sim_time(row, "created_sim_time")` (and `created_sim_time` added to `_LIFECYCLE_COLUMNS` so the row carries it) | `assert [('point_in_time_dangling_reference', ..., ('record_id', 'o01'))] == []`, all three seeds | `cp` saved copy; `cmp` exit 0 |
+| source/renders.py junction where-no-row | tests/exporters/source/test_renders.py:366 `test_junction_where_matching_no_row_has_no_unrenderable_site` | `renders.py` `build_junction_unrenderable_sites`: `if table.where_matches_no_row: return ()` deleted | `assert (UnrenderableSite(table='holders', column='holder_id', ...),) == ()` | `cp` saved copy; `cmp` exit 0 |
+
+Non-vacuity of the reversed twin: tests/_support/test_copy_order.py `test_twin_reverses_every_records_table` (every records__* table's physical rows are the bundle's reversed; records__team holds two t001 rows).
+Mutants: 3 run, 3 killed, 0 equivalent. No src change.
+
+Phase-end compare (match / wall vs a0af07f / peak): run on the P2 working tree (header reads @45224ad: the compare ran before the phase commit), 2026-12-13 01:27, THP `always [madvise] never`. 22/22 `match`, exit 0. Wall: every run within +7.7% of a0af07f (largest retail/stream 2.08 -> 2.24 s). Peak: max 1.30 GiB (nhs/source). One run in the 20-50% band: security-logs/base 0.75 -> 1.07 GiB (+43%); two more runs under `gate --exclusive` gave 0.94 and 0.97, median of three 0.97 GiB (+29%), against 0.74-0.82 GiB over seven earlier runs on four trees; wall flat (13.4-13.8 s). Named, not fixed (under the 50% bound): the likely cause is the base records render's total ORDER BY (sprint decision 8); reported to control as a new finding. Gate: `gate make check` exit 0, 9616 passed / 14 skipped, 31.3 min.
 
 ## Phase 3: Versions in dimensional
 

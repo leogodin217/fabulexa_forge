@@ -821,7 +821,7 @@ def build_copy_ranked_row_state_events_sql(
     change_scope: frozenset[str],
     record_identity: tuple[str, ...],
 ) -> str:
-    """The row-state-events fold with each row's copy rank appended.
+    """The row-state-events fold with each row's row_ordinal and copy rank.
 
     The fold (build_row_state_events_sql, ordered=False, with_row_ordinal=True,
     carrying `record_identity`) joined on (record_id, ROW_ORDINAL_COLUMN) to
@@ -831,6 +831,13 @@ def build_copy_ranked_row_state_events_sql(
     published after-image tail would. The single definition every head
     that orders a repeated record_id's copies by COPY_RANK_COLUMN reads; each
     states its own order at its own outermost SELECT.
+
+    Heads order a repeated record_id's events by (copy_rank, row_ordinal,
+    tie_ordinal) after (event_sim_time, event_class, record_id), so each copy plays
+    all its sub-events before the next copy and copies keep their copy_rank order;
+    copies equal on copy_rank publish equal after-images at every sub-event, so
+    row_ordinal only makes them contiguous. Each head projects row_ordinal,
+    copy_rank and tie_ordinal out before publishing.
 
     Args:
         sidecar: The emit's sidecar.
@@ -845,7 +852,8 @@ def build_copy_ranked_row_state_events_sql(
 
     Returns:
         A SELECT of fold_row_column_names(sidecar, kind, properties,
-        record_identity)'s columns, then COPY_RANK_COLUMN; unordered.
+        record_identity)'s columns, then ROW_ORDINAL_COLUMN, then
+        COPY_RANK_COLUMN; unordered.
 
     Raises:
         TableNotFoundError: records__<kind> is not in the sidecar.
@@ -865,8 +873,7 @@ def build_copy_ranked_row_state_events_sql(
         sidecar, fork_path, kind, properties, record_identity
     )
     return (
-        f'SELECT "_fold".* EXCLUDE ("{ROW_ORDINAL_COLUMN}"),'
-        f' "_rank"."{COPY_RANK_COLUMN}"'
+        f'SELECT "_fold".*, "_rank"."{COPY_RANK_COLUMN}"'
         f' FROM ({fold}) AS "_fold"'
         f' JOIN ({copy_rank}) AS "_rank"'
         ' ON "_rank"."record_id" = "_fold"."record_id"'

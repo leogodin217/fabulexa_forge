@@ -68,6 +68,7 @@ from fabulexa_forge.derivations.row_state_events import (
     COPY_RANK_COLUMN,
     ROW_ORDINAL_COLUMN,
     ROW_STATE_EVENT_COLUMNS,
+    TIE_ORDINAL_COLUMN,
     build_copy_rank_sql,
     build_copy_ranked_row_state_events_sql,
     build_record_id_repeat_sql,
@@ -180,8 +181,9 @@ _MEMBERSHIP_ORDER_KEY = (*_STREAM_ORDER_KEY, _IDX_JOIN_INDEX)
 _SNAPSHOT_ORDER_KEY = (_IDX_RECORD_ID,)
 
 #: What follows a fold query's order key: each after-image column as VARCHAR
-#: NULLS FIRST, the copy-ranked fold's copy_rank, or nothing.
-_OrderTail = Literal["after_image", "copy_rank"] | None
+#: NULLS FIRST; a record fold's tie_ordinal; the copy-ranked fold's
+#: (copy_rank, row_ordinal, tie_ordinal); or nothing.
+_OrderTail = Literal["after_image", "tie", "copy_rank"] | None
 
 _BATCH_ROWS = 8192
 """Rows per batch for every engine read through Emit.query_batches. An internal
@@ -1689,16 +1691,20 @@ def _stream_order_by_sql(
 
     The fold columns at `key_indices`, then the tail: under "after_image",
     each after-image column not already in the key, in fold column order,
-    compared as VARCHAR, NULLS FIRST (Decisions 5, 8); under "copy_rank", the
-    copy-ranked fold's
-    COPY_RANK_COLUMN (`build_copy_ranked_row_state_events_sql`), which orders a repeated
-    record_id's copies exactly as the after-image tail would. The live
-    phase's key is `_STREAM_ORDER_KEY` (`_MEMBERSHIP_ORDER_KEY` for a
-    membership stream), the seek snapshot's `_SNAPSHOT_ORDER_KEY`. Only a
-    records table that repeats a record_id gives a kind query a tail
-    (streaming.md § Bounded reading) — copy_rank live, the after-image tail
-    in the snapshot; a membership stream always takes the after-image tail —
-    its fold's own key, join_index (as BIGINT) before the field tail.
+    compared as VARCHAR, NULLS FIRST (Decisions 5, 8); under "tie", the record
+    fold's TIE_ORDINAL_COLUMN, which plays an instant's sub-events in tie
+    order; under "copy_rank", the copy-ranked fold's
+    (COPY_RANK_COLUMN, ROW_ORDINAL_COLUMN, TIE_ORDINAL_COLUMN)
+    (`build_copy_ranked_row_state_events_sql`): copies in the order the
+    after-image tail would give them, each copy's sub-events contiguous. The
+    live phase's key is `_STREAM_ORDER_KEY` (`_MEMBERSHIP_ORDER_KEY` for a
+    membership stream), the seek snapshot's `_SNAPSHOT_ORDER_KEY`. A kind
+    stream's live query always takes a tail ending in tie_ordinal — copy_rank
+    when its records table repeats a record_id (streaming.md § Bounded
+    reading), else tie; a snapshot takes the after-image tail only over a
+    repeating records table; a membership stream always takes the after-image
+    tail — its fold's own key, join_index (as BIGINT) before the field tail.
+    Neither ordinal is in the select list, so neither reaches an after-image.
 
     Args:
         col_names: The fold row's column names, in emission order.
@@ -1716,8 +1722,13 @@ def _stream_order_by_sql(
             for i in range(_ORDER_TAIL_START, len(col_names))
             if i not in key_indices
         )
+    elif tail == "tie":
+        terms.append(f'"{_STREAM_FOLD_ALIAS}"."{TIE_ORDINAL_COLUMN}"')
     elif tail == "copy_rank":
-        terms.append(f'"{_STREAM_FOLD_ALIAS}"."{COPY_RANK_COLUMN}"')
+        terms.extend(
+            f'"{_STREAM_FOLD_ALIAS}"."{name}"'
+            for name in (COPY_RANK_COLUMN, ROW_ORDINAL_COLUMN, TIE_ORDINAL_COLUMN)
+        )
     return ", ".join(terms)
 
 
@@ -2185,9 +2196,9 @@ def _kind_stream_fold(
 ) -> "tuple[_StreamFold, _OrderTail]":
     """One kind stream's fold as its live query reads it, with its order tail.
 
-    The stream's fold (`_build_stream_fold`), read through the copy-ranked
-    fold (`build_copy_ranked_row_state_events_sql`, tail copy_rank) only
-    when the one-row repeat check (`build_record_id_repeat_sql`, through
+    The stream's fold (`_build_stream_fold`, tail tie), read through the
+    copy-ranked fold (`build_copy_ranked_row_state_events_sql`, tail
+    copy_rank) only when the one-row repeat check (`build_record_id_repeat_sql`, through
     Emit.query) is positive. The rank reads exactly what the stream's
     after-image renders off a records row — presentation_id when minted,
     record_index when published (`_carried_identity`), then the projected
@@ -2203,7 +2214,7 @@ def _kind_stream_fold(
         resolution: The pair's own eager-pass result.
 
     Returns:
-        The fold and its order tail (None or "copy_rank").
+        The fold and its order tail ("tie" or "copy_rank").
     """
     sidecar = emit.sidecar
     fork_path = resolution.fork_path
@@ -2215,9 +2226,9 @@ def _kind_stream_fold(
     repeat = emit.query(build_record_id_repeat_sql(fork_path, kind), ())
     if cast(int, repeat[0][0]) == 0:
         if not surfaces:
-            return fold, None
+            return fold, "tie"
         cells_sql = _records_cells_sql(fork_path, kind, surfaces)
-        return _with_identity_cells(fold, cells_sql, ("record_id",), surfaces), None
+        return _with_identity_cells(fold, cells_sql, ("record_id",), surfaces), "tie"
     record_identity = _carried_identity(published)
     fold = replace(
         fold,
@@ -2261,9 +2272,10 @@ def _iter_kind_streams_inner(
     `properties` remains the fold's projection) and projection = the
     stream's declared properties, composed by `_compose_stream_query`: its
     render elections, its `where` as a semi-join (§ Row selection), and its
-    order key, then copy_rank over the copy-ranked fold
-    (`build_copy_ranked_row_state_events_sql`) only when the one-row repeat check
-    (`build_record_id_repeat_sql`, through Emit.query) is positive
+    order key, then tie_ordinal — after copy_rank and row_ordinal over the
+    copy-ranked fold (`build_copy_ranked_row_state_events_sql`) only when the
+    one-row repeat check (`build_record_id_repeat_sql`, through Emit.query) is
+    positive
     (`_kind_stream_fold`). The message key and every published identity
     surface render the event row's own records-row identity cell (NULL when
     the cell is NULL; `_cell_identity_values`); every reference entry renders

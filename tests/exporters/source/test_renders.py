@@ -21,7 +21,9 @@ from typing import TYPE_CHECKING, Iterator
 
 import duckdb
 import pytest
+from _support.corrupt_runs import run_corrupt, spanning_dir
 from _support.notices import discard_notice_sink
+from _support.source_export import export_source_tables
 
 from fabulexa_forge.anchor import render_anchor_temporal_expr, resolve_effective_anchor
 from fabulexa_forge.config.models import (
@@ -40,6 +42,7 @@ from fabulexa_forge.exporters.source.plan import (
 )
 from fabulexa_forge.exporters.source.renders import (
     build_junction_render_sql,
+    build_junction_unrenderable_sites,
     build_state_render_sql,
 )
 from fabulexa_forge.reader.emit import open_emit
@@ -59,6 +62,7 @@ from ._source_emits import (
 )
 
 if TYPE_CHECKING:
+    from fabulexa_forge.config.models import KeySurface
     from fabulexa_forge.reader.emit import Emit
 
 # ---------------------------------------------------------------------------
@@ -70,10 +74,11 @@ if TYPE_CHECKING:
 def _plan(
     emit_dir: Path,
     tables: "tuple[SourceTableDecl, ...]",
+    keys: "dict[str, KeySurface] | None" = None,
 ) -> "Iterator[tuple[Emit, SourcePlan]]":
-    """Open `emit_dir` and build a SourcePlan over `tables`, resolving the
-    anchor and election the way the engine does."""
-    config = ExportConfig(mode="source", source=SourceConfig(tables=tables))
+    """Open `emit_dir` and build a SourcePlan over `tables` with `keys`
+    elected, resolving the anchor and election the way the engine does."""
+    config = ExportConfig(mode="source", source=SourceConfig(tables=tables), keys=keys)
     with open_emit(emit_dir) as emit:
         anchor = resolve_effective_anchor(emit.sidecar.runtime(), None, None, None)
         assert anchor is not None
@@ -312,6 +317,87 @@ def test_junction_unrestricted_owner_selection_composes_no_semi_join(
         rows = _mapped_rows(emit, table, sql)
     assert '"_mem"."record_id" IN' not in sql
     assert len(rows) == 2
+
+
+_HOLDERS = MembershipRef(kind="courier", property="capacity__holders")
+"""The spanning fixture's courier holders: r01 holds o02 and o01."""
+
+_HOLDER_KEYS: "dict[str, KeySurface]" = {"order": "record_index"}
+"""Orders keyed on `record_index` (BIGINT): an unrecorded holder id renders
+NULL by step 5."""
+
+
+def _unrenderable_holder_bundle(root: Path) -> Path:
+    """The spanning fixture marked by a `schema_drift` dropping
+    `records__courier.prop__name`, its o02 holder then hand-renamed to o99
+    (no order, no recorded key)."""
+    bundle = run_corrupt(
+        spanning_dir(root / "clean"),
+        [
+            {
+                "kind": "schema_drift",
+                "target": {"table": "records__courier"},
+                "drop": ["prop__name"],
+            }
+        ],
+        root / "marked",
+        1,
+    )
+    with duckdb.connect(str(bundle / "run.duckdb")) as conn:
+        conn.execute(
+            "UPDATE membership__courier__capacity__holders"
+            " SET member__holder__id = 'o99' WHERE member__holder__id = 'o02'"
+        )
+    return bundle
+
+
+def _holders_config(where: "dict[str, object] | None") -> dict[str, object]:
+    """A source config of the holders junction (`where` when given), orders
+    keyed per `_HOLDER_KEYS`."""
+    table: dict[str, object] = {
+        "name": "holders",
+        "membership": {"kind": "courier", "property": "capacity__holders"},
+    }
+    if where is not None:
+        table["where"] = where
+    return {"mode": "source", "source": {"tables": [table]}, "keys": _HOLDER_KEYS}
+
+
+def test_junction_where_matching_no_row_has_no_unrenderable_site(
+    tmp_path: Path,
+) -> None:
+    """A junction whose `where` names the marked bundle's dropped
+    `prop__name` matches no row: it has no unrenderable site and its export
+    draws no `reference-unrenderable` notice, though the same junction
+    without `where` draws one for the unrecorded holder.
+
+    Mutant: the `where_matches_no_row` early return removed
+    (`build_junction_unrenderable_sites`) -- the dropped key leaves no owner
+    selection, so every holder row counts and the sites return."""
+    bundle = _unrenderable_holder_bundle(tmp_path)
+    tables = (
+        SourceTableDecl(
+            name="holders", membership=_HOLDERS, where={"prop__name": "Ada"}
+        ),
+    )
+
+    with _plan(bundle, tables, _HOLDER_KEYS) as (_, plan):
+        table = _junction(plan, "holders")
+        assert table.where_matches_no_row
+        sites = build_junction_unrenderable_sites(plan.sidecar, plan.fork_path, table)
+    narrowed = export_source_tables(
+        bundle, _holders_config({"prop__name": "Ada"}), tmp_path / "narrowed.duckdb"
+    )
+    whole = export_source_tables(
+        bundle, _holders_config(None), tmp_path / "whole.duckdb"
+    )
+
+    assert sites == ()
+    assert narrowed.rows["holders"] == []
+    assert narrowed.unrenderable == []
+    assert [n.message.split(": ", 1)[0] for n in whole.unrenderable] == [
+        "table 'holders' column 'holder_id'"
+    ]
 
 
 # ---------------------------------------------------------------------------

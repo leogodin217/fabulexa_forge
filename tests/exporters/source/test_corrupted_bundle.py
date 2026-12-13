@@ -12,16 +12,27 @@ today's texts were probed on the sprint's start commit.
 Bundles come from `_corrupted_bundles` (real `corrupt` runs). The configs are
 hand-written (decision 17): the source proposal names no column, so it
 exports each drifted bundle with no notice.
+
+Copy order (sprint decision 8): the bed world with `records__team` `t001`
+duplicated (`_support.copy_order`, exactly and under a `typo`) exports under
+the source proposal byte-identically to its twin with every `records__*`
+table physically reversed, run after run.
 """
 
 from __future__ import annotations
 
 import csv
 import json
+from functools import partial
 from typing import TYPE_CHECKING
 
 import pytest
 import yaml
+from _support.copy_order import (
+    COPY_BUNDLES,
+    copy_order_differences,
+    write_copy_order_bundles,
+)
 from _support.notices import RecordingNoticeSink, discard_notice_sink
 
 from exporters._corrupted_bundles import (
@@ -468,3 +479,55 @@ def test_unmarked_bundle_ignore_absent_name_refused(
     raised = _raised(unmarked[name], _config(_TABLE_IGNORE, kind, column), tmp_path)
 
     assert raised == (error_class, _fill(message, kind, column))
+
+
+# ---------------------------------------------------------------------------
+# Copy order: a duplicated record's copies export in one order (decision 8)
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture(scope="module")
+def copy_bundles(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Path]:
+    """The bed world's copy-order bundles and their reversed twins."""
+    return write_copy_order_bundles(tmp_path_factory.mktemp("copy_order"))
+
+
+@pytest.fixture(scope="module")
+def bed_proposal(
+    copy_bundles: dict[str, Path], tmp_path_factory: pytest.TempPathFactory
+) -> ExportConfig:
+    """The source proposal of the clean bed world, loaded as an author would."""
+    with open_emit(copy_bundles["clean"]) as emit:
+        text = generate_source_init_config(emit, discard_notice_sink)
+    proposal = tmp_path_factory.mktemp("bed_proposal") / "proposal.yaml"
+    proposal.write_text(text, encoding="utf-8")
+    return load_export_config(proposal)
+
+
+def _export_csv(config: ExportConfig, bundle: Path, out: Path) -> None:
+    """Export `config` over `bundle` to CSV in `out`, notices discarded."""
+    with open_emit(bundle) as emit:
+        anchor = resolve_effective_anchor(emit.sidecar.runtime(), None, None, None)
+        export_source(emit, config, out, "csv", anchor, discard_notice_sink, None)
+
+
+@pytest.mark.parametrize("name", list(COPY_BUNDLES))
+def test_copies_export_identically_whatever_the_physical_order(
+    name: str,
+    copy_bundles: dict[str, Path],
+    bed_proposal: ExportConfig,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`t001` copied (exactly, or with a typo'd `prop__name`): the bundle and
+    its physically reversed twin each export twice on 4-thread connections
+    to the same bytes in every file, `team.csv` and the log included.
+
+    Mutant: the records render's ORDER BY `(created_sim_time, record_id)`
+    alone (`records_render_order_by_sql`) -- the typo twin's `team.csv`
+    then lists `Alpha` before `Alpah`."""
+    differing = copy_order_differences(
+        copy_bundles, name, partial(_export_csv, bed_proposal), tmp_path, monkeypatch
+    )
+
+    assert differing == set()

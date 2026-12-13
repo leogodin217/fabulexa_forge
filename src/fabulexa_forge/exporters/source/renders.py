@@ -85,6 +85,7 @@ if TYPE_CHECKING:
     from fabulexa_forge.reader.sidecar import Sidecar
 
 from fabulexa_forge._sql import (
+    records_render_order_by_sql,
     render_date_parse_expr,
     render_decimal_expr,
     render_json_precision_expr,
@@ -522,7 +523,10 @@ def build_state_render_sql(
     `render_predicate_condition` (source column, sidecar type, base-relation
     alias) AND-composes into the WHERE clause; under
     `table.where_matches_no_row` the render yields no row. Total ORDER BY
-    `(created_sim_time, record_id)` — raw keys, never rendered timestamps. A
+    `(created_sim_time, record_id)` — raw keys, never rendered timestamps —
+    then every output column in output order, ASC NULLS FIRST
+    (`records_render_order_by_sql`: a duplicated record's copies in one order
+    whatever the records table's physical order). A
     table with every surface at its default composes join-free SQL.
     `table.render` elects each structural instant's rendering (the
     mode-definitional default `timestamp` for an unelected one), and each
@@ -595,7 +599,11 @@ def build_state_render_sql(
     sql = (
         f"SELECT {select_list} FROM {from_sql}{joins_sql}"
         f"{where_clause}"
-        f' ORDER BY "{base_alias}"."created_sim_time", "{base_alias}"."record_id"'
+        + records_render_order_by_sql(
+            f'"{base_alias}"."created_sim_time"',
+            f'"{base_alias}"."record_id"',
+            len(select_parts),
+        )
     )
     return matching_no_row_sql(sql) if table.where_matches_no_row else sql
 

@@ -33,7 +33,9 @@ from fabulexa_forge.derivations.membership_events import (
 from fabulexa_forge.derivations.row_state_events import (
     COPY_RANK_COLUMN,
     RECORD_IDENTITY_COLUMNS,
+    ROW_ORDINAL_COLUMN,
     ROW_STATE_EVENT_COLUMNS,
+    TIE_ORDINAL_COLUMN,
     build_copy_ranked_row_state_events_sql,
     build_record_id_repeat_sql,
     build_row_state_events_sql,
@@ -78,11 +80,26 @@ _ATOM_ORDER_PREFIX: Final[tuple[str, ...]] = (
     '"record_id"',
 )
 
-#: A record atom's copy tail, ordering a repeated record_id's copies.
-_COPY_RANK_ORDER: Final[str] = f'"{COPY_RANK_COLUMN}"'
+#: A record atom's order: the prefix, then an instant's sub-events in tie order.
+_RECORD_ORDER: Final[tuple[str, ...]] = (
+    *_ATOM_ORDER_PREFIX,
+    f'"{TIE_ORDINAL_COLUMN}"',
+)
 
-#: The copy-ranked answer's projection: the fold row, without its copy rank.
-_COPY_RANKED_PROJECTION: Final[str] = f'* EXCLUDE ("{COPY_RANK_COLUMN}")'
+#: A repeated record_id's order: the prefix, then the copy tail — copies in
+#: copy_rank order, each copy's sub-events contiguous, in tie order.
+_COPY_RANKED_ORDER: Final[tuple[str, ...]] = (
+    *_ATOM_ORDER_PREFIX,
+    f'"{COPY_RANK_COLUMN}"',
+    f'"{ROW_ORDINAL_COLUMN}"',
+    f'"{TIE_ORDINAL_COLUMN}"',
+)
+
+#: The copy-ranked answer's projection: the fold row, without its row ordinal
+#: and copy rank.
+_COPY_RANKED_PROJECTION: Final[str] = (
+    f'* EXCLUDE ("{ROW_ORDINAL_COLUMN}", "{COPY_RANK_COLUMN}")'
+)
 
 #: The canonical merge key: (event_sim_time, event_class, family, identity,
 #: record_id). identity is a same-arity tuple within a family — (kind,) for
@@ -264,8 +281,7 @@ class _CopyOrder:
     """A record atom's copy order, read only when its kind repeats a record_id.
 
     repeat_check: the one-row repeat check (build_record_id_repeat_sql).
-    fold: the fold row with row_ordinal dropped and copy_rank appended
-        (unordered).
+    fold: the fold row with row_ordinal and copy_rank appended (unordered).
     """
 
     repeat_check: str
@@ -376,8 +392,9 @@ def _record_atom_read(
     copy rank reads, every RECORD_IDENTITY_COLUMNS member the kind's records
     table declares; the count's fold carries none. Order: (event_sim_time,
     event_class, record_id), then — when the kind repeats a record_id —
-    copy_rank over the full property set and that identity (doc decisions 3,
-    24).
+    copy_rank over the full property set and that identity, then row_ordinal
+    (doc decisions 3, 24) — then tie_ordinal, so an instant's sub-events play
+    in tie order, each copy's contiguous.
 
     Args:
         sidecar: The emit's sidecar.
@@ -420,7 +437,7 @@ def _record_atom_read(
             with_row_ordinal=False,
             record_identity=record_identity,
         ),
-        order_by=_ATOM_ORDER_PREFIX,
+        order_by=_RECORD_ORDER,
         copy_order=_CopyOrder(
             repeat_check=build_record_id_repeat_sql(fork_path, kind),
             fold=build_copy_ranked_row_state_events_sql(
@@ -580,7 +597,8 @@ def _answer_sql(emit: "Emit", atom: _AtomRead) -> tuple[str, str, tuple[str, ...
 
     A record atom runs its one-row repeat check through Emit.query; when the
     kind repeats a record_id the answer reads the copy-ranked fold, ordered
-    on by copy_rank, which the projection drops. Otherwise — and for a
+    by `_COPY_RANKED_ORDER`; the projection drops its row_ordinal and
+    copy_rank. Otherwise — and for a
     membership atom, which runs no statement here — the atom's own fold.
 
     Args:
@@ -598,7 +616,7 @@ def _answer_sql(emit: "Emit", atom: _AtomRead) -> tuple[str, str, tuple[str, ...
         return (
             _COPY_RANKED_PROJECTION,
             copy_order.fold,
-            atom.order_by + (_COPY_RANK_ORDER,),
+            _COPY_RANKED_ORDER,
         )
     return "*", atom.fold, atom.order_by
 

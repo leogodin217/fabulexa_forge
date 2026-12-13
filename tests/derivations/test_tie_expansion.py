@@ -25,6 +25,7 @@ from typing import TYPE_CHECKING, Any
 import pytest
 from _support.corrupt_runs import (
     collide_history,
+    copy_record,
     duplicate_history_row,
     run_corrupt,
     spanning_dir,
@@ -63,13 +64,6 @@ _RUN = "run__fulfilment"
 _ORDER_SCOPE = frozenset({_STATE, _RUN})
 """The order kind's history-tracked properties."""
 
-_COPY_O01: dict[str, object] = {
-    "kind": "duplicate_rows",
-    "target": {"table": "records__order", "where": {"record_id": "o01"}},
-    "amount": {"count": 1},
-}
-"""An exact copy of order `o01`'s records row."""
-
 _BUNDLES: dict[str, list[dict[str, object]]] = {
     "collide_o01_delivered": [
         collide_history(_ORDER, "o01", _STATE, "delivered"),
@@ -90,7 +84,7 @@ _BUNDLES: dict[str, list[dict[str, object]]] = {
         duplicate_history_row(_ORDER, "o01", _STATE, "dispatched"),
     ],
     "copy_then_collide_o01": [
-        _COPY_O01,
+        copy_record("records__order", "o01"),
         collide_history(_ORDER, "o01", _STATE, "delivered"),
     ],
 }

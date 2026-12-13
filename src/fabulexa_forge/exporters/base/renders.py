@@ -60,6 +60,7 @@ if TYPE_CHECKING:
 
 from fabulexa_forge._sql import (
     _sql_literal,
+    records_render_order_by_sql,
     render_date_parse_expr,
     render_decimal_expr,
     render_json_precision_expr,
@@ -575,7 +576,10 @@ def build_base_render_sql(
         slot, lifecycle, `presentation_id` when carried, `origin`,
         `origin_number`, then per property `prop__<p>`, an any-kind
         reference's `ref_kind__<p>` and a reference's `<p>_key`), ordered by
-        `(created_sim_time, record_id)` (raw, never a rendered timestamp).
+        `(created_sim_time, record_id)` (raw, never a rendered timestamp),
+        then every output column in output order, ASC NULLS FIRST
+        (`records_render_order_by_sql`: a duplicated record's copies in one
+        order whatever the records table's physical order).
 
     Raises:
         TableNotFoundError: `records__<kind>` or a reference's declared
@@ -664,5 +668,7 @@ def build_base_render_sql(
     )
     return (
         f'SELECT {select_list} FROM ({state_at_sql}) AS "_base" {joins_sql}'
-        ' ORDER BY "_base"."created_sim_time", "_base"."record_id"'
+        + records_render_order_by_sql(
+            '"_base"."created_sim_time"', '"_base"."record_id"', len(select_parts)
+        )
     )

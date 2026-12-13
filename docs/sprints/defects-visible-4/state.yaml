@@ -2,7 +2,7 @@ sprint: defects-visible-4
 parent_branch: defects-visible-4-work
 baseline_sha: b683357e78c337138a5e54cff5aae2e4eb8d7d0d
 started: 2026-12-12
-current_phase: 2
+current_phase: 3
 capabilities:
   - derivations: [tie-ranked window carry (probe_tie_column), row-state-events sub-events over the change scope with tie_ordinal, versioned intervals with zero-length versions]
   - source: [event log tie order and empty update, state copy order total]
@@ -39,7 +39,7 @@ phases:
           - "tests/derivations/golden/fold_sql/recipe"
           - "tests/derivations/golden/fold_sql/spanning"
   2:
-    status: pending
+    status: complete
     name: "Event outputs: source log, streaming, tier-1 playback"
     demo: "docs/sprints/defects-visible-4/demos/phase_2_tie_events.py"
     steps:

@@ -587,7 +587,7 @@ class TestDeterminism:
 
 
 # ---------------------------------------------------------------------------
-# `id`: dense ROW_NUMBER, suppression-transparent, tape-anchored under a window
+# `id`: dense ROW_NUMBER over every rendered row, tape-anchored under a window
 # ---------------------------------------------------------------------------
 
 
@@ -614,13 +614,10 @@ class TestEventLogId:
         ids = [r["id"] for r in rows]
         assert ids == list(range(1, len(rows) + 1))
 
-    def test_suppressed_update_consumes_no_id_density_holds(
-        self, tmp_path: Path
-    ) -> None:
-        """A reasserted-at-its-current-value update is dropped (empty
-        `changes`), yet the surviving rows' `id` values stay consecutive —
-        the ROW_NUMBER sits beneath the arm's own suppression filter, so the
-        dropped row never reserved a number to begin with."""
+    def test_empty_update_takes_its_own_id_density_holds(self, tmp_path: Path) -> None:
+        """A reasserted-at-its-current-value update renders with empty
+        `changes` and its own `id`, and every row's `id` stays consecutive
+        — each rendered fold row takes one number."""
         source = _ticket_source(("status",))
         log = SourceEventLogPlan(
             name="versions", sources=(source,), item_id_type="VARCHAR", keys=None
@@ -633,15 +630,19 @@ class TestEventLogId:
             sql = build_event_log_sql(emit.sidecar, fork_path, log, anchor)
             rows = _rows(emit, sql)
 
-        # No no-op update survives: the kept payload update and the
-        # deactivation update, nothing between them.
+        # Doc Decision 13 (spec decision 7): the no-op update is no longer
+        # suppressed; it renders as `changes = {}` between the payload update
+        # and the deactivation, with its own id.
         updates = [r for r in rows if r["item_id"] == "t600" and r["event"] == "update"]
-        assert len(updates) == 2
-        assert _changes(updates[0]) == {"status": ["open", "closed"]}
-        assert _changes(updates[1]) == {
-            "active": ["true", "false"],
-            "deactivated_at": [None, "2024-01-01 00:00:00.250000"],
-        }
+        assert [_changes(update) for update in updates] == [
+            {"status": ["open", "closed"]},
+            {},
+            {
+                "active": ["true", "false"],
+                "deactivated_at": [None, "2024-01-01 00:00:00.250000"],
+            },
+        ]
+        assert updates[1]["id"] == updates[0]["id"] + 1
 
         ids = [r["id"] for r in rows]
         assert ids == list(range(1, len(rows) + 1))
