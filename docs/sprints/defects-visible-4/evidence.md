@@ -135,6 +135,13 @@ security-logs dimensional against 9bf4ee2 (the vault finding's baseline): 0.69 G
 
 Kit self-test and its killed mutant: `selftest.sh` SELFTEST PASS (spanning emit: source, stream, dimensional, drip exit 0 with a peak; canned triples 25% FLAG, 15% PASS, 4.1 GiB FLAG); mutant `median = min` KILLED (passes the 25% case the real logic flags).
 
-Published-world compare on the final tree:
+Published-world compare on the final tree: `REPO=<worktree> run_all.sh compare` at 067f16e (src = f61c5eb; only docs/sprints changed after P3), 2026-12-13 03:47, THP `always [madvise] never`: 22/22 `match`, status 0; peak max 1.31 GiB (saas-billing/dimensional), all under 4 GiB. Wall vs a0af07f: every run within +8.2% (retail/stream 2.08 -> 2.25 s). Peaks in the 20-50% band (single runs): saas-billing/dimensional 1.31 (inside its 1.04-1.31 single-run range on unchanged code); security-logs/base 0.98 (Phase 2's ORDER BY, median 0.97, filed for §5); retail/base 0.63 (+20%; 0.44-0.56 before the sprint, 0.56-0.63 in its compares: same cause, filed with it); retail/stream 0.51 (+20.5%; 0.38-0.42 before the sprint, 0.49-0.51 from Phase 1 on, wall flat: the always-ranked carry is the likely cause; nhs and security-logs stream medians moved +6.4% and +0.4%; filed for §5). Sprint-end `make check`: P3's run on f61c5eb (9631 passed / 14 skipped, 31.4 min) stands: `git diff --stat f61c5eb..067f16e` touches docs/sprints/defects-visible-4/{evidence,review}.md only. Demos twice: 3/3 exit 0, outputs identical. Review coverage (`gate uv run pytest --cov`, f61c5eb): 9631 passed, changed src 98-100%, the four missed lines pre-existing.
+
 
 Vault findings resolved (slug → commit):
+- `history-point-order-stops-at-the-value-so-two-history-rows-equal-on-record-instant-and-value-can-swap-when-written-by-columns-are-exported` -> f61c5eb (`_history_point_order_by`; test_grain_order.py).
+- `row-order-among-a-duplicated-record-s-copies-in-source-and-base-output-is-not-checked-for-determinism` -> 58bf20f (it was not deterministic for a conflicting copy; fixed by the total records order and tested two runs x reversed physical order).
+- `s5-sprint-3-left-two-items-for-sprint-4-…` -> 58bf20f (`created_after_reference` pinned on spanning; junction `where` matching no row) and f61c5eb (history-grain notice counts).
+- `the-dimensional-drip-s-peak-on-real-emits-is-unmeasured-now-that-the-windowed-records-grain-is-materialized` -> measured: last-calendar-day window, median of three, nhs 1.53 GiB (194 s) and security-logs 2.23 GiB (21 s) on f61c5eb, start tree 1.53 / 2.18; under 4 GiB, within the trigger.
+- `security-logs-s-dimensional-export-peak-rose-from-0-78-to-1-05-gib-in-s5-sprint-1` -> stays open (control's ruling, homed in §5): 0.69 (9bf4ee2) -> 1.12 GiB (b683357, f61c5eb), bisect and prototype above; this sprint's change +0.5%.
+
