@@ -19,6 +19,7 @@ The rendering). Bundles, each the presentation variant (`customer` BIGINT
 
 from __future__ import annotations
 
+import re
 from typing import TYPE_CHECKING
 
 import duckdb
@@ -48,6 +49,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from fabulexa_forge.config.models import KeySurface
+    from fabulexa_forge.reader.sidecar import Sidecar
 
 #: One spine row: (id, kind, cell).
 _Spine = tuple[str | None, str | None, int | None]
@@ -101,25 +103,51 @@ def _render(
         One (value, unrenderable) per result row, in spine order.
     """
     with open_emit(emit_dir) as emit:
-        edge = build_edge_render(
+        sql = _render_sql(
             emit.sidecar,
-            "trunk",
+            spine,
             target_kinds,
             surfaces,
-            '"_s"."id"',
-            '"_s"."kind"' if kind else None,
-            '"_s"."cell"' if cell else None,
-            horizon_ns,
             column_type,
-            "_e",
-        )
-        sql = (
-            f"SELECT {edge.expr}, {edge.unrenderable} FROM ({_spine_sql(spine)})"
-            f' AS "_s" {" ".join(edge.joins)} ORDER BY "_s"."n"'
+            kind=kind,
+            cell=cell,
+            horizon_ns=horizon_ns,
         )
         if shadow is not None:
             sql = f'WITH "records__customer" AS ({shadow}) {sql}'
         return [(row[0], bool(row[1])) for row in emit.query(sql, ())]
+
+
+def _render_sql(
+    sidecar: Sidecar,
+    spine: Sequence[_Spine],
+    target_kinds: tuple[str, ...],
+    surfaces: Mapping[str, KeySurface],
+    column_type: str,
+    *,
+    kind: bool,
+    cell: bool,
+    horizon_ns: int | None,
+) -> str:
+    """The SELECT `_render` runs: the spine's `id` rendered by
+    `build_edge_render`, then its `unrenderable` predicate, in spine order
+    (arguments as `_render`)."""
+    edge = build_edge_render(
+        sidecar,
+        "trunk",
+        target_kinds,
+        surfaces,
+        '"_s"."id"',
+        '"_s"."kind"' if kind else None,
+        '"_s"."cell"' if cell else None,
+        horizon_ns,
+        column_type,
+        "_e",
+    )
+    return (
+        f"SELECT {edge.expr}, {edge.unrenderable} FROM ({_spine_sql(spine)})"
+        f' AS "_s" {" ".join(edge.joins)} ORDER BY "_s"."n"'
+    )
 
 
 def _values(rendered: list[tuple[object, bool]]) -> list[object]:
@@ -418,6 +446,47 @@ def test_null_kind_over_one_target_is_that_target(marked: Path) -> None:
     )
 
     assert rendered == [(0, False)]
+
+
+@pytest.mark.parametrize(
+    "target_kinds", [_CUSTOMER, ("customer", "courier")], ids=["one", "two"]
+)
+def test_row_kind_render_plans_only_hash_joins(
+    marked: Path, target_kinds: tuple[str, ...]
+) -> None:
+    """With a row-kind column every translation join is still a hash join:
+    the kind match rides the join key, not a second ON conjunct, which DuckDB
+    plans as a nested-loop join (spine x relation — the source-mode wall-time
+    regression this pins). The plan holds one HASH_JOIN per translation join
+    and no other join operator."""
+    surfaces = dict.fromkeys(target_kinds, "presentation_id")
+    with open_emit(marked) as emit:
+        translation_joins = build_edge_render(
+            emit.sidecar,
+            "trunk",
+            target_kinds,
+            surfaces,
+            '"_s"."id"',
+            '"_s"."kind"',
+            None,
+            None,
+            "BIGINT",
+            "_e",
+        ).joins
+        sql = _render_sql(
+            emit.sidecar,
+            [("k01", "customer", None)],
+            target_kinds,
+            surfaces,
+            "BIGINT",
+            kind=True,
+            cell=False,
+            horizon_ns=None,
+        )
+        plan = "\n".join(str(row[1]) for row in emit.query(f"EXPLAIN {sql}", ()))
+    operators = re.findall(r"\b[A-Z_]*JOIN\b|\bCROSS_PRODUCT\b", plan)
+
+    assert operators == ["HASH_JOIN"] * len(translation_joins), plan
 
 
 def test_conflicting_presentation_keys_render_the_least_once(

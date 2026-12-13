@@ -220,8 +220,9 @@ def _target_render(
         kind: The target kind.
         surface: The target's surface for the column.
         id_expr: SQL of the id-space value (VARCHAR).
-        kind_match: A condition true on rows naming `kind`, added to each
-            join's ON; None when every row names it.
+        kind_match: A condition true on rows naming `kind`, folded into
+            each join's key (a NULL key matches nothing); None when every
+            row names it.
         index_cell_expr: The edge's own `ref_index__` cell at a cell site;
             None at a translated site.
         horizon_ns: The site's exclusive horizon, or None.
@@ -241,7 +242,14 @@ def _target_render(
         return _TargetRender((), _cast(id_expr, column_type), "FALSE")
     if surface == "record_index" and index_cell_expr is not None:
         return _TargetRender((), _cast(index_cell_expr, column_type), "FALSE")
-    condition = "" if kind_match is None else f" AND {kind_match}"
+    # The kind match folds into the join key rather than riding the ON as a
+    # second conjunct: DuckDB plans a LEFT JOIN whose ON carries a
+    # left-side-only predicate as a nested-loop join (spine x relation), while
+    # a single equality keeps it a hash join. A row naming another kind (or
+    # none) gets a NULL key, which joins nothing — the same rows match.
+    join_key = (
+        id_expr if kind_match is None else f"CASE WHEN {kind_match} THEN {id_expr} END"
+    )
     joins: list[str] = []
     branches: list[str] = []
     missed: list[str] = []
@@ -250,7 +258,7 @@ def _target_render(
         step_alias = f"{alias}__step{step}"
         joins.append(
             f'LEFT JOIN ({relation_sql}) AS "{step_alias}"'
-            f' ON {id_expr} = "{step_alias}"."record_id"{condition}'
+            f' ON {join_key} = "{step_alias}"."record_id"'
         )
         key = _cast(f'"{step_alias}"."{surface}"', column_type)
         branches.append(f'WHEN "{step_alias}"."record_id" IS NOT NULL THEN {key}')
