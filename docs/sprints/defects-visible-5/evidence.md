@@ -161,20 +161,65 @@ Phase-end compare: not run per the owner ruling of 2026-12-13; the published com
 
 ## Sprint end
 
-Decision 12's peaks (start: logs/end-f61c5eb.txt, sprint decision 9; end tree; security-logs
-dimensional also vs base-9bf4ee2; median of three each; THP; drip runs `timeout 600`):
+Integration check (owner ruling 2026-12-13: the full suite runs once at the sprint end; P3's
+make check rule no longer applies): `gate make check` on 2bfb1e6 exit 0, 9770 passed / 14
+skipped, 35.4 min; rerun after the review cleanup (tests changed) on fb3fa95 exit 0, 9772
+passed / 14 skipped, 34.5 min. `git diff --stat fb3fa95..92a49c5` = review.md only.
+Review coverage run (`gate uv run pytest --cov=src/fabulexa_forge`, 2bfb1e6): 9770 passed,
+48.2 min, TOTAL 99%; two untested contract error paths fixed in fb3fa95 (rows in Phase 1).
 
-| World / export | Start median | End median | Change | Trigger |
-|---|---|---|---|---|
+Decision 12's peaks: **deferred to the performance round by owner ruling (2026-12-13).** One
+end-tree run had already completed when the ruling arrived and is kept as that round's input,
+not as a gate: `peaks.sh <worktree> end-1acf026` (24 runs, each `gate --exclusive`, drip
+`DRIP_TIMEOUT=600`, THP `always [madvise] never`, 14 min, every exit 0), against
+logs/end-f61c5eb.txt:
 
-Peak kit self-test and its killed mutant:
+| World / export | Start median (f61c5eb) | End median (1acf026) | Change |
+|---|---|---|---|
+| nhs / source | 1.35 | 1.33 | -1.3% |
+| nhs / stream | 1.11 | 1.17 | +5.5% |
+| nhs / dimensional | 0.33 | 0.39 | +17.9% |
+| nhs / dimensional drip (2025-12-30..31) | 1.53 | 1.52 | -0.6% (wall ~199 s) |
+| security-logs / source | 0.59 | 0.60 | +2.2% |
+| security-logs / stream | 0.74 | 0.76 | +2.5% |
+| security-logs / dimensional | 1.12 | 1.13 | +0.7% |
+| security-logs / dimensional drip (2026-04-05..06) | 2.23 | 1.86 | -16.6% |
 
-Real-emit kit self-tests (each checker: command, synthetic result, mutant, KILLED):
+`peaks.sh compare end-f61c5eb end-1acf026`: within trigger. nhs/dimensional lands within 5
+points of the trigger (decision 9's back-to-back re-measure was queued and stopped by the
+ruling before it ran).
 
-Claim 2 (S5) on the published worlds (reconcile_count.py, nine worlds, zero rows):
+Peak kit self-test and its killed mutant: `peaks/selftest.sh <worktree>` after adding
+`DRIP_TIMEOUT` (default 300): SELFTEST PASS, the median→min mutant KILLED; the `KIT_PY`
+mutant copy gives SELFTEST FAIL (exit 1) as COMMANDS.md states.
 
-Published-world compare on the final tree:
+Real-emit kit self-tests: `real-emit/selftest.sh <worktree>` on the final tree: SELFTEST PASS.
+Checkers on the synthetic spanning emit (every-operation and extra configs, clean): corrupt,
+export_all, pick_slice, visibility (+ negative control, + the SCD-2 closing-version sub-check),
+orphan_keys (+ tamper), replay_snapshot, reconcile_count (clean 0, text/typed 0, every 4 rows,
+extra 1 row), clean_absences, determinism, peaks — each PASS. Mutants, each KILLED: visibility
+skipping `typo_value`; orphan_keys accepting any integer; replay_snapshot ignoring `r`;
+reconcile_count comparing text; clean_absences skipping `r` (originals proved untouched by cmp).
 
-Citation check over every row:
+Claim 2 (S5) on the published worlds: `gate --exclusive ./reconcile_count_all.sh <worktree>`
+(2bfb1e6, one run, THP `always [madvise] never`): nhs, parent-child, retail,
+ride-sharing-marketplace, ride-sharing, saas-billing, saas, security-logs, shipping — each
+exit 0, shipped 0 rows, kit reference 0 rows; max peak 0.29 GiB, under 1 s each.
+
+Published-world compare on the final tree (@92a49c5, 22 runs, each `gate --exclusive`, THP
+`always [madvise] never`): 22/22 match, status 0. Wall vs 067f16e within +8.0% (retail/stream
+2.25 → 2.43 s). Peak max 1.38 GiB (nhs/source). 20-50% band: nhs/dimensional peak 0.33 → 0.40
+GiB (+21.2%; the per-row closing-version relation composed on every type-2 SCD table, clean
+included: review Gate 7 finding 2). Base peaks fall (nhs -24%, ride-sharing-marketplace -42%).
+Nothing over 50%.
+
+Demos: phase 1-3 each twice on 92a49c5, exit 0, outputs byte-identical.
+
+Citation check over every row: `cite_check.py` — 78 citations, 0 misses.
 
 Vault findings resolved (slug → commit):
+- `a-nulled-or-mutated-tracked-cell-is-hidden-by-every-mode-that-rebuilds-tracked-values-from-history`
+  → 7b2fa66 (base, source state, tier-2 state, tier-1 snapshot and `r`), 3b65eba (streaming),
+  1acf026 (SCD-2); the source event log stays `history`-only by the doc's Decision 8.
+- `the-translated-reference-order-is-written-twice-in-the-truncated-presenter-derivations-and-in-the-edge-render-exporters` →
+  7b2fa66 (`derivations/translated_order.py`, shared; `tests/derivations/test_translated_order.py`).
