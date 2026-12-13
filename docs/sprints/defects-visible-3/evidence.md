@@ -180,6 +180,36 @@ Mutant runs: 13 mutants, each run once over its test files: MR1–MR4 (`referenc
 Gates (command, tree, result, minutes), the published-world compare (runs, exits,
 peak max, THP), and each scheduled vault finding with its resolving commit.
 
+### Gates
+
+| Gate | Tree | Result | Minutes |
+|---|---|---|---|
+| `gate make check` (P1) | = 47bde74 | exit 0, 9416 passed, 14 skipped | 32.7 |
+| `gate make check` (P2) | = e45a3cf | exit 0, 9463 passed, 14 skipped | 32.6 |
+| `gate make check` (P3) | = 75a3347 | exit 0, 9488 passed, 14 skipped | 30.2 |
+| `gate make check` (P4) | = 597a1da | exit 0, 9527 passed, 14 skipped | 29.9 |
+| `gate make check` (P5) | = 643134d | exit 0, 9558 passed, 14 skipped | 30.4 |
+| `gate make check` (sprint end: src changed after P5, the regression fix) | a0af07f | exit 0, 9560 passed, 14 skipped | 30.3 |
+| `/review-sprint` coverage (`gate uv run pytest --cov`, shuffled) | 643134d | 7078 passed; changed src files 95-100%, `edge_render.py` 100% | 36.0 |
+| `pre-commit run --all-files` | 643134d | exit 0 | <1 |
+| Demos twice | a0af07f | 5/5 exit 0 both runs, identical modulo temp paths | <2 |
+
+### Published-world clean-identity compare
+
+`REPO=<worktree> ~/.claude/handoffs/s5-design/clean-identity/run_all.sh compare`, 22 runs (7 worlds), each `gate --exclusive timeout 300`, THP `always [madvise] never`; lines in `~/.claude/handoffs/s5-design/clean-identity/logs/compare-baseline.txt`.
+
+| Tree | Runs | Result | Peak max | Note |
+|---|---|---|---|---|
+| 643134d (P5) | 22 | 22 `match`, exits 0, status 0 | 1.31 GiB (saas-billing/dimensional) | wall: nhs/source 10.70 → 16.75 s, retail/source 4.92 → 9.16 s against sprint 2's compare: the regression below |
+| a0af07f (final) | 22 | 22 `match`, exits 0, status 0 | 1.32 GiB (nhs/source) | source walls back (nhs 10.13 s, retail within noise); nhs/base 14.74 → 6.78 s and retail/base 11.90 → 5.97 s (the same hash-join change); every other run within ±13% or under 0.1 s absolute |
+
+### Scheduled vault findings
+
+| Slug | Resolved by |
+|---|---|
+| `a-chained-corrupt-run-can-re-mint-a-dangling-sentinel-id-an-earlier-run-orphaned-giving-one-id-two-keys` (O7.1) | 47bde74 (mint domain + `tests/corrupters/test_chained_orphans.py`) |
+| `s5-sprint-2-left-five-code-quality-items-in-the-orphan-key-code-for-sprint-3` (O2.1, O2.2, O2.3, O4.2, O5.1) | 47bde74 (all five; O5.1 corrupter half); O2.3's UUID branch in an export e45a3cf; O5.1's fourth `reference-unrenderable` case in base e45a3cf, source 597a1da, dimensional 643134d |
+
 ### Source wall-time regression (fixed at sprint end)
 
 THP `always [madvise] never`; every real-emit run under `gate --exclusive`; emits `4a284c048/{nhs,retail}`, configs `docs/examples/{nhs,retail}/source.yaml`, `--fmt csv`; `base` = fc183a1's source under this worktree's interpreter.
