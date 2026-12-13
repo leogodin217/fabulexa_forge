@@ -18,9 +18,10 @@
 #
 # In an export: Run `fabulexa-forge init --mode source` on the corrupted
 #   bundle, then `fabulexa-forge export --fmt csv` with the proposal unedited.
-#   bed.csv `capacity__queue` is blank on both rows (it was 1), with no
-#   notice: export blanks a reference it cannot resolve. The holders defects
-#   are hidden: init comments out every holders junction.
+#   bed.csv `capacity__queue` is -1 on both rows (it was 1): the dangle's
+#   recorded orphan key, the `record_index` its defects' `orphan_key` names.
+#   No notice. The holders defects are hidden: init comments out every
+#   holders junction.
 
 seed: 3
 operations:

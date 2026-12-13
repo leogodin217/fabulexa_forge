@@ -6,8 +6,7 @@ author-shaped operations, most on order o01, whose `state__fulfilment` series
 is `placed@5, dispatched@30, delivered@60` and whose records cell is
 `delivered` (`_support.spanning`). The tape's-end snapshot and
 reconciliation tests and the SCD-2 closing-version tests read
-them (design doc `docs/architecture/pending/defects-visible-in-every-mode.md`
-§ Mechanism 3).
+them (`docs/architecture/derivations.md` § The tape's end and reconciliation).
 """
 
 from __future__ import annotations

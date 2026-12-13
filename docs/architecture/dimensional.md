@@ -112,15 +112,16 @@ those to physical base tables. Every base-table read the format performs is one 
 
 | Read | Tier | Composed relation |
 |---|---|---|
-| records snapshot (filtered) | faithful | reader `build_records_relation_sql` |
+| records grain (filtered) | interpretive | `build_records_row_ordinal_sql` — every records row with the fold spine's row ordinal ([`derivations.md`](derivations.md) § The row-state-events derivation) |
 | `history_point` (filtered) | faithful | reader `build_history_relation_sql` |
 | membership grain (filtered) | faithful | reader `build_membership_relation_sql` |
 | `history_interval` / SCD-2 wide | interpretive | `build_versioned_intervals_sql` — one tracked property → interval grain, many → SCD-2 |
-| FK reference path / `lookup` | interpretive | `build_reference_path_sql` — terminal `record_id` for FK, `prop__<property>` for `lookup` |
-| FK membership edge | interpretive | `build_membership_edge_sql` |
+| FK reference path / `lookup` | interpretive | `build_reference_path_sql` — terminal `record_id` (with `resolved_index` / `resolved_exists`) for FK, `prop__<property>` for `lookup`; one row per anchor records row on a records grain, one per `record_id` elsewhere |
+| FK membership edge | interpretive | `build_membership_edge_sql` — one row per membership row key `(record_id, join_index)` |
 
 The engine embeds each builder's `SELECT` as a subquery, `LEFT JOIN`s the interpretive
-resolution relations on `record_id`, and applies its representation step over the
+resolution relations on `record_id` — on `(record_id, row_ordinal)` where a records
+grain reads a reference path per records row — and applies its representation step over the
 composition: renames, anchor rendering ([`anchor.md`](anchor.md)), per-source-type
 `CAST`, `value_map`, ordinal, NULL-pad, and the total `ORDER BY`. "The format names no
 base table" is a property of *authorship* — the base-table name appears only inside an
@@ -315,27 +316,36 @@ versioned-intervals derivation (`build_versioned_intervals_sql`,
 ([`derivations.md`](derivations.md) § The as-of rule). This is the single interval
 primitive the `history_interval` grain also composes — one implementation, two
 consumers. On a corrupted `history` the versions follow the as-of rule: a `NULL`
-written after creation is carried as `NULL` (never hidden behind an earlier value),
-and rows tied at one instant give the least value whatever their order in the emit, so
+written after creation is carried as `NULL` (never hidden behind an earlier value).
+Rows tied at one instant expand into one version per tied state, in the tie order
+(NULLs first, then non-NULL values in descending `VARCHAR` order, so the as-of winner
+is last; [`derivations.md`](derivations.md) § The versioned-intervals derivation):
+versions 1…*k*−1 at the instant are **zero-length** (`valid_from` = `valid_to`), and
+the last runs to the next boundary carrying the winner, the value every snapshot at
+that instant reads. A `tick_collision` therefore shows as a zero-length version, and
 a type-2 table, base, and every windowed export agree with the source event log. The
 dim's `source.filter` reaches the derivation as its `records_filter`.
 
-Within one property's series consecutive `history` values always differ (the
-contract makes a value-unchanged write a no-op), so every boundary changes at least
-one projected column's source value — with one exception the mode removes. A tracked
-any-kind reference presents per version as the id portion of its `<kind>:<id>` history
-value (below), and `record_id` is unique only within a kind, so a change from
-`order:x1` to `customer:x1` is a real history change whose presented id does not move.
-Where a projected tracked column is an any-kind reference, the mode **merges**: a
-version whose presented source value of every projected tracked column (the id portion
-for an any-kind reference, the history value otherwise; `NULL` equal to `NULL`) equals
-the previous version's of the same record is dropped, and each remaining version ends
-where the next remaining one starts. Like the id split, the merge is a representation
-step over the versioned relation, not a change to the derivation; it is composed only
-where an any-kind reference is projected, since for every other tracked column it
-would drop nothing. No two consecutive versions of one record therefore carry the same
-source value in every projected tracked column. Sameness is judged on source values,
-never on rendered output (§ Invariants 13).
+Within one property's series consecutive `history` values always differ on a
+conformant emit (the contract makes a value-unchanged write a no-op), so every boundary
+changes at least one projected column's source value — with two exceptions the mode
+removes. A tracked any-kind reference presents per version as the id portion of its
+`<kind>:<id>` history value (below), and `record_id` is unique only within a kind, so a
+change from `order:x1` to `customer:x1` is a real history change whose presented id
+does not move. And on a corrupted bundle an exact duplicate `history` row
+(`duplicate_rows` on `history`) is a tie of two equal values, whose second version
+repeats the first. The mode **merges**: a version whose presented source value of
+every projected tracked column (the id portion for an any-kind reference, the history
+value otherwise; `NULL` equal to `NULL`) equals the previous version's of the same
+records row is dropped, and each remaining version ends where the next remaining one
+starts. Like the id split, the merge is a representation step over the versioned
+relation, not a change to the derivation. It is composed on every type-2 table that
+projects a tracked column and compares raw source values, so on a conformant emit it
+drops only the any-kind case. An exact duplicate tick therefore merges away in a type-2
+table and shows in a `history_interval` fact as a zero-length row; a collision of two
+different values survives as a zero-length version. No two consecutive versions of one
+records row carry the same source value in every projected tracked column. Sameness is
+judged on source values, never on rendered output (§ Invariants 13).
 
 A type-2 table that projects no tracked column has no version boundaries and is
 refused at load (`Scd2NeedsHistory`, § Validation Rules); `scd: type1` carries the
@@ -343,6 +353,50 @@ same columns once per record. Under the truncated tape the derivation reads `his
 truncated at the horizon, and a version starts at a change instant fixed once on the
 tape while the merge reads only the version before, so the versions at a horizon T are
 a prefix of those at every later horizon, each with the same `valid_from`.
+
+**The closing version.** A type-2 dimension is state a consumer materializes from
+versions, so it closes with the records cells wherever they disagree with `history` at
+the tape's end. Per records row whose cells disagree with its as-of values at
+`slice_at` (inclusive) on the **dimension's projected tracked columns** — the typed
+disagreement rule ([`derivations.md`](derivations.md) § The row-state-events
+derivation): the `history` value cast to the sidecar type, `IS DISTINCT FROM` the
+cell, an uncastable value disagreeing — the table carries a **closing version** from
+`slice_at` carrying that row's cells. It is a boundary at `slice_at` ranked after every
+`history` row there: the version current at `slice_at` ends at `slice_at`; a version
+already starting at `slice_at` is followed at its next tie ordinal (a zero-length
+version); the closing version runs to the version a post-slice `history` row starts,
+else it is open-ended. A record with no `history` row for the projected columns (an
+`insert_rows` phantom) gets the closing version alone, from `slice_at`. The comparison
+is with the as-of values at `slice_at`, not with the last version, so a post-slice row
+never inverts an interval, and a version output and an event output reconcile the
+same rows (the streaming and tier-1 `r`, [`playback.md`](playback.md)). A conformant
+emit's cells equal the latest pre-slice `history` value (C6), so no clean dimension
+carries one. A `history_interval` fact never reconciles: its intervals are the series'
+own. The one-shot export reconciles at the physical `slice_at`; a drip window and a
+tier-2 `state(T)` reconcile at the truncated tape's `tape_end`, which is `None` below
+`slice_at`, so only a window or ask whose horizon passes `slice_at` carries a closing
+version ([`incremental.md`](incremental.md)). The closing version is later than every
+earlier version, so the prefix property holds.
+
+**Versions per records row.** The versioned relation of a type-2 table is per records
+row, keyed `(record_id, row_ordinal)` by the fold spine's numbering
+(`build_records_row_ordinal_sql`; `row_ordinal` is 1 on every row whose `record_id` is
+unique): each copy of a duplicated record carries the record's versions, its own
+static columns and its own closing version, and the merge partitions per records row,
+never across copies. Rows order `(record_id, version_start, tie_ordinal, row_ordinal)`.
+`row_ordinal` and `tie_ordinal` are never output columns.
+
+The disagreement relation and the row numbering are composed on every type-2 table that
+projects a tracked column, clean ones included: a clean type-2 dimension reads its
+`records__<kind>` table several times where a per-record read would read it once (nhs
+dimensional's peak 0.33 → 0.40 GiB, under the 4 GiB bound; the cost and its named
+remedy are [`derivations.md`](derivations.md) § Forward constraints).
+
+A type-2 table that projects a `BIGINT` tracked column whose `history` holds a value
+the declared type cannot read (`mutate_cells` on `history.value`) fails the export with a DuckDB `Conversion Error` in the per-version
+cast, on any bundle (open finding
+`a-dimensional-export-crashes-with-a-duckdb-conversion-error-when-an-scd-2-table-projects-a-bigint-tracked-column-whose-history-holds-an-uncastable-value`).
+The disagreement relation itself reads such a value as disagreeing.
 
 Tracked and **static** (untracked) columns split **purely from the sidecar**:
 `ColumnSpec.history_tracked` is read per column — `True` is tracked, `False` is static,
@@ -360,9 +414,10 @@ history rows yet is still type-2 — so reading the flag and failing fast withou
 the one policy shared with the `lookup` gate.
 
 The tracked `prop__<p>` values come from the versioned-intervals derivation; each
-**static** column and any `lookup` column comes from the composed reader records
-relation (`build_records_relation_sql`) `LEFT JOIN`-ed on `record_id` and projected
-with its per-source-type `CAST` in the representation step. The `valid_from` /
+**static** column comes from the records relation with the fold spine's row ordinal
+(`build_records_row_ordinal_sql`) `LEFT JOIN`-ed on `(record_id, row_ordinal)` and
+projected with its per-source-type `CAST` in the representation step, so each copy of a
+duplicated record shows its own static columns. The `valid_from` /
 `valid_to` output columns are `derived: { scd_window: … }`, optionally
 electing a temporal rendering via the object form (§ Derived columns); an
 elected `date` collapses same-day versions to `valid_from = valid_to` at
@@ -473,8 +528,12 @@ the one kind it lands on:
 | `references_kinds: [k1, k2, …]` with `references_kind_column: ref_kind__<x>` (an any-kind reference) | one to each `ki` | `t.record_id = a.prop__<x>` and `a.ref_kind__<x> = 'ki'` |
 | `references_kinds: []`, or neither attribute | none | — |
 
-Every hop joins on `record_id` within one records table, so a path stays fan-out-free:
-an anchor resolves to at most one target. A row whose any-kind column names a different
+Every hop joins on `record_id` within one records table, and every hop target is read
+one row per `record_id`, so a path stays fan-out-free on any bundle: an anchor row
+resolves to at most one target. Where a duplicated target's copies disagree on the
+next hop's cell (an any-kind hop: its kind cell, then its id cell) or on a lookup's
+terminal value, the least value in `VARCHAR` order is read, `NULL`s last — the as-of
+tie rule (§ Over a corrupted bundle). A row whose any-kind column names a different
 kind than the hop's resolves `NULL` on that hop, as a membership edge's row of another
 member kind does. Path finding enumerates the non-cyclic hop sequences (a kind visited
 at most once per path) from the anchor kind to the destination kind; two paths differ
@@ -520,12 +579,25 @@ is assumed.
 The engine authors neither edge's SQL. A `via: reference` FK composes the reference-path
 derivation (`build_reference_path_sql`, terminal `record_id`); a `via: membership` FK
 composes the membership-edge derivation (`build_membership_edge_sql`,
-[`derivations.md`](derivations.md)). Both return a `(record_id, resolved)` relation the
-engine `LEFT JOIN`s on the grain's `record_id` under a per-column alias and projects as
-`resolved`. reference-path is fan-out-free (every hop keyed on `record_id`); the
-membership edge's cardinality is the author's `where`'s responsibility — it fans the
-anchor out exactly when the `where` selects more than one binding, as the membership FK
-always has.
+[`derivations.md`](derivations.md) § The reference-resolution derivations). The
+engine `LEFT JOIN`s each under a per-column alias and projects `resolved`:
+
+- **Reference path.** On a records grain over the anchor kind the relation is one row
+  per anchor records row, joined on `(record_id, row_ordinal)`, and each copy's first
+  hop reads that copy's own reference cells, so each copy of a duplicated anchor renders
+  its own reference. On a history or membership grain the anchor is read one row per
+  `record_id`, like any hop, joined on `record_id`. The `record_id` terminal is the id
+  the last reference cell names, read on the row that holds it whether or not a target
+  row exists (the last hop's target is not joined for it), beside `resolved_index`, the
+  `ref_index__` cell next to that reference column, and `resolved_exists`, whether a
+  target row matched. reference-path is fan-out-free.
+- **Membership edge.** One row per membership row key `(record_id, join_index)`,
+  projecting `join_index` beside `resolved`. A repeated `join_index` exists only on a
+  corrupted bundle; the edge keeps one row for it, the least member id in `VARCHAR`
+  order among the copies that pass `where`. Beyond that, the edge's cardinality is the
+  author's `where`'s responsibility — it fans the anchor out exactly when the `where`
+  selects more than one binding, including an owner holding one member in several rows
+  (a rejoin, or identical elements held at once), as the membership FK always has.
 
 References resolve along a chain of hops. A `path` hint is an **ordered list of
 hops** — one entry per hop, not a list of kinds. An entry is a reference column name or
@@ -567,15 +639,44 @@ into the table:
 | `history_interval` | the distinct `record_id`s with a history row for the grain's property |
 | `membership` | the distinct owner `record_id`s of the membership relation under `source.where` |
 
-An edge that resolves no target (a `NULL` reference, no binding, a kind mismatch on a
-hop) is `NULL`; one whose target lies in the destination's population renders the
-target's elected surface; one whose target lies outside it is `NULL`. The rule holds
-for every FK form — `via: reference`, `via: membership` on a records or history grain,
-`via: membership` on a membership grain (the binding's member), and the point-in-time
-`as_of` form (the resolved owner) — and is applied to the resolved `record_id`
-before the elected surface is projected, so `record_index` and `presentation_id`
-edges close the same way. Two dimensions over one type with different filters each
-close their own edges. The identity relation the render joins is the destination
+The closure is over **records**: it decides an edge whose target is a record of the
+destination kind. An edge whose target is not a record of the kind — a reference a
+corrupt run orphaned — has no population to close over and renders its own value
+instead (the table below). The FK column per condition:
+
+| Condition | FK column |
+|---|---|
+| no reference (a `NULL` id, no binding), or a hop before the last unresolved (the destination kind is unreachable) | `NULL`; a broken earlier hop shows in an FK into that hop's own dimension, when one is declared |
+| target a record of the destination kind, in the destination's population | the target's value in the FK's resolved surface |
+| target a record of the destination kind, outside the population (a `filter`) | `NULL`: the author's modeling choice, not a defect |
+| target not a record of the destination kind (a deleted target, a dangle) | the reference's own value: at a cell site the cell — `resolved` under `record_id`, `resolved_index` under `record_index` — and at a translated site, or under `presentation_id`, the translated order: the corrupter's recorded orphan key, else the id where the column holds text |
+| a `via: membership` member of a different kind | `NULL` (the kind-mismatch posture) |
+
+The cell site is a `via: reference` FK on a records grain in the one-shot export (or a
+drip window whose end horizon passes `slice_at`); every `via: membership` FK,
+point-in-time `as_of` FK, and FK under a drip window before `slice_at` is a translated
+site. Both, and the translated order, are the key-election surface's
+([`key-election.md`](key-election.md) § Rendering a reference: cell sites and
+translated sites). A point-in-time FK passes no horizon to the translated order: an
+owner absent from the relations the query binds at their end is absent at every
+earlier horizon. A corrupted bundle's warehouse therefore holds fact rows whose foreign
+key matches no dimension row — a real key the corrupter kept, named by the defect's
+`orphan_key` in `defects.json` — which the standard orphan check finds. Export adds no
+unknown-member row and no sentinel key, and no writer declares `FOREIGN KEY`
+constraints, so the load succeeds.
+
+The rule holds for every FK form — `via: reference`, `via: membership` on a records or
+history grain, `via: membership` on a membership grain (the binding's member), and the
+point-in-time `as_of` form (the resolved owner) — and the closure is applied to the
+resolved `record_id` before the elected surface is projected, so `record_index` and
+`presentation_id` edges close the same way. Two dimensions over one type with different
+filters each close their own edges. Under a drip window, a target that is no record at
+the window's horizon but is one at the emit's own tape's end (a record created after
+the horizon) takes the population closure as the one-shot export evaluates it: the
+destination's population and the kind's record ids are read beneath the truncation's
+shadow, at the emit's end (`fk._excluded_at_emit_end`), so a target a `filter`
+excludes renders `NULL` in every window, as in the one-shot, and an FK value is the
+same in every window as in the one-shot export ([`incremental.md`](incremental.md)). The identity relation the render joins is the destination
 kind's whole relation, which is what the elected-key guard checks
 ([`key-election.md`](key-election.md) § The elected-key uniqueness guard): a narrowed
 edge looks up a subset of the same `record_id`s in it.
@@ -589,8 +690,9 @@ answer.
 `fk.target_key` accepts `record_id` / `record_index` / `presentation_id`;
 absent, the edge inherits the destination dim's source kind's elected surface
 (`record_id` when the kind carries no election). A non-`record_id` surface
-resolves through the kind's record-index or presentation-key join relation — an
-unresolved target renders `NULL` — and `presentation_id` resolution requires the
+resolves through the kind's record-index or presentation-key join relation, read one
+row per `record_id` at the record's least key (`least_key_relation_sql`), so a
+conflicting duplicate's two keys never fan a fact row out — and `presentation_id` resolution requires the
 kind's `presentation_keys` claim (`ElectionPresentationUndeclared`), with or
 without a config `keys` block. The dim-key agreement check
 (`ElectionDimKeyDisagrees`) forces an inheriting edge's destination dim to
@@ -612,15 +714,17 @@ rather than its surrogate key, and the terminal kind need not be a declared dime
 ordered reference-column hops from `anchor_kind` to the terminal kind — discovered over
 the sidecar reference graph, or taken from the `path` hint (the same hop-entry
 convention as `fk.path`, any-kind hops included). Every join is a `LEFT JOIN` keyed on
-`record_id`, which is unique within each records table per branch, so every hop matches
-at most one row: a lookup is **fan-out-free** and preserves the output row count.
-A row whose `record_id` has no matching terminal row — or whose matched `prop__<property>`
-is itself `NULL` — projects `NULL`, the same documented behavior as a non-records-grain
-`fk`. The engine composes `build_reference_path_sql` (the same reference-path derivation
-the `fk` mode uses) with `terminal_projection = prop__<property>` rather than
-`record_id`, including the zero-hop self case (empty hops → `prop__<property>` off the
-anchor's own records row); `lookup` differs from `fk` only in that terminal projection
-and in not requiring a dim target.
+`record_id`, and every hop target is read one row per `record_id`, so every hop matches
+at most one row: a lookup is **fan-out-free** and preserves the output row count on any
+bundle. Where a duplicated terminal record's copies disagree on `prop__<property>`, the
+lookup renders the least value in `VARCHAR` order (the as-of tie rule; § Over a
+corrupted bundle). A row whose `record_id` has no matching terminal row — or whose
+matched `prop__<property>` is itself `NULL` — projects `NULL`, the same documented
+behavior as a non-records-grain `fk`. The engine composes `build_reference_path_sql`
+(the same reference-path derivation the `fk` mode uses) with `terminal_projection =
+prop__<property>` rather than `record_id`, including the zero-hop self case (empty hops
+→ `prop__<property>` off the anchor's own records row); `lookup` differs from `fk` only
+in that terminal projection and in not requiring a dim target.
 
 **Temporal safety (the crux).** `records__<kind>` holds only the *slice* value — each
 record's state at the branch's `slice_at`. That value is exact at a past interval only
@@ -662,7 +766,8 @@ On a **membership grain**, `lookup` enriches from the **owner** record (the grai
 `lookup`.
 
 The engine `LEFT JOIN`s each lookup's reference-path relation on the anchor's
-`record_id` under a per-column alias (`_lookup_<col>_rp`), so multiple lookups never
+`record_id` (on `(record_id, row_ordinal)` over a records grain, as an `fk` joins) under
+a per-column alias (`_lookup_<col>_rp`), so multiple lookups never
 collide, and the JOINs are collected and emitted before the `ORDER BY` exactly as `fk`
 JOINs are. A `lookup` and an `fk` anchoring on the same record each compose their own
 relation under different aliases — duplicate but harmless, both fan-out-free over the
@@ -873,6 +978,20 @@ exists only on this grain; the membership grain's interval bounds are
 `joined_sim_time` / `left_sim_time`. History grains key on `record_id` only, so
 reference-path FKs whose path does not start resolvable from that record emit `NULL`.
 
+On a corrupted `history` both grains show the trail as the bundle states it. A
+`history_interval` row follows the versioned-intervals derivation's tie rule: a
+`tick_collision` shows as a zero-length interval (`sim_time` = `lead_sim_time`) before
+the winner's, and an exact duplicate tick as a zero-length row the merge does not
+remove (the grain composes no merge). A `history_interval` never carries a closing
+version: its intervals are the series', and `history` is its whole statement. A
+`history_point` row is one `history` row, so a tie shows as two rows at one instant.
+
+A `history_point` grain's `value:` filter is the author's scope. A value the filter
+drops shows nowhere in that fact, and a tie the filter thins below two rows shows as
+one row, the filter's reading of the trail: a declared defect there lies in data the
+config chose not to export ([`defect-visibility.md`](defect-visibility.md) § Visibility
+scope).
+
 A `history_interval` grain over a lifecycle's `state__<L>` is the lifecycle's
 **journey**: one row per state interval, `value` the state name. A record whose
 lifecycle did not start at its creation instant — a lifecycle never started included —
@@ -940,14 +1059,25 @@ like any other collision ([`date-dimension.md`](date-dimension.md)).
 ### Determinism and ordering
 
 The exporter is a pure function of `(emit, config, code version)`: same inputs →
-identical output rows in identical order. Every emitted table carries a total
-`ORDER BY` ending in the grain identity column (`record_id`, or — for membership
-grains — `record_id` then `join_index`), so row order is reproducible regardless of
-DuckDB scan order. Ordinals append the same tie-break. No RNG, clock, or network is
-consulted. The `history_interval` grain's identity is `(record_id, version_start)`, and
-its total `ORDER BY` is on both: a record with several intervals would otherwise leave
-their relative order to the engine's scan, so ordering on the interval start (raw ns)
-is what makes that grain deterministic.
+identical output rows in identical order. Every emitted table carries a `ORDER BY`
+that is total on any bundle, corrupted ones included, so row order is reproducible
+regardless of DuckDB scan order. Ordinals append the same tie-break. No RNG, clock, or
+network is consulted. Per grain:
+
+| Grain | Row order |
+|---|---|
+| `records` (type-1 dim, fact) | `(record_id, row_ordinal)`, then each `via: membership` FK edge's `join_index` in column order, so an owner's fan-out reads in the membership's join order with any number of fan-out FKs |
+| `records`, `scd: type2` | `(record_id, version_start, tie_ordinal, row_ordinal)` (§ SCD-2 wide reconstruction) |
+| `history_point` | `(record_id, sim_time)`, then `CAST(value AS VARCHAR)` descending with `NULL`s first (the same-instant tie order), then every remaining projected history column ascending, `NULL`s first |
+| `history_interval` | `(record_id, version_start, tie_ordinal)` |
+| `membership` | `(record_id, join_index)`, then every remaining membership column of the grain relation in sidecar order, ascending, `NULL`s first |
+
+`row_ordinal` and `tie_ordinal` are 1 on every row of a conformant emit, and are never
+output columns. Rows that tie on every key are byte-identical, so the order is total
+in output. The `history_interval` grain's identity is `(record_id, version_start)`: a
+record with several intervals would otherwise leave their relative order to the
+engine's scan, so ordering on the interval start (raw ns) is what makes that grain
+deterministic.
 
 A membership grain row's identity is `(record_id, join_index)` — the contract's row
 key on the sole branch. `join_index` numbers each owning record's rows densely in join
@@ -1007,6 +1137,43 @@ example line, a `dim_courier` column `capacity__units` over a bundle that droppe
 `prop__capacity__units`:
 
 `notice: table 'records__courier': column 'prop__capacity__units' is named by output table 'dim_courier' column 'capacity__units' (from) but is absent from this corrupted bundle (base.json carries forge_corruption: a corrupt run dropped or renamed it, or the config misspells it); omitted from the output`
+
+**Every declared defect the export reaches is visible.** The mode renders what the
+bundle states where the bundle states it; where each corrupter defect shows in a
+dimensional export is the dimensional column of
+[`defect-visibility.md`](defect-visibility.md) § The defect × mode table. The mode's
+part, on any bundle:
+
+- **One output row per bundle row of the grain.** A duplicated anchor record adds
+  exactly its copy to that kind's records-grain tables; each copy's first hop reads its
+  own reference cells, so after `duplicate_rows` then a `dangle_reference` of one copy,
+  that copy's FK carries the dangling key and its sibling's the clean key. A duplicated
+  target adds no row to any table that references it, and is a duplicate member in its
+  own dimension. A duplicated membership row adds no fact row through a `via:
+  membership` FK. Where a hop, lookup or membership row key reads one of several
+  disagreeing copies, it reads the least value (the next hop's id, a lookup's terminal,
+  a member id, a key); an SCD-2 dimension versions each copy apart (§ SCD-2 wide
+  reconstruction).
+- **Records cells at the tape's end.** A records-grain or type-1 table reads each row's
+  own cells; an SCD-2 dimension closes with a closing version wherever a records row's
+  cells disagree with its `history` (§ SCD-2 wide reconstruction). History-grain facts
+  render `history` alone.
+- **An orphaned reference renders its key** in its FK column (§ Foreign keys); a
+  `filter`-excluded target is still `NULL`.
+- **A broken elected key is a notice.** Where a corrupt run nulled, mutated or
+  duplicated a kind's `presentation_id` under a `presentation_id` election, the
+  elected-key guard emits one `elected-key-duplicate` notice naming the edge (e.g.
+  `fact_order.customer_key`) and the export proceeds: each dimension's identity column
+  renders each row's own key, and every FK renders the record's least key
+  ([`key-election.md`](key-election.md) § The elected-key uniqueness guard). An
+  unmarked bundle refuses (`ElectedKeyDuplicate`).
+- **`reference-unrenderable`.** An FK column whose typed rendering reaches no key for
+  some rows — an orphan no corrupt run recorded, a member kind nulled over several
+  targets, a dangle under a `presentation_id` type with no minted key — renders `NULL`
+  there and draws one [notice](notices.md) per (table, column) with the row count.
+  The count is of the compiled table's own output rows (its `FROM` and joins), so a
+  `via: membership` fan-out counts each rendered row. It is counted at the one-shot
+  export, in every drip window and at every tier-2 ask, before any data is written.
 
 ### `init` inference contract
 
@@ -1171,13 +1338,15 @@ a non-zero exit.
 ## Invariants
 
 1. **Determinism.** The exporter is a pure function of `(emit, config, code version)`:
-   identical output rows in identical order. Every table carries a total `ORDER BY`
-   ending in the grain identity column; ordinals append `record_id` as a tie-break.
+   identical output rows in identical order. Every table carries an `ORDER BY` total
+   on any bundle (§ Determinism and ordering); ordinals append `record_id` as a tie-break.
    No RNG, clock, or network. CSV output is byte-identical across runs; DuckDB output
    is content-identical.
 2. **Faithful reshaping.** Every output value traces to a base-layer value. An
-   unmapped `value_map` value, an unresolvable FK on some rows, and a declared-but-
-   unfillable column resolve to a **typed** `NULL`, never a fabricated value.
+   unmapped `value_map` value, an FK whose path breaks before its last hop, and a
+   declared-but-unfillable column resolve to a **typed** `NULL`, never a fabricated
+   value. An orphaned reference renders the bundle's own cell or the orphan key the
+   corrupter recorded in `base.json`, never a key the export invents.
 3. **Reader-first.** Every table and column fact flows from the `Sidecar`; the engine
    hard-codes no column list, opens `run.duckdb` only through `Emit`, and the writers
    read input only through `Emit.query_arrow`.
@@ -1220,8 +1389,9 @@ a non-zero exit.
 13. **Version structure is election-invariant.** No rendering election creates,
     merges, suppresses, renumbers, or reorders an SCD-2 version row; `valid_from` /
     `valid_to` are computed from raw bounds regardless of any value election on
-    the table. The one merge the mode composes (a tracked any-kind reference whose
-    presented id repeats) compares source values, never rendered ones, so two
+    the table. The one merge the mode composes (a version whose presented source
+    values repeat the previous one's: a tracked any-kind reference naming the same id,
+    or an exact duplicate `history` tick) compares source values, never rendered ones, so two
     versions whose rendered values collide both emit.
 14. **Source-class-blind rendering.** For the same source value, the rendered
     output is byte-identical whether the value was read per-record or per-version —
@@ -1232,22 +1402,28 @@ a non-zero exit.
     exists (`KeyColumnsStable`). A load-time fact of every mode entry (`export`, the
     incremental driver, the shaped playback head), independent of delivery class.
 16. **FK closure.** On every table of every dimensional export — full, windowed, or a
-    shaped playback ask — every non-`NULL` FK value equals the value of the
-    elected-surface key column (the destination's `key` column projecting
-    `record_id`, `record_index` or `presentation_id`) on at least one row of its
-    destination dimension at the same horizon; on a type-2 or history-grain
-    dimension several rows carry it. Principle #4 for the mode, filtered dimensions
-    included.
-17. **Versions follow projected columns.** A type-2 table's versions of a record start
-    at exactly the distinct change instants of the tracked columns the table projects,
-    and no two consecutive versions carry the same source value in every projected
-    tracked column.
+    shaped playback ask — every non-`NULL` FK value whose target is a record of the
+    destination kind equals the value of the elected-surface key column (the
+    destination's `key` column projecting `record_id`, `record_index` or
+    `presentation_id`) on at least one row of its destination dimension at the same
+    horizon; on a type-2 or history-grain dimension several rows carry it. Principle
+    #4 for the mode, filtered dimensions included. An FK whose target is no record — a
+    reference a corrupt run orphaned — carries the bundle's own dangling key, the
+    declared defect.
+17. **Versions follow projected columns.** A type-2 table's versions of a records row
+    start at exactly the distinct change instants of the tracked columns the table
+    projects — one version per tied state at an instant, and the closing version at
+    `slice_at` where the row's cells disagree with `history` — and no two consecutive
+    versions carry the same source value in every projected tracked column.
 18. **A corrupted bundle exports best-effort.** On a marked bundle a column the
     config names and the bundle's table lacks is omitted, or its predicate matches no
     row, with one `column-absent-from-corrupted-bundle` notice per (bundle table,
     column, config site), and the export carries on; on an unmarked bundle the same
     name raises. An omitted table takes every fk into it along, so FK closure
     (invariant 16) holds on the export that lands (§ Over a corrupted bundle).
+19. **One output row per bundle row of the grain.** No edge, lookup or identity join
+    multiplies a grain row: a duplicated anchor adds exactly its copy, and a duplicated
+    target or membership row adds none.
 
 ## Validation Rules
 
@@ -1396,6 +1572,39 @@ always receives a validated `Literal["csv","duckdb"]`.
   rows densely in join order and keeps the number at every slice, so it is both the
   deterministic tie-break and a key an author can declare; element columns, which two
   rows of one owner may share, take no part in ordering.
+- **An orphaned FK renders the bundle's raw value; a filtered-out target is `NULL`.**
+  An unknown-member row (Kimball's `-1 / Unknown`) would fabricate a dimension row and
+  key — a new Principle-3 exception — and hide the defect behind a conformed pattern. A
+  `NULL` FK plus a degenerate raw-id column is indistinguishable from "no reference",
+  and the raw column would exist only if the author declared one. The dangling key
+  teaches the orphan check, the most-taught warehouse data-quality check, and since no
+  writer declares `FOREIGN KEY` constraints the load succeeds. A target outside a
+  `filter` is a record the author chose not to model, so it keeps the closure's `NULL`.
+  A dimensional writer that enforced FK constraints would reopen this.
+- **One output row per grain row; a records grain reads each copy's own reference
+  cells; every other joined relation is one row per `record_id`.** A copy agrees with
+  its sibling only on `record_id` and `record_index`: a later operation in the same
+  corrupt run (`null_cells`, `dangle_reference`, `mispoint_reference`) rewrites one
+  physical row. One row per `record_id` on the anchor would render one copy's
+  reference on both copies' rows and hide the other's own cell, so the path is keyed
+  by the fold spine's `(record_id, row_ordinal)`, which adds no row. Hops past the
+  first and anchors of other grains have no own row, so they read the least of
+  disagreeing copies — the as-of tie rule, deterministic without a sort per join, as
+  ranking copies by `copy_rank` in every join would need. The membership edge is keyed
+  by the membership row key `(owner, join_index)`, not by distinct `(owner, member)`:
+  `join_index` never repeats on a conformant emit (C20), so the key drops exactly the
+  copies `duplicate_rows` adds, while a distinct-member key would collapse a clean
+  owner's rejoin, a fan-out that is the author's `where` to narrow. One row per
+  distinct `(owner, join_index, member)` would multiply the grain row exactly when the
+  copies disagree, so the edge takes the least member id. A corrupter that rewrote
+  one copy's `record_index` would reopen this; none targets the column.
+- **The SCD-2 closing version is per records row and compares with the as-of values
+  at `slice_at`.** A conflicting duplicate can differ on a tracked cell and the
+  dimension carries each copy's versions, so a per-record rule would have to pick one
+  copy's cells. Comparing with the last version would close it at `slice_at` even when
+  a post-slice `history` row started it later, a negative interval; the as-of
+  comparison is the one the event outputs use, so a version output and an event output
+  reconcile the same rows. An SCD-2 dimension that collapsed copies would reopen this.
 - **An out-of-domain predicate value is a notice, judged against the declaration.**
   The domain is fixed for the run, and a value outside it can appear in no row (C16),
   so the check reads the declaration, never the data, and a value inside it that no
@@ -1532,8 +1741,10 @@ What the dimensional exporter deliberately does not own:
 - **Key uniqueness one-shot.** `KeyColumnsStable` is about stability, not uniqueness:
   a faithful-but-duplicate key still exports one-shot (Principle #6), and the declared
   `key` is a validated logical key, never a materialized constraint. `WindowKeyDuplicate`
-  under a windowed compile is the one data-level key refusal
-  ([`incremental.md`](incremental.md) § Validation Rules).
+  under a windowed compile of an unmarked bundle is the one data-level key refusal; on
+  a marked bundle that window delivers the table as a snapshot with a
+  `window-key-duplicate` notice ([`incremental.md`](incremental.md) § Validation
+  Rules).
 - **`firings`-as-facts.** The sanitised subset carries no `firings` table, and rule-firing
   fact tables are not a grain source; the fact backbone is the four grains above.
 - **Provenance columns.** The sanitised subset carries no `created_by_*` / `written_by_*`
@@ -1583,7 +1794,8 @@ What the dimensional exporter deliberately does not own:
 | [`reader.md`](reader.md) | The `Emit` / `Sidecar` surface this reads through — `query_arrow`, the `history_tracked` flag, the faithful-read builders, the per-type decode contract |
 | [`row-predicates.md`](row-predicates.md) | The scalar-or-list grammar and rendering authority the mode's five predicate surfaces share |
 | [`notices.md`](notices.md) · [`selection-spine.md`](selection-spine.md) | The `predicate-value-outside-domain` and `column-absent-from-corrupted-bundle` notices, and the two-case structure the domain check shares with source and streaming |
-| [`corrupters.md`](corrupters.md) | The marked bundle (§ The marked bundle) the best-effort rule reads |
+| [`corrupters.md`](corrupters.md) | The marked bundle (§ The marked bundle) the best-effort rule reads, and the orphan keys a corrupt run records |
+| [`defect-visibility.md`](defect-visibility.md) | Where each declared defect shows in a dimensional export, and what `defects.json` promises a grader |
 | [`incremental.md`](incremental.md) | The horizon-variance reading `KeyColumnsStable` and the delivery classifier share, FK populations and identity siblings included |
 | [`slice-only.md`](slice-only.md) | The export-wide `slice_only` posture `SliceOnlyColumnRefused` enforces, identity siblings included |
 | [`conformance.md`](conformance.md) | The conformance checks the input is trusted to satisfy |

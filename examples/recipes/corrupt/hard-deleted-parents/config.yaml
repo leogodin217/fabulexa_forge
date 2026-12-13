@@ -15,7 +15,9 @@
 # In an export: Run `fabulexa-forge init --mode source` on the corrupted
 #   bundle, then `fabulexa-forge export --fmt csv` with the proposal unedited.
 #   doctor.csv has no rows. patient.csv has only Bob (id 1), his `doctor_id`
-#   blanked with no notice. versions.csv has no patient 0 events.
+#   0: the deleted d001's old `record_index`, the key its defect's
+#   `orphan_key` names (his `create` row in versions.csv logs it too). No
+#   notice. versions.csv has no patient 0 events.
 
 seed: 42
 operations:

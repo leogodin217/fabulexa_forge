@@ -1,7 +1,7 @@
 """The translated-site order, written once.
 
 Steps 1-3 of the design's translated-site order
-(`docs/architecture/pending/defects-visible-in-every-mode.md` § Mechanism 1):
+(`docs/architecture/key-election.md` § Rendering a reference):
 a reference id translates to (1) the target's least key at the site's horizon,
 (2) its least key at the emit's own tape's end (a record created after the
 horizon), (3) the key a corrupt run recorded for the orphaned id. The truncated

@@ -110,9 +110,12 @@ that record and stream, and:
 - `seq = N` — the count of in-scope events with `event_sim_time ≤ T`: the
   stream position the snapshot represents, shared by every `r` of the phase
   (`0` when the phase precedes every event); the live phase begins at
-  `N + 1`. An `r` sits outside the 1-based total-order numbering. `N` is
+  `N + 1`. A seek `r` sits outside the 1-based total-order numbering. `N` is
   counted by the engine's bounded iterator to `T + 1`, whose cursors are
-  released before the first snapshot row is read.
+  released before the first snapshot row is read. That iterator reconciles
+  as the whole tape does, so for `T ≥ slice_at` `N` counts the stream's
+  closing `r` events at `slice_at` ([`streaming.md`](streaming.md) § Per-stream
+  folds and after-images).
 - `after` — the record's full published after-image reconstructed at T:
   identity entries per the stream's identity projection, then the declared
   `properties` — the same naming authority, renames, vocabulary, `render`
@@ -120,7 +123,11 @@ that record and stream, and:
   after-image, so an `r` image equals a `c`/`u` image of the same state.
   Reconstruction invokes the state fold over the kind's full tracked +
   constant property set and projects afterwards (the seam's normative
-  invocation rule).
+  invocation rule). For `T ≥ slice_at` the state fold reads every value
+  column from the row's records cells, tracked columns included, so a seek
+  past the tape's end shows the cell a closing `r` carries; before it,
+  tracked values are their `history` as-of values
+  ([`derivations.md`](derivations.md) § The state-at derivation).
 
 Each covering stream's phase is one query, in stream-name order: the state-at
 relation at horizon `T + 1`, built unordered, wrapped by the stream's render
@@ -179,13 +186,15 @@ folding the `state-changes` stream as an upsert log keyed by the elected key
 `seek(T, end)` equals the folded state after `events(None, end)`, for every
 T and every `end` (the full play when `end` is `None`). Byte equality holds
 over `[T + 1, end)`; the prefix is state-equivalent, not byte-equivalent,
-by design. The equivalence is
-**conditional** exactly as the seam's consistency algebra it is built on is
-([`playback.md`](playback.md) § One event-time line, inclusive T): an
-inverted interval the defect manifest declares (C10) breaks it on the rows
-the manifest names — the manifest is the answer key, not a seam defect —
-while history defects, which rewrite the one history seek and replay both
-read, do not.
+by design. A head bounded past `slice_at` includes the closing `r` events,
+and a consumer folds a closing `r` as it folds a seek's (an upsert). The
+equivalence is **conditional** exactly as the seam's consistency algebra it
+is built on is ([`playback.md`](playback.md) § One event-time line,
+inclusive T): a condition the defect manifest declares (an inverted
+interval, a duplicated row, a `history` row past `slice_at`, a retyped
+history-tracked column) breaks it on the rows the manifest names — the
+manifest is the answer key, not a seam defect — while records-cell and
+`history` defects do not, because the closing `r` reconciles them.
 
 ### The render surface
 
@@ -254,13 +263,20 @@ the head's anchor; `ts_ms` and `timestamp_ms` under the render's).
 
 ### Rendering `r`
 
-Both formats render the snapshot-read op, and no whole-tape play emits one —
-`r` reaches a renderer only through `seek`:
+Both formats render the snapshot-read op, which reaches a renderer from two
+places: a seek's `r` phase, and the closing `r` a whole-tape (or bounded) play
+carries at `slice_at` for each live records row whose cells disagree with its
+`history` ([`streaming.md`](streaming.md) § Per-stream folds and after-images).
+One renderer serves both; a consumer treats an `r` anywhere in the stream as a
+snapshot read of that record.
 
 | Format | `r` rendering |
 |---|---|
 | `jsonl` | `{seq, op: "r", ts, kind, key, after}` — the standard object with the full after-image |
-| `debezium` | Envelope `op: "r"`, `before: null`, `after`: the full after-image; `source.snapshot: "true"` (every other op renders `"false"`). `source.lsn` is the event's `seq` — the shared snapshot position `N` — and `sequence` is `"[null,\"<N>\"]"`, so every `r` of one phase repeats one `lsn`, deliberately: snapshot reads share one source position, the one place `lsn` is not unique per message. Every other `source` field derives as on any op. Canonical Debezium snapshot-read semantics. Declared deviation: no `"last"` marker on the final snapshot record — every `r` renders `snapshot: "true"` (one fewer stateful special case; the phase boundary is observable as the op change) |
+| `debezium` | Envelope `op: "r"`, `before: null`, `after`: the full after-image; `source.snapshot: "true"` (every other op renders `"false"`). `source.lsn` is the event's `seq` and `sequence` is `"[null,\"<seq>\"]"`. A closing `r` has an ordinary `seq`, unique per message. A seek `r`'s `seq` is the shared snapshot position `N`, so every `r` of one seek phase repeats one `lsn`, deliberately: snapshot reads share one source position, the one place `lsn` is not unique per message. Every other `source` field derives as on any op. Canonical Debezium snapshot-read semantics. Declared deviation: no `"last"` marker on the final snapshot record — every `r` renders `snapshot: "true"` (one fewer stateful special case; the phase boundary is observable as the op change) |
+
+A whole-tape `r` and a seek `r` at `slice_at` over the same row render
+byte-for-byte equal in both formats (the format tests pin it).
 
 ### Open-time behavior and errors
 
@@ -286,10 +302,17 @@ own cursors on the emit's database, so outstanding answers — of one head or
 of two heads over one emit — pull independently and never contend; their
 memory adds up only while each is live.
 
+The identity pre-pass ([`streaming.md`](streaming.md) § Message key) reads
+rows, so it runs at the first pull of any answer, not at open, and once per
+head: the head memoizes it, so a seek's two phases and later asks share one
+index and deliver its `elected-key-duplicate` notices once. On an unmarked
+bundle its `ElectedKeyDuplicate` raises from that first pull, before any event
+is yielded.
+
 Permissive totality is inherited: semantic defects flow through verbatim; a
-corrupted tape plays identically to an intact one, and on a
-temporally-corrupted tape (family C/E defects) seek and replay disagree
-exactly where the defect manifest says the data is broken.
+corrupted tape plays identically to an intact one, and seek and replay disagree
+exactly where the defect manifest declares one of the consistency algebra's
+conditions ([`playback.md`](playback.md) § One event-time line, inclusive T).
 
 ### The delivery driver
 
@@ -305,16 +328,18 @@ message's body, key, and record timestamp are the render's.
 
 1. **Entry-point-invariant stream `seq`.** Every replayed event's `seq` is a
    pure function of `(tape, config)`; bounded, unbounded, and seek heads
-   agree on every event they share. An `r` event sits outside the 1-based
-   total-order numbering: its `seq` is the snapshot position `N`, a function
-   of `(tape, config, T)`.
+   agree on every event they share. A seek's `r` event sits outside the
+   1-based total-order numbering: its `seq` is the snapshot position `N`, a
+   function of `(tape, config, T)`. A closing `r` at `slice_at` is an
+   ordinary event in that numbering.
 2. **Bounds select, never recompute.** Every bounded answer's events are
    byte-identical to their whole-tape selves.
 3. **Seek-state equivalence.** The upsert-log fold of `seek(T, end)` equals
    the fold of `events(None, end)`, every T and end (state-changes content) —
-   conditional on temporal/interval integrity exactly as the seam's
-   consistency algebra: on declared family-C/E breakage the two disagree
-   where the defect manifest says the data is broken.
+   conditional exactly as the seam's consistency algebra: where the defect
+   manifest declares one of its conditions the two disagree on the rows it
+   names; records-cell and `history` defects leave it holding through the
+   closing `r`.
 4. **Render purity and sink-independence.** `render_bytes` is a pure
    function of `(event, resolved render)` (`render_key_bytes` and
    `timestamp_ms` likewise); one event yields one body byte sequence and one

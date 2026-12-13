@@ -167,8 +167,11 @@ Each mode reads the same emit and writes a different target shape.
   anchor is **optional** — absent one, lifecycle timestamps stay raw sim-time ns
   (explicitly unlike source, which requires a resolved anchor) — so raw sim-time
   keys remain a legitimate landing shape. A base export over a corrupted emit
-  surfaces the corrupter's declared defects unchanged (test-guarded, never
-  special-cased), and every join is one row per record on a row-duplicated emit.
+  shows every declared defect it exports (test-guarded, never special-cased): at the
+  tape's end each row renders its own records cells, `<p>_key` its own
+  `ref_index__` cell (a dangle's `-1`, a deleted target's old index), and a
+  duplicated record exports one row per copy with its own cells
+  ([`architecture/defect-visibility.md`](architecture/defect-visibility.md)).
   CSV + DuckDB output (CSV byte-identical, DuckDB content-identical across runs). See
   [`architecture/base.md`](architecture/base.md). *Teaches: incremental ETL, SCD
   merge, point-in-time / feature-store reconstruction.*
@@ -265,10 +268,12 @@ Each mode reads the same emit and writes a different target shape.
   whole (`updated_at` the honest recorded trail, open intervals open), the event
   log appended with exactly the window's events — the no-CDC nightly-extract
   archetype whole. A
-  source export over a corrupted emit surfaces the corrupter's declared defects
-  unchanged (test-guarded, never special-cased): a corrupted elected key draws the
-  `elected-key-duplicate` notice and the dirty dump still lands, every identity join
-  one row per record. CSV + DuckDB output (CSV byte-identical, DuckDB
+  source export over a corrupted emit shows every declared defect it exports
+  (test-guarded, never special-cased): a dangling reference renders the corrupter's
+  recorded orphan key (`-1`, the deleted target's old index or key), a tick collision
+  logs two `update` rows, an exact duplicate tick an `update` with `changes = {}`,
+  a corrupted elected key draws the `elected-key-duplicate` notice and the dirty dump
+  still lands, every identity join one row per record. CSV + DuckDB output (CSV byte-identical, DuckDB
   content-identical across runs). See
   [`architecture/source.md`](architecture/source.md). *Teaches: app-database
   schemas, audit logs, source-to-warehouse ETL.*
@@ -330,7 +335,9 @@ Each mode reads the same emit and writes a different target shape.
   from its own cursor and merged lazily, so neither the verb, stream playback nor the
   mixer holds a tape — security-logs' 1.2-million-event `init` proposal streams in
   2.63 GiB peak; on a corrupted bundle a duplicated record's copies stream in one
-  fixed order, ranked once per records row (2.92 GiB with 19 duplicated hosts). The CLI verb is delivered over the playback seam's
+  fixed order, ranked once per records row (2.92 GiB with 19 duplicated hosts), and a
+  whole-tape stream closes with a snapshot-read `r` for every live record whose cells
+  disagree with its replayed `history`. The CLI verb is delivered over the playback seam's
   stream head + render surface, which also offers (library-only, no CLI or YAML
   surface) bounded replay (`events(T1, T2)`), mid-tape join (`seek(T, end)` —
   Debezium snapshot-then-stream with `r` read events, the live phase bounded
@@ -448,7 +455,9 @@ Each mode reads the same emit and writes a different target shape.
   answer, so two stays of one member in one owner are told apart and a `leave`
   pairs with its `join`. `snapshot` honours the selection's instance ids. A
   corrupted bundle plays too: a duplicated record's copies replay in the same order
-  every run, and on a `corrupt`-marked bundle a property or field the bundle lacks
+  every run, a tie plays as consecutive-`seq` sub-events, a whole-tape play closes
+  with an `r` for every records row whose cells disagree with its `history`, and on a
+  `corrupt`-marked bundle a property or field the bundle lacks
   is omitted with a `column-absent-from-corrupted-bundle` notice instead of an
   error. Tier 2: `open_shaped_playback` → `window(T1, T2, tables=…)` /
   `state(T, tables=…)` over a declared dimensional or source shape, each answer
@@ -545,8 +554,9 @@ Each mode reads the same emit and writes a different target shape.
   / presentation-key join relations). Statically gated against the sidecar's
   `presentation_keys` registry (electing or publishing `presentation_id` on a kind with
   no claim is refused, on every kind target); a render-time uniqueness guard in base,
-  dimensional and streaming refuses silently-broken joins over corrupted identities,
-  and source reports the same breach as an `elected-key-duplicate` notice. Source renders the elected
+  dimensional and streaming refuses silently-broken joins over an unmarked bundle's
+  identities, and reports the breach as an `elected-key-duplicate` notice on a
+  `corrupt`-marked bundle and in source on any bundle. Source renders the elected
   surface per declared table (the event-log `item_id` as a polymorphic edge); base
   makes the id-space value surface elective beside its
   always-on index keys; dimensional FKs inherit the destination dim's election
@@ -753,11 +763,32 @@ it breaks. See [`architecture/corrupters.md`](architecture/corrupters.md).
   contract-rule oracle labels what no check reads: `contract-only` (the contract forbids
   it — a tick collision, an exact duplicate, a never-NULL engine column nulled) against
   `none` (legal and wrong — a misspelt name).
-- ✓ **`defects.json` version 2** — locators name tables verbatim from `base.json`
+- ✓ **`defects.json` version 3** — locators name tables verbatim from `base.json`
   (engine kinds and `membership__<K>__<p>` included), membership rows are keyed on
   `join_index`, impact codes are C3, C6, C7, C9–C13, C16–C20 sorted by number, or one of
-  the sentinels `contract-only` / `none`. Breaking for a version-1 reader. See
-  [`architecture/corrupters.md`](architecture/corrupters.md) § `defects.json` version 2.
+  the sentinels `contract-only` / `none`. Every `dangling_reference` and every records
+  `deleted_row` that orphans its id carries `orphan_key` (the keys every reference to the
+  orphan renders), equal to the `orphan_keys` entry the run writes into its
+  `forge_corruption` marker. Breaking for a version-2 reader. See
+  [`architecture/corrupters.md`](architecture/corrupters.md) § `defects.json` version 3;
+  consumers' view: [`migrations/corrupted-bundle-exports.md`](migrations/corrupted-bundle-exports.md).
+- ✓ **Every declared defect visible in each export mode** — an export of a corrupted
+  bundle renders what the bundle states, where it states it: a dangling reference its
+  recorded orphan key (never a silent NULL; `reference-unrenderable` names the few cases
+  with no knowable key), a tracked records-cell defect in every tape's-end snapshot and
+  as a closing `r` in streams and tier-1 plays or a closing SCD-2 version, a
+  same-instant tie as ordered sub-events (two `u`, two log `update`s, a zero-length
+  version), a duplicated row as exactly one more output row. A marked bundle's broken
+  elected key or repeated drip key gives a notice (`elected-key-duplicate`,
+  `window-key-duplicate`) instead of a refusal. Clean exports are byte-identical on
+  every published world (zero reconciling rows on all nine). The defect × mode table is
+  the grader's answer map. Real-emit check on nhs and security-logs (emit `4a284c048`,
+  THP `madvise`): 0 missing over 133,693 declared defects of the every-operation and
+  packed runs in every mode, every orphan key exact, byte-identical reruns, every
+  export under 1.37 GiB and the whole-tape tier-1 play under 3.26 GiB. Met except one
+  open finding: a chained `shift_sim_time` collide declares 211 `tick_collision`
+  defects on a tick holding one row. See
+  [`architecture/defect-visibility.md`](architecture/defect-visibility.md).
 - ✓ **Self-check** — every corrupt run validates its own output: a failing check no
   defect declares is a forge defect, and `corrupt` exits 1 without writing `defects.json`.
 - ✓ **The marked bundle** — `corrupt` writes a `forge_corruption` marker into the

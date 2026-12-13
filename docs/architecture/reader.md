@@ -33,10 +33,10 @@ open_emit(emit_dir)
 | Module | Owns |
 |---|---|
 | [`emit.py`](../../src/fabulexa_forge/reader/emit.py) | `open_emit`, the `Emit` handle (`query` row-tuples, `query_batches` batched on a per-answer cursor, `query_arrow` columnar, `close`, context manager), the read-only DuckDB open under the thread cap, memory limit and spill directory; `connect_configured`, any other DuckDB database opened under the same three settings; `run_database_error`, the one translation of a DuckDB failure (§ DuckDB resources) |
-| [`sidecar.py`](../../src/fabulexa_forge/reader/sidecar.py) | `Sidecar` and its frozen descriptors `ColumnSpec` / `TableSpec` / `BranchEntry` / `RuntimeAnchor`; the three registry views — `Sidecar.types()` (`TypeEntry` / `OriginEntry` / `CapacitySpec` / `QueueSpec`), `Sidecar.lifecycles()` (`LifecycleEntry` / `StateEntry`), `Sidecar.engine_kinds()` (`EngineKindEntry`) — and `Sidecar.role_of()`, the one narrowing point for a kind's `Role`; the typed `PresentationKeys` view (`KeyClaim` / `KeySpace`) + `Sidecar.presentation_keys()`; the advisory row census (`BranchCensus` / `SeriesCensus`); the corruption marks (`CorruptionMark`, `Sidecar.forge_corruption`); the per-column temporal pair — the `history_tracked` flag + `history_tracked_available()`, the `TemporalClass` literal, and the `Sidecar.temporal_class()` accessor (the single narrowing point); the version gate + structural floor (`Sidecar.from_raw`), registries included |
-| [`records_columns.py`](../../src/fabulexa_forge/reader/records_columns.py) | The records-column taxonomy — `records_column_role`, `ref_index_sibling`, `REF_INDEX_PREFIX`, `REF_KIND_PREFIX`: the one classifier every records-column consumer reads through (§ The records-column taxonomy). The structural-temporal surface — `StructuralInstant`, `structural_instant_columns`, `records_structural_column_is_mutable`: the one answer to which structural columns carry a sim-time instant and which may change after creation (§ The structural-temporal surface) |
+| [`sidecar.py`](../../src/fabulexa_forge/reader/sidecar.py) | `Sidecar` and its frozen descriptors `ColumnSpec` / `TableSpec` / `BranchEntry` / `RuntimeAnchor`; the three registry views — `Sidecar.types()` (`TypeEntry` / `OriginEntry` / `CapacitySpec` / `QueueSpec`), `Sidecar.lifecycles()` (`LifecycleEntry` / `StateEntry`), `Sidecar.engine_kinds()` (`EngineKindEntry`) — and `Sidecar.role_of()`, the one narrowing point for a kind's `Role`; the typed `PresentationKeys` view (`KeyClaim` / `KeySpace`) + `Sidecar.presentation_keys()`; the advisory row census (`BranchCensus` / `SeriesCensus`); the corruption marks (`CorruptionMark`, `Sidecar.forge_corruption`) and the orphan keys they record (`OrphanKey`, `Sidecar.orphan_keys`); the per-column temporal pair — the `history_tracked` flag + `history_tracked_available()`, the `TemporalClass` literal, and the `Sidecar.temporal_class()` accessor (the single narrowing point); the version gate + structural floor (`Sidecar.from_raw`), registries included |
+| [`records_columns.py`](../../src/fabulexa_forge/reader/records_columns.py) | The records-column taxonomy — `records_column_role`, `ref_index_sibling`, `REF_INDEX_PREFIX`, `REF_KIND_PREFIX`: the one classifier every records-column consumer reads through (§ The records-column taxonomy); the one presentation-type lookup and cast rule — `presentation_id_type`, `cast_to_declared_type`, `is_declared_type_name` (§ The records-column taxonomy). The structural-temporal surface — `StructuralInstant`, `structural_instant_columns`, `records_structural_column_is_mutable`: the one answer to which structural columns carry a sim-time instant and which may change after creation (§ The structural-temporal surface) |
 | [`slice_only.py`](../../src/fabulexa_forge/reader/slice_only.py) | `is_slice_only` — the declared-class predicate every mode's `slice_only` policy reads ([`slice-only.md`](slice-only.md)) |
-| [`relations.py`](../../src/fabulexa_forge/reader/relations.py) | The faithful-read SQL builders (`build_records_relation_sql`, `build_history_relation_sql`, `build_membership_relation_sql`) — the reader's compose-time surface, the sole faithful namer of base tables |
+| [`relations.py`](../../src/fabulexa_forge/reader/relations.py) | The faithful-read SQL builders (`build_records_relation_sql`, `build_history_relation_sql`, `build_membership_relation_sql`) — the reader's compose-time surface, the sole faithful namer of base tables; `build_orphan_key_relation_sql`, a kind's recorded orphan keys as a relation (§ The corruption marks) |
 | [`documentation.py`](../../src/fabulexa_forge/reader/documentation.py) | The documentation view — `Documentation` / `ColumnDoc` / `EnumOption`, the contract-pinned structural-column strings, `Sidecar.documentation()` construction (§ The documentation view) |
 | [`errors.py`](../../src/fabulexa_forge/reader/errors.py) | The reader error hierarchy — operational/structural failures only |
 
@@ -197,6 +197,19 @@ attributes and no `references` annotation of their own (see
 fields already express them by absence. Signatures and the `ValueError`
 contract are the definitions in
 [`records_columns.py`](../../src/fabulexa_forge/reader/records_columns.py).
+
+**The presentation type and its cast.** `presentation_id_type(table)` is the one lookup of
+a records table's `presentation_id` declared type (`None` when the table carries none);
+the reader and every corrupter, over its working `TableSpec`, read it there. Every SQL
+that casts to a `presentation_id` type — `delete_rows`' least kept key, the dangle mint's
+`TRY_CAST`, the orphan-key relation, an export's rendering of a key in that type — splices
+the type through `cast_to_declared_type(expr, sql_type, try_cast=…)`, which raises
+`SidecarStructureError` when the declared type fails `is_declared_type_name`: an anchored
+shape of words separated by single spaces, optionally followed by one parenthesized list
+of one or two unsigned integers (`BIGINT`, `UBIGINT`, `UUID`, `TIMESTAMP WITH TIME ZONE`,
+`VARCHAR(12)`, `DECIMAL(18, 3)`). It is a shape gate, not an allow-list: the contract lets
+a producer declare any DuckDB type, so the gate refuses only what cannot be a type name,
+and a sidecar type string never reaches SQL unchecked.
 
 ### The structural-temporal surface
 
@@ -380,18 +393,43 @@ is dimensional `init`'s versions-per-record evidence ([`dimensional.md`](dimensi
 ### The corruption marks
 
 `Sidecar.forge_corruption` answers the bundle's `forge_corruption` top-level member as a
-tuple of `CorruptionMark`s (`code_version`, `config_fingerprint`), one per `corrupt` run
-that produced the bundle, oldest first; empty when the member is absent. A bundle is
-**marked** when the tuple is non-empty — the fact a consumer reads to know it holds a
-corrupted bundle ([`corrupters.md`](corrupters.md) § The marked bundle). An entry's
-members beyond the two are ignored.
+tuple of `CorruptionMark`s (`code_version`, `config_fingerprint`, `orphan_keys`), one per
+`corrupt` run that produced the bundle, oldest first; empty when the member is absent. A
+bundle is **marked** when the tuple is non-empty — the fact a consumer reads to know it
+holds a corrupted bundle ([`corrupters.md`](corrupters.md) § The marked bundle). An
+entry's members beyond the three are ignored.
+
+`CorruptionMark.orphan_keys` is the entry's optional `orphan_keys` member: `None` when the
+entry has no member (a run that recorded none), `()` for `[]`, else one `OrphanKey`
+(`kind`, `record_id`, `record_index`, `presentation_id`) per object — the keys a corrupt
+run kept for an id it orphaned ([`corrupters.md`](corrupters.md) § Orphan keys: the keys
+an orphaned id kept). `Sidecar.orphan_keys` is the union over every entry, keyed by
+`(kind, record_id)`: empty on an unmarked bundle, on a marked bundle whose runs orphaned
+nothing, and for entries without the member. An orphan-key object parses strictly. It is
+`{kind, record_id, record_index}` plus `presentation_id` when the run kept one, and any
+other member refuses; `kind` and `record_id` are strings, `record_index` an integer and
+never a boolean, and `kind` names a records kind of the sidecar. `presentation_id`
+refuses for a kind whose records table has no `presentation_id` column; it is a JSON
+integer (never a boolean) when the column's type is an integer family, signed or
+unsigned, and a string otherwise. One `(kind, record_id)` recorded with different keys,
+in one entry or in two, refuses naming the later entry; an identical repeat reads.
+
+`build_orphan_key_relation_sql(sidecar, kind, surface)` answers a kind's recorded keys in
+one surface as a `VALUES` relation `(record_id, <surface>)` — `record_index` `BIGINT`,
+`presentation_id` cast to the kind's declared type through `cast_to_declared_type`, an
+orphan without a presentation key omitted under `presentation_id` — or `None` when the
+kind has no such key, so the caller composes no join. It reads no table, so it binds the
+same inside a truncation shadow. It is the source of the recorded-orphan step of the
+translated reference order ([`key-election.md`](key-election.md)).
 
 The member is legal in any emit because the sidecar's top level is open: the contract
 lets a reader meeting an unknown top-level member warn but never fail. That is why the
 parse is lazy, on each access, never at `from_raw`: `open_emit` and `validate` never
 read it, so a malformed member cannot refuse an emit or change a conformance verdict,
-and it fails only the call that consumes it. A malformed member raises
-`SidecarStructureError` with one of four texts:
+and it fails only the call that consumes it — `forge_corruption` and `orphan_keys` alike,
+so every read of the marker refuses a malformed one: `corrupt` of such a source (before
+`out_dir` is touched) and every export that reads the marker. A malformed member raises
+`SidecarStructureError`; every message about an entry begins `forge_corruption entry <i>`:
 
 | Condition | Message |
 |---|---|
@@ -399,6 +437,8 @@ and it fails only the call that consumes it. A malformed member raises
 | entry *i* is not an object | `forge_corruption entry <i> is not an object` |
 | entry *i*'s `code_version` is missing or not a string | `forge_corruption entry <i> member 'code_version' missing or not a string` |
 | entry *i*'s `config_fingerprint` is missing or not a string | `forge_corruption entry <i> member 'config_fingerprint' missing or not a string` |
+| entry *i*'s `orphan_keys` is not a list of objects, an object carries an unknown member (`… orphan_keys[<j>] carries unknown members [...]`), a member has the wrong type, `kind` names no records kind, or `presentation_id` is present for a kind without the column or in the wrong JSON type | a `forge_corruption entry <i>` message naming the member |
+| one `(kind, record_id)` recorded with different keys, in one entry or two | a `forge_corruption entry <i>` message naming the later entry and the pair |
 
 The truncated tape's sidecar shares the emit's parsed `base.json`, so a windowed
 compile reads the same marks.
@@ -842,6 +882,10 @@ the same compiles peaked between 5 % and 65 % higher.
     and the spill directory change where and how DuckDB works, never what a read
     returns; a query that cannot finish within the limit fails loudly rather than
     returning less.
+14. **Orphan keys are one key per id.** `Sidecar.orphan_keys` maps each
+    `(kind, record_id)` to exactly one `OrphanKey`, the union over every
+    `forge_corruption` entry; a marker that records one pair with two keys refuses
+    at every read, never resolves to either.
 
 ## Validation Rules
 
@@ -867,7 +911,8 @@ Rules that run after open time:
 
 | Call | Condition | Result |
 |---|---|---|
-| `Sidecar.forge_corruption` (each access) | the member is present and malformed | `SidecarStructureError` (§ The corruption marks) |
+| `Sidecar.forge_corruption`, `Sidecar.orphan_keys` (each access) | the member is present and malformed, an entry's `orphan_keys` is malformed, or two records of one `(kind, record_id)` carry different keys | `SidecarStructureError` (§ The corruption marks) |
+| `cast_to_declared_type`, `build_orphan_key_relation_sql` | a declared type fails `is_declared_type_name` | `SidecarStructureError` (§ The records-column taxonomy) |
 | `Sidecar.presentation_keys()` (lazy, first call) | a present block violates a coherence clause | `PresentationKeysInvalidError` (a `ReaderError`) naming the kind and clause (§ The presentation-keys registry is strict on read) |
 | `Sidecar.role_of(kind)` | `kind` is in neither registry | `KeyError` |
 | `Sidecar.role_of(kind)` | the declared role is outside `{"dimension", "fact"}` | `RegistryValueError` (a `ReaderError`) |

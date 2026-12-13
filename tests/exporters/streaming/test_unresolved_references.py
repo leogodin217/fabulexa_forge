@@ -1,6 +1,6 @@
 """Streaming's rendering of unresolved references (design doc
-`docs/architecture/pending/defects-visible-in-every-mode.md` § Mechanism 1,
-The rendering; Claims 5 and 6's streaming parts; spec decision 11).
+`docs/architecture/key-election.md` § Rendering a reference;
+the S5 design's Claims 5 and 6's streaming parts; spec decision 11).
 
 Streaming renders every reference through its identity index, in the
 translated order: each record's least key at the tape's end, then each

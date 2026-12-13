@@ -1,6 +1,5 @@
 """Tests for the orphan keys a corrupt run records in its `forge_corruption`
-entry (design doc `defects-visible-in-every-mode.md` § Orphan keys, § The
-mint; sprint defects-visible-2 Phase 2): `delete_rows`' least keys over the
+entry (`docs/architecture/corrupters.md` § Orphan keys; sprint defects-visible-2 Phase 2): `delete_rows`' least keys over the
 removed copies of an id no row still names, `dangle_reference`'s minted
 sentinel and presentation key with its absence domain, the agreement of every
 orphaning reference's `ref_index__` cell with the recorded `record_index`, the

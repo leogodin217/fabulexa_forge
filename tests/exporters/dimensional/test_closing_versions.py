@@ -1,6 +1,6 @@
 """SCD-2 closing versions in the dimensional exporter (design doc
-`docs/architecture/pending/defects-visible-in-every-mode.md` § Mechanism 3,
-Reconciliation; Decision 23; Claims 17 and 19; sprint decisions 4, 5).
+`docs/architecture/derivations.md` § The tape's end and reconciliation;
+the S5 design's Decision 23, Claims 17 and 19; sprint decisions 4, 5).
 
 The bundles are the spanning fixture (`slice_at` 100) and its corrupt runs in
 `derivations._tape_end_bundles`: customer k01 (`member@0, gold@40`, segment

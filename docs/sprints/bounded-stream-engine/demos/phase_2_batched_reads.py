@@ -64,6 +64,7 @@ def kind_fold(emit: Emit, kind: str, *, ordered: bool) -> str:
         change_scope=properties,
         ordered=ordered,
         with_row_ordinal=False,
+        record_identity=(),
         reconcile=None,
     )
 
@@ -107,8 +108,14 @@ def show_zone(emit: Emit) -> bool:
     return connection_zone == cursor_zone == PINNED_ZONE
 
 
-def show_settings(label: str, emit: Emit) -> tuple[object, ...]:
-    """Print the connection's and a batched cursor's memory settings."""
+def show_settings(
+    label: str, emit: Emit, path_label: tuple[str, str]
+) -> tuple[object, ...]:
+    """Print the connection's and a batched cursor's memory settings.
+
+    The temp directory prints with the process-specific path `path_label[0]`
+    shown as `path_label[1]`, so two runs print the same bytes.
+    """
     (connection,) = emit.query(SETTINGS_SQL, ())
     (batch,) = emit.query_batches(SETTINGS_SQL, (), 1)
     (cursor,) = batch
@@ -118,7 +125,8 @@ def show_settings(label: str, emit: Emit) -> tuple[object, ...]:
         ("cursor", cursor),
     ):
         print(
-            f"    {name:<10} memory_limit {limit!s:<12} temp_directory {temp_directory}"
+            f"    {name:<10} memory_limit {limit!s:<12} temp_directory "
+            f"{str(temp_directory).replace(*path_label)}"
         )
     return connection
 
@@ -143,7 +151,11 @@ def main() -> int:
             default_temp = (
                 Path(tempfile.gettempdir()) / f"fabulexa-forge-duckdb-{os.getpid()}"
             )
-            plain = show_settings("without overrides", emit)
+            plain = show_settings(
+                "without overrides",
+                emit,
+                (str(default_temp), "<tmp>/fabulexa-forge-duckdb-<pid>"),
+            )
             ok &= plain[1] == str(default_temp) and default_temp.is_dir()
 
         spill_dir = root / "spill"
@@ -155,6 +167,7 @@ def main() -> int:
                     f"with FABULEXA_FORGE_DUCKDB_MEMORY_LIMIT={MEMORY_LIMIT_OVERRIDE}"
                     " and FABULEXA_FORGE_DUCKDB_TEMP_DIR",
                     emit,
+                    (str(spill_dir), "<root>/spill"),
                 )
                 ok &= overridden == ("64.0 MiB", str(spill_dir))
 

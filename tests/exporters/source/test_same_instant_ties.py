@@ -1,7 +1,6 @@
 """Same-instant ties in the source event log (Claims 12 and 13).
 
-The design doc (`docs/architecture/pending/defects-visible-in-every-mode.md`,
-§ Mechanism 2) gives the rule: an instant where a change-scope property has k
+The derivations doc (`docs/architecture/derivations.md` § Same-instant ties) gives the rule: an instant where a change-scope property has k
 `history` rows yields k fold sub-events in tie order (NULLs first, then values
 descending as VARCHAR, the as-of winner last), and the source log renders
 every fold `update`, an empty one as `changes = {}` with its own `id`

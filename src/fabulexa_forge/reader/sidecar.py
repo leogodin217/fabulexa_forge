@@ -927,7 +927,7 @@ def _parse_row_census(raw: object, fork_path: str) -> BranchCensus | None:
 @dataclass(frozen=True)
 class OrphanKey:
     """The keys a corrupt run kept for one id it orphaned (design doc
-    `defects-visible-in-every-mode.md` § Mechanism 1, Orphan keys).
+    `docs/architecture/corrupters.md` § Orphan keys).
 
     Attributes:
         kind: The target kind (`record_kind` of its records table).

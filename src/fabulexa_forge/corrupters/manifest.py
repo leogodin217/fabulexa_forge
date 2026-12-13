@@ -179,7 +179,7 @@ Locator = Annotated[
 class OrphanKeyModel(StrictBaseModel):
     """A defect's orphan key, as defects.json carries it: the keys the id it
     orphans kept, equal to the run's `forge_corruption` `orphan_keys` entry for
-    `(kind, record_id)` (design doc `defects-visible-in-every-mode.md` § What
+    `(kind, record_id)` (`docs/architecture/defect-visibility.md` § What
     `defects.json` promises a grader)."""
 
     model_config = ConfigDict(frozen=True)

@@ -481,7 +481,7 @@ def test_elected_key_duplicate_fails_the_run_before_any_event_is_released(
     """On an unmarked emit whose repeated elected key is on a kind first used
     mid-tape, the run fails at its seed, before any event is released: the
     streaming guard is a pre-pass before the first event (design doc
-    `docs/architecture/pending/defects-visible-in-every-mode.md` § Notices;
+    `docs/architecture/key-election.md` § The elected-key uniqueness guard;
     spec decision 11), so the seed raises ElectedKeyDuplicate where it opens
     the engine, and no feed, frontier or delivery edge ever exists."""
     with open_emit(_write_corrupted_emit(tmp_path)) as emit:

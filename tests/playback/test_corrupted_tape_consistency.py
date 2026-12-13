@@ -6,8 +6,8 @@ holds on a tape whose snapshots and events read the same values: up to
 `slice_at` both read `history`, and at `slice_at` the play closes with an `r`
 per records row whose cells disagree with it, so `snapshot(T >= slice_at)`,
 which reads the cells, is the replay (design doc
-`docs/architecture/pending/defects-visible-in-every-mode.md` § Mechanism 3,
-The playback consistency algebra). Each case corrupts a fixture with one
+`docs/architecture/playback.md` § One event-time line,
+inclusive T: the consistency algebra). Each case corrupts a fixture with one
 operation (`fabulexa-forge corrupt`), reads its `defects.json` through
 forge's own `DefectManifest` model, replays every instant pair of the
 corrupted tape, and collects the rows where replay and snapshot disagree,

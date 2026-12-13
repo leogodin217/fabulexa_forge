@@ -1,7 +1,7 @@
 """Same-instant ties in a tier-1 play (Claims 12 and 14).
 
-The design doc (`docs/architecture/pending/defects-visible-in-every-mode.md`,
-§ Mechanism 2 and § Streaming and playback events) gives the rule: an instant
+The derivations doc (`docs/architecture/derivations.md` § Same-instant ties
+and `docs/architecture/playback.md` § Canonical total order and entry-point-invariant `seq`) gives the rule: an instant
 where a change-scope property has k `history` rows plays k `u` events in tie
 order with consecutive `seq`, the last agreeing with `snapshot` at that
 instant; a duplicated record's copy plays all its sub-events before the next

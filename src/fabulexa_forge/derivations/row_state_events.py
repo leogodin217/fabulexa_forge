@@ -81,8 +81,8 @@ after a delete (2) at the same instant."""
 
 @dataclass(frozen=True)
 class TapeEndReconciliation:
-    """A fold's closing reconciliation at the tape's end (design doc
-    docs/architecture/pending/defects-visible-in-every-mode.md § Mechanism 3).
+    """A fold's closing reconciliation at the tape's end (see
+    docs/architecture/derivations.md § The tape's end and reconciliation).
 
     Attributes:
         slice_at: The tape's end (the sole branch's slice_at), from the

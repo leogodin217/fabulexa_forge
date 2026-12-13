@@ -1,6 +1,6 @@
 """Source's rendering of unresolved references (design doc
-`docs/architecture/pending/defects-visible-in-every-mode.md` § Mechanism 1,
-The rendering and Raw values decide the event log; Claims 4, 5, 6, 8 and 9's
+`docs/architecture/key-election.md` § Rendering a reference
+and `docs/architecture/source.md` § The event log; the S5 design's Claims 4, 5, 6, 8 and 9's
 source parts; spec decisions 13 and 14).
 
 The main bundle is the presentation variant (`customer` BIGINT 1001/1002,

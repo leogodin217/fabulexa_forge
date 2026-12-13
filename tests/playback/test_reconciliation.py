@@ -1,7 +1,8 @@
 """Tier 1 closes with an `r` per records row that disagrees with `history` at
 the tape's end (design doc
-`docs/architecture/pending/defects-visible-in-every-mode.md` § Mechanism 3,
-Reconciliation and The playback consistency algebra; Claim 16).
+`docs/architecture/derivations.md` § The tape's end and reconciliation
+and `docs/architecture/playback.md` § One event-time line, inclusive T; the S5
+design's Claim 16).
 
 Every fold tier 1 reads (the answer, copy-ranked and count fold) passes
 `TapeEndReconciliation(slice_at, live_rows_only=False)`: a whole-tape play

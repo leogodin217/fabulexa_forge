@@ -1,6 +1,5 @@
 """Claim 15 in base: past `slice_at` base reads the records cells (design doc
-`docs/architecture/pending/defects-visible-in-every-mode.md` § Mechanism 3,
-Snapshots).
+`docs/architecture/derivations.md` § The tape's end and reconciliation).
 
 Over the spanning fixture's tape's-end bundles (`derivations._tape_end_bundles`,
 `slice_at` 100; o01's `state__fulfilment` series `placed@5, dispatched@30,

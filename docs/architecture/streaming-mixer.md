@@ -48,8 +48,8 @@ Tests:
 - **No config envelope, no Pydantic model, no new error class.** `ControlState` is
   *runtime* state layered over an existing `StreamConfig`, not config; it has no YAML
   surface. Every failure is the engine's own, left unwrapped for the caller: its eager
-  validation (`ExportError`) at seed, and during a fill a batch read's
-  `RunDatabaseError` or the merge's `ElectedKeyDuplicate` on a kind's first use.
+  validation (`ExportError`) and an unmarked bundle's `ElectedKeyDuplicate` from the
+  identity pre-pass at seed, and during a fill a batch read's `RunDatabaseError`.
 - **Does not touch the pacer or `fabulexa-forge stream`.** `pace_events` and the streaming CLI
   verb stay deterministic and byte-identical; the mixer adds nothing to them and depends
   on none of their timing.
@@ -237,11 +237,13 @@ is within its documented bounds and does not re-validate or clamp. The wire-leve
 rejection — are enforced by the control-plane request models, not here. The three release
 invariants are enforced **structurally** by `advance` (the `min` ceiling, the rate-limited
 edge, the monotonic `max`), not by a validation runner. The error paths are the
-engine's: its eager validation, surfaced as `ExportError` from `seed_mixer_run`, and a
-fill's `RunDatabaseError` or `ElectedKeyDuplicate`, raised from `advance`; each is left
-to the caller to funnel. No error is pre-checked at seed: the elected-key guard can fail
-only on a corrupted emit, and reading every identity index at seed to move the error
-earlier would add a pass a conformant emit never needs.
+engine's: its eager validation (`ExportError`) and an unmarked bundle's
+`ElectedKeyDuplicate`, both surfaced from `seed_mixer_run` — the engine runs its
+identity pre-pass before the first event, so a broken elected key refuses before any
+release ([`streaming.md`](streaming.md) § Message key) — and a fill's
+`RunDatabaseError`, raised from `advance`; each is left to the caller to funnel. On a
+marked bundle the guard delivers its `elected-key-duplicate` notice at seed and the run
+proceeds.
 
 ## Rationale
 

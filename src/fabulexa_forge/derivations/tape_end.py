@@ -2,8 +2,8 @@
 
 A bundle states each tracked value twice: the `history` series and the records
 cell. At the tape's end (the sole branch's slice_at) the cell is authoritative
-(design doc `docs/architecture/pending/defects-visible-in-every-mode.md`
-§ Mechanism 3, Reconciliation; Decision 10). `build_tape_end_disagreement_sql`
+(`docs/architecture/derivations.md` § The tape's end and reconciliation;
+the S5 design's Decision 10). `build_tape_end_disagreement_sql`
 names the records rows whose cells disagree with their `history` as-of values
 at slice_at; every fold that closes with a reconciliation reads it, so the
 predicate never drifts between them.

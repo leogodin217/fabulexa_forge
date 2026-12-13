@@ -16,8 +16,9 @@
 #   patient.csv `name` is empty on both rows. The unedited proposal hides it:
 #   init comments out every membership junction. Uncomment the
 #   `engine__queue.waiters` junction, name it `waiters` and export again:
-#   waiters.csv has `subject_id` blank on both rows, with no notice: export
-#   blanks a reference it cannot resolve.
+#   waiters.csv has `subject_id` -1 on both rows: the dangle's recorded
+#   orphan key, the `record_index` its defects' `orphan_key` names, where the
+#   bundle carries `__dangling__0`. No notice; the export renders the key.
 
 seed: 1
 operations:

@@ -1,6 +1,6 @@
 """Base's rendering of unresolved references (design doc
-`docs/architecture/pending/defects-visible-in-every-mode.md` § Mechanism 1,
-The rendering; Claims 4, 5, 6 and 8's base parts).
+`docs/architecture/key-election.md` § Rendering a reference;
+the S5 design's Claims 4, 5, 6 and 8's base parts).
 
 The main bundle is the presentation variant (`customer` BIGINT 1001/1002,
 `courier` VARCHAR CR-01/CR-02) after one corrupt run, seed 1: customer k02

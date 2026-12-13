@@ -250,8 +250,8 @@ class TestPropertyReconstruction:
         """Tracked prop carries the row's own records cell (`c`), not the
         latest history value (`gamma`): at the tape's end the cells are
         authoritative (design doc
-        `docs/architecture/pending/defects-visible-in-every-mode.md`
-        § Mechanism 3, Snapshots). The latest-of-several-rows as-of read stays
+        `docs/architecture/derivations.md`
+        § The tape's end and reconciliation). The latest-of-several-rows as-of read stays
         pinned at a horizon by `test_state_at.py`'s
         `TestPropertyReconstruction::test_tracked_prop_most_recent_value_before_horizon`."""
         emit_dir = write_fold_emit(

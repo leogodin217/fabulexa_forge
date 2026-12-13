@@ -1,7 +1,6 @@
 """Claim 15 in source: a state table compiled at or past `slice_at` reads the
 records cells (design doc
-`docs/architecture/pending/defects-visible-in-every-mode.md` § Mechanism 3,
-Snapshots; sprint decision 3).
+`docs/architecture/derivations.md` § The tape's end and reconciliation; sprint decision 3).
 
 Over the spanning fixture's tape's-end bundles (`derivations._tape_end_bundles`,
 `slice_at` 100; o01's `state__fulfilment` series `placed@5, dispatched@30,

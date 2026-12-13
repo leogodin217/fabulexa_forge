@@ -80,7 +80,7 @@ class CorruptState:
     """(kind, sentinel) -> the keys `dangle_reference` minted for it. One entry
     per kind and sentinel: a second dangle operation toward K arriving at the
     same n finds it present (one run's dangles toward K share one orphan key;
-    design doc `defects-visible-in-every-mode.md` § The mint)."""
+    `docs/architecture/corrupters.md` § Orphan keys)."""
     _record_index_marks: dict[str, int] = field(
         default_factory=dict, init=False, repr=False, compare=False
     )
@@ -141,7 +141,7 @@ class CorruptState:
         """This run's orphan keys, sorted by (kind, record_id): every minted
         sentinel, and every deleted (kind, record_id) that names no row of the
         final working `records__<K>` (a deleted copy whose sibling survives
-        orphans nothing; design doc `defects-visible-in-every-mode.md`
+        orphans nothing; `docs/architecture/corrupters.md`
         § Orphan keys). Earlier runs' orphans are never included.
 
         Returns:
@@ -179,8 +179,8 @@ class CorruptState:
     ) -> None:
         """Raise each `records__<K>` table's record_index high-water mark to at
         least the largest record_index any given orphan of kind K recorded, so
-        no phantom takes an earlier orphan's index (design doc
-        `defects-visible-in-every-mode.md` § Chained runs). A kind with no
+        no phantom takes an earlier orphan's index
+        (`docs/architecture/corrupters.md` § Orphan keys). A kind with no
         captured mark (no records table, or no record_index column) is
         skipped. Never lowers a mark.
 

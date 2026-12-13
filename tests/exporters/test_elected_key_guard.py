@@ -1,6 +1,6 @@
 """The elected-key guard as a notice, per mode (design doc
-`docs/architecture/pending/defects-visible-in-every-mode.md` § Notices,
-§ Key election; Claim 11's base, dimensional and streaming parts).
+`docs/architecture/key-election.md` § The elected-key uniqueness
+guard; the S5 design's Claim 11's base, dimensional and streaming parts).
 
 The marked bundle is the presentation variant (`customer` BIGINT 1001/1002)
 after one corrupt run that mutates k01's `presentation_id` (scale x10, so

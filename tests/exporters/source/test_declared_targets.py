@@ -244,8 +244,8 @@ def test_state_cell_naming_undeclared_kind_falls_through(
     renders its id verbatim under a `VARCHAR` column and `NULL` under a
     `BIGINT` one, without error — the one-target `solo` included (claim 12).
     Each `NULL` column draws one `reference-unrenderable` notice counting
-    the row (design doc `docs/architecture/pending/defects-visible-in-every-mode.md`
-    § Notices: a row naming no declared kind)."""
+    the row (`docs/architecture/key-election.md` § Rendering a reference:
+    a row naming no declared kind)."""
     sink = RecordingNoticeSink()
     types, rows = export_link_tables(tmp_path, keys, UNDECLARED_KIND_CELLS, sink)[
         "links"
@@ -277,7 +277,7 @@ def test_junction_cell_naming_undeclared_kind_falls_through(
     targets renders its id verbatim under a `VARCHAR` column and `NULL` under
     a `BIGINT` one, without error (claim 12). Each `NULL` column draws one
     `reference-unrenderable` notice counting the row (design doc
-    `docs/architecture/pending/defects-visible-in-every-mode.md` § Notices)."""
+    `docs/architecture/key-election.md` § Rendering a reference)."""
     sink = RecordingNoticeSink()
     types, rows = export_link_tables(tmp_path, keys, UNDECLARED_KIND_CELLS, sink)[
         "slots"
