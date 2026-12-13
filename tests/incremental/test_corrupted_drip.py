@@ -31,6 +31,15 @@ order o01's `customer` mispointed to k02 (created at 15, after the first
 window [0, 10) that delivers o01) and o02's dangled (`__dangling__0`, index
 -1, minted key -1); o03 still names k01. A `filter`ed customer dimension
 closes over k02 in that window as the one-shot does.
+
+Claim 19 (§ Drips over a corrupted bundle; § Mechanism 3, Incremental): a
+source and a base drip of the bed world with patient p001's tracked
+`prop__status` cell nulled (`null_cells`; `slice_at` day 3, p001's series
+`pending@day1, active@day2, discharged@day3`) equals the one-shot, and only
+the window whose end passes `slice_at` shows the NULL cell: each earlier
+window compiles over a truncated tape whose cells are `history`'s as-of. The
+bed world drips in the calendar regime because source requires an anchor
+(the spanning tape lies inside one calendar day).
 """
 
 from __future__ import annotations
@@ -45,6 +54,7 @@ import yaml
 from _support.corrupt_runs import (
     dangle_order_reference,
     mispoint_order_reference,
+    null_cell,
     presentation_dir,
     run_corrupt,
 )
@@ -73,7 +83,7 @@ from fabulexa_forge.notices import COLUMN_ABSENT_FROM_CORRUPTED_BUNDLE
 from fabulexa_forge.reader.emit import open_emit
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Iterator
     from pathlib import Path
 
     from fabulexa_forge.anchor import EffectiveAnchor
@@ -81,6 +91,7 @@ if TYPE_CHECKING:
 
 _NAME_DROPPED = "patient_name_dropped"
 _LOYALTY = "customer_loyalty_renamed"
+_STATUS_NULLED = "patient_status_nulled"
 
 _SPANNING_PERIOD_NS = 40
 """The loyalty-rename drip's sim-time period: windows [0,40), [40,80),
@@ -88,6 +99,9 @@ _SPANNING_PERIOD_NS = 40
 
 _MAX_WINDOWS = 30
 """A bound on any drip here; reaching it fails the test."""
+
+_STATUS_NULLED_SEED = 5
+"""The status-nulled bundle's corrupt seed (one targeted cell: any seed)."""
 
 _EXPORTERS: dict[str, Callable[..., object]] = {
     "dimensional": partial(export_dimensional, supplements=()),
@@ -189,8 +203,8 @@ base:
 
 @pytest.fixture(scope="module")
 def bundles(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Path]:
-    """The bed world's name-dropped bundle and the spanning fixture's
-    loyalty-rename bundle, by name."""
+    """The bed world's name-dropped and status-nulled bundles and the
+    spanning fixture's loyalty-rename bundle, by name."""
     bed = tmp_path_factory.mktemp("bed")
     (bed / "clean").mkdir()
     build_recipe_emit(bed / "clean")
@@ -203,6 +217,12 @@ def bundles(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Path]:
         ),
         _LOYALTY: write_drifted_bundle(
             spanning / "clean", SPANNING_DRIFTS[_LOYALTY], spanning / _LOYALTY
+        ),
+        _STATUS_NULLED: run_corrupt(
+            bed / "clean",
+            [null_cell("records__patient", "p001", "prop__status")],
+            bed / _STATUS_NULLED,
+            _STATUS_NULLED_SEED,
         ),
     }
 
@@ -251,15 +271,15 @@ def _one_shot(
     return _column_absent(sink)
 
 
-def _drip(
+def _drip_invocations(
     bundle: Path,
     config: ExportConfig,
     warehouse: Path,
     anchor: EffectiveAnchor | None,
-) -> list[list[Notice]]:
-    """`--next` over `bundle` into `warehouse` until drained; each emitting
-    invocation's column-absent notices, in window order."""
-    per_invocation: list[list[Notice]] = []
+) -> Iterator[RecordingNoticeSink]:
+    """`--next` over `bundle` into `warehouse` until drained, yielding after
+    each emitting invocation its notice sink (`warehouse` then holds that
+    window's delivery)."""
     with open_emit(bundle) as emit:
         for _ in range(_MAX_WINDOWS):
             sink = RecordingNoticeSink()
@@ -274,9 +294,23 @@ def _drip(
                 supplements=(),
             )
             if outcome.status == "drained":
-                return per_invocation
-            per_invocation.append(_column_absent(sink))
+                return
+            yield sink
     pytest.fail(f"the drip did not drain within {_MAX_WINDOWS} windows")
+
+
+def _drip(
+    bundle: Path,
+    config: ExportConfig,
+    warehouse: Path,
+    anchor: EffectiveAnchor | None,
+) -> list[list[Notice]]:
+    """`--next` over `bundle` into `warehouse` until drained; each emitting
+    invocation's column-absent notices, in window order."""
+    return [
+        _column_absent(sink)
+        for sink in _drip_invocations(bundle, config, warehouse, anchor)
+    ]
 
 
 # ---------------------------------------------------------------------------
@@ -454,3 +488,67 @@ def test_filter_closes_over_a_target_created_after_the_window(
 
     assert one_shot.column("fact_order", "id", "customer_key")["o01"] == expected
     assert windows[0] == {"o01": expected}
+
+
+# ---------------------------------------------------------------------------
+# Claim 19: a drip of a records-cell defect equals the one-shot
+# ---------------------------------------------------------------------------
+
+#: Per mode, where its `_CASES` config writes p001's tracked status:
+#: (output table, column).
+_STATUS_SITES = {"base": ("patient", "prop__status"), "source": ("patient", "status")}
+
+#: p001's status after each drip window (day windows over the bed tape):
+#: absent before its creation at day 1, `history`'s as-of at day 2 and day 3,
+#: then the nulled records cell once the window passes `slice_at` (day 3).
+_STATUS_BY_WINDOW: list[list[object]] = [[], ["pending"], ["active"], [None]]
+
+
+def _p001_status(warehouse: Path, table: str, column: str) -> list[object]:
+    """p001's `column` cells in `warehouse`'s `table` (none when absent)."""
+    with duckdb.connect(str(warehouse), read_only=True) as conn:
+        rows = conn.execute(
+            f'SELECT "{column}" FROM "{table}" WHERE id = \'p001\''
+        ).fetchall()
+    return [cell for (cell,) in rows]
+
+
+@pytest.mark.parametrize("mode", list(_STATUS_SITES))
+def test_null_cell_drip_equals_the_one_shot(
+    mode: str, bundles: dict[str, Path], tmp_path: Path
+) -> None:
+    """A drip to drained of the status-nulled bundle leaves the one-shot's
+    tables, p001's NULL cell included."""
+    case = _CASES[mode]
+    bundle = bundles[_STATUS_NULLED]
+    anchor = _anchor(bundle, case)
+    config = _dripping_config(case)
+
+    _one_shot(bundle, config, tmp_path / "one_shot.duckdb", anchor)
+    windows = _drip(bundle, config, tmp_path / "drip.duckdb", anchor)
+
+    assert len(windows) == len(_STATUS_BY_WINDOW)
+    assert _p001_status(tmp_path / "one_shot.duckdb", *_STATUS_SITES[mode]) == [None]
+    assert canonical_tables(tmp_path / "drip.duckdb") == canonical_tables(
+        tmp_path / "one_shot.duckdb"
+    )
+
+
+@pytest.mark.parametrize("mode", list(_STATUS_SITES))
+def test_only_the_window_past_slice_at_shows_the_cell(
+    mode: str, bundles: dict[str, Path], tmp_path: Path
+) -> None:
+    """After each window the warehouse holds p001's `history` as-of until
+    the window passing `slice_at`, which delivers the NULL records cell."""
+    case = _CASES[mode]
+    bundle = bundles[_STATUS_NULLED]
+    warehouse = tmp_path / "drip.duckdb"
+
+    delivered = [
+        _p001_status(warehouse, *_STATUS_SITES[mode])
+        for _sink in _drip_invocations(
+            bundle, _dripping_config(case), warehouse, _anchor(bundle, case)
+        )
+    ]
+
+    assert delivered == _STATUS_BY_WINDOW

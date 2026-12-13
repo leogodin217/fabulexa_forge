@@ -13,12 +13,12 @@ a VARCHAR column, (5) NULL. `report_unrenderable_references` delivers one
 `reference-unrenderable` notice per output column whose rendering reached
 step 5.
 
-Layer-direction invariant: imports the reader (`build_orphan_key_relation_sql`,
-`cast_to_declared_type`, the records-table prefix; `Emit` / `Sidecar`
-TYPE_CHECKING only), the mode-neutral election module (the horizon-dispatched
-identity relations and `least_key_relation_sql`), `fabulexa_forge._sql`,
-`fabulexa_forge.errors` and `fabulexa_forge.notices`. Never imports a mode
-package.
+Layer-direction invariant: imports the reader (`cast_to_declared_type`;
+`Emit` / `Sidecar` TYPE_CHECKING only), the derivations layer's translated
+order (`build_translation_relations`, steps 1-3 written once), the mode-neutral
+election module (the horizon-dispatched identity relations),
+`fabulexa_forge._sql`, `fabulexa_forge.errors` and `fabulexa_forge.notices`.
+Never imports a mode package.
 """
 
 from __future__ import annotations
@@ -35,18 +35,14 @@ if TYPE_CHECKING:
     from fabulexa_forge.reader.sidecar import Sidecar
 
 from fabulexa_forge._sql import _sql_literal, is_varchar_type
+from fabulexa_forge.derivations.translated_order import build_translation_relations
 from fabulexa_forge.errors import ExportError
 from fabulexa_forge.exporters.election import (
     _presentation_key_sql,
     _record_index_sql,
-    least_key_relation_sql,
 )
 from fabulexa_forge.notices import REFERENCE_UNRENDERABLE, Notice
-from fabulexa_forge.reader.records_columns import (
-    RECORDS_TABLE_PREFIX,
-    cast_to_declared_type,
-)
-from fabulexa_forge.reader.relations import build_orphan_key_relation_sql
+from fabulexa_forge.reader.records_columns import cast_to_declared_type
 
 
 @dataclass(frozen=True)
@@ -136,38 +132,13 @@ def _row_kind_expr(target_kinds: tuple[str, ...], kind_expr: str | None) -> str 
     return f"COALESCE({kind_expr}, {sole})"
 
 
-def _physical_identity_relation_sql(
-    fork_path: str,
-    kind: str,
-    surface: Literal["record_index", "presentation_id"],
-) -> str:
-    """One kind's identity relation read from the emit's own records table.
-
-    Schema-qualified (`main."records__<K>"`), so it reads the emit's tape's
-    end beneath any truncation shadow (sprint decision 8).
-
-    Args:
-        fork_path: The sole branch.
-        kind: The records kind.
-        surface: The key column to project.
-
-    Returns:
-        A SELECT of the distinct `(record_id, <surface>)` pairs on the branch.
-    """
-    return (
-        f'SELECT DISTINCT "record_id", "{surface}"'
-        f' FROM main."{RECORDS_TABLE_PREFIX}{kind}"'
-        f' WHERE "fork_path" = {_sql_literal(fork_path)}'
-    )
-
-
 def _translation_relations(
     sidecar: "Sidecar",
     fork_path: str,
     kind: str,
     surface: Literal["record_index", "presentation_id"],
     horizon_ns: int | None,
-) -> list[str]:
+) -> tuple[str, ...]:
     """The relations of steps 1-3 for one target, in order.
 
     Args:
@@ -179,24 +150,20 @@ def _translation_relations(
             of the relations the query binds.
 
     Returns:
-        Step 1's least-key relation at the horizon (unqualified table names),
-        step 2's least-key relation over the physical records table, and step
-        3's recorded orphan keys when the kind has any in `surface`.
+        `build_translation_relations` over the target's identity relation at
+        `horizon_ns` (unqualified table names).
 
     Raises:
         SidecarStructureError: As `build_orphan_key_relation_sql`.
     """
     builder = _record_index_sql if surface == "record_index" else _presentation_key_sql
-    relations = [
-        least_key_relation_sql(builder(sidecar, fork_path, kind, horizon_ns), surface),
-        least_key_relation_sql(
-            _physical_identity_relation_sql(fork_path, kind, surface), surface
-        ),
-    ]
-    orphan_sql = build_orphan_key_relation_sql(sidecar, kind, surface)
-    if orphan_sql is not None:
-        relations.append(orphan_sql)
-    return relations
+    return build_translation_relations(
+        sidecar,
+        fork_path,
+        kind,
+        surface,
+        builder(sidecar, fork_path, kind, horizon_ns),
+    )
 
 
 def _target_render(
@@ -311,11 +278,11 @@ def build_edge_render(
     Translated site (`index_cell_expr` None), for a non-NULL id under the
     row's kind's surface S: under `record_id` the id at once; otherwise the
     first of (1) its key in K's identity relation at `horizon_ns` (unqualified
-    table names, so it binds a truncation shadow when one wraps the query),
-    through `least_key_relation_sql`; (2) its key in K's identity relation
-    read from the physical `main."records__<K>"` (the emit's own tape's end,
-    beneath any shadow), through `least_key_relation_sql`; (3) its key in
-    `build_orphan_key_relation_sql(sidecar, K, S)`; (4) the id verbatim when
+    table names, so it binds a truncation shadow when one wraps the query);
+    (2) its key in K's identity relation read from the physical
+    `main."records__<K>"` (the emit's own tape's end, beneath any shadow);
+    (3) its key in `build_orphan_key_relation_sql(sidecar, K, S)`; steps 1-3
+    are `build_translation_relations`'s; (4) the id verbatim when
     `column_type` is VARCHAR; (5) NULL. A step answers when its relation
     holds the id, so a record whose least key is NULL renders NULL at the
     step that holds it.

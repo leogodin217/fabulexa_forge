@@ -77,6 +77,7 @@ def off_fold_texts(sidecar: Sidecar, *, ordered: bool) -> dict[str, str]:
             ordered=ordered,
             with_row_ordinal=False,
             record_identity=(),
+            reconcile=None,
         )
         texts[f"state_at__{kind}.sql"] = build_state_at_sql(
             sidecar,
@@ -133,6 +134,7 @@ def show_record_fold(emit: Emit, fork_path: str) -> None:
             ordered=True,
             with_row_ordinal=False,
             record_identity=identity,
+            reconcile=None,
         )
         names = fold_row_column_names(sidecar, KIND, properties, identity)
         row = emit.query(sql, ())[0]

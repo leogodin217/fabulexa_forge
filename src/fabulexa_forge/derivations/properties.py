@@ -9,8 +9,9 @@ call, so the classification rule never drifts between them. It also holds the
 as-of rule's two builders — the single-horizon history as-of join and the
 tie-ranked window carry onto probe rows — the same-instant tie count and probe
 rank both folds expand ties with, the any-kind `<kind>:<id>` history-value split the
-point-in-time reconstructions share, and the per-property fold columns (the
-any-kind id / kind pair) both folds select.
+point-in-time reconstructions share, the declared-type try-cast of a `history`
+value, and the per-property fold columns (the any-kind id / kind pair) both
+folds select.
 
 Layer-direction invariant: imports only the reader, fabulexa_forge.errors, and
 stdlib. Never imports exporters.* or config.
@@ -25,7 +26,7 @@ if TYPE_CHECKING:
 
     from fabulexa_forge.reader.sidecar import ColumnSpec, Sidecar
 
-from fabulexa_forge._sql import _sql_literal
+from fabulexa_forge._sql import _sql_literal, is_recognized_sql_type
 from fabulexa_forge.errors import ExportError
 from fabulexa_forge.reader.records_columns import PROP_PREFIX, REF_KIND_PREFIX
 
@@ -366,6 +367,34 @@ def split_any_kind_history_value(value_expr: str) -> tuple[str, str]:
     kind_expr = f"CASE WHEN {colon} > 0 THEN SUBSTR({value_expr}, 1, {colon} - 1) END"
     id_expr = f"CASE WHEN {colon} > 0 THEN SUBSTR({value_expr}, {colon} + 1) END"
     return kind_expr, id_expr
+
+
+def try_cast_to_declared_type(value_expr: str, sql_type: str) -> str:
+    """TRY_CAST a VARCHAR expression (a reconstructed history value, or a
+    literal NULL) to a column's sidecar-declared type.
+
+    The codec round-trip both the truncated presenter and the tape's-end
+    disagreement relation apply to a `history` value. Gates sql_type through
+    the shared type allow-list (`_sql.is_recognized_sql_type`, the gate
+    `render_typed_literal` applies) before splicing it into CAST syntax, so a
+    sidecar-declared type never carries SQL beyond the CAST position.
+
+    Args:
+        value_expr: The VARCHAR-typed SQL expression to cast.
+        sql_type: The column's sidecar-declared DuckDB type.
+
+    Returns:
+        A `TRY_CAST(<value_expr> AS <sql_type>)` expression: NULL, never an
+        error, when value_expr does not parse as sql_type.
+
+    Raises:
+        ExportError: sql_type is not a recognized DuckDB type.
+    """
+    if not is_recognized_sql_type(sql_type):
+        raise ExportError(
+            f"unrecognized SQL type '{sql_type}' — no silent VARCHAR fallback"
+        )
+    return f"TRY_CAST({value_expr} AS {sql_type})"
 
 
 def selected_property_columns(

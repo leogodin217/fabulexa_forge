@@ -212,6 +212,7 @@ def read_all(emit_dir: Path) -> Readings:
             ordered=True,
             with_row_ordinal=False,
             record_identity=(),
+            reconcile=None,
         )
         after_images = _ab_by_time(
             emit,

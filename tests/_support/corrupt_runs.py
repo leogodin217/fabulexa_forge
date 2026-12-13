@@ -2,15 +2,21 @@
 write the spanning fixture or its presentation variant into a fresh
 directory, build the delete, duplicate, mispoint and dangle operations (an
 order's reference, a queue waiter's member id) the unresolved-reference tests
-run and the history-row collide and duplicate the same-instant tie tests run,
-write the spanning fixture's same-instant tie bundles, run author-shaped
-operations over a source into an output bundle, and hand-mark a bundle with
-an earlier run's orphan keys."""
+run, the history-row collide and duplicate the same-instant tie tests run, and
+the single-cell null and mutate, history-row drop and offset and phantom
+insert the tape's-end tests run,
+write the spanning fixture's corrupted bundles (its same-instant tie bundles
+among them), run author-shaped operations over a source into an output
+bundle, hand-edit a copy of a bundle, and hand-mark a bundle with an earlier
+run's orphan keys."""
 
 from __future__ import annotations
 
 import json
+import shutil
 from typing import TYPE_CHECKING
+
+import duckdb
 
 from _support.spanning import write_spanning, write_spanning_presentation
 from fabulexa_forge.config.models import CorruptConfig
@@ -123,11 +129,97 @@ def duplicate_history_row(
     }
 
 
+def null_cell(table: str, record_id: str, column: str) -> dict[str, object]:
+    """A null_cells operation nulling `record_id`'s one `column` cell of
+    `table`."""
+    return {
+        "kind": "null_cells",
+        "target": {
+            "table": table,
+            "where": {"record_id": record_id},
+            "columns": [column],
+        },
+        "amount": {"count": 1},
+    }
+
+
+def mutate_cell(
+    table: str, record_id: str, column: str, mutation: Mapping[str, object]
+) -> dict[str, object]:
+    """A mutate_cells operation applying `mutation` (as an author writes it)
+    to `record_id`'s one `column` cell of `table`."""
+    return {
+        "kind": "mutate_cells",
+        "target": {
+            "table": table,
+            "where": {"record_id": record_id},
+            "columns": [column],
+        },
+        "amount": {"count": 1},
+        "mutation": dict(mutation),
+    }
+
+
+def drop_history_row(
+    kind: str, record_id: str, property_name: str, value: str
+) -> dict[str, object]:
+    """A drop_events operation removing the one history row of `record_id`'s
+    `property_name` series whose value is `value`."""
+    return {
+        "kind": "drop_events",
+        "target": _history_row_target(kind, record_id, property_name, value),
+        "amount": {"count": 1},
+    }
+
+
+def offset_history_row(
+    kind: str, record_id: str, property_name: str, value: str, delta: int
+) -> dict[str, object]:
+    """A shift_sim_time `offset` moving that one history row by exactly
+    `delta` ns (a degenerate uniform distribution): a `shifted_event_time`
+    defect, past `slice_at` when the shifted time exceeds it."""
+    return {
+        "kind": "shift_sim_time",
+        "target": _history_row_target(kind, record_id, property_name, value),
+        "amount": {"count": 1},
+        "shift": {
+            "kind": "offset",
+            "distribution": {"shape": "uniform", "low": delta, "high": delta},
+        },
+    }
+
+
+def insert_phantom(table: str, record_id: str) -> dict[str, object]:
+    """An insert_rows operation cloning `record_id`'s one row of `table` into
+    a phantom record (cells, no history)."""
+    return {
+        "kind": "insert_rows",
+        "target": {"table": table, "where": {"record_id": record_id}},
+        "amount": {"count": 1},
+    }
+
+
 def dangle_order_reference(column: str) -> dict[str, object]:
     """A dangle_reference operation on one `records__order` row's `column`."""
     return {
         "kind": "dangle_reference",
         "target": {"table": "records__order", "columns": [column]},
+        "amount": {"count": 1},
+    }
+
+
+def dangle_record_reference(
+    table: str, record_id: str, column: str
+) -> dict[str, object]:
+    """A dangle_reference operation on `record_id`'s one `column` cell of
+    `table`."""
+    return {
+        "kind": "dangle_reference",
+        "target": {
+            "table": table,
+            "where": {"record_id": record_id},
+            "columns": [column],
+        },
         "amount": {"count": 1},
     }
 
@@ -192,13 +284,27 @@ def write_spanning_tie_bundles(
     Returns:
         "clean" and each name -> its bundle directory.
     """
+    return write_spanning_bundles(
+        root, {name: SPANNING_TIE_BUNDLES[name] for name in names}, seed
+    )
+
+
+def write_spanning_bundles(
+    root: Path,
+    bundles: Mapping[str, Sequence[Mapping[str, object]]],
+    seed: int,
+) -> dict[str, Path]:
+    """Write the spanning fixture into `root / "clean"` and, per name in
+    `bundles`, `run_corrupt` its operations over it into `root / <name>`.
+
+    Returns:
+        "clean" and each name -> its bundle directory.
+    """
     clean = spanning_dir(root / "clean")
-    bundles = {"clean": clean}
-    for name in names:
-        bundles[name] = run_corrupt(
-            clean, SPANNING_TIE_BUNDLES[name], root / name, seed
-        )
-    return bundles
+    written = {"clean": clean}
+    for name, operations in bundles.items():
+        written[name] = run_corrupt(clean, operations, root / name, seed)
+    return written
 
 
 def run_corrupt(
@@ -218,6 +324,23 @@ def run_corrupt(
     )
     with open_emit(source) as emit:
         corrupt_emit(emit, config, out)
+    return out
+
+
+def hand_edited(source: Path, out: Path, statements: Sequence[str]) -> Path:
+    """Copy bundle `source` to `out` (must not exist) and run `statements`
+    over the copy's run.duckdb: a defect no corrupt operation writes (a
+    hand-mismatched cell, a hand-edited `history` value). The sidecar is
+    copied verbatim.
+
+    Returns:
+        `out`.
+    """
+    shutil.copytree(source, out)
+    with duckdb.connect(str(out / "run.duckdb")) as conn:
+        for statement in statements:
+            conn.execute(statement)
+        conn.execute("CHECKPOINT")
     return out
 
 

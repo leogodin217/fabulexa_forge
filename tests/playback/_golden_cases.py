@@ -61,6 +61,11 @@ _State = dict[RecordAtom | MembershipAtom, dict[_Key, _Row]]
 _RECORD_LIFECYCLE = frozenset({"created_sim_time", "active", "deactivated_at"})
 _MEMBERSHIP_LIFECYCLE = frozenset({"joined_sim_time"})
 
+DEACTIVATED_TRACKED_CELL = ("records__room", "p1", "prop__status")
+"""(table, record_id, column) of the golden scenario's room p1, deactivated
+at 25, and its tracked `status` cell (`checked-in`, its series' last value):
+a corrupted cell there reconciles a deactivated row."""
+
 GOLDEN_DIR = Path(__file__).parent / "golden"
 """The committed golden tree, one directory per case."""
 
@@ -408,32 +413,49 @@ def _codec_row(row: _Row, lifecycle: frozenset[str]) -> _Row:
     }
 
 
-def _keyed(rows: list[_Row], key: str | tuple[str, str]) -> dict[_Key, _Row]:
-    """Rows keyed by one column or a pair of columns; a key repeats -> fail."""
+def _keyed(
+    rows: list[_Row], key: str | tuple[str, str]
+) -> tuple[dict[_Key, _Row], set[_Key]]:
+    """Rows keyed by one column or a pair of columns, and the keys that
+    repeat (left out of the rows)."""
     keyed: dict[_Key, _Row] = {}
+    repeats: set[_Key] = set()
     for row in rows:
         row_key: _Key = (
             str(row[key])
             if isinstance(key, str)
             else (str(row[key[0]]), str(row[key[1]]))
         )
-        assert row_key not in keyed, f"key {row_key!r} repeats"
+        if row_key in keyed or row_key in repeats:
+            repeats.add(row_key)
         keyed[row_key] = row
-    return keyed
+    for row_key in repeats:
+        del keyed[row_key]
+    return keyed, repeats
 
 
 def snapshot_state(
-    playback: Playback, selection: PlaybackSelection, at_sim_time: int
+    playback: Playback,
+    selection: PlaybackSelection,
+    at_sim_time: int,
+    repeated_records: set[tuple[str, _Key]] | None = None,
 ) -> _State:
     """Every selected atom's snapshot(T) rows, codec'd and keyed: records by
-    record_id, containment rows by (record_id, join_index)."""
+    record_id, containment rows by (record_id, join_index). A repeated key
+    fails, except a repeated record_id (a duplicated record) when
+    `repeated_records` is given: it is added there as (kind, record_id) and
+    left out of the state."""
     snapshot = playback.snapshot(at_sim_time)
     state: _State = {}
     for record in selection.records:
         rows = snapshot.record_state(record.kind).to_pylist()
-        state[RecordAtom(kind=record.kind)] = _keyed(
+        keyed, repeats = _keyed(
             [_codec_row(row, _RECORD_LIFECYCLE) for row in rows], "record_id"
         )
+        assert repeated_records is not None or not repeats, f"{repeats!r} repeat"
+        if repeated_records is not None:
+            repeated_records |= {(record.kind, key) for key in repeats}
+        state[RecordAtom(kind=record.kind)] = keyed
     for membership in selection.memberships:
         atom = MembershipAtom(
             owner_kind=membership.owner_kind,
@@ -442,10 +464,25 @@ def snapshot_state(
         rows = snapshot.membership_state(
             membership.owner_kind, membership.property_name
         ).to_pylist()
-        state[atom] = _keyed(
+        keyed, repeats = _keyed(
             [_codec_row(row, _MEMBERSHIP_LIFECYCLE) for row in rows],
             ("record_id", "join_index"),
         )
+        assert not repeats, f"{repeats!r} repeat"
+        state[atom] = keyed
+    return state
+
+
+def empty_state(selection: PlaybackSelection) -> _State:
+    """Every selected atom with no row: the state a replay of the whole tape
+    starts from."""
+    state: _State = {RecordAtom(kind=record.kind): {} for record in selection.records}
+    for membership in selection.memberships:
+        atom = MembershipAtom(
+            owner_kind=membership.owner_kind,
+            property_name=membership.property_name,
+        )
+        state[atom] = {}
     return state
 
 
@@ -466,6 +503,15 @@ def apply_event(state: _State, event: PlaybackEvent) -> None:
         rows[event.record_id].update(after)
     elif event.op == "d":
         rows[event.record_id].update(active=False, deactivated_at=event.event_sim_time)
+    elif event.op == "r":
+        # The closing reconciliation replaces the row's values with its
+        # records cells and keeps its lifecycle (design doc § Mechanism 3).
+        assert after is not None
+        row = rows[event.record_id]
+        rows[event.record_id] = {
+            **after,
+            **{name: row[name] for name in _RECORD_LIFECYCLE},
+        }
     elif event.op == "join":
         assert after is not None
         rows[(event.record_id, after["join_index"])] = {

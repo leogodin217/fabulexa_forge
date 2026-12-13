@@ -34,13 +34,13 @@ from _support.notices import RecordingNoticeSink
 from _support.spanning import write_spanning_presentation_typed
 
 from fabulexa_forge._sql import _sql_literal
+from fabulexa_forge.derivations.translated_order import least_key_relation_sql
 from fabulexa_forge.errors import ExportError
 from fabulexa_forge.exporters.edge_render import (
     UnrenderableSite,
     build_edge_render,
     report_unrenderable_references,
 )
-from fabulexa_forge.exporters.election import least_key_relation_sql
 from fabulexa_forge.notices import REFERENCE_UNRENDERABLE
 from fabulexa_forge.reader.emit import open_emit
 

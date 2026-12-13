@@ -80,6 +80,7 @@ from fabulexa_forge.derivations.row_state_events import (
     fold_row_column_names as record_fold_row_column_names,
 )
 from fabulexa_forge.derivations.state_at import STATE_AT_COLUMNS, build_state_at_sql
+from fabulexa_forge.derivations.translated_order import least_key_relation_sql
 from fabulexa_forge.errors import (
     DecimalSourceIsDouble,
     ExportError,
@@ -98,7 +99,6 @@ from fabulexa_forge.exporters.election import (
     _identity_relation_end_sql,
     check_elected_key_unique,
     check_surface_declared,
-    least_key_relation_sql,
     resolve_election,
 )
 from fabulexa_forge.exporters.slice_only import is_slice_only
@@ -1914,6 +1914,7 @@ def _build_stream_fold(
             ordered=False,
             with_row_ordinal=False,
             record_identity=(),
+            reconcile=None,
         ),
         record_fold_row_column_names(sidecar, stream.kind, properties, ()),
         predicates,
@@ -2239,6 +2240,7 @@ def _kind_stream_fold(
             properties,
             change_scope=_kind_change_scope(sidecar, stream),
             record_identity=record_identity,
+            reconcile=None,
         ),
         col_names=record_fold_row_column_names(
             sidecar, kind, properties, record_identity

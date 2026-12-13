@@ -9,10 +9,14 @@ consumer, not as scaffolding.
 
 Two entry points share the fold: build_state_at_sql reconstructs at a single
 constant horizon (a created-time row filter, horizon-rendered lifecycle, as-of
-property values strictly before the horizon); build_state_at_end_sql reconstructs
-at the tape's end (every record, spine lifecycle verbatim, latest-ever property
-values) — no horizon parameter, no horizon predicate, so composing it over a
-truncated base relation bounds the answer at the truncation.
+property values strictly before the horizon, the row's own cells at a horizon
+past the tape's end); build_state_at_end_sql reconstructs at the tape's end
+(every record, spine lifecycle verbatim, every property the row's own records
+cell) — no horizon parameter, no horizon predicate, so composing it over a
+truncated base relation bounds the answer at the truncation. The tape's end
+is the sole branch's slice_at (design doc
+docs/architecture/pending/defects-visible-in-every-mode.md § Mechanism 3,
+Snapshots): past it the records cells, not `history`, are authoritative.
 
 Layer-direction invariant: imports only the reader, fabulexa_forge.errors, and
 stdlib. Never imports exporters.* or config.
@@ -26,6 +30,7 @@ if TYPE_CHECKING:
     from fabulexa_forge.reader.sidecar import ColumnSpec, Sidecar
 
 from fabulexa_forge._sql import _sql_literal
+from fabulexa_forge.derivations.guard import branch_slice_at
 from fabulexa_forge.derivations.properties import (
     build_history_asof_join,
     fold_property_exprs,
@@ -51,20 +56,18 @@ def _build_tracked_prop_join(
     fork_path: str,
     kind: str,
     prop: str,
-    horizon_ns: int | None,
+    horizon_ns: int,
 ) -> tuple[str, str]:
     """Build the LEFT JOIN resolving a tracked prop's most-recent as-of value.
 
-    Thin wrapper over the shared `build_history_asof_join` (properties.py):
-    an exclusive horizon (only rows strictly before horizon_ns are ranked),
-    or no bound at all — the tape's end — when horizon_ns is None.
+    Thin wrapper over the shared `build_history_asof_join` (properties.py)
+    at an exclusive horizon (only rows strictly before horizon_ns are ranked).
 
     Args:
         fork_path: The sole branch fork_path.
         kind: The record kind.
         prop: The tracked property name (without prop__ prefix).
-        horizon_ns: The exclusive reconstruction horizon in sim-time ns, or None
-            for the tape's end (no horizon predicate).
+        horizon_ns: The exclusive reconstruction horizon in sim-time ns.
 
     Returns:
         A 2-tuple (join_sql, value_expr): the LEFT JOIN clause (leading space,
@@ -112,7 +115,7 @@ def _build_prop_select_and_joins(
     cols: tuple["ColumnSpec", ...],
     properties: frozenset[str],
     tracked_set: set[str],
-    horizon_ns: int | None,
+    history_horizon_ns: int | None,
     *,
     index_cells: bool,
 ) -> tuple[list[str], list[str]]:
@@ -120,8 +123,9 @@ def _build_prop_select_and_joins(
 
     Shared between build_state_at_sql and build_state_at_end_sql: iterates
     records__<kind> columns in sidecar declaration order, emitting a tracked
-    property's as-of JOIN (bounded by horizon_ns when given, unbounded at the
-    tape's end when None) and each selected property's fold columns
+    property's as-of JOIN at history_horizon_ns (none when it is None: the
+    tape's end, where every property reads the row's own cell, cast as an
+    untracked one is) and each selected property's fold columns
     (fold_property_exprs: prop__<p>, plus ref_kind__<p> after an any-kind
     reference), then, under `index_cells`, a reference property's
     `ref_index__<p>` cell verbatim from the row's own records row.
@@ -132,8 +136,8 @@ def _build_prop_select_and_joins(
         cols: records__<kind> columns in sidecar declaration order.
         properties: The selected property names (bare).
         tracked_set: The subset of properties that are history-tracked.
-        horizon_ns: The exclusive reconstruction horizon, or None for the tape's
-            end.
+        history_horizon_ns: The exclusive horizon tracked properties read
+            `history` at, or None for the tape's end (they read their cells).
         index_cells: Whether each selected reference property's
             `ref_index__<p>` cell follows its fold columns.
 
@@ -146,9 +150,9 @@ def _build_prop_select_and_joins(
     for col in selected_property_columns(cols, properties):
         prop = col.name[len(PROP_PREFIX) :]
         tracked_value_expr: str | None = None
-        if prop in tracked_set:
+        if history_horizon_ns is not None and prop in tracked_set:
             join_sql, tracked_value_expr = _build_tracked_prop_join(
-                fork_path, kind, prop, horizon_ns
+                fork_path, kind, prop, history_horizon_ns
             )
             joins.append(join_sql)
         select_parts.extend(
@@ -197,6 +201,16 @@ def build_state_at_sql(
     records__<kind>, filtered to fork_path. Values are raw; wallclock
     rendering and type casts beyond the codec-VARCHAR after-image rule are the
     mode's representation.
+
+    The tape's-end rule (design doc § Mechanism 3, Snapshots): when
+    horizon_ns exceeds the sole branch's slice_at (read from `sidecar`), every
+    selected history-tracked property reads the row's own records cell (cast
+    to codec VARCHAR, as an untracked one does; an any-kind pair verbatim) and
+    composes no history join. At a horizon at or below slice_at the text is
+    byte-identical to the builder's before this rule. Reading the bound from
+    the sidecar is safe under a truncation: a horizon past a truncation at
+    T < slice_at never arises (horizon <= T + 1 <= slice_at), and at
+    T >= slice_at the presentation is the identity.
 
     Args:
         sidecar: The open emit's sidecar.
@@ -257,8 +271,17 @@ def build_state_at_sql(
         )
     select_parts.extend(f'"_rec"."{name}"' for name in identity_columns)
 
+    history_horizon_ns = (
+        None if horizon_ns > branch_slice_at(sidecar, fork_path) else horizon_ns
+    )
     prop_select_parts, joins = _build_prop_select_and_joins(
-        fork_path, kind, cols, properties, tracked_set, horizon_ns, index_cells=False
+        fork_path,
+        kind,
+        cols,
+        properties,
+        tracked_set,
+        history_horizon_ns,
+        index_cells=False,
     )
     select_parts.extend(prop_select_parts)
 
@@ -291,15 +314,20 @@ def build_state_at_end_sql(
     The state-at resident's additive second entry point: the same canonical
     relation as build_state_at_sql with no horizon — no created-time row filter
     (every record of the kind), active / deactivated_at from the spine verbatim,
-    each selected tracked property at its latest recorded history value, constant
-    properties at their current records value. Columns — the any-kind
+    every selected property, tracked or not, at the row's own records cell
+    (design doc § Mechanism 3, Snapshots: the tape's end reads the cells). No
+    history join remains, so a tracked column with no series (renamed by
+    `schema_drift`) reads its cell, and a duplicated record's copies each read
+    their own. Columns — the any-kind
     ref_kind__<p> pair included — and declared ORDER BY are exactly as the
     horizoned builder emits them. "The tape's end"
     is structural: the SQL carries no horizon predicate, so composing this relation
     over truncated base relations bounds it at the truncation position with no
-    horizon ever computed. Equivalence contract: equal to build_state_at_sql at any
-    horizon_ns strictly beyond every history and lifecycle instant of the composed
-    relations. Total over structurally-conformant input.
+    horizon ever computed. Composed over a truncated tape at T < slice_at it
+    reads the presenter's cells, which are the history as-of values at T by
+    construction. Equivalence contract: equal to build_state_at_sql at any
+    horizon_ns strictly beyond every history and lifecycle instant of the
+    composed relations. Total over structurally-conformant input.
 
     Two opt-in projections of the row's own records cells: `record_identity`
     (the same allowed subset and placement as build_state_at_sql's:

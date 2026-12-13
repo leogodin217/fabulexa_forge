@@ -299,9 +299,12 @@ def build_source_horizon_specs(
     against the tape's sidecar view (`Emit.with_sidecar`), so its plan notices
     reach `notice_sink` once per call; the plan is the mode's unit of
     validation, and `tables` decides only which units' specs are returned.
-    Compiles the plan (`build_source_query_specs(plan, cell_sites=False)`:
-    a state table's references are translated sites) with every base read
-    shadowed by the tape's relations (`shadow_base_relations`):
+    Compiles the plan (`build_source_query_specs(plan, cell_sites=...)`: a
+    state table's references are cell sites when the tape reaches the
+    emit's own tape's end (`TruncatedTape.tape_end` set: `at_sim_time` at or
+    past `slice_at`, design doc § Mechanism 3), translated sites below it)
+    with every base read shadowed by the tape's relations
+    (`shadow_base_relations`):
     - a `state` or `junction` unit's spec is its full-export render under the
       plain wrap, which derives only the relations the unit reads;
     - the event log's spec is `build_event_log_window_sql(...,
@@ -354,6 +357,7 @@ def build_source_horizon_specs(
     """
     fork_path = require_single_branch(emit.sidecar)
     tape = open_truncated_tape(emit.sidecar, fork_path, at_sim_time)
+    cell_sites = tape.tape_end is not None
     plan = build_source_plan(
         emit.with_sidecar(tape.sidecar), config, anchor, election, notice_sink
     )
@@ -381,7 +385,7 @@ def build_source_horizon_specs(
                 materialized=spec.event_log,
             ),
         )
-        for spec in build_source_query_specs(plan, cell_sites=False)
+        for spec in build_source_query_specs(plan, cell_sites=cell_sites)
         if tables is None or spec.table_name in tables
     ]
 
@@ -394,7 +398,7 @@ def build_source_horizon_specs(
                 count_sql=shadow_base_relations(site.count_sql, tape.base_relations),
             )
             for site in _source_unrenderable_sites(
-                plan, tables, log_from_sim_time, cell_sites=False
+                plan, tables, log_from_sim_time, cell_sites=cell_sites
             )
         ],
         notice_sink,

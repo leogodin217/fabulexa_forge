@@ -15,7 +15,12 @@ base table's column shape verbatim rather than a reshaped payload.
 build_truncated_records_sql shares its tracked-property as-of join with
 state_at.py through derivations.properties.build_history_asof_join, so the
 windowed-rank pattern never drifts between the two point-in-time
-reconstructions.
+reconstructions, and its ref_index__ re-derivation takes the translated-site
+order from derivations.translated_order, the one the shared edge render
+takes. At T at or past the sole branch's slice_at the records presentation is
+the identity on every bundle (design doc
+docs/architecture/pending/defects-visible-in-every-mode.md § Mechanism 3):
+tracked cells and ref_index__ cells verbatim, no history join.
 
 Layer-direction invariant: imports only the reader, fabulexa_forge.errors,
 sibling derivations residents, and stdlib. Never imports exporters.* or config.
@@ -31,15 +36,19 @@ if TYPE_CHECKING:
 
     from fabulexa_forge.reader.sidecar import ColumnSpec, TableSpec
 
-from fabulexa_forge._sql import _sql_literal, is_recognized_sql_type
+from fabulexa_forge._sql import _sql_literal
+from fabulexa_forge.derivations.guard import branch_slice_at
 from fabulexa_forge.derivations.properties import (
     build_history_asof_join,
     split_any_kind_history_value,
+    try_cast_to_declared_type,
 )
 from fabulexa_forge.derivations.recorded_trail import build_recorded_trail_at_sql
-from fabulexa_forge.errors import ExportError
+from fabulexa_forge.derivations.translated_order import (
+    build_translation_relations,
+    physical_identity_relation_sql,
+)
 from fabulexa_forge.reader.records_columns import REF_KIND_PREFIX
-from fabulexa_forge.reader.relations import build_orphan_key_relation_sql
 from fabulexa_forge.reader.sidecar import Sidecar
 from fabulexa_forge.reader.slice_only import is_slice_only
 
@@ -47,7 +56,7 @@ from fabulexa_forge.reader.slice_only import is_slice_only
 #: build_truncated_records_sql — record_index included (slice-stable by
 #: contract), and origin / origin_number (set once at creation, so a kept
 #: row holds at T its value at the slice); ref_index__<name> is deliberately
-#: excluded, since it is re-derived rather than read verbatim.
+#: excluded, since below slice_at it is re-derived rather than read verbatim.
 _VERBATIM_IDENTITY_COLUMNS: tuple[str, ...] = (
     "fork_path",
     "record_id",
@@ -182,101 +191,6 @@ def _render_deactivated_at_expr(at_sim_time: int) -> str:
     )
 
 
-def _try_cast_expr(value_expr: str, sql_type: str) -> str:
-    """TRY_CAST an expression (a reconstructed VARCHAR history value, or the
-    literal NULL of an any-kind ref_index__ column whose references_kinds is
-    empty) to a declared type.
-
-    Gates sql_type through the shared type allow-list
-    (`_sql.is_recognized_sql_type` — the same gate `render_typed_literal`
-    applies to literal values) before splicing it into CAST syntax, so a
-    sidecar-declared type can never carry SQL beyond the CAST position.
-
-    Args:
-        value_expr: The VARCHAR-typed SQL expression to cast.
-        sql_type: The column's sidecar-declared DuckDB type.
-
-    Returns:
-        A `TRY_CAST(<value_expr> AS <sql_type>)` expression — NULL, never an
-        error, when value_expr does not parse as sql_type (the codec
-        round-trip's totality).
-
-    Raises:
-        ExportError: sql_type is not a recognized DuckDB type.
-    """
-    if not is_recognized_sql_type(sql_type):
-        raise ExportError(
-            f"build_truncated_records_sql: unrecognized SQL type '{sql_type}'"
-            " — no silent VARCHAR fallback"
-        )
-    return f"TRY_CAST({value_expr} AS {sql_type})"
-
-
-def _spine_index_sql(fork_path: str, target_kind: str, at_sim_time: int | None) -> str:
-    """A target kind's spine, one row per record_id with its least record_index.
-
-    The read is schema-qualified (`main."records__<target_kind>"`) and binds
-    physical, self- and cross-kind targets alike — see
-    build_truncated_history_sql for the self-read case; an *unqualified*
-    cross-kind read would bind the sibling CTE under the base_relations
-    shadow wrap, and a kind-reference cycle (contract-legal) would then
-    become a circular CTE graph DuckDB refuses. GROUP BY record_id with MIN:
-    a row-duplicated target never fans out the referencing row, and a
-    conflicting key renders the least one — the precedent the recorded
-    trail follows.
-
-    Args:
-        fork_path: The sole branch fork_path.
-        target_kind: The referenced record kind.
-        at_sim_time: The inclusive truncation position T (ns), carried as an
-            inline `created_sim_time <= T` predicate (the
-            one-consistent-truncated-world rule); None for the emit's own
-            tape's end (no predicate).
-
-    Returns:
-        A SELECT of (record_id, record_index).
-    """
-    horizon = "" if at_sim_time is None else f' AND "created_sim_time" <= {at_sim_time}'
-    return (
-        'SELECT "record_id", MIN("record_index") AS "record_index"'
-        f' FROM main."records__{target_kind}"'
-        f' WHERE "fork_path" = {_sql_literal(fork_path)}{horizon}'
-        ' GROUP BY "record_id"'
-    )
-
-
-def _ref_index_relations(
-    sidecar: Sidecar, fork_path: str, target_kind: str, at_sim_time: int
-) -> list[str]:
-    """The translated-site order's relations for one target kind, in order.
-
-    (1) the spine at T; (2) the physical spine without the T predicate (a
-    record created after T: its own index); (3) the orphan keys a corrupt run
-    recorded for the kind (`build_orphan_key_relation_sql(..., "record_index")`),
-    when it has any. Each one row per record_id.
-
-    Args:
-        sidecar: The open emit's sidecar (its recorded orphan keys).
-        fork_path: The sole branch fork_path.
-        target_kind: The referenced record kind.
-        at_sim_time: The inclusive truncation position T (ns).
-
-    Returns:
-        The relations' SELECTs, each projecting (record_id, record_index).
-
-    Raises:
-        SidecarStructureError: As `build_orphan_key_relation_sql`.
-    """
-    relations = [
-        _spine_index_sql(fork_path, target_kind, at_sim_time),
-        _spine_index_sql(fork_path, target_kind, None),
-    ]
-    orphan_sql = build_orphan_key_relation_sql(sidecar, target_kind, "record_index")
-    if orphan_sql is not None:
-        relations.append(orphan_sql)
-    return relations
-
-
 def _build_ref_index_joins(
     sidecar: Sidecar,
     fork_path: str,
@@ -289,13 +203,14 @@ def _build_ref_index_joins(
     """Build the LEFT JOINs translating a reference onto one target kind's index.
 
     Resolves the reconstructed prop__<prop> value through the translated-site
-    order in the `record_index` surface (`_ref_index_relations`): the
-    *truncated* target spine at T, then the spine at the emit's own tape's
-    end (a record created after T renders its own index), then the recorded
-    orphan index; NULL beside a NULL reference and beside one no relation
-    holds (an unrecorded orphan). For an any-kind reference each join is
-    further conditioned on the row's kind expression naming target_kind, so
-    of the column's per-kind joins at most the one the row names matches.
+    order in the `record_index` surface (`build_translation_relations`, step
+    1 over the *truncated* target spine at T): the spine at T, then the spine
+    at the emit's own tape's end (a record created after T renders its own
+    index), then the recorded orphan index; NULL beside a NULL reference and
+    beside one no relation holds (an unrecorded orphan). For an any-kind
+    reference each join is further conditioned on the row's kind expression
+    naming target_kind, so of the column's per-kind joins at most the one the
+    row names matches.
 
     Args:
         sidecar: The open emit's sidecar.
@@ -320,7 +235,15 @@ def _build_ref_index_joins(
     )
     join_sqls: list[str] = []
     indexes: list[str] = []
-    relations = _ref_index_relations(sidecar, fork_path, target_kind, at_sim_time)
+    relations = build_translation_relations(
+        sidecar,
+        fork_path,
+        target_kind,
+        "record_index",
+        physical_identity_relation_sql(
+            fork_path, target_kind, "record_index", created_at_or_before=at_sim_time
+        ),
+    )
     for step, relation_sql in enumerate(relations, start=1):
         step_alias = f"{alias}__step{step}"
         join_sqls.append(
@@ -386,7 +309,7 @@ def _build_ref_index(
     kinds = prop_col.references_kinds
     assert kinds is not None  # C1: an any-kind reference carries references_kinds
     if not kinds:
-        return [], _try_cast_expr("NULL", index_type)
+        return [], try_cast_to_declared_type("NULL", index_type)
     join_sqls: list[str] = []
     matched: list[str] = []
     for target_kind in kinds:
@@ -446,6 +369,11 @@ def build_truncated_records_sql(
     spine is read one row per record_id with the record's least
     record_index, so a row-duplicated target never repeats a referencing row
     and a conflicting key resolves to the least.
+    At at_sim_time >= the sole branch's slice_at (read from the physical
+    `sidecar` this builder receives) each tracked prop__<p>, its
+    ref_kind__<p> and every ref_index__<p> are the row's own cells verbatim,
+    with no history join and no re-derivation: the identity presentation in
+    value, on every bundle.
     Every base-table read is schema-qualified and binds physical — the
     `main."records__<kind>"` self-read (see build_truncated_history_sql for
     why), and every cross-kind spine and history read too (see
@@ -474,6 +402,7 @@ def build_truncated_records_sql(
     table_name = f"records__{kind}"
     cols = sidecar.columns(table_name)  # raises TableNotFoundError if absent
     fp_lit = _sql_literal(fork_path)
+    identity = at_sim_time >= branch_slice_at(sidecar, fork_path)
 
     select_parts: list[str] = []
     joins: list[str] = []
@@ -503,6 +432,8 @@ def build_truncated_records_sql(
         elif name.startswith(REF_KIND_PREFIX):
             prop = name[len(REF_KIND_PREFIX) :]
             select_parts.append(f'{prop_kind_exprs[prop]} AS "{name}"')
+        elif name.startswith("ref_index__") and identity:
+            select_parts.append(f'"_rec"."{name}"')
         elif name.startswith("ref_index__"):
             prop = name[len("ref_index__") :]
             ref_joins, ref_expr = _build_ref_index(
@@ -527,7 +458,7 @@ def build_truncated_records_sql(
                 # needed to re-derive a ref_index__ sibling.
                 prop_value_exprs[prop] = f'"_rec"."{name}"'
                 continue
-            if sidecar.temporal_class(table_name, name) == "tracked":
+            if not identity and sidecar.temporal_class(table_name, name) == "tracked":
                 join_sql, history_expr = build_history_asof_join(
                     fork_path, kind, prop, f"_h_{prop}", at_sim_time, inclusive=True
                 )
@@ -535,10 +466,10 @@ def build_truncated_records_sql(
                 if col.references_kind_column is not None:
                     kind_expr, history_expr = split_any_kind_history_value(history_expr)
                     prop_kind_exprs[prop] = kind_expr
-                cast_expr = _try_cast_expr(history_expr, col.type)
+                cast_expr = try_cast_to_declared_type(history_expr, col.type)
                 select_parts.append(f'{cast_expr} AS "{name}"')
                 prop_value_exprs[prop] = cast_expr
-            else:  # constant
+            else:  # constant, or any column of the identity presentation
                 value_expr = f'"_rec"."{name}"'
                 select_parts.append(value_expr)
                 prop_value_exprs[prop] = value_expr
@@ -641,6 +572,13 @@ class TruncatedTape:
         read of any base table resolves truncated (an fk hop, lookup, or
         elapsed correlation outside a shape's declared sources included).
     at_sim_time: the inclusive truncation position T (ns).
+    tape_end: the sole branch's slice_at when at_sim_time >= it (the
+        presentation is the identity: a compile under it reads the bundle's
+        own tape's end, so it renders cell sites and reconciles there); None
+        below it (the presented cells are history-derived and nothing
+        reconciles). Computed by `open_truncated_tape` from the physical
+        sidecar; no compile under the tape reads a slice bound from the
+        presented sidecar (the stated invariant).
 
     Pure data: the holder of the physical connection presents `sidecar` over
     it (the reader's `Emit` composition) and wraps each compiled query with
@@ -650,6 +588,7 @@ class TruncatedTape:
     sidecar: Sidecar
     base_relations: Mapping[str, str]
     at_sim_time: int
+    tape_end: int | None
 
 
 def open_truncated_tape(
@@ -658,7 +597,8 @@ def open_truncated_tape(
     """Present the sole branch's tape truncated at T (inclusive).
 
     T at or beyond the branch's slice bound is the identity presentation in
-    value: every replacing relation then equals its physical table, except
+    value on every bundle: every replacing relation then equals its physical
+    table (tracked and ref_index__ cells verbatim), except
     that `last_mutation_sim_time` is the recorded trail (the physical value
     only when the producer holds the trail on every record). T below every
     data instant (a negative T included) is the empty tape: every replacing
@@ -687,8 +627,10 @@ def open_truncated_tape(
             mapping[table.name] = build_truncated_membership_sql(
                 sidecar, fork_path, table.record_kind, table.property, at_sim_time
             )
+    slice_at = branch_slice_at(sidecar, fork_path)
     return TruncatedTape(
         sidecar=build_truncated_sidecar(sidecar),
         base_relations=mapping,
         at_sim_time=at_sim_time,
+        tape_end=slice_at if at_sim_time >= slice_at else None,
     )
