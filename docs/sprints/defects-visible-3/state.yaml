@@ -92,7 +92,7 @@ phases:
           - "tests/exporters/source/test_declared_targets.py"
           - "tests/playback/test_shaped_unresolved.py"
   5:
-    status: pending
+    status: complete
     name: "Dimensional and the truncated presenter"
     demo: "docs/sprints/defects-visible-3/demos/phase_5_dimensional_unresolved.py"
     steps:

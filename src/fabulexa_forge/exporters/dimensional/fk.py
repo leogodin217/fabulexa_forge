@@ -9,9 +9,17 @@ Builds JOIN SQL fragments for two edge types:
                       + the where predicate, project member__<member_field>__id
                       whose kind = dim's source kind.
 
-Every builder closes over its destination's population: the resolved
-record_id is narrowed to `fk_destination_population_sql` (a target outside it
-is NULL) before the elected surface is projected.
+Every builder closes over its destination's population for a resolved
+target: a record of the destination kind is narrowed to
+`fk_destination_population_sql` (a target outside it is NULL) before the
+elected surface is projected. A target that is not a record of the destination
+kind renders through the shared edge render (`exporters.edge_render`): the
+records-row hop's `ref_index__` cell, or the translated order (sprint
+decision 15), except that a record of the kind at the emit's own tape's end
+(created after a truncation's horizon) outside the population renders NULL, as
+the one-shot export renders it. Each builder returns an `FkRender`, whose
+`unrenderable` predicate the engine counts for the `reference-unrenderable`
+notice.
 
 On a bundle `corrupt` marked, a membership fk `where` key the membership table
 lacks makes the `where` match no row, so the fk resolves to NULL, as an
@@ -26,6 +34,7 @@ All functions are module-level for independent testability.
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -44,6 +53,7 @@ from fabulexa_forge._sql import render_predicate_condition
 from fabulexa_forge.derivations.membership_events import JOIN_INDEX_COLUMN
 from fabulexa_forge.derivations.reference_resolution import (
     build_membership_edge_sql,
+    build_record_ids_sql,
     build_reference_path_sql,
     get_fork_path_from_sidecar,
     resolve_path_hint,
@@ -51,12 +61,14 @@ from fabulexa_forge.derivations.reference_resolution import (
 )
 from fabulexa_forge.derivations.row_state_events import ROW_ORDINAL_COLUMN
 from fabulexa_forge.errors import ExportError
+from fabulexa_forge.exporters.base_relations import shadow_base_relations
 from fabulexa_forge.exporters.dimensional.populations import (
     absent_columns,
     dim_identity_relation_at_end_sql,
     fk_destination_population_sql,
 )
-from fabulexa_forge.exporters.election import least_key_relation_sql
+from fabulexa_forge.exporters.edge_render import build_edge_render
+from fabulexa_forge.exporters.election import least_key_relation_sql, surface_type
 from fabulexa_forge.exporters.selection_spine import matching_no_row_sql
 from fabulexa_forge.exporters.slice_only import (
     is_slice_only,
@@ -167,7 +179,6 @@ def _dispatch_fk_surface(
     resolved_surface: "KeySurface",
     target_kind: str,
     ident_alias: str,
-    output_name: str,
 ) -> "tuple[str, str | None]":
     """Project one FK's resolved surface off a record-id-producing expression.
 
@@ -190,13 +201,12 @@ def _dispatch_fk_surface(
         resolved_surface: The FK's one resolved surface.
         target_kind: The dim's source kind.
         ident_alias: A unique alias for the identity-relation join.
-        output_name: The FK column's output name.
 
     Returns:
-        (select_expr, extra_join_clause_or_None).
+        (value_expr, extra_join_clause_or_None) — the value unaliased.
     """
     if resolved_surface == "record_id":
-        return f'{record_id_expr} AS "{output_name}"', None
+        return record_id_expr, None
     relation_sql = least_key_relation_sql(
         dim_identity_relation_at_end_sql(
             sidecar, fork_path, target_kind, resolved_surface
@@ -207,8 +217,239 @@ def _dispatch_fk_surface(
         f'LEFT JOIN ({relation_sql}) AS "{ident_alias}"'
         f' ON "{ident_alias}"."record_id" = {record_id_expr}'
     )
-    select_expr = f'"{ident_alias}"."{resolved_surface}" AS "{output_name}"'
-    return select_expr, join
+    return f'"{ident_alias}"."{resolved_surface}"', join
+
+
+@dataclass(frozen=True)
+class FkRender:
+    """One FK column's rendering, composed into its table's SELECT.
+
+    Attributes:
+        select_expr: The SELECT-list expression, aliased to the column's name.
+        joins: The LEFT JOIN clauses the expression needs (outside a scalar
+            subquery), in order.
+        unrenderable: A boolean SQL predicate over the table's FROM and
+            joins, true exactly on rows rendering NULL by step 5 of the
+            translated-site order; the literal `FALSE` when the column
+            cannot (a `record_id` surface, a cell site under `record_index`,
+            a zero-hop reference).
+        column_type: The column's type (`surface_type` of its surface).
+    """
+
+    select_expr: str
+    joins: tuple[str, ...]
+    unrenderable: str
+    column_type: str
+
+
+def _resolved_value(
+    resolved_expr: str,
+    sidecar: "Sidecar",
+    fork_path: str,
+    destination: "TableDecl",
+    resolved_surface: "KeySurface",
+    alias_ns: str,
+) -> "tuple[str, list[str]]":
+    """A resolved target's FK value: closed over the population, then keyed.
+
+    Narrows `resolved_expr` to the destination's population
+    (`_narrow_to_population`, NULL outside it) and projects the surface
+    (`_dispatch_fk_surface`).
+
+    Args:
+        resolved_expr: SQL of the target's record_id (NULL when none).
+        sidecar: The open emit's sidecar.
+        fork_path: The sole branch.
+        destination: The fk's destination dim declaration.
+        resolved_surface: The FK's one resolved surface.
+        alias_ns: The FK's alias namespace (`_fk_<column>`).
+
+    Returns:
+        (value_expr unaliased, join_clauses).
+    """
+    narrowed, joins = _narrow_to_population(
+        resolved_expr, sidecar, fork_path, destination, f"{alias_ns}_pop"
+    )
+    value, ident_join = _dispatch_fk_surface(
+        narrowed,
+        sidecar,
+        fork_path,
+        resolved_surface,
+        destination.source.kind,
+        f"{alias_ns}_ident",
+    )
+    if ident_join is not None:
+        joins.append(ident_join)
+    return value, joins
+
+
+def _fk_value(
+    resolved_expr: str,
+    exists_expr: str,
+    index_cell_expr: str | None,
+    sidecar: "Sidecar",
+    fork_path: str,
+    destination: "TableDecl",
+    resolved_surface: "KeySurface",
+    alias_ns: str,
+) -> "tuple[str, list[str], str, str]":
+    """One FK's value: today's path for a resolved target, the edge render else.
+
+    When `exists_expr` holds (the target is a record of the destination
+    kind), the value is `_resolved_value`'s: the population closure, then
+    the surface dispatch. Otherwise it renders through `build_edge_render`
+    over the destination kind (sprint decision 15): a cell site when
+    `index_cell_expr` is given (a records-row hop's `resolved_index`),
+    else the translated order at the tape's end of the relations the query
+    binds. A target the query's relations hold no record of but the emit's
+    own tape's end does (a record created after a truncation's horizon)
+    takes the population closure as the one-shot export evaluates it
+    (`_excluded_at_emit_end`): NULL where the one-shot is NULL, so a drip
+    window's FK equals the one-shot's. A NULL `resolved_expr` renders NULL
+    either way.
+
+    Args:
+        resolved_expr: SQL of the target's record_id (NULL when none).
+        exists_expr: A boolean SQL: whether the destination kind holds a
+            row for `resolved_expr` (NULL only beside a NULL
+            `resolved_expr`, read as not).
+        index_cell_expr: The records-row hop's `ref_index__` cell, or None
+            at a translated site.
+        sidecar: The open emit's sidecar.
+        fork_path: The sole branch.
+        destination: The fk's destination dim declaration.
+        resolved_surface: The FK's one resolved surface.
+        alias_ns: The FK's alias namespace (`_fk_<column>`).
+
+    Returns:
+        (value_expr unaliased, join_clauses, unrenderable predicate,
+        column_type).
+
+    Raises:
+        SidecarStructureError: As `build_edge_render`.
+    """
+    target_kind = destination.source.kind
+    resolved_value, joins = _resolved_value(
+        resolved_expr, sidecar, fork_path, destination, resolved_surface, alias_ns
+    )
+    column_type = surface_type(sidecar, target_kind, resolved_surface)
+    edge = build_edge_render(
+        sidecar,
+        fork_path,
+        (target_kind,),
+        {target_kind: resolved_surface},
+        resolved_expr,
+        None,
+        index_cell_expr,
+        None,
+        column_type,
+        f"{alias_ns}_edge",
+    )
+    joins.extend(edge.joins)
+    unrenderable = (
+        "FALSE"
+        if edge.unrenderable == "FALSE"
+        else f"(NOT {exists_expr} AND {edge.unrenderable})"
+    )
+    excluded, excluded_joins = _excluded_at_emit_end(
+        resolved_expr, sidecar, fork_path, destination, alias_ns
+    )
+    joins.extend(excluded_joins)
+    closure = "" if excluded is None else f" WHEN {excluded} THEN NULL"
+    value = (
+        f"CASE WHEN {exists_expr} THEN {resolved_value}{closure} ELSE {edge.expr} END"
+    )
+    return value, joins, unrenderable, column_type
+
+
+def _at_emit_end_sql(sidecar: "Sidecar", sql: str) -> str:
+    """`sql` read at the emit's own tape's end, beneath any truncation shadow.
+
+    Rebinds every base table the sidecar declares to its schema-qualified
+    physical table (`main."<table>"`, sprint decision 8) in a WITH of its
+    own, which binds closer than a shadow wrapping the enclosing query. With
+    no shadow it reads what `sql` reads.
+
+    Args:
+        sidecar: The open emit's sidecar.
+        sql: A SELECT reading base tables by unqualified name.
+
+    Returns:
+        The wrapped SELECT.
+    """
+    physical = {
+        table.name: f'SELECT * FROM main."{table.name}"' for table in sidecar.tables()
+    }
+    return shadow_base_relations(sql, physical)
+
+
+def _excluded_at_emit_end(
+    resolved_expr: str,
+    sidecar: "Sidecar",
+    fork_path: str,
+    destination: "TableDecl",
+    alias_ns: str,
+) -> "tuple[str | None, list[str]]":
+    """Whether a target is a record the one-shot's population closure excludes.
+
+    The destination's population (`fk_destination_population_sql`) and its
+    kind's record_ids, both read at the emit's own tape's end
+    (`_at_emit_end_sql`): the condition holds on a record of the kind there
+    that the population does not hold, which the one-shot export renders
+    NULL. Steps 3-5 of the edge render (no record at all) never meet it.
+
+    Args:
+        resolved_expr: SQL of the target's record_id (NULL when none).
+        sidecar: The open emit's sidecar.
+        fork_path: The sole branch.
+        destination: The fk's destination dim declaration.
+        alias_ns: The FK's alias namespace (`_fk_<column>`).
+
+    Returns:
+        (the condition, its LEFT JOINs); (None, []) for an unfiltered
+        records destination, whose population is the whole kind.
+    """
+    population_sql = fk_destination_population_sql(sidecar, fork_path, destination)
+    if population_sql is None:
+        return None, []
+    relations = (
+        ("end_record", build_record_ids_sql(fork_path, destination.source.kind)),
+        ("end_pop", population_sql),
+    )
+    joins: list[str] = []
+    matched: list[str] = []
+    for suffix, relation_sql in relations:
+        alias = f"{alias_ns}_{suffix}"
+        joins.append(
+            f"LEFT JOIN ({_at_emit_end_sql(sidecar, relation_sql)}) AS"
+            f' "{alias}" ON "{alias}"."record_id" = {resolved_expr}'
+        )
+        matched.append(f'"{alias}"."record_id"')
+    record, member = matched
+    return f"({record} IS NOT NULL AND {member} IS NULL)", joins
+
+
+def _exists_join(
+    resolved_expr: str, fork_path: str, target_kind: str, alias_ns: str
+) -> "tuple[str, str]":
+    """Whether a resolved id is a record of the destination kind, as a join.
+
+    Args:
+        resolved_expr: SQL of the target's record_id.
+        fork_path: The sole branch.
+        target_kind: The destination kind.
+        alias_ns: The FK's alias namespace.
+
+    Returns:
+        (the LEFT JOIN of the kind's record_ids on `resolved_expr`, the
+        never-NULL boolean SQL that the join matched).
+    """
+    alias = f"{alias_ns}_exists"
+    join = (
+        f"LEFT JOIN ({build_record_ids_sql(fork_path, target_kind)}) AS"
+        f' "{alias}" ON "{alias}"."record_id" = {resolved_expr}'
+    )
+    return join, f'("{alias}"."record_id" IS NOT NULL)'
 
 
 # ---------------------------------------------------------------------------
@@ -272,17 +513,21 @@ def build_reference_fk_expr(
     sidecar: "Sidecar",
     source_grain: str,
     resolved_surface: "KeySurface",
-) -> tuple[str, list[str]]:
-    """Build the SELECT expression + JOIN clauses for a via:reference FK column.
+) -> FkRender:
+    """Build the FK render of a via:reference FK column.
 
     Composes the reference-path derivation: resolves the hop chain and LEFT
     JOINs the relation resolving to record_id (`reference_path_join`: per
     records row on a records grain, per record_id elsewhere). Fan-out-free:
-    the relation is one row per grain anchor row. The resolved record_id is
-    narrowed to the destination's population (`_narrow_to_population`), then
-    projected through `_dispatch_fk_surface` — verbatim under `record_id`, or
-    LEFT JOINed against the target kind's identity relation under
-    `record_index` / `presentation_id`.
+    the relation is one row per grain anchor row. A target that is a record
+    of the destination kind (`resolved_exists`) is narrowed to the
+    destination's population (`_narrow_to_population`), then projected
+    through `_dispatch_fk_surface` — verbatim under `record_id`, or LEFT
+    JOINed against the target kind's identity relation under `record_index`
+    / `presentation_id`; any other renders the cell site of its records-row
+    hop (`resolved_index`) through the shared edge render (`_fk_value`). A
+    zero-hop path names the anchor's own record and takes the first path
+    alone.
 
     For any non-records grain (history_point, history_interval, membership) the
     reference chain starts from records__<anchor_kind> read one row per
@@ -306,11 +551,12 @@ def build_reference_fk_expr(
             explicit `target_key`).
 
     Returns:
-        (select_expr, join_clauses) — insert join_clauses before the ORDER BY,
-        use select_expr in the SELECT list.
+        The FkRender — insert its joins before the ORDER BY, use its
+        select_expr in the SELECT list.
 
     Raises:
         ExportError: ReferencePathResolvable (`resolve_reference_path`).
+        SidecarStructureError: As `build_edge_render`.
     """
     assert col_decl.fk is not None
     target_kind = destination.source.kind
@@ -338,26 +584,33 @@ def build_reference_fk_expr(
         deriv_alias,
     )
 
-    narrowed, narrow_joins = _narrow_to_population(
-        f'"{deriv_alias}"."resolved"',
+    resolved = f'"{deriv_alias}"."resolved"'
+    if not hops:
+        value, join_clauses = _resolved_value(
+            resolved, sidecar, fork_path, destination, resolved_surface, alias_ns
+        )
+        return FkRender(
+            select_expr=f'{value} AS "{col_decl.name}"',
+            joins=(path_join, *join_clauses),
+            unrenderable="FALSE",
+            column_type=surface_type(sidecar, target_kind, resolved_surface),
+        )
+    value, join_clauses, unrenderable, column_type = _fk_value(
+        resolved,
+        f'"{deriv_alias}"."resolved_exists"',
+        f'"{deriv_alias}"."resolved_index"',
         sidecar,
         fork_path,
         destination,
-        f"{alias_ns}_pop",
-    )
-    join_clauses = [path_join, *narrow_joins]
-    select_expr, extra_join = _dispatch_fk_surface(
-        narrowed,
-        sidecar,
-        fork_path,
         resolved_surface,
-        target_kind,
-        f"{alias_ns}_ident",
-        col_decl.name,
+        alias_ns,
     )
-    if extra_join is not None:
-        join_clauses.append(extra_join)
-    return select_expr, join_clauses
+    return FkRender(
+        select_expr=f'{value} AS "{col_decl.name}"',
+        joins=(path_join, *join_clauses),
+        unrenderable=unrenderable,
+        column_type=column_type,
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -662,14 +915,15 @@ def build_membership_fk_expr_on_records(
     destination: "TableDecl",
     sidecar: "Sidecar",
     resolved_surface: "KeySurface",
-) -> tuple[str, list[str]]:
-    """Build SELECT expr + JOIN clauses for a via:membership FK (records/history grain).
+) -> FkRender:
+    """Build the FK render of a via:membership FK (records/history grain).
 
     Composes the membership-edge derivation: resolves membership table and
     member_field, calls build_membership_edge_sql to produce a subquery
-    resolving to the member's record_id, and LEFT JOINs it on record_id. The
-    resolved record_id is narrowed to the destination's population, then
-    projected through `_dispatch_fk_surface`.
+    resolving to the member's record_id, and LEFT JOINs it on record_id. A
+    member that is a record of the destination kind is narrowed to the
+    destination's population, then projected through `_dispatch_fk_surface`;
+    any other takes the translated order (`_translated_fk_render`).
 
     Args:
         col_decl: The FK column declaration (fk.via == 'membership').
@@ -681,10 +935,11 @@ def build_membership_fk_expr_on_records(
         resolved_surface: The FK's one resolved surface.
 
     Returns:
-        (select_expr, join_clauses).
+        The FkRender.
 
     Raises:
         ExportError: MembershipEdgeResolvable.
+        SidecarStructureError: As `build_edge_render`.
     """
     assert col_decl.fk is not None
     fk = col_decl.fk
@@ -710,31 +965,70 @@ def build_membership_fk_expr_on_records(
     if matches_no_row:
         deriv_sql = matching_no_row_sql(deriv_sql)
     mem_alias = _membership_edge_alias(col_decl.name)
-
-    narrowed, narrow_joins = _narrow_to_population(
+    edge_join = (
+        f'LEFT JOIN ({deriv_sql}) AS "{mem_alias}"'
+        f' ON "{mem_alias}"."record_id" = "_grain"."record_id"'
+    )
+    return _translated_fk_render(
         f'"{mem_alias}"."resolved"',
+        [edge_join],
+        col_decl.name,
         sidecar,
         fork_path,
         destination,
-        f"_fk_{col_decl.name}_pop",
+        resolved_surface,
     )
-    join_clauses = [
-        f'LEFT JOIN ({deriv_sql}) AS "{mem_alias}"'
-        f' ON "{mem_alias}"."record_id" = "_grain"."record_id"',
-        *narrow_joins,
-    ]
-    select_expr, extra_join = _dispatch_fk_surface(
-        narrowed,
+
+
+def _translated_fk_render(
+    resolved_expr: str,
+    leading_joins: list[str],
+    column_name: str,
+    sidecar: "Sidecar",
+    fork_path: str,
+    destination: "TableDecl",
+    resolved_surface: "KeySurface",
+) -> FkRender:
+    """The FK render of a membership edge's member id, a translated site.
+
+    Tests the member id against the destination kind's records
+    (`_exists_join`), then takes `_fk_value` with no index cell.
+
+    Args:
+        resolved_expr: SQL of the member's record_id (NULL when none).
+        leading_joins: The joins that produce `resolved_expr`.
+        column_name: The FK column's output name.
+        sidecar: The open emit's sidecar.
+        fork_path: The sole branch.
+        destination: The fk's destination dim declaration.
+        resolved_surface: The FK's one resolved surface.
+
+    Returns:
+        The FkRender.
+
+    Raises:
+        SidecarStructureError: As `build_edge_render`.
+    """
+    alias_ns = f"_fk_{column_name}"
+    exists_join, exists_expr = _exists_join(
+        resolved_expr, fork_path, destination.source.kind, alias_ns
+    )
+    value, joins, unrenderable, column_type = _fk_value(
+        resolved_expr,
+        exists_expr,
+        None,
         sidecar,
         fork_path,
+        destination,
         resolved_surface,
-        target_kind,
-        f"_fk_{col_decl.name}_ident",
-        col_decl.name,
+        alias_ns,
     )
-    if extra_join is not None:
-        join_clauses.append(extra_join)
-    return select_expr, join_clauses
+    return FkRender(
+        select_expr=f'{value} AS "{column_name}"',
+        joins=(*leading_joins, exists_join, *joins),
+        unrenderable=unrenderable,
+        column_type=column_type,
+    )
 
 
 def _membership_edge_alias(column_name: str) -> str:
@@ -774,13 +1068,15 @@ def build_membership_fk_expr_on_membership(
     destination: "TableDecl",
     sidecar: "Sidecar",
     resolved_surface: "KeySurface",
-) -> tuple[str, list[str]]:
-    """Build SELECT expr for a via:membership FK when the grain IS a membership grain.
+) -> FkRender:
+    """Build the FK render of a via:membership FK when the grain IS a membership grain.
 
     The binding is already the grain — member__<member_field>__id, filtered
     by the destination's kind (a row whose member kind mismatches resolves to
-    NULL), is the resolved record_id; narrowed to the destination's population,
-    then projected through `_dispatch_fk_surface`.
+    NULL), is the resolved record_id; a member that is a record of the
+    destination kind is narrowed to the destination's population, then
+    projected through `_dispatch_fk_surface`, and any other takes the
+    translated order (`_translated_fk_render`).
 
     `fk.where` never reaches this builder: there is no separate membership
     relation left to narrow here, so `TableDecl.membership_grain_fk_where_refused`
@@ -797,13 +1093,11 @@ def build_membership_fk_expr_on_membership(
         resolved_surface: The FK's one resolved surface.
 
     Returns:
-        (select_expr, join_clauses) — the population join when the
-        destination has a population, then the identity-relation join under a
-        non-`record_id` surface; [] when neither applies (the grain already
-        carries the value).
+        The FkRender.
 
     Raises:
         ExportError: MembershipEdgeResolvable.
+        SidecarStructureError: As `build_edge_render`.
     """
     target_kind = destination.source.kind
     _membership, member_field = _resolve_membership_edge(
@@ -812,31 +1106,19 @@ def build_membership_fk_expr_on_membership(
 
     id_col = f"member__{member_field}__id"
     kind_col = f"member__{member_field}__kind"
-    fork_path = get_fork_path_from_sidecar(sidecar)
-
     record_id_expr = (
         f'CASE WHEN "_grain"."{kind_col}" = \'{target_kind}\''
         f' THEN "_grain"."{id_col}" ELSE NULL END'
     )
-    narrowed, join_clauses = _narrow_to_population(
+    return _translated_fk_render(
         record_id_expr,
-        sidecar,
-        fork_path,
-        destination,
-        f"_fk_{col_decl.name}_pop",
-    )
-    select_expr, extra_join = _dispatch_fk_surface(
-        narrowed,
-        sidecar,
-        fork_path,
-        resolved_surface,
-        target_kind,
-        f"_fk_{col_decl.name}_ident",
+        [],
         col_decl.name,
+        sidecar,
+        get_fork_path_from_sidecar(sidecar),
+        destination,
+        resolved_surface,
     )
-    if extra_join is not None:
-        join_clauses.append(extra_join)
-    return select_expr, join_clauses
 
 
 # ---------------------------------------------------------------------------
@@ -852,8 +1134,8 @@ def build_point_in_time_membership_fk_expr(
     destination: "TableDecl",
     sidecar: "Sidecar",
     resolved_surface: "KeySurface",
-) -> tuple[str, list[str]]:
-    """Build SELECT expr + JOIN clauses for a point-in-time via:membership FK.
+) -> FkRender:
+    """Build the FK render of a point-in-time via:membership FK.
 
     The grain is neither the owner nor the member.  `fk.as_of` names the
     grain column carrying firing time T; `fk.member_path` is the ordered
@@ -865,9 +1147,13 @@ def build_point_in_time_membership_fk_expr(
 
     The correlated pick is DETERMINISTIC (ORDER BY joined_sim_time DESC,
     record_id ASC LIMIT 1) — guarantees ≤1 owner per grain row, no fan-out.
-    Pick, then admit: the picked owner (not the candidates) is narrowed to the
-    destination's population, then projected through `_dispatch_fk_surface`,
-    all inside one scalar subquery over the pick.
+    Pick, then admit: the picked owner (not the candidates), when it is a
+    record of the destination kind, is narrowed to the destination's
+    population, then projected through `_dispatch_fk_surface`; any other
+    owner takes the translated order (`_fk_value`) — all inside one scalar
+    subquery over the pick. The order's step 1 reads the relations the
+    query binds at their end rather than at the row's `as_of`: an owner
+    absent there is absent at every earlier horizon, so the two agree.
 
     Args:
         col_decl: The FK column declaration (fk.via=='membership', fk.as_of set).
@@ -881,12 +1167,14 @@ def build_point_in_time_membership_fk_expr(
         resolved_surface: The FK's one resolved surface.
 
     Returns:
-        (select_expr, join_clauses) where join_clauses are the member-path
-        LEFT JOINs and select_expr is the deterministic correlated subquery.
+        The FkRender: its joins are the member-path LEFT JOINs, its
+        select_expr the deterministic correlated subquery, and its
+        unrenderable predicate a correlated subquery over the same pick.
 
     Raises:
         ExportError: Any structural assumption fails (missing column, table,
             member_path unresolvable, etc.).
+        SidecarStructureError: As `build_edge_render`.
     """
     assert col_decl.fk is not None
     fk = col_decl.fk
@@ -975,29 +1263,32 @@ def build_point_in_time_membership_fk_expr(
         f' ORDER BY h."joined_sim_time" DESC, h."record_id" ASC LIMIT 1'
     )
     pick_alias = f"_fk_{col_decl.name}_pick"
-    narrowed, admit_joins = _narrow_to_population(
-        f'"{pick_alias}"."record_id"',
+    owner = f'"{pick_alias}"."record_id"'
+    alias_ns = f"_fk_{col_decl.name}"
+    exists_join, exists_expr = _exists_join(owner, fork_path, target_kind, alias_ns)
+    value, value_joins, unrenderable, column_type = _fk_value(
+        owner,
+        exists_expr,
+        None,
         sidecar,
         fork_path,
         destination,
-        f"_fk_{col_decl.name}_pop",
-    )
-    proj, ident_join = _dispatch_fk_surface(
-        narrowed,
-        sidecar,
-        fork_path,
         resolved_surface,
-        target_kind,
-        f"_fk_{col_decl.name}_ident",
-        col_decl.name,
+        alias_ns,
     )
-    pick_joins = [*admit_joins, *([ident_join] if ident_join is not None else [])]
-    inner = f'SELECT {proj} FROM ({pick}) AS "{pick_alias}"' + "".join(
-        f" {j}" for j in pick_joins
+    from_pick = f'FROM ({pick}) AS "{pick_alias}"' + "".join(
+        f" {j}" for j in (exists_join, *value_joins)
     )
-
-    select_expr = f'({inner}) AS "{col_decl.name}"'
-    return select_expr, join_clauses
+    return FkRender(
+        select_expr=f'(SELECT {value} {from_pick}) AS "{col_decl.name}"',
+        joins=tuple(join_clauses),
+        unrenderable=(
+            "FALSE"
+            if unrenderable == "FALSE"
+            else f"COALESCE((SELECT {unrenderable} {from_pick}), FALSE)"
+        ),
+        column_type=column_type,
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -1013,11 +1304,12 @@ def build_fk_expr(
     destination: "TableDecl",
     sidecar: "Sidecar",
     resolved_surface: "KeySurface",
-) -> tuple[str, list[str]]:
-    """Build the SELECT expression + JOIN clauses for an fk column.
+) -> FkRender:
+    """Build the FK render of an fk column.
 
-    Dispatches on fk.via and grain type. Returns a (select_expr, join_clauses)
-    pair; caller integrates them into the grain SQL. `resolved_surface` is
+    Dispatches on fk.via and grain type. Returns the FkRender; the caller
+    integrates its select_expr and joins into the grain SQL, and counts its
+    unrenderable predicate (`engine`). `resolved_surface` is
     resolved once by the caller (`resolve_fk_surface`) — this function never
     touches `Election`; the presentation-claim check on the resolved surface
     runs earlier (`check_surface_declared`, in `resolve_table`).
@@ -1035,10 +1327,12 @@ def build_fk_expr(
             explicit `target_key`).
 
     Returns:
-        (select_expr, join_clauses).
+        The FkRender.
 
     Raises:
         ExportError: Any FK validation or pathfind failure.
+        SidecarStructureError: The marker's orphan keys are malformed
+            (`build_edge_render`).
     """
     assert col_decl.fk is not None
     via = col_decl.fk.via

@@ -39,6 +39,7 @@ from fabulexa_forge.derivations.properties import (
 from fabulexa_forge.derivations.recorded_trail import build_recorded_trail_at_sql
 from fabulexa_forge.errors import ExportError
 from fabulexa_forge.reader.records_columns import REF_KIND_PREFIX
+from fabulexa_forge.reader.relations import build_orphan_key_relation_sql
 from fabulexa_forge.reader.sidecar import Sidecar
 from fabulexa_forge.reader.slice_only import is_slice_only
 
@@ -211,45 +212,96 @@ def _try_cast_expr(value_expr: str, sql_type: str) -> str:
     return f"TRY_CAST({value_expr} AS {sql_type})"
 
 
-def _build_ref_index_join(
+def _spine_index_sql(fork_path: str, target_kind: str, at_sim_time: int | None) -> str:
+    """A target kind's spine, one row per record_id with its least record_index.
+
+    The read is schema-qualified (`main."records__<target_kind>"`) and binds
+    physical, self- and cross-kind targets alike — see
+    build_truncated_history_sql for the self-read case; an *unqualified*
+    cross-kind read would bind the sibling CTE under the base_relations
+    shadow wrap, and a kind-reference cycle (contract-legal) would then
+    become a circular CTE graph DuckDB refuses. GROUP BY record_id with MIN:
+    a row-duplicated target never fans out the referencing row, and a
+    conflicting key renders the least one — the precedent the recorded
+    trail follows.
+
+    Args:
+        fork_path: The sole branch fork_path.
+        target_kind: The referenced record kind.
+        at_sim_time: The inclusive truncation position T (ns), carried as an
+            inline `created_sim_time <= T` predicate (the
+            one-consistent-truncated-world rule); None for the emit's own
+            tape's end (no predicate).
+
+    Returns:
+        A SELECT of (record_id, record_index).
+    """
+    horizon = "" if at_sim_time is None else f' AND "created_sim_time" <= {at_sim_time}'
+    return (
+        'SELECT "record_id", MIN("record_index") AS "record_index"'
+        f' FROM main."records__{target_kind}"'
+        f' WHERE "fork_path" = {_sql_literal(fork_path)}{horizon}'
+        ' GROUP BY "record_id"'
+    )
+
+
+def _ref_index_relations(
+    sidecar: Sidecar, fork_path: str, target_kind: str, at_sim_time: int
+) -> list[str]:
+    """The translated-site order's relations for one target kind, in order.
+
+    (1) the spine at T; (2) the physical spine without the T predicate (a
+    record created after T: its own index); (3) the orphan keys a corrupt run
+    recorded for the kind (`build_orphan_key_relation_sql(..., "record_index")`),
+    when it has any. Each one row per record_id.
+
+    Args:
+        sidecar: The open emit's sidecar (its recorded orphan keys).
+        fork_path: The sole branch fork_path.
+        target_kind: The referenced record kind.
+        at_sim_time: The inclusive truncation position T (ns).
+
+    Returns:
+        The relations' SELECTs, each projecting (record_id, record_index).
+
+    Raises:
+        SidecarStructureError: As `build_orphan_key_relation_sql`.
+    """
+    relations = [
+        _spine_index_sql(fork_path, target_kind, at_sim_time),
+        _spine_index_sql(fork_path, target_kind, None),
+    ]
+    orphan_sql = build_orphan_key_relation_sql(sidecar, target_kind, "record_index")
+    if orphan_sql is not None:
+        relations.append(orphan_sql)
+    return relations
+
+
+def _build_ref_index_joins(
+    sidecar: Sidecar,
     fork_path: str,
     target_kind: str,
     alias: str,
     value_expr: str,
     kind_expr: str | None,
     at_sim_time: int,
-) -> str:
-    """Build one LEFT JOIN of a reference onto a target kind's truncated spine.
+) -> tuple[list[str], str]:
+    """Build the LEFT JOINs translating a reference onto one target kind's index.
 
-    Resolves the reconstructed prop__<prop> value against the *truncated*
-    target spine — records__<target_kind> filtered to fork_path and
-    created_sim_time <= T inline (the one-consistent-truncated-world rule;
-    the read carries its inline truncation predicate rather than depending
-    on any external binding). A LEFT JOIN: no match beside a NULL reference,
-    and none beside a verbatim non-NULL reference that resolves to no
-    truncated spine row (dangling, mispointed, or naming a record created
-    after T). For an any-kind reference the join is further conditioned on
-    the row's kind expression naming target_kind, so of the column's
-    per-kind joins at most the one the row names matches.
-
-    The spine is read one row per record_id (GROUP BY record_id), carrying
-    the record's least record_index (MIN): a row-duplicated target record
-    never fans out the referencing row, and a conflicting key renders the
-    least one — the precedent the recorded trail follows.
-
-    The spine subquery's read is schema-qualified
-    (`main."records__<target_kind>"`) and binds physical, self- and
-    cross-kind targets alike — see
-    build_truncated_history_sql for the self-read case; an *unqualified*
-    cross-kind read would bind the sibling CTE under the base_relations
-    shadow wrap, and a kind-reference cycle (contract-legal) would then
-    become a circular CTE graph DuckDB refuses. The inline predicate makes
-    the physical read equal to the truncated one.
+    Resolves the reconstructed prop__<prop> value through the translated-site
+    order in the `record_index` surface (`_ref_index_relations`): the
+    *truncated* target spine at T, then the spine at the emit's own tape's
+    end (a record created after T renders its own index), then the recorded
+    orphan index; NULL beside a NULL reference and beside one no relation
+    holds (an unrecorded orphan). For an any-kind reference each join is
+    further conditioned on the row's kind expression naming target_kind, so
+    of the column's per-kind joins at most the one the row names matches.
 
     Args:
+        sidecar: The open emit's sidecar.
         fork_path: The sole branch fork_path.
         target_kind: The referenced record kind.
-        alias: The join's SQL alias; unique within the enclosing SELECT.
+        alias: The joins' SQL alias prefix; unique within the enclosing SELECT.
         value_expr: The reconstructed prop__<prop> SQL expression (the
             reference's as-of record_id, or NULL).
         kind_expr: The row's reconstructed ref_kind__<prop> SQL expression
@@ -257,22 +309,30 @@ def _build_ref_index_join(
         at_sim_time: The inclusive truncation position T (ns).
 
     Returns:
-        The LEFT JOIN clause (leading space, bound to alias).
+        A 2-tuple (join_sqls, index_expr): the LEFT JOIN clauses (each with
+        a leading space) and the first matched relation's record_index.
+
+    Raises:
+        SidecarStructureError: As `build_orphan_key_relation_sql`.
     """
-    fp_lit = _sql_literal(fork_path)
     kind_predicate = (
         "" if kind_expr is None else f" AND {kind_expr} = {_sql_literal(target_kind)}"
     )
-    return (
-        ' LEFT JOIN (SELECT "record_id", MIN("record_index") AS "record_index"'
-        f' FROM main."records__{target_kind}"'
-        f' WHERE "fork_path" = {fp_lit} AND "created_sim_time" <= {at_sim_time}'
-        f' GROUP BY "record_id") AS "{alias}"'
-        f' ON "{alias}"."record_id" = {value_expr}{kind_predicate}'
-    )
+    join_sqls: list[str] = []
+    indexes: list[str] = []
+    relations = _ref_index_relations(sidecar, fork_path, target_kind, at_sim_time)
+    for step, relation_sql in enumerate(relations, start=1):
+        step_alias = f"{alias}__step{step}"
+        join_sqls.append(
+            f' LEFT JOIN ({relation_sql}) AS "{step_alias}"'
+            f' ON "{step_alias}"."record_id" = {value_expr}{kind_predicate}'
+        )
+        indexes.append(f'"{step_alias}"."record_index"')
+    return join_sqls, f"COALESCE({', '.join(indexes)})"
 
 
 def _build_ref_index(
+    sidecar: Sidecar,
     fork_path: str,
     prop: str,
     prop_col: ColumnSpec,
@@ -285,12 +345,14 @@ def _build_ref_index(
 
     A fixed reference joins its one `references` kind. An any-kind reference
     joins each kind of its `references_kinds`, each conditioned on the row's
-    kind, and takes the matched row's record_index from the one that
-    matches; an empty `references_kinds` gives a typed NULL and no join.
-    Every kind a reference names has a records table in every emit
-    (contract § Required tables, § References), so each join binds.
+    kind, and takes the index from the one that matches; an empty
+    `references_kinds` gives a typed NULL and no join. Every kind a
+    reference names has a records table in every emit (contract § Required
+    tables, § References), so each join binds. Each kind's joins take the
+    translated-site order (`_build_ref_index_joins`).
 
     Args:
+        sidecar: The open emit's sidecar.
         fork_path: The sole branch fork_path.
         prop: The reference property's bare name (builds unique JOIN aliases).
         prop_col: The sibling prop__<prop> column's sidecar entry.
@@ -302,33 +364,44 @@ def _build_ref_index(
 
     Returns:
         A 2-tuple (join_sqls, ref_expr): the LEFT JOIN clauses and the
-        `ref_index__<prop>` SELECT expression (the matched row's
-        record_index, or NULL).
+        `ref_index__<prop>` SELECT expression (the first answer of the
+        order, or NULL).
 
     Raises:
         ExportError: index_type is not a recognized DuckDB type.
+        SidecarStructureError: As `build_orphan_key_relation_sql`.
     """
     if kind_expr is None:
         target_kind = prop_col.references
         assert target_kind is not None  # C1: a fixed ref_index__ sibling implies one
-        alias = f"_ref_{prop}"
-        join_sql = _build_ref_index_join(
-            fork_path, target_kind, alias, value_expr, None, at_sim_time
+        return _build_ref_index_joins(
+            sidecar,
+            fork_path,
+            target_kind,
+            f"_ref_{prop}",
+            value_expr,
+            None,
+            at_sim_time,
         )
-        return [join_sql], f'"{alias}"."record_index"'
     kinds = prop_col.references_kinds
     assert kinds is not None  # C1: an any-kind reference carries references_kinds
     if not kinds:
         return [], _try_cast_expr("NULL", index_type)
-    aliases = [f"_ref_{prop}__{target_kind}" for target_kind in kinds]
-    join_sqls = [
-        _build_ref_index_join(
-            fork_path, target_kind, alias, value_expr, kind_expr, at_sim_time
+    join_sqls: list[str] = []
+    matched: list[str] = []
+    for target_kind in kinds:
+        kind_joins, kind_index = _build_ref_index_joins(
+            sidecar,
+            fork_path,
+            target_kind,
+            f"_ref_{prop}__{target_kind}",
+            value_expr,
+            kind_expr,
+            at_sim_time,
         )
-        for target_kind, alias in zip(kinds, aliases, strict=True)
-    ]
-    matched = ", ".join(f'"{alias}"."record_index"' for alias in aliases)
-    return join_sqls, f"COALESCE({matched})"
+        join_sqls.extend(kind_joins)
+        matched.append(kind_index)
+    return join_sqls, f"COALESCE({', '.join(matched)})"
 
 
 def build_truncated_records_sql(
@@ -361,19 +434,22 @@ def build_truncated_records_sql(
     (split_any_kind_history_value) into ref_kind__<p> (the kind) and
     prop__<p> (the id, TRY_CAST) — all three NULL for a NULL value or one
     with no colon. Each ref_index__<name> is re-derived from the
-    reconstructed reference via the truncated spine of its target kind (the
-    one-consistent-truncated-world rule) — the sibling's `references` kind,
-    or for an any-kind reference the kind the row's ref_kind__<name> names
-    among its `references_kinds` (a typed NULL when that list is empty):
-    NULL beside a NULL reference, and NULL beside a non-NULL reference that
-    resolves to no truncated spine row (dangling, mispointed, or naming a
-    record created after T). The spine is read one row per record_id with
-    the record's least record_index, so a row-duplicated target never
-    repeats a referencing row and a conflicting key resolves to the least.
+    reconstructed reference by the translated-site order in the
+    `record_index` surface (design doc § The truncated presenter) over its
+    target kind — the sibling's `references` kind, or for an any-kind
+    reference the kind the row's ref_kind__<name> names among its
+    `references_kinds` (a typed NULL when that list is empty): the first of
+    the truncated spine at T (the one-consistent-truncated-world rule), the
+    spine at the emit's own tape's end (a record created after T renders its
+    own index), and the index a corrupt run recorded for the orphaned id;
+    NULL beside a NULL reference and beside one none of them holds. Each
+    spine is read one row per record_id with the record's least
+    record_index, so a row-duplicated target never repeats a referencing row
+    and a conflicting key resolves to the least.
     Every base-table read is schema-qualified and binds physical — the
     `main."records__<kind>"` self-read (see build_truncated_history_sql for
     why), and every cross-kind spine and history read too (see
-    _build_ref_index_join: an unqualified cross-read would bind a sibling
+    _spine_index_sql: an unqualified cross-read would bind a sibling
     CTE under the base_relations shadow wrap, and a kind-reference cycle
     would become a circular CTE graph).
 
@@ -392,6 +468,8 @@ def build_truncated_records_sql(
         TableNotFoundError: records__<kind> is not in the sidecar.
         ExportError: A prop__ or ref_index__ column declares an unrecognized
             SQL type.
+        SidecarStructureError: The marker's orphan keys are malformed
+            (`build_orphan_key_relation_sql`).
     """
     table_name = f"records__{kind}"
     cols = sidecar.columns(table_name)  # raises TableNotFoundError if absent
@@ -428,6 +506,7 @@ def build_truncated_records_sql(
         elif name.startswith("ref_index__"):
             prop = name[len("ref_index__") :]
             ref_joins, ref_expr = _build_ref_index(
+                sidecar,
                 fork_path,
                 prop,
                 prop_cols[prop],

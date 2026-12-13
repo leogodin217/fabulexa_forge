@@ -1,8 +1,8 @@
 """The corrupt-run helpers the corrupter, reader and exporter tests share:
 write the spanning fixture or its presentation variant into a fresh
-directory, build the delete, duplicate and dangle operations (an order's
-reference, a queue waiter's member id) the unresolved-reference tests run,
-run author-shaped operations over a source into an output bundle, and
+directory, build the delete, duplicate, mispoint and dangle operations (an
+order's reference, a queue waiter's member id) the unresolved-reference tests
+run, run author-shaped operations over a source into an output bundle, and
 hand-mark a bundle with an earlier run's orphan keys."""
 
 from __future__ import annotations
@@ -74,6 +74,20 @@ def dangle_order_reference(column: str) -> dict[str, object]:
     return {
         "kind": "dangle_reference",
         "target": {"table": "records__order", "columns": [column]},
+        "amount": {"count": 1},
+    }
+
+
+def mispoint_order_reference(record_id: str, column: str) -> dict[str, object]:
+    """A mispoint_reference operation rewriting order `record_id`'s `column`
+    to another real record of its target kind."""
+    return {
+        "kind": "mispoint_reference",
+        "target": {
+            "table": "records__order",
+            "where": {"record_id": record_id},
+            "columns": [column],
+        },
         "amount": {"count": 1},
     }
 

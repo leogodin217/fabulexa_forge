@@ -26,6 +26,7 @@ from typing import TYPE_CHECKING, Any
 
 import duckdb
 import pytest
+from _support.corrupt_runs import add_orphan_keys
 from _support.emit_rows import history_row, structural_row
 from _support.sidecar_builder import (
     EngineKindDecl,
@@ -437,10 +438,14 @@ class TestBuildTruncatedRecordsSql:
         assert containers["c4"]["last_mutation_sim_time"] == 60
 
     def test_ref_index_re_derived(self, tmp_path: Path) -> None:
-        """ref_index__<name> re-derives via the truncated target spine:
-        correct index for an intact reference; NULL beside a NULL reference
-        (tracked and constant alike); NULL beside a dangling reference; NULL
-        beside a reference naming a record created after T."""
+        """ref_index__<name> re-derives by the translated-site order (design
+        doc § The truncated presenter): correct index for an intact
+        reference; NULL beside a NULL reference (tracked and constant alike);
+        NULL beside an unmarked dangling reference (no step answers); the
+        target's own index beside a reference naming a record created after
+        T (step 2, the spine at the emit's own tape's end).
+
+        Mutant: step 2 removed (c3 NULL)."""
         by_id = _truncated_rows(_write_widget_emit(tmp_path), "container", AT_SIM_TIME)
 
         # c1: intact tracked and constant references to w1 (record_index 1).
@@ -455,13 +460,30 @@ class TestBuildTruncatedRecordsSql:
         assert by_id["c2"]["prop__backup"] is None
         assert by_id["c2"]["ref_index__backup"] is None
 
-        # c3: tracked reference names a record (w2) created after T.
+        # c3: tracked reference names a record (w2) created after T: its own
+        # index at the emit's tape's end.
         assert by_id["c3"]["prop__owner"] == "w2"
-        assert by_id["c3"]["ref_index__owner"] is None
+        assert by_id["c3"]["ref_index__owner"] == 2
 
         # c4: a NULL "owner" creation seed alone -> NULL reference -> NULL index.
         assert by_id["c4"]["prop__owner"] is None
         assert by_id["c4"]["ref_index__owner"] is None
+
+    def test_ref_index_renders_a_recorded_orphans_index(self, tmp_path: Path) -> None:
+        """Beside a reference no spine holds, a corrupt run's recorded orphan
+        index answers (step 3, design doc § The truncated presenter): c2's
+        owner w404, recorded at index 9, re-derives 9 at T.
+
+        Mutant: step 3 removed (c2 NULL)."""
+        emit_dir = _write_widget_emit(tmp_path)
+        add_orphan_keys(
+            emit_dir, 0, [{"kind": "widget", "record_id": "w404", "record_index": 9}]
+        )
+
+        by_id = _truncated_rows(emit_dir, "container", AT_SIM_TIME)
+
+        assert by_id["c2"]["prop__owner"] == "w404"
+        assert by_id["c2"]["ref_index__owner"] == 9
 
     def test_column_list_agrees_with_truncated_sidecar(self, tmp_path: Path) -> None:
         """The SELECT's column names/order agree with build_truncated_sidecar's
@@ -525,14 +547,16 @@ class TestAnyKindReferences:
 
     def test_constant_any_kind_target_created_after_t(self, tmp_path: Path) -> None:
         """Claim 24: a constant any-kind reference naming a record with no
-        spine row at T keeps its verbatim pair and re-derives a NULL index;
-        one naming an intact record resolves in the kind it names."""
+        spine row at T keeps its verbatim pair and re-derives the target's
+        own index at the emit's tape's end (design doc § The truncated
+        presenter: a later record's own key); one naming an intact record
+        resolves in the kind it names."""
         by_id = _truncated_rows(
             _write_widget_emit(tmp_path), "engine__audit", AT_SIM_TIME
         )
         assert by_id["a1"]["prop__subject"] == "w2"
         assert by_id["a1"]["ref_kind__subject"] == "widget"
-        assert by_id["a1"]["ref_index__subject"] is None
+        assert by_id["a1"]["ref_index__subject"] == 2
         assert by_id["a2"]["ref_kind__subject"] == "container"
         assert by_id["a2"]["ref_index__subject"] == 1
 
