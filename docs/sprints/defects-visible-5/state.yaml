@@ -2,7 +2,7 @@ sprint: defects-visible-5
 parent_branch: defects-visible-5-work
 baseline_sha: 3066f998cdb9366d80dceb9a53f681120381c4c1
 started: 2026-12-13
-current_phase: 3
+current_phase: end
 capabilities:
   - derivations: [state-at reads records cells past slice_at, truncated presenter identity at T >= slice_at and TruncatedTape.tape_end, the disagreement relation, row-state-events reconcile (r, event class 3), versioned-intervals reconcile_at (per-row closing versions), the translated order written once]
   - base: [series-less fill removed, cell sites past slice_at]
@@ -88,7 +88,7 @@ phases:
         files:
           - "tests/exporters/streaming/test_reconciliation.py"
   3:
-    status: pending
+    status: complete
     name: "Closing versions in SCD-2"
     demo: "docs/sprints/defects-visible-5/demos/phase_3_closing_versions.py"
     steps:

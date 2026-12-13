@@ -1,9 +1,10 @@
 """SCD-2 type2 wide reconstruction for the dimensional exporter.
 
 Composes the versioned-intervals derivation (build_versioned_intervals_sql) for
-version boundaries and tracked prop__<p> values, and the reader records relation
-(build_records_relation_sql) for static columns. The format authors no base-table
-SQL — base-table reads live in the derivation and reader layers.
+version boundaries and tracked prop__<p> values, per records row, and the
+records rows numbered by the fold spine (build_records_row_ordinal_sql) for
+static columns. The format authors no base-table SQL — base-table reads live in
+the derivation and reader layers.
 
 Tracked/static split rules:
 - Read ColumnSpec.history_tracked per column (flag-authoritative).
@@ -15,13 +16,17 @@ Tracked/static split rules:
 - A table left with no projected tracked property (only on a bundle `corrupt`
   marked, whose versioning column the corruption took) keeps one version per
   record, from its creation, open-ended (build_one_version_sql).
+- Versions are per records row, keyed (record_id, row_ordinal): each copy of
+  a duplicated record carries its own versions and its own static columns;
+  under the tape's end (`reconcile_at`) a row whose cells disagree with its
+  history gets a closing version (Decision 23).
 - A version whose presented source values (the id portion of an any-kind
   reference, the history value otherwise) repeat the previous version's of
-  the same record is merged into it (build_scd2_merge_sql), so a
+  the same records row is merged into it (build_scd2_merge_sql), so a
   zero-length version is a version like any other: a collision's survives,
   an exact duplicate tick's merges away.
-- Versions order (record_id, version_start, tie_ordinal); tie_ordinal is
-  never an output column.
+- Versions order (record_id, version_start, tie_ordinal, row_ordinal);
+  tie_ordinal and row_ordinal are never output columns.
 """
 
 from __future__ import annotations
@@ -31,9 +36,14 @@ from typing import TYPE_CHECKING, Literal
 from fabulexa_forge.anchor import render_anchor_temporal_expr
 from fabulexa_forge.config.models import scd_window_bound, scd_window_render
 from fabulexa_forge.derivations.properties import split_any_kind_history_value
-from fabulexa_forge.derivations.row_state_events import TIE_ORDINAL_COLUMN
+from fabulexa_forge.derivations.row_state_events import (
+    ROW_ORDINAL_COLUMN,
+    TIE_ORDINAL_COLUMN,
+    build_records_row_ordinal_sql,
+)
 from fabulexa_forge.derivations.versioned_intervals import (
     build_versioned_intervals_sql,
+    build_versions_per_row_sql,
 )
 from fabulexa_forge.exporters.dimensional.columns import (
     build_date_parse_expr,
@@ -45,7 +55,6 @@ from fabulexa_forge.exporters.dimensional.columns import (
     resolve_carried_source_column,
     resolve_source_column_type,
 )
-from fabulexa_forge.reader.relations import build_records_relation_sql
 
 if TYPE_CHECKING:
     from fabulexa_forge.anchor import EffectiveAnchor
@@ -54,16 +63,20 @@ if TYPE_CHECKING:
 
 # Alias for the versioned-intervals derivation subquery.
 _VERSIONS_ALIAS = "_versions"
-# Alias for the reader records-relation subquery (static columns).
+# Alias for the numbered records-rows subquery (static columns).
 _RECORDS_ALIAS = "_records"
+# The CTE binding the numbered records rows once, however many sites read them.
+_ROWS_CTE = "_scd_rows"
 # Alias for the unmerged versioned-intervals subquery inside the merge.
 _UNMERGED_ALIAS = "_unmerged"
 # Alias for the merge's flagged-version subquery.
 _FLAGGED_ALIAS = "_flagged"
 # The merge's per-version flag: the version repeats the previous one.
 _REPEATS_COLUMN = "_repeats"
-# A record's version order: instant, then the same-instant tie order.
+# A records row's version order: instant, then the same-instant tie order.
 _VERSION_ORDER = f'"version_start", "{TIE_ORDINAL_COLUMN}"'
+# A records row's key: the record, then the copy (build_records_row_ordinal_sql).
+_ROW_KEY = f'"record_id", "{ROW_ORDINAL_COLUMN}"'
 
 
 def _version_bound_column(bound: Literal["valid_from", "valid_to"] | None) -> str:
@@ -112,29 +125,32 @@ def build_scd2_merge_sql(
 ) -> str:
     """Merge the versions whose presented tracked values repeat the previous one.
 
-    Over the versioned-intervals relation `derivation_sql`, a version row whose
-    presented source value (presented_tracked_value_expr) of every property in
-    `tracked_props` equals the previous version row's of the same `record_id`
-    (`IS NOT DISTINCT FROM`, ordered by `(version_start, tie_ordinal)`) is
-    dropped; each remaining row's `version_end` is the next remaining row's
-    `version_start` of the same record (`NULL` on the last). A record's first
-    version is never dropped. The compared values are source values, never a
-    rendering. A zero-length version is a version like any other: a
-    collision's (its values differ from both neighbours) survives; an exact
-    duplicate tick's second version repeats the first and merges away.
-    `tie_ordinal` passes through.
+    Over the per-row versioned-intervals relation `derivation_sql`, a version
+    row whose presented source value (presented_tracked_value_expr) of every
+    property in `tracked_props` equals the previous version row's of the same
+    `(record_id, row_ordinal)` (`IS NOT DISTINCT FROM`, ordered by
+    `(version_start, tie_ordinal)`) is dropped; each remaining row's
+    `version_end` is the next remaining row's `version_start` of the same
+    records row (`NULL` on the last). A records row's first version is never
+    dropped, and no merge crosses copies of a duplicated record. The compared
+    values are source values, never a rendering. A zero-length version is a
+    version like any other: a collision's (its values differ from both
+    neighbours) survives; an exact duplicate tick's second version repeats the
+    first and merges away.
+    `tie_ordinal` and `row_ordinal` pass through.
 
     Args:
-        derivation_sql: The versioned-intervals SELECT over `tracked_props`.
+        derivation_sql: The per-row versioned-intervals SELECT over
+            `tracked_props` (it carries `row_ordinal`).
         tracked_props: The projected tracked properties (without `prop__`).
         sidecar: The emit's typed sidecar.
         source_table_name: The dim's source records table.
 
     Returns:
-        A SELECT of `record_id`, `version_start`, `version_end`, `tie_ordinal`
-        and one `prop__<p>` per tracked property.
+        A SELECT of `record_id`, `version_start`, `version_end`, `tie_ordinal`,
+        `row_ordinal` and one `prop__<p>` per tracked property.
     """
-    window = f'PARTITION BY "record_id" ORDER BY {_VERSION_ORDER}'
+    window = f"PARTITION BY {_ROW_KEY} ORDER BY {_VERSION_ORDER}"
     sources = [f"prop__{prop}" for prop in sorted(tracked_props)]
     prop_columns = [f'"{src}"' for src in sources]
     presented_values = [
@@ -147,7 +163,7 @@ def build_scd2_merge_sql(
     )
     flagged_sql = (
         f'SELECT "record_id", "version_start", "{TIE_ORDINAL_COLUMN}",'
-        f" {', '.join(prop_columns)},"
+        f' "{ROW_ORDINAL_COLUMN}", {", ".join(prop_columns)},'
         f" (ROW_NUMBER() OVER ({window}) > 1 AND {repeats})"
         f' AS "{_REPEATS_COLUMN}"'
         f' FROM ({derivation_sql}) AS "{_UNMERGED_ALIAS}"'
@@ -155,16 +171,16 @@ def build_scd2_merge_sql(
     return (
         f'SELECT "record_id", "version_start",'
         f' LEAD("version_start") OVER ({window}) AS "version_end",'
-        f' "{TIE_ORDINAL_COLUMN}", {", ".join(prop_columns)}'
+        f' "{TIE_ORDINAL_COLUMN}", "{ROW_ORDINAL_COLUMN}", {", ".join(prop_columns)}'
         f' FROM ({flagged_sql}) AS "{_FLAGGED_ALIAS}"'
         f' WHERE NOT "{_REPEATS_COLUMN}"'
     )
 
 
 def build_one_version_sql(
-    records_sql: str, sidecar: "Sidecar", source_table_name: str
+    rows_sql: str, sidecar: "Sidecar", source_table_name: str
 ) -> str:
-    """One version per record, from its creation, open-ended.
+    """One version per records row, from its record's creation, open-ended.
 
     The versioned relation of a type-2 table with no versioning column left
     (a marked bundle took it; validation reports it): what the versioned
@@ -172,23 +188,24 @@ def build_one_version_sql(
     one boundary the genesis row at creation (C13). `version_start` is the
     record's `created_sim_time`; `version_end` is NULL, typed as it;
     `tie_ordinal` is 1, so the SCD-2 relation's ORDER BY binds on either
-    branch.
+    branch; `row_ordinal` is the row's own, so the static join keys on it.
 
     Args:
-        records_sql: The reader records relation of the table's records.
+        rows_sql: The table's numbered records rows
+            (build_records_row_ordinal_sql).
         sidecar: The open emit's sidecar.
         source_table_name: The table's resolved `records__<kind>` name.
 
     Returns:
-        A SELECT of `record_id`, `version_start`, `version_end` and
-        `tie_ordinal`.
+        A SELECT of `record_id`, `version_start`, `version_end`,
+        `tie_ordinal` and `row_ordinal`.
     """
     created_type = sidecar.column(source_table_name, "created_sim_time").type
     return (
         f'SELECT "record_id", "created_sim_time" AS "version_start",'
         f' CAST(NULL AS {created_type}) AS "version_end",'
-        f' CAST(1 AS BIGINT) AS "{TIE_ORDINAL_COLUMN}"'
-        f' FROM ({records_sql}) AS "_genesis"'
+        f' CAST(1 AS BIGINT) AS "{TIE_ORDINAL_COLUMN}", "{ROW_ORDINAL_COLUMN}"'
+        f' FROM ({rows_sql}) AS "_genesis"'
     )
 
 
@@ -387,37 +404,55 @@ def build_scd2_sql(
     sidecar: "Sidecar",
     anchor: "EffectiveAnchor | None",
     fork_path: str,
+    *,
+    reconcile_at: int | None,
 ) -> str:
     """Build the SELECT SQL for an scd: type2 records grain.
 
-    Composes the versioned-intervals derivation (build_versioned_intervals_sql)
-    over projected_tracked_props — the tracked properties the table projects, its
-    version boundaries — for version bounds and tracked prop__<p> values, and the
-    reader records relation (build_records_relation_sql) for static columns. The
-    format authors no base-table SQL. An empty projected set (admitted by
-    validation only when a marked bundle took the table's versioning column)
-    versions each record once, from its creation (build_one_version_sql).
+    Composes the versioned-intervals derivation
+    (build_versioned_intervals_sql(..., reconcile_at=reconcile_at)) over
+    projected_tracked_props — the tracked properties the table projects, its
+    version boundaries — for version bounds and tracked prop__<p> values, per
+    records row (under None, build_versions_per_row_sql repeats each record's
+    versions on its rows), and the numbered records rows
+    (build_records_row_ordinal_sql) for static columns. The format authors no
+    base-table SQL. An empty projected set (admitted by validation only when
+    a marked bundle took the table's versioning column) versions each records
+    row once, from its record's creation (build_one_version_sql).
 
-    Tracked columns read per version from the derivation's pre-computed
-    prop__<p> columns; static columns LEFT JOIN the reader records relation
-    on record_id. Column expressions — including the pure per-row value
-    renderings, evaluated per version over tracked sources and per record
-    otherwise — compile through build_scd2_column_expr_flag, which resolves
-    each column's source class from the projected tracked set (a column's own
-    source is in the set exactly when it is tracked).
+    Under `reconcile_at` each records row whose cells disagree with its
+    history as-of values there, on the projected tracked properties, gets a
+    closing version from `reconcile_at` carrying its cells (Decision 23).
+    `reconcile_at` is the one-shot's physical slice_at, or a drip window's /
+    tier-2 state's `TruncatedTape.tape_end` (None below slice_at: no closing
+    version in an earlier window).
+
+    The numbered records rows are bound once (a leading CTE) for every site
+    that reads them. Tracked columns read per version from the derivation's
+    pre-computed prop__<p> columns; static columns LEFT JOIN the numbered
+    records rows on
+    (record_id, row_ordinal) — the same rows today's record_id join gave on
+    every bundle, since it repeated every version per copy — so each copy of
+    a duplicated record shows its own untracked columns. Column expressions —
+    including the pure per-row value renderings, evaluated per version over
+    tracked sources and per record otherwise — compile through
+    build_scd2_column_expr_flag, which resolves each column's source class
+    from the projected tracked set (a column's own source is in the set
+    exactly when it is tracked).
 
     The versioned relation passes through build_scd2_merge_sql before the
     columns are projected: a version whose presented source values repeat the
-    previous version's (an any-kind reference naming the same id, or an exact
-    duplicate history tick) is merged into it. On a conformant emit only an
-    any-kind reference can repeat; elsewhere the merge drops nothing.
+    previous version's of the same records row (an any-kind reference naming
+    the same id, or an exact duplicate history tick) is merged into it. On a
+    conformant emit only an any-kind reference can repeat; elsewhere the
+    merge drops nothing.
 
-    Rows order (record_id, version_start, tie_ordinal); tie_ordinal is never
-    an output column (the select list is the declared columns only).
+    Rows order (record_id, version_start, tie_ordinal, row_ordinal): the
+    copies of one version stay adjacent. tie_ordinal and row_ordinal are
+    never output columns (the select list is the declared columns only).
 
     Honors table_decl.source.filter: a filtered source restricts both the
-    derivation's version rows and the records relation to the filtered
-    records.
+    derivation's version rows and the records rows to the filtered records.
 
     Args:
         table_decl: The output table declaration (scd: type2, grain: records).
@@ -426,10 +461,12 @@ def build_scd2_sql(
         anchor: The resolved EffectiveAnchor, or None.
         fork_path: The sole branch fork_path; passed to the derivation and records
             relation builders.
+        reconcile_at: The tape's end the closing versions reconcile at, or
+            None for none. Passed explicitly; no default.
 
     Returns:
         A complete, deterministic SELECT statement composing the derivation
-        (merged where above) and the reader records relation.
+        (merged where above) and the numbered records rows.
 
     Raises:
         ExportError: A column's declared-type read finds source_table_name
@@ -446,30 +483,30 @@ def build_scd2_sql(
         dict(source.filter) if source.filter else {}
     )
 
-    # Compose the reader records relation for static columns.
-    records_sql = build_records_relation_sql(
-        sidecar=sidecar,
-        fork_path=fork_path,
-        kind=kind,
-        records_filter=records_filter,
-    )
+    rows_sql = build_records_row_ordinal_sql(sidecar, fork_path, kind, records_filter)
+    rows_read = f'SELECT * FROM "{_ROWS_CTE}"'
 
-    # Compose the versioned-intervals derivation, merged.
+    # Compose the per-row versioned-intervals derivation, merged.
     if tracked_props:
+        versions_sql = build_versioned_intervals_sql(
+            sidecar=sidecar,
+            fork_path=fork_path,
+            kind=kind,
+            tracked_properties=tracked_props,
+            records_filter=records_filter,
+            reconcile_at=reconcile_at,
+        )
+        if reconcile_at is None:
+            versions_sql = build_versions_per_row_sql(
+                versions_sql,
+                rows_read,
+                [f"prop__{prop}" for prop in sorted(tracked_props)],
+            )
         derivation_sql = build_scd2_merge_sql(
-            build_versioned_intervals_sql(
-                sidecar=sidecar,
-                fork_path=fork_path,
-                kind=kind,
-                tracked_properties=tracked_props,
-                records_filter=records_filter,
-            ),
-            tracked_props,
-            sidecar,
-            source_table_name,
+            versions_sql, tracked_props, sidecar, source_table_name
         )
     else:
-        derivation_sql = build_one_version_sql(records_sql, sidecar, source_table_name)
+        derivation_sql = build_one_version_sql(rows_read, sidecar, source_table_name)
 
     col_exprs: list[str] = []
     for col_decl in table_decl.columns:
@@ -487,15 +524,19 @@ def build_scd2_sql(
 
     select_list = ", ".join(col_exprs)
     join_clause = (
-        f' LEFT JOIN ({records_sql}) AS "{_RECORDS_ALIAS}"'
+        f' LEFT JOIN "{_ROWS_CTE}" AS "{_RECORDS_ALIAS}"'
         f' ON "{_RECORDS_ALIAS}"."record_id" = "{_VERSIONS_ALIAS}"."record_id"'
+        f' AND "{_RECORDS_ALIAS}"."{ROW_ORDINAL_COLUMN}"'
+        f' = "{_VERSIONS_ALIAS}"."{ROW_ORDINAL_COLUMN}"'
     )
 
     return (
-        f"SELECT {select_list}"
+        f'WITH "{_ROWS_CTE}" AS ({rows_sql})'
+        f" SELECT {select_list}"
         f' FROM ({derivation_sql}) AS "{_VERSIONS_ALIAS}"'
         f"{join_clause}"
         f' ORDER BY "{_VERSIONS_ALIAS}"."record_id",'
         f' "{_VERSIONS_ALIAS}"."version_start",'
-        f' "{_VERSIONS_ALIAS}"."{TIE_ORDINAL_COLUMN}"'
+        f' "{_VERSIONS_ALIAS}"."{TIE_ORDINAL_COLUMN}",'
+        f' "{_VERSIONS_ALIAS}"."{ROW_ORDINAL_COLUMN}"'
     )

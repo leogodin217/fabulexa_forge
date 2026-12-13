@@ -1,9 +1,11 @@
 """The tape's-end reconciliation in the derivations (design doc
 `docs/architecture/pending/defects-visible-in-every-mode.md` § Mechanism 3,
-Reconciliation; Decision 10; sprint decisions 6, 15).
+Reconciliation; Decisions 10, 23; sprint decisions 6, 15).
 
-The disagreement relation (`build_tape_end_disagreement_sql`) and the fold's
-closing `r` (`build_row_state_events_sql(..., reconcile=...)`), over the
+The disagreement relation (`build_tape_end_disagreement_sql`), the fold's
+closing `r` (`build_row_state_events_sql(..., reconcile=...)`) and the
+versioned intervals' closing versions
+(`build_versioned_intervals_sql(..., reconcile_at=...)`), over the
 spanning fixture's tape's-end bundles (`_tape_end_bundles`, `slice_at` 100),
 hand-edited copies of them (`hand_edited`), and one small `write_fold_emit`
 emit for the instant a deactivation shares with `slice_at`.
@@ -11,26 +13,34 @@ emit for the instant a deactivation shares with `slice_at`.
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import pytest
 from _support.copy_order import write_reversed_twin
 from _support.corrupt_runs import hand_edited
 from _support.emit_rows import history_row
+from _support.golden import assert_matches_golden_dir
 from _support.spanning import write_spanning_rejoin
 
 from fabulexa_forge.derivations.row_state_events import (
     EVENT_CLASS_RECONCILE,
     TapeEndReconciliation,
+    build_records_row_ordinal_sql,
     build_row_state_events_sql,
     fold_row_column_names,
 )
 from fabulexa_forge.derivations.tape_end import build_tape_end_disagreement_sql
+from fabulexa_forge.derivations.versioned_intervals import (
+    build_versioned_intervals_sql,
+    build_versions_per_row_sql,
+)
 from fabulexa_forge.reader.emit import open_emit
 from fabulexa_forge.reader.records_columns import PROP_PREFIX
 
 from ._fold_emits import STATUS_SCORE, fold_type, record_row, write_fold_emit
 from ._tape_end_bundles import (
+    MUTATED_CELL,
     SLICE_AT,
     STATE,
     STATE_COLUMN,
@@ -39,9 +49,12 @@ from ._tape_end_bundles import (
 )
 from .test_fold_sql_golden import FOLD_SQL_GOLDEN_DIR, kind_properties
 
-if TYPE_CHECKING:
-    from pathlib import Path
+VERSIONS_GOLDEN_DIR = Path(__file__).parent / "golden" / "versioned_intervals"
+"""The per-record versioned-intervals texts captured before `reconcile_at`
+(3b65eba's code, every tracked property of each spanning kind), one directory
+per world."""
 
+if TYPE_CHECKING:
     from fabulexa_forge.reader.sidecar import Sidecar
 
 pytestmark = pytest.mark.conformant_emits
@@ -94,6 +107,11 @@ _SPANNING_BUNDLES = (
     "at_slice",
     "collided",
     "copied_null",
+    "tail_past_slice",
+    "phantom",
+    "k01_mutated",
+    "k01_at_slice_mutated",
+    "k01_copy_differs",
 )
 
 _ORDER_ROW_ONE = [("o01", 1)]
@@ -446,3 +464,153 @@ def test_live_rows_only_drops_the_deactivated_rows_r(
         TapeEndReconciliation(_FOLD_SLICE_AT, live_rows_only=live_rows_only),
     )
     assert [event[0] for event in r_events(rows)] == reconciled
+
+
+# ---------------------------------------------------------------------------
+# The closing versions (Decision 23)
+# ---------------------------------------------------------------------------
+
+
+def versions(
+    emit_dir: Path, kind: str, reconcile_at: int | None
+) -> list[tuple[Any, ...]]:
+    """`kind`'s versioned intervals over every tracked property, its order."""
+    with open_emit(emit_dir) as emit:
+        sql = build_versioned_intervals_sql(
+            emit.sidecar,
+            "trunk",
+            kind,
+            frozenset(tracked_properties(emit.sidecar, kind)),
+            {},
+            reconcile_at=reconcile_at,
+        )
+        return emit.query(sql, ())
+
+
+def record_versions(emit_dir: Path, kind: str, record_id: str) -> list[tuple[Any, ...]]:
+    """`record_id`'s versions at `SLICE_AT`, record_id dropped: (version_start,
+    version_end, tie_ordinal, row_ordinal, then prop__<p> in sidecar order)."""
+    return [
+        row[1:] for row in versions(emit_dir, kind, SLICE_AT) if row[0] == record_id
+    ]
+
+
+def test_mutated_cell_closes_the_last_version(bundles: dict[str, Path]) -> None:
+    """k01's `lost` cell against its as-of `gold`: `gold` from 40 ends at
+    100 and a closing version carries the cell from 100, open-ended (k01's
+    `run__loyalty` agrees and carries on)."""
+    assert record_versions(bundles["k01_mutated"], "customer", "k01") == [
+        (0, 40, 1, 1, "member", "1"),
+        (40, SLICE_AT, 1, 1, "gold", "1"),
+        (SLICE_AT, None, 1, 1, MUTATED_CELL, "1"),
+    ]
+
+
+def test_version_starting_at_the_tapes_end_is_followed(
+    bundles: dict[str, Path],
+) -> None:
+    """`gold` moved onto 100 starts a version at the tape's end; the closing
+    version follows it at the next tie_ordinal, so `gold` is zero-length."""
+    assert record_versions(bundles["k01_at_slice_mutated"], "customer", "k01") == [
+        (0, SLICE_AT, 1, 1, "member", "1"),
+        (SLICE_AT, SLICE_AT, 1, 1, "gold", "1"),
+        (SLICE_AT, None, 2, 1, MUTATED_CELL, "1"),
+    ]
+
+
+def test_post_slice_history_row_ends_the_closing_version(
+    bundles: dict[str, Path],
+) -> None:
+    """`delivered` moved to 110: the as-of at 100 is `dispatched`, the cell
+    `delivered`, so the closing version runs from 100 to 110, where the
+    post-slice version starts (the latest version's value is the cell's: a
+    comparison with the last version would close nothing)."""
+    assert record_versions(bundles["tail_past_slice"], "order", "o01") == [
+        (5, 30, 1, 1, "placed", "1"),
+        (30, SLICE_AT, 1, 1, "dispatched", "1"),
+        (SLICE_AT, 110, 1, 1, "delivered", "1"),
+        (110, None, 1, 1, "delivered", "1"),
+    ]
+
+
+def test_phantom_gets_the_closing_version_alone(bundles: dict[str, Path]) -> None:
+    """The `insert_rows` phantom has no `history` row, so no version: its
+    one row is the closing version, carrying o01's cloned cells."""
+    with open_emit(bundles["clean"]) as emit:
+        clean_ids = {
+            row[0] for row in emit.query('SELECT "record_id" FROM "records__order"', ())
+        }
+    phantom_rows = [
+        row
+        for row in versions(bundles["phantom"], "order", SLICE_AT)
+        if row[0] not in clean_ids
+    ]
+    assert [row[1:] for row in phantom_rows] == [
+        (SLICE_AT, None, 1, 1, "delivered", "1")
+    ]
+
+
+def test_closing_version_on_the_differing_copy_only(
+    bundles: dict[str, Path],
+) -> None:
+    """k01's copy holding `lost` closes at 100; the original, agreeing with
+    its as-of `gold`, carries its versions unclosed. Copies are keyed by
+    row_ordinal (the original's `gold` cell sorts first)."""
+    assert record_versions(bundles["k01_copy_differs"], "customer", "k01") == [
+        (0, 40, 1, 1, "member", "1"),
+        (0, 40, 1, 2, "member", "1"),
+        (40, None, 1, 1, "gold", "1"),
+        (40, SLICE_AT, 1, 2, "gold", "1"),
+        (SLICE_AT, None, 1, 2, MUTATED_CELL, "1"),
+    ]
+
+
+def test_reconcile_at_none_is_the_captured_text(bundles: dict[str, Path]) -> None:
+    """`reconcile_at=None` composes the per-record relation: every tracked
+    kind's text equals its golden captured before this parameter, byte for
+    byte."""
+    with open_emit(bundles["clean"]) as emit:
+        texts = {
+            f"{kind}.sql": build_versioned_intervals_sql(
+                emit.sidecar,
+                "trunk",
+                kind,
+                frozenset(tracked_properties(emit.sidecar, kind)),
+                {},
+                reconcile_at=None,
+            ).encode("utf-8")
+            + b"\n"
+            for kind in emit.sidecar.record_kinds()
+            if tracked_properties(emit.sidecar, kind)
+        }
+    assert_matches_golden_dir(VERSIONS_GOLDEN_DIR / "spanning", texts)
+
+
+@pytest.mark.parametrize("bundle", ["clean", "rejoin"])
+def test_clean_fixtures_carry_no_closing_version(
+    bundles: dict[str, Path], bundle: str
+) -> None:
+    """On the clean spanning fixture and its rejoin variant every tracked
+    kind's versions at `SLICE_AT` are its per-record versions repeated on
+    its records rows, nothing added (Claim 2, S5)."""
+    with open_emit(bundles[bundle]) as emit:
+        sidecar = emit.sidecar
+        kinds = [
+            kind for kind in sidecar.record_kinds() if tracked_properties(sidecar, kind)
+        ]
+        expected = {}
+        for kind in kinds:
+            props = tracked_properties(sidecar, kind)
+            per_row = build_versions_per_row_sql(
+                build_versioned_intervals_sql(
+                    sidecar, "trunk", kind, frozenset(props), {}, reconcile_at=None
+                ),
+                build_records_row_ordinal_sql(sidecar, "trunk", kind, {}),
+                [f"prop__{prop}" for prop in props],
+            )
+            expected[kind] = sorted(emit.query(per_row, ()), key=repr)
+    assert len(kinds) > 1
+    assert {
+        kind: sorted(versions(bundles[bundle], kind, SLICE_AT), key=repr)
+        for kind in kinds
+    } == expected

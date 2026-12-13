@@ -62,7 +62,10 @@ from fabulexa_forge.exporters.date_dimension import (
     check_date_refs_in_range,
     compile_date_dimension_spec,
 )
-from fabulexa_forge.exporters.dimensional.engine import build_query_specs
+from fabulexa_forge.exporters.dimensional.engine import (
+    build_query_specs,
+    build_tape_query_specs,
+)
 from fabulexa_forge.exporters.dimensional.validation import resolve_table
 from fabulexa_forge.exporters.dimensional.windowing import window_delivery_class
 from fabulexa_forge.exporters.election import resolve_election
@@ -384,11 +387,12 @@ def _compile_dimensional_state_specs(
     """A dimensional shape's state(T) compile, over a selection.
 
     Opens the truncated tape at `at_sim_time` and runs the mode's full-export
-    compile (window=None — write_mode='create' on every spec) against the
-    truncated emit view, with the engine's `base_relations` parameter
-    mapping every sidecar base table to its truncated-at-T replacement
-    (§ The compile indirection — the mode never sees a horizon); the engine
-    compiles the selected tables only. A state-only ask never runs the
+    compile over it (`build_tape_query_specs` — write_mode='create' on every
+    spec) against the truncated emit view, every sidecar base table read
+    through its truncated-at-T replacement (§ The compile indirection — the
+    mode never sees a horizon) and SCD-2 closing versions reconciled at
+    `tape.tape_end` (None below `slice_at`: no closing version there); the
+    engine compiles the selected tables only. A state-only ask never runs the
     windowed rules (WindowKeyDuplicate): window=None is the full-export
     compile.
 
@@ -414,15 +418,8 @@ def _compile_dimensional_state_specs(
     """
     sidecar = emit.sidecar
     tape = open_truncated_tape(sidecar, require_single_branch(sidecar), at_sim_time)
-    return build_query_specs(
-        emit.with_sidecar(tape.sidecar),
-        config,
-        anchor,
-        None,
-        notice_sink,
-        base_relations=tape.base_relations,
-        election=election,
-        tables=tables,
+    return build_tape_query_specs(
+        emit, config, anchor, tape, notice_sink, election=election, tables=tables
     )
 
 

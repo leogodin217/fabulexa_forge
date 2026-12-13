@@ -65,7 +65,7 @@ from fabulexa_forge.config.models import (
     TimestampSpec,
     ValueMapSpec,
 )
-from fabulexa_forge.derivations.guard import require_single_branch
+from fabulexa_forge.derivations.guard import branch_slice_at, require_single_branch
 from fabulexa_forge.derivations.truncated_tape import open_truncated_tape
 from fabulexa_forge.derivations.versioned_intervals import (
     build_versioned_intervals_sql,
@@ -289,6 +289,7 @@ def _build_scd2_emit(
     properties: list[dict[str, object]],
     patient_rows: list[dict[str, object]],
     history_rows: list[dict[str, object]],
+    slice_at: int = 1000,
 ) -> Path:
     """Build a test emit for SCD-2 tests: one listed dimension type `patient`.
 
@@ -301,6 +302,9 @@ def _build_scd2_emit(
         properties: The patient type's prop__ columns (must have flags).
         patient_rows: Rows of records__patient.
         history_rows: Rows of history.
+        slice_at: The trunk's `slice_at`; a caller whose history runs past
+            the default moves it past its last history row (sprint decision
+            11: a records cell is its history's as-of at `slice_at`).
 
     Returns:
         tmp_path.
@@ -317,7 +321,12 @@ def _build_scd2_emit(
         ],
         rows={"records__patient": patient_rows, "history": history_rows},
         branches=[
-            {"fork_path": "trunk", "parent": None, "slice_at": 1000, "replication": ""}
+            {
+                "fork_path": "trunk",
+                "parent": None,
+                "slice_at": slice_at,
+                "replication": "",
+            }
         ],
     )
     assert_conformant(tmp_path)
@@ -551,7 +560,8 @@ def test_projection_introduced_column_never_tracked(tmp_path: Path) -> None:
 
 def test_total_order_by_record_id_valid_from(tmp_path: Path) -> None:
     """SCD-2 output carries total ORDER BY (record_id, version_start,
-    tie_ordinal)."""
+    tie_ordinal, row_ordinal): a duplicated record's copies of one version
+    stay adjacent (sprint decision 13)."""
     emit_dir = _build_scd2_emit(
         tmp_path,
         _PATIENT_PROPERTIES,
@@ -583,7 +593,7 @@ def test_total_order_by_record_id_valid_from(tmp_path: Path) -> None:
     sql = specs[0].sql
     assert sql.endswith(
         'ORDER BY "_versions"."record_id", "_versions"."version_start",'
-        ' "_versions"."tie_ordinal"'
+        ' "_versions"."tie_ordinal", "_versions"."row_ordinal"'
     )
 
 
@@ -904,6 +914,7 @@ def test_scd_window_date_grained_same_day_versions_collapse(tmp_path: Path) -> N
             _status("a001", t2, "under_treatment"),
             _status("a001", t3, "discharged"),
         ],
+        slice_at=t3 + 1,
     )
     anchor = EffectiveAnchor(
         start_instant=datetime.fromisoformat("2024-06-01T00:00:00+00:00"),
@@ -1230,6 +1241,7 @@ def test_derived_timestamp_elected_with_anchor_constant_across_versions(
             _admission("a001", 3_600_000_000_000, "2"),
             _status("a001", 3_600_000_000_010, "discharged"),
         ],
+        slice_at=3_600_000_000_011,
     )
     table_decl = _make_scd2_table_decl_with(
         ColumnDecl(
@@ -1725,7 +1737,9 @@ def _whole_tracked_set_ratio(emit_dir: Path, kind: str) -> float:
             for spec in sidecar.columns(f"records__{kind}")
             if spec.history_tracked is True and spec.name.startswith("prop__")
         )
-        sql = build_versioned_intervals_sql(sidecar, "trunk", kind, whole, {})
+        sql = build_versioned_intervals_sql(
+            sidecar, "trunk", kind, whole, {}, reconcile_at=None
+        )
         ((versions, records),) = emit.query(
             f"SELECT count(*), count(DISTINCT record_id) FROM ({sql})", ()
         )
@@ -1998,7 +2012,8 @@ def test_any_kind_consecutive_versions_differ_in_projected_values(
 def test_merge_composed_without_any_kind_reference(tmp_path: Path) -> None:
     """The merge is composed on every type-2 table that tracks a property:
     the security-logs table projecting `os_version` (no any-kind reference)
-    reads the merged derivation, and its rows are phase 1's (0 and the change
+    reads the merged per-row derivation the one-shot composes (reconciled at
+    the branch `slice_at`), and its rows are phase 1's (0 and the change
     instants, build-0..build-2)."""
     # Flipped (spec sprint decision 5): without the merge on every tracked
     # type-2 table, an exact duplicate history tick would add a version.
@@ -2006,9 +2021,14 @@ def test_merge_composed_without_any_kind_reference(tmp_path: Path) -> None:
     decl = _host_scd2_table_decl(_OS_VERSION_COLUMN)
     tracked = frozenset({"os_version"})
     with open_emit(emit_dir) as emit:
-        sql = build_scd2_sql(decl, _HOST_SOURCE_TABLE, emit.sidecar, None, "trunk")
+        slice_at = branch_slice_at(emit.sidecar, "trunk")
+        sql = build_scd2_sql(
+            decl, _HOST_SOURCE_TABLE, emit.sidecar, None, "trunk", reconcile_at=slice_at
+        )
         merged = build_scd2_merge_sql(
-            build_versioned_intervals_sql(emit.sidecar, "trunk", "host", tracked, {}),
+            build_versioned_intervals_sql(
+                emit.sidecar, "trunk", "host", tracked, {}, reconcile_at=slice_at
+            ),
             tracked,
             emit.sidecar,
             _HOST_SOURCE_TABLE,
@@ -2035,10 +2055,12 @@ def test_merge_drops_nothing_on_a_clean_emit(spanning_dir: Path) -> None:
     """On the conformant spanning fixture the merge drops no version: for
     every kind, over its tracked properties other than any-kind references
     (whose repeated id in another kind is the one repeat a conformant emit
-    has), the merged versions equal the unmerged derivation's."""
+    has), the merged versions equal the unmerged per-row derivation's, the
+    relation the one-shot merges (reconciled at the branch `slice_at`)."""
     compared = 0
     with open_emit(spanning_dir) as emit:
         sidecar = emit.sidecar
+        slice_at = branch_slice_at(sidecar, "trunk")
         for kind in sidecar.record_kinds():
             table = f"records__{kind}"
             tracked = frozenset(
@@ -2051,7 +2073,7 @@ def test_merge_drops_nothing_on_a_clean_emit(spanning_dir: Path) -> None:
             if not tracked:
                 continue
             derivation = build_versioned_intervals_sql(
-                sidecar, "trunk", kind, tracked, {}
+                sidecar, "trunk", kind, tracked, {}, reconcile_at=slice_at
             )
             merged = build_scd2_merge_sql(derivation, tracked, sidecar, table)
             assert _sorted_rows(emit, merged) == _sorted_rows(emit, derivation), kind

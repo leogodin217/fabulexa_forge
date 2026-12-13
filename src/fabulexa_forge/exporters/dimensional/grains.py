@@ -422,7 +422,9 @@ def build_history_interval_sql(
 
     Row order is (record_id, version_start, tie_ordinal) — the grain's true
     identity: a same-instant tie's zero-length versions precede the version
-    that runs on. tie_ordinal is never an output column.
+    that runs on. tie_ordinal is never an output column. The grain is the
+    `history` series' own intervals: the derivation is composed with
+    `reconcile_at=None`, so no closing interval reaches it.
 
     When config and sidecar are provided, resolves fk columns via JOIN.
 
@@ -472,6 +474,7 @@ def _history_interval_query(
         kind=kind,
         tracked_properties=frozenset({property_name}),
         records_filter={},
+        reconcile_at=None,
     )
 
     prop_col = f"prop__{property_name}"
@@ -593,6 +596,8 @@ def build_grain_sql(
     fork_path: str,
     config: "DimensionalConfig | None" = None,
     election: "Election | None" = None,
+    *,
+    reconcile_at: int | None,
 ) -> tuple[str, "Mapping[str, ColumnProvenance]"]:
     """Dispatch a table declaration to the appropriate grain SQL builder.
 
@@ -617,6 +622,9 @@ def build_grain_sql(
         config: The dimensional config (for fk resolution), or None.
         election: The resolved election (for fk columns), or None to resolve
             the all-default election internally.
+        reconcile_at: The tape's end an scd: type2 table's closing versions
+            reconcile at (`build_scd2_sql`), or None for none; every other
+            grain ignores it (a `history_interval` fact never reconciles).
 
     Returns:
         (sql, provenance)
@@ -625,7 +633,14 @@ def build_grain_sql(
         table_decl, source_table_name, table_decl.source.kind
     )
     if table_decl.scd == "type2":
-        sql = build_scd2_sql(table_decl, source_table_name, sidecar, anchor, fork_path)
+        sql = build_scd2_sql(
+            table_decl,
+            source_table_name,
+            sidecar,
+            anchor,
+            fork_path,
+            reconcile_at=reconcile_at,
+        )
     else:
         grain = table_decl.source.grain
         if grain == "records":

@@ -9,9 +9,9 @@ call, so the classification rule never drifts between them. It also holds the
 as-of rule's two builders — the single-horizon history as-of join and the
 tie-ranked window carry onto probe rows — the same-instant tie count and probe
 rank both folds expand ties with, the any-kind `<kind>:<id>` history-value split the
-point-in-time reconstructions share, the declared-type try-cast of a `history`
-value, and the per-property fold columns (the any-kind id / kind pair) both
-folds select.
+point-in-time reconstructions share (and its inverse over a records cell), the
+declared-type try-cast of a `history` value, and the per-property fold columns
+(the any-kind id / kind pair) both folds select.
 
 Layer-direction invariant: imports only the reader, fabulexa_forge.errors, and
 stdlib. Never imports exporters.* or config.
@@ -367,6 +367,27 @@ def split_any_kind_history_value(value_expr: str) -> tuple[str, str]:
     kind_expr = f"CASE WHEN {colon} > 0 THEN SUBSTR({value_expr}, 1, {colon} - 1) END"
     id_expr = f"CASE WHEN {colon} > 0 THEN SUBSTR({value_expr}, {colon} + 1) END"
     return kind_expr, id_expr
+
+
+def records_cell_history_value_sql(col: "ColumnSpec", records_alias: str) -> str:
+    """A tracked records cell in its `history` value form (codec VARCHAR).
+
+    The inverse of split_any_kind_history_value: an any-kind reference's cell
+    pairs with its `references_kind_column` as `<kind>:<id>` (NULL when
+    either is NULL); every other cell is cast to VARCHAR.
+
+    Args:
+        col: The tracked `prop__<p>` column spec.
+        records_alias: The SQL alias of the records row.
+
+    Returns:
+        A VARCHAR SQL expression.
+    """
+    cell = f'CAST("{records_alias}"."{col.name}" AS VARCHAR)'
+    if col.references_kind_column is None:
+        return cell
+    kind_cell = f'CAST("{records_alias}"."{col.references_kind_column}" AS VARCHAR)'
+    return f"({kind_cell} || ':' || {cell})"
 
 
 def try_cast_to_declared_type(value_expr: str, sql_type: str) -> str:
