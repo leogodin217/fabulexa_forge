@@ -71,10 +71,14 @@ def _build_emit(
     history_rows: list[tuple[Any, ...]],
 ) -> Path:
     """Build a minimal emit with one kind."""
+    # Re-based (sprint decision 11): the helper's default slice_at 9999 sat
+    # before this file's day-scale history, so the cells disagreed with the
+    # as-of at slice_at; 10 days lies past every history row the file writes.
     return write_positional_emit(
         tmp_path,
         records={kind: (_RECORD_COLS, record_rows)},
         history=history_rows,
+        slice_at=10 * _DAY,
     )
 
 

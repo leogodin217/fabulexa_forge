@@ -32,9 +32,10 @@ the key it carries (source.md § Identity and key election). Edge
 (`table.edge_surfaces`) columns resolving a non-default surface render
 through the shared edge render (`exporters.edge_render.build_edge_render`,
 design doc § Mechanism 1): a state table's reference column at the
-one-shot export is a cell site (its own `ref_index__<p>` cell); a junction
-owner or member column, and a state table under the horizon compile's
-shadow, is a translated site (the target's key at the tape's end of the
+one-shot export, and under a horizon compile at or past `slice_at`, is a
+cell site (its own `ref_index__<p>` cell); a junction owner or member
+column, and a state table under a horizon compile below `slice_at`, is a
+translated site (the target's key at the tape's end of the
 relations the query binds, then at the emit's own tape's end, then the
 recorded orphan key, then the id in a VARCHAR column, else NULL). Each
 column whose rendering can reach NULL that way is an `UnrenderableSite`
@@ -517,7 +518,7 @@ def build_state_render_sql(
     typed the edge's rendered_type): at the one-shot export a cell site
     (`cell_sites`: a `record_index` target reads the row's own
     `ref_index__<p>` cell, a `presentation_id` target the translated
-    order), under the horizon compile's shadow a translated site; NULL
+    order), under a horizon compile below `slice_at` a translated site; NULL
     stays NULL.
     When `table.where` is non-empty, each entry's
     `render_predicate_condition` (source column, sidecar type, base-relation

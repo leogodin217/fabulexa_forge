@@ -2,9 +2,11 @@
 
 Every bundle is a real `corrupt` run over the spanning fixture
 (`_support.spanning`), so it is marked (`forge_corruption`) and, like the
-fixture, carries no `row_census`: the series-less fill is rendered for every
-tracked column of every kind. Its records-cell lookup reads one value per
-record, so a duplicated record answers it once:
+fixture, carries no `row_census`. At the tape's end every column, tracked or
+not, reads the row's own records cell (design doc
+`docs/architecture/pending/defects-visible-in-every-mode.md` § Mechanism 3,
+Snapshots; Decision 14, Claim 20): no lookup back into the records table
+remains, so each copy of a duplicated record renders its own cells:
 
 - `order`: order o02 copied exactly;
 - `renamed`: customer k01 copied exactly, then `prop__state__loyalty` renamed
@@ -142,11 +144,7 @@ def test_duplicated_record_exports_two_rows(
     bundles: dict[str, Path], tmp_path: Path
 ) -> None:
     """A marked census-less bundle with order o02 copied exports, without
-    error, one `order` row per records row: o02 twice.
-
-    Mutant: the fill's correlated subquery reads the cell without `min`
-    (renders._seriesless_fill_exprs) — it then answers o02 with two rows and
-    the export raises."""
+    error, one `order` row per records row: o02 twice."""
     rows = _export_rows(bundles["order"], "order", tmp_path)
 
     assert sorted(row["id"] for row in rows) == ["o01", "o02", "o02", "o03"]
@@ -156,10 +154,12 @@ def test_duplicated_record_with_a_renamed_tracked_column_exports_two_rows(
     bundles: dict[str, Path], tmp_path: Path
 ) -> None:
     """k01 copied and its tracked `prop__state__loyalty` renamed by
-    `schema_drift`: `customer` exports k01 twice, the renamed column filled
-    from the records cell.
+    `schema_drift`: `customer` exports k01 twice, the renamed column its
+    records cell (the tape's-end rule; it has no `history` series).
 
-    Mutant: the fill's correlated subquery without `min`."""
+    Mutant: the drifted column read through `history`
+    (`state_at.build_state_at_end_sql` keeping its `history` join) renders
+    it NULL."""
     rows = _export_rows(bundles["renamed"], "customer", tmp_path)
 
     assert sorted((row["id"], row[_RENAMED]) for row in rows) == [
@@ -169,20 +169,19 @@ def test_duplicated_record_with_a_renamed_tracked_column_exports_two_rows(
     ]
 
 
-def test_conflicting_copy_fill_renders_the_least_value_on_both_rows(
+def test_conflicting_copies_each_render_their_own_cell(
     bundles: dict[str, Path], tmp_path: Path
 ) -> None:
-    """k01's copies disagree on the renamed tracked column: both k01 rows
-    carry the least of the two cells.
-
-    Mutant: the fill reads `max` instead of `min`."""
+    """k01's copies disagree on the renamed tracked column: each k01 row
+    carries its own records cell (Decision 14, Claim 20: with the fill
+    removed no copy reads its sibling's value)."""
     bundle = bundles["conflict"]
     cells = _cells(bundle, _RENAMED)
     assert len(set(cells)) == 2
 
     rows = _export_rows(bundle, "customer", tmp_path)
 
-    assert [row[_RENAMED] for row in rows if row["id"] == "k01"] == [cells[0]] * 2
+    assert sorted(row[_RENAMED] for row in rows if row["id"] == "k01") == cells
 
 
 @pytest.fixture(scope="module")

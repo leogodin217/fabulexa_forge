@@ -167,6 +167,7 @@ def fold_sql(
             scope,
             ordered=True,
             with_row_ordinal=with_row_ordinal,
+            reconcile=None,
         )
 
 

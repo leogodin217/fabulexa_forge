@@ -15,6 +15,11 @@ The tied bundles (`_support.corrupt_runs.SPANNING_TIE_BUNDLES`) are
 `valid_from` with the version after it, so from the tie instant on every
 window's state repeats a `[id, valid_from]` key of the table versioned by the
 collided property (`_TIE_CONFIG`).
+
+The closing bundle (`derivations._tape_end_bundles`, `k01_at_slice_mutated`)
+moves k01's `gold@40` onto the tape's end 100 and sets its loyalty cell to
+`lost`: the closing version starts where `gold` starts (design doc Decision
+23), so the window past 100 repeats `dim_customer`'s `[k01, 100]`.
 """
 
 from __future__ import annotations
@@ -27,6 +32,7 @@ from _support.corrupt_runs import SPANNING_TIE_BUNDLES, run_corrupt
 from _support.duckdb_introspect import canonical_tables
 from _support.notices import RecordingNoticeSink, discard_notice_sink
 from _support.spanning import write_spanning, write_spanning_rejoin
+from derivations._tape_end_bundles import SLICE_AT, TAPE_END_BUNDLES
 
 from exporters._corrupted_bundles import unmarked_copy
 from fabulexa_forge.config.models import (
@@ -138,6 +144,9 @@ dimensional:
 """An SCD-2 customer dimension versioned by `state__loyalty` and a
 `history_interval` fact over order `state__fulfilment`."""
 
+_CLOSING = "k01_at_slice_mutated"
+"""The closing bundle (see the module docstring)."""
+
 _TIES = {
     "collide_k01": ("dim_customer", "['customer_id', 'valid_from']", 0),
     "collide_o01": ("fact_fulfilment", "['order_id', 'valid_from']", 30),
@@ -174,8 +183,8 @@ def _expected_notice_message(start_ns: int, end_ns: int, table: str) -> str:
 def bundles(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Path]:
     """`clean` (the spanning fixture), `rejoin` (its rejoin variant),
     `marked` (o02 duplicated) and `unmarked` (the marked copy, marker
-    stripped); each `_TIES` bundle and its unmarked copy
-    (`<name>_unmarked`)."""
+    stripped); each `_TIES` bundle and the `_CLOSING` bundle, each with its
+    unmarked copy (`<name>_unmarked`)."""
     root = tmp_path_factory.mktemp("window_key_fallback")
     clean = root / "clean"
     clean.mkdir()
@@ -192,10 +201,11 @@ def bundles(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Path]:
         "marked": marked,
         "unmarked": unmarked_copy(marked),
     }
-    for name in _TIES:
-        tied = run_corrupt(clean, SPANNING_TIE_BUNDLES[name], root / name, 1)
-        written[name] = tied
-        written[f"{name}_unmarked"] = unmarked_copy(tied)
+    operations = {name: SPANNING_TIE_BUNDLES[name] for name in _TIES}
+    operations[_CLOSING] = TAPE_END_BUNDLES[_CLOSING]
+    for name, ops in operations.items():
+        written[name] = run_corrupt(clean, ops, root / name, 1)
+        written[f"{name}_unmarked"] = unmarked_copy(written[name])
     return written
 
 
@@ -377,6 +387,47 @@ def test_shaped_window_delivers_the_notice(bundles: dict[str, Path]) -> None:
 # ---------------------------------------------------------------------------
 
 
+def _assert_drip_snapshots_from(
+    bundle: Path, table: str, from_ns: int, tmp_path: Path
+) -> None:
+    """A drip of `bundle` under `_TIE_CONFIG` delivers `table` as 'replace'
+    with exactly one `window-key-duplicate` notice in every window ending
+    past `from_ns` (none for the other table), 'upsert' with none before;
+    the drained warehouse equals the one-shot export."""
+    windows = _drip(bundle, tmp_path / "drip.duckdb", _TIE_CONFIG)
+
+    assert any(window.end_ns > from_ns for window, _ in windows)
+    for window, notices in windows:
+        if window.end_ns > from_ns:
+            expected = [_expected_notice_message(window.start_ns, window.end_ns, table)]
+            write_mode = "replace"
+        else:
+            expected = []
+            write_mode = "upsert"
+        assert [n.message for n in _window_key_notices(notices)] == expected
+        assert (
+            _write_mode(bundle, window, discard_notice_sink, _TIE_CONFIG, table)
+            == write_mode
+        )
+
+    _one_shot(bundle, tmp_path / "one_shot.duckdb", _TIE_CONFIG)
+    assert canonical_tables(tmp_path / "drip.duckdb") == canonical_tables(
+        tmp_path / "one_shot.duckdb"
+    )
+
+
+def _assert_unmarked_drip_refuses(
+    bundle: Path, table: str, key: str, tmp_path: Path
+) -> None:
+    """A drip of the unmarked `bundle` under `_TIE_CONFIG` refuses with
+    today's WindowKeyDuplicate message for `table` keyed `key`."""
+    with pytest.raises(ExportError) as excinfo:
+        _drip(bundle, tmp_path / "drip.duckdb", _TIE_CONFIG)
+
+    assert type(excinfo.value) is ExportError
+    assert str(excinfo.value) == _unmarked_message(table, key)
+
+
 @pytest.mark.parametrize("name", list(_TIES))
 def test_marked_tie_drip_snapshots_every_window_from_the_tie(
     name: str, bundles: dict[str, Path], tmp_path: Path
@@ -389,26 +440,7 @@ def test_marked_tie_drip_snapshots_every_window_from_the_tie(
 
     Mutant: the fallback forced off (the marked drip raises)."""
     table, _, tie_ns = _TIES[name]
-    windows = _drip(bundles[name], tmp_path / "drip.duckdb", _TIE_CONFIG)
-
-    assert any(window.end_ns > tie_ns for window, _ in windows)
-    for window, notices in windows:
-        if window.end_ns > tie_ns:
-            expected = [_expected_notice_message(window.start_ns, window.end_ns, table)]
-            write_mode = "replace"
-        else:
-            expected = []
-            write_mode = "upsert"
-        assert [n.message for n in _window_key_notices(notices)] == expected
-        assert (
-            _write_mode(bundles[name], window, discard_notice_sink, _TIE_CONFIG, table)
-            == write_mode
-        )
-
-    _one_shot(bundles[name], tmp_path / "one_shot.duckdb", _TIE_CONFIG)
-    assert canonical_tables(tmp_path / "drip.duckdb") == canonical_tables(
-        tmp_path / "one_shot.duckdb"
-    )
+    _assert_drip_snapshots_from(bundles[name], table, tie_ns, tmp_path)
 
 
 @pytest.mark.parametrize("name", list(_TIES))
@@ -418,8 +450,35 @@ def test_unmarked_tie_drip_refuses_as_today(
     """The tied bundle with its marker stripped refuses with today's
     WindowKeyDuplicate message at the first window from the tie."""
     table, key, _ = _TIES[name]
-    with pytest.raises(ExportError) as excinfo:
-        _drip(bundles[f"{name}_unmarked"], tmp_path / "drip.duckdb", _TIE_CONFIG)
+    _assert_unmarked_drip_refuses(bundles[f"{name}_unmarked"], table, key, tmp_path)
 
-    assert type(excinfo.value) is ExportError
-    assert str(excinfo.value) == _unmarked_message(table, key)
+
+# ---------------------------------------------------------------------------
+# Claim 24, S5: a closing version where a version starts
+# ---------------------------------------------------------------------------
+
+
+def test_marked_closing_version_drip_snapshots_past_slice_at(
+    bundles: dict[str, Path], tmp_path: Path
+) -> None:
+    """k01's closing version starts at 100 where `gold` starts, so the
+    window past `slice_at` repeats `[k01, 100]`: it delivers `dim_customer`
+    as 'replace' with exactly one `window-key-duplicate` notice; every
+    earlier window stays 'upsert' with none. The drained warehouse equals
+    the one-shot export.
+
+    Mutant: the fallback forced off (the marked drip raises)."""
+    _assert_drip_snapshots_from(bundles[_CLOSING], "dim_customer", SLICE_AT, tmp_path)
+
+
+def test_unmarked_closing_version_drip_refuses(
+    bundles: dict[str, Path], tmp_path: Path
+) -> None:
+    """The closing bundle with its marker stripped refuses with today's
+    WindowKeyDuplicate message at the window past `slice_at`."""
+    _assert_unmarked_drip_refuses(
+        bundles[f"{_CLOSING}_unmarked"],
+        "dim_customer",
+        "['customer_id', 'valid_from']",
+        tmp_path,
+    )

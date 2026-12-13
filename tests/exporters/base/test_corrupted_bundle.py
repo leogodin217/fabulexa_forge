@@ -402,16 +402,27 @@ def test_loyalty_rename_before_the_tapes_end_leaves_the_renamed_column_null(
     assert {row[_RENAMED_TO] for row in rows} == {""}
 
 
-def test_unmarked_loyalty_rename_leaves_the_renamed_column_null(
+def test_unmarked_loyalty_rename_carries_the_renamed_column_cells(
     unmarked: dict[str, Path], tmp_path: Path
 ) -> None:
-    """The loyalty-rename bundle with its marker removed exports as today: the
-    renamed tracked column, with no `history` series, has empty cells."""
+    """The loyalty-rename bundle with its marker removed carries the renamed
+    column's records cells at the tape's end, as the marked bundle does: a
+    tracked column with no `history` series reads its cell there on any
+    bundle (design doc
+    `docs/architecture/pending/defects-visible-in-every-mode.md`
+    § Mechanism 3, Snapshots: the special case base handled on a marked
+    bundle, now the general rule)."""
+    bundle_cells = dict(
+        _bundle_query(
+            unmarked[_LOYALTY],
+            f'SELECT record_id, "{_RENAMED_TO}" FROM records__customer',
+        )
+    )
+
     _export(unmarked[_LOYALTY], ExportConfig(mode="base"), tmp_path)
 
-    rows = _rows(tmp_path / "customer.csv")
-    assert rows
-    assert {row[_RENAMED_TO] for row in rows} == {""}
+    assert set(bundle_cells.values()) != {None}
+    assert _renamed_cells(tmp_path) == bundle_cells
 
 
 def test_loyalty_rename_slice_at_the_tapes_end_reads_the_records_cell(

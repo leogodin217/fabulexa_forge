@@ -123,7 +123,12 @@ def _run(
 ) -> list[tuple[Any, ...]]:
     with open_emit(emit_dir) as emit:
         sql = build_versioned_intervals_sql(
-            emit.sidecar, "trunk", kind, tracked, records_filter or {}
+            emit.sidecar,
+            "trunk",
+            kind,
+            tracked,
+            records_filter or {},
+            reconcile_at=None,
         )
         return emit.query(sql, ())
 
@@ -380,7 +385,12 @@ class TestErrors:
         with open_emit(tmp_path) as emit:
             with pytest.raises(TableNotFoundError):
                 build_versioned_intervals_sql(
-                    emit.sidecar, "trunk", "item", frozenset({"status"}), {}
+                    emit.sidecar,
+                    "trunk",
+                    "item",
+                    frozenset({"status"}),
+                    {},
+                    reconcile_at=None,
                 )
 
     def test_versioned_interval_columns_constant(self) -> None:
@@ -408,7 +418,9 @@ def _sql_for(tmp_path: Path, tracked: frozenset[str]) -> str:
         record_rows=[("trunk", "r1", 10, True, None, 10, "a", None)],
     )
     with open_emit(emit_dir) as emit:
-        return build_versioned_intervals_sql(emit.sidecar, "trunk", "item", tracked, {})
+        return build_versioned_intervals_sql(
+            emit.sidecar, "trunk", "item", tracked, {}, reconcile_at=None
+        )
 
 
 class TestAsofShape:

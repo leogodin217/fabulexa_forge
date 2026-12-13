@@ -5,7 +5,11 @@ customer `k01`: a copy whose `segment` sorts before the original's, inserted
 after it (physical order and stated order disagree); three copies, two
 identical; `CONFLICTING_K01_ROW` (record_index 7); and a copy differing only in
 the records cell of the tracked `prop__state__loyalty` (the fold reads that
-property's history, so its events equal the exact copy's).
+property's history, so its events equal the exact copy's, and then that copy
+alone closes with its own `r` at `slice_at`: each copy reconciles against
+`history` with its own tracked cells, design doc
+`docs/architecture/pending/defects-visible-in-every-mode.md` § Mechanism 4,
+What copies share).
 
 Every assertion holds in each of RUNS runs, a fresh head per run. The deciding
 assertion is the stated order, not the run count: at every (event_sim_time,
@@ -69,6 +73,9 @@ K01_UPDATES = 1
 K01_DELETES = 0
 """k01's U (`gold` at 40) and D (never deactivated)."""
 
+SLICE_AT = 100
+"""The spanning trunk's `slice_at`: where a disagreeing copy's `r` lands."""
+
 _STATE_KEY = ("created_sim_time", "record_id")
 
 
@@ -103,17 +110,18 @@ DIVERGING_TRACKED_CELL = pytest.mark.nonconformant_emit(
 """A repeated k01 (C2, C17) whose copy's tracked records cell is not its
 latest history value (C6)."""
 
-COPIES: dict[str, tuple[Defect, int, pytest.MarkDecorator]] = {
-    "segment_after": (SEGMENT_COPY_AFTER, 2, REPEATED_K01),
-    "three_copies": (THREE_K01_COPIES, 3, REPEATED_K01),
-    "conflicting": (CONFLICTING_K01_ROW, 2, REPEATED_K01),
-    "tracked_cell": (TRACKED_CELL_K01_COPY, 2, DIVERGING_TRACKED_CELL),
+COPIES: dict[str, tuple[Defect, int, int, pytest.MarkDecorator]] = {
+    "segment_after": (SEGMENT_COPY_AFTER, 2, 0, REPEATED_K01),
+    "three_copies": (THREE_K01_COPIES, 3, 0, REPEATED_K01),
+    "conflicting": (CONFLICTING_K01_ROW, 2, 0, REPEATED_K01),
+    "tracked_cell": (TRACKED_CELL_K01_COPY, 2, 1, DIVERGING_TRACKED_CELL),
 }
-"""Variant name -> (its Defect, k01's row count n, the checks it breaks)."""
+"""Variant name -> (its Defect, k01's row count n, R: how many of its copies
+disagree with `history` and so close with an `r`, the checks it breaks)."""
 
 VARIANTS = [
     pytest.param(name, marks=mark)
-    for name, (_defect, _n, mark) in sorted(COPIES.items())
+    for name, (_defect, _n, _r, mark) in sorted(COPIES.items())
 ]
 """Each COPIES variant under its `nonconformant_emit` marker."""
 
@@ -170,20 +178,30 @@ def k01_instants(events: list[PlaybackEvent]) -> list[list[PlaybackEvent]]:
     ]
 
 
-def assert_stated_event_order(events: list[PlaybackEvent], copies: int) -> None:
-    """k01's events: n(1 + U + D) of them; at every instant ascending
-    after-image order with consecutive seq; one copy order at every instant."""
+def assert_stated_event_order(
+    events: list[PlaybackEvent], copies: int, reconciled: int
+) -> None:
+    """k01's events: n(1 + U + D) + R of them, the R an `r` each at
+    `slice_at`; at every instant ascending after-image order with
+    consecutive seq; one copy order at every instant of every copy's events."""
     instants = k01_instants(events)
-    assert sum(len(group) for group in instants) == copies * (
-        1 + K01_UPDATES + K01_DELETES
+    assert (
+        sum(len(group) for group in instants)
+        == copies * (1 + K01_UPDATES + K01_DELETES) + reconciled
     )
+    assert [
+        (group[0].event_sim_time, len(group))
+        for group in instants
+        if group[0].op == "r"
+    ] == ([(SLICE_AT, reconciled)] if reconciled else [])
     leaders = []
     for group in instants:
         keys = [after_key(event) for event in group]
         assert keys == sorted(keys), [event.after for event in group]
         seqs = [event.seq for event in group]
         assert seqs == list(range(seqs[0], seqs[0] + len(seqs)))
-        leaders.append([copy_signature(event) for event in group])
+        if len(group) == copies:
+            leaders.append([copy_signature(event) for event in group])
     assert all(order == leaders[0] for order in leaders), leaders
 
 
@@ -235,13 +253,15 @@ def assert_stated_state_order(rows: list[dict[str, object]]) -> None:
 def test_k01_events_come_in_the_stated_order(variant: str, tmp_path: Path) -> None:
     """Claim 6: in each run, k01's copies at every instant come in ascending
     after-image order with consecutive seq, one copy leads at every instant,
-    and n(1 + U + D) events are k01's; every run gives the first run's events."""
-    defect, copies, _mark = COPIES[variant]
+    and n(1 + U + D) + R events are k01's (the tracked-cell copy's own `r`,
+    § Mechanism 4, What copies share); every run gives the first run's
+    events."""
+    defect, copies, reconciled, _mark = COPIES[variant]
     with open_emit(write_variant(tmp_path, variant, defect)) as emit:
         first = play(emit, None)
         for _run in range(RUNS):
             events = play(emit, None)
-            assert_stated_event_order(events, copies)
+            assert_stated_event_order(events, copies, reconciled)
             assert events == first
 
 
@@ -256,14 +276,17 @@ def test_empty_projection_keeps_the_event_line(variant: str, tmp_path: Path) -> 
 @DIVERGING_TRACKED_CELL
 def test_tracked_cell_copy_gives_the_exact_copys_events(tmp_path: Path) -> None:
     """A copy differing only in a tracked column's records cell gives events
-    byte-identical to the exact copy's, in every run.
+    byte-identical to the exact copy's, then its own `r` at `slice_at`
+    carrying that cell, in every run: the fold reads `history` for both
+    copies' trails, and each copy reconciles with its own tracked cells
+    (design doc § Mechanism 4, What copies share).
 
     One emit, played as the exact copy and then with that copy's
     prop__state__loyalty cell rewritten in place, so the emit the test leaves
     is the tracked-cell variant it is about."""
     dest = write_variant(tmp_path, "duplicated", DUPLICATED_K01_ROW)
     with open_emit(dest) as emit:
-        exact = repr(play(emit, None))
+        exact = play(emit, None)
     with duckdb.connect(str(dest / "run.duckdb")) as conn:
         conn.execute(
             'UPDATE "records__customer" SET "prop__state__loyalty" = \'lapsed\''
@@ -272,7 +295,17 @@ def test_tracked_cell_copy_gives_the_exact_copys_events(tmp_path: Path) -> None:
         )
     with open_emit(dest) as emit:
         for _run in range(RUNS):
-            assert repr(play(emit, None)) == exact
+            events = play(emit, None)
+            assert repr(events[:-1]) == repr(exact)
+            closing = events[-1]
+            assert closing.after is not None
+            assert (
+                closing.seq,
+                closing.op,
+                closing.record_id,
+                closing.event_sim_time,
+                closing.after["prop__state__loyalty"],
+            ) == (len(exact) + 1, "r", REPEATED, SLICE_AT, "lapsed")
 
 
 @pytest.mark.parametrize("variant", VARIANTS)

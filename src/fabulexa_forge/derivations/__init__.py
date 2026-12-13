@@ -19,6 +19,8 @@ Public surface:
     EVENT_CLASS_CREATE        — event_class value for create events (0)
     EVENT_CLASS_UPDATE        — event_class value for update events (1)
     EVENT_CLASS_DELETE        — event_class value for delete events (2)
+    EVENT_CLASS_RECONCILE     — event_class value for closing reconciliations (3)
+    TapeEndReconciliation     — a fold's closing reconciliation at the tape's end
     build_row_state_events_sql — row-state-events SQL builder
     RECORD_IDENTITY_COLUMNS   — identity columns a record fold may carry
     COPY_RANK_COLUMN          — the copy-rank column name ('copy_rank')
@@ -38,6 +40,9 @@ Public surface:
     build_recorded_trail_at_sql — recorded trail at an inclusive position T
     build_recorded_trail_end_sql — recorded trail at the tape's end
     TruncatedTape / open_truncated_tape — the emit presented as a producer slice at T
+    build_tape_end_disagreement_sql — records rows whose cells disagree at slice_at
+    least_key_relation_sql    — one row per record_id carrying its least key
+    build_translation_relations — the translated-site order's steps 1-3
 """
 
 from fabulexa_forge.derivations.guard import require_single_branch
@@ -67,14 +72,21 @@ from fabulexa_forge.derivations.row_state_events import (
     COPY_RANK_COLUMN,
     EVENT_CLASS_CREATE,
     EVENT_CLASS_DELETE,
+    EVENT_CLASS_RECONCILE,
     EVENT_CLASS_UPDATE,
     RECORD_IDENTITY_COLUMNS,
     ROW_STATE_EVENT_COLUMNS,
+    TapeEndReconciliation,
     build_copy_rank_sql,
     build_copy_ranked_row_state_events_sql,
     build_record_id_repeat_sql,
     build_records_row_ordinal_sql,
     build_row_state_events_sql,
+)
+from fabulexa_forge.derivations.tape_end import build_tape_end_disagreement_sql
+from fabulexa_forge.derivations.translated_order import (
+    build_translation_relations,
+    least_key_relation_sql,
 )
 from fabulexa_forge.derivations.truncated_tape import (
     TruncatedTape,
@@ -96,6 +108,8 @@ __all__ = [
     "EVENT_CLASS_CREATE",
     "EVENT_CLASS_UPDATE",
     "EVENT_CLASS_DELETE",
+    "EVENT_CLASS_RECONCILE",
+    "TapeEndReconciliation",
     "build_row_state_events_sql",
     "RECORD_IDENTITY_COLUMNS",
     "COPY_RANK_COLUMN",
@@ -116,4 +130,7 @@ __all__ = [
     "build_recorded_trail_end_sql",
     "TruncatedTape",
     "open_truncated_tape",
+    "build_tape_end_disagreement_sql",
+    "least_key_relation_sql",
+    "build_translation_relations",
 ]

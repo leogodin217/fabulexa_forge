@@ -53,7 +53,7 @@ from fabulexa_forge.config.models import (
     KindStream,
     MembershipStream,
 )
-from fabulexa_forge.derivations.guard import require_single_branch
+from fabulexa_forge.derivations.guard import branch_slice_at, require_single_branch
 from fabulexa_forge.derivations.membership_events import (
     JOIN_INDEX_COLUMN,
     MEMBERSHIP_EVENT_COLUMNS,
@@ -69,6 +69,7 @@ from fabulexa_forge.derivations.row_state_events import (
     ROW_ORDINAL_COLUMN,
     ROW_STATE_EVENT_COLUMNS,
     TIE_ORDINAL_COLUMN,
+    TapeEndReconciliation,
     build_copy_rank_sql,
     build_copy_ranked_row_state_events_sql,
     build_record_id_repeat_sql,
@@ -80,6 +81,7 @@ from fabulexa_forge.derivations.row_state_events import (
     fold_row_column_names as record_fold_row_column_names,
 )
 from fabulexa_forge.derivations.state_at import STATE_AT_COLUMNS, build_state_at_sql
+from fabulexa_forge.derivations.translated_order import least_key_relation_sql
 from fabulexa_forge.errors import (
     DecimalSourceIsDouble,
     ExportError,
@@ -98,7 +100,6 @@ from fabulexa_forge.exporters.election import (
     _identity_relation_end_sql,
     check_elected_key_unique,
     check_surface_declared,
-    least_key_relation_sql,
     resolve_election,
 )
 from fabulexa_forge.exporters.slice_only import is_slice_only
@@ -1870,9 +1871,11 @@ def _build_stream_fold(
     (`_compose_existence_query`). A kind-shaped stream's fold is the
     row-state-events fold over its declared properties, with change scope =
     its `only` / audited-minus-`ignore` / audited property set (§ Change
-    scope); a membership-shaped stream's is the membership-events fold over
-    its declared fields. The selection is the stream's spine as a
-    `record_id IN (spine)` semi-join (§ Row selection). Reads no emit rows.
+    scope), closing with an 'r' at the tape's end for each disagreeing live
+    records row (`_stream_reconciliation`); a membership-shaped stream's is
+    the membership-events fold over its declared fields. The selection is
+    the stream's spine as a `record_id IN (spine)` semi-join
+    (§ Row selection). Reads no emit rows.
 
     Args:
         sidecar: The open emit's sidecar view.
@@ -1914,10 +1917,29 @@ def _build_stream_fold(
             ordered=False,
             with_row_ordinal=False,
             record_identity=(),
+            reconcile=_stream_reconciliation(sidecar, fork_path),
         ),
         record_fold_row_column_names(sidecar, stream.kind, properties, ()),
         predicates,
         _STREAM_ORDER_KEY,
+    )
+
+
+def _stream_reconciliation(sidecar: "Sidecar", fork_path: str) -> TapeEndReconciliation:
+    """A kind stream fold's closing reconciliation: an 'r' at the tape's end
+    (the sole branch's `slice_at`, from the physical sidecar) for every live
+    records row whose cells disagree with `history` there. Live rows only: the
+    stream already delivered every deactivated row's 'd'.
+
+    Args:
+        sidecar: The open emit's (physical) sidecar.
+        fork_path: The sole branch's fork_path.
+
+    Returns:
+        The reconciliation both kind folds (plain and copy-ranked) pass.
+    """
+    return TapeEndReconciliation(
+        branch_slice_at(sidecar, fork_path), live_rows_only=True
     )
 
 
@@ -2239,6 +2261,7 @@ def _kind_stream_fold(
             properties,
             change_scope=_kind_change_scope(sidecar, stream),
             record_identity=record_identity,
+            reconcile=_stream_reconciliation(sidecar, fork_path),
         ),
         col_names=record_fold_row_column_names(
             sidecar, kind, properties, record_identity

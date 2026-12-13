@@ -21,7 +21,8 @@ origin_number)` of the kind's records rows on the branch — LEFT JOINed on
 cells, so a duplicated record's copies each keep their own. Each
 `spec.reference_keys` entry's `prop__<p>` value and `<p>_key` render through
 `exporters.edge_render.build_edge_render`: cell sites at the tape's end (the
-row's own `ref_index__<p>` cell), translated sites at a horizon (the target's
+row's own `ref_index__<p>` cell; a horizon past `slice_at` is the tape's
+end), translated sites at a horizon (the target's
 least key at the horizon, then at the tape's end, the recorded orphan key,
 the id in a VARCHAR column, else NULL); `build_base_unrenderable_sites`
 gives the columns whose rendering can reach NULL, for the
@@ -31,7 +32,7 @@ compile-indirection (`base_relations`) wrapping.
 
 Layer-direction invariant: imports the reader (the structural-temporal
 surface at runtime; `Sidecar` TYPE_CHECKING only), the derivations layer (the
-state-at derivation and `partition_properties`), the mode-neutral edge
+state-at derivation and `branch_slice_at`), the mode-neutral edge
 render module (`build_edge_render`, `EdgeRender`, `UnrenderableSite`),
 fabulexa_forge.anchor (`render_anchor_temporal_expr` — every
 lifecycle instant renders through it, in the spec's resolved `render`
@@ -72,7 +73,7 @@ from fabulexa_forge.config.models import (
     InstantElection,
     JsonPrecisionElection,
 )
-from fabulexa_forge.derivations.properties import partition_properties
+from fabulexa_forge.derivations.guard import branch_slice_at
 from fabulexa_forge.derivations.state_at import (
     STATE_AT_COLUMNS,
     build_state_at_end_sql,
@@ -195,6 +196,29 @@ def _origin_relation_sql(fork_path: str, kind: str) -> str:
     )
 
 
+def _render_horizon(
+    sidecar: "Sidecar", fork_path: str, horizon_ns: int | None
+) -> int | None:
+    """The horizon base reads at: a horizon past `slice_at` is the tape's end.
+
+    Design doc § Mechanism 3, Snapshots: past the sole branch's `slice_at`
+    the records cells, not `history`, are authoritative, and every reference
+    is a cell site, exactly as with no horizon.
+
+    Args:
+        sidecar: The open emit's sidecar.
+        fork_path: The sole branch, from `require_single_branch`.
+        horizon_ns: The render's horizon selection.
+
+    Returns:
+        None when `horizon_ns` is None or exceeds the branch's `slice_at`;
+        otherwise `horizon_ns`.
+    """
+    if horizon_ns is None or horizon_ns > branch_slice_at(sidecar, fork_path):
+        return None
+    return horizon_ns
+
+
 @dataclass(frozen=True)
 class _ReferenceRender:
     """One reference key's two rendered columns.
@@ -219,9 +243,10 @@ def _reference_render(
 ) -> _ReferenceRender:
     """Render one reference key's value and key columns by the shared rule.
 
-    At the tape's end (`horizon_ns` None) both are cell sites over the row's
-    own `prop__<p>` / `ref_kind__<p>` / `ref_index__<p>` cells; at a horizon
-    both are translated sites. The value column takes each target's elected
+    At the tape's end (`horizon_ns` None, or past `slice_at`:
+    § `_render_horizon`) both are cell sites over the row's own `prop__<p>` /
+    `ref_kind__<p>` / `ref_index__<p>` cells; at a horizon at or below
+    `slice_at` both are translated sites. The value column takes each target's elected
     surface in `rk.rendered_type`; `<p>_key` takes `record_index` for every
     target, in BIGINT.
 
@@ -234,6 +259,7 @@ def _reference_render(
     Returns:
         The reference's renders.
     """
+    horizon_ns = _render_horizon(sidecar, fork_path, horizon_ns)
     id_expr = f'"_base"."{_PROP_PREFIX}{rk.property_name}"'
     kind_expr = None if rk.kind_column is None else f'"_base"."{rk.kind_column}"'
     index_cell_expr = (
@@ -321,9 +347,10 @@ def _state_at_relation_sql(
 ) -> str:
     """The state-at spine base wraps, carrying the row's own key cells.
 
-    `build_state_at_end_sql` at the tape's end, with the row's own
-    `record_index` and every reference's `ref_index__<p>` cell;
-    `build_state_at_sql` at a horizon, with the row's own `record_index`.
+    `build_state_at_end_sql` at the tape's end (no horizon, or one past
+    `slice_at`: § `_render_horizon`), with the row's own `record_index` and
+    every reference's `ref_index__<p>` cell; `build_state_at_sql` at a
+    horizon at or below `slice_at`, with the row's own `record_index`.
 
     Args:
         sidecar: The open emit's sidecar.
@@ -334,6 +361,7 @@ def _state_at_relation_sql(
     Returns:
         The spine SELECT.
     """
+    horizon_ns = _render_horizon(sidecar, fork_path, horizon_ns)
     if horizon_ns is None:
         return build_state_at_end_sql(
             sidecar,
@@ -451,69 +479,6 @@ def _render_elected_column(
     return f'{expr} AS "{out}"'
 
 
-def _seriesless_fill_exprs(
-    sidecar: "Sidecar",
-    fork_path: str,
-    spec: "BaseTableSpec",
-    horizon_ns: int | None,
-) -> dict[str, str]:
-    """A marked bundle's records-cell fill for tracked columns with no history series.
-
-    A corrupt run can rename a tracked column away from its `history` series
-    (`history` keeps the old property), so state-at's latest-history fill is
-    NULL for every record although the column's records cell holds the value.
-    At the tape's end on a marked bundle — a render with no horizon, or one
-    past the sole branch's `slice_at` (a one-shot, a `slice_at` at or past
-    the tape's end, or a drip window reaching it) — such a column reads its
-    records cell, the value as of the emit's `slice_at`, when `history`
-    carries no row of its `(kind, property)` series; at an earlier horizon it
-    stays NULL. The cell is read one value per record, the least non-NULL in
-    VARCHAR order over the record's rows (the tie rule), so a duplicated
-    record never answers the lookup with two rows; DuckDB evaluates it
-    whatever the `EXISTS` guard decides. The unmarked path is untouched: the
-    marker is read only once
-    some selected tracked column is not already known — from the sidecar's
-    advisory `row_census`, when present — to have a series, and the series'
-    absence is checked in SQL only on a marked bundle, so no unmarked export
-    gains a read of `history`.
-
-    Args:
-        sidecar: The open emit's sidecar.
-        fork_path: The sole branch, from `require_single_branch`.
-        spec: The resolved per-kind flat-output shape.
-        horizon_ns: The render's exclusive horizon, or None for the tape's end.
-
-    Returns:
-        `prop__<p>` identity -> the VARCHAR expression replacing its state-at
-        value: the state-at value when the series has a row, else the
-        records cell. Empty off a marked bundle's tape's-end render, or when
-        every tracked column's series is in the census.
-    """
-    if horizon_ns is not None and horizon_ns <= sidecar.branches()[0].slice_at:
-        return {}
-    tracked, _current = partition_properties(sidecar, spec.kind, spec.properties)
-    census = sidecar.row_census
-    observed = census.history_series.get(spec.kind, {}) if census is not None else {}
-    candidates = [prop for prop in tracked if prop not in observed]
-    if not candidates or not sidecar.forge_corruption:
-        return {}
-    fp_lit = _sql_literal(fork_path)
-    table = f"{_RECORDS_PREFIX}{spec.kind}"
-    exprs: dict[str, str] = {}
-    for prop in candidates:
-        identity = f"{_PROP_PREFIX}{prop}"
-        exprs[identity] = (
-            'CASE WHEN EXISTS (SELECT 1 FROM "history"'
-            f' WHERE "fork_path" = {fp_lit} AND "kind" = {_sql_literal(spec.kind)}'
-            f' AND "property" = {_sql_literal(prop)})'
-            f' THEN "_base"."{identity}"'
-            f' ELSE (SELECT min(CAST("_cell"."{identity}" AS VARCHAR))'
-            f' FROM "{table}" AS "_cell" WHERE "_cell"."fork_path" = {fp_lit}'
-            ' AND "_cell"."record_id" = "_base"."record_id") END'
-        )
-    return exprs
-
-
 def build_base_render_sql(
     sidecar: "Sidecar",
     fork_path: str,
@@ -552,13 +517,14 @@ def build_base_render_sql(
     renders in BIGINT under `record_index` for every target, and its
     `prop__<p>` under each target's elected surface, both through the shared
     edge render (§ `_reference_render`): the row's own cell at the tape's
-    end, the translated order at a horizon. The self id-space slot follows
+    end, the translated order at a horizon. A horizon past the sole branch's
+    `slice_at` is the tape's end (§ `_render_horizon`): every column, a
+    tracked one with no `history` series included, reads the row's own
+    records cell there. The self id-space slot follows
     the doc's self-column table: `record_id` (unchanged verbatim, ahead of
     `id`), `presentation_id` (the row's own cell in the id slot, the
     standalone payload column absorbed), or `record_index` (the slot dropped
-    entirely — only `<kind>_key` ships). At the tape's end on a
-    marked bundle, a tracked column with no `history` series reads its
-    records cell (§ `_seriesless_fill_exprs`). Every column — key or
+    entirely — only `<kind>_key` ships). Every column — key or
     otherwise — is projected under `spec.column_renames`. Never uses the
     compile-indirection (`base_relations`) wrapping.
 
@@ -593,13 +559,12 @@ def build_base_render_sql(
     identities = _state_at_column_order(sidecar, spec)
     renders = _reference_renders(sidecar, fork_path, spec, horizon_ns)
     render_map: dict[str, "RenderElection"] = dict(spec.render)
-    seriesless = _seriesless_fill_exprs(sidecar, fork_path, spec, horizon_ns)
 
     self_key_out = spec.column_renames.get("record_index", "record_index")
     select_parts: list[str] = [f'"_base"."record_index" AS "{self_key_out}"']
     for identity in identities:
         out = spec.column_renames.get(identity, identity)
-        qualified = seriesless.get(identity, f'"_base"."{identity}"')
+        qualified = f'"_base"."{identity}"'
         is_prop = identity.startswith(_PROP_PREFIX)
         render = renders.get(identity[len(_PROP_PREFIX) :]) if is_prop else None
 

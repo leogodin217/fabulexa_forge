@@ -772,6 +772,9 @@ def _build_two_kind_emit(
     n_branches: int = 1,
 ) -> Path:
     """Build a minimal two-kind emit with the standard record columns."""
+    # The emit carries no history, so a contract-honest tracked `prop__status`
+    # cell is NULL; callers' rows pass None there (formerly "a"/"b"/"c", which
+    # disagreed with the absent history at slice_at — sprint decision 11).
     branches: list[dict[str, object]] = [
         {"fork_path": "trunk", "parent": None, "forked_at": None, "slice_at": 9999}
     ]
@@ -828,7 +831,7 @@ def test_seed_buffer_keys_equal_topic_set(tmp_path: Path) -> None:
     """One FIFO buffer per topic; buffer key set equals build_topic_set exactly."""
     from fabulexa_forge.exporters.streaming.engine import build_topic_set
 
-    rows = [("trunk", "r1", 10, True, None, 10, 0, "a", "x")]
+    rows = [("trunk", "r1", 10, True, None, 10, 0, None, "x")]
     emit_dir = _build_two_kind_emit(tmp_path, "alpha", rows, "beta", rows)
     config = _make_stream_config(["alpha", "beta"])
 
@@ -854,10 +857,10 @@ def test_seed_buffer_keys_equal_topic_set(tmp_path: Path) -> None:
 def test_seed_feed_events_route_to_buffer_topics(tmp_path: Path) -> None:
     """The primed feed holds every event, each routed to a topic that has a buffer;
     the buffers start empty."""
-    rows_a = [("trunk", "r1", 10, True, None, 10, 0, "a", "x")]
+    rows_a = [("trunk", "r1", 10, True, None, 10, 0, None, "x")]
     rows_b = [
-        ("trunk", "r2", 20, True, None, 20, 0, "b", "y"),
-        ("trunk", "r3", 30, True, None, 30, 1, "c", "z"),
+        ("trunk", "r2", 20, True, None, 20, 0, None, "y"),
+        ("trunk", "r3", 30, True, None, 30, 1, None, "z"),
     ]
     emit_dir = _build_two_kind_emit(tmp_path, "alpha", rows_a, "beta", rows_b)
     config = _make_stream_config(["alpha", "beta"])
@@ -886,9 +889,9 @@ def test_seed_feed_events_route_to_buffer_topics(tmp_path: Path) -> None:
 def test_seed_feed_seq_order(tmp_path: Path) -> None:
     """The primed feed yields events in seq / event_sim_time order."""
     rows = [
-        ("trunk", "r1", 10, True, None, 10, 0, "a", "x"),
-        ("trunk", "r2", 20, True, None, 20, 1, "b", "y"),
-        ("trunk", "r3", 30, True, None, 30, 2, "c", "z"),
+        ("trunk", "r1", 10, True, None, 10, 0, None, "x"),
+        ("trunk", "r2", 20, True, None, 20, 1, None, "y"),
+        ("trunk", "r3", 30, True, None, 30, 2, None, "z"),
     ]
     emit_dir = _build_two_kind_emit(tmp_path, "alpha", rows, "beta", [])
     config = _make_stream_config(["alpha", "beta"])
@@ -917,7 +920,7 @@ def test_seed_feed_seq_order(tmp_path: Path) -> None:
 def test_seed_declared_but_empty_topic_present(tmp_path: Path) -> None:
     """Declared-but-empty topic: present as a key with an empty buffer; the feed is
     primed with the populated topic's event."""
-    rows_a = [("trunk", "r1", 10, True, None, 10, 0, "a", "x")]
+    rows_a = [("trunk", "r1", 10, True, None, 10, 0, None, "x")]
     emit_dir = _build_two_kind_emit(tmp_path, "alpha", rows_a, "beta", [])
     config = _make_stream_config(["alpha", "beta"])
 
@@ -944,7 +947,7 @@ def test_seed_declared_but_empty_topic_present(tmp_path: Path) -> None:
 
 def test_seed_control_transport_preserved(tmp_path: Path) -> None:
     """ControlState.transport is exactly the supplied launch transport."""
-    rows = [("trunk", "r1", 10, True, None, 10, 0, "a", "x")]
+    rows = [("trunk", "r1", 10, True, None, 10, 0, None, "x")]
     emit_dir = _build_two_kind_emit(tmp_path, "alpha", rows, "beta", [])
     config = _make_stream_config(["alpha", "beta"])
     transport = Transport(playing=False, speed=2.5)
@@ -963,7 +966,7 @@ def test_seed_control_topics_one_per_topic_in_order(tmp_path: Path) -> None:
     """ControlState.topics has one entry per topic in build_topic_set order."""
     from fabulexa_forge.exporters.streaming.engine import build_topic_set
 
-    rows = [("trunk", "r1", 10, True, None, 10, 0, "a", "x")]
+    rows = [("trunk", "r1", 10, True, None, 10, 0, None, "x")]
     emit_dir = _build_two_kind_emit(tmp_path, "alpha", rows, "beta", rows)
     config = _make_stream_config(["alpha", "beta"])
 
@@ -987,7 +990,7 @@ def test_seed_control_topics_one_per_topic_in_order(tmp_path: Path) -> None:
 
 def test_seed_topic_dials_neutral(tmp_path: Path) -> None:
     """Every seeded TopicDials is neutral: rate=1.0, lag_ms=0, mute=False."""
-    rows = [("trunk", "r1", 10, True, None, 10, 0, "a", "x")]
+    rows = [("trunk", "r1", 10, True, None, 10, 0, None, "x")]
     emit_dir = _build_two_kind_emit(tmp_path, "alpha", rows, "beta", rows)
     config = _make_stream_config(["alpha", "beta"])
 
@@ -1008,7 +1011,7 @@ def test_seed_topic_dials_neutral(tmp_path: Path) -> None:
 
 def test_seed_topic_dials_content_stamped(tmp_path: Path) -> None:
     """Every seeded TopicDials has content == config.content."""
-    rows = [("trunk", "r1", 10, True, None, 10, 0, "a", "x")]
+    rows = [("trunk", "r1", 10, True, None, 10, 0, None, "x")]
     emit_dir = _build_two_kind_emit(tmp_path, "alpha", rows, "beta", [])
     config = _make_stream_config(["alpha", "beta"])
 
@@ -1034,7 +1037,7 @@ def test_seed_frontier_state_fresh(tmp_path: Path) -> None:
     """FrontierState: frontier_sim_time is None; edges and delivery_edges all None."""
     from fabulexa_forge.exporters.streaming.engine import build_topic_set
 
-    rows = [("trunk", "r1", 10, True, None, 10, 0, "a", "x")]
+    rows = [("trunk", "r1", 10, True, None, 10, 0, None, "x")]
     emit_dir = _build_two_kind_emit(tmp_path, "alpha", rows, "beta", rows)
     config = _make_stream_config(["alpha", "beta"])
 
@@ -1092,7 +1095,7 @@ def test_seed_zero_event_emit(tmp_path: Path) -> None:
 
 def test_seed_multi_branch_raises_export_error(tmp_path: Path) -> None:
     """Multi-branch emit: seed_mixer_run surfaces ExportError from iter_stream_events."""
-    rows = [("trunk", "r1", 10, True, None, 10, 0, "a", "x")]
+    rows = [("trunk", "r1", 10, True, None, 10, 0, None, "x")]
     emit_dir = _build_two_kind_emit(tmp_path, "alpha", rows, "beta", rows, n_branches=2)
     config = _make_stream_config(["alpha", "beta"])
 

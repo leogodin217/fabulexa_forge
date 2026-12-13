@@ -247,7 +247,13 @@ class TestPropertyReconstruction:
         "test separates a history-reading fold from a records-cell reader",
     )
     def test_tracked_prop_latest_recorded_value(self, tmp_path: Path) -> None:
-        """Tracked prop carries the latest recorded history value, no bound."""
+        """Tracked prop carries the row's own records cell (`c`), not the
+        latest history value (`gamma`): at the tape's end the cells are
+        authoritative (design doc
+        `docs/architecture/pending/defects-visible-in-every-mode.md`
+        § Mechanism 3, Snapshots). The latest-of-several-rows as-of read stays
+        pinned at a horizon by `test_state_at.py`'s
+        `TestPropertyReconstruction::test_tracked_prop_most_recent_value_before_horizon`."""
         emit_dir = write_fold_emit(
             tmp_path,
             fold_type("item", STATUS_SCORE),
@@ -267,7 +273,7 @@ class TestPropertyReconstruction:
             ],
         )
         rows = _run_end(emit_dir, "item", frozenset({"status"}))
-        assert rows[0][_N_PREFIX] == "gamma"
+        assert rows[0][_N_PREFIX] == "c"
 
     def test_untracked_prop_current_records_value(self, tmp_path: Path) -> None:
         """Untracked (current-value) prop is the record's current value."""

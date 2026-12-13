@@ -34,3 +34,16 @@ def require_single_branch(sidecar: "Sidecar") -> str:
             f" emit has {n} branches (branch-aware export is Stage 5)"
         )
     return branches[0].fork_path
+
+
+def branch_slice_at(sidecar: "Sidecar", fork_path: str) -> int:
+    """The tape's end: the `slice_at` of the branch at `fork_path`.
+
+    Args:
+        sidecar: The open emit's sidecar.
+        fork_path: A branch the sidecar enumerates (`require_single_branch`).
+
+    Returns:
+        The branch's `slice_at` (ns).
+    """
+    return next(b.slice_at for b in sidecar.branches() if b.fork_path == fork_path)

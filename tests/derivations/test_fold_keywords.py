@@ -187,6 +187,7 @@ def row_state_sql(
         ordered=True,
         with_row_ordinal=False,
         record_identity=identity,
+        reconcile=None,
     )
 
 
@@ -406,6 +407,7 @@ def k01_identity_ranks(
             CUSTOMER_PROPERTIES,
             CUSTOMER_PROPERTIES,
             identity,
+            reconcile=None,
         )
         rows = keyed_rows(emit, sql)
         names = [name for name, _ in described(emit, sql)]

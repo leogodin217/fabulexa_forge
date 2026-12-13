@@ -1,11 +1,13 @@
-"""Row-state-events fold derivation: history → per-record c/u/d event stream.
+"""Row-state-events fold derivation: history → per-record c/u/d(/r) event stream.
 
 Canonical relation, at records-row grain: per records row, a 'c' at its
 created_sim_time, a 'u' at each later distinct history sim_time of its record's
-selected history-tracked properties, and a 'd' at its deactivated_at when it is
-deactivated; an instant where a tracked property has k tied history rows
-yields k sub-events, numbered by tie_ordinal. After-image columns reconstruct
-the full row at the event sim_time. Ordered (event_sim_time, event_class,
+selected history-tracked properties, a 'd' at its deactivated_at when it is
+deactivated, and, under a closing reconciliation, an 'r' at the tape's end when
+its cells disagree with its history (tape_end.py); an instant where a tracked
+property has k tied history rows yields k sub-events, numbered by
+tie_ordinal. After-image columns reconstruct the full row at the event
+sim_time. Ordered (event_sim_time, event_class,
 record_id, row_ordinal, tie_ordinal). The fold's spine numbers
 each records row; build_records_row_ordinal_sql publishes that numbering as a
 relation (a records grain and the per-row reference path key on it). Beside
@@ -15,11 +17,12 @@ to it (build_copy_ranked_row_state_events_sql) and the one-row repeat check
 that decides when a head needs it (build_record_id_repeat_sql).
 
 Layer-direction invariant: imports only the reader, fabulexa_forge.errors,
-and stdlib. Never imports exporters.* or config.
+sibling derivations residents, and stdlib. Never imports exporters.* or config.
 """
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Final
 
 if TYPE_CHECKING:
@@ -48,7 +51,8 @@ TIE_ORDINAL_COLUMN: Final[str] = "tie_ordinal"
 """A fold event's or version's position among the sub-events of its instant:
 1..k, 1 on every row of an emit without same-instant ties."""
 
-#: 'op' is a SQL CASE recode of event_class (0→'c', 1→'u', 2→'d').
+#: 'op' is a SQL CASE recode of event_class (0→'c', 1→'u', 2→'d', and 3→'r'
+#: under a closing reconciliation).
 #: 'presentation_id' and prop__<p> columns follow when applicable.
 ROW_STATE_EVENT_COLUMNS: tuple[str, ...] = (
     "record_id",
@@ -69,6 +73,29 @@ EVENT_CLASS_UPDATE: int = 1
 
 #: event_class value for a delete event (deactivation at deactivated_at).
 EVENT_CLASS_DELETE: int = 2
+
+EVENT_CLASS_RECONCILE: int = 3
+"""event_class of a closing reconciliation (op 'r') at the tape's end; sorts
+after a delete (2) at the same instant."""
+
+
+@dataclass(frozen=True)
+class TapeEndReconciliation:
+    """A fold's closing reconciliation at the tape's end (design doc
+    docs/architecture/pending/defects-visible-in-every-mode.md § Mechanism 3).
+
+    Attributes:
+        slice_at: The tape's end (the sole branch's slice_at), from the
+            caller's physical sidecar.
+        live_rows_only: True reconciles only records rows with a NULL
+            deactivated_at (streaming: the stream delivered every other row's
+            `d`, and a snapshot read sees only live rows); False reconciles
+            every records row, deactivated included (tier-1 playback).
+    """
+
+    slice_at: int
+    live_rows_only: bool
+
 
 RECORD_IDENTITY_COLUMNS: Final[tuple[str, ...]] = (
     "record_index",
@@ -354,7 +381,9 @@ def _build_fold_cte(
     )
 
 
-def _build_events_cte(has_instants: bool) -> str:
+def _build_events_cte(
+    has_instants: bool, reconcile: TapeEndReconciliation | None
+) -> str:
     """Build the _events CTE: the create, update, and delete events, ties expanded.
 
     Read off the _rows spine, one event set per records row: genesis (c) at the
@@ -365,12 +394,16 @@ def _build_events_cte(has_instants: bool) -> str:
     deletes (d) at its deactivated_at when non-NULL. The c and d are
     tie_ordinal 1. Each event carries its row's ordinal and its carry probe
     rank (tie_probe_rank_sql: j for sub-event j < k, NULL for the last; NULL
-    on a d).
+    on a d). Under `reconcile`, each "_rows" row the enclosing WITH's
+    "_recon" CTE names (live rows only under `live_rows_only`) adds an r at
+    reconcile.slice_at, tie_ordinal 1, probe rank NULL.
 
     Args:
         has_instants: Whether the enclosing WITH holds an "_instants" CTE
             (build_tie_counts_sql over the change scope's tracked properties);
             False when the change scope tracks none (no u event).
+        reconcile: The closing reconciliation, or None (no r event, and the
+            text is byte-identical to the CTE before this parameter).
 
     Returns:
         SQL for the _events CTE body: record_id, row_ordinal, event_sim_time,
@@ -437,7 +470,81 @@ def _build_events_cte(has_instants: bool) -> str:
     )
     parts.append(delete_sel)
 
+    if reconcile is not None:
+        live_only = (
+            ' WHERE "r"."deactivated_at" IS NULL' if reconcile.live_rows_only else ""
+        )
+        parts.append(
+            f'SELECT "r"."record_id", "r".{ordinal},'
+            f' CAST({reconcile.slice_at} AS BIGINT) AS "event_sim_time",'
+            f' {EVENT_CLASS_RECONCILE} AS "event_class", {one} AS {tie},'
+            f' {no_rank} AS "{TIE_PROBE_RANK_COLUMN}"'
+            f' FROM "_rows" AS "r"'
+            ' JOIN "_recon" AS "x" ON "x"."record_id" = "r"."record_id"'
+            f' AND "x".{ordinal} = "r".{ordinal}{live_only}'
+        )
+
     return " UNION ALL ".join(parts)
+
+
+_RECONCILE_OP_ARM: Final[str] = f" WHEN {EVENT_CLASS_RECONCILE} THEN 'r'"
+"""The op recode's arm for a closing reconciliation."""
+
+
+def _reconciled_tracked_exprs(
+    history_exprs: list[tuple[str, str]], cell_exprs: list[tuple[str, str]]
+) -> list[tuple[str, str]]:
+    """A tracked property's fold columns, reading the cells on an 'r' event.
+
+    Args:
+        history_exprs: The property's fold columns from the carry.
+        cell_exprs: The same columns read off the event's records row "_rec".
+
+    Returns:
+        Per column, the cell on an EVENT_CLASS_RECONCILE row, else the carry.
+    """
+    return [
+        (
+            f'CASE WHEN "_fold"."event_class" = {EVENT_CLASS_RECONCILE}'
+            f" THEN {cell} ELSE {carried} END",
+            name,
+        )
+        for (carried, name), (cell, _) in zip(history_exprs, cell_exprs, strict=True)
+    ]
+
+
+def _reconcile_rows_sql(
+    sidecar: "Sidecar",
+    fork_path: str,
+    kind: str,
+    reconcile: TapeEndReconciliation,
+) -> str:
+    """The disagreement relation over every history-tracked property of `kind`.
+
+    Args:
+        sidecar: The open emit's sidecar.
+        fork_path: The sole branch.
+        kind: The records kind.
+        reconcile: The closing reconciliation (its slice_at).
+
+    Returns:
+        build_tape_end_disagreement_sql's SELECT of (record_id, row_ordinal).
+
+    Raises:
+        ExportError: As build_tape_end_disagreement_sql.
+    """
+    # tape_end builds on this module's row numbering; importing it here, at the
+    # one call, keeps the two modules' imports acyclic.
+    from fabulexa_forge.derivations.tape_end import build_tape_end_disagreement_sql
+
+    tracked = [
+        col.name[len(PROP_PREFIX) :]
+        for col in sidecar.columns(f"records__{kind}")
+        if col.name.startswith(PROP_PREFIX) and col.history_tracked is True
+    ]
+    return build_tape_end_disagreement_sql(
+        sidecar, fork_path, kind, tracked, reconcile.slice_at
+    )
 
 
 def build_row_state_events_sql(
@@ -450,6 +557,7 @@ def build_row_state_events_sql(
     ordered: bool,
     with_row_ordinal: bool,
     record_identity: tuple[str, ...],
+    reconcile: TapeEndReconciliation | None,
 ) -> str:
     """Build the canonical row-state-events SELECT for one kind.
 
@@ -523,6 +631,23 @@ def build_row_state_events_sql(
     over a record's other rows. On a conformant emit the output is
     byte-identical to the fold before this change.
 
+    The closing reconciliation (design doc § Mechanism 3, Reconciliation):
+    when `reconcile` is given, each records row in its population that
+    build_tape_end_disagreement_sql (over every history-tracked property of
+    the kind, projected or not) names yields one event: op 'r', event_class
+    EVENT_CLASS_RECONCILE, event_sim_time `reconcile.slice_at`, tie_ordinal
+    1, the row's own row_ordinal. Its after-image is the row's records cells
+    for every projected property (tracked and untracked, cast to codec
+    VARCHAR; an any-kind pair verbatim), with identity columns as on any
+    event. The event set never depends on `properties` or `record_identity`,
+    so the playback count fold (empty projection, full change scope) counts
+    the same 'r' events the answer fold plays. In the fold's order an 'r'
+    sorts after a 'd' at the same instant and before any event stamped after
+    slice_at; copies of a repeated record order by row_ordinal, which numbers
+    rows over their full content, tracked cells included, so two copies whose
+    'r' after-images differ never tie. `None` composes none and is
+    byte-identical to the fold before this parameter.
+
     See § After-image reconstruction, § Op classification, § Event generation per
     record, § Ordering and `seq`.
 
@@ -554,6 +679,9 @@ def build_row_state_events_sql(
             presentation_id. () carries none and is byte-identical to the fold
             before this parameter. The event set and its order never depend on
             it. Required: every caller states it.
+        reconcile: The closing reconciliation, or None (the source event log:
+            an audit log records writes, not out-of-band state). Required:
+            every caller states it.
 
     Returns:
         A complete SELECT producing fold_row_column_names' columns
@@ -572,7 +700,7 @@ def build_row_state_events_sql(
             prop__<name> column on the kind. Likewise defensive —
             StreamPropertyResolvable catches it first. record_identity names a
             column outside RECORD_IDENTITY_COLUMNS, or one records__<kind> does
-            not declare.
+            not declare. Under `reconcile`, as build_tape_end_disagreement_sql.
     """
     table_name = f"records__{kind}"
     cols = sidecar.columns(table_name)  # raises TableNotFoundError if absent
@@ -595,7 +723,8 @@ def build_row_state_events_sql(
     # carried identity columns, then each selected property's fold columns in
     # sidecar order (fold_property_exprs:
     # the any-kind pair included), the current-value ones read off the event's own
-    # row "_rec". Every after-image column is NULL on a 'd' row.
+    # row "_rec"; under reconcile a tracked one reads "_rec" on an 'r' row. Every
+    # after-image column is NULL on a 'd' row.
     after_image_exprs: list[tuple[str, str]] = []
     rec_columns: list[str] = []
     if has_pid:
@@ -608,8 +737,11 @@ def build_row_state_events_sql(
         rec_columns.append(name)
     for col in selected_property_columns(cols, properties):
         tracked_value_expr = tracked_value_exprs.get(col.name[len(PROP_PREFIX) :])
-        after_image_exprs.extend(fold_property_exprs(col, tracked_value_expr))
-        if tracked_value_expr is None:
+        exprs = fold_property_exprs(col, tracked_value_expr)
+        if tracked_value_expr is not None and reconcile is not None:
+            exprs = _reconciled_tracked_exprs(exprs, fold_property_exprs(col, None))
+        after_image_exprs.extend(exprs)
+        if tracked_value_expr is None or reconcile is not None:
             rec_columns.append(col.name)
             if col.references_kind_column is not None:
                 rec_columns.append(col.references_kind_column)
@@ -626,7 +758,15 @@ def build_row_state_events_sql(
         if change_tracked_props
         else ""
     )
-    events_cte_sql = _build_events_cte(bool(change_tracked_props))
+    events_cte_sql = _build_events_cte(bool(change_tracked_props), reconcile)
+    recon_cte_sql = (
+        ""
+        if reconcile is None
+        else (
+            ' "_recon" AS'
+            f" ({_reconcile_rows_sql(sidecar, fork_path, kind, reconcile)}),"
+        )
+    )
     fold_cte_sql = _build_fold_cte(fork_path, kind, after_image_tracked_props)
 
     # Fixed prefix: record_id, event_sim_time, event_class, op, tie_ordinal
@@ -639,6 +779,7 @@ def build_row_state_events_sql(
             f" WHEN {EVENT_CLASS_CREATE} THEN 'c'"
             f" WHEN {EVENT_CLASS_UPDATE} THEN 'u'"
             f" WHEN {EVENT_CLASS_DELETE} THEN 'd'"
+            f"{_RECONCILE_OP_ARM if reconcile is not None else ''}"
             ' END AS "op"'
         ),
         f'"_fold"."{TIE_ORDINAL_COLUMN}"',
@@ -654,6 +795,7 @@ def build_row_state_events_sql(
     select_sql = ", ".join(select_parts)
 
     # The event's own records row, for presentation_id and current-value props
+    # (and, under reconcile, the tracked cells an 'r' carries)
     if rec_columns:
         join_clause = (
             ' LEFT JOIN "_rows" AS "_rec"'
@@ -664,7 +806,7 @@ def build_row_state_events_sql(
         join_clause = ""
 
     statement = (
-        f'WITH "_rows" AS ({rows_cte_sql}),{instants_cte_sql}'
+        f'WITH "_rows" AS ({rows_cte_sql}),{instants_cte_sql}{recon_cte_sql}'
         f' "_events" AS ({events_cte_sql}),'
         f' "_fold" AS ({fold_cte_sql})'
         f" SELECT {select_sql}"
@@ -820,6 +962,8 @@ def build_copy_ranked_row_state_events_sql(
     properties: frozenset[str],
     change_scope: frozenset[str],
     record_identity: tuple[str, ...],
+    *,
+    reconcile: TapeEndReconciliation | None,
 ) -> str:
     """The row-state-events fold with each row's row_ordinal and copy rank.
 
@@ -849,6 +993,7 @@ def build_copy_ranked_row_state_events_sql(
             event membership.
         record_identity: Identity columns the fold carries and the rank reads
             (build_row_state_events_sql, build_copy_rank_sql).
+        reconcile: Passed through to the fold (build_row_state_events_sql).
 
     Returns:
         A SELECT of fold_row_column_names(sidecar, kind, properties,
@@ -868,6 +1013,7 @@ def build_copy_ranked_row_state_events_sql(
         ordered=False,
         with_row_ordinal=True,
         record_identity=record_identity,
+        reconcile=reconcile,
     )
     copy_rank = build_copy_rank_sql(
         sidecar, fork_path, kind, properties, record_identity

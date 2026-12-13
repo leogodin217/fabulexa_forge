@@ -133,6 +133,7 @@ def fold_sql(
             ordered=True,
             with_row_ordinal=True,
             record_identity=(),
+            reconcile=None,
         )
 
 

@@ -605,7 +605,9 @@ def _build_scd_window_emit(tmp_path: Path) -> Path:
     """c001: three prop__status changes -- the first two 2h apart (the
     first crosses local midnight relative to UTC under America/New_York,
     and both land on the same New_York local date), the third stays open.
-    c002: one (open) version."""
+    c002: one (open) version. Each `prop__status` cell is its series' latest
+    value, `active` (sprint decision 11: a records cell is its history's
+    as-of at `slice_at`)."""
     company = TypeDecl(
         name="company",
         role="dimension",
@@ -626,11 +628,11 @@ def _build_scd_window_emit(tmp_path: Path) -> Path:
             "records__company": [
                 {
                     **structural_row("c001", 0, 0, 0, "listed", None),
-                    "prop__status": "pending",
+                    "prop__status": "active",
                 },
                 {
                     **structural_row("c002", 1, 0, 0, "listed", None),
-                    "prop__status": "pending",
+                    "prop__status": "active",
                 },
             ],
             "history": [

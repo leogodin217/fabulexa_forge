@@ -200,7 +200,9 @@ def read_all(emit_dir: Path) -> Readings:
         )
         versions = _ab_by_time(
             emit,
-            build_versioned_intervals_sql(sidecar, _FORK, _KIND, _PROPS, {}),
+            build_versioned_intervals_sql(
+                sidecar, _FORK, _KIND, _PROPS, {}, reconcile_at=None
+            ),
             "version_start",
         )
         events = build_row_state_events_sql(
@@ -212,6 +214,7 @@ def read_all(emit_dir: Path) -> Readings:
             ordered=True,
             with_row_ordinal=False,
             record_identity=(),
+            reconcile=None,
         )
         after_images = _ab_by_time(
             emit,

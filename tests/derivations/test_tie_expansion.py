@@ -127,6 +127,7 @@ def fold(
             ordered=True,
             with_row_ordinal=with_row_ordinal,
             record_identity=(),
+            reconcile=None,
         )
         return [dict(zip(names, row, strict=True)) for row in emit.query(sql, ())]
 
@@ -142,7 +143,9 @@ def versions(
             if col.name[len(PROP_PREFIX) :] in tracked
         ]
         names = [*VERSIONED_INTERVAL_COLUMNS, *prop_names]
-        sql = build_versioned_intervals_sql(emit.sidecar, _FORK, kind, tracked, {})
+        sql = build_versioned_intervals_sql(
+            emit.sidecar, _FORK, kind, tracked, {}, reconcile_at=None
+        )
         return [dict(zip(names, row, strict=True)) for row in emit.query(sql, ())]
 
 

@@ -188,10 +188,13 @@ def _build_source_block(
 ) -> dict[str, object]:
     """Build the source block for one event in the pinned source key order.
 
-    `snapshot` reports "true" on a seek snapshot read ('r') and "false" on
-    every other op — canonical Debezium snapshot-read semantics; every 'r'
-    of one snapshot phase repeats one `lsn` (the shared position N),
-    deliberately, since a snapshot read has no distinct source position.
+    `snapshot` reports "true" on a snapshot read ('r' — a seek's snapshot
+    phase or a whole-tape stream's closing reconciliation at the tape's end)
+    and "false" on every other op — canonical Debezium snapshot-read
+    semantics. `lsn` is the event's own `seq`: every 'r' of one seek snapshot
+    phase repeats one `lsn` (the shared position N), deliberately, since a
+    snapshot read has no distinct source position; a closing 'r' carries its
+    ordinary `seq`.
     """
     return {
         "version": source_identity.version,

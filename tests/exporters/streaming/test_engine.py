@@ -126,6 +126,43 @@ _RECORD_ID_IDENTITY = IdentityProjection(elected="record_id", published=("record
 # ---------------------------------------------------------------------------
 
 
+def _honest_rows(
+    kind: str,
+    cols: list[dict[str, object]],
+    record_rows: list[tuple[Any, ...]],
+    history_rows: list[tuple[Any, ...]],
+    slice_at: dict[str, int],
+) -> list[tuple[Any, ...]]:
+    """Return ``record_rows`` with every history-tracked cell set to the latest
+    ``history`` value at or before its branch's ``slice_at`` (NULL with no row).
+
+    Sprint decision 11: the call sites hand-write tracked cells that disagree
+    with their own ``history`` (r1 ``status`` 'a' against 'c'@30 or 'b'@20)
+    or carry a ``status`` cell with no ``history`` row at all — a
+    contract-dishonest emit that now streams a closing ``r``. Deriving the
+    cells keeps every test's intent on a contract-honest emit.
+    """
+    tracked = {
+        index: str(col["name"]).removeprefix("prop__")
+        for index, col in enumerate(cols)
+        if col.get("history_tracked") is True
+    }
+    honest: list[tuple[Any, ...]] = []
+    for row in record_rows:
+        cells = list(row)
+        fork_path, record_id = row[0], row[1]
+        for index, prop in tracked.items():
+            known = sorted(
+                (h[4], h[5])
+                for h in history_rows
+                if (h[0], h[1], h[2], h[3]) == (fork_path, kind, record_id, prop)
+                and h[4] <= slice_at[fork_path]
+            )
+            cells[index] = known[-1][1] if known else None
+        honest.append(tuple(cells))
+    return honest
+
+
 def _build_single_kind_emit(
     tmp_path: Path,
     kind: str,
@@ -135,7 +172,11 @@ def _build_single_kind_emit(
     n_branches: int = 1,
     extra: dict[str, object] | None = None,
 ) -> Path:
-    """Build a minimal emit with one kind and optional multi-branch support."""
+    """Build a minimal emit with one kind and optional multi-branch support.
+
+    Tracked cells are re-based onto ``history`` (sprint decision 11; see
+    ``_honest_rows``).
+    """
     branches: list[dict[str, object]] = [
         {"fork_path": "trunk", "parent": None, "forked_at": None, "slice_at": 9999}
     ]
@@ -148,9 +189,13 @@ def _build_single_kind_emit(
                 "slice_at": 100,
             }
         )
+    cols = record_cols or _RECORD_COLS
+    slice_at = {str(b["fork_path"]): int(str(b["slice_at"])) for b in branches}
     return write_positional_emit(
         tmp_path,
-        records={kind: (record_cols or _RECORD_COLS, record_rows)},
+        records={
+            kind: (cols, _honest_rows(kind, cols, record_rows, history_rows, slice_at))
+        },
         history=history_rows,
         branches=branches,
         extra=extra,
@@ -172,12 +217,27 @@ def _build_two_kind_emit(
     cols_a: list[dict[str, object]] | None = None,
     cols_b: list[dict[str, object]] | None = None,
 ) -> Path:
-    """Build a minimal emit with two kinds."""
+    """Build a minimal emit with two kinds.
+
+    Tracked cells are re-based onto ``history`` (sprint decision 11: the call
+    sites write ``status`` cells 'x'/'y' with no ``history`` row; see
+    ``_honest_rows``). The emit is single-branch: trunk at the helper's
+    ``slice_at`` 9999.
+    """
+    a_cols = cols_a or _RECORD_COLS
+    b_cols = cols_b or _RECORD_COLS
+    slice_at = {"trunk": 9999}
     return write_positional_emit(
         tmp_path,
         records={
-            kind_a: (cols_a or _RECORD_COLS, kind_a_rows),
-            kind_b: (cols_b or _RECORD_COLS, kind_b_rows),
+            kind_a: (
+                a_cols,
+                _honest_rows(kind_a, a_cols, kind_a_rows, history_rows, slice_at),
+            ),
+            kind_b: (
+                b_cols,
+                _honest_rows(kind_b, b_cols, kind_b_rows, history_rows, slice_at),
+            ),
         },
         history=history_rows,
     )

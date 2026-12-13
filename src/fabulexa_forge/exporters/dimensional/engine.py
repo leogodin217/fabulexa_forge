@@ -38,6 +38,7 @@ if TYPE_CHECKING:
 
     from fabulexa_forge.anchor import EffectiveAnchor
     from fabulexa_forge.config.models import ExportConfig, TableDecl
+    from fabulexa_forge.derivations import TruncatedTape
     from fabulexa_forge.exporters.companion.overlay import ReadmeOverlay
     from fabulexa_forge.exporters.election import Election
     from fabulexa_forge.exporters.query_spec import ExportReport
@@ -50,6 +51,7 @@ if TYPE_CHECKING:
 from fabulexa_forge._sql import quote_identifier
 from fabulexa_forge.config.models import DimensionalConfig
 from fabulexa_forge.derivations import open_truncated_tape, require_single_branch
+from fabulexa_forge.derivations.guard import branch_slice_at
 from fabulexa_forge.exporters.base_relations import (
     apply_base_relations,
     shadow_base_relations,
@@ -419,7 +421,11 @@ def build_query_specs(
             name wrapped around each compiled query (never a textual prefix — a
             compiled query may already open with its own WITH); unmapped names
             fall back to the physical table. None compiles byte-identically to
-            the pre-parameter surface. Must be None under a window.
+            the pre-parameter surface. Must be None under a window. Either
+            way the full-export compile reconciles its SCD-2 closing versions
+            at the sidecar's branch `slice_at` (the one-shot's tape's end); a
+            tier-2 `state(T)` compiles through `build_tape_query_specs`,
+            which reconciles at its tape's `tape_end`.
         election: The resolved election, or None to resolve the all-default
             election internally (every kind elects record_id — the
             caller has no `keys` block to thread, or is an election-free
@@ -466,18 +472,115 @@ def build_query_specs(
     resolved_election = (
         election if election is not None else resolve_election(sidecar, None)
     )
-    if tables is not None:
-        declared = {table_decl.name for table_decl in config.tables}
-        assert declared.issuperset(tables), (
-            f"tables selects undeclared name(s): {sorted(set(tables) - declared)}"
-        )
+    _assert_tables_declared(config, tables)
     if window is not None:
         if base_relations is not None:
             raise ValueError("base_relations must be None under a window")
         return _build_windowed_query_specs(
             emit, config, anchor, window, notice_sink, resolved_election, tables
         )
+    return _build_full_query_specs(
+        emit,
+        config,
+        anchor,
+        notice_sink,
+        base_relations,
+        fork_path,
+        branch_slice_at(sidecar, fork_path),
+        resolved_election,
+        tables,
+    )
 
+
+def build_tape_query_specs(
+    emit: "Emit",
+    config: DimensionalConfig,
+    anchor: "EffectiveAnchor | None",
+    tape: "TruncatedTape",
+    notice_sink: "NoticeSink",
+    *,
+    election: "Election",
+    tables: "Collection[str] | None",
+) -> list[QuerySpec]:
+    """The full-export compile over an opened truncated tape (tier-2 `state(T)`).
+
+    `build_query_specs`' full-export compile (window None) against the tape's
+    sidecar view (`emit.with_sidecar(tape.sidecar)`), every base read
+    resolved through `tape.base_relations`, its SCD-2 closing versions
+    reconciled at `tape.tape_end` — the tape's end at or past `slice_at`,
+    None below it (sprint decision 5: no closing version in an earlier
+    state), never a bound read from the presented sidecar.
+
+    Args:
+        emit: The open physical emit.
+        config: The validated dimensional config.
+        anchor: The resolved EffectiveAnchor, or None.
+        tape: The truncated tape at T (`open_truncated_tape`).
+        notice_sink: Receiver for plan notices.
+        election: The resolved election.
+        tables: The declared names to compile, or None for every table.
+
+    Returns:
+        One QuerySpec per compiled table, declaration order, write_mode
+        'create'.
+
+    Raises:
+        ExportError: As `build_query_specs`' full-export compile.
+    """
+    _assert_tables_declared(config, tables)
+    return _build_full_query_specs(
+        emit.with_sidecar(tape.sidecar),
+        config,
+        anchor,
+        notice_sink,
+        tape.base_relations,
+        require_single_branch(tape.sidecar),
+        tape.tape_end,
+        election,
+        tables,
+    )
+
+
+def _assert_tables_declared(
+    config: DimensionalConfig, tables: "Collection[str] | None"
+) -> None:
+    """Assert every selected name is a declared table (a programming error)."""
+    if tables is not None:
+        declared = {table_decl.name for table_decl in config.tables}
+        assert declared.issuperset(tables), (
+            f"tables selects undeclared name(s): {sorted(set(tables) - declared)}"
+        )
+
+
+def _build_full_query_specs(
+    emit: "Emit",
+    config: DimensionalConfig,
+    anchor: "EffectiveAnchor | None",
+    notice_sink: "NoticeSink",
+    base_relations: "Mapping[str, str] | None",
+    fork_path: str,
+    reconcile_at: int | None,
+    election: "Election",
+    tables: "Collection[str] | None",
+) -> list[QuerySpec]:
+    """The full-export compile's specs, its `reference-unrenderable` notices
+    reported (`_compile_tables`, then `report_unrenderable_references`).
+
+    Args:
+        emit: The open emit (or its truncated view).
+        config: The validated dimensional config.
+        anchor: The resolved EffectiveAnchor, or None.
+        notice_sink: Receiver for plan notices.
+        base_relations: Physical base-table name -> replacing relation, or None.
+        fork_path: The sole branch.
+        reconcile_at: The tape's end SCD-2 closing versions reconcile at, or
+            None for none.
+        election: The resolved election.
+        tables: The declared names to compile, or None for every table.
+
+    Returns:
+        One QuerySpec per compiled table, declaration order.
+    """
     compiled = _compile_tables(
         emit,
         config,
@@ -485,7 +588,8 @@ def build_query_specs(
         notice_sink,
         base_relations,
         fork_path,
-        resolved_election,
+        reconcile_at,
+        election,
         tables,
     )
     report_unrenderable_references(
@@ -501,6 +605,7 @@ def _compile_tables(
     notice_sink: "NoticeSink",
     base_relations: "Mapping[str, str] | None",
     fork_path: str,
+    reconcile_at: int | None,
     election: "Election",
     tables: "Collection[str] | None",
 ) -> "list[_CompiledTable]":
@@ -522,6 +627,8 @@ def _compile_tables(
         notice_sink: Receiver for plan notices.
         base_relations: Physical base-table name -> replacing relation, or None.
         fork_path: The sole branch.
+        reconcile_at: The tape's end SCD-2 closing versions reconcile at
+            (`build_grain_sql`), or None for none.
         election: The resolved election.
         tables: The declared names to compile, or None for every table.
 
@@ -550,6 +657,7 @@ def _compile_tables(
             fork_path,
             config,
             election=election,
+            reconcile_at=reconcile_at,
         )
         if resolution.matches_no_row:
             sql = matching_no_row_sql(sql)
@@ -636,7 +744,9 @@ def _compile_horizon(
     """The full-export compile over the truncated tape at one horizon.
 
     Opens the tape at `at_sim_time`, runs the full-export compile
-    (`_compile_tables`, no `base_relations`) over its sidecar view, and wraps
+    (`_compile_tables`, no `base_relations`, SCD-2 closing versions at
+    `tape.tape_end`: None below `slice_at`, so a window ending at or before
+    it carries none) over its sidecar view, and wraps
     each compiled query and each site's count with the tape's relations
     (`_wrap_horizon_sql`) — the query `build_query_specs(...,
     tape.base_relations, ...)` compiles, with the records presenters it
@@ -667,6 +777,7 @@ def _compile_horizon(
         notice_sink,
         None,
         require_single_branch(tape.sidecar),
+        tape.tape_end,
         election,
         tables,
     )

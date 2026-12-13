@@ -60,6 +60,7 @@ from fabulexa_forge.derivations.reference_resolution import (
     resolve_reference_path,
 )
 from fabulexa_forge.derivations.row_state_events import ROW_ORDINAL_COLUMN
+from fabulexa_forge.derivations.translated_order import least_key_relation_sql
 from fabulexa_forge.errors import ExportError
 from fabulexa_forge.exporters.base_relations import shadow_base_relations
 from fabulexa_forge.exporters.dimensional.populations import (
@@ -68,7 +69,7 @@ from fabulexa_forge.exporters.dimensional.populations import (
     fk_destination_population_sql,
 )
 from fabulexa_forge.exporters.edge_render import build_edge_render
-from fabulexa_forge.exporters.election import least_key_relation_sql, surface_type
+from fabulexa_forge.exporters.election import surface_type
 from fabulexa_forge.exporters.selection_spine import matching_no_row_sql
 from fabulexa_forge.exporters.slice_only import (
     is_slice_only,

@@ -804,6 +804,7 @@ def _build_records_arm_sql(
         ordered=True,
         with_row_ordinal=True,
         record_identity=(),
+        reconcile=None,
     )
 
     narrowed_sql = _narrow_fold_by_spine_sql(sidecar, fork_path, kind, source, fold_sql)

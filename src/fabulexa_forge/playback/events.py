@@ -9,9 +9,9 @@ order. `seq` continues the whole-tape numbering from a per-atom SQL count of
 the in-scope events before the lower bound, so no row outside the bounds
 reaches Python. `ts` renders through the shared anchor renderer.
 
-Layer-direction invariant: imports the reader, the derivations event folds,
-`fabulexa_forge.anchor`, `fabulexa_forge.playback.*`, and stdlib. Never
-imports exporters.* or config.
+Layer-direction invariant: imports the reader, the derivations event folds
+and branch guard, `fabulexa_forge.anchor`, `fabulexa_forge.playback.*`, and
+stdlib. Never imports exporters.* or config.
 """
 
 from __future__ import annotations
@@ -23,6 +23,7 @@ from operator import itemgetter
 from typing import TYPE_CHECKING, Callable, Final, Generator, Iterator, Literal, cast
 
 from fabulexa_forge.anchor import render_ts
+from fabulexa_forge.derivations.guard import branch_slice_at
 from fabulexa_forge.derivations.membership_events import (
     JOIN_INDEX_COLUMN,
     build_membership_events_sql,
@@ -36,6 +37,7 @@ from fabulexa_forge.derivations.row_state_events import (
     ROW_ORDINAL_COLUMN,
     ROW_STATE_EVENT_COLUMNS,
     TIE_ORDINAL_COLUMN,
+    TapeEndReconciliation,
     build_copy_ranked_row_state_events_sql,
     build_record_id_repeat_sql,
     build_row_state_events_sql,
@@ -111,7 +113,7 @@ _EventKey = tuple[int, int, int, "tuple[str, ...]", str]
 #: One merged-stream row, pre-built up to (not including) its final seq.
 _EventRow = tuple[
     _EventKey,
-    Literal["c", "u", "d", "join", "leave"],
+    Literal["c", "u", "d", "r", "join", "leave"],
     "RecordAtom | MembershipAtom",
     str,
     str | None,
@@ -128,7 +130,10 @@ class PlaybackEvent:
 
     seq: 1-based position in the canonical total order over the whole in-scope
         stream — a pure function of (tape, selection), entry-point-invariant.
-    op: 'c'/'u'/'d' for record events; 'join'/'leave' for membership events.
+    op: 'c'/'u'/'d' for record events; 'r' is a closing reconciliation at
+        slice_at (a whole-tape play reconciles every records row whose cells
+        disagree with its replayed state, deactivated included; design doc
+        § Mechanism 3); 'join'/'leave' for membership events.
     atom: the population the event belongs to.
     record_id: the changed record's natural id, or the membership owner's id;
         the event key.
@@ -147,7 +152,7 @@ class PlaybackEvent:
     """
 
     seq: int
-    op: Literal["c", "u", "d", "join", "leave"]
+    op: Literal["c", "u", "d", "r", "join", "leave"]
     atom: "RecordAtom | MembershipAtom"
     record_id: str
     presentation_id: str | None
@@ -181,7 +186,7 @@ def _build_record_after_image(
         row: The fold output row.
         col_names: Column names parallel to the row tuple
             (record_fold_row_column_names' order, over the full property set).
-        op: The event op ('c', 'u', or 'd').
+        op: The event op ('c', 'u', 'd', or 'r').
         identity: The resolved selection's published identity surfaces.
         selected_properties: The resolved selection's effective property set.
 
@@ -311,7 +316,7 @@ def _build_record_event_row(
     record_id = str(row[_IDX_RECORD_ID])
     event_sim_time = cast(int, row[_IDX_EVENT_SIM_TIME])
     event_class = cast(int, row[_IDX_EVENT_CLASS])
-    op = cast(Literal["c", "u", "d"], row[_IDX_OP])
+    op = cast(Literal["c", "u", "d", "r"], row[_IDX_OP])
     presentation_id: str | None = None
     if presentation_idx is not None:
         raw_pid = row[presentation_idx]
@@ -394,10 +399,15 @@ def _record_atom_read(
     event_class, record_id), then — when the kind repeats a record_id —
     copy_rank over the full property set and that identity, then row_ordinal
     (doc decisions 3, 24) — then tie_ordinal, so an instant's sub-events play
-    in tie order, each copy's contiguous.
+    in tie order, each copy's contiguous. Every fold it reads (the answer,
+    the copy-ranked and the count fold) passes
+    `TapeEndReconciliation(slice_at, live_rows_only=False)`, the sole
+    branch's `slice_at` read from the physical sidecar: the play closes with
+    an 'r' per records row, deactivated included, whose cells disagree with
+    `history` at the tape's end, counted in seq like any event.
 
     Args:
-        sidecar: The emit's sidecar.
+        sidecar: The emit's (physical) sidecar.
         fork_path: The sole branch's fork_path.
         resolved_record: One resolved RecordAtomSelection.
         anchor: The resolved effective anchor, or None for raw-ns ts.
@@ -416,6 +426,9 @@ def _record_atom_read(
         if resolved_record.has_presentation_id
         else None
     )
+    reconcile = TapeEndReconciliation(
+        branch_slice_at(sidecar, fork_path), live_rows_only=False
+    )
     return _AtomRead(
         count_fold=build_row_state_events_sql(
             sidecar,
@@ -426,6 +439,7 @@ def _record_atom_read(
             ordered=False,
             with_row_ordinal=False,
             record_identity=(),
+            reconcile=reconcile,
         ),
         fold=build_row_state_events_sql(
             sidecar,
@@ -436,6 +450,7 @@ def _record_atom_read(
             ordered=False,
             with_row_ordinal=False,
             record_identity=record_identity,
+            reconcile=reconcile,
         ),
         order_by=_RECORD_ORDER,
         copy_order=_CopyOrder(
@@ -447,6 +462,7 @@ def _record_atom_read(
                 full_properties,
                 change_scope=full_properties,
                 record_identity=record_identity,
+                reconcile=reconcile,
             ),
         ),
         instance_ids=resolved_record.record_ids,
@@ -681,7 +697,8 @@ def iter_playback_events(
        through Emit.query counts the atom's in-scope fold rows with
        event_sim_time < start_sim_time (instance axis applied). A record atom's count
        reads the fold built with properties=frozenset() and change_scope = the full
-       property set (no after-image; playback.md § Canonical total order); a
+       property set (no after-image; playback.md § Canonical total order) and
+       the answer's tape's-end reconciliation, so it counts the same 'r'; a
        membership atom's count reads its fold as the answer builds it. N is their
        sum. Every count runs before any batch cursor opens.
     2. Per record atom: the one-row repeat check through Emit.query

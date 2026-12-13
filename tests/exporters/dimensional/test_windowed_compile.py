@@ -276,11 +276,19 @@ def test_every_window_delivers_the_pre_change_rows(emit: Emit) -> None:
 def test_fixture_reaches_the_materialized_binding(emit: Emit) -> None:
     """`fact_patient_care` reads the patient presenter at several sites, so
     the identity test covers the materialized binding, not only the inlined
-    one (the type-2 `dim_patient`)."""
+    one (the history fact `fact_status_event`, one read of each presenter).
+
+    The type-2 `dim_patient` takes the materialized binding too: its static
+    columns join the records rows numbered by the fold spine
+    (`build_records_row_ordinal_sql`, four reads of `records__patient`)
+    where they joined the one-read reader relation before closing versions
+    (Decision 23)."""
     window = _windows(emit)[1]
     by_name = {spec.table_name: spec.sql for spec in _windowed_specs(emit, window)}
     assert '"records__patient" AS MATERIALIZED (' in by_name["fact_patient_care"]
-    assert "AS MATERIALIZED" not in by_name["dim_patient"]
+    assert '"records__patient" AS MATERIALIZED (' in by_name["dim_patient"]
+    assert '"records__patient" AS (' in by_name["fact_status_event"]
+    assert "AS MATERIALIZED" not in by_name["fact_status_event"]
 
 
 def test_every_window_keeps_the_pre_change_write_metadata(emit: Emit) -> None:
