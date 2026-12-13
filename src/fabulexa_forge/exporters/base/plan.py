@@ -150,6 +150,18 @@ class ReferenceKey:
     declared `presentation_id` type); `VARCHAR` when the types differ (a
     record_index row digit-rendered) or there is no target."""
 
+    @property
+    def value_surfaces(self) -> "dict[str, KeySurface]":
+        """Each target kind's surface for the `prop__<p>` value column: its
+        elected surface."""
+        return dict(self.per_kind_surfaces)
+
+    @property
+    def key_surfaces(self) -> "dict[str, KeySurface]":
+        """Each target kind's surface for the `<p>_key` column: `record_index`
+        for every target, whatever the election."""
+        return dict.fromkeys(self.target_kinds, "record_index")
+
 
 @dataclass(frozen=True)
 class BaseTableSpec:
@@ -206,9 +218,11 @@ class BaseTableSpec:
     state-at columns, `origin`, `origin_number` and each `ref_kind__<p>`
     (`build_carried_provenance` over `_state_at_identities` +
     `column_renames`) — projection, rename, and cast-back all carry. The
-    re-derived edge keys (`record_index` / `ref_index__<p>`, renamed
-    `<kind>_key` / `<p>_key`) get no entry: they are computed, not carried,
-    at any horizon. Defaults to empty so a direct test construction
+    keys (`record_index` / `ref_index__<p>`, renamed `<kind>_key` /
+    `<p>_key`) get no entry: the self key reads the row's own cell and an
+    edge key is rendered by the shared edge render (its cell at the tape's
+    end, the translated order at a horizon), so neither is a carried
+    column. Defaults to empty so a direct test construction
     bypassing the builder needs no change; `_resolve_specs` always stamps
     it."""
     author_descriptions: "Mapping[str, str]" = field(default_factory=dict)

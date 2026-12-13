@@ -11,15 +11,24 @@ Never imports exporters.*, derivations.*, or config.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Mapping
+from typing import TYPE_CHECKING, Literal, Mapping
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
-    from fabulexa_forge.reader.sidecar import ColumnSpec, Sidecar
+    from fabulexa_forge.reader.sidecar import ColumnSpec, OrphanKey, Sidecar
 
-from fabulexa_forge._sql import _sql_literal, render_predicate_condition
+from fabulexa_forge._sql import (
+    _sql_literal,
+    quote_identifier,
+    render_predicate_condition,
+)
 from fabulexa_forge.reader.errors import TableNotFoundError
+from fabulexa_forge.reader.records_columns import (
+    RECORDS_TABLE_PREFIX,
+    cast_to_declared_type,
+    presentation_id_type,
+)
 
 # The six fixed history columns, in the order the history table always carries.
 _HISTORY_FIXED_COLS: tuple[str, ...] = (
@@ -224,3 +233,93 @@ def build_membership_relation_sql(
 
     where = " AND ".join(conditions)
     return f'SELECT {col_list} FROM "{table_name}" WHERE {where}'
+
+
+def build_orphan_key_relation_sql(
+    sidecar: "Sidecar",
+    kind: str,
+    surface: "Literal['record_index', 'presentation_id']",
+) -> str | None:
+    """The orphan keys a bundle's corrupt runs recorded for one kind, as a relation.
+
+    One row per `(kind, record_id)` of `sidecar.orphan_keys` whose key in
+    `surface` is known: every orphan key under `record_index`; under
+    `presentation_id` only keys that carry one. Columns `(record_id,
+    <surface>)`: `record_id` VARCHAR; `record_index` BIGINT; `presentation_id`
+    in the kind's declared type, each value rendered as a literal (a JSON
+    integer as digits, a string single-quoted) and cast through
+    `cast_to_declared_type(..., try_cast=False)`. A VALUES relation: it reads
+    no table, so it binds the same inside a truncation shadow.
+
+    Args:
+        sidecar: The open emit's sidecar.
+        kind: A records kind.
+        surface: The key surface to project.
+
+    Returns:
+        The SELECT, or None when the kind has no such orphan key (the caller
+        composes no join).
+
+    Raises:
+        SidecarStructureError: The marker is malformed or conflicting
+            (propagated from `Sidecar.orphan_keys`), or the kind's
+            `presentation_id` type fails `is_declared_type_name`.
+    """
+    keys = sorted(
+        (key for (key_kind, _), key in sidecar.orphan_keys.items() if key_kind == kind),
+        key=lambda key: key.record_id,
+    )
+    if surface == "record_index":
+        rows = [
+            f"({_sql_literal(key.record_id)}, CAST({key.record_index} AS BIGINT))"
+            for key in keys
+        ]
+    else:
+        rows = [
+            f"({_sql_literal(key.record_id)}, {literal})"
+            for key, literal in _presentation_key_literals(sidecar, kind, keys)
+        ]
+    if not rows:
+        return None
+    columns = f"{quote_identifier('record_id')}, {quote_identifier(surface)}"
+    return f"SELECT {columns} FROM (VALUES {', '.join(rows)}) AS orphan_keys({columns})"
+
+
+def _presentation_key_literals(
+    sidecar: "Sidecar", kind: str, keys: "Sequence[OrphanKey]"
+) -> list[tuple["OrphanKey", str]]:
+    """Each orphan key carrying a presentation key, paired with that key as a
+    literal cast to the kind's `presentation_id` type.
+
+    Args:
+        sidecar: The open emit's sidecar.
+        kind: The keys' records kind; the marker's parse guarantees its records
+            table carries a `presentation_id` column when any key has one.
+        keys: The kind's orphan keys.
+
+    Returns:
+        `(key, CAST(<literal> AS <type>))` per key with a presentation key, in
+        `keys` order: an int renders as digits, a str single-quoted.
+
+    Raises:
+        SidecarStructureError: The kind's `presentation_id` type fails
+            `is_declared_type_name`.
+    """
+    presented = [key for key in keys if key.presentation_id is not None]
+    if not presented:
+        return []
+    sql_type = presentation_id_type(sidecar.table(RECORDS_TABLE_PREFIX + kind))
+    assert sql_type is not None, "the orphan-key parse admits no key without a type"
+    return [
+        (
+            key,
+            cast_to_declared_type(
+                str(key.presentation_id)
+                if isinstance(key.presentation_id, int)
+                else _sql_literal(str(key.presentation_id)),
+                sql_type,
+                try_cast=False,
+            ),
+        )
+        for key in presented
+    ]

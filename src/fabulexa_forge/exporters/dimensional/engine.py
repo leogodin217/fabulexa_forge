@@ -14,7 +14,9 @@ threads it to `resolve_table` and `build_grain_sql`. Immediately after
 composing each table's SQL, guards every FK column whose resolved surface is
 non-`record_id` (§ `_guard_fk_columns`), recomputing the same resolved
 surface `resolve_table` already gated (`resolve_fk_surface` is pure, so the
-two computations cannot disagree), before any writer runs.
+two computations cannot disagree), before any writer runs. After each compile
+it counts every fk column's `reference-unrenderable` rows (§
+`_unrenderable_fk_sites`, the same recompute posture) and reports them.
 
 Each table compiles from its resolution (`validation.resolve_table`): on a
 bundle `corrupt` marked, the resolved declaration without the columns the
@@ -26,7 +28,7 @@ the resolution, never the configured declaration.
 
 from __future__ import annotations
 
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from functools import partial
 from typing import TYPE_CHECKING, Literal
 
@@ -62,8 +64,14 @@ from fabulexa_forge.exporters.date_dimension import (
     check_date_refs_in_range,
     compile_date_dimension_spec,
 )
-from fabulexa_forge.exporters.dimensional.fk import check_fk_target_is_dim
-from fabulexa_forge.exporters.dimensional.grains import build_grain_sql
+from fabulexa_forge.exporters.dimensional.fk import (
+    build_fk_expr,
+    check_fk_target_is_dim,
+)
+from fabulexa_forge.exporters.dimensional.grains import (
+    build_grain_count_sql,
+    build_grain_sql,
+)
 from fabulexa_forge.exporters.dimensional.populations import (
     dim_identity_relation_at_end_sql,
     resolve_fk_surface,
@@ -75,6 +83,10 @@ from fabulexa_forge.exporters.dimensional.validation import (
 from fabulexa_forge.exporters.dimensional.windowing import (
     resolve_upsert_delivery,
     window_delivery_class,
+)
+from fabulexa_forge.exporters.edge_render import (
+    UnrenderableSite,
+    report_unrenderable_references,
 )
 from fabulexa_forge.exporters.election import (
     check_elected_key_unique,
@@ -100,6 +112,7 @@ def _guard_fk_columns(
     table_decl: "TableDecl",
     config: DimensionalConfig,
     election: "Election",
+    notice_sink: "NoticeSink",
 ) -> None:
     """Guard every non-`record_id` fk column's composed relation on one table.
 
@@ -107,7 +120,9 @@ def _guard_fk_columns(
     this table (`resolve_fk_surface` is pure, so the two computations agree
     by construction — sprint contracts § 5's recompute-not-thread posture)
     and guards the destination kind's identity relation — the relation the
-    FK render joins, which is also the destination dim's own key relation.
+    FK render joins (through `least_key_relation_sql`), which is also the
+    destination dim's own key relation. On a marked bundle a broken relation
+    is an `elected-key-duplicate` notice.
 
     Args:
         emit: The open emit.
@@ -116,10 +131,11 @@ def _guard_fk_columns(
         table_decl: The output table declaration whose fk columns to guard.
         config: The dimensional config.
         election: The resolved election.
+        notice_sink: Receiver for the `elected-key-duplicate` notices.
 
     Raises:
         ElectedKeyDuplicate: A guarded fk relation is not a bijection on
-            record_id.
+            record_id, and the bundle is unmarked.
     """
     for col_decl in table_decl.columns:
         if col_decl.fk is None:
@@ -137,9 +153,99 @@ def _guard_fk_columns(
         check_elected_key_unique(
             emit,
             relation_sql,
+            target_kind,
             resolved_surface,
             f"{table_decl.name}.{col_decl.name}",
+            notice_sink,
         )
+
+
+def _unrenderable_fk_sites(
+    resolution: TableResolution,
+    sidecar: "Sidecar",
+    anchor: "EffectiveAnchor | None",
+    fork_path: str,
+    config: DimensionalConfig,
+    election: "Election",
+) -> tuple[UnrenderableSite, ...]:
+    """One `reference-unrenderable` site per fk column that can render step 5.
+
+    Recomputes each fk column's render (`build_fk_expr` is pure, so its
+    predicate binds the compiled table's joins by alias) and counts the
+    table's output rows on which its `unrenderable` predicate holds
+    (`build_grain_count_sql`). A predicate that is the literal `FALSE` (a
+    `record_id` surface, a records-row hop's `record_index` cell) gives no
+    site; a table narrowed to no row, and a type-2 table (no fk column),
+    give none.
+
+    Args:
+        resolution: The table's resolution (its resolved declaration).
+        sidecar: The compile's sidecar.
+        anchor: The resolved EffectiveAnchor, or None.
+        fork_path: The sole branch.
+        config: The dimensional config.
+        election: The resolved election.
+
+    Returns:
+        The sites, column order, each `count_sql` unwrapped.
+    """
+    table_decl = resolution.table_decl
+    if resolution.matches_no_row or table_decl.scd == "type2":
+        return ()
+    sites: list[UnrenderableSite] = []
+    for col_decl in table_decl.columns:
+        if col_decl.fk is None:
+            continue
+        destination = check_fk_target_is_dim(col_decl, table_decl, config)
+        target_kind = destination.source.kind
+        surface = resolve_fk_surface(election, target_kind, col_decl.fk.target_key)
+        render = build_fk_expr(
+            col_decl=col_decl,
+            table_decl=table_decl,
+            source_grain=table_decl.source.grain,
+            anchor_kind=table_decl.source.kind,
+            destination=destination,
+            sidecar=sidecar,
+            resolved_surface=surface,
+        )
+        if render.unrenderable == "FALSE":
+            continue
+        sites.append(
+            UnrenderableSite(
+                table=table_decl.name,
+                column=col_decl.name,
+                surfaces={target_kind: surface},
+                target_kinds=(target_kind,),
+                column_type=render.column_type,
+                count_sql=build_grain_count_sql(
+                    table_decl,
+                    resolution.source_table_name,
+                    sidecar,
+                    anchor,
+                    fork_path,
+                    config,
+                    election,
+                    render.unrenderable,
+                ),
+            )
+        )
+    return tuple(sites)
+
+
+@dataclass(frozen=True)
+class _CompiledTable:
+    """One table's full-export compile.
+
+    Attributes:
+        resolution: The table's resolution.
+        spec: Its QuerySpec.
+        sites: Its fk columns' `reference-unrenderable` sites, each
+            `count_sql` wrapped as `spec.sql` is.
+    """
+
+    resolution: TableResolution
+    spec: QuerySpec
+    sites: tuple[UnrenderableSite, ...]
 
 
 def _table_author_descriptions(table_decl: "TableDecl") -> "Mapping[str, str]":
@@ -294,7 +400,12 @@ def build_query_specs(
     `ExportConfig.keys`-holding callers, or the all-default election when
     `election=None`), threads it to `resolve_table` and `build_grain_sql`
     for every table, then guards every non-`record_id` fk relation
-    (§ `_guard_fk_columns`) before returning.
+    (§ `_guard_fk_columns`) before returning. After the compile (the
+    one-shot or a tier-2 ask's, or a window's end horizon) it delivers one
+    `reference-unrenderable` notice per fk column whose rows render NULL by
+    step 5 of the translated-site order (`report_unrenderable_references`
+    over `_unrenderable_fk_sites`; sprint decision 16: each compile counts
+    its own rows).
 
     Args:
         emit: The open emit (trunk-only; sole branch).
@@ -340,7 +451,8 @@ def build_query_specs(
             refusal exists.
         ValueError: window is set and base_relations is not None.
         ElectedKeyDuplicate: A corrupted elected key fails the uniqueness
-            guard on some fk relation.
+            guard on some fk relation of an unmarked bundle.
+        SidecarStructureError: The marker's orphan keys are malformed.
         ElectionPresentationUndeclared: An fk column resolves
             presentation_id on a destination kind with no presentation_keys
             claim.
@@ -366,19 +478,20 @@ def build_query_specs(
             emit, config, anchor, window, notice_sink, resolved_election, tables
         )
 
-    return [
-        spec
-        for _, spec in _compile_tables(
-            emit,
-            config,
-            anchor,
-            notice_sink,
-            base_relations,
-            fork_path,
-            resolved_election,
-            tables,
-        )
-    ]
+    compiled = _compile_tables(
+        emit,
+        config,
+        anchor,
+        notice_sink,
+        base_relations,
+        fork_path,
+        resolved_election,
+        tables,
+    )
+    report_unrenderable_references(
+        emit, [site for table in compiled for site in table.sites], notice_sink
+    )
+    return [table.spec for table in compiled]
 
 
 def _compile_tables(
@@ -390,15 +503,17 @@ def _compile_tables(
     fork_path: str,
     election: "Election",
     tables: "Collection[str] | None",
-) -> "list[tuple[TableResolution, QuerySpec]]":
-    """The full-export compile: each selected table's resolution and its spec.
+) -> "list[_CompiledTable]":
+    """The full-export compile: each selected table's resolution, spec and sites.
 
     Per selected declaration, in declaration order: `resolve_table` (every
     business rule; on a marked bundle the absent-column notices); an omitted
     table compiles to nothing; any other compiles its resolved declaration
     (`build_grain_sql`), narrowed by `matching_no_row_sql` when its predicate
     names an absent column, wrapped by `base_relations`, its fk relations
-    guarded, and its spec stamped from the resolved declaration.
+    guarded, its spec stamped from the resolved declaration, and its fk
+    columns' `reference-unrenderable` sites (`_unrenderable_fk_sites`)
+    wrapped by `base_relations` too. The caller reports the sites.
 
     Args:
         emit: The open emit.
@@ -411,10 +526,10 @@ def _compile_tables(
         tables: The declared names to compile, or None for every table.
 
     Returns:
-        (resolution, spec) per compiled table, declaration order.
+        One _CompiledTable per compiled table, declaration order.
     """
     sidecar = emit.sidecar
-    compiled: list[tuple[TableResolution, QuerySpec]] = []
+    compiled: list[_CompiledTable] = []
     for configured in _selected_table_decls(config, tables):
         resolution = resolve_table(
             configured,
@@ -439,7 +554,9 @@ def _compile_tables(
         if resolution.matches_no_row:
             sql = matching_no_row_sql(sql)
         sql = apply_base_relations(sql, base_relations)
-        _guard_fk_columns(emit, sidecar, fork_path, table_decl, config, election)
+        _guard_fk_columns(
+            emit, sidecar, fork_path, table_decl, config, election, notice_sink
+        )
         spec = QuerySpec(
             table_name=table_decl.name,
             sql=sql,
@@ -450,7 +567,15 @@ def _compile_tables(
             references=_table_references(table_decl, config),
             window_bounds=_table_window_bounds(table_decl),
         )
-        compiled.append((resolution, spec))
+        sites = tuple(
+            replace(
+                site, count_sql=apply_base_relations(site.count_sql, base_relations)
+            )
+            for site in _unrenderable_fk_sites(
+                resolution, sidecar, anchor, fork_path, config, election
+            )
+        )
+        compiled.append(_CompiledTable(resolution, spec, sites))
     return compiled
 
 
@@ -507,14 +632,15 @@ def _compile_horizon(
     notice_sink: "NoticeSink",
     election: "Election",
     tables: "Collection[str] | None",
-) -> "list[tuple[TableResolution, QuerySpec]]":
+) -> "list[_CompiledTable]":
     """The full-export compile over the truncated tape at one horizon.
 
     Opens the tape at `at_sim_time`, runs the full-export compile
     (`_compile_tables`, no `base_relations`) over its sidecar view, and wraps
-    each compiled query with the tape's relations (`_wrap_horizon_sql`) — the
-    query `build_query_specs(..., tape.base_relations, ...)` compiles, with
-    the records presenters it reads more than once bound materialized.
+    each compiled query and each site's count with the tape's relations
+    (`_wrap_horizon_sql`) — the query `build_query_specs(...,
+    tape.base_relations, ...)` compiles, with the records presenters it
+    reads more than once bound materialized.
 
     Args:
         emit: The open physical emit.
@@ -526,7 +652,8 @@ def _compile_horizon(
         tables: The declared names to compile, or None for every table.
 
     Returns:
-        (resolution, wrapped spec) per compiled table, declaration order.
+        One _CompiledTable per compiled table, declaration order, its spec
+        and sites wrapped.
     """
     sidecar = emit.sidecar
     tape = open_truncated_tape(sidecar, require_single_branch(sidecar), at_sim_time)
@@ -543,14 +670,18 @@ def _compile_horizon(
         election,
         tables,
     )
+    wrap = partial(
+        _wrap_horizon_sql, base_relations=tape.base_relations, presenters=presenters
+    )
     return [
-        (
-            resolution,
-            replace(
-                spec, sql=_wrap_horizon_sql(spec.sql, tape.base_relations, presenters)
+        _CompiledTable(
+            table.resolution,
+            replace(table.spec, sql=wrap(table.spec.sql)),
+            tuple(
+                replace(site, count_sql=wrap(site.count_sql)) for site in table.sites
             ),
         )
-        for resolution, spec in compiled
+        for table in compiled
     ]
 
 
@@ -571,7 +702,9 @@ def _build_windowed_query_specs(
     `_compile_horizon` (the full-export compile over the truncated tape,
     each query wrapped by `_wrap_horizon_sql`), and classifies the tables it
     compiled (`window_delivery_class` over each resolved declaration, so a
-    marked bundle's omitted columns and tables are absent from the delta too);
+    marked bundle's omitted columns and tables are absent from the delta too)
+    after reporting its `reference-unrenderable` sites to `notice_sink` (the
+    start horizon's are never counted);
     opens the start horizon (`window.start_ns - 1`) only when some compiled
     table's class is 'upsert' or 'append'. Pairs start specs with the end's by
     table name. No static rule runs here: `check_key_columns_stable` and
@@ -617,9 +750,12 @@ def _build_windowed_query_specs(
         election,
         tables,
     )
+    report_unrenderable_references(
+        emit, [site for table in end_compiled for site in table.sites], notice_sink
+    )
     classes = [
-        window_delivery_class(resolution.table_decl, config, sidecar)
-        for resolution, _ in end_compiled
+        window_delivery_class(table.resolution.table_decl, config, sidecar)
+        for table in end_compiled
     ]
     delta_bearing = any(delivery in ("upsert", "append") for delivery in classes)
 
@@ -627,8 +763,8 @@ def _build_windowed_query_specs(
     if delta_bearing:
         start_notices: list[Notice] = []
         start_specs = {
-            spec.table_name: spec
-            for _, spec in _compile_horizon(
+            table.spec.table_name: table.spec
+            for table in _compile_horizon(
                 emit,
                 config,
                 anchor,
@@ -643,8 +779,9 @@ def _build_windowed_query_specs(
         )
 
     specs: list[QuerySpec] = []
-    for (resolution, end_spec), delivery in zip(end_compiled, classes, strict=True):
-        table_decl = resolution.table_decl
+    for end_table, delivery in zip(end_compiled, classes, strict=True):
+        table_decl = end_table.resolution.table_decl
+        end_spec = end_table.spec
         if delivery == "upsert":
             delivery = resolve_upsert_delivery(
                 emit, table_decl, end_spec.sql, window, notice_sink

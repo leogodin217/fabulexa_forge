@@ -13,7 +13,9 @@ search that must find exactly one path.
 
   - build_reference_path_sql — fan-out-free: one resolved value per anchor
     records row (keyed by the row ordinal) or per anchor record_id; every hop
-    target is read one row per record_id, the least of disagreeing copies.
+    target is read one row per record_id, the least of disagreeing copies; a
+    record_id terminal also carries its `ref_index__` cell and whether its
+    target exists (`build_record_ids_sql`).
   - build_membership_edge_sql — one row per membership row key (owner,
     join_index); an owner's several keys are the author's to narrow via the
     where predicate.
@@ -44,7 +46,11 @@ from fabulexa_forge.derivations.row_state_events import (
 )
 from fabulexa_forge.errors import ExportError
 from fabulexa_forge.reader.errors import TableNotFoundError
-from fabulexa_forge.reader.records_columns import PROP_PREFIX, RECORDS_TABLE_PREFIX
+from fabulexa_forge.reader.records_columns import (
+    PROP_PREFIX,
+    RECORDS_TABLE_PREFIX,
+    ref_index_sibling,
+)
 
 #: The two fixed columns every reference-path derivation SELECT produces.
 REFERENCE_RESOLUTION_COLUMNS: tuple[str, ...] = ("record_id", "resolved")
@@ -489,6 +495,23 @@ def _least_copy_sql(fork_path: str, kind: str, columns: "Sequence[str]") -> str:
     )
 
 
+def build_record_ids_sql(fork_path: str, kind: str) -> str:
+    """The distinct record_ids `kind`'s records table holds on the branch.
+
+    Reads `records__<kind>` by its unqualified name, so under a truncation
+    shadow it is the kind's records at the shadow's end: the relation a
+    caller tests "is the id a record of the kind" against.
+
+    Args:
+        fork_path: The sole branch.
+        kind: The records kind.
+
+    Returns:
+        A SELECT of (record_id). No ORDER BY.
+    """
+    return _least_copy_sql(fork_path, kind, ())
+
+
 def _hop_cells(hop: ReferenceHop) -> list[str]:
     """The cells a hop reads off the row that holds its reference column: the
     any-kind kind cell, then the id cell."""
@@ -528,8 +551,15 @@ def build_reference_path_sql(
     id the last reference column names on the row that holds it, whether or
     not a target row exists (NULL when an any-kind cell names another kind,
     or a hop before the last finds no row); the last hop's target is then not
-    read. A zero-hop path projects the anchor row's own terminal (per row, or
-    least per record_id). On a bundle with no repeated record_id the relation
+    read. Beside it, `resolved_index` is the `ref_index__` cell beside the
+    last reference column on the same row (the anchor row for a one-hop
+    path, each copy its own under `per_anchor_row`; the least over a hop
+    target's disagreeing copies otherwise), NULL with `resolved`; and
+    `resolved_exists` whether the last hop's target kind holds a row for
+    `resolved` (FALSE when `resolved` is NULL), read from the kind's records
+    by unqualified name, so under a truncation shadow at the shadow's end. A
+    zero-hop path projects the anchor row's own terminal (per row, or least
+    per record_id). On a bundle with no repeated record_id the relation
     equals one row per anchor record, each hop a LEFT JOIN on record_id.
 
     Args:
@@ -543,9 +573,11 @@ def build_reference_path_sql(
             `record_id`).
 
     Returns:
-        A SELECT of (record_id[, row_ordinal], resolved); `row_ordinal` only
-        under `per_anchor_row`. No ORDER BY: a join relation, consumed through
-        a LEFT JOIN, never read ordered.
+        A SELECT of (record_id[, row_ordinal], resolved[, resolved_index,
+        resolved_exists]); `row_ordinal` only under `per_anchor_row`, the
+        last two only for a 'record_id' terminal with at least one hop. No
+        ORDER BY: a join relation, consumed through a LEFT JOIN, never read
+        ordered.
 
     Raises:
         ExportError: `terminal_projection` is neither 'record_id' nor
@@ -561,9 +593,13 @@ def build_reference_path_sql(
     # The hops whose target row is read: a record_id terminal is the last
     # reference cell itself, so the last hop's target is not joined.
     joined = hops[:-1] if by_record_id else hops
-    # The cells each read row supplies: the next hop's, or the terminal.
+    # The cells each read row supplies: the next hop's, or the terminal; the
+    # row holding a record_id terminal's reference also supplies its index.
     reads = [_hop_cells(hop) for hop in hops]
     reads.append([] if by_record_id else [terminal_projection])
+    last_index = ref_index_sibling(hops[-1].column.name) if hops else None
+    if by_record_id and last_index is not None:
+        reads[-2].append(last_index)
 
     anchor = "_rp_anchor"
     if per_anchor_row:
@@ -586,19 +622,63 @@ def build_reference_path_sql(
         prev_alias = hop_alias
 
     if not hops:
-        resolved = f'"{anchor}"."{terminal_projection}"'
+        columns = f'"{anchor}"."{terminal_projection}" AS "resolved"'
     elif by_record_id:
-        resolved = f'"{prev_alias}"."{hops[-1].column.name}"'
-        kind_condition = _kind_condition(hops[-1], prev_alias)
-        if kind_condition is not None:
-            resolved = f"CASE WHEN {kind_condition} THEN {resolved} END"
+        assert last_index is not None
+        columns = _record_id_terminal_columns(
+            fork_path, hops[-1], prev_alias, last_index, join_parts
+        )
     else:
-        resolved = f'"{prev_alias}"."{terminal_projection}"'
+        columns = f'"{prev_alias}"."{terminal_projection}" AS "resolved"'
 
     joins = "".join(f" {part}" for part in join_parts)
+    return f'SELECT {keys}, {columns} FROM ({anchor_sql}) AS "{anchor}"{joins}'
+
+
+#: The alias of the last hop's target-kind record_ids, `resolved_exists`'s join.
+_EXISTS_ALIAS = "_rp_exists"
+
+
+def _record_id_terminal_columns(
+    fork_path: str,
+    last_hop: ReferenceHop,
+    holder_alias: str,
+    index_column: str,
+    join_parts: list[str],
+) -> str:
+    """The `resolved`, `resolved_index`, `resolved_exists` select list of a
+    record_id terminal with at least one hop.
+
+    `resolved` and `resolved_index` are the last reference column's id and
+    `ref_index__` cells on the row that holds it (`holder_alias`), both NULL
+    when an any-kind kind cell names another kind. `resolved_exists` LEFT
+    JOINs the last hop's target kind's record_ids (`build_record_ids_sql`,
+    appended to `join_parts`) on `resolved`: FALSE for a NULL `resolved`.
+
+    Args:
+        fork_path: The sole branch.
+        last_hop: The path's last hop.
+        holder_alias: The alias of the row holding the last reference column.
+        index_column: The last reference column's `ref_index__` sibling.
+        join_parts: The path's LEFT JOIN clauses; the existence join is
+            appended.
+
+    Returns:
+        The three aliased select-list expressions, comma-joined.
+    """
+    resolved = f'"{holder_alias}"."{last_hop.column.name}"'
+    resolved_index = f'"{holder_alias}"."{index_column}"'
+    kind_condition = _kind_condition(last_hop, holder_alias)
+    if kind_condition is not None:
+        resolved = f"CASE WHEN {kind_condition} THEN {resolved} END"
+        resolved_index = f"CASE WHEN {kind_condition} THEN {resolved_index} END"
+    join_parts.append(
+        f"LEFT JOIN ({build_record_ids_sql(fork_path, last_hop.target_kind)})"
+        f' AS "{_EXISTS_ALIAS}" ON "{_EXISTS_ALIAS}"."record_id" = {resolved}'
+    )
     return (
-        f'SELECT {keys}, {resolved} AS "resolved"'
-        f' FROM ({anchor_sql}) AS "{anchor}"{joins}'
+        f'{resolved} AS "resolved", {resolved_index} AS "resolved_index",'
+        f' "{_EXISTS_ALIAS}"."record_id" IS NOT NULL AS "resolved_exists"'
     )
 
 

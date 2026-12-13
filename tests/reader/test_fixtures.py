@@ -8,12 +8,15 @@ reader's descriptors member by member (claim 14).
 from __future__ import annotations
 
 import json
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
 import pytest
 from _support.conformant import assert_conformant
 from _support.sidecar_builder import UNSUPPORTED_VERSION_SENTINEL, Defect, write_emit
-from _support.spanning import write_spanning_presentation
+from _support.spanning import (
+    write_spanning_presentation,
+    write_spanning_presentation_typed,
+)
 
 from fabulexa_forge import SUPPORTED_BASE_FORMAT_VERSION
 from fabulexa_forge.reader import UnsupportedBaseFormatVersionError, open_emit
@@ -253,6 +256,33 @@ class TestSpanningPresentation:
         assert presentation_keys is not None
         assert presentation_keys.kinds() == ("courier", "customer")
         assert types == {"courier": "VARCHAR", "customer": "BIGINT"}
+
+
+class TestSpanningPresentationTyped:
+    """The typed presentation variant conforms and declares `customer` alone,
+    with the requested type."""
+
+    @pytest.mark.parametrize("customer_type", ["UBIGINT", "UUID"])
+    def test_passes_every_check_and_declares_customer_alone(
+        self, tmp_path: Path, customer_type: Literal["UBIGINT", "UUID"]
+    ) -> None:
+        """The variant passes C1-C20; its presentation_keys block declares
+        `customer` only, whose presentation_id column carries `customer_type`
+        and is the only one."""
+        write_spanning_presentation_typed(tmp_path, customer_type)
+
+        assert_conformant(tmp_path)
+        with open_emit(tmp_path) as emit:
+            presentation_keys = emit.sidecar.presentation_keys()
+            types = {
+                spec.record_kind: col.type
+                for spec in emit.sidecar.tables()
+                for col in spec.columns
+                if col.name == "presentation_id"
+            }
+        assert presentation_keys is not None
+        assert presentation_keys.kinds() == ("customer",)
+        assert types == {"customer": customer_type}
 
 
 class TestVersionGate:

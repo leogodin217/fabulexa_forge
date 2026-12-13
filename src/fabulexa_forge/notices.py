@@ -35,6 +35,7 @@ __all__ = [
     "ENTRY_DROPPED",
     "MATCHES_NO_ROW",
     "OMITTED_FROM_OUTPUT",
+    "REFERENCE_UNRENDERABLE",
     "WINDOW_KEY_DUPLICATE",
     "BundleTableSites",
     "Notice",
@@ -51,6 +52,11 @@ WINDOW_KEY_DUPLICATE: Final = "window-key-duplicate"
 """The notice code for a drip window of a marked bundle whose state repeats an
 'upsert' table's key: the window delivers the table as a snapshot (doc
 Decision 20)."""
+
+REFERENCE_UNRENDERABLE: Final = "reference-unrenderable"
+"""The notice code for an output reference column rendering NULL because no
+key is knowable for an unresolved id and the column's type cannot hold the id
+(doc § Mechanism 1, The `reference-unrenderable` notice)."""
 
 OMITTED_FROM_OUTPUT: Final = "omitted from the output"
 """The result phrasing of an output column list's absent column."""

@@ -34,7 +34,7 @@ from fabulexa_forge.derivations.properties import (
     selected_property_columns,
 )
 from fabulexa_forge.derivations.row_state_events import resolve_record_identity
-from fabulexa_forge.reader.records_columns import PROP_PREFIX
+from fabulexa_forge.reader.records_columns import PROP_PREFIX, REF_INDEX_PREFIX
 
 #: The fixed canonical prefix columns for state-at reconstruction. presentation_id
 #: (when the kind carries it) and prop__<p> columns follow this prefix, per
@@ -113,6 +113,8 @@ def _build_prop_select_and_joins(
     properties: frozenset[str],
     tracked_set: set[str],
     horizon_ns: int | None,
+    *,
+    index_cells: bool,
 ) -> tuple[list[str], list[str]]:
     """Build the property SELECT expressions and their supporting JOINs.
 
@@ -121,7 +123,8 @@ def _build_prop_select_and_joins(
     property's as-of JOIN (bounded by horizon_ns when given, unbounded at the
     tape's end when None) and each selected property's fold columns
     (fold_property_exprs: prop__<p>, plus ref_kind__<p> after an any-kind
-    reference).
+    reference), then, under `index_cells`, a reference property's
+    `ref_index__<p>` cell verbatim from the row's own records row.
 
     Args:
         fork_path: The sole branch fork_path.
@@ -131,6 +134,8 @@ def _build_prop_select_and_joins(
         tracked_set: The subset of properties that are history-tracked.
         horizon_ns: The exclusive reconstruction horizon, or None for the tape's
             end.
+        index_cells: Whether each selected reference property's
+            `ref_index__<p>` cell follows its fold columns.
 
     Returns:
         A 2-tuple (select_parts, joins): the property SELECT expressions in
@@ -150,6 +155,10 @@ def _build_prop_select_and_joins(
             f'{expr} AS "{name}"'
             for expr, name in fold_property_exprs(col, tracked_value_expr)
         )
+        if index_cells and (
+            col.references is not None or col.references_kind_column is not None
+        ):
+            select_parts.append(f'"_rec"."{REF_INDEX_PREFIX}{prop}"')
     return select_parts, joins
 
 
@@ -249,7 +258,7 @@ def build_state_at_sql(
     select_parts.extend(f'"_rec"."{name}"' for name in identity_columns)
 
     prop_select_parts, joins = _build_prop_select_and_joins(
-        fork_path, kind, cols, properties, tracked_set, horizon_ns
+        fork_path, kind, cols, properties, tracked_set, horizon_ns, index_cells=False
     )
     select_parts.extend(prop_select_parts)
 
@@ -273,6 +282,9 @@ def build_state_at_end_sql(
     fork_path: str,
     kind: str,
     properties: frozenset[str],
+    *,
+    record_identity: tuple[str, ...],
+    index_cells: bool,
 ) -> str:
     """Build the canonical end-of-tape state SELECT for one kind.
 
@@ -289,24 +301,43 @@ def build_state_at_end_sql(
     horizon_ns strictly beyond every history and lifecycle instant of the composed
     relations. Total over structurally-conformant input.
 
+    Two opt-in projections of the row's own records cells: `record_identity`
+    (the same allowed subset and placement as build_state_at_sql's:
+    `record_index`, `origin`, `origin_number`, after `presentation_id`) and
+    `index_cells` (each selected reference property's `ref_index__<p>` cell,
+    verbatim, after its `prop__<p>` — after `ref_kind__<p>` for an any-kind
+    pair). Both are cells of the row, so a duplicated record's copies each
+    carry their own. The horizoned entry point gains neither cell
+    projection: a `ref_index__` cell is the tape's end's statement (the
+    design's cell site), wrong before it.
+
     Args:
         sidecar: The open emit's sidecar.
         fork_path: The sole branch, from require_single_branch.
         kind: The record kind to reconstruct.
         properties: Selected bare property names; may be empty (identity +
             lifecycle only).
+        record_identity: Identity columns carried verbatim (raw type) from the
+            row's records row, as build_state_at_sql's; () adds none.
+        index_cells: Whether each selected reference property's
+            `ref_index__<p>` cell (raw BIGINT) follows its fold columns.
 
     Returns:
-        A complete, deterministic SELECT producing STATE_AT_COLUMNS plus the
-        selected property columns.
+        A complete, deterministic SELECT producing STATE_AT_COLUMNS plus
+        presentation_id when present, record_identity's columns and the
+        selected property columns (each reference's `ref_index__<p>` after
+        them under `index_cells`).
 
     Raises:
         TableNotFoundError: records__<kind> is not in the sidecar.
-        ExportError: A selected property resolves to no prop__ column.
+        ExportError: A selected property resolves to no prop__ column;
+            record_identity names a column outside RECORD_IDENTITY_COLUMNS,
+            or one records__<kind> does not declare.
     """
     table_name, cols, tracked_set, has_pid = _resolve_kind_columns(
         sidecar, kind, properties
     )
+    identity_columns = resolve_record_identity(kind, cols, record_identity)
 
     fp_lit = _sql_literal(fork_path)
 
@@ -321,9 +352,10 @@ def build_state_at_end_sql(
         select_parts.append(
             'CAST("_rec"."presentation_id" AS VARCHAR) AS "presentation_id"'
         )
+    select_parts.extend(f'"_rec"."{name}"' for name in identity_columns)
 
     prop_select_parts, joins = _build_prop_select_and_joins(
-        fork_path, kind, cols, properties, tracked_set, None
+        fork_path, kind, cols, properties, tracked_set, None, index_cells=index_cells
     )
     select_parts.extend(prop_select_parts)
 

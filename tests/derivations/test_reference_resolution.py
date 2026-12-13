@@ -15,6 +15,11 @@ Covers:
     anchor row, each copy's own first hop; per record_id, the least next-hop
     id; a duplicated hop target adds no row; a lookup terminal reads the least
     of conflicting copies (NULL last); zero hops per row and per record_id.
+    A record_id terminal's `resolved_index` is the cell beside the last
+    reference on the row holding it (the anchor's for one hop, each copy its
+    own per anchor row, the last hop row's for two hops), and
+    `resolved_exists` is TRUE on a live target, FALSE on a dangle, a deleted
+    target and an any-kind cell naming another kind.
   - build_membership_edge_sql over a located membership TableSpec (an emit
     written through the sidecar builder): member_kind narrowing; scalar,
     list-valued (renders IN) and BIGINT-cast where predicate; not fan-out-free;
@@ -492,13 +497,14 @@ def test_build_reference_path_sql_zero_hop(
 def test_build_reference_path_sql_any_kind_hop_matches_kind(graph_emit: Path) -> None:
     """The `subject` -> `customer` hop resolves only where `ref_kind__subject`
     is `customer`: x02 names order r01, whose id customer r01 shares, and
-    resolves NULL, as does x03 with no subject."""
+    resolves NULL with a NULL index and no target, as does x03 with no
+    subject. x01's `resolved_index` is its own cell, its target live."""
     assert _resolved(
         graph_emit, _DECISION, ["prop__subject"], "customer", "record_id"
     ) == [
-        ("x01", "r01"),
-        ("x02", None),
-        ("x03", None),
+        ("x01", "r01", 0, True),
+        ("x02", None, None, False),
+        ("x03", None, None, False),
     ]
 
 
@@ -581,7 +587,8 @@ _ORDER_R01_TO_CUSTOMER_R01 = _copy_row(
 
 def test_per_anchor_row_reads_each_copys_own_first_hop(tmp_path: Path) -> None:
     """Per anchor row, order r01's two copies are two rows, each resolving the
-    customer its own `prop__customer` names, keyed by its row ordinal.
+    customer its own `prop__customer` names (with its own `ref_index__`
+    cell), keyed by its row ordinal.
 
     Mutant: the anchor read one row per record_id (least copy, ordinal 1)."""
     emit_dir = _graph_with(tmp_path, _ORDER_R01_TO_CUSTOMER_R01)
@@ -595,20 +602,22 @@ def test_per_anchor_row_reads_each_copys_own_first_hop(tmp_path: Path) -> None:
         per_anchor_row=True,
     )
 
-    assert relation == _ordinal_cells(emit_dir, "order", "prop__customer")
-    assert [resolved for _, _, resolved in relation] in (["r01", "r02"], ["r02", "r01"])
+    assert [row[:3] for row in relation] == _ordinal_cells(
+        emit_dir, "order", "prop__customer"
+    )
+    assert sorted(row[2:] for row in relation) == [("r01", 0, True), ("r02", 1, True)]
 
 
 def test_per_record_id_reads_the_least_next_hop_id(tmp_path: Path) -> None:
     """Per record_id, order r01's disagreeing copies are one row: the copy whose
-    `prop__customer` is least, r01.
+    `prop__customer` is least, r01, with that copy's `ref_index__` cell.
 
     Mutant: every anchor copy read (no least-copy QUALIFY)."""
     emit_dir = _graph_with(tmp_path, _ORDER_R01_TO_CUSTOMER_R01)
 
     assert _resolved(
         emit_dir, "order", ["prop__customer"], "customer", "record_id"
-    ) == [("r01", "r01")]
+    ) == [("r01", "r01", 0, True)]
 
 
 def test_duplicated_hop_target_adds_no_row(tmp_path: Path) -> None:
@@ -623,10 +632,121 @@ def test_duplicated_hop_target_adds_no_row(tmp_path: Path) -> None:
     ]
 
     assert _resolved(emit_dir, _DECISION, hint, "customer", "record_id") == [
-        ("x01", None),
-        ("x02", "r02"),
-        ("x03", None),
+        ("x01", None, None, False),
+        ("x02", "r02", 1, True),
+        ("x03", None, None, False),
     ]
+
+
+# ---------------------------------------------------------------------------
+# build_reference_path_sql: resolved_index and resolved_exists
+# ---------------------------------------------------------------------------
+
+_ORDER_R01_CELL_7 = (
+    'UPDATE "records__order" SET "ref_index__customer" = 7 WHERE "record_id" = \'r01\''
+)
+"""Order r01's `ref_index__customer` cell hand-set to 7, where its target
+customer r02's own record_index is 1: the cell and the target row disagree."""
+
+
+def test_resolved_index_one_hop_is_the_anchor_rows_cell(tmp_path: Path) -> None:
+    """One hop: order r01's `resolved_index` is its own `ref_index__customer`
+    cell (7), not its target customer r02's record_index (1).
+
+    Mutant: the index read from the target row."""
+    emit_dir = _graph_with(tmp_path, _ORDER_R01_CELL_7)
+
+    assert _resolved(
+        emit_dir, "order", ["prop__customer"], "customer", "record_id"
+    ) == [("r01", "r02", 7, True)]
+
+
+def test_resolved_index_per_anchor_row_is_each_copys_own_cell(tmp_path: Path) -> None:
+    """Per anchor row, order r01's two copies each carry their own cell: the
+    original 7, the copy 5, though both name customer r02 (record_index 1).
+
+    Mutant: the index read from the target row."""
+    emit_dir = _graph_with(
+        tmp_path,
+        _ORDER_R01_CELL_7,
+        _copy_row("records__order", "r01", '5 AS "ref_index__customer"'),
+    )
+
+    relation = _path_relation(
+        emit_dir,
+        "order",
+        ["prop__customer"],
+        "customer",
+        "record_id",
+        per_anchor_row=True,
+    )
+
+    assert sorted(row[2:] for row in relation) == [("r02", 5, True), ("r02", 7, True)]
+
+
+def test_resolved_index_two_hops_is_the_last_hop_rows_cell(tmp_path: Path) -> None:
+    """Over `subject` -> `order`, `customer`, x02's `resolved_index` is the
+    cell on the row holding the last reference (order r01's 7), not the
+    anchor's `ref_index__subject` (0) nor customer r02's record_index (1).
+
+    Mutant: the index read from the target row."""
+    emit_dir = _graph_with(tmp_path, _ORDER_R01_CELL_7)
+    hint: list[str | HopHint] = [
+        PathHop(column="prop__subject", kind="order"),
+        "prop__customer",
+    ]
+
+    assert _resolved(emit_dir, _DECISION, hint, "customer", "record_id")[1] == (
+        "x02",
+        "r02",
+        7,
+        True,
+    )
+
+
+@pytest.mark.parametrize(
+    ("statement", "expected"),
+    [
+        pytest.param(None, ("r01", "r02", 1, True), id="live"),
+        pytest.param(
+            'UPDATE "records__order" SET "prop__customer" = \'__dangling__0\','
+            ' "ref_index__customer" = -1',
+            ("r01", "__dangling__0", -1, False),
+            id="dangle",
+        ),
+        pytest.param(
+            'DELETE FROM "records__customer" WHERE "record_id" = \'r02\'',
+            ("r01", "r02", 1, False),
+            id="deleted",
+        ),
+    ],
+)
+def test_resolved_exists_whether_the_target_is_a_record(
+    tmp_path: Path, statement: str | None, expected: tuple[object, ...]
+) -> None:
+    """`resolved_exists` is TRUE on a live target and FALSE on a dangled id
+    and on a deleted target; `resolved` and `resolved_index` are the cells
+    either way.
+
+    Mutant: exists from `resolved IS NOT NULL`."""
+    emit_dir = _graph_with(tmp_path, *(() if statement is None else (statement,)))
+
+    assert _resolved(
+        emit_dir, "order", ["prop__customer"], "customer", "record_id"
+    ) == [expected]
+
+
+def test_resolved_exists_false_when_the_kind_cell_names_another_kind(
+    graph_emit: Path,
+) -> None:
+    """x02's `subject` names order r01, whose id customer r01 shares: over the
+    `subject` -> `customer` hop, `resolved_exists` is FALSE although a
+    customer r01 exists.
+
+    Mutant: the existence join on the raw id cell (kind condition dropped)."""
+    rows = _resolved(graph_emit, _DECISION, ["prop__subject"], "customer", "record_id")
+
+    assert rows[1] == ("x02", None, None, False)
 
 
 @pytest.mark.parametrize("per_anchor_row", [True, False], ids=["per_row", "per_id"])

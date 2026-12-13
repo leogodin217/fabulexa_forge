@@ -2,15 +2,22 @@
 
 Verifies that each builder produces correct SQL — scalar and list-valued
 predicates alike, the latter rendering `IN` via the shared
-`render_predicate_condition` authority.
+`render_predicate_condition` authority — and that the orphan-key relation
+reads back the keys a corrupt run recorded, typed as the bundle declares them.
 """
 
 from __future__ import annotations
 
+import json
 from typing import TYPE_CHECKING
 
 import pytest
+from _support.corrupt_runs import add_orphan_keys, run_corrupt
 from _support.sidecar_builder import identity_column
+from _support.spanning import (
+    write_spanning_presentation,
+    write_spanning_presentation_typed,
+)
 from derivations._fixtures import (
     DESK_KIND,
     HOLDERS,
@@ -28,6 +35,7 @@ from fabulexa_forge.reader.errors import TableNotFoundError
 from fabulexa_forge.reader.relations import (
     build_history_relation_sql,
     build_membership_relation_sql,
+    build_orphan_key_relation_sql,
     build_records_relation_sql,
 )
 from fabulexa_forge.reader.sidecar import Sidecar
@@ -35,6 +43,7 @@ from fabulexa_forge.reader.sidecar import Sidecar
 if TYPE_CHECKING:
     from collections.abc import Sequence
     from pathlib import Path
+    from typing import Literal
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -566,3 +575,128 @@ def test_membership_relation_returns_the_located_tables_rows(
     table's rows, the table located from its sidecar entry."""
     emit_dir = build_membership_emit(tmp_path)
     assert _relation_rows(emit_dir, owner_kind, property_name) == list(expected)
+
+
+# ---------------------------------------------------------------------------
+# build_orphan_key_relation_sql
+# ---------------------------------------------------------------------------
+
+
+def _delete(table: str, record_id: str) -> dict[str, object]:
+    """A delete_rows of `table`'s `record_id` row, as an author writes it."""
+    return {
+        "kind": "delete_rows",
+        "target": {"table": table, "where": {"record_id": record_id}},
+        "amount": {"count": 1},
+    }
+
+
+def _dangle(column: str) -> dict[str, object]:
+    """A dangle_reference of one `records__order.<column>` cell."""
+    return {
+        "kind": "dangle_reference",
+        "target": {"table": "records__order", "columns": [column]},
+        "amount": {"count": 1},
+    }
+
+
+def _orphan_relation(
+    emit_dir: Path, kind: str, surface: Literal["record_index", "presentation_id"]
+) -> tuple[str, set[tuple[object, object]]] | None:
+    """The orphan-key relation of `kind` on `surface` over `emit_dir`: the key
+    column's type and the `(record_id, key)` rows (UUIDs as text), or None
+    when the builder composes no relation."""
+    with open_emit(emit_dir) as emit:
+        sql = build_orphan_key_relation_sql(emit.sidecar, kind, surface)
+        if sql is None:
+            return None
+        described = emit.query_arrow(f"DESCRIBE {sql}", ()).to_pylist()
+        rows = emit.query_arrow(sql, ()).to_pylist()
+    assert [column["column_name"] for column in described] == ["record_id", surface]
+    assert described[0]["column_type"] == "VARCHAR"
+    key_type = described[1]["column_type"]
+    assert isinstance(key_type, str)
+    return key_type, {
+        (row["record_id"], row[surface] if key_type != "UUID" else str(row[surface]))
+        for row in rows
+    }
+
+
+def test_orphan_key_relation_reads_back_a_runs_keys(tmp_path: Path) -> None:
+    """On the presentation variant after deleting k02 and courier r02 and
+    dangling `order.customer` and `order.courier`: the record_index surface
+    holds each kind's deleted record and dangle sentinel as BIGINT, the
+    presentation surface their keys typed BIGINT (1002, -1) and VARCHAR
+    (`CR-02`, `__dangling__0`); a kind without orphans (order) and the clean
+    source compose no relation."""
+    source = tmp_path / "src"
+    source.mkdir()
+    write_spanning_presentation(source, 1001, "CR-", 2, 1)
+    out = run_corrupt(
+        source,
+        [
+            _delete("records__customer", "k02"),
+            _delete("records__courier", "r02"),
+            _dangle("prop__customer"),
+            _dangle("prop__courier"),
+        ],
+        tmp_path / "out",
+        7,
+    )
+
+    assert _orphan_relation(out, "customer", "record_index") == (
+        "BIGINT",
+        {("k02", 1), ("__dangling__0", -1)},
+    )
+    assert _orphan_relation(out, "courier", "record_index") == (
+        "BIGINT",
+        {("r02", 1), ("__dangling__0", -1)},
+    )
+    assert _orphan_relation(out, "customer", "presentation_id") == (
+        "BIGINT",
+        {("k02", 1002), ("__dangling__0", -1)},
+    )
+    assert _orphan_relation(out, "courier", "presentation_id") == (
+        "VARCHAR",
+        {("r02", "CR-02"), ("__dangling__0", "__dangling__0")},
+    )
+    assert _orphan_relation(out, "order", "record_index") is None
+    assert _orphan_relation(out, "order", "presentation_id") is None
+    assert _orphan_relation(source, "customer", "record_index") is None
+    assert _orphan_relation(source, "customer", "presentation_id") is None
+
+
+def test_orphan_key_relation_types_a_uuid_key_and_omits_a_keyless_dangle(
+    tmp_path: Path,
+) -> None:
+    """A run over the UUID variant deletes k02 and dangles `order.customer`;
+    its recorded keys hand-marked on a fresh UUID source (the corrupt output
+    itself declares the column VARCHAR, a pre-existing finding filed for
+    control, so the cast rule's UUID branch is decided over the source): the
+    presentation surface holds k02's key typed UUID and no row for the dangle,
+    which recorded none; the record_index surface holds both."""
+    source = tmp_path / "src"
+    source.mkdir()
+    write_spanning_presentation_typed(source, "UUID")
+    out = run_corrupt(
+        source,
+        [_delete("records__customer", "k02"), _dangle("prop__customer")],
+        tmp_path / "out",
+        7,
+    )
+    recorded = json.loads((out / "base.json").read_text(encoding="utf-8"))[
+        "forge_corruption"
+    ][-1]["orphan_keys"]
+    marked = tmp_path / "marked"
+    marked.mkdir()
+    write_spanning_presentation_typed(marked, "UUID")
+    add_orphan_keys(marked, 0, recorded)
+
+    assert _orphan_relation(marked, "customer", "presentation_id") == (
+        "UUID",
+        {("k02", "00000000-0000-4000-8000-000000000002")},
+    )
+    assert _orphan_relation(marked, "customer", "record_index") == (
+        "BIGINT",
+        {("k02", 1), ("__dangling__0", -1)},
+    )

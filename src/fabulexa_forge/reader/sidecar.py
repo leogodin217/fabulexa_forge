@@ -22,6 +22,7 @@ from fabulexa_forge.reader.errors import (
     TemporalClassUnavailableError,
     UnsupportedBaseFormatVersionError,
 )
+from fabulexa_forge.reader.records_columns import presentation_id_type
 
 TemporalClass = Literal["constant", "tracked", "slice_only"]
 """The point-in-time contract for one value-carrying column, read from the sidecar.
@@ -1424,10 +1425,7 @@ def _presentation_types(tables: tuple[TableSpec, ...]) -> dict[str, str | None]:
     for table in tables:
         if table.category != "records" or table.record_kind is None:
             continue
-        types[table.record_kind] = next(
-            (col.type for col in table.columns if col.name == "presentation_id"),
-            None,
-        )
+        types[table.record_kind] = presentation_id_type(table)
     return types
 
 

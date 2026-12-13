@@ -66,11 +66,13 @@ class StreamEvent:
     ('record_id' when no election applies — the default rendering), or its
     `rename` target when the stream renames it. For membership-events, the
     owner's elected surface."""
-    key_value: str
+    key_value: str | None
     """The codec-rendered elected key value (record_id verbatim; record_index
     digit-form; presentation_id codec rendering). Equals record_id under the
-    default. Renderers build the key map as {key_column: key_value}; ordering
-    and merge still read record_id."""
+    default. A kind stream's key is the event row's own identity cell, None
+    when that cell is NULL (a NULL key is legal on every sink). Renderers
+    build the key map as {key_column: key_value}; ordering and merge still
+    read record_id."""
 
 
 @dataclass(frozen=True)

@@ -39,6 +39,7 @@ from exporters.streaming._helpers import HOLDERS
 from fabulexa_forge.anchor import render_ts, resolve_effective_anchor
 from fabulexa_forge.config.models import StreamConfig
 from fabulexa_forge.exporters.streaming.engine import (
+    build_stream_identity,
     iter_resolved_stream_events,
     resolve_streams,
 )
@@ -241,8 +242,11 @@ class TestSnapshotFields:
         config = state_changes_config([kind_stream("widgets", "widget", ["status"])])
         with open_emit(emit_dir) as emit:
             resolution = resolve_streams(emit, config, None, discard_notice_sink)
+            identity = build_stream_identity(emit, resolution, discard_notice_sink)
             same_instant = list(
-                iter_resolved_stream_events(emit, config, None, resolution, 25, 26)
+                iter_resolved_stream_events(
+                    emit, config, None, resolution, identity, 25, 26
+                )
             )
             head = open_stream_playback(emit, config, None, discard_notice_sink)
             r_events = _r_events(head.seek(25))

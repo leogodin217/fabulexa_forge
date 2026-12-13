@@ -670,7 +670,7 @@ def build_column_expr(
         resolved_surface = resolve_fk_surface(
             resolved_election, target_kind, col_decl.fk.target_key
         )
-        return build_fk_expr(
+        fk_render = build_fk_expr(
             col_decl=col_decl,
             table_decl=table_decl,
             source_grain=source_grain,
@@ -679,6 +679,7 @@ def build_column_expr(
             sidecar=sidecar,
             resolved_surface=resolved_surface,
         )
+        return fk_render.select_expr, list(fk_render.joins)
     if col_decl.derived is not None:
         derived = col_decl.derived
         if derived.ordinal is not None:

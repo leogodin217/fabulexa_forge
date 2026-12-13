@@ -22,6 +22,15 @@ sim-time regime (`sim_period_ns: 40`, three windows), as the driver's base
 drips do.
 
 Bundles come from `_corrupted_bundles` (real `corrupt` runs).
+
+Claim 25 (design doc `docs/architecture/pending/defects-visible-in-every-mode.md`
+§ The truncated presenter): a dimensional drip of a bundle whose references
+are unresolved delivers, in every window, the foreign keys the one-shot export
+carries. The bundle is the presentation variant after one corrupt run, seed 2:
+order o01's `customer` mispointed to k02 (created at 15, after the first
+window [0, 10) that delivers o01) and o02's dangled (`__dangling__0`, index
+-1, minted key -1); o03 still names k01. A `filter`ed customer dimension
+closes over k02 in that window as the one-shot does.
 """
 
 from __future__ import annotations
@@ -33,6 +42,16 @@ from typing import TYPE_CHECKING
 import duckdb
 import pytest
 import yaml
+from _support.corrupt_runs import (
+    dangle_order_reference,
+    mispoint_order_reference,
+    presentation_dir,
+    run_corrupt,
+)
+from _support.dimensional_export import (
+    export_dimensional_tables,
+    order_customer_config,
+)
 from _support.duckdb_introspect import canonical_tables
 from _support.notices import RecordingNoticeSink
 from _support.spanning import write_spanning
@@ -49,6 +68,7 @@ from fabulexa_forge.exporters.base.engine import export_base
 from fabulexa_forge.exporters.dimensional.engine import export_dimensional
 from fabulexa_forge.exporters.source.engine import export_source
 from fabulexa_forge.incremental.driver import export_incremental_next
+from fabulexa_forge.incremental.windows import Window
 from fabulexa_forge.notices import COLUMN_ABSENT_FROM_CORRUPTED_BUNDLE
 from fabulexa_forge.reader.emit import open_emit
 
@@ -318,3 +338,119 @@ def test_loyalty_rename_drip_reaches_the_records_cell(
 
     assert cells is not None
     assert cells[0] > 0
+
+
+# ---------------------------------------------------------------------------
+# Claim 25: a drip's foreign keys equal the one-shot's in every window
+# ---------------------------------------------------------------------------
+
+#: The seed whose corrupt run lands as the module docstring says.
+_UNRESOLVED_SEED = 2
+
+#: Three windows over the spanning tape: o01 in the first, before k02's
+#: creation at 15; o02 and o03 in the second; the tail past `slice_at` 100.
+_UNRESOLVED_WINDOWS = (
+    Window(index=0, start_ns=0, end_ns=10, label="w0"),
+    Window(index=1, start_ns=10, end_ns=60, label="w1"),
+    Window(index=2, start_ns=60, end_ns=120, label="w2"),
+)
+
+#: The one-shot's `fact_order.customer_key` per surface.
+_ONE_SHOT_FKS = {
+    "record_index": {"o01": 1, "o02": -1, "o03": 0},
+    "presentation_id": {"o01": 1002, "o02": -1, "o03": 1001},
+}
+
+
+@pytest.fixture(scope="module")
+def unresolved(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """The Claim 25 bundle (see the module docstring)."""
+    work = tmp_path_factory.mktemp("unresolved")
+    return run_corrupt(
+        presentation_dir(work / "source"),
+        [
+            mispoint_order_reference("o01", "prop__customer"),
+            dangle_order_reference("prop__customer"),
+        ],
+        work / "out",
+        _UNRESOLVED_SEED,
+    )
+
+
+def _window_fks(bundle: Path, config: dict[str, object]) -> list[dict[object, object]]:
+    """Each of `_UNRESOLVED_WINDOWS`' `fact_order.customer_key` by order id,
+    asserting no window draws a `reference-unrenderable` notice."""
+    delivered = []
+    for window in _UNRESOLVED_WINDOWS:
+        tables = export_dimensional_tables(bundle, config, window)
+        assert tables.unrenderable == []
+        delivered.append(tables.column("fact_order", "id", "customer_key"))
+    return delivered
+
+
+@pytest.mark.parametrize("surface", list(_ONE_SHOT_FKS))
+def test_each_window_carries_the_one_shots_fk(unresolved: Path, surface: str) -> None:
+    """Claim 25: the one-shot renders o01's k02 by its own key, o02's dangle
+    by its recorded key and o03's k01; each window delivers its orders with
+    exactly those values (k02's own key before k02's creation, the orphan's
+    key before the tape's end), and the windows together deliver every order.
+
+    Mutant: the truncated presenter's step 3 removed (o02 NULL in w1 under
+    `record_index`)."""
+    config = order_customer_config(surface)
+    one_shot = export_dimensional_tables(unresolved, config)
+
+    windows = _window_fks(unresolved, config)
+
+    assert one_shot.column("fact_order", "id", "customer_key") == _ONE_SHOT_FKS[surface]
+    assert one_shot.unrenderable == []
+    assert windows == [
+        {"o01": _ONE_SHOT_FKS[surface]["o01"]},
+        {order: _ONE_SHOT_FKS[surface][order] for order in ("o02", "o03")},
+        {},
+    ]
+
+
+@pytest.mark.parametrize("surface", list(_ONE_SHOT_FKS))
+def test_drained_unresolved_drip_equals_the_one_shot(
+    unresolved: Path, surface: str, tmp_path: Path
+) -> None:
+    """Claim 25: a drip to drained (`sim_period_ns: 10`) leaves the
+    one-shot's tables."""
+    config = ExportConfig.model_validate(order_customer_config(surface)).model_copy(
+        update={"incremental": IncrementalConfig(sim_period_ns=10)}
+    )
+
+    _one_shot(unresolved, config, tmp_path / "one_shot.duckdb", None)
+    windows = _drip(unresolved, config, tmp_path / "drip.duckdb", None)
+
+    assert len(windows) > 1
+    assert canonical_tables(tmp_path / "drip.duckdb") == canonical_tables(
+        tmp_path / "one_shot.duckdb"
+    )
+
+
+@pytest.mark.parametrize(
+    ("segment", "expected"),
+    [
+        pytest.param("retail", None, id="excluded"),
+        pytest.param("business", 1, id="kept"),
+    ],
+)
+def test_filter_closes_over_a_target_created_after_the_window(
+    unresolved: Path, segment: str, expected: int | None
+) -> None:
+    """Claim 25 with Claim 10: o01, delivered in w0, names k02 (a `business`
+    customer created at 15, after w0). A `dim_customer` keeping only
+    `retail` excludes k02, so o01's fk is NULL in the one-shot and in w0
+    alike; one keeping `business` keeps it, so both carry k02's own index.
+
+    Mutant: the population closure skipped for a target found only at the
+    emit's own tape's end (w0 carries k02's 1 under `retail`)."""
+    config = order_customer_config("record_index", {"prop__segment": segment})
+
+    one_shot = export_dimensional_tables(unresolved, config)
+    windows = _window_fks(unresolved, config)
+
+    assert one_shot.column("fact_order", "id", "customer_key")["o01"] == expected
+    assert windows[0] == {"o01": expected}

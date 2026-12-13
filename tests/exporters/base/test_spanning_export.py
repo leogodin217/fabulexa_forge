@@ -138,7 +138,14 @@ def test_duplicated_row_carried_as_often_as_state_at(tmp_path: Path) -> None:
     emit_dir.mkdir()
     write_spanning(emit_dir, DUPLICATED_K01_ROW)
     with open_emit(emit_dir) as emit:
-        sql = build_state_at_end_sql(emit.sidecar, "trunk", "customer", frozenset())
+        sql = build_state_at_end_sql(
+            emit.sidecar,
+            "trunk",
+            "customer",
+            frozenset(),
+            record_identity=(),
+            index_cells=False,
+        )
         state_at = emit.query(
             f"SELECT count(*) FROM ({sql}) WHERE \"record_id\" = 'k01'", ()
         )[0][0]

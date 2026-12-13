@@ -60,7 +60,7 @@ sibling: the extra copy carries record_index 7, so k01's rows carry 0 and 7.
 from __future__ import annotations
 
 import dataclasses
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 from _support.emit_rows import (
     history_row,
@@ -731,5 +731,62 @@ def write_spanning_presentation(
         },
         branches=_TRUNK,
         extra={**_spanning_extra(), "presentation_keys": presentation_keys},
+        defect=None,
+    )
+
+
+#: The UUID variant's customer keys: k01's, then k02's.
+_CUSTOMER_UUIDS: tuple[str, ...] = (
+    "00000000-0000-4000-8000-000000000001",
+    "00000000-0000-4000-8000-000000000002",
+)
+
+
+def write_spanning_presentation_typed(
+    dest: Path, customer_type: Literal["UBIGINT", "UUID"]
+) -> None:
+    """The spanning fixture with one presentation kind whose type the dangle
+    mint cannot use: `customer` carries a `presentation_id` of
+    `customer_type`. UBIGINT: a `counter` key space (prefix "", width 0,
+    start 1001), k01 1001, k02 1002. UUID: a `uuid` key space, k01
+    '00000000-0000-4000-8000-000000000001', k02 '...-000000000002'. No other
+    kind carries one; every other row is `write_spanning(dest, None)`'s.
+    Passes C1-C20 (verified at planning for both types, together with a
+    `corrupt` run deleting k02 and dangling `records__order.prop__customer`).
+
+    Args:
+        dest: An existing, empty directory.
+        customer_type: The customer `presentation_id` type.
+    """
+    types = tuple(
+        dataclasses.replace(decl, presentation_id_type=customer_type)
+        if decl.name == "customer"
+        else decl
+        for decl in _spanning_types()
+    )
+    if customer_type == "UBIGINT":
+        keys: tuple[object, ...] = (1001, 1002)
+        space = key_space("counter", prefix="", width=0, start=1001)
+    else:
+        keys = _CUSTOMER_UUIDS
+        space = key_space("uuid")
+    records = _spanning_records()
+    for row, key in zip(records["records__customer"], keys, strict=True):
+        row["presentation_id"] = key
+    write_emit(
+        dest,
+        types=types,
+        lifecycles=(_LOYALTY, _FULFILMENT),
+        engine_kinds=_spanning_engine_kinds(),
+        rows={
+            "history": _spanning_history(),
+            **records,
+            **_spanning_memberships(),
+        },
+        branches=_TRUNK,
+        extra={
+            **_spanning_extra(),
+            "presentation_keys": {"customer": {"key": partition_key(space)}},
+        },
         defect=None,
     )

@@ -192,7 +192,12 @@ def read_all(emit_dir: Path) -> Readings:
             )
             for record_id, ab in _ab(emit, at).items():
                 state_at[(record_id, t)] = ab
-        end = _ab(emit, build_state_at_end_sql(sidecar, _FORK, _KIND, _PROPS))
+        end = _ab(
+            emit,
+            build_state_at_end_sql(
+                sidecar, _FORK, _KIND, _PROPS, record_identity=(), index_cells=False
+            ),
+        )
         versions = _ab_by_time(
             emit,
             build_versioned_intervals_sql(sidecar, _FORK, _KIND, _PROPS, {}),

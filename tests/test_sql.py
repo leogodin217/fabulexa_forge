@@ -17,6 +17,7 @@ scd2-derived-temporal-parse sprint Phase 1 widens the family beyond DATE).
 Also covers `render_decimal_expr` / `render_json_precision_expr` /
 `forge_json_precision` / `register_render_functions` — the two value-
 rendering-election authorities (value-rendering-elections sprint Phase 1).
+Also covers `is_varchar_type`, the one VARCHAR predicate.
 """
 
 from __future__ import annotations
@@ -36,6 +37,7 @@ from fabulexa_forge._sql import (
     forge_json_precision,
     is_integer_type,
     is_signed_integer_type,
+    is_varchar_type,
     quote_identifier,
     register_render_functions,
     render_date_parse_expr,
@@ -980,3 +982,25 @@ def test_integer_type_predicates(sql_type: str, integer: bool, signed: bool) -> 
     VARCHAR, DOUBLE and UUID are neither."""
     assert is_integer_type(sql_type) is integer
     assert is_signed_integer_type(sql_type) is signed
+
+
+# ---------------------------------------------------------------------------
+# is_varchar_type
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("sql_type", "expected"),
+    [
+        ("VARCHAR", True),
+        ("varchar", True),
+        ("VARCHAR(10)", True),
+        ("VARCHAR2", False),
+        ("UUID", False),
+        ("BIGINT", False),
+    ],
+)
+def test_is_varchar_type(sql_type: str, expected: bool) -> None:
+    """VARCHAR bare, in any case, or length-parameterized is VARCHAR; a name
+    merely starting with VARCHAR ('VARCHAR2'), UUID and BIGINT are not."""
+    assert is_varchar_type(sql_type) is expected

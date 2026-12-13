@@ -33,9 +33,11 @@ from fabulexa_forge.config.models import (
     SourceTableDecl,
 )
 from fabulexa_forge.derivations import open_truncated_tape, require_single_branch
-from fabulexa_forge.exporters.election import resolve_election
+from fabulexa_forge.exporters.election import (
+    ELECTED_KEY_DUPLICATE_CODE,
+    resolve_election,
+)
 from fabulexa_forge.exporters.source import engine as source_engine
-from fabulexa_forge.exporters.source.elected_keys import ELECTED_KEY_DUPLICATE_CODE
 from fabulexa_forge.exporters.source.engine import (
     build_source_horizon_specs,
     build_source_query_specs,

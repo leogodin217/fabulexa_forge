@@ -16,7 +16,8 @@ position, every base read shadowed by the tape's relations — shaped
 `junction` `replace` and the event log `append` (§ Incremental composition).
 
 Layer-direction invariant: imports the reader (TYPE_CHECKING only), the
-mode-neutral election module (`resolve_election`), the sibling source
+mode-neutral election module (`resolve_election`), the mode-neutral edge
+render module (`report_unrenderable_references`), the sibling source
 plan/renders/events/elected_keys modules, config.models, anchor, and notices
 (TYPE_CHECKING only where runtime use is not needed), errors, and the
 mode-neutral query_spec module. Never imports exporters.dimensional.* or
@@ -48,6 +49,10 @@ from fabulexa_forge.exporters.companion import (
     validate_overlay_tables,
     write_companion_artifacts,
 )
+from fabulexa_forge.exporters.edge_render import (
+    UnrenderableSite,
+    report_unrenderable_references,
+)
 from fabulexa_forge.exporters.election import Election, resolve_election
 from fabulexa_forge.exporters.horizon import WindowDelivery
 from fabulexa_forge.exporters.query_spec import (
@@ -60,6 +65,7 @@ from fabulexa_forge.exporters.source.elected_keys import check_source_elected_ke
 from fabulexa_forge.exporters.source.events import (
     SourceEventLogPlan,
     build_event_log_sql,
+    build_event_log_unrenderable_sites,
     build_event_log_window_sql,
 )
 from fabulexa_forge.exporters.source.plan import (
@@ -70,7 +76,9 @@ from fabulexa_forge.exporters.source.plan import (
 )
 from fabulexa_forge.exporters.source.renders import (
     build_junction_render_sql,
+    build_junction_unrenderable_sites,
     build_state_render_sql,
+    build_state_unrenderable_sites,
 )
 
 _ANCHOR_REQUIRED_MESSAGE = (
@@ -107,6 +115,7 @@ def _compile_table_spec(
     fork_path: str,
     unit: "SourceStateTablePlan | SourceJunctionTablePlan",
     anchor: "EffectiveAnchor",
+    cell_sites: bool,
 ) -> QuerySpec:
     """Compile one `tables[]` plan unit to its full-export QuerySpec.
 
@@ -115,6 +124,7 @@ def _compile_table_spec(
         fork_path: The sole branch.
         unit: The resolved state or junction table unit.
         anchor: The resolved wallclock anchor.
+        cell_sites: As `build_source_query_specs`.
 
     Returns:
         The compiled spec, `write_mode='create'`. `keys` is the unit's
@@ -127,7 +137,9 @@ def _compile_table_spec(
         event-log spec (`build_source_query_specs`) sets it.
     """
     if isinstance(unit, SourceStateTablePlan):
-        sql = build_state_render_sql(sidecar, fork_path, unit, anchor)
+        sql = build_state_render_sql(
+            sidecar, fork_path, unit, anchor, cell_sites=cell_sites
+        )
         keys = unit.keys
     else:
         sql = build_junction_render_sql(sidecar, fork_path, unit, anchor)
@@ -143,17 +155,24 @@ def _compile_table_spec(
     )
 
 
-def build_source_query_specs(plan: SourcePlan) -> tuple[QuerySpec, ...]:
+def build_source_query_specs(
+    plan: SourcePlan, *, cell_sites: bool = True
+) -> tuple[QuerySpec, ...]:
     """
     Compile the plan to one full-export QuerySpec per output table.
 
     Connection-free and pure: every resolution already ran at
     `build_source_plan`, so this composes SQL only. The horizon compile
     (`build_source_horizon_specs`) runs this same compile over a truncated
-    tape, the event log's SQL then kept from a start instant.
+    tape with `cell_sites` False, the event log's SQL then kept from a start
+    instant.
 
     Args:
         plan: The resolved source plan.
+        cell_sites: True (the one-shot export) renders a state table's
+            reference columns from the records row's own cells at the tape's
+            end; False (the horizon compile) renders them as translated
+            sites under the truncation's shadow.
 
     Returns:
         One spec per output table, declared order; the event log last. The
@@ -167,7 +186,7 @@ def build_source_query_specs(plan: SourcePlan) -> tuple[QuerySpec, ...]:
         (None) — no config surface exists for it.
     """
     specs = [
-        _compile_table_spec(plan.sidecar, plan.fork_path, unit, plan.anchor)
+        _compile_table_spec(plan.sidecar, plan.fork_path, unit, plan.anchor, cell_sites)
         for unit in plan.tables
     ]
     if plan.events is not None:
@@ -186,6 +205,55 @@ def build_source_query_specs(plan: SourcePlan) -> tuple[QuerySpec, ...]:
             )
         )
     return tuple(specs)
+
+
+def _source_unrenderable_sites(
+    plan: SourcePlan,
+    tables: "Collection[str] | None",
+    log_from_sim_time: int,
+    *,
+    cell_sites: bool,
+) -> list[UnrenderableSite]:
+    """Every typed reference column of the selected units that can render NULL.
+
+    The `reference-unrenderable` sites of the compile
+    `build_source_query_specs(plan, cell_sites=cell_sites)` composes: each
+    state table's (`build_state_unrenderable_sites`), each junction's
+    (`build_junction_unrenderable_sites`), then the log's `item_id`
+    (`build_event_log_unrenderable_sites`, the rows kept from
+    `log_from_sim_time`). Tables in plan order, columns in output order.
+
+    Args:
+        plan: The resolved source plan.
+        tables: The selected output table names, or None for every unit.
+        log_from_sim_time: The log's first kept event instant (0 keeps
+            every row).
+        cell_sites: As `build_source_query_specs`.
+
+    Returns:
+        The sites, unshadowed.
+    """
+    sites: list[UnrenderableSite] = []
+    for unit in plan.tables:
+        if tables is not None and unit.name not in tables:
+            continue
+        if isinstance(unit, SourceStateTablePlan):
+            sites.extend(
+                build_state_unrenderable_sites(
+                    plan.sidecar, plan.fork_path, unit, cell_sites=cell_sites
+                )
+            )
+        else:
+            sites.extend(
+                build_junction_unrenderable_sites(plan.sidecar, plan.fork_path, unit)
+            )
+    if plan.events is not None and (tables is None or plan.events.name in tables):
+        sites.extend(
+            build_event_log_unrenderable_sites(
+                plan.sidecar, plan.fork_path, plan.events, log_from_sim_time
+            )
+        )
+    return sites
 
 
 def source_window_delivery(
@@ -231,7 +299,8 @@ def build_source_horizon_specs(
     against the tape's sidecar view (`Emit.with_sidecar`), so its plan notices
     reach `notice_sink` once per call; the plan is the mode's unit of
     validation, and `tables` decides only which units' specs are returned.
-    Compiles the plan (`build_source_query_specs`) with every base read
+    Compiles the plan (`build_source_query_specs(plan, cell_sites=False)`:
+    a state table's references are translated sites) with every base read
     shadowed by the tape's relations (`shadow_base_relations`):
     - a `state` or `junction` unit's spec is its full-export render under the
       plain wrap, which derives only the relations the unit reads;
@@ -243,7 +312,11 @@ def build_source_horizon_specs(
       would re-derive it at each).
     Then runs the elected-key check (`check_source_elected_keys`) once over
     the plan's selected units against the tape's `base_relations`, so its
-    `elected-key-duplicate` notices follow the plan notices. Every returned
+    `elected-key-duplicate` notices follow the plan notices; then counts the
+    selected units' typed reference columns under the same shadow
+    (`_source_unrenderable_sites`, the log's rows from `log_from_sim_time`)
+    and delivers one `reference-unrenderable` notice per column rendering
+    NULL (`report_unrenderable_references`, per compile). Every returned
     spec carries `write_mode='create'`; a caller that delivers windows sets
     its own write modes.
 
@@ -262,7 +335,7 @@ def build_source_horizon_specs(
             (shaped `state`), a window's `start_ns` keeps the window's events
             (the windowed compile).
         notice_sink: Receiver for the plan notices, then the elected-key
-            notices, each once.
+            notices, then the `reference-unrenderable` notices, each once.
         tables: The output table names to return (set semantics), or None
             for every unit. Each must be an output table of the plan (both
             callers validate first); an unknown name fails an `assert`.
@@ -275,8 +348,9 @@ def build_source_horizon_specs(
             the plan at this position.
         TemporalClassUnavailableError: A consulted column's temporal pair is
             unavailable (non-conformant emit).
-        RunDatabaseError: The elected-key check's aggregate fails
-            (propagated).
+        SidecarStructureError: The marker's orphan keys are malformed.
+        RunDatabaseError: The elected-key check's or an unrenderable
+            count's aggregate fails (propagated).
     """
     fork_path = require_single_branch(emit.sidecar)
     tape = open_truncated_tape(emit.sidecar, fork_path, at_sim_time)
@@ -307,11 +381,24 @@ def build_source_horizon_specs(
                 materialized=spec.event_log,
             ),
         )
-        for spec in build_source_query_specs(plan)
+        for spec in build_source_query_specs(plan, cell_sites=False)
         if tables is None or spec.table_name in tables
     ]
 
     check_source_elected_keys(emit, plan, tables, tape.base_relations, notice_sink)
+    report_unrenderable_references(
+        emit,
+        [
+            replace(
+                site,
+                count_sql=shadow_base_relations(site.count_sql, tape.base_relations),
+            )
+            for site in _source_unrenderable_sites(
+                plan, tables, log_from_sim_time, cell_sites=False
+            )
+        ],
+        notice_sink,
+    )
     return specs
 
 
@@ -386,11 +473,14 @@ def export_source(
     slots against the compiled plan's output tables when `overlay` is
     present, then runs the elected-key check (`check_source_elected_keys`
     over every unit, the physical tables), whose `elected-key-duplicate`
-    notices precede any data. Dispatches to the writer selected by fmt (mirroring
-    export_dimensional's full-export path). When `config.source.declare_keys`
-    is true and `fmt == 'csv'`, emits `keys_not_declarable_csv_notice()` to
-    notice_sink once, before any data is written — CSV carries no constraint
-    surface, so the DuckDB-only declaration is dropped for this invocation.
+    notices precede any data, then counts every typed reference column
+    rendering NULL (`_source_unrenderable_sites`) and delivers one
+    `reference-unrenderable` notice per such column
+    (`report_unrenderable_references`). Dispatches to the writer selected by fmt
+    (mirroring export_dimensional's full-export path). When `config.source.declare_keys`
+    is true and `fmt == 'csv'`, emits `keys_not_declarable_csv_notice()` to notice_sink
+    once, before any data is written — CSV carries no constraint surface, so the
+    DuckDB-only declaration is dropped for this invocation.
     Writes the companion README + manifest after data delivery and returns
     the report.
 
@@ -405,7 +495,8 @@ def export_source(
         anchor: The resolved effective anchor. Source requires one; None
             raises.
         notice_sink: Receiver for plan notices (slice-only-column-omitted,
-            elected-key-duplicate, keys-not-declarable-csv).
+            elected-key-duplicate, reference-unrenderable,
+            keys-not-declarable-csv).
         overlay: The parsed README overlay, or None.
 
     Returns:
@@ -426,6 +517,7 @@ def export_source(
             sidecar's `presentation_keys` block is present and incoherent.
         TemporalClassUnavailableError: A consulted column's temporal pair is
             unavailable (non-conformant emit).
+        SidecarStructureError: The marker's orphan keys are malformed.
     """
     resolved_anchor = require_source_anchor(anchor)
     sidecar = emit.sidecar
@@ -435,6 +527,9 @@ def export_source(
     if overlay is not None:
         validate_overlay_tables(overlay, [spec.table_name for spec in specs])
     check_source_elected_keys(emit, plan, None, None, notice_sink)
+    report_unrenderable_references(
+        emit, _source_unrenderable_sites(plan, None, 0, cell_sites=True), notice_sink
+    )
     if declare_keys_active(config) and fmt == "csv":
         notice_sink(keys_not_declarable_csv_notice())
     report = write_query_specs(emit, specs, out, fmt)

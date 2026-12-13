@@ -26,8 +26,10 @@ from fabulexa_forge.derivations.truncated_tape import (
 from fabulexa_forge.errors import ExportError
 from fabulexa_forge.exporters.base_relations import apply_base_relations
 from fabulexa_forge.exporters.dimensional.engine import build_query_specs
-from fabulexa_forge.exporters.election import resolve_election
-from fabulexa_forge.exporters.source.elected_keys import ELECTED_KEY_DUPLICATE_CODE
+from fabulexa_forge.exporters.election import (
+    ELECTED_KEY_DUPLICATE_CODE,
+    resolve_election,
+)
 from fabulexa_forge.exporters.source.engine import build_source_query_specs
 from fabulexa_forge.exporters.source.plan import build_source_plan
 from fabulexa_forge.playback.errors import PlaybackError
@@ -646,20 +648,26 @@ def test_source_state_table_reconstructs_at_horizon_t_plus_1(
 
 
 # ---------------------------------------------------------------------------
-# The mapping: one entry per sidecar base table — an fk hop to a kind outside
-# the shape's declared sources resolves truncated (no physical leak).
+# The mapping: one entry per sidecar base table — a hop to a kind outside the
+# shape's declared sources resolves truncated (no physical leak).
 # ---------------------------------------------------------------------------
 
 
 def test_fk_hop_outside_declared_sources_resolves_truncated(tmp_path: "Path") -> None:
+    """The referrer names t2, created at 50. At T=0 the lookup of t2's name
+    through the hop reads the truncated `records__target` and finds no row;
+    the presenter's `ref_index__target_id` re-derives t2's own index at the
+    emit's tape's end (design doc § The truncated presenter: a later
+    record's own key; it was NULL before), the value it carries at T=100."""
     emit_dir = build_fk_hop_test_emit(tmp_path)
     with open_emit(emit_dir) as emit:
         head = _open_dimensional(emit, fk_hop_shape_config())
         # Physically ref_index__target_id=1 (target "t2", created_sim_time=50).
         before = _tables_by_name(head.state(0))["fact_referrer"]
         after = _tables_by_name(head.state(100))["fact_referrer"]
-    # t2 does not exist yet at T=0 in the truncated world — no physical leak.
-    assert before.table.column("target_index").to_pylist() == [None]
+    assert before.table.column("target_name").to_pylist() == [None]
+    assert after.table.column("target_name").to_pylist() == ["Target-B"]
+    assert before.table.column("target_index").to_pylist() == [1]
     assert after.table.column("target_index").to_pylist() == [1]
 
 

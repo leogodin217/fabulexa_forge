@@ -9,7 +9,8 @@ chained run end to end, and the empty list of a run that orphans nothing.
 Runs on the spanning fixture and its presentation variant
 (`write_spanning_presentation`: `customer` a `BIGINT` `presentation_id` from
 1001, `courier` a `VARCHAR` one `CR-01` / `CR-02`, unless a test passes other
-key-space parameters).
+key-space parameters), and its typed variant (`write_spanning_presentation_typed`:
+`customer` alone a `UBIGINT` or `UUID` one, which the dangle mint cannot use).
 """
 
 from __future__ import annotations
@@ -21,7 +22,11 @@ from typing import TYPE_CHECKING
 import duckdb
 import pytest
 from _support.conformant import assert_conformant
-from _support.spanning import write_spanning, write_spanning_presentation
+from _support.corrupt_runs import run_corrupt, spanning_dir
+from _support.spanning import (
+    write_spanning_presentation,
+    write_spanning_presentation_typed,
+)
 
 from fabulexa_forge.config.models import CorruptConfig
 from fabulexa_forge.corrupters.engine import corrupt_emit
@@ -31,6 +36,7 @@ from fabulexa_forge.reader.sidecar import OrphanKey
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
     from pathlib import Path
+    from typing import Literal
 
     from fabulexa_forge.reader.emit import Emit
     from fabulexa_forge.reader.sidecar import TableSpec
@@ -62,10 +68,11 @@ def _variant(
     return dest
 
 
-def _spanning(dest: Path) -> Path:
-    """Write the plain spanning fixture into `dest` (created)."""
+def _typed_variant(dest: Path, customer_type: Literal["UBIGINT", "UUID"]) -> Path:
+    """Write the typed presentation variant with `customer_type` into `dest`
+    (created)."""
     dest.mkdir()
-    write_spanning(dest, None)
+    write_spanning_presentation_typed(dest, customer_type)
     return dest
 
 
@@ -87,11 +94,7 @@ def _corrupt(
 ) -> tuple[OrphanKey, ...]:
     """Run `operations` over `source` into `out`; the run's own entry's
     orphan keys, as the reader parses them."""
-    config = CorruptConfig.model_validate(
-        {"seed": seed, "operations": list(operations)}
-    )
-    with open_emit(source) as emit:
-        corrupt_emit(emit, config, out)
+    run_corrupt(source, operations, out, seed)
     with open_emit(out) as emit:
         keys = emit.sidecar.forge_corruption[-1].orphan_keys
     assert keys is not None
@@ -392,12 +395,48 @@ def test_dangle_without_presentation_id_records_no_key(tmp_path: Path) -> None:
     """On the plain spanning fixture (no presentation_id on customer) the
     dangle records no presentation key."""
     keys = _corrupt(
-        _spanning(tmp_path / "src"),
+        spanning_dir(tmp_path / "src"),
         [_dangle("records__order", ["prop__customer"], _ONE)],
         tmp_path / "out",
     )
 
     assert keys == (OrphanKey("customer", "__dangling__0", -1, None),)
+
+
+def test_ubigint_presentation_dangle_records_no_key(tmp_path: Path) -> None:
+    """On the UBIGINT variant a dangle toward customer records no presentation
+    key and n 0: no negative mint fits an unsigned column, and the mint's
+    TRY_CAST gives NULL rather than a key."""
+    keys = _corrupt(
+        _typed_variant(tmp_path / "src", "UBIGINT"),
+        [_dangle("records__order", ["prop__customer"], _ONE)],
+        tmp_path / "out",
+    )
+
+    assert keys == (OrphanKey("customer", "__dangling__0", -1, None),)
+
+
+def test_uuid_presentation_dangle_records_no_key_and_a_delete_its_text(
+    tmp_path: Path,
+) -> None:
+    """On the UUID variant, deleting k02 and dangling `order.customer` records
+    the dangle with no presentation key (a UUID column holds no minted key) and
+    k02 with its UUID as text, the value the run's output sidecar declares
+    (the corrupt output retypes a UUID `presentation_id` column VARCHAR, a
+    pre-existing finding filed for control)."""
+    keys = _corrupt(
+        _typed_variant(tmp_path / "src", "UUID"),
+        [
+            _delete("records__customer", {"record_id": "k02"}, _ONE),
+            _dangle("records__order", ["prop__customer"], _ONE),
+        ],
+        tmp_path / "out",
+    )
+
+    assert keys == (
+        OrphanKey("customer", "__dangling__0", -1, None),
+        OrphanKey("customer", "k02", 1, "00000000-0000-4000-8000-000000000002"),
+    )
 
 
 def test_couriers_holding_the_mints_move_n(tmp_path: Path) -> None:
@@ -481,7 +520,7 @@ def test_a_deleted_source_record_named_like_the_mint_moves_n(tmp_path: Path) -> 
     `customer` mints `__dangling__1`: minting `__dangling__0` again would give
     one id two keys (the deleted record's index 1 on its references, the mint's
     -1 on the dangled cells)."""
-    source = _spanning(tmp_path / "src")
+    source = spanning_dir(tmp_path / "src")
     _rename_record(source, "customer", "k02", "__dangling__0")
     out = tmp_path / "out"
 
@@ -569,7 +608,7 @@ def test_chained_run_end_to_end(tmp_path: Path) -> None:
     p03 and mints every phantom index above 2."""
     deleted = tmp_path / "deleted"
     run_1 = _corrupt(
-        _spanning(tmp_path / "src"),
+        spanning_dir(tmp_path / "src"),
         [_delete("records__parcel", {"record_id": "p03"}, _ONE)],
         deleted,
     )

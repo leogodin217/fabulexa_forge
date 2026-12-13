@@ -40,6 +40,7 @@ from typing import TYPE_CHECKING, Iterator, Literal, Sequence, cast
 
 from fabulexa_forge._sql import (
     INSTANT_DENOTED_TYPE,
+    _sql_literal,
     pinned_temporal_text_sql,
     render_decimal_expr,
     render_json_precision_expr,
@@ -64,8 +65,11 @@ from fabulexa_forge.derivations.membership_events import (
 from fabulexa_forge.derivations.properties import has_presentation_id
 from fabulexa_forge.derivations.row_state_events import (
     COPY_RANK_COLUMN,
+    ROW_ORDINAL_COLUMN,
+    build_copy_rank_sql,
     build_copy_ranked_row_state_events_sql,
     build_record_id_repeat_sql,
+    build_records_row_ordinal_sql,
     build_row_state_events_sql,
     resolve_stream_columns,
 )
@@ -88,10 +92,10 @@ from fabulexa_forge.errors import (
     TemporalRenderRequiresAnchor,
 )
 from fabulexa_forge.exporters.election import (
-    _presentation_key_sql,
-    _record_index_sql,
+    _identity_relation_end_sql,
     check_elected_key_unique,
     check_surface_declared,
+    least_key_relation_sql,
     resolve_election,
 )
 from fabulexa_forge.exporters.slice_only import is_slice_only
@@ -121,7 +125,12 @@ from fabulexa_forge.notices import (
 )
 from fabulexa_forge.reader.emit import pin_session_timezone
 from fabulexa_forge.reader.errors import TableNotFoundError
-from fabulexa_forge.reader.records_columns import PROP_PREFIX, REF_KIND_PREFIX
+from fabulexa_forge.reader.records_columns import (
+    PROP_PREFIX,
+    RECORDS_TABLE_PREFIX,
+    REF_KIND_PREFIX,
+)
+from fabulexa_forge.reader.relations import build_orphan_key_relation_sql
 from fabulexa_forge.reader.sidecar import membership_reference_fields
 
 if TYPE_CHECKING:
@@ -802,93 +811,421 @@ def resolve_stream_identities(
     return identities
 
 
+_KeyedSurface = Literal["record_index", "presentation_id"]
+"""An identity surface the streaming identity index renders (never record_id)."""
+
+_CELL_PREFIX = "_cell__"
+"""A kind stream's own identity cell column: `_cell__<surface>`, carried on the
+stream query beside the fold's columns and never published."""
+
+
+@dataclass(frozen=True)
+class StreamIdentity:
+    """Every identity rendering a resolved stream set needs, built once
+    before the first event.
+
+    Attributes:
+        keys: For each (kind, non-record_id surface) the streams render, the
+            record_id -> codec-text map of the translated order: each record's
+            least key (`least_key_relation_sql` over the end-of-tape
+            relation, rendered `CAST(... AS VARCHAR)` by DuckDB; None when
+            every key of the record is NULL, so a reference to it streams
+            null), then each recorded orphan key of the kind in that surface
+            (`build_orphan_key_relation_sql`, rendered the same way) whose
+            record_id names no record. A lookup that misses renders the raw
+            record_id (step 4: every streamed field is text).
+    """
+
+    keys: "Mapping[tuple[str, str], Mapping[str, str | None]]"
+
+
+def _add_keyed_surfaces(
+    pairs: "set[tuple[str, _KeyedSurface]]",
+    kind: str,
+    surfaces: "Sequence[KeySurface]",
+) -> None:
+    """Record every non-record_id surface of `surfaces` on `kind`.
+
+    Args:
+        pairs: The accumulating (kind, surface) set.
+        kind: The rendered kind.
+        surfaces: The surfaces it renders in.
+    """
+    for surface in surfaces:
+        if surface != "record_id":
+            pairs.add((kind, surface))
+
+
+def _add_target_surfaces(
+    pairs: "set[tuple[str, _KeyedSurface]]",
+    election: "Election",
+    target_kinds: "Sequence[str]",
+    known_kinds: frozenset[str],
+) -> None:
+    """Record each reference target kind's elected surface.
+
+    A target with no records table carries no election and renders its id
+    verbatim, so it is skipped.
+
+    Args:
+        pairs: The accumulating (kind, surface) set.
+        election: The resolved election.
+        target_kinds: A reference's declared target kinds.
+        known_kinds: Every kind with a declared records table in the emit.
+    """
+    for target in target_kinds:
+        if target in known_kinds:
+            _add_keyed_surfaces(pairs, target, (election.surface_for(target),))
+
+
+def _stream_identity_pairs(
+    sidecar: "Sidecar", resolution: "StreamResolution"
+) -> "list[tuple[str, _KeyedSurface]]":
+    """Every (kind, non-record_id surface) the resolved streams render.
+
+    Static over `resolution`: a kind stream's published identity surfaces
+    (the elected one included), each fixed reference's target and each
+    any-kind reference's declared targets in their elected surfaces; a
+    membership stream's owner identity surfaces and each selected field's
+    `member__<f>__kind` declared targets (`references_kinds`) in their
+    elected surfaces.
+
+    Args:
+        sidecar: The open emit's sidecar.
+        resolution: The pair's own eager-pass result.
+
+    Returns:
+        The pairs, sorted.
+    """
+    known_kinds = frozenset(sidecar.record_kinds())
+    election = resolution.election
+    pairs: set[tuple[str, _KeyedSurface]] = set()
+    for stream in resolution.streams:
+        published = resolution.identity_by_stream[stream.name].published
+        if isinstance(stream, KindStream):
+            kind = stream.kind
+            _add_keyed_surfaces(pairs, kind, published)
+            targets = kind_reference_targets(
+                sidecar, kind, stream.properties, known_kinds
+            )
+            _add_target_surfaces(pairs, election, tuple(targets.values()), known_kinds)
+            for prop in kind_any_kind_references(sidecar, kind, stream.properties):
+                column = sidecar.column(
+                    f"{RECORDS_TABLE_PREFIX}{kind}", f"{PROP_PREFIX}{prop}"
+                )
+                _add_target_surfaces(
+                    pairs, election, column.references_kinds or (), known_kinds
+                )
+            continue
+        owner_kind = stream.membership.kind
+        _add_keyed_surfaces(pairs, owner_kind, published)
+        table = sidecar.membership_table(owner_kind, stream.membership.property)
+        columns = {column.name: column for column in table.columns}
+        for field in stream.fields:
+            kind_column = columns.get(f"member__{field}__kind")
+            if kind_column is not None and kind_column.references_kinds is not None:
+                _add_target_surfaces(
+                    pairs, election, kind_column.references_kinds, known_kinds
+                )
+    return sorted(pairs)
+
+
 def build_elected_identity_index(
     emit: "Emit",
     fork_path: str,
     kind: str,
-    surface: "Literal['record_index', 'presentation_id']",
-) -> dict[str, str]:
-    """record_id -> codec-rendered elected value for one kind, end-of-tape.
+    surface: _KeyedSurface,
+) -> "dict[str, str | None]":
+    """record_id -> codec text of one kind's surface, in the translated order.
 
-    Composes the record-index or presentation-key derivation at the
-    end-of-tape entry point and runs the elected-key uniqueness guard over
-    the drawn rows: rows == DISTINCT record_id == DISTINCT elected value,
-    elected value non-NULL. The one data-touching election check
-    (key-election.md § The elected-key uniqueness guard).
+    Each record's least key over the end-of-tape identity relation
+    (`least_key_relation_sql`; None for a record whose every key is NULL, so
+    a reference to it streams null, as base's edge render answers), then
+    each orphan key a corrupt run recorded for the kind in `surface`
+    (`build_orphan_key_relation_sql`) whose record_id names no record. Every
+    value is rendered `CAST(... AS VARCHAR)` by DuckDB. Runs no guard.
 
     Args:
         emit: The open emit.
         fork_path: The sole branch, from `require_single_branch`.
         kind: The records kind.
-        surface: 'record_index' or 'presentation_id' (a 'record_id' election
-            composes no relation and never calls this).
+        surface: 'record_index' or 'presentation_id'.
 
     Returns:
-        The identity map, every value a non-null str.
+        The identity map, every value a str or None (a NULL least key).
 
     Raises:
-        ElectedKeyDuplicate: The guard failed; names the kind and the surface.
+        RunDatabaseError: The query fails.
+        SidecarStructureError: The marker's orphan keys are malformed.
     """
     sidecar = emit.sidecar
-    relation_sql = (
-        _record_index_sql(sidecar, fork_path, kind, None)
-        if surface == "record_index"
-        else _presentation_key_sql(sidecar, fork_path, kind, None)
+    least_sql = least_key_relation_sql(
+        _identity_relation_end_sql(sidecar, fork_path, kind, surface), surface
     )
-    check_elected_key_unique(emit, relation_sql, surface, f"kind '{kind}'")
-    rows = emit.query(relation_sql, ())
-    return {str(row[0]): str(row[1]) for row in rows}
+    sql = (
+        f'SELECT "_least"."record_id", CAST("_least"."{surface}" AS VARCHAR)'
+        f' FROM ({least_sql}) AS "_least"'
+    )
+    orphan_sql = build_orphan_key_relation_sql(sidecar, kind, surface)
+    if orphan_sql is not None:
+        sql += (
+            f' UNION ALL SELECT "_orphan"."record_id",'
+            f' CAST("_orphan"."{surface}" AS VARCHAR) FROM ({orphan_sql}) AS "_orphan"'
+            f' WHERE NOT EXISTS (SELECT 1 FROM ({least_sql}) AS "_rec"'
+            ' WHERE "_rec"."record_id" = "_orphan"."record_id")'
+        )
+    return {
+        str(row[0]): None if row[1] is None else str(row[1])
+        for row in emit.query(sql, ())
+    }
 
 
-def _resolve_row_identity_values(
+def build_stream_identity(
+    emit: "Emit",
+    resolution: "StreamResolution",
+    notice_sink: "NoticeSink",
+) -> StreamIdentity:
+    """The streaming pre-pass: guard and build every identity index.
+
+    Collects, statically from `resolution`, every (kind, surface) with a
+    non-record_id surface that any resolved stream renders: a kind stream's
+    elected and published identity surfaces, each fixed or any-kind
+    reference's target kinds' surfaces, each membership stream's owner and
+    member-field kinds' surfaces. For each, in sorted order, runs
+    `check_elected_key_unique` over the kind's end-of-tape DISTINCT relation
+    (notice on a marked bundle, raise on an unmarked one), then builds its
+    index. Runs SQL, so it is never part of the sidecar-only open.
+
+    Args:
+        emit: The open emit.
+        resolution: The pair's own eager-pass result.
+        notice_sink: Receiver for the `elected-key-duplicate` notices.
+
+    Returns:
+        The identity every resolved iterator renders through.
+
+    Raises:
+        ElectedKeyDuplicate: As the guard, before any event is produced.
+        RunDatabaseError: A query fails.
+    """
+    sidecar = emit.sidecar
+    fork_path = resolution.fork_path
+    keys: dict[tuple[str, str], dict[str, str | None]] = {}
+    for kind, surface in _stream_identity_pairs(sidecar, resolution):
+        check_elected_key_unique(
+            emit,
+            _identity_relation_end_sql(sidecar, fork_path, kind, surface),
+            kind,
+            surface,
+            f"kind '{kind}'",
+            notice_sink,
+        )
+        keys[(kind, surface)] = build_elected_identity_index(
+            emit, fork_path, kind, surface
+        )
+    return StreamIdentity(keys=keys)
+
+
+def _translated_key(
+    identity: StreamIdentity, kind: str, surface: "KeySurface", record_id: str
+) -> str | None:
+    """One id rendered through its kind's identity index.
+
+    Args:
+        identity: The prebuilt stream identity.
+        kind: The kind the id names.
+        surface: That kind's surface.
+        record_id: The raw id.
+
+    Returns:
+        The id under `record_id`; else its index entry (None for a record
+        whose every key is NULL); else (a miss, or a
+        pair no stream declares, such as a kind outside a column's declared
+        targets) the raw id.
+    """
+    if surface == "record_id":
+        return record_id
+    return identity.keys.get((kind, surface), {}).get(record_id, record_id)
+
+
+def _indexed_identity_values(
     record_id: str,
     published: "Sequence[KeySurface]",
     kind: str,
-    emit: "Emit",
-    fork_path: str,
-    identity_index_cache: dict[tuple[str, str], dict[str, str]],
-) -> dict[str, str]:
-    """One row's rendered value for every published identity surface.
-
-    `record_id` is the fold's own column, verbatim — it composes no
-    relation. Every other published surface renders through its election
-    identity relation, composed once per (kind, surface) at the
-    end-of-tape entry point and cached across the stream's whole render
-    pass; a row absent from the relation falls back to `record_id` (a
-    dangling reference is surfaced, never fabricated).
+    identity: StreamIdentity,
+) -> "dict[str, str | None]":
+    """A membership row's owner value for every published identity surface,
+    through the identity index.
 
     Args:
-        record_id: The row's own record_id.
-        published: The stream's published surfaces, in sidecar column
-            order.
-        kind: The identity-owning kind (the stream's own kind, or a
-            membership stream's owner kind).
-        emit: The open emit.
-        fork_path: The sole branch, from `require_single_branch`.
-        identity_index_cache: Mutable (kind, surface) -> identity map cache,
-            shared across a stream's render pass.
+        record_id: The owner's record_id.
+        published: The stream's published surfaces, sidecar column order.
+        kind: The owner kind.
+        identity: The prebuilt stream identity.
 
     Returns:
         Every published surface's value for this row.
     """
-    values: dict[str, str] = {}
+    return {
+        surface: _translated_key(identity, kind, surface, record_id)
+        for surface in published
+    }
+
+
+def _cell_column(surface: _KeyedSurface) -> str:
+    """The stream query's column carrying a row's own `surface` cell."""
+    return f"{_CELL_PREFIX}{surface}"
+
+
+def _cell_surfaces(published: "Sequence[KeySurface]") -> "tuple[_KeyedSurface, ...]":
+    """A kind stream's published surfaces read from the row's own cells."""
+    return tuple(surface for surface in published if surface != "record_id")
+
+
+def _carried_identity(published: "Sequence[KeySurface]") -> tuple[str, ...]:
+    """The record identity a kind stream's fold carries: `record_index` when
+    the stream publishes it, so a copy's own cell rides (and ranks with)
+    the after-image as `presentation_id` already does."""
+    return ("record_index",) if "record_index" in published else ()
+
+
+def _records_cells_sql(
+    fork_path: str, kind: str, surfaces: "Sequence[_KeyedSurface]"
+) -> str:
+    """Each records row's own identity cells, keyed by record_id.
+
+    For a kind whose records table repeats no record_id, so the join on
+    record_id meets one row.
+
+    Args:
+        fork_path: The sole branch.
+        kind: The records kind.
+        surfaces: The cells to project.
+
+    Returns:
+        A SELECT of record_id and one `_cell__<surface>` VARCHAR per surface.
+    """
+    cells = ", ".join(
+        f'CAST("{surface}" AS VARCHAR) AS "{_cell_column(surface)}"'
+        for surface in surfaces
+    )
+    return (
+        f'SELECT "record_id", {cells} FROM "{RECORDS_TABLE_PREFIX}{kind}"'
+        f' WHERE "fork_path" = {_sql_literal(fork_path)}'
+    )
+
+
+def _copy_cells_sql(
+    sidecar: "Sidecar",
+    fork_path: str,
+    kind: str,
+    properties: frozenset[str],
+    record_identity: tuple[str, ...],
+    surfaces: "Sequence[_KeyedSurface]",
+) -> str:
+    """Each copy's own identity cells, keyed by (record_id, copy_rank).
+
+    The copy rank (`build_copy_rank_sql`, over the same properties and
+    carried identity as the copy-ranked fold) joined to its records row on
+    the row ordinal. Copies sharing a rank agree on every ranked column, the
+    identity cells included, so DISTINCT leaves one row per key.
+
+    Args:
+        sidecar: The open emit's sidecar.
+        fork_path: The sole branch.
+        kind: The records kind.
+        properties: The copy-ranked fold's property set.
+        record_identity: The fold's carried identity.
+        surfaces: The cells to project.
+
+    Returns:
+        A SELECT of record_id, copy_rank and one `_cell__<surface>` VARCHAR
+        per surface.
+    """
+    rank_sql = build_copy_rank_sql(
+        sidecar, fork_path, kind, properties, record_identity
+    )
+    rows_sql = build_records_row_ordinal_sql(sidecar, fork_path, kind, {})
+    cells = ", ".join(
+        f'CAST("_row"."{surface}" AS VARCHAR) AS "{_cell_column(surface)}"'
+        for surface in surfaces
+    )
+    return (
+        f'SELECT DISTINCT "_rank"."record_id", "_rank"."{COPY_RANK_COLUMN}", {cells}'
+        f' FROM ({rank_sql}) AS "_rank" JOIN ({rows_sql}) AS "_row"'
+        ' ON "_row"."record_id" = "_rank"."record_id"'
+        f' AND "_row"."{ROW_ORDINAL_COLUMN}" = "_rank"."{ROW_ORDINAL_COLUMN}"'
+    )
+
+
+def _with_identity_cells(
+    fold: "_StreamFold",
+    cells_sql: str,
+    join_columns: "Sequence[str]",
+    surfaces: "Sequence[_KeyedSurface]",
+) -> "_StreamFold":
+    """A kind stream's fold with each event row's own identity cells appended.
+
+    A LEFT JOIN on `join_columns` that meets exactly one cells row per fold
+    row, so it neither drops nor fans out an event; the cells follow the
+    fold's columns, never enter the order key, and are never published.
+
+    Args:
+        fold: The stream's fold.
+        cells_sql: `_records_cells_sql` or `_copy_cells_sql`.
+        join_columns: The cells relation's key columns.
+        surfaces: The cells to append.
+
+    Returns:
+        The fold with the cell columns appended to its SQL and column names.
+    """
+    names = [_cell_column(surface) for surface in surfaces]
+    cells = ", ".join(f'"_cell"."{name}"' for name in names)
+    on = " AND ".join(f'"_cell"."{col}" = "_ev"."{col}"' for col in join_columns)
+    return replace(
+        fold,
+        sql=(
+            f'SELECT "_ev".*, {cells} FROM ({fold.sql}) AS "_ev"'
+            f' LEFT JOIN ({cells_sql}) AS "_cell" ON {on}'
+        ),
+        col_names=[*fold.col_names, *names],
+    )
+
+
+def _cell_identity_values(
+    row: tuple[object, ...],
+    record_id: str,
+    published: "Sequence[KeySurface]",
+    cell_index: "Mapping[_KeyedSurface, int]",
+) -> "dict[str, str | None]":
+    """A kind stream row's value for every published identity surface: the
+    row's own records cells.
+
+    Args:
+        row: The stream query row.
+        record_id: The row's own record_id.
+        published: The stream's published surfaces, sidecar column order.
+        cell_index: Each non-record_id published surface's column index in
+            `row`.
+
+    Returns:
+        `record_id` verbatim under record_id; else the row's own cell as
+        text, None when the cell is NULL.
+    """
+    values: dict[str, str | None] = {}
     for surface in published:
         if surface == "record_id":
             values[surface] = record_id
             continue
-        cache_key = (kind, surface)
-        if cache_key not in identity_index_cache:
-            identity_index_cache[cache_key] = build_elected_identity_index(
-                emit, fork_path, kind, surface
-            )
-        values[surface] = identity_index_cache[cache_key].get(record_id, record_id)
+        cell = row[cell_index[surface]]
+        values[surface] = None if cell is None else str(cell)
     return values
 
 
 def _apply_output_columns(
     after: dict[str, object] | None,
     output_columns: "Sequence[OutputEntry]",
-    identity_values: "Mapping[str, str]",
+    identity_values: "Mapping[str, str | None]",
 ) -> dict[str, object] | None:
     """Rekey a raw after-image dict to its resolved output keys.
 
@@ -906,7 +1243,8 @@ def _apply_output_columns(
             columns), or None on a delete.
         output_columns: The resolved OutputEntry list.
         identity_values: This row's rendered value for every published
-            identity surface (`_resolve_row_identity_values`).
+            identity surface (`_cell_identity_values` /
+            `_indexed_identity_values`).
 
     Returns:
         The output-keyed after-image, or None when `after` is None.
@@ -954,50 +1292,11 @@ def _apply_kind_vocabulary_to_member_fields(
     return result
 
 
-def _resolve_target_identity(
-    emit: "Emit",
-    fork_path: str,
-    election: "Election",
-    target_kind: str,
-    record_id: str,
-    identity_index_cache: dict[tuple[str, str], dict[str, str]],
-) -> str:
-    """Translate one reference value through its target kind's elected surface.
-
-    Falls through to `record_id` verbatim when the target kind elects
-    'record_id', or when the kind's identity index has no entry for the
-    value (a dangling reference — never fabricated).
-
-    Args:
-        emit: The open emit.
-        fork_path: The sole branch, from `require_single_branch`.
-        election: The resolved election.
-        target_kind: The reference's target kind.
-        record_id: The raw target record_id to translate.
-        identity_index_cache: Mutable (kind, surface) -> identity map cache,
-            shared across a stream's render pass.
-
-    Returns:
-        The target's elected-surface value for `record_id`.
-    """
-    surface = election.surface_for(target_kind)
-    if surface == "record_id":
-        return record_id
-    cache_key = (target_kind, surface)
-    if cache_key not in identity_index_cache:
-        identity_index_cache[cache_key] = build_elected_identity_index(
-            emit, fork_path, target_kind, surface
-        )
-    return identity_index_cache[cache_key].get(record_id, record_id)
-
-
 def _translate_reference_columns(
     after: dict[str, object] | None,
     reference_targets: dict[str, str],
-    emit: "Emit",
-    fork_path: str,
     election: "Election",
-    identity_index_cache: dict[tuple[str, str], dict[str, str]],
+    identity: StreamIdentity,
 ) -> dict[str, object] | None:
     """Translate every reference-valued after-image entry to its target's surface.
 
@@ -1005,10 +1304,8 @@ def _translate_reference_columns(
         after: The after-image dict (post-identity-rekey), or None.
         reference_targets: `prop__<p>` bare property name -> target kind, for
             the stream's selected reference properties.
-        emit: The open emit.
-        fork_path: The sole branch.
         election: The resolved election.
-        identity_index_cache: Mutable (kind, surface) -> identity map cache.
+        identity: The prebuilt stream identity (`_translated_key`).
 
     Returns:
         `after` with every reference-valued entry translated; None unchanged;
@@ -1022,13 +1319,8 @@ def _translate_reference_columns(
         column = f"prop__{prop}"
         raw_value = result.get(column)
         if raw_value is not None:
-            result[column] = _resolve_target_identity(
-                emit,
-                fork_path,
-                election,
-                target_kind,
-                str(raw_value),
-                identity_index_cache,
+            result[column] = _translated_key(
+                identity, target_kind, election.surface_for(target_kind), str(raw_value)
             )
     return result
 
@@ -1037,18 +1329,17 @@ def _translate_any_kind_references(
     after: dict[str, object] | None,
     any_kind_references: "Sequence[str]",
     known_kinds: frozenset[str],
-    emit: "Emit",
-    fork_path: str,
     election: "Election",
     kind_vocabulary: "Mapping[str, str]",
-    identity_index_cache: dict[tuple[str, str], dict[str, str]],
+    identity: StreamIdentity,
 ) -> dict[str, object] | None:
     """Translate every any-kind `<p>` / `<p>_kind` pair of one after-image.
 
     The target kind varies per row: `prop__<p>` is rendered in the elected
     surface of the kind `ref_kind__<p>` names when both are non-null (a kind
     with no records table, or an id with no identity-index entry, renders
-    verbatim — a defect surfaces, never masked). `ref_kind__<p>` is then
+    verbatim — a defect surfaces, never masked; `_translated_key`).
+    `ref_kind__<p>` is then
     mapped through the config-level kind vocabulary (identity fall-through;
     a per-stream `kind_label` never applies).
 
@@ -1056,11 +1347,9 @@ def _translate_any_kind_references(
         after: The after-image dict, keyed by fold column names, or None.
         any_kind_references: The stream's selected any-kind property names.
         known_kinds: Every kind with a declared records table in the emit.
-        emit: The open emit.
-        fork_path: The sole branch.
         election: The resolved election.
         kind_vocabulary: The resolved config-level kind -> label mapping.
-        identity_index_cache: Mutable (kind, surface) -> identity map cache.
+        identity: The prebuilt stream identity.
 
     Returns:
         `after` with every pair translated; None unchanged; `after`
@@ -1077,13 +1366,11 @@ def _translate_any_kind_references(
         if raw_id is None or target_kind is None:
             continue
         if str(target_kind) in known_kinds:
-            result[id_col] = _resolve_target_identity(
-                emit,
-                fork_path,
-                election,
+            result[id_col] = _translated_key(
+                identity,
                 str(target_kind),
+                election.surface_for(str(target_kind)),
                 str(raw_id),
-                identity_index_cache,
             )
         result[kind_col] = apply_kind_vocabulary(str(target_kind), kind_vocabulary)
     return result
@@ -1092,10 +1379,9 @@ def _translate_any_kind_references(
 def _translate_membership_member_fields(
     after: dict[str, object],
     reference_fields: frozenset[str],
-    emit: "Emit",
-    fork_path: str,
     election: "Election",
-    identity_index_cache: dict[tuple[str, str], dict[str, str]],
+    identity: StreamIdentity,
+    known_kinds: frozenset[str],
 ) -> dict[str, object]:
     """Translate every membership reference field to its member row's kind's surface.
 
@@ -1106,10 +1392,10 @@ def _translate_membership_member_fields(
     Args:
         after: The after-image dict (post owner-identity-rekey).
         reference_fields: The stream's selected reference-valued field names.
-        emit: The open emit.
-        fork_path: The sole branch.
         election: The resolved election.
-        identity_index_cache: Mutable (kind, surface) -> identity map cache.
+        identity: The prebuilt stream identity.
+        known_kinds: Every kind with a declared records table in the emit; a
+            member kind outside it renders its id verbatim.
 
     Returns:
         `after` with every reference field's `member__<f>__id` entry
@@ -1124,14 +1410,13 @@ def _translate_membership_member_fields(
         target_kind = result.get(kind_col)
         raw_id = result.get(id_col)
         if target_kind is not None and raw_id is not None:
-            result[id_col] = _resolve_target_identity(
-                emit,
-                fork_path,
-                election,
-                str(target_kind),
-                str(raw_id),
-                identity_index_cache,
-            )
+            if str(target_kind) in known_kinds:
+                result[id_col] = _translated_key(
+                    identity,
+                    str(target_kind),
+                    election.surface_for(str(target_kind)),
+                    str(raw_id),
+                )
     return result
 
 
@@ -1880,10 +2165,76 @@ def _build_membership_after_image(
     return after
 
 
+def _kind_stream_fold(
+    emit: "Emit",
+    stream: KindStream,
+    resolution: StreamResolution,
+) -> "tuple[_StreamFold, _OrderTail]":
+    """One kind stream's fold as its live query reads it, with its order tail.
+
+    The stream's fold (`_build_stream_fold`), read through the copy-ranked
+    fold (`build_copy_ranked_row_state_events_sql`, tail copy_rank) only
+    when the one-row repeat check (`build_record_id_repeat_sql`, through
+    Emit.query) is positive. The rank reads exactly what the stream's
+    after-image renders off a records row — presentation_id when minted,
+    record_index when published (`_carried_identity`), then the projected
+    current-value properties — so copy_rank orders copies as the
+    after-image tail would. When the stream publishes a non-record_id
+    surface, each row's own identity cells are appended
+    (`_with_identity_cells`): keyed by record_id over the records table,
+    or by (record_id, copy_rank) over the copies (`_copy_cells_sql`).
+
+    Args:
+        emit: The open emit.
+        stream: The resolved kind stream.
+        resolution: The pair's own eager-pass result.
+
+    Returns:
+        The fold and its order tail (None or "copy_rank").
+    """
+    sidecar = emit.sidecar
+    fork_path = resolution.fork_path
+    kind = stream.kind
+    properties = frozenset(stream.properties)
+    published = resolution.identity_by_stream[stream.name].published
+    surfaces = _cell_surfaces(published)
+    fold = _build_stream_fold(sidecar, stream, resolution)
+    repeat = emit.query(build_record_id_repeat_sql(fork_path, kind), ())
+    if cast(int, repeat[0][0]) == 0:
+        if not surfaces:
+            return fold, None
+        cells_sql = _records_cells_sql(fork_path, kind, surfaces)
+        return _with_identity_cells(fold, cells_sql, ("record_id",), surfaces), None
+    record_identity = _carried_identity(published)
+    fold = replace(
+        fold,
+        sql=build_copy_ranked_row_state_events_sql(
+            sidecar,
+            fork_path,
+            kind,
+            properties,
+            change_scope=_kind_change_scope(sidecar, stream),
+            record_identity=record_identity,
+        ),
+        col_names=record_fold_row_column_names(
+            sidecar, kind, properties, record_identity
+        ),
+    )
+    if surfaces:
+        cells_sql = _copy_cells_sql(
+            sidecar, fork_path, kind, properties, record_identity, surfaces
+        )
+        fold = _with_identity_cells(
+            fold, cells_sql, ("record_id", COPY_RANK_COLUMN), surfaces
+        )
+    return fold, "copy_rank"
+
+
 def _iter_kind_streams_inner(
     emit: "Emit",
     anchor: "EffectiveAnchor | None",
     resolution: StreamResolution,
+    identity: StreamIdentity,
     start: int | None,
     end: int | None,
 ) -> Iterator[StreamEvent]:
@@ -1899,11 +2250,12 @@ def _iter_kind_streams_inner(
     render elections, its `where` as a semi-join (§ Row selection), and its
     order key, then copy_rank over the copy-ranked fold
     (`build_copy_ranked_row_state_events_sql`) only when the one-row repeat check
-    (`build_record_id_repeat_sql`, through Emit.query) is positive. Renders
-    the elected key and every
-    published identity surface through the resolution's identity projections
-    and election (§ Message-key election, § Identity projection); absent
-    `keys`, every surface is 'record_id' and rendering is unchanged. The
+    (`build_record_id_repeat_sql`, through Emit.query) is positive
+    (`_kind_stream_fold`). The message key and every published identity
+    surface render the event row's own records-row identity cell (NULL when
+    the cell is NULL; `_cell_identity_values`); every reference entry renders
+    through `identity` (§ Message-key election, § Identity projection);
+    absent `keys`, every surface is 'record_id' and rendering is unchanged. The
     after-image's payload keys and the envelope `kind` resolve through the
     kind vocabulary and each stream's own `rename` / `kind_label`
     (§ Output-name resolution, § Kind vocabulary); route_table is
@@ -1914,6 +2266,7 @@ def _iter_kind_streams_inner(
         anchor: The resolved effective anchor, or None for raw-ns timestamps.
         resolution: The pair's own eager-pass result; its resolved streams
             are the ones read.
+        identity: The prebuilt stream identity (`build_stream_identity`).
         start: Inclusive lower bound (ns), or None for tape start.
         end: Exclusive upper bound (ns), or None for tape end.
 
@@ -1921,44 +2274,31 @@ def _iter_kind_streams_inner(
         An iterator of StreamEvent in global seq order.
     """
     sidecar = emit.sidecar
-    fork_path = resolution.fork_path
     sql_by_stream: dict[str, str] = {}
     col_names_by_stream: dict[str, list[str]] = {}
+    cell_index_by_stream: dict[str, dict[_KeyedSurface, int]] = {}
     kind_by_stream: dict[str, str] = {}
     reference_targets_by_stream: dict[str, dict[str, str]] = {}
     any_kind_references_by_stream: dict[str, tuple[str, ...]] = {}
     output_columns_by_stream: dict[str, list[OutputEntry]] = {}
     key_output_key_by_stream: dict[str, str] = {}
     envelope_kind_by_stream: dict[str, str] = {}
-    identity_index_cache: dict[tuple[str, str], dict[str, str]] = {}
     known_kinds = frozenset(sidecar.record_kinds())
 
     for stream in resolution.streams:
         assert isinstance(stream, KindStream)
         kind = stream.kind
-        fold = _build_stream_fold(sidecar, stream, resolution)
-        repeat = emit.query(build_record_id_repeat_sql(fork_path, kind), ())
-        tail: _OrderTail = None
-        if cast(int, repeat[0][0]) > 0:
-            # No identity column ranks: the rank reads exactly what the
-            # stream's after-image renders off a records row — presentation_id
-            # when minted, then the projected current-value properties — while
-            # record_index / origin / origin_number never ride it. copy_rank
-            # therefore orders copies as the after-image tail would.
-            copy_ranked = build_copy_ranked_row_state_events_sql(
-                sidecar,
-                fork_path,
-                kind,
-                frozenset(stream.properties),
-                change_scope=_kind_change_scope(sidecar, stream),
-                record_identity=(),
-            )
-            fold = replace(fold, sql=copy_ranked)
-            tail = "copy_rank"
+        fold, tail = _kind_stream_fold(emit, stream, resolution)
         sql_by_stream[stream.name] = _compose_stream_query(
             fold, stream.render, "prop__", stream.name, anchor, tail
         )
         col_names_by_stream[stream.name] = fold.col_names
+        cell_index_by_stream[stream.name] = {
+            surface: fold.col_names.index(_cell_column(surface))
+            for surface in _cell_surfaces(
+                resolution.identity_by_stream[stream.name].published
+            )
+        }
         kind_by_stream[stream.name] = kind
         reference_targets_by_stream[stream.name] = kind_reference_targets(
             sidecar, kind, stream.properties, known_kinds
@@ -1966,16 +2306,16 @@ def _iter_kind_streams_inner(
         any_kind_references_by_stream[stream.name] = kind_any_kind_references(
             sidecar, kind, stream.properties
         )
-        identity = resolution.identity_by_stream[stream.name]
+        projection = resolution.identity_by_stream[stream.name]
         output_columns_by_stream[stream.name] = resolve_stream_output_columns(
             sidecar,
             kind,
             stream.properties,
             stream.rename,
-            identity,
+            projection,
         )
         key_output_key_by_stream[stream.name] = resolve_identity_output_key(
-            stream.rename, identity.elected
+            stream.rename, projection.elected
         )
         envelope_kind_by_stream[stream.name] = resolve_stream_envelope_kind(
             stream.kind_label, resolution.kind_vocabulary, kind
@@ -1992,30 +2332,26 @@ def _iter_kind_streams_inner(
 
         col_names = col_names_by_stream[stream_name]
 
-        identity = resolution.identity_by_stream[stream_name]
-        identity_values = _resolve_row_identity_values(
-            record_id, identity.published, kind, emit, fork_path, identity_index_cache
+        projection = resolution.identity_by_stream[stream_name]
+        identity_values = _cell_identity_values(
+            row, record_id, projection.published, cell_index_by_stream[stream_name]
         )
-        key_value = identity_values[identity.elected]
+        key_value = identity_values[projection.elected]
 
         after = None if op == "d" else _build_after_image(row, col_names)
         after = _translate_reference_columns(
             after,
             reference_targets_by_stream[stream_name],
-            emit,
-            fork_path,
             resolution.election,
-            identity_index_cache,
+            identity,
         )
         after = _translate_any_kind_references(
             after,
             any_kind_references_by_stream[stream_name],
             known_kinds,
-            emit,
-            fork_path,
             resolution.election,
             resolution.kind_vocabulary,
-            identity_index_cache,
+            identity,
         )
         after = _apply_output_columns(
             after, output_columns_by_stream[stream_name], identity_values
@@ -2045,6 +2381,7 @@ def _iter_membership_streams_inner(
     emit: "Emit",
     anchor: "EffectiveAnchor | None",
     resolution: StreamResolution,
+    identity: StreamIdentity,
     start: int | None,
     end: int | None,
 ) -> Iterator[StreamEvent]:
@@ -2058,8 +2395,8 @@ def _iter_membership_streams_inner(
     the membership fold's own order key, join_index before the field tail. Renders the
     owner's elected key and every published owner identity surface, and
     translates every reference-valued member field to its member row's own
-    kind's elected surface, through the resolution's identity projections
-    and election (§ Message-key election, § Identity projection); absent
+    kind's elected surface, through `identity` and the resolution's
+    election (§ Message-key election, § Identity projection); absent
     `keys`, every surface is 'record_id' and rendering is unchanged. The
     after-image's payload keys, its `<f>_kind` values, and the envelope
     `kind` resolve through the kind vocabulary and each stream's own
@@ -2071,6 +2408,7 @@ def _iter_membership_streams_inner(
         anchor: The resolved effective anchor, or None for raw-ns timestamps.
         resolution: The pair's own eager-pass result; its resolved streams
             are the ones read.
+        identity: The prebuilt stream identity (`build_stream_identity`).
         start: Inclusive lower bound (ns), or None for tape start.
         end: Exclusive upper bound (ns), or None for tape end.
 
@@ -2078,7 +2416,7 @@ def _iter_membership_streams_inner(
         An iterator of StreamEvent in global seq order.
     """
     sidecar = emit.sidecar
-    fork_path = resolution.fork_path
+    known_kinds = frozenset(sidecar.record_kinds())
     sql_by_stream: dict[str, str] = {}
     col_names_by_stream: dict[str, list[str]] = {}
     owner_kind_by_stream: dict[str, str] = {}
@@ -2087,7 +2425,6 @@ def _iter_membership_streams_inner(
     output_columns_by_stream: dict[str, list[OutputEntry]] = {}
     key_output_key_by_stream: dict[str, str] = {}
     envelope_kind_by_stream: dict[str, str] = {}
-    identity_index_cache: dict[tuple[str, str], dict[str, str]] = {}
 
     for stream in resolution.streams:
         assert isinstance(stream, MembershipStream)
@@ -2133,25 +2470,15 @@ def _iter_membership_streams_inner(
         col_names = col_names_by_stream[stream_name]
 
         owner_identity = resolution.identity_by_stream[stream_name]
-        identity_values = _resolve_row_identity_values(
-            record_id,
-            owner_identity.published,
-            owner_kind,
-            emit,
-            fork_path,
-            identity_index_cache,
+        identity_values = _indexed_identity_values(
+            record_id, owner_identity.published, owner_kind, identity
         )
         key_value = identity_values[owner_identity.elected]
 
         after = _build_membership_after_image(row, col_names)
         reference_fields = reference_fields_by_stream[stream_name]
         after = _translate_membership_member_fields(
-            after,
-            reference_fields,
-            emit,
-            fork_path,
-            resolution.election,
-            identity_index_cache,
+            after, reference_fields, resolution.election, identity, known_kinds
         )
         after = _apply_kind_vocabulary_to_member_fields(
             after, reference_fields, resolution.kind_vocabulary
@@ -2202,7 +2529,11 @@ def iter_stream_events(
     outermost SELECT, each read through Emit.query_batches; then lazily
     k-way-merges under (event_sim_time, event_class, stream_name, record_id),
     stamps seq, renders ts, stamps topic = the declaring stream's name and
-    route_table = the per-event leaf, and yields StreamEvents.
+    route_table = the per-event leaf, and yields StreamEvents. Between the
+    two, at call time, the streaming pre-pass (`build_stream_identity`)
+    guards and builds every identity index with `notice_sink`, so a broken
+    elected key notices (marked bundle) or refuses (unmarked) before the
+    first event.
 
     See § Ordering and `seq`, § Timestamp rendering, § Business Rules,
     § Message-key election.
@@ -2240,9 +2571,15 @@ def iter_stream_events(
             equals a different kind's rendered name.
         StreamWhereNotConstant, StreamWhereColumnUnresolved,
             StreamWhereValueUncastable: A stream's `where` resolution fails.
+        ElectedKeyDuplicate: An elected key the streams render is not a
+            bijection on record_id, and the bundle is unmarked.
+        RunDatabaseError: A pre-pass query fails.
     """
     resolution = resolve_streams(emit, config, anchor, notice_sink)
-    return iter_resolved_stream_events(emit, config, anchor, resolution, None, None)
+    identity = build_stream_identity(emit, resolution, notice_sink)
+    return iter_resolved_stream_events(
+        emit, config, anchor, resolution, identity, None, None
+    )
 
 
 def iter_resolved_stream_events(
@@ -2250,6 +2587,7 @@ def iter_resolved_stream_events(
     config: "StreamConfig",
     anchor: "EffectiveAnchor | None",
     resolution: StreamResolution,
+    identity: StreamIdentity,
     start: int | None,
     end: int | None,
 ) -> Iterator[StreamEvent]:
@@ -2280,17 +2618,18 @@ def iter_resolved_stream_events(
     or is closed. No cursor opens before the first pull. Bounds are total:
     any int pair is a legal selection (start > end selects nothing); the
     seam's PlaybackError bound check is the head's, not the engine's. Emits
-    no notices and re-runs no gates; `resolution` must be
-    resolve_streams(emit, config, ...) for this same pair — threading a
-    foreign resolution is a caller error the engine does not detect. The
-    identity-index cache and reference translation are unchanged
-    (streaming.md § Bounded reading).
+    no notices, re-runs no gates and builds no identity index; `resolution`
+    must be resolve_streams(emit, config, ...) for this same pair, and
+    `identity` build_stream_identity over it — threading a foreign one is a
+    caller error the engine does not detect (streaming.md § Bounded
+    reading).
 
     Args:
         emit: The open emit.
         config: The validated streaming configuration.
         anchor: The resolved effective anchor, or None (raw-ns ts).
         resolution: The pair's own eager-pass result.
+        identity: The pair's prebuilt stream identity (`build_stream_identity`).
         start: Inclusive lower bound (ns), or None for tape start.
         end: Exclusive upper bound (ns), or None for tape end.
 
@@ -2300,11 +2639,12 @@ def iter_resolved_stream_events(
     Raises:
         RunDatabaseError: A stream's query fails, raised from the pull that
             ran it.
-        ExportError: ElectedKeyDuplicate on a kind's first use, unchanged.
     """
     if config.content == "membership-events":
-        return _iter_membership_streams_inner(emit, anchor, resolution, start, end)
-    return _iter_kind_streams_inner(emit, anchor, resolution, start, end)
+        return _iter_membership_streams_inner(
+            emit, anchor, resolution, identity, start, end
+        )
+    return _iter_kind_streams_inner(emit, anchor, resolution, identity, start, end)
 
 
 def streams_with_events(
@@ -2358,6 +2698,7 @@ def _iter_kind_snapshot_events(
     config: "StreamConfig",
     anchor: "EffectiveAnchor | None",
     resolution: StreamResolution,
+    identity: StreamIdentity,
     at_sim_time: int,
 ) -> Iterator[StreamEvent]:
     """Read the seek snapshot phase for content='state-changes', lazily.
@@ -2372,7 +2713,10 @@ def _iter_kind_snapshot_events(
     in SQL to the rows active at T and to the selection spine, ordered by
     record_id (the after-image tail only when the kind's one-row repeat
     check, `build_record_id_repeat_sql`, is positive), read
-    through Emit.query_batches. Each row then runs the same
+    through Emit.query_batches. The fold carries `record_index` when the
+    stream publishes it (`_carried_identity`), so every published identity
+    surface renders the row's own records cell, as a live event's does. Each
+    row then runs the same
     reference-translation / output-column / identity-rendering pipeline a
     'c'/'u' after-image runs, so the image is identical to a same-instant
     change event's, render included (stream-playback.md § Seek). seq is shared by the
@@ -2389,6 +2733,7 @@ def _iter_kind_snapshot_events(
         config: The validated streaming configuration.
         anchor: The resolved effective anchor, or None.
         resolution: The pair's own eager-pass result (resolve_streams).
+        identity: The pair's prebuilt stream identity.
         at_sim_time: The snapshot position T (ns), inclusive.
 
     Returns:
@@ -2398,13 +2743,12 @@ def _iter_kind_snapshot_events(
     fork_path = resolution.fork_path
     election = resolution.election
     known_kinds = frozenset(sidecar.record_kinds())
-    identity_index_cache: dict[tuple[str, str], dict[str, str]] = {}
     horizon_ns = at_sim_time + 1
 
     seq = sum(
         1
         for _ in iter_resolved_stream_events(
-            emit, config, anchor, resolution, None, horizon_ns
+            emit, config, anchor, resolution, identity, None, horizon_ns
         )
     )
     ts = render_ts(at_sim_time, anchor)
@@ -2413,10 +2757,17 @@ def _iter_kind_snapshot_events(
         assert isinstance(stream, KindStream)
         kind = stream.kind
         properties = frozenset(stream.properties)
-        identity = resolution.identity_by_stream[stream.name]
+        projection = resolution.identity_by_stream[stream.name]
+        record_identity = _carried_identity(projection.published)
 
-        after_image_cols = resolve_stream_columns(sidecar, kind, properties, ())
+        after_image_cols = resolve_stream_columns(
+            sidecar, kind, properties, record_identity
+        )
         col_names = list(STATE_AT_COLUMNS) + after_image_cols[1:]
+        cell_index = {
+            surface: col_names.index(surface)
+            for surface in _cell_surfaces(projection.published)
+        }
 
         state_sql = build_state_at_sql(
             sidecar,
@@ -2425,7 +2776,7 @@ def _iter_kind_snapshot_events(
             properties,
             horizon_ns,
             ordered=False,
-            record_identity=(),
+            record_identity=record_identity,
         )
         repeat = emit.query(build_record_id_repeat_sql(fork_path, kind), ())
         sql = _compose_snapshot_query(
@@ -2443,9 +2794,9 @@ def _iter_kind_snapshot_events(
         )
         any_kind_references = kind_any_kind_references(sidecar, kind, stream.properties)
         output_columns = resolve_stream_output_columns(
-            sidecar, kind, stream.properties, stream.rename, identity
+            sidecar, kind, stream.properties, stream.rename, projection
         )
-        key_output_key = resolve_identity_output_key(stream.rename, identity.elected)
+        key_output_key = resolve_identity_output_key(stream.rename, projection.elected)
         envelope_kind = resolve_stream_envelope_kind(
             stream.kind_label, resolution.kind_vocabulary, kind
         )
@@ -2453,34 +2804,22 @@ def _iter_kind_snapshot_events(
 
         for row in _iter_query_rows(emit, sql):
             record_id = str(row[_IDX_RECORD_ID])
-            identity_values = _resolve_row_identity_values(
-                record_id,
-                identity.published,
-                kind,
-                emit,
-                fork_path,
-                identity_index_cache,
+            identity_values = _cell_identity_values(
+                row, record_id, projection.published, cell_index
             )
-            key_value = identity_values[identity.elected]
+            key_value = identity_values[projection.elected]
 
             after: dict[str, object] | None = _build_after_image(row, col_names)
             after = _translate_reference_columns(
-                after,
-                reference_targets,
-                emit,
-                fork_path,
-                election,
-                identity_index_cache,
+                after, reference_targets, election, identity
             )
             after = _translate_any_kind_references(
                 after,
                 any_kind_references,
                 known_kinds,
-                emit,
-                fork_path,
                 election,
                 resolution.kind_vocabulary,
-                identity_index_cache,
+                identity,
             )
             after = _apply_output_columns(after, output_columns, identity_values)
 
@@ -2504,6 +2843,7 @@ def iter_resolved_snapshot_events(
     config: "StreamConfig",
     anchor: "EffectiveAnchor | None",
     resolution: StreamResolution,
+    identity: StreamIdentity,
     at_sim_time: int,
 ) -> Iterator[StreamEvent]:
     """Yield the seek snapshot phase: one 'r' event per record live at T
@@ -2535,6 +2875,7 @@ def iter_resolved_snapshot_events(
         config: The validated streaming configuration.
         anchor: The resolved effective anchor, or None.
         resolution: The pair's own eager-pass result (resolve_streams).
+        identity: The pair's prebuilt stream identity (`build_stream_identity`).
         at_sim_time: The snapshot position T (ns), inclusive.
 
     Returns:
@@ -2545,7 +2886,9 @@ def iter_resolved_snapshot_events(
     """
     if config.content == "membership-events":
         return iter(())
-    return _iter_kind_snapshot_events(emit, config, anchor, resolution, at_sim_time)
+    return _iter_kind_snapshot_events(
+        emit, config, anchor, resolution, identity, at_sim_time
+    )
 
 
 def build_topic_set(config: "StreamConfig") -> tuple[str, ...]:

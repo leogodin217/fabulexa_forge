@@ -204,6 +204,26 @@ class SourceEdgeSurface:
     kind_column: str | None
     rendered_type: str
 
+    @property
+    def target_kinds(self) -> tuple[str, ...]:
+        """The column's declared targets, declared order (the edge render's
+        `target_kinds`)."""
+        return tuple(kind for kind, _ in self.per_kind_surfaces)
+
+    @property
+    def surfaces(self) -> "dict[str, KeySurface]":
+        """Each declared target's elected surface (the edge render's
+        `surfaces`)."""
+        return dict(self.per_kind_surfaces)
+
+    @property
+    def translates(self) -> bool:
+        """True when some declared target elects a surface other than
+        `record_id`: the column renders through the edge render. False when
+        every target (or none) elects `record_id`, so the row's own id column
+        already carries the value."""
+        return any(surface != "record_id" for _, surface in self.per_kind_surfaces)
+
 
 @dataclass(frozen=True)
 class SourceStateTablePlan:
@@ -3009,8 +3029,9 @@ def _source_render_entries(
     """One source's resolved log-site render entries (§
     `SourceEventSourcePlan.render`): its membership's agreed election per
     audited bare name, excluding any bare name carrying a change_edge — a
-    reference-valued property's `changes` entry always renders through
-    identity translation (`_edge_translation_join`), never a value election.
+    reference-valued property's `changes` entry always renders through the
+    shared edge render (`events._change_edge_render`), never a value
+    election.
 
     Args:
         source: The resolved events source (change_edges already resolved).

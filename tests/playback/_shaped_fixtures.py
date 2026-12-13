@@ -250,9 +250,11 @@ def build_fk_hop_test_emit(tmp_path: "Path") -> "Path":
 
     records__target: t1 (created_sim_time=0), t2 (created_sim_time=50).
     records__referrer: r1 (created_sim_time=0), referencing t2 — physically
-    ref_index__target_id=1 (t2's record_index), so a truncated read at T=0
-    (where t2 does not yet exist) re-deriving NULL is a visible deviation
-    from the physical value, never a leak of it.
+    ref_index__target_id=1 (t2's record_index). At T=0 t2 does not yet
+    exist: the truncated presenter re-derives t2's own index (a later
+    record's own key), while a lookup of t2's `name` through the hop reads
+    the truncated `records__target` and finds no row, so a non-NULL name
+    there would be a leak of the physical table.
 
     Args:
         tmp_path: Directory to write the emit artifacts into.
@@ -285,7 +287,8 @@ def build_fk_hop_test_emit(tmp_path: "Path") -> "Path":
 def fk_hop_shape_config() -> ExportConfig:
     """A dimensional shape declaring only `referrer` as a source — `target`
     is a kind the shape never declares, reached solely through referrer's
-    ref_index__target_id fk-hop column."""
+    ref_index__target_id column and a lookup of `target.name` through
+    `prop__target_id`."""
     return ExportConfig(
         mode="dimensional",
         dimensional=DimensionalConfig(
@@ -298,6 +301,16 @@ def fk_hop_shape_config() -> ExportConfig:
                     columns=[
                         _from_col("id", "record_id"),
                         _from_col("target_index", "ref_index__target_id"),
+                        ColumnDecl.model_validate(
+                            {
+                                "name": "target_name",
+                                "lookup": {
+                                    "to": "target",
+                                    "property": "name",
+                                    "path": ["prop__target_id"],
+                                },
+                            }
+                        ),
                     ],
                 ),
             ]

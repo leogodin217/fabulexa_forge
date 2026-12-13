@@ -1,23 +1,41 @@
 """Tests for the records-column taxonomy (`records_column_role`,
-`ref_index_sibling`, `ref_sibling_property`) and the structural-temporal surface
-(`structural_instant_columns`, `records_structural_column_is_mutable`).
+`ref_index_sibling`, `ref_sibling_property`), the structural-temporal surface
+(`structural_instant_columns`, `records_structural_column_is_mutable`), and the
+presentation-key type surface (`presentation_id_type`, `is_declared_type_name`,
+`cast_to_declared_type`).
 
-Pure name classification — no sidecar, no DuckDB, no emit fixtures.
+Pure name classification, except `presentation_id_type`, read over the
+spanning presentation variants' sidecars.
 """
 
 from __future__ import annotations
 
-import pytest
+from typing import TYPE_CHECKING
 
+import pytest
+from _support.spanning import (
+    write_spanning_presentation,
+    write_spanning_presentation_typed,
+)
+
+from fabulexa_forge.reader.emit import open_emit
+from fabulexa_forge.reader.errors import SidecarStructureError
 from fabulexa_forge.reader.records_columns import (
     REF_INDEX_PREFIX,
     StructuralInstant,
+    cast_to_declared_type,
+    is_declared_type_name,
+    presentation_id_type,
     records_column_role,
     records_structural_column_is_mutable,
     ref_index_sibling,
     ref_sibling_property,
     structural_instant_columns,
 )
+
+if TYPE_CHECKING:
+    from pathlib import Path
+    from typing import Literal
 
 # ---------------------------------------------------------------------------
 # records_column_role: positive classification per role
@@ -273,3 +291,90 @@ def test_ref_kind_column_resolves_through_its_prop_sibling() -> None:
         records_structural_column_is_mutable("ref_kind__holder")
     with pytest.raises(ValueError, match="prop__holder"):
         records_structural_column_is_mutable("prop__holder")
+
+
+# ---------------------------------------------------------------------------
+# The presentation-key type surface
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "sql_type",
+    [
+        "BIGINT",
+        "UBIGINT",
+        "UUID",
+        "DATE",
+        "TIMESTAMP WITH TIME ZONE",
+        "VARCHAR(12)",
+        "DECIMAL(18, 3)",
+    ],
+)
+def test_declared_type_names_have_the_shape(sql_type: str) -> None:
+    """Words separated by single spaces, optionally one parenthesized list of
+    one or two unsigned integers: a DuckDB type name by shape."""
+    assert is_declared_type_name(sql_type) is True
+
+
+@pytest.mark.parametrize("sql_type", ["BIGINT) --", "UUID; SELECT 1", "INTEGER[]", ""])
+def test_non_type_names_fail_the_anchored_shape(sql_type: str) -> None:
+    """A type name followed by anything (a closing parenthesis and a comment,
+    a second statement, a list suffix) and the empty string fail: the grammar
+    is anchored at both ends."""
+    assert is_declared_type_name(sql_type) is False
+
+
+@pytest.mark.parametrize(
+    ("try_cast", "expected"),
+    [(False, "CAST(? AS UUID)"), (True, "TRY_CAST(? AS UUID)")],
+)
+def test_cast_to_declared_type_renders_cast_or_try_cast(
+    try_cast: bool, expected: str
+) -> None:
+    """A declared type renders `CAST(expr AS type)`, or `TRY_CAST` when asked."""
+    assert cast_to_declared_type("?", "UUID", try_cast=try_cast) == expected
+
+
+def test_cast_to_declared_type_refuses_a_non_type_name() -> None:
+    """A declared type failing the shape gate raises SidecarStructureError
+    naming it, rather than splicing it into SQL."""
+    with pytest.raises(SidecarStructureError, match="UUID; SELECT 1"):
+        cast_to_declared_type("?", "UUID; SELECT 1", try_cast=False)
+
+
+def _presentation_types(emit_dir: Path) -> dict[str, str | None]:
+    """`presentation_id_type` of every records table of `emit_dir`, by kind."""
+    with open_emit(emit_dir) as emit:
+        return {
+            spec.record_kind: presentation_id_type(spec)
+            for spec in emit.sidecar.tables()
+            if spec.category == "records" and spec.record_kind is not None
+        }
+
+
+@pytest.mark.parametrize(
+    ("customer_type", "expected"),
+    [
+        (None, {"courier": "VARCHAR", "customer": "BIGINT"}),
+        ("UBIGINT", {"customer": "UBIGINT"}),
+        ("UUID", {"customer": "UUID"}),
+    ],
+    ids=["presentation", "typed-UBIGINT", "typed-UUID"],
+)
+def test_presentation_id_type_reads_each_kinds_declared_type(
+    tmp_path: Path,
+    customer_type: Literal["UBIGINT", "UUID"] | None,
+    expected: dict[str, str],
+) -> None:
+    """Over the presentation variant (`customer_type` None) and both typed
+    variants, each kind carrying a `presentation_id` reads its declared type
+    and every other records kind (order among them) reads None."""
+    if customer_type is None:
+        write_spanning_presentation(tmp_path, 1001, "CR-", 2, 1)
+    else:
+        write_spanning_presentation_typed(tmp_path, customer_type)
+
+    types = _presentation_types(tmp_path)
+
+    assert types["order"] is None
+    assert {kind: sql_type for kind, sql_type in types.items() if sql_type} == expected

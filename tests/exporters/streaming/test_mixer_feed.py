@@ -475,21 +475,20 @@ def test_fill_run_database_error_fails_the_run(
     assert server.should_exit
 
 
-def test_fill_elected_key_duplicate_fails_the_run_mid_tape(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+def test_elected_key_duplicate_fails_the_run_before_any_event_is_released(
+    tmp_path: Path,
 ) -> None:
-    """On a corrupted emit whose repeated elected key is on a kind first used
-    mid-tape, the fill that reaches it fails the release task after earlier
-    events were released; serve shuts down and re-raises ElectedKeyDuplicate."""
-    server = _FakeServer()
+    """On an unmarked emit whose repeated elected key is on a kind first used
+    mid-tape, the run fails at its seed, before any event is released: the
+    streaming guard is a pre-pass before the first event (design doc
+    `docs/architecture/pending/defects-visible-in-every-mode.md` § Notices;
+    spec decision 11), so the seed raises ElectedKeyDuplicate where it opens
+    the engine, and no feed, frontier or delivery edge ever exists."""
     with open_emit(_write_corrupted_emit(tmp_path)) as emit:
-        state = _run_state(emit, _CORRUPT_CONFIG, playing=True)
-        assert state.feed.head is not None
         with pytest.raises(ElectedKeyDuplicate):
-            _serve(state, server, monkeypatch)
-    assert server.should_exit
-    # a1 released at 0 s; the fill that moves a2 reads b1 as its lookahead and fails.
-    assert state.frontier.delivery_edges == {"alphas": 0, "betas": None}
+            seed_paused_run(emit, _CORRUPT_CONFIG)
+        with pytest.raises(ElectedKeyDuplicate):
+            iter_stream_events(emit, _CORRUPT_CONFIG, None, discard_notice_sink)
 
 
 # ---------------------------------------------------------------------------

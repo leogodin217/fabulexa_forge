@@ -9,6 +9,7 @@ All functions are module-level for independent testability.
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -94,6 +95,76 @@ def _collect_column_exprs_and_joins(
     return col_exprs, join_clauses
 
 
+@dataclass(frozen=True)
+class _GrainQuery:
+    """One grain's compiled query, in parts.
+
+    Attributes:
+        col_exprs: The SELECT-list expressions, column order.
+        from_sql: `FROM (<grain relation>) AS "_grain"` and every column's
+            LEFT JOIN clause.
+        order_by: The grain's total ORDER BY list.
+    """
+
+    col_exprs: list[str]
+    from_sql: str
+    order_by: str
+
+    def sql(self, extra_col_exprs: "list[str] | None") -> str:
+        """The complete SELECT, `extra_col_exprs` appended to the list."""
+        select_list = ", ".join([*self.col_exprs, *(extra_col_exprs or [])])
+        return f"SELECT {select_list} {self.from_sql} ORDER BY {self.order_by}"
+
+
+def _join_sql(join_clauses: "list[str]") -> str:
+    """The JOIN clauses, each with a leading space."""
+    return (" " + " ".join(join_clauses)) if join_clauses else ""
+
+
+def _records_query(
+    table_decl: "TableDecl",
+    source_table_name: str,
+    anchor: "EffectiveAnchor | None",
+    fork_path: str,
+    config: "DimensionalConfig | None",
+    sidecar: "Sidecar",
+    election: "Election | None",
+) -> _GrainQuery:
+    """The records grain's query parts (`build_records_sql`)."""
+    source = table_decl.source
+    col_exprs, join_clauses = _collect_column_exprs_and_joins(
+        table_decl=table_decl,
+        anchor=anchor,
+        source_grain=source.grain,
+        anchor_kind=source.kind,
+        config=config,
+        sidecar=sidecar,
+        source_table_name=source_table_name,
+        election=election,
+    )
+    # The grain relation: every records row with the fold spine's row ordinal,
+    # numbered before source.filter narrows. The format authors no base-table
+    # SQL; row_ordinal keys the per-row joins and the order, never an output.
+    records_filter: dict[str, str | list[str]] = (
+        dict(source.filter) if source.filter else {}
+    )
+    grain_sql = build_records_row_ordinal_sql(
+        sidecar, fork_path, source.kind, records_filter
+    )
+    order_by = ", ".join(
+        [
+            '"_grain"."record_id"',
+            f'"_grain"."{ROW_ORDINAL_COLUMN}"',
+            *membership_edge_order_keys(table_decl),
+        ]
+    )
+    return _GrainQuery(
+        col_exprs,
+        f'FROM ({grain_sql}) AS "_grain"{_join_sql(join_clauses)}',
+        order_by,
+    )
+
+
 def build_records_sql(
     table_decl: "TableDecl",
     source_table_name: str,
@@ -136,40 +207,9 @@ def build_records_sql(
         A complete, deterministic SELECT statement.
     """
     assert sidecar is not None, "build_records_sql: sidecar is required"
-    source = table_decl.source
-    col_exprs, join_clauses = _collect_column_exprs_and_joins(
-        table_decl=table_decl,
-        anchor=anchor,
-        source_grain=source.grain,
-        anchor_kind=source.kind,
-        config=config,
-        sidecar=sidecar,
-        source_table_name=source_table_name,
-        election=election,
-    )
-    if extra_col_exprs:
-        col_exprs = [*col_exprs, *extra_col_exprs]
-    select_list = ", ".join(col_exprs)
-
-    # The grain relation: every records row with the fold spine's row ordinal,
-    # numbered before source.filter narrows. The format authors no base-table
-    # SQL; row_ordinal keys the per-row joins and the order, never an output.
-    records_filter: dict[str, str | list[str]] = (
-        dict(source.filter) if source.filter else {}
-    )
-    grain_sql = build_records_row_ordinal_sql(
-        sidecar, fork_path, source.kind, records_filter
-    )
-    from_clause = f'FROM ({grain_sql}) AS "_grain"'
-    join_sql = (" " + " ".join(join_clauses)) if join_clauses else ""
-    order_by = ", ".join(
-        [
-            '"_grain"."record_id"',
-            f'"_grain"."{ROW_ORDINAL_COLUMN}"',
-            *membership_edge_order_keys(table_decl),
-        ]
-    )
-    return f"SELECT {select_list} {from_clause}{join_sql} ORDER BY {order_by}"
+    return _records_query(
+        table_decl, source_table_name, anchor, fork_path, config, sidecar, election
+    ).sql(extra_col_exprs)
 
 
 _HISTORY_POINT_ORDER_BY = (
@@ -210,6 +250,44 @@ def _membership_order_by(columns: "Sequence[ColumnSpec]") -> str:
     return ", ".join(keys)
 
 
+def _history_point_query(
+    table_decl: "TableDecl",
+    anchor: "EffectiveAnchor | None",
+    fork_path: str,
+    config: "DimensionalConfig | None",
+    sidecar: "Sidecar",
+    election: "Election | None",
+) -> _GrainQuery:
+    """The history_point grain's query parts (`build_history_point_sql`)."""
+    source = table_decl.source
+    col_exprs, join_clauses = _collect_column_exprs_and_joins(
+        table_decl=table_decl,
+        anchor=anchor,
+        source_grain=source.grain,
+        anchor_kind=source.kind,
+        config=config,
+        sidecar=sidecar,
+        source_table_name="history",
+        election=election,
+    )
+    property_name = source.property
+    assert property_name is not None, "history_point grain: parse requires 'property'"
+
+    # Compose the reader relation: the format authors no base-table SQL.
+    reader_sql = build_history_relation_sql(
+        sidecar=sidecar,
+        fork_path=fork_path,
+        kind=source.kind,
+        property_name=property_name,
+        value_filter=source.value,
+    )
+    return _GrainQuery(
+        col_exprs,
+        f'FROM ({reader_sql}) AS "_grain"{_join_sql(join_clauses)}',
+        _HISTORY_POINT_ORDER_BY,
+    )
+
+
 def build_history_point_sql(
     table_decl: "TableDecl",
     anchor: "EffectiveAnchor | None",
@@ -244,40 +322,9 @@ def build_history_point_sql(
         A complete, deterministic SELECT statement.
     """
     assert sidecar is not None, "build_history_point_sql: sidecar is required"
-    source = table_decl.source
-
-    col_exprs, join_clauses = _collect_column_exprs_and_joins(
-        table_decl=table_decl,
-        anchor=anchor,
-        source_grain=source.grain,
-        anchor_kind=source.kind,
-        config=config,
-        sidecar=sidecar,
-        source_table_name="history",
-        election=election,
-    )
-    if extra_col_exprs:
-        col_exprs = [*col_exprs, *extra_col_exprs]
-    select_list = ", ".join(col_exprs)
-    join_sql = (" " + " ".join(join_clauses)) if join_clauses else ""
-
-    property_name = source.property
-    assert property_name is not None, "history_point grain: parse requires 'property'"
-
-    # Compose the reader relation: the format authors no base-table SQL.
-    reader_sql = build_history_relation_sql(
-        sidecar=sidecar,
-        fork_path=fork_path,
-        kind=source.kind,
-        property_name=property_name,
-        value_filter=source.value,
-    )
-    return (
-        f"SELECT {select_list}"
-        f' FROM ({reader_sql}) AS "_grain"'
-        f"{join_sql}"
-        f" ORDER BY {_HISTORY_POINT_ORDER_BY}"
-    )
+    return _history_point_query(
+        table_decl, anchor, fork_path, config, sidecar, election
+    ).sql(extra_col_exprs)
 
 
 def _grain_sql_literal(value: str) -> str:
@@ -365,6 +412,20 @@ def build_history_interval_sql(
         TableNotFoundError: records__<kind> is absent from the sidecar.
     """
     assert sidecar is not None, "build_history_interval_sql: sidecar is required"
+    return _history_interval_query(
+        table_decl, anchor, fork_path, config, sidecar, election
+    ).sql(None)
+
+
+def _history_interval_query(
+    table_decl: "TableDecl",
+    anchor: "EffectiveAnchor | None",
+    fork_path: str,
+    config: "DimensionalConfig | None",
+    sidecar: "Sidecar",
+    election: "Election | None",
+) -> _GrainQuery:
+    """The history_interval grain's query parts (`build_history_interval_sql`)."""
     source = table_decl.source
     kind = source.kind
     property_name = source.property
@@ -403,16 +464,10 @@ def build_history_interval_sql(
         source_table_name="history",
         election=election,
     )
-    select_list = ", ".join(col_exprs)
-
-    join_sql = (" " + " ".join(join_clauses)) if join_clauses else ""
-    order_by = '"_grain"."record_id", "_grain"."sim_time"'
-
-    return (
-        f"SELECT {select_list}"
-        f' FROM ({grain_inner}) AS "_grain"'
-        f"{join_sql}"
-        f" ORDER BY {order_by}"
+    return _GrainQuery(
+        col_exprs,
+        f'FROM ({grain_inner}) AS "_grain"{_join_sql(join_clauses)}',
+        '"_grain"."record_id", "_grain"."sim_time"',
     )
 
 
@@ -452,6 +507,20 @@ def build_membership_sql(
         ExportError: MembershipEdgeResolvable — the source's owner kind owns
             no collection named by its property.
     """
+    return _membership_query(
+        table_decl, sidecar, anchor, fork_path, config, election
+    ).sql(None)
+
+
+def _membership_query(
+    table_decl: "TableDecl",
+    sidecar: "Sidecar",
+    anchor: "EffectiveAnchor | None",
+    fork_path: str,
+    config: "DimensionalConfig | None",
+    election: "Election | None",
+) -> _GrainQuery:
+    """The membership grain's query parts (`build_membership_sql`)."""
     source = table_decl.source
     property_name = source.property
     assert property_name is not None, "membership grain: parse requires 'property'"
@@ -469,9 +538,6 @@ def build_membership_sql(
         source_table_name=membership.name,
         election=election,
     )
-    select_list = ", ".join(col_exprs)
-    join_sql = (" " + " ".join(join_clauses)) if join_clauses else ""
-
     where_predicate: dict[str, str | list[str]] = (
         dict(source.where) if source.where else {}
     )
@@ -482,11 +548,10 @@ def build_membership_sql(
         property_name=property_name,
         where_predicate=where_predicate,
     )
-    return (
-        f"SELECT {select_list}"
-        f' FROM ({reader_sql}) AS "_grain"'
-        f"{join_sql}"
-        f" ORDER BY {_membership_order_by(membership.columns)}"
+    return _GrainQuery(
+        col_exprs,
+        f'FROM ({reader_sql}) AS "_grain"{_join_sql(join_clauses)}',
+        _membership_order_by(membership.columns),
     )
 
 
@@ -561,3 +626,53 @@ def build_grain_sql(
                 election=election,
             )
     return sql, provenance
+
+
+def build_grain_count_sql(
+    table_decl: "TableDecl",
+    source_table_name: str,
+    sidecar: "Sidecar",
+    anchor: "EffectiveAnchor | None",
+    fork_path: str,
+    config: "DimensionalConfig",
+    election: "Election",
+    predicate: str,
+) -> str:
+    """Count a non-type-2 table's output rows on which `predicate` holds.
+
+    The table's own FROM and every column's JOIN clause (`build_grain_sql`'s
+    query for the grain, without its select list and order), so the count
+    sees exactly the output rows, an edge's fan-out included.
+
+    Args:
+        table_decl: The output table declaration (`scd` not type2).
+        source_table_name: The resolved DuckDB source table name.
+        sidecar: The open emit's sidecar.
+        anchor: The resolved EffectiveAnchor, or None.
+        fork_path: The sole branch fork_path.
+        config: The dimensional config (for fk resolution).
+        election: The resolved election.
+        predicate: A boolean SQL over the table's FROM and joins.
+
+    Returns:
+        A SELECT returning one BIGINT.
+    """
+    assert table_decl.scd != "type2", "a type-2 table compiles no fk column"
+    grain = table_decl.source.grain
+    if grain == "records":
+        query = _records_query(
+            table_decl, source_table_name, anchor, fork_path, config, sidecar, election
+        )
+    elif grain == "history_point":
+        query = _history_point_query(
+            table_decl, anchor, fork_path, config, sidecar, election
+        )
+    elif grain == "history_interval":
+        query = _history_interval_query(
+            table_decl, anchor, fork_path, config, sidecar, election
+        )
+    else:
+        query = _membership_query(
+            table_decl, sidecar, anchor, fork_path, config, election
+        )
+    return f"SELECT COUNT(*) {query.from_sql} WHERE {predicate}"

@@ -88,6 +88,9 @@ _END = 40 * _SECOND
 _REPEAT_CHECK = 'SELECT count(*) - count(DISTINCT "record_id")'
 """The leading text of `build_record_id_repeat_sql`'s one-row read."""
 
+_GUARD_COUNT = 'SELECT COUNT(*), COUNT(DISTINCT "record_id")'
+"""The leading text of `elected_key_counts`' one-row read (the pre-pass guard)."""
+
 _AFTER_IMAGE_TAIL = "NULLS FIRST"
 """Present in a stream query's ORDER BY only when it carries the after-image tail."""
 
@@ -223,7 +226,7 @@ def _identity_index_off_counter(
     fork_path: str,
     kind: str,
     surface: Literal["record_index", "presentation_id"],
-) -> dict[str, str]:
+) -> dict[str, str | None]:
     """`build_elected_identity_index`, recorded and run on the wrapped emit."""
     reads.append((kind, surface))
     inner = cast("CountingEmit", emit).inner
@@ -399,8 +402,9 @@ def test_stream_reads_go_through_query_batches(
     plant_emit: Path, scenario: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Every per-stream read is one `query_batches` answer; the only `query`
-    reads at pull time are the identity indexes and one repeat-check row per
-    kind stream (Claim 5, live half)."""
+    reads at pull time are the identity indexes, one guard count per index
+    (the pre-pass at the head's first pull, spec decision 11) and one
+    repeat-check row per kind stream (Claim 5, live half)."""
     identity_reads: list[tuple[str, str]] = []
     monkeypatch.setattr(
         engine,
@@ -416,8 +420,11 @@ def test_stream_reads_go_through_query_batches(
     queries = counting.sql_of("query")
     assert len(counting.sql_of("query_batches")) == len(config.streams)
     assert counting.sql_of("query_arrow") == []
-    assert len(queries) == kind_streams
-    assert all(sql.startswith(_REPEAT_CHECK) for sql in queries)
+    guard_counts = [sql for sql in queries if sql.startswith(_GUARD_COUNT)]
+    repeat_checks = [sql for sql in queries if sql.startswith(_REPEAT_CHECK)]
+    assert len(guard_counts) == len(identity_reads)
+    assert len(repeat_checks) == kind_streams
+    assert len(queries) == len(guard_counts) + len(repeat_checks)
     assert bool(identity_reads) == (config.keys is not None)
 
 

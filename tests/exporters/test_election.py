@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 from _support.emit_rows import member_columns
+from _support.notices import discard_notice_sink
 from _support.sidecar_builder import key_space, partition_key
 from _support.spanning import CONFLICTING_K01_ROW, DUPLICATED_K01_ROW, write_spanning
 
@@ -335,7 +336,14 @@ class TestCheckElectedKeyUnique:
                 "SELECT * FROM (VALUES ('r1','ALPHA_1'),('r2','ALPHA_2')) "
                 "AS t(record_id, presentation_id)"
             )
-            check_elected_key_unique(emit, relation_sql, "presentation_id", "orders.id")
+            check_elected_key_unique(
+                emit,
+                relation_sql,
+                "order",
+                "presentation_id",
+                "orders.id",
+                discard_notice_sink,
+            )
 
     def test_fails_on_null_inside_consumed_set(self, tmp_path: Path) -> None:
         with open_emit(_minimal_emit(tmp_path)) as emit:
@@ -345,7 +353,12 @@ class TestCheckElectedKeyUnique:
             )
             with pytest.raises(ElectedKeyDuplicate):
                 check_elected_key_unique(
-                    emit, relation_sql, "presentation_id", "orders.id"
+                    emit,
+                    relation_sql,
+                    "order",
+                    "presentation_id",
+                    "orders.id",
+                    discard_notice_sink,
                 )
 
     def test_fails_duplicated_row_mutated_value(self, tmp_path: Path) -> None:
@@ -356,7 +369,12 @@ class TestCheckElectedKeyUnique:
             )
             with pytest.raises(ElectedKeyDuplicate) as excinfo:
                 check_elected_key_unique(
-                    emit, relation_sql, "presentation_id", "orders.id"
+                    emit,
+                    relation_sql,
+                    "order",
+                    "presentation_id",
+                    "orders.id",
+                    discard_notice_sink,
                 )
             message = str(excinfo.value)
             assert "orders.id" in message
@@ -416,7 +434,12 @@ class TestElectedKeyCounts:
             counts = elected_key_counts(emit, relation_sql, "presentation_id")
             with pytest.raises(ElectedKeyDuplicate) as excinfo:
                 check_elected_key_unique(
-                    emit, relation_sql, "presentation_id", "orders.id"
+                    emit,
+                    relation_sql,
+                    "order",
+                    "presentation_id",
+                    "orders.id",
+                    discard_notice_sink,
                 )
         assert str(excinfo.value) == (
             "orders.id: elected presentation_id key is not a bijection on"
