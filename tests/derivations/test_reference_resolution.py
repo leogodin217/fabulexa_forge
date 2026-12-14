@@ -1037,7 +1037,8 @@ def _repeated_team_edge(
     copies: Sequence[str],
     where_predicate: dict[str, str | list[str]],
 ) -> list[tuple[Any, ...]]:
-    """`_team_edge`'s rows, sorted, after `copies` repeat membership row keys."""
+    """The edge's (record_id, join_index, resolved) rows, sorted, after
+    `copies` repeat membership row keys."""
     _write_team_emit(tmp_path, members)
     _execute(tmp_path, *copies)
     with open_emit(tmp_path) as emit:
@@ -1048,7 +1049,9 @@ def _repeated_team_edge(
             member_kind="person",
             where_predicate=where_predicate,
         )
-        return sorted(emit.query(f'SELECT "record_id", "resolved" FROM ({sql})', ()))
+        return sorted(
+            emit.query(f'SELECT "record_id", "join_index", "resolved" FROM ({sql})', ())
+        )
 
 
 def test_build_membership_edge_sql_one_row_per_row_key(tmp_path: Path) -> None:
@@ -1062,25 +1065,26 @@ def test_build_membership_edge_sql_one_row_per_row_key(tmp_path: Path) -> None:
         [_copy_member_row(0, "p001", "lead")],
         {},
     )
-    assert result == [("t01", "p001"), ("t01", "p002")]
+    assert result == [("t01", 0, "p001"), ("t01", 1, "p002")]
 
 
 @pytest.mark.parametrize(
     ("where_predicate", "expected"),
     [
-        pytest.param({}, [("t01", "p001"), ("t01", "p001")], id="no_where"),
-        pytest.param({"elem__role": "lead"}, [("t01", "p002")], id="where_lead"),
+        pytest.param({}, [("t01", 0, "p001")], id="no_where"),
+        pytest.param({"elem__role": "lead"}, [("t01", 0, "p002")], id="where_lead"),
     ],
 )
 def test_build_membership_edge_sql_least_member_among_passing_copies(
     tmp_path: Path,
     where_predicate: dict[str, str | list[str]],
-    expected: list[tuple[str, str]],
+    expected: list[tuple[str, int, str]],
 ) -> None:
     """join_index 0 holds p003 (lead) with copies naming p001 (observer) and
     p002 (lead); join_index 1 holds p001 (member). Unnarrowed, key 0 reads the
-    least member p001; under `elem__role: lead` it reads p002, the least among
-    the copies that pass, and key 1 passes no row.
+    least member p001, and key 1's p001 then collapses into it (one row per
+    member, its least join_index); under `elem__role: lead` key 0 reads p002,
+    the least among the copies that pass, and key 1 passes no row.
 
     Mutant: the edge read every membership row (today's plain SELECT)."""
     result = _repeated_team_edge(
@@ -1092,20 +1096,24 @@ def test_build_membership_edge_sql_least_member_among_passing_copies(
     assert result == expected
 
 
-def test_build_membership_edge_sql_one_member_in_two_rows_is_two_rows(
+def test_build_membership_edge_sql_one_member_in_two_rows_is_one_row(
     tmp_path: Path,
 ) -> None:
-    """t01 holding p001 at join_index 0 and again at 1 (a clean rejoin) is two
-    rows: two row keys, not one member.
+    """t01 holding p002 at join_index 0 and p001 at 1 and again at 2 (a clean
+    rejoin) is one row per member: p001 once, carrying its least join_index 1.
 
-    Mutant: the edge collapsed per (owner, member) (SELECT DISTINCT)."""
+    Mutant: no collapse (one row per (owner, join_index)) — three rows."""
     result = _repeated_team_edge(
         tmp_path,
-        [_member("person", "p001", "lead", 1), _member("person", "p001", "lead", 2)],
+        [
+            _member("person", "p002", "lead", 1),
+            _member("person", "p001", "lead", 2),
+            _member("person", "p001", "lead", 3),
+        ],
         [],
         {},
     )
-    assert result == [("t01", "p001"), ("t01", "p001")]
+    assert result == [("t01", 0, "p002"), ("t01", 1, "p001")]
 
 
 def test_build_membership_edge_sql_bad_member_field(tmp_path: Path) -> None:

@@ -111,6 +111,7 @@ from fabulexa_forge.exporters.edge_render import (
 from fabulexa_forge.exporters.selection_spine import (
     build_selection_spine_sql,
     matching_no_row_sql,
+    membership_row_conditions,
 )
 from fabulexa_forge.exporters.source.columns import _PROP_PREFIX, build_kind_label_expr
 from fabulexa_forge.exporters.source.plan import (
@@ -617,7 +618,7 @@ def build_state_render_sql(
 def _junction_from_and_conditions(
     sidecar: "Sidecar", fork_path: str, table: "SourceJunctionTablePlan"
 ) -> tuple[str, list[str]]:
-    """The junction render's relation clause and its owner-selection condition.
+    """The junction render's relation clause and its row-selection conditions.
 
     Args:
         sidecar: The plan's sidecar.
@@ -627,7 +628,8 @@ def _junction_from_and_conditions(
     Returns:
         (`(<membership relation>) AS "_mem"`, the owner `record_id`
         semi-join against `build_selection_spine_sql` when `table.where`
-        restricts, else no condition).
+        has an owner entry, then `membership_row_conditions` over the
+        membership row; empty when `table.where` restricts nothing).
     """
     relation_sql = build_membership_relation_sql(
         sidecar, fork_path, table.owner_kind, table.property, {}
@@ -635,10 +637,12 @@ def _junction_from_and_conditions(
     spine_sql = build_selection_spine_sql(
         sidecar, fork_path, table.owner_kind, table.where
     )
-    if spine_sql is None:
-        conditions = []
-    else:
-        conditions = [f'"{_JUNCTION_ALIAS}"."record_id" IN ({spine_sql})']
+    conditions = (
+        []
+        if spine_sql is None
+        else [f'"{_JUNCTION_ALIAS}"."record_id" IN ({spine_sql})']
+    )
+    conditions.extend(membership_row_conditions(table.where, f'"{_JUNCTION_ALIAS}"'))
     return f'({relation_sql}) AS "{_JUNCTION_ALIAS}"', conditions
 
 
@@ -688,9 +692,11 @@ def build_junction_render_sql(
     internally even when `<f>_kind` is omitted). A projected `member__<f>__kind`
     column's value renders through `build_kind_label_expr(table.kind_labels)` — identity
     fall-through, byte-identical passthrough when no labels are declared. When
-    `table.where` is non-empty, the membership rows' owner `record_id` is semi-joined
-    against `build_selection_spine_sql(table.owner_kind, …)` (doc § The parent lookup) —
-    no owner attribute projects, only membership; under `table.where_matches_no_row`
+    `table.where` has owner entries, the membership rows' owner `record_id` is
+    semi-joined against `build_selection_spine_sql(table.owner_kind, …)` (doc § The
+    parent lookup) — no owner attribute projects, only membership; its element and
+    member entries narrow the membership rows themselves (`membership_row_conditions`,
+    doc § 2); under `table.where_matches_no_row`
     the render yields no row. A windowed export runs this same
     render over the truncated tape at each horizon, where an interval open at the
     horizon presents a NULL `left_sim_time`. Total ORDER BY `(record_id, join_index)`,

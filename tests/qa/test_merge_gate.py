@@ -656,7 +656,7 @@ def test_corrupted_source_info_fail_stays_clean_and_trace_fail_counts() -> None:
 #: A curated dimensional config with a key forge's config model refuses.
 _FAILS_AT_LOAD = CURATED_DIMENSIONAL + "not_a_config_key: true\n"
 
-#: A curated dimensional config with a table whose filter matches no record.
+#: A curated dimensional config with a table whose where matches no record.
 _MATCHES_NOTHING = (
     CURATED_DIMENSIONAL
     + """\
@@ -666,7 +666,7 @@ _MATCHES_NOTHING = (
       source:
         grain: records
         kind: staff
-        filter:
+        where:
           prop__staff_type: surgeon
       key: [staff_id]
       columns:

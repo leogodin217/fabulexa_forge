@@ -11,7 +11,7 @@
 # renders it as a typed µs-precision INTERVAL from the SAME nanosecond
 # delta — exactly one of `unit` / `as` is required, never both.
 #
-# Here each output row is a discharge event (source.value filters the
+# Here each output row is a discharge event (source.where narrows the
 # history_point grain to status = discharged). The elapsed column reaches
 # back to that patient's admission (status = pending) and measures the gap,
 # once as hours and once as an INTERVAL — both from the same delta.
@@ -35,7 +35,7 @@ dimensional:
         grain: history_point
         kind: patient
         property: status
-        value: discharged      # one output row per discharge event
+        where: {value: discharged}   # one output row per discharge event
       key: [patient_id]
       columns:
         - name: patient_id

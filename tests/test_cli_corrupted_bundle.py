@@ -7,9 +7,9 @@ on the spanning fixture's units-drop bundle (`records__courier`'s
 (`records__courier`'s `prop__name` renamed). On the marked bundle each verb
 exits 0 and prints the exact `notice: ...` lines on stderr, each exactly once
 (decision 10: `stream` runs its eager pass twice and still prints each of its
-notices once, the pre-existing outside-domain notice and the new one). On the
-same bundle with the marker removed each verb exits 1 with today's error line,
-probed against the sprint's start commit.
+two distinct notices once). On the same bundle with the marker removed each
+verb exits 1 with today's error line, probed against the sprint's start
+commit.
 
 The source config is hand-written (decision 17: the source proposal names no
 column); the others are hand-written for the same exact, readable lines.
@@ -54,13 +54,8 @@ _ABSENT_CLAUSE = "is absent from this corrupted bundle"
 
 _OMITTED = "omitted from the output"
 _NO_UPDATE = "it contributes no update"
+_NO_ROW = "the predicate matches no row"
 _ENTRY_DROPPED = "the entry is dropped; the rest of the map applies"
-
-_OUTSIDE_DOMAIN_LINE = (
-    "notice: stream 'nowhere_couriers': where value 'nowhere' for 'origin' is"
-    " outside the declared domain; the topic will be empty"
-)
-"""The stream config's pre-existing `predicate-value-outside-domain` notice."""
 
 # ---------------------------------------------------------------------------
 # Configs (`{column}` = the vanished column, `{bare}` = it less `prop__`)
@@ -106,14 +101,15 @@ streams:
   - name: couriers
     kind: courier
     properties: [capacity__allocated, {bare}]
-  - name: nowhere_couriers
+  - name: absent_couriers
     kind: courier
     properties: [capacity__allocated]
-    where: {{origin: nowhere}}
+    where: {{{column}: x}}
 """,
 }
 """Per verb (`stream`, or the export mode): a config naming the vanished
-column; the stream's second stream draws the outside-domain notice."""
+column; the stream's second stream draws a second, distinct notice from its
+`where`."""
 
 _VERBS = list(_CONFIGS)
 
@@ -132,7 +128,10 @@ _EXPECTED_NOTICES: dict[str, list[tuple[str, str, str]]] = {
             _ENTRY_DROPPED,
         )
     ],
-    "stream": [("{bare}", "stream 'couriers' (properties)", _OMITTED)],
+    "stream": [
+        ("{bare}", "stream 'couriers' (properties)", _OMITTED),
+        ("{column}", "stream 'absent_couriers' (where)", _NO_ROW),
+    ],
 }
 """Per verb, in stderr order: (the column as the config spells it, site,
 result) of each `column-absent-from-corrupted-bundle` notice."""
@@ -250,17 +249,13 @@ def test_stream_prints_each_eager_pass_notice_once(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     """Decision 10: `stream` runs its eager pass for the head and again for the
-    render, yet stderr carries the new notice and the pre-existing
-    outside-domain notice once each, and nothing else; no after-image carries
-    the vanished property."""
+    render, yet stderr carries each of its two distinct notices once, and
+    nothing else; no after-image carries the vanished property."""
     rc = _run_cli("stream", bundle_name, bundles[bundle_name], tmp_path)
     captured = capsys.readouterr()
 
     assert rc == 0, captured.err
-    assert captured.err.splitlines() == [
-        *_expected_lines("stream", bundle_name),
-        _OUTSIDE_DOMAIN_LINE,
-    ]
+    assert captured.err.splitlines() == _expected_lines("stream", bundle_name)
     # stdout: the JSONL events, then the per-topic counts ("  <topic>: N events").
     events = [
         json.loads(line) for line in captured.out.splitlines() if line.startswith("{")

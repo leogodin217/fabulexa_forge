@@ -16,15 +16,16 @@ search that must find exactly one path.
     target is read one row per record_id, the least of disagreeing copies; a
     record_id terminal also carries its `ref_index__` cell and whether its
     target exists (`build_record_ids_sql`).
-  - build_membership_edge_sql — one row per membership row key (owner,
-    join_index); an owner's several keys are the author's to narrow via the
-    where predicate.
+  - build_membership_edge_sql — one row per (owner, member), carrying the
+    member's first join_index; an owner's several members are the author's
+    to narrow via the where predicate.
 
 Layer-direction invariant: imports only the reader, the row-ordinal relation
 (derivations.row_state_events), the membership row key
 (derivations.membership_events), fabulexa_forge.errors, fabulexa_forge._sql,
-and stdlib. Never imports exporters.* or config; a hint's
-object entry is typed by shape (`HopHint`).
+and stdlib. Never imports exporters.*, nor config at runtime (its
+`PredicateValue` is TYPE_CHECKING only); a hint's object entry is typed by
+shape (`HopHint`).
 """
 
 from __future__ import annotations
@@ -36,6 +37,7 @@ from typing import TYPE_CHECKING, Mapping, Protocol
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
+    from fabulexa_forge.config.models import PredicateValue
     from fabulexa_forge.reader.sidecar import ColumnSpec, Sidecar, TableSpec
 
 from fabulexa_forge._sql import _sql_literal, render_predicate_condition
@@ -698,24 +700,25 @@ def build_membership_edge_sql(
     membership: "TableSpec",
     member_field: str,
     member_kind: str,
-    where_predicate: Mapping[str, str | list[str]],
+    where_predicate: Mapping[str, PredicateValue],
 ) -> str:
-    """The membership-edge relation: one row per membership row key (owner, join_index).
+    """The membership-edge relation: one row per (owner, resolved member).
 
     The table is the entry `find_membership_table` returned; its name and
     column types are read from it. Narrows by member__<field>__kind =
     member_kind (the interpretive act that keeps this out of the faithful
     membership relation) and `where_predicate`, and projects the owner
-    record_id, the row's join_index, and member__<field>__id as resolved, one
-    row per `(record_id, join_index)` that passes. `join_index` is the edge's
-    order: a records grain fanned out by an owner's several rows reads them in
-    the membership's join order. A repeated `join_index` exists only
-    on a corrupted bundle; the relation keeps one row for that key, the least
-    member id in VARCHAR order among the copies that pass (a later operation
-    can rewrite one copy's member id), so a row copied by `duplicate_rows`
-    adds none. An owner bound to several members, or to one member in several
-    rows, still yields several rows, and a list-valued predicate can admit
-    more of them than a scalar — narrowing is the author's responsibility via
+    record_id, a join_index, and member__<field>__id as resolved. A repeated
+    `join_index` exists only on a corrupted bundle; it first reduces to one
+    row, the least member id in VARCHAR order among the copies that pass (a
+    later operation can rewrite one copy's member id), so a row copied by
+    `duplicate_rows` adds none. Rows naming one member then collapse to one,
+    carrying the member's least join_index (its first join) as the edge's
+    order: an owner holding one member in several rows (a rejoin) yields one
+    row, not one per row. Distinct members still yield one row each, so a
+    records grain fanned out by an owner's several members reads them in
+    first-join order, and a list-valued predicate can admit more of them
+    than a scalar — narrowing is the author's responsibility via
     where_predicate.
 
     Args:
@@ -727,8 +730,8 @@ def build_membership_edge_sql(
             empty mapping applies no narrowing.
 
     Returns:
-        A complete SELECT producing (record_id, join_index, resolved). No
-        ORDER BY.
+        A complete SELECT producing (record_id, join_index, resolved),
+        unique on (record_id, resolved). No ORDER BY.
 
     Raises:
         ExportError: `member__<f>__id` or a predicate column is absent from the
@@ -775,4 +778,8 @@ def build_membership_edge_sql(
         f'SELECT {row_key}, arg_min("{id_col}", CAST("{id_col}" AS VARCHAR))'
         f' AS "resolved" {passing} {repeated}'
     )
-    return f"{unique_keys} UNION ALL {repeated_keys}"
+    return (
+        f'SELECT "record_id", min("{JOIN_INDEX_COLUMN}") AS "{JOIN_INDEX_COLUMN}",'
+        f' "resolved" FROM ({unique_keys} UNION ALL {repeated_keys})'
+        ' GROUP BY "record_id", "resolved"'
+    )

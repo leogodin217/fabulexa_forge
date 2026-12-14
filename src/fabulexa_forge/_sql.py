@@ -13,6 +13,8 @@ if TYPE_CHECKING:
 
     import duckdb
 
+    from fabulexa_forge.config.models import PredicateValue
+
 from fabulexa_forge.errors import ExportError
 
 
@@ -206,38 +208,36 @@ def render_typed_literal(value: str, sql_type: str) -> str:
 
 def render_predicate_condition(
     column: str,
-    value: str | list[str],
+    value: PredicateValue,
     sql_type: str,
     alias: str | None,
 ) -> str:
     """Render one config predicate entry as a SQL condition.
 
-    A `str` is a scalar and renders `= <literal>`; a `list` is a set of
-    alternatives and renders `IN (<literal>, ...)` preserving element order.
-    Discrimination is on `isinstance(value, str)` — never on `Sequence`, which
-    a `str` itself satisfies. Every element is typed by `render_typed_literal`
-    against `sql_type`, so a list is exactly the scalar rule applied
-    element-wise.
+    Scalar `=`, `[null]` `IS NULL`, list `IN`, list with null
+    `(… IN (…) OR … IS NULL)`, `{not_in: X}` `(<X's condition>) IS NOT TRUE`
+    (the exact complement: a row X's condition leaves NULL or false is
+    selected). A scalar and a list without null render byte-for-byte as
+    before the grammar grew. The form is read from the value alone, never a
+    list's length or the column: a `str` is a scalar, a `list` a set of
+    alternatives preserving element order, anything else a `NotIn`. Every
+    non-null element is typed by `render_typed_literal` against `sql_type`.
 
     The one predicate-rendering authority: no module outside this one renders
-    `=` or `IN` over a config predicate value.
+    a condition over a config predicate value.
 
     Args:
         column: The predicate column name, quoted through `quote_identifier`.
-        value: The required value — a scalar, or a non-empty list of
-            alternatives. Emptiness is a parse-time failure and is not
-            re-checked here.
+        value: The config value, well-formed by its type.
         sql_type: The column's DuckDB type from the sidecar, used to type each
             literal. `VARCHAR` yields the raw single-quoted literal, which is
             how the `history.value` surface gets its untyped comparison — a
             caller's type choice, not a mode of this function.
         alias: A relation alias to qualify the column with, or None for an
-            unqualified condition. Only the point-in-time membership foreign
-            key needs one; every other caller passes None explicitly.
+            unqualified condition.
 
     Returns:
-        One SQL condition, unparenthesized, suitable for AND-joining with
-        sibling conditions.
+        One SQL condition, safe to AND-join with sibling conditions.
 
     Raises:
         ExportError: `sql_type` is not a recognized DuckDB type. Raised by
@@ -245,12 +245,37 @@ def render_predicate_condition(
     """
     quoted_column = quote_identifier(column)
     qualified = quoted_column if alias is None else f"{alias}.{quoted_column}"
+    return _render_predicate_form(qualified, value, sql_type)
 
+
+def _render_predicate_form(qualified: str, value: PredicateValue, sql_type: str) -> str:
+    """`render_predicate_condition`'s form dispatch over a qualified column.
+
+    Args:
+        qualified: The quoted, possibly alias-qualified column.
+        value: The config value.
+        sql_type: The column's DuckDB type.
+
+    Returns:
+        One SQL condition.
+    """
     if isinstance(value, str):
         return f"{qualified} = {render_typed_literal(value, sql_type)}"
+    if not isinstance(value, list):
+        inner = _render_predicate_form(qualified, value.not_in, sql_type)
+        return f"({inner}) IS NOT TRUE"
 
-    literals = ", ".join(render_typed_literal(element, sql_type) for element in value)
-    return f"{qualified} IN ({literals})"
+    non_null = [element for element in value if element is not None]
+    is_null = f"{qualified} IS NULL"
+    if not non_null:
+        return is_null
+    literals = ", ".join(
+        render_typed_literal(element, sql_type) for element in non_null
+    )
+    in_list = f"{qualified} IN ({literals})"
+    if len(non_null) == len(value):
+        return in_list
+    return f"({in_list} OR {is_null})"
 
 
 # DuckDB's VARCHAR->BOOLEAN literal grammar (case-insensitive), mirrored here so
@@ -277,7 +302,7 @@ def cast_predicate_element(element: str, sql_type: str) -> object:
 
     Raises:
         ValueError: `sql_type` cannot cast `element` (the caller wraps this
-            into `SourceWhereValueUncastable` with owner context).
+            into `PredicateValueUncastable` with the config location).
         ExportError: `sql_type` is not a recognized DuckDB type — never a
             silent VARCHAR fallback (per `render_typed_literal`).
     """

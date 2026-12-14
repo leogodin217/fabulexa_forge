@@ -267,22 +267,44 @@ instants are `ts`'s separate contract) and no `date_parse` (design doc
 
 
 # ---------------------------------------------------------------------------
-# Predicate values (dimensional row predicates: scalar or non-empty list)
+# Predicate values: every predicate surface of every mode
 # ---------------------------------------------------------------------------
 
 
-def _reject_malformed_predicate(value: str | list[str]) -> str | list[str]:
+def _refuse_bare_null(value: object) -> object:
+    """Refuse a bare null (also a key written with no value) before typing.
+
+    Args:
+        value: The raw predicate value.
+
+    Returns:
+        The value unchanged.
+
+    Raises:
+        ValueError: the value is None.
+    """
+    if value is None:
+        raise ValueError(
+            "predicate value must not be a bare null; write `[null]` to select NULL"
+        )
+    return value
+
+
+def _reject_malformed_predicate(
+    value: str | list[str | None],
+) -> str | list[str | None]:
     """Reject the two malformed list shapes; say nothing about the scalar form.
 
     Args:
-        value: A parsed predicate value.
+        value: A parsed positive predicate value.
 
     Returns:
         The value unchanged.
 
     Raises:
         ValueError: the value is an empty list, or a list containing a repeated
-            element (the message names the repeated element).
+            element, two nulls included (the message names the repeated
+            element).
     """
     if isinstance(value, str):
         return value
@@ -291,8 +313,8 @@ def _reject_malformed_predicate(value: str | list[str]) -> str | list[str]:
             "predicate value must not be an empty list"
             " (an empty predicate selects nothing; omit the entry or the table)"
         )
-    seen: set[str] = set()
-    duplicates: list[str] = []
+    seen: set[str | None] = set()
+    duplicates: list[str | None] = []
     for element in value:
         if element in seen:
             duplicates.append(element)
@@ -304,18 +326,52 @@ def _reject_malformed_predicate(value: str | list[str]) -> str | list[str]:
     return value
 
 
-PredicateValue: TypeAlias = Annotated[
-    str | list[str], AfterValidator(_reject_malformed_predicate)
+PositiveValue: TypeAlias = Annotated[
+    str | list[str | None],
+    BeforeValidator(_refuse_bare_null),
+    AfterValidator(_reject_malformed_predicate),
 ]
-"""One predicate's required value: a scalar (compiles to `=`) or a non-empty,
-duplicate-free list of alternatives (compiles to `IN`).
+"""A scalar (`=`), or a non-empty, duplicate-free list of scalars and at most
+one `null` (`IN`, with `OR IS NULL` when `null` is listed; `[null]` alone is
+`IS NULL`). A bare `null` is refused with "write `[null]` to select NULL"."""
 
-The well-formedness rule rides the type, not the models. Every field declared
+
+class NotIn(StrictBaseModel):
+    """The complement of a positive predicate value (doc § 1)."""
+
+    not_in: PositiveValue
+    """The positive value X whose rows are excluded: `{not_in: X}` selects
+    exactly the rows X does not, NULL rows included unless X lists `null`. X
+    is a scalar or a non-empty duplicate-free list of scalars and at most one
+    `null`; never a bare null, never another NotIn, never empty."""
+
+
+def _predicate_form(value: object) -> str:
+    """The `PredicateValue` union's discriminator: a mapping (or a parsed
+    `NotIn`) is the complement form, anything else the positive form, so a
+    malformed value is reported against the one form it was written in.
+
+    Args:
+        value: The raw or parsed predicate value.
+
+    Returns:
+        `"not_in"` or `"positive"`.
+    """
+    return "not_in" if isinstance(value, Mapping | NotIn) else "positive"
+
+
+PredicateValue: TypeAlias = Annotated[
+    Annotated[PositiveValue, Tag("positive")] | Annotated[NotIn, Tag("not_in")],
+    Discriminator(_predicate_form),
+]
+"""Every predicate's value on every surface. A bare null (also a key written
+with no value) is refused at the entry's path with "write `[null]` to select
+NULL"; an empty list, a repeated element (two nulls included), `{not_in: []}`
+and a nested not_in are refused at the entry's path.
+
+The well-formedness rule rides the type, not the models: every field declared
 `PredicateValue` carries it — including as the value type of a
-`dict[str, PredicateValue]`, where it applies per entry — so the three
-predicate-bearing models need no shared validator, the failure is reported at the
-offending field's path rather than at model level, and a future predicate field
-on any mode's config inherits the rule without wiring."""
+`dict[str, PredicateValue]`, where it applies per entry."""
 
 
 class PathHop(StrictBaseModel):
@@ -866,7 +922,7 @@ class ColumnDecl(StrictBaseModel):
 
 
 class SourceDecl(StrictBaseModel):
-    """The grain source binding for one output table."""
+    """The grain source binding for one dimensional output table."""
 
     grain: Literal["records", "history_point", "history_interval", "membership"]
     """The base-layer grain that drives this table's row set."""
@@ -874,38 +930,57 @@ class SourceDecl(StrictBaseModel):
     """The base-layer kind whose table is the primary source."""
     property: str | None = None
     """The property name scoping the history or membership grain."""
-    value: PredicateValue | None = None
-    """For history_point grain, the property value(s) to filter on."""
     where: dict[str, PredicateValue] | None = None
-    """Membership-only row predicate matched against membership element columns."""
-    filter: dict[str, PredicateValue] | None = None
-    """Records-only row predicate matched against the kind's records columns."""
+    """Row predicate over the grain's own row (doc § 2): records columns on
+    records; `value` (the only key) on history_point and history_interval;
+    element and member columns on membership."""
+
+    @model_validator(mode="before")
+    @classmethod
+    def retired_fields_named(cls, data: object) -> object:
+        """Refuse `filter` and `value` with the new spelling.
+
+        Raises:
+            ValueError: "`filter` is renamed: write `where: {…}`" /
+                "`value` is renamed: write `where: {value: …}`".
+        """
+        if not isinstance(data, dict):
+            return data
+        if "filter" in data:
+            raise ValueError("`filter` is renamed: write `where: {…}`")
+        if "value" in data:
+            raise ValueError("`value` is renamed: write `where: {value: …}`")
+        return data
 
     @model_validator(mode="after")
     def source_fields_match_grain(self) -> Self:
-        """`property` required for history/membership grains; other fields grain-gated.
+        """`property` required on history/membership grains and forbidden on
+        records; on a history grain `where` has exactly the key `value`.
 
-        `filter` records-only; `where` membership-only; `value` history_point-only.
+        Raises:
+            ValueError: a history grain's `where` names a key other than
+                `value`, or `property` is missing / present against the grain.
         """
-        all_non_records = {"history_point", "history_interval", "membership"}
-
-        if self.grain in all_non_records and self.property is None:
+        if self.grain == "records":
+            if self.property is not None:
+                raise ValueError("source with grain='records' does not take 'property'")
+        elif self.property is None:
             raise ValueError(f"source with grain='{self.grain}' requires 'property'")
-        if self.filter is not None and self.grain != "records":
+        if (
+            self.grain in ("history_point", "history_interval")
+            and self.where is not None
+            and set(self.where) != {"value"}
+        ):
             raise ValueError(
-                f"'filter' is only allowed on grain='records'; got grain='{self.grain}'"
-            )
-        if self.where is not None and self.grain != "membership":
-            raise ValueError(
-                f"'where' is only allowed on grain='membership';"
-                f" got grain='{self.grain}'"
-            )
-        if self.value is not None and self.grain != "history_point":
-            raise ValueError(
-                f"'value' is only allowed on grain='history_point';"
-                f" got grain='{self.grain}'"
+                f"'where' on grain='{self.grain}' takes exactly the key"
+                f" 'value'; got {sorted(self.where)}"
             )
         return self
+
+    def history_value(self) -> PredicateValue | None:
+        """The `where: {value: …}` predicate of a history grain, or None when
+        the source has no `where` (every history row or interval is kept)."""
+        return self.where["value"] if self.where is not None else None
 
 
 class TableDecl(StrictBaseModel):

@@ -45,13 +45,13 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 _STAFF = {"origin": "listed"}
-"""The `filter` admitting courier r01 only."""
+"""The `where` admitting courier r01 only."""
 
 _AGENCY = {"origin": "arrives:agency"}
-"""The `filter` admitting courier r02 only."""
+"""The `where` admitting courier r02 only."""
 
 _GOLD = {"prop__state__loyalty": "gold"}
-"""The `filter` admitting customer k01 only."""
+"""The `where` admitting customer k01 only."""
 
 _VIA_CUSTOMER = ["prop__customer"]
 """The order -> customer path hint (the unhinted path is ambiguous)."""
@@ -190,18 +190,18 @@ def _dim_record_ids(emit_dir: Path, destination: dict[str, object]) -> set[objec
 
 
 # ---------------------------------------------------------------------------
-# Records destinations: filter, scd (claims 14-16)
+# Records destinations: where, scd (claims 14-16)
 # ---------------------------------------------------------------------------
 
 
-def test_origin_filter_closes_fk_over_its_population(spanning_dir: Path) -> None:
+def test_origin_where_closes_fk_over_its_population(spanning_dir: Path) -> None:
     """Claim 14: an FK into a dim filtered on `origin` is `NULL` for a target
-    outside the filter and the key inside — o01/o02 -> r01 staff, agency NULL;
+    outside the `where` and the key inside — o01/o02 -> r01 staff, agency NULL;
     o03 -> staff NULL, r02 agency."""
     rows = _fact_rows(
         spanning_dir,
-        _dim("dim_staff", "courier", filter=_STAFF),
-        _dim("dim_agency", "courier", filter=_AGENCY),
+        _dim("dim_staff", "courier", where=_STAFF),
+        _dim("dim_agency", "courier", where=_AGENCY),
         _fact("order", _fk("staff", "dim_staff"), _fk("agency", "dim_agency")),
     )
 
@@ -209,21 +209,21 @@ def test_origin_filter_closes_fk_over_its_population(spanning_dir: Path) -> None
     assert _by_id(rows, "agency") == {"o01": None, "o02": None, "o03": "r02"}
 
 
-def test_property_filter_closes_fk_over_its_population(spanning_dir: Path) -> None:
+def test_property_where_closes_fk_over_its_population(spanning_dir: Path) -> None:
     """Claim 15: an FK into a dim filtered on `prop__state__loyalty: gold` keys
     k01 (gold) and is NULL for k02 (member)."""
     rows = _fact_rows(
         spanning_dir,
-        _dim("dim_gold", "customer", filter=_GOLD),
+        _dim("dim_gold", "customer", where=_GOLD),
         _fact("order", _fk("gold", "dim_gold", path=_VIA_CUSTOMER)),
     )
 
     assert _by_id(rows, "gold") == {"o01": "k01", "o02": None, "o03": "k01"}
 
 
-def test_type2_filtered_dim_closes_over_filtered_records(spanning_dir: Path) -> None:
-    """Claim 16: an FK into a `scd: type2` dim with a filter closes over the
-    filtered records — r01 is in, r02 (agency) is NULL."""
+def test_type2_narrowed_dim_closes_over_narrowed_records(spanning_dir: Path) -> None:
+    """Claim 16: an FK into a `scd: type2` dim with a `where` closes over the
+    narrowed records — r01 is in, r02 (agency) is NULL."""
     rows = _fact_rows(
         spanning_dir,
         _dim(
@@ -231,7 +231,7 @@ def test_type2_filtered_dim_closes_over_filtered_records(spanning_dir: Path) -> 
             "courier",
             scd="type2",
             tracked=(_COURIER_TRACKED,),
-            filter=_STAFF,
+            where=_STAFF,
         ),
         _fact("order", _fk("staff", "dim_staff")),
     )
@@ -250,7 +250,7 @@ _GRAIN_DESTINATIONS = [
             "customer",
             grain="history_point",
             property="state__loyalty",
-            value="gold",
+            where={"value": "gold"},
         ),
         _fk("ref", "dim_dest", path=_VIA_CUSTOMER),
         {"o01": "k01", "o02": None, "o03": "k01"},
@@ -351,7 +351,7 @@ def test_history_interval_destination_nulls_a_target_outside_it(
 
 
 # ---------------------------------------------------------------------------
-# No narrowing into an unfiltered records dim (claim 18)
+# No narrowing into a records dim without `where` (claim 18)
 # ---------------------------------------------------------------------------
 
 
@@ -366,28 +366,28 @@ def _no_population(*_args: object) -> None:
 
 
 @pytest.mark.parametrize("scd", ["type1", "type2"])
-def test_unfiltered_records_dim_compiles_unnarrowed_sql(
+def test_records_dim_without_where_compiles_unnarrowed_sql(
     spanning_dir: Path, monkeypatch: pytest.MonkeyPatch, scd: str
 ) -> None:
-    """Claim 18: into an unfiltered records dim (any `scd`) the population
+    """Claim 18: into a records dim without `where` (any `scd`) the population
     helper returns None and the FK's SQL is byte-identical to the SQL compiled
     with no narrowing at all."""
     tracked = (_COURIER_TRACKED,) if scd == "type2" else ()
-    unfiltered = _dim("dim_courier", "courier", scd=scd, tracked=tracked)
-    filtered = _dim("dim_courier", "courier", scd=scd, tracked=tracked, filter=_STAFF)
-    table = _config(unfiltered).tables[0]
+    unnarrowed = _dim("dim_courier", "courier", scd=scd, tracked=tracked)
+    narrowed = _dim("dim_courier", "courier", scd=scd, tracked=tracked, where=_STAFF)
+    table = _config(unnarrowed).tables[0]
     with open_emit(spanning_dir) as emit:
         population = fk_destination_population_sql(
             emit.sidecar, require_single_branch(emit.sidecar), table
         )
-    closed = _order_courier_sql(spanning_dir, unfiltered)
-    closed_filtered = _order_courier_sql(spanning_dir, filtered)
+    closed = _order_courier_sql(spanning_dir, unnarrowed)
+    closed_narrowed = _order_courier_sql(spanning_dir, narrowed)
 
     monkeypatch.setattr(fk_module, "fk_destination_population_sql", _no_population)
 
     assert population is None
-    assert closed == _order_courier_sql(spanning_dir, unfiltered)
-    assert closed_filtered != _order_courier_sql(spanning_dir, filtered)
+    assert closed == _order_courier_sql(spanning_dir, unnarrowed)
+    assert closed_narrowed != _order_courier_sql(spanning_dir, narrowed)
 
 
 # ---------------------------------------------------------------------------
@@ -397,11 +397,11 @@ def test_unfiltered_records_dim_compiles_unnarrowed_sql(
 
 def test_membership_fk_on_records_grain_closes(spanning_dir: Path) -> None:
     """Claim 19: `via: membership` on a records grain — q02's waiter k02 keys
-    the unfiltered customer dim and is NULL into the gold-only dim."""
+    the unnarrowed customer dim and is NULL into the gold-only dim."""
     rows = _fact_rows(
         spanning_dir,
         _dim("dim_customer", "customer"),
-        _dim("dim_gold", "customer", filter=_GOLD),
+        _dim("dim_gold", "customer", where=_GOLD),
         _fact(
             "engine__queue",
             _fk("all", "dim_customer", "membership", property="waiters"),
@@ -415,11 +415,11 @@ def test_membership_fk_on_records_grain_closes(spanning_dir: Path) -> None:
 
 def test_membership_fk_on_membership_grain_closes(spanning_dir: Path) -> None:
     """Claim 19: `via: membership` on the `waiters` membership grain — the k02
-    row keys the unfiltered customer dim and is NULL into the gold-only dim."""
+    row keys the unnarrowed customer dim and is NULL into the gold-only dim."""
     rows = _fact_rows(
         spanning_dir,
         _dim("dim_customer", "customer"),
-        _dim("dim_gold", "customer", filter=_GOLD),
+        _dim("dim_gold", "customer", where=_GOLD),
         _waiters_fact(
             _fk("all", "dim_customer", "membership", member_field="waiter"),
             _fk("gold", "dim_gold", "membership", member_field="waiter"),
@@ -451,8 +451,8 @@ def test_point_in_time_membership_fk_closes(spanning_dir: Path) -> None:
     o03 (never held) are NULL in both."""
     rows = _fact_rows(
         spanning_dir,
-        _dim("dim_staff", "courier", filter=_STAFF),
-        _dim("dim_agency", "courier", filter=_AGENCY),
+        _dim("dim_staff", "courier", where=_STAFF),
+        _dim("dim_agency", "courier", where=_AGENCY),
         _fact(
             "order", _as_of_fk("staff", "dim_staff"), _as_of_fk("agency", "dim_agency")
         ),
@@ -486,7 +486,7 @@ _BOOKING = TypeDecl(
 )
 
 _LISTED = {"origin": "listed"}
-"""The `filter` admitting entity e1 only."""
+"""The `where` admitting entity e1 only."""
 
 
 def _write_entity_emit(dest: Path, presentation_ids: tuple[str, str, str]) -> None:
@@ -539,7 +539,7 @@ def test_every_surface_is_null_where_record_id_is(tmp_path: Path) -> None:
     _write_entity_emit(tmp_path, ("ENT_001", "ENT_002", "ENT_003"))
     rows = _fact_rows(
         tmp_path,
-        _dim("dim_listed", "entity", filter=_LISTED),
+        _dim("dim_listed", "entity", where=_LISTED),
         _fact(
             "booking",
             _fk("by_id", "dim_listed", target_key="record_id"),
@@ -553,13 +553,13 @@ def test_every_surface_is_null_where_record_id_is(tmp_path: Path) -> None:
     assert _by_id(rows, "by_pid") == {"b1": "ENT_001", "b2": None, "b3": None}
 
 
-def test_elected_key_duplicate_outside_filter_still_raises(tmp_path: Path) -> None:
+def test_elected_key_duplicate_outside_where_still_raises(tmp_path: Path) -> None:
     """Claim 23: an elected `presentation_id` duplicated only on e2/e3, both
-    outside the destination's `filter`, still raises ElectedKeyDuplicate on
+    outside the destination's `where`, still raises ElectedKeyDuplicate on
     the FK — the guard covers the whole kind, not the population."""
     _write_entity_emit(tmp_path, ("ENT_001", "ENT_002", "ENT_002"))
     dim = {
-        **_dim("dim_listed", "entity", filter=_LISTED),
+        **_dim("dim_listed", "entity", where=_LISTED),
         "columns": [{"name": "id", "from": "presentation_id"}],
     }
 

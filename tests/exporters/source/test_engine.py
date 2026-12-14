@@ -19,6 +19,7 @@ from typing import TYPE_CHECKING, Iterator
 
 import duckdb
 import pytest
+from _support.corrupted_marker import ABSENT_WHERE, mark_bundle
 from _support.duckdb_introspect import constraint_types
 from _support.notices import RecordingNoticeSink, discard_notice_sink
 
@@ -46,6 +47,7 @@ from fabulexa_forge.exporters.source.engine import (
 )
 from fabulexa_forge.exporters.source.plan import SourcePlan, build_source_plan
 from fabulexa_forge.incremental.windows import Window
+from fabulexa_forge.notices import COLUMN_ABSENT_FROM_CORRUPTED_BUNDLE
 from fabulexa_forge.reader.emit import open_emit
 
 from ._source_emits import (
@@ -275,12 +277,20 @@ def test_windowed_query_specs_tables_none_returns_every_unit_event_log_last(
 
 
 _SENSOR_STATE_TABLE = SourceTableDecl(
-    name="sensor_state", kind="sensor", where={"prop__category": "underground"}
+    name="sensor_state", kind="sensor", where={"prop__category": "indoor"}
 )
 _SENSOR_EVENTS = SourceEventsDecl(
     name="sensor_versions", sources=(SourceEventSourceDecl(kind="sensor"),)
 )
 _SENSOR_WINDOW = Window(index=None, start_ns=0, end_ns=100, label="")
+_NOTICING_SENSOR_STATE_TABLE = SourceTableDecl(
+    name="sensor_state",
+    kind="sensor",
+    where={"prop__category": "indoor", **ABSENT_WHERE},
+)
+"""`_SENSOR_STATE_TABLE` with its `where` also naming `ABSENT_WHERE`'s column:
+on the marked sensor emit, one 'column-absent-from-corrupted-bundle' plan
+notice per plan build."""
 
 
 def test_windowed_query_specs_state_only_selection_replace_notice_once(
@@ -288,10 +298,10 @@ def test_windowed_query_specs_state_only_selection_replace_notice_once(
 ) -> None:
     """A state-table-only selection returns that unit's spec (write_mode
     'replace') and emits its plan notice once (only the end horizon opens)."""
-    config = _config((_SENSOR_STATE_TABLE,), events=_SENSOR_EVENTS)
+    config = _config((_NOTICING_SENSOR_STATE_TABLE,), events=_SENSOR_EVENTS)
     sink = RecordingNoticeSink()
     specs = _windowed_specs(
-        _write_sensor_emit(tmp_path),
+        mark_bundle(_write_sensor_emit(tmp_path)),
         config,
         _SENSOR_WINDOW,
         notice_sink=sink,
@@ -299,7 +309,7 @@ def test_windowed_query_specs_state_only_selection_replace_notice_once(
     )
     assert [s.table_name for s in specs] == ["sensor_state"]
     assert specs[0].write_mode == "replace"
-    assert len(sink.notices) == 1
+    assert [n.code for n in sink.notices] == [COLUMN_ABSENT_FROM_CORRUPTED_BUNDLE]
 
 
 def test_windowed_query_specs_event_log_selection_append_last_notice_once(
@@ -307,10 +317,10 @@ def test_windowed_query_specs_event_log_selection_append_last_notice_once(
 ) -> None:
     """A selection including the event log returns it last with write_mode
     'append' and emits each plan notice once (only the end horizon opens)."""
-    config = _config((_SENSOR_STATE_TABLE,), events=_SENSOR_EVENTS)
+    config = _config((_NOTICING_SENSOR_STATE_TABLE,), events=_SENSOR_EVENTS)
     sink = RecordingNoticeSink()
     specs = _windowed_specs(
-        _write_sensor_emit(tmp_path),
+        mark_bundle(_write_sensor_emit(tmp_path)),
         config,
         _SENSOR_WINDOW,
         notice_sink=sink,
@@ -318,7 +328,7 @@ def test_windowed_query_specs_event_log_selection_append_last_notice_once(
     )
     assert [s.table_name for s in specs] == ["sensor_state", "sensor_versions"]
     assert specs[-1].write_mode == "append"
-    assert len(sink.notices) == 1
+    assert [n.code for n in sink.notices] == [COLUMN_ABSENT_FROM_CORRUPTED_BUNDLE]
 
 
 def test_windowed_query_specs_selected_spec_equals_tables_none_spec(

@@ -3,10 +3,11 @@ order, projection invariance, selection-scoped notices/guards, horizon
 economy, and the undeclared-name assertion (`exporters/dimensional/engine.py`).
 
 Three declared tables drive most of this module: `dim_gadget` (type-1 dim,
-'snapshot' delivery, filtered on a value outside `gadget.category`'s declared
-domain), `fact_append` (reads only horizon-invariant channels, 'append'
-delivery, no filter), `fact_upsert` (reads a tracked channel, 'upsert'
-delivery, filtered on a value outside `widget.category`'s declared domain).
+'snapshot' delivery, filtered on `category`), `fact_append` (reads only
+horizon-invariant channels, 'append' delivery, no `where`), `fact_upsert`
+(reads a tracked channel, 'upsert' delivery, filtered on `category`). The
+filter value is a declared value no row holds by default; the out-of-domain
+tests pass one outside the declared domain {A, B}.
 `fact_dupkey`, keyed on a column two rows share, is used only by the
 WindowKeyDuplicate tests. The dim-side-leg tests reuse
 `test_election_fk.py`'s star fixtures directly, per the sprint's test plan.
@@ -15,9 +16,10 @@ WindowKeyDuplicate tests. The dim-side-leg tests reuse
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import pytest
+from _support.corrupted_marker import mark_bundle, with_absent_where
 from _support.emit_rows import structural_row
 from _support.notices import RecordingNoticeSink, discard_notice_sink
 from _support.sidecar_builder import (
@@ -37,16 +39,27 @@ from fabulexa_forge.config.models import (
     SourceDecl,
     TableDecl,
 )
-from fabulexa_forge.errors import ElectedKeyDuplicate, ExportError
+from fabulexa_forge.errors import (
+    ElectedKeyDuplicate,
+    ExportError,
+    PredicateValueOutsideDomain,
+)
 from fabulexa_forge.exporters.dimensional import engine as dimensional_engine
 from fabulexa_forge.exporters.dimensional.engine import build_query_specs
 from fabulexa_forge.exporters.election import resolve_election
 from fabulexa_forge.exporters.query_spec import QuerySpec
 from fabulexa_forge.incremental.windows import Window
+from fabulexa_forge.notices import COLUMN_ABSENT_FROM_CORRUPTED_BUNDLE
 from fabulexa_forge.reader.emit import open_emit
 
-#: The notice a filter value outside its column's declared domain raises.
-_OUTSIDE_DOMAIN = "predicate-value-outside-domain"
+if TYPE_CHECKING:
+    from fabulexa_forge.notices import NoticeSink
+
+#: A declared `category` value no row holds: every unit it filters is empty.
+_UNHELD = "B"
+
+#: A `category` value outside the declared domain {A, B}.
+_OUTSIDE = "Z"
 
 # ---------------------------------------------------------------------------
 # Emit fixture: gadget (dim source), widget (fact_append + fact_upsert
@@ -154,11 +167,11 @@ def _fk_col(name: str, to: str) -> ColumnDecl:
     return ColumnDecl(name=name, fk=FkClause(to=to, via="reference"))
 
 
-def _selection_config() -> DimensionalConfig:
+def _selection_config(category: str = _UNHELD) -> DimensionalConfig:
     """dim_gadget ('snapshot') + fact_append ('append') + fact_upsert ('upsert').
 
-    dim_gadget and fact_upsert each filter prop__category on 'Z', outside the
-    declared domain {A, B}, so each compile of either emits one notice.
+    dim_gadget and fact_upsert each narrow prop__category on `category`; with
+    `_OUTSIDE` each compile of either refuses PredicateValueOutsideDomain.
     """
     return DimensionalConfig(
         tables=[
@@ -167,7 +180,7 @@ def _selection_config() -> DimensionalConfig:
                 role="dim",
                 scd="type1",
                 source=SourceDecl(
-                    grain="records", kind="gadget", filter={"prop__category": "Z"}
+                    grain="records", kind="gadget", where={"prop__category": category}
                 ),
                 key=["record_id"],
                 columns=[_from_col("record_id", "record_id")],
@@ -186,7 +199,7 @@ def _selection_config() -> DimensionalConfig:
                 name="fact_upsert",
                 role="fact",
                 source=SourceDecl(
-                    grain="records", kind="widget", filter={"prop__category": "Z"}
+                    grain="records", kind="widget", where={"prop__category": category}
                 ),
                 key=["record_id"],
                 columns=[
@@ -371,18 +384,25 @@ def test_projection_invariance_windowed(tmp_path: Path) -> None:
 
 
 def test_unselected_table_notice_not_emitted(tmp_path: Path) -> None:
-    """dim_gadget's predicate-value-outside-domain notice fires under
+    """dim_gadget's PredicateValueOutsideDomain refusal fires under
     tables=None; a sibling-only selection that never compiles dim_gadget
-    emits nothing."""
+    refuses nothing and emits nothing."""
     emit_dir = _build_selection_emit(tmp_path)
-    config = _selection_config()
+    config = _selection_config(_OUTSIDE)
 
-    whole_sink = RecordingNoticeSink()
     with open_emit(emit_dir) as emit:
-        build_query_specs(
-            emit, config, None, None, whole_sink, base_relations=None, tables=None
-        )
-    assert any(n.code == _OUTSIDE_DOMAIN for n in whole_sink.notices)
+        with pytest.raises(
+            PredicateValueOutsideDomain, match=r"(?s)tables\[dim_gadget\].*'Z'"
+        ):
+            build_query_specs(
+                emit,
+                config,
+                None,
+                None,
+                discard_notice_sink,
+                base_relations=None,
+                tables=None,
+            )
 
     sibling_sink = RecordingNoticeSink()
     with open_emit(emit_dir) as emit:
@@ -439,6 +459,10 @@ def test_selecting_duplicate_key_table_refuses(tmp_path: Path) -> None:
 # containing an upsert or append table opens both — a selection-wide
 # decision, not a per-table one. Either way each plan notice is delivered
 # once: the start horizon's notices are the end horizon's, and are dropped.
+# Each case marks the emit as a corrupted bundle and adds a `where` element
+# naming an absent column, so each plan build draws one
+# 'column-absent-from-corrupted-bundle' notice; an out-of-domain `where`
+# value is refused once, naming its table.
 # ---------------------------------------------------------------------------
 
 
@@ -455,69 +479,81 @@ def record_horizons(monkeypatch: pytest.MonkeyPatch) -> list[int]:
     return opened
 
 
+def _compile_windowed(
+    emit_dir: Path,
+    config: DimensionalConfig,
+    sink: "NoticeSink",
+    tables: set[str],
+) -> None:
+    """Compile `config`'s `tables` over `_WINDOW`."""
+    with open_emit(emit_dir) as emit:
+        build_query_specs(
+            emit, config, None, _WINDOW, sink, base_relations=None, tables=tables
+        )
+
+
 def test_horizon_economy_snapshot_only_selection_delivers_notice_once(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A snapshot-only selection opens the end horizon alone."""
     opened = record_horizons(monkeypatch)
-    emit_dir = _build_selection_emit(tmp_path)
+    emit_dir = mark_bundle(_build_selection_emit(tmp_path))
     sink = RecordingNoticeSink()
-    with open_emit(emit_dir) as emit:
-        build_query_specs(
-            emit,
-            _selection_config(),
-            None,
-            _WINDOW,
-            sink,
-            base_relations=None,
-            tables={"dim_gadget"},
-        )
+    config = with_absent_where(_selection_config(), "dim_gadget")
+    _compile_windowed(emit_dir, config, sink, {"dim_gadget"})
     assert opened == [_WINDOW.end_ns - 1]
-    assert [n.code for n in sink.notices] == [_OUTSIDE_DOMAIN]
+    assert [n.code for n in sink.notices] == [COLUMN_ABSENT_FROM_CORRUPTED_BUNDLE]
+    with pytest.raises(
+        PredicateValueOutsideDomain, match=r"(?s)tables\[dim_gadget\].*'Z'"
+    ):
+        _compile_windowed(
+            emit_dir, _selection_config(_OUTSIDE), discard_notice_sink, {"dim_gadget"}
+        )
 
 
 def test_horizon_economy_upsert_selection_delivers_notice_once(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """An upsert selection opens both horizons; the notice reaches the sink
-    once, from the end horizon."""
+    once, from the end horizon, and the out-of-domain value is refused
+    naming fact_upsert."""
     opened = record_horizons(monkeypatch)
-    emit_dir = _build_selection_emit(tmp_path)
+    emit_dir = mark_bundle(_build_selection_emit(tmp_path))
     sink = RecordingNoticeSink()
-    with open_emit(emit_dir) as emit:
-        build_query_specs(
-            emit,
-            _selection_config(),
-            None,
-            _WINDOW,
-            sink,
-            base_relations=None,
-            tables={"fact_upsert"},
-        )
+    config = with_absent_where(_selection_config(), "fact_upsert")
+    _compile_windowed(emit_dir, config, sink, {"fact_upsert"})
     assert opened == [_WINDOW.end_ns - 1, _WINDOW.start_ns - 1]
-    assert [n.code for n in sink.notices] == [_OUTSIDE_DOMAIN]
+    assert [n.code for n in sink.notices] == [COLUMN_ABSENT_FROM_CORRUPTED_BUNDLE]
+    with pytest.raises(
+        PredicateValueOutsideDomain, match=r"(?s)tables\[fact_upsert\].*'Z'"
+    ):
+        _compile_windowed(
+            emit_dir, _selection_config(_OUTSIDE), discard_notice_sink, {"fact_upsert"}
+        )
 
 
 def test_horizon_economy_append_sibling_delivers_dim_notice_once(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """fact_append itself never notices; joining it to the selection forces
-    the second horizon, and dim_gadget's notice still reaches the sink once."""
+    the second horizon, and dim_gadget's notice still reaches the sink once;
+    dim_gadget's out-of-domain value is still refused naming dim_gadget."""
     opened = record_horizons(monkeypatch)
-    emit_dir = _build_selection_emit(tmp_path)
+    emit_dir = mark_bundle(_build_selection_emit(tmp_path))
     sink = RecordingNoticeSink()
-    with open_emit(emit_dir) as emit:
-        build_query_specs(
-            emit,
-            _selection_config(),
-            None,
-            _WINDOW,
-            sink,
-            base_relations=None,
-            tables={"dim_gadget", "fact_append"},
-        )
+    config = with_absent_where(_selection_config(), "dim_gadget")
+    _compile_windowed(emit_dir, config, sink, {"dim_gadget", "fact_append"})
     assert opened == [_WINDOW.end_ns - 1, _WINDOW.start_ns - 1]
-    assert [n.code for n in sink.notices] == [_OUTSIDE_DOMAIN]
+    assert [n.code for n in sink.notices] == [COLUMN_ABSENT_FROM_CORRUPTED_BUNDLE]
+    with pytest.raises(
+        PredicateValueOutsideDomain, match=r"(?s)tables\[dim_gadget\].*'Z'"
+    ):
+        _compile_windowed(
+            emit_dir,
+            _selection_config(_OUTSIDE),
+            discard_notice_sink,
+            {"dim_gadget", "fact_append"},
+        )
 
 
 # ---------------------------------------------------------------------------

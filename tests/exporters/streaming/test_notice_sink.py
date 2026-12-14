@@ -13,8 +13,9 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
+from _support.corrupted_marker import FORGE_CORRUPTION
 from _support.notices import RecordingNoticeSink, discard_notice_sink
-from _support.sidecar_builder import enum_options, identity_column
+from _support.sidecar_builder import identity_column
 
 from fabulexa_forge.config.models import KindStream, StreamConfig
 from fabulexa_forge.exporters.streaming.driver import stream_export
@@ -58,17 +59,17 @@ def _build_single_record_emit(
     )
 
 
-_ENUM_DOMAINS: dict[str, object] = {"widget": {"status": enum_options("pending")}}
-
-
 def _build_where_notice_emit(tmp_path: Path) -> Path:
-    """Build the single-record emit with a declared `status` domain, so a
-    `where` value outside it draws exactly one out-of-domain notice."""
-    return _build_single_record_emit(tmp_path, extra={"enum_domains": _ENUM_DOMAINS})
+    """Build the single-record emit marked as a corrupted bundle, so a
+    `where` key naming a column the bundle lacks draws exactly one
+    column-absent notice."""
+    return _build_single_record_emit(
+        tmp_path, extra={"forge_corruption": FORGE_CORRUPTION}
+    )
 
 
 def _where_config() -> StreamConfig:
-    """A StreamConfig whose `where` names a value outside the declared domain."""
+    """A StreamConfig whose `where` names a column absent from the bundle."""
     return StreamConfig(
         content="state-changes",
         streams=[
@@ -76,7 +77,7 @@ def _where_config() -> StreamConfig:
                 name="widgets",
                 kind="widget",
                 properties=["status"],
-                where={"prop__status": "missing"},
+                where={"prop__region": "north"},
             )
         ],
     )
@@ -182,4 +183,4 @@ def test_stream_export_emits_eager_pass_notices_once(tmp_path: Path) -> None:
         anchor = make_anchor()
         stream_export(emit, config, "jsonl", "stdout", None, anchor, sink)
 
-    assert [n.code for n in sink.notices] == ["predicate-value-outside-domain"]
+    assert [n.code for n in sink.notices] == ["column-absent-from-corrupted-bundle"]

@@ -5,8 +5,9 @@ sole branch's fork_path and a caller-supplied predicate. They carry no ORDER BY 
 the caller's representation step orders. No reshaping: the rows are the base-table
 rows that match.
 
-Layer-direction invariant: imports only reader submodules, stdlib, and typing.
-Never imports exporters.*, derivations.*, or config.
+Layer-direction invariant: imports only reader submodules, `_sql`, stdlib, and
+typing (config's `PredicateValue` TYPE_CHECKING only). Never imports
+exporters.* or derivations.*, and config never at runtime.
 """
 
 from __future__ import annotations
@@ -16,6 +17,7 @@ from typing import TYPE_CHECKING, Literal, Mapping
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
+    from fabulexa_forge.config.models import PredicateValue
     from fabulexa_forge.reader.sidecar import ColumnSpec, OrphanKey, Sidecar
 
 from fabulexa_forge._sql import (
@@ -23,6 +25,7 @@ from fabulexa_forge._sql import (
     quote_identifier,
     render_predicate_condition,
 )
+from fabulexa_forge.reader.errors import ColumnNotFoundError
 from fabulexa_forge.reader.records_columns import (
     RECORDS_TABLE_PREFIX,
     cast_to_declared_type,
@@ -44,7 +47,7 @@ def build_records_relation_sql(
     sidecar: "Sidecar",
     fork_path: str,
     kind: str,
-    records_filter: Mapping[str, str | list[str]],
+    records_filter: Mapping[str, PredicateValue],
 ) -> str:
     """Build a faithful SELECT over records__<kind>.
 
@@ -57,8 +60,8 @@ def build_records_relation_sql(
         sidecar: The open emit's sidecar (schema and column-type source).
         fork_path: The sole branch, from require_single_branch.
         kind: The record kind; resolves to the records__<kind> table.
-        records_filter: Column -> required value or list of
-            alternatives; an empty mapping selects all rows.
+        records_filter: Column -> predicate value; an empty mapping selects
+            all rows.
 
     Returns:
         A complete SELECT producing the kind's matching records, in no
@@ -66,6 +69,8 @@ def build_records_relation_sql(
 
     Raises:
         TableNotFoundError: records__<kind> is not in the sidecar.
+        ColumnNotFoundError: a predicate column is not a column of
+            records__<kind>.
         ExportError: a predicate column's sidecar type is not one the shared
             typed-literal renderer recognizes (§ Consolidating the literal
             renderers).
@@ -76,49 +81,59 @@ def build_records_relation_sql(
     col_list = ", ".join(f'"{c.name}"' for c in cols)
     conditions = [
         f'"fork_path" = {_sql_literal(fork_path)}',
-        *records_filter_conditions(cols, records_filter),
+        *predicate_conditions(table_name, cols, records_filter),
     ]
     where = " AND ".join(conditions)
     return f'SELECT {col_list} FROM "{table_name}" WHERE {where}'
 
 
-def records_filter_conditions(
+def predicate_conditions(
+    table_name: str,
     columns: "Sequence[ColumnSpec]",
-    records_filter: Mapping[str, str | list[str]],
+    predicate: Mapping[str, PredicateValue],
 ) -> list[str]:
-    """The unqualified SQL conditions of a records-row restriction.
+    """The unqualified SQL conditions of a column-predicate restriction.
 
     One condition per entry, in mapping order, each rendered by
-    `render_predicate_condition` against the column's sidecar type (VARCHAR
-    for a column `columns` does not list). The narrowing every records
-    relation applies, `build_records_relation_sql`'s and the row-ordinal
-    relation's alike.
+    `render_predicate_condition` against the column's sidecar type. The
+    narrowing every records and membership relation applies:
+    `build_records_relation_sql`'s, the row-ordinal relation's, and
+    `build_membership_relation_sql`'s alike. A column `columns` does not list
+    has no sidecar type to render against: plan-time validation rejects it on
+    a clean bundle and drops it with a notice on a marked one, so it never
+    reaches here, and is refused rather than typed.
 
     Args:
-        columns: The records table's sidecar columns.
-        records_filter: Column -> required value or list of alternatives.
+        table_name: The table `columns` belongs to, for the error message.
+        columns: The table's sidecar columns.
+        predicate: Column -> predicate value.
 
     Returns:
         The conditions, to AND-join; empty for an empty mapping.
 
     Raises:
+        ColumnNotFoundError: a predicate column is not in `columns`.
         ExportError: a predicate column's sidecar type is not one the shared
             typed-literal renderer recognizes.
     """
     col_types = {c.name: c.type for c in columns}
-    return [
-        render_predicate_condition(
-            col_name, value, col_types.get(col_name, "VARCHAR"), None
+    conditions: list[str] = []
+    for col_name, value in predicate.items():
+        if col_name not in col_types:
+            raise ColumnNotFoundError(
+                f"no column named '{col_name}' on table '{table_name}'"
+            )
+        conditions.append(
+            render_predicate_condition(col_name, value, col_types[col_name], None)
         )
-        for col_name, value in records_filter.items()
-    ]
+    return conditions
 
 
 def build_history_relation_sql(
     fork_path: str,
     kind: str,
     property_name: str,
-    value_filter: str | list[str] | None,
+    value_filter: PredicateValue | None,
 ) -> str:
     """Build a faithful SELECT over history for one (kind, property[, value]).
 
@@ -134,8 +149,8 @@ def build_history_relation_sql(
         fork_path: The sole branch, from require_single_branch.
         kind: The record kind to filter history to.
         property_name: The property to filter history to.
-        value_filter: A required value or non-empty list of alternatives
-            matched against history.value, or None for no value filter.
+        value_filter: A predicate value matched against history.value, or
+            None for no value filter.
             Callers pass None explicitly.
 
     Returns:
@@ -162,7 +177,7 @@ def build_membership_relation_sql(
     fork_path: str,
     owner_kind: str,
     property_name: str,
-    where_predicate: Mapping[str, str | list[str]],
+    where_predicate: Mapping[str, PredicateValue],
 ) -> str:
     """Build a faithful SELECT over the membership table for (owner_kind, property).
 
@@ -178,8 +193,8 @@ def build_membership_relation_sql(
         fork_path: The sole branch, from require_single_branch.
         owner_kind: The membership owner kind.
         property_name: The membership property naming the table.
-        where_predicate: Element column -> required value or list of
-            alternatives; an empty mapping selects all rows.
+        where_predicate: Element column -> predicate value; an empty
+            mapping selects all rows.
 
     Returns:
         A complete SELECT producing the matching membership rows, in no
@@ -188,6 +203,8 @@ def build_membership_relation_sql(
     Raises:
         TableNotFoundError: No membership entry for (owner_kind,
             property_name), with the locator's message.
+        ColumnNotFoundError: a predicate column is not a column of the
+            membership table.
         ExportError: a predicate column's sidecar type is not one the shared
             typed-literal renderer recognizes (§ Consolidating the literal
             renderers).
@@ -197,15 +214,10 @@ def build_membership_relation_sql(
     cols = table.columns
 
     col_list = ", ".join(f'"{c.name}"' for c in cols)
-    col_types: dict[str, str] = {c.name: c.type for c in cols}
-
-    conditions: list[str] = [
+    conditions = [
         f'"fork_path" = {_sql_literal(fork_path)}',
+        *predicate_conditions(table_name, cols, where_predicate),
     ]
-    for col_name, value in where_predicate.items():
-        sql_type = col_types.get(col_name, "VARCHAR")
-        conditions.append(render_predicate_condition(col_name, value, sql_type, None))
-
     where = " AND ".join(conditions)
     return f'SELECT {col_list} FROM "{table_name}" WHERE {where}'
 

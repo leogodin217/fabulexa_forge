@@ -1,0 +1,123 @@
+sprint: predicates-and-fan-out
+parent_branch: predicates-and-fan-out-work
+baseline_sha: 8710fe698fa5bae7fc65c133166c9a7acf1398fe
+started: 2026-12-14
+current_phase: 5
+capabilities:
+  - config: [PredicateValue null and not_in forms, bare-null refusal, dimensional where on every grain, filter/value retired]
+  - rendering-authority: [IS NULL, list with null, the exact complement]
+  - selection-spine: [shared value checks (domain, castability, selects-nothing), outside-domain notice retired, disjointness form rule, membership-row where entries]
+  - source: [membership-row where keys on junctions and membership events sources]
+  - streaming: [membership-row where keys on membership streams]
+  - dimensional: [where per grain, history_interval where value, plan-time castability, owner-constant keys on the membership grain, membership edge one row per (owner, member)]
+  - recipes: [dim-type1-filter-split renamed dim-type1-where-split, filter/value rewritten]
+gates:
+  # Tiered gates (RULES § Gates, policy § Verification budget). Each phase runs the
+  # area suites it changed, shuffled (NEVER -p no:randomly), through the shared gate
+  # (it detects -n and admits one parallel suite machine-wide; sprint decision 1).
+  # READ EVERY GATE BEFORE ANY COMMIT: pytest's own exit code and summary line, never
+  # a trailing echo's. Nothing is committed on red.
+  # A phase that adds or renames a test file also runs the hygiene pair (below).
+  # Pre-commit runs in the implementer and reviewer agents on touched files.
+  # No local make check: CI on the sprint's PR (make check in six shards + the Kafka
+  # rig) is the integration check. Heavy runs (the published-world compare) only at
+  # sprint end, per spec § Sprint end.
+  tests:
+    - "~/.claude/handoffs/control2/gate uv run pytest -n 6 -q tests/test_sql.py tests/test_notices.py tests/test_cli_corrupted_bundle.py tests/test_cli_init.py tests/config tests/reader/test_relations.py tests/derivations tests/exporters tests/playback tests/incremental tests/recipes tests/qa/test_merge_gate.py"
+    - "uv run pytest -q tests/test_version_literal_hygiene.py tests/test_retired_format13_names.py"
+  phase_tests:
+    # The per-phase area gate (spec § Phases names each with its minutes).
+    1: "~/.claude/handoffs/control2/gate uv run pytest -n 6 -q tests/config tests/exporters/dimensional tests/recipes tests/incremental tests/playback tests/qa/test_merge_gate.py tests/test_notices.py tests/test_cli_init.py"
+    2: "~/.claude/handoffs/control2/gate uv run pytest -n 6 -q tests/test_sql.py tests/test_notices.py tests/test_cli_corrupted_bundle.py tests/config tests/reader/test_relations.py tests/exporters tests/playback tests/incremental tests/recipes"
+    3: "~/.claude/handoffs/control2/gate uv run pytest -n 6 -q tests/config tests/exporters/source tests/exporters/streaming tests/exporters/dimensional tests/playback"
+    4: "~/.claude/handoffs/control2/gate uv run pytest -n 6 -q tests/derivations tests/exporters/dimensional tests/recipes"
+    5: "the union of phases 1-4's sets for the areas the cleanup touches (phase note names it)"
+phases:
+  1:
+    status: complete
+    name: "The rename"
+    demo: "docs/sprints/predicates-and-fan-out/demos/phase_1_rename.py"
+    steps:
+      - kind: source
+        summary: "FIRST capture the Claim 32 digest (history_point value: export on a fixture, sprint decision 4). Then SourceDecl.where on every grain, filter/value refused naming the new spelling, history-grain where keyed only by value (parse time); every reader of source.filter/source.value reads source.where (validation, windowing, scd, populations, grains); history_interval where narrows after interval formation; the three published dimensional configs, the two derived-elapsed recipes, git mv dim-type1-filter-split -> dim-type1-where-split (header reworded), docs/recipes/README.md row + line 194 wording, export-config SKILL.md filter/value spellings; the demo"
+      - kind: migrate
+        tactic: fan-out
+        change: "Dimensional SourceDecl filter=F / filter: F becomes where=F / where: F; value=V / value: V (history grains) becomes where={'value': V} / where: {value: V}; the parse error for a retired field names the new spelling; intent unchanged. test_scd2_source_filter.py is git mv'd to test_scd2_source_where.py and its prose says where"
+        files:
+          - "tests/config/test_models.py"
+          - "tests/_support/dimensional_export.py"
+          - "tests/exporters/dimensional/_spanning.py"
+          - "tests/exporters/dimensional/test_corrupted_bundle.py"
+          - "tests/exporters/dimensional/test_export_dimensional.py"
+          - "tests/exporters/dimensional/test_fk_closure.py"
+          - "tests/exporters/dimensional/test_grains.py"
+          - "tests/exporters/dimensional/test_grains_failfast.py"
+          - "tests/exporters/dimensional/test_scd.py"
+          - "tests/exporters/dimensional/test_scd2_source_filter.py"
+          - "tests/exporters/dimensional/test_selection.py"
+          - "tests/exporters/dimensional/test_validation.py"
+          - "tests/exporters/dimensional/test_windowing.py"
+          - "tests/qa/test_merge_gate.py"
+          - "tests/test_notices.py"
+      - kind: author
+        summary: "Retired-field refusals; history-grain key rule; history_point where bytes equal the captured digest (Claim 32); history_interval narrowing after formation with the narrow-first mutant killed (Claim 31)"
+        files:
+          - "tests/exporters/dimensional/test_where_per_grain.py"
+  2:
+    status: complete
+    name: "Predicate grammar and the shared value checks"
+    demo: "docs/sprints/predicates-and-fan-out/demos/phase_2_grammar_and_checks.py"
+    steps:
+      - kind: source
+        summary: "NotIn / PositiveValue / PredicateValue with the parse rules; render_predicate_condition's new forms (scalar and list text unchanged); DeclaredDomain, table-aware declared_domain, history_value_domain, TypedPredicate, predicates_disjoint, check_predicate_value in selection_spine; PredicateValueUncastable / PredicateValueOutsideDomain / PredicateSelectsNothing (the two per-mode uncastable errors removed); wired in source, streaming and dimensional (where on every grain, fk.where, other_where; dimensional castability at load); the notice code and its helpers retired; WhereEntry.value PredicateValue, typed: TypedPredicate; the events-source gate via predicates_disjoint; reader/relations.py types; the demo"
+      - kind: migrate
+        tactic: fan-out
+        change: "The predicate-value-outside-domain notice is now PredicateValueOutsideDomain raised at load (same element, same unit; message shape per the doc § 4); SourceWhereValueUncastable / StreamWhereValueUncastable are PredicateValueUncastable; a test that used an out-of-domain value only to get an empty unit uses a declared value no row holds; PredicateValue helpers take the new type"
+        files:
+          - "tests/test_notices.py"
+          - "tests/test_cli_corrupted_bundle.py"
+          - "tests/exporters/dimensional/test_selection.py"
+          - "tests/exporters/dimensional/test_validation.py"
+          - "tests/exporters/source/test_where_plan.py"
+          - "tests/exporters/source/test_windowed_event_log.py"
+          - "tests/exporters/streaming/test_bounded_engine.py"
+          - "tests/exporters/streaming/test_notice_sink.py"
+          - "tests/exporters/streaming/test_selection.py"
+          - "tests/exporters/streaming/test_corrupted_bundle.py"
+          - "tests/playback/test_shaped_supplements.py"
+          - "tests/playback/test_stream_head.py"
+          - "tests/playback/test_stream_render.py"
+          - "tests/playback/_stream_config.py"
+      - kind: author
+        summary: "Claims 2-9 and 36 per spec Phase 2 Tests: parse rules, render forms, the complement partition in every mode (NOT(...) mutant), the value checks and messages (skip-not_in mutant), every mode's one error, the gate's form rule (ignore-complement mutant)"
+        files:
+          - "tests/test_sql.py"
+          - "tests/config/test_predicate_value.py"
+          - "tests/exporters/test_predicate_checks.py"
+          - "tests/exporters/test_predicate_modes.py"
+          - "tests/exporters/source/test_events_gate_forms.py"
+  3:
+    status: complete
+    name: "Keys on membership units"
+    demo: "docs/sprints/predicates-and-fan-out/demos/phase_3_membership_keys.py"
+    steps:
+      - kind: source
+        summary: "WhereEntry.side and membership_row_conditions; source and streaming key gates admit elem__/member__ columns of the membership table on membership units (structural columns still refused); junction, membership events source and membership stream apply them; dimensional membership grain admits owner creation-constant keys (MembershipOwnerWhereNotConstant) and member__ keys; fk.where admits member__ keys; the demo"
+      - kind: author
+        summary: "Claim 12 per spec Phase 3 Tests: the cross-mode role split (no-element-conditions mutant), per-mode key tests, the flipped refusals cited to doc § 2"
+        files:
+          - "tests/exporters/source/test_where_plan.py"
+          - "tests/exporters/streaming/test_selection.py"
+          - "tests/exporters/dimensional/test_fk.py"
+          - "tests/exporters/source/test_membership_where.py"
+          - "tests/exporters/streaming/test_membership_where.py"
+          - "tests/exporters/dimensional/test_membership_grain_where.py"
+          - "tests/exporters/test_role_split.py"
+  4:
+    status: complete
+    name: "The membership edge one row per (owner, member)"
+    demo: "docs/sprints/predicates-and-fan-out/demos/phase_4_membership_fanout.py"
+  5:
+    status: complete
+    name: "Cleanup"
+    demo: "docs/sprints/predicates-and-fan-out/demos/phase_5_cleanup.py"

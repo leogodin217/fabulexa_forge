@@ -1,6 +1,6 @@
 """Regression tests for three dimensional-exporter fixes.
 
-1. SCD-2 builders honor table_decl.source.filter: a column-filtered
+1. SCD-2 builders honor table_decl.source.where: a column-restricted
    scd: type2 dim contains only the matching records' rows.
 2. Scd2ColumnModeSupported: resolve_table rejects column modes the type2
    build does not define (fk, correlation, derived: ordinal / elapsed)
@@ -45,7 +45,7 @@ from fabulexa_forge.exporters.dimensional.validation import (
 from fabulexa_forge.reader.emit import open_emit
 
 # ---------------------------------------------------------------------------
-# Emit: person type, filterable on its prop__person_type column
+# Emit: person type, restrictable by `where` on its prop__person_type column
 # ---------------------------------------------------------------------------
 
 _PERSON = TypeDecl(
@@ -119,7 +119,7 @@ def _build_split_emit(tmp_path: Path) -> Path:
 
 def _build_three_category_emit(tmp_path: Path) -> Path:
     """Emit with three person_type values: patient (2 versions), staff (1),
-    visitor (1) — for list-filter semi-join restriction tests; asserted to
+    visitor (1) — for list-`where` semi-join restriction tests; asserted to
     pass C1–C20."""
     write_emit(
         tmp_path,
@@ -144,15 +144,15 @@ def _build_three_category_emit(tmp_path: Path) -> Path:
 
 
 def _make_scd2_decl(
-    filter_: dict[str, str | list[str]] | None,
+    where: dict[str, str | list[str]] | None,
     extra_columns: list[ColumnDecl] | None = None,
 ) -> TableDecl:
-    """A dim_patient scd: type2 decl, optionally column-filtered."""
+    """A dim_patient scd: type2 decl, optionally column-restricted by `where`."""
     return TableDecl(
         name="dim_patient",
         role="dim",
         scd="type2",
-        source=SourceDecl(grain="records", kind="person", filter=filter_),
+        source=SourceDecl(grain="records", kind="person", where=where),
         key=["id", "valid_from"],
         columns=[
             ColumnDecl(name="id", **{"from": "record_id"}),
@@ -166,12 +166,12 @@ def _make_scd2_decl(
 
 
 # ---------------------------------------------------------------------------
-# SCD-2 honors source.filter
+# SCD-2 honors source.where
 # ---------------------------------------------------------------------------
 
 
-def test_scd2_full_export_honors_source_filter(tmp_path: Path) -> None:
-    """A column-filtered type2 dim contains only the matching records."""
+def test_scd2_full_export_honors_source_where(tmp_path: Path) -> None:
+    """A column-restricted (`where`) type2 dim contains only the matching records."""
     emit_dir = _build_split_emit(tmp_path)
     config = DimensionalConfig(
         tables=[_make_scd2_decl({"prop__person_type": "patient"})]
@@ -196,8 +196,8 @@ def test_scd2_full_export_honors_source_filter(tmp_path: Path) -> None:
     assert rows["status"] == ["admitted", "discharged"]
 
 
-def test_scd2_full_export_without_filter_keeps_every_record(tmp_path: Path) -> None:
-    """No filter: every record's versions appear (contrast case)."""
+def test_scd2_full_export_without_where_keeps_every_record(tmp_path: Path) -> None:
+    """No `where`: every record's versions appear (contrast case)."""
     emit_dir = _build_split_emit(tmp_path)
     config = DimensionalConfig(tables=[_make_scd2_decl(None)])
     with open_emit(emit_dir) as emit:
@@ -217,8 +217,8 @@ def test_scd2_full_export_without_filter_keeps_every_record(tmp_path: Path) -> N
     assert set(rows["id"]) == {"a001", "s001"}
 
 
-def test_scd2_full_export_honors_list_filter(tmp_path: Path) -> None:
-    """A list filter on a column restricts to the listed values.
+def test_scd2_full_export_honors_list_where(tmp_path: Path) -> None:
+    """A list `where` on a column restricts to the listed values.
 
     The versioned-intervals semi-join composed from a two-value list matches
     exactly patient + staff rows, excluding visitor.

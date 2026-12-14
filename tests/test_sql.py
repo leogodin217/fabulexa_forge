@@ -1,8 +1,9 @@
 """Tests for `fabulexa_forge._sql`: the one predicate-rendering authority.
 
-Covers `render_predicate_condition` — the sole place that renders `=` or `IN`
-over a config predicate value — plus its composition of `render_typed_literal`
-and `quote_identifier`. `render_typed_literal` / `is_recognized_sql_type` /
+Covers `render_predicate_condition` — the sole place that renders a condition
+over a config predicate value, every form of the grammar (`=`, `IN`, `IS NULL`,
+`IN … OR IS NULL`, `{not_in: X}`'s `IS NOT TRUE`) — plus its composition of
+`render_typed_literal` and `quote_identifier`. `render_typed_literal` / `is_recognized_sql_type` /
 `quote_identifier` themselves are exercised indirectly through the authority;
 this module owns their contract as exposed through it. Also covers
 `cast_predicate_element` — the plan-time constant evaluation of the same CAST
@@ -22,13 +23,16 @@ Also covers `is_varchar_type`, the one VARCHAR predicate.
 
 from __future__ import annotations
 
+import ast
 from datetime import date, datetime, time
 from decimal import Decimal
-from typing import TYPE_CHECKING
+from pathlib import Path
 
 import duckdb
 import pytest
+from pydantic import TypeAdapter
 
+import fabulexa_forge
 from fabulexa_forge._sql import (
     cast_predicate_element,
     date_key_expr,
@@ -45,10 +49,8 @@ from fabulexa_forge._sql import (
     render_json_precision_expr,
     render_predicate_condition,
 )
+from fabulexa_forge.config.models import PredicateValue
 from fabulexa_forge.errors import ExportError
-
-if TYPE_CHECKING:
-    from pathlib import Path
 
 # ---------------------------------------------------------------------------
 # Scalar rendering — byte-identical to a manual render_typed_literal composition
@@ -205,6 +207,236 @@ def test_column_quoted_via_quote_identifier() -> None:
 
 
 # ---------------------------------------------------------------------------
+# The grammar's NULL and complement forms (Claim 2): read from the value
+# alone; a scalar and a list without null keep the text asserted above
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("value", "sql_type", "expected"),
+    [
+        pytest.param([None], "VARCHAR", '"prop__ward" IS NULL', id="null"),
+        pytest.param(
+            ["north", None],
+            "VARCHAR",
+            '("prop__ward" IN (\'north\') OR "prop__ward" IS NULL)',
+            id="list-with-null",
+        ),
+        pytest.param(
+            [None, "1", "2"],
+            "BIGINT",
+            "(\"prop__ward\" IN (CAST('1' AS BIGINT), CAST('2' AS BIGINT))"
+            ' OR "prop__ward" IS NULL)',
+            id="list-with-null-typed",
+        ),
+        pytest.param(
+            {"not_in": "north"},
+            "VARCHAR",
+            "(\"prop__ward\" = 'north') IS NOT TRUE",
+            id="not-in-scalar",
+        ),
+        pytest.param(
+            {"not_in": ["north", "south"]},
+            "VARCHAR",
+            "(\"prop__ward\" IN ('north', 'south')) IS NOT TRUE",
+            id="not-in-list",
+        ),
+        pytest.param(
+            {"not_in": ["north", None]},
+            "VARCHAR",
+            '(("prop__ward" IN (\'north\') OR "prop__ward" IS NULL)) IS NOT TRUE',
+            id="not-in-list-with-null",
+        ),
+        pytest.param(
+            {"not_in": [None]},
+            "VARCHAR",
+            '("prop__ward" IS NULL) IS NOT TRUE',
+            id="not-in-null",
+        ),
+    ],
+)
+def test_null_and_complement_forms_render(
+    value: object, sql_type: str, expected: str
+) -> None:
+    """`[null]` renders `IS NULL`, a list with null `(IN … OR IS NULL)`, and
+    `{not_in: X}` `(<X's condition>) IS NOT TRUE`."""
+    rendered = render_predicate_condition(
+        "prop__ward", _predicate(value), sql_type, None
+    )
+    assert rendered == expected
+
+
+def test_complement_form_alias_qualified() -> None:
+    """An alias qualifies the column inside the complement too."""
+    rendered = render_predicate_condition(
+        "elem__role", _predicate({"not_in": ["lead", None]}), "VARCHAR", "h"
+    )
+    assert rendered == (
+        '((h."elem__role" IN (\'lead\') OR h."elem__role" IS NULL)) IS NOT TRUE'
+    )
+
+
+def test_complement_and_null_forms_select_by_three_valued_logic() -> None:
+    """Executed over a, b and NULL, each form selects exactly its rows: the
+    complement keeps the NULL row its positive leaves out."""
+    rows = "(VALUES ('a'), ('b'), (NULL)) AS t(v)"
+    cases: list[tuple[object, list[str | None]]] = [
+        ("a", ["a"]),
+        ({"not_in": "a"}, ["b", None]),
+        (["a", None], ["a", None]),
+        ({"not_in": ["a", None]}, ["b"]),
+        ([None], [None]),
+        ({"not_in": [None]}, ["a", "b"]),
+    ]
+    with duckdb.connect() as conn:
+        for value, expected in cases:
+            condition = render_predicate_condition(
+                "v", _predicate(value), "VARCHAR", None
+            )
+            selected = conn.execute(
+                f"SELECT v FROM {rows} WHERE {condition} ORDER BY v NULLS LAST"
+            ).fetchall()
+            assert [row[0] for row in selected] == expected, value
+
+
+def _predicate(value: object) -> PredicateValue:
+    """`value` parsed as the config parses a predicate value."""
+    return TypeAdapter(PredicateValue).validate_python(value)
+
+
+# ---------------------------------------------------------------------------
+# The sole authority, decided structurally (Claim 2): an AST scan of the
+# package for the three things a predicate renderer must do
+# ---------------------------------------------------------------------------
+
+#: Every module that builds a SQL literal from a string (a
+#: `render_typed_literal` call or the `''` quote escape), with what it quotes.
+#: None quotes a config predicate value; a new module building a literal
+#: fails the scan until it is shown not to be a second predicate renderer.
+_LITERAL_BUILDERS = {
+    "_sql.py": "the authority itself",
+    "corrupters/operations/_mutations.py": "fork_path, kind and property names",
+    "corrupters/operations/_units.py": "a kind name",
+    "corrupters/operations/dangle_reference.py": "the dangling-id prefix",
+    "corrupters/operations/mispoint_reference.py": "fork_path",
+    "corrupters/selection.py": "corrupt-config equality `where` (str values)",
+    "derivations/reference_resolution.py": "fork_path",
+    "exporters/dimensional/columns.py": "a value_map's source values",
+    "exporters/dimensional/grains.py": "kind, property and fork_path names",
+    "exporters/supplements.py": "a supplement's cells",
+}
+
+#: The modules that read a `NotIn`'s `not_in`: the authority renders it; the
+#: selection spine type-checks its elements and renders no SQL.
+_COMPLEMENT_READERS = {"_sql.py", "exporters/selection_spine.py"}
+
+
+def predicate_rendering_sites(root: Path) -> dict[str, set[str]]:
+    """Each module under `root` that carries a predicate-rendering marker.
+
+    The markers, decided on the AST (formatting, names and comments aside):
+    `not_in` (reads a `NotIn`'s `.not_in`, the complement form's dispatch),
+    `IS NOT TRUE` (a non-docstring string, f-string parts included, holding
+    the complement's SQL) and `literal` (calls `render_typed_literal` or
+    escapes a quote with `.replace("'", "''")` — typing an element into SQL).
+
+    Args:
+        root: A package directory.
+
+    Returns:
+        Module path relative to `root` -> its markers; unmarked modules absent.
+    """
+    sites: dict[str, set[str]] = {}
+    for path in sorted(root.rglob("*.py")):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        docstrings = {
+            id(node.value)
+            for node in ast.walk(tree)
+            if isinstance(node, ast.Expr) and isinstance(node.value, ast.Constant)
+        }
+        markers: set[str] = set()
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Attribute) and node.attr == "not_in":
+                markers.add("not_in")
+            elif (
+                isinstance(node, ast.Constant)
+                and isinstance(node.value, str)
+                and id(node) not in docstrings
+                and "IS NOT TRUE" in node.value.upper()
+            ):
+                markers.add("IS NOT TRUE")
+            elif isinstance(node, ast.Call):
+                func = node.func
+                name = func.id if isinstance(func, ast.Name) else None
+                if isinstance(func, ast.Attribute):
+                    name = func.attr
+                args = [a.value for a in node.args if isinstance(a, ast.Constant)]
+                if name == "render_typed_literal" or (
+                    name == "replace" and args == ["'", "''"]
+                ):
+                    markers.add("literal")
+        if markers:
+            sites[path.relative_to(root).as_posix()] = markers
+    return sites
+
+
+def test_render_predicate_condition_is_the_only_predicate_renderer() -> None:
+    """Claim 2: only `_sql.py` writes the complement's SQL; only it and the
+    selection spine (which renders nothing) dispatch the complement form; and
+    every module typing a string into a SQL literal is a listed builder of
+    something other than a config predicate value. The authority carries all
+    three markers, so the scan is not vacuous."""
+    sites = predicate_rendering_sites(Path(fabulexa_forge.__file__).parent)
+
+    def carrying(marker: str) -> set[str]:
+        return {module for module, found in sites.items() if marker in found}
+
+    assert sites["_sql.py"] == {"not_in", "IS NOT TRUE", "literal"}
+    assert carrying("IS NOT TRUE") == {"_sql.py"}
+    assert carrying("not_in") <= _COMPLEMENT_READERS
+    assert carrying("literal") <= set(_LITERAL_BUILDERS)
+
+
+_SECOND_COMPLEMENT_RENDERER = """
+def render(column, value, sql_type):
+    if isinstance(value, str):
+        return f"{column} = {render_typed_literal(value, sql_type)}"
+    return f"({render(column, value.not_in, sql_type)}) IS NOT TRUE"
+"""
+
+_SECOND_POSITIVE_RENDERER = """
+def render(column, value):
+    quoted = ", ".join("'" + v.replace("'", "''") + "'" for v in value)
+    return f"{column} IN ({quoted})"
+"""
+
+
+@pytest.mark.parametrize(
+    ("source", "markers"),
+    [
+        pytest.param(
+            _SECOND_COMPLEMENT_RENDERER,
+            {"not_in", "IS NOT TRUE", "literal"},
+            id="complement",
+        ),
+        pytest.param(_SECOND_POSITIVE_RENDERER, {"literal"}, id="positive-only"),
+    ],
+)
+def test_scan_flags_a_planted_second_renderer(
+    tmp_path: Path, source: str, markers: set[str]
+) -> None:
+    """A second renderer planted in a new module carries the markers the
+    structural test refuses (every one outside the allowed modules); a
+    docstring naming `IS NOT TRUE` carries none."""
+    rogue = tmp_path / "exporters" / "rogue.py"
+    rogue.parent.mkdir()
+    rogue.write_text(source, encoding="utf-8")
+    (tmp_path / "prose.py").write_text('"""Renders IS NOT TRUE."""\n', encoding="utf-8")
+
+    assert predicate_rendering_sites(tmp_path) == {"exporters/rogue.py": markers}
+
+
+# ---------------------------------------------------------------------------
 # cast_predicate_element — the plan-time constant evaluation of the CAST
 # render_typed_literal compiles
 # ---------------------------------------------------------------------------
@@ -282,7 +514,7 @@ def test_cast_predicate_element_uncastable_raises_value_error(
     element: str, sql_type: str
 ) -> None:
     """An element the declared type cannot cast raises ValueError naming the
-    element — the caller wraps this into `SourceWhereValueUncastable`."""
+    element — the caller wraps this into `PredicateValueUncastable`."""
     with pytest.raises(ValueError) as excinfo:
         cast_predicate_element(element, sql_type)
     assert f"{element!r} does not cast to {sql_type}" == str(excinfo.value)
@@ -297,7 +529,7 @@ def test_cast_predicate_element_unrecognized_type_raises_export_error() -> None:
 
 def test_cast_predicate_element_returns_hashable_value() -> None:
     """Every returned typed value is hashable — the disjointness gate builds
-    a set from `typed_values` across `where` entries."""
+    a set from each `TypedPredicate`'s `elements` across `where` entries."""
     hash(cast_predicate_element("hello", "VARCHAR"))
     hash(cast_predicate_element("7", "BIGINT"))
     hash(cast_predicate_element("true", "BOOLEAN"))

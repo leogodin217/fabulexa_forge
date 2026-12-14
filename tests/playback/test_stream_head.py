@@ -13,8 +13,9 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 import pytest
+from _support.corrupted_marker import FORGE_CORRUPTION
 from _support.notices import RecordingNoticeSink, discard_notice_sink
-from _support.sidecar_builder import enum_options, identity_column, prop_column
+from _support.sidecar_builder import identity_column, prop_column
 
 from fabulexa_forge.errors import ExportError
 from fabulexa_forge.exporters.streaming.engine import (
@@ -71,10 +72,9 @@ def _build_two_kind_emit(tmp_path: "Path") -> "Path":
     )
 
 
-def _enum_where_scenario(tmp_path: "Path") -> "Path":
-    """One emit, kind 'item', prop__status carries an enum_domains entry
-    ('open', 'closed') that a `where` value outside the declared domain
-    triggers the out-of-domain notice against."""
+def _absent_where_scenario(tmp_path: "Path") -> "Path":
+    """One emit, kind 'item', marked as a corrupted bundle, so a `where` key
+    naming a column the bundle lacks triggers the column-absent notice."""
     cols = [
         identity_column("fork_path", "VARCHAR"),
         identity_column("record_id", "VARCHAR"),
@@ -92,7 +92,7 @@ def _enum_where_scenario(tmp_path: "Path") -> "Path":
         records=[
             RecordSpec("item", cols, [("trunk", "i1", 10, True, None, 10, 0, "open")])
         ],
-        extra={"enum_domains": {"item": {"status": enum_options("open", "closed")}}},
+        extra={"forge_corruption": FORGE_CORRUPTION},
     )
 
 
@@ -241,15 +241,15 @@ class TestOpenTimeBehavior:
     def test_open_emits_the_pass_notices_to_the_supplied_sink(
         self, tmp_path: "Path"
     ) -> None:
-        emit_dir = _enum_where_scenario(tmp_path)
+        emit_dir = _absent_where_scenario(tmp_path)
         config = state_changes_config(
-            [kind_stream("items", "item", [], where={"prop__status": "archived"})]
+            [kind_stream("items", "item", [], where={"prop__region": "north"})]
         )
         sink = RecordingNoticeSink()
         with open_emit(emit_dir) as emit:
             open_stream_playback(emit, config, None, sink)
         assert len(sink.notices) == 1
-        assert sink.notices[0].code == "predicate-value-outside-domain"
+        assert sink.notices[0].code == "column-absent-from-corrupted-bundle"
 
     def test_nothing_computes_until_an_iterator_is_pulled(
         self, tmp_path: "Path", monkeypatch: pytest.MonkeyPatch

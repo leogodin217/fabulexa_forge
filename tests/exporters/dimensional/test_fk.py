@@ -52,6 +52,8 @@ from fabulexa_forge.reader.emit import open_emit
 if TYPE_CHECKING:
     from pathlib import Path
 
+    from fabulexa_forge.config.models import PredicateValue
+
 # ---------------------------------------------------------------------------
 # FK emit fixture helpers
 # ---------------------------------------------------------------------------
@@ -1829,28 +1831,9 @@ def test_pit_membership_where_presentation_id_projects_surrogate(
     """PIT `where` composes with target_key=presentation_id."""
     emit_dir = build_pit_membership_where_emit(tmp_path)
     with open_emit(emit_dir) as emit:
-        config = DimensionalConfig(
-            tables=[
-                _dim("dim_owner", "owner", [_from_col("record_id", "record_id")]),
-                _fact(
-                    "fact_decision",
-                    "records",
-                    "engine__decision",
-                    [
-                        _from_col("record_id", "record_id"),
-                        _pit_fk_col(
-                            "owner_id",
-                            "dim_owner",
-                            where={"elem__role": "secondary"},
-                            target_key="presentation_id",
-                        ),
-                    ],
-                ),
-            ]
-        )
         specs = build_query_specs(
             emit,
-            config,
+            _pit_where_decision_config({"elem__role": "secondary"}),
             None,
             None,
             notice_sink=discard_notice_sink,
@@ -1864,38 +1847,80 @@ def test_pit_membership_where_presentation_id_projects_surrogate(
     assert dict(zip(rows["record_id"], rows["owner_id"]))["d001"] == "OWN_001"
 
 
-def test_pit_membership_where_non_elem_column_raises(tmp_path: Path) -> None:
-    """PIT `where` on a non-elem__ column fails fast (never silently ignored)."""
+def _pit_where_decision_config(where: dict[str, PredicateValue]) -> DimensionalConfig:
+    """`dim_owner` and `fact_decision`, whose PIT membership FK `owner_id`
+    is narrowed by `where`."""
+    return DimensionalConfig(
+        tables=[
+            _dim("dim_owner", "owner", [_from_col("record_id", "record_id")]),
+            _fact(
+                "fact_decision",
+                "records",
+                "engine__decision",
+                [
+                    _from_col("record_id", "record_id"),
+                    _pit_fk_col(
+                        "owner_id",
+                        "dim_owner",
+                        where=where,
+                        target_key="presentation_id",
+                    ),
+                ],
+            ),
+        ]
+    )
+
+
+def test_pit_membership_where_member_key_admitted(tmp_path: Path) -> None:
+    """PIT `where` admits `member__<f>__kind` / `__id` keys beside `elem__`:
+    they narrow the membership interval like an element key."""
+    # Flipped (doc § 2): `fk.where` gains the `member__<f>__...` spellings;
+    # `member__holder__id` was refused as a non-elem__ column.
     emit_dir = build_pit_membership_where_emit(tmp_path)
     with open_emit(emit_dir) as emit:
-        config = DimensionalConfig(
-            tables=[
-                _dim("dim_owner", "owner", [_from_col("record_id", "record_id")]),
-                _fact(
-                    "fact_decision",
-                    "records",
-                    "engine__decision",
-                    [
-                        _from_col("record_id", "record_id"),
-                        _pit_fk_col(
-                            "owner_id",
-                            "dim_owner",
-                            where={"member__holder__id": "c001"},
-                        ),
-                    ],
-                ),
-            ]
+        specs = build_query_specs(
+            emit,
+            _pit_where_decision_config(
+                {
+                    "member__holder__kind": "customer",
+                    "member__holder__id": "c001",
+                    "elem__role": "secondary",
+                }
+            ),
+            None,
+            None,
+            notice_sink=discard_notice_sink,
+            base_relations=None,
+            tables=None,
         )
-        with pytest.raises(ExportError, match="not an elem__ column"):
-            build_query_specs(
-                emit,
-                config,
-                None,
-                None,
-                notice_sink=discard_notice_sink,
-                base_relations=None,
-                tables=None,
-            )
+        fact_spec = next(s for s in specs if s.table_name == "fact_decision")
+        rows = emit.query_arrow(fact_spec.sql, ()).to_pydict()
+
+    # ow01's surrogate is OWN_001 (role='secondary', holding c001).
+    assert dict(zip(rows["record_id"], rows["owner_id"]))["d001"] == "OWN_001"
+
+
+def test_pit_membership_where_structural_column_raises(tmp_path: Path) -> None:
+    """PIT `where` on a column that is neither an element nor a member
+    column (a structural one) fails fast (never silently ignored)."""
+    emit_dir = build_pit_membership_where_emit(tmp_path)
+    with (
+        open_emit(emit_dir) as emit,
+        pytest.raises(
+            ExportError,
+            match="where column 'joined_sim_time' is not an elem__ column or a"
+            " member__<f>__kind / __id column",
+        ),
+    ):
+        build_query_specs(
+            emit,
+            _pit_where_decision_config({"joined_sim_time": "10"}),
+            None,
+            None,
+            notice_sink=discard_notice_sink,
+            base_relations=None,
+            tables=None,
+        )
 
 
 # ---------------------------------------------------------------------------

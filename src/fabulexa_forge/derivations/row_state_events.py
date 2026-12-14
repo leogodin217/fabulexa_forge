@@ -17,7 +17,8 @@ to it (build_copy_ranked_row_state_events_sql) and the one-row repeat check
 that decides when a head needs it (build_record_id_repeat_sql).
 
 Layer-direction invariant: imports only the reader, fabulexa_forge.errors,
-sibling derivations residents, and stdlib. Never imports exporters.* or config.
+sibling derivations residents, and stdlib. Never imports exporters.*, nor
+config at runtime (its `PredicateValue` is TYPE_CHECKING only).
 """
 
 from __future__ import annotations
@@ -28,6 +29,7 @@ from typing import TYPE_CHECKING, Final
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
+    from fabulexa_forge.config.models import PredicateValue
     from fabulexa_forge.reader.sidecar import ColumnSpec, Sidecar
 
 from fabulexa_forge._sql import _sql_literal
@@ -45,7 +47,7 @@ from fabulexa_forge.derivations.properties import (
 )
 from fabulexa_forge.errors import ExportError
 from fabulexa_forge.reader.records_columns import PROP_PREFIX
-from fabulexa_forge.reader.relations import records_filter_conditions
+from fabulexa_forge.reader.relations import predicate_conditions
 
 TIE_ORDINAL_COLUMN: Final[str] = "tie_ordinal"
 """A fold event's or version's position among the sub-events of its instant:
@@ -302,7 +304,7 @@ def build_records_row_ordinal_sql(
     sidecar: "Sidecar",
     fork_path: str,
     kind: str,
-    records_filter: "Mapping[str, str | list[str]]",
+    records_filter: "Mapping[str, PredicateValue]",
 ) -> str:
     """Every records row of `kind`, carrying the fold spine's row ordinal.
 
@@ -312,7 +314,7 @@ def build_records_row_ordinal_sql(
     NULLS FIRST. It is numbered over every row of the kind on `fork_path`
     before `records_filter` narrows, so a filter never renumbers a copy. Both
     builders render the numbering through `_build_rows_cte`. Narrowing follows
-    `build_records_relation_sql`'s semantics (`records_filter_conditions`); a
+    `build_records_relation_sql`'s semantics (`predicate_conditions`); a
     marked bundle's absent filter key is the caller's, which drops it and
     narrows the whole query to no row. Reads `records__<kind>` by name, so a
     truncated-tape shadow substitutes into it.
@@ -329,12 +331,14 @@ def build_records_row_ordinal_sql(
 
     Raises:
         TableNotFoundError: records__<kind> is absent.
-        ExportError: As build_records_relation_sql for a filter key.
+        ColumnNotFoundError, ExportError: As build_records_relation_sql for a
+            filter key.
     """
-    cols = sidecar.columns(f"records__{kind}")
+    table_name = f"records__{kind}"
+    cols = sidecar.columns(table_name)
     names = [col.name for col in cols]
     numbered = _build_rows_cte(fork_path, kind, names, names)
-    conditions = records_filter_conditions(cols, records_filter)
+    conditions = predicate_conditions(table_name, cols, records_filter)
     if not conditions:
         return numbered
     return f'SELECT * FROM ({numbered}) AS "_numbered" WHERE {" AND ".join(conditions)}'

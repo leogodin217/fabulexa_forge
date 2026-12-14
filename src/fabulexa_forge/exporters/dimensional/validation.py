@@ -6,7 +6,7 @@ OrdinalRefsSiblings, TimestampSourceAvailable, PredicateValueDeclared,
 ExcludedKindNotSourced, ExcludedTableNotSourced, FkTargetIsDim,
 ReferencePathResolvable, MembershipEdgeResolvable, Scd2NeedsHistory,
 Scd2ColumnModeSupported, Scd2TrackedSiblingRefused, SliceOnlyColumnRefused
-(filter keys, column reads — identity siblings through their `prop__` — and
+(where keys, column reads — identity siblings through their `prop__` — and
 fk hops), ReservedPresentationName
 (last_mutation_sim_time — always-on, full export included),
 ReservedTableName (`_export_meta` / `_export_windows` — always-on, full
@@ -36,7 +36,6 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
-from functools import partial
 from typing import TYPE_CHECKING, Literal
 
 if TYPE_CHECKING:
@@ -47,6 +46,7 @@ if TYPE_CHECKING:
         ColumnDecl,
         DimensionalConfig,
         KeySurface,
+        PredicateValue,
         SourceDecl,
         TableDecl,
     )
@@ -64,6 +64,7 @@ from fabulexa_forge.errors import (
     ElectionDimKeyDisagrees,
     ExportError,
     JsonPrecisionSourceIsVarchar,
+    MembershipOwnerWhereNotConstant,
     TemporalRenderRequiresAnchor,
 )
 from fabulexa_forge.exporters.dimensional.columns import (
@@ -93,8 +94,12 @@ from fabulexa_forge.exporters.reserved_names import (
     is_reserved_table_name,
 )
 from fabulexa_forge.exporters.selection_spine import (
+    check_predicate_value,
     declared_domain,
-    notice_values_outside_domain,
+    history_value_domain,
+    is_where_key,
+    split_membership_where,
+    where_gate_column,
 )
 from fabulexa_forge.exporters.slice_only import (
     is_slice_only,
@@ -108,6 +113,7 @@ from fabulexa_forge.notices import (
 from fabulexa_forge.reader.errors import TableNotFoundError
 from fabulexa_forge.reader.records_columns import (
     PROP_PREFIX,
+    RECORDS_TABLE_PREFIX,
     ref_sibling_property,
     structural_instant_columns,
 )
@@ -698,109 +704,224 @@ def check_elapsed_columns_exist(
             )
 
 
-def _outside_domain_message(
-    table: str, column: str, kind: str, element: str, wholly_outside: bool
-) -> str:
-    """Render one dimensional predicate-value-outside-domain notice's message.
-
-    A scalar or wholly-outside list empties the table; a partly-outside list's
-    outside elements only contribute no rows.
-
-    Args:
-        table: The output table name.
-        column: The predicate column as the config names it.
-        kind: The records kind whose domain the value falls outside.
-        element: The outside value.
-        wholly_outside: Whether no element of the value is in the domain.
-
-    Returns:
-        The notice message text.
-    """
-    consequence = (
-        "the table will be empty" if wholly_outside else "it contributes no rows"
-    )
-    return (
-        f"table '{table}': {column} value '{element}' is outside the declared"
-        f" domain of '{kind}'; {consequence}"
-    )
-
-
-def _declared_predicates(
-    source: "SourceDecl", sidecar: "Sidecar"
-) -> list[tuple[str, "str | list[str]", tuple[str, ...]]]:
-    """Every checked predicate of a grain source with its declared domain, in
-    config order: each records `filter` key `declared_domain` answers for, or a
-    `history_point` `value` against `prop__<property>` on the source kind.
-
-    Args:
-        source: The table's grain source.
-        sidecar: The open emit's sidecar.
-
-    Returns:
-        (column, value, domain) per checked predicate.
-    """
-    if source.grain == "records" and source.filter:
-        candidates = list(source.filter.items())
-    elif source.grain == "history_point" and source.value is not None:
-        candidates = [(f"{PROP_PREFIX}{source.property}", source.value)]
-    else:
-        return []
-    checked = []
-    for column, value in candidates:
-        domain = declared_domain(sidecar, source.kind, column)
-        if domain is not None:
-            checked.append((column, value, domain))
-    return checked
-
-
-def check_predicate_values_declared(
-    table_decl: "TableDecl",
+def _check_predicate_map(
+    where: "Mapping[str, PredicateValue]",
+    table: "TableSpec",
+    where_path: str,
     sidecar: "Sidecar",
-    notice_sink: "NoticeSink",
 ) -> None:
-    """Notice each predicate value outside its column's declared domain.
-
-    Rule `PredicateValueDeclared`. Covers a records `filter` (every key
-    `declared_domain` answers for) and a `history_point` `value` (the domain
-    of `prop__<property>` on the source kind). One
-    `predicate-value-outside-domain` notice per outside element, in config
-    element order: "table '{table}': {column} value '{value}' is outside the
-    declared domain of '{kind}'; the table will be empty" when no element is
-    in the domain, "...; it contributes no rows" for an outside element of a
-    list that has one inside. A value inside the domain that no row holds
-    raises nothing.
+    """The shared value check over one predicate mapping on one table: each
+    key the table carries is checked against its sidecar type and its
+    `declared_domain`, located `<where_path>.<key>`. A key the table lacks is
+    left to the rule that refuses it (PredicateKeyDeclared, the elapsed and
+    membership-edge column rules).
 
     Args:
-        table_decl: The output table declaration (its name is in the message;
-            its source carries the predicates).
+        where: Column -> predicate value.
+        table: The table the keys name columns of.
+        where_path: The mapping's config path.
         sidecar: The open emit's sidecar.
-        notice_sink: Receiver for the notices.
 
     Raises:
-        Nothing. Never affects output or exit code.
+        PredicateValueUncastable, PredicateValueOutsideDomain,
+            PredicateSelectsNothing: A value fails `check_predicate_value`.
+    """
+    col_types = {c.name: c.type for c in table.columns}
+    for key, value in where.items():
+        if key in col_types:
+            check_predicate_value(
+                value,
+                declared_domain(sidecar, table, key),
+                col_types[key],
+                f"{where_path}.{key}",
+            )
+
+
+def check_source_where_values(
+    table_decl: "TableDecl", source_table_name: str, sidecar: "Sidecar"
+) -> None:
+    """Enforce PredicateValueDeclared over the grain's `source.where`, at
+    load, before any SQL runs.
+
+    A records grain checks each key against the grain table's column (its
+    type, its `declared_domain`); a membership grain its element / member
+    keys against the membership table and its owner keys against the owner
+    kind's records table (doc § 2). A history grain's `value`
+    checks against the property's own records column: its type for
+    castability, `history_value_domain` for the domain (doc § 1 — the
+    condition still renders against `history.value` as VARCHAR).
+
+    Args:
+        table_decl: The output table declaration.
+        source_table_name: The grain's resolved DuckDB table.
+        sidecar: The open emit's sidecar.
+
+    Raises:
+        PredicateValueUncastable, PredicateValueOutsideDomain,
+            PredicateSelectsNothing: A value fails `check_predicate_value`.
     """
     source = table_decl.source
-    for column, value, domain in _declared_predicates(source, sidecar):
-        notice_values_outside_domain(
-            value,
-            domain,
-            notice_sink,
-            partial(_outside_domain_message, table_decl.name, column, source.kind),
+    if source.where is None:
+        return
+    where_path = f"dimensional.tables[{table_decl.name}].source.where"
+    if source.grain == "records":
+        _check_predicate_map(
+            source.where, sidecar.table(source_table_name), where_path, sidecar
+        )
+        return
+    if source.grain == "membership":
+        membership_where, owner_where = split_membership_where(source.where)
+        _check_predicate_map(
+            membership_where, sidecar.table(source_table_name), where_path, sidecar
+        )
+        _check_predicate_map(
+            owner_where,
+            sidecar.table(f"{RECORDS_TABLE_PREFIX}{source.kind}"),
+            where_path,
+            sidecar,
+        )
+        return
+    assert source.property is not None, "a history grain carries its property"
+    column = f"{PROP_PREFIX}{source.property}"
+    col_types = {c.name: c.type for c in sidecar.columns(f"records__{source.kind}")}
+    if column in col_types:
+        check_predicate_value(
+            source.where["value"],
+            history_value_domain(sidecar, source.kind, source.property),
+            col_types[column],
+            f"{where_path}.value",
         )
 
 
-def check_slice_only_filter_keys(
+def check_fk_where_values(
+    col_decl: "ColumnDecl",
+    table_decl: "TableDecl",
+    destination: "TableDecl",
+    sidecar: "Sidecar",
+) -> None:
+    """Enforce PredicateValueDeclared over a membership foreign key's
+    `fk.where`, against the edge's membership table. An edge that does not
+    resolve is left to MembershipEdgeResolvable.
+
+    Args:
+        col_decl: The FK column declaration.
+        table_decl: The output table declaration.
+        destination: The fk's destination dim declaration.
+        sidecar: The open emit's sidecar.
+
+    Raises:
+        PredicateValueUncastable, PredicateValueOutsideDomain,
+            PredicateSelectsNothing: A value fails `check_predicate_value`.
+    """
+    assert col_decl.fk is not None
+    if col_decl.fk.where is None:
+        return
+    membership = fk_where_membership(
+        col_decl, table_decl.source.kind, destination, sidecar
+    )
+    if membership is None:
+        return
+    _check_predicate_map(
+        col_decl.fk.where,
+        membership,
+        f"dimensional.tables[{table_decl.name}].columns[{col_decl.name}].fk.where",
+        sidecar,
+    )
+
+
+def check_other_where_values(
+    col_decl: "ColumnDecl",
+    table_decl: "TableDecl",
+    source_table_name: str,
+    sidecar: "Sidecar",
+) -> None:
+    """Enforce PredicateValueDeclared over an elapsed column's `other_where`,
+    against the grain's source table (whose columns ElapsedColumnsExist has
+    already verified).
+
+    Args:
+        col_decl: The column declaration.
+        table_decl: The output table declaration.
+        source_table_name: The grain's resolved DuckDB table.
+        sidecar: The open emit's sidecar.
+
+    Raises:
+        PredicateValueUncastable, PredicateValueOutsideDomain,
+            PredicateSelectsNothing: A value fails `check_predicate_value`.
+    """
+    if col_decl.derived is None or col_decl.derived.elapsed is None:
+        return
+    _check_predicate_map(
+        col_decl.derived.elapsed.other_where,
+        sidecar.table(source_table_name),
+        f"dimensional.tables[{table_decl.name}].columns[{col_decl.name}]"
+        ".derived.elapsed.other_where",
+        sidecar,
+    )
+
+
+def check_membership_where_keys(
+    source: "SourceDecl", table_decl: "TableDecl", sidecar: "Sidecar"
+) -> None:
+    """Enforce the membership grain's owner-key gate (doc § 2): a `where` key
+    that is not an element / member column (`split_membership_where`) reads
+    the owner's records row through the selection spine, so it must be a
+    column row selection can read (`is_where_key`) whose gating column
+    (`where_gate_column`) is creation-constant. A key a table lacks is left
+    to PredicateKeyDeclared (and to Decision 25 on a marked bundle). No-op
+    unless grain is membership with a `where`.
+
+    Args:
+        source: The grain source binding.
+        table_decl: The output table declaration (for error messages).
+        sidecar: The open emit's sidecar.
+
+    Raises:
+        ExportError: An owner key names a column row selection cannot read
+            (a structural membership column, an identity or lifecycle column,
+            a bare name).
+        MembershipOwnerWhereNotConstant: An owner key's gating column is
+            tracked or slice_only.
+        TemporalClassUnavailableError: Propagated.
+    """
+    if source.grain != "membership" or not source.where:
+        return
+    _membership_where, owner_where = split_membership_where(source.where)
+    records_table = f"{RECORDS_TABLE_PREFIX}{source.kind}"
+    present = {col.name for col in sidecar.columns(records_table)}
+    for key in owner_where:
+        if not is_where_key(key):
+            raise ExportError(
+                f"output table '{table_decl.name}': membership where key '{key}'"
+                " is neither an element or member column of the collection nor a"
+                f" records column of owner kind '{source.kind}' that row"
+                " selection can read"
+            )
+        gate_column = where_gate_column(key)
+        if key not in present or gate_column is None:
+            continue
+        temporal_class = sidecar.temporal_class(records_table, gate_column)
+        if temporal_class != "constant":
+            raise MembershipOwnerWhereNotConstant(
+                f"output table '{table_decl.name}': membership where key '{key}'"
+                f" reads owner column '{gate_column}' of kind '{source.kind}',"
+                f" which is temporal_class: {temporal_class}; an owner key must"
+                " be creation-constant"
+            )
+
+
+def check_slice_only_where_keys(
     source: "SourceDecl",
     table_decl: "TableDecl",
     source_table_name: str,
     sidecar: "Sidecar",
 ) -> None:
-    """Enforce SliceOnlyColumnRefused over records `filter` keys.
+    """Enforce SliceOnlyColumnRefused over records `where` keys.
 
-    Row membership derives from the value, so a slice_only filter
+    Row membership derives from the value, so a slice_only `where`
     key is refused, as is a `ref_index__<p>` / `ref_kind__<p>` key whose
     sibling `prop__<p>` is slice_only. No-op unless grain is records with a
-    filter.
+    `where`.
 
     Args:
         source: The grain source binding.
@@ -810,17 +931,17 @@ def check_slice_only_filter_keys(
         sidecar: The open emit's sidecar.
 
     Raises:
-        ExportError: A filter key resolves to a slice_only column.
+        ExportError: A `where` key resolves to a slice_only column.
         TemporalClassUnavailableError: Propagated.
     """
-    if source.grain != "records" or not source.filter:
+    if source.grain != "records" or not source.where:
         return
-    for filter_key in source.filter:
-        reached = _slice_only_column_reached(sidecar, source.kind, filter_key)
+    for where_key in source.where:
+        reached = _slice_only_column_reached(sidecar, source.kind, where_key)
         if reached is not None:
             raise ExportError(
                 slice_only_refusal_message(
-                    table_decl.name, filter_key, "filter key", source.kind, reached
+                    table_decl.name, where_key, "where key", source.kind, reached
                 )
             )
 
@@ -1366,7 +1487,7 @@ class _AbsencePlan:
     """Every absent name one declaration names, read from the sidecar alone."""
 
     predicate: "tuple[AbsentColumn, ...]"
-    """The grain predicate's absent keys (records `filter`, membership `where`)."""
+    """The grain predicate's absent keys (records or membership `where`)."""
     omissions: "Mapping[str, _Omission]"
     """Output column -> why it is omitted, declaration order."""
     fk_where: "Mapping[str, tuple[AbsentColumn, ...]]"
@@ -1545,6 +1666,50 @@ def _omit_ordinals_over_omitted(
                     break
 
 
+def _predicate_absences(
+    table_decl: "TableDecl", grain_table: "TableSpec", sidecar: "Sidecar"
+) -> tuple[AbsentColumn, ...]:
+    """The grain predicate's absent keys, each against the table it reads.
+
+    A records grain's keys read its records table. A membership grain's
+    element / member keys read its membership table; its owner keys
+    (`is_where_key`) the owner kind's records table (doc § 2) — any other
+    owner-side key is no column site (the owner-key gate refuses it on every
+    bundle), so it is never absent here. Never raises.
+
+    Args:
+        table_decl: The output table declaration.
+        grain_table: The grain's bundle table (`_grain_bundle_table`).
+        sidecar: The open emit's sidecar.
+
+    Returns:
+        The absent keys, the grain table's first, each in `where` order.
+    """
+    source = table_decl.source
+    site = _table_site(table_decl.name, "where")
+    where = source.where or {}
+    if source.grain != "membership":
+        return tuple(
+            AbsentColumn(grain_table.name, key, site)
+            for key in absent_columns(where, grain_table.columns)
+        )
+    membership_where, owner_where = split_membership_where(where)
+    absences = [
+        AbsentColumn(grain_table.name, key, site)
+        for key in absent_columns(membership_where, grain_table.columns)
+    ]
+    try:
+        records = sidecar.table(f"{RECORDS_TABLE_PREFIX}{source.kind}")
+    except TableNotFoundError:
+        return tuple(absences)
+    owner_keys = [key for key in owner_where if is_where_key(key)]
+    absences.extend(
+        AbsentColumn(records.name, key, site)
+        for key in absent_columns(owner_keys, records.columns)
+    )
+    return tuple(absences)
+
+
 def _absence_plan(
     table_decl: "TableDecl",
     config: "DimensionalConfig",
@@ -1555,8 +1720,8 @@ def _absence_plan(
 
     Pure over the declaration and the sidecar: reads no marker, delivers no
     notice and never raises, so an unmarked bundle's rules run exactly as
-    before. A grain predicate key (`filter` on records, `where` on
-    membership), a column's input (`_absent_input`), an fk into an omitted
+    before. A grain predicate key (`where` on records or membership), a
+    column's input (`_absent_input`), an fk into an omitted
     dim (`_fk_absences`), an fk `where` key, and an ordinal over an omitted
     sibling (`_omit_ordinals_over_omitted`).
 
@@ -1573,13 +1738,7 @@ def _absence_plan(
     grain_table = _grain_bundle_table(source, sidecar)
     predicate: tuple[AbsentColumn, ...] = ()
     if grain_table is not None:
-        field = "filter" if source.grain == "records" else "where"
-        keys = source.filter if source.grain == "records" else source.where
-        site = _table_site(table_decl.name, field)
-        predicate = tuple(
-            AbsentColumn(grain_table.name, key, site)
-            for key in absent_columns(keys or {}, grain_table.columns)
-        )
+        predicate = _predicate_absences(table_decl, grain_table, sidecar)
     omissions: dict[str, _Omission] = {}
     fk_where: dict[str, tuple[AbsentColumn, ...]] = {}
     for col_decl in table_decl.columns:
@@ -1627,10 +1786,7 @@ def _resolved_declaration(table_decl: "TableDecl", plan: _AbsencePlan) -> "Table
     """
     source = table_decl.source
     absent_keys = {absent.column for absent in plan.predicate}
-    if source.filter and absent_keys:
-        present = {k: v for k, v in source.filter.items() if k not in absent_keys}
-        source = source.model_copy(update={"filter": present})
-    elif source.where and absent_keys:
+    if source.where and absent_keys:
         present = {k: v for k, v in source.where.items() if k not in absent_keys}
         source = source.model_copy(update={"where": present})
     columns = [c for c in table_decl.columns if c.name not in plan.omissions]
@@ -1842,7 +1998,7 @@ def resolve_table(
             versioned=True,
         )
         # PredicateKeyDeclared: a grain predicate key no rule above refused
-        # (a records `filter` key outside prop__/ref_*, a membership `where`
+        # (a records `where` key outside prop__/ref_*, a membership `where`
         # key) would otherwise reach DuckDB as a Binder error.
         if plan.predicate:
             absent = plan.predicate[0]
@@ -1913,8 +2069,9 @@ def _validate_declaration(
     )
     source = table_decl.source
 
-    check_predicate_values_declared(table_decl, sidecar, notice_sink)
-    check_slice_only_filter_keys(source, table_decl, source_table_name, sidecar)
+    check_membership_where_keys(source, table_decl, sidecar)
+    check_source_where_values(table_decl, source_table_name, sidecar)
+    check_slice_only_where_keys(source, table_decl, source_table_name, sidecar)
     check_reserved_presentation_name(table_decl)
     check_reserved_table_name(table_decl)
 
@@ -1942,6 +2099,7 @@ def _validate_declaration(
             col_decl, table_decl, source_table_name, sidecar
         )
         check_elapsed_columns_exist(col_decl, table_decl, source_table_name, sidecar)
+        check_other_where_values(col_decl, table_decl, source_table_name, sidecar)
         check_slice_only_column_reads(
             col_decl, table_decl, source, source_table_name, sidecar
         )
@@ -1949,6 +2107,7 @@ def _validate_declaration(
         if col_decl.fk is not None:
             target_table_decl = check_fk_target_is_dim(col_decl, table_decl, config)
             target_kind = target_table_decl.source.kind
+            check_fk_where_values(col_decl, table_decl, target_table_decl, sidecar)
             edge_name = f"{table_decl.name}.{col_decl.name}"
             resolved_surface = resolve_fk_surface(
                 resolved_election, target_kind, col_decl.fk.target_key

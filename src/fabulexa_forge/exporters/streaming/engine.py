@@ -102,6 +102,7 @@ from fabulexa_forge.exporters.election import (
     check_surface_declared,
     resolve_election,
 )
+from fabulexa_forge.exporters.selection_spine import membership_event_semi_join
 from fabulexa_forge.exporters.slice_only import is_slice_only
 from fabulexa_forge.exporters.streaming.presentation import (
     KEY_SURFACE_NAMES,
@@ -147,6 +148,7 @@ if TYPE_CHECKING:
         StreamRenderElection,
     )
     from fabulexa_forge.exporters.election import Election
+    from fabulexa_forge.exporters.streaming.selection import StreamSelection
     from fabulexa_forge.notices import NoticeSink
     from fabulexa_forge.reader.emit import Emit
     from fabulexa_forge.reader.sidecar import Sidecar
@@ -1506,10 +1508,11 @@ class StreamResolution:
     """Every stream's gated identity projection, by stream name."""
     kind_vocabulary: "Mapping[str, str]"
     """The resolved config-level kind -> label map."""
-    selection_sql_by_stream: "Mapping[str, str | None]"
-    """Every stream's selection-spine SELECT (record_id over the subject kind,
-    owner kind for a membership stream), composed by the engine as a
-    semi-join; None when the stream declares no `where`."""
+    selection_by_stream: "Mapping[str, StreamSelection | None]"
+    """Every stream's resolved selection (its selection-spine SELECT —
+    record_id over the subject kind, owner kind for a membership stream —
+    and a membership stream's kept membership rows), composed by the engine
+    as semi-joins; None when the stream declares no `where`."""
 
 
 def resolve_streams(
@@ -1531,8 +1534,8 @@ def resolve_streams(
     `ignore` entry contributes no update, and a `render` / `rename` entry is
     dropped, one `column_absent_notice` apiece through `notice_sink`); then
     every stream resolves its row selection
-    (`resolve_stream_selection`, the `StreamWhere*` gates, the per-element
-    out-of-domain notice through `notice_sink`) to its spine's SQL, reading
+    (`resolve_stream_selection`, the `StreamWhere*` gates, the shared value
+    check (`PredicateValue*` errors)) to its spine's SQL, reading
     no rows. Then resolves the election
     and runs the identity-projection gates over every published surface
     (`resolve_stream_identities`), the naming gates
@@ -1546,8 +1549,8 @@ def resolve_streams(
             render gate's input (`_check_stream_render_anchor`), and the
             session-zone pin's when one such entry is declared. The same
             anchor the resolved streams are later iterated under.
-        notice_sink: The caller-supplied sink the absent-column and
-            out-of-domain `where`-value notices flow through.
+        notice_sink: The caller-supplied sink the absent-column notices
+            flow through.
 
     Returns:
         The StreamResolution the pass resolves.
@@ -1557,7 +1560,8 @@ def resolve_streams(
             rule fails — message leading with the offending stream's name.
         TemporalClassUnavailableError: Propagated from the slice_only check.
         StreamWhereNotConstant, StreamWhereColumnUnresolved,
-            StreamWhereValueUncastable: A stream's `where` resolution fails.
+            PredicateValueUncastable, PredicateValueOutsideDomain,
+            PredicateSelectsNothing: A stream's `where` resolution fails.
         StreamChangeScopeUnresolvable: A stream's `only` / `ignore` entry
             names no prop__ column of the stream's kind.
         StreamPropertyNotAddressable: A kind-shaped stream's `properties`
@@ -1583,13 +1587,13 @@ def resolve_streams(
     fork_path = require_single_branch(sidecar)
     _check_stream_render_anchor(emit, config, anchor)
     streams: list[KindStream | MembershipStream] = []
-    selection_sql_by_stream: dict[str, str | None] = {}
+    selection_by_stream: dict[str, StreamSelection | None] = {}
     for stream in config.streams:
         if isinstance(stream, KindStream):
             streams.append(_validate_kind_stream(sidecar, stream, notice_sink))
         else:
             streams.append(_validate_membership_stream(sidecar, stream, notice_sink))
-        selection_sql_by_stream[stream.name] = resolve_stream_selection(
+        selection_by_stream[stream.name] = resolve_stream_selection(
             sidecar, fork_path, stream, notice_sink
         )
     election = resolve_election(sidecar, config.keys)
@@ -1602,7 +1606,7 @@ def resolve_streams(
         election=election,
         identity_by_stream=identity_by_stream,
         kind_vocabulary=kind_vocabulary,
-        selection_sql_by_stream=selection_sql_by_stream,
+        selection_by_stream=selection_by_stream,
     )
 
 
@@ -1663,24 +1667,34 @@ def _resolve_kind_change_scope(
     return audited
 
 
-def _selection_predicates(selection_sql: str | None) -> tuple[str, ...]:
-    """The predicate composing a stream's selection spine as a semi-join.
+def _selection_predicates(selection: "StreamSelection | None") -> tuple[str, ...]:
+    """The predicates composing a stream's selection as semi-joins.
 
     Addresses the fold relation through `_STREAM_FOLD_ALIAS`. Semi-join
     semantics remove rows and never multiply them, even where a spine
     repeats a record_id (streaming.md § Row selection); dropped rows consume no `seq`.
 
     Args:
-        selection_sql: The stream's selection-spine SELECT, or None when the
+        selection: The stream's resolved selection, or None when the
             stream declares no `where`.
 
     Returns:
-        (`"<alias>"."record_id" IN (<spine>)`,), or () when `selection_sql`
-        is None (no semi-join is composed).
+        `"<alias>"."record_id" IN (<spine>)` when the spine restricts, then
+        the membership row-key semi-join (`membership_event_semi_join`) when
+        a membership stream's element / member entries restrict; () when
+        `selection` is None.
     """
-    if selection_sql is None:
+    if selection is None:
         return ()
-    return (f'"{_STREAM_FOLD_ALIAS}"."record_id" IN ({selection_sql})',)
+    alias = f'"{_STREAM_FOLD_ALIAS}"'
+    predicates: list[str] = []
+    if selection.spine_sql is not None:
+        predicates.append(f'{alias}."record_id" IN ({selection.spine_sql})')
+    if selection.membership_rows_sql is not None:
+        predicates.append(
+            membership_event_semi_join(alias, selection.membership_rows_sql)
+        )
+    return tuple(predicates)
 
 
 def _stream_order_by_sql(
@@ -1886,7 +1900,7 @@ def _build_stream_fold(
         The stream's fold (ordered=False), its column names, its selection
         predicates and its order key.
     """
-    predicates = _selection_predicates(resolution.selection_sql_by_stream[stream.name])
+    predicates = _selection_predicates(resolution.selection_by_stream[stream.name])
     fork_path = resolution.fork_path
     if isinstance(stream, MembershipStream):
         owner_kind = stream.membership.kind
@@ -2025,7 +2039,7 @@ def _compose_snapshot_query(
     render: "Mapping[str, StreamRenderElection] | None",
     stream_name: str,
     anchor: "EffectiveAnchor | None",
-    selection_sql: str | None,
+    selection: "StreamSelection | None",
     tail: _OrderTail,
 ) -> str:
     """Compose one kind stream's seek-snapshot query (stream-playback.md § Seek).
@@ -2044,7 +2058,7 @@ def _compose_snapshot_query(
         render: The stream's resolved render map, or None/empty.
         stream_name: The declaring stream's name, for guard attribution.
         anchor: The resolved effective anchor, or None.
-        selection_sql: The stream's selection-spine SELECT, or None.
+        selection: The stream's resolved selection, or None.
         tail: What follows the order key (`_stream_order_by_sql`): the
             after-image tail when the kind's records table repeats a
             record_id, else None.
@@ -2060,7 +2074,7 @@ def _compose_snapshot_query(
         "prop__",
         stream_name,
         anchor,
-        (active, *_selection_predicates(selection_sql)),
+        (active, *_selection_predicates(selection)),
         _stream_order_by_sql(col_names, _SNAPSHOT_ORDER_KEY, tail),
     )
 
@@ -2622,7 +2636,8 @@ def iter_stream_events(
         StreamKindLabelCollision: A label or a per-stream `kind_label`
             equals a different kind's rendered name.
         StreamWhereNotConstant, StreamWhereColumnUnresolved,
-            StreamWhereValueUncastable: A stream's `where` resolution fails.
+            PredicateValueUncastable, PredicateValueOutsideDomain,
+            PredicateSelectsNothing: A stream's `where` resolution fails.
         ElectedKeyDuplicate: An elected key the streams render is not a
             bijection on record_id, and the bundle is unmarked.
         RunDatabaseError: A pre-pass query fails.
@@ -2837,7 +2852,7 @@ def _iter_kind_snapshot_events(
             stream.render,
             stream.name,
             anchor,
-            resolution.selection_sql_by_stream[stream.name],
+            resolution.selection_by_stream[stream.name],
             "after_image" if cast(int, repeat[0][0]) > 0 else None,
         )
 

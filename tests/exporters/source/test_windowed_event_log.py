@@ -2,12 +2,14 @@
 
 A day-cadence drip of the recipe emit under a source config whose event log
 audits a records source (`patient`) and a membership source
-(`team.capacity__holders`), beside a `where`-narrowed state table that notices
-once per plan build. Each window's delivered event-log rows are checked
-against an independent oracle: the one-shot log of the emit sliced
-(`slice_emit`) at the window's end cutoff minus the one-shot log sliced at its
-start cutoff, `id` included, in order. The windowed compile opens the end
-horizon only, so the plan notice arrives once per window; the compile is
+(`team.capacity__holders`), beside a `where`-narrowed state table whose
+`where` also names a column absent from the emit, marked as a corrupted
+bundle, so it notices once per plan build. Each window's delivered event-log
+rows are checked against an independent oracle: the one-shot log of the emit
+sliced (`slice_emit`) at the window's end cutoff minus the one-shot log sliced
+at its start cutoff, `id` included, in order. The windowed compile opens the
+end horizon only, so the plan notice arrives once per window; an
+out-of-domain `where` value is refused at the first window; the compile is
 checked to materialize the event log's tape relations, once, and no other
 unit's.
 
@@ -25,6 +27,7 @@ from typing import TYPE_CHECKING
 
 import duckdb
 import pytest
+from _support.corrupted_marker import ABSENT_WHERE, mark_bundle
 from _support.notices import RecordingNoticeSink, discard_notice_sink
 from _support.query_peak import measure_query_peak
 from _support.slice_emit import slice_emit
@@ -36,6 +39,7 @@ from fabulexa_forge.compare.engine import compare_datasets
 from fabulexa_forge.compare.render import render_comparison_text
 from fabulexa_forge.config.models import ExportConfig
 from fabulexa_forge.derivations import open_truncated_tape, require_single_branch
+from fabulexa_forge.errors import PredicateValueOutsideDomain
 from fabulexa_forge.exporters.base_relations import shadow_base_relations
 from fabulexa_forge.exporters.election import resolve_election
 from fabulexa_forge.exporters.horizon import compose_window_delta_sql
@@ -53,7 +57,7 @@ from fabulexa_forge.exporters.source.events import (
 from fabulexa_forge.exporters.source.plan import build_source_plan
 from fabulexa_forge.incremental.driver import export_incremental_next
 from fabulexa_forge.incremental.windows import Window, derive_window
-from fabulexa_forge.notices import Notice
+from fabulexa_forge.notices import COLUMN_ABSENT_FROM_CORRUPTED_BUNDLE
 from fabulexa_forge.reader.emit import open_emit
 
 if TYPE_CHECKING:
@@ -70,50 +74,55 @@ _TAPE_END = 4 * DAY - 1
 _WINDOWS = 4
 _LOG = "audit_log"
 
-_CONFIG = ExportConfig.model_validate(
-    {
-        "mode": "source",
-        "source": {
-            "tables": [
-                {
-                    "name": "queues",
-                    "kind": "engine__queue",
-                    "where": {"prop__serves": ["team", "ward"]},
-                }
-            ],
-            "events": {
-                "name": _LOG,
-                "sources": [
-                    {"kind": "patient"},
-                    {"membership": {"kind": "team", "property": "capacity__holders"}},
-                ],
-            },
-        },
-        "incremental": {"period": "day"},
-    }
-)
 
-_OUTSIDE_DOMAIN = Notice(
-    code="predicate-value-outside-domain",
-    message=(
-        "table 'queues': where value 'ward' for 'prop__serves' is outside the"
-        " declared domain; it contributes no rows"
-    ),
-)
+def _config(serves: list[str]) -> ExportConfig:
+    """The drip's source config, its state table narrowed to `serves`."""
+    return ExportConfig.model_validate(
+        {
+            "mode": "source",
+            "source": {
+                "tables": [
+                    {
+                        "name": "queues",
+                        "kind": "engine__queue",
+                        "where": {"prop__serves": serves, **ABSENT_WHERE},
+                    }
+                ],
+                "events": {
+                    "name": _LOG,
+                    "sources": [
+                        {"kind": "patient"},
+                        {
+                            "membership": {
+                                "kind": "team",
+                                "property": "capacity__holders",
+                            }
+                        },
+                    ],
+                },
+            },
+            "incremental": {"period": "day"},
+        }
+    )
+
+
+_CONFIG = _config(["team"])
+
 #: The plan builds at the end horizon only, so the plan notice arrives once per
 #: window, and the drained call compiles nothing.
-_DRIP_NOTICES = (_OUTSIDE_DOMAIN,) * _WINDOWS
+_DRIP_NOTICE_CODES = [COLUMN_ABSENT_FROM_CORRUPTED_BUNDLE] * _WINDOWS
 
 LogRow = tuple[object, ...]
 
 
 @pytest.fixture(scope="module")
 def emit_dir(tmp_path_factory: pytest.TempPathFactory) -> Path:
-    """The recipe emit with `slice_at` bounding its data (the drip's drain point)."""
+    """The recipe emit with `slice_at` bounding its data (the drip's drain
+    point), marked as a corrupted bundle."""
     recipe_emit = tmp_path_factory.mktemp("recipe_emit")
     build_recipe_emit(recipe_emit)
-    return slice_emit(
-        recipe_emit, tmp_path_factory.mktemp("bounded") / "emit", _TAPE_END
+    return mark_bundle(
+        slice_emit(recipe_emit, tmp_path_factory.mktemp("bounded") / "emit", _TAPE_END)
     )
 
 
@@ -142,11 +151,16 @@ def _one_shot_log_at(emit_dir: Path, cutoff: int, work: Path) -> list[LogRow]:
     return _log_rows(out)
 
 
-def _drip_window(emit_dir: Path, warehouse: Path, sink: RecordingNoticeSink) -> str:
+def _drip_window(
+    emit_dir: Path,
+    warehouse: Path,
+    sink: "NoticeSink",
+    config: ExportConfig = _CONFIG,
+) -> str:
     with open_emit(emit_dir) as emit:
         outcome = export_incremental_next(
             emit,
-            _CONFIG,
+            config,
             warehouse,
             "duckdb",
             _anchor(emit),
@@ -209,7 +223,24 @@ def test_drip_notices_once_per_window(
 ) -> None:
     """Each window's one plan build emits its plan notice once."""
     _, _, sink = drip
-    assert tuple(sink.notices) == _DRIP_NOTICES
+    assert [n.code for n in sink.notices] == _DRIP_NOTICE_CODES
+
+
+def test_drip_refuses_an_out_of_domain_value_at_its_first_window(
+    emit_dir: Path, tmp_path: Path
+) -> None:
+    """A `where` value outside the declared domain is refused at the first
+    window's plan build, naming the element and the unit."""
+    with pytest.raises(
+        PredicateValueOutsideDomain,
+        match=r"(?s)source\.tables\[queues\]\.where\.prop__serves:.*'ward'",
+    ):
+        _drip_window(
+            emit_dir,
+            tmp_path / "warehouse.duckdb",
+            discard_notice_sink,
+            _config(["team", "ward"]),
+        )
 
 
 def test_empty_window_delivers_nothing_and_consumes_no_id(
@@ -430,7 +461,7 @@ def test_windowed_compile_opens_the_end_horizon_only(
         tables=None,
     )
     assert opener.cutoffs == [window.end_ns - 1]
-    assert sink.notices == [_OUTSIDE_DOMAIN]
+    assert [n.code for n in sink.notices] == [COLUMN_ABSENT_FROM_CORRUPTED_BUNDLE]
 
 
 #: The memory fixture: one wide kind (`write_wide_fold_emit`), every property

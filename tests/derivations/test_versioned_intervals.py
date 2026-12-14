@@ -471,7 +471,7 @@ class TestAsofShape:
 
 
 # ---------------------------------------------------------------------------
-# Records filter (regression: SCD-2 dropped source.filter)
+# Records filter (regression: SCD-2 dropped source.where)
 # ---------------------------------------------------------------------------
 
 _TYPED_RECORD_COLS: list[dict[str, object]] = _RECORD_COLS + [

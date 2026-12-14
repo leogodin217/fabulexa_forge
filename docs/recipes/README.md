@@ -191,7 +191,7 @@ Everything in the fixture is hand-traceable:
 | `records__engine__queue` | 2 | the engine kind: `q001` serves `team`, `q002` serves `bed`, both created at 50 ns |
 | `records__patient` | 2 | `p001` Alice, `p002` Bob; `prop__status` history-tracked; `prop__name` and `prop__dob` type-1; `prop__doctor_id` → doctor; `prop__primary_staff_id` / `prop__backup_staff_id` → staff (two edges to one kind). No capacity: a patient is a member, never an owner |
 | `records__doctor` | 1 | `d001`, type-1 |
-| `records__staff` | 2 | `s001` nurse, `s002` physician — `prop__staff_type` a plain column a `source.filter` can split the kind on |
+| `records__staff` | 2 | `s001` nurse, `s002` physician — `prop__staff_type` a plain column a records `source.where` can split the kind on |
 | `records__admission` | 2 | `a001` active (create only); `a002` deactivated at 2×DAY (create then delete) — the streaming `c` / `d` source |
 | `records__team` | 2 | `t001` Alpha (surgical), `t002` Bravo (nursing); the only kind with **two** history-tracked properties, `prop__status` and `prop__shift`, which change at different instants. Unit capacity, served by queue `q001` |
 | `membership__bed__capacity__holders` | 1 | `b001` held by `p001`, claim `inpatient`, joined 2×DAY, left 3×DAY, `join_index` 0. `b002` is never held |
@@ -327,7 +327,7 @@ a check, no operation whose defect the reader's skip-guards silently swallow).
 | [`dim-scd2-from-records`](../../examples/recipes/dim-scd2-from-records/config.yaml) | SCD-2 dimension from a history-tracked `records__<kind>` source; `valid_to: null` identifies the open current version |
 | [`dim-scd2-date-window`](../../examples/recipes/dim-scd2-date-window/config.yaml) | `scd_window`'s object form electing a date-grained validity window (`{bound, as: date}`) instead of the default TIMESTAMP bounds; the open version's `valid_to: null` still holds under the election |
 | [`dim-type1-from-records`](../../examples/recipes/dim-type1-from-records/config.yaml) | Type-1 (current-snapshot) dimension from a records source with no history tracking; one row per record, no version history |
-| [`dim-type1-filter-split`](../../examples/recipes/dim-type1-filter-split/config.yaml) | Split one type into Type-1 dimensions, one per value of a discriminator property, via a records-grain `filter` (`prop__staff_type: nurse` / `physician`); a population the scenario declares as its own type already has its own table and needs no filter |
+| [`dim-type1-where-split`](../../examples/recipes/dim-type1-where-split/config.yaml) | Split one type into Type-1 dimensions, one per value of a discriminator property, via a records-grain `where` (`prop__staff_type: nurse` / `physician`); a population the scenario declares as its own type already has its own table and needs no `where` |
 
 **Facts**
 

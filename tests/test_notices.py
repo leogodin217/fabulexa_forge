@@ -13,6 +13,7 @@ from pathlib import Path
 
 import pytest
 import yaml
+from _support.corrupted_marker import mark_bundle, with_absent_where
 from _support.emit_rows import structural_row
 from _support.notices import RecordingNoticeSink, discard_notice_sink
 from _support.sidecar_builder import (
@@ -26,13 +27,13 @@ from _support.spanning import write_spanning
 
 from fabulexa_forge.cli import cmd_export
 from fabulexa_forge.config.models import ExportConfig
+from fabulexa_forge.errors import PredicateValueOutsideDomain
 from fabulexa_forge.exporters.dimensional.engine import (
     build_query_specs,
     export_dimensional,
 )
 from fabulexa_forge.exporters.election import ELECTED_KEY_DUPLICATE_CODE
 from fabulexa_forge.exporters.query_spec import NOTICE_KEYS_NOT_DECLARABLE_CSV
-from fabulexa_forge.exporters.selection_spine import PREDICATE_VALUE_OUTSIDE_DOMAIN
 from fabulexa_forge.incremental.driver import export_incremental_next, export_window
 from fabulexa_forge.incremental.windows import Window
 from fabulexa_forge.notices import (
@@ -66,8 +67,8 @@ _PERIOD_NS = 100  # small period for incremental drip tests
 def _build_notice_emit(tmp_path: Path, slice_at: int = 250) -> Path:
     """Build a minimal emit with three entities and an entity_type discriminator.
 
-    Declared observed values (`enum_domains`) are 'consultant' and 'nurse';
-    a filter naming 'admin' is unobserved.
+    Declared values (`enum_domains`) are 'consultant' and 'nurse'; a `where`
+    naming 'admin' is outside the declared domain.
 
     Args:
         tmp_path: Directory for the emit artifacts.
@@ -121,13 +122,13 @@ def _build_notice_emit(tmp_path: Path, slice_at: int = 250) -> Path:
     return emit_dir
 
 
-def _config_with_filter(
+def _config_with_where(
     value: str | list[str], *, with_incremental: bool = False
 ) -> ExportConfig:
     """Build a type-1 dim config filtering entity records on entity_type.
 
     Args:
-        value: The prop__entity_type filter value — a scalar or a list.
+        value: The prop__entity_type `where` value — a scalar or a list.
         with_incremental: If True, include a sim_period_ns incremental block.
 
     Returns:
@@ -144,7 +145,7 @@ def _config_with_filter(
                     "source": {
                         "grain": "records",
                         "kind": "entity",
-                        "filter": {"prop__entity_type": value},
+                        "where": {"prop__entity_type": value},
                     },
                     "key": ["id"],
                     "columns": [
@@ -161,8 +162,9 @@ def _config_with_filter(
 
 
 _ADMIN_OUTSIDE_MESSAGE = (
-    "table 'dim_entity': prop__entity_type value 'admin' is outside the"
-    " declared domain of 'entity'; the table will be empty"
+    "dimensional.tables[dim_entity].source.where.prop__entity_type:\n"
+    "  'admin' is not a declared value of entity.entity_type.\n"
+    "  Declared values: consultant, nurse."
 )
 
 # ---------------------------------------------------------------------------
@@ -195,7 +197,6 @@ _NOTICE_CODES = {
     "COLUMN_ABSENT_FROM_CORRUPTED_BUNDLE": COLUMN_ABSENT_FROM_CORRUPTED_BUNDLE,
     "ELECTED_KEY_DUPLICATE_CODE": ELECTED_KEY_DUPLICATE_CODE,
     "NOTICE_KEYS_NOT_DECLARABLE_CSV": NOTICE_KEYS_NOT_DECLARABLE_CSV,
-    "PREDICATE_VALUE_OUTSIDE_DOMAIN": PREDICATE_VALUE_OUTSIDE_DOMAIN,
 }
 """Every named notice-code constant: constant name -> code."""
 
@@ -207,7 +208,6 @@ def test_notice_code_registry_values_are_distinct_and_exact() -> None:
         "COLUMN_ABSENT_FROM_CORRUPTED_BUNDLE": "column-absent-from-corrupted-bundle",
         "ELECTED_KEY_DUPLICATE_CODE": "elected-key-duplicate",
         "NOTICE_KEYS_NOT_DECLARABLE_CSV": "keys-not-declarable-csv",
-        "PREDICATE_VALUE_OUTSIDE_DOMAIN": "predicate-value-outside-domain",
     }
     assert len(set(_NOTICE_CODES.values())) == len(_NOTICE_CODES)
 
@@ -247,13 +247,13 @@ def spanning_dir(tmp_path_factory: pytest.TempPathFactory) -> Path:
     return dest
 
 
-def _segment_filter_config(value: str | list[str]) -> ExportConfig:
+def _segment_where_config(value: str | list[str]) -> ExportConfig:
     """A type-1 customer dim filtered on `prop__segment`.
 
     `customer`'s `segment` has the declared domain `retail` / `business`.
 
     Args:
-        value: The `prop__segment` filter value — a scalar or a list.
+        value: The `prop__segment` `where` value — a scalar or a list.
 
     Returns:
         The ExportConfig.
@@ -270,7 +270,7 @@ def _segment_filter_config(value: str | list[str]) -> ExportConfig:
                         "source": {
                             "grain": "records",
                             "kind": "customer",
-                            "filter": {"prop__segment": value},
+                            "where": {"prop__segment": value},
                         },
                         "key": ["id"],
                         "columns": [{"name": "id", "from": "record_id"}],
@@ -281,143 +281,130 @@ def _segment_filter_config(value: str | list[str]) -> ExportConfig:
     )
 
 
-def _segment_filter_notices(emit_dir: Path, value: str | list[str]) -> list[Notice]:
-    """Compile `_segment_filter_config(value)`; return the notices the compile
-    emits.
+def _segment_where_error(emit_dir: Path, value: str | list[str]) -> str:
+    """Compile `_segment_where_config(value)`; return the message of the
+    `PredicateValueOutsideDomain` the compile raises.
 
     Args:
         emit_dir: The spanning fixture's emit directory.
-        value: The `prop__segment` filter value — a scalar or a list.
+        value: The `prop__segment` `where` value — a scalar or a list.
 
     Returns:
-        The notices, in emission order.
+        The error's message.
     """
-    config = _segment_filter_config(value).dimensional
+    config = _segment_where_config(value).dimensional
     assert config is not None
     sink = RecordingNoticeSink()
-    with open_emit(emit_dir) as emit:
+    with (
+        open_emit(emit_dir) as emit,
+        pytest.raises(PredicateValueOutsideDomain) as excinfo,
+    ):
         build_query_specs(
             emit, config, None, None, sink, base_relations=None, tables=None
         )
-    return sink.notices
+    assert sink.notices == []
+    return str(excinfo.value)
 
 
-def _outside_message(value: str, consequence: str) -> str:
-    """The dimensional notice text for one `prop__segment` value outside the
+def _outside_message(value: str) -> str:
+    """The dimensional error text for one `prop__segment` value outside the
     declared domain."""
     return (
-        f"table 'dim_customer': prop__segment value '{value}' is outside the"
-        f" declared domain of 'customer'; {consequence}"
+        "dimensional.tables[dim_customer].source.where.prop__segment:\n"
+        f"  '{value}' is not a declared value of customer.segment.\n"
+        "  Declared values: retail, business."
     )
 
 
-def test_domain_scalar_outside_emits_one_notice_no_warning(
-    spanning_dir: Path,
-) -> None:
-    """A scalar filter value outside the declared domain -> exactly one
-    `predicate-value-outside-domain` notice saying the table will be empty; no
-    Python warning raised (passes under simplefilter('error'))."""
+def test_domain_scalar_outside_raises_no_warning(spanning_dir: Path) -> None:
+    """A scalar `where` value outside the declared domain ->
+    `PredicateValueOutsideDomain` naming the element and the table; no Python
+    warning raised (passes under simplefilter('error'))."""
     with warnings.catch_warnings():
         warnings.simplefilter("error")
-        notices = _segment_filter_notices(spanning_dir, "wholesale")
+        message = _segment_where_error(spanning_dir, "wholesale")
 
-    assert notices == [
-        Notice(
-            code=PREDICATE_VALUE_OUTSIDE_DOMAIN,
-            message=_outside_message("wholesale", "the table will be empty"),
-        )
-    ]
+    assert message == _outside_message("wholesale")
 
 
 def test_domain_value_inside_emits_zero_notices(spanning_dir: Path) -> None:
-    """A filter value inside the declared domain -> zero notices."""
-    assert _segment_filter_notices(spanning_dir, "retail") == []
+    """A `where` value inside the declared domain -> no error, zero notices."""
+    config = _segment_where_config("retail").dimensional
+    assert config is not None
+    sink = RecordingNoticeSink()
+    with open_emit(spanning_dir) as emit:
+        build_query_specs(
+            emit, config, None, None, sink, base_relations=None, tables=None
+        )
+    assert sink.notices == []
 
 
-def test_domain_list_wholly_outside_emits_one_notice_per_element(
+def test_domain_list_wholly_outside_raises_naming_first_element(
     spanning_dir: Path,
 ) -> None:
-    """A list filter with no element inside the domain -> one notice per
-    element, in config order, end-to-end through the compile, each saying the
-    table will be empty."""
-    notices = _segment_filter_notices(spanning_dir, ["wholesale", "vip"])
+    """A list `where` with no element inside the domain -> the compile refuses
+    it, naming the first outside element in config order."""
+    message = _segment_where_error(spanning_dir, ["wholesale", "vip"])
 
-    assert notices == [
-        Notice(
-            code=PREDICATE_VALUE_OUTSIDE_DOMAIN,
-            message=_outside_message(value, "the table will be empty"),
-        )
-        for value in ("wholesale", "vip")
-    ]
+    assert message == _outside_message("wholesale")
 
 
-def test_domain_list_partly_outside_emits_weaker_wording(spanning_dir: Path) -> None:
-    """A list filter with some elements inside the domain -> one notice per
-    outside element only, end-to-end through the compile, with the weaker 'it
-    contributes no rows' wording — the table is not, in fact, empty."""
-    notices = _segment_filter_notices(spanning_dir, ["retail", "wholesale"])
+def test_domain_list_partly_outside_raises(spanning_dir: Path) -> None:
+    """A list `where` with some elements inside the domain -> the compile still
+    refuses it, naming the outside element only."""
+    message = _segment_where_error(spanning_dir, ["retail", "wholesale"])
 
-    assert notices == [
-        Notice(
-            code=PREDICATE_VALUE_OUTSIDE_DOMAIN,
-            message=_outside_message("wholesale", "it contributes no rows"),
-        )
-    ]
+    assert message == _outside_message("wholesale")
 
 
-def test_build_query_specs_notice_sequence_deterministic(tmp_path: Path) -> None:
-    """Two identical build_query_specs runs -> identical notice sequences."""
+def test_build_query_specs_error_deterministic(tmp_path: Path) -> None:
+    """Two identical build_query_specs runs -> identical error messages."""
     emit_dir = _build_notice_emit(tmp_path)
-    config = _config_with_filter("admin")
+    config = _config_with_where("admin")
     assert config.dimensional is not None
 
-    first_sink = RecordingNoticeSink()
-    second_sink = RecordingNoticeSink()
+    messages: list[str] = []
     with open_emit(emit_dir) as emit:
-        build_query_specs(
-            emit,
-            config.dimensional,
-            None,
-            None,
-            first_sink,
-            base_relations=None,
-            tables=None,
-        )
-        build_query_specs(
-            emit,
-            config.dimensional,
-            None,
-            None,
-            second_sink,
-            base_relations=None,
-            tables=None,
-        )
+        for _ in range(2):
+            with pytest.raises(PredicateValueOutsideDomain) as excinfo:
+                build_query_specs(
+                    emit,
+                    config.dimensional,
+                    None,
+                    None,
+                    RecordingNoticeSink(),
+                    base_relations=None,
+                    tables=None,
+                )
+            messages.append(str(excinfo.value))
 
-    assert first_sink.notices == second_sink.notices
-    assert len(first_sink.notices) == 1
+    assert messages == [_ADMIN_OUTSIDE_MESSAGE, _ADMIN_OUTSIDE_MESSAGE]
 
 
 # ---------------------------------------------------------------------------
-# export_dimensional threads the sink; output is sink-choice-independent
+# export_dimensional refuses an outside value before writing any output
 # ---------------------------------------------------------------------------
 
 
-def test_export_dimensional_output_identical_with_or_without_outside_value(
+def test_export_dimensional_outside_value_raises_writes_nothing(
     spanning_dir: Path, tmp_path: Path
 ) -> None:
-    """export_dimensional threads notice_sink to the compile; an export whose
-    filter carries a value outside the declared domain writes byte-identical
-    output to one without it — the notice changes no output."""
+    """export_dimensional refuses a `where` carrying a value outside the
+    declared domain at load: no notice, no output; the same export without the
+    value writes its table."""
     out_with = tmp_path / "out_with"
     out_without = tmp_path / "out_without"
     out_with.mkdir()
     out_without.mkdir()
 
     sink = RecordingNoticeSink()
-    with open_emit(spanning_dir) as emit:
+    with (
+        open_emit(spanning_dir) as emit,
+        pytest.raises(PredicateValueOutsideDomain, match="'wholesale'"),
+    ):
         export_dimensional(
             emit,
-            _segment_filter_config(["retail", "wholesale"]),
+            _segment_where_config(["retail", "wholesale"]),
             out_with,
             "csv",
             None,
@@ -428,7 +415,7 @@ def test_export_dimensional_output_identical_with_or_without_outside_value(
     with open_emit(spanning_dir) as emit:
         export_dimensional(
             emit,
-            _segment_filter_config(["retail"]),
+            _segment_where_config(["retail"]),
             out_without,
             "csv",
             None,
@@ -437,15 +424,26 @@ def test_export_dimensional_output_identical_with_or_without_outside_value(
             supplements=(),
         )
 
-    assert [n.code for n in sink.notices] == [PREDICATE_VALUE_OUTSIDE_DOMAIN]
-    assert (out_with / "dim_customer.csv").read_bytes() == (
-        out_without / "dim_customer.csv"
-    ).read_bytes()
+    assert sink.notices == []
+    assert list(out_with.iterdir()) == []
+    assert (out_without / "dim_customer.csv").exists()
 
 
 # ---------------------------------------------------------------------------
-# export_window / export_incremental_next thread the sink to the compile
+# export_window / export_incremental_next thread the sink to the compile and
+# refuse an outside value at load
 # ---------------------------------------------------------------------------
+
+
+def _noticing_config(*, with_incremental: bool = False) -> ExportConfig:
+    """`_config_with_where('consultant')` with dim_entity's `where` also naming
+    `ABSENT_WHERE`'s column: on a marked bundle, one
+    'column-absent-from-corrupted-bundle' notice per plan build."""
+    config = _config_with_where("consultant", with_incremental=with_incremental)
+    assert config.dimensional is not None
+    return config.model_copy(
+        update={"dimensional": with_absent_where(config.dimensional, "dim_entity")}
+    )
 
 
 def test_export_window_threads_sink_to_dimensional_compile(tmp_path: Path) -> None:
@@ -454,47 +452,95 @@ def test_export_window_threads_sink_to_dimensional_compile(tmp_path: Path) -> No
     The sole table (`dim_entity`, a type-1 dim) is 'snapshot'-class, so the
     horizon compile opens only the end horizon — the plan notice reaches the
     sink once."""
-    emit_dir = _build_notice_emit(tmp_path)
-    config = _config_with_filter("admin")
+    emit_dir = mark_bundle(_build_notice_emit(tmp_path))
     out = tmp_path / "range.duckdb"
     window = Window(index=None, start_ns=0, end_ns=10**12, label="range")
     sink = RecordingNoticeSink()
 
     with open_emit(emit_dir) as emit:
         export_window(
-            emit, config, out, "duckdb", None, window, None, sink, None, supplements=()
+            emit,
+            _noticing_config(),
+            out,
+            "duckdb",
+            None,
+            window,
+            None,
+            sink,
+            None,
+            supplements=(),
         )
 
-    assert len(sink.notices) == 1
-    assert sink.notices[0].code == PREDICATE_VALUE_OUTSIDE_DOMAIN
+    assert [n.code for n in sink.notices] == [COLUMN_ABSENT_FROM_CORRUPTED_BUNDLE]
 
 
 def test_export_incremental_next_drip_reemits_notices_each_invocation(
     tmp_path: Path,
 ) -> None:
     """A --next drip re-emits its compile's notices each invocation."""
-    emit_dir = _build_notice_emit(tmp_path)
-    config = _config_with_filter("admin", with_incremental=True)
+    emit_dir = mark_bundle(_build_notice_emit(tmp_path))
+    config = _noticing_config(with_incremental=True)
     out = tmp_path / "wh.duckdb"
 
-    first_sink = RecordingNoticeSink()
-    with open_emit(emit_dir) as emit:
-        first_outcome = export_incremental_next(
-            emit, config, out, "duckdb", None, first_sink, None, supplements=()
-        )
-    assert first_outcome.status == "emitted"
+    sinks = (RecordingNoticeSink(), RecordingNoticeSink())
+    for sink in sinks:
+        with open_emit(emit_dir) as emit:
+            outcome = export_incremental_next(
+                emit, config, out, "duckdb", None, sink, None, supplements=()
+            )
+        assert outcome.status == "emitted"
 
-    second_sink = RecordingNoticeSink()
-    with open_emit(emit_dir) as emit:
-        second_outcome = export_incremental_next(
-            emit, config, out, "duckdb", None, second_sink, None, supplements=()
-        )
-    assert second_outcome.status == "emitted"
+    first, second = sinks
+    assert first.notices == second.notices
+    # 'dim_entity' is snapshot-class: end horizon only
+    assert [n.code for n in first.notices] == [COLUMN_ABSENT_FROM_CORRUPTED_BUNDLE]
 
-    assert first_sink.notices == second_sink.notices
-    assert (
-        len(first_sink.notices) == 1
-    )  # 'dim_entity' is snapshot-class: end horizon only
+
+def test_export_window_refuses_outside_value(tmp_path: Path) -> None:
+    """export_window refuses an outside `where` value for a range export with
+    the dimensional compile's error; nothing reaches the sink or the output."""
+    emit_dir = _build_notice_emit(tmp_path)
+    config = _config_with_where("admin")
+    out = tmp_path / "range.duckdb"
+    window = Window(index=None, start_ns=0, end_ns=10**12, label="range")
+    sink = RecordingNoticeSink()
+
+    with (
+        open_emit(emit_dir) as emit,
+        pytest.raises(PredicateValueOutsideDomain) as excinfo,
+    ):
+        export_window(
+            emit, config, out, "duckdb", None, window, None, sink, None, supplements=()
+        )
+
+    assert str(excinfo.value) == _ADMIN_OUTSIDE_MESSAGE
+    assert sink.notices == []
+    assert not out.exists()
+
+
+def test_export_incremental_next_drip_refuses_each_invocation(
+    tmp_path: Path,
+) -> None:
+    """A --next drip refuses an outside value identically each invocation."""
+    emit_dir = _build_notice_emit(tmp_path)
+    config = _config_with_where("admin", with_incremental=True)
+    out = tmp_path / "wh.duckdb"
+
+    messages: list[str] = []
+    for _ in range(2):
+        sink = RecordingNoticeSink()
+        with (
+            open_emit(emit_dir) as emit,
+            pytest.raises(PredicateValueOutsideDomain) as excinfo,
+        ):
+            export_incremental_next(
+                emit, config, out, "duckdb", None, sink, None, supplements=()
+            )
+        assert sink.notices == []
+        messages.append(str(excinfo.value))
+
+    assert messages == [_ADMIN_OUTSIDE_MESSAGE, _ADMIN_OUTSIDE_MESSAGE]
+    assert not out.exists()
 
 
 # ---------------------------------------------------------------------------
@@ -511,12 +557,12 @@ def _write_config(config: ExportConfig, path: Path) -> Path:
     return path
 
 
-def test_cli_export_notice_on_stderr_exit_zero_output_unchanged(
+def test_cli_export_outside_value_error_on_stderr_exit_one(
     spanning_dir: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """CLI export with an outside value: the notice's message on stderr, exit
-    0, and output byte-identical to the export without the outside value
-    (which exits 0 with empty stderr)."""
+    """CLI export with an outside value: the error's message on stderr, exit
+    1, and no output; the export without the outside value exits 0 with empty
+    stderr and writes its table."""
     out_with = tmp_path / "out_with"
     out_without = tmp_path / "out_without"
     out_with.mkdir()
@@ -525,7 +571,7 @@ def test_cli_export_notice_on_stderr_exit_zero_output_unchanged(
     exit_with = cmd_export(
         spanning_dir,
         _write_config(
-            _segment_filter_config(["retail", "wholesale"]), tmp_path / "with.yaml"
+            _segment_where_config(["retail", "wholesale"]), tmp_path / "with.yaml"
         ),
         out_with,
         "csv",
@@ -533,28 +579,26 @@ def test_cli_export_notice_on_stderr_exit_zero_output_unchanged(
     err_with = capsys.readouterr().err
     exit_without = cmd_export(
         spanning_dir,
-        _write_config(_segment_filter_config(["retail"]), tmp_path / "without.yaml"),
+        _write_config(_segment_where_config(["retail"]), tmp_path / "without.yaml"),
         out_without,
         "csv",
     )
     err_without = capsys.readouterr().err
 
-    assert exit_with == exit_without == 0
-    assert err_with == (
-        f"notice: {_outside_message('wholesale', 'it contributes no rows')}\n"
-    )
+    assert exit_with == 1
+    assert exit_without == 0
+    assert err_with == f"ERROR: {_outside_message('wholesale')}\n"
     assert err_without == ""
-    assert (out_with / "dim_customer.csv").read_bytes() == (
-        out_without / "dim_customer.csv"
-    ).read_bytes()
+    assert list(out_with.iterdir()) == []
+    assert (out_without / "dim_customer.csv").exists()
 
 
 def test_cli_export_run_twice_byte_identical_notice_sequence(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """Running the same export twice produces byte-identical stderr notices."""
+    """Running the same refused export twice produces byte-identical stderr."""
     emit_dir = _build_notice_emit(tmp_path)
-    config = _config_with_filter("admin")
+    config = _config_with_where("admin")
     config_path = tmp_path / "config.yaml"
     config_path.write_text(
         yaml.dump(json.loads(config.model_dump_json()), allow_unicode=True),
@@ -571,7 +615,7 @@ def test_cli_export_run_twice_byte_identical_notice_sequence(
     cmd_export(emit_dir, config_path, out_dir_2, "csv")
     second_err = capsys.readouterr().err
 
-    assert first_err == second_err == f"notice: {_ADMIN_OUTSIDE_MESSAGE}\n"
+    assert first_err == second_err == f"ERROR: {_ADMIN_OUTSIDE_MESSAGE}\n"
 
 
 # ---------------------------------------------------------------------------

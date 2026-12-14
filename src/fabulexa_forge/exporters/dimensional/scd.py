@@ -58,7 +58,7 @@ from fabulexa_forge.exporters.dimensional.columns import (
 
 if TYPE_CHECKING:
     from fabulexa_forge.anchor import EffectiveAnchor
-    from fabulexa_forge.config.models import ColumnDecl, TableDecl
+    from fabulexa_forge.config.models import ColumnDecl, PredicateValue, TableDecl
     from fabulexa_forge.reader.sidecar import Sidecar
 
 # Alias for the versioned-intervals derivation subquery.
@@ -369,7 +369,7 @@ def projected_tracked_props(
     `<p>` is in the set when some column of `table_decl` carries `prop__<p>` as its
     single source (`resolve_carried_source_column`: `from`, a `derived` value
     rendering, an instant- or parse-shape `date_ref`) and the sidecar marks
-    `prop__<p>` of `source_table_name` `history_tracked: true`. A `filter` key, a
+    `prop__<p>` of `source_table_name` `history_tracked: true`. A `where` key, a
     bound-shape `date_ref`, `derived: scd_window` and `null` project nothing. A
     tracked column of the kind that no column carries is not in the set, so it sets
     no version boundary. Reads the sidecar only; never reads data.
@@ -451,7 +451,7 @@ def build_scd2_sql(
     copies of one version stay adjacent. tie_ordinal and row_ordinal are
     never output columns (the select list is the declared columns only).
 
-    Honors table_decl.source.filter: a filtered source restricts both the
+    Honors table_decl.source.where: a narrowed source restricts both the
     derivation's version rows and the records rows to the filtered records.
 
     Args:
@@ -477,10 +477,10 @@ def build_scd2_sql(
 
     tracked_props = projected_tracked_props(table_decl, sidecar, source_table_name)
 
-    # records_filter from source.filter — a filtered scd: type2 dim must
-    # contain only the filtered records' rows.
-    records_filter: dict[str, str | list[str]] = (
-        dict(source.filter) if source.filter else {}
+    # records_filter from source.where — a narrowed scd: type2 dim must
+    # contain only the selected records' rows.
+    records_filter: dict[str, PredicateValue] = (
+        dict(source.where) if source.where else {}
     )
 
     rows_sql = build_records_row_ordinal_sql(sidecar, fork_path, kind, records_filter)

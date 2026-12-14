@@ -172,7 +172,7 @@ def _make_export_config() -> ExportConfig:
         ],
     )
 
-    # This table uses a nonexistent property value filter → zero rows
+    # This table uses a nonexistent property value `where` → zero rows
     fact_empty = TableDecl(
         name="fact_empty",
         role="fact",
@@ -625,7 +625,7 @@ def _make_multi_process_config() -> DimensionalConfig:
         source=SourceDecl(
             grain="records",
             kind="decision",
-            filter={
+            where={
                 "prop__decision_type": [
                     "ed_arrival",
                     "triage",
@@ -646,7 +646,7 @@ def _make_multi_process_config() -> DimensionalConfig:
         source=SourceDecl(
             grain="records",
             kind="decision",
-            filter={"prop__decision_type": "surgery_performed"},
+            where={"prop__decision_type": "surgery_performed"},
         ),
         key=["event_id"],
         columns=[
@@ -657,9 +657,9 @@ def _make_multi_process_config() -> DimensionalConfig:
     return DimensionalConfig(tables=[fact_emergency_care, fact_surgery])
 
 
-def test_multi_process_fact_table_from_list_filter_end_to_end(tmp_path: Path) -> None:
-    """A three-plus-value list filter exports one table grouping every listed
-    process; a scalar-filtered sibling table renders its byte-identical `=`
+def test_multi_process_fact_table_from_list_where_end_to_end(tmp_path: Path) -> None:
+    """A three-plus-value list `where` exports one table grouping every listed
+    process; a scalar-`where` sibling table renders its byte-identical `=`
     form alongside it (the motivating case, § Purpose)."""
     emit_dir = _build_multi_process_emit(tmp_path / "emit")
     config = _make_multi_process_config()

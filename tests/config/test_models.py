@@ -104,7 +104,7 @@ WORKED_CONFIG = {
                 "source": {
                     "grain": "records",
                     "kind": "entity",
-                    "filter": {"prop__entity_type": "consultant"},
+                    "where": {"prop__entity_type": "consultant"},
                 },
                 "key": ["id", "valid_from"],
                 "columns": [
@@ -121,7 +121,7 @@ WORKED_CONFIG = {
                 "source": {
                     "grain": "records",
                     "kind": "tick_decision",
-                    "filter": {"prop__decision_type": "ed_arrival"},
+                    "where": {"prop__decision_type": "ed_arrival"},
                 },
                 "key": ["decision_id"],
                 "columns": [
@@ -280,9 +280,9 @@ def test_worked_config_round_trips() -> None:
     assert valid_from_col.derived is not None
     assert valid_from_col.derived.scd_window == "valid_from"
 
-    # dim_consultant: filter on records grain
+    # dim_consultant: where on records grain
     dim_consultant = dim.tables[1]
-    assert dim_consultant.source.filter == {"prop__entity_type": "consultant"}
+    assert dim_consultant.source.where == {"prop__entity_type": "consultant"}
     assert dim_consultant.scd == "type1"
 
     # fact_ed_arrival: fk reference and membership, correlation, derived ordinal + timestamp
@@ -843,7 +843,7 @@ def test_source_table_decl_date_parse_map_family_violation_refused() -> None:
 # ---------------------------------------------------------------------------
 # PredicateValue — scalar-or-list well-formedness across the five surfaces
 #
-# `filter` / `where` / `value` (SourceDecl), `where` (FkClause), and
+# records / membership / history `where` (SourceDecl), `where` (FkClause), and
 # `other_where` (ElapsedSpec) all carry PredicateValue and therefore the one
 # shared rule (§ Config Models). Each parametrized case supplies a builder
 # that embeds a predicate value into a grain-appropriate payload for its
@@ -852,8 +852,8 @@ def test_source_table_decl_date_parse_map_family_violation_refused() -> None:
 # ---------------------------------------------------------------------------
 
 
-def _source_filter_payload(value: object) -> dict[str, object]:
-    return {"grain": "records", "kind": "actor", "filter": {"prop__x": value}}
+def _source_records_where_payload(value: object) -> dict[str, object]:
+    return {"grain": "records", "kind": "actor", "where": {"prop__x": value}}
 
 
 def _source_where_payload(value: object) -> dict[str, object]:
@@ -865,12 +865,12 @@ def _source_where_payload(value: object) -> dict[str, object]:
     }
 
 
-def _source_value_payload(value: object) -> dict[str, object]:
+def _source_history_where_payload(value: object) -> dict[str, object]:
     return {
         "grain": "history_point",
         "kind": "actor",
         "property": "status",
-        "value": value,
+        "where": {"value": value},
     }
 
 
@@ -885,10 +885,10 @@ def _elapsed_other_where_payload(value: object) -> dict[str, object]:
 _PREDICATE_SURFACES = [
     pytest.param(
         SourceDecl,
-        _source_filter_payload,
-        lambda m: m.filter["prop__x"],
-        "filter.prop__x",
-        id="source_filter",
+        _source_records_where_payload,
+        lambda m: m.where["prop__x"],
+        "where.prop__x",
+        id="source_records_where",
     ),
     pytest.param(
         SourceDecl,
@@ -899,10 +899,10 @@ _PREDICATE_SURFACES = [
     ),
     pytest.param(
         SourceDecl,
-        _source_value_payload,
-        lambda m: m.value,
-        "value",
-        id="source_value",
+        _source_history_where_payload,
+        lambda m: m.where["value"],
+        "where.value",
+        id="source_history_where",
     ),
     pytest.param(
         FkClause,
@@ -982,15 +982,15 @@ def test_predicate_value_duplicate_element_rejected_names_element(
 
 
 def test_predicate_value_per_entry_rule_reports_offending_entry_empty() -> None:
-    """An empty-list entry among sibling valid entries in a `filter` mapping
-    reports only that entry's field path; the well-formed sibling is
+    """An empty-list entry among sibling valid entries in a records `where`
+    mapping reports only that entry's field path; the well-formed sibling is
     unaffected — the rule rides the type and applies per dict entry."""
-    with pytest.raises(ValidationError, match=r"filter\.prop__bad") as exc_info:
+    with pytest.raises(ValidationError, match=r"where\.prop__bad") as exc_info:
         SourceDecl.model_validate(
             {
                 "grain": "records",
                 "kind": "actor",
-                "filter": {"prop__good": "x", "prop__bad": []},
+                "where": {"prop__good": "x", "prop__bad": []},
             }
         )
     assert "prop__good" not in str(exc_info.value)
@@ -1140,9 +1140,20 @@ def test_membership_without_property_raises() -> None:
         SourceDecl.model_validate({"grain": "membership", "kind": "actor"})
 
 
-def test_filter_on_non_records_raises() -> None:
-    """filter on a non-records grain raises."""
-    with pytest.raises(ValidationError, match="filter"):
+def test_records_with_property_raises() -> None:
+    """records with a property raises, naming the grain and the field."""
+    with pytest.raises(
+        ValidationError,
+        match=r"source with grain='records' does not take 'property'",
+    ):
+        SourceDecl.model_validate(
+            {"grain": "records", "kind": "actor", "property": "p"}
+        )
+
+
+def test_retired_filter_raises() -> None:
+    """The retired `filter` raises, naming the `where` spelling."""
+    with pytest.raises(ValidationError, match=r"`filter` is renamed: write `where"):
         SourceDecl.model_validate(
             {
                 "grain": "history_point",
@@ -1153,8 +1164,8 @@ def test_filter_on_non_records_raises() -> None:
         )
 
 
-def test_where_on_non_membership_raises() -> None:
-    """where on a non-membership grain raises."""
+def test_where_on_history_grain_non_value_key_raises() -> None:
+    """where on a history grain with a key other than `value` raises."""
     with pytest.raises(ValidationError, match="where"):
         SourceDecl.model_validate(
             {
@@ -1166,9 +1177,11 @@ def test_where_on_non_membership_raises() -> None:
         )
 
 
-def test_value_on_non_history_point_raises() -> None:
-    """value on a non-history_point grain raises."""
-    with pytest.raises(ValidationError, match="value"):
+def test_retired_value_raises() -> None:
+    """The retired `value` raises, naming the `where: {value: …}` spelling."""
+    with pytest.raises(
+        ValidationError, match=r"`value` is renamed: write `where: \{value"
+    ):
         SourceDecl.model_validate(
             {
                 "grain": "history_interval",

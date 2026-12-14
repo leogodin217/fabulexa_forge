@@ -21,13 +21,12 @@ resolved output name. `declare_keys` resolves each
 Layer-direction invariant: imports the reader, the mode-neutral `election`
 module (`rendered_reference_type`, the shared rendered-type
 rule; `Election` TYPE_CHECKING only), `fabulexa_forge.errors`,
-`fabulexa_forge._sql` (`cast_predicate_element`, the `where` constant-cast
-seam), the mode-neutral `reserved_names` / `slice_only` / `query_spec`
+the mode-neutral `reserved_names` / `slice_only` / `query_spec`
 (`TableKeys`, `KindValueEntry`, `build_carried_provenance`; `ColumnProvenance`
 TYPE_CHECKING only) / `populations` (`check_kind_declared`) /
-`selection_spine` (`WhereEntry`,
-`check_where_values_declared`, `where_predicate_elements` — the promoted
-`where`-resolution primitives streaming now shares) modules, the sibling
+`selection_spine` (`WhereEntry`, `check_predicate_value`,
+`declared_domain`, `predicates_disjoint` — the shared `where`-resolution
+primitives and value check streaming and dimensional share) modules, the sibling
 `source.columns` (`_PROP_PREFIX`) and `source.events`
 (`SourceEventSourcePlan`, `SourceEventLogPlan`) modules, `notices`,
 `derivations.guard` (`require_single_branch`),
@@ -44,7 +43,6 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 from dataclasses import field as _field
-from functools import partial
 from typing import TYPE_CHECKING, TypeVar
 
 if TYPE_CHECKING:
@@ -64,9 +62,8 @@ if TYPE_CHECKING:
     from fabulexa_forge.exporters.query_spec import ColumnProvenance
     from fabulexa_forge.notices import NoticeSink
     from fabulexa_forge.reader.emit import Emit
-    from fabulexa_forge.reader.sidecar import Sidecar
+    from fabulexa_forge.reader.sidecar import Sidecar, TableSpec
 
-from fabulexa_forge._sql import cast_predicate_element
 from fabulexa_forge.config.models import (
     DateParseElection,
     DecimalElection,
@@ -95,7 +92,6 @@ from fabulexa_forge.errors import (
     SourceUnclassifiedColumn,
     SourceWhereColumnUnresolved,
     SourceWhereNotConstant,
-    SourceWhereValueUncastable,
 )
 from fabulexa_forge.exporters.election import rendered_reference_type
 from fabulexa_forge.exporters.populations import check_kind_declared
@@ -112,10 +108,12 @@ from fabulexa_forge.exporters.reserved_names import (
 from fabulexa_forge.exporters.selection_spine import (
     CREATION_SET_COLUMNS,
     WhereEntry,
-    check_where_values_declared,
+    is_membership_row_key,
     is_where_key,
+    predicates_disjoint,
+    resolve_where_entry,
+    split_membership_where,
     where_gate_column,
-    where_predicate_elements,
 )
 from fabulexa_forge.exporters.slice_only import (
     is_slice_only,
@@ -337,11 +335,12 @@ class SourceJunctionTablePlan:
     column values; identity fall-through. Empty when no labels are
     declared."""
     where: "tuple[WhereEntry, ...]" = ()
-    """The unit's resolved owner row predicate (doc § The parent lookup),
-    `where` declaration order; empty when `where` is absent. Defaults to
-    empty so a unit built for pure type discrimination (never compiled)
-    needs no change; `_build_junction_table_plan` always passes it
-    explicitly."""
+    """The unit's resolved row predicate, `where` declaration order: owner
+    entries read through the parent lookup (doc § The parent lookup),
+    element / member entries the membership row itself (doc § 2); empty
+    when `where` is absent. Defaults to empty so a unit built for pure type
+    discrimination (never compiled) needs no change;
+    `_build_junction_table_plan` always passes it explicitly."""
     where_matches_no_row: bool = False
     """True when a marked bundle lacks a `where` key (Decision 25): the
     key is dropped from `where` with its notice and the render yields no row.
@@ -1637,10 +1636,10 @@ def _gate_where_key(
     key: str,
     col_types: "Mapping[str, str]",
     label: str,
-) -> str:
-    """The constant-column gate over one `where` key (doc § Source: row
-    selection): the key names a records column of the subject kind that row
-    selection can read (`is_where_key`), and its gating column
+) -> None:
+    """The constant-column gate over one owner-side `where` key (doc § Source:
+    row selection): the key names a records column of the subject kind that
+    row selection can read (`is_where_key`), and its gating column
     (`where_gate_column`: a `prop__<p>` key itself, a `ref_kind__<p>` key's
     sibling) is `constant`; `origin` / `origin_number` are ungated.
 
@@ -1651,9 +1650,6 @@ def _gate_where_key(
         col_types: Every column of the subject kind's records table ->
             its declared DuckDB type.
         label: The declaring unit's message label.
-
-    Returns:
-        The key column's declared DuckDB type.
 
     Raises:
         SourceWhereColumnUnresolved: The key is not a records column of the
@@ -1676,19 +1672,43 @@ def _gate_where_key(
             raise SourceWhereNotConstant(
                 _where_not_constant_message(label, key, gate_column, temporal_class)
             )
-    return col_types[key]
+
+
+def _gate_membership_where_key(membership: "TableSpec", key: str, label: str) -> None:
+    """The membership-side gate over one `where` key (doc § 2, Decision 18):
+    an `elem__<f>` / `member__<f>__kind` / `member__<f>__id` key resolves when
+    the membership table carries it; no class gate (a membership row's
+    element and member values are fixed for the row's life).
+
+    Args:
+        membership: The unit's membership table.
+        key: A key `is_membership_row_key` admits.
+        label: The declaring unit's message label.
+
+    Raises:
+        SourceWhereColumnUnresolved: The membership table lacks the column.
+    """
+    if all(col.name != key for col in membership.columns):
+        raise SourceWhereColumnUnresolved(
+            f"{label}: where key '{key}' is not a column of membership table"
+            f" '{membership.name}' that row selection can read"
+        )
 
 
 def _resolve_where_selection(
     sidecar: "Sidecar",
     where: "dict[str, PredicateValue]",
     subject_kind: str,
+    membership: "TableSpec | None",
     label: str,
+    where_path: str,
 ) -> tuple[WhereEntry, ...]:
     """The constant-column gate (doc § Source: row selection): resolve every
     `where` key as a source column name of the subject kind (`_gate_where_key`)
-    and constant-evaluate every element's cast to the column's declared type.
-    Declaration entry order.
+    — or, on a membership unit, an element / member key as a column of the
+    membership table (`_gate_membership_where_key`, doc § 2) — and check
+    every value (`resolve_where_entry`: castability, the column's declared
+    domain on its located table). Declaration entry order.
 
     Args:
         sidecar: The open emit's sidecar.
@@ -1696,44 +1716,46 @@ def _resolve_where_selection(
             call when the field is absent).
         subject_kind: The declared kind, or the owner kind for a membership
             unit.
+        membership: The membership unit's table, or None for a records unit.
         label: The declaring unit's message label (`table '<name>'` /
             `events source #<n>`).
+        where_path: The `where` mapping's config path
+            (`source.tables[<name>].where`,
+            `source.events.sources[<i>].where`); a refusal names
+            `<where_path>.<key>`.
 
     Returns:
         The resolved entries, `where` declaration order.
 
     Raises:
         SourceWhereColumnUnresolved: A key names no records column of the
-            subject kind that row selection can read.
-        SourceWhereNotConstant: A key's gating column is tracked / slice_only.
-        SourceWhereValueUncastable: An element fails its column's cast.
+            subject kind that row selection can read, nor (on a membership
+            unit) an element / member column of the membership table.
+        SourceWhereNotConstant: An owner key's gating column is tracked /
+            slice_only.
+        PredicateValueUncastable, PredicateValueOutsideDomain,
+            PredicateSelectsNothing: A value fails `check_predicate_value`.
         TemporalClassUnavailableError: A consulted column's class is
             unavailable (C13, reader-owned).
         ExportError: A consulted column's declared type is unrecognized.
     """
-    col_types = _column_types(sidecar, f"{RECORDS_TABLE_PREFIX}{subject_kind}")
+    records_table = sidecar.table(f"{RECORDS_TABLE_PREFIX}{subject_kind}")
+    col_types = _column_types(sidecar, records_table.name)
 
     entries: list[WhereEntry] = []
     for key, value in where.items():
-        sql_type = _gate_where_key(sidecar, subject_kind, key, col_types, label)
-        typed_values: list[object] = []
-        for element in where_predicate_elements(value):
-            try:
-                typed_values.append(cast_predicate_element(element, sql_type))
-            except ValueError as exc:
-                raise SourceWhereValueUncastable(
-                    f"{label}: where value '{element}' for '{key}' does not"
-                    f" cast to {sql_type}"
-                ) from exc
-
-        entries.append(
-            WhereEntry(
-                key=key,
-                source_column=key,
-                sql_type=sql_type,
-                value=value,
-                typed_values=tuple(typed_values),
+        location = f"{where_path}.{key}"
+        if membership is not None and is_membership_row_key(key):
+            _gate_membership_where_key(membership, key, label)
+            entries.append(
+                resolve_where_entry(
+                    sidecar, membership, key, value, "membership", location
+                )
             )
+            continue
+        _gate_where_key(sidecar, subject_kind, key, col_types, label)
+        entries.append(
+            resolve_where_entry(sidecar, records_table, key, value, "owner", location)
         )
     return tuple(entries)
 
@@ -1742,25 +1764,30 @@ def _resolve_unit_where(
     sidecar: "Sidecar",
     where: "dict[str, PredicateValue] | None",
     subject_kind: str,
+    membership: "TableSpec | None",
     label: str,
+    where_path: str,
     notice_sink: "NoticeSink",
 ) -> tuple[tuple[WhereEntry, ...], bool]:
-    """One unit's `where`: resolved (`_resolve_where_selection`), its values
-    domain-checked (`check_where_values_declared`), and Decision 25 applied.
+    """One unit's `where`: resolved and value-checked
+    (`_resolve_where_selection`), and Decision 25 applied.
 
-    On a marked bundle, a key the subject kind's records table lacks is
-    dropped with one `column_absent_notice` and the unit's predicate matches
-    no row; on an unmarked bundle the gate refuses it as before.
+    On a marked bundle, a key the table it reads lacks — the membership
+    table for an element / member key of a membership unit, the subject
+    kind's records table otherwise — is dropped with one
+    `column_absent_notice` and the unit's predicate matches no row; on an
+    unmarked bundle the gate refuses it as before.
 
     Args:
         sidecar: The open emit's sidecar.
         where: The declaration's `where` mapping, or None when absent.
         subject_kind: The declared kind, or the owner kind for a membership
             unit.
+        membership: The membership unit's table, or None for a records unit.
         label: The declaring unit's message label (`table '<name>'` /
             `events source #<n>`).
-        notice_sink: Receiver for the absent-column and out-of-domain
-            `where`-value notices.
+        where_path: The `where` mapping's config path.
+        notice_sink: Receiver for the absent-column notices.
 
     Returns:
         (the resolved entries over present keys, `where` declaration order;
@@ -1769,11 +1796,15 @@ def _resolve_unit_where(
 
     Raises:
         SourceWhereColumnUnresolved, SourceWhereNotConstant,
-            SourceWhereValueUncastable, TemporalClassUnavailableError,
+            PredicateValueUncastable, PredicateValueOutsideDomain,
+            PredicateSelectsNothing, TemporalClassUnavailableError,
             ExportError: Propagated from `_resolve_where_selection`.
     """
     if where is None:
         return (), False
+    membership_where, owner_where = (
+        split_membership_where(where) if membership is not None else ({}, where)
+    )
     records_table = f"{RECORDS_TABLE_PREFIX}{subject_kind}"
     dropped = BundleTableSites(
         sidecar,
@@ -1781,51 +1812,24 @@ def _resolve_unit_where(
         label,
         records_table,
         _column_types(sidecar, records_table),
-    ).drop(where, "where", MATCHES_NO_ROW)
+    ).drop(owner_where, "where", MATCHES_NO_ROW)
+    if membership is not None:
+        dropped |= BundleTableSites(
+            sidecar,
+            notice_sink,
+            label,
+            membership.name,
+            _column_types(sidecar, membership.name),
+        ).drop(membership_where, "where", MATCHES_NO_ROW)
     entries = _resolve_where_selection(
         sidecar,
         {key: value for key, value in where.items() if key not in dropped},
         subject_kind,
+        membership,
         label,
-    )
-    check_where_values_declared(
-        sidecar,
-        entries,
-        subject_kind,
-        notice_sink,
-        partial(_where_value_outside_domain_message, label),
+        where_path,
     )
     return entries, bool(dropped)
-
-
-def _where_value_outside_domain_message(
-    label: str, key: str, element: str, wholly_outside: bool
-) -> str:
-    """Render one `where`-value-outside-domain notice's message.
-
-    A scalar or wholly-outside list states the unit renders no rows; a
-    partly-outside list's outside elements take the weaker per-element
-    wording.
-
-    Args:
-        label: The declaring unit's message label.
-        key: The `where` key as written.
-        element: The element outside the declared domain.
-        wholly_outside: Whether no element of the entry's value is in the
-            declared domain.
-
-    Returns:
-        The notice message text.
-    """
-    if wholly_outside:
-        return (
-            f"{label}: where value '{element}' for '{key}' is outside the"
-            " declared domain; the unit renders no rows"
-        )
-    return (
-        f"{label}: where value '{element}' for '{key}' is outside the"
-        " declared domain; it contributes no rows"
-    )
 
 
 # ---------------------------------------------------------------------------
@@ -1851,8 +1855,8 @@ def _build_state_table_plan(
         kind_labels: The resolved `source.kind_labels` map (§
             `_resolve_kind_labels`), carried onto the unit for the render's
             `ref_kind__<p>` values.
-        notice_sink: Receiver for slice-only-column-omitted, out-of-domain
-            `where`-value and (marked bundle) column-absent notices.
+        notice_sink: Receiver for slice-only-column-omitted and (marked
+            bundle) column-absent notices.
 
     Returns:
         The resolved `SourceStateTablePlan`.
@@ -1867,7 +1871,8 @@ def _build_state_table_plan(
         PresentationKeysInvalidError: `declare_keys` and the block is
             present and incoherent.
         SourceWhereColumnUnresolved, SourceWhereNotConstant,
-            SourceWhereValueUncastable: `where`
+            PredicateValueUncastable, PredicateValueOutsideDomain,
+            PredicateSelectsNothing: `where`
             resolution fails (the constant-column gate).
         RenderKeyResolves, DecimalSourceIsDouble, InstantSourceIsBigint,
             JsonPrecisionSourceIsVarchar, DateParseSourceColumn: `render`
@@ -1947,7 +1952,13 @@ def _build_state_table_plan(
     )
 
     where, where_matches_no_row = _resolve_unit_where(
-        sidecar, decl.where, kind, f"table '{decl.name}'", notice_sink
+        sidecar,
+        decl.where,
+        kind,
+        None,
+        f"table '{decl.name}'",
+        f"source.tables[{decl.name}].where",
+        notice_sink,
     )
 
     return SourceStateTablePlan(
@@ -1977,7 +1988,8 @@ def _build_junction_table_plan(
     """Resolve one `tables[]` membership declaration to a `junction` table plan.
 
     `decl.where` keys name records columns of the owner kind (the parent
-    lookup, doc § Source: row selection).
+    lookup, doc § Source: row selection) or element / member columns of the
+    membership table (doc § 2).
 
     Args:
         sidecar: The open emit's sidecar.
@@ -1986,8 +1998,7 @@ def _build_junction_table_plan(
         kind_labels: The resolved `source.kind_labels` map (§
             `_resolve_kind_labels`), carried onto the unit for the render's
             `member__<f>__kind` values.
-        notice_sink: Receiver for out-of-domain `where`-value and (marked
-            bundle) column-absent notices.
+        notice_sink: Receiver for (marked bundle) column-absent notices.
 
     Returns:
         The resolved `SourceJunctionTablePlan`.
@@ -2000,7 +2011,8 @@ def _build_junction_table_plan(
             resolution fails (`columns`, `ignore`, `rename` or
             `descriptions`), including an `ignore` naming the owner column.
         SourceWhereColumnUnresolved, SourceWhereNotConstant,
-            SourceWhereValueUncastable: `where`
+            PredicateValueUncastable, PredicateValueOutsideDomain,
+            PredicateSelectsNothing: `where`
             resolution fails (the constant-column gate, applied to the owner
             kind).
         RenderKeyResolves, DecimalSourceIsDouble, InstantSourceIsBigint,
@@ -2064,7 +2076,13 @@ def _build_junction_table_plan(
     )
 
     where, where_matches_no_row = _resolve_unit_where(
-        sidecar, decl.where, owner_kind, label, notice_sink
+        sidecar,
+        decl.where,
+        owner_kind,
+        sidecar.table(source_table),
+        label,
+        f"source.tables[{decl.name}].where",
+        notice_sink,
     )
 
     return SourceJunctionTablePlan(
@@ -2478,6 +2496,7 @@ def _build_event_source_plan(
     election: Election,
     decl: "SourceEventSourceDecl",
     owner: str,
+    where_path: str,
     notice_sink: "NoticeSink",
     kind_labels: "tuple[tuple[str, str], ...]",
 ) -> SourceEventSourcePlan:
@@ -2494,9 +2513,10 @@ def _build_event_source_plan(
         election: The resolved election.
         decl: The events source declaration.
         owner: The declaring source's message label (`events source #<n>`).
-        notice_sink: Receiver for slice-only-column-omitted /
-            out-of-domain-`where`-value / (marked bundle) column-absent
-            notices.
+        where_path: The source's `where` config path
+            (`source.events.sources[<i>].where`).
+        notice_sink: Receiver for slice-only-column-omitted / (marked
+            bundle) column-absent notices.
         kind_labels: The resolved `source.kind_labels` map (§
             `_resolve_kind_labels`) — item-type default resolution and the
             render's `<f>_kind` entry labeling.
@@ -2515,7 +2535,8 @@ def _build_event_source_plan(
             records source's key surface including the fixed deactivation
             changeset keys (`DEACTIVATION_CHANGES_KEYS`).
         SourceWhereColumnUnresolved, SourceWhereNotConstant,
-            SourceWhereValueUncastable: `where`
+            PredicateValueUncastable, PredicateValueOutsideDomain,
+            PredicateSelectsNothing: `where`
             resolution fails (the constant-column gate).
     """
     kind_labels_map = dict(kind_labels)
@@ -2561,7 +2582,7 @@ def _build_event_source_plan(
         )
         item_type = _resolve_event_source_item_type(decl, kind_labels_map, kind, None)
         where, where_matches_no_row = _resolve_unit_where(
-            sidecar, decl.where, kind, owner, notice_sink
+            sidecar, decl.where, kind, None, owner, where_path, notice_sink
         )
         return SourceEventSourcePlan(
             item_type=item_type,
@@ -2612,7 +2633,7 @@ def _build_event_source_plan(
         sidecar, election, table_name, reference_fields, audited
     )
     where, where_matches_no_row = _resolve_unit_where(
-        sidecar, decl.where, owner_kind, owner, notice_sink
+        sidecar, decl.where, owner_kind, table, owner, where_path, notice_sink
     )
     return SourceEventSourcePlan(
         item_type=_resolve_event_source_item_type(
@@ -2651,9 +2672,9 @@ def _common_disjoint_where_column(
     a: SourceEventSourcePlan, b: SourceEventSourcePlan
 ) -> bool:
     """Whether `a` and `b` both declare a `where` entry on a common column
-    whose typed value sets are disjoint (doc § Event-source disjointness —
-    existential over common columns, entries the sources do not share never
-    defeat a disjointness another common column establishes).
+    whose entries are disjoint by the form rule (`predicates_disjoint`, doc
+    § 6 — existential over common columns, entries the sources do not share
+    never defeat a disjointness another common column establishes).
 
     Args:
         a: One resolved events source.
@@ -2661,14 +2682,12 @@ def _common_disjoint_where_column(
 
     Returns:
         True iff at least one shared `source_column` carries disjoint
-        `typed_values` sets.
+        entries.
     """
     b_by_column = {entry.source_column: entry for entry in b.where}
     for a_entry in a.where:
         b_entry = b_by_column.get(a_entry.source_column)
-        if b_entry is not None and set(a_entry.typed_values).isdisjoint(
-            b_entry.typed_values
-        ):
+        if b_entry is not None and predicates_disjoint(a_entry.typed, b_entry.typed):
             return True
     return False
 
@@ -3144,7 +3163,8 @@ def _build_event_log_plan(
             `rename` entry is unresolved.
         SourceNameCollision: A source's resolved `changes` keys collide.
         SourceWhereColumnUnresolved, SourceWhereNotConstant,
-            SourceWhereValueUncastable: A source's `where` resolution fails
+            PredicateValueUncastable, PredicateValueOutsideDomain,
+            PredicateSelectsNothing: A source's `where` resolution fails
             (the constant-column gate).
         SourceEventSourceOverlap: Two sources sharing an item space are not
             disjoined by declared selection (doc §
@@ -3164,6 +3184,7 @@ def _build_event_log_plan(
             election,
             source_decl,
             f"events source #{index}",
+            f"source.events.sources[{index - 1}].where",
             notice_sink,
             kind_labels,
         )

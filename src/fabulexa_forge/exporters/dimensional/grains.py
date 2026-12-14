@@ -16,11 +16,16 @@ if TYPE_CHECKING:
     from collections.abc import Collection, Mapping, Sequence
 
     from fabulexa_forge.anchor import EffectiveAnchor
-    from fabulexa_forge.config.models import DimensionalConfig, TableDecl
+    from fabulexa_forge.config.models import (
+        DimensionalConfig,
+        PredicateValue,
+        TableDecl,
+    )
     from fabulexa_forge.exporters.election import Election
     from fabulexa_forge.exporters.query_spec import ColumnProvenance
     from fabulexa_forge.reader.sidecar import ColumnSpec, Sidecar
 
+from fabulexa_forge._sql import render_predicate_condition
 from fabulexa_forge.derivations.row_state_events import (
     ROW_ORDINAL_COLUMN,
     TIE_ORDINAL_COLUMN,
@@ -37,7 +42,9 @@ from fabulexa_forge.exporters.dimensional.fk import (
     find_membership_table,
     membership_edge_order_keys,
 )
+from fabulexa_forge.exporters.dimensional.populations import owner_selected_sql
 from fabulexa_forge.exporters.dimensional.scd import build_scd2_sql
+from fabulexa_forge.exporters.selection_spine import split_membership_where
 from fabulexa_forge.reader.relations import (
     build_history_relation_sql,
     build_membership_relation_sql,
@@ -144,10 +151,10 @@ def _records_query(
         election=election,
     )
     # The grain relation: every records row with the fold spine's row ordinal,
-    # numbered before source.filter narrows. The format authors no base-table
+    # numbered before source.where narrows. The format authors no base-table
     # SQL; row_ordinal keys the per-row joins and the order, never an output.
-    records_filter: dict[str, str | list[str]] = (
-        dict(source.filter) if source.filter else {}
+    records_filter: dict[str, PredicateValue] = (
+        dict(source.where) if source.where else {}
     )
     grain_sql = build_records_row_ordinal_sql(
         sidecar, fork_path, source.kind, records_filter
@@ -188,7 +195,7 @@ def build_records_sql(
     membership's join order. Total on any bundle (copies that tie are
     identical).
 
-    Applies the optional `source.filter` predicate.
+    Applies the optional `source.where` predicate.
     When config and sidecar are provided, resolves fk columns via JOIN.
 
     Args:
@@ -297,7 +304,7 @@ def _history_point_query(
         fork_path=fork_path,
         kind=source.kind,
         property_name=property_name,
-        value_filter=source.value,
+        value_filter=source.history_value(),
     )
     return _GrainQuery(
         col_exprs,
@@ -320,7 +327,7 @@ def build_history_point_sql(
     Composes the reader history relation as a subquery aliased as "_grain".
     The format authors no base-table SQL.
 
-    Filters history by kind and property, and optionally by value. Rows are
+    Filters history by kind and property, and by `where: {value}` when set. Rows are
     ordered by `_history_point_order_by`, total on any bundle.
     When config and sidecar are provided, resolves fk columns via JOIN.
 
@@ -363,12 +370,17 @@ def _build_history_interval_grain_inner(
     kind: str,
     property_name: str,
     fork_path: str,
+    value_predicate: "PredicateValue | None",
 ) -> str:
     """Build the inner subquery for the history-interval grain (_grain alias).
 
     Maps versioned-interval derivation columns to the history-grain projectable
     surface (sim_time, lead_sim_time, value, kind, property, fork_path), and
     passes tie_ordinal through for the grain's order (never an output column).
+    A `value_predicate` keeps the intervals whose value it selects, applied
+    over the derivation's output: the intervals are formed over the whole
+    series first, so a kept interval ends at the series' next change whatever
+    that value is (doc Decision 24).
 
     Args:
         derivation_sql: The versioned-intervals derivation SELECT.
@@ -376,6 +388,9 @@ def _build_history_interval_grain_inner(
         kind: The source kind (projected as a SQL constant).
         property_name: The sole tracked property (projected as a SQL constant).
         fork_path: The sole branch fork_path (projected as a SQL constant).
+        value_predicate: The source's `where: {value}`, rendered through
+            `render_predicate_condition` against the interval's VARCHAR value,
+            or None to keep every interval.
 
     Returns:
         A SELECT fragment forming the _grain inner subquery.
@@ -383,6 +398,12 @@ def _build_history_interval_grain_inner(
     k_lit = _grain_sql_literal(kind)
     p_lit = _grain_sql_literal(property_name)
     fp_lit = _grain_sql_literal(fork_path)
+    narrowing = (
+        ""
+        if value_predicate is None
+        else " WHERE "
+        + render_predicate_condition(prop_col, value_predicate, "VARCHAR", None)
+    )
 
     return (
         f'SELECT "record_id",'
@@ -394,6 +415,7 @@ def _build_history_interval_grain_inner(
         f' {p_lit} AS "property",'
         f' {fp_lit} AS "fork_path"'
         f' FROM ({derivation_sql}) AS "_vi"'
+        f"{narrowing}"
     )
 
 
@@ -416,7 +438,10 @@ def build_history_interval_sql(
     identity: a same-instant tie's zero-length versions precede the version
     that runs on. tie_ordinal is never an output column. The grain is the
     `history` series' own intervals: the derivation is composed with
-    `reconcile_at=None`, so no closing interval reaches it.
+    `reconcile_at=None`, so no closing interval reaches it. A `where: {value}`
+    keeps the intervals whose value it selects AFTER the derivation formed them
+    over the whole series, so a kept interval ends at the series' next change
+    whatever that value is (doc Decision 24).
 
     When config and sidecar are provided, resolves fk columns via JOIN.
 
@@ -457,9 +482,9 @@ def _history_interval_query(
         "history_interval grain: parse requires 'property'"
     )
 
-    # Build the versioned-intervals derivation for the single tracked property.
-    # No records filter: source.filter is records-grain-only (the config
-    # model rejects it on history_interval), so the whole kind is selected.
+    # Build the versioned-intervals derivation for the single tracked property
+    # over the whole kind: `where: {value}` narrows the formed intervals, never
+    # the series they are formed from.
     derivation_sql = build_versioned_intervals_sql(
         sidecar=sidecar,
         fork_path=fork_path,
@@ -477,6 +502,7 @@ def _history_interval_query(
         kind=kind,
         property_name=property_name,
         fork_path=fork_path,
+        value_predicate=source.history_value(),
     )
 
     col_exprs, join_clauses = _collect_column_exprs_and_joins(
@@ -513,7 +539,10 @@ def build_membership_sql(
     then `join_index`, then every remaining column (`_membership_order_by`),
     so the order is total on any bundle.
 
-    Applies an optional where predicate over elem__ columns to restrict bindings.
+    Applies an optional `where` (doc § 2): its element / member entries narrow
+    the membership rows through the reader relation's predicate; its owner
+    entries (creation-constant records columns of the owner kind, gated at
+    load) semi-join the rows' owner `record_id` against the selection spine.
     When config is provided, resolves fk columns via JOIN.
 
     Args:
@@ -563,9 +592,7 @@ def _membership_query(
         source_table_name=membership.name,
         election=election,
     )
-    where_predicate: dict[str, str | list[str]] = (
-        dict(source.where) if source.where else {}
-    )
+    where_predicate, owner_where = split_membership_where(source.where or {})
     reader_sql = build_membership_relation_sql(
         sidecar=sidecar,
         fork_path=fork_path,
@@ -573,6 +600,10 @@ def _membership_query(
         property_name=property_name,
         where_predicate=where_predicate,
     )
+    if owner_where:
+        reader_sql = owner_selected_sql(
+            table_decl, sidecar, fork_path, owner_where, reader_sql
+        )
     return _GrainQuery(
         col_exprs,
         f'FROM ({reader_sql}) AS "_grain"{_join_sql(join_clauses)}',

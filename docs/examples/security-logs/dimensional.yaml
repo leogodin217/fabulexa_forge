@@ -131,7 +131,7 @@ dimensional:
       source:
         grain: records
         kind: host
-        filter: {origin: generated}
+        where: {origin: generated}
       key: [fleet_host_id]
       columns:
         - name: fleet_host_id

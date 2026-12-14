@@ -1,11 +1,12 @@
 """Tests for `where` plan-time resolution on every source unit: the
 constant-column gate over source column names (`_resolve_where_selection`),
-castability (`SourceWhereValueUncastable`), events-source disjointness, and
-the declared-domain notice (`check_where_values_declared`) —
-`exporters/source/plan.py`, doc § Source: row selection (claims 24-31).
+castability (`PredicateValueUncastable`), events-source disjointness, and
+the declared-domain check (`PredicateValueOutsideDomain`) —
+`exporters/source/plan.py`; `lifecycle-selection-and-predicates.md`
+§ 2 (keys), § 4 (the domain check), Claims 5, 7, 8 and 36.
 
 Every fixture is a declared-type emit written through `write_emit`: the
-gate-matrix and domain-notice cases reuse `_source_emits.py`'s builders and
+gate-matrix and domain-check cases reuse `_source_emits.py`'s builders and
 the spanning fixture (`_support/spanning.py`: origins, an engine kind's
 constant and tracked any-kind references, a constant enum property); the
 castability cases need a `constant`-class BIGINT payload property no shared
@@ -36,13 +37,14 @@ from fabulexa_forge.config.models import (
     SourceTableDecl,
 )
 from fabulexa_forge.errors import (
+    PredicateValueOutsideDomain,
+    PredicateValueUncastable,
     SourceEventSourceOverlap,
     SourceWhereColumnUnresolved,
     SourceWhereNotConstant,
-    SourceWhereValueUncastable,
 )
 from fabulexa_forge.exporters.election import resolve_election
-from fabulexa_forge.exporters.selection_spine import PREDICATE_VALUE_OUTSIDE_DOMAIN
+from fabulexa_forge.exporters.selection_spine import TypedPredicate
 from fabulexa_forge.exporters.source.engine import build_source_query_specs
 from fabulexa_forge.exporters.source.plan import (
     SourceJunctionTablePlan,
@@ -62,6 +64,7 @@ from ._source_emits import (
 )
 
 if TYPE_CHECKING:
+    from fabulexa_forge.config.models import PredicateValue
     from fabulexa_forge.exporters.source.plan import SourcePlan
     from fabulexa_forge.notices import NoticeSink
     from fabulexa_forge.reader.emit import Emit
@@ -158,7 +161,7 @@ def test_where_constant_property_accepted(tmp_path: Path) -> None:
     assert entry.source_column == "prop__name"
     assert entry.sql_type == "VARCHAR"
     assert entry.value == "Ward A"
-    assert entry.typed_values == ("Ward A",)
+    assert entry.typed == TypedPredicate(frozenset({"Ward A"}), complement=False)
 
 
 def test_where_tracked_column_refused(tmp_path: Path) -> None:
@@ -212,7 +215,7 @@ def test_where_bare_name_missing_prefix_unresolved(tmp_path: Path) -> None:
 # ---------------------------------------------------------------------------
 # Bespoke emit: an owner ('clinician') with a tracked and a constant payload
 # property, owning its `MEMBERS_PROPERTY` collection with one element field —
-# the owner `where` gate matrix (doc § Source: row selection).
+# the owner `where` gate matrix (lifecycle-selection-and-predicates.md § 2 Keys).
 # ---------------------------------------------------------------------------
 
 
@@ -239,7 +242,7 @@ def _write_clinician_emit(tmp_path: Path) -> Path:
 
 
 def _clinician_junction(
-    where: "dict[str, str | list[str]]",
+    where: "dict[str, PredicateValue]",
 ) -> tuple[SourceTableDecl, ...]:
     """A `watchers` junction over the clinician's `MEMBERS_PROPERTY`."""
     return (
@@ -256,15 +259,20 @@ def _clinician_junction(
 # ---------------------------------------------------------------------------
 
 
-def test_junction_where_element_only_field_unresolved(tmp_path: Path) -> None:
-    """An `elem__` key naming only an element field (no owner column) is
-    refused — owner selection never falls through to the membership
-    table's own columns."""
+def test_junction_where_element_only_field_admitted(tmp_path: Path) -> None:
+    """An `elem__` key naming only an element field (no owner column)
+    resolves against the membership table itself, on the membership side."""
+    # Flipped (doc § 2): a membership unit's `elem__<f>` key reads the
+    # membership row, admitted ungated; it was refused as no owner column.
     tables = _clinician_junction(where={"elem__shift_note": "urgent"})
-    with pytest.raises(
-        SourceWhereColumnUnresolved, match="that row selection can read"
-    ):
-        _open_plan(_write_clinician_emit(tmp_path), _config(tables))
+    plan = _open_plan(_write_clinician_emit(tmp_path), _config(tables))
+    (entry,) = _junction(plan, "watchers").where
+    assert (entry.key, entry.side, entry.source_column, entry.sql_type) == (
+        "elem__shift_note",
+        "membership",
+        "elem__shift_note",
+        "VARCHAR",
+    )
 
 
 def test_junction_where_owner_tracked_property_refused(tmp_path: Path) -> None:
@@ -274,17 +282,17 @@ def test_junction_where_owner_tracked_property_refused(tmp_path: Path) -> None:
         _open_plan(_write_clinician_emit(tmp_path), _config(tables))
 
 
-def test_junction_where_domain_notice_reused(tmp_path: Path) -> None:
-    """An out-of-domain owner `where` value draws the same
-    `predicate-value-outside-domain` notice a state table's does — never an
-    error."""
+def test_junction_where_domain_check_reused(tmp_path: Path) -> None:
+    """An out-of-domain owner `where` value is refused with the same
+    `PredicateValueOutsideDomain` a state table's is, at the junction's own
+    config location."""
     tables = _clinician_junction(where={"prop__region": "south"})
-    sink = RecordingNoticeSink()
     emit_dir = _write_clinician_emit(tmp_path)
-    plan = _open_plan(emit_dir, _config(tables), notice_sink=sink)
-    assert _junction(plan, "watchers").where  # the gate passed
-    assert len(sink.notices) == 1
-    assert sink.notices[0].code == PREDICATE_VALUE_OUTSIDE_DOMAIN
+    with pytest.raises(
+        PredicateValueOutsideDomain,
+        match=r"source\.tables\[watchers\]\.where\.prop__region:\n  'south' is not",
+    ):
+        _open_plan(emit_dir, _config(tables))
 
 
 # ---------------------------------------------------------------------------
@@ -327,7 +335,7 @@ def test_where_uncastable_element_refused(tmp_path: Path) -> None:
     element — before any write."""
     tables = (SourceTableDecl(name="s", kind="sensor", where={"prop__reading": "abc"}),)
     with pytest.raises(
-        SourceWhereValueUncastable, match="'abc'.*does not cast to BIGINT"
+        PredicateValueUncastable, match="'abc'.*does not cast to BIGINT"
     ):
         _open_plan(_write_sensor_emit(tmp_path), _config(tables))
 
@@ -337,16 +345,17 @@ def test_where_castable_element_resolves_typed_value(tmp_path: Path) -> None:
     tables = (SourceTableDecl(name="s", kind="sensor", where={"prop__reading": "42"}),)
     plan = _open_plan(_write_sensor_emit(tmp_path), _config(tables))
     table = _state(plan, "s")
-    assert table.where[0].typed_values == (42,)
+    assert table.where[0].typed == TypedPredicate(frozenset({42}), complement=False)
 
 
 # ---------------------------------------------------------------------------
-# Domain notice (predicate-value-outside-domain, never an error)
+# Domain check (PredicateValueOutsideDomain, at load)
 # ---------------------------------------------------------------------------
 
 
 def test_where_scalar_observed_emits_no_notice(tmp_path: Path) -> None:
-    """A scalar value inside the declared enum_domains entry emits nothing."""
+    """A scalar value inside the declared enum_domains entry is accepted and
+    emits nothing."""
     tables = (
         SourceTableDecl(name="s", kind="sensor", where={"prop__category": "indoor"}),
     )
@@ -355,30 +364,28 @@ def test_where_scalar_observed_emits_no_notice(tmp_path: Path) -> None:
     assert sink.notices == []
 
 
-def test_where_scalar_unobserved_emits_one_notice_no_rows(tmp_path: Path) -> None:
-    """A scalar value outside the domain emits one notice stating the unit
-    renders no rows — never an error."""
+def test_where_scalar_unobserved_refused(tmp_path: Path) -> None:
+    """A scalar value outside the domain is refused at load, the message
+    naming the config location, the element, the domain and its values."""
     tables = (
         SourceTableDecl(
             name="s", kind="sensor", where={"prop__category": "underground"}
         ),
     )
-    sink = RecordingNoticeSink()
-    plan = _open_plan(_write_sensor_emit(tmp_path), _config(tables), notice_sink=sink)
-    assert _state(plan, "s").where  # the gate passed; only the value notices
-    assert len(sink.notices) == 1
-    assert sink.notices[0].code == PREDICATE_VALUE_OUTSIDE_DOMAIN
-    assert sink.notices[0].message == (
-        "table 's': where value 'underground' for 'prop__category' is outside"
-        " the declared domain; the unit renders no rows"
+    with pytest.raises(PredicateValueOutsideDomain) as excinfo:
+        _open_plan(_write_sensor_emit(tmp_path), _config(tables))
+    assert str(excinfo.value) == (
+        "source.tables[s].where.prop__category:\n"
+        "  'underground' is not a declared value of sensor.category.\n"
+        "  Declared values: indoor, outdoor."
     )
 
 
-def test_where_list_wholly_unobserved_emits_one_notice_per_element(
+def test_where_list_wholly_unobserved_refused_at_first_element(
     tmp_path: Path,
 ) -> None:
-    """A list with no element observed emits one notice per element, config
-    element order, each keeping the "renders no rows" wording."""
+    """A list with no element in the domain is refused naming its first
+    element, config element order."""
     tables = (
         SourceTableDecl(
             name="s",
@@ -386,21 +393,17 @@ def test_where_list_wholly_unobserved_emits_one_notice_per_element(
             where={"prop__category": ["underground", "space"]},
         ),
     )
-    sink = RecordingNoticeSink()
-    _open_plan(_write_sensor_emit(tmp_path), _config(tables), notice_sink=sink)
-    assert [n.code for n in sink.notices] == [PREDICATE_VALUE_OUTSIDE_DOMAIN] * 2
-    assert "underground" in sink.notices[0].message
-    assert "renders no rows" in sink.notices[0].message
-    assert "space" in sink.notices[1].message
-    assert "renders no rows" in sink.notices[1].message
+    with pytest.raises(PredicateValueOutsideDomain) as excinfo:
+        _open_plan(_write_sensor_emit(tmp_path), _config(tables))
+    assert "'underground' is not" in str(excinfo.value)
+    assert "'space'" not in str(excinfo.value)
 
 
-def test_where_list_partially_observed_emits_only_unobserved_elements(
+def test_where_list_partially_observed_refused_at_first_outside_element(
     tmp_path: Path,
 ) -> None:
-    """A list with some elements observed emits one notice per unobserved
-    element only, config order, with the weaker "contributes no rows"
-    wording — the unit is not, in fact, empty."""
+    """A list with some elements in the domain is still refused, naming its
+    first outside element, config order — inside elements never refuse."""
     tables = (
         SourceTableDecl(
             name="s",
@@ -408,13 +411,10 @@ def test_where_list_partially_observed_emits_only_unobserved_elements(
             where={"prop__category": ["indoor", "underground", "outdoor", "space"]},
         ),
     )
-    sink = RecordingNoticeSink()
-    _open_plan(_write_sensor_emit(tmp_path), _config(tables), notice_sink=sink)
-    assert len(sink.notices) == 2
-    assert "underground" in sink.notices[0].message
-    assert "contributes no rows" in sink.notices[0].message
-    assert "space" in sink.notices[1].message
-    assert "contributes no rows" in sink.notices[1].message
+    with pytest.raises(PredicateValueOutsideDomain) as excinfo:
+        _open_plan(_write_sensor_emit(tmp_path), _config(tables))
+    assert "'underground' is not" in str(excinfo.value)
+    assert "'indoor' is not" not in str(excinfo.value)
 
 
 def test_where_column_absent_from_registry_emits_no_notice(tmp_path: Path) -> None:
@@ -493,12 +493,15 @@ def test_events_records_source_where_tracked_refused_with_label(
 def test_events_records_source_where_uncastable_refused_with_label(
     tmp_path: Path,
 ) -> None:
-    """An uncastable element is refused, labeled `events source #1`, before
-    any write."""
+    """An uncastable element is refused, located at the first events source's
+    config path, before any write."""
     events = _events(
         SourceEventSourceDecl(kind="sensor", where={"prop__reading": "abc"})
     )
-    with pytest.raises(SourceWhereValueUncastable, match="events source #1"):
+    with pytest.raises(
+        PredicateValueUncastable,
+        match=r"source\.events\.sources\[0\]\.where\.prop__reading: 'abc'",
+    ):
         _open_plan(_write_sensor_emit(tmp_path), _config(events=events))
 
 
@@ -649,15 +652,15 @@ def test_disjointness_membership_common_where_column_disjoint_legal(
 
 
 # ---------------------------------------------------------------------------
-# Source column keys over the spanning fixture (doc § Source: row selection,
-# claims 24-27)
+# Source column keys over the spanning fixture (lifecycle-selection-and-predicates.md
+# § 2 Keys; Claim 36 for the events-source gate)
 # ---------------------------------------------------------------------------
 
 
 def test_where_origin_origin_number_and_constant_ref_kind_accepted_typed(
     tmp_path: Path,
 ) -> None:
-    """Claim 24: `origin`, `origin_number`, and `ref_kind__subject` beside a
+    """Doc § 2 (keys): `origin`, `origin_number`, and `ref_kind__subject` beside a
     constant sibling are accepted, each cast to its column's type —
     `origin` / `ref_kind__<p>` `VARCHAR`, `origin_number` `BIGINT`."""
     tables = (
@@ -669,19 +672,23 @@ def test_where_origin_origin_number_and_constant_ref_kind_accepted_typed(
     )
     plan = _open_plan(_spanning_emit(tmp_path), _config(tables))
     resolved = {
-        name: (e.source_column, e.sql_type, e.typed_values)
+        name: (e.source_column, e.sql_type, e.typed)
         for name in ("c", "r", "x")
         for e in _state(plan, name).where
     }
     assert resolved == {
-        "c": ("origin", "VARCHAR", ("listed",)),
-        "r": ("origin_number", "BIGINT", (0,)),
-        "x": ("ref_kind__subject", "VARCHAR", ("order",)),
+        "c": ("origin", "VARCHAR", TypedPredicate(frozenset({"listed"}), False)),
+        "r": ("origin_number", "BIGINT", TypedPredicate(frozenset({0}), False)),
+        "x": (
+            "ref_kind__subject",
+            "VARCHAR",
+            TypedPredicate(frozenset({"order"}), False),
+        ),
     }
 
 
 def test_where_tracked_prop_refused(tmp_path: Path) -> None:
-    """Claim 25: a `tracked` `prop__head` is refused with the tracked
+    """Doc § 2 (keys): a `tracked` `prop__head` is refused with the tracked
     message variant."""
     tables = (
         SourceTableDecl(name="q", kind="engine__queue", where={"prop__head": "o03"}),
@@ -693,7 +700,7 @@ def test_where_tracked_prop_refused(tmp_path: Path) -> None:
 def test_where_ref_kind_beside_tracked_sibling_refused_naming_both(
     tmp_path: Path,
 ) -> None:
-    """Claim 25: `ref_kind__head` beside its tracked `prop__head` sibling is
+    """Doc § 2 (keys): `ref_kind__head` beside its tracked `prop__head` sibling is
     refused, the message naming both columns."""
     tables = (
         SourceTableDecl(
@@ -712,23 +719,31 @@ def test_where_ref_kind_beside_tracked_sibling_refused_naming_both(
     "decl",
     [
         SourceTableDecl(name="t", kind="customer", where={"segment": "retail"}),
+        # Flipped (doc § 2): an `elem__` field is now admitted on a
+        # membership unit; a structural membership column stays refused.
         SourceTableDecl(
             name="t",
             membership=MembershipRef(kind="courier", property="capacity__holders"),
-            where={"elem__claim": "route:west"},
+            where={"joined_sim_time": "0"},
         ),
         SourceTableDecl(name="t", kind="customer", where={"record_id": "k01"}),
         SourceTableDecl(name="t", kind="customer", where={"created_sim_time": "0"}),
         SourceTableDecl(name="t", kind="customer", where={"active": "true"}),
     ],
-    ids=["bare-name", "elem-field", "record_id", "created_sim_time", "active"],
+    ids=[
+        "bare-name",
+        "membership-structural",
+        "record_id",
+        "created_sim_time",
+        "active",
+    ],
 )
 def test_where_non_source_column_keys_unresolved(
     tmp_path: Path, decl: SourceTableDecl
 ) -> None:
-    """Claim 26: a bare property name, an `elem__` field, `record_id`,
-    `created_sim_time` and `active` raise `SourceWhereColumnUnresolved` with
-    the doc's message."""
+    """Doc § 2 (keys): a bare property name, a structural membership column,
+    `record_id`, `created_sim_time` and `active` raise
+    `SourceWhereColumnUnresolved` with the doc's message."""
     with pytest.raises(
         SourceWhereColumnUnresolved,
         match="table 't': where key '.*' is not a records column of kind"
@@ -738,7 +753,7 @@ def test_where_non_source_column_keys_unresolved(
 
 
 def test_events_sources_split_by_origin_disjoint(tmp_path: Path) -> None:
-    """Claim 27: two customer events sources split `origin: listed` /
+    """Claim 36: two customer events sources split `origin: listed` /
     `origin: arrives:signup` are disjoint — the plan builds."""
     events = _events(
         SourceEventSourceDecl(
@@ -750,14 +765,14 @@ def test_events_sources_split_by_origin_disjoint(tmp_path: Path) -> None:
     )
     plan = _open_plan(_spanning_emit(tmp_path), _config(events=events))
     assert plan.events is not None
-    assert [s.where[0].typed_values for s in plan.events.sources] == [
-        ("listed",),
-        ("arrives:signup",),
+    assert [s.where[0].typed for s in plan.events.sources] == [
+        TypedPredicate(frozenset({"listed"}), complement=False),
+        TypedPredicate(frozenset({"arrives:signup"}), complement=False),
     ]
 
 
 def test_events_sources_sharing_origin_overlap_refused(tmp_path: Path) -> None:
-    """Claim 27: two customer events sources sharing the `origin` value
+    """Claim 36: two customer events sources sharing the `origin` value
     `listed` raise `SourceEventSourceOverlap`."""
     events = _events(
         SourceEventSourceDecl(
@@ -774,39 +789,49 @@ def test_events_sources_sharing_origin_overlap_refused(tmp_path: Path) -> None:
 
 
 # ---------------------------------------------------------------------------
-# Declared-domain notices over source column keys (claims 28-31)
+# Declared-domain checks over source column keys (lifecycle-selection-and-predicates.md
+# § 4; Claims 5 and 8)
 # ---------------------------------------------------------------------------
 
 
-def _notice_messages(emit_dir: Path, config: ExportConfig) -> list[str]:
-    """Plan `config` over `emit_dir`; every `predicate-value-outside-domain`
-    notice's message, in emission order (the spanning kinds' slice_only
-    columns draw their own omission notices, not under test here)."""
-    sink = RecordingNoticeSink()
-    _open_plan(emit_dir, config, notice_sink=sink)
-    return [n.message for n in sink.notices if n.code == PREDICATE_VALUE_OUTSIDE_DOMAIN]
+def _outside_domain_message(emit_dir: Path, config: ExportConfig) -> str:
+    """Plan `config` over `emit_dir`; the `PredicateValueOutsideDomain`
+    refusal's message."""
+    with pytest.raises(PredicateValueOutsideDomain) as excinfo:
+        _open_plan(emit_dir, config)
+    return str(excinfo.value)
 
 
-def test_where_origin_outside_type_origin_ids_notices(tmp_path: Path) -> None:
-    """Claim 28: an `origin` element outside the type's origin ids draws one
-    notice in source's wording — on a state table and on an events source."""
-    config = _config(
-        (SourceTableDecl(name="c", kind="customer", where={"origin": "elsewhere"}),),
-        _events(SourceEventSourceDecl(kind="customer", where={"origin": "elsewhere"})),
+def test_where_origin_outside_type_origin_ids_refused(tmp_path: Path) -> None:
+    """Claims 5, 8: an `origin` element outside the type's origin ids is
+    refused at its config location — on a state table and on an events
+    source."""
+    emit_dir = _spanning_emit(tmp_path)
+    table_config = _config(
+        (SourceTableDecl(name="c", kind="customer", where={"origin": "elsewhere"}),)
     )
-    assert _notice_messages(_spanning_emit(tmp_path), config) == [
-        "table 'c': where value 'elsewhere' for 'origin' is outside the declared"
-        " domain; the unit renders no rows",
-        "events source #1: where value 'elsewhere' for 'origin' is outside the"
-        " declared domain; the unit renders no rows",
+    events_config = _config(
+        events=_events(
+            SourceEventSourceDecl(kind="customer", where={"origin": "elsewhere"})
+        )
+    )
+    assert [
+        _outside_domain_message(emit_dir, config)
+        for config in (table_config, events_config)
+    ] == [
+        f"{location}.origin:\n"
+        "  'elsewhere' is not an origin id of type customer.\n"
+        "  Declared values: listed, arrives:signup."
+        for location in ("source.tables[c].where", "source.events.sources[0].where")
     ]
 
 
-def test_where_origin_on_engine_kind_every_element_but_engine_notices(
+def test_where_origin_on_engine_kind_every_element_but_engine_refused(
     tmp_path: Path,
 ) -> None:
-    """Claim 28: on an engine kind every `origin` element other than
-    `engine` draws the notice."""
+    """Claims 5, 8: on an engine kind every `origin` element other than
+    `engine` is outside — the first such element, config order, is
+    refused."""
     tables = (
         SourceTableDecl(
             name="x",
@@ -814,72 +839,76 @@ def test_where_origin_on_engine_kind_every_element_but_engine_notices(
             where={"origin": ["engine", "listed", "arrives:signup"]},
         ),
     )
-    assert _notice_messages(_spanning_emit(tmp_path), _config(tables)) == [
-        f"table 'x': where value '{element}' for 'origin' is outside the declared"
-        " domain; it contributes no rows"
-        for element in ("listed", "arrives:signup")
-    ]
+    assert _outside_domain_message(_spanning_emit(tmp_path), _config(tables)) == (
+        "source.tables[x].where.origin:\n"
+        "  'listed' is not an origin id of engine kind engine__decision.\n"
+        "  Declared values: engine."
+    )
 
 
-def test_where_ref_kind_outside_references_kinds_notices(tmp_path: Path) -> None:
-    """Claim 29: a `ref_kind__subject` element outside its sibling's
-    `references_kinds` (`customer`, `order`) draws the notice."""
+def test_where_ref_kind_outside_references_kinds_refused(tmp_path: Path) -> None:
+    """Claims 5, 8: a `ref_kind__subject` element outside its sibling's
+    `references_kinds` (`customer`, `order`) is refused."""
     tables = (
         SourceTableDecl(
             name="x", kind="engine__decision", where={"ref_kind__subject": "courier"}
         ),
     )
-    assert _notice_messages(_spanning_emit(tmp_path), _config(tables)) == [
-        "table 'x': where value 'courier' for 'ref_kind__subject' is outside the"
-        " declared domain; the unit renders no rows"
-    ]
+    assert _outside_domain_message(_spanning_emit(tmp_path), _config(tables)) == (
+        "source.tables[x].where.ref_kind__subject:\n"
+        "  'courier' is not a kind engine__decision.subject can reference.\n"
+        "  Declared values: customer, order.\n"
+        "  Did you mean 'order'?"
+    )
 
 
-def test_where_ref_kind_empty_references_kinds_every_element_notices(
+def test_where_ref_kind_empty_references_kinds_every_element_refused(
     tmp_path: Path,
 ) -> None:
-    """Claim 29: an empty `references_kinds` (`engine__link.none`) makes
-    every `ref_kind__none` element outside — one notice per element."""
+    """Claim 5: an empty `references_kinds` (`engine__link.none`) makes
+    every `ref_kind__none` element outside — the first is refused."""
     tables = (
         SourceTableDecl(
             name="l", kind=LINK_KIND, where={"ref_kind__none": ["alpha", "beta"]}
         ),
     )
-    assert _notice_messages(build_declared_targets_emit(tmp_path), _config(tables)) == [
-        f"table 'l': where value '{element}' for 'ref_kind__none' is outside the"
-        " declared domain; the unit renders no rows"
-        for element in ("alpha", "beta")
-    ]
+    message = _outside_domain_message(
+        build_declared_targets_emit(tmp_path), _config(tables)
+    )
+    assert message.startswith("source.tables[l].where.ref_kind__none:\n  'alpha'")
+    assert "Declared values: none." in message
 
 
-def test_where_constant_prop_outside_enum_domain_notices(tmp_path: Path) -> None:
-    """Claim 30: a constant `prop__segment` element outside its
-    `enum_domains` entry (`retail`, `business`) draws the notice."""
+def test_where_constant_prop_outside_enum_domain_refused(tmp_path: Path) -> None:
+    """Claims 5, 8: a constant `prop__segment` element outside its
+    `enum_domains` entry (`retail`, `business`) is refused."""
     tables = (
         SourceTableDecl(
             name="c", kind="customer", where={"prop__segment": "wholesale"}
         ),
     )
-    assert _notice_messages(_spanning_emit(tmp_path), _config(tables)) == [
-        "table 'c': where value 'wholesale' for 'prop__segment' is outside the"
-        " declared domain; the unit renders no rows"
-    ]
+    assert _outside_domain_message(_spanning_emit(tmp_path), _config(tables)) == (
+        "source.tables[c].where.prop__segment:\n"
+        "  'wholesale' is not a declared value of customer.segment.\n"
+        "  Declared values: retail, business."
+    )
 
 
 def test_where_constant_prop_without_enum_entry_unchecked(tmp_path: Path) -> None:
-    """Claim 30: a constant property with no `enum_domains` entry
+    """Doc § 4: a constant property with no `enum_domains` entry
     (`courier.name`) is unchecked, whatever value it carries."""
     tables = (
         SourceTableDecl(name="r", kind="courier", where={"prop__name": "nobody"}),
     )
-    assert _notice_messages(_spanning_emit(tmp_path), _config(tables)) == []
+    plan = _open_plan(_spanning_emit(tmp_path), _config(tables))
+    assert _state(plan, "r").where
 
 
-def test_where_partly_outside_list_weaker_wording_per_outside_element(
+def test_where_partly_outside_list_refused_at_first_outside_element(
     tmp_path: Path,
 ) -> None:
-    """Claim 31: a partly-outside `origin` list draws the weaker wording
-    once per outside element, config order; inside elements draw nothing."""
+    """Claims 5, 8: a partly-outside `origin` list is refused at its first
+    outside element, config order; inside elements never refuse."""
     tables = (
         SourceTableDecl(
             name="c",
@@ -887,40 +916,41 @@ def test_where_partly_outside_list_weaker_wording_per_outside_element(
             where={"origin": ["elsewhere", "listed", "nowhere"]},
         ),
     )
-    assert _notice_messages(_spanning_emit(tmp_path), _config(tables)) == [
-        f"table 'c': where value '{element}' for 'origin' is outside the declared"
-        " domain; it contributes no rows"
-        for element in ("elsewhere", "nowhere")
-    ]
+    message = _outside_domain_message(_spanning_emit(tmp_path), _config(tables))
+    assert "'elsewhere' is not" in message
+    assert "'nowhere'" not in message
 
 
-def test_where_declared_value_no_row_holds_no_notice(tmp_path: Path) -> None:
-    """Claim 31: a declared value no row holds draws nothing — the check
-    reads the registries, never rows (`engine__pairing` has zero rows; its
+def test_where_declared_value_no_row_holds_accepted(tmp_path: Path) -> None:
+    """Claim 5: a declared value no row holds is legal — the check reads
+    the registries, never rows (`engine__pairing` has zero rows; its
     `origin` domain is `engine`)."""
     tables = (
         SourceTableDecl(name="p", kind="engine__pairing", where={"origin": "engine"}),
     )
-    assert _notice_messages(_spanning_emit(tmp_path), _config(tables)) == []
+    plan = _open_plan(_spanning_emit(tmp_path), _config(tables))
+    assert _state(plan, "p").where
 
 
-def test_where_domain_notice_changes_no_output(tmp_path: Path) -> None:
-    """Claim 31: a domain notice changes neither output nor outcome — the
-    export of `origin: [listed, elsewhere]` notices, raises nothing, and
-    renders exactly the rows of `origin: listed`."""
+def test_where_outside_domain_refuses_before_output(tmp_path: Path) -> None:
+    """Claim 5: an outside element refuses the export at plan time,
+    before any query runs — `origin: [listed, elsewhere]` raises, while
+    `origin: listed` renders its rows."""
     emit_dir = _spanning_emit(tmp_path)
-    sink = RecordingNoticeSink()
-    noticed = _export_rows(
-        emit_dir,
-        _config(
-            (
-                SourceTableDecl(
-                    name="c", kind="customer", where={"origin": ["listed", "elsewhere"]}
-                ),
-            )
-        ),
-        sink,
-    )
+    with pytest.raises(PredicateValueOutsideDomain, match="'elsewhere'"):
+        _export_rows(
+            emit_dir,
+            _config(
+                (
+                    SourceTableDecl(
+                        name="c",
+                        kind="customer",
+                        where={"origin": ["listed", "elsewhere"]},
+                    ),
+                )
+            ),
+            discard_notice_sink,
+        )
     clean = _export_rows(
         emit_dir,
         _config(
@@ -928,6 +958,4 @@ def test_where_domain_notice_changes_no_output(tmp_path: Path) -> None:
         ),
         discard_notice_sink,
     )
-    assert [n.code for n in sink.notices].count(PREDICATE_VALUE_OUTSIDE_DOMAIN) == 1
-    assert noticed["c"]
-    assert noticed == clean
+    assert clean["c"]
