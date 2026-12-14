@@ -297,16 +297,15 @@ def test_duplicated_membership_row_adds_no_via_membership_row(
     )
 
 
-def test_rejoin_fan_out_unchanged(exports: dict[str, tuple[Path, Path]]) -> None:
+def test_rejoin_is_one_row_per_member(exports: dict[str, tuple[Path, Path]]) -> None:
     """The clean rejoin variant: r01 holds o01 at join_index 1 and again at 2,
-    so its `via: membership` FK fans out to three rows, as today.
+    so its `via: membership` FK fans out to one row per member: o01 once.
 
-    Mutant: the membership edge collapsed per (owner, member) (SELECT DISTINCT
-    in reference_resolution.build_membership_edge_sql)."""
+    Mutant: no collapse per (owner, member) in
+    reference_resolution.build_membership_edge_sql (o01 twice)."""
     rows = _rows(exports["rejoin"][1], "fact_courier_hold")
 
     assert sorted((row["courier_id"], row["order_id"]) for row in rows) == [
-        ("r01", "o01"),
         ("r01", "o01"),
         ("r01", "o02"),
         ("r02", ""),

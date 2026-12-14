@@ -1051,11 +1051,11 @@ def membership_edge_order_keys(table_decl: "TableDecl") -> list[str]:
 
     A via:membership FK without `as_of` on a records grain LEFT JOINs the
     membership edge (`build_membership_fk_expr_on_records`), one row per
-    `(owner, join_index)`, so an owner holding several rows fans the grain
-    row out. Ordering by each edge's `join_index`, in column order, reads
-    the fan-out in the membership's join order and makes the grain order
-    total: within one `(record_id, row_ordinal)` every combination of edge
-    rows is distinct on these keys.
+    `(owner, member)` carrying the member's first `join_index`, so an owner
+    holding several members fans the grain row out. Ordering by each edge's
+    `join_index`, in column order, reads the fan-out in first-join order
+    and makes the grain order total: within one `(record_id, row_ordinal)`
+    every combination of edge rows is distinct on these keys.
 
     Args:
         table_decl: The records-grain output table declaration.

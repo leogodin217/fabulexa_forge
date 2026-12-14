@@ -158,7 +158,7 @@ dimensional:
 """
 """A dimensional shape over the grains and edge the `init` proposal leaves
 out: three history-point facts, a membership-grain fact, and a records-grain
-`via: membership` FK over courier holders (the rejoin's fan-out). It renders
+`via: membership` FK over courier holders (one row per member). It renders
 no timestamp, so it also drips under the sim-time regime."""
 
 _FAN_OUT_TABLE = "fact_courier_holder"
@@ -530,9 +530,10 @@ def courier_holder_rows(emit: Path, work: Path) -> list[dict[str, str]]:
         return [row for row in csv.DictReader(f) if row["courier_id"] == "r01"]
 
 
-def test_rejoin_fans_the_membership_fk_out_by_one(tmp_path: Path) -> None:
-    """The rejoin's `via: membership` FK fans r01's fact row out by one: o01
-    appears once per holder row, as on a conformant emit today."""
+def test_rejoin_keeps_one_membership_fk_row_per_member(tmp_path: Path) -> None:
+    """The rejoin's `via: membership` FK yields one fact row per (owner,
+    member): r01 holding o01 twice still names o01 once, so the rejoin adds
+    no row over the spanning fixture."""
     spanning = courier_holder_rows(
         write_input("spanning", tmp_path / "a"), tmp_path / "a"
     )
@@ -540,5 +541,5 @@ def test_rejoin_fans_the_membership_fk_out_by_one(tmp_path: Path) -> None:
         write_input("spanning-rejoin", tmp_path / "b"), tmp_path / "b"
     )
 
-    assert len(rejoin) == len(spanning) + 1
-    assert [row["order_id"] for row in rejoin].count("o01") == 2
+    assert len(rejoin) == len(spanning)
+    assert [row["order_id"] for row in rejoin].count("o01") == 1

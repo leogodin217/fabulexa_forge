@@ -2,7 +2,7 @@ sprint: predicates-and-fan-out
 parent_branch: predicates-and-fan-out-work
 baseline_sha: 8710fe698fa5bae7fc65c133166c9a7acf1398fe
 started: 2026-12-14
-current_phase: 4
+current_phase: 5
 capabilities:
   - config: [PredicateValue null and not_in forms, bare-null refusal, dimensional where on every grain, filter/value retired]
   - rendering-authority: [IS NULL, list with null, the exact complement]
@@ -114,7 +114,7 @@ phases:
           - "tests/exporters/dimensional/test_membership_grain_where.py"
           - "tests/exporters/test_role_split.py"
   4:
-    status: pending
+    status: complete
     name: "The membership edge one row per (owner, member)"
     demo: "docs/sprints/predicates-and-fan-out/demos/phase_4_membership_fanout.py"
   5:
