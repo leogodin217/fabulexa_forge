@@ -7,8 +7,8 @@ status: draft
 One selection grammar for every export mode. A declared output unit (a source table, a
 source events source, a stream, a dimensional table) selects its rows with one `where`
 mapping and, on a unit over records, one `state` mapping that names a lifecycle and the
-states it admits. Every predicate value takes one grammar: a value, a list of values,
-`null`, or the complement `{not_in: …}`. Every value an emit declares a domain for is
+states it admits. Every predicate value takes one grammar: a value, a list of values
+that may name `null` (`[null]` selects NULL), or the complement `{not_in: …}`. Every value an emit declares a domain for is
 checked against that declaration, and a value outside it is refused in every mode. On
 top of that grammar the design adds two things the format-15 port removed: several
 output tables (or topics) cut from one record type by lifecycle state, in source,
@@ -219,15 +219,18 @@ streams:
 - **Playback.** Tier 1 (atom selections) is unchanged. Tier 2 (shaped `window` / `state`)
   and stream playback bind a config and inherit the grammar with no seam-side handling.
 - **Published examples.** Every dimensional config's `filter:` / `value:` becomes `where:`.
-  nhs's nine journey facts become one `fact_pathway_state`. Tables (facts and dimensions)
-  with a `via: membership` foreign key lose their duplicated rows where an owner held one
-  member twice.
-- **The export manifest's config echo.** Every mode's manifest carries the validated
-  config as `config` (a full dump of the config models, `null` fields included). The model
-  changes show there on every export, whatever the config uses: a dimensional table's
-  `source` loses its `filter` and `value` keys and gains `state` and `lifecycles`; every
-  source `tables` and `events.sources` entry and every kind stream gains `state`; a
-  predicate value written `{not_in: …}` dumps as that mapping. Nothing else in a manifest
+  nhs's nine journey facts become one `fact_pathway_state`. The fan-out fix moves no
+  published row: no published records-grain edge reads an owner holding one member twice
+  (§ 9 counted zero).
+- **The export manifest's config echo.** The manifest of a dimensional, source or base
+  export (one-shot or windowed) carries the validated config as `config` (a full dump of
+  the config models, `null` fields included); a stream writes no manifest. The model
+  changes show there on every dimensional and source export, whatever the config uses: a
+  dimensional table's `source` loses its `filter` and `value` keys and gains `state` and
+  `lifecycles`; every source `tables` and `events.sources` entry gains `state` (junction
+  and membership entries too: one model serves both forms, and a membership form refuses a
+  set `state`); a predicate value written `{not_in: …}` dumps as that mapping. A base
+  export's echo does not move (its config carries no unit). Nothing else in a manifest
   changes for a config that uses no new form.
 
 ---
@@ -261,9 +264,9 @@ streams:
 - **Clean output with no named cause.** A config that uses none of the new forms, no
   `via: membership` edge over a repeated member, and no renamed field exports byte-identical
   data tables, event logs, streams, readmes and dictionaries. The renames change config
-  text, not data. The one named cause that touches every export is the manifest's `config`
-  echo (§ Affected Subsystems): the compare expects exactly those keys to move, in every
-  manifest, and nothing else.
+  text, not data. The one named cause that touches every dimensional and source export is
+  the manifest's `config` echo (§ Affected Subsystems): the compare expects exactly those
+  keys to move, in every dimensional and source manifest, and nothing else.
 
 ---
 ## Semantics
@@ -306,7 +309,9 @@ entry, each `state` entry, `fk.where`, `derived.elapsed.other_where`.
   the domain read the history property's own declaration (its records column's type,
   `enum_domains`, `min` / `max`), and the condition still renders against `history.value`
   as `VARCHAR` (the contract's type for it), exactly as `value:` renders today — so a
-  `where: {value: …}` exports the bytes `value:` did. A journey grain's `run` casts as
+  `where: {value: …}` exports the bytes `value:` did. On `history_interval` it renders
+  against the interval's value, which the versioned-intervals derivation carries as the
+  same `VARCHAR` text, before the mode's cast. A journey grain's `run` casts as
   `BIGINT`; its `lifecycle` and `state` as `VARCHAR`.
 - **Rendering stays form-determined.** The rendered condition depends on the value's form
   (scalar, `null`, list, `not_in`), never on a list's length or on the column. One function
@@ -402,8 +407,9 @@ and its unit is simply empty — one config serves a family of emits.
   collection's role names: a composite ask (§ Findings), not a forge rule. When the
   contract carries it, the domain table gains the row and nothing else changes.
 - **NULL is never out of domain.** `null` is checked by no domain, for every column. The
-  sidecar's `nullable: false` is DuckDB column nullability, and `required` promises a value
-  at creation, not forever; neither is a value domain. A `[null]` over a column declared
+  sidecar's `nullable: false` is DuckDB column nullability (the producer writes none
+  today; the contract defaults it to `true`), and `required` promises a value at creation,
+  not forever; neither is a value domain. A `[null]` over a column declared
   `nullable: false` selects no row on a conformant emit, but on a corrupted bundle it is
   exactly the predicate that finds injected NULLs (`null_cells`), and the value check reads
   the same declarations on every bundle.
@@ -513,15 +519,24 @@ the source log's `event`:
   `state` (§ 2, § 3); a membership row's element values never change, so their `join` /
   `leave` events need no enter or exit.
 
-**The events-source disjointness gate** (two source events sources auditing one kind must
-not both audit one record at one instant) gains one establishing shape. Two records sources
-of one kind are disjoint when they share a `where` column whose typed value sets are
-disjoint (unchanged), **or** share a `state` lifecycle whose admitted state sets are
-disjoint. Each `state` value expands to the subset of L's states and NULL it admits, plus
-one more element, "a value outside L's states", which every `not_in` admits and no
-positive form does (§ 1). So two `not_in` values on one lifecycle are never disjoint (on a
-corrupted bundle both would audit the defective record), a value and its own complement
-always are, and the comparison is exact on every bundle. Two such sources may
+**The events-source disjointness gate** (two source events sources auditing one item space
+must not both audit one item at one instant) gains one establishing shape, and one rule
+now decides every entry. Two sources are disjoint when they share a `where` column, **or**
+(records sources) a `state` lifecycle, whose two entries are disjoint. An entry reads as
+its typed elements (each non-null element cast to the column's type, a lifecycle's states
+as `VARCHAR`; `null` a member when listed) and whether it is a `not_in`:
+
+| Entry A | Entry B | Disjoint exactly when |
+|---|---|---|
+| positive | positive | their elements share none (NULL included: `[a, null]` and `[b, null]` overlap) |
+| positive | `{not_in: Y}` | every element of A is an element of Y |
+| `{not_in: X}` | `{not_in: Y}` | never |
+
+The rule reads the forms alone, so it is exact on every column, open domain or closed, and
+on every bundle: two `not_in`s both admit every value outside both lists (on a closed
+domain, a value a defect put outside it), and a value and its own complement are always
+disjoint. On scalars and lists without `null`, the only forms today, it is today's
+typed-set comparison, so no published config's verdict changes. Two such sources may
 both audit one record over its life, never at one instant: a move is a `destroy` in one
 and a `create` in the other at the same instant, the two writes a real application makes.
 
@@ -571,7 +586,7 @@ config's lifecycle names):
 | `fork_path` | VARCHAR | the sole branch | yes | — |
 | `record_id` | VARCHAR | the record | yes | — |
 | `lifecycle` | VARCHAR | the lifecycle's name (the property `state__<L>` names it) | yes | the grain's `lifecycles`, in registry order, each glossed with `lifecycles[L].description` |
-| `state` | VARCHAR | the state held over the interval | yes | the listed lifecycles' states, each name once, in (registry order of lifecycle, declared order of state) first-occurrence order; a name's gloss is its description when every listed lifecycle declaring that name gives the same one, else none |
+| `state` | VARCHAR | the state held over the interval | yes | the listed lifecycles' states, each name once, in (registry order of lifecycle, declared order of state) first-occurrence order; a name's gloss is its description (the reader's `enum_options` for `state__<L>`) when every listed lifecycle declaring that name gives the same one, else none |
 | `run` | BIGINT | the lifecycle's run over the interval (`run__<L>` cast from `history`'s VARCHAR) | yes | — |
 | `sim_time` | BIGINT | interval start | yes | — |
 | `lead_sim_time` | BIGINT | interval end; NULL on a series' last interval | no: it moves with the horizon, as `history_interval`'s does | — |
@@ -790,7 +805,7 @@ policy's 50%:
 | Change | Published exports it touches | Expected effect |
 |---|---|---|
 | Domain and castability checks | every config, at load | reads the sidecar only; none |
-| Membership edge collapse (§ 9) | the dimensional exports of nhs, retail, ride-sharing, saas-billing, security-logs | one aggregation over the passing membership rows each edge already scans; small |
+| Membership edge collapse (§ 9) | the dimensional exports of retail, ride-sharing, saas-billing, security-logs (nhs's edges are all on a membership grain and never build it) | one aggregation over the passing membership rows each edge already scans; the probe measured at most +8% peak and +5% wall on the table (security-logs) |
 | Journey grain | nhs dimensional | nine interval queries become one union of nine arms (0.27 s, 0.41 GiB in the spike) |
 | `state` selection, enter/exit, stream seek | none published (no published config uses `state`) | measured on a new security-logs split stream against the 4 GiB rule only |
 
@@ -806,10 +821,12 @@ S4 designs the corrupter's selector. It can take, unchanged:
   `Target.where` values, which makes "one outage across nine journey properties"
   `where: {kind: patient, property: [state__ed_attendance, …]}`;
 - the rendering authority, wherever the corrupter compiles a predicate to SQL;
-- `check_predicate_value` with its refusal text, given a `DeclaredDomain` per key;
-- `admitted_values`, which expands a value over a finite domain into the exact set it
-  admits — the step that turns a list or a `not_in` into concrete targets before
-  `defects.json` names them.
+- `check_predicate_value` with its refusal text, given a `DeclaredDomain` per key, and
+  the `TypedPredicate` it returns.
+
+Turning a list or a `not_in` into concrete targets before `defects.json` names them (the
+complement taken within a closed domain's values and NULL) is S4's own step; this design
+has no caller for such an expansion (Decision 22).
 
 What S4 must decide itself: the domain of each of its own keys (a `Target.where` key such
 as `kind` or `property` is a target coordinate whose domain is a registry list — the kinds,
@@ -929,10 +946,10 @@ spelling; no alias is kept.
 | Dimensional configs using `value:` on `history_point` | Rewritten `where: {value: …}` (mechanical; output unchanged) |
 | A dimensional `filter` / `where` key `prop__state__<L>` | Rewritten `state: {L: …}`; no published config has one |
 | A config whose predicate value is outside its domain | Refused at load where it shipped an empty unit and a notice |
-| Dimensional facts with a `via: membership` FK over an owner holding one member twice | Same config; fewer rows (§ 9) |
+| Dimensional facts with a `via: membership` FK over an owner holding one member twice | Same config; fewer rows (§ 9); no published config has one |
 | nhs `dimensional.yaml` | Nine journey facts replaced by one `fact_pathway_state` |
 | `init` output (dimensional) | One `fact_<T>_journey` per lifecycle-bearing type instead of one fact per lifecycle |
-| Every export's manifest | The `config` echo's keys move (§ Affected Subsystems); data, readmes and dictionaries do not |
+| Every dimensional and source export's manifest | The `config` echo's keys move (§ Affected Subsystems); data, readmes and dictionaries do not |
 
 ---
 
@@ -999,8 +1016,9 @@ class SourceDecl(StrictBaseModel):
 ```
 
 `SourceTableDecl`, `SourceEventSourceDecl` and `KindStream` gain
-`state: StateSelection | None = None`; `MembershipStream` and the membership forms of the
-source declarations do not. `FkClause.via` becomes
+`state: StateSelection | None = None`; `MembershipStream` does not. The source models serve
+both forms (`kind` or `membership`), so their membership form refuses a set `state` by
+validator. `FkClause.via` becomes
 `Literal["reference", "membership", "value"]`; `via: value` forbids `where`,
 `member_field`, `property`, `as_of` and `member_path`.
 
@@ -1090,9 +1108,38 @@ def lifecycle_state_domain(sidecar: "Sidecar", kind: str, lifecycle: str) -> Dec
     """
 
 
+@dataclass(frozen=True)
+class TypedPredicate:
+    """A checked predicate value as the disjointness gate reads it: its form only."""
+
+    elements: frozenset[object]
+    """The typed non-null elements of the positive value (of a `not_in`'s
+    inner value), plus `None` when it lists `null`."""
+    complement: bool
+    """True for a `not_in`: the entry admits every value not in `elements`,
+    a value outside any declared domain included."""
+
+
+def predicates_disjoint(a: TypedPredicate, b: TypedPredicate) -> bool:
+    """Whether no row satisfies both entries, on any bundle (design § 6).
+
+    Two positives: their elements share none. A positive and a `not_in`:
+    every element of the positive is in the `not_in`'s. Two `not_in`s:
+    never. Reads the forms alone, so it is exact for open and closed
+    domains alike; `state` entries and `where` entries take this one rule.
+
+    Args:
+        a: One entry, from `check_predicate_value`.
+        b: The other entry, on the same column or lifecycle.
+
+    Returns:
+        True iff the entries select disjoint rows.
+    """
+
+
 def check_predicate_value(
     value: "PredicateValue", domain: DeclaredDomain | None, sql_type: str, location: str
-) -> tuple[object, ...]:
+) -> TypedPredicate:
     """Cast every element and check it against the declared domain.
 
     The one value check of every mode. Elements inside `not_in` are checked
@@ -1101,12 +1148,12 @@ def check_predicate_value(
     Args:
         value: The config value.
         domain: The column's declared domain, or None.
-        sql_type: The column's sidecar-declared type.
+        sql_type: The column's sidecar-declared type (`VARCHAR` for a
+            lifecycle's states).
         location: The config path the refusal names, as the author wrote it.
 
     Returns:
-        The typed values of the non-null elements, in config order (the
-        disjointness gate's comparison set).
+        The value's typed form, the disjointness gate's input.
 
     Raises:
         PredicateValueUncastable: an element does not cast to `sql_type`.
@@ -1116,38 +1163,10 @@ def check_predicate_value(
         PredicateSelectsNothing: `value` is a `not_in` whose inner value covers
             every value of a closed `domain` and `null`.
     """
-
-
-@dataclass(frozen=True)
-class AdmittedValues:
-    """What a checked value admits over a closed domain, exactly."""
-
-    values: frozenset[str | None]
-    """The admitted declared values, `None` standing for NULL (for a
-    lifecycle: never started)."""
-    outside_domain: bool
-    """Whether a value outside the domain (only a corrupted bundle holds one)
-    is admitted: True exactly for a `not_in`."""
-
-
-def admitted_values(value: "PredicateValue", domain: DeclaredDomain) -> AdmittedValues:
-    """Expand a checked value over a closed domain into the set it admits.
-
-    The disjointness gate's comparison for `state` entries (two values are
-    disjoint iff their `values` are disjoint and not both `outside_domain`),
-    and the expansion S4 can reuse to turn a value into concrete targets.
-    Rows are never selected through this set: every render compiles the
-    value itself through the rendering authority.
-
-    Args:
-        value: A value `check_predicate_value` accepted.
-        domain: A domain with a closed `values` list.
-
-    Returns:
-        The admitted set; a `not_in` is complemented within the domain's
-        values and NULL, with `outside_domain` True.
-    """
 ```
+
+Rows are never selected through a `TypedPredicate`: every render compiles the config value
+itself through the rendering authority.
 
 ### Derivations
 
@@ -1349,7 +1368,7 @@ Plan time (against the sidecar), every mode:
 | `MembershipOwnerWhereNotConstant` | Dimensional membership grain: an owner-side key that is not creation-constant |
 | `FkValueNotReference` | `via: value` on a non-history grain or over a property that is not a reference |
 | `JourneyLifecycleUnknown` | A journey `lifecycles` entry is not in `types[kind].lifecycles`, or `kind` is not a type |
-| `SourceEventSourceOverlap` (extended) | Two records events sources of one kind are disjoint through neither a common `where` column nor a common `state` lifecycle (§ 6) |
+| `SourceEventSourceOverlap` (extended) | Two events sources of one item space are disjoint through neither a common `where` column nor (records sources) a common `state` lifecycle, by the form rule of § 6 |
 | Existing per-mode key errors | Unchanged names; they now also cover element-column keys on membership units and structural membership columns |
 
 ---
@@ -1528,15 +1547,23 @@ Decisions 21–28 were taken in review round 1.
     one more column in `fact_pathway_state` than format 12 had. *Would change:* a rendered
     timestamp guaranteed injective (a rendering with full precision in UTC).
 
-22. **A `state` selection compiles through the rendering authority; the finite expansion
-    serves only the disjointness gate.** Options: the derivations take the finite set of
-    admitted states (the designer's contract); they take the value and compile it like
-    every other predicate. The finite set is a second renderer of a config predicate,
-    against Claim 2, and it breaks the exact complement on a corrupted bundle: a state that
-    `mutate_cells` put outside L's states would be selected by neither X nor `{not_in: X}`,
-    so the defect vanishes from every split instead of showing in one. The expansion keeps
-    one job, deciding disjointness, and carries an "outside the domain" element so that job
-    stays exact on every bundle. *Would change:* nothing in sight.
+22. **A `state` selection compiles through the rendering authority; the disjointness gate
+    reads every entry's form, and nothing expands a value over a domain.** Options for
+    selecting rows: the derivations take the finite set of admitted states (the designer's
+    contract); they take the value and compile it like every other predicate. The finite
+    set is a second renderer of a config predicate, against Claim 2, and it breaks the
+    exact complement on a corrupted bundle: a state that `mutate_cells` put outside L's
+    states would be selected by neither X nor `{not_in: X}`, so the defect vanishes from
+    every split instead of showing in one. For the gate, round 1 kept a finite expansion of
+    each `state` value over L's states plus an "outside the domain" element. *DISAGREEMENT
+    (review round 2) with that part of round 1's decision.* The new forms reach `where`
+    too, where most domains are open and no expansion exists, so the gate needs a rule that
+    reads the forms (§ 6) whatever `state` does; that rule gives the expansion's answer on
+    a closed domain as well (a positive and a `not_in` are disjoint exactly when the
+    positive's elements lie inside the `not_in`'s), so the expansion would decide the same
+    question a second way and have no other caller in this design (Principle 8). *Would
+    change:* a predicate form whose disjointness depends on the domain, such as a numeric
+    range read against `min` / `max`.
 
 23. **The journey grain's `lifecycle` and `state` columns declare their values.** The
     `lifecycle` column lists the grain's lifecycles with their registry descriptions (what
@@ -1595,8 +1622,8 @@ literal asks, though within the brief's "one grammar every mode reads"):
 
 Nothing in this design removes an ability: `prop__state__<L>` as a dimensional key moves to
 `state` with the same reading; the nine journey tables become one table holding the same
-intervals plus the run; the run-0 spans stay reachable through `history_interval`; a bare
-`null` becomes `[null]` with the same meaning.
+intervals plus the run; the run-0 spans stay reachable through `history_interval`. (No
+mode accepts a `null` predicate today, so refusing a bare `null` removes nothing.)
 
 ---
 
@@ -1618,7 +1645,7 @@ end and over ties, is the sprints' fixture tests (§ Proposed sprint cut).
 
 | Run | Selections | Moves | Mismatches (moves − as-of, as-of − moves) |
 |---|---|---|---|
-| Synthetic emit from `write_emit` (5 records: a deactivating terminal, a late start, a re-entry, a run restart, a never-started record) | `[waiting, treating]`, `treating`, `{not_in: [waiting]}`, `{not_in: [waiting, null]}`, `null`, `[discharged, left]`; every instant | 3–11 | 0, 0 in all six |
+| Synthetic emit from `write_emit` (5 records: a deactivating terminal, a late start, a re-entry, a run restart, a never-started record) | `[waiting, treating]`, `treating`, `{not_in: [waiting]}`, `{not_in: [waiting, null]}`, `null` (written `[null]` since Decision 8), `[discharged, left]`; every instant | 3–11 | 0, 0 in all six |
 | Same, mutant: no exit at deactivation | `[discharged, left]` | 3 | 4, 0 (killed) |
 | Same, mutant: no previous-flag (every selected change an enter) | `[waiting, treating]` | 10 | 11, 0 (killed) |
 | nhs, patient · ed_attendance | the four in-ED states | 17,256 (8,629 / 8,627) in 0.06 s | 0, 0 at 25 sampled instants |
@@ -1695,16 +1722,16 @@ bug).** About 3 h.
 | Phase | Scope | Claims | Estimate |
 |---|---|---|---|
 | 1 | `PredicateValue` forms (list with `null`, `not_in`), the bare-`null` refusal, the rendering authority, parse rules | 2, 3, 4 | 30 min |
-| 2 | Shared value checks: domain refusal (enum, min/max, origin, `ref_kind__`, `member__<f>__kind`, `elem__lifecycle`), castability in every mode, close-match messages; notice retired. First step: every published config's predicate values checked against their emits' domains (a value outside is a defect in that config, fixed here) | 5, 6, 7, 8, 9 | 40 min |
+| 2 | Shared value checks: domain refusal (enum, min/max, origin, `ref_kind__`, `member__<f>__kind`, `elem__lifecycle`), castability in every mode, close-match messages; notice retired; `TypedPredicate` and the gate's form rule over `where` entries. First step: every published config's predicate values checked against their emits' domains (a value outside is a defect in that config, fixed here) | 5, 6, 7, 8, 9, 36 | 45 min |
 | 3 | Keys: element and member columns on source and streaming membership units; owner-constant keys on the dimensional membership grain; `prop__state__<L>` refused | 10, 12 | 35 min |
 | 4 | Dimensional `filter` / `value` → `where`, `where: {value}` on `history_interval`; published configs, recipes, the export-config skill | 31, 32 | 25 min |
 | 5 | Membership edge one row per (owner, member), the shipped two-rows test inverted; `as_of` at-most-one pin test | 26 | 25 min |
 | 6 | Cleanup | — | 30 min |
 
 Sprint-end heavy runs (the nightly has not yet run green once): the published-world
-compare, checking Claims 1 and 35: each § 9 candidate table loses exactly the probe's
-count and nothing else in it moves; every dimensional manifest's `config` echo loses the
-`filter` and `value` keys; a published config Phase 2 corrects (a value outside its
+compare, checking Claims 1 and 35: every § 9 table is byte-identical (the probe counted
+zero rows to remove); every dimensional manifest's `config` echo loses the `filter` and
+`value` keys and no source or base manifest moves; a published config Phase 2 corrects (a value outside its
 domain) moves only the unit it names, by the number the phase note predicts; every other
 byte of every published export is unchanged. Wall
 time and peak of each published dimensional export (THP recorded) against the timing log's
@@ -1714,7 +1741,7 @@ median (Claim 28).
 
 | Phase | Scope | Claims | Estimate |
 |---|---|---|---|
-| 1 | `state` grammar, `StateLifecycleUnknown`, `admitted_values`, `PredicateSelectsNothing` | 9, 11 | 25 min |
+| 1 | `state` grammar, `StateLifecycleUnknown`, `PredicateSelectsNothing` over a lifecycle's states | 9, 11 | 20 min |
 | 2 | Table renders: source state tables, dimensional records grain, horizon reads, windowing reading, FK closure, the absent-column rule | 13, 14, 15, 34 | 35 min |
 | 3 | The state-selection derivation and the selection-aware fold (enter, exit, sub-event order, ties, `r`, out-of-domain states) | 16, 21, 29, 30 | 50 min |
 | 4 | Kind streams and stream playback's seek; materialization equals the table at every T | 17, 19 | 35 min |
@@ -1725,8 +1752,9 @@ median (Claim 28).
 
 Sprint-end heavy runs: the published-world compare, checking Claim 1 and the named moves —
 nhs's nine journey facts become `fact_pathway_state` (187,301 rows) with its readme and
-dictionary entries; every manifest's `config` echo gains `state` (source tables, events
-sources, kind streams) and `lifecycles` / `state` (dimensional `source`); nothing else in
+dictionary entries; every source manifest's `config` echo gains `state` (every `tables`
+and `events.sources` entry) and every dimensional one `lifecycles` / `state` (each
+table's `source`); streams write no manifest; nothing else in
 any world moves, since no other published config uses `state`. Real-emit runs under
 `gate --exclusive`, each after the same command on a synthetic emit: the nhs dimensional
 export (peak under 4 GiB, wall and peak against the timing log's median; Claims 23, 28)
@@ -1834,10 +1862,10 @@ config, fixed in the sprint).
     window and under every entry point (prefix stability).
 19. Stream playback's `seek(T)` snapshot holds exactly the records selected at T, and
     snapshot plus later events equals the unseeked stream.
-20. Two records events sources of one kind whose `state` entries on a common lifecycle admit
-    disjoint state sets, not both through `not_in`, pass the disjointness gate; sources
-    whose admitted sets intersect, or whose entries are both `not_in`, and that share no
-    disjoint `where` column are refused.
+20. Two records events sources of one kind whose `state` entries on a common lifecycle are
+    disjoint by § 6's form rule pass the disjointness gate; sources whose entries on every
+    common lifecycle overlap by it (two `not_in`s included), and that share no disjoint
+    `where` column, are refused.
 21. A tape's-end `r` event on a state-split stream renders as `r`, `c`, `d` or nothing by the
     selection before and after it.
 22. The journey grain yields one row per (record, lifecycle, constant (state, run)) interval
@@ -1852,7 +1880,8 @@ config, fixed in the sprint).
     all its lifecycles, keyed on `entered_sim_time`, gate-clean unedited.
 26. A dimensional `via: membership` foreign key yields one row per grain row when the
     owner's passing rows name one member, and one per distinct member otherwise, ordered by
-    each member's first `join_index`, on facts and dimensions alike.
+    each member's first `join_index`, on facts and dimensions alike; a grain row with
+    several edges yields ∏ m_e rows where it yielded ∏ k_e (§ 9).
 27. A `via: value` foreign key on a `history_interval` over a reference resolves each
     interval's value to the destination dimension's elected key, closed over its population;
     a NULL value gives a NULL key; an any-kind value lands only on its own kind.
@@ -1875,5 +1904,10 @@ config, fixed in the sprint).
 34. On a marked bundle whose `prop__state__<L>` was dropped, a unit with a `state` entry on
     L has no row and the `column-absent-from-corrupted-bundle` notice names it, in every
     mode.
-35. The fan-out fix moves rows only in § 9's candidate tables, each by exactly the count
-    probe's predicted number of rows.
+35. The fan-out fix moves no row of any published export or recipe: every § 9 table is
+    byte-identical, as the count probe predicted (zero rows to remove).
+36. Two events sources of one item space whose entries on a common `where` column are
+    disjoint by § 6's form rule pass the gate, and overlapping ones are refused:
+    `[a, null]` with `[b, null]` and `{not_in: [a]}` with `[b]` overlap; `[a]` with
+    `{not_in: [a, null]}` is disjoint; two `not_in`s never are. On scalars and lists
+    without `null` the gate's verdict is today's.
