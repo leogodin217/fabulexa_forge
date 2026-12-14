@@ -1,67 +1,68 @@
-# Sprint Review: predicates-and-fan-out
+# Sprint Review: predicates-and-fan-out (re-review after fix cycle b45f21e)
 
 **Date:** 2026-12-14
 **Reviewer:** Claude (fresh eyes, tier-2 context loaded)
-**Diff:** `git diff ade16a9..HEAD` (88 files, commits 3c23bfd, 74ef222, 0e64d73, 208831f, f899922)
+**Diff:** `git diff ade16a9..HEAD` (94 files); fix cycle = commit b45f21e
 
 ## Summary
 
 | Gate | Severity | Findings | Notes |
 |---|---|---|---|
-| 1. Dead code | observations | 1 | No TODO/Future/pass scaffolding; every sprint-added public symbol has a production caller; one single-use 2-element constant |
-| 2. Consistency / DRY | observations | 3 | Redundant `col_types` + table args; load-time check re-run at render; mirrored source/stream membership-key gate (error classes differ by design) |
-| 3. Test names | clean | 0 | Spot-checked determinism, selects-nothing, owner-tracked, fanout and digest tests: bodies match names |
-| 4. Test value | observations | 1 | Suites parametrized; three near-identical absent-column refusal tests in `tests/reader/test_relations_predicate_types.py`; no weak assertions in new tests |
-| 5. Coverage | observations | 1 | 7349 passed; no new src file; all changed src files 94-100%; sprint-added error/edge lines uncovered (listed) |
-| 6. Type-ignore density | clean | 0 | One `# type: ignore[...]` added across tests, under the heuristic |
-| 7. Spec <-> codebase | blockers | 4 | One bug: the fk destination population ignores a membership grain's owner `where` keys; new unlisted refusal; stale docs |
-| 8. Workspace | clean | 0 | `git status --porcelain` empty before and after pre-commit |
-| 9. Pre-commit | clean | 0 | `pre-commit run --all-files` exit 0 (ruff, ruff format, mypy strict, bundles check) |
-| 10. Demos | clean | 0 | All five demos exit 0 on both runs; outputs byte-identical (`cmp`) |
+| 1. Dead code | clean | 0 | No TODO/Future scaffolding; `_HISTORY_GRAINS` inlined; sprint-added public symbols all have production callers (`owner_selected_sql`: grains + populations) |
+| 2. Consistency / DRY | clean | 0 | Owner-key narrowing is now one helper with two callers; the load-time re-check observation is overruled (see Dispute) |
+| 3. Test names | clean | 0 | New/changed tests in b45f21e read against their bodies: honest |
+| 4. Test value | clean | 0 | New destination tests decide clean and marked bundles; relation-builder tests parametrized; no weak assertions |
+| 5. Coverage | observations | 1 | 7374 passed, total 94%; every changed src file 94-100%; one sprint-added guard line uncovered |
+| 6. Type-ignore density | clean | 0 | One `type: ignore[` added across tests |
+| 7. Spec <-> codebase | observations | 1 | Previous blocker closed; one spec-listing observation still open |
+| 8. Workspace | clean | 0 | `git status --porcelain` empty |
+| 9. Pre-commit | clean | 0 | `pre-commit run --all-files` exit 0 (all hooks Passed) |
+| 10. Demos | clean | 0 | Five demos exit 0 on both runs; outputs byte-identical (`cmp`) |
 
-Config boundary: PASS. Every added `or`, conditional default and `None` branch in src is absence detection on an optional author field (`where`, `fk.where`) or an internal value. `col_types.get(col, "VARCHAR")` (the planning candidate) is replaced by `ColumnNotFoundError`. No swallowed validation errors.
+Config boundary: PASS. `owner_selected_sql` and `_population_predicate` add no default: an absent key raises on an unmarked bundle and matches no row on a marked one (existing, sourced behaviour). No `or`/`.get` default on an author value in the fix cycle.
+
+## Previous findings
+
+- **Gate 7 blocker, populations.py membership branch ignores owner `where` keys: CLOSED.** `fk_destination_population_sql` now splits with `split_membership_where`, checks each side against its own table (`_population_predicate`), renders the membership side through `build_membership_relation_sql`, and narrows by owner key through `owner_selected_sql` (populations.py:190-227, 295-320), the same helper `grains._membership_query` calls (grains.py:603-606). `get_incoming_calls`: `owner_selected_sql` <- `_membership_query`, `fk_destination_population_sql`; `fk_destination_population_sql` <- `fk._narrow_to_population`, `fk._excluded_at_emit_end`, `windowing._fk_population_variance` (all take the fixed path). `tests/exporters/dimensional/test_membership_destination_owner_where.py` exports a real fixture end to end (CSV): clean bundle owner+element key (t1 only; k2, k3 NULL), owner key alone (t1, t3), marked bundle with present owner key (same as clean), marked bundle with absent owner key (dim empty, every fk NULL). Against the old code the first two raise `ExportError` (owner key looked up on the membership table) and the third gives an all-NULL fk, so :182/:226 decide the behaviour; the fourth pins the marked absent-key arm.
+- **Gate 7 obs, records grain + `property` refusal uncovered / unlisted: PARTLY CLOSED.** Covered by `tests/config/test_models.py:1145`. Still absent from the spec's Breaking Changes / Visible to authors (observation below).
+- **Gate 7 obs, stale `source.filter` wording, CAPABILITIES.md, `.test_durations`: DECIDED ELSEWHERE** (CAPABILITIES.md folds later; 10 stale `.test_durations` keys predate the sprint or belong to replaced tests). The two test-file wordings are fixed (`_recipe_fixture.py:34`, `test_versioned_intervals.py:474`).
+- **Gate 7 obs, spec file-table lists `tests/playback/_stream_config.py` unmodified: DECIDED ELSEWHERE** (will not fix; sprint dir deleted at acceptance).
+- **Gate 1 obs, `_HISTORY_GRAINS`: CLOSED** (inlined, models.py:970).
+- **Gate 2 obs, `col_types` + table in streaming `_resolve_stream_where`: CLOSED** (parameter dropped; source's `_resolve_where_selection` unchanged, mypy-clean and not flagged again).
+- **Gate 2 obs, load-time check re-run at render: DISPUTED-OVERRULED** (below).
+- **Gate 2 obs, mirrored source/stream key gate and single-use helpers `_outside_values_message`, `_cast_element`: CLOSED** (both helpers inlined in `selection_spine.py`; the mirrored gate is by design per the module docstring).
+- **Gate 4 obs, three absent-column refusal tests: CLOSED** (`test_relation_builders_refuse_absent_column`, 3 ids, asserts column and table in the message).
+- **Gate 5 obs, uncovered sprint-added lines: CLOSED** (`selection_spine.py` 100%; `validation.py` 823/902/1703-1704 covered; `models.py` records+property covered). Residual below.
+
+## Dispute: grains/populations re-check of owner `where` values
+
+Premise verified. `_compile_tables` iterates `_selected_table_decls(config, tables)` and runs `resolve_table` only for selected tables; `resolve_table`'s fk branch runs `check_fk_target_is_dim` and `check_fk_where_values` (the edge's own `fk.where`), never the destination's `source.where` rules (`check_membership_where_keys`, `check_source_where_values`). `_guard_fk_columns` and the fk population still compile the destination's `where`. `tables=S` is a live path (`playback/shaped.py:363,374,422,769`; `incremental/driver.py:260`) and `test_selection.py:569 test_dim_side_leg_guard_runs_when_fact_selected_dim_is_not` pins a fact compiling its fk without the dim selected. The destination's `where` is checked nowhere else on that path.
+
+Verdict: the re-check is the right place; extending the load-time check to unselected destinations would contradict the selection's projection invariance (an unselected table's refusals do not refuse the selection: `test_unselected_upsert_duplicate_key_does_not_refuse_sibling`). The re-check (`resolve_where_entry` -> `check_predicate_value`) is the value check at the point the destination's `where` is actually used. Previous observation withdrawn. Note only: the re-check covers value checks (castability, domain, selects-nothing), not the key-class gates (`is_where_key`, creation-constant), which an unselected destination skips; the same holds for the records-grain destination's slice_only check, so this is the existing selection posture and not a sprint defect.
 
 ## Findings
 
+### Gate 5: Coverage (7374 passed, 6 warnings, 5m08s; total 94%)
+
+No src file was added. Changed src files: `_sql.py` 99%, `config/models.py` 99%, `errors.py` 100%, `reference_resolution.py` 99%, `row_state_events.py` 100%, `versioned_intervals.py` 100%, `dimensional/engine.py` 99%, `fk.py` 99%, `grains.py` 100%, `populations.py` 100%, `scd.py` 100%, `validation.py` 97%, `windowing.py` 94%, `selection_spine.py` 100%, `source/events.py` 100%, `source/plan.py` 99%, `source/renders.py` 100%, `streaming/engine.py` 100%, `streaming/selection.py` 100%, `reader/relations.py` 100%. Other uncovered lines in these files predate the sprint (blame).
+
+- **[observation, small]** `src/fabulexa_forge/config/models.py:948`: `return data` for a non-dict input in `retired_fields_named` (sprint-added, Phase 1) is not exercised.
+
 ### Gate 7: Spec <-> codebase
 
-- **[blocker, small]** `src/fabulexa_forge/exporters/dimensional/populations.py:247-259`: `fk_destination_population_sql`'s membership branch passes the whole `source.where` to `_population_predicate` and `build_membership_relation_sql`. The sprint made a membership grain's `where` admit owner creation-constant keys (`check_membership_where_keys`, `grains._owner_selected_sql`), but this branch treats an owner key as a membership-table column. Reproduced by calling `fk_destination_population_sql` on a `role: dim` membership-grain table over the role-split fixture. `{"elem__role_name": "driver"}` renders. `{"prop__city": "X"}` raises `ExportError: output table 'dim_binding' (where): column 'prop__city' not found on 'membership__engine__trip__binding'`. On a marked bundle the owner key would be treated as absent and dropped, so the population is wrongly empty. The grain itself exports fine; the failure is any fk closure or windowing path (`fk.py:170`, `fk.py:417`, `windowing.py:266`) into such a dim. Fix: split with `split_membership_where` and narrow the population by the owner spine (as `grains._membership_query`), plus a test. The sprint's tests never combine an owner key with an fk destination (populations.py is 100% covered, but only through element keys).
-- **[observation, small]** `src/fabulexa_forge/config/models.py:970`: a records grain carrying `property` is now refused ("does not take 'property'"). This is in the spec's contract docstring but not in Breaking Changes or "Visible to authors", and the line is uncovered (no test). Add a test and list it.
-- **[observation, small]** `docs/CAPABILITIES.md:180,195,405` still describe `source.filter` / `source.value` and the `predicate-value-outside-domain` notice as live; `tests/recipes/_recipe_fixture.py:34` and `tests/derivations/test_versioned_intervals.py:474` still say `source.filter`; `.test_durations` still carries `dim-type1-filter-split` ids (xdist balance only). Architecture docs fold after sprint 3 per the spec; CAPABILITIES.md is not named there.
-- **[observation, small]** Spec Phase 2 file table lists `tests/playback/_stream_config.py` as modified; it is untouched (nothing needed it). Spec-time over-listing only. 7c: no new helper duplicates an existing one (`render_predicate_condition` stays the sole authority; the Phase 5 `predicate_conditions` replaces `records_filter_conditions` and the inline membership loop).
+- **[observation, small]** `src/fabulexa_forge/config/models.py:966-970`: a records grain carrying `property` is refused ("does not take 'property'"), tested now, but not listed in the spec's Breaking Changes or "Visible to authors". Spec-only; the sprint dir is deleted at acceptance, so add the line to the folded docs if the user wants it recorded.
 
-### Gate 1: Dead code
+## Gate notes (clean gates)
 
-- **[observation, small]** `src/fabulexa_forge/config/models.py:329`: `_HISTORY_GRAINS = frozenset({"history_point", "history_interval"})` has one reference (line 974). Inline it as a tuple.
-- Also `assert source.property is not None` at `validation.py:~786` mirrors an existing pattern (grains/populations); not flagged.
-
-### Gate 2: Consistency / DRY
-
-- **[observation, small]** `src/fabulexa_forge/exporters/streaming/selection.py` `_resolve_stream_where` takes both `records_table` and `col_types` (derived from it in the caller); source's `_resolve_where_selection` likewise derives `col_types` from the table it also passes on. Pass one.
-- **[observation, small]** `src/fabulexa_forge/exporters/dimensional/grains.py` `_owner_selected_sql` calls `resolve_where_entry`, which re-runs `check_predicate_value` on values `check_source_where_values` already checked at load (internal re-validation).
-- **[observation, small]** `_gate_membership_where_key` (`source/plan.py:1675`) and the inline check in `streaming/selection.py` are the same column-presence test with mode-specific error classes (by design, per the module docstring). One-use helpers `_outside_values_message` and `_cast_element` (`selection_spine.py`) are each called once; acceptable as documented seams, noted per CLAUDE.md "premature helpers".
-
-### Gate 4: Test value
-
-- **[observation, small]** `tests/reader/test_relations_predicate_types.py:104-136`: three tests (records, row-ordinal, membership) assert the same `ColumnNotFoundError` against `{missing: "x"}`; parametrize over the three builders.
-
-### Gate 5: Coverage (full gate: 7349 passed, 6 warnings, 5m24s; total 94%)
-
-No src file was added. Changed src files: `_sql.py` 99%, `config/models.py` 99%, `errors.py` 100%, `derivations/reference_resolution.py` 99%, `row_state_events.py` 100%, `versioned_intervals.py` 100%, `dimensional/engine.py` 99%, `fk.py` 98%, `grains.py` 100%, `populations.py` 100%, `scd.py` 100%, `validation.py` 96%, `windowing.py` 94%, `selection_spine.py` 97%, `source/events.py` 100%, `source/plan.py` 99%, `source/renders.py` 100%, `streaming/engine.py` 100%, `streaming/selection.py` 100%, `reader/relations.py` 100%.
-
-- **[observation, small]** Sprint-added uncovered lines: `selection_spine.py:593,663,674,705,722` (the "no declaration" `return None` arms of `declared_domain` and helpers), `validation.py:823` (fk where on a non-membership fk), `validation.py:902` (owner key absent on a marked bundle, skipped), `validation.py:1703-1704` (`_predicate_absences` when the owner records table is missing), `models.py:970` (above). Each is an edge/error arm with no test.
+- Gate 1: scaffolding scan finds no `# Future:` / `# TODO`; `pass` hits are pre-existing `except` arms. No inert renames added.
+- Gate 3/4 (b45f21e tests): `test_two_repeating_edges_yield_the_distinct_product` asserts the 9 vs 4 arithmetic and exact ordered rows; `test_not_in_covering_closed_domain_selects_nothing_in_every_mode` asserts the exception and the config-path prefix per mode; `test_history_where_value_uncastable_to_property_type_refused` is parametrized (2 x 2) with the type in the message; `test_render_predicate_condition_is_the_only_predicate_renderer` scans the AST, with the authority required to carry all three markers (not vacuous); `test_source_membership_events_sources_split_by_role` checks disjointness and union; `test_column_without_its_declaration_has_no_domain` is 5 ids asserting `None`.
+- Gate 6: one `# type: ignore[` added.
+- Gate 7c: `owner_selected_sql` moved to `populations.py` (shared by two callers) instead of duplicating; no helper duplicates an existing one.
 
 ## Files read
 
-CLAUDE.md; `.claude/skills/review-sprint/SKILL.md`; `docs/sprints/predicates-and-fan-out/spec.md`; sprint notes for all five commits; full diffs of every changed src file (`_sql.py`, `config/models.py`, `errors.py`, `selection_spine.py` in full, `source/{plan,renders,events}.py`, `streaming/{selection,engine}.py`, `dimensional/{validation,grains,fk,populations,scd,windowing,engine}.py`, `reader/relations.py`, `derivations/{reference_resolution,row_state_events,versioned_intervals}.py`); `populations.py:205-290`; `source/events.py:142-195`; `tests/_support/role_split.py:120-235`; `tests/exporters/dimensional/test_membership_fanout.py`, `test_membership_grain_where.py` (head), `test_where_per_grain.py:100-220`; `tests/reader/test_relations_predicate_types.py:50-137`; selected bodies in `tests/exporters/test_predicate_checks.py` and `tests/exporters/source/test_membership_where.py`; test function lists of every added test file; coverage, pre-commit and demo outputs under the scratchpad.
-
-## Claim -> deciding test (spot-checked)
-
-- Claim 26 (8 -> 6, 10 -> 6, first-join order): `tests/exporters/dimensional/test_membership_fanout.py` `test_one_row_per_owner_member`, `test_distinct_members_in_first_join_order`.
-- Claim 31 / 32: `tests/exporters/dimensional/test_where_per_grain.py` `test_history_interval_where_value_keeps_full_spans`, `test_history_point_where_value_bytes_match_pre_rename`.
-- Claim 12: `tests/exporters/test_role_split.py` (three modes).
-- Claims 2-9, 36: `tests/test_sql.py`, `tests/config/test_predicate_value.py`, `tests/exporters/test_predicate_checks.py`, `tests/exporters/test_predicate_modes.py`, `tests/exporters/source/test_events_gate_forms.py`.
+CLAUDE.md; `.claude/skills/review-sprint/SKILL.md`; previous `review.md`; `git show b45f21e` (message, stat, src and test diffs); `src/fabulexa_forge/exporters/dimensional/grains.py` (full), `populations.py` (full); `engine.py` 255-345, 575-700; `validation.py` 740-930, 1927-2146; `selection_spine.py` 170-280; `incremental/driver.py` 330-380 (selection call sites by symbol); `config/models.py` 940-952; `tests/exporters/dimensional/test_membership_destination_owner_where.py` (full); `test_selection.py` 560-605; diffs of `test_predicate_value_paths.py`, `test_membership_fanout.py`, `test_predicate_modes.py`, `test_role_split.py`, `test_models.py`, `test_predicate_checks.py`, `test_relations_predicate_types.py`, `test_sql.py`, `tests/_support/fanout_emit.py`; spec Breaking Changes (38-60). Coverage, pre-commit and demo outputs under `/tmp/claude-1000/s/006745879087/scratchpad/rereview/`.
 
 ## Recommendation
 
-**REVISIONS NEEDED** — one blocker (membership-grain owner `where` keys break the fk destination population). Observations above are for the user's per-item decision.
+**APPROVED-WITH-NOTES** — no blockers; two small observations (uncovered `models.py:948` guard line; records+`property` refusal not listed in the spec). Fix-vs-accept is the user's call.
