@@ -1,0 +1,124 @@
+sprint: lifecycle-selection
+parent_branch: lifecycle-selection-work
+baseline_sha: 146a515751a50f7da4badc9141ae1c8e23bb82a5
+started: 2026-12-14
+current_phase: 1
+estimate_minutes: 465   # phases 55+50+75+45+55+25, cleanup 70 (15%), sprint end 90
+capabilities:
+  - config: [state on source tables, events sources, kind streams and the dimensional records grain; parse refusal elsewhere; journey grain and lifecycles]
+  - selection-spine: [lifecycle_state_domain, check_state_selection, StateLifecycleUnknown, StateColumnAsWhereKey in every mode]
+  - derivations: [state selected at a horizon, selection intervals, the selection-aware fold (enter, exit, ties, r), the journey relation]
+  - source: [state tables at the horizon, events sources create/destroy on enter/exit, the gate's state entries]
+  - streaming: [kind streams with enter/exit, stream playback seek at T]
+  - dimensional: [records grain state at the horizon, windowing reading, FK closure, journey grain, init's journey fact]
+  - examples: [nhs fact_pathway_state replaces the nine journey facts; export-config skill]
+gates:
+  # Tiered gates (RULES § Gates, policy § Verification budget). EVERY phase runs the
+  # same widened union (sprint decision 3: every phase changes a shared surface; the
+  # sprint-1 lesson), shuffled (NEVER -p no:randomly, not even for a mutant run),
+  # through the shared gate (it detects -n and admits one parallel suite machine-wide).
+  # READ EVERY GATE BEFORE ANY COMMIT: pytest's own exit code and summary line, never
+  # a trailing echo's. Nothing is committed on red.
+  # Pre-commit runs in the implementer and reviewer agents on touched files.
+  # No local make check: CI on the sprint's PR (make check in six shards + the Kafka
+  # rig) is the integration check. Heavy runs only at sprint end, per spec § Sprint end.
+  tests:
+    - "~/.claude/handoffs/control2/gate uv run pytest -n 6 -q tests/test_sql.py tests/test_notices.py tests/test_cli_corrupted_bundle.py tests/test_cli_init.py tests/test_cli_mixer.py tests/test_cli_export.py tests/test_cli_stream.py tests/_support tests/config tests/reader tests/derivations tests/exporters tests/playback tests/incremental tests/recipes tests/integration/test_clean_identity.py tests/qa/test_merge_gate.py"
+    - "uv run pytest -q tests/test_version_literal_hygiene.py tests/test_retired_format13_names.py"
+phases:
+  1:
+    status: pending
+    name: "state on source state tables"
+    demo: "docs/sprints/lifecycle-selection/demos/phase_1_source_state_tables.py"
+    steps:
+      - kind: source
+        summary: "StateSelection + SourceTableDecl.state (membership form refused at parse); StateLifecycleUnknown, StateColumnAsWhereKey (before the not-constant gate); lifecycle_state_domain, check_state_selection in selection_spine; derivations/state_selection.py build_state_selected_at_sql (cells at None, history as-of at a horizon); source plan checks state, renders semi-join the selection at the render's horizon; absent-key rule over state; re-capture the clean-identity goldens (export-source, drip-source only); the demo"
+      - kind: author
+        summary: "Claims 9 (S2), 10 (source), 11, 13, 14, 34 (source) per spec Phase 1 Tests, each with its mutant"
+        files:
+          - "tests/config/test_state_selection.py"
+          - "tests/derivations/test_state_selected_at.py"
+          - "tests/exporters/test_state_checks.py"
+          - "tests/exporters/source/test_state_tables.py"
+  2:
+    status: pending
+    name: "state on the dimensional records grain"
+    demo: "docs/sprints/lifecycle-selection/demos/phase_2_dimensional_records_state.py"
+    steps:
+      - kind: source
+        summary: "SourceDecl.state (records grain only; refused at parse on other grains naming their surface); StateColumnAsWhereKey in dimensional; check_state_selection at load; records grain semi-joins the selection at its horizon; windowing treats state as horizon-variant; fk_destination_population_sql closes over the selection; absent-key rule; re-capture the clean-identity goldens (export-dimensional, export-dimensional-grains, drip-dimensional only); the demo"
+      - kind: migrate
+        tactic: fan-out
+        change: "A dimensional where keyed on prop__state__<L> (now StateColumnAsWhereKey) becomes state: {<L>: <same value>} on the same records source; the reading at the horizon is the same, so every assertion is unchanged"
+        files:
+          - "tests/exporters/dimensional/_spanning.py"
+          - "tests/exporters/dimensional/test_scd.py"
+          - "tests/exporters/dimensional/test_windowing.py"
+      - kind: author
+        summary: "test_validation.py:937-943 and :1052 rewritten (a state entry's PredicateValueOutsideDomain; a prop__state__ key's StateColumnAsWhereKey); Claims 10 (dimensional), 11, 13, 14, 15, 34 (dimensional) per spec Phase 2 Tests"
+        files:
+          - "tests/exporters/dimensional/test_validation.py"
+          - "tests/exporters/test_state_checks.py"
+          - "tests/exporters/dimensional/test_records_state.py"
+  3:
+    status: pending
+    name: "the selection-aware fold, kind streams and stream seek"
+    demo: "docs/sprints/lifecycle-selection/demos/phase_3_state_split_streams.py"
+    steps:
+      - kind: source
+        summary: "build_state_selection_intervals_sql; build_row_state_events_sql gains the required keyword selection (None = today's SQL text) and classifies events per doc § 6 (enter c, exit d, sub-event order, ties, r, out-of-domain states); the copy-ranked wrapper passes it; KindStream.state; streaming StateColumnAsWhereKey and check_state_selection; every kind-stream fold read (_build_stream_fold, _kind_stream_fold, streams_with_events) passes the selection; seek snapshot semi-joins build_state_selected_at_sql at T; source/events.py and playback/events.py fold calls state selection=None; absent-key rule on kind streams; the demo"
+      - kind: migrate
+        tactic: codemod
+        change: "Every build_row_state_events_sql(...) and build_copy_ranked_row_state_events_sql(...) call gains the keyword argument selection=None; nothing else changes"
+        files:
+          - "tests/_support/fold_order.py"
+          - "tests/derivations/_fold_emits.py"
+          - "tests/derivations/test_any_kind_pair.py"
+          - "tests/derivations/test_as_of_rule.py"
+          - "tests/derivations/test_copy_rank.py"
+          - "tests/derivations/test_fold_identity.py"
+          - "tests/derivations/test_fold_keywords.py"
+          - "tests/derivations/test_fold_row_grain.py"
+          - "tests/derivations/test_fold_sql_golden.py"
+          - "tests/derivations/test_reconciliation.py"
+          - "tests/derivations/test_row_state_events.py"
+          - "tests/derivations/test_tie_expansion.py"
+      - kind: author
+        summary: "Group A, the derivation and fold: Claims 16, 21, 29, 30 and the selection-interval algebra per spec Phase 3 Tests, each with its mutant"
+        files:
+          - "tests/derivations/test_state_selection_fold.py"
+      - kind: author
+        summary: "Group B, streams and playback: Claims 16 end to end, 17 (one comparison helper the sprint-end checker reuses), 19, 10 (streaming), 34 (streams) per spec Phase 3 Tests"
+        files:
+          - "tests/exporters/streaming/test_state_split_streams.py"
+          - "tests/playback/test_stream_seek_state.py"
+          - "tests/exporters/test_state_checks.py"
+    # Planned session boundary after this phase's commit (sprint decision 8).
+  4:
+    status: pending
+    name: "source events sources and the gate"
+    demo: "docs/sprints/lifecycle-selection/demos/phase_4_events_sources.py"
+  5:
+    status: pending
+    name: "the journey grain and init"
+    demo: "docs/sprints/lifecycle-selection/demos/phase_5_journey_grain.py"
+    steps:
+      - kind: source
+        summary: "grain journey + SourceDecl.lifecycles and their parse rules; JourneyLifecycleUnknown; derivations/journey.py build_journey_sql; the grain's surface, declared values (dictionary, manifest enum_options), where on lifecycle/state/run narrowing after formation, order, key stability, delivery class, FK anchor; init's fact_<T>_journey; re-capture the clean-identity goldens (export-dimensional, export-dimensional-grains, drip-dimensional, init-dimensional only); the demo"
+      - kind: author
+        summary: "Group A, the relation: Claim 22 and the doc § 8 condition table per spec Phase 5 Tests"
+        files:
+          - "tests/derivations/test_journey.py"
+      - kind: author
+        summary: "Group B, the grain and init: Claims 24, 25, 33, parse refusals, JourneyLifecycleUnknown; test_init.py's per-lifecycle journey tests rewritten to one fact_<T>_journey per type"
+        files:
+          - "tests/exporters/dimensional/test_journey_grain.py"
+          - "tests/exporters/dimensional/test_init.py"
+  6:
+    status: pending
+    name: "nhs fact_pathway_state and the skill"
+    demo: "docs/sprints/lifecycle-selection/demos/phase_6_nhs_pathway_state.py"
+  7:
+    status: pending
+    name: "Cleanup"
+    demo: "docs/sprints/lifecycle-selection/demos/phase_7_cleanup.py"
