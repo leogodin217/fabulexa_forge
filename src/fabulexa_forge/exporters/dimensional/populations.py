@@ -261,7 +261,6 @@ def fk_destination_population_sql(
             )
         else:
             relation_sql = build_history_relation_sql(
-                sidecar=sidecar,
                 fork_path=fork_path,
                 kind=source.kind,
                 property_name=property_name,

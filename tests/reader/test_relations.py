@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 from typing import TYPE_CHECKING
 
+import duckdb
 import pytest
 from _support.corrupt_runs import add_orphan_keys, run_corrupt
 from _support.sidecar_builder import identity_column
@@ -304,132 +305,60 @@ def test_records_relation_missing_table_raises() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_history_relation_fixed_six_columns() -> None:
-    """build_history_relation_sql includes the six fixed history columns."""
-    sidecar = _make_sidecar()
-    sql = build_history_relation_sql(sidecar, "trunk", "entity", "state", None)
-    for col in ("fork_path", "kind", "record_id", "property", "sim_time", "value"):
-        assert f'"{col}"' in sql
-
-
-def test_history_relation_projects_only_the_six_fixed_columns() -> None:
-    """A (non-conformant) sidecar listing a written_by_* history column gets
-    the six fixed columns only: C4 fixes history at six, so no format-15
-    provenance column is projected."""
-    # Build a sidecar with a history table that includes a written_by_agent column.
-    # We include firings but replace the default history table (no extra_tables that
-    # duplicate it) by building the sidecar dict directly.
-    sidecar_raw: dict[str, object] = {
-        "base_format_version": SUPPORTED_BASE_FORMAT_VERSION,
-        "branches": [
-            {"fork_path": "trunk", "parent": None, "forked_at": None, "slice_at": 0}
-        ],
-        "tables": [
-            {
-                "name": "firings",
-                "category": "fixed",
-                "columns": [
-                    {"name": "fork_path", "type": "VARCHAR"},
-                    {"name": "sim_time", "type": "BIGINT"},
-                ],
-                "rows": 0,
-            },
-            {
-                "name": "history",
-                "category": "fixed",
-                "columns": [
-                    {"name": "fork_path", "type": "VARCHAR"},
-                    {"name": "kind", "type": "VARCHAR"},
-                    {"name": "record_id", "type": "VARCHAR"},
-                    {"name": "property", "type": "VARCHAR"},
-                    {"name": "sim_time", "type": "BIGINT"},
-                    {"name": "value", "type": "VARCHAR"},
-                    {"name": "written_by_agent", "type": "VARCHAR"},
-                ],
-                "rows": 0,
-            },
-        ],
-        "types": {},
-        "lifecycles": {},
-        "engine_kinds": {},
-    }
-    sidecar = Sidecar.from_raw(sidecar_raw)
-    sql = build_history_relation_sql(sidecar, "trunk", "entity", "state", None)
-    assert '"written_by_agent"' not in sql
-    for col in ("fork_path", "kind", "record_id", "property", "sim_time", "value"):
-        assert f'"{col}"' in sql
-
-
-def test_history_relation_absent_history_table_falls_back_to_fixed_six() -> None:
-    """When the sidecar has no history table, only the six fixed columns are emitted.
-
-    history is a contract-guaranteed fixed-category table; its absence is a
-    conformance failure, but the builder still emits a well-formed SELECT over
-    exactly the six fixed columns (TableNotFoundError fallback branch).
-    """
-    sidecar_raw: dict[str, object] = {
-        "base_format_version": SUPPORTED_BASE_FORMAT_VERSION,
-        "branches": [
-            {"fork_path": "trunk", "parent": None, "forked_at": None, "slice_at": 0}
-        ],
-        "tables": [
-            {
-                "name": "firings",
-                "category": "fixed",
-                "columns": [
-                    {"name": "fork_path", "type": "VARCHAR"},
-                    {"name": "sim_time", "type": "BIGINT"},
-                ],
-                "rows": 0,
-            },
-        ],
-        "types": {},
-        "lifecycles": {},
-        "engine_kinds": {},
-    }
-    sidecar = Sidecar.from_raw(sidecar_raw)
-    sql = build_history_relation_sql(sidecar, "trunk", "entity", "state", None)
-    expected_cols = '"fork_path", "kind", "record_id", "property", "sim_time", "value"'
-    assert sql.startswith(f"SELECT {expected_cols} ")
-    assert 'FROM "history"' in sql
-    assert "\"fork_path\" = 'trunk'" in sql
+def test_history_relation_projects_exactly_the_six_fixed_columns_in_order() -> None:
+    """The relation reads exactly the six fixed history columns, in contract
+    order, whatever else the history table carries: an extra column is never
+    projected, and a table storing the six out of order still reads back in
+    contract order."""
+    con = duckdb.connect()
+    con.execute(
+        'CREATE TABLE "history" (value VARCHAR, written_by_agent VARCHAR, '
+        "sim_time BIGINT, property VARCHAR, record_id VARCHAR, kind VARCHAR, "
+        "fork_path VARCHAR)"
+    )
+    sql = build_history_relation_sql("trunk", "entity", "state", None)
+    description = con.execute(sql).description
+    assert description is not None
+    assert [col[0] for col in description] == [
+        "fork_path",
+        "kind",
+        "record_id",
+        "property",
+        "sim_time",
+        "value",
+    ]
 
 
 def test_history_relation_filtered_to_kind_and_property() -> None:
     """build_history_relation_sql filters by kind and property."""
-    sidecar = _make_sidecar()
-    sql = build_history_relation_sql(sidecar, "trunk", "journey", "state", None)
+    sql = build_history_relation_sql("trunk", "journey", "state", None)
     assert "\"kind\" = 'journey'" in sql
     assert "\"property\" = 'state'" in sql
 
 
 def test_history_relation_value_filter_varchar_literal() -> None:
     """value_filter is rendered as a raw VARCHAR literal, never type-coerced."""
-    sidecar = _make_sidecar()
-    sql = build_history_relation_sql(sidecar, "trunk", "entity", "state", "completed")
+    sql = build_history_relation_sql("trunk", "entity", "state", "completed")
     assert "\"value\" = 'completed'" in sql
 
 
 def test_history_relation_list_value_filter_renders_in_over_raw_literals() -> None:
     """A list-valued value_filter renders `IN` over raw (untyped) literals."""
-    sidecar = _make_sidecar()
     sql = build_history_relation_sql(
-        sidecar, "trunk", "entity", "state", ["completed", "cancelled"]
+        "trunk", "entity", "state", ["completed", "cancelled"]
     )
     assert "\"value\" IN ('completed', 'cancelled')" in sql
 
 
 def test_history_relation_no_value_filter_omits_predicate() -> None:
     """When value_filter is None, no value predicate is emitted."""
-    sidecar = _make_sidecar()
-    sql = build_history_relation_sql(sidecar, "trunk", "entity", "state", None)
+    sql = build_history_relation_sql("trunk", "entity", "state", None)
     assert '"value" =' not in sql
 
 
 def test_history_relation_no_order_by() -> None:
     """build_history_relation_sql carries no ORDER BY."""
-    sidecar = _make_sidecar()
-    sql = build_history_relation_sql(sidecar, "trunk", "entity", "state", None)
+    sql = build_history_relation_sql("trunk", "entity", "state", None)
     assert "ORDER BY" not in sql
 
 
