@@ -51,7 +51,7 @@ if TYPE_CHECKING:
     from fabulexa_forge.corrupters._shapes import SeriesKey
     from fabulexa_forge.corrupters.manifest import RowCategory
     from fabulexa_forge.corrupters.state import CorruptState
-    from fabulexa_forge.reader.sidecar import ColumnSpec, Sidecar, TableSpec
+    from fabulexa_forge.reader.sidecar import ColumnSpec, TableSpec
 
     _PooledUnit = tuple[int, int, *tuple[object, ...]]
     """A pooled unit's shape: `(table_index, row_pos)`, optionally followed by
@@ -782,19 +782,6 @@ def membership_referenced_ids(
 def property_name_for_prop_column(name: str) -> str:
     """The history `property` value backing a records `prop__<property>` column."""
     return name[len("prop__") :]
-
-
-def branch_slice_at(sidecar: "Sidecar", fork_path: str) -> int:
-    """The sole branch's `slice_at`, matched by `fork_path`.
-
-    Args:
-        sidecar: The source emit's sidecar.
-        fork_path: The sole branch's fork_path (single-branch stage).
-
-    Returns:
-        That branch's sidecar-declared `slice_at`.
-    """
-    return next(b.slice_at for b in sidecar.branches() if b.fork_path == fork_path)
 
 
 def pool_series_units(

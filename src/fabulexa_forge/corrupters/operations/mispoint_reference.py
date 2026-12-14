@@ -42,7 +42,6 @@ from fabulexa_forge.corrupters.operations._acts import (
 )
 from fabulexa_forge.corrupters.operations._units import (
     PooledCells,
-    branch_slice_at,
     cell_locator,
     draw_eligible_units,
     is_membership_id_column,
@@ -59,6 +58,7 @@ from fabulexa_forge.corrupters.selection import (
     resolve_target_tables,
 )
 from fabulexa_forge.corrupters.validate import is_reference_column
+from fabulexa_forge.derivations.guard import branch_slice_at
 from fabulexa_forge.errors import CorruptError
 
 if TYPE_CHECKING:
