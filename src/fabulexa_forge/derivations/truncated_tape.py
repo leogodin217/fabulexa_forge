@@ -230,9 +230,15 @@ def _build_ref_index_joins(
     Raises:
         SidecarStructureError: As `build_orphan_key_relation_sql`.
     """
-    kind_predicate = (
-        "" if kind_expr is None else f" AND {kind_expr} = {_sql_literal(target_kind)}"
-    )
+    # The kind match folds into the join key rather than riding the ON as a
+    # second conjunct: DuckDB plans a LEFT JOIN whose ON carries a
+    # left-side-only predicate as a nested-loop join, while a single equality
+    # keeps it a hash join. A row naming another kind (or none) gets a NULL
+    # key, which joins nothing — the same rows match.
+    join_key = value_expr
+    if kind_expr is not None:
+        kind_match = f"{kind_expr} = {_sql_literal(target_kind)}"
+        join_key = f"CASE WHEN {kind_match} THEN {value_expr} END"
     join_sqls: list[str] = []
     indexes: list[str] = []
     relations = build_translation_relations(
@@ -248,7 +254,7 @@ def _build_ref_index_joins(
         step_alias = f"{alias}__step{step}"
         join_sqls.append(
             f' LEFT JOIN ({relation_sql}) AS "{step_alias}"'
-            f' ON "{step_alias}"."record_id" = {value_expr}{kind_predicate}'
+            f' ON "{step_alias}"."record_id" = {join_key}'
         )
         indexes.append(f'"{step_alias}"."record_index"')
     return join_sqls, f"COALESCE({', '.join(indexes)})"

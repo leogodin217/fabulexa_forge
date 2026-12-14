@@ -16,7 +16,7 @@ typecheck:
 	uv run mypy src
 
 test:
-	uv run pytest
+	uv run pytest -n auto --maxprocesses 12
 
 # Kafka dev/integration rig (dev/kafka/README.md). Not part of `check` — the rig
 # needs a broker; without one, its tests skip.

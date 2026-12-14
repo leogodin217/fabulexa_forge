@@ -12,8 +12,9 @@ from typing import TYPE_CHECKING, cast
 
 if TYPE_CHECKING:
     import datetime as _datetime
-    from collections.abc import Sequence
+    from collections.abc import Callable, Sequence
     from decimal import Decimal
+    from typing import Any
 
     import pyarrow as pa
 
@@ -21,6 +22,10 @@ if TYPE_CHECKING:
 
 from fabulexa_forge.errors import ExportRuntimeError
 from fabulexa_forge.writers.relation import WrittenRelation, describe_arrow_table
+
+_ROWS_PER_CHUNK = 65_536
+"""Rows converted to Python values at a time, bounding the converted lists'
+memory (a DuckDB Arrow batch can hold about a million rows)."""
 
 
 def write_csv(
@@ -56,12 +61,8 @@ def write_csv(
         buf = io.StringIO()
         writer = csv.writer(buf)
         writer.writerow(arrow_table.schema.names)
-        for batch in arrow_table.to_batches():
-            for row_idx in range(batch.num_rows):
-                writer.writerow(
-                    _format_value(batch.column(col_idx)[row_idx])
-                    for col_idx in range(batch.num_columns)
-                )
+        for batch in arrow_table.to_batches(max_chunksize=_ROWS_PER_CHUNK):
+            writer.writerows(zip(*(_format_column(column) for column in batch.columns)))
         out_path.write_text(buf.getvalue(), encoding="utf-8")
     except Exception as exc:
         raise ExportRuntimeError(
@@ -178,36 +179,47 @@ def _format_decimal(value: "Decimal") -> str:
     return format(value, "f")
 
 
-def _format_value(scalar: object) -> object:
-    """Convert a pyarrow scalar to a Python value suitable for CSV writing.
+def _format_column(column: "pa.Array") -> "list[object]":
+    """Convert one Arrow column to the Python values CSV writing renders.
 
     DATE / TIME / TIMESTAMPTZ / INTERVAL / DECIMAL format by the pinned
-    per-type text forms (§ Serialization); every other type falls through
-    to its existing `.as_py()` representation, byte-identical to before
-    this grew the five new forms.
+    per-type text forms (§ Serialization); every other type is its
+    `.as_py()` representation. The column converts once (`to_pylist`, each
+    element its `.as_py()`) and its formatter is chosen once by the column's
+    type, not per cell.
 
     Args:
-        scalar: A pyarrow scalar value from an Arrow column slice.
+        column: One column of an Arrow record batch.
 
     Returns:
-        The Python representation of the scalar (None for null).
+        The column's values in row order (None for null).
+    """
+    values = cast("list[object]", column.to_pylist())
+    formatter = _formatter(column.type)
+    if formatter is None:
+        return values
+    return [None if value is None else formatter(value) for value in values]
+
+
+def _formatter(arrow_type: "pa.DataType") -> "Callable[[Any], str] | None":
+    """The pinned text form for `arrow_type`, or None for `.as_py()` as is.
+
+    Args:
+        arrow_type: The column's Arrow type.
+
+    Returns:
+        The per-type formatter, or None.
     """
     import pyarrow as pa
 
-    if not isinstance(scalar, pa.Scalar):
-        return scalar
-    if not scalar.is_valid:
-        return None
-
-    value = scalar.as_py()
-    if pa.types.is_date(scalar.type):
-        return _format_date(value)
-    if pa.types.is_time(scalar.type):
-        return _format_time(value)
-    if pa.types.is_timestamp(scalar.type) and scalar.type.tz is not None:
-        return _format_timestamptz(value)
-    if pa.types.is_interval(scalar.type):
-        return _format_interval(value)
-    if pa.types.is_decimal(scalar.type):
-        return _format_decimal(value)
-    return value
+    if pa.types.is_date(arrow_type):
+        return _format_date
+    if pa.types.is_time(arrow_type):
+        return _format_time
+    if pa.types.is_timestamp(arrow_type) and arrow_type.tz is not None:
+        return _format_timestamptz
+    if pa.types.is_interval(arrow_type):
+        return _format_interval
+    if pa.types.is_decimal(arrow_type):
+        return _format_decimal
+    return None
