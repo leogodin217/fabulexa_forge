@@ -1068,7 +1068,7 @@ network is consulted. Per grain:
 |---|---|
 | `records` (type-1 dim, fact) | `(record_id, row_ordinal)`, then each `via: membership` FK edge's `join_index` in column order, so an owner's fan-out reads in the membership's join order with any number of fan-out FKs |
 | `records`, `scd: type2` | `(record_id, version_start, tie_ordinal, row_ordinal)` (§ SCD-2 wide reconstruction) |
-| `history_point` | `(record_id, sim_time)`, then `CAST(value AS VARCHAR)` descending with `NULL`s first (the same-instant tie order), then every remaining projected history column ascending, `NULL`s first |
+| `history_point` | `(record_id, sim_time)`, then `CAST(value AS VARCHAR)` descending with `NULL`s first (the same-instant tie order); the relation's other three columns (`fork_path`, `kind`, `property`) are constant within the grain |
 | `history_interval` | `(record_id, version_start, tie_ordinal)` |
 | `membership` | `(record_id, join_index)`, then every remaining membership column of the grain relation in sidecar order, ascending, `NULL`s first |
 
