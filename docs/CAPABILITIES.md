@@ -353,10 +353,10 @@ Each mode reads the same emit and writes a different target shape.
 
 ### Shared exporter features *(Stage 2 unless noted)*
 
-- ✓ **Type / table exclusion** — dimensional's `exclude.kinds` / `exclude.tables` drop
-  kinds or sidecar tables before export (validated so no declared table sources an
-  excluded one); base's `exclude` is one list of kind names; source excludes by
-  omission.
+- ✓ **Type / table exclusion** — dimensional's `exclude.kinds` / `exclude.tables` are
+  guardrails: no declared table may source a listed record kind or sidecar table, and
+  a name the emit does not declare is refused; base's `exclude` is one list of kind
+  names (an unknown one is refused); source excludes by omission.
 - ✓ **Table / column rename** — every output `name` is author-verbatim; `init` proposes
   prefix-stripped names with a structural-column collision check. Every output mode can
   name its payload columns: the dimensional grammar names each column outright, source

@@ -1,5 +1,5 @@
 tables:
-  # Only dim_patient is emitted — doctor/staff/history/visits are guarded out.
+  # Only dim_patient is emitted — doctor/staff/history/bed holders are guarded out.
   dim_patient:
     columns: [patient_id, patient_name]
     row_count: 2

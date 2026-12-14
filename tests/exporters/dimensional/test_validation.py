@@ -1155,6 +1155,51 @@ def test_excluded_table_not_matching_passes() -> None:
 
 
 # ---------------------------------------------------------------------------
+# ExcludeNamesDeclared
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("exclude", "message"),
+    [
+        (
+            {"kinds": ["order", "scheduler"]},
+            "exclude.kinds names 'scheduler', which is not a record kind of this emit",
+        ),
+        (
+            {"tables": ["history", "membership__patient__visits"]},
+            "exclude.tables names 'membership__patient__visits', which is not a"
+            " table of this emit",
+        ),
+    ],
+)
+def test_exclude_name_the_emit_lacks_is_refused(
+    spanning_dir: Path, exclude: dict[str, list[str]], message: str
+) -> None:
+    """An exclude entry naming a kind or table the sidecar does not declare is
+    refused through resolve_table, even when it is not the table's own source."""
+    tbl = _make_table_decl(kind="customer")
+    config = DimensionalConfig(tables=[tbl], exclude=exclude)
+    with open_emit(spanning_dir) as emit, pytest.raises(ExportError) as raised:
+        resolve_table(
+            tbl, config, emit.sidecar, discard_notice_sink, anchor=None, election=None
+        )
+    assert str(raised.value) == message
+
+
+def test_exclude_names_the_emit_declares_pass(spanning_dir: Path) -> None:
+    """Declared kinds and tables that the table does not source pass."""
+    tbl = _make_table_decl(kind="customer")
+    config = DimensionalConfig(
+        tables=[tbl], exclude={"kinds": ["order"], "tables": ["history"]}
+    )
+    with open_emit(spanning_dir) as emit:
+        resolve_table(
+            tbl, config, emit.sidecar, discard_notice_sink, anchor=None, election=None
+        )  # must not raise
+
+
+# ---------------------------------------------------------------------------
 # Scd2NeedsHistory
 # ---------------------------------------------------------------------------
 
