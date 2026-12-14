@@ -1383,9 +1383,10 @@ same atomic set-semantics stance as `schema_drift`'s maps).
   visible in every event and version output as one event or version per tied state
   ([`defect-visibility.md`](defect-visibility.md) § The four rules). Every collide
   resolves its predecessor against the operation's starting timeline, so a **chained
-  collide** — one whose predecessor row this operation already moved — is skipped: it
-  would land alone on the tick that row vacated, and a declared `tick_collision` would
-  name a tick holding one row. Selected units resolve in ascending selected-unit order,
+  collide** — one whose predecessor tick this operation already emptied (every row there
+  moved; a tick an earlier operation tied keeps its unmoved rows) — is skipped: it would
+  land alone on the vacated tick, and a declared `tick_collision` would name a tick
+  holding one row. Selected units resolve in ascending selected-unit order,
   which within a series is ascending `sim_time`, so a chain is always met at its later
   event; of three chained events the middle one is skipped and the last collides onto it.
   Every declared `tick_collision` therefore names a tick holding two or more rows.

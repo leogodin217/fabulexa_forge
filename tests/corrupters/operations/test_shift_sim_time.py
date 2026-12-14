@@ -434,6 +434,26 @@ def test_collide_chained_pair_is_skipped_not_counted(sidecar: Sidecar) -> None:
     assert _declared_ticks_hold_two_rows(state, outcome)
 
 
+def test_collide_onto_a_tick_one_tied_row_still_holds_is_performed(
+    sidecar: Sidecar,
+) -> None:
+    """A series already tied at 10 (as an earlier run leaves it): 5, 10 x,
+    10 z, 15 x, with the two x events selected. 10 x lands on 5; 15's
+    predecessor tick 10 still holds 10 z, so 15 collides onto it (not a
+    chained skip): two defects, each on a tick holding two rows."""
+    state = _state(sidecar, [_row(5, "p"), _row(10, "x"), _row(10, "z"), _row(15, "x")])
+    outcome = _apply(state, sidecar, _COLLIDE, rate=1.0, where={"value": "x"})
+    assert outcome.units_selected == 2
+    assert outcome.units_affected == 2
+    assert sorted(state.tables["history"].data.column("sim_time").to_pylist()) == [
+        5,
+        5,
+        10,
+        10,
+    ]
+    assert _declared_ticks_hold_two_rows(state, outcome)
+
+
 def test_collide_chain_of_three_keeps_every_declared_tick_shared(
     sidecar: Sidecar,
 ) -> None:

@@ -171,12 +171,12 @@ def _resolve_collide(
     """Every selected event's sim_time becomes its predecessor tick -- a real
     mutation (the predecessor tick is strictly less than the event's own tick,
     per the population's pre-filter) -- in ascending selected-unit order. A
-    chained collide, one whose predecessor row this operation already moved,
-    is skipped -- no rewrite, no defect, unit not counted, per the family
-    no-mutation rule -- since it would land alone on the tick that row
-    vacated. Selected units ascend in canonical content order, so within a
-    series they ascend in sim_time and a chain is always met at its later
-    event: every declared tick holds two or more rows."""
+    chained collide, one whose predecessor tick this operation already emptied
+    (every row there moved), is skipped -- no rewrite, no defect, unit not
+    counted, per the family no-mutation rule -- since it would land alone on
+    the vacated tick. Selected units ascend in canonical content order, so
+    within a series they ascend in sim_time and a chain is always met at its
+    later event: every declared tick holds two or more rows."""
     mutations: list[_Mutation] = []
     moved_physical_rows: set[int] = set()
     converted: dict[SeriesKey, list[int]] = {}
@@ -188,7 +188,12 @@ def _resolve_collide(
         sim_times = _series_sim_times(timelines, converted, key)
         predecessor = _predecessor_tick(sim_times, sim_time)
         assert predecessor is not None  # the population was pre-filtered
-        if indices[sim_times.index(predecessor)].as_py() in moved_physical_rows:
+        at_predecessor = (
+            indices[position].as_py()
+            for position, tick in enumerate(sim_times)
+            if tick == predecessor
+        )
+        if all(landing in moved_physical_rows for landing in at_predecessor):
             continue  # chained collide: skip
         post_row = dict(row)
         post_row["sim_time"] = predecessor
