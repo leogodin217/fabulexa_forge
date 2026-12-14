@@ -7,18 +7,22 @@ its own `_resolve_stream_where` gate walk mirrors source's
 parametrized reuse: each mode keeps its own error classes and wording, and
 sharing the walk would entangle them.
 
-A membership stream's `where` resolves through the spine's owner-kind
-parent lookup. Resolution reads the sidecar only: it returns the spine's
-SQL, which the engine composes into each stream's query as a semi-join. On a
-bundle `corrupt` marked, a key the subject kind's records table lacks is
-dropped with one `column_absent_notice` and the selection matches no row
-(Decision 25); the stream's topic stays declared, with no events.
+A membership stream's owner keys resolve through the spine's owner-kind
+parent lookup; its `elem__<f>` / `member__<f>__kind` / `member__<f>__id`
+keys read the membership row itself, ungated (doc § 2, Decision 18).
+Resolution reads the sidecar only: it returns a `StreamSelection` — the
+spine's SQL and the kept membership rows' SQL — which the engine composes
+into each stream's query as semi-joins. On a bundle `corrupt` marked, a key
+the table it reads lacks is dropped with one `column_absent_notice` and the
+selection matches no row (Decision 25); the stream's topic stays declared,
+with no events.
 
 Layer-direction invariant: imports the reader's sidecar (TYPE_CHECKING
 only), config.models (`MembershipStream` at runtime for the shape
 `isinstance` dispatch; `KindStream` / `PredicateValue` TYPE_CHECKING only),
 the mode-neutral `exporters.selection_spine` (`WhereEntry`,
-`build_selection_spine_sql`, `check_predicate_value`, `declared_domain`,
+`build_selection_spine_sql`, `build_membership_row_selection_sql`,
+`resolve_where_entry`, `split_membership_where`, `is_membership_row_key`,
 `is_where_key`, `where_gate_column`, `matching_no_row_sql`), `errors`, and
 `notices` (`BundleTableSites`, `MATCHES_NO_ROW`; `NoticeSink`
 TYPE_CHECKING only). Never imports `exporters.source.*`.
@@ -26,6 +30,7 @@ TYPE_CHECKING only). Never imports `exporters.source.*`.
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -42,14 +47,31 @@ from fabulexa_forge.errors import (
 )
 from fabulexa_forge.exporters.selection_spine import (
     WhereEntry,
+    build_membership_row_selection_sql,
     build_selection_spine_sql,
-    check_predicate_value,
-    declared_domain,
+    is_membership_row_key,
     is_where_key,
     matching_no_row_sql,
+    resolve_where_entry,
+    split_membership_where,
     where_gate_column,
 )
 from fabulexa_forge.notices import MATCHES_NO_ROW, BundleTableSites
+
+
+@dataclass(frozen=True)
+class StreamSelection:
+    """One stream's resolved `where`, as the engine composes it."""
+
+    spine_sql: str | None
+    """The selection spine's `SELECT "record_id" …` over the subject kind
+    (the owner kind on a membership stream), a `record_id` SELECT that yields
+    no row when a marked bundle lacks a key; None when no owner entry
+    restricts."""
+    membership_rows_sql: str | None
+    """A membership stream's kept membership rows
+    (`build_membership_row_selection_sql`), the row-key semi-join's input;
+    None when no element / member entry restricts."""
 
 
 def _resolve_stream_where(
@@ -58,14 +80,18 @@ def _resolve_stream_where(
     subject_kind: str,
     records_table: "TableSpec",
     col_types: "Mapping[str, str]",
+    membership: "TableSpec | None",
     stream_name: str,
 ) -> tuple[WhereEntry, ...]:
     """The streaming-local constant-column gate walk over the shared
     where-key rule (`is_where_key`, `where_gate_column`): each key is a base
     column name of the subject kind's records table, its gating column
-    constant; this design's `stream '{name}'` messages and `StreamWhere*`
-    classes. Every value takes the shared check (`check_predicate_value`
-    over `declared_domain`), located `streams[<name>].where.<key>`.
+    constant — or, on a membership stream, an element / member key
+    (`is_membership_row_key`) the membership table carries, ungated (doc
+    § 2); this design's `stream '{name}'` messages and `StreamWhere*`
+    classes. Every value takes the shared check (`resolve_where_entry`:
+    `check_predicate_value` over the located table's `declared_domain`),
+    located `streams[<name>].where.<key>`.
 
     Args:
         sidecar: The open emit's sidecar.
@@ -76,6 +102,7 @@ def _resolve_stream_where(
         records_table: The subject kind's records table entry.
         col_types: The subject kind's records table: column name ->
             sidecar-declared type.
+        membership: A membership stream's table, or None for a kind stream.
         stream_name: The declaring stream's name, for messages.
 
     Returns:
@@ -83,7 +110,8 @@ def _resolve_stream_where(
 
     Raises:
         StreamWhereColumnUnresolved: A key is not a records column of the
-            subject kind, or `is_where_key` refuses it.
+            subject kind, or `is_where_key` refuses it; or an element /
+            member key the membership table lacks.
         StreamWhereNotConstant: The key's gating column is tracked or
             slice_only.
         PredicateValueUncastable, PredicateValueOutsideDomain,
@@ -93,6 +121,19 @@ def _resolve_stream_where(
 
     entries: list[WhereEntry] = []
     for key, value in where.items():
+        location = f"streams[{stream_name}].where.{key}"
+        if membership is not None and is_membership_row_key(key):
+            if all(col.name != key for col in membership.columns):
+                raise StreamWhereColumnUnresolved(
+                    f"{label}: where key '{key}' is not a column of membership"
+                    f" table '{membership.name}' that row selection can read"
+                )
+            entries.append(
+                resolve_where_entry(
+                    sidecar, membership, key, value, "membership", location
+                )
+            )
+            continue
         if key not in col_types or not is_where_key(key):
             raise StreamWhereColumnUnresolved(
                 f"{label}: where key '{key}' is not a records column of kind"
@@ -106,22 +147,8 @@ def _resolve_stream_where(
                     f"{label}: where key '{key}' is not creation-constant"
                     f" ({temporal_class})"
                 )
-
-        sql_type = col_types[key]
-        typed = check_predicate_value(
-            value,
-            declared_domain(sidecar, records_table, key),
-            sql_type,
-            f"streams[{stream_name}].where.{key}",
-        )
         entries.append(
-            WhereEntry(
-                key=key,
-                source_column=key,
-                sql_type=sql_type,
-                value=value,
-                typed=typed,
-            )
+            resolve_where_entry(sidecar, records_table, key, value, "owner", location)
         )
     return tuple(entries)
 
@@ -131,19 +158,23 @@ def resolve_stream_selection(
     fork_path: str,
     stream: "KindStream | MembershipStream",
     notice_sink: "NoticeSink",
-) -> str | None:
-    """Resolve one stream's `where` to its selection-spine SQL.
+) -> StreamSelection | None:
+    """Resolve one stream's `where` to its selection SQL.
 
-    Each key is a base column name of the subject kind (the owner kind on a
-    membership stream) that `is_where_key` admits and that the subject kind's
-    records table carries: `prop__<p>` of class constant, `origin`,
+    On a membership stream an `elem__<f>` / `member__<f>__kind` /
+    `member__<f>__id` key names a column of the membership table, ungated
+    (doc § 2); its entries select the stream's membership rows
+    (`build_membership_row_selection_sql`). Every other key is a base column
+    name of the subject kind (the owner kind on a membership stream) that
+    `is_where_key` admits and that the subject kind's records table carries:
+    `prop__<p>` of class constant, `origin`,
     `origin_number`, or `ref_kind__<p>` beside a constant any-kind `<p>`. The
     entry's `source_column` is the key itself. Each element is cast to the
     column's sidecar type at resolution time (`origin` and `ref_kind__<p>`
     VARCHAR, `origin_number` BIGINT) and checked against the column's
     declared domain (`declared_domain`), keys in config order. On a bundle
-    `corrupt` marked, a key the
-    subject kind's records table lacks draws one `column_absent_notice`
+    `corrupt` marked, a key the table it
+    reads lacks draws one `column_absent_notice`
     (`MATCHES_NO_ROW`, site `stream '{name}' (where)`) first, the remaining
     keys resolve as above, and the selection matches no row; the marker is
     read only when some key is absent. Reads the sidecar only.
@@ -155,18 +186,21 @@ def resolve_stream_selection(
         notice_sink: Receiver for the absent-column notices.
 
     Returns:
-        The spine's `SELECT "record_id" …`; a `record_id` SELECT that yields
-        no row when a marked bundle lacks a key; None when the stream
-        declares no `where`.
+        The stream's selection (its spine replaced by a `record_id` SELECT
+        that yields no row when a marked bundle lacks a key); None when the
+        stream declares no `where`.
 
     Raises:
         StreamWhereColumnUnresolved: A key is not a column of the subject
             kind's records table (on an unmarked bundle), or `is_where_key`
             refuses it (a bare property
-            name, `<p>_kind`, `record_id`, an element field, any other
-            structural column). Message: "stream '{name}': where key '{key}'
-            is not a records column of kind '{kind}' that row selection can
-            read".
+            name, `<p>_kind`, `record_id`, an element key on a kind stream,
+            any other structural column); or an element / member key the
+            membership table lacks (on an unmarked bundle). Message: "stream
+            '{name}': where key '{key}' is not a records column of kind
+            '{kind}' that row selection can read"; for the membership-table
+            case: "stream '{name}': where key '{key}' is not a column of
+            membership table '{table}' that row selection can read".
         StreamWhereNotConstant: The gating column's class is tracked or
             slice_only. Message: "stream '{name}': where key '{key}' is not
             creation-constant ({class})".
@@ -175,24 +209,53 @@ def resolve_stream_selection(
     """
     if not stream.where:
         return None
-    subject_kind = (
-        stream.membership.kind if isinstance(stream, MembershipStream) else stream.kind
+    if isinstance(stream, MembershipStream):
+        subject_kind = stream.membership.kind
+        membership: TableSpec | None = sidecar.membership_table(
+            subject_kind, stream.membership.property
+        )
+    else:
+        subject_kind = stream.kind
+        membership = None
+    membership_where, owner_where = (
+        split_membership_where(stream.where)
+        if membership is not None
+        else ({}, stream.where)
     )
 
+    label = f"stream '{stream.name}'"
     records_table = sidecar.table(f"records__{subject_kind}")
     table_name = records_table.name
     col_types = {c.name: c.type for c in records_table.columns}
-    dropped = BundleTableSites(
-        sidecar, notice_sink, f"stream '{stream.name}'", table_name, col_types
-    ).drop(stream.where, "where", MATCHES_NO_ROW)
+    dropped = BundleTableSites(sidecar, notice_sink, label, table_name, col_types).drop(
+        owner_where, "where", MATCHES_NO_ROW
+    )
+    if membership is not None:
+        dropped |= BundleTableSites(
+            sidecar,
+            notice_sink,
+            label,
+            membership.name,
+            {c.name for c in membership.columns},
+        ).drop(membership_where, "where", MATCHES_NO_ROW)
     entries = _resolve_stream_where(
         sidecar,
         {key: value for key, value in stream.where.items() if key not in dropped},
         subject_kind,
         records_table,
         col_types,
+        membership,
         stream.name,
     )
     if dropped:
-        return matching_no_row_sql(f'SELECT "record_id" FROM "{table_name}"')
-    return build_selection_spine_sql(sidecar, fork_path, subject_kind, entries)
+        return StreamSelection(
+            matching_no_row_sql(f'SELECT "record_id" FROM "{table_name}"'), None
+        )
+    return StreamSelection(
+        build_selection_spine_sql(sidecar, fork_path, subject_kind, entries),
+        build_membership_row_selection_sql(
+            sidecar, fork_path, subject_kind, stream.membership.property, entries
+        )
+        if isinstance(stream, MembershipStream)
+        else None,
+    )

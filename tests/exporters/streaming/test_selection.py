@@ -4,7 +4,8 @@ mode-neutral selection spine (`exporters.selection_spine`,
 
 Each `where` key is a base column name of the subject kind's records table
 (the owner kind's on a membership stream): `prop__<p>`, `origin`,
-`origin_number` or `ref_kind__<p>` (the doc, Decision 13). The gate matrix,
+`origin_number` or `ref_kind__<p>` (the doc, Decision 13); on a membership
+stream an `elem__<f>` key reads the membership row itself (doc § 2). The gate matrix,
 kind- and membership-stream behaviour, the declared-but-empty topic and the
 out-of-domain refusal wording run on one shared `engine__gizmo` emit owning an
 `assignment` membership table; claims 24-26 (the key forms, their refusals
@@ -371,13 +372,16 @@ class TestGateMatrix:
         ):
             _iter_events(emit_dir, config)
 
-    @pytest.mark.parametrize("key", ["shift", "elem__shift"])
-    def test_membership_element_field_unresolvable(
+    # Flipped (doc § 2): the `elem__shift` case moved to
+    # test_membership_element_field_admitted; a structural membership column
+    # takes its place among the refusals.
+    @pytest.mark.parametrize("key", ["shift", "joined_sim_time"])
+    def test_membership_bare_or_structural_key_unresolvable(
         self, tmp_path: Path, key: str
     ) -> None:
-        """A `where` key naming a membership element field, bare or as its
-        `elem__` column (not an owner records column), raises
-        StreamWhereColumnUnresolved naming the owner kind."""
+        """A `where` key naming a membership element field bare, or a
+        structural membership column, raises StreamWhereColumnUnresolved
+        naming the owner kind."""
         emit_dir = _build_default_gizmo_emit(tmp_path)
         config = _membership_events_config(
             [_membership_stream("shift_stream", ["shift"], where={key: "morning"})]
@@ -387,6 +391,23 @@ class TestGateMatrix:
             match=_unresolved_message("shift_stream", key, _GIZMO),
         ):
             _iter_events(emit_dir, config)
+
+    def test_membership_element_field_admitted(self, tmp_path: Path) -> None:
+        """An `elem__` key reads the membership row itself: `elem__shift:
+        morning` keeps r1's assignment only."""
+        # Flipped (doc § 2): a membership stream's `elem__<f>` key is
+        # admitted, ungated; it was refused as no owner records column.
+        emit_dir = _build_default_gizmo_emit(tmp_path)
+        config = _membership_events_config(
+            [
+                _membership_stream(
+                    "shift_stream", ["shift"], where={"elem__shift": "morning"}
+                )
+            ]
+        )
+        events = _iter_events(emit_dir, config)
+        assert _record_ids(events) == {"r1"}
+        assert [e.op for e in events] == ["join"]
 
     def test_uncastable_value_refused_before_any_fold(self, tmp_path: Path) -> None:
         """An uncastable `where` value raises PredicateValueUncastable,
@@ -711,7 +732,7 @@ def _spanning_kind_config(kind: str, where: dict[str, PredicateValue]) -> Stream
 
 def _holders_config(where: dict[str, PredicateValue]) -> StreamConfig:
     """One membership-events stream named `selected` over
-    `courier.capacity__holders`, filtered on its owner by `where`."""
+    `courier.capacity__holders`, filtered by `where`."""
     return StreamConfig(
         content="membership-events",
         streams=[
@@ -806,12 +827,16 @@ class TestSpanningKeyRefusals:
                 discard_notice_sink,
             )
 
-    @pytest.mark.parametrize("key", ["claim", "elem__claim", "holder"])
+    # Flipped (doc § 2): the `elem__claim` case moved to
+    # test_element_column_key_admitted_on_membership_stream; a structural
+    # membership column takes its place among the refusals.
+    @pytest.mark.parametrize("key", ["claim", "holder", "join_index"])
     def test_element_field_key_unresolved_on_membership_stream(
         self, spanning: Path, key: str
     ) -> None:
-        """Claim 25: an element-field key of `capacity__holders` is not a
-        records column of the owner `courier`."""
+        """Claim 25: a bare element-field key of `capacity__holders`, or a
+        structural membership column, is not a records column of the owner
+        `courier`."""
         with pytest.raises(
             StreamWhereColumnUnresolved,
             match=_unresolved_message("selected", key, "courier"),
@@ -819,6 +844,20 @@ class TestSpanningKeyRefusals:
             collect_events(
                 spanning, _holders_config({key: "route:west"}), discard_notice_sink
             )
+
+    @pytest.mark.parametrize(
+        ("claim", "ops"),
+        [("route:west", ["join"]), ("route:east", ["join", "leave"])],
+    )
+    def test_element_column_key_admitted_on_membership_stream(
+        self, spanning: Path, claim: str, ops: list[str]
+    ) -> None:
+        """Claim 12: `elem__claim` reads the membership row itself, keeping
+        the one holding with that claim (o02 west, open; o01 east, left)."""
+        events = collect_events(
+            spanning, _holders_config({"elem__claim": claim}), discard_notice_sink
+        )
+        assert [e.op for e in events] == ops
 
     @pytest.mark.parametrize(
         ("kind", "key", "temporal_class"),

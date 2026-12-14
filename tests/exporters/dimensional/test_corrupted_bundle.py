@@ -734,8 +734,8 @@ def test_bed_proposal_on_unmarked_copy_raises_as_today(
             (
                 "ExportError",
                 "membership FK 'dim_bed.inpatient_fk' is unresolvable: where column"
-                " 'elem__claim' is not an elem__ column on"
-                " 'membership__bed__capacity__holders'",
+                " 'elem__claim' is not an elem__ column or a member__<f>__kind"
+                " / __id column on 'membership__bed__capacity__holders'",
             ),
         ),
         (

@@ -64,6 +64,7 @@ from fabulexa_forge.errors import (
     ElectionDimKeyDisagrees,
     ExportError,
     JsonPrecisionSourceIsVarchar,
+    MembershipOwnerWhereNotConstant,
     TemporalRenderRequiresAnchor,
 )
 from fabulexa_forge.exporters.dimensional.columns import (
@@ -96,6 +97,9 @@ from fabulexa_forge.exporters.selection_spine import (
     check_predicate_value,
     declared_domain,
     history_value_domain,
+    is_where_key,
+    split_membership_where,
+    where_gate_column,
 )
 from fabulexa_forge.exporters.slice_only import (
     is_slice_only,
@@ -109,6 +113,7 @@ from fabulexa_forge.notices import (
 from fabulexa_forge.reader.errors import TableNotFoundError
 from fabulexa_forge.reader.records_columns import (
     PROP_PREFIX,
+    RECORDS_TABLE_PREFIX,
     ref_sibling_property,
     structural_instant_columns,
 )
@@ -738,8 +743,10 @@ def check_source_where_values(
     """Enforce PredicateValueDeclared over the grain's `source.where`, at
     load, before any SQL runs.
 
-    Records and membership grains check each key against the grain table's
-    column (its type, its `declared_domain`). A history grain's `value`
+    A records grain checks each key against the grain table's column (its
+    type, its `declared_domain`); a membership grain its element / member
+    keys against the membership table and its owner keys against the owner
+    kind's records table (doc § 2). A history grain's `value`
     checks against the property's own records column: its type for
     castability, `history_value_domain` for the domain (doc § 1 — the
     condition still renders against `history.value` as VARCHAR).
@@ -757,9 +764,21 @@ def check_source_where_values(
     if source.where is None:
         return
     where_path = f"dimensional.tables[{table_decl.name}].source.where"
-    if source.grain in ("records", "membership"):
+    if source.grain == "records":
         _check_predicate_map(
             source.where, sidecar.table(source_table_name), where_path, sidecar
+        )
+        return
+    if source.grain == "membership":
+        membership_where, owner_where = split_membership_where(source.where)
+        _check_predicate_map(
+            membership_where, sidecar.table(source_table_name), where_path, sidecar
+        )
+        _check_predicate_map(
+            owner_where,
+            sidecar.table(f"{RECORDS_TABLE_PREFIX}{source.kind}"),
+            where_path,
+            sidecar,
         )
         return
     assert source.property is not None, "a history grain carries its property"
@@ -839,6 +858,56 @@ def check_other_where_values(
         ".derived.elapsed.other_where",
         sidecar,
     )
+
+
+def check_membership_where_keys(
+    source: "SourceDecl", table_decl: "TableDecl", sidecar: "Sidecar"
+) -> None:
+    """Enforce the membership grain's owner-key gate (doc § 2): a `where` key
+    that is not an element / member column (`split_membership_where`) reads
+    the owner's records row through the selection spine, so it must be a
+    column row selection can read (`is_where_key`) whose gating column
+    (`where_gate_column`) is creation-constant. A key a table lacks is left
+    to PredicateKeyDeclared (and to Decision 25 on a marked bundle). No-op
+    unless grain is membership with a `where`.
+
+    Args:
+        source: The grain source binding.
+        table_decl: The output table declaration (for error messages).
+        sidecar: The open emit's sidecar.
+
+    Raises:
+        ExportError: An owner key names a column row selection cannot read
+            (a structural membership column, an identity or lifecycle column,
+            a bare name).
+        MembershipOwnerWhereNotConstant: An owner key's gating column is
+            tracked or slice_only.
+        TemporalClassUnavailableError: Propagated.
+    """
+    if source.grain != "membership" or not source.where:
+        return
+    _membership_where, owner_where = split_membership_where(source.where)
+    records_table = f"{RECORDS_TABLE_PREFIX}{source.kind}"
+    present = {col.name for col in sidecar.columns(records_table)}
+    for key in owner_where:
+        if not is_where_key(key):
+            raise ExportError(
+                f"output table '{table_decl.name}': membership where key '{key}'"
+                " is neither an element or member column of the collection nor a"
+                f" records column of owner kind '{source.kind}' that row"
+                " selection can read"
+            )
+        gate_column = where_gate_column(key)
+        if key not in present or gate_column is None:
+            continue
+        temporal_class = sidecar.temporal_class(records_table, gate_column)
+        if temporal_class != "constant":
+            raise MembershipOwnerWhereNotConstant(
+                f"output table '{table_decl.name}': membership where key '{key}'"
+                f" reads owner column '{gate_column}' of kind '{source.kind}',"
+                f" which is temporal_class: {temporal_class}; an owner key must"
+                " be creation-constant"
+            )
 
 
 def check_slice_only_where_keys(
@@ -1597,6 +1666,50 @@ def _omit_ordinals_over_omitted(
                     break
 
 
+def _predicate_absences(
+    table_decl: "TableDecl", grain_table: "TableSpec", sidecar: "Sidecar"
+) -> tuple[AbsentColumn, ...]:
+    """The grain predicate's absent keys, each against the table it reads.
+
+    A records grain's keys read its records table. A membership grain's
+    element / member keys read its membership table; its owner keys
+    (`is_where_key`) the owner kind's records table (doc § 2) — any other
+    owner-side key is no column site (the owner-key gate refuses it on every
+    bundle), so it is never absent here. Never raises.
+
+    Args:
+        table_decl: The output table declaration.
+        grain_table: The grain's bundle table (`_grain_bundle_table`).
+        sidecar: The open emit's sidecar.
+
+    Returns:
+        The absent keys, the grain table's first, each in `where` order.
+    """
+    source = table_decl.source
+    site = _table_site(table_decl.name, "where")
+    where = source.where or {}
+    if source.grain != "membership":
+        return tuple(
+            AbsentColumn(grain_table.name, key, site)
+            for key in absent_columns(where, grain_table.columns)
+        )
+    membership_where, owner_where = split_membership_where(where)
+    absences = [
+        AbsentColumn(grain_table.name, key, site)
+        for key in absent_columns(membership_where, grain_table.columns)
+    ]
+    try:
+        records = sidecar.table(f"{RECORDS_TABLE_PREFIX}{source.kind}")
+    except TableNotFoundError:
+        return tuple(absences)
+    owner_keys = [key for key in owner_where if is_where_key(key)]
+    absences.extend(
+        AbsentColumn(records.name, key, site)
+        for key in absent_columns(owner_keys, records.columns)
+    )
+    return tuple(absences)
+
+
 def _absence_plan(
     table_decl: "TableDecl",
     config: "DimensionalConfig",
@@ -1625,11 +1738,7 @@ def _absence_plan(
     grain_table = _grain_bundle_table(source, sidecar)
     predicate: tuple[AbsentColumn, ...] = ()
     if grain_table is not None:
-        site = _table_site(table_decl.name, "where")
-        predicate = tuple(
-            AbsentColumn(grain_table.name, key, site)
-            for key in absent_columns(source.where or {}, grain_table.columns)
-        )
+        predicate = _predicate_absences(table_decl, grain_table, sidecar)
     omissions: dict[str, _Omission] = {}
     fk_where: dict[str, tuple[AbsentColumn, ...]] = {}
     for col_decl in table_decl.columns:
@@ -1960,6 +2069,7 @@ def _validate_declaration(
     )
     source = table_decl.source
 
+    check_membership_where_keys(source, table_decl, sidecar)
     check_source_where_values(table_decl, source_table_name, sidecar)
     check_slice_only_where_keys(source, table_decl, source_table_name, sidecar)
     check_reserved_presentation_name(table_decl)

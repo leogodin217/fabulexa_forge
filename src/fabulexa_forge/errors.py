@@ -286,9 +286,16 @@ class SourceWhereColumnUnresolved(ExportError):
     keys are source column names — a `prop__<p>`, `origin`, `origin_number`,
     or a `ref_kind__<p>` — so an identity or lifecycle column, a membership
     element field or `member__` column, a bare property name, and an unknown
-    column all land here. Message per source.md § Validation Rules:
-    `"{owner}: where key '{key}' is not a records column of kind '{kind}'
-    that row selection can read"`."""
+    column all land here. On a membership unit an `elem__<f>` /
+    `member__<f>__kind` / `member__<f>__id` key resolves against the
+    membership table instead (doc § 2), and one that table lacks lands here
+    too; a structural membership column (`fork_path`, `record_id`,
+    `join_index`, `joined_sim_time`, `left_sim_time`) stays refused. Message
+    per source.md § Validation Rules: `"{owner}: where key '{key}' is not a
+    records column of kind '{kind}' that row selection can read"`; for an
+    element / member key the membership table lacks: `"{owner}: where key
+    '{key}' is not a column of membership table '{table}' that row selection
+    can read"`."""
 
 
 class SourceWhereNotConstant(ExportError):
@@ -313,6 +320,14 @@ class PredicateValueOutsideDomain(ExportError):
 
 class PredicateSelectsNothing(ExportError):
     """A not_in over a closed domain excludes every value and NULL."""
+
+
+class MembershipOwnerWhereNotConstant(ExportError):
+    """A dimensional membership grain's `where` key names a records column of
+    the owner kind whose gating column's `temporal_class` is not `constant`
+    (doc § 2): the owner side is read through the selection spine at the
+    tape's end, so only a creation-constant column selects the same rows at
+    every horizon."""
 
 
 class BaseExcludeUnresolved(ExportError):
@@ -480,9 +495,13 @@ class StreamWhereNotConstant(ExportError):
 
 class StreamWhereColumnUnresolved(ExportError):
     """A `where` key names no payload property of the subject kind —
-    structural columns, membership element fields, and unknown columns all
-    land here. Message: `"stream '{name}': where key '{key}' is not a
-    payload property of kind '{kind}'"`."""
+    structural columns and unknown columns land here, as does an
+    `elem__<f>` / `member__<f>__kind` / `member__<f>__id` key a membership
+    stream's table lacks (one it carries resolves, doc § 2). Message:
+    `"stream '{name}': where key '{key}' is not a records column of kind
+    '{kind}' that row selection can read"`; for an element / member key the
+    membership table lacks: `"stream '{name}': where key '{key}' is not a
+    column of membership table '{table}' that row selection can read"`."""
 
 
 class StreamChangeScopeUnresolvable(ExportError):

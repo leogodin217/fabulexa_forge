@@ -71,7 +71,10 @@ from fabulexa_forge.exporters.dimensional.populations import (
 )
 from fabulexa_forge.exporters.edge_render import build_edge_render
 from fabulexa_forge.exporters.election import surface_type
-from fabulexa_forge.exporters.selection_spine import matching_no_row_sql
+from fabulexa_forge.exporters.selection_spine import (
+    is_membership_row_key,
+    matching_no_row_sql,
+)
 from fabulexa_forge.exporters.slice_only import (
     is_slice_only,
     slice_only_refusal_message,
@@ -783,10 +786,12 @@ def _find_member_field(
 def fk_where_absent_columns(
     where: "Mapping[str, PredicateValue]", membership: "TableSpec"
 ) -> list[str]:
-    """The fk `where` keys that name an `elem__` column the membership table lacks.
+    """The fk `where` keys that name an element / member column
+    (`is_membership_row_key`: `elem__<f>`, `member__<f>__kind`,
+    `member__<f>__id`) the membership table lacks.
 
-    Reads the sidecar entry only, never the marker. A key outside the `elem__`
-    namespace is not a column site (MembershipEdgeResolvable refuses it on
+    Reads the sidecar entry only, never the marker. A key outside those
+    namespaces is not a column site (MembershipEdgeResolvable refuses it on
     every bundle), so it is never absent here.
 
     Args:
@@ -794,12 +799,12 @@ def fk_where_absent_columns(
         membership: The located membership table entry.
 
     Returns:
-        The absent `elem__` keys, in `where` order.
+        The absent element / member keys, in `where` order.
     """
     return [
         name
         for name in absent_columns(where, membership.columns)
-        if name.startswith("elem__")
+        if is_membership_row_key(name)
     ]
 
 
@@ -842,9 +847,11 @@ def _resolve_where_columns(
 ) -> "tuple[dict[str, PredicateValue], bool]":
     """Verify the where predicate's columns; resolve its absent ones.
 
-    Every key must be an elem__ column on the table. On a marked bundle an
-    `elem__` key the table lacks (`fk_where_absent_columns`) is dropped and
-    the predicate matches no row; the marker is read only for such a key.
+    Every key must be an element or member column on the table
+    (`is_membership_row_key`: `elem__<f>`, `member__<f>__kind`,
+    `member__<f>__id`, doc § 2). On a marked bundle such a key the table
+    lacks (`fk_where_absent_columns`) is dropped and the predicate matches no
+    row; the marker is read only for such a key.
 
     Args:
         where: The FK's where dict (col_name -> value).
@@ -856,8 +863,9 @@ def _resolve_where_columns(
         (the predicate to render, whether it matches no row).
 
     Raises:
-        ExportError: MembershipEdgeResolvable — a where column is not an elem__
-            column (on an unmarked bundle, an absent one included).
+        ExportError: MembershipEdgeResolvable — a where column is not an
+            element or member column (on an unmarked bundle, an absent one
+            included).
         SidecarStructureError: A key is absent and the bundle's
             forge_corruption member is malformed (propagated).
     """
@@ -866,11 +874,11 @@ def _resolve_where_columns(
     for where_col in where:
         if where_col in absent and sidecar.forge_corruption:
             continue
-        if where_col not in col_names or not where_col.startswith("elem__"):
+        if where_col not in col_names or not is_membership_row_key(where_col):
             raise ExportError(
                 f"membership FK '{context_label}' is unresolvable:"
-                f" where column '{where_col}' is not an elem__ column"
-                f" on '{membership.name}'"
+                f" where column '{where_col}' is not an elem__ column or a"
+                f" member__<f>__kind / __id column on '{membership.name}'"
             )
     return {k: v for k, v in where.items() if k not in absent}, bool(absent)
 
@@ -1233,10 +1241,10 @@ def build_point_in_time_membership_fk_expr(
     mf_id_col = f"member__{member_field}__id"
     mf_kind_col = f"member__{member_field}__kind"
 
-    # --- Render where predicate against the membership table's elem__ columns ---
+    # --- Render where predicate against the membership table's columns ---
     # Consistent with the on_records / membership-grain paths: a `where` narrows
-    # the membership interval by elem__ column values. Silently dropping it would
-    # let a misconfigured FK resolve unfiltered (Principle #7).
+    # the membership interval by element / member column values. Silently
+    # dropping it would let a misconfigured FK resolve unfiltered (Principle #7).
     where = fk.where or {}
     extra_where = ""
     if where:

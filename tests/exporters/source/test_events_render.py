@@ -302,6 +302,7 @@ class TestWhereNarrowedRecordsSource:
         where = (
             WhereEntry(
                 key="assignee_id",
+                side="owner",
                 source_column="prop__assignee_id",
                 sql_type="VARCHAR",
                 value="agent_b",
@@ -329,6 +330,7 @@ class TestWhereNarrowedRecordsSource:
         where = (
             WhereEntry(
                 key="assignee_id",
+                side="owner",
                 source_column="prop__assignee_id",
                 sql_type="VARCHAR",
                 value="agent_a",
@@ -357,6 +359,7 @@ class TestWhereNarrowedRecordsSource:
         where = (
             WhereEntry(
                 key="assignee_id",
+                side="owner",
                 source_column="prop__assignee_id",
                 sql_type="VARCHAR",
                 value="agent_b",
@@ -390,6 +393,7 @@ class TestWhereNarrowedMembershipSource:
         where = (
             WhereEntry(
                 key="region",
+                side="owner",
                 source_column="prop__region",
                 sql_type="VARCHAR",
                 value="east",

@@ -91,8 +91,10 @@ from fabulexa_forge.exporters.edge_render import (
 from fabulexa_forge.exporters.election import build_identity_translation_sql
 from fabulexa_forge.exporters.selection_spine import (
     WhereEntry,
+    build_membership_row_selection_sql,
     build_selection_spine_sql,
     matching_no_row_sql,
+    membership_event_semi_join,
 )
 from fabulexa_forge.exporters.source.columns import (
     KIND_OUTPUT_SUFFIX,
@@ -185,8 +187,9 @@ class SourceEventSourcePlan:
     source (this module's § docstring convention)."""
     where: "tuple[WhereEntry, ...]" = ()
     """The source's resolved record predicate (doc § Source: row selection;
-    the parent lookup for a membership source), `where` declaration
-    order; empty when `where` is absent — config absence is already
+    the parent lookup for a membership source's owner entries, the
+    membership row itself for its element / member entries, doc § 2),
+    `where` declaration order; empty when `where` is absent — config absence is already
     detected at the decl. Narrows the fold's records/intervals
     (`_build_records_arm_sql` / `_build_membership_arm_sql`) and feeds the
     plan-time selection-aware overlap gate's typed-value comparison."""
@@ -525,8 +528,11 @@ def _narrow_fold_by_spine_sql(
     """Narrow one arm's own fold rows to `build_selection_spine_sql`'s
     selection (doc § Row selection), via a `record_id` semi-join — the
     records arm's own `where`, or the membership arm's owner `where` (the
-    parent lookup). Unchanged when the spine applies no restriction; no row
-    under `source.where_matches_no_row`. Shared by both arms.
+    parent lookup) — and, on the membership arm, to the membership rows its
+    element / member entries keep (`build_membership_row_selection_sql`, a
+    row-key semi-join narrowing the join/leave events, doc § 2). Unchanged
+    when neither applies a restriction; no row under
+    `source.where_matches_no_row`. Shared by both arms.
 
     Args:
         sidecar: The open emit's sidecar.
@@ -537,15 +543,24 @@ def _narrow_fold_by_spine_sql(
         fold_sql: The arm's own fold SELECT, `record_id`-bearing.
 
     Returns:
-        `fold_sql` semi-joined to the spine, `fold_sql` with no row, or
+        `fold_sql` semi-joined to its selections, `fold_sql` with no row, or
         `fold_sql` unchanged.
     """
     if source.where_matches_no_row:
         return matching_no_row_sql(fold_sql)
+    conditions: list[str] = []
     spine_sql = build_selection_spine_sql(sidecar, fork_path, kind, source.where)
-    if spine_sql is None:
+    if spine_sql is not None:
+        conditions.append(f'"_f"."record_id" IN ({spine_sql})')
+    if source.property is not None:
+        rows_sql = build_membership_row_selection_sql(
+            sidecar, fork_path, kind, source.property, source.where
+        )
+        if rows_sql is not None:
+            conditions.append(membership_event_semi_join('"_f"', rows_sql))
+    if not conditions:
         return fold_sql
-    return f'SELECT * FROM ({fold_sql}) AS "_f" WHERE "_f"."record_id" IN ({spine_sql})'
+    return f'SELECT * FROM ({fold_sql}) AS "_f" WHERE {" AND ".join(conditions)}'
 
 
 # ---------------------------------------------------------------------------
@@ -1066,7 +1081,8 @@ def _membership_fold_sql(
     """A membership source's join/leave fold, narrowed to its owner selection.
 
     `build_membership_events_sql` over the source's audited fields, narrowed
-    by `_narrow_fold_by_spine_sql`: one row per event the arm logs. Shared by
+    by `_narrow_fold_by_spine_sql` (owner and membership-row selections):
+    one row per event the arm logs. Shared by
     the arm and its `item_id` unrenderable count.
 
     Args:

@@ -258,15 +258,20 @@ def _clinician_junction(
 # ---------------------------------------------------------------------------
 
 
-def test_junction_where_element_only_field_unresolved(tmp_path: Path) -> None:
-    """An `elem__` key naming only an element field (no owner column) is
-    refused — owner selection never falls through to the membership
-    table's own columns."""
+def test_junction_where_element_only_field_admitted(tmp_path: Path) -> None:
+    """An `elem__` key naming only an element field (no owner column)
+    resolves against the membership table itself, on the membership side."""
+    # Flipped (doc § 2): a membership unit's `elem__<f>` key reads the
+    # membership row, admitted ungated; it was refused as no owner column.
     tables = _clinician_junction(where={"elem__shift_note": "urgent"})
-    with pytest.raises(
-        SourceWhereColumnUnresolved, match="that row selection can read"
-    ):
-        _open_plan(_write_clinician_emit(tmp_path), _config(tables))
+    plan = _open_plan(_write_clinician_emit(tmp_path), _config(tables))
+    (entry,) = _junction(plan, "watchers").where
+    assert (entry.key, entry.side, entry.source_column, entry.sql_type) == (
+        "elem__shift_note",
+        "membership",
+        "elem__shift_note",
+        "VARCHAR",
+    )
 
 
 def test_junction_where_owner_tracked_property_refused(tmp_path: Path) -> None:
@@ -713,23 +718,31 @@ def test_where_ref_kind_beside_tracked_sibling_refused_naming_both(
     "decl",
     [
         SourceTableDecl(name="t", kind="customer", where={"segment": "retail"}),
+        # Flipped (doc § 2): an `elem__` field is now admitted on a
+        # membership unit; a structural membership column stays refused.
         SourceTableDecl(
             name="t",
             membership=MembershipRef(kind="courier", property="capacity__holders"),
-            where={"elem__claim": "route:west"},
+            where={"joined_sim_time": "0"},
         ),
         SourceTableDecl(name="t", kind="customer", where={"record_id": "k01"}),
         SourceTableDecl(name="t", kind="customer", where={"created_sim_time": "0"}),
         SourceTableDecl(name="t", kind="customer", where={"active": "true"}),
     ],
-    ids=["bare-name", "elem-field", "record_id", "created_sim_time", "active"],
+    ids=[
+        "bare-name",
+        "membership-structural",
+        "record_id",
+        "created_sim_time",
+        "active",
+    ],
 )
 def test_where_non_source_column_keys_unresolved(
     tmp_path: Path, decl: SourceTableDecl
 ) -> None:
-    """Claim 26: a bare property name, an `elem__` field, `record_id`,
-    `created_sim_time` and `active` raise `SourceWhereColumnUnresolved` with
-    the doc's message."""
+    """Claim 26: a bare property name, a structural membership column,
+    `record_id`, `created_sim_time` and `active` raise
+    `SourceWhereColumnUnresolved` with the doc's message."""
     with pytest.raises(
         SourceWhereColumnUnresolved,
         match="table 't': where key '.*' is not a records column of kind"

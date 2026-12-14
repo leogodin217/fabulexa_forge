@@ -7,6 +7,12 @@ predicate value check every mode shares (`check_predicate_value` over a
 column's `declared_domain`, doc § 4) and the events-source gate's form rule
 (`predicates_disjoint`, doc § 6). `matching_no_row_sql` is the compiled form
 of a predicate a marked bundle's absent column empties, in every mode.
+On a membership unit a `where` entry reads one of two sides (doc § 2): the
+owner's records row, through the spine's parent lookup, or the membership row
+itself (`elem__<f>`, `member__<f>__kind`, `member__<f>__id`), rendered by
+`membership_row_conditions` — the one place source junctions, membership
+events sources, membership streams and the membership events folds' row
+selection build those conditions.
 
 Layer-direction invariant: imports the reader (`build_records_relation_sql`,
 the records-column prefixes, `Sidecar`), `fabulexa_forge._sql`
@@ -21,9 +27,11 @@ from __future__ import annotations
 import difflib
 from dataclasses import dataclass
 from decimal import Decimal
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
+
     from fabulexa_forge.config.models import PredicateValue
     from fabulexa_forge.reader.sidecar import Sidecar, TableSpec
 
@@ -40,7 +48,10 @@ from fabulexa_forge.reader.records_columns import (
     records_column_role,
     ref_sibling_property,
 )
-from fabulexa_forge.reader.relations import build_records_relation_sql
+from fabulexa_forge.reader.relations import (
+    build_membership_relation_sql,
+    build_records_relation_sql,
+)
 
 #: The contract's records column naming the origin entry that made the row.
 _ORIGIN_COLUMN = "origin"
@@ -53,6 +64,11 @@ _ENGINE_ORIGIN = "engine"
 #: `member__<f>__kind` (the contract's membership column naming).
 _MEMBER_PREFIX = "member__"
 _MEMBER_KIND_SUFFIX = "__kind"
+_MEMBER_ID_SUFFIX = "__id"
+#: A membership element column is `elem__<f>`; the membership row key is
+#: `(record_id, join_index)` (the contract's membership column naming).
+_ELEM_PREFIX = "elem__"
+_JOIN_INDEX_COLUMN = "join_index"
 #: The element column a roles collection binds to its owner type's
 #: lifecycles (C18), and the `engine_written` value marking a roles
 #: collection's membership table.
@@ -99,9 +115,14 @@ class WhereEntry:
     key: str
     """The key as written (a records column name in source and streaming;
     dimensional's forms are its own)."""
+    side: Literal["owner", "membership"]
+    """`owner`: a records column of the subject (owner) kind, read through
+    the spine's parent lookup; `membership`: a column of the membership row
+    itself (`elem__<f>`, `member__<f>__kind`, `member__<f>__id`)."""
     source_column: str
-    """Any records column of the subject kind the gate admits (`prop__<p>`,
-    `origin`, `origin_number`, `ref_kind__<p>`)."""
+    """On the owner side, any records column of the subject kind the gate
+    admits (`prop__<p>`, `origin`, `origin_number`, `ref_kind__<p>`); on the
+    membership side, the membership column the key names."""
     sql_type: str
     """The column's sidecar-declared DuckDB type."""
     value: PredicateValue
@@ -136,6 +157,87 @@ def is_where_key(key: str) -> bool:
     )
 
 
+def is_membership_row_key(key: str) -> bool:
+    """Whether a membership unit's `where` key reads the membership row
+    itself, by name alone (doc § 2): `elem__<f>`, `member__<f>__kind` or
+    `member__<f>__id`. Every other key reads the owner side; a structural
+    membership column (`fork_path`, `record_id`, `join_index`,
+    `joined_sim_time`, `left_sim_time`) is not one, so each mode's owner gate
+    refuses it with its unresolved-key error.
+
+    Args:
+        key: A `where` key as written.
+
+    Returns:
+        True iff the key names an element or member column.
+    """
+    return key.startswith(_ELEM_PREFIX) or (
+        key.startswith(_MEMBER_PREFIX)
+        and key.endswith((_MEMBER_KIND_SUFFIX, _MEMBER_ID_SUFFIX))
+    )
+
+
+def split_membership_where(
+    where: Mapping[str, PredicateValue],
+) -> tuple[dict[str, PredicateValue], dict[str, PredicateValue]]:
+    """A membership unit's `where` by the side each key reads (doc § 2).
+
+    Args:
+        where: The unit's `where` mapping.
+
+    Returns:
+        (the element / member entries `is_membership_row_key` admits, every
+        other entry — the owner side), each in declaration order.
+    """
+    membership = {k: v for k, v in where.items() if is_membership_row_key(k)}
+    owner = {k: v for k, v in where.items() if k not in membership}
+    return membership, owner
+
+
+def resolve_where_entry(
+    sidecar: Sidecar,
+    table: TableSpec,
+    key: str,
+    value: PredicateValue,
+    side: Literal["owner", "membership"],
+    location: str,
+) -> WhereEntry:
+    """One gate-passed `where` key's entry: its sidecar type, its value
+    checked (`check_predicate_value` over `declared_domain` of the located
+    table, sprint decision 6).
+
+    Args:
+        sidecar: The open emit's sidecar.
+        table: The table the key names a column of: the subject (owner)
+            kind's records table on the owner side, the membership table on
+            the membership side. The caller's gate has found the key there.
+        key: The `where` key as written.
+        value: The config value.
+        side: Which row the key reads.
+        location: The config path a value refusal names.
+
+    Returns:
+        The resolved entry.
+
+    Raises:
+        PredicateValueUncastable, PredicateValueOutsideDomain,
+            PredicateSelectsNothing: The value fails `check_predicate_value`.
+        ExportError: The column's declared type is unrecognized.
+    """
+    sql_type = next(col.type for col in table.columns if col.name == key)
+    typed = check_predicate_value(
+        value, declared_domain(sidecar, table, key), sql_type, location
+    )
+    return WhereEntry(
+        key=key,
+        side=side,
+        source_column=key,
+        sql_type=sql_type,
+        value=value,
+        typed=typed,
+    )
+
+
 def where_gate_column(key: str) -> str | None:
     """The column whose temporal class gates a `where` key.
 
@@ -161,9 +263,10 @@ def build_selection_spine_sql(
     where: "tuple[WhereEntry, ...]",
 ) -> str | None:
     """The per-row selection spine: a `record_id`-producing SELECT over the
-    kind's records spine of the records satisfying the predicate conjunction
-    (each entry via `render_predicate_condition` on its `source_column` /
-    `sql_type`), or None when `where` is empty. Fan-out-free (`record_id` is
+    kind's records spine of the records satisfying the conjunction of the
+    owner-side entries (each via `render_predicate_condition` on its
+    `source_column` / `sql_type`), or None when `where` has none — a
+    membership-side entry is `membership_row_conditions`'. Fan-out-free (`record_id` is
     unique on the spine); evaluates current spine values (doc § Invariants
     #1). One seam for both directions: records-source narrowing, and the
     parent lookup when callers pass the owner kind of a membership unit.
@@ -178,7 +281,8 @@ def build_selection_spine_sql(
         The spine SELECT for an `IN`-semi-join, or None when no restriction
         applies.
     """
-    if not where:
+    owner = [entry for entry in where if entry.side == "owner"]
+    if not owner:
         return None
 
     relation_sql = build_records_relation_sql(sidecar, fork_path, kind, {})
@@ -186,9 +290,85 @@ def build_selection_spine_sql(
         render_predicate_condition(
             entry.source_column, entry.value, entry.sql_type, "_spine"
         )
-        for entry in where
+        for entry in owner
     )
     return f'SELECT "record_id" FROM ({relation_sql}) AS "_spine" WHERE {conditions}'
+
+
+def membership_row_conditions(
+    entries: tuple[WhereEntry, ...], alias: str | None
+) -> list[str]:
+    """The `side == "membership"` entries rendered through
+    `render_predicate_condition` over the membership row, AND-joinable
+    beside the owner spine semi-join. Empty when there are none.
+
+    Args:
+        entries: A membership unit's resolved entries, both sides.
+        alias: The membership row relation's alias (as
+            `render_predicate_condition` qualifies with it), or None.
+
+    Returns:
+        One condition per membership-side entry, declaration order.
+    """
+    return [
+        render_predicate_condition(
+            entry.source_column, entry.value, entry.sql_type, alias
+        )
+        for entry in entries
+        if entry.side == "membership"
+    ]
+
+
+def build_membership_row_selection_sql(
+    sidecar: Sidecar,
+    fork_path: str,
+    owner_kind: str,
+    property_name: str,
+    entries: tuple[WhereEntry, ...],
+) -> str | None:
+    """The membership rows a membership events fold keeps: a SELECT of the
+    row key `(record_id, join_index)` of every membership row satisfying the
+    membership-side entries (`membership_row_conditions`), `record_id` cast to
+    VARCHAR as the membership events fold carries it; None when no entry is
+    membership-side. A join and its leave share the row key, so the pair is
+    kept or dropped together.
+
+    Args:
+        sidecar: The open emit's sidecar.
+        fork_path: The sole branch.
+        owner_kind: The membership table's owner kind.
+        property_name: The owner's membership property.
+        entries: The unit's resolved entries, both sides.
+
+    Returns:
+        The row-key SELECT for `membership_event_semi_join`, or None.
+    """
+    conditions = membership_row_conditions(entries, '"_mrow"')
+    if not conditions:
+        return None
+    relation_sql = build_membership_relation_sql(
+        sidecar, fork_path, owner_kind, property_name, {}
+    )
+    return (
+        f'SELECT CAST("_mrow"."record_id" AS VARCHAR),'
+        f' "_mrow"."{_JOIN_INDEX_COLUMN}" FROM ({relation_sql}) AS "_mrow"'
+        f" WHERE {' AND '.join(conditions)}"
+    )
+
+
+def membership_event_semi_join(alias: str, rows_sql: str) -> str:
+    """A membership events fold's row-key semi-join against
+    `build_membership_row_selection_sql`'s rows: removes events, never
+    multiplies them.
+
+    Args:
+        alias: The fold relation's quoted alias.
+        rows_sql: The row-key SELECT.
+
+    Returns:
+        The condition.
+    """
+    return f'({alias}."record_id", {alias}."{_JOIN_INDEX_COLUMN}") IN ({rows_sql})'
 
 
 def matching_no_row_sql(relation_sql: str) -> str:
