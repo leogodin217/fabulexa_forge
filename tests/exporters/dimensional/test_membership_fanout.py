@@ -9,14 +9,22 @@ Decision 16; Claim 26). The fixture and config: `_support/fanout_emit.py`.
 
 from __future__ import annotations
 
+from collections import Counter
 from typing import TYPE_CHECKING
 
 import pytest
 import yaml
 from _support.dimensional_export import export_dimensional_tables
-from _support.fanout_emit import FANOUT_CONFIG, write_fanout_emit
+from _support.fanout_emit import (
+    FANOUT_CONFIG,
+    PRODUCT_MEMBERS,
+    PRODUCT_TEAMS,
+    write_fanout_emit,
+)
 
 if TYPE_CHECKING:
+    from pathlib import Path
+
     from _support.dimensional_export import DimensionalTables
 
 #: fact_lead's rows when the edge was one row per (owner, join_index).
@@ -122,4 +130,27 @@ def test_point_in_time_fk_at_most_one_row_per_grain_row(
         ("p001", "t01"),
         ("p002", "t02"),
         ("p003", None),
+    ]
+
+
+def test_two_repeating_edges_yield_the_distinct_product(tmp_path: Path) -> None:
+    """t05's lead edge holds 3 rows naming 2 members, its coach edge 3 rows
+    naming 2: the one-row-per-join_index edges multiplied to 3 x 3 = 9 rows,
+    the distinct members multiply to 2 x 2 = 4, each lead in first-join order
+    crossed with each coach in first-join order.
+
+    Mutant: no collapse (9)."""
+    write_fanout_emit(tmp_path, PRODUCT_MEMBERS, PRODUCT_TEAMS)
+    tables = export_dimensional_tables(tmp_path, yaml.safe_load(FANOUT_CONFIG))
+    rows = _values(tables, "fact_lead_coach")
+    k = Counter(role for _team, _member, role in PRODUCT_MEMBERS)
+    m = Counter(role for _member, role in {row[1:] for row in PRODUCT_MEMBERS})
+
+    assert (k["lead"] * k["coach"], m["lead"] * m["coach"]) == (9, 4)
+    assert len(rows) == 4
+    assert rows == [
+        ("t05", "p001", "p003"),
+        ("t05", "p001", "p001"),
+        ("t05", "p002", "p003"),
+        ("t05", "p002", "p001"),
     ]

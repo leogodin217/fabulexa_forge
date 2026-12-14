@@ -26,7 +26,11 @@ from fabulexa_forge.reader.relations import (
 )
 
 if TYPE_CHECKING:
+    from collections.abc import Callable, Mapping
     from pathlib import Path
+
+    from fabulexa_forge.config.models import PredicateValue
+    from fabulexa_forge.reader.sidecar import Sidecar
 
 
 def _records_row(record_id: str, record_index: int, count: int) -> dict[str, object]:
@@ -101,36 +105,54 @@ def test_absent_column_raises_column_not_found(tmp_path: Path) -> None:
         predicate_conditions("records__thing", columns, {"prop__missing": "x"})
 
 
-def test_records_relation_refuses_absent_column(tmp_path: Path) -> None:
-    """build_records_relation_sql raises ColumnNotFoundError for an
-    undeclared predicate column."""
-    emit_dir = write_counted_emit(tmp_path)
-    with open_emit(emit_dir) as emit, pytest.raises(ColumnNotFoundError):
-        build_records_relation_sql(
-            emit.sidecar, "trunk", "thing", {"prop__missing": "x"}
-        )
-
-
-def test_row_ordinal_relation_refuses_absent_column(tmp_path: Path) -> None:
-    """build_records_row_ordinal_sql raises ColumnNotFoundError for an
-    undeclared filter column."""
-    emit_dir = write_counted_emit(tmp_path)
-    with open_emit(emit_dir) as emit, pytest.raises(ColumnNotFoundError):
-        build_records_row_ordinal_sql(
-            emit.sidecar, "trunk", "thing", {"prop__missing": "x"}
-        )
-
-
-def test_membership_relation_refuses_absent_column(tmp_path: Path) -> None:
-    """build_membership_relation_sql raises ColumnNotFoundError naming the
-    membership table for an undeclared predicate column."""
-    emit_dir = build_membership_emit(tmp_path)
-    with open_emit(emit_dir) as emit:
-        table_name = emit.sidecar.membership_table(QUEUE_KIND, WAITERS).name
-        with pytest.raises(
+@pytest.mark.parametrize(
+    ("write", "build", "column", "table"),
+    [
+        pytest.param(
+            write_counted_emit,
+            lambda sidecar, where: build_records_relation_sql(
+                sidecar, "trunk", "thing", where
+            ),
+            "prop__missing",
+            "records__thing",
+            id="records",
+        ),
+        pytest.param(
+            write_counted_emit,
+            lambda sidecar, where: build_records_row_ordinal_sql(
+                sidecar, "trunk", "thing", where
+            ),
+            "prop__missing",
+            "records__thing",
+            id="row-ordinal",
+        ),
+        pytest.param(
+            build_membership_emit,
+            lambda sidecar, where: build_membership_relation_sql(
+                sidecar, "trunk", QUEUE_KIND, WAITERS, where
+            ),
+            "elem__missing",
+            f"membership__{QUEUE_KIND}__{WAITERS}",
+            id="membership",
+        ),
+    ],
+)
+def test_relation_builders_refuse_absent_column(
+    tmp_path: Path,
+    write: Callable[[Path], Path],
+    build: Callable[[Sidecar, Mapping[str, PredicateValue]], str],
+    column: str,
+    table: str,
+) -> None:
+    """The records, row-ordinal and membership relation builders each raise
+    ColumnNotFoundError naming the undeclared predicate column and its
+    table."""
+    emit_dir = write(tmp_path)
+    with (
+        open_emit(emit_dir) as emit,
+        pytest.raises(
             ColumnNotFoundError,
-            match=f"no column named 'elem__missing' on table '{table_name}'",
-        ):
-            build_membership_relation_sql(
-                emit.sidecar, "trunk", QUEUE_KIND, WAITERS, {"elem__missing": "x"}
-            )
+            match=f"no column named '{column}' on table '{table}'",
+        ),
+    ):
+        build(emit.sidecar, {column: "x"})

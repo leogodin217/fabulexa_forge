@@ -1,4 +1,4 @@
-"""The grammar and the one value check in every mode (Claims 3, 5, 7).
+"""The grammar and the one value check in every mode (Claims 3, 5, 7, 9).
 
 Claim 3: on the predicate fixture emit (`_support.predicate_emit`: wards
 north, south and NULL) and its corrupted copy (p2's ward the out-of-domain
@@ -12,6 +12,9 @@ in source, streaming and every dimensional predicate surface (records `where`,
 `fk.where`, `other_where`, a history grain's `where: {value}` read against the
 property's own domain); an uncastable one with `PredicateValueUncastable` in
 every mode, dimensional at load before any SQL can run.
+
+Claim 9: a `not_in` over a closed domain that excludes every value and NULL
+is refused with `PredicateSelectsNothing` in every mode.
 """
 
 from __future__ import annotations
@@ -32,7 +35,11 @@ from _support.predicate_emit import (
 from _support.source_export import export_source_tables
 
 from fabulexa_forge.config.models import ExportConfig, StreamConfig
-from fabulexa_forge.errors import PredicateValueOutsideDomain, PredicateValueUncastable
+from fabulexa_forge.errors import (
+    PredicateSelectsNothing,
+    PredicateValueOutsideDomain,
+    PredicateValueUncastable,
+)
 from fabulexa_forge.exporters.dimensional.validation import resolve_table
 from fabulexa_forge.reader.emit import open_emit
 
@@ -280,6 +287,25 @@ def test_uncastable_refused_alike_in_every_mode(
     assert str(excinfo.value) == (
         f"{where_path}.prop__score: 'abc' does not cast to BIGINT"
     )
+
+
+@pytest.mark.parametrize(("run", "where_path"), _MODE_RUNS)
+def test_not_in_covering_closed_domain_selects_nothing_in_every_mode(
+    clean_dir: Path,
+    tmp_path: Path,
+    run: Callable[[Path, Mapping[str, object], Path], None],
+    where_path: str,
+) -> None:
+    """Claim 9: a `not_in` excluding every declared ward and NULL raises
+    `PredicateSelectsNothing` in every mode, located at the config path."""
+    with pytest.raises(PredicateSelectsNothing) as excinfo:
+        run(
+            clean_dir,
+            {"prop__ward": {"not_in": ["south", None, "east", "north"]}},
+            tmp_path,
+        )
+
+    assert str(excinfo.value).startswith(f"{where_path}.prop__ward: ")
 
 
 def fk_where_table(where: Mapping[str, object]) -> dict[str, object]:

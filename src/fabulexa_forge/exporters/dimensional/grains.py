@@ -42,12 +42,9 @@ from fabulexa_forge.exporters.dimensional.fk import (
     find_membership_table,
     membership_edge_order_keys,
 )
+from fabulexa_forge.exporters.dimensional.populations import owner_selected_sql
 from fabulexa_forge.exporters.dimensional.scd import build_scd2_sql
-from fabulexa_forge.exporters.selection_spine import (
-    build_selection_spine_sql,
-    resolve_where_entry,
-    split_membership_where,
-)
+from fabulexa_forge.exporters.selection_spine import split_membership_where
 from fabulexa_forge.reader.relations import (
     build_history_relation_sql,
     build_membership_relation_sql,
@@ -604,52 +601,13 @@ def _membership_query(
         where_predicate=where_predicate,
     )
     if owner_where:
-        reader_sql = _owner_selected_sql(
+        reader_sql = owner_selected_sql(
             table_decl, sidecar, fork_path, owner_where, reader_sql
         )
     return _GrainQuery(
         col_exprs,
         f'FROM ({reader_sql}) AS "_grain"{_join_sql(join_clauses)}',
         _membership_order_by(membership.columns),
-    )
-
-
-def _owner_selected_sql(
-    table_decl: "TableDecl",
-    sidecar: "Sidecar",
-    fork_path: str,
-    owner_where: "Mapping[str, PredicateValue]",
-    membership_sql: str,
-) -> str:
-    """A membership grain's rows narrowed to the owners its owner `where`
-    entries select: the rows' `record_id` semi-joined against the selection
-    spine over the owner kind (the parent lookup, doc § 2). Never multiplies
-    a row.
-
-    Args:
-        table_decl: The output table declaration (membership grain).
-        sidecar: The open emit's sidecar.
-        fork_path: The sole branch fork_path.
-        owner_where: The owner-side entries (gated and value-checked at
-            load).
-        membership_sql: The membership relation SELECT.
-
-    Returns:
-        The narrowed SELECT, the relation's columns.
-    """
-    kind = table_decl.source.kind
-    records_table = sidecar.table(f"records__{kind}")
-    where_path = f"dimensional.tables[{table_decl.name}].source.where"
-    entries = tuple(
-        resolve_where_entry(
-            sidecar, records_table, key, value, "owner", f"{where_path}.{key}"
-        )
-        for key, value in owner_where.items()
-    )
-    spine_sql = build_selection_spine_sql(sidecar, fork_path, kind, entries)
-    return (
-        f'SELECT * FROM ({membership_sql}) AS "_owner_selected"'
-        f' WHERE "_owner_selected"."record_id" IN ({spine_sql})'
     )
 
 

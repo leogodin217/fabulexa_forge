@@ -484,20 +484,21 @@ class StreamKindLabelCollision(ExportError):
 
 
 class StreamWhereNotConstant(ExportError):
-    """A `where` key names a resolved payload property of the subject kind
-    (the declared kind for a kind stream, the owner kind for a membership
-    stream) whose `temporal_class` is not `constant` — a stream replays
-    every instant of the tape, so only a value identical at every horizon
-    can select rows without making the event set time-dependent. Message:
-    `"stream '{name}': where key '{key}' is not a constant-class property of
-    kind '{kind}'"`."""
+    """A `where` key names a records column of the subject kind (the
+    declared kind for a kind stream, the owner kind for a membership stream)
+    whose gating column's `temporal_class` is not `constant` — a stream
+    replays every instant of the tape, so only a value identical at every
+    horizon can select rows without making the event set time-dependent.
+    Message: `"stream '{name}': where key '{key}' is not creation-constant
+    ({class})"`."""
 
 
 class StreamWhereColumnUnresolved(ExportError):
-    """A `where` key names no payload property of the subject kind —
-    structural columns and unknown columns land here, as does an
-    `elem__<f>` / `member__<f>__kind` / `member__<f>__id` key a membership
-    stream's table lacks (one it carries resolves, doc § 2). Message:
+    """A `where` key names no records column of the subject kind that row
+    selection can read — structural columns and unknown columns land here,
+    as does an `elem__<f>` / `member__<f>__kind` / `member__<f>__id` key a
+    membership stream's table lacks (one it carries resolves, doc § 2).
+    Message:
     `"stream '{name}': where key '{key}' is not a records column of kind
     '{kind}' that row selection can read"`; for an element / member key the
     membership table lacks: `"stream '{name}': where key '{key}' is not a

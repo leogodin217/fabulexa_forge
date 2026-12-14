@@ -10,6 +10,7 @@ sidecar; the declared-value-no-row-holds case also exports it in source mode.
 
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import TYPE_CHECKING
 
 import pytest
@@ -40,6 +41,8 @@ from fabulexa_forge.reader.emit import open_emit
 if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
+
+    from fabulexa_forge.reader.sidecar import TableSpec
 
 _LOCATION = "source.tables[t].where.k"
 """The config location every direct check names."""
@@ -310,3 +313,73 @@ def test_not_in_leaving_a_value_or_null_accepted(
     typed = check(emit_dir, PATIENTS_TABLE, "prop__ward", {"not_in": inner})
 
     assert typed == TypedPredicate(frozenset(inner), complement=True)
+
+
+def _unlisted_kind(spec: TableSpec) -> TableSpec:
+    """The table owned by a kind neither registry lists."""
+    return replace(spec, record_kind="ghost")
+
+
+def _no_references_kinds(column: str) -> Callable[[TableSpec], TableSpec]:
+    """The table with `column`'s `references_kinds` absent."""
+
+    def rewrite(spec: TableSpec) -> TableSpec:
+        return replace(
+            spec,
+            columns=tuple(
+                replace(c, references_kinds=None) if c.name == column else c
+                for c in spec.columns
+            ),
+        )
+
+    return rewrite
+
+
+def _without_column(column: str) -> Callable[[TableSpec], TableSpec]:
+    """The table with `column` absent from its column list."""
+
+    def rewrite(spec: TableSpec) -> TableSpec:
+        return replace(spec, columns=tuple(c for c in spec.columns if c.name != column))
+
+    return rewrite
+
+
+@pytest.mark.parametrize(
+    ("table", "column", "rewrite"),
+    [
+        pytest.param(
+            VISITS_TABLE,
+            "ref_kind__subject",
+            _no_references_kinds("prop__subject"),
+            id="ref_kind-undeclared",
+        ),
+        pytest.param(
+            VISITS_TABLE,
+            "ref_kind__subject",
+            _without_column("prop__subject"),
+            id="ref_kind-sibling-absent",
+        ),
+        pytest.param(
+            ATTENDEES_TABLE,
+            "member__who__kind",
+            _no_references_kinds("member__who__kind"),
+            id="member-undeclared",
+        ),
+        pytest.param(
+            ROLES_BOUND_TABLE, "elem__lifecycle", _unlisted_kind, id="lifecycle"
+        ),
+        pytest.param(PATIENTS_TABLE, "origin", _unlisted_kind, id="origin"),
+    ],
+)
+def test_column_without_its_declaration_has_no_domain(
+    emit_dir: Path,
+    table: str,
+    column: str,
+    rewrite: Callable[[TableSpec], TableSpec],
+) -> None:
+    """A declared-domain column whose sidecar declaration is missing (a
+    non-conformant sidecar the reader carries verbatim) has no domain, so
+    no value check refuses on it."""
+    with open_emit(emit_dir) as emit:
+        spec = rewrite(emit.sidecar.table(table))
+        assert declared_domain(emit.sidecar, spec, column) is None

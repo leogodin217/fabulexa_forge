@@ -1140,6 +1140,17 @@ def test_membership_without_property_raises() -> None:
         SourceDecl.model_validate({"grain": "membership", "kind": "actor"})
 
 
+def test_records_with_property_raises() -> None:
+    """records with a property raises, naming the grain and the field."""
+    with pytest.raises(
+        ValidationError,
+        match=r"source with grain='records' does not take 'property'",
+    ):
+        SourceDecl.model_validate(
+            {"grain": "records", "kind": "actor", "property": "p"}
+        )
+
+
 def test_retired_filter_raises() -> None:
     """The retired `filter` raises, naming the `where` spelling."""
     with pytest.raises(ValidationError, match=r"`filter` is renamed: write `where"):

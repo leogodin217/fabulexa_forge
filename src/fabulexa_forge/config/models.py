@@ -326,10 +326,6 @@ def _reject_malformed_predicate(
     return value
 
 
-_HISTORY_GRAINS = frozenset({"history_point", "history_interval"})
-"""The grains whose row is a `history` row or interval; `where` keys only `value`."""
-
-
 PositiveValue: TypeAlias = Annotated[
     str | list[str | None],
     BeforeValidator(_refuse_bare_null),
@@ -971,7 +967,7 @@ class SourceDecl(StrictBaseModel):
         elif self.property is None:
             raise ValueError(f"source with grain='{self.grain}' requires 'property'")
         if (
-            self.grain in _HISTORY_GRAINS
+            self.grain in ("history_point", "history_interval")
             and self.where is not None
             and set(self.where) != {"value"}
         ):

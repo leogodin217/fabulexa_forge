@@ -35,7 +35,12 @@ from fabulexa_forge.derivations.presentation_key import (
 )
 from fabulexa_forge.derivations.record_index import build_record_index_at_end_sql
 from fabulexa_forge.errors import ExportError
-from fabulexa_forge.exporters.selection_spine import matching_no_row_sql
+from fabulexa_forge.exporters.selection_spine import (
+    build_selection_spine_sql,
+    matching_no_row_sql,
+    resolve_where_entry,
+    split_membership_where,
+)
 from fabulexa_forge.reader.relations import (
     build_history_relation_sql,
     build_membership_relation_sql,
@@ -182,6 +187,46 @@ def dim_identity_relation_at_end_sql(
     return build_presentation_key_at_end_sql(sidecar, fork_path, kind)
 
 
+def owner_selected_sql(
+    table_decl: "TableDecl",
+    sidecar: "Sidecar",
+    fork_path: str,
+    owner_where: "Mapping[str, PredicateValue]",
+    membership_sql: str,
+) -> str:
+    """A membership grain's rows narrowed to the owners its owner `where`
+    entries select: the rows' `record_id` semi-joined against the selection
+    spine over the owner kind (the parent lookup, doc § 2). Never multiplies
+    a row. The membership grain's compile and its fk destination
+    population (`fk_destination_population_sql`) both narrow through it.
+
+    Args:
+        table_decl: The output table declaration (membership grain).
+        sidecar: The open emit's sidecar.
+        fork_path: The sole branch fork_path.
+        owner_where: The owner-side entries, each a column of the owner
+            kind's records table.
+        membership_sql: The membership relation SELECT.
+
+    Returns:
+        The narrowed SELECT, the relation's columns.
+    """
+    kind = table_decl.source.kind
+    records_table = sidecar.table(f"records__{kind}")
+    where_path = f"dimensional.tables[{table_decl.name}].source.where"
+    entries = tuple(
+        resolve_where_entry(
+            sidecar, records_table, key, value, "owner", f"{where_path}.{key}"
+        )
+        for key, value in owner_where.items()
+    )
+    spine_sql = build_selection_spine_sql(sidecar, fork_path, kind, entries)
+    return (
+        f'SELECT * FROM ({membership_sql}) AS "_owner_selected"'
+        f' WHERE "_owner_selected"."record_id" IN ({spine_sql})'
+    )
+
+
 def fk_destination_population_sql(
     sidecar: "Sidecar",
     fork_path: str,
@@ -194,7 +239,9 @@ def fk_destination_population_sql(
     (`build_records_relation_sql` with its `where`; `build_history_relation_sql`
     with `property` and `where: {value}` on either history grain — an interval
     holds a value iff a history row of the record does;
-    `build_membership_relation_sql` with `property` and `where`), reading base
+    `build_membership_relation_sql` with `property` and its element / member
+    `where` entries, its owner entries through `owner_selected_sql` as the
+    grain's own compile applies them), reading base
     tables by name so a truncated-tape compile's shadow wrap substitutes into
     it. A history or membership destination's `property`
     is parse-required (asserted, as the grain builders do). On a marked bundle,
@@ -246,12 +293,20 @@ def fk_destination_population_sql(
             f"{source.grain} grain: parse requires 'property'"
         )
         if source.grain == "membership":
-            where_predicate, matches_no_row = _population_predicate(
+            membership_where, owner_where = split_membership_where(source.where or {})
+            where_predicate, membership_absent = _population_predicate(
                 sidecar,
                 destination,
-                source.where or {},
+                membership_where,
                 sidecar.membership_table(source.kind, property_name),
             )
+            owner_predicate, owner_absent = _population_predicate(
+                sidecar,
+                destination,
+                owner_where,
+                sidecar.table(f"records__{source.kind}"),
+            )
+            matches_no_row = membership_absent or owner_absent
             relation_sql = build_membership_relation_sql(
                 sidecar=sidecar,
                 fork_path=fork_path,
@@ -259,6 +314,10 @@ def fk_destination_population_sql(
                 property_name=property_name,
                 where_predicate=where_predicate,
             )
+            if owner_predicate:
+                relation_sql = owner_selected_sql(
+                    destination, sidecar, fork_path, owner_predicate, relation_sql
+                )
         else:
             relation_sql = build_history_relation_sql(
                 fork_path=fork_path,

@@ -446,7 +446,12 @@ def check_predicate_value(
         if element is None:
             typed.add(None)
             continue
-        typed_element = _cast_element(element, sql_type, location)
+        try:
+            typed_element = cast_predicate_element(element, sql_type)
+        except ValueError as exc:
+            raise PredicateValueUncastable(
+                f"{location}: '{element}' does not cast to {sql_type}"
+            ) from exc
         if domain is not None:
             _check_in_domain(element, typed_element, domain, location)
         typed.add(typed_element)
@@ -465,28 +470,6 @@ def check_predicate_value(
     return TypedPredicate(elements=frozenset(typed), complement=complement)
 
 
-def _cast_element(element: str, sql_type: str, location: str) -> object:
-    """One element's plan-time cast, refused at the config location.
-
-    Args:
-        element: A non-null predicate element.
-        sql_type: The column's declared type.
-        location: The config path.
-
-    Returns:
-        The typed element.
-
-    Raises:
-        PredicateValueUncastable: the element does not cast.
-    """
-    try:
-        return cast_predicate_element(element, sql_type)
-    except ValueError as exc:
-        raise PredicateValueUncastable(
-            f"{location}: '{element}' does not cast to {sql_type}"
-        ) from exc
-
-
 def _check_in_domain(
     element: str, typed_element: object, domain: DeclaredDomain, location: str
 ) -> None:
@@ -501,10 +484,19 @@ def _check_in_domain(
     Raises:
         PredicateValueOutsideDomain: the element is outside.
     """
-    if domain.values is not None and element not in domain.values:
-        raise PredicateValueOutsideDomain(
-            _outside_values_message(location, element, domain.values, domain)
+    values = domain.values
+    if values is not None and element not in values:
+        listed = ", ".join(values[:_LISTED_DOMAIN_VALUES]) if values else "none"
+        if len(values) > _LISTED_DOMAIN_VALUES:
+            listed += f", and {len(values) - _LISTED_DOMAIN_VALUES} more"
+        message = (
+            f"{location}:\n  '{element}' is not {domain.described_as}."
+            f"\n  Declared values: {listed}."
         )
+        matches = difflib.get_close_matches(element, values, n=1)
+        if matches:
+            message += f"\n  Did you mean '{matches[0]}'?"
+        raise PredicateValueOutsideDomain(message)
     if not isinstance(typed_element, int | float | Decimal) or isinstance(
         typed_element, bool
     ):
@@ -531,35 +523,6 @@ def _bound_text(bound: float) -> str:
         Its text.
     """
     return str(int(bound)) if float(bound).is_integer() else str(bound)
-
-
-def _outside_values_message(
-    location: str, element: str, values: tuple[str, ...], domain: DeclaredDomain
-) -> str:
-    """The doc § 4 message for an element outside a closed value list.
-
-    Args:
-        location: The config path.
-        element: The element as written.
-        values: The domain's declared values, declared order.
-        domain: The domain (for its description).
-
-    Returns:
-        The location, the element and what the domain is; its first 40
-        values with the remainder counted; the closest declared value when
-        `difflib` finds one at its default cutoff.
-    """
-    listed = ", ".join(values[:_LISTED_DOMAIN_VALUES]) if values else "none"
-    if len(values) > _LISTED_DOMAIN_VALUES:
-        listed += f", and {len(values) - _LISTED_DOMAIN_VALUES} more"
-    message = (
-        f"{location}:\n  '{element}' is not {domain.described_as}."
-        f"\n  Declared values: {listed}."
-    )
-    matches = difflib.get_close_matches(element, values, n=1)
-    if matches:
-        message += f"\n  Did you mean '{matches[0]}'?"
-    return message
 
 
 def declared_domain(

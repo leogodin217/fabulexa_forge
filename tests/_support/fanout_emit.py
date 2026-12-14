@@ -13,6 +13,13 @@ element `elem__role`, each row's interval [join_index, join_index + 1):
 
 Every person is last mutated at T=1, the point-in-time FK's firing time.
 
+`PRODUCT_MEMBERS` (written with `PRODUCT_TEAMS` in place of the above) is
+one team whose two edges each repeat a member, for `fact_lead_coach`'s
+product (Claim 26: a grain row yields ∏ m_e rows where it yielded ∏ k_e):
+
+- t05: lead p001, lead p002, lead p001 (k = 3, m = 2); coach p003,
+  coach p001, coach p003 (k = 3, m = 2)
+
 `FANOUT_CONFIG` is the dimensional export an author writes in YAML:
 `fact_lead` (one membership edge, `elem__role: lead`), `fact_lead_coach`
 (two edges, lead and coach), `dim_team` (a records-grain dimension over the
@@ -42,6 +49,17 @@ _MEMBERS = (
     ("t03", "p003", "lead"),
     ("t03", "p001", "coach"),
 )
+_TEAMS = ("t01", "t02", "t03", "t04")
+
+PRODUCT_MEMBERS = (
+    ("t05", "p001", "lead"),
+    ("t05", "p002", "lead"),
+    ("t05", "p001", "lead"),
+    ("t05", "p003", "coach"),
+    ("t05", "p001", "coach"),
+    ("t05", "p003", "coach"),
+)
+PRODUCT_TEAMS = ("t05",)
 
 FANOUT_CONFIG = """\
 mode: dimensional
@@ -97,12 +115,17 @@ dimensional:
 """
 
 
-def write_fanout_emit(dest: Path) -> None:
-    """Write the module docstring's fixture to `dest`."""
+def write_fanout_emit(
+    dest: Path,
+    members: tuple[tuple[str, str, str], ...] = _MEMBERS,
+    teams: tuple[str, ...] = _TEAMS,
+) -> None:
+    """Write the module docstring's fixture to `dest`: `teams` owning the
+    (owner, member, role) rows `members`."""
     listed = (OriginDecl("listed", "listed"),)
     join_indexes: dict[str, int] = {}
     rows: list[dict[str, object]] = []
-    for owner, member, member_role in _MEMBERS:
+    for owner, member, member_role in members:
         join_index = join_indexes.get(owner, 0)
         join_indexes[owner] = join_index + 1
         rows.append(
@@ -141,8 +164,8 @@ def write_fanout_emit(dest: Path) -> None:
                 for n in (1, 2, 3)
             ],
             "records__engine__team": [
-                structural_row(f"t0{n}", n - 1, 0, 0, "engine", None)
-                for n in (1, 2, 3, 4)
+                structural_row(team, index, 0, 0, "engine", None)
+                for index, team in enumerate(teams)
             ],
             "membership__engine__team__members": rows,
         },

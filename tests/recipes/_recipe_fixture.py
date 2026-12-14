@@ -31,7 +31,7 @@ story about the patients p001 and p002.
   - records__doctor    : type-1 dimension (no history tracking)
   - records__staff     : type-1 dimension with a non-tracked ``prop__staff_type``
                          (s001 nurse, s002 physician) -- a plain column a
-                         ``source.filter`` can split the kind on
+                         ``source.where`` can split the kind on
   - records__admission : fact type with one type-1 ``prop__ward``, no history
                          and no lifecycle (the recipes read only its record
                          lifecycle columns). a001 active (create only); a002

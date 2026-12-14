@@ -79,7 +79,6 @@ def _resolve_stream_where(
     where: "Mapping[str, PredicateValue]",
     subject_kind: str,
     records_table: "TableSpec",
-    col_types: "Mapping[str, str]",
     membership: "TableSpec | None",
     stream_name: str,
 ) -> tuple[WhereEntry, ...]:
@@ -100,8 +99,6 @@ def _resolve_stream_where(
         subject_kind: The stream's subject kind — the declared kind for a
             kind stream, the owner kind for a membership stream.
         records_table: The subject kind's records table entry.
-        col_types: The subject kind's records table: column name ->
-            sidecar-declared type.
         membership: A membership stream's table, or None for a kind stream.
         stream_name: The declaring stream's name, for messages.
 
@@ -134,7 +131,8 @@ def _resolve_stream_where(
                 )
             )
             continue
-        if key not in col_types or not is_where_key(key):
+        carried = any(col.name == key for col in records_table.columns)
+        if not carried or not is_where_key(key):
             raise StreamWhereColumnUnresolved(
                 f"{label}: where key '{key}' is not a records column of kind"
                 f" '{subject_kind}' that row selection can read"
@@ -243,7 +241,6 @@ def resolve_stream_selection(
         {key: value for key, value in stream.where.items() if key not in dropped},
         subject_kind,
         records_table,
-        col_types,
         membership,
         stream.name,
     )
