@@ -1167,8 +1167,8 @@ def test_excluded_table_not_matching_passes() -> None:
             "exclude.kinds names 'scheduler', which is not a record kind of this emit",
         ),
         (
-            {"tables": ["history", "membership__patient__visits"]},
-            "exclude.tables names 'membership__patient__visits', which is not a"
+            {"tables": ["history", "membership__customer__wishlist"]},
+            "exclude.tables names 'membership__customer__wishlist', which is not a"
             " table of this emit",
         ),
     ],
