@@ -66,6 +66,8 @@ dev = [
     "httpx>=0.24",
     "pytz>=2026.3.post1",
     "pytest-xdist>=3.9.0",
+    "pytest-split>=0.11.0",
+    "pytest-reportlog>=1.0.0",
 ]
 
 # Standalone uv project with its own lock and venv, so anything outside the vendored

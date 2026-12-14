@@ -1,4 +1,12 @@
-# Continuous integration — lint, typecheck, and the test suite.
+# Continuous integration — lint, typecheck, and the test suite split into shards.
+#
+# The suite runs as parallel shards, each `pytest -n auto` on its own runner
+# (4 vCPUs). pytest-split assigns every test to one shard by the per-test seconds
+# in `.test_durations` (`make test-durations` rewrites it; a test it does not list
+# is weighted as the average test). The job named `lint + typecheck + test`
+# passes only when lint, typecheck and every shard passed and the shard guard
+# (`tools/ci_shard_guard.py`) finds that the shards ran the full collection,
+# each test once. Locally `make check` still runs the whole suite in one process.
 #
 # What is NOT here, and why: the gates under `tools/qa/` all read a base-layer
 # bundle, and `docs/examples/*/bundle/` is gitignored (the binaries ship as
@@ -7,9 +15,8 @@
 # by hand against a real bundle before a release.
 name: CI
 
-# Runs only on pull requests into main (CI credits). The long-lived port branch
-# `base-format-15` is tested through its draft PR into main; sprint branches and
-# pushes are gated locally by `make check` before they merge.
+# Runs only on pull requests into main. A pull request's run is its integration
+# check: the full suite and the Kafka rig, so no local full run repeats it.
 on:
   pull_request:
     branches: [main]
@@ -20,8 +27,8 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  check:
-    name: lint + typecheck + test
+  lint:
+    name: lint + typecheck
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -42,8 +49,96 @@ jobs:
       - name: Sync the environment
         run: uv sync --locked
 
-      - name: Check
-        run: make check
+      # The shard guard's reference: every test of this commit, once. Recorded
+      # first so a lint failure still leaves the guard its listing.
+      - name: List the full test collection
+        run: uv run pytest --collect-only -q > collection.txt
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: collection
+          path: collection.txt
+          overwrite: true
+
+      - name: Lint
+        run: make lint
+
+      - name: Typecheck
+        if: success() || failure()
+        run: make typecheck
+
+  test:
+    name: test shard ${{ matrix.group }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # One entry per shard; --splits below reads their count. Six, not four:
+        # hosted runners differ in speed by up to 1.6x on the same tests, and no
+        # split can see that in advance, so the count bounds the slowest shard.
+        group: [1, 2, 3, 4, 5, 6]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+
+      - name: Install Python
+        run: uv python install
+
+      - name: Sync the environment
+        run: uv sync --locked
+
+      # Read a slow shard against its runner's CPU before blaming the split.
+      - name: Runner CPU
+        run: lscpu | grep 'Model name'
+
+      # least_duration breaks ties by collection order, which pytest-randomly
+      # shuffles, so every shard of a run shares one seed (the run id) and so
+      # agrees on which shard owns each test. The order is still random per run.
+      - name: Run the shard
+        run: >-
+          uv run pytest -n auto
+          --splits ${{ strategy.job-total }} --group ${{ matrix.group }}
+          --splitting-algorithm least_duration
+          --randomly-seed ${{ github.run_id }}
+          --report-log shard-${{ matrix.group }}.jsonl
+
+      - uses: actions/upload-artifact@v4
+        if: success() || failure()
+        with:
+          name: shard-${{ matrix.group }}
+          path: shard-${{ matrix.group }}.jsonl
+          overwrite: true
+
+  # The one check to read on the PR page: red if lint, typecheck or any shard
+  # failed, or if the shards did not run the full collection exactly once.
+  check:
+    name: lint + typecheck + test
+    needs: [lint, test]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # Every artifact of the run: the collection and one log per shard.
+      - uses: actions/download-artifact@v4
+        with:
+          merge-multiple: true
+
+      - name: Every test ran in exactly one shard
+        run: python3 tools/ci_shard_guard.py collection.txt shard-*.jsonl
+
+      - name: Lint, typecheck and every shard passed
+        if: success() || failure()
+        run: |
+          echo "lint + typecheck: ${{ needs.lint.result }}"
+          echo "test shards: ${{ needs.test.result }}"
+          test "${{ needs.lint.result }}" = success
+          test "${{ needs.test.result }}" = success
 
   kafka:
     name: kafka integration rig

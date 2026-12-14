@@ -1,7 +1,7 @@
 # Run all targets through `uv run` / `make` so tooling resolves this project's own
 # standalone venv (only this project's own dependencies are installed there).
 
-.PHONY: check lint typecheck test kafka-up kafka-down kafka-it kafka-ui \
+.PHONY: check lint typecheck test test-durations kafka-up kafka-down kafka-it kafka-ui \
         demo demo-emit mixer-demo board
 
 KAFKA_COMPOSE = dev/kafka/docker-compose.yml
@@ -17,6 +17,13 @@ typecheck:
 
 test:
 	uv run pytest -n auto --maxprocesses 12
+
+# Rewrite .test_durations, the per-test seconds CI's test shards are balanced by
+# (pytest-split, .github/workflows/ci.yml). Commit the result. A test the file
+# does not list is weighted as the average test, so refresh it when a new test is
+# slow or the shards drift apart; a stale file costs balance, never coverage.
+test-durations:
+	uv run pytest -n auto --maxprocesses 12 --store-durations --clean-durations
 
 # Kafka dev/integration rig (dev/kafka/README.md). Not part of `check` — the rig
 # needs a broker; without one, its tests skip.
