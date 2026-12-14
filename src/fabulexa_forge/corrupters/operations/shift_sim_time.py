@@ -151,6 +151,19 @@ def _resolve_offset(
     return mutations
 
 
+def _series_sim_times(
+    timelines: "Mapping[SeriesKey, tuple[pa.Table, pa.Int64Array]]",
+    converted: "dict[SeriesKey, list[int]]",
+    key: "SeriesKey",
+) -> list[int]:
+    """`key`'s timeline sim_times as Python ints, converted once per
+    operation (`converted` holds them) rather than once per selected event."""
+    if key not in converted:
+        timeline, _indices = timelines[key]
+        converted[key] = timeline.column("sim_time").to_pylist()
+    return converted[key]
+
+
 def _resolve_collide(
     selected_rows: list[tuple[int, dict[str, object]]],
     timelines: "Mapping[SeriesKey, tuple[pa.Table, pa.Int64Array]]",
@@ -159,12 +172,12 @@ def _resolve_collide(
     a real mutation (the predecessor tick is strictly less than the event's
     own tick, per the population's pre-filter)."""
     mutations: list[_Mutation] = []
+    converted: dict[SeriesKey, list[int]] = {}
     for physical_row, row in selected_rows:
         key = series_key(row)
-        timeline, _indices = timelines[key]
         sim_time = row["sim_time"]
         assert isinstance(sim_time, int)
-        sim_times = timeline.column("sim_time").to_pylist()
+        sim_times = _series_sim_times(timelines, converted, key)
         predecessor = _predecessor_tick(sim_times, sim_time)
         assert predecessor is not None  # the population was pre-filtered
         post_row = dict(row)
@@ -184,12 +197,13 @@ def _resolve_swap(
     no-mutation rule."""
     mutations: list[_Mutation] = []
     used_physical_rows: set[int] = set()
+    converted: dict[SeriesKey, list[int]] = {}
     for physical_row, row in selected_rows:
         key = series_key(row)
         timeline, indices = timelines[key]
         sim_time = row["sim_time"]
         assert isinstance(sim_time, int)
-        sim_times = timeline.column("sim_time").to_pylist()
+        sim_times = _series_sim_times(timelines, converted, key)
         predecessor = _predecessor_tick(sim_times, sim_time)
         assert predecessor is not None  # the population was pre-filtered
         partner_pos = sim_times.index(predecessor)

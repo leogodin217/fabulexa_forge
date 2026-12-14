@@ -23,7 +23,7 @@ import json
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 import duckdb
 import jsonschema
@@ -1072,10 +1072,20 @@ def _enum_domains(
 
 
 @functools.cache
-def _vendored_schema() -> dict[str, object]:
-    """The vendored `contract/base-format.schema.json`, read once."""
-    schema: dict[str, object] = json.loads(_SCHEMA_PATH.read_text(encoding="utf-8"))
-    return schema
+def _vendored_validator() -> jsonschema.protocols.Validator:
+    """A validator over the vendored `contract/base-format.schema.json`, built
+    once: `jsonschema.validate` re-checks the schema itself on every call."""
+    schema = json.loads(_SCHEMA_PATH.read_text(encoding="utf-8"))
+    cls = jsonschema.validators.validator_for(schema)
+    cls.check_schema(schema)
+    return cls(schema)
+
+
+def _validate_sidecar(sidecar: Mapping[str, Any]) -> None:
+    """Raise what `jsonschema.validate` would: the best-matching error."""
+    error = jsonschema.exceptions.best_match(_vendored_validator().iter_errors(sidecar))
+    if error is not None:
+        raise error
 
 
 def _write_database(
@@ -1303,7 +1313,7 @@ def write_emit(
     if defect is not None and defect.sidecar is not None:
         sidecar = defect.sidecar(copy.deepcopy(sidecar))
     if defect is None or defect.schema_valid:
-        jsonschema.validate(instance=sidecar, schema=_vendored_schema())
+        _validate_sidecar(sidecar)
 
     (dest / "base.json").write_text(
         json.dumps(sidecar, sort_keys=True), encoding="utf-8"

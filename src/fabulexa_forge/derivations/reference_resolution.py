@@ -613,12 +613,18 @@ def build_reference_path_sql(
     prev_alias = anchor
     for i, hop in enumerate(joined):
         hop_alias = f"_rp_hop_{i}"
-        condition = f'"{hop_alias}"."record_id" = "{prev_alias}"."{hop.column.name}"'
+        # The kind match folds into the join key (a NULL key joins nothing):
+        # a second ON conjunct on the left side alone makes DuckDB plan a
+        # nested-loop join instead of a hash join.
+        key = f'"{prev_alias}"."{hop.column.name}"'
         kind_condition = _kind_condition(hop, prev_alias)
         if kind_condition is not None:
-            condition += f" AND {kind_condition}"
+            key = f"CASE WHEN {kind_condition} THEN {key} END"
         target_sql = _least_copy_sql(fork_path, hop.target_kind, reads[i + 1])
-        join_parts.append(f'LEFT JOIN ({target_sql}) AS "{hop_alias}" ON {condition}')
+        join_parts.append(
+            f'LEFT JOIN ({target_sql}) AS "{hop_alias}"'
+            f' ON "{hop_alias}"."record_id" = {key}'
+        )
         prev_alias = hop_alias
 
     if not hops:
