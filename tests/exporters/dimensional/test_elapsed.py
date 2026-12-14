@@ -4,7 +4,7 @@ Covers:
   (a) happy path — 2 rows same visit, assessment wait = 45.0 minutes
   (b) missing arrival row → NULL output
   (c) duplicate arrival rows → MIN picks earliest, deterministic
-  (d) other_where key absent from table → ExportError at validate_table
+  (d) other_where key absent from table → ExportError at resolve_table
   (e) unit=seconds → 2700.0
   (f) fractional quotient → DOUBLE, not integer-truncated (1.5 minutes)
   (g) counterpart later than grain row → negative elapsed, no abs()
@@ -260,7 +260,7 @@ def test_build_elapsed_expr_list_other_where_renders_in(tmp_path: Path) -> None:
 
 
 # ---------------------------------------------------------------------------
-# (d) other_where key absent → ExportError at validate_table
+# (d) other_where key absent → ExportError at resolve_table
 # ---------------------------------------------------------------------------
 
 

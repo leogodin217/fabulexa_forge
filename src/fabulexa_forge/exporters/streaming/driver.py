@@ -153,9 +153,9 @@ def stream_export(
     )
     render_notices: list[Notice] = []
     render = resolve_stream_render(emit, config, fmt, anchor, render_notices.append)
-    assert set(render_notices) <= set(head_notices), (
-        "the render pass's notices are the head pass's"
-    )
+    if not set(render_notices) <= set(head_notices):
+        # An explicit raise, not `assert`: the guard must survive `python -O`.
+        raise AssertionError("the render pass's notices are the head pass's")
 
     raw_events = head.events(None, None)
     paced = clock is not None
