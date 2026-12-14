@@ -168,21 +168,32 @@ def _resolve_collide(
     selected_rows: list[tuple[int, dict[str, object]]],
     timelines: "Mapping[SeriesKey, tuple[pa.Table, pa.Int64Array]]",
 ) -> list[_Mutation]:
-    """Every selected event's sim_time becomes its predecessor tick -- always
-    a real mutation (the predecessor tick is strictly less than the event's
-    own tick, per the population's pre-filter)."""
+    """Every selected event's sim_time becomes its predecessor tick -- a real
+    mutation (the predecessor tick is strictly less than the event's own tick,
+    per the population's pre-filter) -- in ascending selected-unit order. A
+    chained collide, one whose predecessor row this operation already moved,
+    is skipped -- no rewrite, no defect, unit not counted, per the family
+    no-mutation rule -- since it would land alone on the tick that row
+    vacated. Selected units ascend in canonical content order, so within a
+    series they ascend in sim_time and a chain is always met at its later
+    event: every declared tick holds two or more rows."""
     mutations: list[_Mutation] = []
+    moved_physical_rows: set[int] = set()
     converted: dict[SeriesKey, list[int]] = {}
     for physical_row, row in selected_rows:
         key = series_key(row)
+        _timeline, indices = timelines[key]
         sim_time = row["sim_time"]
         assert isinstance(sim_time, int)
         sim_times = _series_sim_times(timelines, converted, key)
         predecessor = _predecessor_tick(sim_times, sim_time)
         assert predecessor is not None  # the population was pre-filtered
+        if indices[sim_times.index(predecessor)].as_py() in moved_physical_rows:
+            continue  # chained collide: skip
         post_row = dict(row)
         post_row["sim_time"] = predecessor
         mutations.append(_Mutation(physical_row, row, post_row, "tick_collision"))
+        moved_physical_rows.add(physical_row)
     return mutations
 
 
