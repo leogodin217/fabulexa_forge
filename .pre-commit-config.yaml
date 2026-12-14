@@ -14,7 +14,7 @@ repos:
         args: [--fix]
       - id: ruff-format
 
-  # Strict mypy over src. Runs the whole check on any .py / pyproject change
+  # Strict mypy over src + the shared test support. Runs the whole check on any .py / pyproject change
   # rather than just staged files, because type-checking needs full package
   # context. Runs through `uv run --frozen` so it resolves this repo's own
   # standalone .venv (the boundary) and does not rewrite uv.lock on each run
@@ -23,8 +23,8 @@ repos:
   - repo: local
     hooks:
       - id: mypy
-        name: mypy (strict, src)
-        entry: uv run --frozen mypy src
+        name: mypy (strict, src + test support)
+        entry: uv run --frozen mypy src tests/_support tests/recipes/_recipe_fixture.py
         language: system
         pass_filenames: false
         files: \.(py|toml)$

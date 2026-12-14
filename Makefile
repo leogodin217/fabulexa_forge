@@ -13,7 +13,7 @@ lint:
 	uv run ruff format --check .
 
 typecheck:
-	uv run mypy src
+	uv run mypy src tests/_support tests/recipes/_recipe_fixture.py
 
 test:
 	uv run pytest -n auto --maxprocesses 12
