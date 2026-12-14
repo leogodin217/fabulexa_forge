@@ -1033,7 +1033,9 @@ discriminator value is one `where` per stream. Engine kinds stay active in strea
   kind's collection (an event's `bindings`: which server, account or rule it
   involved) cannot ride beside that kind's records topic: it is a second config.
   Say in the header which one ships and where the other lives (the source
-  export's junction).
+  export's junction). A consumer who wants one interleaved feed merges the two
+  outputs by `ts` (each output's `seq` starts at 1): the query is in
+  `docs/architecture/streaming.md` § The content × format × sink model.
 - **Keys and names on the wire.** Without a `keys:` block every identity renders
   `record_id`; elect the same surface as the batch export the feed is joined to
   (`record_index` in both), or the feed's ids join nothing there. `rename` takes
