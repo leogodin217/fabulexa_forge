@@ -23,7 +23,6 @@ from fabulexa_forge._sql import (
     quote_identifier,
     render_predicate_condition,
 )
-from fabulexa_forge.reader.errors import TableNotFoundError
 from fabulexa_forge.reader.records_columns import (
     RECORDS_TABLE_PREFIX,
     cast_to_declared_type,
@@ -116,7 +115,6 @@ def records_filter_conditions(
 
 
 def build_history_relation_sql(
-    sidecar: "Sidecar",
     fork_path: str,
     kind: str,
     property_name: str,
@@ -129,11 +127,10 @@ def build_history_relation_sql(
     with `sql_type: VARCHAR` (`history.value` is VARCHAR by contract), yielding
     the raw literals it renders today rather than a coercion against a source
     property's type; a list renders `IN` over those same raw literals. Columns
-    are the six fixed history columns (C4 fixes history at exactly those six),
-    in sidecar order; no ORDER BY.
+    are the six fixed history columns in contract order (C4 fixes history at
+    exactly those six, in that order), so the sidecar is not read; no ORDER BY.
 
     Args:
-        sidecar: The open emit's sidecar.
         fork_path: The sole branch, from require_single_branch.
         kind: The record kind to filter history to.
         property_name: The property to filter history to.
@@ -144,26 +141,7 @@ def build_history_relation_sql(
     Returns:
         A complete SELECT producing the matching history rows in no declared order.
     """
-    # Enumerate the history columns from the sidecar
-    try:
-        all_cols = sidecar.columns("history")
-        col_names = [c.name for c in all_cols]
-    except TableNotFoundError:
-        # history is a contract-guaranteed fixed-category table; if absent, emit
-        # only the six fixed columns (conformance check will catch the absence).
-        col_names = list(_HISTORY_FIXED_COLS)
-
-    # Project in sidecar order; only include the six fixed columns
-    projected: list[str] = []
-    for col_name in col_names:
-        if col_name in _HISTORY_FIXED_COLS:
-            projected.append(f'"{col_name}"')
-
-    # If we only got the fixed columns (e.g. table not in sidecar), emit them
-    if not projected:
-        projected = [f'"{c}"' for c in _HISTORY_FIXED_COLS]
-
-    col_list = ", ".join(projected)
+    col_list = ", ".join(quote_identifier(c) for c in _HISTORY_FIXED_COLS)
 
     conditions: list[str] = [
         f'"fork_path" = {_sql_literal(fork_path)}',
