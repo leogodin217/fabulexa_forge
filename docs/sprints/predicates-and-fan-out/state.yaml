@@ -118,6 +118,6 @@ phases:
     name: "The membership edge one row per (owner, member)"
     demo: "docs/sprints/predicates-and-fan-out/demos/phase_4_membership_fanout.py"
   5:
-    status: pending
+    status: complete
     name: "Cleanup"
     demo: "docs/sprints/predicates-and-fan-out/demos/phase_5_cleanup.py"

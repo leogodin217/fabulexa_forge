@@ -3,7 +3,7 @@
 Demo: the predicate grammar and the one shared value check.
 
 On a fixture emit (patients p1..p5, `prop__ward` declared north / south, p3
-NULL) and a corrupted copy of it (`mutate_cells` writes the out-of-domain
+NULL) and a corrupted copy of it (`mutate_cell` writes the out-of-domain
 `zzz` into p2's ward):
 
 1. A source state table split by X and one split by `{not_in: X}` partition

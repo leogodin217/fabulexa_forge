@@ -2,7 +2,8 @@
 constant-column gate over source column names (`_resolve_where_selection`),
 castability (`PredicateValueUncastable`), events-source disjointness, and
 the declared-domain check (`PredicateValueOutsideDomain`) —
-`exporters/source/plan.py`, doc § Source: row selection (claims 24-31).
+`exporters/source/plan.py`; `lifecycle-selection-and-predicates.md`
+§ 2 (keys), § 4 (the domain check), Claims 5, 7, 8 and 36.
 
 Every fixture is a declared-type emit written through `write_emit`: the
 gate-matrix and domain-check cases reuse `_source_emits.py`'s builders and
@@ -214,7 +215,7 @@ def test_where_bare_name_missing_prefix_unresolved(tmp_path: Path) -> None:
 # ---------------------------------------------------------------------------
 # Bespoke emit: an owner ('clinician') with a tracked and a constant payload
 # property, owning its `MEMBERS_PROPERTY` collection with one element field —
-# the owner `where` gate matrix (doc § Source: row selection).
+# the owner `where` gate matrix (lifecycle-selection-and-predicates.md § 2 Keys).
 # ---------------------------------------------------------------------------
 
 
@@ -651,15 +652,15 @@ def test_disjointness_membership_common_where_column_disjoint_legal(
 
 
 # ---------------------------------------------------------------------------
-# Source column keys over the spanning fixture (doc § Source: row selection,
-# claims 24-27)
+# Source column keys over the spanning fixture (lifecycle-selection-and-predicates.md
+# § 2 Keys; Claim 36 for the events-source gate)
 # ---------------------------------------------------------------------------
 
 
 def test_where_origin_origin_number_and_constant_ref_kind_accepted_typed(
     tmp_path: Path,
 ) -> None:
-    """Claim 24: `origin`, `origin_number`, and `ref_kind__subject` beside a
+    """Doc § 2 (keys): `origin`, `origin_number`, and `ref_kind__subject` beside a
     constant sibling are accepted, each cast to its column's type —
     `origin` / `ref_kind__<p>` `VARCHAR`, `origin_number` `BIGINT`."""
     tables = (
@@ -687,7 +688,7 @@ def test_where_origin_origin_number_and_constant_ref_kind_accepted_typed(
 
 
 def test_where_tracked_prop_refused(tmp_path: Path) -> None:
-    """Claim 25: a `tracked` `prop__head` is refused with the tracked
+    """Doc § 2 (keys): a `tracked` `prop__head` is refused with the tracked
     message variant."""
     tables = (
         SourceTableDecl(name="q", kind="engine__queue", where={"prop__head": "o03"}),
@@ -699,7 +700,7 @@ def test_where_tracked_prop_refused(tmp_path: Path) -> None:
 def test_where_ref_kind_beside_tracked_sibling_refused_naming_both(
     tmp_path: Path,
 ) -> None:
-    """Claim 25: `ref_kind__head` beside its tracked `prop__head` sibling is
+    """Doc § 2 (keys): `ref_kind__head` beside its tracked `prop__head` sibling is
     refused, the message naming both columns."""
     tables = (
         SourceTableDecl(
@@ -740,7 +741,7 @@ def test_where_ref_kind_beside_tracked_sibling_refused_naming_both(
 def test_where_non_source_column_keys_unresolved(
     tmp_path: Path, decl: SourceTableDecl
 ) -> None:
-    """Claim 26: a bare property name, a structural membership column,
+    """Doc § 2 (keys): a bare property name, a structural membership column,
     `record_id`, `created_sim_time` and `active` raise
     `SourceWhereColumnUnresolved` with the doc's message."""
     with pytest.raises(
@@ -752,7 +753,7 @@ def test_where_non_source_column_keys_unresolved(
 
 
 def test_events_sources_split_by_origin_disjoint(tmp_path: Path) -> None:
-    """Claim 27: two customer events sources split `origin: listed` /
+    """Claim 36: two customer events sources split `origin: listed` /
     `origin: arrives:signup` are disjoint — the plan builds."""
     events = _events(
         SourceEventSourceDecl(
@@ -771,7 +772,7 @@ def test_events_sources_split_by_origin_disjoint(tmp_path: Path) -> None:
 
 
 def test_events_sources_sharing_origin_overlap_refused(tmp_path: Path) -> None:
-    """Claim 27: two customer events sources sharing the `origin` value
+    """Claim 36: two customer events sources sharing the `origin` value
     `listed` raise `SourceEventSourceOverlap`."""
     events = _events(
         SourceEventSourceDecl(
@@ -788,7 +789,8 @@ def test_events_sources_sharing_origin_overlap_refused(tmp_path: Path) -> None:
 
 
 # ---------------------------------------------------------------------------
-# Declared-domain checks over source column keys (claims 28-31)
+# Declared-domain checks over source column keys (lifecycle-selection-and-predicates.md
+# § 4; Claims 5 and 8)
 # ---------------------------------------------------------------------------
 
 
@@ -801,7 +803,7 @@ def _outside_domain_message(emit_dir: Path, config: ExportConfig) -> str:
 
 
 def test_where_origin_outside_type_origin_ids_refused(tmp_path: Path) -> None:
-    """Claim 28: an `origin` element outside the type's origin ids is
+    """Claims 5, 8: an `origin` element outside the type's origin ids is
     refused at its config location — on a state table and on an events
     source."""
     emit_dir = _spanning_emit(tmp_path)
@@ -827,7 +829,7 @@ def test_where_origin_outside_type_origin_ids_refused(tmp_path: Path) -> None:
 def test_where_origin_on_engine_kind_every_element_but_engine_refused(
     tmp_path: Path,
 ) -> None:
-    """Claim 28: on an engine kind every `origin` element other than
+    """Claims 5, 8: on an engine kind every `origin` element other than
     `engine` is outside — the first such element, config order, is
     refused."""
     tables = (
@@ -845,7 +847,7 @@ def test_where_origin_on_engine_kind_every_element_but_engine_refused(
 
 
 def test_where_ref_kind_outside_references_kinds_refused(tmp_path: Path) -> None:
-    """Claim 29: a `ref_kind__subject` element outside its sibling's
+    """Claims 5, 8: a `ref_kind__subject` element outside its sibling's
     `references_kinds` (`customer`, `order`) is refused."""
     tables = (
         SourceTableDecl(
@@ -863,7 +865,7 @@ def test_where_ref_kind_outside_references_kinds_refused(tmp_path: Path) -> None
 def test_where_ref_kind_empty_references_kinds_every_element_refused(
     tmp_path: Path,
 ) -> None:
-    """Claim 29: an empty `references_kinds` (`engine__link.none`) makes
+    """Claim 5: an empty `references_kinds` (`engine__link.none`) makes
     every `ref_kind__none` element outside — the first is refused."""
     tables = (
         SourceTableDecl(
@@ -878,7 +880,7 @@ def test_where_ref_kind_empty_references_kinds_every_element_refused(
 
 
 def test_where_constant_prop_outside_enum_domain_refused(tmp_path: Path) -> None:
-    """Claim 30: a constant `prop__segment` element outside its
+    """Claims 5, 8: a constant `prop__segment` element outside its
     `enum_domains` entry (`retail`, `business`) is refused."""
     tables = (
         SourceTableDecl(
@@ -893,7 +895,7 @@ def test_where_constant_prop_outside_enum_domain_refused(tmp_path: Path) -> None
 
 
 def test_where_constant_prop_without_enum_entry_unchecked(tmp_path: Path) -> None:
-    """Claim 30: a constant property with no `enum_domains` entry
+    """Doc § 4: a constant property with no `enum_domains` entry
     (`courier.name`) is unchecked, whatever value it carries."""
     tables = (
         SourceTableDecl(name="r", kind="courier", where={"prop__name": "nobody"}),
@@ -905,7 +907,7 @@ def test_where_constant_prop_without_enum_entry_unchecked(tmp_path: Path) -> Non
 def test_where_partly_outside_list_refused_at_first_outside_element(
     tmp_path: Path,
 ) -> None:
-    """Claim 31: a partly-outside `origin` list is refused at its first
+    """Claims 5, 8: a partly-outside `origin` list is refused at its first
     outside element, config order; inside elements never refuse."""
     tables = (
         SourceTableDecl(
@@ -920,7 +922,7 @@ def test_where_partly_outside_list_refused_at_first_outside_element(
 
 
 def test_where_declared_value_no_row_holds_accepted(tmp_path: Path) -> None:
-    """Claim 31: a declared value no row holds is legal — the check reads
+    """Claim 5: a declared value no row holds is legal — the check reads
     the registries, never rows (`engine__pairing` has zero rows; its
     `origin` domain is `engine`)."""
     tables = (
@@ -931,7 +933,7 @@ def test_where_declared_value_no_row_holds_accepted(tmp_path: Path) -> None:
 
 
 def test_where_outside_domain_refuses_before_output(tmp_path: Path) -> None:
-    """Claim 31: an outside element refuses the export at plan time,
+    """Claim 5: an outside element refuses the export at plan time,
     before any query runs — `origin: [listed, elsewhere]` raises, while
     `origin: listed` renders its rows."""
     emit_dir = _spanning_emit(tmp_path)

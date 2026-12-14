@@ -25,6 +25,7 @@ from fabulexa_forge._sql import (
     quote_identifier,
     render_predicate_condition,
 )
+from fabulexa_forge.reader.errors import ColumnNotFoundError
 from fabulexa_forge.reader.records_columns import (
     RECORDS_TABLE_PREFIX,
     cast_to_declared_type,
@@ -68,6 +69,8 @@ def build_records_relation_sql(
 
     Raises:
         TableNotFoundError: records__<kind> is not in the sidecar.
+        ColumnNotFoundError: a predicate column is not a column of
+            records__<kind>.
         ExportError: a predicate column's sidecar type is not one the shared
             typed-literal renderer recognizes (§ Consolidating the literal
             renderers).
@@ -78,42 +81,52 @@ def build_records_relation_sql(
     col_list = ", ".join(f'"{c.name}"' for c in cols)
     conditions = [
         f'"fork_path" = {_sql_literal(fork_path)}',
-        *records_filter_conditions(cols, records_filter),
+        *predicate_conditions(table_name, cols, records_filter),
     ]
     where = " AND ".join(conditions)
     return f'SELECT {col_list} FROM "{table_name}" WHERE {where}'
 
 
-def records_filter_conditions(
+def predicate_conditions(
+    table_name: str,
     columns: "Sequence[ColumnSpec]",
-    records_filter: Mapping[str, PredicateValue],
+    predicate: Mapping[str, PredicateValue],
 ) -> list[str]:
-    """The unqualified SQL conditions of a records-row restriction.
+    """The unqualified SQL conditions of a column-predicate restriction.
 
     One condition per entry, in mapping order, each rendered by
-    `render_predicate_condition` against the column's sidecar type (VARCHAR
-    for a column `columns` does not list). The narrowing every records
-    relation applies, `build_records_relation_sql`'s and the row-ordinal
-    relation's alike.
+    `render_predicate_condition` against the column's sidecar type. The
+    narrowing every records and membership relation applies:
+    `build_records_relation_sql`'s, the row-ordinal relation's, and
+    `build_membership_relation_sql`'s alike. A column `columns` does not list
+    has no sidecar type to render against: plan-time validation rejects it on
+    a clean bundle and drops it with a notice on a marked one, so it never
+    reaches here, and is refused rather than typed.
 
     Args:
-        columns: The records table's sidecar columns.
-        records_filter: Column -> predicate value.
+        table_name: The table `columns` belongs to, for the error message.
+        columns: The table's sidecar columns.
+        predicate: Column -> predicate value.
 
     Returns:
         The conditions, to AND-join; empty for an empty mapping.
 
     Raises:
+        ColumnNotFoundError: a predicate column is not in `columns`.
         ExportError: a predicate column's sidecar type is not one the shared
             typed-literal renderer recognizes.
     """
     col_types = {c.name: c.type for c in columns}
-    return [
-        render_predicate_condition(
-            col_name, value, col_types.get(col_name, "VARCHAR"), None
+    conditions: list[str] = []
+    for col_name, value in predicate.items():
+        if col_name not in col_types:
+            raise ColumnNotFoundError(
+                f"no column named '{col_name}' on table '{table_name}'"
+            )
+        conditions.append(
+            render_predicate_condition(col_name, value, col_types[col_name], None)
         )
-        for col_name, value in records_filter.items()
-    ]
+    return conditions
 
 
 def build_history_relation_sql(
@@ -190,6 +203,8 @@ def build_membership_relation_sql(
     Raises:
         TableNotFoundError: No membership entry for (owner_kind,
             property_name), with the locator's message.
+        ColumnNotFoundError: a predicate column is not a column of the
+            membership table.
         ExportError: a predicate column's sidecar type is not one the shared
             typed-literal renderer recognizes (§ Consolidating the literal
             renderers).
@@ -199,15 +214,10 @@ def build_membership_relation_sql(
     cols = table.columns
 
     col_list = ", ".join(f'"{c.name}"' for c in cols)
-    col_types: dict[str, str] = {c.name: c.type for c in cols}
-
-    conditions: list[str] = [
+    conditions = [
         f'"fork_path" = {_sql_literal(fork_path)}',
+        *predicate_conditions(table_name, cols, where_predicate),
     ]
-    for col_name, value in where_predicate.items():
-        sql_type = col_types.get(col_name, "VARCHAR")
-        conditions.append(render_predicate_condition(col_name, value, sql_type, None))
-
     where = " AND ".join(conditions)
     return f'SELECT {col_list} FROM "{table_name}" WHERE {where}'
 
