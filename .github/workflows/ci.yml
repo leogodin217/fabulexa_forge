@@ -73,8 +73,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # One entry per shard; --splits below reads their count.
-        group: [1, 2, 3, 4]
+        # One entry per shard; --splits below reads their count. Six, not four:
+        # hosted runners differ in speed by up to 1.6x on the same tests, and no
+        # split can see that in advance, so the count bounds the slowest shard.
+        group: [1, 2, 3, 4, 5, 6]
     steps:
       - uses: actions/checkout@v4
 
@@ -89,6 +91,10 @@ jobs:
 
       - name: Sync the environment
         run: uv sync --locked
+
+      # Read a slow shard against its runner's CPU before blaming the split.
+      - name: Runner CPU
+        run: lscpu | grep 'Model name'
 
       # least_duration breaks ties by collection order, which pytest-randomly
       # shuffles, so every shard of a run shares one seed (the run id) and so
