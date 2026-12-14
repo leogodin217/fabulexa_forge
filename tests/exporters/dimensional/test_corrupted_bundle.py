@@ -7,7 +7,8 @@ column is omitted (with every column derived from it), a predicate over it
 matches no row, a type-2 table it leaves unversioned keeps one version per
 record, and a table whose key it takes is omitted with every fk into it. On
 the same bundle with the marker removed every config raises exactly today's
-error (claim 50), the Binder-error sites included. The marker is read only on
+error (claim 50); the former Binder-error sites raise a forge error naming
+the table site and column. The marker is read only on
 the branch where a name is absent.
 
 Bundles come from `_corrupted_bundles` (real `corrupt` runs); one more, the
@@ -38,8 +39,12 @@ from exporters._corrupted_bundles import (
 )
 from fabulexa_forge.config.loader import load_export_config
 from fabulexa_forge.config.models import ExportConfig, SchemaDrift, Target
+from fabulexa_forge.errors import ExportError
 from fabulexa_forge.exporters.dimensional.engine import export_dimensional
 from fabulexa_forge.exporters.dimensional.init import generate_init_config
+from fabulexa_forge.exporters.dimensional.populations import (
+    fk_destination_population_sql,
+)
 from fabulexa_forge.incremental.driver import export_window
 from fabulexa_forge.incremental.windows import Window
 from fabulexa_forge.notices import (
@@ -708,33 +713,6 @@ def test_bed_proposal_on_unmarked_copy_raises_as_today(
     assert _raised(unmarked[name], bed_proposal, tmp_path / "out") == today
 
 
-def _binder_error(table: str, out: Path, detail: str) -> str:
-    """Today's CSV-writer funnel message around a DuckDB Binder error."""
-    return (
-        f"failed to write CSV for table '{table}' to {out / f'{table}.csv'}:"
-        f" query_arrow failed: Binder Error: {detail}"
-    )
-
-
-_FILTER_BINDER_DETAIL = (
-    'Referenced column "origin_kind" not found in FROM clause!\n'
-    'Candidate bindings: "origin", "origin_number", "record_id",'
-    ' "ref_index__primary_staff_id", "row_ordinal"\n\n'
-    'LINE 1: ... BY "record_id" HAVING count(*) > 1)) AS "_numbered" WHERE'
-    ' "origin_kind" = \'listed\') AS "_grain" ORDER BY "_grain"...\n'
-    "                                                                      ^"
-)
-
-_WHERE_BINDER_DETAIL = (
-    'Referenced column "elem__claim" not found in FROM clause!\n'
-    'Candidate bindings: "member__subject__id", "member__subject__kind",'
-    ' "left_sim_time", "joined_sim_time", "record_id"\n\n'
-    'LINE 1: ...p__bed__capacity__holders" WHERE "fork_path" = \'trunk\' AND'
-    ' "elem__claim" = \'inpatient\') AS "_grain" ORDER BY "_grain...\n'
-    "                                                                      ^"
-)
-
-
 @pytest.mark.parametrize(
     ("name", "config_text", "today"),
     [
@@ -788,38 +766,58 @@ def test_site_config_on_unmarked_copy_raises_as_today(
 
 
 @pytest.mark.parametrize(
-    ("name", "config_text", "table", "detail"),
+    ("name", "config_text", "message"),
     [
         (
             "patient_name_dropped",
             _FILTER_BINDER_SITE,
-            "dim_listed",
-            _FILTER_BINDER_DETAIL,
+            "output table 'dim_listed' (filter): column 'origin_kind' not found on"
+            " 'records__patient'",
         ),
         (
             _CLAIM_DROPPED,
             _MEMBERSHIP_WHERE,
-            "fact_inpatient_stay",
-            _WHERE_BINDER_DETAIL,
+            "output table 'fact_inpatient_stay' (where): column 'elem__claim' not"
+            f" found on '{_HOLDERS}'",
         ),
     ],
 )
-def test_binder_error_site_on_unmarked_copy_stays_a_duckdb_error(
+def test_former_binder_site_on_unmarked_copy_is_a_forge_error(
     name: str,
     config_text: str,
-    table: str,
-    detail: str,
+    message: str,
     unmarked: dict[str, Path],
     tmp_path: Path,
 ) -> None:
-    """A site with no sidecar check today (a records `filter` key outside
-    `prop__`/`ref_*`, a membership `source.where` key): on the unmarked copy
-    it reaches DuckDB and fails with today's Binder error, exactly."""
+    """A grain predicate key no other rule checks (a records `filter` key
+    outside `prop__`/`ref_*`, a membership `source.where` key): on the
+    unmarked copy, a forge error naming the table site, the column and the
+    bundle table, raised before any write (it used to reach DuckDB as a
+    Binder error)."""
     out = tmp_path / "out"
 
     raised = _raised(unmarked[name], _config(config_text), out)
 
-    assert raised == ("ExportRuntimeError", _binder_error(table, out, detail))
+    assert raised == ("ExportError", message)
+    assert not out.exists() or not any(out.iterdir())
+
+
+def test_fk_destination_predicate_key_absent_on_unmarked_copy_is_a_forge_error(
+    unmarked: dict[str, Path],
+) -> None:
+    """The fk population over a destination dim whose `filter` names a column
+    the unmarked bundle lacks refuses it (an fk can compile without its
+    destination's own resolution), with the dim's table-site message."""
+    destination = _config(_FILTER_BINDER_SITE).dimensional.tables[0]  # type: ignore[union-attr]
+    with (
+        open_emit(unmarked["patient_name_dropped"]) as emit,
+        pytest.raises(ExportError) as raised,
+    ):
+        fk_destination_population_sql(emit.sidecar, "trunk", destination)
+    assert str(raised.value) == (
+        "output table 'dim_listed' (filter): column 'origin_kind' not found on"
+        " 'records__patient'"
+    )
 
 
 def test_misspelt_from_raises_on_clean_and_is_a_notice_on_marked(

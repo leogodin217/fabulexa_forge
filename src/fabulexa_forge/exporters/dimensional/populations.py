@@ -28,12 +28,13 @@ if TYPE_CHECKING:
 
     from fabulexa_forge.config.models import KeySurface, PredicateValue, TableDecl
     from fabulexa_forge.exporters.election import Election
-    from fabulexa_forge.reader.sidecar import ColumnSpec, Sidecar
+    from fabulexa_forge.reader.sidecar import ColumnSpec, Sidecar, TableSpec
 
 from fabulexa_forge.derivations.presentation_key import (
     build_presentation_key_at_end_sql,
 )
 from fabulexa_forge.derivations.record_index import build_record_index_at_end_sql
+from fabulexa_forge.errors import ExportError
 from fabulexa_forge.exporters.selection_spine import matching_no_row_sql
 from fabulexa_forge.reader.relations import (
     build_history_relation_sql,
@@ -62,28 +63,56 @@ def absent_columns(
     return [name for name in names if name not in present]
 
 
+def absent_predicate_key_message(site: str, column: str, table: str) -> str:
+    """The error an unmarked bundle raises for a grain predicate key (a
+    records `filter` or membership `where` key) its table lacks.
+
+    Args:
+        site: The table site label (`output table '<t>' (<field>)`).
+        column: The key as the config spells it.
+        table: The bundle table the predicate reads.
+
+    Returns:
+        The message.
+    """
+    return f"{site}: column '{column}' not found on '{table}'"
+
+
 def _population_predicate(
     sidecar: "Sidecar",
+    destination: "TableDecl",
     predicate: "Mapping[str, PredicateValue]",
-    columns: "Iterable[ColumnSpec]",
+    table: "TableSpec",
 ) -> "tuple[dict[str, PredicateValue], bool]":
     """A destination predicate as the population renders it.
 
-    A key the bundle table lacks reaches SQL unchanged on an unmarked bundle
-    (DuckDB refuses it, as before); on a marked bundle it is dropped and the
+    A key the bundle table lacks is refused on an unmarked bundle (the
+    destination dim's own resolution refuses it too, but an fk may compile
+    without its destination); on a marked bundle it is dropped and the
     predicate matches no row. The marker is read only when a key is absent.
 
     Args:
         sidecar: The open emit's sidecar.
+        destination: The fk's destination dim declaration.
         predicate: The destination's `filter` or `where`.
-        columns: The bundle table's sidecar columns.
+        table: The bundle table the predicate reads.
 
     Returns:
         (the predicate to render, whether it matches no row).
+
+    Raises:
+        ExportError: A key is absent and the bundle is unmarked.
     """
-    absent = absent_columns(predicate, columns)
-    if not absent or not sidecar.forge_corruption:
+    absent = absent_columns(predicate, table.columns)
+    if not absent:
         return dict(predicate), False
+    if not sidecar.forge_corruption:
+        field = "filter" if destination.source.grain == "records" else "where"
+        raise ExportError(
+            absent_predicate_key_message(
+                f"output table '{destination.name}' ({field})", absent[0], table.name
+            )
+        )
     return {k: v for k, v in predicate.items() if k not in absent}, True
 
 
@@ -171,7 +200,8 @@ def fk_destination_population_sql(
     is parse-required (asserted, as the grain builders do). On a marked bundle,
     a `filter` or `where` key the bundle table lacks makes the population
     empty (its predicate matches no row), so every fk into the dim is NULL;
-    the dim's own resolution reports the key.
+    the dim's own resolution reports the key. On an unmarked bundle that key
+    is refused.
 
     Args:
         sidecar: The open emit's sidecar (the tape's view under a truncated
@@ -187,7 +217,8 @@ def fk_destination_population_sql(
 
     Raises:
         ExportError: A predicate column's type is not one the typed-literal
-            renderer recognizes (propagated).
+            renderer recognizes (propagated), or a predicate key is absent on
+            an unmarked bundle.
         TableNotFoundError: A relation's table is absent (propagated).
         SidecarStructureError: A predicate key is absent and the bundle's
             forge_corruption member is malformed (propagated).
@@ -198,7 +229,10 @@ def fk_destination_population_sql(
         if not source.filter:
             return None
         records_filter, matches_no_row = _population_predicate(
-            sidecar, source.filter, sidecar.columns(f"records__{source.kind}")
+            sidecar,
+            destination,
+            source.filter,
+            sidecar.table(f"records__{source.kind}"),
         )
         relation_sql = build_records_relation_sql(
             sidecar=sidecar,
@@ -214,8 +248,9 @@ def fk_destination_population_sql(
         if source.grain == "membership":
             where_predicate, matches_no_row = _population_predicate(
                 sidecar,
+                destination,
                 source.where or {},
-                sidecar.membership_table(source.kind, property_name).columns,
+                sidecar.membership_table(source.kind, property_name),
             )
             relation_sql = build_membership_relation_sql(
                 sidecar=sidecar,

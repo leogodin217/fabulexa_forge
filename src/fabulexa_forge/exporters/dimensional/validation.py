@@ -83,6 +83,7 @@ from fabulexa_forge.exporters.dimensional.lookup import (
 )
 from fabulexa_forge.exporters.dimensional.populations import (
     absent_columns,
+    absent_predicate_key_message,
     resolve_fk_surface,
 )
 from fabulexa_forge.exporters.dimensional.scd import projected_tracked_props
@@ -1840,6 +1841,14 @@ def resolve_table(
             election,
             versioned=True,
         )
+        # PredicateKeyDeclared: a grain predicate key no rule above refused
+        # (a records `filter` key outside prop__/ref_*, a membership `where`
+        # key) would otherwise reach DuckDB as a Binder error.
+        if plan.predicate:
+            absent = plan.predicate[0]
+            raise ExportError(
+                absent_predicate_key_message(absent.site, absent.column, absent.table)
+            )
         return TableResolution(source_table_name, table_decl, False, False)
 
     resolved = _resolved_declaration(table_decl, plan)
