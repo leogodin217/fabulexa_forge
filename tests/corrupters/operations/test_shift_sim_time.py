@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import json
 import random
 from typing import TYPE_CHECKING
 
+import duckdb
 import pytest
+from _support.corrupt_runs import run_corrupt, spanning_dir
 from _support.sidecar_builder import OriginDecl, TypeDecl, prop_column
 
 from fabulexa_forge.config.models import (
@@ -29,6 +32,8 @@ from fabulexa_forge.corrupters.state import CorruptState
 from .._helpers import CallOrderRandom, declared_sidecar, working_table
 
 if TYPE_CHECKING:
+    from pathlib import Path
+
     from fabulexa_forge.corrupters.manifest import ImpactCode
     from fabulexa_forge.reader.sidecar import Sidecar, TableSpec
 
@@ -399,6 +404,120 @@ def test_collide_moves_sim_time_to_predecessor_tick(sidecar: Sidecar) -> None:
     (defect,) = outcome.drafts
     assert defect.defect_class == "tick_collision"
     assert dict(defect.location.row.keys)["sim_time"] == "10"
+
+
+def _declared_ticks_hold_two_rows(
+    state: CorruptState, outcome: AppliedOperation
+) -> bool:
+    """Whether every declared `tick_collision` tick holds two or more rows of
+    the (one-series) history after the operation."""
+    ticks = state.tables["history"].data.column("sim_time").to_pylist()
+    return all(
+        ticks.count(int(dict(draft.location.row.keys)["sim_time"])) >= 2
+        for draft in outcome.drafts
+    )
+
+
+def test_collide_chained_pair_is_skipped_not_counted(sidecar: Sidecar) -> None:
+    """Three-event series 10 < 20 < 30, both collides (20 -> 10, 30 -> 20)
+    selected: 20 lands on 10; 30's predecessor row has moved, so 30 is
+    skipped. The one declared tick_collision names a tick holding two rows
+    (unchained, 30 would land alone on the tick 20 vacated). The physical
+    order is reversed to show the units still resolve in time order."""
+    state = _state(sidecar, [_row(30, "c"), _row(20, "b"), _row(10, "a")])
+    outcome = _apply(state, sidecar, _COLLIDE, rate=1.0)
+    assert outcome.units_selected == 2
+    assert outcome.units_affected == 1
+    assert len(outcome.drafts) == 1
+    history = state.tables["history"].data
+    assert sorted(history.column("sim_time").to_pylist()) == [10, 10, 30]
+    assert _declared_ticks_hold_two_rows(state, outcome)
+
+
+def test_collide_onto_a_tick_one_tied_row_still_holds_is_performed(
+    sidecar: Sidecar,
+) -> None:
+    """A series already tied at 10 (as an earlier run leaves it): 5, 10 x,
+    10 z, 15 x, with the two x events selected. 10 x lands on 5; 15's
+    predecessor tick 10 still holds 10 z, so 15 collides onto it (not a
+    chained skip): two defects, each on a tick holding two rows."""
+    state = _state(sidecar, [_row(5, "p"), _row(10, "x"), _row(10, "z"), _row(15, "x")])
+    outcome = _apply(state, sidecar, _COLLIDE, rate=1.0, where={"value": "x"})
+    assert outcome.units_selected == 2
+    assert outcome.units_affected == 2
+    assert sorted(state.tables["history"].data.column("sim_time").to_pylist()) == [
+        5,
+        5,
+        10,
+        10,
+    ]
+    assert _declared_ticks_hold_two_rows(state, outcome)
+
+
+def test_collide_chain_of_three_keeps_every_declared_tick_shared(
+    sidecar: Sidecar,
+) -> None:
+    """Four-event series 10 < 20 < 30 < 40, every collide selected: 20 -> 10
+    performs, 30 chains (its predecessor moved) and is skipped, 40 -> 30
+    performs (30 stayed). Two defects, each on a tick holding two rows."""
+    state = _state(
+        sidecar, [_row(10, "a"), _row(20, "b"), _row(30, "c"), _row(40, "d")]
+    )
+    outcome = _apply(state, sidecar, _COLLIDE, rate=1.0)
+    assert outcome.units_selected == 3
+    assert outcome.units_affected == 2
+    assert sorted(state.tables["history"].data.column("sim_time").to_pylist()) == [
+        10,
+        10,
+        30,
+        30,
+    ]
+    assert _declared_ticks_hold_two_rows(state, outcome)
+
+
+def test_chained_collide_run_declares_tick_collision_only_on_shared_ticks(
+    tmp_path: Path,
+) -> None:
+    """A real `corrupt` run on the spanning fixture: collide `count: 2` on order
+    o01's `state__fulfilment` (placed@5, dispatched@30, delivered@60) selects
+    both later events, which chain. defects.json declares one tick_collision,
+    at 5, and the written history holds two rows there; delivered keeps its
+    tick (unchained, it moved to 30 and the manifest declared 30, holding one
+    row)."""
+    series = {
+        "kind": "order",
+        "record_id": "o01",
+        "property": "state__fulfilment",
+    }
+    out = run_corrupt(
+        spanning_dir(tmp_path / "source"),
+        [
+            {
+                "kind": "shift_sim_time",
+                "target": {"table": "history", "where": series},
+                "amount": {"count": 2},
+                "shift": {"kind": "collide"},
+            }
+        ],
+        tmp_path / "out",
+        seed=7,
+    )
+    defects = json.loads((out / "defects.json").read_text(encoding="utf-8"))
+    declared = [
+        int(dict(defect["location"]["row"]["keys"])["sim_time"])
+        for defect in defects["defects"]
+        if defect["class"] == "tick_collision"
+    ]
+    with duckdb.connect(str(out / "run.duckdb"), read_only=True) as connection:
+        rows = connection.execute(
+            "SELECT sim_time, value FROM history WHERE kind = ? AND record_id = ?"
+            " AND property = ? ORDER BY sim_time, value",
+            [series["kind"], series["record_id"], series["property"]],
+        ).fetchall()
+    ticks = [sim_time for sim_time, _value in rows]
+    assert declared == [5]
+    assert all(ticks.count(tick) >= 2 for tick in declared)
+    assert rows == [(5, "dispatched"), (5, "placed"), (60, "delivered")]
 
 
 def test_collide_non_anchor_declares_contract_only(sidecar: Sidecar) -> None:

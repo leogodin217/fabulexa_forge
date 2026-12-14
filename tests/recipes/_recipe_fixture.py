@@ -143,7 +143,7 @@ from _support.sidecar_builder import (
 if TYPE_CHECKING:
     from pathlib import Path
 
-    from _support.sidecar_builder import Defect
+    from _support.sidecar_builder import Defect, TemporalClass
 
 # One whole day in nanoseconds (sim_time unit = ns offset from runtime anchor).
 # 1*DAY → 2024-01-02, 2*DAY → 2024-01-03, 3*DAY → 2024-01-04.
@@ -190,7 +190,9 @@ def _types() -> tuple[TypeDecl, ...]:
     """The declared types: admission, bed, doctor, patient, staff, team."""
     # `capacity__retiring` is `slice_only` by default; `capacity__allocated`
     # is moved to `slice_only` so neither writes an occupancy series.
-    allocated_slice_only = {"capacity__allocated": (False, "slice_only")}
+    allocated_slice_only: dict[str, tuple[bool, TemporalClass]] = {
+        "capacity__allocated": (False, "slice_only")
+    }
     return (
         TypeDecl(
             name="admission",

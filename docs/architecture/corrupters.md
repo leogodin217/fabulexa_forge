@@ -1377,21 +1377,19 @@ same atomic set-semantics stance as `schema_drift`'s maps).
   `value DESC` tie-break). One defect per mutated event: `class: shifted_event_time`, row
   locator, **post-corruption** coordinate.
 - `shift.kind: collide` — the selected event's `sim_time` becomes its predecessor tick:
-  two changes now share one tick. One defect per selected event: `class: tick_collision`,
+  two changes now share one tick. One defect per performed collide: `class: tick_collision`,
   row locator, post-corruption coordinate (which names the colliding group — the
   shipped coarse-localization stance for identity-coincident rows). A collision is
   visible in every event and version output as one event or version per tied state
-  ([`defect-visibility.md`](defect-visibility.md) § The four rules). **Known defect:**
-  collide resolves every predecessor against the operation's starting timeline and has
-  no chained rule, unlike swap. When the predecessor tick is itself another collide of
-  the same operation, that predecessor has moved, and the defect names a tick holding
-  one row, which no mode can show. On the real-emit check this is 211 declared
-  `tick_collision` defects (21 nhs every-operation, 96 security-logs every-operation, 94
-  security-logs packed), and the defect-visibility check is met except for them
-  ([`defect-visibility.md`](defect-visibility.md) § Evidence: the real-emit check). Open
-  vault finding
-  `chained-shift-sim-time-collide-declares-tick-collision-on-a-tick-holding-one-row`
-  (§ Forward constraints).
+  ([`defect-visibility.md`](defect-visibility.md) § The four rules). Every collide
+  resolves its predecessor against the operation's starting timeline, so a **chained
+  collide** — one whose predecessor tick this operation already emptied (every row there
+  moved; a tick an earlier operation tied keeps its unmoved rows) — is skipped: it would
+  land alone on the vacated tick, and a declared `tick_collision` would name a tick
+  holding one row. Selected units resolve in ascending selected-unit order,
+  which within a series is ascending `sim_time`, so a chain is always met at its later
+  event; of three chained events the middle one is skipped and the last collides onto it.
+  Every declared `tick_collision` therefore names a tick holding two or more rows.
 - `shift.kind: swap` — the selected event and its **partner** — the first row in
   canonical content order at the predecessor tick — exchange `sim_time` values,
   scrambling the value timeline while preserving the series' tick set. The partner is
@@ -1412,11 +1410,11 @@ same atomic set-semantics stance as `schema_drift`'s maps).
 unit `amount` pooled over: `freeze_series` counts selected series (every selected series
 removes at least one row, since `c ≤ N−1`, so this equals the drawn series count);
 `drop_events` counts removed event rows; `shift_sim_time` counts selected events,
-excluding zero-delta offsets, equal-value swaps, and skipped chained swaps — a performed
-swap counts its one selected unit though it rewrites two rows.
+excluding zero-delta offsets, equal-value swaps, and skipped chained swaps and collides — a
+performed swap counts its one selected unit though it rewrites two rows.
 
 The family-wide **no-mutation rule**: a selected unit that changes nothing — a
-zero-rounded offset delta, an equal-value swap, a skipped chained swap — emits no defect
+zero-rounded offset delta, an equal-value swap, a skipped chained swap or collide — emits no defect
 and is not counted, the shipped unchanged-unit stance (nulling an already-NULL cell, §
 What each operation breaks, and the impact it declares). The RNG cost is still paid
 (draws precede the gate), so emission-gating costs no determinism.
@@ -2568,15 +2566,6 @@ Two rules run on the run itself, each raising through the CLI's funnel to exit 1
   § The defect × mode table and uses `orphan_key` as it stands. *Retirement trigger:* that
   design ships an operation, or a `mutate_cells` mode, that dirties reference ids with a
   declared impact.
-- **A chained collide can declare a tick holding one row.** `shift_sim_time` `collide`
-  resolves every predecessor against the operation's starting timeline, with no chained
-  rule; when the predecessor is another collide of the same operation, the declared
-  `tick_collision` names a tick holding one row, visible in no mode (§ What
-  freeze_series, drop_events, and shift_sim_time do; 211 such defects on the real-emit
-  check). Open vault finding
-  `chained-shift-sim-time-collide-declares-tick-collision-on-a-tick-holding-one-row`.
-  *Retirement trigger:* a chained-collide rule in `_resolve_collide` ships, with its
-  corrupters.md text and a spanning-fixture test.
 - **The working set is Arrow.** The corrupter holds every table in memory as Arrow (391 MB
   on security-logs, the largest published emit; § The working set, the working
   connection, and scale). *Retirement trigger:* a published emit whose Arrow working set

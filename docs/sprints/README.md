@@ -23,4 +23,6 @@ docs/sprints/<sprint-name>/
 - A sprint directory is committed at its parent branch HEAD before implementation begins, so the worktree-based implement loop can read the spec from the parent.
 - Sprint names are short, hyphenated, and describe the deliverable (e.g. `dimensional-fk-resolution`), not a date.
 
-No sprints have run in this repo yet. The first standalone sprint creates the first `<sprint-name>/` directory here.
+## Sprint folders are point-in-time evidence
+
+Each `<sprint-name>/` directory, its `demos/` included, is the record of that sprint as it shipped. A demo ran on the code of its own day and may not run on later code; it is not kept in step as the package evolves. For current usage, read [`../../examples/recipes/`](../../examples/recipes/) and [`../architecture/`](../architecture/).

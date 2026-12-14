@@ -1033,7 +1033,7 @@ def _build_temporal_emit(tmp_path: Path, name_class: TemporalClass) -> Path:
     )
 
 
-def test_validate_table_rejects_tracked_lookup_fact(tmp_path: Path) -> None:
+def test_resolve_table_rejects_tracked_lookup_fact(tmp_path: Path) -> None:
     """resolve_table raises ExportError for a history_interval fact with a
     tracked lookup target."""
     emit_dir = _build_temporal_emit(tmp_path, name_class="tracked")
@@ -1061,7 +1061,7 @@ def test_validate_table_rejects_tracked_lookup_fact(tmp_path: Path) -> None:
             )
 
 
-def test_validate_table_passes_constant_lookup_fact(tmp_path: Path) -> None:
+def test_resolve_table_passes_constant_lookup_fact(tmp_path: Path) -> None:
     """resolve_table passes for a history_interval fact with a constant
     lookup target."""
     emit_dir = _build_temporal_emit(tmp_path, name_class="constant")

@@ -513,6 +513,26 @@ def _reconciled_tracked_exprs(
     ]
 
 
+def tracked_prop_columns(sidecar: "Sidecar", kind: str) -> dict[str, "ColumnSpec"]:
+    """Each history-tracked `prop__<p>` column of `kind`, keyed by bare `p`.
+
+    Args:
+        sidecar: The open emit's sidecar.
+        kind: The records kind.
+
+    Returns:
+        Bare property name to its column spec, in sidecar column order.
+
+    Raises:
+        TableNotFoundError: records__<kind> is absent.
+    """
+    return {
+        col.name[len(PROP_PREFIX) :]: col
+        for col in sidecar.columns(f"records__{kind}")
+        if col.name.startswith(PROP_PREFIX) and col.history_tracked is True
+    }
+
+
 def _reconcile_rows_sql(
     sidecar: "Sidecar",
     fork_path: str,
@@ -537,13 +557,12 @@ def _reconcile_rows_sql(
     # one call, keeps the two modules' imports acyclic.
     from fabulexa_forge.derivations.tape_end import build_tape_end_disagreement_sql
 
-    tracked = [
-        col.name[len(PROP_PREFIX) :]
-        for col in sidecar.columns(f"records__{kind}")
-        if col.name.startswith(PROP_PREFIX) and col.history_tracked is True
-    ]
     return build_tape_end_disagreement_sql(
-        sidecar, fork_path, kind, tracked, reconcile.slice_at
+        sidecar,
+        fork_path,
+        kind,
+        list(tracked_prop_columns(sidecar, kind)),
+        reconcile.slice_at,
     )
 
 

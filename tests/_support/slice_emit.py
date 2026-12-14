@@ -66,8 +66,9 @@ def slice_emit(src: "Path", dest: "Path", at_sim_time: int) -> "Path":
             _slice_table(conn, table, at_sim_time)
         for table in tables:
             name = str(table["name"])
-            (count,) = conn.execute(f'SELECT count(*) FROM "{name}"').fetchone()
-            table["rows"] = int(count)
+            row = conn.execute(f'SELECT count(*) FROM "{name}"').fetchone()
+            assert row is not None  # an aggregate without GROUP BY yields one row
+            table["rows"] = int(row[0])
         conn.close()
     except Exception:
         conn.close()

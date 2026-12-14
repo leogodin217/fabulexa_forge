@@ -1016,9 +1016,9 @@ class ExcludeDecl(StrictBaseModel):
     """Kinds and tables dropped before export."""
 
     kinds: list[str] | None = None
-    """Base-layer kind names to drop entirely from the export."""
+    """Record kinds of the emit that no declared table may source."""
     tables: list[str] | None = None
-    """Output table names to omit from the final export."""
+    """Sidecar tables of the emit that no declared table may source."""
 
     @model_validator(mode="after")
     def non_empty_collections(self) -> Self:

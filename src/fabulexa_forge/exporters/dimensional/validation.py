@@ -83,6 +83,7 @@ from fabulexa_forge.exporters.dimensional.lookup import (
 )
 from fabulexa_forge.exporters.dimensional.populations import (
     absent_columns,
+    absent_predicate_key_message,
     resolve_fk_surface,
 )
 from fabulexa_forge.exporters.dimensional.scd import projected_tracked_props
@@ -986,6 +987,37 @@ def check_excluded_kind_not_sourced(
         raise ExportError(f"table '{table_decl.name}' sources excluded kind '{kind}'")
 
 
+def check_exclude_names_declared(
+    config: "DimensionalConfig",
+    sidecar: "Sidecar",
+) -> None:
+    """Enforce ExcludeNamesDeclared: every `exclude.kinds` entry is a record
+    kind of the emit and every `exclude.tables` entry one of its tables, so a
+    misspelt or stale name is refused rather than excluding nothing.
+
+    Args:
+        config: The dimensional config (for exclude).
+        sidecar: The open emit's sidecar.
+
+    Raises:
+        ExportError: An entry names a kind or table the sidecar does not declare.
+    """
+    if config.exclude is None:
+        return
+    kinds = set(sidecar.record_kinds())
+    for kind in config.exclude.kinds or ():
+        if kind not in kinds:
+            raise ExportError(
+                f"exclude.kinds names {kind!r}, which is not a record kind of this emit"
+            )
+    tables = {table.name for table in sidecar.tables()}
+    for table in config.exclude.tables or ():
+        if table not in tables:
+            raise ExportError(
+                f"exclude.tables names {table!r}, which is not a table of this emit"
+            )
+
+
 def check_excluded_table_not_sourced(
     table_decl: "TableDecl",
     source_table_name: str,
@@ -1791,6 +1823,7 @@ def resolve_table(
         SidecarStructureError: A name is absent and the bundle's
             forge_corruption member is malformed.
     """
+    check_exclude_names_declared(config, sidecar)
     check_excluded_kind_not_sourced(table_decl, config)
     source_table_name = check_source_table_exists(table_decl, sidecar)
     check_excluded_table_not_sourced(table_decl, source_table_name, config)
@@ -1808,6 +1841,14 @@ def resolve_table(
             election,
             versioned=True,
         )
+        # PredicateKeyDeclared: a grain predicate key no rule above refused
+        # (a records `filter` key outside prop__/ref_*, a membership `where`
+        # key) would otherwise reach DuckDB as a Binder error.
+        if plan.predicate:
+            absent = plan.predicate[0]
+            raise ExportError(
+                absent_predicate_key_message(absent.site, absent.column, absent.table)
+            )
         return TableResolution(source_table_name, table_decl, False, False)
 
     resolved = _resolved_declaration(table_decl, plan)

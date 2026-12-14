@@ -28,7 +28,6 @@ from fabulexa_forge.corrupters.operations._acts import (
 from fabulexa_forge.corrupters.operations._units import (
     PooledRows,
     TablePopulation,
-    branch_slice_at,
     cell_locator,
     draw_pooled_rows,
     resolve_pooled_populations,
@@ -36,6 +35,7 @@ from fabulexa_forge.corrupters.operations._units import (
     row_locator,
 )
 from fabulexa_forge.corrupters.selection import resolve_target_tables
+from fabulexa_forge.derivations.guard import branch_slice_at
 from fabulexa_forge.errors import CorruptError
 
 if TYPE_CHECKING:

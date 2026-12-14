@@ -141,6 +141,32 @@ it. *Delivery timing* is an orthogonal fourth knob: an optional `clock` paces th
 rendered stream against wall-clock time without touching any of the three axes or the
 bytes (see [`streaming-pacing.md`](streaming-pacing.md)). It is unpaced by default.
 
+**One content per config; two configs for a feed of both.** A config carries one
+`content`, so a kind's record events and its collection's `join`/`leave` events (an
+event's `bindings`, say) cannot share one config. A feed that needs both is two
+configs, one per content, each streamed to its own output; each output carries its own
+`seq` from 1, so `seq` orders events only within its own output. A consumer that wants
+one interleaved feed merges the two by `ts`, which renders the same way in both when
+both configs resolve the same anchor (§ Timestamp rendering). Events at one instant in
+different outputs have no canonical order between them; the merge below puts the
+records output first and keeps each output's own order by its `seq`:
+
+```sql
+-- DuckDB, over two `--sink file` outputs (one <topic>.jsonl per topic each)
+SELECT feed, json
+FROM (
+    SELECT 1 AS feed, json FROM read_ndjson_objects('records_out/*.jsonl')
+    UNION ALL
+    SELECT 2 AS feed, json FROM read_ndjson_objects('bindings_out/*.jsonl')
+)
+ORDER BY CAST(json ->> 'ts' AS TIMESTAMPTZ), feed, CAST(json ->> 'seq' AS BIGINT);
+```
+
+With no anchor, `ts` is raw nanoseconds: order by `CAST(json ->> 'ts' AS BIGINT)`
+instead. Compare instants, not `ts` strings: an ISO-8601 string with an offset does not
+sort by instant across a daylight-saving change. Several content types in one config
+are not planned (forge decision sheet S11).
+
 ### Declared streams
 
 A run's output is a list of **declared streams**. The declaration unit mirrors the

@@ -40,17 +40,6 @@ _HISTORY_FIXED_COLS: tuple[str, ...] = (
     "value",
 )
 
-# Prefix that marks provenance columns on the history table.
-_WRITTEN_BY_PREFIX = "written_by_"
-
-
-def is_history_relation_column(name: str) -> bool:
-    """Whether build_history_relation_sql projects the sidecar history column `name`.
-
-    The six fixed history columns and the written_by_* provenance columns.
-    """
-    return name in _HISTORY_FIXED_COLS or name.startswith(_WRITTEN_BY_PREFIX)
-
 
 def build_records_relation_sql(
     sidecar: "Sidecar",
@@ -140,8 +129,8 @@ def build_history_relation_sql(
     with `sql_type: VARCHAR` (`history.value` is VARCHAR by contract), yielding
     the raw literals it renders today rather than a coercion against a source
     property's type; a list renders `IN` over those same raw literals. Columns
-    are the six fixed history columns plus the written_by_* provenance columns
-    when the sidecar lists them; no ORDER BY.
+    are the six fixed history columns (C4 fixes history at exactly those six),
+    in sidecar order; no ORDER BY.
 
     Args:
         sidecar: The open emit's sidecar.
@@ -155,7 +144,7 @@ def build_history_relation_sql(
     Returns:
         A complete SELECT producing the matching history rows in no declared order.
     """
-    # Enumerate all columns from the sidecar: fixed six + any written_by_* columns
+    # Enumerate the history columns from the sidecar
     try:
         all_cols = sidecar.columns("history")
         col_names = [c.name for c in all_cols]
@@ -164,10 +153,10 @@ def build_history_relation_sql(
         # only the six fixed columns (conformance check will catch the absence).
         col_names = list(_HISTORY_FIXED_COLS)
 
-    # Project in sidecar order; only include fixed + written_by_* columns
+    # Project in sidecar order; only include the six fixed columns
     projected: list[str] = []
     for col_name in col_names:
-        if is_history_relation_column(col_name):
+        if col_name in _HISTORY_FIXED_COLS:
             projected.append(f'"{col_name}"')
 
     # If we only got the fixed columns (e.g. table not in sidecar), emit them

@@ -312,8 +312,10 @@ def test_history_relation_fixed_six_columns() -> None:
         assert f'"{col}"' in sql
 
 
-def test_history_relation_written_by_columns_included() -> None:
-    """written_by_* columns are included when the sidecar lists them."""
+def test_history_relation_projects_only_the_six_fixed_columns() -> None:
+    """A (non-conformant) sidecar listing a written_by_* history column gets
+    the six fixed columns only: C4 fixes history at six, so no format-15
+    provenance column is projected."""
     # Build a sidecar with a history table that includes a written_by_agent column.
     # We include firings but replace the default history table (no extra_tables that
     # duplicate it) by building the sidecar dict directly.
@@ -353,7 +355,9 @@ def test_history_relation_written_by_columns_included() -> None:
     }
     sidecar = Sidecar.from_raw(sidecar_raw)
     sql = build_history_relation_sql(sidecar, "trunk", "entity", "state", None)
-    assert '"written_by_agent"' in sql
+    assert '"written_by_agent"' not in sql
+    for col in ("fork_path", "kind", "record_id", "property", "sim_time", "value"):
+        assert f'"{col}"' in sql
 
 
 def test_history_relation_absent_history_table_falls_back_to_fixed_six() -> None:

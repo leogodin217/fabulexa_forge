@@ -29,9 +29,9 @@ from fabulexa_forge.derivations.properties import (
 from fabulexa_forge.derivations.row_state_events import (
     ROW_ORDINAL_COLUMN,
     build_records_row_ordinal_sql,
+    tracked_prop_columns,
 )
 from fabulexa_forge.errors import ExportError
-from fabulexa_forge.reader.records_columns import PROP_PREFIX
 
 
 def _tracked_property_columns(
@@ -51,11 +51,7 @@ def _tracked_property_columns(
         TableNotFoundError: records__<kind> is absent.
         ExportError: A name is not a history-tracked property of `kind`.
     """
-    tracked = {
-        col.name[len(PROP_PREFIX) :]: col
-        for col in sidecar.columns(f"records__{kind}")
-        if col.name.startswith(PROP_PREFIX) and col.history_tracked is True
-    }
+    tracked = tracked_prop_columns(sidecar, kind)
     missing = [prop for prop in tracked_properties if prop not in tracked]
     if missing:
         raise ExportError(

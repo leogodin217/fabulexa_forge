@@ -1075,7 +1075,7 @@ def test_value_in_domain_no_row_holds_and_undeclared_column_raise_nothing(
     assert undeclared_property == []
 
 
-def test_validate_table_threads_sink_to_predicate_check(spanning_dir: Path) -> None:
+def test_resolve_table_threads_sink_to_predicate_check(spanning_dir: Path) -> None:
     """resolve_table runs PredicateValueDeclared: an outside filter value
     reaches the sink as a notice, and validation still succeeds."""
     tbl = _make_table_decl(
@@ -1152,6 +1152,51 @@ def test_excluded_table_not_matching_passes() -> None:
         exclude={"tables": ["records__other"]},
     )
     check_excluded_table_not_sourced(tbl, "records__customer", config)  # must not raise
+
+
+# ---------------------------------------------------------------------------
+# ExcludeNamesDeclared
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("exclude", "message"),
+    [
+        (
+            {"kinds": ["order", "scheduler"]},
+            "exclude.kinds names 'scheduler', which is not a record kind of this emit",
+        ),
+        (
+            {"tables": ["history", "membership__customer__wishlist"]},
+            "exclude.tables names 'membership__customer__wishlist', which is not a"
+            " table of this emit",
+        ),
+    ],
+)
+def test_exclude_name_the_emit_lacks_is_refused(
+    spanning_dir: Path, exclude: dict[str, list[str]], message: str
+) -> None:
+    """An exclude entry naming a kind or table the sidecar does not declare is
+    refused through resolve_table, even when it is not the table's own source."""
+    tbl = _make_table_decl(kind="customer")
+    config = DimensionalConfig(tables=[tbl], exclude=exclude)
+    with open_emit(spanning_dir) as emit, pytest.raises(ExportError) as raised:
+        resolve_table(
+            tbl, config, emit.sidecar, discard_notice_sink, anchor=None, election=None
+        )
+    assert str(raised.value) == message
+
+
+def test_exclude_names_the_emit_declares_pass(spanning_dir: Path) -> None:
+    """Declared kinds and tables that the table does not source pass."""
+    tbl = _make_table_decl(kind="customer")
+    config = DimensionalConfig(
+        tables=[tbl], exclude={"kinds": ["order"], "tables": ["history"]}
+    )
+    with open_emit(spanning_dir) as emit:
+        resolve_table(
+            tbl, config, emit.sidecar, discard_notice_sink, anchor=None, election=None
+        )  # must not raise
 
 
 # ---------------------------------------------------------------------------
@@ -1253,7 +1298,7 @@ def test_scd2_column_mode_supported_message_lists_date_ref() -> None:
     """Scd2ColumnModeSupported's refusal message names `date_ref` among the
     admitted type2 modes."""
     col = ColumnDecl(name="link_id", correlation="prop__link_id")
-    tbl = _scd2_derived_validate_table_decl(col)
+    tbl = _scd2_derived_resolve_table_decl(col)
     with pytest.raises(ExportError, match="date_ref"):
         check_scd2_column_mode_supported(col, tbl)
 
@@ -1262,11 +1307,11 @@ def test_scd2_column_mode_supported_admits_date_ref_bound_shape() -> None:
     """Scd2ColumnModeSupported admits a bound-shape `date_ref` column — no
     raise."""
     col = ColumnDecl(name="valid_to_key", date_ref=DateRefSpec(scd_window="valid_to"))
-    tbl = _scd2_derived_validate_table_decl(col)
+    tbl = _scd2_derived_resolve_table_decl(col)
     check_scd2_column_mode_supported(col, tbl)  # must not raise
 
 
-def test_validate_table_type2_derived_date_parse_tracked_source_passes() -> None:
+def test_resolve_table_type2_derived_date_parse_tracked_source_passes() -> None:
     """A derived: date_parse over a tracked prop__ source passes
     resolve_table on a type2 table — tracked sources render per version;
     no gate restricts type2 renderings to constant sources."""
@@ -1277,14 +1322,14 @@ def test_validate_table_type2_derived_date_parse_tracked_source_passes() -> None
             date_parse=DateParseSpec(**{"from": "prop__status", "format": "%Y-%m-%d"})
         ),
     )
-    tbl = _scd2_derived_validate_table_decl(col)
+    tbl = _scd2_derived_resolve_table_decl(col)
     config = DimensionalConfig(tables=[tbl])
     resolve_table(
         tbl, config, sidecar, discard_notice_sink, anchor=None, election=None
     )  # must not raise
 
 
-def test_validate_table_type2_derived_slice_only_source_still_refused() -> None:
+def test_resolve_table_type2_derived_slice_only_source_still_refused() -> None:
     """A slice_only derived source on a type2 table is refused —
     by the slice-only surface (check_slice_only_column_reads), not a
     type2-specific gate."""
@@ -1297,7 +1342,7 @@ def test_validate_table_type2_derived_slice_only_source_still_refused() -> None:
             )
         ),
     )
-    tbl = _scd2_derived_validate_table_decl(col)
+    tbl = _scd2_derived_resolve_table_decl(col)
     config = DimensionalConfig(tables=[tbl])
     with pytest.raises(ExportError) as exc_info:
         resolve_table(
@@ -1311,7 +1356,7 @@ def test_validate_table_type2_derived_slice_only_source_still_refused() -> None:
 # ---------------------------------------------------------------------------
 
 
-def _scd2_derived_validate_table_decl(extra_col: ColumnDecl) -> TableDecl:
+def _scd2_derived_resolve_table_decl(extra_col: ColumnDecl) -> TableDecl:
     """A tracked-and-keyed scd: type2 dim_patient decl (Scd2NeedsHistory-safe)
     carrying one extra derived column."""
     return TableDecl(
@@ -1329,7 +1374,7 @@ def _scd2_derived_validate_table_decl(extra_col: ColumnDecl) -> TableDecl:
     )
 
 
-def test_validate_table_type2_derived_timestamp_election_no_anchor_raises() -> None:
+def test_resolve_table_type2_derived_timestamp_election_no_anchor_raises() -> None:
     """An explicit timestamp election on a type2 derived: timestamp column
     with no anchor raises TemporalRenderRequiresAnchor — now reachable
     through the admitted derived: timestamp mode."""
@@ -1340,7 +1385,7 @@ def test_validate_table_type2_derived_timestamp_election_no_anchor_raises() -> N
             timestamp=TimestampSpec(source="created_sim_time", **{"as": "date"})
         ),
     )
-    tbl = _scd2_derived_validate_table_decl(col)
+    tbl = _scd2_derived_resolve_table_decl(col)
     config = DimensionalConfig(tables=[tbl])
     with pytest.raises(TemporalRenderRequiresAnchor, match="admitted_at"):
         resolve_table(
@@ -1348,7 +1393,7 @@ def test_validate_table_type2_derived_timestamp_election_no_anchor_raises() -> N
         )
 
 
-def test_validate_table_type2_derived_timestamp_unavailable_source_raises() -> None:
+def test_resolve_table_type2_derived_timestamp_unavailable_source_raises() -> None:
     """TimestampSourceAvailable fires on a type2 derived: timestamp column
     exactly as on the records grain."""
     sidecar = _scd2_derived_source_sidecar()
@@ -1356,7 +1401,7 @@ def test_validate_table_type2_derived_timestamp_unavailable_source_raises() -> N
         name="bad_ts",
         derived=DerivedSpec(timestamp=TimestampSpec(source="prop__nonexistent")),
     )
-    tbl = _scd2_derived_validate_table_decl(col)
+    tbl = _scd2_derived_resolve_table_decl(col)
     config = DimensionalConfig(tables=[tbl])
     with pytest.raises(ExportError, match="timestamp source 'prop__nonexistent'"):
         resolve_table(
@@ -1364,7 +1409,7 @@ def test_validate_table_type2_derived_timestamp_unavailable_source_raises() -> N
         )
 
 
-def test_validate_table_type2_derived_date_parse_non_varchar_raises() -> None:
+def test_resolve_table_type2_derived_date_parse_non_varchar_raises() -> None:
     """DateParseSourceColumn fires on a type2 derived: date_parse column
     exactly as on the records grain."""
     sidecar = _scd2_derived_source_sidecar()
@@ -1376,7 +1421,7 @@ def test_validate_table_type2_derived_date_parse_non_varchar_raises() -> None:
             )
         ),
     )
-    tbl = _scd2_derived_validate_table_decl(col)
+    tbl = _scd2_derived_resolve_table_decl(col)
     config = DimensionalConfig(tables=[tbl])
     with pytest.raises(DateParseSourceColumn, match="got BIGINT"):
         resolve_table(
@@ -1384,7 +1429,7 @@ def test_validate_table_type2_derived_date_parse_non_varchar_raises() -> None:
         )
 
 
-def test_validate_table_type2_derived_date_parse_untracked_source_passes() -> None:
+def test_resolve_table_type2_derived_date_parse_untracked_source_passes() -> None:
     """A derived: date_parse column with a valid untracked VARCHAR source
     passes resolve_table on a type2 dim."""
     sidecar = _scd2_derived_source_sidecar()
@@ -1396,16 +1441,14 @@ def test_validate_table_type2_derived_date_parse_untracked_source_passes() -> No
             )
         ),
     )
-    tbl = _scd2_derived_validate_table_decl(col)
+    tbl = _scd2_derived_resolve_table_decl(col)
     config = DimensionalConfig(tables=[tbl])
     resolve_table(
         tbl, config, sidecar, discard_notice_sink, anchor=None, election=None
     )  # must not raise
 
 
-def test_validate_table_type2_derived_decimal_non_double_tracked_source_raises() -> (
-    None
-):
+def test_resolve_table_type2_derived_decimal_non_double_tracked_source_raises() -> None:
     """DecimalSourceIsDouble fires on a type2 derived: decimal column reading
     a non-DOUBLE tracked source, exactly as on the records grain."""
     sidecar = _scd2_derived_source_sidecar()
@@ -1415,7 +1458,7 @@ def test_validate_table_type2_derived_decimal_non_double_tracked_source_raises()
             decimal=DecimalSpec(**{"from": "prop__status"}, **{"as": (10, 2)})
         ),
     )
-    tbl = _scd2_derived_validate_table_decl(col)
+    tbl = _scd2_derived_resolve_table_decl(col)
     config = DimensionalConfig(tables=[tbl])
     with pytest.raises(DecimalSourceIsDouble, match="got VARCHAR"):
         resolve_table(
@@ -1423,7 +1466,7 @@ def test_validate_table_type2_derived_decimal_non_double_tracked_source_raises()
         )
 
 
-def test_validate_table_type2_derived_json_precision_non_varchar_raises() -> None:
+def test_resolve_table_type2_derived_json_precision_non_varchar_raises() -> None:
     """JsonPrecisionSourceIsVarchar fires on a type2 derived: json_precision
     column reading a non-VARCHAR tracked source, exactly as on the records
     grain."""
@@ -1436,7 +1479,7 @@ def test_validate_table_type2_derived_json_precision_non_varchar_raises() -> Non
             )
         ),
     )
-    tbl = _scd2_derived_validate_table_decl(col)
+    tbl = _scd2_derived_resolve_table_decl(col)
     config = DimensionalConfig(tables=[tbl])
     with pytest.raises(JsonPrecisionSourceIsVarchar, match="got BIGINT"):
         resolve_table(
@@ -1449,7 +1492,7 @@ def test_validate_table_type2_derived_json_precision_non_varchar_raises() -> Non
 # ---------------------------------------------------------------------------
 
 
-def test_validate_table_passes(spanning_dir: Path) -> None:
+def test_resolve_table_passes(spanning_dir: Path) -> None:
     """Valid table declaration against real emit passes validation."""
     with open_emit(spanning_dir) as emit:
         col = ColumnDecl(name="id", **{"from": "record_id"})
@@ -1471,7 +1514,7 @@ def test_validate_table_passes(spanning_dir: Path) -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_validate_table_bound_shape_on_type1_raises_window_bound_rule_not_anchor() -> (
+def test_resolve_table_bound_shape_on_type1_raises_window_bound_rule_not_anchor() -> (
     None
 ):
     """resolve_table's ordering pin: DateRefWindowBoundRequiresScd2 runs
@@ -1488,24 +1531,24 @@ def test_validate_table_bound_shape_on_type1_raises_window_bound_rule_not_anchor
         )
 
 
-def test_validate_table_bound_shape_on_type2_with_anchor_passes() -> None:
+def test_resolve_table_bound_shape_on_type2_with_anchor_passes() -> None:
     """A bound-shape `date_ref` key on a type2 dim, with a resolved anchor,
     passes resolve_table end-to-end."""
     sidecar = _scd2_derived_source_sidecar()
     col = ColumnDecl(name="valid_to_key", date_ref=DateRefSpec(scd_window="valid_to"))
-    tbl = _scd2_derived_validate_table_decl(col)
+    tbl = _scd2_derived_resolve_table_decl(col)
     config = DimensionalConfig(tables=[tbl])
     resolve_table(
         tbl, config, sidecar, discard_notice_sink, anchor=MagicMock(), election=None
     )  # must not raise
 
 
-def test_validate_table_bound_shape_on_type2_no_anchor_raises_anchor_rule() -> None:
+def test_resolve_table_bound_shape_on_type2_no_anchor_raises_anchor_rule() -> None:
     """A bound-shape `date_ref` key on a type2 dim passes the window-bound
     rule — with no anchor, TemporalRenderRequiresAnchor fires next."""
     sidecar = _scd2_derived_source_sidecar()
     col = ColumnDecl(name="valid_to_key", date_ref=DateRefSpec(scd_window="valid_to"))
-    tbl = _scd2_derived_validate_table_decl(col)
+    tbl = _scd2_derived_resolve_table_decl(col)
     config = DimensionalConfig(tables=[tbl])
     with pytest.raises(TemporalRenderRequiresAnchor, match="valid_to_key"):
         resolve_table(
@@ -1525,7 +1568,7 @@ def test_reserved_table_name_refused() -> None:
     check_reserved_table_name(_make_table_decl())  # must not raise
 
 
-def test_validate_table_refuses_reserved_table_name(spanning_dir: Path) -> None:
+def test_resolve_table_refuses_reserved_table_name(spanning_dir: Path) -> None:
     """resolve_table refuses a table named for an incremental bookkeeping table."""
     with open_emit(spanning_dir) as emit:
         tbl = _make_table_decl(name="_export_meta", kind="customer")
@@ -1546,7 +1589,7 @@ def test_validate_table_refuses_reserved_table_name(spanning_dir: Path) -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_validate_table_refuses_type1_dim_keyed_on_tracked_property() -> None:
+def test_resolve_table_refuses_type1_dim_keyed_on_tracked_property() -> None:
     """A type-1 dim keyed on a tracked property is refused — the 'snapshot'
     delivery class no longer gates the rule."""
     sidecar = _scd2_derived_source_sidecar()
@@ -1569,7 +1612,7 @@ def test_validate_table_refuses_type1_dim_keyed_on_tracked_property() -> None:
     assert "reads tracked property 'status'" in message
 
 
-def test_validate_table_refuses_key_of_unknown_constancy() -> None:
+def test_resolve_table_refuses_key_of_unknown_constancy() -> None:
     """A key column reading a producer column outside the structural set is
     refused as of unknown constancy — conservative, not admitted."""
     sidecar = _slice_only_actor_sidecar(
@@ -1590,7 +1633,7 @@ def test_validate_table_refuses_key_of_unknown_constancy() -> None:
         )
 
 
-def test_validate_table_key_fk_undeclared_target_refuses_as_fk_target_is_dim() -> None:
+def test_resolve_table_key_fk_undeclared_target_refuses_as_fk_target_is_dim() -> None:
     """A key column that is an fk with an undeclared target refuses under
     FkTargetIsDim's identity — the per-column fk block runs before
     KeyColumnsStable, so the stability rule never sees the column."""
@@ -1612,7 +1655,7 @@ def test_validate_table_key_fk_undeclared_target_refuses_as_fk_target_is_dim() -
         )
 
 
-def test_validate_table_stable_key_passes() -> None:
+def test_resolve_table_stable_key_passes() -> None:
     """A table keyed on an invariant channel passes KeyColumnsStable."""
     sidecar = _scd2_derived_source_sidecar()
     tbl = _make_table_decl(
@@ -2170,7 +2213,7 @@ def test_history_grain_scoping_untouched_by_slice_only_records() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_validate_table_refuses_slice_only_on_full_compile() -> None:
+def test_resolve_table_refuses_slice_only_on_full_compile() -> None:
     """SliceOnlyColumnRefused fires on a full (window=None) resolve_table
     compile — the check is always-on, not incremental-only."""
     sidecar = _slice_only_actor_sidecar()
@@ -2190,7 +2233,7 @@ def test_validate_table_refuses_slice_only_on_full_compile() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_validate_table_refuses_last_mutation_sim_time_on_full_compile(
+def test_resolve_table_refuses_last_mutation_sim_time_on_full_compile(
     spanning_dir: Path,
 ) -> None:
     """An author-named output column last_mutation_sim_time raises at

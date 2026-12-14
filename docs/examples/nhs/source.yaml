@@ -172,8 +172,11 @@
 #   - Empty kinds: engine__pairing (the world declares no match) and
 #     engine__waiter (no demand ever went unmet).
 #   - patient.roles__bound (38,562) and roles__output (1,486): the role
-#     bindings of each lifecycle run, repeating clinical_event_resources,
-#     consultant_assignments, ward_stays and appointments.
+#     bindings of each lifecycle run. Their edges overlap
+#     clinical_event_resources, consultant_assignments, ward_stays and
+#     appointments, but not their times: a binding opens when the run takes
+#     possession, which can trail the grant those tables record (the setup
+#     or handover delay), and it closes only on a rebind.
 #
 # Timestamps: no `rebase:` block. The anchor is the sidecar runtime
 # (2023-01-01T00:00:00 UTC); the tape runs 1,095 days to 2025-12-31T00:00.

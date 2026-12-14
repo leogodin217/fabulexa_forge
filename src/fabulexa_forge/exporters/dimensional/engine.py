@@ -885,9 +885,9 @@ def _build_windowed_query_specs(
                 tables,
             )
         }
-        assert set(start_notices) <= set(end_notices), (
-            "the start horizon's notices are the end horizon's"
-        )
+        if not set(start_notices) <= set(end_notices):
+            # An explicit raise, not `assert`: the guard must survive `python -O`.
+            raise AssertionError("the start horizon's notices are the end horizon's")
 
     specs: list[QuerySpec] = []
     for end_table, delivery in zip(end_compiled, classes, strict=True):

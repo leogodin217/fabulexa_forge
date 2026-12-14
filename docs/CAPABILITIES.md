@@ -353,10 +353,10 @@ Each mode reads the same emit and writes a different target shape.
 
 ### Shared exporter features *(Stage 2 unless noted)*
 
-- ✓ **Type / table exclusion** — dimensional's `exclude.kinds` / `exclude.tables` drop
-  kinds or sidecar tables before export (validated so no declared table sources an
-  excluded one); base's `exclude` is one list of kind names; source excludes by
-  omission.
+- ✓ **Type / table exclusion** — dimensional's `exclude.kinds` / `exclude.tables` are
+  guardrails: no declared table may source a listed record kind or sidecar table, and
+  a name the emit does not declare is refused; base's `exclude` is one list of kind
+  names (an unknown one is refused); source excludes by omission.
 - ✓ **Table / column rename** — every output `name` is author-verbatim; `init` proposes
   prefix-stripped names with a structural-column collision check. Every output mode can
   name its payload columns: the dimensional grammar names each column outright, source
@@ -785,9 +785,10 @@ it breaks. See [`architecture/corrupters.md`](architecture/corrupters.md).
   the grader's answer map. Real-emit check on nhs and security-logs (emit `4a284c048`,
   THP `madvise`): 0 missing over 133,693 declared defects of the every-operation and
   packed runs in every mode, every orphan key exact, byte-identical reruns, every
-  export under 1.37 GiB and the whole-tape tier-1 play under 3.26 GiB. Met except one
-  open finding: a chained `shift_sim_time` collide declares 211 `tick_collision`
-  defects on a tick holding one row. See
+  export under 1.37 GiB and the whole-tape tier-1 play under 3.26 GiB. A chained
+  `shift_sim_time` collide, which then declared 211 `tick_collision` defects on a tick
+  holding one row, is now skipped; the security-logs re-check finds 0 missing and no
+  one-row collision. See
   [`architecture/defect-visibility.md`](architecture/defect-visibility.md).
 - ✓ **Self-check** — every corrupt run validates its own output: a failing check no
   defect declares is a forge defect, and `corrupt` exits 1 without writing `defects.json`.

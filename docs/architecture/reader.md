@@ -625,14 +625,15 @@ are the function definitions in
 [`relations.py`](../../src/fabulexa_forge/reader/relations.py).
 
 **Names are composed in one place.** Within the reader, the derivations and the
-dimensional, source, base, companion, incremental and writer surfaces, no site
-composes or parses a membership table name, and none parses a records table name: a
-membership table is found by the locator, a table's family and kind by its entry.
-The one composition the reader keeps is conformance's check that each entry's name
-equals the contract's naming rule (C3). The defect manifest's locators name a table
-verbatim from the source sidecar and are checked against it (`KnownLocatorTable`),
-never parsed. Streaming's routing, `init` and engine compose or match names; each
-mode's doc carries that as a forward constraint.
+dimensional, source, base, streaming, playback, companion, incremental and writer
+surfaces, no site composes or parses a membership table name, and none parses a
+records table name: a membership table is found by the locator, a table's family and
+kind by its entry. A records table's name may be composed from its kind
+(`records__<kind>`, the contract's naming rule, which C3 checks on every entry). The
+one membership composition the reader keeps is conformance's check that each entry's
+name equals the contract's naming rule (C3). The defect manifest's locators name a
+table verbatim from the source sidecar and are checked against it
+(`KnownLocatorTable`), never parsed.
 
 These builders are faithful by construction — they name a base table and return its
 rows narrowed only by branch and author predicates. A read that narrows by a

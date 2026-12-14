@@ -41,7 +41,6 @@ from fabulexa_forge.exporters.dimensional.scd import build_scd2_sql
 from fabulexa_forge.reader.relations import (
     build_history_relation_sql,
     build_membership_relation_sql,
-    is_history_relation_column,
 )
 
 
@@ -227,29 +226,26 @@ def _trailing_order_keys(
     ]
 
 
-def _history_point_order_by(columns: "Sequence[ColumnSpec]") -> str:
+def _history_point_order_by() -> str:
     """The history-point grain's total ORDER BY list.
 
     `record_id`, `sim_time`, the value as VARCHAR DESC NULLS FIRST (the
-    same-instant tie order: NULL first, then values descending), then every
-    remaining projected history column in sidecar order, ASC NULLS FIRST
-    (`_trailing_order_keys`), so rows that tie on every sort key are identical
-    in every column, written_by_* included. `(record_id, sim_time)` is unique
-    within the grain's one property on a conformant emit.
-
-    Args:
-        columns: The history relation's projected columns, sidecar order.
+    same-instant tie order: NULL first, then values descending). The history
+    relation's other three columns (`fork_path`, `kind`, `property`) are
+    constant within the grain, so rows that tie on every sort key are
+    identical in every column. `(record_id, sim_time)` is unique within the
+    grain's one property on a conformant emit.
 
     Returns:
         The ORDER BY expression list, qualified against "_grain".
     """
-    keys = [
-        '"_grain"."record_id"',
-        '"_grain"."sim_time"',
-        'CAST("_grain"."value" AS VARCHAR) DESC NULLS FIRST',
-    ]
-    keys.extend(_trailing_order_keys(columns, ("record_id", "sim_time", "value")))
-    return ", ".join(keys)
+    return ", ".join(
+        (
+            '"_grain"."record_id"',
+            '"_grain"."sim_time"',
+            'CAST("_grain"."value" AS VARCHAR) DESC NULLS FIRST',
+        )
+    )
 
 
 def _membership_order_by(columns: "Sequence[ColumnSpec]") -> str:
@@ -304,13 +300,10 @@ def _history_point_query(
         property_name=property_name,
         value_filter=source.value,
     )
-    projected = [
-        c for c in sidecar.columns("history") if is_history_relation_column(c.name)
-    ]
     return _GrainQuery(
         col_exprs,
         f'FROM ({reader_sql}) AS "_grain"{_join_sql(join_clauses)}',
-        _history_point_order_by(projected),
+        _history_point_order_by(),
     )
 
 
