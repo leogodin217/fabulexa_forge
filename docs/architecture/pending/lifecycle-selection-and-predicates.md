@@ -669,25 +669,54 @@ rows is two rows", and defect-visibility.md § Boundaries calls the clean fan-ou
 author's to narrow. Neither survives; the test is inverted with its mutant (the edge
 without the collapse).
 
-**The predicted move.** For one table, the rows lost are, summed over its grain rows, the
-owner's rows passing the edge's `where` minus the distinct members among them. Only a grain
-row whose owner holds one member in two or more passing rows loses rows; no row is added
-and no FK value changes. The candidate tables are the published `via: membership` edges
-(none uses `as_of`):
+**The predicted move.** Only a records or history grain joins the edge
+(`build_membership_fk_expr_on_records`). A membership-grain foreign key reads the grain
+row's own `member__<f>__id` (`build_membership_fk_expr_on_membership`), and its binding is
+the row, so the fix cannot move it. Of the edges the review listed, nine are on a membership
+grain and are not candidates: nhs's seven, retail's `fact_product_comparison.product_id`,
+and the bed recipe's `fact_bed_wait.patient_key`. Source and streaming never build the edge.
 
-| World | Table.column (edge) |
-|---|---|
-| nhs | `fact_medication_administration.medication_id`, `fact_diagnostic_test.diagnostic_test_id`, `fact_procedure.procedure_id`, `fact_theatre_session.theatre_id` (`member_field: bound`); `fact_ward_stay.patient_id`, `fact_consultant_allocation.patient_id`, `fact_specialty_queue_wait.patient_id` (`member_field: subject`) |
-| retail | `fact_customer_action.product_id`, `fact_product_comparison.product_id` |
-| ride-sharing | `fact_trip.pickup_zone_id`, `fact_trip.driver_id` |
-| saas-billing | `fact_usage_event.sku_id` |
-| security-logs | `fact_security_event.dst_server_id`, `.rule_id`, `.account_id` (`member_field: bound`) |
-| recipes (bed world) | `dim_bed.stay_patient_fk`, `fact_bed_wait.patient_key` |
+Explanation. For one grain row, let edge e's owner hold k_e rows passing e's `where` and
+m_e distinct members among them (a factor of 1 when there are none). Today the row yields
+∏ k_e fact rows; under the fix it yields ∏ m_e. Rows lost = Σ over grain rows of
+(∏ k_e − ∏ m_e). With one edge that is the passing rows minus the distinct members. With
+several edges, the per-edge sum undercounts: on the probe's fixture, a row holding one
+member twice under each of two edges goes from 4 rows to 1 (3 lost), where the sum predicts
+2. No row is added, and no foreign-key value changes: the rows the fix keeps are exactly
+today's distinct rows.
 
-The per-table counts are a probe's, before the cut: one counting query per table over its
-emit (passing rows per (owner, member) beyond the first), synthetic fixture first, real
-emits under `gate --exclusive`. The plan states each table's predicted loss; the sprint-end
-compare checks those numbers exactly, and a table outside the list that moves is a defect.
+**Counted (s1-probe, 2026-12-14; the probe is § Evidence's).** "Today" is the export
+compiled as shipped. It equals the row count of the published config's export of the same
+emit (`fabulexa-forge export`, base format 19, emits at composite 4a284c048) in every row.
+"After" is the same compile with decision 16's edge.
+
+| World | Table | FK (edge) | Grain | Rows today | After | Removed |
+|---|---|---|---|---|---|---|
+| retail | `fact_customer_action` | `product_id` | records | 123,565 | 123,565 | 0 |
+| ride-sharing | `fact_trip` | `pickup_zone_id`, `driver_id` | records | 1,454 | 1,454 | 0 |
+| saas-billing | `fact_usage_event` | `sku_id` | records | 425,794 | 425,794 | 0 |
+| security-logs | `fact_security_event` | `dst_server_id`, `rule_id`, `account_id` | records | 438,499 | 438,499 | 0 |
+| recipes (bed world) | `dim_bed` | `stay_patient_fk` | records | 2 | 2 | 0 |
+| nhs | `fact_medication_administration` | `medication_id` | membership | 5,844 | 5,844 | 0 (not a candidate) |
+| nhs | `fact_diagnostic_test` | `diagnostic_test_id` | membership | 10,641 | 10,641 | 0 (not a candidate) |
+| nhs | `fact_procedure` | `procedure_id` | membership | 3,371 | 3,371 | 0 (not a candidate) |
+| nhs | `fact_theatre_session` | `theatre_id` | membership | 1,486 | 1,486 | 0 (not a candidate) |
+| nhs | `fact_ward_stay` | `patient_id` | membership | 2,864 | 2,864 | 0 (not a candidate) |
+| nhs | `fact_consultant_allocation` | `patient_id` | membership | 12,979 | 12,979 | 0 (not a candidate) |
+| nhs | `fact_specialty_queue_wait` | `patient_id` | membership | 52 | 52 | 0 (not a candidate) |
+| retail | `fact_product_comparison` | `product_id` | membership | 7,882 | 7,882 | 0 (not a candidate) |
+| recipes (bed world) | `fact_bed_wait` | `patient_key` | membership | 2 | 2 | 0 (not a candidate) |
+
+**Sprint 1's predicted move is zero rows in every published table and recipe.** On each
+candidate table every grain row's owner holds at most one row passing each edge's `where`.
+A direct count of the membership tables, without forge's compile, confirms this: zero rows
+beyond the first per owner, for each of the seven published records-grain edges. Repeats of
+one member do occur in these emits (nhs's ward and consultant holders, and the `roles__bound`
+tables of nhs patient, retail customer, saas-billing user and security-logs host). But no
+published records-grain edge reads them. So the fan-out is latent in shipped output. The
+fix's evidence is the fixture (one member in several rows, distinct members, two edges on
+one row), and the sprint-end compare checks that every table, these included, is
+byte-identical.
 
 ### 10. `via: value` — a tracked reference's past value as a foreign key
 
@@ -1612,6 +1641,36 @@ of the whole spike process at the default thread cap. The reconciliation check i
 quadratic join, spike-only) peaked at 3.0 GiB on security-logs; the move query it verifies
 is the cheap part.
 
+**Probe, the fan-out count (s1-probe, 2026-12-14).** A scratch prototype, not in the
+repo, compiles each table with forge's `build_query_specs`. It swaps the relation
+`build_membership_edge_sql` returns for decision 16's: one row per (owner, resolved
+member), keeping the least `join_index` as the order key. It then counts rows. It also
+checks that the fix's rows are exactly today's distinct rows (both set differences empty,
+so no foreign-key value changes). On a multi-edge table it measures each edge alone.
+
+| Run | Result |
+|---|---|
+| Synthetic emit from `write_emit`: an owner holding one member twice (a rejoin), one holding two distinct members, one holding three rows of two members, one holding none; a one-edge and a two-edge records-grain fact | one edge 8 → 6, two edges 10 → 6; kept rows are today's distinct rows; t03's members keep first-join order |
+| Same, mutant: the edge collapses distinct members too (one row per owner) | 4 and 4, not 6 and 6 (killed); set difference nonzero (killed) |
+| Recipe bed world (fixture) | `dim_bed` 2 → 2; `fact_bed_wait` 2 → 2 |
+
+Real emits: base format 19 at composite 4a284c048. Each world ran once under
+`gate --exclusive`, after the same commands ran on the synthetic emit. THP was `always
+[madvise] never`. Peaks are `/usr/bin/time -v` maximum RSS of each process at the default
+thread cap. Every step exited 0.
+
+| World | Published export (wall, peak) | Probe today (wall, peak) | Probe after the fix (wall, peak) | Compare (wall, peak) |
+|---|---|---|---|---|
+| ride-sharing | 0.67 s, 0.18 GiB | 0.35 s, 0.13 GiB | 0.33 s, 0.13 GiB | 0.58 s, 0.19 GiB |
+| retail | 1.10 s, 0.51 GiB | 0.55 s, 0.38 GiB | 0.56 s, 0.39 GiB | 1.84 s, 0.83 GiB |
+| nhs | 3.81 s, 0.43 GiB | 0.58 s, 0.27 GiB | 0.58 s, 0.26 GiB | 1.92 s, 0.45 GiB |
+| saas-billing | 4.14 s, 1.18 GiB | 0.63 s, 0.71 GiB | 0.66 s, 0.76 GiB | 2.60 s, 1.44 GiB |
+| security-logs | 3.24 s, 1.16 GiB | 1.09 s, 0.89 GiB | 1.14 s, 0.96 GiB | 5.79 s, 1.60 GiB |
+
+The fix's edge costs at most +8% peak and +5% wall over today's on the same table
+(security-logs). A direct count of the membership tables, without the compile (0.55 s,
+0.36 GiB), agrees: zero.
+
 **Every behaviour change is proven on a synthetic fixture emit** in the sprints
 (`tests/_support/sidecar_builder.py`); the real-emit runs named in the sprint cut each
 follow a synthetic run of the same command.
@@ -1624,12 +1683,11 @@ Estimates are at today's speed (local suite about 5 min, CI about 7). Each sprin
 a cleanup phase of 15–20% of its estimate. Total about 9.25 h, plus the count probe (about
 15 min).
 
-**Before the cut: the fan-out count probe.** One counting query per candidate table of § 9
-(the owner's passing rows per (owner, member) beyond the first, over the table's grain
-rows), first on a synthetic fixture holding a rejoin and two identical elements (a mutant
-without the collapse killed), then once per world under `gate --exclusive`. Its numbers are
-Sprint 1's predicted moves. It reads membership tables only, so it is a small run; no
-memory or time probe is needed (§ 12).
+**Before the cut: the fan-out count probe. Done (2026-12-14).** § 9's table gives each
+candidate's rows today, after the fix, and removed: zero everywhere. Nine of the review's
+listed edges are on a membership grain and cannot move. § Evidence records the runs. These
+are Sprint 1's predicted moves. Because none is nonzero, the published-world compare
+expects every § 9 table byte-identical.
 
 **Sprint 1 — predicates and the fan-out fix (S3, the junction-by-role split, the fan-out
 bug).** About 3 h.
@@ -1704,6 +1762,11 @@ stays open for S4 (§ 13 says what it can reuse).
 collection, so a typo'd `elem__role_name` predicate selects nothing at exit 0 (§ 4).
 Proposed disposition: a composite ask (a sidecar declaration of each roles collection's
 role names, beside `lifecycles`); forge adds the domain row when the contract carries it.
+
+**Opened and closed (fan-out probe):** two, small, fixed in this doc. First, the review's
+candidate list counted nine membership-grain foreign keys, which never join the edge (§ 9).
+Second, the per-edge loss formula undercounts a grain row with several fanning edges; the
+loss is a product (§ 9).
 
 Two items are sprint work, not findings: Sprint 1 pins that the `as_of`
 form resolves at most one owner per grain row; Sprint 1 checks every published predicate
