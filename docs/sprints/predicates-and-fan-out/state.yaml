@@ -2,7 +2,7 @@ sprint: predicates-and-fan-out
 parent_branch: predicates-and-fan-out-work
 baseline_sha: 8710fe698fa5bae7fc65c133166c9a7acf1398fe
 started: 2026-12-14
-current_phase: 1
+current_phase: 2
 capabilities:
   - config: [PredicateValue null and not_in forms, bare-null refusal, dimensional where on every grain, filter/value retired]
   - rendering-authority: [IS NULL, list with null, the exact complement]
@@ -34,7 +34,7 @@ gates:
     5: "the union of phases 1-4's sets for the areas the cleanup touches (phase note names it)"
 phases:
   1:
-    status: pending
+    status: complete
     name: "The rename"
     demo: "docs/sprints/predicates-and-fan-out/demos/phase_1_rename.py"
     steps:

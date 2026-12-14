@@ -88,14 +88,14 @@ def _rows(emit_dir: Path, table: TableDecl, *, anchored: bool = False) -> pa.Tab
 
 
 def _records_dim(
-    kind: str, columns: list[ColumnDecl], filter_: dict[str, str | list[str]] | None
+    kind: str, columns: list[ColumnDecl], where: dict[str, str | list[str]] | None
 ) -> TableDecl:
     """A type-1 records dim keyed on `id`."""
     return TableDecl(
         name="dim_records",
         role="dim",
         scd="type1",
-        source=SourceDecl(grain="records", kind=kind, filter=filter_),
+        source=SourceDecl(grain="records", kind=kind, where=where),
         key=["id"],
         columns=columns,
     )
@@ -111,7 +111,10 @@ def _history_fact(
         name="fact_fulfilment",
         role="fact",
         source=SourceDecl(
-            grain=grain, kind="order", property="state__fulfilment", value=value
+            grain=grain,
+            kind="order",
+            property="state__fulfilment",
+            where=None if value is None else {"value": value},
         ),
         key=["record_id"],
         columns=columns,
@@ -241,15 +244,15 @@ def _write_typed_emit(dest: Path) -> None:
 
 
 def test_records_grain_all_rows(spanning_dir: Path) -> None:
-    """records grain with no filter returns all rows of the source table."""
+    """records grain with no `where` returns all rows of the source table."""
     table = _rows(
         spanning_dir, _records_dim("customer", [_from_col("id", "record_id")], None)
     )
     assert table.column("id").to_pylist() == ["k01", "k02"]
 
 
-def test_records_grain_filter_selects_matching_records(spanning_dir: Path) -> None:
-    """records grain with filter on an author property selects only its rows."""
+def test_records_grain_where_selects_matching_records(spanning_dir: Path) -> None:
+    """records grain with `where` on an author property selects only its rows."""
     table = _rows(
         spanning_dir,
         _records_dim(
@@ -262,8 +265,8 @@ def test_records_grain_filter_selects_matching_records(spanning_dir: Path) -> No
     assert table.column("name").to_pylist() == ["Ada"]
 
 
-def test_records_grain_filter_excludes_other_origins(spanning_dir: Path) -> None:
-    """records grain filter on `origin` excludes the other origin's records."""
+def test_records_grain_where_excludes_other_origins(spanning_dir: Path) -> None:
+    """records grain `where` on `origin` excludes the other origin's records."""
     table = _rows(
         spanning_dir,
         _records_dim(
@@ -296,8 +299,8 @@ def test_history_point_grain_rows_by_kind_and_property(spanning_dir: Path) -> No
     assert table.num_rows == 7
 
 
-def test_history_point_grain_value_filter(spanning_dir: Path) -> None:
-    """history_point with value filter returns only matching rows."""
+def test_history_point_grain_where_value(spanning_dir: Path) -> None:
+    """history_point with `where: {value}` returns only matching rows."""
     table = _rows(
         spanning_dir,
         _history_fact(
@@ -706,8 +709,8 @@ def test_history_interval_multi_interval_order_by_record_id_then_version_start(
 # ---------------------------------------------------------------------------
 
 
-def test_records_filter_bigint_column_selects_correctly(typed_dir: Path) -> None:
-    """records grain filter on a BIGINT column uses typed CAST literal and selects correctly."""
+def test_records_where_bigint_column_selects_correctly(typed_dir: Path) -> None:
+    """records grain `where` on a BIGINT column uses typed CAST literal and selects correctly."""
     sql = _compile(
         typed_dir,
         _records_dim("crew", [_from_col("id", "record_id")], {"prop__score": "100"}),
@@ -716,8 +719,8 @@ def test_records_filter_bigint_column_selects_correctly(typed_dir: Path) -> None
     assert _query(typed_dir, sql).column("id").to_pylist() == ["c01"]
 
 
-def test_records_filter_boolean_column_selects_correctly(typed_dir: Path) -> None:
-    """records grain filter on a BOOLEAN column uses typed CAST literal and selects correctly."""
+def test_records_where_boolean_column_selects_correctly(typed_dir: Path) -> None:
+    """records grain `where` on a BOOLEAN column uses typed CAST literal and selects correctly."""
     sql = _compile(
         typed_dir,
         _records_dim("crew", [_from_col("id", "record_id")], {"prop__on_call": "true"}),
@@ -745,8 +748,8 @@ def test_membership_where_bigint_column_selects_correctly(typed_dir: Path) -> No
     assert _query(typed_dir, sql).column("crew_id").to_pylist() == ["c01"]
 
 
-def test_varchar_filter_predicate_stays_quoted(spanning_dir: Path) -> None:
-    """VARCHAR filter predicate is single-quoted (byte-stable, no CAST)."""
+def test_varchar_where_predicate_stays_quoted(spanning_dir: Path) -> None:
+    """VARCHAR `where` predicate is single-quoted (byte-stable, no CAST)."""
     sql = _compile(
         spanning_dir,
         _records_dim(
@@ -763,10 +766,10 @@ def test_varchar_filter_predicate_stays_quoted(spanning_dir: Path) -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_records_grain_filter_list_selects_every_listed_value(
+def test_records_grain_where_list_selects_every_listed_value(
     spanning_dir: Path,
 ) -> None:
-    """records grain with a list filter renders IN and selects every listed value."""
+    """records grain with a list `where` renders IN and selects every listed value."""
     sql = _compile(
         spanning_dir,
         _records_dim(
@@ -798,8 +801,8 @@ def test_membership_grain_where_list_predicate(spanning_dir: Path) -> None:
     assert set(table.column("claim").to_pylist()) == {"route:west", "route:east"}
 
 
-def test_history_point_grain_value_list_filter(spanning_dir: Path) -> None:
-    """history_point grain with a list value filter selects every listed value."""
+def test_history_point_grain_where_value_list(spanning_dir: Path) -> None:
+    """history_point grain with a list `where: {value}` selects every listed value."""
     sql = _compile(
         spanning_dir,
         _history_fact(

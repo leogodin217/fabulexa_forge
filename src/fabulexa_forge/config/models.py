@@ -304,6 +304,10 @@ def _reject_malformed_predicate(value: str | list[str]) -> str | list[str]:
     return value
 
 
+_HISTORY_GRAINS = frozenset({"history_point", "history_interval"})
+"""The grains whose row is a `history` row or interval; `where` keys only `value`."""
+
+
 PredicateValue: TypeAlias = Annotated[
     str | list[str], AfterValidator(_reject_malformed_predicate)
 ]
@@ -866,7 +870,7 @@ class ColumnDecl(StrictBaseModel):
 
 
 class SourceDecl(StrictBaseModel):
-    """The grain source binding for one output table."""
+    """The grain source binding for one dimensional output table."""
 
     grain: Literal["records", "history_point", "history_interval", "membership"]
     """The base-layer grain that drives this table's row set."""
@@ -874,38 +878,57 @@ class SourceDecl(StrictBaseModel):
     """The base-layer kind whose table is the primary source."""
     property: str | None = None
     """The property name scoping the history or membership grain."""
-    value: PredicateValue | None = None
-    """For history_point grain, the property value(s) to filter on."""
     where: dict[str, PredicateValue] | None = None
-    """Membership-only row predicate matched against membership element columns."""
-    filter: dict[str, PredicateValue] | None = None
-    """Records-only row predicate matched against the kind's records columns."""
+    """Row predicate over the grain's own row (doc § 2): records columns on
+    records; `value` (the only key) on history_point and history_interval;
+    element and member columns on membership."""
+
+    @model_validator(mode="before")
+    @classmethod
+    def retired_fields_named(cls, data: object) -> object:
+        """Refuse `filter` and `value` with the new spelling.
+
+        Raises:
+            ValueError: "`filter` is renamed: write `where: {…}`" /
+                "`value` is renamed: write `where: {value: …}`".
+        """
+        if not isinstance(data, dict):
+            return data
+        if "filter" in data:
+            raise ValueError("`filter` is renamed: write `where: {…}`")
+        if "value" in data:
+            raise ValueError("`value` is renamed: write `where: {value: …}`")
+        return data
 
     @model_validator(mode="after")
     def source_fields_match_grain(self) -> Self:
-        """`property` required for history/membership grains; other fields grain-gated.
+        """`property` required on history/membership grains and forbidden on
+        records; on a history grain `where` has exactly the key `value`.
 
-        `filter` records-only; `where` membership-only; `value` history_point-only.
+        Raises:
+            ValueError: a history grain's `where` names a key other than
+                `value`, or `property` is missing / present against the grain.
         """
-        all_non_records = {"history_point", "history_interval", "membership"}
-
-        if self.grain in all_non_records and self.property is None:
+        if self.grain == "records":
+            if self.property is not None:
+                raise ValueError("source with grain='records' does not take 'property'")
+        elif self.property is None:
             raise ValueError(f"source with grain='{self.grain}' requires 'property'")
-        if self.filter is not None and self.grain != "records":
+        if (
+            self.grain in _HISTORY_GRAINS
+            and self.where is not None
+            and set(self.where) != {"value"}
+        ):
             raise ValueError(
-                f"'filter' is only allowed on grain='records'; got grain='{self.grain}'"
-            )
-        if self.where is not None and self.grain != "membership":
-            raise ValueError(
-                f"'where' is only allowed on grain='membership';"
-                f" got grain='{self.grain}'"
-            )
-        if self.value is not None and self.grain != "history_point":
-            raise ValueError(
-                f"'value' is only allowed on grain='history_point';"
-                f" got grain='{self.grain}'"
+                f"'where' on grain='{self.grain}' takes exactly the key"
+                f" 'value'; got {sorted(self.where)}"
             )
         return self
+
+    def history_value(self) -> PredicateValue | None:
+        """The `where: {value: …}` predicate of a history grain, or None when
+        the source has no `where` (every history row or interval is kept)."""
+        return self.where["value"] if self.where is not None else None
 
 
 class TableDecl(StrictBaseModel):

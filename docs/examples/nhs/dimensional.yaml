@@ -74,7 +74,7 @@
 #   assigned_at = occurred_at (2,864 milestones, 2,864 stays, one each).
 # - Care facts: one records-grain table per clinical process over
 #   engine__decision (119,968 rows, 30 decision types; waiting_list_deterioration
-#   fires in three lifecycles), each a list `filter` on
+#   fires in three lifecycles), each a list `where` on
 #   prop__decision_type. Columns: event_id, patient_id (any-kind `subject`),
 #   episode_number (the lifecycle's run: patient_id + episode_number is one
 #   attendance, spell or referral), milestone, occurred_at, occurred_date_key.
@@ -374,14 +374,14 @@ dimensional:
         - {name: discipline, from: prop__discipline}
         - {name: on_full, from: prop__on_full}
 
-    # ---- clinical milestone facts: engine__decision, one filter per process ----
+    # ---- clinical milestone facts: engine__decision, one `where` per process -
     - name: fact_patient_intake
       role: fact
       description: "Front-door routing: one row per intake decision."
       source:
         grain: records
         kind: engine__decision
-        filter: {prop__decision_type: intake}
+        where: {prop__decision_type: intake}
       key: [event_id]
       columns:
         - {name: event_id, from: record_id}
@@ -398,7 +398,7 @@ dimensional:
       source:
         grain: records
         kind: engine__decision
-        filter: {prop__decision_type: [ed_arrival, triage, ed_assessment, ed_diagnosis]}
+        where: {prop__decision_type: [ed_arrival, triage, ed_assessment, ed_diagnosis]}
       key: [event_id]
       columns:
         - {name: event_id, from: record_id}
@@ -415,7 +415,7 @@ dimensional:
       source:
         grain: records
         kind: engine__decision
-        filter: {prop__decision_type: [admission, ward_assignment, specialty_care_start, medication_administered, safety_incident, icu_care, medically_fit, dtoc_assessment]}
+        where: {prop__decision_type: [admission, ward_assignment, specialty_care_start, medication_administered, safety_incident, icu_care, medically_fit, dtoc_assessment]}
       key: [event_id]
       columns:
         - {name: event_id, from: record_id}
@@ -432,7 +432,7 @@ dimensional:
       source:
         grain: records
         kind: engine__decision
-        filter: {prop__decision_type: [referral_created, appointment_attended, appointment_dna]}
+        where: {prop__decision_type: [referral_created, appointment_attended, appointment_dna]}
       key: [event_id]
       columns:
         - {name: event_id, from: record_id}
@@ -449,7 +449,7 @@ dimensional:
       source:
         grain: records
         kind: engine__decision
-        filter: {prop__decision_type: [diagnostic_ordered, diagnostic_performed, diagnostic_result_communicated]}
+        where: {prop__decision_type: [diagnostic_ordered, diagnostic_performed, diagnostic_result_communicated]}
       key: [event_id]
       columns:
         - {name: event_id, from: record_id}
@@ -466,7 +466,7 @@ dimensional:
       source:
         grain: records
         kind: engine__decision
-        filter: {prop__decision_type: [cancer_referral, cancer_first_seen, cancer_diagnosis_confirmed, cancer_treatment_decision]}
+        where: {prop__decision_type: [cancer_referral, cancer_first_seen, cancer_diagnosis_confirmed, cancer_treatment_decision]}
       key: [event_id]
       columns:
         - {name: event_id, from: record_id}
@@ -483,7 +483,7 @@ dimensional:
       source:
         grain: records
         kind: engine__decision
-        filter: {prop__decision_type: [pre_op_assessment, surgeon_assigned, surgery_performed, recovery_started]}
+        where: {prop__decision_type: [pre_op_assessment, surgeon_assigned, surgery_performed, recovery_started]}
       key: [event_id]
       columns:
         - {name: event_id, from: record_id}
@@ -500,7 +500,7 @@ dimensional:
       source:
         grain: records
         kind: engine__decision
-        filter: {prop__decision_type: post_discharge_check}
+        where: {prop__decision_type: post_discharge_check}
       key: [event_id]
       columns:
         - {name: event_id, from: record_id}
@@ -517,7 +517,7 @@ dimensional:
       source:
         grain: records
         kind: engine__decision
-        filter: {prop__decision_type: fft_invited}
+        where: {prop__decision_type: fft_invited}
       key: [event_id]
       columns:
         - {name: event_id, from: record_id}
@@ -611,7 +611,7 @@ dimensional:
       source:
         grain: records
         kind: engine__decision
-        filter: {prop__decision_type: waiting_list_deterioration}
+        where: {prop__decision_type: waiting_list_deterioration}
       key: [event_id]
       columns:
         - {name: event_id, from: record_id}
@@ -764,7 +764,7 @@ dimensional:
         grain: history_point
         kind: patient
         property: fft_outcome
-        value: [very_good, good, neutral, poor, very_poor, no_response]
+        where: {value: [very_good, good, neutral, poor, very_poor, no_response]}
       key: [patient_id, recorded_at]
       columns:
         - {name: patient_id, fk: {to: dim_patient, via: reference}}

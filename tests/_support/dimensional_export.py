@@ -103,14 +103,14 @@ def records_dim(
     name: str,
     kind: str,
     key_from: str,
-    records_filter: Mapping[str, object] | None = None,
+    where: Mapping[str, object] | None = None,
 ) -> dict[str, object]:
     """A type-1 records dimension over `kind` whose one key column `key` is
     sourced `from: key_from` (the surface its FKs render), narrowed by
-    `records_filter` when given."""
+    `where` when given."""
     source: dict[str, object] = {"grain": "records", "kind": kind}
-    if records_filter is not None:
-        source["filter"] = dict(records_filter)
+    if where is not None:
+        source["where"] = dict(where)
     return {
         "name": name,
         "role": "dim",
@@ -163,15 +163,15 @@ ORDER_CUSTOMER_FK = {
 
 
 def order_customer_config(
-    surface: str, customer_filter: Mapping[str, object] | None = None
+    surface: str, customer_where: Mapping[str, object] | None = None
 ) -> dict[str, object]:
-    """`dim_customer` keyed by `surface` (narrowed by `customer_filter` when
+    """`dim_customer` keyed by `surface` (narrowed by `customer_where` when
     given) and `fact_order` with its `customer_key` fk into it, under a
     customer election of `surface`."""
     return dimensional_config(
         {"customer": surface},
         [
-            records_dim("dim_customer", "customer", surface, customer_filter),
+            records_dim("dim_customer", "customer", surface, customer_where),
             records_fact("fact_order", "order", {"customer_key": ORDER_CUSTOMER_FK}),
         ],
     )

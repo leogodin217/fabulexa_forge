@@ -272,8 +272,8 @@ keys (§ Per mode, Dimensional).
    EOF
    ```
 
-   And, for any column you are considering as a discriminator, a filter or an fk
-   `where`, its live values (table and column as arguments: `records__<type>
+   And, for any column you are considering as a discriminator, a `source.where` or an
+   fk `where`, its live values (table and column as arguments: `records__<type>
    prop__<p>`, or a collection's table from the collections report and an `elem__`
    field):
 
@@ -449,10 +449,10 @@ keys (§ Per mode, Dimensional).
    legitimately NULL on current rows (`valid_to`, a `lead_sim_time` column, an open
    membership's `left_sim_time`); the rest are not expected:
 
-   - **A table with 0 rows** — a `filter` / `where` matching nothing, or a world fact
+   - **A table with 0 rows** — a `where` matching nothing, or a world fact
      (§ Decision rules, empty kinds). Decide which before going on.
    - **A 100%-NULL column** — a property the selected rows never carry, or a
-     collection field no row fills. Drop it, or fix the filter.
+     collection field no row fills. Drop it, or fix the `where`.
    - **Rows vs. records.** For every dim compare `count(*)` with
      `count(distinct <key>)` and with the source table's row count. Far more rows
      than records is a fact labelled a dimension.
@@ -482,17 +482,17 @@ keys (§ Per mode, Dimensional).
 The calls where a legal config goes wrong, each settled by step 1's evidence, never
 by the shape of a name.
 
-- **Splitting one type by a discriminator property is a records-grain row filter.**
+- **Splitting one type by a discriminator property is a records-grain `where`.**
   When a type carries a property naming what each record is (a `staff_type`, a
   `product_category`) and the consumer wants one table per value, write one table per value:
-  a records-grain `filter` in dimensional, a `where` in source and streaming. The
-  pattern is `examples/recipes/dim-type1-filter-split/config.yaml`; streaming's is
+  a records-grain `where` in dimensional, as in source and streaming. The
+  pattern is `examples/recipes/dim-type1-where-split/config.yaml`; streaming's is
   `examples/recipes/streaming/custom-stream-name/config.yaml`. Split only when the
   values mean different things to the consumer; a property with a handful of values
   on one shared column set is usually an attribute column, not a split. Split
   against the declared domain (`enum_domains`) where there is one: a declared value
   with no live rows still names a table that will be empty (§ empty kinds below).
-  Two populations the scenario declared as two types need no filter: they already
+  Two populations the scenario declared as two types need no `where`: they already
   have two tables.
 
   ```yaml
@@ -505,7 +505,7 @@ by the shape of a name.
         source:
           grain: records
           kind: staff
-          filter: {prop__staff_type: nurse}
+          where: {prop__staff_type: nurse}
         key: [nurse_id]
         columns:
           - {name: nurse_id, from: record_id}
@@ -675,7 +675,7 @@ by the shape of a name.
         source:
           grain: records
           kind: engine__queue
-          filter: {prop__serves: bed}
+          where: {prop__serves: bed}
         key: [bed_queue_id]
         columns:
           - {name: bed_queue_id, from: record_index}
@@ -754,7 +754,7 @@ every count from step 1's reports run on the recipe fixture (which has no
 # - bed (records__bed 2 rows): dim_bed, Type 1 on ward. capacity__units and
 #   capacity__queue (1.0x each) are engine bookkeeping: not shipped.
 # - engine__queue (2 rows; the values report: one serves bed, one serves team):
-#   dim_bed_queue, filtered to prop__serves = bed (1 row), so the queue that
+#   dim_bed_queue, narrowed to prop__serves = bed (1 row), so the queue that
 #   fact_bed_wait's owner fk lands on has a domain name.
 # - bed.capacity__holders (1 row): fact_bed_stay, keyed (bed_id, join_index).
 # - engine__queue.waiters (2 rows, 2 distinct patients of 2 records): fact_bed_wait.
@@ -772,8 +772,11 @@ every count from step 1's reports run on the recipe fixture (which has no
 **Dimensional.** Each table declares `name`, `role` (`dim` / `fact`), `scd` (dims
 only), `source` (`grain`: `records`, `history_point`, `history_interval` or
 `membership`, with `kind` and, for the last three, `property`), `key` and `columns`.
-`filter` is the records-grain row predicate; `where` is the membership-grain one;
-`value` narrows a `history_point` grain. `exclude: {kinds: [...], tables: [...]}` is a
+`where` is the row predicate on every grain: records columns on `records`, element
+columns on `membership`, and exactly the key `value` (`where: {value: …}`) on
+`history_point` and `history_interval` — on `history_interval` it keeps the intervals
+holding that value, each spanning to the series' next change. `filter` and `value`
+are retired and refused with the new spelling. `exclude: {kinds: [...], tables: [...]}` is a
 guard that fails the export if any table reads a named kind or table. **It does not
 refuse a name the emit lacks**: a misspelt or stale name guards nothing, silently.
 Check every `exclude.kinds` and `exclude.tables` name against the census output

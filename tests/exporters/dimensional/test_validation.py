@@ -65,7 +65,7 @@ from fabulexa_forge.exporters.dimensional.validation import (
     check_scd2_column_mode_supported,
     check_scd2_needs_history,
     check_slice_only_column_reads,
-    check_slice_only_filter_keys,
+    check_slice_only_where_keys,
     check_source_table_exists,
     check_temporal_render_requires_anchor,
     check_timestamp_source_available,
@@ -872,7 +872,7 @@ def _predicate_notices(
 ) -> list[str]:
     """The messages check_predicate_values_declared emits for one table `t`
     over `kind`, its source keys overridden by `predicate` (a records
-    `filter`, or a `history_point` `grain` + `property` + `value`), each
+    `where`, or a `history_point` `grain` + `property` + `where.value`), each
     asserted to carry the code."""
     tbl = _make_table_decl(kind=kind, source_kwargs=predicate)
     sink = RecordingNoticeSink()
@@ -915,16 +915,16 @@ def origin_property_dir(tmp_path_factory: pytest.TempPathFactory) -> Path:
     return dest
 
 
-def test_property_filter_outside_enum_domain_notices_in_config_order(
+def test_property_where_outside_enum_domain_notices_in_config_order(
     spanning_dir: Path,
 ) -> None:
-    """Claim 33: a filter on `prop__<p>` is checked against
+    """Claim 33: a `where` on `prop__<p>` is checked against
     `enum_domains[kind][p]`, one notice per outside element, in config order
     across keys and elements."""
     messages = _predicate_notices(
         spanning_dir,
         "customer",
-        {"filter": {"prop__segment": ["vip", "retail", "staff"], "origin": "walk_in"}},
+        {"where": {"prop__segment": ["vip", "retail", "staff"], "origin": "walk_in"}},
     )
     assert messages == [
         _outside("t", "prop__segment", "customer", "vip", False),
@@ -933,27 +933,27 @@ def test_property_filter_outside_enum_domain_notices_in_config_order(
     ]
 
 
-def test_lifecycle_state_filter_checked_against_declared_states(
+def test_lifecycle_state_where_checked_against_declared_states(
     spanning_dir: Path,
 ) -> None:
-    """Claim 34: a filter on `prop__state__<L>` is checked against the
+    """Claim 34: a `where` on `prop__state__<L>` is checked against the
     lifecycle's declared states."""
     messages = _predicate_notices(
-        spanning_dir, "customer", {"filter": {"prop__state__loyalty": "platinum"}}
+        spanning_dir, "customer", {"where": {"prop__state__loyalty": "platinum"}}
     )
     assert messages == [
         _outside("t", "prop__state__loyalty", "customer", "platinum", True)
     ]
 
 
-def test_origin_filter_checked_against_origin_ids(spanning_dir: Path) -> None:
-    """Claim 35: a filter on `origin` is checked against the type's origin ids,
+def test_origin_where_checked_against_origin_ids(spanning_dir: Path) -> None:
+    """Claim 35: a `where` on `origin` is checked against the type's origin ids,
     and on an engine kind against `engine`."""
     type_messages = _predicate_notices(
-        spanning_dir, "courier", {"filter": {"origin": ["listed", "arrives:walk_in"]}}
+        spanning_dir, "courier", {"where": {"origin": ["listed", "arrives:walk_in"]}}
     )
     engine_messages = _predicate_notices(
-        spanning_dir, "engine__decision", {"filter": {"origin": "listed"}}
+        spanning_dir, "engine__decision", {"where": {"origin": "listed"}}
     )
     assert type_messages == [
         _outside("t", "origin", "courier", "arrives:walk_in", False)
@@ -973,7 +973,7 @@ def test_origin_key_is_the_contract_column_beside_an_origin_property(
         origin_property_dir,
         "site",
         {
-            "filter": {
+            "where": {
                 "origin": ["north", "listed"],
                 "prop__origin": ["listed", "south"],
             }
@@ -985,46 +985,54 @@ def test_origin_key_is_the_contract_column_beside_an_origin_property(
     ]
 
 
-def test_ref_kind_filter_checked_against_references_kinds(spanning_dir: Path) -> None:
-    """Claim 36: a filter on `ref_kind__<name>` is checked against the sibling
+def test_ref_kind_where_checked_against_references_kinds(spanning_dir: Path) -> None:
+    """Claim 36: a `where` on `ref_kind__<name>` is checked against the sibling
     `prop__<name>`'s `references_kinds`."""
     messages = _predicate_notices(
         spanning_dir,
         "engine__decision",
-        {"filter": {"ref_kind__subject": ["order", "courier"]}},
+        {"where": {"ref_kind__subject": ["order", "courier"]}},
     )
     assert messages == [
         _outside("t", "ref_kind__subject", "engine__decision", "courier", False)
     ]
 
 
-def test_ref_kind_filter_empty_references_kinds_is_a_declared_empty_domain(
+def test_ref_kind_where_empty_references_kinds_is_a_declared_empty_domain(
     origin_property_dir: Path,
 ) -> None:
     """Claim 36: an empty `references_kinds` is a declared, empty domain —
     every value is outside it."""
     messages = _predicate_notices(
-        origin_property_dir, "engine__probe", {"filter": {"ref_kind__target": "site"}}
+        origin_property_dir, "engine__probe", {"where": {"ref_kind__target": "site"}}
     )
     assert messages == [
         _outside("t", "ref_kind__target", "engine__probe", "site", True)
     ]
 
 
-def test_history_point_value_outside_property_domain_notices(
+def test_history_point_where_value_outside_property_domain_notices(
     spanning_dir: Path,
 ) -> None:
-    """Claim 37: a `history_point` `value` outside its property's domain raises
-    the notice; one inside raises nothing."""
+    """Claim 37: a `history_point` `where: {value}` outside its property's
+    domain raises the notice; one inside raises nothing."""
     outside = _predicate_notices(
         spanning_dir,
         "order",
-        {"grain": "history_point", "property": "state__fulfilment", "value": "lost"},
+        {
+            "grain": "history_point",
+            "property": "state__fulfilment",
+            "where": {"value": "lost"},
+        },
     )
     inside = _predicate_notices(
         spanning_dir,
         "order",
-        {"grain": "history_point", "property": "state__fulfilment", "value": "placed"},
+        {
+            "grain": "history_point",
+            "property": "state__fulfilment",
+            "where": {"value": "placed"},
+        },
     )
     assert outside == [_outside("t", "prop__state__fulfilment", "order", "lost", True)]
     assert inside == []
@@ -1049,7 +1057,7 @@ def test_two_case_wording(
     empty"; a partly-outside list says "it contributes no rows" for each
     outside element."""
     messages = _predicate_notices(
-        spanning_dir, "customer", {"filter": {"prop__segment": value}}
+        spanning_dir, "customer", {"where": {"prop__segment": value}}
     )
     assert messages == [
         _outside("t", "prop__segment", "customer", element, empties)
@@ -1066,22 +1074,22 @@ def test_value_in_domain_no_row_holds_and_undeclared_column_raise_nothing(
     messages = _predicate_notices(
         spanning_dir,
         "customer",
-        {"filter": {"prop__state__loyalty": "lapsed", "record_id": "k99"}},
+        {"where": {"prop__state__loyalty": "lapsed", "record_id": "k99"}},
     )
     undeclared_property = _predicate_notices(
-        spanning_dir, "courier", {"filter": {"prop__name": "Nobody"}}
+        spanning_dir, "courier", {"where": {"prop__name": "Nobody"}}
     )
     assert messages == []
     assert undeclared_property == []
 
 
 def test_resolve_table_threads_sink_to_predicate_check(spanning_dir: Path) -> None:
-    """resolve_table runs PredicateValueDeclared: an outside filter value
+    """resolve_table runs PredicateValueDeclared: an outside where value
     reaches the sink as a notice, and validation still succeeds."""
     tbl = _make_table_decl(
         name="dim_customer",
         kind="customer",
-        source_kwargs={"filter": {"prop__segment": "vip"}},
+        source_kwargs={"where": {"prop__segment": "vip"}},
     )
     sink = RecordingNoticeSink()
     with open_emit(spanning_dir) as emit:
@@ -1672,7 +1680,7 @@ def test_resolve_table_stable_key_passes() -> None:
 # ---------------------------------------------------------------------------
 # SliceOnlyColumnRefused — shared fixtures
 #
-# check_slice_only_filter_keys / check_slice_only_column_reads / resolve_table
+# check_slice_only_where_keys / check_slice_only_column_reads / resolve_table
 # consult only the sidecar, never run.duckdb, so these tests skip
 # the emit fixtures and parse a bare sidecar dict directly — mirroring
 # tests/exporters/test_slice_only.py's own helper.
@@ -1954,19 +1962,19 @@ def test_derived_json_precision_from_refuses_slice_only() -> None:
 
 
 # ---------------------------------------------------------------------------
-# SliceOnlyColumnRefused — records filter key
+# SliceOnlyColumnRefused — records where key
 # ---------------------------------------------------------------------------
 
 
-def test_filter_key_refuses_slice_only() -> None:
-    """A records filter key resolving to a slice_only column raises."""
+def test_where_key_refuses_slice_only() -> None:
+    """A records where key resolving to a slice_only column raises."""
     sidecar = _slice_only_actor_sidecar()
     tbl = _make_table_decl(
         kind="actor",
-        source_kwargs={"filter": {"prop__tier": "gold"}},
+        source_kwargs={"where": {"prop__tier": "gold"}},
     )
     with pytest.raises(ExportError) as exc_info:
-        check_slice_only_filter_keys(tbl.source, tbl, "records__actor", sidecar)
+        check_slice_only_where_keys(tbl.source, tbl, "records__actor", sidecar)
     _assert_slice_only_message(str(exc_info.value))
 
 
@@ -2060,17 +2068,17 @@ def test_identity_sibling_column_read_refused(
 
 
 @pytest.mark.parametrize(("kind", "identity", "sibling"), _SLICE_ONLY_SIBLING_READS)
-def test_identity_sibling_filter_key_refused(
+def test_identity_sibling_where_key_refused(
     slice_only_reference_dir: Path,
     kind: str,
     identity: str,
     sibling: str,
 ) -> None:
-    """Claim 44: a records filter key on `<identity>` is refused when its
+    """Claim 44: a records where key on `<identity>` is refused when its
     sibling `prop__<p>` is slice_only, naming the key, then its sibling."""
-    tbl = _make_table_decl(kind=kind, source_kwargs={"filter": {identity: "0"}})
+    tbl = _make_table_decl(kind=kind, source_kwargs={"where": {identity: "0"}})
     _validate_sibling_table(
-        slice_only_reference_dir, tbl, "filter key", kind, identity, sibling
+        slice_only_reference_dir, tbl, "where key", kind, identity, sibling
     )
 
 
@@ -2195,7 +2203,10 @@ def test_history_grain_scoping_untouched_by_slice_only_records() -> None:
         role="fact",
         key=["record_id"],
         source=SourceDecl(
-            grain="history_point", kind="actor", property="status", value="active"
+            grain="history_point",
+            kind="actor",
+            property="status",
+            where={"value": "active"},
         ),
         columns=[
             ColumnDecl(name="record_id", **{"from": "record_id"}),

@@ -165,18 +165,18 @@ def test_type1_dim_is_snapshot(sidecar: Sidecar) -> None:
     )
 
 
-def test_mutable_filter_is_snapshot(sidecar: Sidecar) -> None:
-    """A records filter on a tracked property can shrink the row set."""
-    table = _records_fact(filter={"prop__state__fulfilment": "delivered"})
+def test_mutable_where_is_snapshot(sidecar: Sidecar) -> None:
+    """A records `where` on a tracked property can shrink the row set."""
+    table = _records_fact(where={"prop__state__fulfilment": "delivered"})
     assert _classify(table, sidecar) == "snapshot"
 
 
-def test_constant_filter_is_not_snapshot(sidecar: Sidecar) -> None:
-    """A filter on a constant property is fixed at creation: prefix-monotone."""
+def test_constant_where_is_not_snapshot(sidecar: Sidecar) -> None:
+    """A `where` on a constant property is fixed at creation: prefix-monotone."""
     table = _records_fact(
         _from("segment", "prop__segment"),
         kind="customer",
-        filter={"prop__segment": "retail"},
+        where={"prop__segment": "retail"},
     )
     assert _classify(table, sidecar) == "append"
 
@@ -310,7 +310,7 @@ def test_elapsed_varies(sidecar: Sidecar) -> None:
             grain="history_point",
             kind="order",
             property="state__fulfilment",
-            value="delivered",
+            where={"value": "delivered"},
         ),
         key=["order_id"],
         columns=[
@@ -559,7 +559,7 @@ def test_snapshot_table_unstable_key_refused(sidecar: Sidecar) -> None:
     table = _records_fact(
         _from("state", "prop__state__fulfilment"),
         key=["state"],
-        filter={"prop__state__fulfilment": "delivered"},
+        where={"prop__state__fulfilment": "delivered"},
     )
     with pytest.raises(
         ExportError, match=r"key column 'state'.*tracked property 'state__fulfilment'"
@@ -643,15 +643,13 @@ def _order_fact_into(destination: TableDecl, *, keyed: bool) -> TableDecl:
 
 
 _INVARIANT_DESTINATIONS = [
-    pytest.param(_dim_named("dim_staff_courier"), id="origin_filter"),
-    pytest.param(
-        _dim_customer(filter={"prop__segment": "retail"}), id="constant_filter"
-    ),
+    pytest.param(_dim_named("dim_staff_courier"), id="origin_where"),
+    pytest.param(_dim_customer(where={"prop__segment": "retail"}), id="constant_where"),
 ]
 
 _VARYING_DESTINATIONS = [
-    pytest.param(_dim_named("dim_gold_customer"), id="tracked_filter"),
-    pytest.param(_dim_customer(filter={"active": "true"}), id="active_filter"),
+    pytest.param(_dim_named("dim_gold_customer"), id="tracked_where"),
+    pytest.param(_dim_customer(where={"active": "true"}), id="active_where"),
     pytest.param(
         _dim_customer(grain="history_interval", property="state__loyalty"),
         id="history_interval",
@@ -675,7 +673,7 @@ def test_fk_into_invariant_population_is_append(
 def test_fk_into_varying_population_refused_as_key_and_upsert(
     sidecar: Sidecar, destination: TableDecl
 ) -> None:
-    """A destination whose population may admit the target later (a filter
+    """A destination whose population may admit the target later (a `where`
     on a changing column, a history grain): refused in a key by
     KeyColumnsStable, the table delivered 'upsert'."""
     keyed = _order_fact_into(destination, keyed=True)

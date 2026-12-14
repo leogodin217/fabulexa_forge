@@ -5,7 +5,7 @@ economy, and the undeclared-name assertion (`exporters/dimensional/engine.py`).
 Three declared tables drive most of this module: `dim_gadget` (type-1 dim,
 'snapshot' delivery, filtered on a value outside `gadget.category`'s declared
 domain), `fact_append` (reads only horizon-invariant channels, 'append'
-delivery, no filter), `fact_upsert` (reads a tracked channel, 'upsert'
+delivery, no `where`), `fact_upsert` (reads a tracked channel, 'upsert'
 delivery, filtered on a value outside `widget.category`'s declared domain).
 `fact_dupkey`, keyed on a column two rows share, is used only by the
 WindowKeyDuplicate tests. The dim-side-leg tests reuse
@@ -45,7 +45,7 @@ from fabulexa_forge.exporters.query_spec import QuerySpec
 from fabulexa_forge.incremental.windows import Window
 from fabulexa_forge.reader.emit import open_emit
 
-#: The notice a filter value outside its column's declared domain raises.
+#: The notice a `where` value outside its column's declared domain raises.
 _OUTSIDE_DOMAIN = "predicate-value-outside-domain"
 
 # ---------------------------------------------------------------------------
@@ -157,7 +157,7 @@ def _fk_col(name: str, to: str) -> ColumnDecl:
 def _selection_config() -> DimensionalConfig:
     """dim_gadget ('snapshot') + fact_append ('append') + fact_upsert ('upsert').
 
-    dim_gadget and fact_upsert each filter prop__category on 'Z', outside the
+    dim_gadget and fact_upsert each narrow prop__category on 'Z', outside the
     declared domain {A, B}, so each compile of either emits one notice.
     """
     return DimensionalConfig(
@@ -167,7 +167,7 @@ def _selection_config() -> DimensionalConfig:
                 role="dim",
                 scd="type1",
                 source=SourceDecl(
-                    grain="records", kind="gadget", filter={"prop__category": "Z"}
+                    grain="records", kind="gadget", where={"prop__category": "Z"}
                 ),
                 key=["record_id"],
                 columns=[_from_col("record_id", "record_id")],
@@ -186,7 +186,7 @@ def _selection_config() -> DimensionalConfig:
                 name="fact_upsert",
                 role="fact",
                 source=SourceDecl(
-                    grain="records", kind="widget", filter={"prop__category": "Z"}
+                    grain="records", kind="widget", where={"prop__category": "Z"}
                 ),
                 key=["record_id"],
                 columns=[

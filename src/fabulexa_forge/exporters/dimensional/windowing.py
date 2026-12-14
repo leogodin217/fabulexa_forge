@@ -256,9 +256,9 @@ def _fk_population_variance(
 
     An fk closes over its destination's population
     (`fk_destination_population_sql`). The whole kind (None) never changes a
-    resolved target's admission; nor does a records `filter` every one of
+    resolved target's admission; nor does a records `where` every one of
     whose keys is horizon-invariant by `_source_variance` (membership fixed
-    at creation). Any other narrowed population — a filter on a changing
+    at creation). Any other narrowed population — a `where` on a changing
     column, a history or membership grain — may admit the target at a later
     horizon.
     """
@@ -270,11 +270,11 @@ def _fk_population_variance(
         return None
     source = destination.source
     if source.grain == "records":
-        assert source.filter is not None, "a narrowed records population is filtered"
+        assert source.where is not None, "a narrowed records population has a where"
         destination_table_name = check_source_table_exists(destination, sidecar)
         if all(
             _source_variance(key, "records", sidecar, destination_table_name) is None
-            for key in source.filter
+            for key in source.where
         ):
             return None
     return "the target may enter the destination's population later"
@@ -313,15 +313,15 @@ def _reference_fk_variance(
     return None
 
 
-def _filter_reads_mutable_column(
+def _where_reads_mutable_column(
     table_decl: "TableDecl", sidecar: "Sidecar", source_table_name: str
 ) -> bool:
-    """Whether the table's records `filter` reads a column that can change."""
-    if not table_decl.source.filter:
+    """Whether the table's records `where` reads a column that can change."""
+    if table_decl.source.grain != "records" or not table_decl.source.where:
         return False
     return any(
         _source_variance(name, "records", sidecar, source_table_name) is not None
-        for name in table_decl.source.filter
+        for name in table_decl.source.where
     )
 
 
@@ -332,7 +332,7 @@ def window_delivery_class(
 ) -> WindowDelivery:
     """The table's static delivery class — a pure function of declaration + sidecar.
 
-    Type-1 dims and tables whose `filter` reads a mutable column are
+    Type-1 dims and tables whose records `where` reads a mutable column are
     'snapshot' (their row set can shrink); a table every one of whose value
     channels is horizon-invariant is 'append'; everything else is 'upsert'.
     Never raises on a declaration the always-on rules admit.
@@ -348,7 +348,7 @@ def window_delivery_class(
     source_table_name = check_source_table_exists(table_decl, sidecar)
     if table_decl.role == "dim" and table_decl.scd == "type1":
         return "snapshot"
-    if _filter_reads_mutable_column(table_decl, sidecar, source_table_name):
+    if _where_reads_mutable_column(table_decl, sidecar, source_table_name):
         return "snapshot"
     if all(
         _channel_variance(col, table_decl, config, sidecar, source_table_name) is None

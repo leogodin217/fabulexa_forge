@@ -44,7 +44,7 @@ dimensional:
       source:
         grain: records
         kind: customer
-        filter: {prop__state__loyalty: gold}
+        where: {prop__state__loyalty: gold}
       key: [customer_key]
       columns:
         - {name: customer_key, from: record_index}
@@ -52,7 +52,7 @@ dimensional:
     - name: dim_staff_courier
       role: dim
       scd: type1
-      source: {grain: records, kind: courier, filter: {origin: listed}}
+      source: {grain: records, kind: courier, where: {origin: listed}}
       key: [courier_key]
       columns:
         - {name: courier_key, from: record_index}
@@ -60,7 +60,7 @@ dimensional:
     - name: dim_agency_courier
       role: dim
       scd: type1
-      source: {grain: records, kind: courier, filter: {origin: "arrives:agency"}}
+      source: {grain: records, kind: courier, where: {origin: "arrives:agency"}}
       key: [courier_key]
       columns:
         - {name: courier_key, from: record_index}

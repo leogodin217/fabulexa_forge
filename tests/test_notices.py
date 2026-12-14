@@ -67,7 +67,7 @@ def _build_notice_emit(tmp_path: Path, slice_at: int = 250) -> Path:
     """Build a minimal emit with three entities and an entity_type discriminator.
 
     Declared observed values (`enum_domains`) are 'consultant' and 'nurse';
-    a filter naming 'admin' is unobserved.
+    a `where` naming 'admin' is unobserved.
 
     Args:
         tmp_path: Directory for the emit artifacts.
@@ -121,13 +121,13 @@ def _build_notice_emit(tmp_path: Path, slice_at: int = 250) -> Path:
     return emit_dir
 
 
-def _config_with_filter(
+def _config_with_where(
     value: str | list[str], *, with_incremental: bool = False
 ) -> ExportConfig:
     """Build a type-1 dim config filtering entity records on entity_type.
 
     Args:
-        value: The prop__entity_type filter value — a scalar or a list.
+        value: The prop__entity_type `where` value — a scalar or a list.
         with_incremental: If True, include a sim_period_ns incremental block.
 
     Returns:
@@ -144,7 +144,7 @@ def _config_with_filter(
                     "source": {
                         "grain": "records",
                         "kind": "entity",
-                        "filter": {"prop__entity_type": value},
+                        "where": {"prop__entity_type": value},
                     },
                     "key": ["id"],
                     "columns": [
@@ -247,13 +247,13 @@ def spanning_dir(tmp_path_factory: pytest.TempPathFactory) -> Path:
     return dest
 
 
-def _segment_filter_config(value: str | list[str]) -> ExportConfig:
+def _segment_where_config(value: str | list[str]) -> ExportConfig:
     """A type-1 customer dim filtered on `prop__segment`.
 
     `customer`'s `segment` has the declared domain `retail` / `business`.
 
     Args:
-        value: The `prop__segment` filter value — a scalar or a list.
+        value: The `prop__segment` `where` value — a scalar or a list.
 
     Returns:
         The ExportConfig.
@@ -270,7 +270,7 @@ def _segment_filter_config(value: str | list[str]) -> ExportConfig:
                         "source": {
                             "grain": "records",
                             "kind": "customer",
-                            "filter": {"prop__segment": value},
+                            "where": {"prop__segment": value},
                         },
                         "key": ["id"],
                         "columns": [{"name": "id", "from": "record_id"}],
@@ -281,18 +281,18 @@ def _segment_filter_config(value: str | list[str]) -> ExportConfig:
     )
 
 
-def _segment_filter_notices(emit_dir: Path, value: str | list[str]) -> list[Notice]:
-    """Compile `_segment_filter_config(value)`; return the notices the compile
+def _segment_where_notices(emit_dir: Path, value: str | list[str]) -> list[Notice]:
+    """Compile `_segment_where_config(value)`; return the notices the compile
     emits.
 
     Args:
         emit_dir: The spanning fixture's emit directory.
-        value: The `prop__segment` filter value — a scalar or a list.
+        value: The `prop__segment` `where` value — a scalar or a list.
 
     Returns:
         The notices, in emission order.
     """
-    config = _segment_filter_config(value).dimensional
+    config = _segment_where_config(value).dimensional
     assert config is not None
     sink = RecordingNoticeSink()
     with open_emit(emit_dir) as emit:
@@ -314,12 +314,12 @@ def _outside_message(value: str, consequence: str) -> str:
 def test_domain_scalar_outside_emits_one_notice_no_warning(
     spanning_dir: Path,
 ) -> None:
-    """A scalar filter value outside the declared domain -> exactly one
+    """A scalar `where` value outside the declared domain -> exactly one
     `predicate-value-outside-domain` notice saying the table will be empty; no
     Python warning raised (passes under simplefilter('error'))."""
     with warnings.catch_warnings():
         warnings.simplefilter("error")
-        notices = _segment_filter_notices(spanning_dir, "wholesale")
+        notices = _segment_where_notices(spanning_dir, "wholesale")
 
     assert notices == [
         Notice(
@@ -330,17 +330,17 @@ def test_domain_scalar_outside_emits_one_notice_no_warning(
 
 
 def test_domain_value_inside_emits_zero_notices(spanning_dir: Path) -> None:
-    """A filter value inside the declared domain -> zero notices."""
-    assert _segment_filter_notices(spanning_dir, "retail") == []
+    """A `where` value inside the declared domain -> zero notices."""
+    assert _segment_where_notices(spanning_dir, "retail") == []
 
 
 def test_domain_list_wholly_outside_emits_one_notice_per_element(
     spanning_dir: Path,
 ) -> None:
-    """A list filter with no element inside the domain -> one notice per
+    """A list `where` with no element inside the domain -> one notice per
     element, in config order, end-to-end through the compile, each saying the
     table will be empty."""
-    notices = _segment_filter_notices(spanning_dir, ["wholesale", "vip"])
+    notices = _segment_where_notices(spanning_dir, ["wholesale", "vip"])
 
     assert notices == [
         Notice(
@@ -352,10 +352,10 @@ def test_domain_list_wholly_outside_emits_one_notice_per_element(
 
 
 def test_domain_list_partly_outside_emits_weaker_wording(spanning_dir: Path) -> None:
-    """A list filter with some elements inside the domain -> one notice per
+    """A list `where` with some elements inside the domain -> one notice per
     outside element only, end-to-end through the compile, with the weaker 'it
     contributes no rows' wording — the table is not, in fact, empty."""
-    notices = _segment_filter_notices(spanning_dir, ["retail", "wholesale"])
+    notices = _segment_where_notices(spanning_dir, ["retail", "wholesale"])
 
     assert notices == [
         Notice(
@@ -368,7 +368,7 @@ def test_domain_list_partly_outside_emits_weaker_wording(spanning_dir: Path) -> 
 def test_build_query_specs_notice_sequence_deterministic(tmp_path: Path) -> None:
     """Two identical build_query_specs runs -> identical notice sequences."""
     emit_dir = _build_notice_emit(tmp_path)
-    config = _config_with_filter("admin")
+    config = _config_with_where("admin")
     assert config.dimensional is not None
 
     first_sink = RecordingNoticeSink()
@@ -406,7 +406,7 @@ def test_export_dimensional_output_identical_with_or_without_outside_value(
     spanning_dir: Path, tmp_path: Path
 ) -> None:
     """export_dimensional threads notice_sink to the compile; an export whose
-    filter carries a value outside the declared domain writes byte-identical
+    `where` carries a value outside the declared domain writes byte-identical
     output to one without it — the notice changes no output."""
     out_with = tmp_path / "out_with"
     out_without = tmp_path / "out_without"
@@ -417,7 +417,7 @@ def test_export_dimensional_output_identical_with_or_without_outside_value(
     with open_emit(spanning_dir) as emit:
         export_dimensional(
             emit,
-            _segment_filter_config(["retail", "wholesale"]),
+            _segment_where_config(["retail", "wholesale"]),
             out_with,
             "csv",
             None,
@@ -428,7 +428,7 @@ def test_export_dimensional_output_identical_with_or_without_outside_value(
     with open_emit(spanning_dir) as emit:
         export_dimensional(
             emit,
-            _segment_filter_config(["retail"]),
+            _segment_where_config(["retail"]),
             out_without,
             "csv",
             None,
@@ -455,7 +455,7 @@ def test_export_window_threads_sink_to_dimensional_compile(tmp_path: Path) -> No
     horizon compile opens only the end horizon — the plan notice reaches the
     sink once."""
     emit_dir = _build_notice_emit(tmp_path)
-    config = _config_with_filter("admin")
+    config = _config_with_where("admin")
     out = tmp_path / "range.duckdb"
     window = Window(index=None, start_ns=0, end_ns=10**12, label="range")
     sink = RecordingNoticeSink()
@@ -474,7 +474,7 @@ def test_export_incremental_next_drip_reemits_notices_each_invocation(
 ) -> None:
     """A --next drip re-emits its compile's notices each invocation."""
     emit_dir = _build_notice_emit(tmp_path)
-    config = _config_with_filter("admin", with_incremental=True)
+    config = _config_with_where("admin", with_incremental=True)
     out = tmp_path / "wh.duckdb"
 
     first_sink = RecordingNoticeSink()
@@ -525,7 +525,7 @@ def test_cli_export_notice_on_stderr_exit_zero_output_unchanged(
     exit_with = cmd_export(
         spanning_dir,
         _write_config(
-            _segment_filter_config(["retail", "wholesale"]), tmp_path / "with.yaml"
+            _segment_where_config(["retail", "wholesale"]), tmp_path / "with.yaml"
         ),
         out_with,
         "csv",
@@ -533,7 +533,7 @@ def test_cli_export_notice_on_stderr_exit_zero_output_unchanged(
     err_with = capsys.readouterr().err
     exit_without = cmd_export(
         spanning_dir,
-        _write_config(_segment_filter_config(["retail"]), tmp_path / "without.yaml"),
+        _write_config(_segment_where_config(["retail"]), tmp_path / "without.yaml"),
         out_without,
         "csv",
     )
@@ -554,7 +554,7 @@ def test_cli_export_run_twice_byte_identical_notice_sequence(
 ) -> None:
     """Running the same export twice produces byte-identical stderr notices."""
     emit_dir = _build_notice_emit(tmp_path)
-    config = _config_with_filter("admin")
+    config = _config_with_where("admin")
     config_path = tmp_path / "config.yaml"
     config_path.write_text(
         yaml.dump(json.loads(config.model_dump_json()), allow_unicode=True),

@@ -65,7 +65,7 @@ def absent_columns(
 
 def absent_predicate_key_message(site: str, column: str, table: str) -> str:
     """The error an unmarked bundle raises for a grain predicate key (a
-    records `filter` or membership `where` key) its table lacks.
+    records or membership `where` key) its table lacks.
 
     Args:
         site: The table site label (`output table '<t>' (<field>)`).
@@ -94,7 +94,7 @@ def _population_predicate(
     Args:
         sidecar: The open emit's sidecar.
         destination: The fk's destination dim declaration.
-        predicate: The destination's `filter` or `where`.
+        predicate: The destination's `where`.
         table: The bundle table the predicate reads.
 
     Returns:
@@ -107,10 +107,9 @@ def _population_predicate(
     if not absent:
         return dict(predicate), False
     if not sidecar.forge_corruption:
-        field = "filter" if destination.source.grain == "records" else "where"
         raise ExportError(
             absent_predicate_key_message(
-                f"output table '{destination.name}' ({field})", absent[0], table.name
+                f"output table '{destination.name}' (where)", absent[0], table.name
             )
         )
     return {k: v for k, v in predicate.items() if k not in absent}, True
@@ -192,13 +191,14 @@ def fk_destination_population_sql(
 
     The distinct `record_id`s of the destination's grain relation, composed
     through the reader relations the destination's own compile uses
-    (`build_records_relation_sql` with its `filter`; `build_history_relation_sql`
-    with `property` and `value` for history_point, `property` alone for
-    history_interval; `build_membership_relation_sql` with `property` and
-    `where`), reading base tables by name so a truncated-tape compile's shadow
-    wrap substitutes into it. A history or membership destination's `property`
+    (`build_records_relation_sql` with its `where`; `build_history_relation_sql`
+    with `property` and `where: {value}` on either history grain — an interval
+    holds a value iff a history row of the record does;
+    `build_membership_relation_sql` with `property` and `where`), reading base
+    tables by name so a truncated-tape compile's shadow wrap substitutes into
+    it. A history or membership destination's `property`
     is parse-required (asserted, as the grain builders do). On a marked bundle,
-    a `filter` or `where` key the bundle table lacks makes the population
+    a `where` key the bundle table lacks makes the population
     empty (its predicate matches no row), so every fk into the dim is NULL;
     the dim's own resolution reports the key. On an unmarked bundle that key
     is refused.
@@ -226,12 +226,12 @@ def fk_destination_population_sql(
     source = destination.source
     matches_no_row = False
     if source.grain == "records":
-        if not source.filter:
+        if not source.where:
             return None
         records_filter, matches_no_row = _population_predicate(
             sidecar,
             destination,
-            source.filter,
+            source.where,
             sidecar.table(f"records__{source.kind}"),
         )
         relation_sql = build_records_relation_sql(
@@ -264,7 +264,7 @@ def fk_destination_population_sql(
                 fork_path=fork_path,
                 kind=source.kind,
                 property_name=property_name,
-                value_filter=source.value,
+                value_filter=source.history_value(),
             )
     population_sql = (
         f'SELECT DISTINCT "record_id" FROM ({relation_sql}) AS "_population"'

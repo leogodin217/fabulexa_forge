@@ -6,7 +6,7 @@ OrdinalRefsSiblings, TimestampSourceAvailable, PredicateValueDeclared,
 ExcludedKindNotSourced, ExcludedTableNotSourced, FkTargetIsDim,
 ReferencePathResolvable, MembershipEdgeResolvable, Scd2NeedsHistory,
 Scd2ColumnModeSupported, Scd2TrackedSiblingRefused, SliceOnlyColumnRefused
-(filter keys, column reads — identity siblings through their `prop__` — and
+(where keys, column reads — identity siblings through their `prop__` — and
 fk hops), ReservedPresentationName
 (last_mutation_sim_time — always-on, full export included),
 ReservedTableName (`_export_meta` / `_export_windows` — always-on, full
@@ -729,8 +729,9 @@ def _declared_predicates(
     source: "SourceDecl", sidecar: "Sidecar"
 ) -> list[tuple[str, "str | list[str]", tuple[str, ...]]]:
     """Every checked predicate of a grain source with its declared domain, in
-    config order: each records `filter` key `declared_domain` answers for, or a
-    `history_point` `value` against `prop__<property>` on the source kind.
+    config order: each records `where` key `declared_domain` answers for, or a
+    history grain's `where: {value}` against `prop__<property>` on the source
+    kind.
 
     Args:
         source: The table's grain source.
@@ -739,12 +740,12 @@ def _declared_predicates(
     Returns:
         (column, value, domain) per checked predicate.
     """
-    if source.grain == "records" and source.filter:
-        candidates = list(source.filter.items())
-    elif source.grain == "history_point" and source.value is not None:
-        candidates = [(f"{PROP_PREFIX}{source.property}", source.value)]
-    else:
+    if source.where is None or source.grain == "membership":
         return []
+    if source.grain == "records":
+        candidates = list(source.where.items())
+    else:
+        candidates = [(f"{PROP_PREFIX}{source.property}", source.where["value"])]
     checked = []
     for column, value in candidates:
         domain = declared_domain(sidecar, source.kind, column)
@@ -760,9 +761,9 @@ def check_predicate_values_declared(
 ) -> None:
     """Notice each predicate value outside its column's declared domain.
 
-    Rule `PredicateValueDeclared`. Covers a records `filter` (every key
-    `declared_domain` answers for) and a `history_point` `value` (the domain
-    of `prop__<property>` on the source kind). One
+    Rule `PredicateValueDeclared`. Covers a records `where` (every key
+    `declared_domain` answers for) and a history grain's `where: {value}` (the
+    domain of `prop__<property>` on the source kind). One
     `predicate-value-outside-domain` notice per outside element, in config
     element order: "table '{table}': {column} value '{value}' is outside the
     declared domain of '{kind}'; the table will be empty" when no element is
@@ -789,18 +790,18 @@ def check_predicate_values_declared(
         )
 
 
-def check_slice_only_filter_keys(
+def check_slice_only_where_keys(
     source: "SourceDecl",
     table_decl: "TableDecl",
     source_table_name: str,
     sidecar: "Sidecar",
 ) -> None:
-    """Enforce SliceOnlyColumnRefused over records `filter` keys.
+    """Enforce SliceOnlyColumnRefused over records `where` keys.
 
-    Row membership derives from the value, so a slice_only filter
+    Row membership derives from the value, so a slice_only `where`
     key is refused, as is a `ref_index__<p>` / `ref_kind__<p>` key whose
     sibling `prop__<p>` is slice_only. No-op unless grain is records with a
-    filter.
+    `where`.
 
     Args:
         source: The grain source binding.
@@ -810,17 +811,17 @@ def check_slice_only_filter_keys(
         sidecar: The open emit's sidecar.
 
     Raises:
-        ExportError: A filter key resolves to a slice_only column.
+        ExportError: A `where` key resolves to a slice_only column.
         TemporalClassUnavailableError: Propagated.
     """
-    if source.grain != "records" or not source.filter:
+    if source.grain != "records" or not source.where:
         return
-    for filter_key in source.filter:
-        reached = _slice_only_column_reached(sidecar, source.kind, filter_key)
+    for where_key in source.where:
+        reached = _slice_only_column_reached(sidecar, source.kind, where_key)
         if reached is not None:
             raise ExportError(
                 slice_only_refusal_message(
-                    table_decl.name, filter_key, "filter key", source.kind, reached
+                    table_decl.name, where_key, "where key", source.kind, reached
                 )
             )
 
@@ -1366,7 +1367,7 @@ class _AbsencePlan:
     """Every absent name one declaration names, read from the sidecar alone."""
 
     predicate: "tuple[AbsentColumn, ...]"
-    """The grain predicate's absent keys (records `filter`, membership `where`)."""
+    """The grain predicate's absent keys (records or membership `where`)."""
     omissions: "Mapping[str, _Omission]"
     """Output column -> why it is omitted, declaration order."""
     fk_where: "Mapping[str, tuple[AbsentColumn, ...]]"
@@ -1555,8 +1556,8 @@ def _absence_plan(
 
     Pure over the declaration and the sidecar: reads no marker, delivers no
     notice and never raises, so an unmarked bundle's rules run exactly as
-    before. A grain predicate key (`filter` on records, `where` on
-    membership), a column's input (`_absent_input`), an fk into an omitted
+    before. A grain predicate key (`where` on records or membership), a
+    column's input (`_absent_input`), an fk into an omitted
     dim (`_fk_absences`), an fk `where` key, and an ordinal over an omitted
     sibling (`_omit_ordinals_over_omitted`).
 
@@ -1573,12 +1574,10 @@ def _absence_plan(
     grain_table = _grain_bundle_table(source, sidecar)
     predicate: tuple[AbsentColumn, ...] = ()
     if grain_table is not None:
-        field = "filter" if source.grain == "records" else "where"
-        keys = source.filter if source.grain == "records" else source.where
-        site = _table_site(table_decl.name, field)
+        site = _table_site(table_decl.name, "where")
         predicate = tuple(
             AbsentColumn(grain_table.name, key, site)
-            for key in absent_columns(keys or {}, grain_table.columns)
+            for key in absent_columns(source.where or {}, grain_table.columns)
         )
     omissions: dict[str, _Omission] = {}
     fk_where: dict[str, tuple[AbsentColumn, ...]] = {}
@@ -1627,10 +1626,7 @@ def _resolved_declaration(table_decl: "TableDecl", plan: _AbsencePlan) -> "Table
     """
     source = table_decl.source
     absent_keys = {absent.column for absent in plan.predicate}
-    if source.filter and absent_keys:
-        present = {k: v for k, v in source.filter.items() if k not in absent_keys}
-        source = source.model_copy(update={"filter": present})
-    elif source.where and absent_keys:
+    if source.where and absent_keys:
         present = {k: v for k, v in source.where.items() if k not in absent_keys}
         source = source.model_copy(update={"where": present})
     columns = [c for c in table_decl.columns if c.name not in plan.omissions]
@@ -1842,7 +1838,7 @@ def resolve_table(
             versioned=True,
         )
         # PredicateKeyDeclared: a grain predicate key no rule above refused
-        # (a records `filter` key outside prop__/ref_*, a membership `where`
+        # (a records `where` key outside prop__/ref_*, a membership `where`
         # key) would otherwise reach DuckDB as a Binder error.
         if plan.predicate:
             absent = plan.predicate[0]
@@ -1914,7 +1910,7 @@ def _validate_declaration(
     source = table_decl.source
 
     check_predicate_values_declared(table_decl, sidecar, notice_sink)
-    check_slice_only_filter_keys(source, table_decl, source_table_name, sidecar)
+    check_slice_only_where_keys(source, table_decl, source_table_name, sidecar)
     check_reserved_presentation_name(table_decl)
     check_reserved_table_name(table_decl)
 

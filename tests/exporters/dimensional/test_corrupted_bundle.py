@@ -81,34 +81,34 @@ _HOLDERS = "membership__bed__capacity__holders"
 # Configs (each names a column one bundle lacks)
 # ---------------------------------------------------------------------------
 
-_FILTER_ON_VANISHED = """
+_RECORDS_WHERE_ON_VANISHED = """
 mode: dimensional
 dimensional:
   tables:
     - name: dim_named
       role: dim
       scd: type1
-      source: {grain: records, kind: patient, filter: {prop__name: Alice}}
+      source: {grain: records, kind: patient, where: {prop__name: Alice}}
       key: [patient_id]
       columns:
         - {name: patient_id, from: record_id}
         - {name: dob, from: prop__dob}
 """
-"""A records `filter` on `prop__name` (a sidecar-checked key today)."""
+"""A records `where` on `prop__name` (a sidecar-checked key today)."""
 
-_FILTER_BINDER_SITE = """
+_RECORDS_WHERE_BINDER_SITE = """
 mode: dimensional
 dimensional:
   tables:
     - name: dim_listed
       role: dim
       scd: type1
-      source: {grain: records, kind: patient, filter: {origin_kind: listed}}
+      source: {grain: records, kind: patient, where: {origin_kind: listed}}
       key: [patient_id]
       columns:
         - {name: patient_id, from: record_id}
 """
-"""A records `filter` key outside `prop__`/`ref_*`: no sidecar check today,
+"""A records `where` key outside `prop__`/`ref_*`: no sidecar check today,
 so an unmarked bundle reaches DuckDB."""
 
 _MEMBERSHIP_WHERE = """
@@ -443,20 +443,22 @@ def test_drifted_bundles_own_proposal_exports_with_no_notice(
 # ---------------------------------------------------------------------------
 
 
-def test_records_filter_on_vanished_column_matches_no_row(
+def test_records_where_on_vanished_column_matches_no_row(
     bed_bundles: dict[str, Path], tmp_path: Path
 ) -> None:
-    """A records `filter` on a vanished column: the table is empty, with the
+    """A records `where` on a vanished column: the table is empty, with the
     table-site notice."""
     notices = _export(
-        bed_bundles["patient_name_dropped"], _config(_FILTER_ON_VANISHED), tmp_path
+        bed_bundles["patient_name_dropped"],
+        _config(_RECORDS_WHERE_ON_VANISHED),
+        tmp_path,
     )
 
     assert notices == [
         _absent(
             "records__patient",
             "prop__name",
-            "output table 'dim_named' (filter)",
+            "output table 'dim_named' (where)",
             _NO_ROW,
         )
     ]
@@ -464,20 +466,22 @@ def test_records_filter_on_vanished_column_matches_no_row(
     assert _rows(tmp_path / "dim_named.csv") == []
 
 
-def test_records_filter_binder_site_matches_no_row(
+def test_records_where_binder_site_matches_no_row(
     bed_bundles: dict[str, Path], tmp_path: Path
 ) -> None:
-    """A records `filter` key with no sidecar check today: on a marked bundle
+    """A records `where` key with no sidecar check today: on a marked bundle
     the presence check finds it absent and the table is empty."""
     notices = _export(
-        bed_bundles["patient_name_dropped"], _config(_FILTER_BINDER_SITE), tmp_path
+        bed_bundles["patient_name_dropped"],
+        _config(_RECORDS_WHERE_BINDER_SITE),
+        tmp_path,
     )
 
     assert notices == [
         _absent(
             "records__patient",
             "origin_kind",
-            "output table 'dim_listed' (filter)",
+            "output table 'dim_listed' (where)",
             _NO_ROW,
         )
     ]
@@ -718,7 +722,7 @@ def test_bed_proposal_on_unmarked_copy_raises_as_today(
     [
         (
             "patient_name_dropped",
-            _FILTER_ON_VANISHED,
+            _RECORDS_WHERE_ON_VANISHED,
             (
                 "ColumnNotFoundError",
                 "no column named 'prop__name' on table 'records__patient'",
@@ -770,8 +774,8 @@ def test_site_config_on_unmarked_copy_raises_as_today(
     [
         (
             "patient_name_dropped",
-            _FILTER_BINDER_SITE,
-            "output table 'dim_listed' (filter): column 'origin_kind' not found on"
+            _RECORDS_WHERE_BINDER_SITE,
+            "output table 'dim_listed' (where): column 'origin_kind' not found on"
             " 'records__patient'",
         ),
         (
@@ -789,7 +793,7 @@ def test_former_binder_site_on_unmarked_copy_is_a_forge_error(
     unmarked: dict[str, Path],
     tmp_path: Path,
 ) -> None:
-    """A grain predicate key no other rule checks (a records `filter` key
+    """A grain predicate key no other rule checks (a records `where` key
     outside `prop__`/`ref_*`, a membership `source.where` key): on the
     unmarked copy, a forge error naming the table site, the column and the
     bundle table, raised before any write (it used to reach DuckDB as a
@@ -805,17 +809,17 @@ def test_former_binder_site_on_unmarked_copy_is_a_forge_error(
 def test_fk_destination_predicate_key_absent_on_unmarked_copy_is_a_forge_error(
     unmarked: dict[str, Path],
 ) -> None:
-    """The fk population over a destination dim whose `filter` names a column
+    """The fk population over a destination dim whose `where` names a column
     the unmarked bundle lacks refuses it (an fk can compile without its
     destination's own resolution), with the dim's table-site message."""
-    destination = _config(_FILTER_BINDER_SITE).dimensional.tables[0]  # type: ignore[union-attr]
+    destination = _config(_RECORDS_WHERE_BINDER_SITE).dimensional.tables[0]  # type: ignore[union-attr]
     with (
         open_emit(unmarked["patient_name_dropped"]) as emit,
         pytest.raises(ExportError) as raised,
     ):
         fk_destination_population_sql(emit.sidecar, "trunk", destination)
     assert str(raised.value) == (
-        "output table 'dim_listed' (filter): column 'origin_kind' not found on"
+        "output table 'dim_listed' (where): column 'origin_kind' not found on"
         " 'records__patient'"
     )
 

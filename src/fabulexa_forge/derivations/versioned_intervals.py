@@ -367,7 +367,7 @@ def build_versioned_intervals_sql(
         tracked_properties: The history-tracked properties forming version
             boundaries; non-empty, pre-validated by the mode.
         records_filter: Column -> required value or list of alternatives
-            restricting the record set (the dimensional source.filter); an
+            restricting the record set (the dimensional source.where); an
             empty mapping applies no restriction. Passed explicitly; no default.
         reconcile_at: The tape's end the closing versions reconcile at, or
             None for the per-record relation. Passed explicitly; no default.

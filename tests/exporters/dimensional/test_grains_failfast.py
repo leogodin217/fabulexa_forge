@@ -30,8 +30,8 @@ def _make_sidecar_raising(table_name: str) -> MagicMock:
     return sidecar
 
 
-def _simple_records_table_decl(filter_prop: str = "entity_type") -> TableDecl:
-    """Minimal records-grain TableDecl with a filter."""
+def _simple_records_table_decl(where_prop: str = "entity_type") -> TableDecl:
+    """Minimal records-grain TableDecl with a where clause."""
     return TableDecl(
         name="dim_entity",
         role="dim",
@@ -39,7 +39,7 @@ def _simple_records_table_decl(filter_prop: str = "entity_type") -> TableDecl:
         source=SourceDecl(
             grain="records",
             kind="entity",
-            filter={filter_prop: "consultant"},
+            where={where_prop: "consultant"},
         ),
         key=["id"],
         columns=[ColumnDecl(name="id", **{"from": "record_id"})],
@@ -67,7 +67,7 @@ def _simple_membership_table_decl(where_col: str = "elem__role_name") -> TableDe
 # ---------------------------------------------------------------------------
 
 
-def test_records_grain_filter_raises_table_not_found_from_reader() -> None:
+def test_records_grain_where_raises_table_not_found_from_reader() -> None:
     """build_records_sql with fork_path raises TableNotFoundError from the reader."""
     sidecar = _make_sidecar_raising("records__entity")
     table_decl = _simple_records_table_decl()
