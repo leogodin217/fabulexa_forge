@@ -312,6 +312,54 @@ def test_history_relation_fixed_six_columns() -> None:
         assert f'"{col}"' in sql
 
 
+def test_history_relation_projects_only_the_six_fixed_columns() -> None:
+    """A (non-conformant) sidecar listing a written_by_* history column gets
+    the six fixed columns only: C4 fixes history at six, so no format-15
+    provenance column is projected."""
+    # Build a sidecar with a history table that includes a written_by_agent column.
+    # We include firings but replace the default history table (no extra_tables that
+    # duplicate it) by building the sidecar dict directly.
+    sidecar_raw: dict[str, object] = {
+        "base_format_version": SUPPORTED_BASE_FORMAT_VERSION,
+        "branches": [
+            {"fork_path": "trunk", "parent": None, "forked_at": None, "slice_at": 0}
+        ],
+        "tables": [
+            {
+                "name": "firings",
+                "category": "fixed",
+                "columns": [
+                    {"name": "fork_path", "type": "VARCHAR"},
+                    {"name": "sim_time", "type": "BIGINT"},
+                ],
+                "rows": 0,
+            },
+            {
+                "name": "history",
+                "category": "fixed",
+                "columns": [
+                    {"name": "fork_path", "type": "VARCHAR"},
+                    {"name": "kind", "type": "VARCHAR"},
+                    {"name": "record_id", "type": "VARCHAR"},
+                    {"name": "property", "type": "VARCHAR"},
+                    {"name": "sim_time", "type": "BIGINT"},
+                    {"name": "value", "type": "VARCHAR"},
+                    {"name": "written_by_agent", "type": "VARCHAR"},
+                ],
+                "rows": 0,
+            },
+        ],
+        "types": {},
+        "lifecycles": {},
+        "engine_kinds": {},
+    }
+    sidecar = Sidecar.from_raw(sidecar_raw)
+    sql = build_history_relation_sql(sidecar, "trunk", "entity", "state", None)
+    assert '"written_by_agent"' not in sql
+    for col in ("fork_path", "kind", "record_id", "property", "sim_time", "value"):
+        assert f'"{col}"' in sql
+
+
 def test_history_relation_absent_history_table_falls_back_to_fixed_six() -> None:
     """When the sidecar has no history table, only the six fixed columns are emitted.
 
