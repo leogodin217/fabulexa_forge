@@ -11,10 +11,12 @@ drive the `tables()` and `state()` cases; the membership-grain `mem_widget_parts
 table is windowed-grain-rejected under `window()` (§ `_shaped_fixtures`), so the
 `window()` cases use `windowable_dimensional_shape_config` instead (no
 membership table, every declared class windowable). Horizon-economy cases
-reuse the dimensional engine's own outside-domain-value fixture declarations
-and config (`exporters.dimensional.test_selection`'s types, rows and
-`_selection_config`), writing them with the creation seeds of the tracked
-`status` property (`_shaped_fixtures.build_seeded_selection_emit`) so the emit is conformant.
+reuse the dimensional engine's own selection fixture declarations
+(`exporters.dimensional.test_selection`'s types and rows) with
+`test_shaped_selection._absent_where_selection_config` on a marked bundle (one
+'column-absent-from-corrupted-bundle' notice per plan build), writing them
+with the creation seeds of the tracked `status` property
+(`_shaped_fixtures.build_seeded_selection_emit`) so the emit is conformant.
 """
 
 from __future__ import annotations
@@ -22,13 +24,11 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 import pytest
+from _support.corrupted_marker import mark_bundle
 from _support.notices import RecordingNoticeSink, discard_notice_sink
 from pydantic import ValidationError
 
-from exporters.dimensional.test_selection import (
-    _OUTSIDE_DOMAIN,
-    _selection_config,
-)
+from exporters.dimensional.test_selection import _selection_config
 from fabulexa_forge.anchor import resolve_effective_anchor
 from fabulexa_forge.config.models import ExportConfig, SupplementDecl
 from fabulexa_forge.errors import (
@@ -37,6 +37,7 @@ from fabulexa_forge.errors import (
     TemporalRenderRequiresAnchor,
 )
 from fabulexa_forge.exporters.supplements import ResolvedSupplement
+from fabulexa_forge.notices import COLUMN_ABSENT_FROM_CORRUPTED_BUNDLE
 from fabulexa_forge.playback import shaped as shaped_module
 from fabulexa_forge.playback.errors import PlaybackError
 from fabulexa_forge.playback.shaped import ShapedTableDecl, open_shaped_playback
@@ -49,6 +50,7 @@ from ._shaped_fixtures import (
     source_shape_config,
     windowable_dimensional_shape_config,
 )
+from .test_shaped_selection import _absent_where_selection_config
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -279,18 +281,20 @@ def test_supplement_only_state_emits_no_notices(tmp_path: "Path") -> None:
 
 
 def test_mixed_selection_emits_dimensional_part_notices_only(tmp_path: "Path") -> None:
-    """`dim_gadget` filters on a value outside its declared domain (one
-    'predicate-value-outside-domain' notice per compile, § test_selection);
+    """`dim_gadget`'s `where` names a column absent from the marked bundle
+    (one 'column-absent-from-corrupted-bundle' notice per compile);
     mixing it with a supplement still delivers exactly that one notice, not
     two and not zero."""
-    emit_dir = build_seeded_selection_emit(tmp_path)
-    config = ExportConfig(mode="dimensional", dimensional=_selection_config())
+    emit_dir = mark_bundle(build_seeded_selection_emit(tmp_path))
+    config = _absent_where_selection_config()
     sink = RecordingNoticeSink()
     with open_emit(emit_dir) as emit:
         head = _open_head(emit, config, _one_supplement(), sink)
         before = len(sink.notices)
         head.window(0, 100, tables={"region_code", "dim_gadget"})
-    assert [n.code for n in sink.notices[before:]] == [_OUTSIDE_DOMAIN]
+    assert [n.code for n in sink.notices[before:]] == [
+        COLUMN_ABSENT_FROM_CORRUPTED_BUNDLE
+    ]
 
 
 # ---------------------------------------------------------------------------

@@ -58,7 +58,7 @@ from fabulexa_forge.exporters.dimensional.columns import (
 
 if TYPE_CHECKING:
     from fabulexa_forge.anchor import EffectiveAnchor
-    from fabulexa_forge.config.models import ColumnDecl, TableDecl
+    from fabulexa_forge.config.models import ColumnDecl, PredicateValue, TableDecl
     from fabulexa_forge.reader.sidecar import Sidecar
 
 # Alias for the versioned-intervals derivation subquery.
@@ -479,7 +479,7 @@ def build_scd2_sql(
 
     # records_filter from source.where — a narrowed scd: type2 dim must
     # contain only the selected records' rows.
-    records_filter: dict[str, str | list[str]] = (
+    records_filter: dict[str, PredicateValue] = (
         dict(source.where) if source.where else {}
     )
 

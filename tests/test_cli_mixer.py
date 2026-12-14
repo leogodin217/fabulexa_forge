@@ -26,8 +26,9 @@ from unittest.mock import AsyncMock
 
 import pytest
 import yaml
+from _support.corrupted_marker import ABSENT_WHERE, mark_bundle
 from _support.notices import discard_notice_sink
-from _support.sidecar_builder import enum_options, identity_column
+from _support.sidecar_builder import identity_column
 
 from exporters.streaming._engine_spies import CountingEmit
 from exporters.streaming._golden_scenarios import (
@@ -120,15 +121,15 @@ _CONSTANT_RECORD_COLS: list[dict[str, object]] = [
 ]
 
 
-def _build_minimal_emit_with_status_domain(tmp_path: Path) -> Path:
-    """Like `_build_minimal_emit`, plus a constant-class `status` property
-    with a declared domain that excludes the value a `where`-bearing config
-    below names — so resolving the stream draws exactly one out-of-domain
-    notice per eager pass."""
+def _build_marked_constant_emit(tmp_path: Path) -> Path:
+    """Like `_build_minimal_emit`, with a constant-class `status` property,
+    marked as a corrupted bundle — so a stream whose `where` names
+    `ABSENT_WHERE`'s column draws exactly one column-absent notice per eager
+    pass."""
     emit_dir = tmp_path / "emit"
     emit_dir.mkdir(parents=True, exist_ok=True)
     _DAY = 86_400_000_000_000
-    return write_positional_emit(
+    emit = write_positional_emit(
         emit_dir,
         records={
             "actor": (
@@ -141,14 +142,14 @@ def _build_minimal_emit_with_status_domain(tmp_path: Path) -> Path:
                 "start_datetime": "2026-01-01T00:00:00+00:00",
                 "timezone": "UTC",
             },
-            "enum_domains": {"actor": {"status": enum_options("active")}},
         },
     )
+    return mark_bundle(emit)
 
 
 def _write_where_stream_config(config_path: Path) -> None:
-    """Write a stream config whose `where` names a value outside the
-    declared `status` domain — a single, deterministic notice source."""
+    """Write a stream config whose `where` names `ABSENT_WHERE`'s column — on
+    a marked bundle, a single, deterministic notice source."""
     doc: dict[str, object] = {
         "content": "state-changes",
         "streams": [
@@ -156,7 +157,7 @@ def _write_where_stream_config(config_path: Path) -> None:
                 "name": "actor",
                 "kind": "actor",
                 "properties": ["status"],
-                "where": {"prop__status": "missing"},
+                "where": ABSENT_WHERE,
             }
         ],
         "kafka": {"bootstrap_servers": "localhost:9092"},
@@ -524,7 +525,7 @@ def test_happy_path_exit_0(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> N
     assert code == 0
 
 
-def test_mixer_emits_out_of_domain_notice_once(
+def test_mixer_emits_column_absent_notice_once(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """The mixer path runs streaming's eager business-rule pass twice
@@ -532,7 +533,7 @@ def test_mixer_emits_out_of_domain_notice_once(
     the pass discovers must still reach stderr exactly once, matching every
     other verb (the spec's "both mixer surfaces" unaffected guarantee), not
     once per internal pass."""
-    emit_dir = _build_minimal_emit_with_status_domain(tmp_path)
+    emit_dir = _build_marked_constant_emit(tmp_path)
     config_path = tmp_path / "config.yaml"
     _write_where_stream_config(config_path)
 

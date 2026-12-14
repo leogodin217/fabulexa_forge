@@ -40,7 +40,7 @@ from fabulexa_forge.config.models import (
 from fabulexa_forge.derivations.guard import require_single_branch
 from fabulexa_forge.errors import SourceColumnUnresolved
 from fabulexa_forge.exporters.election import resolve_election
-from fabulexa_forge.exporters.selection_spine import WhereEntry
+from fabulexa_forge.exporters.selection_spine import TypedPredicate, WhereEntry
 from fabulexa_forge.exporters.source.events import (
     SourceEventLogPlan,
     SourceEventSourcePlan,
@@ -305,7 +305,7 @@ class TestWhereNarrowedRecordsSource:
                 source_column="prop__assignee_id",
                 sql_type="VARCHAR",
                 value="agent_b",
-                typed_values=(),
+                typed=TypedPredicate(elements=frozenset({"agent_b"}), complement=False),
             ),
         )
         source = _ticket_source(("status",), where=where)
@@ -332,7 +332,7 @@ class TestWhereNarrowedRecordsSource:
                 source_column="prop__assignee_id",
                 sql_type="VARCHAR",
                 value="agent_a",
-                typed_values=(),
+                typed=TypedPredicate(elements=frozenset({"agent_a"}), complement=False),
             ),
         )
         source = _ticket_source(("status",), where=where)
@@ -360,7 +360,7 @@ class TestWhereNarrowedRecordsSource:
                 source_column="prop__assignee_id",
                 sql_type="VARCHAR",
                 value="agent_b",
-                typed_values=(),
+                typed=TypedPredicate(elements=frozenset({"agent_b"}), complement=False),
             ),
         )
         source = _ticket_source(("status",), where=where)
@@ -393,7 +393,7 @@ class TestWhereNarrowedMembershipSource:
                 source_column="prop__region",
                 sql_type="VARCHAR",
                 value="east",
-                typed_values=(),
+                typed=TypedPredicate(elements=frozenset({"east"}), complement=False),
             ),
         )
         log = SourceEventLogPlan(

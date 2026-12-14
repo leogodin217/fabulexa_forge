@@ -1,8 +1,9 @@
 """Tests for `fabulexa_forge._sql`: the one predicate-rendering authority.
 
-Covers `render_predicate_condition` — the sole place that renders `=` or `IN`
-over a config predicate value — plus its composition of `render_typed_literal`
-and `quote_identifier`. `render_typed_literal` / `is_recognized_sql_type` /
+Covers `render_predicate_condition` — the sole place that renders a condition
+over a config predicate value, every form of the grammar (`=`, `IN`, `IS NULL`,
+`IN … OR IS NULL`, `{not_in: X}`'s `IS NOT TRUE`) — plus its composition of
+`render_typed_literal` and `quote_identifier`. `render_typed_literal` / `is_recognized_sql_type` /
 `quote_identifier` themselves are exercised indirectly through the authority;
 this module owns their contract as exposed through it. Also covers
 `cast_predicate_element` — the plan-time constant evaluation of the same CAST
@@ -28,6 +29,7 @@ from typing import TYPE_CHECKING
 
 import duckdb
 import pytest
+from pydantic import TypeAdapter
 
 from fabulexa_forge._sql import (
     cast_predicate_element,
@@ -45,6 +47,7 @@ from fabulexa_forge._sql import (
     render_json_precision_expr,
     render_predicate_condition,
 )
+from fabulexa_forge.config.models import PredicateValue
 from fabulexa_forge.errors import ExportError
 
 if TYPE_CHECKING:
@@ -205,6 +208,104 @@ def test_column_quoted_via_quote_identifier() -> None:
 
 
 # ---------------------------------------------------------------------------
+# The grammar's NULL and complement forms (Claim 2): read from the value
+# alone; a scalar and a list without null keep the text asserted above
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("value", "sql_type", "expected"),
+    [
+        pytest.param([None], "VARCHAR", '"prop__ward" IS NULL', id="null"),
+        pytest.param(
+            ["north", None],
+            "VARCHAR",
+            '("prop__ward" IN (\'north\') OR "prop__ward" IS NULL)',
+            id="list-with-null",
+        ),
+        pytest.param(
+            [None, "1", "2"],
+            "BIGINT",
+            "(\"prop__ward\" IN (CAST('1' AS BIGINT), CAST('2' AS BIGINT))"
+            ' OR "prop__ward" IS NULL)',
+            id="list-with-null-typed",
+        ),
+        pytest.param(
+            {"not_in": "north"},
+            "VARCHAR",
+            "(\"prop__ward\" = 'north') IS NOT TRUE",
+            id="not-in-scalar",
+        ),
+        pytest.param(
+            {"not_in": ["north", "south"]},
+            "VARCHAR",
+            "(\"prop__ward\" IN ('north', 'south')) IS NOT TRUE",
+            id="not-in-list",
+        ),
+        pytest.param(
+            {"not_in": ["north", None]},
+            "VARCHAR",
+            '(("prop__ward" IN (\'north\') OR "prop__ward" IS NULL)) IS NOT TRUE',
+            id="not-in-list-with-null",
+        ),
+        pytest.param(
+            {"not_in": [None]},
+            "VARCHAR",
+            '("prop__ward" IS NULL) IS NOT TRUE',
+            id="not-in-null",
+        ),
+    ],
+)
+def test_null_and_complement_forms_render(
+    value: object, sql_type: str, expected: str
+) -> None:
+    """`[null]` renders `IS NULL`, a list with null `(IN … OR IS NULL)`, and
+    `{not_in: X}` `(<X's condition>) IS NOT TRUE`."""
+    rendered = render_predicate_condition(
+        "prop__ward", _predicate(value), sql_type, None
+    )
+    assert rendered == expected
+
+
+def test_complement_form_alias_qualified() -> None:
+    """An alias qualifies the column inside the complement too."""
+    rendered = render_predicate_condition(
+        "elem__role", _predicate({"not_in": ["lead", None]}), "VARCHAR", "h"
+    )
+    assert rendered == (
+        '((h."elem__role" IN (\'lead\') OR h."elem__role" IS NULL)) IS NOT TRUE'
+    )
+
+
+def test_complement_and_null_forms_select_by_three_valued_logic() -> None:
+    """Executed over a, b and NULL, each form selects exactly its rows: the
+    complement keeps the NULL row its positive leaves out."""
+    rows = "(VALUES ('a'), ('b'), (NULL)) AS t(v)"
+    cases: list[tuple[object, list[str | None]]] = [
+        ("a", ["a"]),
+        ({"not_in": "a"}, ["b", None]),
+        (["a", None], ["a", None]),
+        ({"not_in": ["a", None]}, ["b"]),
+        ([None], [None]),
+        ({"not_in": [None]}, ["a", "b"]),
+    ]
+    with duckdb.connect() as conn:
+        for value, expected in cases:
+            condition = render_predicate_condition(
+                "v", _predicate(value), "VARCHAR", None
+            )
+            selected = conn.execute(
+                f"SELECT v FROM {rows} WHERE {condition} ORDER BY v NULLS LAST"
+            ).fetchall()
+            assert [row[0] for row in selected] == expected, value
+
+
+def _predicate(value: object) -> PredicateValue:
+    """`value` parsed as the config parses a predicate value."""
+    return TypeAdapter(PredicateValue).validate_python(value)
+
+
+# ---------------------------------------------------------------------------
 # cast_predicate_element — the plan-time constant evaluation of the CAST
 # render_typed_literal compiles
 # ---------------------------------------------------------------------------
@@ -282,7 +383,7 @@ def test_cast_predicate_element_uncastable_raises_value_error(
     element: str, sql_type: str
 ) -> None:
     """An element the declared type cannot cast raises ValueError naming the
-    element — the caller wraps this into `SourceWhereValueUncastable`."""
+    element — the caller wraps this into `PredicateValueUncastable`."""
     with pytest.raises(ValueError) as excinfo:
         cast_predicate_element(element, sql_type)
     assert f"{element!r} does not cast to {sql_type}" == str(excinfo.value)
@@ -297,7 +398,7 @@ def test_cast_predicate_element_unrecognized_type_raises_export_error() -> None:
 
 def test_cast_predicate_element_returns_hashable_value() -> None:
     """Every returned typed value is hashable — the disjointness gate builds
-    a set from `typed_values` across `where` entries."""
+    a set from each `TypedPredicate`'s `elements` across `where` entries."""
     hash(cast_predicate_element("hello", "VARCHAR"))
     hash(cast_predicate_element("7", "BIGINT"))
     hash(cast_predicate_element("true", "BOOLEAN"))

@@ -36,7 +36,6 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
-from functools import partial
 from typing import TYPE_CHECKING, Literal
 
 if TYPE_CHECKING:
@@ -47,6 +46,7 @@ if TYPE_CHECKING:
         ColumnDecl,
         DimensionalConfig,
         KeySurface,
+        PredicateValue,
         SourceDecl,
         TableDecl,
     )
@@ -93,8 +93,9 @@ from fabulexa_forge.exporters.reserved_names import (
     is_reserved_table_name,
 )
 from fabulexa_forge.exporters.selection_spine import (
+    check_predicate_value,
     declared_domain,
-    notice_values_outside_domain,
+    history_value_domain,
 )
 from fabulexa_forge.exporters.slice_only import (
     is_slice_only,
@@ -698,96 +699,146 @@ def check_elapsed_columns_exist(
             )
 
 
-def _outside_domain_message(
-    table: str, column: str, kind: str, element: str, wholly_outside: bool
-) -> str:
-    """Render one dimensional predicate-value-outside-domain notice's message.
-
-    A scalar or wholly-outside list empties the table; a partly-outside list's
-    outside elements only contribute no rows.
-
-    Args:
-        table: The output table name.
-        column: The predicate column as the config names it.
-        kind: The records kind whose domain the value falls outside.
-        element: The outside value.
-        wholly_outside: Whether no element of the value is in the domain.
-
-    Returns:
-        The notice message text.
-    """
-    consequence = (
-        "the table will be empty" if wholly_outside else "it contributes no rows"
-    )
-    return (
-        f"table '{table}': {column} value '{element}' is outside the declared"
-        f" domain of '{kind}'; {consequence}"
-    )
-
-
-def _declared_predicates(
-    source: "SourceDecl", sidecar: "Sidecar"
-) -> list[tuple[str, "str | list[str]", tuple[str, ...]]]:
-    """Every checked predicate of a grain source with its declared domain, in
-    config order: each records `where` key `declared_domain` answers for, or a
-    history grain's `where: {value}` against `prop__<property>` on the source
-    kind.
-
-    Args:
-        source: The table's grain source.
-        sidecar: The open emit's sidecar.
-
-    Returns:
-        (column, value, domain) per checked predicate.
-    """
-    if source.where is None or source.grain == "membership":
-        return []
-    if source.grain == "records":
-        candidates = list(source.where.items())
-    else:
-        candidates = [(f"{PROP_PREFIX}{source.property}", source.where["value"])]
-    checked = []
-    for column, value in candidates:
-        domain = declared_domain(sidecar, source.kind, column)
-        if domain is not None:
-            checked.append((column, value, domain))
-    return checked
-
-
-def check_predicate_values_declared(
-    table_decl: "TableDecl",
+def _check_predicate_map(
+    where: "Mapping[str, PredicateValue]",
+    table: "TableSpec",
+    where_path: str,
     sidecar: "Sidecar",
-    notice_sink: "NoticeSink",
 ) -> None:
-    """Notice each predicate value outside its column's declared domain.
-
-    Rule `PredicateValueDeclared`. Covers a records `where` (every key
-    `declared_domain` answers for) and a history grain's `where: {value}` (the
-    domain of `prop__<property>` on the source kind). One
-    `predicate-value-outside-domain` notice per outside element, in config
-    element order: "table '{table}': {column} value '{value}' is outside the
-    declared domain of '{kind}'; the table will be empty" when no element is
-    in the domain, "...; it contributes no rows" for an outside element of a
-    list that has one inside. A value inside the domain that no row holds
-    raises nothing.
+    """The shared value check over one predicate mapping on one table: each
+    key the table carries is checked against its sidecar type and its
+    `declared_domain`, located `<where_path>.<key>`. A key the table lacks is
+    left to the rule that refuses it (PredicateKeyDeclared, the elapsed and
+    membership-edge column rules).
 
     Args:
-        table_decl: The output table declaration (its name is in the message;
-            its source carries the predicates).
+        where: Column -> predicate value.
+        table: The table the keys name columns of.
+        where_path: The mapping's config path.
         sidecar: The open emit's sidecar.
-        notice_sink: Receiver for the notices.
 
     Raises:
-        Nothing. Never affects output or exit code.
+        PredicateValueUncastable, PredicateValueOutsideDomain,
+            PredicateSelectsNothing: A value fails `check_predicate_value`.
+    """
+    col_types = {c.name: c.type for c in table.columns}
+    for key, value in where.items():
+        if key in col_types:
+            check_predicate_value(
+                value,
+                declared_domain(sidecar, table, key),
+                col_types[key],
+                f"{where_path}.{key}",
+            )
+
+
+def check_source_where_values(
+    table_decl: "TableDecl", source_table_name: str, sidecar: "Sidecar"
+) -> None:
+    """Enforce PredicateValueDeclared over the grain's `source.where`, at
+    load, before any SQL runs.
+
+    Records and membership grains check each key against the grain table's
+    column (its type, its `declared_domain`). A history grain's `value`
+    checks against the property's own records column: its type for
+    castability, `history_value_domain` for the domain (doc § 1 — the
+    condition still renders against `history.value` as VARCHAR).
+
+    Args:
+        table_decl: The output table declaration.
+        source_table_name: The grain's resolved DuckDB table.
+        sidecar: The open emit's sidecar.
+
+    Raises:
+        PredicateValueUncastable, PredicateValueOutsideDomain,
+            PredicateSelectsNothing: A value fails `check_predicate_value`.
     """
     source = table_decl.source
-    for column, value, domain in _declared_predicates(source, sidecar):
-        notice_values_outside_domain(
-            value,
-            domain,
-            notice_sink,
-            partial(_outside_domain_message, table_decl.name, column, source.kind),
+    if source.where is None:
+        return
+    where_path = f"dimensional.tables[{table_decl.name}].source.where"
+    if source.grain in ("records", "membership"):
+        _check_predicate_map(
+            source.where, sidecar.table(source_table_name), where_path, sidecar
         )
+        return
+    assert source.property is not None, "a history grain carries its property"
+    column = f"{PROP_PREFIX}{source.property}"
+    col_types = {c.name: c.type for c in sidecar.columns(f"records__{source.kind}")}
+    if column in col_types:
+        check_predicate_value(
+            source.where["value"],
+            history_value_domain(sidecar, source.kind, source.property),
+            col_types[column],
+            f"{where_path}.value",
+        )
+
+
+def check_fk_where_values(
+    col_decl: "ColumnDecl",
+    table_decl: "TableDecl",
+    destination: "TableDecl",
+    sidecar: "Sidecar",
+) -> None:
+    """Enforce PredicateValueDeclared over a membership foreign key's
+    `fk.where`, against the edge's membership table. An edge that does not
+    resolve is left to MembershipEdgeResolvable.
+
+    Args:
+        col_decl: The FK column declaration.
+        table_decl: The output table declaration.
+        destination: The fk's destination dim declaration.
+        sidecar: The open emit's sidecar.
+
+    Raises:
+        PredicateValueUncastable, PredicateValueOutsideDomain,
+            PredicateSelectsNothing: A value fails `check_predicate_value`.
+    """
+    assert col_decl.fk is not None
+    if col_decl.fk.where is None:
+        return
+    membership = fk_where_membership(
+        col_decl, table_decl.source.kind, destination, sidecar
+    )
+    if membership is None:
+        return
+    _check_predicate_map(
+        col_decl.fk.where,
+        membership,
+        f"dimensional.tables[{table_decl.name}].columns[{col_decl.name}].fk.where",
+        sidecar,
+    )
+
+
+def check_other_where_values(
+    col_decl: "ColumnDecl",
+    table_decl: "TableDecl",
+    source_table_name: str,
+    sidecar: "Sidecar",
+) -> None:
+    """Enforce PredicateValueDeclared over an elapsed column's `other_where`,
+    against the grain's source table (whose columns ElapsedColumnsExist has
+    already verified).
+
+    Args:
+        col_decl: The column declaration.
+        table_decl: The output table declaration.
+        source_table_name: The grain's resolved DuckDB table.
+        sidecar: The open emit's sidecar.
+
+    Raises:
+        PredicateValueUncastable, PredicateValueOutsideDomain,
+            PredicateSelectsNothing: A value fails `check_predicate_value`.
+    """
+    if col_decl.derived is None or col_decl.derived.elapsed is None:
+        return
+    _check_predicate_map(
+        col_decl.derived.elapsed.other_where,
+        sidecar.table(source_table_name),
+        f"dimensional.tables[{table_decl.name}].columns[{col_decl.name}]"
+        ".derived.elapsed.other_where",
+        sidecar,
+    )
 
 
 def check_slice_only_where_keys(
@@ -1909,7 +1960,7 @@ def _validate_declaration(
     )
     source = table_decl.source
 
-    check_predicate_values_declared(table_decl, sidecar, notice_sink)
+    check_source_where_values(table_decl, source_table_name, sidecar)
     check_slice_only_where_keys(source, table_decl, source_table_name, sidecar)
     check_reserved_presentation_name(table_decl)
     check_reserved_table_name(table_decl)
@@ -1938,6 +1989,7 @@ def _validate_declaration(
             col_decl, table_decl, source_table_name, sidecar
         )
         check_elapsed_columns_exist(col_decl, table_decl, source_table_name, sidecar)
+        check_other_where_values(col_decl, table_decl, source_table_name, sidecar)
         check_slice_only_column_reads(
             col_decl, table_decl, source, source_table_name, sidecar
         )
@@ -1945,6 +1997,7 @@ def _validate_declaration(
         if col_decl.fk is not None:
             target_table_decl = check_fk_target_is_dim(col_decl, table_decl, config)
             target_kind = target_table_decl.source.kind
+            check_fk_where_values(col_decl, table_decl, target_table_decl, sidecar)
             edge_name = f"{table_decl.name}.{col_decl.name}"
             resolved_surface = resolve_fk_surface(
                 resolved_election, target_kind, col_decl.fk.target_key

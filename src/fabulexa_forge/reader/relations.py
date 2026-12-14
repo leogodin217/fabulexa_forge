@@ -5,8 +5,9 @@ sole branch's fork_path and a caller-supplied predicate. They carry no ORDER BY 
 the caller's representation step orders. No reshaping: the rows are the base-table
 rows that match.
 
-Layer-direction invariant: imports only reader submodules, stdlib, and typing.
-Never imports exporters.*, derivations.*, or config.
+Layer-direction invariant: imports only reader submodules, `_sql`, stdlib, and
+typing (config's `PredicateValue` TYPE_CHECKING only). Never imports
+exporters.* or derivations.*, and config never at runtime.
 """
 
 from __future__ import annotations
@@ -16,6 +17,7 @@ from typing import TYPE_CHECKING, Literal, Mapping
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
+    from fabulexa_forge.config.models import PredicateValue
     from fabulexa_forge.reader.sidecar import ColumnSpec, OrphanKey, Sidecar
 
 from fabulexa_forge._sql import (
@@ -44,7 +46,7 @@ def build_records_relation_sql(
     sidecar: "Sidecar",
     fork_path: str,
     kind: str,
-    records_filter: Mapping[str, str | list[str]],
+    records_filter: Mapping[str, PredicateValue],
 ) -> str:
     """Build a faithful SELECT over records__<kind>.
 
@@ -57,8 +59,8 @@ def build_records_relation_sql(
         sidecar: The open emit's sidecar (schema and column-type source).
         fork_path: The sole branch, from require_single_branch.
         kind: The record kind; resolves to the records__<kind> table.
-        records_filter: Column -> required value or list of
-            alternatives; an empty mapping selects all rows.
+        records_filter: Column -> predicate value; an empty mapping selects
+            all rows.
 
     Returns:
         A complete SELECT producing the kind's matching records, in no
@@ -84,7 +86,7 @@ def build_records_relation_sql(
 
 def records_filter_conditions(
     columns: "Sequence[ColumnSpec]",
-    records_filter: Mapping[str, str | list[str]],
+    records_filter: Mapping[str, PredicateValue],
 ) -> list[str]:
     """The unqualified SQL conditions of a records-row restriction.
 
@@ -96,7 +98,7 @@ def records_filter_conditions(
 
     Args:
         columns: The records table's sidecar columns.
-        records_filter: Column -> required value or list of alternatives.
+        records_filter: Column -> predicate value.
 
     Returns:
         The conditions, to AND-join; empty for an empty mapping.
@@ -118,7 +120,7 @@ def build_history_relation_sql(
     fork_path: str,
     kind: str,
     property_name: str,
-    value_filter: str | list[str] | None,
+    value_filter: PredicateValue | None,
 ) -> str:
     """Build a faithful SELECT over history for one (kind, property[, value]).
 
@@ -134,8 +136,8 @@ def build_history_relation_sql(
         fork_path: The sole branch, from require_single_branch.
         kind: The record kind to filter history to.
         property_name: The property to filter history to.
-        value_filter: A required value or non-empty list of alternatives
-            matched against history.value, or None for no value filter.
+        value_filter: A predicate value matched against history.value, or
+            None for no value filter.
             Callers pass None explicitly.
 
     Returns:
@@ -162,7 +164,7 @@ def build_membership_relation_sql(
     fork_path: str,
     owner_kind: str,
     property_name: str,
-    where_predicate: Mapping[str, str | list[str]],
+    where_predicate: Mapping[str, PredicateValue],
 ) -> str:
     """Build a faithful SELECT over the membership table for (owner_kind, property).
 
@@ -178,8 +180,8 @@ def build_membership_relation_sql(
         fork_path: The sole branch, from require_single_branch.
         owner_kind: The membership owner kind.
         property_name: The membership property naming the table.
-        where_predicate: Element column -> required value or list of
-            alternatives; an empty mapping selects all rows.
+        where_predicate: Element column -> predicate value; an empty
+            mapping selects all rows.
 
     Returns:
         A complete SELECT producing the matching membership rows, in no

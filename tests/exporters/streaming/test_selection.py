@@ -6,9 +6,9 @@ Each `where` key is a base column name of the subject kind's records table
 (the owner kind's on a membership stream): `prop__<p>`, `origin`,
 `origin_number` or `ref_kind__<p>` (the doc, Decision 13). The gate matrix,
 kind- and membership-stream behaviour, the declared-but-empty topic and the
-out-of-domain notice wording run on one shared `engine__gizmo` emit owning an
+out-of-domain refusal wording run on one shared `engine__gizmo` emit owning an
 `assignment` membership table; claims 24-26 (the key forms, their refusals
-and their notices) run on the spanning fixture (`_support.spanning`). Every
+and their domain refusals) run on the spanning fixture (`_support.spanning`). Every
 emit is written through `write_emit`.
 """
 
@@ -31,9 +31,10 @@ from _support.sidecar_builder import (
 
 from fabulexa_forge.config.models import KindStream, MembershipStream, StreamConfig
 from fabulexa_forge.errors import (
+    PredicateValueOutsideDomain,
+    PredicateValueUncastable,
     StreamWhereColumnUnresolved,
     StreamWhereNotConstant,
-    StreamWhereValueUncastable,
 )
 from fabulexa_forge.exporters.streaming.driver import stream_export
 from fabulexa_forge.reader.emit import open_emit
@@ -286,11 +287,6 @@ def _not_constant_message(stream: str, key: str, temporal_class: str) -> str:
     )
 
 
-def _first_containing(messages: list[str], *fragments: str) -> str:
-    """The first message carrying every fragment."""
-    return next(m for m in messages if all(fragment in m for fragment in fragments))
-
-
 # ---------------------------------------------------------------------------
 # Gate matrix
 # ---------------------------------------------------------------------------
@@ -393,7 +389,7 @@ class TestGateMatrix:
             _iter_events(emit_dir, config)
 
     def test_uncastable_value_refused_before_any_fold(self, tmp_path: Path) -> None:
-        """An uncastable `where` value raises StreamWhereValueUncastable,
+        """An uncastable `where` value raises PredicateValueUncastable,
         before any fold materializes (a recording notice sink still
         receives nothing)."""
         emit_dir = _build_default_gizmo_emit(tmp_path)
@@ -402,7 +398,10 @@ class TestGateMatrix:
         )
         sink = RecordingNoticeSink()
         with pytest.raises(
-            StreamWhereValueUncastable, match="stream 'priority_stream'"
+            PredicateValueUncastable,
+            match=re.escape(
+                "streams[priority_stream].where.prop__priority: 'abc' does not cast"
+            ),
         ):
             collect_events(emit_dir, config, sink)
         assert sink.notices == []
@@ -569,7 +568,8 @@ class TestZeroMatchSelection:
             outcome = stream_export(emit, config, "jsonl", "file", out_dir, None, sink)
         assert outcome.events_per_topic["no_site"] == 0
         assert (out_dir / "no_site.jsonl").read_text() == ""
-        # 'site' carries no enum_domains entry — no out-of-domain notice.
+        # 'site' carries no enum_domains entry — the domain check does not
+        # apply, so the value loads and draws no notice.
         assert sink.notices == []
 
 
@@ -578,71 +578,68 @@ class TestZeroMatchSelection:
 # ---------------------------------------------------------------------------
 
 
-class TestOutOfDomainNotices:
-    """An out-of-domain `where` element draws a notice, never an error, with
-    the shipped two-case wording."""
+class TestOutOfDomainRefusals:
+    """An out-of-domain `where` element raises PredicateValueOutsideDomain at
+    load, with the doc § 4 wording, whether it is the value's only element or
+    one of several."""
 
-    def test_two_case_wording_never_an_error(self, tmp_path: Path) -> None:
+    @pytest.mark.parametrize(
+        ("stream", "value"),
+        [
+            ("wholly", "namer"),  # every element outside the domain
+            ("partial", ["emea", "namer"]),  # 'emea' inside, 'namer' outside
+        ],
+    )
+    def test_outside_domain_element_refused(
+        self, tmp_path: Path, stream: str, value: PredicateValue
+    ) -> None:
         emit_dir = _build_default_gizmo_emit(tmp_path)
         config = _state_changes_config(
-            [
-                _kind_stream(
-                    "wholly", [], where={"prop__region": "namer"}
-                ),  # every element outside the domain
-                _kind_stream(
-                    "partial", [], where={"prop__region": ["emea", "namer"]}
-                ),  # 'emea' inside the domain, 'namer' outside
-            ]
+            [_kind_stream(stream, [], where={"prop__region": value})]
         )
         sink = RecordingNoticeSink()
-        events = collect_events(emit_dir, config, sink)
+        with pytest.raises(PredicateValueOutsideDomain) as excinfo:
+            collect_events(emit_dir, config, sink)
 
-        assert all(n.code == "predicate-value-outside-domain" for n in sink.notices)
-        assert all("outside the declared domain" in n.message for n in sink.notices)
-        wholly_msg = _first_containing(
-            [n.message for n in sink.notices], "stream 'wholly'"
+        assert str(excinfo.value) == (
+            f"streams[{stream}].where.prop__region:\n"
+            f"  'namer' is not a declared value of {_GIZMO}.region.\n"
+            "  Declared values: emea, apac."
         )
-        partial_msg = _first_containing(
-            [n.message for n in sink.notices], "stream 'partial'"
-        )
-        assert "the topic will be empty" in wholly_msg
-        assert "it contributes no events" in partial_msg
-        # 'partial' still carries its inside-domain events ('emea' -> r1, r4).
-        assert _record_ids([e for e in events if e.topic == "partial"]) == {
-            "r1",
-            "r4",
-        }
+        assert sink.notices == []
 
     def test_deterministic_order_streams_then_keys_then_elements(
         self, tmp_path: Path
     ) -> None:
+        """The first outside element in stream, key, element order is refused;
+        fixing each refusal in turn surfaces the next."""
         emit_dir = _build_default_gizmo_emit(tmp_path)
-        config = _state_changes_config(
-            [
-                _kind_stream(
-                    "s_first",
-                    [],
-                    where={
-                        "prop__region": ["namer_a", "namer_b"],
-                        "prop__priority": ["999"],
-                    },
-                ),
-                _kind_stream(
-                    "s_second", [], where={"prop__region": ["emea", "namer_c"]}
-                ),
-            ]
-        )
-        sink = RecordingNoticeSink()
-        collect_events(emit_dir, config, sink)
-
-        messages = [n.message for n in sink.notices]
-        expected_order = [
-            _first_containing(messages, "s_first", "prop__region", "namer_a"),
-            _first_containing(messages, "s_first", "prop__region", "namer_b"),
-            _first_containing(messages, "s_first", "prop__priority", "999"),
-            _first_containing(messages, "s_second", "prop__region", "namer_c"),
+        first_wheres: list[dict[str, PredicateValue]] = [
+            {"prop__region": ["namer_a", "namer_b"], "prop__priority": ["999"]},
+            {"prop__region": ["namer_b"], "prop__priority": ["999"]},
+            {"prop__region": ["emea"], "prop__priority": ["999"]},
+            {"prop__region": ["emea"]},
         ]
-        assert messages == expected_order
+        refused: list[str] = []
+        for first_where in first_wheres:
+            config = _state_changes_config(
+                [
+                    _kind_stream("s_first", [], where=first_where),
+                    _kind_stream(
+                        "s_second", [], where={"prop__region": ["emea", "namer_c"]}
+                    ),
+                ]
+            )
+            with pytest.raises(PredicateValueOutsideDomain) as excinfo:
+                _iter_events(emit_dir, config)
+            refused.append(str(excinfo.value).split(" is not a declared value")[0])
+
+        assert refused == [
+            "streams[s_first].where.prop__region:\n  'namer_a'",
+            "streams[s_first].where.prop__region:\n  'namer_b'",
+            "streams[s_first].where.prop__priority:\n  '999'",
+            "streams[s_second].where.prop__region:\n  'namer_c'",
+        ]
 
 
 # ---------------------------------------------------------------------------
@@ -671,7 +668,7 @@ def _build_widget_emit(tmp_path: Path, record_rows: list[dict[str, object]]) -> 
 
 class TestWhereWithoutEnumDomains:
     """`where` on a kind with no `enum_domains` entry resolves against the
-    kind's records spine, drawing no out-of-domain notice."""
+    kind's records spine: no domain check applies, and no notice is drawn."""
 
     def test_where_selects_on_a_kind_without_enum_domains(self, tmp_path: Path) -> None:
         emit_dir = _build_widget_emit(
@@ -848,9 +845,9 @@ class TestSpanningKeyRefusals:
             )
 
 
-class TestSpanningDomainNotices:
-    """Claim 26: values outside a key's declared domain draw one notice and no
-    error; a value the column's type cannot hold is refused."""
+class TestSpanningDomainRefusals:
+    """Claim 26: values outside a key's declared domain are refused at load;
+    a value the column's type cannot hold is refused."""
 
     @pytest.mark.parametrize(
         ("kind", "key", "value"),
@@ -859,26 +856,29 @@ class TestSpanningDomainNotices:
             ("engine__decision", "ref_kind__subject", "patient"),
         ],
     )
-    def test_out_of_domain_value_draws_one_notice(
+    def test_out_of_domain_value_refused(
         self, spanning: Path, kind: str, key: str, value: str
     ) -> None:
         """Claim 26: an `origin` outside the type's origin ids and a
-        `ref_kind__subject` outside its `references_kinds` each draw exactly
-        one `predicate-value-outside-domain` notice; the topic is empty."""
-        sink = RecordingNoticeSink()
-        events = collect_events(
-            spanning, _spanning_kind_config(kind, {key: value}), sink
-        )
-        assert events == []
-        (notice,) = sink.notices
-        assert notice.code == "predicate-value-outside-domain"
-        assert f"'{value}'" in notice.message
-        assert key in notice.message
+        `ref_kind__subject` outside its `references_kinds` each raise
+        PredicateValueOutsideDomain naming the location and the element."""
+        with pytest.raises(PredicateValueOutsideDomain) as excinfo:
+            collect_events(
+                spanning,
+                _spanning_kind_config(kind, {key: value}),
+                discard_notice_sink,
+            )
+        message = str(excinfo.value)
+        assert message.startswith(f"streams[selected].where.{key}:")
+        assert f"'{value}'" in message
 
     def test_uncastable_origin_number_refused(self, spanning: Path) -> None:
         """Claim 26: `origin_number: "x"` does not cast to the column's BIGINT
-        and raises StreamWhereValueUncastable."""
-        with pytest.raises(StreamWhereValueUncastable, match="stream 'selected'"):
+        and raises PredicateValueUncastable."""
+        with pytest.raises(
+            PredicateValueUncastable,
+            match=re.escape("streams[selected].where.origin_number: 'x'"),
+        ):
             collect_events(
                 spanning,
                 _spanning_kind_config("order", {"origin_number": "x"}),

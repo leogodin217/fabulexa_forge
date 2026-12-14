@@ -298,12 +298,21 @@ class SourceWhereNotConstant(ExportError):
     existing `SourceSliceOnlyRead` population does not extend to them."""
 
 
-class SourceWhereValueUncastable(ExportError):
-    """A `where` element does not cast to its resolved column's
-    sidecar-declared DuckDB type — constant-evaluated at plan time, before
-    any write; the disjointness gate's typed-value comparison reuses these
-    cast results. Message per doc § Business Rules:
-    `"{owner}: where value '{element}' for '{key}' does not cast to {type}"`."""
+class PredicateValueUncastable(ExportError):
+    """A predicate element does not cast to its column's declared type; every
+    mode, at load. Message: `"{location}: '{element}' does not cast to
+    {type}"`, the location being the config path the author wrote."""
+
+
+class PredicateValueOutsideDomain(ExportError):
+    """A predicate element is outside its column's declared domain; every
+    mode, at load. The message names the config location, the element, what
+    the domain is, its first 40 values (the remainder counted) and the
+    closest declared value when one is close."""
+
+
+class PredicateSelectsNothing(ExportError):
+    """A not_in over a closed domain excludes every value and NULL."""
 
 
 class BaseExcludeUnresolved(ExportError):
@@ -474,13 +483,6 @@ class StreamWhereColumnUnresolved(ExportError):
     structural columns, membership element fields, and unknown columns all
     land here. Message: `"stream '{name}': where key '{key}' is not a
     payload property of kind '{kind}'"`."""
-
-
-class StreamWhereValueUncastable(ExportError):
-    """A `where` element does not cast to its resolved column's
-    sidecar-declared DuckDB type — constant-evaluated at plan time, before
-    any fold materializes. Message: `"stream '{name}': where value '{value}'
-    does not cast to {type} for '{key}'"`."""
 
 
 class StreamChangeScopeUnresolvable(ExportError):

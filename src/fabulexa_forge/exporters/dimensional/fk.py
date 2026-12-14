@@ -44,6 +44,7 @@ if TYPE_CHECKING:
         ColumnDecl,
         DimensionalConfig,
         KeySurface,
+        PredicateValue,
         TableDecl,
     )
     from fabulexa_forge.derivations.reference_resolution import ReferenceHop
@@ -780,7 +781,7 @@ def _find_member_field(
 
 
 def fk_where_absent_columns(
-    where: "Mapping[str, str | list[str]]", membership: "TableSpec"
+    where: "Mapping[str, PredicateValue]", membership: "TableSpec"
 ) -> list[str]:
     """The fk `where` keys that name an `elem__` column the membership table lacks.
 
@@ -834,11 +835,11 @@ def fk_where_membership(
 
 
 def _resolve_where_columns(
-    where: "Mapping[str, str | list[str]]",
+    where: "Mapping[str, PredicateValue]",
     membership: "TableSpec",
     context_label: str,
     sidecar: "Sidecar",
-) -> "tuple[dict[str, str | list[str]], bool]":
+) -> "tuple[dict[str, PredicateValue], bool]":
     """Verify the where predicate's columns; resolve its absent ones.
 
     Every key must be an elem__ column on the table. On a marked bundle an

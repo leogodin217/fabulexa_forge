@@ -1,0 +1,312 @@
+"""The one predicate value check (`check_predicate_value` over a column's
+`declared_domain`; Claims 5-9): every declared-domain column of § 4's table
+refuses an element outside it — inside `not_in` too — null never, numeric
+bounds, castability, the refusal's message, and the complement that selects
+nothing.
+
+Every case reads the predicate fixture emit (`_support.predicate_emit`)'s
+sidecar; the declared-value-no-row-holds case also exports it in source mode.
+"""
+
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+import pytest
+from _support.predicate_emit import (
+    ATTENDEES_TABLE,
+    CODES,
+    PATIENTS_TABLE,
+    ROLES_BOUND_TABLE,
+    VISITS_TABLE,
+    write_predicate_emit,
+)
+from _support.source_export import export_source_tables
+from pydantic import TypeAdapter
+
+from fabulexa_forge.config.models import PredicateValue
+from fabulexa_forge.errors import (
+    PredicateSelectsNothing,
+    PredicateValueOutsideDomain,
+    PredicateValueUncastable,
+)
+from fabulexa_forge.exporters.selection_spine import (
+    TypedPredicate,
+    check_predicate_value,
+    declared_domain,
+)
+from fabulexa_forge.reader.emit import open_emit
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+    from pathlib import Path
+
+_LOCATION = "source.tables[t].where.k"
+"""The config location every direct check names."""
+
+
+@pytest.fixture(scope="module")
+def emit_dir(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """The clean predicate fixture emit, written once per module."""
+    return write_predicate_emit(tmp_path_factory.mktemp("predicate_emit"))
+
+
+def check(emit_dir: Path, table: str, column: str, value: object) -> TypedPredicate:
+    """Run the one value check over `table.column` of the fixture emit, the
+    value parsed as the config parses it, located `_LOCATION`.
+
+    Args:
+        emit_dir: The fixture emit.
+        table: The table the column belongs to.
+        column: The predicate column.
+        value: The predicate value as an author writes it.
+
+    Returns:
+        The value's typed form.
+    """
+    parsed = TypeAdapter(PredicateValue).validate_python(value)
+    with open_emit(emit_dir) as emit:
+        spec = emit.sidecar.table(table)
+        sql_type = next(c.type for c in spec.columns if c.name == column)
+        domain = declared_domain(emit.sidecar, spec, column)
+        return check_predicate_value(parsed, domain, sql_type, _LOCATION)
+
+
+def refusal(emit_dir: Path, table: str, column: str, value: object) -> str:
+    """The message of the `PredicateValueOutsideDomain` `check` raises.
+
+    Args:
+        emit_dir: The fixture emit.
+        table: The table the column belongs to.
+        column: The predicate column.
+        value: The predicate value as an author writes it.
+
+    Returns:
+        The refusal's message.
+    """
+    with pytest.raises(PredicateValueOutsideDomain) as excinfo:
+        check(emit_dir, table, column, value)
+    return str(excinfo.value)
+
+
+_DOMAIN_COLUMNS = [
+    pytest.param(PATIENTS_TABLE, "prop__ward", "nroth", "north", id="enum"),
+    pytest.param(PATIENTS_TABLE, "origin", "listd", "listed", id="origin"),
+    pytest.param(VISITS_TABLE, "origin", "listed", "engine", id="engine-origin"),
+    pytest.param(
+        VISITS_TABLE, "ref_kind__subject", "pateint", "patient", id="ref_kind"
+    ),
+    pytest.param(ATTENDEES_TABLE, "member__who__kind", "bed", "patient", id="member"),
+    pytest.param(ROLES_BOUND_TABLE, "elem__lifecycle", "stya", "stay", id="lifecycle"),
+]
+"""(table, column, an element outside its domain, one inside) for each
+declared-domain column of § 4 sprint 1 owns."""
+
+
+def scalar_form(outside: str, inside: str) -> object:
+    """The outside element alone."""
+    del inside
+    return outside
+
+
+def list_form(outside: str, inside: str) -> object:
+    """The outside element after a declared one."""
+    return [inside, outside]
+
+
+def not_in_form(outside: str, inside: str) -> object:
+    """The outside element complemented."""
+    del inside
+    return {"not_in": outside}
+
+
+def not_in_list_form(outside: str, inside: str) -> object:
+    """The outside element in a complemented list beside a declared one and
+    null."""
+    return {"not_in": [inside, outside, None]}
+
+
+@pytest.mark.parametrize(("table", "column", "outside", "inside"), _DOMAIN_COLUMNS)
+@pytest.mark.parametrize(
+    "form", [scalar_form, list_form, not_in_form, not_in_list_form]
+)
+def test_element_outside_declared_domain_refused(
+    emit_dir: Path,
+    table: str,
+    column: str,
+    outside: str,
+    inside: str,
+    form: Callable[[str, str], object],
+) -> None:
+    """An element outside the column's declared domain is refused, in every
+    form — inside a `not_in` too; the refusal names the location and the
+    element."""
+    message = refusal(emit_dir, table, column, form(outside, inside))
+
+    assert message.startswith(f"{_LOCATION}:\n  '{outside}' is not ")
+
+
+@pytest.mark.parametrize(("table", "column", "outside", "inside"), _DOMAIN_COLUMNS)
+def test_element_inside_declared_domain_accepted(
+    emit_dir: Path, table: str, column: str, outside: str, inside: str
+) -> None:
+    """A declared element passes, alone and with null, positive and
+    complemented."""
+    del outside
+    for value in (inside, [inside, None], {"not_in": inside}):
+        check(emit_dir, table, column, value)
+
+
+@pytest.mark.parametrize(
+    ("table", "column"),
+    [
+        (PATIENTS_TABLE, "prop__ward"),
+        (PATIENTS_TABLE, "prop__score"),
+        (ATTENDEES_TABLE, "member__who__kind"),
+        (ROLES_BOUND_TABLE, "elem__lifecycle"),
+    ],
+)
+def test_null_never_refused(emit_dir: Path, table: str, column: str) -> None:
+    """`null` is checked by no domain: `[null]` and `{not_in: [null]}` pass on
+    every declared-domain column, and None is a typed element."""
+    assert check(emit_dir, table, column, [None]) == TypedPredicate(
+        frozenset({None}), complement=False
+    )
+    assert check(emit_dir, table, column, {"not_in": [None]}) == TypedPredicate(
+        frozenset({None}), complement=True
+    )
+
+
+def test_declared_value_no_row_holds_is_legal_and_its_unit_empty(
+    emit_dir: Path, tmp_path: Path
+) -> None:
+    """`east` is declared but held by no row: the check passes and the source
+    table it selects is empty, while `north` selects its rows."""
+    config = {
+        "mode": "source",
+        "source": {
+            "tables": [
+                {"name": "east", "kind": "patient", "where": {"prop__ward": "east"}},
+                {"name": "north", "kind": "patient", "where": {"prop__ward": "north"}},
+            ]
+        },
+    }
+    tables = export_source_tables(emit_dir, config, tmp_path / "out.duckdb")
+
+    assert tables.rows["east"] == []
+    assert sorted(str(row["id"]) for row in tables.rows["north"]) == ["p1", "p4"]
+
+
+@pytest.mark.parametrize(
+    ("value", "message"),
+    [
+        pytest.param(
+            "-1",
+            "'-1' is below the declared minimum 0 of patient.score.",
+            id="below",
+        ),
+        pytest.param(
+            "11",
+            "'11' is above the declared maximum 10 of patient.score.",
+            id="above",
+        ),
+        pytest.param(
+            {"not_in": ["5", "11"]},
+            "'11' is above the declared maximum 10 of patient.score.",
+            id="above-in-not_in",
+        ),
+    ],
+)
+def test_numeric_outside_bounds_refused(
+    emit_dir: Path, value: object, message: str
+) -> None:
+    """A numeric element below `min` or above `max` is refused, inside
+    `not_in` too, naming the bound and the column."""
+    assert refusal(emit_dir, PATIENTS_TABLE, "prop__score", value) == (
+        f"{_LOCATION}:\n  {message}"
+    )
+
+
+def test_numeric_inside_bounds_accepted(emit_dir: Path) -> None:
+    """The bounds themselves and a value between them pass, typed as BIGINT."""
+    typed = check(emit_dir, PATIENTS_TABLE, "prop__score", ["0", "5", "10"])
+
+    assert typed == TypedPredicate(frozenset({0, 5, 10}), complement=False)
+
+
+@pytest.mark.parametrize(
+    "value", ["abc", ["1", "abc"], {"not_in": "abc"}], ids=["scalar", "list", "not_in"]
+)
+def test_uncastable_element_refused(emit_dir: Path, value: object) -> None:
+    """An element that does not cast to the column's declared type is refused
+    with `PredicateValueUncastable`, inside `not_in` too."""
+    with pytest.raises(PredicateValueUncastable) as excinfo:
+        check(emit_dir, PATIENTS_TABLE, "prop__score", value)
+
+    assert str(excinfo.value) == f"{_LOCATION}: 'abc' does not cast to BIGINT"
+
+
+def test_message_names_values_and_close_match(emit_dir: Path) -> None:
+    """The refusal names the location, the element, what the domain is, its
+    values in declared order and the close match."""
+    assert refusal(emit_dir, PATIENTS_TABLE, "prop__ward", "nroth") == (
+        f"{_LOCATION}:\n"
+        "  'nroth' is not a declared value of patient.ward.\n"
+        "  Declared values: north, south, east.\n"
+        "  Did you mean 'north'?"
+    )
+    assert refusal(emit_dir, ROLES_BOUND_TABLE, "elem__lifecycle", "stya") == (
+        f"{_LOCATION}:\n"
+        "  'stya' is not a lifecycle of type bed.\n"
+        "  Declared values: stay.\n"
+        "  Did you mean 'stay'?"
+    )
+
+
+def test_message_lists_first_40_values_counts_the_rest_no_close_match(
+    emit_dir: Path,
+) -> None:
+    """A 45-value domain lists its first 40 in declared order and counts the
+    other 5; an element close to none gets no suggestion."""
+    assert refusal(emit_dir, PATIENTS_TABLE, "prop__code", "zzz") == (
+        f"{_LOCATION}:\n"
+        "  'zzz' is not a declared value of patient.code.\n"
+        f"  Declared values: {', '.join(CODES[:40])}, and 5 more."
+    )
+
+
+def test_same_input_same_message(emit_dir: Path) -> None:
+    """The refusal is deterministic: one input, one text."""
+    first = refusal(emit_dir, PATIENTS_TABLE, "prop__code", "code_7")
+    second = refusal(emit_dir, PATIENTS_TABLE, "prop__code", "code_7")
+
+    assert first == second
+
+
+def test_not_in_every_value_and_null_selects_nothing(emit_dir: Path) -> None:
+    """`{not_in: [every declared value, null]}` over a closed domain is refused
+    with `PredicateSelectsNothing`."""
+    with pytest.raises(PredicateSelectsNothing) as excinfo:
+        check(
+            emit_dir,
+            PATIENTS_TABLE,
+            "prop__ward",
+            {"not_in": ["south", None, "east", "north"]},
+        )
+
+    assert str(excinfo.value).startswith(f"{_LOCATION}: ")
+
+
+@pytest.mark.parametrize(
+    "inner",
+    [["north", "south", "east"], ["north", "south", None]],
+    ids=["every-value-without-null", "null-without-every-value"],
+)
+def test_not_in_leaving_a_value_or_null_accepted(
+    emit_dir: Path, inner: list[str | None]
+) -> None:
+    """A complement that leaves NULL, or one declared value, selects
+    something and passes."""
+    typed = check(emit_dir, PATIENTS_TABLE, "prop__ward", {"not_in": inner})
+
+    assert typed == TypedPredicate(frozenset(inner), complement=True)

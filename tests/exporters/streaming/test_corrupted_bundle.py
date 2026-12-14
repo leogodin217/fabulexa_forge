@@ -187,20 +187,29 @@ streams:
     kind: patient
     properties: [status]
     where: {prop__name: Alice}
+"""
+"""Bed-world streams naming the dropped `prop__name` at the `properties`,
+`render`, `rename` and `where` sites."""
+
+_BED_STREAMS_NOWHERE = (
+    _BED_STREAMS
+    + """
   - name: patient_nowhere
     kind: patient
     properties: [status]
     where: {origin: nowhere}
 """
-"""Bed-world streams naming the dropped `prop__name` at the `properties`,
-`render`, `rename` and `where` sites, and one whose `where` value is outside
-its column's declared domain (the pre-existing eager-pass notice)."""
+)
+"""`_BED_STREAMS` plus a stream whose `where` value is outside its column's
+declared domain."""
 
 _OUTSIDE_DOMAIN = (
-    "stream 'patient_nowhere': where value 'nowhere' for 'origin' is outside"
-    " the declared domain; the topic will be empty"
+    "PredicateValueOutsideDomain",
+    "streams[patient_nowhere].where.origin:\n"
+    "  'nowhere' is not an origin id of type patient.\n"
+    "  Declared values: listed.",
 )
-"""The pre-existing outside-domain notice `_BED_STREAMS` draws."""
+"""The outside-domain refusal `_BED_STREAMS_NOWHERE` raises at load."""
 
 # ---------------------------------------------------------------------------
 # Fixtures
@@ -536,12 +545,14 @@ def test_hand_config_on_unmarked_copy_raises_todays_error(
 def test_stream_export_delivers_each_eager_pass_notice_once(
     bed_bundles: dict[str, Path], tmp_path: Path
 ) -> None:
-    """`stream_export` delivers the column-absent notices and the
-    pre-existing outside-domain notice each exactly once, in order."""
+    """`stream_export` delivers the column-absent notices each exactly once,
+    in order; an outside-domain `where` value is refused at load."""
     kind, bare = _BED_VANISHED
+    bundle = bed_bundles["patient_name_dropped"]
     config = StreamConfig.model_validate(yaml.safe_load(_BED_STREAMS))
+    nowhere = StreamConfig.model_validate(yaml.safe_load(_BED_STREAMS_NOWHERE))
 
-    notices = _stream(bed_bundles["patient_name_dropped"], config, tmp_path)
+    notices = _stream(bundle, config, tmp_path)
 
     assert [n.message for n in notices] == [
         *(
@@ -553,9 +564,9 @@ def test_stream_export_delivers_each_eager_pass_notice_once(
                 ("patient_named", f"prop__{bare}", "where", _NO_ROW),
             )
         ),
-        _OUTSIDE_DOMAIN,
     ]
     assert _events(tmp_path, "patient_named") == []
+    assert _raised(bundle, nowhere, tmp_path / "nowhere") == _OUTSIDE_DOMAIN
 
 
 def test_render_pass_notices_are_a_subset_of_the_heads(

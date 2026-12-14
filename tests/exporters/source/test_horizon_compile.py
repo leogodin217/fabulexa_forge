@@ -4,8 +4,9 @@ windowed compile both run.
 
 Over the spanning fixture (`_support/spanning.py`) under the spanning source
 shape — every table and an event log over every kind — plus, where a plan
-notice must be in play, one `where`-narrowed customer table whose value
-outside the declared domain notices once per plan build; and over the recipe
+notice must be in play, the conflicting copy marked as a corrupted bundle and
+one customer table whose `where` also names an absent column, which notices
+once per plan build; and over the recipe
 emit (`build_recipe_emit`), whose day-scale instants let the log's
 `occurred_at` place an event against a sim time and whose first event lies
 at 50. Oracles: the full-export compile (`build_source_query_specs`) of the
@@ -21,6 +22,7 @@ from datetime import datetime, timedelta
 from typing import TYPE_CHECKING
 
 import pytest
+from _support.corrupted_marker import ABSENT_WHERE, mark_bundle
 from _support.notices import RecordingNoticeSink, discard_notice_sink
 from _support.slice_emit import slice_emit
 from _support.spanning import CONFLICTING_K01_ROW, write_spanning
@@ -46,6 +48,7 @@ from fabulexa_forge.exporters.source.engine import (
 from fabulexa_forge.exporters.source.events import EVENT_LOG_COLUMNS
 from fabulexa_forge.exporters.source.plan import build_source_plan
 from fabulexa_forge.incremental.windows import Window
+from fabulexa_forge.notices import COLUMN_ABSENT_FROM_CORRUPTED_BUNDLE
 from fabulexa_forge.reader.emit import open_emit
 
 from ._spanning_helpers import resolved_anchor, source_config
@@ -92,14 +95,14 @@ _NOTICING_KEYED = source_config(
     SourceTableDecl(
         name="segment_customers",
         kind="customer",
-        where={"prop__segment": ["retail", "wholesale"]},
+        where={"prop__segment": ["retail"], **ABSENT_WHERE},
     ),
     keys={"customer": "record_index"},
     events=_SPANNING_LOG,
 )
 """The spanning shape with `customer` elected by `record_index`, plus a table
-whose `where` value `wholesale` lies outside the declared domain: a plan
-notice on every plan build."""
+whose `where` also names an absent column: on the marked conflicting copy, a
+'column-absent-from-corrupted-bundle' plan notice on every plan build."""
 
 _NO_CUSTOMER_SURFACE = frozenset({"couriers", "depots"})
 """Two units of `_NOTICING_KEYED` that render no `customer` surface."""
@@ -108,7 +111,7 @@ _RECIPE = source_config(
     SourceTableDecl(
         name="queues",
         kind="engine__queue",
-        where={"prop__serves": ["team", "ward"]},
+        where={"prop__serves": ["team"]},
     ),
     events=SourceEventsDecl(
         name=_LOG,
@@ -120,7 +123,7 @@ _RECIPE = source_config(
         ),
     ),
 )
-"""The recipe emit's queues (a plan notice on every build) and a log over a
+"""The recipe emit's queues (narrowed by a declared value) and a log over a
 records source and a membership source, every event at a day-scale instant."""
 
 #: The recipe emit's first records are created at 50, its first log event at
@@ -141,10 +144,11 @@ def spanning_dir(tmp_path_factory: pytest.TempPathFactory) -> Path:
 
 @pytest.fixture(scope="module")
 def conflicting_dir(tmp_path_factory: pytest.TempPathFactory) -> Path:
-    """The spanning fixture under `CONFLICTING_K01_ROW` (k01 carries 0 and 7)."""
+    """The spanning fixture under `CONFLICTING_K01_ROW` (k01 carries 0 and 7),
+    marked as a corrupted bundle."""
     emit_dir = tmp_path_factory.mktemp("conflicting")
     write_spanning(emit_dir, CONFLICTING_K01_ROW)
-    return emit_dir
+    return mark_bundle(emit_dir)
 
 
 @pytest.fixture(scope="module")
@@ -413,7 +417,7 @@ def test_elected_key_notice_follows_the_plan_notices_once_per_call(
     first, second = RecordingNoticeSink(), RecordingNoticeSink()
     for sink in (first, second):
         _horizon(conflicting, _NOTICING_KEYED, at_sim_time, 0, sink)
-    assert plan_notices
+    assert [n.code for n in plan_notices] == [COLUMN_ABSENT_FROM_CORRUPTED_BUNDLE]
     assert not _elected_key_notices(plan_notices)
     assert second.notices == first.notices
     assert first.notices[: len(plan_notices)] == plan_notices
@@ -430,7 +434,7 @@ def test_a_selection_without_a_customer_surface_gets_no_elected_key_notice(
     sink = RecordingNoticeSink()
     specs = _horizon(conflicting, _NOTICING_KEYED, 50, 0, sink, _NO_CUSTOMER_SURFACE)
     assert {spec.table_name for spec in specs} == _NO_CUSTOMER_SURFACE
-    assert sink.notices
+    assert [n.code for n in sink.notices] == [COLUMN_ABSENT_FROM_CORRUPTED_BUNDLE]
     assert sink.notices == _plan_notices(conflicting, _NOTICING_KEYED, 50)
 
 

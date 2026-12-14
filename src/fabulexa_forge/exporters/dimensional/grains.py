@@ -151,7 +151,7 @@ def _records_query(
     # The grain relation: every records row with the fold spine's row ordinal,
     # numbered before source.where narrows. The format authors no base-table
     # SQL; row_ordinal keys the per-row joins and the order, never an output.
-    records_filter: dict[str, str | list[str]] = (
+    records_filter: dict[str, PredicateValue] = (
         dict(source.where) if source.where else {}
     )
     grain_sql = build_records_row_ordinal_sql(
@@ -587,7 +587,7 @@ def _membership_query(
         source_table_name=membership.name,
         election=election,
     )
-    where_predicate: dict[str, str | list[str]] = (
+    where_predicate: dict[str, PredicateValue] = (
         dict(source.where) if source.where else {}
     )
     reader_sql = build_membership_relation_sql(

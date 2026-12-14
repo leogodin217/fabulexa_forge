@@ -17,7 +17,8 @@ to it (build_copy_ranked_row_state_events_sql) and the one-row repeat check
 that decides when a head needs it (build_record_id_repeat_sql).
 
 Layer-direction invariant: imports only the reader, fabulexa_forge.errors,
-sibling derivations residents, and stdlib. Never imports exporters.* or config.
+sibling derivations residents, and stdlib. Never imports exporters.*, nor
+config at runtime (its `PredicateValue` is TYPE_CHECKING only).
 """
 
 from __future__ import annotations
@@ -28,6 +29,7 @@ from typing import TYPE_CHECKING, Final
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
+    from fabulexa_forge.config.models import PredicateValue
     from fabulexa_forge.reader.sidecar import ColumnSpec, Sidecar
 
 from fabulexa_forge._sql import _sql_literal
@@ -302,7 +304,7 @@ def build_records_row_ordinal_sql(
     sidecar: "Sidecar",
     fork_path: str,
     kind: str,
-    records_filter: "Mapping[str, str | list[str]]",
+    records_filter: "Mapping[str, PredicateValue]",
 ) -> str:
     """Every records row of `kind`, carrying the fold spine's row ordinal.
 

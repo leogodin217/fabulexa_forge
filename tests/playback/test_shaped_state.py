@@ -16,7 +16,13 @@ from recipes._recipe_fixture import DAY, build_recipe_emit
 
 from fabulexa_forge.anchor import resolve_effective_anchor
 from fabulexa_forge.config.loader import load_export_config
-from fabulexa_forge.config.models import ExportConfig
+from fabulexa_forge.config.models import (
+    CorruptConfig,
+    ExportConfig,
+    SchemaDrift,
+    Target,
+)
+from fabulexa_forge.corrupters.engine import corrupt_emit
 from fabulexa_forge.derivations import open_truncated_tape, require_single_branch
 from fabulexa_forge.derivations.truncated_tape import (
     build_truncated_history_sql,
@@ -32,6 +38,7 @@ from fabulexa_forge.exporters.election import (
 )
 from fabulexa_forge.exporters.source.engine import build_source_query_specs
 from fabulexa_forge.exporters.source.plan import build_source_plan
+from fabulexa_forge.notices import COLUMN_ABSENT_FROM_CORRUPTED_BUNDLE
 from fabulexa_forge.playback.errors import PlaybackError
 from fabulexa_forge.playback.shaped import ShapedTable, open_shaped_playback
 from fabulexa_forge.reader.emit import Emit, open_emit
@@ -767,10 +774,9 @@ def test_truncated_emit_view_never_closes_the_callers_connection(
 # ---------------------------------------------------------------------------
 
 
-#: The spanning shape with `customer` elected by `record_index`, plus a table
-#: whose `where` value `wholesale` lies outside the declared domain: a plan
-#: notice on every plan build, beside the conflicting copy's
-#: `elected-key-duplicate` on every ask.
+#: The spanning shape plus a table whose `where` names `prop__segment`, which
+#: `_SEGMENT_DROP` removes from the marked bundle: a column-absent plan notice
+#: on every plan build.
 _NOTICING_SHAPE = ExportConfig.model_validate(
     {
         **_SPANNING_SHAPE,
@@ -781,32 +787,40 @@ _NOTICING_SHAPE = ExportConfig.model_validate(
                 {
                     "name": "segment_customers",
                     "kind": "customer",
-                    "where": {"prop__segment": ["retail", "wholesale"]},
+                    "where": {"prop__segment": ["retail"]},
                 },
             ],
         },
-        "keys": _CUSTOMER_INDEX,
     }
 )
 
-
-@pytest.mark.nonconformant_emit(
-    checks=frozenset({"C2", "C17"}),
-    reason="the conflicting-copy spanning emit: a repeated customer record_id",
+#: The corrupt run that marks the spanning emit and drops
+#: the column `_NOTICING_SHAPE`'s `where` names.
+_SEGMENT_DROP = SchemaDrift(
+    kind="schema_drift",
+    target=Target(table="records__customer"),
+    drop=["prop__segment"],
 )
+
+
 def test_state_re_emits_compile_notices_to_the_bound_sink(tmp_path: "Path") -> None:
     """Every ask re-emits its compile notices (the incremental drip rule):
-    over the conflicting-copy spanning emit under `_NOTICING_SHAPE`, whose
-    plan notices (the out-of-domain `where`) and elected-key check
-    (`elected-key-duplicate`) both fire on every ask, the second ask delivers
-    the first ask's notices again — non-empty, a plan notice among them.
+    over the spanning emit, marked by a corrupt run dropping `prop__segment`,
+    under `_NOTICING_SHAPE`, whose plan notice (the `where` naming the absent
+    column) fires on every ask, the second ask delivers the first ask's
+    notices again — non-empty, a plan notice among them.
     (The state-test emit's `slice-only-column-omitted` is an open-time
     notice only: the tape's sidecar view drops the slice_only column, so no
     state ask's plan sees it.) Mutant (killed): `state` delivering its plan
-    notices on the first ask only, the elected-key check still per ask."""
-    write_spanning(tmp_path, CONFLICTING_K01_ROW)
+    notices on the first ask only."""
+    clean = tmp_path / "clean"
+    clean.mkdir()
+    write_spanning(clean, None)
+    marked = tmp_path / "marked"
+    with open_emit(clean) as emit:
+        corrupt_emit(emit, CorruptConfig(seed=1, operations=[_SEGMENT_DROP]), marked)
     sink = RecordingNoticeSink()
-    with open_emit(tmp_path) as emit:
+    with open_emit(marked) as emit:
         head = _open_source(emit, _NOTICING_SHAPE, sink)
         before = len(sink.notices)
         head.state(50)
@@ -817,7 +831,7 @@ def test_state_re_emits_compile_notices_to_the_bound_sink(tmp_path: "Path") -> N
     first, second = received[before:after_first], received[after_first:after_second]
     assert first
     assert first == second
-    assert any(n.code != ELECTED_KEY_DUPLICATE_CODE for n in second)
+    assert [n.code for n in second] == [COLUMN_ABSENT_FROM_CORRUPTED_BUNDLE]
 
 
 # ---------------------------------------------------------------------------

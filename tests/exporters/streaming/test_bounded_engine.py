@@ -27,7 +27,7 @@ from typing import TYPE_CHECKING, Literal, cast
 import pytest
 import yaml
 from _support.conformant import assert_conformant
-from _support.notices import RecordingNoticeSink, discard_notice_sink
+from _support.notices import discard_notice_sink
 from _support.sidecar_builder import (
     Defect,
     OriginDecl,
@@ -45,9 +45,10 @@ from fabulexa_forge.derivations.row_state_events import (
     TIE_ORDINAL_COLUMN,
 )
 from fabulexa_forge.errors import (
+    PredicateValueOutsideDomain,
+    PredicateValueUncastable,
     StreamWhereColumnUnresolved,
     StreamWhereNotConstant,
-    StreamWhereValueUncastable,
 )
 from fabulexa_forge.exporters.streaming import engine
 from fabulexa_forge.exporters.streaming.engine import iter_stream_events
@@ -199,7 +200,7 @@ content: state-changes
 streams:
   - {name: sensors, kind: sensor, properties: [status], where: {prop__installed_at: soon}}
 """,
-        StreamWhereValueUncastable,
+        PredicateValueUncastable,
     ),
 }
 """Eager-pass `where` gates over the plant world: (config, the error raised)."""
@@ -502,16 +503,15 @@ def test_open_still_raises_where_gates_without_a_statement(
     assert counting.statements == []
 
 
-def test_open_still_fires_out_of_domain_notice_without_a_statement(
+def test_open_still_raises_out_of_domain_without_a_statement(
     plant_emit: Path,
 ) -> None:
-    """The out-of-domain `where` notice fires at open, with no statement run
+    """The out-of-domain `where` value raises at open, with no statement run
     (Claim 9)."""
-    sink = RecordingNoticeSink()
     with open_emit(plant_emit) as emit:
         counting = CountingEmit(emit)
-        _head(cast("Emit", counting), _config(_OUT_OF_DOMAIN), sink)
-    assert [n.code for n in sink.notices] == ["predicate-value-outside-domain"]
+        with pytest.raises(PredicateValueOutsideDomain):
+            _head(cast("Emit", counting), _config(_OUT_OF_DOMAIN))
     assert counting.statements == []
 
 

@@ -17,10 +17,9 @@ dropped with one `column_absent_notice` and the selection matches no row
 Layer-direction invariant: imports the reader's sidecar (TYPE_CHECKING
 only), config.models (`MembershipStream` at runtime for the shape
 `isinstance` dispatch; `KindStream` / `PredicateValue` TYPE_CHECKING only),
-`fabulexa_forge._sql` (`cast_predicate_element`), the mode-neutral
-`exporters.selection_spine` (`WhereEntry`, `build_selection_spine_sql`,
-`check_where_values_declared`, `is_where_key`, `where_gate_column`,
-`where_predicate_elements`, `matching_no_row_sql`), `errors`, and
+the mode-neutral `exporters.selection_spine` (`WhereEntry`,
+`build_selection_spine_sql`, `check_predicate_value`, `declared_domain`,
+`is_where_key`, `where_gate_column`, `matching_no_row_sql`), `errors`, and
 `notices` (`BundleTableSites`, `MATCHES_NO_ROW`; `NoticeSink`
 TYPE_CHECKING only). Never imports `exporters.source.*`.
 """
@@ -34,23 +33,21 @@ if TYPE_CHECKING:
 
     from fabulexa_forge.config.models import KindStream, PredicateValue
     from fabulexa_forge.notices import NoticeSink
-    from fabulexa_forge.reader.sidecar import Sidecar
+    from fabulexa_forge.reader.sidecar import Sidecar, TableSpec
 
-from fabulexa_forge._sql import cast_predicate_element
 from fabulexa_forge.config.models import MembershipStream
 from fabulexa_forge.errors import (
     StreamWhereColumnUnresolved,
     StreamWhereNotConstant,
-    StreamWhereValueUncastable,
 )
 from fabulexa_forge.exporters.selection_spine import (
     WhereEntry,
     build_selection_spine_sql,
-    check_where_values_declared,
+    check_predicate_value,
+    declared_domain,
     is_where_key,
     matching_no_row_sql,
     where_gate_column,
-    where_predicate_elements,
 )
 from fabulexa_forge.notices import MATCHES_NO_ROW, BundleTableSites
 
@@ -59,6 +56,7 @@ def _resolve_stream_where(
     sidecar: "Sidecar",
     where: "Mapping[str, PredicateValue]",
     subject_kind: str,
+    records_table: "TableSpec",
     col_types: "Mapping[str, str]",
     stream_name: str,
 ) -> tuple[WhereEntry, ...]:
@@ -66,7 +64,8 @@ def _resolve_stream_where(
     where-key rule (`is_where_key`, `where_gate_column`): each key is a base
     column name of the subject kind's records table, its gating column
     constant; this design's `stream '{name}'` messages and `StreamWhere*`
-    classes.
+    classes. Every value takes the shared check (`check_predicate_value`
+    over `declared_domain`), located `streams[<name>].where.<key>`.
 
     Args:
         sidecar: The open emit's sidecar.
@@ -74,6 +73,7 @@ def _resolve_stream_where(
             field is absent).
         subject_kind: The stream's subject kind — the declared kind for a
             kind stream, the owner kind for a membership stream.
+        records_table: The subject kind's records table entry.
         col_types: The subject kind's records table: column name ->
             sidecar-declared type.
         stream_name: The declaring stream's name, for messages.
@@ -86,11 +86,10 @@ def _resolve_stream_where(
             subject kind, or `is_where_key` refuses it.
         StreamWhereNotConstant: The key's gating column is tracked or
             slice_only.
-        StreamWhereValueUncastable: An element fails its column's
-            sidecar-declared cast.
+        PredicateValueUncastable, PredicateValueOutsideDomain,
+            PredicateSelectsNothing: A value fails `check_predicate_value`.
     """
     label = f"stream '{stream_name}'"
-    table_name = f"records__{subject_kind}"
 
     entries: list[WhereEntry] = []
     for key, value in where.items():
@@ -101,7 +100,7 @@ def _resolve_stream_where(
             )
         gate_column = where_gate_column(key)
         if gate_column is not None:
-            temporal_class = sidecar.temporal_class(table_name, gate_column)
+            temporal_class = sidecar.temporal_class(records_table.name, gate_column)
             if temporal_class != "constant":
                 raise StreamWhereNotConstant(
                     f"{label}: where key '{key}' is not creation-constant"
@@ -109,58 +108,22 @@ def _resolve_stream_where(
                 )
 
         sql_type = col_types[key]
-        elements = where_predicate_elements(value)
-        typed_values: list[object] = []
-        for element in elements:
-            try:
-                typed_values.append(cast_predicate_element(element, sql_type))
-            except ValueError as exc:
-                raise StreamWhereValueUncastable(
-                    f"{label}: where value '{element}' does not cast to"
-                    f" {sql_type} for '{key}'"
-                ) from exc
-
+        typed = check_predicate_value(
+            value,
+            declared_domain(sidecar, records_table, key),
+            sql_type,
+            f"streams[{stream_name}].where.{key}",
+        )
         entries.append(
             WhereEntry(
                 key=key,
                 source_column=key,
                 sql_type=sql_type,
                 value=value,
-                typed_values=tuple(typed_values),
+                typed=typed,
             )
         )
     return tuple(entries)
-
-
-def _where_outside_domain_message(
-    stream_name: str, key: str, element: str, wholly_outside: bool
-) -> str:
-    """Render one stream `where`-value-outside-domain notice's message.
-
-    The shared two-case wording with this design's stream nouns: a
-    wholly-outside entry states the declared-but-empty topic; a partly-outside
-    entry states only that this element contributes no events.
-
-    Args:
-        stream_name: The declaring stream's name.
-        key: The `where` key as written.
-        element: The element outside the declared domain.
-        wholly_outside: Whether no element of the entry's value is in the
-            declared domain.
-
-    Returns:
-        The notice message text.
-    """
-    label = f"stream '{stream_name}'"
-    if wholly_outside:
-        return (
-            f"{label}: where value '{element}' for '{key}' is outside the"
-            " declared domain; the topic will be empty"
-        )
-    return (
-        f"{label}: where value '{element}' for '{key}' is outside the"
-        " declared domain; it contributes no events"
-    )
 
 
 def resolve_stream_selection(
@@ -177,11 +140,9 @@ def resolve_stream_selection(
     `origin_number`, or `ref_kind__<p>` beside a constant any-kind `<p>`. The
     entry's `source_column` is the key itself. Each element is cast to the
     column's sidecar type at resolution time (`origin` and `ref_kind__<p>`
-    VARCHAR, `origin_number` BIGINT). An element outside the column's
-    declared domain (`declared_domain`: a type's origin ids, `("engine",)`
-    for an engine kind, `references_kinds`, `enum_domains`) draws one
-    `predicate-value-outside-domain` notice, keys in config order, elements in
-    declared order; never an error. On a bundle `corrupt` marked, a key the
+    VARCHAR, `origin_number` BIGINT) and checked against the column's
+    declared domain (`declared_domain`), keys in config order. On a bundle
+    `corrupt` marked, a key the
     subject kind's records table lacks draws one `column_absent_notice`
     (`MATCHES_NO_ROW`, site `stream '{name}' (where)`) first, the remaining
     keys resolve as above, and the selection matches no row; the marker is
@@ -191,8 +152,7 @@ def resolve_stream_selection(
         sidecar: The open emit's sidecar.
         fork_path: The sole branch's fork_path.
         stream: One declared stream.
-        notice_sink: Receiver for the absent-column and out-of-domain
-            notices.
+        notice_sink: Receiver for the absent-column notices.
 
     Returns:
         The spine's `SELECT "record_id" …`; a `record_id` SELECT that yields
@@ -210,8 +170,8 @@ def resolve_stream_selection(
         StreamWhereNotConstant: The gating column's class is tracked or
             slice_only. Message: "stream '{name}': where key '{key}' is not
             creation-constant ({class})".
-        StreamWhereValueUncastable: An element does not cast to the column's
-            sidecar type.
+        PredicateValueUncastable, PredicateValueOutsideDomain,
+            PredicateSelectsNothing: A value fails the shared value check.
     """
     if not stream.where:
         return None
@@ -219,8 +179,9 @@ def resolve_stream_selection(
         stream.membership.kind if isinstance(stream, MembershipStream) else stream.kind
     )
 
-    table_name = f"records__{subject_kind}"
-    col_types = {c.name: c.type for c in sidecar.columns(table_name)}
+    records_table = sidecar.table(f"records__{subject_kind}")
+    table_name = records_table.name
+    col_types = {c.name: c.type for c in records_table.columns}
     dropped = BundleTableSites(
         sidecar, notice_sink, f"stream '{stream.name}'", table_name, col_types
     ).drop(stream.where, "where", MATCHES_NO_ROW)
@@ -228,17 +189,9 @@ def resolve_stream_selection(
         sidecar,
         {key: value for key, value in stream.where.items() if key not in dropped},
         subject_kind,
+        records_table,
         col_types,
         stream.name,
-    )
-    check_where_values_declared(
-        sidecar,
-        entries,
-        subject_kind,
-        notice_sink,
-        lambda key, element, wholly: _where_outside_domain_message(
-            stream.name, key, element, wholly
-        ),
     )
     if dropped:
         return matching_no_row_sql(f'SELECT "record_id" FROM "{table_name}"')

@@ -26,7 +26,7 @@ from fabulexa_forge.config.models import (
     DebeziumSourceIdentity,
     StreamConfig,
 )
-from fabulexa_forge.errors import ExportError
+from fabulexa_forge.errors import ExportError, PredicateValueOutsideDomain
 from fabulexa_forge.exporters.streaming.debezium import rebased_epoch_ms
 from fabulexa_forge.exporters.streaming.driver import stream_export
 from fabulexa_forge.exporters.streaming.encoding import encode_pinned
@@ -100,9 +100,8 @@ def _membership_config() -> StreamConfig:
 
 def _enum_where_scenario(tmp_path: "Path") -> "Path":
     """One emit, kind 'item', prop__status carries an enum_domains entry
-    ('open', 'closed') so a `where` value outside the domain triggers the
-    eager pass's out-of-domain notice against its selection-resolution
-    spine read."""
+    ('open', 'closed') so a `where` value outside the domain is refused
+    by the eager pass's load-time domain check."""
     cols = [
         identity_column("fork_path", "VARCHAR"),
         identity_column("record_id", "VARCHAR"),
@@ -535,7 +534,7 @@ class TestResolveTimeGates:
             with pytest.raises(ExportError, match="records__ghost"):
                 resolve_stream_render(emit, config, "jsonl", None, discard_notice_sink)
 
-    def test_notices_emit_to_supplied_sink_self_vetting_no_head_open(
+    def test_out_of_domain_where_refused_at_resolve_self_vetting_no_head_open(
         self, tmp_path: "Path"
     ) -> None:
         emit_dir = _enum_where_scenario(tmp_path)
@@ -547,9 +546,12 @@ class TestResolveTimeGates:
         )
         sink = RecordingNoticeSink()
         with open_emit(emit_dir) as emit:
-            resolve_stream_render(emit, config, "jsonl", None, sink)
-        assert len(sink.notices) == 1
-        assert sink.notices[0].code == "predicate-value-outside-domain"
+            with pytest.raises(
+                PredicateValueOutsideDomain,
+                match=r"streams\[items\]\.where\.prop__status",
+            ):
+                resolve_stream_render(emit, config, "jsonl", None, sink)
+        assert sink.notices == []
 
 
 # ---------------------------------------------------------------------------

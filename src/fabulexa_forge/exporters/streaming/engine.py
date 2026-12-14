@@ -1531,8 +1531,8 @@ def resolve_streams(
     `ignore` entry contributes no update, and a `render` / `rename` entry is
     dropped, one `column_absent_notice` apiece through `notice_sink`); then
     every stream resolves its row selection
-    (`resolve_stream_selection`, the `StreamWhere*` gates, the per-element
-    out-of-domain notice through `notice_sink`) to its spine's SQL, reading
+    (`resolve_stream_selection`, the `StreamWhere*` gates, the shared value
+    check (`PredicateValue*` errors)) to its spine's SQL, reading
     no rows. Then resolves the election
     and runs the identity-projection gates over every published surface
     (`resolve_stream_identities`), the naming gates
@@ -1546,8 +1546,8 @@ def resolve_streams(
             render gate's input (`_check_stream_render_anchor`), and the
             session-zone pin's when one such entry is declared. The same
             anchor the resolved streams are later iterated under.
-        notice_sink: The caller-supplied sink the absent-column and
-            out-of-domain `where`-value notices flow through.
+        notice_sink: The caller-supplied sink the absent-column notices
+            flow through.
 
     Returns:
         The StreamResolution the pass resolves.
@@ -1557,7 +1557,8 @@ def resolve_streams(
             rule fails — message leading with the offending stream's name.
         TemporalClassUnavailableError: Propagated from the slice_only check.
         StreamWhereNotConstant, StreamWhereColumnUnresolved,
-            StreamWhereValueUncastable: A stream's `where` resolution fails.
+            PredicateValueUncastable, PredicateValueOutsideDomain,
+            PredicateSelectsNothing: A stream's `where` resolution fails.
         StreamChangeScopeUnresolvable: A stream's `only` / `ignore` entry
             names no prop__ column of the stream's kind.
         StreamPropertyNotAddressable: A kind-shaped stream's `properties`
@@ -2622,7 +2623,8 @@ def iter_stream_events(
         StreamKindLabelCollision: A label or a per-stream `kind_label`
             equals a different kind's rendered name.
         StreamWhereNotConstant, StreamWhereColumnUnresolved,
-            StreamWhereValueUncastable: A stream's `where` resolution fails.
+            PredicateValueUncastable, PredicateValueOutsideDomain,
+            PredicateSelectsNothing: A stream's `where` resolution fails.
         ElectedKeyDuplicate: An elected key the streams render is not a
             bijection on record_id, and the bundle is unmarked.
         RunDatabaseError: A pre-pass query fails.

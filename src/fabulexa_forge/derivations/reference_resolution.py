@@ -23,8 +23,9 @@ search that must find exactly one path.
 Layer-direction invariant: imports only the reader, the row-ordinal relation
 (derivations.row_state_events), the membership row key
 (derivations.membership_events), fabulexa_forge.errors, fabulexa_forge._sql,
-and stdlib. Never imports exporters.* or config; a hint's
-object entry is typed by shape (`HopHint`).
+and stdlib. Never imports exporters.*, nor config at runtime (its
+`PredicateValue` is TYPE_CHECKING only); a hint's object entry is typed by
+shape (`HopHint`).
 """
 
 from __future__ import annotations
@@ -36,6 +37,7 @@ from typing import TYPE_CHECKING, Mapping, Protocol
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
+    from fabulexa_forge.config.models import PredicateValue
     from fabulexa_forge.reader.sidecar import ColumnSpec, Sidecar, TableSpec
 
 from fabulexa_forge._sql import _sql_literal, render_predicate_condition
@@ -698,7 +700,7 @@ def build_membership_edge_sql(
     membership: "TableSpec",
     member_field: str,
     member_kind: str,
-    where_predicate: Mapping[str, str | list[str]],
+    where_predicate: Mapping[str, PredicateValue],
 ) -> str:
     """The membership-edge relation: one row per membership row key (owner, join_index).
 

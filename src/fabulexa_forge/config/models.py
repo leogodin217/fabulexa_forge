@@ -267,22 +267,44 @@ instants are `ts`'s separate contract) and no `date_parse` (design doc
 
 
 # ---------------------------------------------------------------------------
-# Predicate values (dimensional row predicates: scalar or non-empty list)
+# Predicate values: every predicate surface of every mode
 # ---------------------------------------------------------------------------
 
 
-def _reject_malformed_predicate(value: str | list[str]) -> str | list[str]:
+def _refuse_bare_null(value: object) -> object:
+    """Refuse a bare null (also a key written with no value) before typing.
+
+    Args:
+        value: The raw predicate value.
+
+    Returns:
+        The value unchanged.
+
+    Raises:
+        ValueError: the value is None.
+    """
+    if value is None:
+        raise ValueError(
+            "predicate value must not be a bare null; write `[null]` to select NULL"
+        )
+    return value
+
+
+def _reject_malformed_predicate(
+    value: str | list[str | None],
+) -> str | list[str | None]:
     """Reject the two malformed list shapes; say nothing about the scalar form.
 
     Args:
-        value: A parsed predicate value.
+        value: A parsed positive predicate value.
 
     Returns:
         The value unchanged.
 
     Raises:
         ValueError: the value is an empty list, or a list containing a repeated
-            element (the message names the repeated element).
+            element, two nulls included (the message names the repeated
+            element).
     """
     if isinstance(value, str):
         return value
@@ -291,8 +313,8 @@ def _reject_malformed_predicate(value: str | list[str]) -> str | list[str]:
             "predicate value must not be an empty list"
             " (an empty predicate selects nothing; omit the entry or the table)"
         )
-    seen: set[str] = set()
-    duplicates: list[str] = []
+    seen: set[str | None] = set()
+    duplicates: list[str | None] = []
     for element in value:
         if element in seen:
             duplicates.append(element)
@@ -308,18 +330,52 @@ _HISTORY_GRAINS = frozenset({"history_point", "history_interval"})
 """The grains whose row is a `history` row or interval; `where` keys only `value`."""
 
 
-PredicateValue: TypeAlias = Annotated[
-    str | list[str], AfterValidator(_reject_malformed_predicate)
+PositiveValue: TypeAlias = Annotated[
+    str | list[str | None],
+    BeforeValidator(_refuse_bare_null),
+    AfterValidator(_reject_malformed_predicate),
 ]
-"""One predicate's required value: a scalar (compiles to `=`) or a non-empty,
-duplicate-free list of alternatives (compiles to `IN`).
+"""A scalar (`=`), or a non-empty, duplicate-free list of scalars and at most
+one `null` (`IN`, with `OR IS NULL` when `null` is listed; `[null]` alone is
+`IS NULL`). A bare `null` is refused with "write `[null]` to select NULL"."""
 
-The well-formedness rule rides the type, not the models. Every field declared
+
+class NotIn(StrictBaseModel):
+    """The complement of a positive predicate value (doc § 1)."""
+
+    not_in: PositiveValue
+    """The positive value X whose rows are excluded: `{not_in: X}` selects
+    exactly the rows X does not, NULL rows included unless X lists `null`. X
+    is a scalar or a non-empty duplicate-free list of scalars and at most one
+    `null`; never a bare null, never another NotIn, never empty."""
+
+
+def _predicate_form(value: object) -> str:
+    """The `PredicateValue` union's discriminator: a mapping (or a parsed
+    `NotIn`) is the complement form, anything else the positive form, so a
+    malformed value is reported against the one form it was written in.
+
+    Args:
+        value: The raw or parsed predicate value.
+
+    Returns:
+        `"not_in"` or `"positive"`.
+    """
+    return "not_in" if isinstance(value, Mapping | NotIn) else "positive"
+
+
+PredicateValue: TypeAlias = Annotated[
+    Annotated[PositiveValue, Tag("positive")] | Annotated[NotIn, Tag("not_in")],
+    Discriminator(_predicate_form),
+]
+"""Every predicate's value on every surface. A bare null (also a key written
+with no value) is refused at the entry's path with "write `[null]` to select
+NULL"; an empty list, a repeated element (two nulls included), `{not_in: []}`
+and a nested not_in are refused at the entry's path.
+
+The well-formedness rule rides the type, not the models: every field declared
 `PredicateValue` carries it — including as the value type of a
-`dict[str, PredicateValue]`, where it applies per entry — so the three
-predicate-bearing models need no shared validator, the failure is reported at the
-offending field's path rather than at model level, and a future predicate field
-on any mode's config inherits the rule without wiring."""
+`dict[str, PredicateValue]`, where it applies per entry."""
 
 
 class PathHop(StrictBaseModel):

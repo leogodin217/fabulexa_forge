@@ -11,7 +11,8 @@ records row and closes each disagreeing row with a closing version (design doc
 § Mechanism 3, Reconciliation; Decision 23).
 
 Layer-direction invariant: imports only the reader, fabulexa_forge.errors,
-sibling derivations residents, and stdlib. Never imports exporters.* or config.
+sibling derivations residents, and stdlib. Never imports exporters.*, nor
+config at runtime (its `PredicateValue` is TYPE_CHECKING only).
 """
 
 from __future__ import annotations
@@ -21,6 +22,7 @@ from typing import TYPE_CHECKING, Mapping
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
+    from fabulexa_forge.config.models import PredicateValue
     from fabulexa_forge.reader.sidecar import Sidecar
 
 from fabulexa_forge.derivations.properties import (
@@ -192,7 +194,7 @@ def _build_record_versions_sql(
     kind: str,
     tracked_properties: frozenset[str],
     ordered_props: list[str],
-    records_filter: Mapping[str, str | list[str]],
+    records_filter: Mapping[str, PredicateValue],
 ) -> str:
     """The per-record versioned relation (build_versioned_intervals_sql, None).
 
@@ -314,7 +316,7 @@ def build_versioned_intervals_sql(
     fork_path: str,
     kind: str,
     tracked_properties: frozenset[str],
-    records_filter: Mapping[str, str | list[str]],
+    records_filter: Mapping[str, PredicateValue],
     *,
     reconcile_at: int | None,
 ) -> str:
