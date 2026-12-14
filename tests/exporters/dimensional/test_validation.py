@@ -1448,9 +1448,7 @@ def test_resolve_table_type2_derived_date_parse_untracked_source_passes() -> Non
     )  # must not raise
 
 
-def test_resolve_table_type2_derived_decimal_non_double_tracked_source_raises() -> (
-    None
-):
+def test_resolve_table_type2_derived_decimal_non_double_tracked_source_raises() -> None:
     """DecimalSourceIsDouble fires on a type2 derived: decimal column reading
     a non-DOUBLE tracked source, exactly as on the records grain."""
     sidecar = _scd2_derived_source_sidecar()
