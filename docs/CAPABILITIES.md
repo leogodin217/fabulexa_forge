@@ -785,9 +785,10 @@ it breaks. See [`architecture/corrupters.md`](architecture/corrupters.md).
   the grader's answer map. Real-emit check on nhs and security-logs (emit `4a284c048`,
   THP `madvise`): 0 missing over 133,693 declared defects of the every-operation and
   packed runs in every mode, every orphan key exact, byte-identical reruns, every
-  export under 1.37 GiB and the whole-tape tier-1 play under 3.26 GiB. Met except one
-  open finding: a chained `shift_sim_time` collide declares 211 `tick_collision`
-  defects on a tick holding one row. See
+  export under 1.37 GiB and the whole-tape tier-1 play under 3.26 GiB. A chained
+  `shift_sim_time` collide, which then declared 211 `tick_collision` defects on a tick
+  holding one row, is now skipped; the security-logs re-check finds 0 missing and no
+  one-row collision. See
   [`architecture/defect-visibility.md`](architecture/defect-visibility.md).
 - ✓ **Self-check** — every corrupt run validates its own output: a failing check no
   defect declares is a forge defect, and `corrupt` exits 1 without writing `defects.json`.

@@ -223,8 +223,9 @@ or column.
 | `shift_sim_time` `swap` (`reordered_event`) | values in swapped order | versions in swapped order | horizons | `u` values swapped | events swapped |
 | `distort_intervals` `overlap` / `gap` / `left_before_join` | junction interval columns; join/leave times | membership-grain interval | (scope) | join/leave at distorted times | membership events; the replay algebra breaks only for `left_before_join` (declared) |
 
-A chained `collide` can declare a `tick_collision` at a tick that holds one row; no
-mode can show such a defect (§ Evidence: the real-emit check).
+A chained `collide` (one whose predecessor tick the same operation emptied) is skipped,
+so every declared `tick_collision` names a tick holding two or more rows ([`corrupters.md`](corrupters.md)
+§ What freeze_series, drop_events, and shift_sim_time do).
 
 ### What `defects.json` promises a grader
 
@@ -337,13 +338,15 @@ its Claim 23). Every orphaned reference renders
 exactly its `orphan_key`, the clean exports carry no artifact, every export repeats
 byte-identically, and every peak is under 4 GiB (exports at most 1.37 GiB, nhs
 source; the whole-tape tier-1 play at most 3.26 GiB, clean security-logs). **The
-check is met except for one named finding**,
-`chained-shift-sim-time-collide-declares-tick-collision-on-a-tick-holding-one-row`:
-211 declared `tick_collision` defects (21 nhs every-operation, 96 security-logs
-every-operation, 94 security-logs packed) name a tick that holds one row, because a
-collide resolves against the starting timeline with no chained rule, so no mode can
-show them ([`corrupters.md`](corrupters.md) § What freeze_series, drop_events, and
-shift_sim_time do). The check is not met while that finding stands.
+check was met then except for 211 `tick_collision` defects (21 nhs every-operation,
+96 security-logs every-operation, 94 security-logs packed) that named a tick holding one
+row: a chained collide, which forge now skips ([`corrupters.md`](corrupters.md) § What
+freeze_series, drop_events, and shift_sim_time do). **Re-check on security-logs**
+(forge `8530a13`, the same emit, THP `always [madvise] never`): every-operation 65,744
+declared defects and packed 53,025, each × 6 modes, 0 missing and 0 mis-declared; of the
+8,363 and 8,815 declared `tick_collision` defects, none names a tick holding fewer than
+two rows (the kit's `one_row_collisions.py`). The check is met on security-logs; nhs was
+not re-run.
 
 ## Rationale
 
