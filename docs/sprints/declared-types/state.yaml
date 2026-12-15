@@ -2,7 +2,7 @@ sprint: declared-types
 parent_branch: declared-types-work
 baseline_sha: 4e0b5821e76f3c107cdb838c4101c2be02098597
 started: 2026-12-15
-current_phase: 6
+current_phase: 7
 estimate_minutes: 355   # phases 40+40+40+45+50, F1 40 (control's ruling), cleanup 50, sprint end 50
 capabilities:
   - reader: [structural type-name check, the one cast function, query_typed and typed carriage]
@@ -13,6 +13,9 @@ capabilities:
   - corrupters: [the working set keeps every declared type]
   - compare: [the types a DuckDB export now keeps]
 gates:
+  # OWNER RULING 2026-12-15, from phase 7 on: the gate is
+  #   PYTEST_ADDOPTS=--maxfail=3 ~/.claude/handoffs/control2/gate make check
+  # in place of the commands below (spec.md § Owner rulings). Phases 1-6 ran these:
   # One union gate for every phase (S1 sprint 2's set plus the corrupters, compare, every CLI suite
   # and tests/qa), about 7 min, shuffled (NEVER -p no:randomly, not even for a mutant run), through
   # the shared gate. READ EVERY GATE BEFORE ANY COMMIT: pytest's own exit code and summary line.
@@ -141,10 +144,11 @@ phases:
           - "tests/reader/test_query_arrow.py"
           - "tests/exporters/streaming/_engine_spies.py"
   6:
-    status: pending
+    status: complete
     name: "one rounding for an elected decimal (F1)"
     demo: "docs/sprints/declared-types/demos/phase_6_decimal_rounding.py"
   7:
     status: pending
+    gate: "PYTEST_ADDOPTS=--maxfail=3 ~/.claude/handoffs/control2/gate make check"
     name: "Cleanup"
     demo: "docs/sprints/declared-types/demos/phase_7_cleanup.py"

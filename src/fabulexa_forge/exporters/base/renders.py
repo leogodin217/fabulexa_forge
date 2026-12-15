@@ -12,9 +12,9 @@ already handles that case); `presentation_id` and `prop__<p>` columns CAST
 back from the state-at codec VARCHAR to their sidecar-declared type — a tracked
 `prop__<p>` at a horizon is `history` text, read by `read_history_value`, so a
 text the type cannot hold is NULL there — except a
-`prop__<p>` column named in `spec.render`, which reads its elected typed
-rendering (§ `_render_elected_column` — `date_parse` / `instant` / `decimal`
-/ `json_precision`) instead; `record_id` / `active` pass through verbatim
+`prop__<p>` column named in `spec.render`, which is that typed value in its
+elected rendering (§ `_render_elected_column` — `date_parse` / `instant` /
+`decimal` / `json_precision`); `record_id` / `active` pass through verbatim
 (the state-at derivation's own native columns). `origin` / `origin_number`
 read the origin relation — the distinct `(record_id, origin,
 origin_number)` of the kind's records rows on the branch — LEFT JOINed on
@@ -42,8 +42,9 @@ render module (`build_edge_render`, `EdgeRender`, `UnrenderableSite`) and
 history notice module (`UncastableSite`, `unreadable_at_condition`),
 fabulexa_forge.anchor (`render_anchor_temporal_expr` — every
 lifecycle instant renders through it, in the spec's resolved `render`
-election), fabulexa_forge._sql (`cast_to_declared_type`; `render_date_parse_expr` /
-`render_decimal_expr` / `render_json_precision_expr` — the three typed-
+election), fabulexa_forge._sql (`cast_to_declared_type` / `is_varchar_type`;
+`render_date_parse_expr` / `render_decimal_expr` /
+`render_json_precision_expr` — the three typed-
 election authorities `_render_elected_column` dispatches to, the one
 dispatch every render composes), config.models (the `RenderElection` typed-
 election classes — `DateParseElection` / `InstantElection` /
@@ -67,6 +68,7 @@ if TYPE_CHECKING:
 
 from fabulexa_forge._sql import (
     cast_to_declared_type,
+    is_varchar_type,
     records_render_order_by_sql,
     render_date_parse_expr,
     render_decimal_expr,
@@ -530,6 +532,31 @@ def build_base_uncastable_sites(
     return tuple(sites)
 
 
+def _elected_source_sql(qualified: str, sql_type: str, *, is_history: bool) -> str:
+    """The typed value an election renders, from the state-at codec VARCHAR.
+
+    The same input every other mode hands the election: a DOUBLE and the text
+    it is written as can round to different DECIMALs.
+
+    Args:
+        qualified: The fully table-qualified state-at column SQL.
+        sql_type: The column's declared sidecar type.
+        is_history: Whether the value is reconstructed `history` text
+            (§ `_history_identities`), NULL where the type cannot hold it.
+
+    Returns:
+        A SQL expression of `sql_type`; `qualified` itself under VARCHAR.
+
+    Raises:
+        SidecarStructureError: `sql_type` is not a type name.
+    """
+    if is_history:
+        return read_history_value(qualified, sql_type).expr
+    if is_varchar_type(sql_type):
+        return qualified
+    return cast_to_declared_type(qualified, sql_type, try_cast=False)
+
+
 def _render_elected_column(
     qualified_source: str,
     out: str,
@@ -543,8 +570,8 @@ def _render_elected_column(
     shorthand form (a `prop__<p>` payload column).
 
     Args:
-        qualified_source: The fully table-qualified source column SQL (the
-            state-at codec-VARCHAR after-image).
+        qualified_source: The column's typed value SQL
+            (§ `_elected_source_sql`).
         out: The resolved output column name.
         src: The source identity, for guard attribution (`column_label`).
         value: The elected typed election (never the bare shorthand form).
@@ -602,10 +629,9 @@ def build_base_render_sql(
     back from the state-at codec VARCHAR to their sidecar types, a tracked
     `prop__<p>` at a horizon through `read_history_value` (NULL where the type
     cannot hold the `history` text), except a `prop__<p>` column named in
-    `spec.render`, which reads its elected typed rendering of the codec text
-    (of NULL where that text is unreadable)
+    `spec.render`, which is that typed value in its elected rendering
     (§ `_render_elected_column` — `date_parse` / `instant` / `decimal` /
-    `json_precision`) instead, and a `prop__<p>` reference column, which
+    `json_precision`), and a `prop__<p>` reference column, which
     renders, per row, the elected surface of the declared target the row
     names, typed by the rendered-type rule (§ `_reference_render` — takes
     priority over a `render` entry, mirroring source's precedent).
@@ -691,17 +717,14 @@ def build_base_render_sql(
             if render.value is not None:
                 select_parts.append(f'{render.value.expr} AS "{out}"')
         elif identity in render_map:
-            # The election reads the codec text, not the typed value: DECIMAL
-            # rounds differently from text and from DOUBLE.
-            text = qualified
-            if identity in history_identities:
-                unreadable = read_history_value(
-                    qualified, col_types[identity]
-                ).unreadable
-                text = f"CASE WHEN NOT {unreadable} THEN {qualified} END"
+            source = _elected_source_sql(
+                qualified,
+                col_types[identity],
+                is_history=identity in history_identities,
+            )
             select_parts.append(
                 _render_elected_column(
-                    text,
+                    source,
                     out,
                     identity,
                     render_map[identity],

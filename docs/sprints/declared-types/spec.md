@@ -813,6 +813,14 @@ Traps found at planning:
     that silently loses types stays, with no caller in `src/`); delete it. Chosen: the second. The migration
     is one uniform rewrite over test code.
 
+13. **An elected decimal rounds the number, in every mode (F1; replaces decision 4 for `decimal`).** Base rounded the value's text
+    (32.535 is 32.54), source, dimensional and streams the `DOUBLE` (32.53). Options: round the text everywhere (the answer taught in
+    school, but it moves published source, dimensional and stream exports, and a student who casts the unrounded column gets another
+    number); round the `DOUBLE` everywhere; leave it (base and source disagree on one clean value). Chosen: the `DOUBLE`. A student
+    comparing base and source sees one number, and `CAST(price AS DECIMAL(10,2))` over the unrounded export gives it too. It follows the
+    sprint's one rule: a `history` text is read once as its declared type, and everything else works on that value. Base cast the cell to
+    text at the tape's end as well, so both paths changed. No other election differed. *Would change:* a decision to round decimal text
+    in every mode.
 14. **A history grain's `elapsed` bound over `value` is a read site and a notice site.** Found in Phase 2: the bound was cast
     strictly from `history.value`, so an unreadable value crashed the fact. It is read through `read_history_value` in the
     property's **declared** type, then cast to BIGINT as every other bound is: over a `VARCHAR` property a text that is no number
@@ -837,6 +845,16 @@ Traps found at planning:
     values from DuckDB as main did (a silent change of value, and `infinity` became 9999-12-31); refuse them (an ability lost); carry
     every nanosecond type as text (the seam would lose a type Arrow does hold). Chosen: `cell_value` hands back the Arrow scalar when
     no Python value equals it, and it is written back exactly.
+
+## Owner rulings (2026-12-15, received during Phase 6; from Phase 7 on they replace what this spec says elsewhere)
+
+1. The phase gate is `~/.claude/handoffs/control2/gate make check` with `PYTEST_ADDOPTS=--maxfail=3` (lint, mypy, the whole suite),
+   in place of the union gate and the hygiene set. After a fix the failed tests run first (`uv run pytest --lf -q`), then `make check` once.
+2. A run killed for memory (exit 137), or one that dies with no failing test, is re-run once; it is no failure and starts no fix cycle.
+3. Mutants only where the reviewer suspects a weak test. F3's planned mutant stays.
+4. Reviews still read every file of the diff.
+5. Sprint end: one whole-diff review, then READY FOR CI. **Dropped:** the 22-world compare (Claim 13 moves to the nightly) and the
+   sprint-end demo runs. **Kept:** security-logs' packaged `corrupt` on the real emit, both trees, under `gate --exclusive`.
 
 ## What Doesn't Change
 
@@ -904,4 +922,7 @@ Traps found at planning:
 - `corrupt` keeps every declared type; `null_cells` and `sentinel` work on a `UUID` column; `retype_to:
   HUGEINT` is written as `HUGEINT`.
 - `compare` accepts `UUID`, `JSON`, `ENUM`, `BIT` and `TIME WITH TIME ZONE` columns, compared as text.
+- A base export's `decimal` election rounds the number as every other mode does: 32.535 under `[10, 2]` is 32.53, where it was 32.54.
+- A `UNION` column with a member type Arrow loses is refused by name; a `UHUGEINT` or `VARINT` column's CSV holds its digits.
+- A `corrupt` sentinel is written exactly: an integer past 64 bits, nanoseconds, `infinity`.
 - No published world's output, manifest or notice moves.

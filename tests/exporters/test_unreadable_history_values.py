@@ -493,14 +493,14 @@ def test_readable_value_over_the_elected_decimal_still_fails(
     assert "value 123456789.5 does not fit DECIMAL(10,2)" in capsys.readouterr().err
 
 
-def test_base_decimal_at_a_horizon_rounds_the_text(tmp_path: Path) -> None:
-    """Base's `decimal` reads the `history` text: 32.535 is 32.54, where the
-    DOUBLE nearest it would round to 32.53."""
+def test_base_decimal_at_a_horizon_rounds_the_double(tmp_path: Path) -> None:
+    """Base's `decimal` reads the `history` text as its DOUBLE: 32.535 is
+    32.53, where the text itself would round to 32.54."""
     bundle = write_bundle(tmp_path, {("g3", "price", CHANGED_AT): "32.535"})
 
     values = BASE.delivered(bundle, "price", tmp_path / "out", elected=True)
 
-    assert values == {"g0": ["1.75"], "g1": ["2.75"], "g2": ["3.75"], "g3": ["32.54"]}
+    assert values == {"g0": ["1.75"], "g1": ["2.75"], "g2": ["3.75"], "g3": ["32.53"]}
 
 
 # ---------------------------------------------------------------------------

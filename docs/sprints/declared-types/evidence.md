@@ -71,11 +71,30 @@ so far) because the review's findings changed the code. Review: 2 rounds (1 fix 
 | 5, 6 through `corrupt` | six types, a type-2 table and a stream | (Phase 2's mutants) |
 | `typed_relation` | `tests/reader/test_carriage.py`: types, gone after the block and after an exception, bad names | view, rows or name left -> `relations == []`; raw registration -> types |
 
+## Phase 6: one rounding for an elected decimal (F1)
+
+Gate: union 10,744 passed, 7m28s, shuffled; hygiene pair and the splice scan 27 passed. Review: approved in round 1. Built in 18 min, inside the
+box. No golden moved. Decision 13.
+
+| Claim | Deciding tests (`tests/exporters/test_decimal_agreement.py`) | Mutants -> assertion |
+|---|---|---|
+| one number in base, source, dimensional and a stream, at a horizon and at the tape's end; it is the cast of the unrounded column | `test_elected_decimal_is_one_number_in_every_mode`, `test_elected_decimal_is_the_cast_of_the_unrounded_column` | the election reads the text -> `'32.54' != '32.53'` |
+| an unreadable value is NULL in base | `test_unreadable_price_is_null_at_a_horizon` | a strict cast -> exit `1 != 0` |
+| base's `date_parse` error names its column on both paths | `test_base_date_parse_names_its_column` | `VARCHAR` wrapped in a cast -> a garbled name |
+
+Phase 2's row above states base's 32.54; this phase replaced it with 32.53 (`test_base_decimal_at_a_horizon_rounds_the_double`).
+
+## Sprint end
+
+Owner rulings of 2026-12-15 (spec.md § Owner rulings) changed the sprint-end checks. **Claim 13 (the 22 published exports are
+byte-identical, every peak under 4 GiB) was NOT checked in this sprint**: its compare moved to the nightly run. The predictions stand for it:
+no published row, manifest or notice moves, phase 6's base rounding included (no published config elects a decimal in base).
+
 ## Findings
 
 | Finding | Size | Decision |
 |---|---|---|
-| F1 base rounds an elected decimal differently | medium | Phase 6 (control) |
+| F1 base rounds an elected decimal differently | medium | fixed in Phase 6 (decision 13) |
 | F2 `is_recognized_sql_type`'s docstring | small | fixed in Phase 1 (the source step rewrote it) |
 | F3 a history grain's `where` compares text | medium | Phase 7 (control: compare the typed value) |
 | F4 a `value_map` output holding a quote breaks the SQL (`dimensional/columns.py:282`, pre-existing) | small | Phase 7 |
@@ -96,6 +115,8 @@ so far) because the review's findings changed the code. Review: 2 rounds (1 fix 
 | F19 a `TIMESTAMPTZ` before about 1900 nested beside a lost type can shift by seconds | small | recorded, will not fix (decision 15) |
 | F20 `TIMESTAMP_NS` sentinel and donor values crashed `corrupt` (caused by Phase 5) | small | fixed in Phase 5 (decision 16) |
 | F21 `cell_value` costs about 2 s more per million temporal cells a `resample` pool reads (0.3 s for other types) | small | Phase 7 if a fast path stays simple, else recorded |
+| F22 base's `date_parse` error garbled its column name at a horizon (Phase 2's CASE wrapper) | small | fixed in Phase 6 |
+| F23 `date_parse_expr` takes the column name for its error by splitting the source SQL on dots, so a wrapped expression garbles it (`_sql.py`, pre-existing) | small | Phase 7 |
 
 **F15.** `tests/corrupters/test_scale.py::test_operation_peak_does_not_scale_with_population[insert_rows]` failed one phase 3 gate:
 3,779 KiB at 200,000 rows against 23 KiB at 20,000 (bound 1.5). Not this sprint's: no corrupter file changes in the phase, and

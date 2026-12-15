@@ -12,7 +12,7 @@ value, and one unreadable lifecycle run:
    fact.
 3. Elections: in the log and in a stream `decimal` and `instant` show the text;
    in base at a horizon they show NULL, and a readable 32.535 still rounds to
-   32.54 there.
+   32.53 there.
 4. The interval whose run cannot be read is no journey row; the record's other
    interval is. An `elapsed` over an unreadable history value is NULL.
 5. Source, base and dimensional drips drain to their one-shot exports.
@@ -355,7 +355,7 @@ def election_step(work: Path, bundle: Path) -> bool:
         ("g0", "1.75", True),
         ("g1", None, False),
         ("g2", "3.75", False),
-        ("g3", "32.54", False),
+        ("g3", "32.53", False),
     ]
     return ok & _check(rows == wanted, f"base at a horizon: {rows}")
 
