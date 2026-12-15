@@ -491,7 +491,7 @@ evaluated for every draft, over the four worlds with a packaged `corrupt.yaml`, 
    condition and to the load check. Consequences: `'05'` selects a `BIGINT` property's `5`; a stored text the type cannot hold reads NULL, so `[null]` selects it, a
    positive value never does and `{not_in: [x]}` does; an element the type cannot hold is refused at load even where an earlier operation wrote that text (it
    would be refused in an export too), and is reached by `[null]`. A written value the type can hold is still selectable outside its domain (Claim 22).
-   *Checked before building:* no packaged `corrupt.yaml` (6 `where`) and no recipe (14) names `value`, so no selection moves.
+   *Checked before building:* no packaged `corrupt.yaml` (5 `where`) and no recipe (15) names `value`, so no selection moves.
 3. **`kind` is judged before `property`.** The doc refuses the first failing entry in config order, and `property`'s domain depends on `kind`. A misspelt `kind` would
    empty that domain and blame a good `property`. So when the `kind` entry selects no kind, `property` is checked against every kind's
    properties and the refusal names `kind`. *Lost:* reordering the author's entries.

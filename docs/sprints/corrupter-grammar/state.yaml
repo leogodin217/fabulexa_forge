@@ -2,7 +2,7 @@ sprint: corrupter-grammar
 parent_branch: corrupter-grammar-work
 baseline_sha: e07749459be767813cae2be1f7832e6b8fd0df1f
 started: 2026-12-15
-current_phase: 1
+current_phase: 2
 tier: standard
 # Before Phase 1: spec § Step 0 (merge main if it moved).
 estimate_minutes: 340   # merge 10, phases 60+80+80+70 (25 configs, 45 cleanup), sprint end 40
@@ -19,7 +19,7 @@ gates:
     - "PYTEST_ADDOPTS=--maxfail=3 ~/.claude/handoffs/control2/gate make check"
 phases:
   1:
-    status: pending
+    status: complete
     name: "a bundle with no row, and the broken queue column"
     demo: "docs/sprints/corrupter-grammar/demos/phase_1_empty_bundle.py"
   2:

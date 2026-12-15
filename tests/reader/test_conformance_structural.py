@@ -1167,9 +1167,55 @@ _ROOT_INTEGER = _local(
 )
 
 
+def _set_row_counts(
+    sidecar: dict[str, object], *, rows: Mapping[str, int]
+) -> dict[str, object]:
+    """Set every table entry's `rows`: its count in `rows`, else 0."""
+    tables = sidecar["tables"]
+    assert isinstance(tables, list)
+    for table in tables:
+        table["rows"] = rows.get(table["name"], 0)
+    return sidecar
+
+
+def _empty_tables(
+    conn: duckdb.DuckDBPyConnection, *, kept_fork_path: str | None
+) -> None:
+    """Delete every row of every table; with `kept_fork_path`, all but ward
+    b02's one `capacity__units` history row, moved onto that fork_path."""
+    for (table,) in conn.execute("SHOW TABLES").fetchall():
+        if table == "history" and kept_fork_path is not None:
+            conn.execute(
+                "DELETE FROM history WHERE NOT "
+                "(record_id = 'b02' AND property = 'capacity__units')"
+            )
+            conn.execute("UPDATE history SET fork_path = ?", [kept_fork_path])
+        else:
+            conn.execute(f'DELETE FROM "{table}"')
+
+
+_NO_ROW = _local(
+    Defect(
+        name="c8_no_row",
+        sidecar=partial(_set_row_counts, rows={}),
+        database=partial(_empty_tables, kept_fork_path=None),
+    ),
+    "an emit with no row in any table conforms",
+)
+_ONE_FOREIGN_ROW = _local(
+    Defect(
+        name="c8_one_foreign_row",
+        sidecar=partial(_set_row_counts, rows={"history": 1}),
+        database=partial(_empty_tables, kept_fork_path="elsewhere"),
+    ),
+    "the emit's only row is on a fork_path the sidecar does not declare",
+    "C8",
+)
+
+
 class TestC8:
-    """C8: exactly one branch; each branch's start is consistent; the data's
-    fork_paths equal that branch's."""
+    """C8: exactly one branch; each branch's start is consistent; every
+    fork_path in the data is that branch's."""
 
     def test_passes_on_spanning(self, base_fixtures: dict[str, Path]) -> None:
         """C8 passes on the spanning fixture (single trunk branch)."""
@@ -1182,6 +1228,21 @@ class TestC8:
         _assert_variant(
             base_fixtures[name], _by_name(name), "C8", ("'elsewhere'", "not in sidecar")
         )
+
+    def test_no_row_in_any_table_passes(self, tmp_path: Path) -> None:
+        """An emit whose every table is empty passes every check: the branch
+        needs no row."""
+        assert _failed_checks(_write_variant(tmp_path, _NO_ROW)) == frozenset()
+
+    def test_only_row_on_undeclared_fork_path_fails(self, tmp_path: Path) -> None:
+        """One row on an undeclared fork_path in an otherwise empty emit fails
+        C8 with that fork_path's message alone: the declared branch's having
+        no row adds none."""
+        emit_dir = _write_variant(tmp_path, _ONE_FOREIGN_ROW)
+        _assert_variant(
+            emit_dir, _ONE_FOREIGN_ROW, "C8", ("'elsewhere'", "not in sidecar")
+        )
+        assert len(_check(emit_dir, "C8").messages) == 1
 
     def test_two_branches_fails(self, tmp_path: Path) -> None:
         """An emit whose branches has two entries fails C8."""
