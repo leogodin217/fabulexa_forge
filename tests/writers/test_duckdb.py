@@ -28,7 +28,7 @@ def test_write_duckdb_materializes_rows(tmp_path: Path) -> None:
 
     with open_emit(emit_dir) as emit:
         sql = 'SELECT fork_path, record_id FROM "records__entity" ORDER BY record_id'
-        result = write_duckdb(emit, {"dim_entity": sql}, out_path, {})
+        result = write_duckdb(emit, {"dim_entity": (sql,)}, out_path, {})
 
     assert result["dim_entity"].row_count == 2
     out_conn = duckdb.connect(str(out_path), read_only=True)
@@ -47,7 +47,9 @@ def test_write_duckdb_returns_row_counts(tmp_path: Path) -> None:
     with open_emit(emit_dir) as emit:
         sql_entity = 'SELECT record_id FROM "records__entity" ORDER BY record_id'
         sql_history = 'SELECT record_id FROM "history" ORDER BY record_id'
-        result = write_duckdb(emit, {"t1": sql_entity, "t2": sql_history}, out_path, {})
+        result = write_duckdb(
+            emit, {"t1": (sql_entity,), "t2": (sql_history,)}, out_path, {}
+        )
 
     assert result["t1"].row_count == 2
     # 7 = the fixture's five creation seeds for j001 (state, run, capacity units,
@@ -62,7 +64,7 @@ def test_write_duckdb_empty_grain_yields_empty_typed_table(tmp_path: Path) -> No
 
     with open_emit(emit_dir) as emit:
         sql = 'SELECT record_id FROM "records__entity" WHERE 1=0'
-        result = write_duckdb(emit, {"empty_table": sql}, out_path, {})
+        result = write_duckdb(emit, {"empty_table": (sql,)}, out_path, {})
 
     assert result["empty_table"].row_count == 0
     out_conn = duckdb.connect(str(out_path), read_only=True)
@@ -81,7 +83,7 @@ def test_write_duckdb_null_pad_column_typed(tmp_path: Path) -> None:
 
     with open_emit(emit_dir) as emit:
         sql = 'SELECT record_id, CAST(NULL AS VARCHAR) AS null_col FROM "records__entity" ORDER BY record_id'
-        result = write_duckdb(emit, {"null_test": sql}, out_path, {})
+        result = write_duckdb(emit, {"null_test": (sql,)}, out_path, {})
 
     assert result["null_test"].row_count == 2
     out_conn = duckdb.connect(str(out_path), read_only=True)
@@ -101,7 +103,7 @@ def test_write_duckdb_input_emit_untouched(tmp_path: Path) -> None:
 
     with open_emit(emit_dir) as emit:
         sql = 'SELECT record_id FROM "records__entity" ORDER BY record_id'
-        write_duckdb(emit, {"t": sql}, out_path, {})
+        write_duckdb(emit, {"t": (sql,)}, out_path, {})
         # emit is still usable and read-only
         rows = emit.query(
             'SELECT record_id FROM "records__entity" ORDER BY record_id', ()
@@ -118,7 +120,7 @@ def test_write_duckdb_failure_raises_export_runtime_error(tmp_path: Path) -> Non
     with open_emit(emit_dir) as emit:
         sql = 'SELECT record_id FROM "records__entity"'
         with pytest.raises(ExportRuntimeError):
-            write_duckdb(emit, {"t": sql}, bad_path, {})
+            write_duckdb(emit, {"t": (sql,)}, bad_path, {})
 
 
 def test_write_duckdb_query_failure_raises_export_runtime_error(
@@ -132,7 +134,7 @@ def test_write_duckdb_query_failure_raises_export_runtime_error(
     with open_emit(emit_dir) as emit:
         sql = 'SELECT nonexistent_column FROM "records__entity"'
         with pytest.raises(ExportRuntimeError, match="failed to write table 't'"):
-            write_duckdb(emit, {"t": sql}, out_path, {})
+            write_duckdb(emit, {"t": (sql,)}, out_path, {})
 
 
 def test_write_duckdb_quotes_embedded_quote_in_table_name(tmp_path: Path) -> None:
@@ -144,7 +146,7 @@ def test_write_duckdb_quotes_embedded_quote_in_table_name(tmp_path: Path) -> Non
 
     with open_emit(emit_dir) as emit:
         sql = 'SELECT record_id FROM "records__entity" ORDER BY record_id'
-        result = write_duckdb(emit, {evil_name: sql}, out_path, {})
+        result = write_duckdb(emit, {evil_name: (sql,)}, out_path, {})
 
     assert result[evil_name].row_count == 2
     out_conn = duckdb.connect(str(out_path), read_only=True)
@@ -173,7 +175,7 @@ def test_write_duckdb_keyed_table_declares_constraints(tmp_path: Path) -> None:
                 primary_key=("record_id",), unique=(("record_index",),)
             )
         }
-        result = write_duckdb(emit, {"dim_entity": sql}, out_path, keys)
+        result = write_duckdb(emit, {"dim_entity": (sql,)}, out_path, keys)
 
     assert result["dim_entity"].row_count == 2
     types = constraint_types(out_path, "dim_entity")
@@ -193,7 +195,7 @@ def test_write_duckdb_empty_keyed_table(tmp_path: Path) -> None:
                 primary_key=("record_id",), unique=(("record_index",),)
             )
         }
-        result = write_duckdb(emit, {"dim_entity": sql}, out_path, keys)
+        result = write_duckdb(emit, {"dim_entity": (sql,)}, out_path, keys)
 
     assert result["dim_entity"].row_count == 0
     types = constraint_types(out_path, "dim_entity")
@@ -213,7 +215,7 @@ def test_write_duckdb_multi_column_unique_constraint(tmp_path: Path) -> None:
                 primary_key=("record_id",), unique=(("fork_path", "record_id"),)
             )
         }
-        result = write_duckdb(emit, {"dim_entity": sql}, out_path, keys)
+        result = write_duckdb(emit, {"dim_entity": (sql,)}, out_path, keys)
 
     assert result["dim_entity"].row_count == 2
     out_conn = duckdb.connect(str(out_path), read_only=True)
@@ -243,7 +245,7 @@ def test_write_duckdb_unique_allows_nulls(tmp_path: Path) -> None:
         keys = {
             "dim_entity": TableKeys(primary_key=("record_id",), unique=(("sub_type",),))
         }
-        result = write_duckdb(emit, {"dim_entity": sql}, out_path, keys)
+        result = write_duckdb(emit, {"dim_entity": (sql,)}, out_path, keys)
 
     assert result["dim_entity"].row_count == 2
 
@@ -262,7 +264,7 @@ def test_write_duckdb_duplicate_unique_value_raises(tmp_path: Path) -> None:
         with pytest.raises(
             ExportRuntimeError, match="failed to write table 'dim_entity'"
         ):
-            write_duckdb(emit, {"dim_entity": sql}, out_path, keys)
+            write_duckdb(emit, {"dim_entity": (sql,)}, out_path, keys)
 
 
 def test_write_duckdb_keys_unknown_table_raises_value_error(tmp_path: Path) -> None:
@@ -274,4 +276,26 @@ def test_write_duckdb_keys_unknown_table_raises_value_error(tmp_path: Path) -> N
         sql = 'SELECT record_id FROM "records__entity"'
         keys = {"not_a_query": TableKeys(primary_key=("record_id",), unique=())}
         with pytest.raises(ValueError, match="not_a_query"):
-            write_duckdb(emit, {"dim_entity": sql}, out_path, keys)
+            write_duckdb(emit, {"dim_entity": (sql,)}, out_path, keys)
+
+
+def test_write_duckdb_appends_each_later_part(tmp_path: Path) -> None:
+    """A multi-part table is created (keyed) from its first part and each
+    later part appended in order; the row count is the parts' sum."""
+    emit_dir = build_test_emit(tmp_path)
+    out_path = tmp_path / "out.duckdb"
+    select = 'SELECT record_id FROM "records__entity" WHERE record_id = '
+    keys = {"t": TableKeys(primary_key=("record_id",), unique=())}
+
+    with open_emit(emit_dir) as emit:
+        result = write_duckdb(
+            emit, {"t": (f"{select}'e002'", f"{select}'e001'")}, out_path, keys
+        )
+
+    assert result["t"].row_count == 2
+    assert "PRIMARY KEY" in constraint_types(out_path, "t")
+    with duckdb.connect(str(out_path), read_only=True) as conn:
+        assert conn.execute('SELECT record_id FROM "t"').fetchall() == [
+            ("e002",),
+            ("e001",),
+        ]

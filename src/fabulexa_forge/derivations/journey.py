@@ -5,8 +5,10 @@ pair of one lifecycle with run >= 1 (doc § 8). Per lifecycle L the
 versioned-intervals derivation runs over the two tracked properties
 `state__<L>` and `run__<L>`, so a run change opens an interval even when the
 state value repeats; the run-0 span (never started) is narrowed away; each arm
-is labelled with L and the arms are unioned. Ties and the tape's-end closing
-rule are the versioned-intervals derivation's (doc § 11).
+is labelled with L. The relation is the arms' concatenation, kept as one
+SELECT per lifecycle so a consumer runs them one at a time: one query over
+every arm holds every lifecycle's interval operators at once. Ties and the
+tape's-end closing rule are the versioned-intervals derivation's (doc § 11).
 
 Layer-direction invariant: imports only the reader, `fabulexa_forge._sql`,
 sibling derivations residents, and stdlib. Never imports exporters.* or config.
@@ -92,16 +94,17 @@ def build_journey_sql(
     lifecycles: tuple[str, ...],
     *,
     reconcile_at: int | None,
-) -> str:
+) -> tuple[str, ...]:
     """The journey relation: one row per (record, lifecycle, constant
-    (state, run)) interval with run >= 1 (doc § 8, Claim 22).
+    (state, run)) interval with run >= 1 (doc § 8, Claim 22), as one SELECT
+    per lifecycle.
 
     Per lifecycle, build_versioned_intervals_sql over `state__<L>` and
     `run__<L>` (run cast to BIGINT), narrowed to run >= 1 and labelled with
-    the lifecycle's name; the arms are unioned. A run change opens a row even
-    when the state value repeats; a lifecycle a record never started yields
-    no row; the tie rule and the tape's-end closing rule are the
-    versioned-intervals derivation's (doc § 11).
+    the lifecycle's name; the relation is the arms' concatenation. A run
+    change opens a row even when the state value repeats; a lifecycle a
+    record never started yields no row; the tie rule and the tape's-end
+    closing rule are the versioned-intervals derivation's (doc § 11).
 
     Args:
         sidecar: The emit's sidecar.
@@ -111,11 +114,10 @@ def build_journey_sql(
         reconcile_at: As build_versioned_intervals_sql takes it.
 
     Returns:
-        A SELECT of (fork_path, record_id, lifecycle, state, run, sim_time,
-        lead_sim_time). No ORDER BY.
+        One SELECT of (fork_path, record_id, lifecycle, state, run, sim_time,
+        lead_sim_time) per lifecycle, in `lifecycles` order. No ORDER BY.
     """
-    arms = (
+    return tuple(
         _journey_arm_sql(sidecar, fork_path, kind, lifecycle, reconcile_at=reconcile_at)
         for lifecycle in lifecycles
     )
-    return " UNION ALL ".join(f"({arm})" for arm in arms)

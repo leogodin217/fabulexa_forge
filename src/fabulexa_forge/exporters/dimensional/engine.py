@@ -189,7 +189,7 @@ def _unrenderable_fk_sites(
         election: The resolved election.
 
     Returns:
-        The sites, column order, each `count_sql` unwrapped.
+        The sites, column order, each `count_parts` unwrapped.
     """
     table_decl = resolution.table_decl
     if resolution.matches_no_row or table_decl.scd == "type2":
@@ -219,7 +219,7 @@ def _unrenderable_fk_sites(
                 surfaces={target_kind: surface},
                 target_kinds=(target_kind,),
                 column_type=render.column_type,
-                count_sql=build_grain_count_sql(
+                count_parts=build_grain_count_sql(
                     table_decl,
                     resolution.source_table_name,
                     sidecar,
@@ -242,7 +242,7 @@ class _CompiledTable:
         resolution: The table's resolution.
         spec: Its QuerySpec.
         sites: Its fk columns' `reference-unrenderable` sites, each
-            `count_sql` wrapped as `spec.sql` is.
+            `count_parts` wrapped as `spec.parts` are.
     """
 
     resolution: TableResolution
@@ -650,7 +650,7 @@ def _compile_tables(
         if resolution.omitted:
             continue
         table_decl = resolution.table_decl
-        sql, provenance = build_grain_sql(
+        parts, provenance = build_grain_sql(
             table_decl,
             resolution.source_table_name,
             sidecar,
@@ -661,14 +661,14 @@ def _compile_tables(
             reconcile_at=reconcile_at,
         )
         if resolution.matches_no_row:
-            sql = matching_no_row_sql(sql)
-        sql = apply_base_relations(sql, base_relations)
+            parts = tuple(matching_no_row_sql(part) for part in parts)
+        parts = tuple(apply_base_relations(part, base_relations) for part in parts)
         _guard_fk_columns(
             emit, sidecar, fork_path, table_decl, config, election, notice_sink
         )
         spec = QuerySpec(
             table_name=table_decl.name,
-            sql=sql,
+            parts=parts,
             write_mode="create",
             provenance=provenance,
             author_descriptions=_table_author_descriptions(table_decl),
@@ -678,7 +678,11 @@ def _compile_tables(
         )
         sites = tuple(
             replace(
-                site, count_sql=apply_base_relations(site.count_sql, base_relations)
+                site,
+                count_parts=tuple(
+                    apply_base_relations(part, base_relations)
+                    for part in site.count_parts
+                ),
             )
             for site in _unrenderable_fk_sites(
                 resolution, sidecar, anchor, fork_path, config, election
@@ -788,9 +792,10 @@ def _compile_horizon(
     return [
         _CompiledTable(
             table.resolution,
-            replace(table.spec, sql=wrap(table.spec.sql)),
+            replace(table.spec, parts=tuple(map(wrap, table.spec.parts))),
             tuple(
-                replace(site, count_sql=wrap(site.count_sql)) for site in table.sites
+                replace(site, count_parts=tuple(map(wrap, site.count_parts)))
+                for site in table.sites
             ),
         )
         for table in compiled
@@ -838,9 +843,11 @@ def _build_windowed_query_specs(
         One QuerySpec per compiled table, declaration order; 'snapshot'
         tables — and an 'upsert' table whose end-horizon key repeats on a
         marked bundle (`resolve_upsert_delivery`, one `window-key-duplicate`
-        notice) — carry the end-horizon query with write_mode 'replace', every
-        other the `end EXCEPT ALL start` delta with write_mode 'append' /
-        'upsert' (+ `upsert_key`).
+        notice) — carry the end-horizon parts with write_mode 'replace', every
+        other the `end EXCEPT ALL start` delta part by part (a journey's
+        parts are its lifecycles at both horizons, so no row of one part
+        meets another's) with write_mode 'append' / 'upsert' (+
+        `upsert_key`).
 
     Raises:
         ExportError: WindowKeyDuplicate on a compiled 'upsert' table of an
@@ -896,7 +903,7 @@ def _build_windowed_query_specs(
         end_spec = end_table.spec
         if delivery == "upsert":
             delivery = resolve_upsert_delivery(
-                emit, table_decl, end_spec.sql, window, notice_sink
+                emit, table_decl, end_spec.parts, window, notice_sink
             )
         if delivery == "snapshot":
             specs.append(replace(end_spec, write_mode="replace"))
@@ -906,10 +913,13 @@ def _build_windowed_query_specs(
         specs.append(
             replace(
                 end_spec,
-                sql=compose_window_delta_sql(
-                    end_spec.sql,
-                    start_spec.sql,
-                    [col.name for col in table_decl.columns],
+                parts=tuple(
+                    compose_window_delta_sql(
+                        end_part, start_part, [col.name for col in table_decl.columns]
+                    )
+                    for end_part, start_part in zip(
+                        end_spec.parts, start_spec.parts, strict=True
+                    )
                 ),
                 write_mode=delivery,
                 upsert_key=tuple(table_decl.key) if delivery == "upsert" else None,

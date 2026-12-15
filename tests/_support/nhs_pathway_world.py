@@ -15,11 +15,15 @@ never runs declare `waiting` and a terminal `closed`. Time is in hours of
 Every lifecycle starts at run 0 (state NULL) at the patient's creation.
 `EXPECTED_PATHWAY_ROWS` is `fact_pathway_state`'s row set over it. The nhs
 `fact_pathway_state` test and the lifecycle-selection phase 6 demo read it.
+`widen_nhs_pathway_world` adds an equal journey load to every lifecycle, for
+the journey grain's peak-memory test.
 """
 
 from __future__ import annotations
 
 from typing import TYPE_CHECKING
+
+import duckdb
 
 from _support.emit_rows import history_row, structural_row
 from _support.sidecar_builder import (
@@ -85,23 +89,24 @@ _CHANGES: tuple[tuple[str, str, int, str, int | None], ...] = (
 _PATIENTS: dict[str, tuple[int, int]] = {"p1": (0, 0), "p2": (1, 10)}
 
 #: (patient_id, pathway_type, episode_number, state, entered hour, exited
-#: hour) of every `fact_pathway_state` row, in the grain's order.
+#: hour) of every `fact_pathway_state` row, in the grain's order: the
+#: lifecycle's registry position, then patient, run, entered.
 EXPECTED_PATHWAY_ROWS: list[tuple[object, ...]] = [
     ("p1", "patient_intake", 1, "routed", 0, 1),
     ("p1", "patient_intake", 1, "complete", 1, None),
+    ("p2", "patient_intake", 1, "routed", 10, 11),
+    ("p2", "patient_intake", 1, "complete", 11, None),
     ("p1", "ed_attendance", 1, "arrived", 1, 2),
     ("p1", "ed_attendance", 1, "triaged", 2, 6),
     ("p1", "ed_attendance", 1, "admitted", 6, 100),
     ("p1", "ed_attendance", 2, "arrived", 100, 101),
     ("p1", "ed_attendance", 2, "triaged", 101, 103),
     ("p1", "ed_attendance", 2, "discharged_home", 103, None),
+    ("p2", "ed_attendance", 1, "arrived", 11, 13),
+    ("p2", "ed_attendance", 1, "discharged_home", 13, None),
     ("p1", "inpatient_spell", 1, "admitted_to_ward", 6, 30),
     ("p1", "inpatient_spell", 1, "medically_fit", 30, 50),
     ("p1", "inpatient_spell", 1, "inpatient_discharged", 50, None),
-    ("p2", "patient_intake", 1, "routed", 10, 11),
-    ("p2", "patient_intake", 1, "complete", 11, None),
-    ("p2", "ed_attendance", 1, "arrived", 11, 13),
-    ("p2", "ed_attendance", 1, "discharged_home", 13, None),
 ]
 
 
@@ -207,3 +212,36 @@ def write_nhs_pathway_world(dest: Path) -> None:
             }
         },
     )
+
+
+def widen_nhs_pathway_world(dest: Path, records: int) -> None:
+    """Add `records` patients' journeys over all nine lifecycles to the nhs
+    pathway world at `dest`, straight into its `history` table: per
+    lifecycle, six state changes 7 ns apart (states `s0`..`s5`) with run 1
+    from the first and run 2 from the fourth — the same load per lifecycle,
+    so a journey's cost grows with its lifecycle count alone. The patients
+    have no records row; the journey grain reads `history` only.
+
+    Args:
+        dest: A written nhs pathway world.
+        records: The patients to add (`w0`..).
+    """
+    with duckdb.connect(str(dest / "run.duckdb")) as conn:
+        for index, lifecycle in enumerate(NHS_LIFECYCLES):
+            conn.execute(
+                "INSERT INTO history (fork_path, kind, record_id, property,"
+                " sim_time, value)"
+                " SELECT 'trunk', 'patient', 'w' || r, p,"
+                " (r * 100 + k * 7 + ?)::BIGINT,"
+                " CASE WHEN p = ? THEN 's' || k ELSE CAST(1 + k // 3 AS VARCHAR) END"
+                " FROM range(?) AS t(r), range(6) AS u(k), (VALUES (?), (?)) AS v(p)"
+                " WHERE p = ? OR k % 3 = 0",
+                [
+                    index,
+                    f"state__{lifecycle}",
+                    records,
+                    f"state__{lifecycle}",
+                    f"run__{lifecycle}",
+                    f"state__{lifecycle}",
+                ],
+            )

@@ -930,10 +930,10 @@ def test_state_log_peak_stays_near_its_one_shot(
         seed=7,
     )
     state, delivered = measure_query_peak(
-        emit_dir, _state_log_sql(emit_dir, monkeypatch), tmp_path / "s.json"
+        emit_dir, (_state_log_sql(emit_dir, monkeypatch),), tmp_path / "s.json"
     )
     one_shot, _ = measure_query_peak(
-        emit_dir, _one_shot_log_sql(emit_dir), tmp_path / "o.json"
+        emit_dir, (_one_shot_log_sql(emit_dir),), tmp_path / "o.json"
     )
     assert delivered
     assert state / one_shot <= _PEAK_RATIO_LIMIT, (state, one_shot)

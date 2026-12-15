@@ -13,6 +13,7 @@ from __future__ import annotations
 
 from dataclasses import replace
 from pathlib import Path
+from typing import Literal
 
 import duckdb
 import pytest
@@ -391,7 +392,7 @@ def test_atomicity_bad_sql_rolls_back(tmp_path: Path) -> None:
     # Inject a bad spec that will fail mid-transaction
     bad_spec = QuerySpec(
         table_name="dim_entity",
-        sql="SELECT * FROM nonexistent_table_xyz",
+        parts=("SELECT * FROM nonexistent_table_xyz",),
         write_mode="append",
     )
     w1 = _make_window(15, 35, index=1)
@@ -619,7 +620,9 @@ def test_keyed_first_window_violation_rolls_back(tmp_path: Path) -> None:
 
     keyed_spec = QuerySpec(
         table_name="dim_entity",
-        sql="SELECT 'x' AS id, 'dup1' AS name UNION ALL SELECT 'x' AS id, 'dup2' AS name",
+        parts=(
+            "SELECT 'x' AS id, 'dup1' AS name UNION ALL SELECT 'x' AS id, 'dup2' AS name",
+        ),
         write_mode="replace",
         keys=TableKeys(primary_key=("id",), unique=()),
     )
@@ -630,3 +633,43 @@ def test_keyed_first_window_violation_rolls_back(tmp_path: Path) -> None:
 
     assert not _table_exists_in_db(out_path, "dim_entity")
     assert not _table_exists_in_db(out_path, "_export_windows")
+
+
+@pytest.mark.parametrize(
+    ("write_mode", "expected"),
+    [
+        pytest.param("replace", [("b", 2), ("c", 3)], id="replace"),
+        pytest.param("append", [("a", 1), ("b", 1), ("b", 2), ("c", 3)], id="append"),
+        pytest.param("upsert", [("a", 1), ("b", 2), ("c", 3)], id="upsert"),
+    ],
+)
+def test_multi_part_spec_runs_each_part_in_order(
+    tmp_path: Path,
+    write_mode: Literal["replace", "append", "upsert"],
+    expected: list[tuple[str, int]],
+) -> None:
+    """A multi-part spec (a journey's one part per lifecycle) writes part by
+    part: 'replace' replaces with the first and appends the rest, 'append'
+    appends each, 'upsert' reconciles each by key in turn; the row count is
+    the parts' sum."""
+    emit_dir = _build_fact_emit(tmp_path)
+    out_path = tmp_path / "warehouse.duckdb"
+    create = QuerySpec(
+        table_name="t",
+        parts=("SELECT 'a' AS k, 1 AS v", "SELECT 'b' AS k, 1 AS v"),
+        write_mode="create",
+    )
+    second = QuerySpec(
+        table_name="t",
+        parts=("SELECT 'b' AS k, 2 AS v", "SELECT 'c' AS k, 3 AS v"),
+        write_mode=write_mode,
+        upsert_key=("k",) if write_mode == "upsert" else None,
+    )
+
+    with open_emit(emit_dir) as emit:
+        first = write_duckdb_window(emit, [create], out_path, _make_window(0, 1), None)
+        then = write_duckdb_window(emit, [second], out_path, _make_window(1, 2), None)
+
+    assert (first["t"].row_count, then["t"].row_count) == (2, 2)
+    with duckdb.connect(str(out_path), read_only=True) as conn:
+        assert conn.execute('SELECT k, v FROM "t" ORDER BY k, v').fetchall() == expected

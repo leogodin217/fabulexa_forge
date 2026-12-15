@@ -373,8 +373,10 @@ def wide_peak_ratio(work: Path) -> float:
         )
     (state_sql,) = captured
     (one_shot_spec,) = [s for s in build_source_query_specs(plan) if s.event_log]
-    state_peak, _ = measure_query_peak(emit_dir, state_sql, work / "s.json")
-    one_shot_peak, _ = measure_query_peak(emit_dir, one_shot_spec.sql, work / "o.json")
+    state_peak, _ = measure_query_peak(emit_dir, (state_sql,), work / "s.json")
+    one_shot_peak, _ = measure_query_peak(
+        emit_dir, one_shot_spec.parts, work / "o.json"
+    )
     print(f"wide state-log peak: {state_peak:,} / {one_shot_peak:,} bytes", end="")
     return state_peak / one_shot_peak
 

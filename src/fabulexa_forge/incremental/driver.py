@@ -593,7 +593,8 @@ def _write_csv_specs(
     specs: "list[QuerySpec]",
     target_dir: Path,
 ) -> dict[str, "WrittenRelation"]:
-    """Write all QuerySpecs as CSVs into target_dir, one <table_name>.csv each.
+    """Write all QuerySpecs as CSVs into target_dir, one <table_name>.csv each
+    (a spec's ordered parts concatenated in order).
 
     Args:
         emit: The open emit.
@@ -611,7 +612,7 @@ def _write_csv_specs(
     written: dict[str, "WrittenRelation"] = {}
     for spec in specs:
         written[spec.table_name] = write_csv(
-            emit, spec.table_name, spec.sql, target_dir
+            emit, spec.table_name, spec.parts, target_dir
         )
     return written
 

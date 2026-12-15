@@ -10,8 +10,8 @@ the relation, each read by the dimensional rule or builder that needs it:
 - `check_journey_where_values` — the `where` domain checks: `lifecycle` over
   the grain's lifecycles, `state` over the union of their states, `run`
   castability only;
-- `journey_relation_sql` — the relation narrowed by `where` after its
-  intervals are formed;
+- `journey_relation_parts` — the relation, one SELECT per lifecycle, narrowed
+  by `where` after its intervals are formed;
 - `journey_channel_docs` — the `lifecycle`, `state` and `run` channels'
   structural descriptions and declared values (dictionary, manifest
   `enum_options`; Claim 33).
@@ -186,17 +186,18 @@ def check_journey_where_values(
         )
 
 
-def journey_relation_sql(
+def journey_relation_parts(
     sidecar: "Sidecar",
     fork_path: str,
     table_decl: "TableDecl",
     lifecycles: tuple[str, ...],
-) -> str:
-    """The journey grain's relation: `build_journey_sql` over the grain's
-    lifecycles, narrowed by `where` after the intervals are formed, so a kept
-    interval ends at the series' next change whatever that change is (doc
-    Decision 24). The grain is the `history` series' own intervals, as
-    `history_interval`'s: no tape's-end closing version reaches it.
+) -> tuple[str, ...]:
+    """The journey grain's relation, one SELECT per lifecycle: each of
+    `build_journey_sql`'s arms narrowed by `where` after the intervals are
+    formed, so a kept interval ends at the series' next change whatever
+    that change is (doc Decision 24). The grain is the `history` series' own
+    intervals, as `history_interval`'s: no tape's-end closing version
+    reaches it.
 
     Args:
         sidecar: The emit's sidecar.
@@ -205,16 +206,19 @@ def journey_relation_sql(
         lifecycles: The grain's lifecycles, registry order.
 
     Returns:
-        A SELECT of the journey columns. No ORDER BY.
+        One SELECT of the journey columns per lifecycle, registry order. No
+        ORDER BY.
     """
     source = table_decl.source
-    relation_sql = build_journey_sql(
+    arms = build_journey_sql(
         sidecar, fork_path, source.kind, lifecycles, reconcile_at=None
     )
     if not source.where:
-        return relation_sql
+        return arms
     conditions = " AND ".join(
         render_predicate_condition(key, value, _WHERE_SQL_TYPES[key], None)
         for key, value in source.where.items()
     )
-    return f'SELECT * FROM ({relation_sql}) AS "_journey" WHERE {conditions}'
+    return tuple(
+        f'SELECT * FROM ({arm}) AS "_journey" WHERE {conditions}' for arm in arms
+    )

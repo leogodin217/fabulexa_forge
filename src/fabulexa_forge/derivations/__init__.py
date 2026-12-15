@@ -46,7 +46,7 @@ Public surface:
     build_state_selected_at_sql — the record ids a `state` selector selects at a horizon
     build_state_selection_intervals_sql — each records row's `state` selection spans
     JOURNEY_COLUMNS           — canonical journey-relation column names
-    build_journey_sql         — a kind's (state, run) intervals over its lifecycles
+    build_journey_sql         — a kind's (state, run) intervals, a SELECT per lifecycle
 """
 
 from fabulexa_forge.derivations.guard import require_single_branch

@@ -219,21 +219,24 @@ _Row = tuple[str, str, str, int, int, int | None]
 
 
 def journey(emit_dir: Path, lifecycles: tuple[str, ...]) -> list[dict[str, Any]]:
-    """The journey relation over `lifecycles`, each row keyed by column, in
-    the relation's own (unspecified) order."""
+    """The journey relation over `lifecycles`, each row keyed by column: the
+    arms' rows concatenated, each arm in its own (unspecified) order."""
     with open_emit(emit_dir) as emit:
-        sql = build_journey_sql(
+        arms = build_journey_sql(
             emit.sidecar, _FORK, KIND, lifecycles, reconcile_at=None
         )
         return [
-            dict(zip(JOURNEY_COLUMNS, row, strict=True)) for row in emit.query(sql, ())
+            dict(zip(JOURNEY_COLUMNS, row, strict=True))
+            for arm in arms
+            for row in emit.query(arm, ())
         ]
 
 
 def registry_ordered(rows: list[dict[str, Any]]) -> list[_Row]:
-    """`rows` as `_Row`s ordered by (record_id, the lifecycle's registry
-    position, sim_time, run) — doc § 8's order — then, for a corrupted
-    tie's repeated key, the closed interval before the open one."""
+    """`rows` as `_Row`s in a canonical comparison order — (record_id, the
+    lifecycle's registry position, sim_time, run) — then, for a corrupted
+    tie's repeated key, the closed interval before the open one. The
+    relation itself carries no order; the dimensional grain orders it."""
     keyed = sorted(
         rows,
         key=lambda row: (

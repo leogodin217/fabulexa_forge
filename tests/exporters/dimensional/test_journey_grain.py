@@ -21,8 +21,9 @@ The trunk is sliced at 100.
 
 from __future__ import annotations
 
+import csv
 import json
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 import duckdb
 import pytest
@@ -34,7 +35,13 @@ from _support.dimensional_export import (
     records_dim,
 )
 from _support.emit_rows import history_row, structural_row
+from _support.nhs_pathway_world import (
+    NHS_LIFECYCLES,
+    widen_nhs_pathway_world,
+    write_nhs_pathway_world,
+)
 from _support.notices import discard_notice_sink
+from _support.query_peak import measure_query_peak
 from _support.sidecar_builder import (
     EngineKindDecl,
     LifecycleDecl,
@@ -51,11 +58,19 @@ from pydantic import ValidationError
 from fabulexa_forge.config.models import ExportConfig
 from fabulexa_forge.errors import (
     ExportError,
+    FkIntoJourneyTable,
     JourneyLifecycleUnknown,
     PredicateValueOutsideDomain,
 )
-from fabulexa_forge.exporters.dimensional.engine import export_dimensional
+from fabulexa_forge.exporters.dimensional.engine import (
+    build_query_specs,
+    export_dimensional,
+)
 from fabulexa_forge.exporters.dimensional.windowing import window_delivery_class
+from fabulexa_forge.exporters.election import resolve_election
+from fabulexa_forge.incremental.driver import export_incremental_next
+from fabulexa_forge.incremental.windows import Window
+from fabulexa_forge.playback.shaped import open_shaped_playback
 from fabulexa_forge.reader.emit import open_emit
 
 if TYPE_CHECKING:
@@ -64,8 +79,8 @@ if TYPE_CHECKING:
 _Row = tuple[object, ...]
 
 #: (patient_id, lifecycle, run, state, entered_sim_time, left_sim_time) of
-#: every journey row over both lifecycles, in the grain's order: record, the
-#: lifecycle's registry position, sim_time, run.
+#: every journey row over both lifecycles, in the grain's order: the
+#: lifecycle's registry position, record, run, sim_time.
 EXPECTED_JOURNEY: list[_Row] = [
     ("p1", "ed", 1, "waiting", 0, 10),
     ("p1", "ed", 1, "triaged", 10, 20),
@@ -555,10 +570,16 @@ def test_journey_over_an_engine_kind_refused(journey_dir: Path) -> None:
 def test_journey_rows_follow_the_registry_order(
     journey_dir: Path, lifecycles: tuple[str, ...]
 ) -> None:
-    """The grain's rows are ordered by record, the lifecycle's registry
-    position, sim_time and run, whatever the config's list order: the
+    """The grain's rows are ordered by the lifecycle's registry position,
+    record, run and sim_time, whatever the config's list order: the
     re-entry makes no row, the restart opens a run-2 row, p1 has no `ward`
-    row."""
+    row.
+
+    Mutant (killed under `[ward, ed]`): the parts concatenated in the
+    config's list order (`journey_lifecycles` returning `source.lifecycles`
+    as listed), delivering p2's `ward` rows first. The record-major order is
+    killed by the nhs pathway test (`test_nhs_pathway_state.py`), whose
+    patients both run two lifecycles."""
     rows = _journey_rows(journey_dir, _journey_table(lifecycles=lifecycles))
 
     assert rows == EXPECTED_JOURNEY
@@ -742,13 +763,14 @@ def test_fk_via_reference_anchors_on_the_record(journey_dir: Path) -> None:
     ]
 
 
-def test_fk_into_a_journey_dim_closes_over_its_records(journey_dir: Path) -> None:
-    """An fk into a journey-grain dim closes over the records with a journey
-    row: a dim over `[ward]` holds p2 only, so x1 and x2 (p1's decisions)
-    render NULL and x3 renders p2.
+def test_fk_into_a_journey_dim_refused(journey_dir: Path) -> None:
+    """An fk into a journey-grain dim is refused with FkIntoJourneyTable,
+    naming the fk column, the journey table and the records kind to point at
+    instead: its population would plan every lifecycle's intervals inside
+    the referring table's one query.
 
-    Mutant: the journey arm of `fk_destination_population_sql` returned None
-    (the whole kind), rendering p1 for x1 and x2."""
+    Mutant: `check_fk_target_is_dim` without the journey refusal, which
+    compiles (`fk_destination_population_sql`'s property assertion fails)."""
     ward_stay = {
         "name": "dim_ward_stay",
         "role": "dim",
@@ -779,13 +801,15 @@ def test_fk_into_a_journey_dim_closes_over_its_records(journey_dir: Path) -> Non
     }
     config = _config(ward_stay, decision, keys={"patient": "record_id"})
 
-    rows = export_dimensional_tables(journey_dir, config).rows["fact_decision"]
+    with pytest.raises(FkIntoJourneyTable) as excinfo:
+        export_dimensional_tables(journey_dir, config)
 
-    assert [(row["decision_id"], row["patient_key"]) for row in rows] == [
-        ("x1", None),
-        ("x2", None),
-        ("x3", "p2"),
-    ]
+    assert str(excinfo.value) == (
+        "FK target 'dim_ward_stay' on 'fact_decision.patient_key' is a"
+        " journey-grain table: its rows are lifecycle intervals, not records,"
+        " and an fk names a record; point the fk at a records-grain dimension"
+        " of kind 'patient'"
+    )
 
 
 def test_journey_notice_counts_journey_rows(tmp_path: Path) -> None:
@@ -859,3 +883,187 @@ def test_decisions_join_the_journey_rows_of_their_episode(
         ("x3", "admitted", 35),
         ("x3", "discharged", 60),
     ]
+
+
+# ---------------------------------------------------------------------------
+# Peak memory: one part per lifecycle
+# ---------------------------------------------------------------------------
+
+#: The bound on a nine-lifecycle journey's DuckDB peak over a one-lifecycle
+#: journey's, on the widened nhs pathway world (equal load per lifecycle).
+_LIFECYCLES_PEAK_RATIO_LIMIT = 2.0
+
+
+def _journey_parts(emit_dir: Path, lifecycles: tuple[str, ...]) -> tuple[str, ...]:
+    """The compiled parts of a journey fact over `patient`'s `lifecycles`."""
+    config = ExportConfig.model_validate(_config(_journey_table(lifecycles=lifecycles)))
+    assert config.dimensional is not None
+    with open_emit(emit_dir) as emit:
+        (spec,) = build_query_specs(
+            emit,
+            config.dimensional,
+            None,
+            None,
+            discard_notice_sink,
+            None,
+            election=resolve_election(emit.sidecar, None),
+            tables=None,
+        )
+    return spec.parts
+
+
+def test_journey_peak_stays_near_one_lifecycles(tmp_path: Path) -> None:
+    """A journey over nhs's nine lifecycles peaks, on one thread, at most
+    `_LIFECYCLES_PEAK_RATIO_LIMIT` times a journey over one of them, on the
+    nhs pathway world widened by 2,000 patients per lifecycle: the table
+    compiles one part per lifecycle and every executor runs them one at a
+    time.
+
+    Measured with one query unioning the nine arms, ordered record-major
+    (the shape before the parts): DuckDB plans every arm's interval
+    operators at once, and this test failed with `AssertionError:
+    (157810688, 23330816)` — 6.76. One part per lifecycle: 23,330,816 /
+    23,330,816 = 1.00, identical across three runs. The limit sits 3.4x
+    below the first and 2x above the second.
+    """
+    emit_dir = tmp_path / "emit"
+    emit_dir.mkdir()
+    write_nhs_pathway_world(emit_dir)
+    widen_nhs_pathway_world(emit_dir, 2000)
+
+    nine, nine_rows = measure_query_peak(
+        emit_dir, _journey_parts(emit_dir, NHS_LIFECYCLES), tmp_path / "nine.json"
+    )
+    one, one_rows = measure_query_peak(
+        emit_dir, _journey_parts(emit_dir, NHS_LIFECYCLES[:1]), tmp_path / "one.json"
+    )
+
+    assert nine_rows > 8 * one_rows
+    assert nine / one <= _LIFECYCLES_PEAK_RATIO_LIMIT, (nine, one)
+
+
+# ---------------------------------------------------------------------------
+# Executors: every one runs the journey's parts (one per lifecycle) in order
+# ---------------------------------------------------------------------------
+
+
+def _incremental_config(*tables: dict[str, object]) -> ExportConfig:
+    """`_config(tables)` dripped in windows of 25 ns."""
+    return ExportConfig.model_validate(
+        {**_config(*tables), "incremental": {"sim_period_ns": 25}}
+    )
+
+
+def _drip(emit_dir: Path, out: Path, fmt: Literal["csv", "duckdb"]) -> list[str]:
+    """`--next` of the journey fact over `emit_dir` into `out` until drained;
+    each emitting window's label."""
+    config = _incremental_config(_journey_table())
+    labels: list[str] = []
+    with open_emit(emit_dir) as emit:
+        for _ in range(10):
+            outcome = export_incremental_next(
+                emit, config, out, fmt, None, discard_notice_sink, None, supplements=()
+            )
+            if outcome.status == "drained":
+                return labels
+            assert outcome.window is not None
+            labels.append(outcome.window.label)
+    pytest.fail("the drip did not drain within 10 windows")
+
+
+def _csv_rows(path: Path) -> list[_Row]:
+    """A journey CSV's `_PROJECTED` rows, cells parsed back to Python."""
+    with path.open(encoding="utf-8", newline="") as handle:
+        rows = list(csv.DictReader(handle))
+    return [
+        (
+            row["patient_id"],
+            row["lifecycle"],
+            int(row["run"]),
+            row["state"],
+            int(row["entered_sim_time"]),
+            int(row["left_sim_time"]) if row["left_sim_time"] else None,
+        )
+        for row in rows
+    ]
+
+
+def test_duckdb_drip_reconciles_to_the_one_shot(
+    journey_dir: Path, tmp_path: Path
+) -> None:
+    """The DuckDB `--next` drip upserts each window's delta part by part
+    (`write_duckdb_window`) and reconciles to the one-shot rows; the delta's
+    key check runs over both parts (`resolve_upsert_delivery`)."""
+    warehouse = tmp_path / "warehouse.duckdb"
+
+    assert _drip(journey_dir, warehouse, "duckdb")
+
+    with duckdb.connect(str(warehouse), read_only=True) as conn:
+        rows = conn.execute(
+            f'SELECT {", ".join(_PROJECTED)} FROM "fact_journey"'
+        ).fetchall()
+    assert sorted(rows, key=repr) == sorted(EXPECTED_JOURNEY, key=repr)
+
+
+def test_csv_drip_reconciles_to_the_one_shot(journey_dir: Path, tmp_path: Path) -> None:
+    """The CSV `--next` drip writes each window's delta parts into one file
+    (`_write_csv_specs`), each part's rows after the last's; reconciled by
+    the natural key in window order, the deltas are the one-shot rows."""
+    out = tmp_path / "drip"
+    reconciled: dict[_Row, _Row] = {}
+
+    for label in _drip(journey_dir, out, "csv"):
+        delta = _csv_rows(out / label / "fact_journey.csv")
+        lifecycles = [row[1] for row in delta]
+        assert lifecycles == sorted(lifecycles, key=["ed", "ward"].index), label
+        for row in delta:
+            reconciled[(row[0], row[1], row[2], row[4])] = row
+
+    assert sorted(reconciled.values(), key=repr) == sorted(EXPECTED_JOURNEY, key=repr)
+
+
+def test_a_key_repeated_across_parts_is_refused_at_the_window(
+    journey_dir: Path,
+) -> None:
+    """WindowKeyDuplicate counts a key repeated across two parts: (patient,
+    state, run) is unique within each lifecycle, but p2 waits in run 1 of
+    both `ed` and `ward`, so the window refuses the upsert on the unmarked
+    bundle.
+
+    Mutant: the multi-part count summed each part's own repeats (0)."""
+    columns = [*_projection()]
+    table = _journey_table(key=["patient_id", "state", "run"], columns=columns)
+    window = Window(index=0, start_ns=0, end_ns=101, label="all")
+
+    with pytest.raises(ExportError) as excinfo:
+        export_dimensional_tables(journey_dir, _config(table), window)
+
+    assert "(1 duplicated key values)" in str(excinfo.value)
+
+
+def test_shaped_state_delivers_the_parts_in_order(journey_dir: Path) -> None:
+    """Shaped playback's `state` at the horizon materializes the parts
+    concatenated: the one-shot rows, in the grain's order."""
+    config = ExportConfig.model_validate(_config(_journey_table()))
+    with open_emit(journey_dir) as emit:
+        head = open_shaped_playback(
+            emit, config, None, discard_notice_sink, supplements=()
+        )
+        (table,) = head.state(100)
+
+    assert _projected_rows(table.table.to_pylist()) == EXPECTED_JOURNEY
+
+
+def test_shaped_window_delivers_each_parts_delta(journey_dir: Path) -> None:
+    """Shaped playback's `window` delivers the delta part by part: every
+    `ed` row before any `ward` row, the rows the one-shot holds."""
+    config = ExportConfig.model_validate(_config(_journey_table()))
+    with open_emit(journey_dir) as emit:
+        head = open_shaped_playback(
+            emit, config, None, discard_notice_sink, supplements=()
+        )
+        (table,) = head.window(0, 101)
+
+    rows = _projected_rows(table.table.to_pylist())
+    assert [row[1] for row in rows] == ["ed"] * 6 + ["ward"] * 4
+    assert sorted(rows, key=repr) == sorted(EXPECTED_JOURNEY, key=repr)

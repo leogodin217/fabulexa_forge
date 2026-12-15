@@ -104,7 +104,7 @@ def test_dimensional_none_byte_identical(tmp_path: Path) -> None:
         source_table_name = resolve_table(
             table_decl, config, sidecar, discard_notice_sink, anchor=None, election=None
         ).source_table_name
-        sql_direct, _ = build_grain_sql(
+        parts_direct, _ = build_grain_sql(
             table_decl,
             source_table_name,
             sidecar,
@@ -114,7 +114,7 @@ def test_dimensional_none_byte_identical(tmp_path: Path) -> None:
             reconcile_at=None,
         )
 
-    assert specs[0].sql == sql_direct
+    assert specs[0].parts == parts_direct
 
 
 def test_source_query_specs_matches_render_function_directly(tmp_path: Path) -> None:

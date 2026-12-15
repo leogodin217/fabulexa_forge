@@ -62,7 +62,7 @@ from fabulexa_forge.derivations.reference_resolution import (
 )
 from fabulexa_forge.derivations.row_state_events import ROW_ORDINAL_COLUMN
 from fabulexa_forge.derivations.translated_order import least_key_relation_sql
-from fabulexa_forge.errors import ExportError
+from fabulexa_forge.errors import ExportError, FkIntoJourneyTable
 from fabulexa_forge.exporters.base_relations import shadow_base_relations
 from fabulexa_forge.exporters.dimensional.populations import (
     absent_columns,
@@ -480,7 +480,8 @@ def check_fk_target_is_dim(
     table_decl: "TableDecl",
     config: "DimensionalConfig",
 ) -> "TableDecl":
-    """Enforce FkTargetIsDim: fk.to names a declared role='dim' table.
+    """Enforce FkTargetIsDim: fk.to names a declared role='dim' table, and
+    not a journey-grain one (FkIntoJourneyTable).
 
     Args:
         col_decl: The column declaration with fk set.
@@ -492,10 +493,18 @@ def check_fk_target_is_dim(
 
     Raises:
         ExportError: fk.to does not name a declared dimension.
+        FkIntoJourneyTable: fk.to names a `grain: journey` dimension.
     """
     assert col_decl.fk is not None
     to_name = col_decl.fk.to
     target = declared_dim(config, to_name)
+    if target is not None and target.source.grain == "journey":
+        raise FkIntoJourneyTable(
+            f"FK target '{to_name}' on '{table_decl.name}.{col_decl.name}' is a"
+            " journey-grain table: its rows are lifecycle intervals, not records,"
+            " and an fk names a record; point the fk at a records-grain"
+            f" dimension of kind '{target.source.kind}'"
+        )
     if target is not None:
         return target
     raise ExportError(

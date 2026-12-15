@@ -119,7 +119,7 @@ def compile_date_dimension_spec(
     """
     return QuerySpec(
         table_name=DATE_DIMENSION_TABLE_NAME,
-        sql=_dim_date_relation_sql(config.from_, config.to),
+        parts=(_dim_date_relation_sql(config.from_, config.to),),
         write_mode=write_mode,
         calendar=CalendarSource(from_=config.from_, to=config.to),
     )
@@ -177,19 +177,20 @@ def check_date_refs_in_range(
     """The range guard: every non-NULL `date_ref` value lies in the calendar.
 
     For each spec whose `references` maps at least one column to
-    `DATE_DIMENSION_TABLE_NAME`, evaluates one aggregate query over the
-    spec's relation via `emit.query` — `MIN` and `MAX` of each such column,
+    `DATE_DIMENSION_TABLE_NAME`, evaluates one aggregate query over each of
+    the spec's parts via `emit.query` — `MIN` and `MAX` of each such column,
     plus `date_key_expr` over `DATE '<from>'` and `DATE '<to>'` as the two
     bound keys, in the same statement — and compares each column's minimum
-    against the lower bound and maximum against the upper. Runs before the
-    first write of an invocation (full export), before each window's write
-    (incremental), and before each ask returns (shaped playback). Columns
+    over every part against the lower bound and maximum against the upper.
+    Runs before the first write of an invocation (full export), before each
+    window's write (incremental), and before each ask returns (shaped
+    playback). Columns
     are checked in the spec's output order (`references` insertion order —
     stamped by the plan compile in declaration order); the first violating
     column refuses, its minimum reported when that is below the lower
     bound, else its maximum. NULL aggregates (an empty relation, or an
     all-NULL column) never violate. A spec whose `references` names no
-    `dim_date` column is not probed. Reads only `spec.sql`,
+    `dim_date` column is not probed. Reads only `spec.parts`,
     `spec.references`, and the block — never a sidecar, never a tape of
     its own: the compiled SQL is self-contained (the truncated-tape CTEs
     are inlined), so it runs on the entry point's own `emit`.
@@ -208,15 +209,24 @@ def check_date_refs_in_range(
         columns = _date_ref_columns(spec)
         if not columns:
             continue
-        sql = _range_guard_sql(columns, spec.sql, config.from_, config.to)
-        (row,) = emit.query(sql, ())
-        lower = cast(int, row[-2])
-        upper = cast(int, row[-1])
+        rows = [
+            emit.query(_range_guard_sql(columns, part, config.from_, config.to), ())[0]
+            for part in spec.parts
+        ]
+        lower = cast(int, rows[0][-2])
+        upper = cast(int, rows[0][-1])
         for index, column in enumerate(columns):
-            minimum = cast("int | None", row[2 * index])
-            if minimum is None:
+            minima = [
+                cast(int, row[2 * index]) for row in rows if row[2 * index] is not None
+            ]
+            if not minima:
                 continue
-            maximum = cast(int, row[2 * index + 1])
+            minimum = min(minima)
+            maximum = max(
+                cast(int, row[2 * index + 1])
+                for row in rows
+                if row[2 * index + 1] is not None
+            )
             if minimum < lower:
                 _raise_out_of_range(spec.table_name, column, minimum, config)
             if maximum > upper:

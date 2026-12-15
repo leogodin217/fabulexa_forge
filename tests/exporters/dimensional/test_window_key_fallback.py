@@ -318,10 +318,10 @@ def test_next_window_classifies_afresh(bundles: dict[str, Path]) -> None:
     sink = RecordingNoticeSink()
     with open_emit(bundles["marked"]) as emit:
         first = resolve_upsert_delivery(
-            emit, fact, "SELECT 'a' AS order_id UNION ALL SELECT 'a'", window, sink
+            emit, fact, ("SELECT 'a' AS order_id UNION ALL SELECT 'a'",), window, sink
         )
         then = resolve_upsert_delivery(
-            emit, fact, "SELECT 'a' AS order_id UNION ALL SELECT 'b'", window, sink
+            emit, fact, ("SELECT 'a' AS order_id UNION ALL SELECT 'b'",), window, sink
         )
 
     assert (first, then) == ("snapshot", "upsert")

@@ -531,10 +531,12 @@ def test_windowed_log_peak_stays_near_its_one_shot(
     1.42x above the second; both numbers were identical across three runs.
     """
     windowed, delivered = measure_query_peak(
-        wide_emit_dir, _wide_log_sql(wide_emit_dir, _WIDE_WINDOW), tmp_path / "w.json"
+        wide_emit_dir,
+        (_wide_log_sql(wide_emit_dir, _WIDE_WINDOW),),
+        tmp_path / "w.json",
     )
     one_shot, _ = measure_query_peak(
-        wide_emit_dir, _wide_log_sql(wide_emit_dir, None), tmp_path / "o.json"
+        wide_emit_dir, (_wide_log_sql(wide_emit_dir, None),), tmp_path / "o.json"
     )
     assert delivered
     assert windowed / one_shot <= _PEAK_RATIO_LIMIT, (windowed, one_shot)

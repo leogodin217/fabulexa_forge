@@ -85,8 +85,14 @@ def test_pathway_state_rows_have_run_at_least_one(
     """Every row is an interval of a started run (episode_number >= 1): no
     row for a lifecycle never started, the restart a run-2 episode.
 
-    Mutant: `build_journey_sql`'s arm without its `run >= 1` narrowing
-    (derivations/journey.py) adds the run-0 spans."""
+    The rows come in the grain's exact order: lifecycle-major (every
+    patient's `patient_intake` rows before any `ed_attendance` row), then
+    patient, run, entered.
+
+    Mutants: `build_journey_sql`'s arm without its `run >= 1` narrowing
+    (derivations/journey.py) adds the run-0 spans; the record-major order
+    (`record_id` before the lifecycle) puts p1's `ed_attendance` rows before
+    p2's `patient_intake` rows."""
     rows = [
         (
             row["patient_id"],

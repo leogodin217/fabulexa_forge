@@ -146,7 +146,7 @@ def _compile_table_spec(
         keys = None
     return QuerySpec(
         table_name=unit.name,
-        sql=sql,
+        parts=(sql,),
         write_mode="create",
         keys=keys,
         provenance=unit.provenance,
@@ -196,7 +196,7 @@ def build_source_query_specs(
         specs.append(
             QuerySpec(
                 table_name=plan.events.name,
-                sql=log_sql,
+                parts=(log_sql,),
                 write_mode="create",
                 keys=plan.events.keys,
                 provenance=plan.events.provenance,
@@ -379,10 +379,12 @@ def build_source_horizon_specs(
     specs = [
         replace(
             spec,
-            sql=shadow_base_relations(
-                log_sql if spec.event_log and log_sql is not None else spec.sql,
-                tape.base_relations,
-                materialized=spec.event_log,
+            parts=(
+                shadow_base_relations(
+                    log_sql if spec.event_log and log_sql is not None else spec.sql,
+                    tape.base_relations,
+                    materialized=spec.event_log,
+                ),
             ),
         )
         for spec in build_source_query_specs(plan, cell_sites=cell_sites)
@@ -395,7 +397,10 @@ def build_source_horizon_specs(
         [
             replace(
                 site,
-                count_sql=shadow_base_relations(site.count_sql, tape.base_relations),
+                count_parts=tuple(
+                    shadow_base_relations(part, tape.base_relations)
+                    for part in site.count_parts
+                ),
             )
             for site in _source_unrenderable_sites(
                 plan, tables, log_from_sim_time, cell_sites=cell_sites

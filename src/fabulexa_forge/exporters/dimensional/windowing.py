@@ -26,7 +26,7 @@ selector is horizon-variant exactly as a tracked `where` key is (doc § 5).
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Literal, cast
 
 if TYPE_CHECKING:
     from fabulexa_forge.config.models import (
@@ -55,6 +55,7 @@ from fabulexa_forge.exporters.dimensional.populations import (
 )
 from fabulexa_forge.exporters.dimensional.validation import check_source_table_exists
 from fabulexa_forge.exporters.horizon import WindowDelivery
+from fabulexa_forge.exporters.query_spec import query_parts_arrow
 from fabulexa_forge.notices import WINDOW_KEY_DUPLICATE, Notice
 from fabulexa_forge.reader.errors import TableNotFoundError
 from fabulexa_forge.reader.records_columns import (
@@ -440,19 +441,59 @@ def check_key_columns_stable(
             )
 
 
+def _duplicate_key_count(
+    emit: "Emit", key: tuple[str, ...], parts: tuple[str, ...]
+) -> int:
+    """The key values occurring more than once over a relation's parts,
+    NULL equal to NULL.
+
+    One part: one SQL count. Several: each part's per-key row counts run on
+    their own and are summed per key in Arrow (whose grouping puts NULL with
+    NULL), so a key repeated across two parts counts as a repeat while no
+    query plans two parts at once.
+
+    Args:
+        emit: The open emit.
+        key: The key columns.
+        parts: The relation's parts.
+
+    Returns:
+        The number of repeated key values.
+    """
+    key_sql = ", ".join(quote_identifier(c) for c in key)
+    if len(parts) == 1:
+        (row,) = emit.query(
+            f"SELECT count(*) FROM (SELECT {key_sql} FROM ({parts[0]}) AS _end"
+            f" GROUP BY {key_sql} HAVING count(*) > 1) AS _dups",
+            (),
+        )
+        return cast(int, row[0])
+    names = [f"k{index}" for index in range(len(key))]
+    counts = query_parts_arrow(
+        emit,
+        tuple(
+            f"SELECT {key_sql}, count(*) FROM ({part}) AS _end GROUP BY {key_sql}"
+            for part in parts
+        ),
+    ).rename_columns([*names, "n"])
+    totals = counts.group_by(names).aggregate([("n", "sum")])
+    return sum(1 for rows in totals.column("n_sum").to_pylist() if rows > 1)
+
+
 def resolve_upsert_delivery(
     emit: "Emit",
     table_decl: "TableDecl",
-    end_sql: str,
+    end_parts: tuple[str, ...],
     window: "Window",
     notice_sink: "NoticeSink",
 ) -> Literal["upsert", "snapshot"]:
     """WindowKeyDuplicate, with the marked-bundle fallback (doc Decision 20).
 
     Counts the key values occurring more than once in the end-horizon
-    relation under distinct semantics (NULL equals NULL), agreeing with the
-    writer's IS NOT DISTINCT FROM delete. Executed at compile, before any
-    write. None: 'upsert'. Some, on an unmarked bundle
+    relation — across all its parts, each run on its own
+    (`_duplicate_key_count`) — under distinct semantics (NULL equals NULL),
+    agreeing with the writer's IS NOT DISTINCT FROM delete. Executed at
+    compile, before any write. None: 'upsert'. Some, on an unmarked bundle
     (`emit.sidecar.forge_corruption` empty): raises the refusal — a repeated
     key on a clean emit is a config error. Some, on a marked bundle: delivers
     one `window-key-duplicate` notice naming the window (its half-open
@@ -463,7 +504,7 @@ def resolve_upsert_delivery(
     Args:
         emit: The open physical emit.
         table_decl: The output table declaration (its key).
-        end_sql: The end-horizon compiled, wrapped query.
+        end_parts: The end-horizon compiled, wrapped parts.
         window: The window being compiled.
         notice_sink: The compile's notice sink.
 
@@ -473,14 +514,7 @@ def resolve_upsert_delivery(
     Raises:
         ExportError: The key repeats and the bundle is unmarked.
     """
-    key = ", ".join(quote_identifier(c) for c in table_decl.key)
-    (row,) = emit.query(
-        f"SELECT count(*) FROM (SELECT {key} FROM ({end_sql}) AS _end"
-        f" GROUP BY {key} HAVING count(*) > 1) AS _dups",
-        (),
-    )
-    duplicates = row[0]
-    assert isinstance(duplicates, int)
+    duplicates = _duplicate_key_count(emit, tuple(table_decl.key), end_parts)
     if duplicates == 0:
         return "upsert"
     if not emit.sidecar.forge_corruption:

@@ -395,8 +395,10 @@ class UnrenderableSite:
         surfaces: The column's target surfaces, as passed to the render.
         target_kinds: The column's declared targets.
         column_type: The column's type.
-        count_sql: A SELECT returning one BIGINT: the output rows whose
-            `EdgeRender.unrenderable` predicate holds.
+        count_parts: One SELECT returning one BIGINT per part of the table
+            (`QuerySpec.parts`): the part's output rows whose
+            `EdgeRender.unrenderable` predicate holds. The site's count is
+            their sum, each run on its own.
     """
 
     table: str
@@ -404,7 +406,7 @@ class UnrenderableSite:
     surfaces: "Mapping[str, KeySurface]"
     target_kinds: tuple[str, ...]
     column_type: str
-    count_sql: str
+    count_parts: tuple[str, ...]
 
 
 def _unrenderable_message(site: UnrenderableSite, count: int) -> str:
@@ -438,8 +440,9 @@ def report_unrenderable_references(
 ) -> None:
     """Deliver one `reference-unrenderable` notice per site with a NULL rendering.
 
-    Runs each site's count after the compile and before any data is written,
-    in the order given (tables in declared order, columns in output order).
+    Runs each site's count after the compile and before any data is written
+    (one query per count part, summed), in the order given (tables in
+    declared order, columns in output order).
     A zero count delivers nothing. The message is the doc's § Notices text,
     with the count, the surface(s), the target kind(s), the column type and
     the remedy. Never changes output or exit status; fires on any bundle,
@@ -454,7 +457,7 @@ def report_unrenderable_references(
         RunDatabaseError: A count fails in DuckDB.
     """
     for site in sites:
-        count = cast(int, emit.query(site.count_sql, ())[0][0])
+        count = sum(cast(int, emit.query(part, ())[0][0]) for part in site.count_parts)
         if count:
             notice_sink(
                 Notice(

@@ -555,7 +555,7 @@ def compile_supplement_specs(
         specs.append(
             QuerySpec(
                 table_name=decl.name,
-                sql=_supplement_relation_sql(columns, supplement.rows),
+                parts=(_supplement_relation_sql(columns, supplement.rows),),
                 write_mode=write_mode,
                 author_descriptions=decl.descriptions or {},
                 author_table_description=decl.description,

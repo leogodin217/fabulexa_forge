@@ -1570,6 +1570,8 @@ def build_event_log_unrenderable_sites(
             surfaces=surfaces,
             target_kinds=tuple(surfaces),
             column_type=log.item_id_type,
-            count_sql=(f'SELECT COUNT(*) FROM ({" UNION ALL ".join(arms)}) AS "_arms"'),
+            count_parts=(
+                f'SELECT COUNT(*) FROM ({" UNION ALL ".join(arms)}) AS "_arms"',
+            ),
         ),
     )

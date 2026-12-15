@@ -424,9 +424,9 @@ def build_base_unrenderable_sites(
                     surfaces=surfaces,
                     target_kinds=rk.target_kinds,
                     column_type=edge.column_type,
-                    count_sql=(
+                    count_parts=(
                         f'SELECT COUNT(*) FROM ({spine_sql}) AS "_base"'
-                        f" {' '.join(edge.joins)} WHERE {edge.unrenderable}"
+                        f" {' '.join(edge.joins)} WHERE {edge.unrenderable}",
                     ),
                 )
             )

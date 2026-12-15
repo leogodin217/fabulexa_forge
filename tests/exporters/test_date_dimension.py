@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import date
 from typing import TYPE_CHECKING
 
@@ -228,7 +229,7 @@ def _spec_with_keys(
         sql = f'SELECT * FROM (VALUES {values}) AS _v("{column}")'
     return QuerySpec(
         table_name=table_name,
-        sql=sql,
+        parts=(sql,),
         write_mode="create",
         references={column: DATE_DIMENSION_TABLE_NAME},
     )
@@ -297,7 +298,7 @@ def test_spec_with_no_date_ref_references_is_not_probed(tmp_path: "Path") -> Non
     emit_dir = build_test_emit(tmp_path)
     spec = QuerySpec(
         table_name="fact_x",
-        sql='SELECT CAST(1 AS INTEGER) AS "dim_id"',
+        parts=('SELECT CAST(1 AS INTEGER) AS "dim_id"',),
         write_mode="create",
         references={"dim_id": "dim_thing"},
     )
@@ -311,7 +312,7 @@ def test_first_violating_column_in_output_order_is_named(tmp_path: "Path") -> No
     sql = 'SELECT * FROM (VALUES (19850101, 19860101)) AS _v("first_key", "second_key")'
     spec = QuerySpec(
         table_name="fact_x",
-        sql=sql,
+        parts=(sql,),
         write_mode="create",
         references={
             "first_key": DATE_DIMENSION_TABLE_NAME,
@@ -333,3 +334,17 @@ def test_bound_keys_computed_in_sql_for_a_leap_day_from(tmp_path: "Path") -> Non
             check_date_refs_in_range(emit, [spec], _config("2024-02-29", "2024-12-31"))
     assert "date key 20240228" in str(exc_info.value)
     assert "date_dimension 2024-02-29..2024-12-31" in str(exc_info.value)
+
+
+def test_a_violation_in_a_later_part_refuses(tmp_path: "Path") -> None:
+    """A multi-part spec (a journey table's one part per lifecycle) is probed
+    part by part and judged over every part: the first part in range, the
+    second's maximum past the upper bound refuses with that key."""
+    emit_dir = build_test_emit(tmp_path)
+    first = _spec_with_keys("fact_x", "event_date_key", [20240101])
+    second = _spec_with_keys("fact_x", "event_date_key", [20240102, 20270101])
+    spec = replace(first, parts=(*first.parts, *second.parts))
+    with open_emit(emit_dir) as emit:
+        with pytest.raises(DateRefOutOfRange) as exc_info:
+            check_date_refs_in_range(emit, [spec], _config("2020-01-01", "2026-12-31"))
+    assert "date key 20270101" in str(exc_info.value)

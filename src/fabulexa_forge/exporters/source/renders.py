@@ -390,9 +390,9 @@ def _unrenderable_sites(
                 surfaces=edge.surfaces,
                 target_kinds=edge.target_kinds,
                 column_type=render.column_type,
-                count_sql=(
+                count_parts=(
                     f"SELECT COUNT(*) FROM {from_sql}"
-                    f"{_edge_joins_sql({edge.source_column: render})} WHERE {where}"
+                    f"{_edge_joins_sql({edge.source_column: render})} WHERE {where}",
                 ),
             )
         )

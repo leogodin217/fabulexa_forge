@@ -19,6 +19,7 @@ own SELECT (design doc
 from __future__ import annotations
 
 import re
+from dataclasses import replace
 from typing import TYPE_CHECKING
 
 import duckdb
@@ -564,7 +565,7 @@ def _site(column: str, count_sql: str) -> UnrenderableSite:
         surfaces=_INDEX,
         target_kinds=_CUSTOMER,
         column_type="BIGINT",
-        count_sql=count_sql,
+        count_parts=(count_sql,),
     )
 
 
@@ -590,3 +591,19 @@ def test_report_delivers_one_notice_per_site_with_a_null(marked: Path) -> None:
             " verbatim",
         )
     ]
+
+
+def test_report_sums_a_sites_count_parts(marked: Path) -> None:
+    """A site's count is the sum of its parts' counts, each run on its own
+    (a journey table's one count per lifecycle): parts counting 0, 2 and 1
+    report three references."""
+    sink = RecordingNoticeSink()
+    site = replace(
+        _site("a_key", "SELECT 0"), count_parts=("SELECT 0", "SELECT 2", "SELECT 1")
+    )
+
+    with open_emit(marked) as emit:
+        report_unrenderable_references(emit, [site], sink)
+
+    (notice,) = sink.notices
+    assert " 3 reference(s) " in notice.message

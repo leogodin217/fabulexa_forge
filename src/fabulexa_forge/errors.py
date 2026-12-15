@@ -41,6 +41,11 @@ class ExportRuntimeError(ExporterError):
     """Writers: query materialization or output file write fails."""
 
 
+class MultiPartQuery(ExportRuntimeError):
+    """A consumer that runs one query met a table compiled to several ordered
+    parts (`QuerySpec.parts`). Message names the table and its part count."""
+
+
 class RebaseError(ExporterError):
     """Base class for anchor-resolution failures (a config/usage error class)."""
 
@@ -340,6 +345,14 @@ class JourneyLifecycleUnknown(ExportError):
     """A journey `lifecycles` entry is not in `types[kind].lifecycles`, or
     `kind` is not a declared type. Message names the location, the entry,
     the kind's lifecycles and the closest match."""
+
+
+class FkIntoJourneyTable(ExportError):
+    """An `fk` names a `grain: journey` dimension. A journey's rows are a
+    record's lifecycle intervals, compiled one part per lifecycle, and an
+    fk names a record: its population would plan every lifecycle's
+    intervals inside the referring table's one query. Message names the fk
+    column, the journey table and its kind."""
 
 
 class MembershipOwnerWhereNotConstant(ExportError):

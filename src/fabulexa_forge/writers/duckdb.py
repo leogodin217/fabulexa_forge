@@ -1,15 +1,18 @@
 """DuckDB writer for the dimensional exporter.
 
-Materializes QuerySpec SQL to a fresh DuckDB file via the Arrow path.
+Materializes a QuerySpec's ordered parts to a DuckDB file via the Arrow path:
+each part runs on its own and the first creates (or replaces, or upserts
+into) the table, every later one is appended (or upserted) after it.
 """
 
 from __future__ import annotations
 
+from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Callable, Mapping
 
     import duckdb as duckdb_mod
 
@@ -27,28 +30,31 @@ _CURSOR_FORMAT_VERSION = 1
 
 def write_duckdb(
     emit: "Emit",
-    queries: dict[str, str],
+    queries: "Mapping[str, tuple[str, ...]]",
     output_path: Path,
     keys: "Mapping[str, TableKeys]",
 ) -> dict[str, WrittenRelation]:
-    """Materialize each query into a new DuckDB file, declaring keys.
+    """Materialize each table's ordered parts into a new DuckDB file,
+    declaring keys.
 
-    Unchanged Arrow materialization path. A table named in `keys` is created
-    with explicit column DDL (names/types transcribed from its Arrow
-    schema) plus the declared PRIMARY KEY / UNIQUE constraints, then loaded
-    by insert; a table absent from `keys` keeps the CREATE TABLE AS path.
+    The first part creates the table, each later part is appended after it.
+    A table named in `keys` is created with explicit column DDL (names/types
+    transcribed from its Arrow schema) plus the declared PRIMARY KEY /
+    UNIQUE constraints, then loaded by insert; a table absent from `keys`
+    keeps the CREATE TABLE AS path.
     An empty mapping reproduces today's behavior exactly.
 
     Args:
         emit: The open (read-only) emit; queried via Emit.query_arrow.
-        queries: Mapping of output table name -> SELECT SQL.
+        queries: Mapping of output table name -> its ordered SELECTs
+            (`QuerySpec.parts`).
         output_path: Output .duckdb file path to create.
         keys: Declared keys per table name; tables without declarations are
             simply absent. Names must be a subset of `queries`' names.
 
     Returns:
-        Mapping of every table name -> its written relation (0 rows for an
-        empty table).
+        Mapping of every table name -> its written relation (rows summed
+        over its parts; 0 for an empty table).
 
     Raises:
         ExportRuntimeError: DuckDB creation or table load fails — including
@@ -72,17 +78,11 @@ def write_duckdb(
 
     written: dict[str, WrittenRelation] = {}
     try:
-        for table_name, sql in queries.items():
+        for table_name, parts in queries.items():
             try:
-                table_keys = keys.get(table_name)
-                if table_keys is not None:
-                    written[table_name] = _create_keyed_table_from_arrow(
-                        out_conn, emit, table_name, sql, table_keys
-                    )
-                else:
-                    written[table_name] = _create_table_from_arrow(
-                        out_conn, emit, table_name, sql
-                    )
+                written[table_name] = _create_from_parts(
+                    out_conn, emit, table_name, parts, keys.get(table_name)
+                )
             except Exception as exc:
                 raise ExportRuntimeError(
                     f"failed to write table '{table_name}' to {output_path}: {exc}"
@@ -247,6 +247,42 @@ def _upsert_rows_from_arrow(
     return WrittenRelation(row_count=int(arrow_table.num_rows), columns=columns)
 
 
+def _write_parts(
+    parts: tuple[str, ...],
+    first: "Callable[[str], WrittenRelation]",
+    rest: "Callable[[str], WrittenRelation]",
+) -> WrittenRelation:
+    """Write a table's ordered parts: `first` the first, `rest` each later one.
+
+    Returns:
+        The written relation: rows summed over the parts, the first part's
+        columns.
+    """
+    written = first(parts[0])
+    row_count = written.row_count + sum(rest(part).row_count for part in parts[1:])
+    return WrittenRelation(row_count=row_count, columns=written.columns)
+
+
+def _create_from_parts(
+    conn: "duckdb_mod.DuckDBPyConnection",
+    emit: "Emit",
+    table_name: str,
+    parts: tuple[str, ...],
+    keys: "TableKeys | None",
+) -> WrittenRelation:
+    """Create *table_name* from its first part (with *keys*' constraints
+    when declared), then append every later part."""
+    if keys is not None:
+        first = partial(
+            _create_keyed_table_from_arrow, conn, emit, table_name, keys=keys
+        )
+    else:
+        first = partial(_create_table_from_arrow, conn, emit, table_name)
+    return _write_parts(
+        parts, first, partial(_append_rows_from_arrow, conn, emit, table_name)
+    )
+
+
 def _apply_spec(
     conn: "duckdb_mod.DuckDBPyConnection",
     emit: "Emit",
@@ -254,27 +290,34 @@ def _apply_spec(
 ) -> WrittenRelation:
     """Apply one QuerySpec to the warehouse connection within the active transaction.
 
-    The written relation's row_count is rows written this window (for
-    'replace', the full snapshot count; for 'upsert', the inserted delta —
-    rows deleted by key are not reported).
+    The spec's parts run one at a time, in order: 'create' and 'replace'
+    write the first part as the whole table and append each later one;
+    'append' appends each; 'upsert' reconciles each by key in turn (the
+    compile admits an upsert only when the end-horizon key is unique across
+    every part, so a later part never deletes an earlier part's rows). The
+    written relation's row_count is rows written this window, summed over
+    the parts (for 'replace', the full snapshot count; for 'upsert', the
+    inserted delta — rows deleted by key are not reported).
     """
     exists = _table_exists(conn, spec.table_name)
+    append = partial(_append_rows_from_arrow, conn, emit, spec.table_name)
 
     if not exists or spec.write_mode == "create":
-        if spec.keys is not None:
-            return _create_keyed_table_from_arrow(
-                conn, emit, spec.table_name, spec.sql, spec.keys
-            )
-        return _create_table_from_arrow(conn, emit, spec.table_name, spec.sql)
+        return _create_from_parts(conn, emit, spec.table_name, spec.parts, spec.keys)
     if spec.write_mode == "append":
-        return _append_rows_from_arrow(conn, emit, spec.table_name, spec.sql)
+        return _write_parts(spec.parts, append, append)
     if spec.write_mode == "upsert":
         assert spec.upsert_key is not None
-        return _upsert_rows_from_arrow(
-            conn, emit, spec.table_name, spec.sql, spec.upsert_key
+        upsert = partial(
+            _upsert_rows_from_arrow, conn, emit, spec.table_name, key=spec.upsert_key
         )
+        return _write_parts(spec.parts, upsert, upsert)
     # write_mode == "replace"
-    return _replace_table_from_arrow(conn, emit, spec.table_name, spec.sql)
+    return _write_parts(
+        spec.parts,
+        partial(_replace_table_from_arrow, conn, emit, spec.table_name),
+        append,
+    )
 
 
 def write_duckdb_window(

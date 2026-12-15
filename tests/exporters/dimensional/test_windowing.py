@@ -916,7 +916,7 @@ def test_duplicate_key_at_horizon_refused(emit: Emit) -> None:
         resolve_upsert_delivery(
             emit,
             table,
-            _literal("('a'), ('a'), ('b')", "id"),
+            (_literal("('a'), ('a'), ('b')", "id"),),
             _KEY_WINDOW,
             discard_notice_sink,
         )
@@ -928,7 +928,7 @@ def test_null_keys_count_as_equal(emit: Emit) -> None:
         resolve_upsert_delivery(
             emit,
             table,
-            _literal("(NULL), (NULL)", "id"),
+            (_literal("(NULL), (NULL)", "id"),),
             _KEY_WINDOW,
             discard_notice_sink,
         )
@@ -938,7 +938,7 @@ def test_unique_key_passes(emit: Emit) -> None:
     """A unique key keeps 'upsert' delivery and draws no notice."""
     sink = RecordingNoticeSink()
     delivery = resolve_upsert_delivery(
-        emit, _records_fact(), _literal("('a'), ('b')", "id"), _KEY_WINDOW, sink
+        emit, _records_fact(), (_literal("('a'), ('b')", "id"),), _KEY_WINDOW, sink
     )
     assert delivery == "upsert"
     assert sink.notices == []

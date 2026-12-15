@@ -598,16 +598,30 @@ channels: `KeyColumnsStable` admits any of the invariant ones in a `key`, and th
 classifier reads them as it reads `history_interval`'s.
 
 - **Composition.** Per listed lifecycle, the versioned-intervals derivation over the two
-  tracked properties `state__<L>` and `run__<L>`, narrowed to run ≥ 1 and labelled with L;
-  the arms are unioned. `derived: timestamp` and `date_ref` accept `sim_time` and
+  tracked properties `state__<L>` and `run__<L>`, narrowed to run ≥ 1 and labelled with L.
+  The table compiles to one ordered part per lifecycle (`QuerySpec.parts`), in registry
+  order, and is their concatenation: every executor — the writers, the incremental
+  driver and its window delta, shaped playback, the `reference-unrenderable` count, the
+  date-range guard — runs the parts one at a time and appends, because one query
+  unioning the arms makes DuckDB build every arm's interval operators at once (nhs's
+  nine-lifecycle journey peaked about six times one lifecycle's). An `fk` into a
+  journey-grain dimension is refused (`FkIntoJourneyTable`): its population would put
+  every arm back into the referring table's one query (measured 7.3x one lifecycle's
+  peak), and a journey row is an interval, not the record an fk names — point the fk at
+  the kind's records dimension. `derived: timestamp` and `date_ref` accept `sim_time` and
   `lead_sim_time`, as on `history_interval`.
 - **Foreign keys** anchor on the record (`record_id`, kind T), as on the history grains:
   `via: reference` paths start from T.
 - **`where`** on the grain reads its own columns (`lifecycle`, `state`, `run`), each
   domain-checked (§ 4). `where: {state: {not_in: [discharged_home, admitted]}}` keeps the
   open ED intervals.
-- **Order** is deterministic and independent of the config's list order: `record_id`, then
-  the lifecycle's position in `types[T].lifecycles`, then `sim_time`, then `run`.
+- **Order** is lifecycle-major, deterministic and independent of the config's list
+  order: the lifecycle's position in `types[T].lifecycles`, then `record_id`, then `run`,
+  then the raw entered `sim_time`; then `lead_sim_time` ascending with `NULL`s last and
+  `state` ascending with `NULL`s first, so a corrupted bundle's same-instant tie (§ 11)
+  reads its zero-length interval first and rows tying on every key are identical. Each
+  lifecycle's part carries the order after its first key; the parts concatenate in
+  registry order. A windowed delta is ordered part by part, each by every output column.
 - **The natural key** is (`record_id`, `lifecycle`, `run`, `sim_time`): unique on a
   conformant emit, because `history` keeps one net value per property per instant, so no
   two intervals of one lifecycle series start at one instant — a same-instant leave and
@@ -1368,6 +1382,7 @@ Plan time (against the sidecar), every mode:
 | `MembershipOwnerWhereNotConstant` | Dimensional membership grain: an owner-side key that is not creation-constant |
 | `FkValueNotReference` | `via: value` on a non-history grain or over a property that is not a reference |
 | `JourneyLifecycleUnknown` | A journey `lifecycles` entry is not in `types[kind].lifecycles`, or `kind` is not a type |
+| `FkIntoJourneyTable` | An `fk` names a journey-grain dimension (§ 8, Composition) |
 | `SourceEventSourceOverlap` (extended) | Two events sources of one item space are disjoint through neither a common `where` column nor (records sources) a common `state` lifecycle, by the form rule of § 6 |
 | Existing per-mode key errors | Unchanged names; they now also cover element-column keys on membership units and structural membership columns |
 

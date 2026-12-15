@@ -15,11 +15,14 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Literal
 
+from fabulexa_forge.errors import MultiPartQuery
 from fabulexa_forge.notices import Notice
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping
     from pathlib import Path
+
+    import pyarrow as pa
 
     from fabulexa_forge.config.models import ExportConfig
     from fabulexa_forge.exporters.date_dimension import CalendarSource
@@ -181,7 +184,16 @@ class ExportReport:
 
 @dataclass(frozen=True)
 class QuerySpec:
-    """A compiled output table: its author-facing name, SELECT, and write mode.
+    """A compiled output table: its author-facing name, ordered parts, and
+    write mode.
+
+    `parts` is the table's rows as one or more SELECTs, each with its own
+    total ORDER BY: the table is their concatenation in tuple order. Every
+    mode's table is one part except the dimensional journey grain's, one
+    per lifecycle in registry order — run one at a time, so no query holds
+    every lifecycle's interval operators at once. An executor runs the
+    parts in order and appends; `sql` is the one-part view, refusing a
+    multi-part table with `MultiPartQuery`.
 
     Full export compiles every table with write_mode='create'. A windowed
     compile tags each table by its delivery class: 'append' (insert the
@@ -215,7 +227,7 @@ class QuerySpec:
     """
 
     table_name: str
-    sql: str
+    parts: tuple[str, ...]
     write_mode: Literal["create", "append", "replace", "upsert"]
     keys: TableKeys | None = None
     upsert_key: tuple[str, ...] | None = None
@@ -232,6 +244,39 @@ class QuerySpec:
     window_bounds: "Mapping[str, Literal['valid_from', 'valid_to']]" = field(
         default_factory=dict
     )
+
+    @property
+    def sql(self) -> str:
+        """The table's one SELECT.
+
+        Raises:
+            MultiPartQuery: The table compiles to more than one part; its
+                consumer must run `parts` in order instead.
+        """
+        if len(self.parts) != 1:
+            raise MultiPartQuery(
+                f"table '{self.table_name}' compiles to {len(self.parts)} ordered"
+                " parts; this consumer runs one query and cannot deliver it"
+            )
+        return self.parts[0]
+
+
+def query_parts_arrow(emit: "Emit", parts: tuple[str, ...]) -> "pa.Table":
+    """Materialize a table's ordered parts as one Arrow table.
+
+    Runs each part on its own (`emit.query_arrow`) and concatenates the
+    results in part order, so DuckDB never plans two parts in one query.
+
+    Args:
+        emit: The open emit.
+        parts: A compiled table's `QuerySpec.parts`.
+
+    Returns:
+        The parts' rows, concatenated in order.
+    """
+    import pyarrow as pa
+
+    return pa.concat_tables([emit.query_arrow(part, ()) for part in parts])
 
 
 NOTICE_KEYS_NOT_DECLARABLE_CSV = "keys-not-declarable-csv"
@@ -291,9 +336,10 @@ def write_query_specs(
     """Dispatch a full-export QuerySpec list to the writer selected by fmt.
 
     Every mode's full-export path (dimensional, source, base) compiles to
-    this one shape and shares this dispatch: flattens to name -> SQL and
+    this one shape and shares this dispatch: flattens to name -> parts and
     hands off to `writers.duckdb.write_duckdb`, or one `writers.csv.write_csv`
-    call per table. Every full-export spec is `write_mode='create'`.
+    call per table, each running the spec's ordered parts one at a time
+    and appending. Every full-export spec is `write_mode='create'`.
 
     Args:
         emit: The open emit.
@@ -304,17 +350,18 @@ def write_query_specs(
         fmt: Output format.
 
     Returns:
-        One `TableReport` per spec, in plan iteration order — row count and
-        columns from the writer's `WrittenRelation`, `keys` the spec's
-        declared keys under `fmt='duckdb'`, always None under `fmt='csv'`
-        (CSV carries no constraint surface). A table whose query resolved to
+        One `TableReport` per spec, in plan iteration order — row count (the
+        sum over the spec's parts) and columns from the writer's
+        `WrittenRelation`, `keys` the spec's declared keys under
+        `fmt='duckdb'`, always None under `fmt='csv'` (CSV carries no
+        constraint surface). A table whose query resolved to
         no rows is still reported — empty typed DuckDB table or header-only
         CSV — never dropped.
 
     Raises:
         ExportRuntimeError: A writer fails.
     """
-    queries = {spec.table_name: spec.sql for spec in specs}
+    queries = {spec.table_name: spec.parts for spec in specs}
 
     if fmt == "duckdb":
         from fabulexa_forge.writers.duckdb import write_duckdb
@@ -346,7 +393,7 @@ def write_query_specs(
 
     tables: list[TableReport] = []
     for spec in specs:
-        relation = write_csv(emit, spec.table_name, spec.sql, out)
+        relation = write_csv(emit, spec.table_name, spec.parts, out)
         tables.append(
             TableReport(
                 name=spec.table_name,
