@@ -135,6 +135,7 @@ def _config_with_where(
         The ExportConfig.
     """
     data: dict[str, object] = {
+        "title": "Test export",
         "mode": "dimensional",
         "dimensional": {
             "tables": [
@@ -260,6 +261,7 @@ def _segment_where_config(value: str | list[str]) -> ExportConfig:
     """
     return ExportConfig.model_validate(
         {
+            "title": "Test export",
             "mode": "dimensional",
             "dimensional": {
                 "tables": [

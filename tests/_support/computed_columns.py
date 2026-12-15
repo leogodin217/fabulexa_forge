@@ -19,6 +19,7 @@ ColumnKey = tuple[str, str]
 """(output table, output column)."""
 
 _CONFIG = """
+title: Test export
 mode: dimensional
 dimensional:
   tables:

@@ -21,6 +21,7 @@ if TYPE_CHECKING:
 
 #: The bed world's one curated config: a type-1 doctor dimension.
 CURATED_DIMENSIONAL = """\
+title: Test export
 mode: dimensional
 
 dimensional:
@@ -41,6 +42,7 @@ dimensional:
 
 #: A source config over `write_item_emit`'s one type.
 ITEM_SOURCE_CONFIG = """\
+title: Test export
 mode: source
 keys:
   item: record_index

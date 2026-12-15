@@ -31,9 +31,11 @@ source export of the same config.
 
 How to read two kinds of gate cell:
 
-- **`PASS(none-declared)`.** The scd2 and refs gates check only what a dimensional
-  config declares (`scd: type2` tables, `fk:` columns). On source and base rows they
-  therefore pass with nothing to check, and the matrix says so. Whether a declared
+- **`PASS(none-declared)`.** The scd2 and refs gates check only what is declared: a
+  dimensional config's `scd: type2` tables; its `fk:` columns, and every reference the
+  export's companion manifest states, in any mode. A gate with nothing declared passes
+  with nothing to check, and the matrix says so: scd2 on every source and base row,
+  refs only where neither the config nor the manifest states an edge. Whether a declared
   defect reached the export is answered in the entries below, from the data. A
   reference whose target is gone reaches a source export as a NULL id, because the key
   election renders it that way (`docs/architecture/key-election.md`).

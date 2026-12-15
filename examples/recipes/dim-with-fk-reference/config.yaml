@@ -30,6 +30,7 @@
 #   You can JOIN dim_patient ON dim_patient.doctor_fk = dim_doctor.doctor_id
 #   to denormalize the doctor name alongside the patient.
 
+title: "Riverside Hospital: data warehouse"
 mode: dimensional
 
 dimensional:

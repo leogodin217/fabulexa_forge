@@ -451,6 +451,7 @@ def test_membership_grain_keyed_on_join_index_exports(
     out_path = tmp_path / "out.duckdb"
     config = ExportConfig.model_validate(
         {
+            "title": "Test export",
             "mode": "dimensional",
             "dimensional": {
                 "tables": [

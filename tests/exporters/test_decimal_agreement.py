@@ -83,9 +83,9 @@ def price_bundle(
 def base_end_config(props: Sequence[str], *, elected: bool) -> Config:
     """`BASE`'s config with no horizon."""
     if not elected:
-        return {"mode": "base"}
+        return {"title": "Test export", "mode": "base"}
     render = [{"table": "records__gadget", "render": renders(props)}]
-    return {"mode": "base", "base": {"render": render}}
+    return {"title": "Test export", "mode": "base", "base": {"render": render}}
 
 
 def type1_config(props: Sequence[str], *, elected: bool) -> Config:
@@ -100,7 +100,11 @@ def type1_config(props: Sequence[str], *, elected: bool) -> Config:
         "key": ["id"],
         "columns": [column for column in table["columns"] if column["name"] != "at"],
     }
-    return {"mode": "dimensional", "dimensional": {"tables": [type1]}}
+    return {
+        "title": "Test export",
+        "mode": "dimensional",
+        "dimensional": {"tables": [type1]},
+    }
 
 
 BASE_END = Place(
@@ -269,7 +273,7 @@ def test_base_date_parse_names_its_column(
     horizon as at the tape's end."""
     render = {"prop__state__sale": {"date_parse": "%Y-%m-%d"}}
     base = {**horizon, "render": [{"table": "records__gadget", "render": render}]}
-    config = json.dumps({"mode": "base", "base": base})
+    config = json.dumps({"title": "Test export", "mode": "base", "base": base})
 
     assert run_export(write_bundle(tmp_path, {}), config, tmp_path / "out") == 1
 

@@ -18,6 +18,7 @@ from fabulexa_forge.errors import MultiPartQuery
 from fabulexa_forge.exporters.date_dimension import CalendarSource
 from fabulexa_forge.exporters.query_spec import (
     ColumnProvenance,
+    ColumnReference,
     KindValueEntry,
     QuerySpec,
     TableKeys,
@@ -27,7 +28,9 @@ from fabulexa_forge.reader.documentation import ColumnDoc
 from fabulexa_forge.reader.emit import open_emit
 
 _CALENDAR = CalendarSource(from_=date(2024, 1, 1), to=date(2024, 1, 31))
-_REFERENCES = {"event_date_key": "dim_date"}
+_REFERENCES = {
+    "event_date_key": (ColumnReference("dim_date", "date_key", None, False),)
+}
 
 
 def test_write_query_specs_duckdb_arm_lands_keyed_constraints(tmp_path: Path) -> None:
@@ -237,6 +240,7 @@ def test_write_query_specs_duckdb_arm_forwards_calendar_and_references_verbatim(
         report = write_query_specs(emit, [spec], out_path, "duckdb")
 
     table = report.tables[0]
+    assert table.write_mode == "create"
     assert table.calendar == _CALENDAR
     assert table.references == _REFERENCES
 
@@ -262,6 +266,7 @@ def test_write_query_specs_csv_arm_forwards_calendar_and_references_verbatim(
         report = write_query_specs(emit, [spec], out_dir, "csv")
 
     table = report.tables[0]
+    assert table.write_mode == "create"
     assert table.calendar == _CALENDAR
     assert table.references == _REFERENCES
 

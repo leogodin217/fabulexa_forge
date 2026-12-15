@@ -109,7 +109,11 @@ def fact_config(grain: str, props: Sequence[str], *, elected: bool) -> Config:
     assert not elected, "a history grain's value takes no election"
     (prop,) = props
     fact = history_fact(grain, prop, [{"name": prop, "from": "value"}])
-    return {"mode": "dimensional", "dimensional": {"tables": [fact]}}
+    return {
+        "title": "Test export",
+        "mode": "dimensional",
+        "dimensional": {"tables": [fact]},
+    }
 
 
 POINT_FACT, INTERVAL_FACT = (
@@ -306,7 +310,11 @@ def test_interval_with_an_unreadable_run_is_no_journey_row(tmp_path: Path) -> No
             {"name": "state", "from": "state"},
         ],
     }
-    config: Config = {"mode": "dimensional", "dimensional": {"tables": [table]}}
+    config: Config = {
+        "title": "Test export",
+        "mode": "dimensional",
+        "dimensional": {"tables": [table]},
+    }
     out = tmp_path / "out"
 
     assert run_export(bundle, json.dumps(config), out) == 0
@@ -368,7 +376,11 @@ def test_elapsed_over_an_unreadable_bound_is_null(
     }
     column: dict[str, object] = {"name": "seconds", "derived": {"elapsed": elapsed}}
     fact = history_fact("history_point", "qty", [column])
-    config: Config = {"mode": "dimensional", "dimensional": {"tables": [fact]}}
+    config: Config = {
+        "title": "Test export",
+        "mode": "dimensional",
+        "dimensional": {"tables": [fact]},
+    }
     out = tmp_path / "out"
 
     assert run_export(bundle, json.dumps(config), out) == 0
@@ -402,7 +414,11 @@ def test_elapsed_over_a_text_property_is_refused(
     }
     column: dict[str, object] = {"name": "seconds", "derived": {"elapsed": elapsed}}
     fact = history_fact("history_point", "state__sale", [column])
-    config: Config = {"mode": "dimensional", "dimensional": {"tables": [fact]}}
+    config: Config = {
+        "title": "Test export",
+        "mode": "dimensional",
+        "dimensional": {"tables": [fact]},
+    }
 
     assert run_export(bundle, json.dumps(config), tmp_path / "out") == 1
 
@@ -424,6 +440,7 @@ def test_elapsed_over_a_text_property_is_refused(
         ),
         pytest.param(
             {
+                "title": "Test export",
                 "mode": "base",
                 "incremental": {"period": "week"},
                 "base": {"exclude": ["owner"]},

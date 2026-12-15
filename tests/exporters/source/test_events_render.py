@@ -1057,6 +1057,7 @@ def _planned_log_rows(
     return _planned_config_rows(
         emit_dir,
         ExportConfig(
+            title="Test export",
             mode="source",
             source=SourceConfig(events=SourceEventsDecl(name="log", sources=sources)),
         ),
@@ -1245,6 +1246,7 @@ class TestRecordsElectedChanges:
         on raw values — the 45.6789 -> 45.6791 change still emits, though
         both halves render `45.679`."""
         config = ExportConfig(
+            title="Test export",
             mode="source",
             source=SourceConfig(
                 tables=(

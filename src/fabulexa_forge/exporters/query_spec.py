@@ -104,6 +104,35 @@ class KindValueEntry:
     author_description: str | None
 
 
+@dataclass(frozen=True)
+class ReferenceCondition:
+    """The rows one reference speaks of: those whose `column` holds `value`.
+
+    `column` is a delivered column of the referencing table; `value` the text
+    it prints.
+    """
+
+    column: str
+    value: str
+
+
+@dataclass(frozen=True)
+class ColumnReference:
+    """One place a reference column's value may point.
+
+    `table` is an output table of the same export. `column` is the column of
+    it the value equals, or None when the table delivers none. `when` limits
+    the entry to some rows, or None for all. `partial` is True when a value
+    may have no row there in a clean export: the target table selects rows,
+    or a `--from` / `--to` range delivers only part of it.
+    """
+
+    table: str
+    column: str | None
+    when: ReferenceCondition | None
+    partial: bool
+
+
 def build_carried_provenance(
     source_table: str,
     columns: "Iterable[tuple[str, str]]",
@@ -141,7 +170,7 @@ class TableReport:
     from the written relation (`WrittenRelation.columns`).
     `row_count` is None on windowed invocations. `keys` is the table's
     declared `TableKeys`, or None when nothing was declared or the
-    declaration was CSV-dropped. `provenance`, `kind_values`,
+    declaration was CSV-dropped. `write_mode`, `provenance`, `kind_values`,
     `author_descriptions`, `author_table_description`, `event_log`,
     `supplement`, `calendar`, `references`, `window_bounds`, and
     `computed_docs` are forwarded verbatim from the compiled `QuerySpec` that
@@ -150,10 +179,9 @@ class TableReport:
     `supplement` is set iff this table is a supplement, None for a mode
     table. `calendar` is set iff this table is the generated `dim_date`.
     `references` maps each output column that points at another output
-    table (a `date_ref` column to `dim_date`, an `fk` column to its resolved
-    dim) to that table's name; empty when the table references nothing.
-    `window_bounds` maps each bound-shape `date_ref` output column to the
-    bound it addresses; every key is also a `references` key mapped to
+    table to the places its value may point; empty when the table references
+    nothing. `window_bounds` maps each bound-shape `date_ref` output column to
+    the bound it addresses; every key is also a `references` key pointing at
     `dim_date`. `computed_docs` maps each described computed column to
     forge's description of it; disjoint from `provenance`.
     """
@@ -162,6 +190,7 @@ class TableReport:
     columns: tuple[tuple[str, str], ...]
     row_count: int | None
     keys: TableKeys | None
+    write_mode: Literal["create", "append", "replace", "upsert"]
     provenance: "Mapping[str, ColumnProvenance]"
     kind_values: "Mapping[str, tuple[KindValueEntry, ...]]"
     author_descriptions: "Mapping[str, str]"
@@ -169,7 +198,7 @@ class TableReport:
     event_log: bool
     supplement: "SupplementSource | None"
     calendar: "CalendarSource | None"
-    references: "Mapping[str, str]"
+    references: "Mapping[str, tuple[ColumnReference, ...]]"
     window_bounds: "Mapping[str, Literal['valid_from', 'valid_to']]"
     computed_docs: "Mapping[str, ColumnDoc]"
 
@@ -217,9 +246,11 @@ class QuerySpec:
     forge-pinned event-log set; stamped only by the source plan compiler.
     `supplement` is set iff this spec is a supplement table; forwarded to
     `TableReport` by both report-assembly sites (`write_query_specs`, the
-    driver's `_build_windowed_report`). `references` is stamped at plan
-    compile (dimensional only; every other mode leaves it empty) and
-    forwarded to `TableReport` the same way. `calendar` is set iff this
+    driver's `_build_windowed_report`). `references` maps an output column to
+    the places its value may point, with no entry for a column that references
+    nothing. Stamped at plan compile by every mode (its `references` module),
+    left empty by the calendar / supplement compilers, and forwarded to
+    `TableReport` the same way. `calendar` is set iff this
     spec is the generated `dim_date`; forwarded to `TableReport` by both
     report-assembly sites. `window_bounds` maps each bound-shape `date_ref`
     output column to the bound it addresses. Stamped at dimensional plan
@@ -246,7 +277,9 @@ class QuerySpec:
     author_table_description: str | None = None
     event_log: bool = False
     supplement: "SupplementSource | None" = None
-    references: "Mapping[str, str]" = field(default_factory=dict)
+    references: "Mapping[str, tuple[ColumnReference, ...]]" = field(
+        default_factory=dict
+    )
     calendar: "CalendarSource | None" = None
     window_bounds: "Mapping[str, Literal['valid_from', 'valid_to']]" = field(
         default_factory=dict
@@ -385,6 +418,7 @@ def write_query_specs(
                     columns=written[spec.table_name].columns,
                     row_count=written[spec.table_name].row_count,
                     keys=spec.keys,
+                    write_mode=spec.write_mode,
                     provenance=spec.provenance,
                     kind_values=spec.kind_values,
                     author_descriptions=spec.author_descriptions,
@@ -411,6 +445,7 @@ def write_query_specs(
                 columns=relation.columns,
                 row_count=relation.row_count,
                 keys=None,
+                write_mode=spec.write_mode,
                 provenance=spec.provenance,
                 kind_values=spec.kind_values,
                 author_descriptions=spec.author_descriptions,

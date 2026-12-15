@@ -263,7 +263,7 @@ def test_manifest_names_the_types_the_table_has(
     write_typed_emit(emit_dir, presentation_id_type="UUID", history_texts={})
     config = tmp_path / "export.yaml"
     config.write_text(
-        "mode: source\nsource:\n  tables:\n"
+        "title: Test export\nmode: source\nsource:\n  tables:\n"
         "    - {name: gadgets, kind: gadget}\n    - {name: owners, kind: owner}\n"
         f"  declare_keys: {str(declare_keys).lower()}\n",
         encoding="utf-8",

@@ -224,7 +224,11 @@ def test_records_form_removes_what_a_source_table_selects(
     cells = ITEM_CELLS[column]
     where = {f"prop__{column}": form.value(cells)}
     table = {"name": "items", "kind": "item", "where": where}
-    config: Config = {"mode": "source", "source": {"tables": [table]}}
+    config: Config = {
+        "title": "Test export",
+        "mode": "source",
+        "source": {"tables": [table]},
+    }
     exported = tmp_path / "exported"
 
     removed = removed_rows(
@@ -391,7 +395,11 @@ def test_history_value_form_removes_what_a_history_fact_selects(
             {"name": "at", "from": "sim_time"},
         ],
     }
-    config: Config = {"mode": "dimensional", "dimensional": {"tables": [fact]}}
+    config: Config = {
+        "title": "Test export",
+        "mode": "dimensional",
+        "dimensional": {"tables": [fact]},
+    }
     exported = tmp_path / "exported"
 
     removed = removed_rows(

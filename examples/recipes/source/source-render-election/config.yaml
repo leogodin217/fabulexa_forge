@@ -27,6 +27,7 @@
 #   patient — 2 rows; created_at is DATE (not TIMESTAMP), dob is DATE
 #             (not VARCHAR text)
 
+title: "Riverside Hospital: app database"
 mode: source
 
 source:

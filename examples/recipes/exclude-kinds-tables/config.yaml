@@ -24,6 +24,7 @@
 #                 table, or sourcing history / the bed holders membership,
 #                 would now raise an ExportError instead of exporting.
 
+title: "Riverside Hospital: data warehouse"
 mode: dimensional
 
 dimensional:

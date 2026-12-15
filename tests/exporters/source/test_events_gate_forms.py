@@ -70,6 +70,7 @@ def plan_sources(emit_dir: Path, *sources: object) -> None:
     """
     config = ExportConfig.model_validate(
         {
+            "title": "Test export",
             "mode": "source",
             "source": {"events": {"name": "log", "sources": list(sources)}},
         }

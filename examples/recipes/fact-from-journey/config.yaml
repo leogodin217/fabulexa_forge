@@ -38,6 +38,7 @@
 #   p001 inpatient_stay 1   on_ward 36-
 #   p003 inpatient_stay 1   on_ward 42-66, went_home 66-
 
+title: "Riverside Hospital: data warehouse"
 mode: dimensional
 
 dimensional:

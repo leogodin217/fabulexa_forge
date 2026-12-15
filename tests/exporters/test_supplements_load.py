@@ -26,6 +26,7 @@ def _dimensional_config(
     """A minimal mode='dimensional' export config dict, optionally carrying
     a `supplements` list."""
     config: dict[str, object] = {
+        "title": "Test export",
         "mode": "dimensional",
         "dimensional": {
             "tables": [

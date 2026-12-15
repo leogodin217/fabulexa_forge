@@ -293,6 +293,7 @@ def _config(
 ) -> dict[str, object]:
     """A `mode: dimensional` export config of `tables`, electing `keys`."""
     config: dict[str, object] = {
+        "title": "Test export",
         "mode": "dimensional",
         "dimensional": {"tables": list(tables)},
     }

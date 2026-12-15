@@ -59,6 +59,7 @@ _MAX_WINDOWS = 30
 
 _CONFIG_MAPPING: dict[str, Any] = yaml.safe_load(
     f"""
+title: Test export
 mode: dimensional
 incremental: {{sim_period_ns: {_PERIOD_NS}}}
 dimensional:

@@ -103,6 +103,7 @@ streams:
 """
 
 _SOURCE_CONFIG = """
+title: Test export
 mode: source
 keys: {owner: presentation_id}
 incremental: {period: week}
@@ -116,6 +117,7 @@ source:
 """
 
 _OWNER_LOG_CONFIG = """
+title: Test export
 mode: source
 keys: {owner: presentation_id}
 source:
@@ -126,6 +128,7 @@ source:
 """
 
 _TYPE2_CONFIG = """
+title: Test export
 mode: dimensional
 incremental: {period: week}
 dimensional:
@@ -319,6 +322,7 @@ def test_drip_holds_each_weeks_values_and_drains_to_the_one_shot(
 def select_source(bundle: Path, where: Mapping[str, object]) -> list[str]:
     """The ids a source state table `gadgets` holds under `where`, sorted."""
     config = {
+        "title": "Test export",
         "mode": "source",
         "source": {
             "tables": [{"name": "gadgets", "kind": "gadget", "where": dict(where)}]
@@ -332,6 +336,7 @@ def select_source(bundle: Path, where: Mapping[str, object]) -> list[str]:
 def select_dimensional(bundle: Path, where: Mapping[str, object]) -> list[str]:
     """The keys a records dimension `gadgets` holds under `where`, sorted."""
     config = {
+        "title": "Test export",
         "mode": "dimensional",
         "dimensional": {
             "tables": [records_dim("gadgets", "gadget", "record_id", where)]
@@ -499,7 +504,12 @@ def test_history_grain_where_compares_the_typed_value(
         ],
     }
     tables = export_dimensional_tables(
-        spelled_bundle, {"mode": "dimensional", "dimensional": {"tables": [fact]}}
+        spelled_bundle,
+        {
+            "title": "Test export",
+            "mode": "dimensional",
+            "dimensional": {"tables": [fact]},
+        },
     )
 
     rows = sorted((str(row["id"]), str(row["value"])) for row in tables.rows["fact"])
@@ -579,6 +589,7 @@ def log_sources_overlap(
     whose `where` on `column` is `a` and `b`."""
     sources = [{"kind": "gadget", "where": {column: value}} for value in (a, b)]
     config = {
+        "title": "Test export",
         "mode": "source",
         "source": {"events": {"name": "log", "sources": sources}},
     }
@@ -629,7 +640,12 @@ def test_value_map_keys_match_a_date_and_a_uuid_column(bundle: Path) -> None:
         ),
     ]
     tables = export_dimensional_tables(
-        bundle, {"mode": "dimensional", "dimensional": {"tables": [table]}}
+        bundle,
+        {
+            "title": "Test export",
+            "mode": "dimensional",
+            "dimensional": {"tables": [table]},
+        },
     )
 
     assert tables.column("gadgets", "key", "prop__made") == {
@@ -666,7 +682,12 @@ def test_value_map_key_matches_a_type2_versions_date(bundle: Path) -> None:
         },
     ]
     tables = export_dimensional_tables(
-        bundle, {"mode": "dimensional", "dimensional": {"tables": [table]}}
+        bundle,
+        {
+            "title": "Test export",
+            "mode": "dimensional",
+            "dimensional": {"tables": [table]},
+        },
     )
 
     labels = sorted(

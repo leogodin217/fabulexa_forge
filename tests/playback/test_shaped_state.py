@@ -349,6 +349,7 @@ def test_state_event_log_is_the_full_exports_exact_leading_prefix_id_included(
 #: The spanning source shape `tests/exporters/source/test_spanning_export.py`
 #: exports: every table and an event log over every kind.
 _SPANNING_SHAPE: dict[str, object] = {
+    "title": "Test export",
     "mode": "source",
     "source": {
         "tables": [
@@ -707,6 +708,7 @@ def test_tables_in_tables_order(tmp_path: "Path") -> None:
 #: records are both created at 50, so it is declared but empty at T=49.
 _BED_DIM_SHAPE = ExportConfig.model_validate(
     {
+        "title": "Test export",
         "mode": "dimensional",
         "dimensional": {
             "tables": [
@@ -849,6 +851,7 @@ _WIDE_KIND = "host"
 _WIDE_LOG = "host_log"
 _WIDE_CONFIG = ExportConfig.model_validate(
     {
+        "title": "Test export",
         "mode": "source",
         "source": {"events": {"name": _WIDE_LOG, "sources": [{"kind": _WIDE_KIND}]}},
     }

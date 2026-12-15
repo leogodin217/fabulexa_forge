@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import shutil
 from contextlib import nullcontext
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
@@ -233,11 +233,48 @@ def _write_windowed_artifacts(
     )
 
 
+def mark_range_partials(report: ExportReport) -> ExportReport:
+    """A `--from` / `--to` range's report, its references made honest.
+
+    Called by the incremental driver for a range only. An entry whose target
+    table was delivered by `append` or `upsert` holds only the period's rows.
+
+    Args:
+        report: The range's report, its references as the plan stamped them.
+
+    Returns:
+        The report with `partial=True` on every such entry, all else equal.
+    """
+    period_only = {
+        table.name
+        for table in report.tables
+        if table.write_mode in ("append", "upsert")
+    }
+    return ExportReport(
+        tables=tuple(
+            replace(
+                table,
+                references={
+                    column: tuple(
+                        replace(entry, partial=True)
+                        if entry.table in period_only
+                        else entry
+                        for entry in entries
+                    )
+                    for column, entries in table.references.items()
+                },
+            )
+            for table in report.tables
+        )
+    )
+
+
 def _build_windowed_report(
     specs: "list[QuerySpec]",
     written: "Mapping[str, WrittenRelation]",
     *,
     include_keys: bool,
+    is_range: bool,
 ) -> WindowedExport:
     """Assemble a windowed invocation's `WindowedExport` from its written relations.
 
@@ -248,42 +285,46 @@ def _build_windowed_report(
     real `WrittenRelation.row_count` for CLI presentation. `keys` follows
     the CSV/DuckDB constraint-surface split `write_query_specs` uses for
     full exports: DuckDB carries the spec's declared keys, CSV always None.
-    `provenance`, `kind_values`, `author_descriptions`,
+    `write_mode`, `provenance`, `kind_values`, `author_descriptions`,
     `author_table_description`, `event_log`, `supplement`, `calendar`,
     `references`, `window_bounds`, and `computed_docs` are forwarded from
-    each spec verbatim — windowed and full stamping are identical for the same table.
+    each spec verbatim, but for a range's `references`, whose entries into a
+    table delivered in part are marked (`mark_range_partials`).
 
     Args:
         specs: The compiled windowed QuerySpecs, in plan iteration order.
         written: table_name -> its written relation.
         include_keys: True for a DuckDB target, False for CSV.
+        is_range: True for a --from/--to range, False for --next.
 
     Returns:
         One `TableReport` and one row-count entry per spec, in plan
         iteration order.
     """
-    return WindowedExport(
-        report=ExportReport(
-            tables=tuple(
-                TableReport(
-                    name=spec.table_name,
-                    columns=written[spec.table_name].columns,
-                    row_count=None,
-                    keys=spec.keys if include_keys else None,
-                    provenance=spec.provenance,
-                    kind_values=spec.kind_values,
-                    author_descriptions=spec.author_descriptions,
-                    author_table_description=spec.author_table_description,
-                    event_log=spec.event_log,
-                    supplement=spec.supplement,
-                    calendar=spec.calendar,
-                    references=spec.references,
-                    window_bounds=spec.window_bounds,
-                    computed_docs=spec.computed_docs,
-                )
-                for spec in specs
+    report = ExportReport(
+        tables=tuple(
+            TableReport(
+                name=spec.table_name,
+                columns=written[spec.table_name].columns,
+                row_count=None,
+                keys=spec.keys if include_keys else None,
+                write_mode=spec.write_mode,
+                provenance=spec.provenance,
+                kind_values=spec.kind_values,
+                author_descriptions=spec.author_descriptions,
+                author_table_description=spec.author_table_description,
+                event_log=spec.event_log,
+                supplement=spec.supplement,
+                calendar=spec.calendar,
+                references=spec.references,
+                window_bounds=spec.window_bounds,
+                computed_docs=spec.computed_docs,
             )
-        ),
+            for spec in specs
+        )
+    )
+    return WindowedExport(
+        report=mark_range_partials(report) if is_range else report,
         row_counts={
             spec.table_name: written[spec.table_name].row_count for spec in specs
         },
@@ -545,7 +586,7 @@ def export_window(
                 emit, all_specs, out, window, fingerprint
             )
             windowed_export = _build_windowed_report(
-                all_specs, written_relations, include_keys=True
+                all_specs, written_relations, include_keys=True, is_range=is_range
             )
             if is_range:
                 _write_windowed_artifacts(
@@ -587,7 +628,7 @@ def export_window(
             [(f"files in the directory {out}", partial(shutil.rmtree, out))]
         ):
             windowed_export = _build_windowed_report(
-                all_specs, written, include_keys=False
+                all_specs, written, include_keys=False, is_range=True
             )
             _write_windowed_artifacts(
                 emit, config, fmt, anchor, windowed_export.report, overlay, out, window
@@ -618,7 +659,9 @@ def export_window(
             f"failed to rename staging dir {staging_dir} to {drop_dir}: {exc}"
         ) from exc
 
-    return _build_windowed_report(all_specs, written, include_keys=False)
+    return _build_windowed_report(
+        all_specs, written, include_keys=False, is_range=False
+    )
 
 
 def _write_csv_specs(

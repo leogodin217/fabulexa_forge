@@ -28,7 +28,7 @@ from fabulexa_forge.errors import ConfigError
 
 def test_bare_mode_base_parses() -> None:
     """A bare mode: base config parses; config.base is None."""
-    config = ExportConfig.model_validate({"mode": "base"})
+    config = ExportConfig.model_validate({"title": "Test export", "mode": "base"})
     assert config.mode == "base"
     assert config.base is None
     assert config.dimensional is None
@@ -37,7 +37,9 @@ def test_bare_mode_base_parses() -> None:
 
 def test_mode_base_with_slice_at_parses() -> None:
     """mode: base with base.slice_at parses."""
-    config = ExportConfig.model_validate({"mode": "base", "base": {"slice_at": 100}})
+    config = ExportConfig.model_validate(
+        {"title": "Test export", "mode": "base", "base": {"slice_at": 100}}
+    )
     assert config.base is not None
     assert config.base.slice_at == 100
 
@@ -46,6 +48,7 @@ def test_mode_base_with_exclude_and_rename_parses() -> None:
     """mode: base with base.exclude and base.rename parses."""
     config = ExportConfig.model_validate(
         {
+            "title": "Test export",
             "mode": "base",
             "base": {
                 "exclude": ["scheduler"],
@@ -129,6 +132,7 @@ def test_rename_sub_type_refused_at_load(tmp_path: Path) -> None:
     config_path = tmp_path / "config.yaml"
     config_path.write_text(
         textwrap.dedent("""\
+            title: Test export
             mode: base
             base:
               rename:
@@ -333,6 +337,7 @@ def test_mode_base_with_source_section_rejected() -> None:
     with pytest.raises(ValidationError, match="forbids a 'source' section"):
         ExportConfig.model_validate(
             {
+                "title": "Test export",
                 "mode": "base",
                 "source": {"tables": [{"name": "actors", "kind": "actor"}]},
             }
@@ -344,6 +349,7 @@ def test_mode_base_with_dimensional_section_rejected() -> None:
     with pytest.raises(ValidationError, match="forbids a 'dimensional' section"):
         ExportConfig.model_validate(
             {
+                "title": "Test export",
                 "mode": "base",
                 "dimensional": {
                     "tables": [
@@ -365,6 +371,7 @@ def test_mode_dimensional_with_base_section_rejected() -> None:
     with pytest.raises(ValidationError, match="forbids a 'base' section"):
         ExportConfig.model_validate(
             {
+                "title": "Test export",
                 "mode": "dimensional",
                 "dimensional": {
                     "tables": [
@@ -387,6 +394,7 @@ def test_mode_source_with_base_section_rejected() -> None:
     with pytest.raises(ValidationError, match="forbids a 'base' section"):
         ExportConfig.model_validate(
             {
+                "title": "Test export",
                 "mode": "source",
                 "source": {"tables": [{"name": "actors", "kind": "actor"}]},
                 "base": {"slice_at": 0},
@@ -404,6 +412,7 @@ def test_slice_at_with_incremental_rejected() -> None:
     with pytest.raises(ValidationError, match="mutually exclusive"):
         ExportConfig.model_validate(
             {
+                "title": "Test export",
                 "mode": "base",
                 "base": {"slice_at": 100},
                 "incremental": {"sim_period_ns": 1},
@@ -414,7 +423,7 @@ def test_slice_at_with_incremental_rejected() -> None:
 def test_incremental_without_slice_at_loads() -> None:
     """mode: base + incremental with no slice_at loads (the windowed path)."""
     config = ExportConfig.model_validate(
-        {"mode": "base", "incremental": {"sim_period_ns": 1}}
+        {"title": "Test export", "mode": "base", "incremental": {"sim_period_ns": 1}}
     )
     assert config.incremental is not None
     assert config.base is None
@@ -424,6 +433,7 @@ def test_incremental_with_exclude_and_rename_no_slice_at_loads() -> None:
     """mode: base + base.exclude/rename (no slice_at) + incremental loads."""
     config = ExportConfig.model_validate(
         {
+            "title": "Test export",
             "mode": "base",
             "base": {
                 "exclude": ["scheduler"],

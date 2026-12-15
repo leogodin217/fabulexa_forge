@@ -63,7 +63,11 @@ _TAPE_REST = Window(index=None, start_ns=41, end_ns=101, label="")
 
 def _config(tables: list[dict[str, object]]) -> dict[str, object]:
     """A `mode: dimensional` export config of `tables`, electing no key."""
-    return {"mode": "dimensional", "dimensional": {"tables": tables}}
+    return {
+        "title": "Test export",
+        "mode": "dimensional",
+        "dimensional": {"tables": tables},
+    }
 
 
 def _records_table(

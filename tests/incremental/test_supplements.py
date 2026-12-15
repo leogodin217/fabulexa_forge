@@ -155,6 +155,7 @@ def _rate_tier_decl() -> SupplementDecl:
 def _fact_config(supplements: list[SupplementDecl] | None = None) -> ExportConfig:
     """A windowed `role: fact` / `history_point` config, `sim_period_ns` cadence."""
     return ExportConfig(
+        title="Test export",
         mode="dimensional",
         dimensional=DimensionalConfig(
             tables=[
@@ -443,6 +444,7 @@ def _minimal_config(*supplement_decls: SupplementDecl) -> ExportConfig:
     """A single-table dimensional config, optionally carrying supplements."""
     return ExportConfig.model_validate(
         {
+            "title": "Test export",
             "mode": "dimensional",
             "dimensional": {"tables": [_MINIMAL_DIM_TABLE]},
             "supplements": list(supplement_decls) or None,

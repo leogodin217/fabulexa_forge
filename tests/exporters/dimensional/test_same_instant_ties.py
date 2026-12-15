@@ -95,6 +95,7 @@ _FACT_FULFILMENT = {
 """A `history_interval` fact over order `state__fulfilment`."""
 
 _CONFIG = {
+    "title": "Test export",
     "mode": "dimensional",
     "dimensional": {"tables": [_DIM_CUSTOMER, _DIM_ORDER, _FACT_FULFILMENT]},
 }
@@ -253,7 +254,12 @@ def test_type2_dim_without_versioning_column_binds_tie_ordinal(
     )
 
     rows = export_dimensional_tables(
-        marked, {"mode": "dimensional", "dimensional": {"tables": [_DIM_CUSTOMER]}}
+        marked,
+        {
+            "title": "Test export",
+            "mode": "dimensional",
+            "dimensional": {"tables": [_DIM_CUSTOMER]},
+        },
     ).rows["dim_customer"]
 
     assert [row["customer_id"] for row in rows] == sorted(

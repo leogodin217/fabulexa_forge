@@ -180,7 +180,7 @@ def source_config(
     source: dict[str, object] = {"tables": tables}
     if events is not None:
         source["events"] = events
-    return {"mode": "source", "source": source}
+    return {"title": "Test export", "mode": "source", "source": source}
 
 
 def membership_stream_config(where: dict[str, object] | None) -> StreamConfig:
@@ -231,4 +231,8 @@ def membership_table(name: str, where: dict[str, object] | None) -> dict[str, ob
 
 def dimensional_config(tables: list[dict[str, object]]) -> dict[str, object]:
     """A `mode: dimensional` export config of `tables`."""
-    return {"mode": "dimensional", "dimensional": {"tables": tables}}
+    return {
+        "title": "Test export",
+        "mode": "dimensional",
+        "dimensional": {"tables": tables},
+    }

@@ -55,6 +55,7 @@ _WINDOWS = 4
 
 _CONFIG = ExportConfig.model_validate(
     {
+        "title": "Test export",
         "mode": "dimensional",
         "dimensional": {
             "tables": [
@@ -353,7 +354,11 @@ def _wide_config() -> DimensionalConfig:
     }
     return _dimensional(
         ExportConfig.model_validate(
-            {"mode": "dimensional", "dimensional": {"tables": [*dims, fact]}}
+            {
+                "title": "Test export",
+                "mode": "dimensional",
+                "dimensional": {"tables": [*dims, fact]},
+            }
         )
     )
 

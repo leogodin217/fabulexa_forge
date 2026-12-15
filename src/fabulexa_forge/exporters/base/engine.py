@@ -46,6 +46,7 @@ if TYPE_CHECKING:
 
 from fabulexa_forge.derivations.guard import require_single_branch
 from fabulexa_forge.exporters.base.plan import build_base_plan, resolve_base_table_keys
+from fabulexa_forge.exporters.base.references import resolve_base_references
 from fabulexa_forge.exporters.base.renders import (
     build_base_render_sql,
     build_base_uncastable_sites,
@@ -208,8 +209,9 @@ def build_base_query_specs(
         One QuerySpec per surviving kind, in deterministic sidecar order.
         Every spec's `provenance`, `author_descriptions`, and
         `author_table_description` are copied verbatim from its
-        `BaseTableSpec` (stamped at plan build); `kind_values` stays empty —
-        base carries no kind-name-as-value column.
+        `BaseTableSpec` (stamped at plan build), its `references` resolved
+        over the whole plan (`resolve_base_references`); `kind_values` stays
+        empty — base carries no kind-name-as-value column.
 
     Raises:
         ElectedKeyDuplicate: A corrupted elected key fails the uniqueness
@@ -244,6 +246,7 @@ def build_base_query_specs(
         "replace" if window is not None else "create"
     )
     declare_keys = declare_keys_active(config)
+    references = resolve_base_references(plan)
 
     specs: list[QuerySpec] = []
     sites: list[UnrenderableSite] = []
@@ -272,6 +275,7 @@ def build_base_query_specs(
                 provenance=table_spec.provenance,
                 author_descriptions=table_spec.author_descriptions,
                 author_table_description=table_spec.description,
+                references=references[table_spec.table_name],
             )
         )
     report_unrenderable_references(emit, sites, notice_sink)

@@ -17,6 +17,7 @@ from fabulexa_forge.incremental.fingerprint import compute_fingerprint
 # ---------------------------------------------------------------------------
 
 _MINIMAL_CONFIG_YAML = {
+    "title": "Test export",
     "mode": "dimensional",
     "dimensional": {
         "tables": [
@@ -148,8 +149,14 @@ def test_fingerprint_changes_on_anchor_none() -> None:
 
 
 # ---------------------------------------------------------------------------
-# readme_overlay exclusion: presentation-only, never a drip-identity input
+# title and readme_overlay exclusion: presentation-only, never a
+# drip-identity input
 # ---------------------------------------------------------------------------
+
+
+def test_fingerprint_unaffected_by_title_changed() -> None:
+    """Different titles → same fingerprint."""
+    assert _fp(config=_config(title="Ward A")) == _fp(config=_config(title="Ward B"))
 
 
 def test_fingerprint_unaffected_by_readme_overlay_added() -> None:
@@ -182,6 +189,7 @@ def _dimensional_config_with_description(description: str) -> ExportConfig:
     """A single-table dimensional config whose sole column carries `description`."""
     return ExportConfig.model_validate(
         {
+            "title": "Test export",
             "mode": "dimensional",
             "dimensional": {
                 "tables": [
@@ -225,12 +233,14 @@ def test_fingerprint_unaffected_by_source_descriptions_map() -> None:
     fingerprint as an otherwise-identical config with no `descriptions`."""
     without_descriptions = ExportConfig.model_validate(
         {
+            "title": "Test export",
             "mode": "source",
             "source": {"tables": [{"name": "actor_state", "kind": "actor"}]},
         }
     )
     with_descriptions = ExportConfig.model_validate(
         {
+            "title": "Test export",
             "mode": "source",
             "source": {
                 "tables": [
@@ -245,6 +255,7 @@ def test_fingerprint_unaffected_by_source_descriptions_map() -> None:
     )
     changed_descriptions = ExportConfig.model_validate(
         {
+            "title": "Test export",
             "mode": "source",
             "source": {
                 "tables": [
@@ -271,6 +282,7 @@ def test_fingerprint_unaffected_by_event_source_description() -> None:
             source["description"] = description
         return ExportConfig.model_validate(
             {
+                "title": "Test export",
                 "mode": "source",
                 "source": {"events": {"name": "audit", "sources": [source]}},
             }
@@ -287,12 +299,14 @@ def test_fingerprint_unaffected_by_base_rename_descriptions_map() -> None:
     fingerprint as an otherwise-identical config with no `descriptions`."""
     without_descriptions = ExportConfig.model_validate(
         {
+            "title": "Test export",
             "mode": "base",
             "base": {"rename": [{"table": "records__actor", "name": "actors"}]},
         }
     )
     with_descriptions = ExportConfig.model_validate(
         {
+            "title": "Test export",
             "mode": "base",
             "base": {
                 "rename": [
@@ -307,6 +321,7 @@ def test_fingerprint_unaffected_by_base_rename_descriptions_map() -> None:
     )
     changed_descriptions = ExportConfig.model_validate(
         {
+            "title": "Test export",
             "mode": "base",
             "base": {
                 "rename": [
@@ -343,7 +358,11 @@ def _dimensional_config_with_table_description(description: str | None) -> Expor
     if description is not None:
         table["description"] = description
     return ExportConfig.model_validate(
-        {"mode": "dimensional", "dimensional": {"tables": [table]}}
+        {
+            "title": "Test export",
+            "mode": "dimensional",
+            "dimensional": {"tables": [table]},
+        }
     )
 
 
@@ -380,7 +399,7 @@ def _source_config_with_table_description(description: str | None) -> ExportConf
     if description is not None:
         table["description"] = description
     return ExportConfig.model_validate(
-        {"mode": "source", "source": {"tables": [table]}}
+        {"title": "Test export", "mode": "source", "source": {"tables": [table]}}
     )
 
 
@@ -402,7 +421,9 @@ def _base_config_with_rename_description(description: str | None) -> ExportConfi
     entry: dict[str, object] = {"table": "records__actor", "name": "actors"}
     if description is not None:
         entry["description"] = description
-    return ExportConfig.model_validate({"mode": "base", "base": {"rename": [entry]}})
+    return ExportConfig.model_validate(
+        {"title": "Test export", "mode": "base", "base": {"rename": [entry]}}
+    )
 
 
 def test_fingerprint_unaffected_by_base_rename_description() -> None:
@@ -420,6 +441,7 @@ def test_fingerprint_changes_on_config() -> None:
     cfg_a = _config()
     cfg_b = ExportConfig.model_validate(
         {
+            "title": "Test export",
             "mode": "dimensional",
             "dimensional": {
                 "tables": [

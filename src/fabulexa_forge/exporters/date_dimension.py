@@ -23,13 +23,17 @@ if TYPE_CHECKING:
     from datetime import date
 
     from fabulexa_forge.config.models import DateDimensionConfig
+    from fabulexa_forge.exporters.query_spec import ColumnReference
     from fabulexa_forge.reader.emit import Emit
 
 DATE_DIMENSION_TABLE_NAME: Final = "dim_date"
 """The generated calendar's published output-table name — mode-definitional."""
 
+DATE_DIMENSION_KEY_COLUMN: Final = "date_key"
+"""The calendar's key, the column every `date_ref` points at."""
+
 DATE_DIMENSION_COLUMNS: Final[tuple[tuple[str, str], ...]] = (
-    ("date_key", "INTEGER"),
+    (DATE_DIMENSION_KEY_COLUMN, "INTEGER"),
     ("date", "DATE"),
     ("year", "INTEGER"),
     ("quarter", "INTEGER"),
@@ -125,6 +129,25 @@ def compile_date_dimension_spec(
     )
 
 
+def is_calendar_key(references: "Sequence[ColumnReference]") -> bool:
+    """Whether one of a column's references is the generated calendar's key.
+
+    Both halves are read: without a `date_dimension` block, `dim_date` is a
+    name an author may give a table of their own.
+
+    Args:
+        references: One output column's references, empty when it has none.
+
+    Returns:
+        True iff one names `dim_date.date_key`.
+    """
+    return any(
+        reference.table == DATE_DIMENSION_TABLE_NAME
+        and reference.column == DATE_DIMENSION_KEY_COLUMN
+        for reference in references
+    )
+
+
 def _date_ref_columns(spec: QuerySpec) -> list[str]:
     """The spec's output columns that reference `dim_date`, output order.
 
@@ -132,13 +155,13 @@ def _date_ref_columns(spec: QuerySpec) -> list[str]:
         spec: A compiled QuerySpec.
 
     Returns:
-        Every output column name whose `references` entry targets
-        `DATE_DIMENSION_TABLE_NAME`, in `references`' insertion order.
+        Every output column name with a calendar-key reference
+        (`is_calendar_key`), in `references`' insertion order.
     """
     return [
         column
-        for column, target in spec.references.items()
-        if target == DATE_DIMENSION_TABLE_NAME
+        for column, references in spec.references.items()
+        if is_calendar_key(references)
     ]
 
 
@@ -176,8 +199,8 @@ def check_date_refs_in_range(
 ) -> None:
     """The range guard: every non-NULL `date_ref` value lies in the calendar.
 
-    For each spec whose `references` maps at least one column to
-    `DATE_DIMENSION_TABLE_NAME`, evaluates one aggregate query over each of
+    For each spec with at least one column whose references name the
+    calendar's key, evaluates one aggregate query over each of
     the spec's parts via `emit.query` — `MIN` and `MAX` of each such column,
     plus `date_key_expr` over `DATE '<from>'` and `DATE '<to>'` as the two
     bound keys, in the same statement — and compares each column's minimum

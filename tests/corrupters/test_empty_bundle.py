@@ -217,7 +217,7 @@ def _source(world: _World) -> dict[str, object]:
 
 def _base(world: _World) -> dict[str, object]:
     """The default base export."""
-    return {"mode": "base"}
+    return {"title": "Test export", "mode": "base"}
 
 
 _EXPORTS: dict[str, Callable[[_World], dict[str, object]]] = {

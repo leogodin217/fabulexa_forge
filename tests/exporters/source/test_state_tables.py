@@ -49,6 +49,7 @@ _ARRIVED = "arrived_patients"
 _OTHERS = "other_patients"
 
 _SPLIT: dict[str, object] = {
+    "title": "Test export",
     "mode": "source",
     "source": {
         "tables": [
@@ -179,6 +180,7 @@ def test_selected_record_deactivated_by_t_renders_inactive(
     """A record selected at T and deactivated at or before T renders
     `active = false`."""
     config = {
+        "title": "Test export",
         "mode": "source",
         "source": {
             "tables": [
@@ -200,6 +202,7 @@ def test_two_lifecycles_and_join(ward_emit: Path, tmp_path: Path) -> None:
     """Two `state` entries AND-join: arrived on `visit` and open on
     `billing`."""
     config = {
+        "title": "Test export",
         "mode": "source",
         "source": {
             "tables": [
@@ -270,6 +273,7 @@ def test_state_column_as_where_key_refused(
     naming the `state` form — before the not-constant gate, on a state table
     and a junction's owner side alike."""
     config = {
+        "title": "Test export",
         "mode": "source",
         "source": {
             "tables": [
@@ -312,6 +316,7 @@ def test_dropped_state_column_empties_table_with_notice(visit_dropped: Path) -> 
     lifecycle has no row, and one notice names the unit and the column; a
     sibling table without `state` keeps every row."""
     config = {
+        "title": "Test export",
         "mode": "source",
         "source": {
             "tables": [
@@ -345,6 +350,7 @@ def test_dropped_state_column_on_unmarked_bundle_refused(visit_dropped: Path) ->
     """The same bundle with its marker removed refuses the `state` entry as
     an absent `where` key is refused (SourceWhereColumnUnresolved)."""
     config = {
+        "title": "Test export",
         "mode": "source",
         "source": {
             "tables": [

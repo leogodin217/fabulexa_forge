@@ -35,6 +35,7 @@ def _report(table_name: str = "patients") -> ExportReport:
                 columns=(("id", "BIGINT"),),
                 row_count=1,
                 keys=None,
+                write_mode="create",
                 provenance={},
                 kind_values={},
                 author_descriptions={},
@@ -57,7 +58,7 @@ def _write_artifacts(
     with open_emit(emit_dir) as emit:
         write_companion_artifacts(
             emit=emit,
-            config=ExportConfig(mode="base"),
+            config=ExportConfig(title="Test export", mode="base"),
             fmt="csv",
             anchor=None,
             report=_report(table_name),
@@ -98,7 +99,7 @@ def test_duckdb_target_places_prefixed_siblings(tmp_path: Path) -> None:
     with open_emit(emit_dir) as emit:
         write_companion_artifacts(
             emit=emit,
-            config=ExportConfig(mode="base"),
+            config=ExportConfig(title="Test export", mode="base"),
             fmt="duckdb",
             anchor=None,
             report=_report(),
@@ -177,7 +178,7 @@ def _write_documented_manifest(
     with open_emit(emit_dir) as emit:
         write_companion_artifacts(
             emit=emit,
-            config=ExportConfig(mode="base"),
+            config=ExportConfig(title="Test export", mode="base"),
             fmt="csv",
             anchor=None,
             report=ExportReport(tables=(documented_actor_table_report(),)),
@@ -244,6 +245,7 @@ _MANIFEST_KEYS_WITHOUT_SLOT = {
     "scenario_description",
     "scenario_name",
     "tables",
+    "title",
 }
 """The manifest's top-level field set for an overlay without a scenario slot."""
 
@@ -263,7 +265,9 @@ def _write_with_overlay(
     with open_emit(emit_dir) as emit:
         write_companion_artifacts(
             emit=emit,
-            config=ExportConfig(mode="base", readme_overlay="overlay.md"),
+            config=ExportConfig(
+                title="Test export", mode="base", readme_overlay="overlay.md"
+            ),
             fmt="csv",
             anchor=None,
             report=ExportReport(tables=(documented_actor_table_report(),)),
@@ -349,7 +353,7 @@ def test_unwritable_target_raises_export_runtime_error(tmp_path: Path) -> None:
     ):
         write_companion_artifacts(
             emit=emit,
-            config=ExportConfig(mode="base"),
+            config=ExportConfig(title="Test export", mode="base"),
             fmt="csv",
             anchor=None,
             report=_report(),

@@ -119,6 +119,7 @@ def _export(
     whose `trip_key` is an fk into it, as CSV; each table's rows."""
     config = ExportConfig.model_validate(
         {
+            "title": "Test export",
             "mode": "dimensional",
             "dimensional": {
                 "tables": [

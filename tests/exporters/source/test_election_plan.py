@@ -51,7 +51,9 @@ from ._source_emits import (
 
 def _config(tables: "tuple[SourceTableDecl, ...]") -> ExportConfig:
     """Build a `mode: source` ExportConfig from a declared table set."""
-    return ExportConfig(mode="source", source=SourceConfig(tables=tables))
+    return ExportConfig(
+        title="Test export", mode="source", source=SourceConfig(tables=tables)
+    )
 
 
 def _open_plan(
@@ -195,6 +197,7 @@ def test_rename_keyed_on_elected_surface_contract_name_renames_id_column(
     column — the elected surface's own contract column name."""
     emit_dir = build_source_election_emit(tmp_path)
     config = ExportConfig(
+        title="Test export",
         mode="source",
         source=SourceConfig(
             tables=(
@@ -215,6 +218,7 @@ def test_rename_keyed_on_absorbed_record_id_raises_unresolved(tmp_path: Path) ->
     election absorbs it — 'record_id' is no longer a source key."""
     emit_dir = build_source_election_emit(tmp_path)
     config = ExportConfig(
+        title="Test export",
         mode="source",
         source=SourceConfig(
             tables=(
@@ -235,6 +239,7 @@ def test_rename_keyed_on_absorbed_record_id_under_record_index_raises_unresolved
     election rewrites the source key to 'record_index'."""
     emit_dir = build_source_election_emit(tmp_path)
     config = ExportConfig(
+        title="Test export",
         mode="source",
         source=SourceConfig(
             tables=(

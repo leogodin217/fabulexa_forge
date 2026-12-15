@@ -33,6 +33,7 @@
 #   customer  — 2 rows, from records__patient
 #   rate_band — inline supplement, 2 rows; `to_units` NULL on the open band
 
+title: "Riverside Hospital: data warehouse"
 mode: dimensional
 
 dimensional:

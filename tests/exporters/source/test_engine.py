@@ -118,6 +118,7 @@ def _config(
 ) -> ExportConfig:
     """Build a `mode: source` ExportConfig from a declared table/events set."""
     return ExportConfig(
+        title="Test export",
         mode="source",
         source=SourceConfig(tables=tables, events=events, declare_keys=declare_keys),
     )

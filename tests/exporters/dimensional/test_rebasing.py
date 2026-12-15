@@ -113,6 +113,7 @@ def build_scd2_emit(tmp_path: Path, runtime_block: dict[str, str] | None) -> Pat
 def make_timestamp_config() -> ExportConfig:
     """Return a config with a derived: timestamp column from last_mutation_sim_time."""
     return ExportConfig(
+        title="Test export",
         mode="dimensional",
         dimensional=DimensionalConfig(
             tables=[
@@ -140,6 +141,7 @@ def make_timestamp_config() -> ExportConfig:
 def make_scd2_config() -> ExportConfig:
     """Return a config with scd_window valid_from / valid_to columns."""
     return ExportConfig(
+        title="Test export",
         mode="dimensional",
         dimensional=DimensionalConfig(
             tables=[
@@ -533,6 +535,7 @@ def test_no_anchor_yields_raw_integers(tmp_path: Path) -> None:
     emit_dir = build_scd2_emit(tmp_path / "emit", runtime_block=None)
 
     config = ExportConfig(
+        title="Test export",
         mode="dimensional",
         dimensional=DimensionalConfig(
             tables=[

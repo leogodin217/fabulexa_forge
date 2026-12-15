@@ -6,7 +6,10 @@ import textwrap
 from pathlib import Path
 
 import pytest
+import yaml
 
+from exporters.companion._fixtures import titled_config, write_minimal_emit
+from fabulexa_forge.cli import main
 from fabulexa_forge.config.loader import (
     load_corrupt_config,
     load_export_config,
@@ -16,6 +19,7 @@ from fabulexa_forge.config.loader import (
 from fabulexa_forge.errors import ConfigError
 
 MINIMAL_VALID_YAML = textwrap.dedent("""\
+    title: Test export
     mode: dimensional
     dimensional:
       tables:
@@ -68,9 +72,66 @@ def test_valid_config_loads(tmp_path: Path) -> None:
 def test_missing_required_field_raises_config_error(tmp_path: Path) -> None:
     """A config missing a required field raises ConfigError."""
     cfg = tmp_path / "cfg.yaml"
-    cfg.write_text("mode: dimensional\n", encoding="utf-8")
+    cfg.write_text("title: Test export\nmode: dimensional\n", encoding="utf-8")
     with pytest.raises(ConfigError, match="validation failed"):
         load_export_config(cfg)
+
+
+# ---------------------------------------------------------------------------
+# `title` — refused at load, through the CLI
+# ---------------------------------------------------------------------------
+
+
+def _export_refusal(
+    tmp_path: Path, config: object, capsys: pytest.CaptureFixture[str]
+) -> str:
+    """The stderr of an `export` refused (exit 1, nothing written) for
+    `config`, over an emit that exports."""
+    emit_dir, out = tmp_path / "emit", tmp_path / "out"
+    emit_dir.mkdir()
+    out.mkdir()
+    write_minimal_emit(emit_dir)
+    cfg = tmp_path / "cfg.yaml"
+    cfg.write_text(yaml.safe_dump(config), encoding="utf-8")
+    assert main(["export", str(emit_dir), str(cfg), str(out), "--fmt", "csv"]) == 1
+    assert list(out.iterdir()) == []
+    return capsys.readouterr().err
+
+
+@pytest.mark.parametrize("mode", ["dimensional", "source", "base"])
+def test_config_without_title_is_refused_saying_what_to_write(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], mode: str
+) -> None:
+    """Every mode's otherwise loadable config needs a title."""
+    untitled = titled_config(mode).model_dump(
+        mode="json", by_alias=True, exclude_none=True, exclude={"title"}
+    )
+    assert (
+        "title is required: the dataset's name, shown as the first line of the"
+        ' export\'s README, e.g. title: "Riverside Hospital: data warehouse"'
+    ) in _export_refusal(tmp_path, untitled, capsys)
+
+
+@pytest.mark.parametrize(
+    "title",
+    ["", " \t ", "a\nb", "a\n", "a\rb", "a\x0bb", "a\u2028b"],
+    ids=["empty", "whitespace", "lf", "trailing_lf", "cr", "vt", "line_separator"],
+)
+def test_title_blank_or_holding_a_line_break_is_refused(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], title: str
+) -> None:
+    """`title` is one non-blank line; any `str.splitlines` boundary breaks it."""
+    refusal = _export_refusal(tmp_path, {"title": title, "mode": "base"}, capsys)
+    assert "title must be one non-blank line" in refusal
+
+
+def test_config_that_is_not_a_mapping_is_refused_for_its_type(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A YAML list is no config at all: the message is not about the title."""
+    refusal = _export_refusal(tmp_path, ["mode"], capsys)
+    assert "export config validation failed" in refusal
+    assert "title is required" not in refusal
 
 
 # ---------------------------------------------------------------------------
@@ -101,17 +162,20 @@ MINIMAL_VALID_CORRUPT_YAML = textwrap.dedent("""\
 def test_duplicate_top_level_key_raises_config_error(tmp_path: Path) -> None:
     """A duplicate top-level key names file, key, and line."""
     cfg = tmp_path / "cfg.yaml"
-    cfg.write_text("mode: dimensional\nmode: streaming\n", encoding="utf-8")
+    cfg.write_text(
+        "title: Test export\nmode: dimensional\nmode: streaming\n", encoding="utf-8"
+    )
     with pytest.raises(ConfigError, match="duplicate key 'mode'") as exc_info:
         load_export_config(cfg)
     message = str(exc_info.value)
     assert str(cfg) in message
-    assert "line 2" in message
+    assert "line 3" in message
 
 
 def test_duplicate_nested_key_raises_config_error(tmp_path: Path) -> None:
     """A duplicate key nested inside a mapping (not a list item) is refused."""
     yaml_text = textwrap.dedent("""\
+        title: Test export
         mode: dimensional
         dimensional:
           tables:
@@ -138,6 +202,7 @@ def test_duplicate_key_inside_list_item_mapping_raises_config_error(
 ) -> None:
     """A duplicate key inside a list item's own mapping is refused."""
     yaml_text = textwrap.dedent("""\
+        title: Test export
         mode: dimensional
         dimensional:
           tables:
@@ -185,6 +250,7 @@ def test_corrupt_loader_refuses_duplicate_key_with_corrupt_label(
 def test_valid_config_with_repeated_values_still_loads(tmp_path: Path) -> None:
     """Repeated *values* (not keys) are not a duplicate-key error."""
     yaml_text = textwrap.dedent("""\
+        title: Test export
         mode: dimensional
         dimensional:
           tables:

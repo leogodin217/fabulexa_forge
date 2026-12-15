@@ -8,11 +8,13 @@
 #   PASS      the invariant holds
 #   PASS(none-declared)
 #             the gate checked nothing: the config declares nothing it
-#             checks (scd2: no `scd: type2` table; refs: no `fk:` column),
-#             so this is an absence of coverage, not evidence (gate exit 4)
+#             checks (scd2: no `scd: type2` table; refs: no `fk:` column,
+#             and a manifest stating no reference), so this is an absence of
+#             coverage, not evidence (gate exit 4)
 #   FAIL      the invariant is violated -- a real data defect
 #   UNGATED   the dataset could not be read (gate exit 3): locked by a
-#             concurrent writer, mid-write, or corrupt
+#             concurrent writer, mid-write, or corrupt; or, on refs, the
+#             companion manifest beside it is missing or not one the gate reads
 #   UNSTABLE  the dataset changed underneath the gates, so whatever they
 #             reported (PASS included) is not trustworthy
 #   STALE     the dataset predates the bundle or config it was built from --
@@ -22,6 +24,10 @@
 # The last three are NOT data defects and are counted separately. This
 # distinction is the point: a FAIL on correct data trains people to ignore
 # the gate.
+#
+# The refs gate also reads the companion manifest the export wrote beside the
+# dataset, `<dataset stem>-<mode>-manifest.json`, and checks every reference
+# it states. Keep the two files together when moving a dataset.
 #
 # The zero-row gate (tools/qa/zero_rows.py) fails on any empty table unless
 # the table is on the example's expected-empty allowlist,
@@ -110,9 +116,9 @@ UNGATED_NOTES=()
 TOTAL_FAILURES=0
 TOTAL_UNGATED=0
 
-#: Gate exit code meaning "could not read the dataset" (see the gate scripts).
+#: Gate exit code meaning "could not read the dataset or its manifest" (see the gate scripts).
 UNGATED_EXIT=3
-#: Gate exit code meaning "the config declares nothing this gate checks".
+#: Gate exit code meaning "nothing this gate checks is declared".
 NOTHING_DECLARED_EXIT=4
 
 record() {  # row, gate, exit_code
@@ -189,7 +195,12 @@ gate_dataset() {  # row, config, dataset, bundle, allowlist, re-export hint
   uv run python tools/qa/scd2_windows.py "$cfg" "$ds" >"$GATE_TMP"/qa_scd2_"${tag}".json 2>"$GATE_TMP"/qa_scd2_"${tag}".err
   local ec_scd2=$?
 
-  uv run python tools/qa/refs_resolve.py "$cfg" "$ds" >"$GATE_TMP"/qa_refs_"${tag}".json 2>"$GATE_TMP"/qa_refs_"${tag}".err
+  local mode stem
+  mode="$(uv run python -c 'import sys, yaml; print(yaml.safe_load(open(sys.argv[1]))["mode"])' "$cfg")"
+  stem="$(basename "$ds")"
+  uv run python tools/qa/refs_resolve.py "$cfg" "$ds" \
+    --manifest "$(dirname "$ds")/${stem%.*}-${mode}-manifest.json" \
+    >"$GATE_TMP"/qa_refs_"${tag}".json 2>"$GATE_TMP"/qa_refs_"${tag}".err
   local ec_refs=$?
 
   uv run python tools/qa/trace_domain.py "$cfg" "$ds" "${bundle}/run.duckdb" \
@@ -276,7 +287,7 @@ fi
 
 echo ""
 echo "total failing gate invocations:  ${TOTAL_FAILURES}   (data defects)"
-echo "total ungated gate invocations:  ${TOTAL_UNGATED}   (dataset unreadable, changing, or stale)"
+echo "total ungated gate invocations:  ${TOTAL_UNGATED}   (dataset or manifest unreadable, changing, or stale)"
 if [[ -n "${QA_KEEP_TMP:-}" ]]; then
   echo "gate detail JSON/logs kept under ${GATE_TMP}/"
 else

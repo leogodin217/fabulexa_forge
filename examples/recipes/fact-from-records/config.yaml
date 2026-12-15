@@ -21,6 +21,7 @@
 # Output:
 #   fact_admission_event — one row per admission record (2 rows total)
 
+title: "Riverside Hospital: data warehouse"
 mode: dimensional
 
 dimensional:

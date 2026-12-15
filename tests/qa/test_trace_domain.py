@@ -48,6 +48,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 _QUEUE_HEAD_CONFIG = """
+title: Test export
 mode: dimensional
 keys: {customer: record_index}
 dimensional:
@@ -83,18 +84,21 @@ dimensional:
 _FABRICATED_HEAD = "zz9"
 
 _BASE_EXCLUDE_CONFIG = """
+title: Test export
 mode: base
 base:
   exclude: [engine__pairing]
 """
 
 _BASE_SLICED_CONFIG = """
+title: Test export
 mode: base
 base:
   slice_at: 40
 """
 
 _BASE_ELECTED_CONFIG = """
+title: Test export
 mode: base
 keys: {customer: record_index}
 """
@@ -103,6 +107,7 @@ keys: {customer: record_index}
 _FABRICATED_KIND = "warehouse"
 
 _JOURNEY_CONFIG = """
+title: Test export
 mode: dimensional
 dimensional:
   tables:

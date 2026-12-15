@@ -44,6 +44,7 @@ def _report() -> ExportReport:
                 columns=(("id", "BIGINT"),),
                 row_count=1,
                 keys=None,
+                write_mode="create",
                 provenance={},
                 kind_values={},
                 author_descriptions={},
@@ -72,7 +73,7 @@ def test_write_companion_artifacts_lands_exactly_the_csv_pair(tmp_path: Path) ->
     with open_emit(emit_dir) as emit:
         write_companion_artifacts(
             emit=emit,
-            config=ExportConfig(mode="base"),
+            config=ExportConfig(title="Test export", mode="base"),
             fmt="csv",
             anchor=None,
             report=_report(),
@@ -100,7 +101,7 @@ def test_write_companion_artifacts_lands_exactly_the_duckdb_pair(
     with open_emit(emit_dir) as emit:
         write_companion_artifacts(
             emit=emit,
-            config=ExportConfig(mode="base"),
+            config=ExportConfig(title="Test export", mode="base"),
             fmt="duckdb",
             anchor=None,
             report=_report(),

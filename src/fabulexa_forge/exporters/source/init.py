@@ -34,6 +34,7 @@ from typing import TYPE_CHECKING, Final
 
 from fabulexa_forge.exporters.init_annotations import (
     origin_comment,
+    propose_title,
     scenario_comment_lines,
 )
 from fabulexa_forge.exporters.keys_init import propose_key_election, render_keys_block
@@ -575,6 +576,7 @@ def generate_source_init_config(emit: Emit, notice_sink: NoticeSink) -> str:
         "# Table, junction, and events declarations are AUTHOR-AUTHORITATIVE —"
         " confirm, split, or rename each.",
         "",
+        *propose_title(sidecar, "application database"),
         "mode: source",
         "",
         *render_keys_block(keys_proposal),

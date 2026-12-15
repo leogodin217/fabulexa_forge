@@ -65,7 +65,9 @@ if TYPE_CHECKING:
 
 def _config(tables: "tuple[SourceTableDecl, ...]") -> ExportConfig:
     """Build a `mode: source` ExportConfig from a declared table set."""
-    return ExportConfig(mode="source", source=SourceConfig(tables=tables))
+    return ExportConfig(
+        title="Test export", mode="source", source=SourceConfig(tables=tables)
+    )
 
 
 def _open_plan(emit_dir: Path, config: ExportConfig) -> "SourcePlan":

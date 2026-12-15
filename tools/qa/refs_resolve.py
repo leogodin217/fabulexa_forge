@@ -28,28 +28,44 @@ it, turning checkable edges into BinderExceptions or UNGATED reports. Hence
 the second rule below — a checker that cannot run says so, and never says
 "defect".
 
-base/source auto modes declare no `fk:` (they are mechanical prop__ ->
-column maps, not FK-aware); for those, and for a dimensional config declaring
-no `fk:`, this script reports "no declared FKs" and exits 4, NOTHING DECLARED,
-rather than inventing FK semantics for them. That is an absence of coverage,
-not evidence of integrity, and the distinct exit lets a harness say so.
+A base or source config declares no `fk:`. What such an export claims about
+its references is in its companion manifest, as are a dimensional export's
+claims, `dim_date` included. With `--manifest`, every `columns[].references`
+entry is checked on the dataset's rows: each distinct non-NULL value, in the
+rows the entry's `when` selects, has a row in the target column, compared as
+text. An entry naming a table or column the dataset lacks fails: the manifest
+claims what is not there. An entry that is `partial`, or whose `column` is
+null, promises no row for every value: what it names must still exist, but its
+values are not judged, only the entry counted. The two checks stay apart: the
+config one works the key out without the exporter, the manifest one tests what
+the exporter says.
 
-This script imports ONLY `duckdb`, `yaml` (pyyaml), and Python stdlib. It
-must never import `fabulexa_forge` — it verifies exporter *output*, so
-trusting the exporter's own code would make the check circular.
+When neither input declares an edge (no `fk:`, and no manifest or one without
+references), this script exits 4, NOTHING DECLARED. That is an absence of
+coverage, not evidence of integrity, and the distinct exit lets a harness say
+so.
+
+This script imports ONLY `duckdb`, `yaml` (pyyaml), Python stdlib and its
+sibling `qa_sql`. It must never import `fabulexa_forge` — it verifies exporter
+*output*, so trusting the exporter's own code would make the check circular.
+Reading the manifest is not that: its claims are what is under test.
 
 Usage:
-    refs_resolve.py <config.yaml> <dataset.duckdb>
+    refs_resolve.py <config.yaml> <dataset.duckdb> [--manifest <manifest.json>]
 
 Exit codes:
-    0  every declared FK resolves
-    1  at least one declared FK has orphans (a real data defect)
-    3  ungated -- the dataset could not be opened read-only, or one or more
-       declared FKs could not be checked at all (target table absent from the
-       config, no projected grain key, query error). NOT a data defect.
-       Failures outrank ungateable: a run with both exits 1.
-    4  nothing declared -- the config declares no `fk:` column, so the gate
-       checked nothing. NOT a data defect, and NOT evidence of integrity.
+    0  every declared edge that can be checked resolves
+    1  at least one declared edge has orphans, or a manifest entry names a
+       table or column the dataset lacks (a real data defect)
+    3  ungated -- the dataset could not be opened read-only; the manifest is
+       missing, not JSON, of a format version this gate does not know, or
+       without the shape this gate reads; or
+       one or more declared edges could not be checked at all (target table
+       absent from the config, no projected grain key, query error). NOT a
+       data defect. Failures outrank ungateable: a run with both exits 1.
+    4  nothing declared -- neither the config nor the manifest declares an
+       edge, so the gate checked nothing. NOT a data defect, and NOT evidence
+       of integrity.
 """
 
 from __future__ import annotations
@@ -57,9 +73,12 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from collections import Counter
+from typing import Any
 
 import duckdb
 import yaml
+from qa_sql import quote_identifier
 
 #: Exit code for "could not gate". Distinct from 1 so a harness never reports
 #: an unreadable dataset as an invariant violation.
@@ -68,6 +87,14 @@ UNGATED_EXIT = 3
 #: Exit code for "the config declares nothing this gate checks": a pass with
 #: no evidence behind it, kept apart from 0 so a harness never shows it as one.
 NOTHING_DECLARED_EXIT = 4
+
+#: The companion manifest's format version whose `references` this gate reads.
+#: Its own copy, never the exporter's: a manifest of any other version is
+#: refused, not guessed at.
+KNOWN_MANIFEST_VERSION = 7
+
+#: Orphan values shown per manifest entry.
+_ORPHAN_SAMPLE_SIZE = 5
 
 #: The default identity surface a population presents when the config's
 #: `keys:` block elects nothing for it.
@@ -189,10 +216,211 @@ def check_fk(
     }
 
 
+def load_manifest(path: str) -> tuple[dict | None, str | None]:
+    """The companion manifest at `path`, or why the gate cannot read it.
+
+    Returns:
+        (manifest, None), or (None, reason) when the file is missing or
+        unreadable, is not JSON, or is not of `KNOWN_MANIFEST_VERSION`.
+    """
+    try:
+        with open(path, encoding="utf-8") as f:
+            document = json.load(f)
+    except OSError as exc:
+        return None, f"manifest could not be opened: {exc}"
+    except ValueError as exc:  # malformed JSON, or bytes that are not UTF-8
+        return None, f"manifest is not JSON: {exc}"
+    version = (
+        document.get("manifest_format_version") if isinstance(document, dict) else None
+    )
+    if version != KNOWN_MANIFEST_VERSION:
+        return None, (
+            f"manifest_format_version is {version!r}; this gate knows"
+            f" {KNOWN_MANIFEST_VERSION} only"
+        )
+    return document, None
+
+
+def _member(node: object, key: str, *types: type) -> Any:
+    """`node[key]`, a value of one of `types`.
+
+    Raises:
+        ValueError: `node` is no JSON object, lacks `key`, or holds a value
+            of another type there.
+    """
+    if not isinstance(node, dict) or key not in node:
+        raise ValueError(f"no {key!r} where one is expected")
+    if not isinstance(node[key], types):
+        raise ValueError(f"{key!r} is a {type(node[key]).__name__}")
+    return node[key]
+
+
+def manifest_references(document: dict) -> list[tuple[str, str, dict]]:
+    """Every (table, column, `references` entry) the manifest states.
+
+    Raises:
+        ValueError: The manifest lacks the shape this gate reads.
+    """
+    null = type(None)
+    out = []
+    for table in _member(document, "tables", list):
+        table_name = _member(table, "name", str)
+        for column in _member(table, "columns", list):
+            column_name = _member(column, "name", str)
+            for reference in _member(column, "references", list, null) or ():
+                _member(reference, "table", str)
+                _member(reference, "column", str, null)
+                _member(reference, "partial", bool)
+                when = _member(reference, "when", dict, null)
+                if when is not None:
+                    _member(when, "column", str)
+                    _member(when, "value", str)
+                out.append((table_name, column_name, reference))
+    return out
+
+
+def dataset_columns(con: duckdb.DuckDBPyConnection) -> set[tuple[str, str]]:
+    """Every (table, column) of the dataset."""
+    return set(
+        con.execute(
+            "select table_name, column_name from information_schema.columns"
+        ).fetchall()
+    )
+
+
+def count_orphans(
+    con: duckdb.DuckDBPyConnection, table: str, column: str, reference: dict
+) -> tuple[int, int, list[str]]:
+    """Compare one manifest entry's values with its target column, as text.
+
+    Args:
+        con: The dataset.
+        table: The referencing table.
+        column: The referencing column.
+        reference: The `references` entry; its `column` is not null.
+
+    Returns:
+        (distinct non-NULL values in the rows `when` selects, how many of
+        them have no row in the target, the first few of those).
+    """
+    source = quote_identifier(column)
+    selected, parameters = "", []
+    if reference["when"] is not None:
+        selected = f" and {quote_identifier(reference['when']['column'])}::varchar = ?"
+        parameters = [reference["when"]["value"]]
+    values, orphans, sample = con.execute(
+        f"with source_values as (select distinct {source}::varchar as v"
+        f" from {quote_identifier(table)} where {source} is not null{selected}),"
+        f" target_keys as (select distinct"
+        f" {quote_identifier(reference['column'])}::varchar as k"
+        f" from {quote_identifier(reference['table'])})"
+        " select count(*), count(*) filter (k is null),"
+        f" min(v, {_ORPHAN_SAMPLE_SIZE}) filter (k is null)"
+        " from source_values left join target_keys on v = k",
+        parameters,
+    ).fetchone()
+    return values, orphans, sample or []
+
+
+def check_reference(
+    con: duckdb.DuckDBPyConnection,
+    present: set[tuple[str, str]],
+    table: str,
+    column: str,
+    reference: dict,
+) -> dict:
+    """The result of one manifest `references` entry.
+
+    `status` is `absent` (the entry names a table or column the dataset
+    lacks, whatever else it says), `partial` or `no_key_column` (both counted,
+    their values never judged), `checked`, or `ungated` (the query did not
+    run).
+
+    Args:
+        con: The dataset.
+        present: `dataset_columns(con)`.
+        table: The referencing table.
+        column: The referencing column.
+        reference: The `references` entry.
+    """
+    result = {
+        "table": table,
+        "column": column,
+        "target": reference["table"],
+        "target_key": reference["column"],
+        "when": reference["when"],
+        "fail": False,
+    }
+    target, target_key = reference["table"], reference["column"]
+    named = [(table, column)]
+    if target_key is not None:
+        named.append((target, target_key))
+    if reference["when"] is not None:
+        named.append((table, reference["when"]["column"]))
+    absent = [f"{t}.{c}" for t, c in named if (t, c) not in present]
+    if target_key is None and target not in {t for t, _ in present}:
+        absent.append(target)
+    if absent:
+        return result | {
+            "status": "absent",
+            "reason": f"the dataset has no {', '.join(absent)}",
+            "fail": True,
+        }
+    if reference["partial"]:
+        return result | {"status": "partial"}
+    if target_key is None:
+        return result | {"status": "no_key_column"}
+    try:
+        values, orphans, sample = count_orphans(con, table, column, reference)
+    except duckdb.Error as exc:
+        return result | {"status": "ungated", "reason": f"query failed: {exc}"}
+    return result | {
+        "status": "checked",
+        "value_count": values,
+        "orphan_value_count": orphans,
+        "orphan_sample": sample,
+        "fail": orphans > 0,
+    }
+
+
+def check_manifest(con: duckdb.DuckDBPyConnection, path: str) -> dict:
+    """The report's `manifest` section: every reference entry of the manifest
+    at `path` checked on the dataset's rows, or why it could not be read."""
+    document, reason = load_manifest(path)
+    if document is not None:
+        try:
+            references = manifest_references(document)
+        except ValueError as exc:
+            document, reason = None, f"manifest lacks the shape this gate reads: {exc}"
+    if document is None:
+        return {"path": path, "gated": False, "reason": reason, "results": []}
+    present = dataset_columns(con)
+    results = [
+        check_reference(con, present, table, column, reference)
+        for table, column, reference in references
+    ]
+    statuses = Counter(r["status"] for r in results)
+    return {
+        "path": path,
+        "gated": not statuses["ungated"],
+        "declared_edges": len(results),
+        "edges_checked": statuses["checked"],
+        "edges_partial": statuses["partial"],
+        "edges_without_key_column": statuses["no_key_column"],
+        "edges_absent": statuses["absent"],
+        "edges_ungated": statuses["ungated"],
+        "results": results,
+    }
+
+
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("config", help="Path to the export config YAML")
     parser.add_argument("dataset", help="Path to the dataset .duckdb file")
+    parser.add_argument(
+        "--manifest",
+        help="Path to the export's companion manifest; its references are checked too",
+    )
     args = parser.parse_args(argv)  # exits 2 on a usage error
 
     cfg = load_config(args.config)
@@ -240,7 +468,9 @@ def main(argv: list[str]) -> int:
         surface, target_key = resolved
         results.append(check_fk(con, table, column, fk_decl["to"], target_key, surface))
 
-    failures = [r for r in results if r["fail"]]
+    manifest = None if args.manifest is None else check_manifest(con, args.manifest)
+    edges = [] if manifest is None else manifest["results"]
+    failures = [r for r in (*results, *edges) if r["fail"]]
     ungated = [r for r in results if not r["gated"]]
 
     summary = {
@@ -253,18 +483,23 @@ def main(argv: list[str]) -> int:
         "results": results,
         "pass": not failures,
     }
-    if not results:
+    manifest_unread = manifest is not None and not manifest["gated"]
+    nothing_declared = not results and not edges and not manifest_unread
+    if manifest is not None:
+        summary["manifest"] = manifest
+    if nothing_declared:
+        undeclared = "" if manifest is None else " and the manifest no reference"
         summary["note"] = (
-            f"{mode} mode declares no `fk:` columns; this gate checked nothing."
-            " Absence of coverage, not evidence of integrity."
+            f"this {mode} config declares no `fk:` column{undeclared}; this gate"
+            " checked nothing. Absence of coverage, not evidence of integrity."
         )
     print(json.dumps(summary, indent=2, default=str))
 
     if failures:
         return 1
-    if ungated:
+    if ungated or manifest_unread:
         return UNGATED_EXIT
-    return NOTHING_DECLARED_EXIT if not results else 0
+    return NOTHING_DECLARED_EXIT if nothing_declared else 0
 
 
 if __name__ == "__main__":

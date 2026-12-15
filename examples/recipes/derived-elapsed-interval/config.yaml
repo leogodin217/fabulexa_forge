@@ -25,6 +25,7 @@
 #     stay_hours    = (3*DAY - 1*DAY) / 1 hour = 48
 #     stay_interval = the same 2-day delta as INTERVAL '48:00:00'
 
+title: "Riverside Hospital: data warehouse"
 mode: dimensional
 
 dimensional:

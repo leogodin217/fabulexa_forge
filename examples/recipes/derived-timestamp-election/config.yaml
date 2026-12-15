@@ -30,6 +30,7 @@
 #     2*DAY → event_ts 2024-01-03 00:00:00 | event_date 2024-01-03 | event_tz 2024-01-03 00:00:00+00
 #     3*DAY → event_ts 2024-01-04 00:00:00 | event_date 2024-01-04 | event_tz 2024-01-04 00:00:00+00
 
+title: "Riverside Hospital: data warehouse"
 mode: dimensional
 
 dimensional:

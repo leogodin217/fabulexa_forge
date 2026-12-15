@@ -107,6 +107,7 @@
 #   -- 914 waits, 21.9 minutes. The journey gives the same answer:
 #   -- from fact_trip_state where state = 'matching', over exited_at - entered_at.
 
+title: "City ride-hailing, one week: data warehouse"
 mode: dimensional
 
 keys:

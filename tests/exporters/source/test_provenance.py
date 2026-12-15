@@ -64,6 +64,7 @@ def _build_plan(
     """Build a full-export SourcePlan, resolving the anchor and election the
     way `export_source` does."""
     config = ExportConfig(
+        title="Test export",
         mode="source",
         source=SourceConfig(tables=tables, events=events, kind_labels=kind_labels),
     )

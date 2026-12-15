@@ -19,6 +19,7 @@
 #   dim_doctor — one row per doctor record (1 row total)
 #                The "current" name is whatever is in records__doctor.
 
+title: "Riverside Hospital: data warehouse"
 mode: dimensional
 
 dimensional:

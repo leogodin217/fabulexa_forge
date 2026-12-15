@@ -41,7 +41,7 @@ from ._base_emits import (
     build_multi_kind_base_emit,
 )
 
-_BASE_CONFIG = ExportConfig(mode="base")
+_BASE_CONFIG = ExportConfig(title="Test export", mode="base")
 
 
 # ---------------------------------------------------------------------------
@@ -91,7 +91,9 @@ def test_build_base_query_specs_slice_at_horizon_is_slice_at_plus_one(
 ) -> None:
     """slice_at: T with window=None renders at horizon T + 1."""
     emit_dir = build_base_test_emit(tmp_path)
-    config = ExportConfig(mode="base", base=BaseConfig(slice_at=2 * DAY_NS))
+    config = ExportConfig(
+        title="Test export", mode="base", base=BaseConfig(slice_at=2 * DAY_NS)
+    )
     with open_emit(emit_dir) as emit:
         specs = build_base_query_specs(
             emit, config, None, None, notice_sink=discard_notice_sink
@@ -277,7 +279,9 @@ def test_build_base_query_specs_declare_keys_false_all_unkeyed(
 ) -> None:
     """declare_keys: false -> every spec's keys is None, same as absent."""
     emit_dir = build_base_keys_emit(tmp_path)
-    config = ExportConfig(mode="base", base=BaseConfig(declare_keys=False))
+    config = ExportConfig(
+        title="Test export", mode="base", base=BaseConfig(declare_keys=False)
+    )
     with open_emit(emit_dir) as emit:
         specs = build_base_query_specs(
             emit, config, None, None, notice_sink=discard_notice_sink
@@ -292,7 +296,9 @@ def test_build_base_query_specs_declare_keys_true_every_spec_keyed(
     """declare_keys: true -> every spec carries resolved keys (claimed or
     identity-only)."""
     emit_dir = build_base_keys_emit(tmp_path)
-    config = ExportConfig(mode="base", base=BaseConfig(declare_keys=True))
+    config = ExportConfig(
+        title="Test export", mode="base", base=BaseConfig(declare_keys=True)
+    )
     with open_emit(emit_dir) as emit:
         specs = build_base_query_specs(
             emit, config, None, None, notice_sink=discard_notice_sink
@@ -309,7 +315,9 @@ def test_build_base_query_specs_declare_keys_windowed_matches_full(
 ) -> None:
     """A windowed compile's declared keys equal the full-export declaration."""
     emit_dir = build_base_keys_emit(tmp_path)
-    config = ExportConfig(mode="base", base=BaseConfig(declare_keys=True))
+    config = ExportConfig(
+        title="Test export", mode="base", base=BaseConfig(declare_keys=True)
+    )
     window = Window(index=0, start_ns=0, end_ns=3 * DAY_NS, label="w0")
     with open_emit(emit_dir) as emit:
         full_specs = build_base_query_specs(
@@ -329,7 +337,9 @@ def test_build_base_query_specs_declare_keys_true_resolves_under_csv(
     """Keys are still resolved at compile under a CSV-destined config —
     resolution and the strict accessor run regardless of fmt."""
     emit_dir = build_base_keys_emit(tmp_path)
-    config = ExportConfig(mode="base", base=BaseConfig(declare_keys=True))
+    config = ExportConfig(
+        title="Test export", mode="base", base=BaseConfig(declare_keys=True)
+    )
     with open_emit(emit_dir) as emit:
         specs = build_base_query_specs(
             emit, config, None, None, notice_sink=discard_notice_sink
@@ -345,7 +355,9 @@ def test_export_base_csv_declare_keys_emits_one_notice_before_data(
     emit_dir = build_base_keys_emit(tmp_path)
     out_dir = tmp_path / "csv_out"
     out_dir.mkdir()
-    config = ExportConfig(mode="base", base=BaseConfig(declare_keys=True))
+    config = ExportConfig(
+        title="Test export", mode="base", base=BaseConfig(declare_keys=True)
+    )
     sink = RecordingNoticeSink()
     with open_emit(emit_dir) as emit:
         report = export_base(
@@ -363,7 +375,9 @@ def test_export_base_duckdb_declare_keys_emits_no_csv_notice(tmp_path: Path) -> 
     """export_base DuckDB + declare_keys -> no keys-not-declarable-csv notice."""
     emit_dir = build_base_keys_emit(tmp_path)
     out_path = tmp_path / "out.duckdb"
-    config = ExportConfig(mode="base", base=BaseConfig(declare_keys=True))
+    config = ExportConfig(
+        title="Test export", mode="base", base=BaseConfig(declare_keys=True)
+    )
     sink = RecordingNoticeSink()
     with open_emit(emit_dir) as emit:
         export_base(
@@ -395,7 +409,9 @@ def test_export_base_duckdb_declare_keys_carries_constraints(tmp_path: Path) -> 
     no presentation_id UNIQUE."""
     emit_dir = build_base_keys_emit(tmp_path)
     out_path = tmp_path / "out.duckdb"
-    config = ExportConfig(mode="base", base=BaseConfig(declare_keys=True))
+    config = ExportConfig(
+        title="Test export", mode="base", base=BaseConfig(declare_keys=True)
+    )
     with open_emit(emit_dir) as emit:
         export_base(
             emit,
@@ -427,6 +443,7 @@ def test_build_base_query_specs_render_election_threads_anchor_into_plan(
     would."""
     emit_dir = build_base_render_election_emit(tmp_path)
     config = ExportConfig(
+        title="Test export",
         mode="base",
         base=BaseConfig(
             render=[
@@ -462,6 +479,7 @@ def test_build_base_query_specs_render_election_no_anchor_raises(
     propagated from build_base_plan."""
     emit_dir = build_base_render_election_emit(tmp_path)
     config = ExportConfig(
+        title="Test export",
         mode="base",
         base=BaseConfig(
             render=[

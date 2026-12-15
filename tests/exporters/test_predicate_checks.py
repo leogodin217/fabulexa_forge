@@ -184,6 +184,7 @@ def test_declared_value_no_row_holds_is_legal_and_its_unit_empty(
     """`east` is declared but held by no row: the check passes and the source
     table it selects is empty, while `north` selects its rows."""
     config = {
+        "title": "Test export",
         "mode": "source",
         "source": {
             "tables": [

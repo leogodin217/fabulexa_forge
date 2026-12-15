@@ -35,6 +35,7 @@
 #                          valid_to beside their bound keys (the same day's
 #                          yyyymmdd key, bound shape)
 
+title: "Riverside Hospital: data warehouse"
 mode: dimensional
 
 date_dimension:

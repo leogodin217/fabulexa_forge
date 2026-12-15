@@ -62,6 +62,7 @@ PRODUCT_MEMBERS = (
 PRODUCT_TEAMS = ("t05",)
 
 FANOUT_CONFIG = """\
+title: Test export
 mode: dimensional
 dimensional:
   tables:

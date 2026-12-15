@@ -40,6 +40,7 @@ if TYPE_CHECKING:
 _CONFIG = ExportConfig.model_validate(
     yaml.safe_load(
         """
+title: Test export
 mode: dimensional
 dimensional:
   tables:

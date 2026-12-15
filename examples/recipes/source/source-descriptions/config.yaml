@@ -27,6 +27,7 @@
 #   patient  — 2 current-state rows, exactly as in source-state-tables
 #   versions — 3 audit rows, exactly as in source-event-log
 
+title: "Riverside Hospital: app database"
 mode: source
 
 source:

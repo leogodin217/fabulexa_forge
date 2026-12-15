@@ -123,6 +123,7 @@ def test_source_query_specs_matches_render_function_directly(tmp_path: Path) -> 
     (§ 2); its compile is a pure function of (plan, window)."""
     emit_dir = build_source_test_emit(tmp_path)
     config = ExportConfig(
+        title="Test export",
         mode="source",
         source=SourceConfig(
             tables=(SourceTableDecl(name="location", kind="location"),)
@@ -393,6 +394,7 @@ def test_source_changelog_read_shadowed_total(tmp_path: Path) -> None:
     records spine (identity/lifecycle) falls back physical."""
     emit_dir = build_source_test_emit(tmp_path)
     config = ExportConfig(
+        title="Test export",
         mode="source",
         source=SourceConfig(
             events=SourceEventsDecl(

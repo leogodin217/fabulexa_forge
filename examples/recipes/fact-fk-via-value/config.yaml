@@ -34,6 +34,7 @@
 #     p001 w002  60h, still there (NULL end)
 #     p003 w001  42h to 66h
 
+title: "Riverside Hospital: data warehouse"
 mode: dimensional
 
 dimensional:

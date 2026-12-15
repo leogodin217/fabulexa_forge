@@ -259,7 +259,9 @@ def _one_supplement() -> tuple[ResolvedSupplement, ...]:
 
 def test_supplement_only_window_emits_no_notices(tmp_path: "Path") -> None:
     emit_dir = build_seeded_selection_emit(tmp_path)
-    config = ExportConfig(mode="dimensional", dimensional=_selection_config())
+    config = ExportConfig(
+        title="Test export", mode="dimensional", dimensional=_selection_config()
+    )
     sink = RecordingNoticeSink()
     with open_emit(emit_dir) as emit:
         head = _open_head(emit, config, _one_supplement(), sink)
@@ -270,7 +272,9 @@ def test_supplement_only_window_emits_no_notices(tmp_path: "Path") -> None:
 
 def test_supplement_only_state_emits_no_notices(tmp_path: "Path") -> None:
     emit_dir = build_seeded_selection_emit(tmp_path)
-    config = ExportConfig(mode="dimensional", dimensional=_selection_config())
+    config = ExportConfig(
+        title="Test export", mode="dimensional", dimensional=_selection_config()
+    )
     sink = RecordingNoticeSink()
     with open_emit(emit_dir) as emit:
         head = _open_head(emit, config, _one_supplement(), sink)
@@ -392,6 +396,7 @@ def test_supplement_colliding_with_declared_table_never_reaches_open(
     colliding = SupplementDecl(name="dim_gadget", columns={"a": "VARCHAR"}, rows=[])
     with pytest.raises(ValidationError, match="collides with declared table"):
         ExportConfig(
+            title="Test export",
             mode="dimensional",
             dimensional=plain.dimensional,
             supplements=[colliding],

@@ -7,8 +7,10 @@ config, resolved anchor, and one invocation's
 renders through. Format version 2 adds the machine-readable documentation
 mirror -- top-level `scenario_description`, per-table `description`,
 per-column `description` / `unit` / `enum_options` -- format version 4
-adds top-level `scenario_name` beside it, and format version 5 adds
-`tables[].calendar` and `columns[].references`, all resolved through
+adds top-level `scenario_name` beside it, format version 5 adds
+`tables[].calendar` and `columns[].references`, and format version 7 adds the
+config's `title` at the top level and makes `columns[].references` a list of
+places the value may point, the documentation all resolved through
 `emit.sidecar.documentation()` via the report's carried provenance
 (`companion/dictionary.py`), the same resolution the README renders.
 Absent -> JSON `null` (the manifest's stable-field-set posture). One field
@@ -40,11 +42,16 @@ if TYPE_CHECKING:
     from fabulexa_forge.config.models import ExportConfig
     from fabulexa_forge.exporters.companion.artifacts import WindowedArtifactState
     from fabulexa_forge.exporters.companion.overlay import ReadmeOverlay
-    from fabulexa_forge.exporters.query_spec import ExportReport, TableKeys, TableReport
+    from fabulexa_forge.exporters.query_spec import (
+        ColumnReference,
+        ExportReport,
+        TableKeys,
+        TableReport,
+    )
     from fabulexa_forge.reader.documentation import Documentation
     from fabulexa_forge.reader.emit import Emit
 
-_MANIFEST_FORMAT_VERSION = 6
+_MANIFEST_FORMAT_VERSION = 7
 """The manifest's own format version -- mode-definitional, like the event
 log's dense first id: every manifest of this design renders it identically."""
 
@@ -150,12 +157,24 @@ def _keys_json(
     return list(keys.primary_key), [list(columns) for columns in keys.unique]
 
 
+def _reference_json(reference: "ColumnReference") -> dict[str, object]:
+    """One `references` entry: target table and column, the rows it speaks
+    of (`when`, None for all), and whether a value may have no row there."""
+    when = reference.when
+    return {
+        "table": reference.table,
+        "column": reference.column,
+        "when": None if when is None else {"column": when.column, "value": when.value},
+        "partial": reference.partial,
+    }
+
+
 def _column_json(
     doc: "Documentation", table: "TableReport", name: str, type_text: str
 ) -> dict[str, object]:
     """One `columns` entry: name, type, its resolved documentation mirror,
-    and the referenced output table name (a `date_ref` or `fk` column),
-    None elsewhere."""
+    and the places its value may point, None for a column that references
+    nothing."""
     column_doc = resolve_column_doc(doc, table, name, type_text)
     enum_options = [
         {"value": option.value, "description": option.description}
@@ -167,7 +186,10 @@ def _column_json(
         "description": None if column_doc is None else column_doc.description,
         "unit": None if column_doc is None else column_doc.unit,
         "enum_options": enum_options or None,
-        "references": table.references.get(name),
+        "references": [
+            _reference_json(reference) for reference in table.references.get(name, ())
+        ]
+        or None,
     }
 
 
@@ -249,6 +271,11 @@ def build_manifest_document(
 ) -> dict[str, object]:
     """Assemble the manifest's top-level JSON document.
 
+    The top-level `title` is the config's, always present.
+    `columns[].references` is null, or a list of `{"table", "column", "when",
+    "partial"}` objects in the report's order, `when` null or
+    `{"column", "value"}`.
+
     Args:
         emit: The open emit (sidecar identity, base.json bytes for hashing).
         config: The validated export config.
@@ -268,6 +295,7 @@ def build_manifest_document(
     scenario_description, authored = resolve_scenario_description(doc, overlay)
     document: dict[str, object] = {
         "manifest_format_version": _MANIFEST_FORMAT_VERSION,
+        "title": config.title,
         "mode": config.mode,
         "format": fmt,
         "forge_version": __version__,

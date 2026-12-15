@@ -1,0 +1,61 @@
+sprint: title-and-references
+parent_branch: title-and-references-work
+baseline_sha: 0967c27a5cb44fe643ea73f8782054cd88d01bc4
+started: 2026-12-15
+current_phase: 3
+tier: standard
+# Phase 1 starts with spec § Step 0: merge main; run the codemod again after any later merge.
+estimate_minutes: 195   # merge 10, phases 40+70+50 (gate 25, cleanup 25), sprint end 25
+capabilities:
+  - export-config: [required title]
+  - companion: [title in README and manifest, references as objects in every mode, manifest format 7]
+  - init: [dimensional and source propose a title]
+  - qa-gates: [the reference gate reads the manifest]
+gates:
+  # Every phase, plus pre-commit (implementer and reviewer). After a fix: `uv run pytest --lf -q`, then
+  # this once. Read pytest's own summary line before any commit. Sprint end: spec § Sprint end.
+  tests:
+    - "PYTEST_ADDOPTS=--maxfail=3 ~/.claude/handoffs/control2/gate make check"
+phases:
+  1:
+    status: complete
+    name: "the required title"
+    demo: "docs/sprints/title-and-references/demos/phase_1_title.py"
+    steps:
+      - kind: source
+        summary: "the model, its refusals, the fingerprint, the README's first line, manifest 7 with title, init, the codemod, and its run over the repo"
+      - kind: author
+        summary: "the title's tests, the assertions the codemod cannot rewrite, and the two goldens"
+        files:
+          - "tests/config/test_models.py"
+          - "tests/config/test_loader.py"
+          - "tests/incremental/test_fingerprint.py"
+          - "tests/incremental/test_companion_artifacts.py"
+          - "tests/exporters/companion/test_readme.py"
+          - "tests/exporters/companion/test_manifest.py"
+          - "tests/exporters/companion/test_date_dimension.py"
+          - "tests/exporters/dimensional/test_init.py"
+          - "tests/exporters/source/test_init.py"
+          - "tests/test_cli_init.py"
+  2:
+    status: complete
+    name: "where each reference points"
+    demo: "docs/sprints/title-and-references/demos/phase_2_references.py"
+    steps:
+      - kind: source
+        summary: "the types, three resolvers and their stamps, the range rule, the manifest's shape, and every reader and construction site of the changed fields"
+      - kind: author
+        summary: "each resolver's tests (claims 6-12)"
+        files:
+          - "tests/exporters/source/test_references.py"
+          - "tests/exporters/base/test_references.py"
+          - "tests/exporters/dimensional/test_references.py"
+      - kind: author
+        summary: "every entry checked on exported rows, and the range rule (claims 13, 14)"
+        files:
+          - "tests/_support/reference_rows.py"
+          - "tests/exporters/test_references_on_rows.py"
+  3:
+    status: complete
+    name: "the reference gate reads the manifest; cleanup"
+    demo: "docs/sprints/title-and-references/demos/phase_3_reference_gate.py"

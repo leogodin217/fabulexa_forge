@@ -15,6 +15,7 @@
 # `status` differs from the tape's-end recipe — as does t001's `shift`,
 # which only becomes 'night' at 3*DAY.
 
+title: "Riverside Hospital: every record"
 mode: base
 
 base:

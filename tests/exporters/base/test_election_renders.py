@@ -220,7 +220,9 @@ def test_self_identity_guard_catches_corrupted_presentation_id(tmp_path: Path) -
     """A corrupted self-identity presentation_id (two records sharing one
     value) fails build_base_query_specs before any writer runs."""
     emit_dir = build_corrupted_presentation_id_patient_emit(tmp_path)
-    config = ExportConfig(mode="base", keys={"patient": "presentation_id"})
+    config = ExportConfig(
+        title="Test export", mode="base", keys={"patient": "presentation_id"}
+    )
     with open_emit(emit_dir) as emit:
         with pytest.raises(ElectedKeyDuplicate):
             build_base_query_specs(emit, config, None, None, discard_notice_sink)
@@ -230,7 +232,9 @@ def test_corrupted_key_fails_before_any_writer_runs(tmp_path: Path) -> None:
     """export_base raises on a corrupted elected key and writes no output at
     all — the guard runs before build_base_query_specs returns."""
     emit_dir = build_corrupted_presentation_id_patient_emit(tmp_path)
-    config = ExportConfig(mode="base", keys={"patient": "presentation_id"})
+    config = ExportConfig(
+        title="Test export", mode="base", keys={"patient": "presentation_id"}
+    )
     out_path = tmp_path / "out.duckdb"
     with open_emit(emit_dir) as emit:
         with pytest.raises(ElectedKeyDuplicate):
@@ -244,7 +248,9 @@ def test_per_window_guard_fires_for_corrupted_key(tmp_path: Path) -> None:
     """An incremental (windowed) invocation still guards the elected key,
     labeling the failure with the window's display label."""
     emit_dir = build_corrupted_presentation_id_patient_emit(tmp_path)
-    config = ExportConfig(mode="base", keys={"patient": "presentation_id"})
+    config = ExportConfig(
+        title="Test export", mode="base", keys={"patient": "presentation_id"}
+    )
     window = Window(index=0, start_ns=0, end_ns=DAY_NS, label="w0")
     with open_emit(emit_dir) as emit:
         with pytest.raises(ElectedKeyDuplicate, match=r"\(w0\)"):

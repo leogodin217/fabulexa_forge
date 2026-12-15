@@ -36,6 +36,7 @@ _LOG = "team_log"
 
 _CONFIG = ExportConfig.model_validate(
     {
+        "title": "Test export",
         "mode": "source",
         "source": {
             "events": {

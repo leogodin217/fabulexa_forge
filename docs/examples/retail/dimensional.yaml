@@ -125,6 +125,7 @@
 #   - session_key is the engine's own name for the visit: its first part is
 #     the customer's engine id, not customer_id. Group by it; do not parse it.
 
+title: "TechMart Electronics: data warehouse"
 mode: dimensional
 
 keys:

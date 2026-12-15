@@ -33,6 +33,7 @@ def source_config(
 ) -> ExportConfig:
     """A `mode: source` config over `tables` and the event log `events`."""
     return ExportConfig(
+        title="Test export",
         mode="source",
         source=SourceConfig(tables=tables, events=events, kind_labels=kind_labels),
         keys=keys,

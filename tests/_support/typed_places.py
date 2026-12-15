@@ -156,7 +156,7 @@ def base_config(props: Sequence[str], *, elected: bool) -> Config:
     base: dict[str, object] = {"slice_at": HORIZON}
     if elected:
         base["render"] = [{"table": "records__gadget", "render": renders(props)}]
-    return {"mode": "base", "base": base}
+    return {"title": "Test export", "mode": "base", "base": base}
 
 
 def source_config(props: Sequence[str], *, elected: bool) -> Config:
@@ -165,6 +165,7 @@ def source_config(props: Sequence[str], *, elected: bool) -> Config:
     if elected:
         table["render"] = renders(props)
     return {
+        "title": "Test export",
         "mode": "source",
         "incremental": {"period": "week"},
         "source": {
@@ -195,6 +196,7 @@ def type2_config(props: Sequence[str], *, elected: bool) -> Config:
         ],
     }
     return {
+        "title": "Test export",
         "mode": "dimensional",
         "incremental": {"period": "week"},
         "dimensional": {"tables": [table]},
