@@ -1,0 +1,146 @@
+sprint: declared-types
+parent_branch: declared-types-work
+baseline_sha: 4e0b5821e76f3c107cdb838c4101c2be02098597
+started: 2026-12-15
+current_phase: 1
+estimate_minutes: 315   # phases 40+40+40+45+50, cleanup 50 (16%), sprint end 50
+capabilities:
+  - reader: [structural type-name check, the one cast function, query_typed and typed carriage]
+  - derivations: [one read of a history value, the unreadable-value scan]
+  - exporters: [history reads at every site, history-value-uncastable, literals on any declared type]
+  - writers: [DuckDB export columns and manifests keep declared types]
+  - playback: [duckdb_type field metadata on the seam's Arrow tables]
+  - corrupters: [the working set keeps every declared type]
+  - compare: [the types a DuckDB export now keeps]
+gates:
+  # One union gate for every phase (S1 sprint 2's set plus the corrupters, compare, every CLI suite
+  # and tests/qa), about 7 min, shuffled (NEVER -p no:randomly, not even for a mutant run), through
+  # the shared gate. READ EVERY GATE BEFORE ANY COMMIT: pytest's own exit code and summary line.
+  # Nothing is committed on red. Pre-commit runs in the implementer and reviewer. No local make
+  # check: CI on the sprint's PR is the integration check. Heavy runs only at sprint end, per spec
+  # § Sprint end. A third review fix cycle in a phase stops and reports to control.
+  tests:
+    - "~/.claude/handoffs/control2/gate uv run pytest -n 6 -q tests/test_sql.py tests/test_notices.py tests/test_errors.py tests/test_cli.py tests/test_cli_compare.py tests/test_cli_corrupt.py tests/test_cli_corrupted_bundle.py tests/test_cli_datasets.py tests/test_cli_export.py tests/test_cli_help.py tests/test_cli_init.py tests/test_cli_mixer.py tests/test_cli_readme_overlay.py tests/test_cli_stream.py tests/_support tests/config tests/reader tests/derivations tests/exporters tests/playback tests/incremental tests/recipes tests/writers tests/corrupters tests/compare tests/integration/test_clean_identity.py tests/integration/test_corrupt_base.py tests/integration/test_corrupt_source.py tests/integration/test_corrupt_source_init.py tests/qa"
+    # tests/test_declared_type_splices.py is created by Phase 1's author step; every phase runs it.
+    - "uv run pytest -q tests/test_declared_type_splices.py tests/test_version_literal_hygiene.py tests/test_retired_format13_names.py"
+phases:
+  1:
+    status: pending
+    name: "the name check, the one cast, literals"
+    demo: "docs/sprints/declared-types/demos/phase_1_type_names.py"
+    steps:
+      - kind: source
+        summary: "is_declared_type_name (structural) and cast_to_declared_type move to _sql.py; render_typed_literal and cast_predicate_element over any declared type; try_cast_to_declared_type deleted; every producer-typed splice in src/ through the one cast; tests/_support/typed_world.py; the demo"
+      - kind: author
+        summary: "Group A, types and refusals: Claims 1 and 2; the tests that pin 'unrecognized SQL type' rewritten; the type-name tests move to test_sql.py"
+        files:
+          - "tests/test_sql.py"
+          - "tests/reader/test_records_columns.py"
+          - "tests/reader/test_relations.py"
+          - "tests/derivations/test_reference_resolution.py"
+          - "tests/derivations/test_reconciliation.py"
+          - "tests/exporters/dimensional/test_columns.py"
+          - "tests/test_declared_type_splices.py"
+      - kind: author
+        summary: "Group B, modes: Claims 3 and 4 on the typed world, each with its mutant"
+        files:
+          - "tests/exporters/test_declared_types.py"
+  2:
+    status: pending
+    name: "one read of a history value"
+    demo: "docs/sprints/declared-types/demos/phase_2_unreadable_values.py"
+    steps:
+      - kind: source
+        summary: "HistoryValue, read_history_value, election_or_text and every site in the spec's Phase 2 table (base's elections keep reading the text); the demo"
+      - kind: author
+        summary: "Claims 5, 6, 8, 9, the journey run and base's clean decimal per spec Phase 2 Tests, each with its mutant"
+        files:
+          - "tests/derivations/test_history_value.py"
+          - "tests/exporters/test_unreadable_history_values.py"
+  3:
+    status: pending
+    name: "the notice"
+    demo: "docs/sprints/declared-types/demos/phase_3_notice.py"
+    # Planned session boundary after this phase's commit (sprint decision 9).
+    steps:
+      - kind: source
+        summary: "HISTORY_VALUE_UNCASTABLE; unreadable_properties, build_unreadable_ids_sql; UncastableSite, report_uncastable_history_values; the sites of base, source and dimensional, reported after reference-unrenderable; the demo"
+      - kind: author
+        summary: "Claim 7 per spec Phase 3 Tests, each with its mutant"
+        files:
+          - "tests/derivations/test_unreadable_history.py"
+          - "tests/exporters/test_history_value_notice.py"
+  4:
+    status: pending
+    name: "typed carriage in the writers, the seam and compare"
+    demo: "docs/sprints/declared-types/demos/phase_4_carriage.py"
+    steps:
+      - kind: source
+        summary: "reader/carriage.py (survives_arrow, CarriedTable, carry_query); Emit.query_typed; DuckDB and CSV writers, query_parts_arrow and tier-1 snapshots over it; compare's families and DuckDB reads; describe_arrow_columns and describe_arrow_table deleted; the demo"
+      - kind: author
+        summary: "Claim 10 and compare per spec Phase 4 Tests, each with its mutant; test_relation.py rewritten over query_typed"
+        files:
+          - "tests/reader/test_carriage.py"
+          - "tests/writers/test_typed_columns.py"
+          - "tests/writers/test_relation.py"
+          - "tests/playback/test_typed_seam.py"
+          - "tests/compare/test_typed_columns.py"
+  5:
+    status: pending
+    name: "carriage in corrupt"
+    demo: "docs/sprints/declared-types/demos/phase_5_corrupt.py"
+    steps:
+      - kind: source
+        summary: "typed_relation; CorruptState and the mirrors register through it; statements feeding the working set run through carry_query; _materialize_state, base_writer, cast_sentinel, retype_to; query_arrow deleted; the demo"
+      - kind: migrate
+        tactic: codemod
+        change: "emit.query_arrow(S, P) becomes emit.query_typed(S, P).data; nothing else changes"
+        files:
+          - "tests/_support/test_slice_emit.py"
+          - "tests/corrupters/_golden_cases.py"
+          - "tests/corrupters/impact/_working.py"
+          - "tests/corrupters/operations/test_distort_intervals.py"
+          - "tests/corrupters/test_any_kind_references.py"
+          - "tests/corrupters/test_chained_orphans.py"
+          - "tests/corrupters/test_engine.py"
+          - "tests/corrupters/test_orphan_keys.py"
+          - "tests/derivations/test_membership_join_order.py"
+          - "tests/derivations/test_truncated_tape.py"
+          - "tests/exporters/base/test_value_election_renders.py"
+          - "tests/exporters/dimensional/test_date_ref.py"
+          - "tests/exporters/dimensional/test_election_fk.py"
+          - "tests/exporters/dimensional/test_export_dimensional.py"
+          - "tests/exporters/dimensional/test_fk.py"
+          - "tests/exporters/dimensional/test_fk_closure.py"
+          - "tests/exporters/dimensional/test_grains.py"
+          - "tests/exporters/dimensional/test_lookup.py"
+          - "tests/exporters/dimensional/test_reference_edges.py"
+          - "tests/exporters/dimensional/test_scd.py"
+          - "tests/exporters/dimensional/test_scd2_renderings.py"
+          - "tests/exporters/dimensional/test_scd2_source_where.py"
+          - "tests/exporters/dimensional/test_spanning_fk_closure.py"
+          - "tests/exporters/dimensional/test_windowed_compile.py"
+          - "tests/exporters/test_base_relations.py"
+          - "tests/playback/test_shaped_date_dimension.py"
+          - "tests/playback/test_shaped_state.py"
+          - "tests/playback/test_shaped_supplements.py"
+          - "tests/playback/test_shaped_window.py"
+          - "tests/playback/test_snapshot.py"
+          - "tests/playback/test_tier1_queries.py"
+          - "tests/reader/test_duckdb_memory_settings.py"
+          - "tests/reader/test_relations.py"
+          - "tests/reader/test_session_pin.py"
+          - "tests/recipes/test_recipe_conformance.py"
+      - kind: author
+        summary: "Group A: Claims 11, 12, 14 and Phase 2's cases through real corrupt runs, per spec Phase 5 Tests, each with its mutant"
+        files:
+          - "tests/corrupters/test_typed_columns.py"
+      - kind: author
+        summary: "Group B: the two modules the codemod cannot take. test_query_arrow.py becomes test_query_typed.py over the new read; the spy replaces query_typed"
+        files:
+          - "tests/reader/test_query_arrow.py"
+          - "tests/exporters/streaming/_engine_spies.py"
+  6:
+    status: pending
+    name: "Cleanup"
+    demo: "docs/sprints/declared-types/demos/phase_6_cleanup.py"
