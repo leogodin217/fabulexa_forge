@@ -1,6 +1,6 @@
 """FK labeled-edge pathfind for the dimensional exporter.
 
-Builds JOIN SQL fragments for two edge types:
+Builds JOIN SQL fragments for three edge types:
   - via: reference  — transitive equality joins along prop__<x> columns that
                       carry a `references` annotation in the sidecar. Multi-hop.
   - via: membership — locate the owner kind's membership table by its sidecar
@@ -8,6 +8,9 @@ Builds JOIN SQL fragments for two edge types:
                       its reference field never declares, join on record_id
                       + the where predicate, project member__<member_field>__id
                       whose kind = dim's source kind.
+  - via: value      — history grains over a reference property: the history
+                      row's own `value` is the edge's first reference, and any
+                      further hop a reference path from the kind it lands on.
 
 Every builder closes over its destination's population for a resolved
 target: a record of the destination kind is narrowed to
@@ -50,19 +53,26 @@ if TYPE_CHECKING:
     from fabulexa_forge.derivations.reference_resolution import ReferenceHop
     from fabulexa_forge.reader.sidecar import Sidecar, TableSpec
 
-from fabulexa_forge._sql import render_predicate_condition
+from fabulexa_forge._sql import render_predicate_condition, sql_literal
 from fabulexa_forge.derivations.membership_events import JOIN_INDEX_COLUMN
+from fabulexa_forge.derivations.properties import split_any_kind_history_value
 from fabulexa_forge.derivations.reference_resolution import (
     build_membership_edge_sql,
     build_record_ids_sql,
     build_reference_path_sql,
+    column_target_kinds,
     get_fork_path_from_sidecar,
     resolve_path_hint,
     resolve_reference_path,
+    resolve_value_path,
 )
 from fabulexa_forge.derivations.row_state_events import ROW_ORDINAL_COLUMN
 from fabulexa_forge.derivations.translated_order import least_key_relation_sql
-from fabulexa_forge.errors import ExportError, FkIntoJourneyTable
+from fabulexa_forge.errors import (
+    ExportError,
+    FkIntoJourneyTable,
+    FkValueNotReference,
+)
 from fabulexa_forge.exporters.base_relations import shadow_base_relations
 from fabulexa_forge.exporters.dimensional.populations import (
     absent_columns,
@@ -80,6 +90,7 @@ from fabulexa_forge.exporters.slice_only import (
     slice_only_refusal_message,
 )
 from fabulexa_forge.reader.errors import TableNotFoundError
+from fabulexa_forge.reader.records_columns import PROP_PREFIX, RECORDS_TABLE_PREFIX
 
 # ---------------------------------------------------------------------------
 # Reference-path wiring (shared by the reference FK, the point-in-time member
@@ -136,7 +147,7 @@ def reference_path_join(
 
 
 # ---------------------------------------------------------------------------
-# FK surface dispatch (shared by all four builders)
+# FK surface dispatch (shared by every builder)
 # ---------------------------------------------------------------------------
 
 
@@ -609,21 +620,209 @@ def build_reference_fk_expr(
             unrenderable="FALSE",
             column_type=surface_type(sidecar, target_kind, resolved_surface),
         )
-    value, join_clauses, unrenderable, column_type = _fk_value(
-        resolved,
-        f'"{deriv_alias}"."resolved_exists"',
-        f'"{deriv_alias}"."resolved_index"',
+    return _records_cell_fk_render(
+        deriv_alias,
+        path_join,
+        col_decl.name,
         sidecar,
         fork_path,
         destination,
         resolved_surface,
-        alias_ns,
+    )
+
+
+def _records_cell_fk_render(
+    path_alias: str,
+    path_join: str,
+    column_name: str,
+    sidecar: "Sidecar",
+    fork_path: str,
+    destination: "TableDecl",
+    resolved_surface: "KeySurface",
+) -> FkRender:
+    """The FK render of a reference path's last records cell, a cell site.
+
+    Takes `_fk_value` over the joined reference-path relation's `resolved`,
+    `resolved_exists` and `resolved_index`.
+
+    Args:
+        path_alias: The alias `path_join` gives the relation
+            (`build_reference_path_sql`, `record_id` terminal, at least one
+            hop).
+        path_join: The relation's LEFT JOIN.
+        column_name: The FK column's output name.
+        sidecar: The open emit's sidecar.
+        fork_path: The sole branch.
+        destination: The fk's destination dim declaration.
+        resolved_surface: The FK's one resolved surface.
+
+    Returns:
+        The FkRender.
+
+    Raises:
+        SidecarStructureError: As `build_edge_render`.
+    """
+    value, joins, unrenderable, column_type = _fk_value(
+        f'"{path_alias}"."resolved"',
+        f'"{path_alias}"."resolved_exists"',
+        f'"{path_alias}"."resolved_index"',
+        sidecar,
+        fork_path,
+        destination,
+        resolved_surface,
+        f"_fk_{column_name}",
     )
     return FkRender(
-        select_expr=f'{value} AS "{col_decl.name}"',
-        joins=(path_join, *join_clauses),
+        select_expr=f'{value} AS "{column_name}"',
+        joins=(path_join, *joins),
         unrenderable=unrenderable,
         column_type=column_type,
+    )
+
+
+# ---------------------------------------------------------------------------
+# History-value FK SQL builder
+# ---------------------------------------------------------------------------
+
+#: The grains whose rows carry a history `value`.
+_HISTORY_VALUE_GRAINS: tuple[str, ...] = ("history_point", "history_interval")
+
+
+def value_fk_hops(
+    col_decl: "ColumnDecl",
+    table_decl: "TableDecl",
+    target_kind: str,
+    sidecar: "Sidecar",
+) -> "tuple[ReferenceHop, ...]":
+    """The hop chain of a `via: value` fk (`resolve_value_path`).
+
+    Shared by the builder, the slice-only check and the window reading.
+
+    Args:
+        col_decl: The FK column declaration (fk.via == 'value').
+        table_decl: The output table declaration.
+        target_kind: The destination dim's source kind.
+        sidecar: The open emit's sidecar.
+
+    Returns:
+        The hops: the first read from the history value, the rest from
+        records cells.
+
+    Raises:
+        FkValueNotReference: The grain is not a history grain, or its
+            property is not a reference of the kind.
+        ExportError: ReferencePathResolvable.
+    """
+    assert col_decl.fk is not None
+    source = table_decl.source
+    context_label = f"{table_decl.name}.{col_decl.name}"
+    if source.grain not in _HISTORY_VALUE_GRAINS:
+        raise FkValueNotReference(
+            f"fk '{context_label}': via: value reads a history row's value, and"
+            f" grain '{source.grain}' has none; only"
+            f" {' and '.join(_HISTORY_VALUE_GRAINS)} carry one"
+        )
+    assert source.property is not None, "a history grain carries its property"
+    targets = column_target_kinds(
+        sidecar,
+        f"{RECORDS_TABLE_PREFIX}{source.kind}",
+        f"{PROP_PREFIX}{source.property}",
+    )
+    if targets is None:
+        raise FkValueNotReference(
+            f"fk '{context_label}': via: value needs a reference property, and"
+            f" '{source.property}' of kind '{source.kind}' is not a reference"
+        )
+    return resolve_value_path(
+        source.kind,
+        source.property,
+        target_kind,
+        col_decl.fk.path,
+        sidecar,
+        context_label,
+    )
+
+
+def _history_value_id_expr(hop: "ReferenceHop") -> str:
+    """The id a history grain row's `value` names along `hop`: the value itself
+    for a fixed reference; for an any-kind one the id part, NULL on a row
+    naming another kind than the hop's."""
+    value = '"_grain"."value"'
+    if hop.kind_column is None:
+        return value
+    kind_expr, id_expr = split_any_kind_history_value(value)
+    return f"CASE WHEN {kind_expr} = {sql_literal(hop.target_kind)} THEN {id_expr} END"
+
+
+def build_value_fk_expr(
+    col_decl: "ColumnDecl",
+    table_decl: "TableDecl",
+    destination: "TableDecl",
+    sidecar: "Sidecar",
+    resolved_surface: "KeySurface",
+) -> FkRender:
+    """Build the FK render of a `via: value` FK: the history row's `value` is
+    the edge's first reference.
+
+    A fixed reference's value is the target's id. An any-kind value
+    `<kind>:<id>` is split by `split_any_kind_history_value` and gives its id
+    only on rows naming the first hop's kind, NULL on the others. With no
+    further hop the value is the edge's reference, a translated site (no
+    index cell); with further hops the reference-path relation from the
+    landing kind, one row per record_id, is joined on the value's id, and the
+    last hop's records cell is the site, as for `via: reference`. Closure,
+    surface and unresolved references are `_fk_value`'s, every FK form's.
+    Never multiplies a grain row.
+
+    Args:
+        col_decl: The FK column declaration (fk.via == 'value').
+        table_decl: The output table declaration; its source gives the kind
+            and property.
+        destination: The fk's destination dim declaration.
+        sidecar: The open emit's sidecar.
+        resolved_surface: The FK's one resolved surface.
+
+    Returns:
+        The FkRender.
+
+    Raises:
+        FkValueNotReference: As `value_fk_hops`.
+        ExportError: ReferencePathResolvable (`resolve_value_path`).
+        SidecarStructureError: As `build_edge_render`.
+    """
+    first, *further = value_fk_hops(
+        col_decl, table_decl, destination.source.kind, sidecar
+    )
+    fork_path = get_fork_path_from_sidecar(sidecar)
+    value_id = _history_value_id_expr(first)
+    if not further:
+        return _translated_fk_render(
+            value_id,
+            [],
+            col_decl.name,
+            sidecar,
+            fork_path,
+            destination,
+            resolved_surface,
+        )
+    path_sql = build_reference_path_sql(
+        sidecar,
+        fork_path,
+        first.target_kind,
+        further,
+        "record_id",
+        per_anchor_row=False,
+    )
+    path_alias = f"_fk_{col_decl.name}_rp"
+    return _records_cell_fk_render(
+        path_alias,
+        f'LEFT JOIN ({path_sql}) AS "{path_alias}"'
+        f' ON "{path_alias}"."record_id" = {value_id}',
+        col_decl.name,
+        sidecar,
+        fork_path,
+        destination,
+        resolved_surface,
     )
 
 
@@ -754,7 +953,7 @@ def _find_member_field(
     """Resolve the member_field (the reference field) on the membership table.
 
     When member_field_hint is given, verify it is a reference field; otherwise
-    take the table's sole reference field (`_reference_fields`).
+    take the table's sole reference field (`reference_fields`).
 
     Args:
         membership: The located membership table entry.
@@ -1008,13 +1207,14 @@ def _translated_fk_render(
     destination: "TableDecl",
     resolved_surface: "KeySurface",
 ) -> FkRender:
-    """The FK render of a membership edge's member id, a translated site.
+    """The FK render of a membership edge's member id or a history value's id,
+    a translated site.
 
-    Tests the member id against the destination kind's records
+    Tests the id against the destination kind's records
     (`_exists_join`), then takes `_fk_value` with no index cell.
 
     Args:
-        resolved_expr: SQL of the member's record_id (NULL when none).
+        resolved_expr: SQL of the target's record_id (NULL when none).
         leading_joins: The joins that produce `resolved_expr`.
         column_name: The FK column's output name.
         sidecar: The open emit's sidecar.
@@ -1337,7 +1537,7 @@ def build_fk_expr(
         col_decl: The FK column declaration (exactly one fk set).
         table_decl: The output table declaration (for error messages).
         source_grain: The table's grain type ('records', 'history_point',
-            'history_interval', or 'membership').
+            'history_interval', 'membership' or 'journey').
         anchor_kind: The record kind of the grain's anchor row.
         destination: The fk's destination dim declaration (`check_fk_target_is_dim`);
             the FK lands on its source kind and closes over its population.
@@ -1349,6 +1549,8 @@ def build_fk_expr(
         The FkRender.
 
     Raises:
+        FkValueNotReference: A `via: value` fk on another grain than the
+            history ones, or over a property that is not a reference.
         ExportError: Any FK validation or pathfind failure.
         SidecarStructureError: The marker's orphan keys are malformed
             (`build_edge_render`).
@@ -1365,6 +1567,14 @@ def build_fk_expr(
             destination=destination,
             sidecar=sidecar,
             source_grain=source_grain,
+            resolved_surface=resolved_surface,
+        )
+    if via == "value":
+        return build_value_fk_expr(
+            col_decl=col_decl,
+            table_decl=table_decl,
+            destination=destination,
+            sidecar=sidecar,
             resolved_surface=resolved_surface,
         )
 
@@ -1448,7 +1658,9 @@ def check_fk_slice_only(
     """Enforce SliceOnlyColumnRefused over an fk column's traversed hops.
 
     via: reference — the hop chain `resolve_reference_path` resolves (the
-    resolver build_reference_fk_expr uses). via: membership with as_of — the
+    resolver build_reference_fk_expr uses). via: value — the hops after the
+    first (`value_fk_hops`), since the first reads `history`, which holds no
+    slice_only property. via: membership with as_of — the
     member_path hop chain plus the as_of column on records__<anchor_kind>. Plain
     membership fk consults no classed column (member/element columns are
     classless): no-op. Called from resolve_table immediately after
@@ -1475,6 +1687,10 @@ def check_fk_slice_only(
             anchor_kind, target_kind, fk.path, sidecar, context_label
         )
         _check_hop_chain_slice_only(hops, table_decl, col_decl, sidecar)
+        return
+    if fk.via == "value":
+        further = value_fk_hops(col_decl, table_decl, target_kind, sidecar)[1:]
+        _check_hop_chain_slice_only(further, table_decl, col_decl, sidecar)
         return
 
     # via == "membership"

@@ -9,7 +9,9 @@ referencing column's declared targets from the same attributes.
 `resolve_reference_path` is the one
 `ReferencePathResolvable` resolver every caller shares (fk, lookup, the
 slice-only hop check, windowing): an author hint validated hop by hop, or a
-search that must find exactly one path.
+search that must find exactly one path. `resolve_value_path` resolves the chain
+of a history value's edge, whose first hop is the history property's own and
+whose search starts at the kind that hop lands on.
 
   - build_reference_path_sql — fan-out-free: one resolved value per anchor
     records row (keyed by the row ordinal) or per anchor record_id; every hop
@@ -461,6 +463,98 @@ def resolve_reference_path(
             f" ({candidates}); supply `path` to choose one",
         )
     return paths[0]
+
+
+def _value_hop(
+    kind: str,
+    column_name: str,
+    to_kind: str,
+    sidecar: "Sidecar",
+    context_label: str,
+) -> ReferenceHop:
+    """The hop of a history property given no path hint: a fixed reference's to
+    its `references` kind, an any-kind one's to `to_kind`.
+
+    Raises:
+        ExportError: `column_name` is not a reference column on `kind`, or an
+            any-kind one whose `references_kinds` lack `to_kind`.
+    """
+    column = _reference_column(sidecar, kind, column_name, context_label)
+    if column.references is not None:
+        return ReferenceHop(kind, column, column.references, None)
+    declared = column.references_kinds or ()
+    if to_kind not in declared:
+        raise _unresolvable(
+            context_label,
+            f"destination kind '{to_kind}' is not in '{column_name}'"
+            f" references_kinds {list(declared)}; supply `path`, starting with"
+            f" {{column: {column_name}, kind: <kind>}}, to reach it through one"
+            " of them",
+        )
+    return ReferenceHop(kind, column, to_kind, column.references_kind_column)
+
+
+def resolve_value_path(
+    kind: str,
+    property_name: str,
+    to_kind: str,
+    path_hint: "Sequence[str | HopHint] | None",
+    sidecar: "Sidecar",
+    context_label: str,
+) -> tuple[ReferenceHop, ...]:
+    """The hop chain of a history value's edge: the property's own hop, then
+    the reference hops from the kind it lands on to `to_kind`.
+
+    The first hop is `prop__<property_name>`'s; its reference is read from the
+    history value, every later hop from records cells. Without a hint a fixed
+    reference lands on its `references` kind and the rest is
+    `resolve_reference_path` from there (so a reference to the grain's own
+    kind is one hop, never the record itself); an any-kind reference lands on
+    `to_kind`, which must be in its `references_kinds`. With a hint,
+    `resolve_path_hint` resolves the whole chain from `kind`, and its first
+    entry must be the property's column.
+
+    Args:
+        kind: The history grain's record kind.
+        property_name: The grain's property; a reference of `kind` (the
+            caller has checked it).
+        to_kind: The destination dim's source kind.
+        path_hint: The fk's `path`, or None.
+        sidecar: The open emit's sidecar.
+        context_label: `table.column`, for error messages.
+
+    Returns:
+        The hops, never empty; the first is the property's.
+
+    Raises:
+        ExportError: ReferencePathResolvable, in its one message form: no
+            path or several from the landing kind; an any-kind property
+            without a hint whose `references_kinds` lack `to_kind` (the
+            reason says to supply `path`); a hint that is empty or starts at
+            another column (the reason names the grain's property); any
+            `resolve_path_hint` refusal.
+    """
+    column_name = f"{PROP_PREFIX}{property_name}"
+    if path_hint is None:
+        first = _value_hop(kind, column_name, to_kind, sidecar, context_label)
+        rest = resolve_reference_path(
+            first.target_kind, to_kind, None, sidecar, context_label
+        )
+        return (first, *rest)
+    if not path_hint:
+        raise _unresolvable(
+            context_label,
+            "`path` is empty; under via: value it starts with the grain's"
+            f" property, '{column_name}'",
+        )
+    start = path_hint[0] if isinstance(path_hint[0], str) else path_hint[0].column
+    if start != column_name:
+        raise _unresolvable(
+            context_label,
+            f"`path` starts at '{start}'; under via: value it starts with the"
+            f" grain's property, '{column_name}'",
+        )
+    return resolve_path_hint(path_hint, kind, to_kind, sidecar, context_label)
 
 
 # ---------------------------------------------------------------------------

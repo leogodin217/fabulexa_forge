@@ -364,10 +364,11 @@ The atlas's headline is the match wait. Check that fact_match_wait's waits (914 
 
 Config: curated `docs/examples/ride-sharing-marketplace/dimensional.yaml`. All gates PASS.
 
-1. **Names.** Domain words: dim_rider, dim_driver, dim_zone, dim_date, fact_match, fact_rider_journey, fact_driver_journey, fact_rider_loyalty and the four zone signals fact_zone_demand_pressure, fact_zone_supply_pressure, fact_zone_rider_pull, fact_zone_driver_pull.
-2. **Populations.** dim_rider 2,421, dim_driver 2,073 and dim_zone 3 equal the census; the rider dim carries its pickup and dropoff zone links, the driver dim its base zone. fact_match 6,520 = records__engine__pairing. The interval facts equal their history series (header): rider journey 37,123, driver journey 23,934, loyalty 4,978, supply pressure 1,355, demand pressure 675, each pull 472. dim_date 31 = the 30-day run plus 1.
+1. **Names.** Domain words: dim_rider, dim_driver, dim_zone, dim_date, fact_match, fact_rider_journey, fact_driver_journey, fact_driver_zone, fact_rider_loyalty and the four zone signals fact_zone_demand_pressure, fact_zone_supply_pressure, fact_zone_rider_pull, fact_zone_driver_pull.
+2. **Populations.** dim_rider 2,421, dim_driver 2,073 and dim_zone 3 equal the census; the rider dim carries its pickup and dropoff zone links, the driver dim its base zone. fact_match 6,520 = records__engine__pairing. The interval facts equal their history series (header): rider journey 37,123, driver journey 23,934, driver zone 5,777, loyalty 4,978, supply pressure 1,355, demand pressure 675, each pull 472. dim_date 31 = the 30-day run plus 1.
 3. **Flags.** All explained.
    - fact_rider_loyalty.exited_at 48.6 % NULL: each rider's current band is open at the horizon, 2,421 of 4,978.
+   - fact_driver_zone.exited_at 35.9 % NULL: each driver's last stay is open, 2,073 of 5,777, though only 13 drivers are online at the horizon (header, Traps).
    - The journey, loyalty and zone facts have many intervals per rider, driver or zone.
 4. **Empty tables.** None. engine__decision and every membership table (0 rows) are read by no declared table.
 
@@ -419,7 +420,7 @@ The bundle was built by `docs/qa/merge-gate/configs/ride-sharing-marketplace/cor
 
 ### For a human (ride-sharing-marketplace)
 
-Look for weekend_evening_demand (Friday and Saturday evenings) and the concert_letout_shock on the opening Friday night in fact_match and fact_rider_journey, for the surge loop (fact_zone_demand_pressure rising, then fact_zone_rider_pull damping and fact_zone_driver_pull lifting signups and log-ons by zone), and for loyalty-driven churn in fact_rider_loyalty.
+Look for weekend_evening_demand (Friday and Saturday evenings) and the concert_letout_shock on the opening Friday night in fact_match and fact_rider_journey, for the surge loop (fact_zone_demand_pressure rising, then fact_zone_rider_pull damping and fact_zone_driver_pull lifting signups and log-ons by zone), and for loyalty-driven churn in fact_rider_loyalty. In fact_driver_zone, check that trips drain drivers into Downtown (3,440.7 driver-hours there against 2,664.3 for the drivers based there) and out of Riverside (1,699.4 against 2,099.6).
 
 ## saas-billing / dimensional
 

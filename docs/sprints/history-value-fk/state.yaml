@@ -1,0 +1,47 @@
+sprint: history-value-fk
+parent_branch: history-value-fk-work
+baseline_sha: c8578b0131086ca1dd0774b2f51cfb05591a7cb5
+started: 2026-12-15
+current_phase: 3
+estimate_minutes: 175   # phases 60+40, cleanup 30 (17%), sprint end 45
+capabilities:
+  - config: [fk.via value and its parse refusals]
+  - derivations: [the value edge's hop chain]
+  - dimensional: [the value edge on history grains, FkValueNotReference, slice-only and window readings]
+  - examples: [ride-sharing-marketplace fact_driver_zone; export-config skill]
+gates:
+  # One union gate for every phase (sprint 2's set with the two suites it widened to),
+  # 4.3-5.2 min, shuffled (NEVER -p no:randomly, not even for a mutant run), through the
+  # shared gate. READ EVERY GATE BEFORE ANY COMMIT: pytest's own exit code and summary
+  # line. Nothing is committed on red. Pre-commit runs in the implementer and reviewer.
+  # No local make check: CI on the sprint's PR is the integration check. Heavy runs only
+  # at sprint end, per spec § Sprint end.
+  tests:
+    - "~/.claude/handoffs/control2/gate uv run pytest -n 6 -q tests/test_sql.py tests/test_notices.py tests/test_cli_corrupted_bundle.py tests/test_cli_init.py tests/test_cli_mixer.py tests/test_cli_export.py tests/test_cli_stream.py tests/_support tests/config tests/reader tests/derivations tests/exporters tests/playback tests/incremental tests/recipes tests/writers tests/integration/test_clean_identity.py tests/qa/test_merge_gate.py tests/qa/test_trace_domain.py"
+    - "uv run pytest -q tests/test_version_literal_hygiene.py tests/test_retired_format13_names.py"
+phases:
+  1:
+    status: complete
+    name: "the value edge"
+    demo: "docs/sprints/history-value-fk/demos/phase_1_value_fk.py"
+    steps:
+      - kind: source
+        summary: "FkClause.via value and its membership-field refusal; FkValueNotReference; resolve_value_path; build_value_fk_expr and its dispatch; the slice-only hops after the first; the window reading; tests/_support/driver_zone_world.py; the demo"
+      - kind: author
+        summary: "Group A: Claim 27 end to end per spec Phase 1 Tests, each with its mutant"
+        files:
+          - "tests/exporters/dimensional/test_value_fk.py"
+      - kind: author
+        summary: "Group B: the parse refusals, resolve_value_path and the window reading per spec Phase 1 Tests"
+        files:
+          - "tests/config/test_models.py"
+          - "tests/derivations/test_reference_resolution.py"
+          - "tests/exporters/dimensional/test_windowing.py"
+  2:
+    status: complete
+    name: "the driver-zone fact and the skill"
+    demo: "docs/sprints/history-value-fk/demos/phase_2_driver_zone_fact.py"
+  3:
+    status: complete
+    name: "Cleanup"
+    demo: "docs/sprints/history-value-fk/demos/phase_3_cleanup.py"

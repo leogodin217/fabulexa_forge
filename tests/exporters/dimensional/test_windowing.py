@@ -2,8 +2,8 @@
 
 The delivery classifier per column form, KeyColumnsStable, WindowKeyDuplicate,
 and the delta composer — each against the spanning fixture's sidecar
-(`_spanning.py`; witness rows in its module docstring), a test-local
-`write_emit` emit, or a literal relation. On the spanning fixture: `order`
+(`_spanning.py`; witness rows in its module docstring), the driver-zone world's,
+a test-local `write_emit` emit, or a literal relation. On the spanning fixture: `order`
 carries the tracked `prop__state__fulfilment` and the constant fixed
 references `customer` / `courier`; `customer` the constant `prop__segment` and
 the tracked `prop__state__loyalty`; `engine__decision` the constant any-kind
@@ -17,11 +17,14 @@ tests/incremental/test_horizon_acceptance.py.
 
 from __future__ import annotations
 
+import copy
 from datetime import datetime
 from typing import TYPE_CHECKING
 from zoneinfo import ZoneInfo
 
 import pytest
+from _support.dimensional_export import records_dim
+from _support.driver_zone_world import write_driver_zone_world
 from _support.emit_rows import history_row, structural_row
 from _support.notices import RecordingNoticeSink, discard_notice_sink
 from _support.sidecar_builder import (
@@ -43,6 +46,7 @@ from fabulexa_forge.config.models import (
     ElapsedSpec,
     FkClause,
     OrdinalSpec,
+    PathHop,
     SourceDecl,
     TableDecl,
     TimestampSpec,
@@ -57,6 +61,7 @@ from fabulexa_forge.exporters.dimensional.windowing import (
 from fabulexa_forge.exporters.horizon import compose_window_delta_sql
 from fabulexa_forge.incremental.windows import Window
 from fabulexa_forge.reader.emit import open_emit
+from fabulexa_forge.reader.sidecar import Sidecar
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -66,7 +71,6 @@ if TYPE_CHECKING:
     from _support.sidecar_builder import TemporalClass
 
     from fabulexa_forge.reader.emit import Emit
-    from fabulexa_forge.reader.sidecar import Sidecar
 
 pytestmark = pytest.mark.conformant_emits
 
@@ -686,6 +690,113 @@ def test_fk_into_varying_population_refused_as_key_and_upsert(
         check_key_columns_stable(keyed, _config(destination, keyed), sidecar)
     config = _config(destination, unkeyed)
     assert window_delivery_class(unkeyed, config, sidecar) == "upsert"
+
+
+# ---------------------------------------------------------------------------
+# A value fk: the row's own value never changes, its further hops may
+# ---------------------------------------------------------------------------
+
+
+def _value_fact(
+    kind: str, prop: str, to: str, path: list[str | PathHop] | None = None
+) -> TableDecl:
+    """A `history_point` fact over `kind`'s `prop`, its value fk `dest_key`
+    into `to` in its key; every other column is invariant."""
+    return TableDecl(
+        name="fact",
+        role="fact",
+        source=SourceDecl(grain="history_point", kind=kind, property=prop),
+        key=["id", "at", "dest_key"],
+        columns=[
+            _from("id", "record_id"),
+            _from("at", "sim_time"),
+            ColumnDecl(name="dest_key", fk=FkClause(to=to, via="value", path=path)),
+        ],
+    )
+
+
+_NO_FURTHER_HOP = _value_fact("engine__queue", "head", "dim_customer")
+_CONSTANT_FURTHER_HOP = _value_fact(
+    "engine__queue",
+    "head",
+    "dim_customer",
+    [PathHop(column="prop__head", kind="order"), "prop__customer"],
+)
+
+_INVARIANT_VALUE_FACTS = [
+    pytest.param(_NO_FURTHER_HOP, id="no_further_hop"),
+    pytest.param(_CONSTANT_FURTHER_HOP, id="constant_further_hop"),
+]
+
+
+@pytest.mark.parametrize("table", _INVARIANT_VALUE_FACTS)
+def test_value_fk_into_unfiltered_destination_is_append(
+    sidecar: Sidecar, table: TableDecl
+) -> None:
+    """A value fk over the tracked `head` is invariant when no further hop is
+    tracked: the row's value is history, not the record's cell."""
+    assert _classify(table, sidecar) == "append"
+
+
+@pytest.mark.parametrize("table", _INVARIANT_VALUE_FACTS)
+def test_value_fk_into_unfiltered_destination_accepted_in_key(
+    sidecar: Sidecar, table: TableDecl
+) -> None:
+    """The same value fks are admitted in `key`."""
+    check_key_columns_stable(table, _config(table), sidecar)  # must not raise
+
+
+@pytest.mark.parametrize(
+    ("table", "expected"),
+    [
+        pytest.param(_CONSTANT_FURTHER_HOP, "upsert", id="further_hop"),
+        pytest.param(_NO_FURTHER_HOP, "append", id="no_further_hop"),
+    ],
+)
+def test_value_fk_over_emit_not_declaring_history_tracked(
+    sidecar: Sidecar, table: TableDecl, expected: str
+) -> None:
+    """Where no column declares `history_tracked`, even a constant further hop
+    varies; a value fk with none reads no records cell and stays invariant."""
+    raw = copy.deepcopy(dict(sidecar.raw))
+    tables = raw["tables"]
+    assert isinstance(tables, list)
+    for entry in tables:
+        for column in entry["columns"]:
+            column.pop("history_tracked", None)
+    assert _classify(table, Sidecar.from_raw(raw)) == expected
+
+
+def test_value_fk_into_tracked_where_destination_is_upsert(sidecar: Sidecar) -> None:
+    """A destination filtered on a tracked column may admit the value's target
+    later."""
+    table = _value_fact("engine__queue", "head", "dim_gold_customer")
+    assert _classify(table, sidecar) == "upsert"
+
+
+def _mentor_zone_case(dest: Path) -> tuple[TableDecl, DimensionalConfig, Sidecar]:
+    """The driver-zone world's `mentor` value fk into a zone dim, whose
+    further hop is the mentor's tracked `zone`."""
+    fact = _value_fact("driver", "mentor", "dim_zone")
+    dim_zone = TableDecl.model_validate(
+        records_dim("dim_zone", "zone_market", "record_id")
+    )
+    with open_emit(write_driver_zone_world(dest)) as opened:
+        return fact, DimensionalConfig(tables=[dim_zone, fact]), opened.sidecar
+
+
+def test_value_fk_over_tracked_further_hop_is_upsert(tmp_path: Path) -> None:
+    """The mentor's zone is read from its records cell, which can move."""
+    assert window_delivery_class(*_mentor_zone_case(tmp_path)) == "upsert"
+
+
+def test_value_fk_over_tracked_further_hop_refused_in_key(tmp_path: Path) -> None:
+    """The same value fk is refused in `key`, naming the further hop."""
+    with pytest.raises(
+        ExportError,
+        match=r"key column 'dest_key'.*fk hop 'prop__zone' is a tracked reference",
+    ):
+        check_key_columns_stable(*_mentor_zone_case(tmp_path))
 
 
 # ---------------------------------------------------------------------------
