@@ -304,7 +304,12 @@ def window_reconciles(bundle: Path, window: Window) -> bool:
     with open_emit(bundle) as emit:
         tape = open_truncated_tape(emit.sidecar, "trunk", window.end_ns - 1)
         disagreement = build_tape_end_disagreement_sql(
-            tape.sidecar, "trunk", "customer", ["state__loyalty"], SLICE_AT
+            tape.sidecar,
+            "trunk",
+            "customer",
+            ["state__loyalty"],
+            SLICE_AT,
+            kept_keys={},
         )
         (spec,) = build_query_specs(
             emit,

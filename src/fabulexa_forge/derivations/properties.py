@@ -25,11 +25,16 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Mapping, Sequence
 
     from fabulexa_forge.reader.sidecar import ColumnSpec, Sidecar
 
-from fabulexa_forge._sql import cast_to_declared_type, is_varchar_type, sql_literal
+from fabulexa_forge._sql import (
+    cast_to_declared_type,
+    is_varchar_type,
+    kept_json_text_expr,
+    sql_literal,
+)
 from fabulexa_forge.errors import ExportError
 from fabulexa_forge.reader.records_columns import PROP_PREFIX, REF_KIND_PREFIX
 
@@ -295,17 +300,10 @@ def build_tracked_carry_sql(
     )
 
 
-def build_tie_counts_sql(
+def _raw_change_instants_sql(
     fork_path: str, kind: str, tracked_props: Sequence[str]
 ) -> str:
-    """Each instant at which tracked_props change, with its sub-event count.
-
-    One row per (record_id, sim_time) where some of tracked_props has a
-    history row: `tie_count`, the largest number of history rows any one of
-    tracked_props has there (1 on every row of an emit without same-instant
-    ties). The k of the doc's § Mechanism 2, shared by both folds so the
-    sub-event count cannot drift between events and versions. Reads "history"
-    unqualified, as the carry does.
+    """Each instant at which some of tracked_props has a history row.
 
     Args:
         fork_path: The sole branch fork_path.
@@ -325,6 +323,92 @@ def build_tie_counts_sql(
         f' AND "property" IN ({prop_list})'
         ' GROUP BY "record_id", "property", "sim_time")'
         ' GROUP BY "record_id", "sim_time"'
+    )
+
+
+def _kept_change_instants_sql(
+    fork_path: str, kind: str, prop: str, keep: Sequence[str]
+) -> str:
+    """Each instant at which one property's kept text changes.
+
+    An instant's winner is the kept text of its as-of winner (the least
+    non-NULL raw value, NULL when every tied row is NULL). An instant is left
+    out when every row tied there has one kept text, equal to the previous
+    instant's winner. Otherwise all its tied rows count. The property's first
+    instant always stays.
+
+    Args:
+        fork_path: The sole branch fork_path.
+        kind: The record kind.
+        prop: The history-tracked property (bare).
+        keep: The keys its readers publish.
+
+    Returns:
+        A SELECT of record_id, sim_time, tie_count (BIGINT). No ORDER BY.
+    """
+    raw = 'CAST("value" AS VARCHAR)'
+    # Written out twice: DuckDB refuses a window name two arms of a UNION share.
+    by_instant = '(PARTITION BY "record_id" ORDER BY "sim_time")'
+    return (
+        'SELECT "record_id", "sim_time", "tie_count" FROM ('
+        'SELECT "record_id", "sim_time", count(*) AS "tie_count",'
+        ' arg_min("_kept", "_raw") AS "_winner",'
+        ' count("_kept") IN (0, count(*))'
+        ' AND min("_kept") IS NOT DISTINCT FROM max("_kept") AS "_one_text"'
+        f' FROM (SELECT "record_id", "sim_time", {raw} AS "_raw",'
+        f' {kept_json_text_expr(raw, keep)} AS "_kept" FROM "history"'
+        f' WHERE "fork_path" = {sql_literal(fork_path)}'
+        f' AND "kind" = {sql_literal(kind)}'
+        f' AND "property" = {sql_literal(prop)})'
+        ' GROUP BY "record_id", "sim_time")'
+        f' QUALIFY row_number() OVER {by_instant} = 1 OR NOT ("_one_text"'
+        f' AND "_winner" IS NOT DISTINCT FROM lag("_winner") OVER {by_instant})'
+    )
+
+
+def build_tie_counts_sql(
+    fork_path: str,
+    kind: str,
+    tracked_props: Sequence[str],
+    *,
+    kept_keys: "Mapping[str, tuple[str, ...]]",
+) -> str:
+    """Each instant at which tracked_props change, with its sub-event count.
+
+    One row per (record_id, sim_time) where some of tracked_props has a
+    history row: `tie_count`, the largest number of history rows any one of
+    tracked_props has there (1 on every row of an emit without same-instant
+    ties). The k of the doc's § Mechanism 2, shared by both folds so the
+    sub-event count cannot drift between events and versions. A property in
+    `kept_keys` has its rows counted only at the instants its kept text
+    changes (_kept_change_instants_sql). Reads "history" unqualified, as the
+    carry does.
+
+    Args:
+        fork_path: The sole branch fork_path.
+        kind: The record kind.
+        tracked_props: Non-empty history-tracked property names (bare).
+        kept_keys: Bare property -> the keys its readers publish; a name
+            outside tracked_props is not read. An empty mapping compares
+            every property raw.
+
+    Returns:
+        A SELECT of record_id, sim_time, tie_count (BIGINT). No ORDER BY.
+    """
+    raw_props = [prop for prop in tracked_props if prop not in kept_keys]
+    kept_props = sorted(prop for prop in tracked_props if prop in kept_keys)
+    if not kept_props:
+        return _raw_change_instants_sql(fork_path, kind, raw_props)
+    arms = [
+        _kept_change_instants_sql(fork_path, kind, prop, kept_keys[prop])
+        for prop in kept_props
+    ]
+    if raw_props:
+        arms.insert(0, _raw_change_instants_sql(fork_path, kind, raw_props))
+    union = " UNION ALL ".join(f"({arm})" for arm in arms)
+    return (
+        'SELECT "record_id", "sim_time", max("tie_count") AS "tie_count"'
+        f' FROM ({union}) GROUP BY "record_id", "sim_time"'
     )
 
 

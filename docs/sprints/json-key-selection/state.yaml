@@ -2,7 +2,7 @@ sprint: json-key-selection
 parent_branch: json-key-selection-work
 baseline_sha: a159e350a7abe8a410e283d8be2d8f2edfa097ad
 started: 2026-12-15
-current_phase: 2
+current_phase: 3
 tier: standard
 # Before Phase 1: spec § Step 0 (merge main). Phase 4 starts only with S7 sprint B (consumer-readme) merged in; it lands first (control).
 estimate_minutes: 275   # step 0 5, phases 65+55+25+55, cleanup 40, sprint end 30
@@ -59,7 +59,7 @@ phases:
           - "tests/exporters/test_json_keys_twin.py"
           - "tests/exporters/test_json_keys_modes.py"
   2:
-    status: pending
+    status: complete
     name: "a hidden change is not a change"
     demo: "docs/sprints/json-key-selection/demos/phase_2_twin.py"
     steps:

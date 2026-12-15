@@ -286,6 +286,7 @@ def measure_fold_peak(
             record_identity=(),
             reconcile=None,
             selection=None,
+            kept_keys={},
         )
     conn = duckdb.connect(str(emit_dir / "run.duckdb"), read_only=True)
     try:

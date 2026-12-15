@@ -22,6 +22,7 @@ its history-value read (`read_history_value`, `election_or_text`),
 the mode-neutral election module (`build_identity_translation_sql`, a
 records source's `item_id`), the mode-neutral edge render module
 (`build_edge_render`, `UnrenderableSite`), the mode-neutral
+`exporters.json_keys` (`kept_keys_by_property`) and
 `exporters.selection_spine` (`build_selection_spine_sql`, `WhereEntry` —
 the promoted row-selection device `_narrow_fold_by_spine_sql` composes),
 `fabulexa_forge.anchor`, `fabulexa_forge._sql` (including the three
@@ -68,6 +69,7 @@ from fabulexa_forge._sql import (
     INSTANT_DENOTED_TYPE,
     cast_to_declared_type,
     date_parse_denoted_type,
+    kept_json_text_expr,
     pinned_temporal_text_sql,
     render_date_parse_expr,
     render_decimal_expr,
@@ -101,6 +103,7 @@ from fabulexa_forge.exporters.edge_render import (
     build_edge_render,
 )
 from fabulexa_forge.exporters.election import build_identity_translation_sql
+from fabulexa_forge.exporters.json_keys import kept_keys_by_property
 from fabulexa_forge.exporters.selection_spine import (
     WhereEntry,
     build_membership_row_selection_sql,
@@ -362,7 +365,8 @@ class _ChangesGroup:
 
     raw: "tuple[tuple[str, str], ...]"
     """(raw old-value SQL expr, raw new-value SQL expr) per half — the
-    values entry inclusion decides on, never the rendered text."""
+    values entry inclusion decides on, never the rendered text; under
+    `json_keys.keep`, the kept text of the raw values (unrounded)."""
     entries: "tuple[tuple[str, str, str], ...]"
     """(JSON key, output old-value SQL expr, output new-value SQL expr) per
     entry, output order."""
@@ -432,9 +436,11 @@ def _build_diff_changes_expr(groups: "tuple[_ChangesGroup, ...]") -> str:
 
     Changeset membership is a raw-value fact (doc § Event-log and
     after-image reach): the comparison always runs over the raw, unrendered
-    after-image pair, never the elected text — a presentation election can
+    after-image pair, never the elected text — how a value is presented can
     never suppress or renumber a row (two raw values rounding to one
-    decimal text still emit the `u` row, an equal-looking pair). The
+    decimal text still emit the `u` row, an equal-looking pair). A property
+    under `json_keys.keep` compares its kept text, because `keep` decides
+    what the column contains: a write to a left-out key is no change. The
     surviving fragments render the *output* pairs, which carry the
     property's elected text when one applies.
 
@@ -727,6 +733,7 @@ def _records_changes_group(
     source: "SourceEventSourcePlan",
     edge: "SourceEdgeSurface | None",
     election: "RenderElection | None",
+    keep: "tuple[str, ...] | None",
     bare: str,
     output: str,
     log_name: str,
@@ -735,8 +742,9 @@ def _records_changes_group(
     arm's lagged relation (`"_lagged"`).
 
     A scalar property is one entry keyed `output`, deciding on its `_old__`
-    / `_val__` pair; its output pair renders through
-    `_render_elected_changes_value_sql` when it carries an election. A
+    / `_val__` pair, or on that pair's kept text under `keep`; its output
+    pair renders through `_render_elected_changes_value_sql` when it carries
+    an election. A
     reference renders its rendered id (`_old__` / `_val__`, the edge
     render's text) but decides on the raw `prop__<p>` lag pair, never the
     rendered one (design doc § Mechanism 1, Raw values decide the event
@@ -750,6 +758,8 @@ def _records_changes_group(
         source: The resolved records-source unit.
         edge: The property's change edge, or None for a non-reference.
         election: The property's `source.render` election, or None.
+        keep: The JSON keys that election publishes, or None when it names
+            none.
         bare: The bare audited property name.
         output: Its resolved `changes` output key.
         log_name: The log's output table name, for elected-value guard
@@ -781,8 +791,13 @@ def _records_changes_group(
         return _ChangesGroup(
             raw=((old_expr, new_expr),), entries=((output, old_expr, new_expr),)
         )
+    decided = (
+        (old_expr, new_expr)
+        if keep is None
+        else (kept_json_text_expr(old_expr, keep), kept_json_text_expr(new_expr, keep))
+    )
     return _ChangesGroup(
-        raw=((old_expr, new_expr),),
+        raw=(decided,),
         entries=(
             (
                 output,
@@ -857,7 +872,9 @@ def _build_records_arm_sql(
     the fields deactivation writes and nothing else (payload properties are
     untouched by a soft delete). Entry inclusion decides on raw values
     before rendering, so the event set and `id` numbering never depend on
-    it. `item_id` joins
+    how a value is presented; a property under `json_keys.keep` is compared
+    by its kept text here and in the fold, so a write to a left-out key is
+    no event and no entry. `item_id` joins
     the source's `item_surface` translation relation on the fold's own
     `record_id` (never the nulled after-image), so it is never NULL: the
     event's own record always exists (sprint decision 14).
@@ -877,6 +894,7 @@ def _build_records_arm_sql(
     """
     kind = source.kind
     properties = frozenset(bare for bare, _output in source.audited_properties)
+    kept_keys = kept_keys_by_property(source.render)
     fold_sql = build_row_state_events_sql(
         sidecar,
         fork_path,
@@ -888,6 +906,7 @@ def _build_records_arm_sql(
         record_identity=(),
         reconcile=None,
         selection=dict(source.state) if source.state else None,
+        kept_keys=kept_keys,
     )
 
     narrowed_sql = _narrow_fold_by_spine_sql(sidecar, fork_path, kind, source, fold_sql)
@@ -963,6 +982,7 @@ def _build_records_arm_sql(
             source,
             edges_by_property.get(bare),
             election_by_bare.get(bare),
+            kept_keys.get(bare),
             bare,
             output,
             log_name,

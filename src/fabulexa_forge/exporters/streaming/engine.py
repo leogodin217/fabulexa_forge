@@ -5,7 +5,8 @@ ts rendered from the EffectiveAnchor. Reads one query per declared stream
 (not per kind/table) in batches through `Emit.query_batches`, each stream
 sorted once at its query's outermost SELECT, and merges them lazily (design
 doc § Bounded memory in the streaming engine). A kind-shaped stream's event
-set is payload-independent (change scope = its `only` /
+set depends on its payload only through `json_keys.keep`, whose left-out
+keys are no change (change scope = its `only` /
 audited-minus-`ignore` / audited property set — the audited default, unset,
 is byte-identical to the shipped full-property-set invocation; projection =
 the stream's declared properties), and every stream's rows merge under a
@@ -27,8 +28,8 @@ selection (`where`) resolves through `selection.py`'s
 selection spine's SQL; the engine composes it into the stream's query as a
 `record_id IN (spine)` semi-join, so the eager pass reads no rows (Decision
 6). Layer-direction invariant: imports derivations, config, reader, anchor,
-`fabulexa_forge._sql`, the mode-neutral election module, and the sibling
-presentation / selection modules, and errors — never writers or CLI.
+`fabulexa_forge._sql`, the mode-neutral election and json_keys modules, the
+sibling presentation / selection modules, and errors — never writers or CLI.
 """
 
 from __future__ import annotations
@@ -107,6 +108,7 @@ from fabulexa_forge.exporters.election import (
     check_surface_declared,
     resolve_election,
 )
+from fabulexa_forge.exporters.json_keys import kept_keys_by_property
 from fabulexa_forge.exporters.selection_spine import membership_event_semi_join
 from fabulexa_forge.exporters.slice_only import is_slice_only
 from fabulexa_forge.exporters.streaming.presentation import (
@@ -1906,7 +1908,9 @@ def _build_stream_fold(
     (`_compose_existence_query`). A kind-shaped stream's fold is the
     row-state-events fold over its declared properties, with change scope =
     its `only` / audited-minus-`ignore` / audited property set (§ Change
-    scope), closing with an 'r' at the tape's end for each disagreeing live
+    scope), comparing a property its `render` publishes under
+    `json_keys.keep` by its kept text (`_stream_kept_keys`), closing with an
+    'r' at the tape's end for each disagreeing live
     records row (`_stream_reconciliation`); a membership-shaped stream's is
     the membership-events fold over its declared fields. The selection is
     the stream's spine as a `record_id IN (spine)` semi-join
@@ -1957,6 +1961,7 @@ def _build_stream_fold(
             record_identity=(),
             reconcile=_stream_reconciliation(sidecar, fork_path),
             selection=_stream_state(selection),
+            kept_keys=_stream_kept_keys(stream),
         ),
         record_fold_row_column_names(sidecar, stream.kind, properties, ()),
         predicates,
@@ -1998,6 +2003,24 @@ def _stream_state(
     if selection is None or not selection.state:
         return None
     return dict(selection.state)
+
+
+def _stream_kept_keys(stream: KindStream) -> dict[str, tuple[str, ...]]:
+    """The properties a kind stream publishes under `json_keys.keep`.
+
+    A property in the change scope that the stream does not project has no
+    `render` entry, so it has none here and compares raw.
+
+    Args:
+        stream: The resolved kind stream.
+
+    Returns:
+        Property -> its `keep`, as both kind folds (plain and copy-ranked)
+        take it; empty when the stream has no `render` map.
+    """
+    if stream.render is None:
+        return {}
+    return kept_keys_by_property(stream.render.items())
 
 
 def _kind_change_scope(sidecar: "Sidecar", stream: KindStream) -> frozenset[str]:
@@ -2330,6 +2353,7 @@ def _kind_stream_fold(
             record_identity=record_identity,
             reconcile=_stream_reconciliation(sidecar, fork_path),
             selection=_stream_state(resolution.selection_by_stream[stream.name]),
+            kept_keys=_stream_kept_keys(stream),
         ),
         col_names=record_fold_row_column_names(
             sidecar, kind, properties, record_identity
@@ -2359,7 +2383,7 @@ def _iter_kind_streams_inner(
     content='state-changes'. Nothing runs before the first pull. Each
     stream's fold runs with change_scope = its `only` /
     audited-minus-`ignore` / audited change scope (§ Change scope —
-    payload-independent of the stream's own `properties` selection,
+    independent of the stream's own `properties` selection,
     `properties` remains the fold's projection) and projection = the
     stream's declared properties, composed by `_compose_stream_query`: its
     render elections, its `where` as a semi-join (§ Row selection), and its
