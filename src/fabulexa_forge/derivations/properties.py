@@ -11,9 +11,9 @@ tie-ranked window carry onto probe rows — the same-instant tie count and probe
 rank both folds expand ties with, the any-kind `<kind>:<id>` history-value split the
 point-in-time reconstructions share (and its inverse over a records cell), the
 one read of a `history` text as its property's declared type
-(`read_history_value`) with the election form a text place takes
-(`election_or_text`), and the per-property fold columns (the any-kind id / kind
-pair) both folds select.
+(`read_history_value`) with the two forms a text place takes (a zoned value in
+the session's zone, `history_value_text`; an election, `election_or_text`), and
+the per-property fold columns (the any-kind id / kind pair) both folds select.
 
 Layer-direction invariant: imports only the reader, `fabulexa_forge._sql`,
 fabulexa_forge.errors, and stdlib. Never imports exporters.* or config.
@@ -29,7 +29,12 @@ if TYPE_CHECKING:
 
     from fabulexa_forge.reader.sidecar import ColumnSpec, Sidecar
 
-from fabulexa_forge._sql import cast_to_declared_type, is_varchar_type, sql_literal
+from fabulexa_forge._sql import (
+    cast_to_declared_type,
+    holds_zoned_instant,
+    is_varchar_type,
+    sql_literal,
+)
 from fabulexa_forge.errors import ExportError
 from fabulexa_forge.reader.records_columns import PROP_PREFIX, REF_KIND_PREFIX
 
@@ -409,6 +414,30 @@ def read_history_value(text_expr: str, sql_type: str) -> HistoryValue:
     )
 
 
+def history_value_text(text_expr: str, sql_type: str) -> str:
+    """A `history` text as an output prints it.
+
+    `history` carries the producer's text, whose offset no session zone
+    changes; a zoned value is printed as its records cell is.
+
+    Args:
+        text_expr: SQL of the stored text (VARCHAR).
+        sql_type: The property column's declared type.
+
+    Returns:
+        `text_expr` unchanged unless `holds_zoned_instant(sql_type)`; then a
+        VARCHAR expression: the typed value's text in the session's zone where
+        the type can read the text, else the text itself. NULL text gives NULL.
+
+    Raises:
+        SidecarStructureError: A zoned `sql_type` is not a type name.
+    """
+    if not holds_zoned_instant(sql_type):
+        return text_expr
+    typed = read_history_value(text_expr, sql_type).expr
+    return f"COALESCE(CAST({typed} AS VARCHAR), {text_expr})"
+
+
 def election_or_text(text_expr: str, source_type: str, rendered_expr: str) -> str:
     """An elected rendering inside a text place (the event log, a stream).
 
@@ -496,7 +525,8 @@ def fold_property_exprs(
     Names follow fold_property_column_names. A constant (untracked) property
     reads the records row `"_rec"` verbatim, cast to VARCHAR — for an any-kind
     reference both the id column and its `references_kind_column`. A tracked
-    property reads `tracked_value_expr`; for an any-kind reference that
+    property reads `tracked_value_expr`, a zoned one printed in the session's
+    zone as its cell is (history_value_text); for an any-kind reference that
     `<kind>:<id>` history value is split at its first colon
     (split_any_kind_history_value) into the id (`prop__<p>`) and the kind
     (`ref_kind__<p>`), both NULL for a NULL value or one with no colon.
@@ -508,6 +538,9 @@ def fold_property_exprs(
 
     Returns:
         The (expression, column name) pairs in fold column order.
+
+    Raises:
+        SidecarStructureError: A tracked zoned column's type is not a type name.
     """
     names = fold_property_column_names(col)
     if tracked_value_expr is None:
@@ -516,7 +549,7 @@ def fold_property_exprs(
             sources.append(col.references_kind_column)
         exprs = [f'CAST("_rec"."{source}" AS VARCHAR)' for source in sources]
     elif col.references_kind_column is None:
-        exprs = [tracked_value_expr]
+        exprs = [history_value_text(tracked_value_expr, col.type)]
     else:
         kind_expr, id_expr = split_any_kind_history_value(tracked_value_expr)
         exprs = [id_expr, kind_expr]

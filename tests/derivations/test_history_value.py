@@ -3,6 +3,8 @@
 - `read_history_value` gives the typed value of a text the type holds, NULL of
   one it cannot, and an `unreadable` predicate that tells that NULL from a NULL
   text's; under VARCHAR it is the text itself.
+- `history_value_text` gives a zoned type's text in the session's zone, an
+  unreadable one as it is, and every other type's text expression unchanged.
 - `election_or_text` gives an election's rendering of a readable text and the
   text itself otherwise.
 - The tape's-end disagreement relation counts an any-kind reference's as-of
@@ -21,6 +23,7 @@ from _support.spanning import write_spanning
 from fabulexa_forge.derivations.properties import (
     HistoryValue,
     election_or_text,
+    history_value_text,
     read_history_value,
 )
 from fabulexa_forge.derivations.tape_end import build_tape_end_disagreement_sql
@@ -104,6 +107,57 @@ def test_non_type_name_is_refused() -> None:
     """A declared type that is no type name is refused by name."""
     with pytest.raises(SidecarStructureError, match="BIGINT; DROP"):
         read_history_value('"t"', "BIGINT; DROP")
+
+
+@pytest.mark.parametrize(
+    "sql_type", ["BIGINT", "TIMESTAMP", "TIMETZ", "VARCHAR", "DOUBLE[]"]
+)
+def test_text_of_an_unzoned_type_is_the_expression_itself(sql_type: str) -> None:
+    """No SQL is added around a text no session zone changes."""
+    assert history_value_text('"t"', sql_type) == '"t"'
+
+
+@pytest.mark.parametrize(
+    ("sql_type", "text", "shown"),
+    [
+        pytest.param(
+            "TIMESTAMPTZ", "2024-07-05 12:00:00+00", "2024-07-05 08:00:00-04", id="utc"
+        ),
+        pytest.param(
+            "TIMESTAMP WITH TIME ZONE",
+            "2024-01-05 21:00:00+09",
+            "2024-01-05 07:00:00-05",
+            id="another-offset",
+        ),
+        pytest.param(
+            "TIMESTAMPTZ[]",
+            "[2024-07-05 12:00:00+00, NULL]",
+            "['2024-07-05 08:00:00-04', NULL]",
+            id="list",
+        ),
+        pytest.param("TIMESTAMPTZ", "soon", "soon", id="unreadable"),
+        pytest.param("TIMESTAMPTZ", None, None, id="null"),
+    ],
+)
+def test_text_of_a_zoned_type_is_in_the_session_zone(
+    sql_type: str, text: str | None, shown: str | None
+) -> None:
+    """The typed value's text in the session's zone, an unreadable text itself,
+    NULL for NULL."""
+    shown_sql = history_value_text('"t"', sql_type)
+    with duckdb.connect() as conn:
+        conn.execute("SET TimeZone = 'America/New_York'")
+        row = conn.execute(
+            f'SELECT {shown_sql} FROM (SELECT CAST(? AS VARCHAR) AS "t")',
+            [text],
+        ).fetchone()
+    assert row == (shown,)
+
+
+def test_text_of_a_zoned_non_type_name_is_refused() -> None:
+    """A zoned type that is no type name is refused by name."""
+    with pytest.raises(SidecarStructureError, match="TIMESTAMPTZ; DROP"):
+        history_value_text('"t"', "TIMESTAMPTZ; DROP")
 
 
 @pytest.mark.parametrize(

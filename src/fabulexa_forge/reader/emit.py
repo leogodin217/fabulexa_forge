@@ -655,14 +655,16 @@ def pin_session_timezone(emit: Emit, anchor: "EffectiveAnchor") -> None:
     """Pin the materialization session's time zone to the anchor zone for
     this invocation.
 
-    Called once by the anchor-resolving driver (the export driver in
-    cli.py; tier-2 shaped playback's open) after anchor resolution, before
-    any relation materializes. Connection-scoped: covers `query` and
-    `query_typed`, and `query_batches` copies it onto each cursor. A pure
+    Called wherever an anchor resolves, before any relation materializes: the
+    export driver in cli.py, the streaming engine's `resolve_streams`, and
+    tier-1 (`open_playback`) and tier-2 shaped playback's opens. An open emit
+    has one zone: the last anchor pinned on it, for every head and stream that
+    reads it. Connection-scoped: covers `query` and `query_typed`, and
+    `query_batches` copies it onto each cursor. A pure
     function of the resolved anchor — same anchor -> same
     session state -> byte-identical zone-bearing text forms on any machine.
-    Never called by a mode or a writer. With no resolved anchor there is no call,
-    and the session keeps the UTC it opened with.
+    Never called by an export mode or a writer. With no resolved anchor there
+    is no call, and the session keeps the UTC it opened with.
 
     Args:
         emit: The open emit whose materialization session is pinned.

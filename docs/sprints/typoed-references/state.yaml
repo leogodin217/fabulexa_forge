@@ -2,7 +2,7 @@ sprint: typoed-references
 parent_branch: typoed-references-work
 baseline_sha: 18c62e16dbfdf7491441996ee1334c079d1ce317
 started: 2026-12-15
-current_phase: 1
+current_phase: 2
 tier: standard
 # Before Phase 1: spec § Step 0 (merge main; S7 sprint A makes `title` required in every export config).
 estimate_minutes: 405   # merge 10, phases 50+80+90+70+55 (20 placement, 35 cleanup), sprint end 50; about 240 expected at sprint B's pace
@@ -20,7 +20,7 @@ gates:
     - "PYTEST_ADDOPTS=--maxfail=3 ~/.claude/handoffs/control2/gate make check"
 phases:
   1:
-    status: pending
+    status: complete
     name: "one zone for a zoned value"
     demo: "docs/sprints/typoed-references/demos/phase_1_zones.py"
   2:
