@@ -59,6 +59,7 @@ if TYPE_CHECKING:
     from fabulexa_forge.notices import Notice, NoticeSink
     from fabulexa_forge.reader.sidecar import Sidecar, TableSpec
 
+from fabulexa_forge._sql import is_numeric_type
 from fabulexa_forge.config.models import (
     ScdWindowSpec,
     scd_window_bound,
@@ -74,6 +75,7 @@ from fabulexa_forge.errors import (
     TemporalRenderRequiresAnchor,
 )
 from fabulexa_forge.exporters.dimensional.columns import (
+    elapsed_value_types,
     other_where_value_type,
     resolve_carried_source_column,
     resolve_date_ref_source,
@@ -725,6 +727,56 @@ def check_elapsed_columns_exist(
                 f"elapsed column '{col_decl.name}' in '{table_decl.name}':"
                 f" other_where key '{disc_col}' not found"
                 f" on source table '{source_table_name}'"
+            )
+
+
+def check_elapsed_bounds_are_numeric(
+    col_decl: "ColumnDecl",
+    table_decl: "TableDecl",
+    source_table_name: str,
+    sidecar: "Sidecar",
+) -> None:
+    """Enforce ElapsedBoundIsSimTime: each elapsed bound is a sim time or
+    another number.
+
+    A bound is nanoseconds of sim time, so its declared type is numeric
+    (`is_numeric_type`). Every other type is refused: a `DATE` names a day,
+    and placing it on that clock would invent a time of day and a zone. Over
+    `history`, `value` has the type of the one property its rows are of, the
+    one the bound is read in (`elapsed_value_types`); rows of no one property
+    of the grain's kind hold text. Runs after `check_elapsed_columns_exist`.
+
+    Args:
+        col_decl: The column declaration potentially containing an elapsed spec.
+        table_decl: The output table declaration.
+        source_table_name: The grain's resolved DuckDB table.
+        sidecar: The open emit's sidecar.
+
+    Raises:
+        ExportError: `start_source` or `end_source` is declared another type;
+            the message names the bound's config path and the type.
+    """
+    if col_decl.derived is None or col_decl.derived.elapsed is None:
+        return
+    el = col_decl.derived.elapsed
+    start_value_type, end_value_type = (
+        elapsed_value_types(el, table_decl.source, sidecar)
+        if source_table_name == "history"
+        else (None, None)
+    )
+    col_types = {c.name: c.type for c in sidecar.columns(source_table_name)}
+    for field, column, value_type in (
+        ("start_source", el.start_source, start_value_type),
+        ("end_source", el.end_source, end_value_type),
+    ):
+        sql_type = value_type or col_types[column]
+        if not is_numeric_type(sql_type):
+            raise ExportError(
+                f"dimensional.tables[{table_decl.name}].columns[{col_decl.name}]"
+                f".derived.elapsed.{field}: '{column}' is {sql_type} here, and an"
+                " elapsed is measured between two sim times (nanoseconds); name a"
+                " sim time or a numeric column, or deliver this one as a column of"
+                " its own and compute with it in the exported data"
             )
 
 
@@ -2220,6 +2272,9 @@ def _validate_declaration(
         check_other_where_values(col_decl, table_decl, source_table_name, sidecar)
         check_slice_only_column_reads(
             col_decl, table_decl, source, source_table_name, sidecar
+        )
+        check_elapsed_bounds_are_numeric(
+            col_decl, table_decl, source_table_name, sidecar
         )
 
         if col_decl.fk is not None:

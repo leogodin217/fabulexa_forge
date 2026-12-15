@@ -19,7 +19,6 @@ over one gadget's value at the change while its records cell stays right:
 from __future__ import annotations
 
 import json
-import re
 from functools import partial
 from typing import TYPE_CHECKING
 
@@ -385,14 +384,14 @@ def test_elapsed_over_an_unreadable_bound_is_null(
         pytest.param("value", "sim_time", id="start"),
     ],
 )
-def test_elapsed_over_a_text_property_that_is_no_number_fails(
+def test_elapsed_over_a_text_property_is_refused(
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
     start_source: str,
     end_source: str,
 ) -> None:
-    """A VARCHAR property's `history` reads as itself, so a bound over one
-    holding states is the author's mistake: refused, not NULL."""
+    """A VARCHAR property's `history` is text, so a bound over one is the
+    author's mistake: refused at load, not NULL."""
     bundle = write_bundle(tmp_path, {})
     elapsed = {
         "correlate_on": "record_id",
@@ -408,7 +407,8 @@ def test_elapsed_over_a_text_property_that_is_no_number_fails(
     assert run_export(bundle, json.dumps(config), tmp_path / "out") == 1
 
     err = capsys.readouterr().err
-    assert re.search(r"Could not convert string '(listed|sold)' to INT64", err)
+    bound = "start_source" if start_source == "value" else "end_source"
+    assert f".derived.elapsed.{bound}: 'value' is VARCHAR here" in err
 
 
 # ---------------------------------------------------------------------------
