@@ -5,8 +5,8 @@ Compiles each table declaration into a deterministic QuerySpec by:
 2. Validating each table against business rules.
 3. Building the grain SQL for each table.
 
-Supports: records (type1 + type2), history_point, history_interval, membership
-grains; from, correlation, derived (ordinal/value_map/timestamp/scd_window),
+Supports: records (type1 + type2), history_point, history_interval, membership,
+journey grains; from, correlation, derived (ordinal/value_map/timestamp/scd_window),
 null, fk column modes.
 
 Resolves the election once (`exporters.election.resolve_election`) and

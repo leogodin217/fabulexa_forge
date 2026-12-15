@@ -929,24 +929,38 @@ class ColumnDecl(StrictBaseModel):
         return self
 
 
+#: The journey grain's `where` keys: its own row's selectable columns (doc § 8).
+JOURNEY_WHERE_KEYS: frozenset[str] = frozenset({"lifecycle", "state", "run"})
+
+
 class SourceDecl(StrictBaseModel):
     """The grain source binding for one dimensional output table."""
 
-    grain: Literal["records", "history_point", "history_interval", "membership"]
+    grain: Literal[
+        "records", "history_point", "history_interval", "membership", "journey"
+    ]
     """The base-layer grain that drives this table's row set."""
     kind: str
     """The base-layer kind whose table is the primary source."""
     property: str | None = None
-    """The property name scoping the history or membership grain."""
+    """The property name scoping the history or membership grain; refused on
+    records and journey."""
+    lifecycles: list[str] | None = None
+    """Journey grain only, required there: the non-empty, duplicate-free list of
+    lifecycles the journey spans (doc § 8). Refused at parse on any other grain;
+    `grain: journey` refuses `property` and a missing or empty `lifecycles`. The
+    journey grain's `where` keys are `lifecycle`, `state` and `run` (any other
+    key refused at parse, as on the history grains)."""
     where: dict[str, PredicateValue] | None = None
     """Row predicate over the grain's own row (doc § 2): records columns on
     records; `value` (the only key) on history_point and history_interval;
-    element and member columns on membership."""
+    element and member columns on membership; `lifecycle`, `state` and `run`
+    on journey."""
     state: StateSelection | None = None
     """Records grain only: the lifecycle selector, read at the horizon (doc § 5).
     On any other grain a set `state` is refused at parse, naming the grain's
     own predicate surface (`where` over `elem__` fields on membership;
-    `where: {value: …}` on a history grain)."""
+    `where: {value: …}` on a history grain; `where: {state: …}` on journey)."""
 
     @field_validator("state")
     @classmethod
@@ -972,9 +986,10 @@ class SourceDecl(StrictBaseModel):
         if value is not None and grain is not None and grain != "records":
             if grain == "membership":
                 raise ValueError(_STATE_ON_MEMBERSHIP)
+            where_key = "state" if grain == "journey" else "value"
             raise ValueError(
                 f"`state` selects records; on grain '{grain}' select with"
-                " `where: {value: …}`"
+                f" `where: {{{where_key}: …}}`"
             )
         _require_where_map_valid(value, "SourceDecl.state")
         return value
@@ -999,15 +1014,27 @@ class SourceDecl(StrictBaseModel):
     @model_validator(mode="after")
     def source_fields_match_grain(self) -> Self:
         """`property` required on history/membership grains and forbidden on
-        records; on a history grain `where` has exactly the key `value`.
+        records and journey; `lifecycles` required (non-empty, no name twice)
+        on journey and forbidden elsewhere; on a history grain `where` has
+        exactly the key `value`, on journey only the keys `lifecycle`, `state`
+        and `run`.
 
         Raises:
-            ValueError: a history grain's `where` names a key other than
-                `value`, or `property` is missing / present against the grain.
+            ValueError: `property` or `lifecycles` is missing / present
+                against the grain, `lifecycles` is empty or repeats a name, or
+                a history or journey grain's `where` names a key its row lacks.
         """
-        if self.grain == "records":
+        if self.grain == "journey":
+            self._check_journey_fields()
+        elif self.lifecycles is not None:
+            raise ValueError(
+                f"source with grain='{self.grain}' does not take 'lifecycles'"
+            )
+        if self.grain in ("records", "journey"):
             if self.property is not None:
-                raise ValueError("source with grain='records' does not take 'property'")
+                raise ValueError(
+                    f"source with grain='{self.grain}' does not take 'property'"
+                )
         elif self.property is None:
             raise ValueError(f"source with grain='{self.grain}' requires 'property'")
         if (
@@ -1020,6 +1047,30 @@ class SourceDecl(StrictBaseModel):
                 f" 'value'; got {sorted(self.where)}"
             )
         return self
+
+    def _check_journey_fields(self) -> None:
+        """The journey grain's own parse rules (doc § 8).
+
+        Raises:
+            ValueError: `lifecycles` is missing, empty or repeats a name, or
+                `where` names a key other than `lifecycle`, `state`, `run`.
+        """
+        if not self.lifecycles:
+            raise ValueError(
+                "source with grain='journey' requires a non-empty 'lifecycles'"
+            )
+        repeated = sorted(
+            {name for name in self.lifecycles if self.lifecycles.count(name) > 1}
+        )
+        if repeated:
+            raise ValueError(
+                f"source with grain='journey': 'lifecycles' repeats {repeated}"
+            )
+        if self.where is not None and not set(self.where) <= JOURNEY_WHERE_KEYS:
+            raise ValueError(
+                "'where' on grain='journey' takes only the keys"
+                f" {sorted(JOURNEY_WHERE_KEYS)}; got {sorted(self.where)}"
+            )
 
     def history_value(self) -> PredicateValue | None:
         """The `where: {value: …}` predicate of a history grain, or None when

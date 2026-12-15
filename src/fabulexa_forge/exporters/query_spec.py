@@ -24,6 +24,7 @@ if TYPE_CHECKING:
     from fabulexa_forge.config.models import ExportConfig
     from fabulexa_forge.exporters.date_dimension import CalendarSource
     from fabulexa_forge.exporters.supplements import SupplementSource
+    from fabulexa_forge.reader.documentation import EnumOption
     from fabulexa_forge.reader.emit import Emit
 
 
@@ -46,6 +47,20 @@ class TableKeys:
 
 
 @dataclass(frozen=True)
+class GrainChannelDoc:
+    """A grain channel's forge-resolved documentation: a column a grain
+    builds from several source series, which no one sidecar column documents
+    (the journey grain's `lifecycle`, `state` and `run`, doc § 8).
+
+    `description` is the channel's structural description in the consumer's
+    voice; `enum_options` its declared values, empty when it declares none.
+    """
+
+    description: str
+    enum_options: "tuple[EnumOption, ...]"
+
+
+@dataclass(frozen=True)
 class ColumnProvenance:
     """The one source column that faithfully fed an output column.
 
@@ -59,11 +74,16 @@ class ColumnProvenance:
     property's declared enum values through it so the documented domain is
     the values the column actually renders; None means the carry is
     value-identical.
+
+    `channel` is set only for a carry of a grain channel
+    (`GrainChannelDoc`): the dictionary resolvers read its description and
+    declared values in place of the source column's; None everywhere else.
     """
 
     source_table: str
     source_column: str
     value_map: tuple[tuple[str, str], ...] | None = None
+    channel: GrainChannelDoc | None = None
 
 
 @dataclass(frozen=True)

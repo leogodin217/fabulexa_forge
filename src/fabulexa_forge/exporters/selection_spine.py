@@ -33,7 +33,7 @@ from decimal import Decimal
 from typing import TYPE_CHECKING, Literal
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Mapping, Sequence
 
     from fabulexa_forge.config.models import PredicateValue, StateSelection
     from fabulexa_forge.reader.sidecar import Sidecar, TableSpec
@@ -303,6 +303,34 @@ def refuse_state_column_where_key(
             )
 
 
+def unknown_lifecycle_message(
+    location: str, lifecycle: str, subject: str, lifecycles: "Sequence[str]"
+) -> str:
+    """The refusal of a lifecycle name its subject does not run: the
+    location, the name, the subject's lifecycles in registry order (or "runs
+    no lifecycle") and the closest match when one is close (difflib, default
+    cutoff). Shared by `StateLifecycleUnknown` and the dimensional
+    `JourneyLifecycleUnknown`.
+
+    Args:
+        location: The config path the refusal names.
+        lifecycle: The name as written.
+        subject: How the message names the kind ("type T", "engine kind K").
+        lifecycles: The kind's lifecycles, registry order.
+
+    Returns:
+        The message.
+    """
+    message = f"{location}:\n  '{lifecycle}' is not a lifecycle of {subject}"
+    if not lifecycles:
+        return message + ", which runs no lifecycle."
+    message += f".\n  Its lifecycles: {', '.join(lifecycles)}."
+    matches = difflib.get_close_matches(lifecycle, lifecycles, n=1)
+    if matches:
+        message += f"\n  Did you mean '{matches[0]}'?"
+    return message
+
+
 def lifecycle_state_domain(
     sidecar: "Sidecar", kind: str, lifecycle: str, location: str
 ) -> DeclaredDomain:
@@ -327,15 +355,9 @@ def lifecycle_state_domain(
         subject = (
             f"engine kind {kind}" if kind in sidecar.engine_kinds() else f"type {kind}"
         )
-        message = f"{location}:\n  '{lifecycle}' is not a lifecycle of {subject}"
-        if not lifecycles:
-            message += ", which runs no lifecycle."
-        else:
-            message += f".\n  Its lifecycles: {', '.join(lifecycles)}."
-            matches = difflib.get_close_matches(lifecycle, lifecycles, n=1)
-            if matches:
-                message += f"\n  Did you mean '{matches[0]}'?"
-        raise StateLifecycleUnknown(message)
+        raise StateLifecycleUnknown(
+            unknown_lifecycle_message(location, lifecycle, subject, lifecycles)
+        )
     states = sidecar.lifecycles()[lifecycle].states
     return DeclaredDomain(
         tuple(state.name for state in states),

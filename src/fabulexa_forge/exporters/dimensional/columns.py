@@ -22,6 +22,7 @@ if TYPE_CHECKING:
         TableDecl,
     )
     from fabulexa_forge.exporters.election import Election
+    from fabulexa_forge.exporters.query_spec import GrainChannelDoc
     from fabulexa_forge.reader.sidecar import Sidecar
 
 from fabulexa_forge._sql import (
@@ -806,6 +807,7 @@ def build_column_provenance(
     col_decl: "ColumnDecl",
     source_table_name: str,
     anchor_kind: str,
+    channels: "Mapping[str, GrainChannelDoc]",
 ) -> ColumnProvenance | None:
     """Stamp one output column's provenance entry, or None for a computed column.
 
@@ -818,12 +820,15 @@ def build_column_provenance(
     `derived: value_map` column additionally stamps its applied map as
     (source value, rendered text) pairs in declaration order, so the
     documentation channel declares the post-map domain rather than the
-    source property's.
+    source property's. A carry of a grain channel (a key of `channels`)
+    stamps the channel's documentation.
 
     Args:
         col_decl: The output column declaration.
         source_table_name: The grain's resolved DuckDB source table name.
         anchor_kind: The grain's record kind (table_decl.source.kind).
+        channels: The grain's channels by surface column (the journey
+            grain's `lifecycle`, `state`, `run`); empty on every other grain.
 
     Returns:
         The column's ColumnProvenance, or None for a computed column
@@ -847,7 +852,10 @@ def build_column_provenance(
             for src_val, out_val in col_decl.derived.value_map.map.items()
         )
     return ColumnProvenance(
-        source_table=source_table_name, source_column=src, value_map=value_map
+        source_table=source_table_name,
+        source_column=src,
+        value_map=value_map,
+        channel=channels.get(src),
     )
 
 
@@ -855,18 +863,21 @@ def build_table_provenance(
     table_decl: "TableDecl",
     source_table_name: str,
     anchor_kind: str,
+    channels: "Mapping[str, GrainChannelDoc]",
 ) -> "Mapping[str, ColumnProvenance]":
     """Stamp every declared column's provenance entry for one output table.
 
     Shared by every grain builder (records, history_point, history_interval,
-    membership, scd: type2) — all resolve the same source_table_name that
-    `resolve_table` already returned, so one pass over table_decl.columns
+    membership, journey, scd: type2) — all resolve the same source_table_name
+    that `resolve_table` already returned, so one pass over table_decl.columns
     covers every grain uniformly.
 
     Args:
         table_decl: The output table declaration.
         source_table_name: The grain's resolved DuckDB source table name.
         anchor_kind: The grain's record kind (table_decl.source.kind).
+        channels: The grain's channels by surface column
+            (`build_column_provenance`).
 
     Returns:
         Output column name -> ColumnProvenance, for every faithfully carried
@@ -874,7 +885,9 @@ def build_table_provenance(
     """
     provenance: dict[str, ColumnProvenance] = {}
     for col_decl in table_decl.columns:
-        entry = build_column_provenance(col_decl, source_table_name, anchor_kind)
+        entry = build_column_provenance(
+            col_decl, source_table_name, anchor_kind, channels
+        )
         if entry is not None:
             provenance[col_decl.name] = entry
     return provenance

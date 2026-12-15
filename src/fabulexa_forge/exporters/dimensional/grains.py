@@ -42,6 +42,11 @@ from fabulexa_forge.exporters.dimensional.fk import (
     find_membership_table,
     membership_edge_order_keys,
 )
+from fabulexa_forge.exporters.dimensional.journey import (
+    journey_channel_docs,
+    journey_lifecycles,
+    journey_relation_sql,
+)
 from fabulexa_forge.exporters.dimensional.populations import (
     owner_selected_sql,
     state_selected_sql,
@@ -531,6 +536,73 @@ def _history_interval_query(
     )
 
 
+def _journey_order_by(lifecycles: "Sequence[str]") -> str:
+    """The journey grain's ORDER BY list (doc § 8).
+
+    `record_id`, the lifecycle's registry position (independent of the
+    config's list order), `sim_time`, `run`; then `lead_sim_time` ASC NULLS
+    LAST and `state` ASC NULLS FIRST, so a corrupted bundle's same-instant
+    tie reads its zero-length interval before the one that runs on (doc
+    § 11) and rows that tie on every key are identical.
+
+    Args:
+        lifecycles: The grain's lifecycles, registry order.
+
+    Returns:
+        The ORDER BY expression list, qualified against "_grain".
+    """
+    position = " ".join(
+        f"WHEN {_grain_sql_literal(name)} THEN {index}"
+        for index, name in enumerate(lifecycles)
+    )
+    return ", ".join(
+        (
+            '"_grain"."record_id"',
+            f'CASE "_grain"."lifecycle" {position} END',
+            '"_grain"."sim_time"',
+            '"_grain"."run"',
+            '"_grain"."lead_sim_time" ASC NULLS LAST',
+            '"_grain"."state" ASC NULLS FIRST',
+        )
+    )
+
+
+def _journey_query(
+    table_decl: "TableDecl",
+    anchor: "EffectiveAnchor | None",
+    fork_path: str,
+    config: "DimensionalConfig | None",
+    sidecar: "Sidecar",
+    election: "Election | None",
+) -> _GrainQuery:
+    """The journey grain's query parts.
+
+    The journey relation over the grain's lifecycles in registry order,
+    narrowed by `where` after its intervals are formed
+    (`journey_relation_sql`), aliased "_grain"; foreign keys anchor on the
+    record (`record_id`, kind `source.kind`), as on the history grains.
+    Ordered by `_journey_order_by`.
+    """
+    source = table_decl.source
+    lifecycles = journey_lifecycles(sidecar, table_decl)
+    col_exprs, join_clauses = _collect_column_exprs_and_joins(
+        table_decl=table_decl,
+        anchor=anchor,
+        source_grain=source.grain,
+        anchor_kind=source.kind,
+        config=config,
+        sidecar=sidecar,
+        source_table_name="history",
+        election=election,
+    )
+    relation_sql = journey_relation_sql(sidecar, fork_path, table_decl, lifecycles)
+    return _GrainQuery(
+        col_exprs,
+        f'FROM ({relation_sql}) AS "_grain"{_join_sql(join_clauses)}',
+        _journey_order_by(lifecycles),
+    )
+
+
 def build_membership_sql(
     table_decl: "TableDecl",
     sidecar: "Sidecar",
@@ -661,8 +733,13 @@ def build_grain_sql(
     Returns:
         (sql, provenance)
     """
+    channels = (
+        journey_channel_docs(sidecar, journey_lifecycles(sidecar, table_decl))
+        if table_decl.source.grain == "journey"
+        else {}
+    )
     provenance = build_table_provenance(
-        table_decl, source_table_name, table_decl.source.kind
+        table_decl, source_table_name, table_decl.source.kind, channels
     )
     if table_decl.scd == "type2":
         sql = build_scd2_sql(
@@ -693,6 +770,10 @@ def build_grain_sql(
             sql = build_history_interval_sql(
                 table_decl, anchor, fork_path, config, sidecar, election=election
             )
+        elif grain == "journey":
+            sql = _journey_query(
+                table_decl, anchor, fork_path, config, sidecar, election
+            ).sql(None)
         else:
             sql = build_membership_sql(
                 table_decl,
@@ -748,6 +829,8 @@ def build_grain_count_sql(
         query = _history_interval_query(
             table_decl, anchor, fork_path, config, sidecar, election
         )
+    elif grain == "journey":
+        query = _journey_query(table_decl, anchor, fork_path, config, sidecar, election)
     else:
         query = _membership_query(
             table_decl, sidecar, anchor, fork_path, config, election

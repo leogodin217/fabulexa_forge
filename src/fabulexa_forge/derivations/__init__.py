@@ -45,9 +45,12 @@ Public surface:
     build_translation_relations — the translated-site order's steps 1-3
     build_state_selected_at_sql — the record ids a `state` selector selects at a horizon
     build_state_selection_intervals_sql — each records row's `state` selection spans
+    JOURNEY_COLUMNS           — canonical journey-relation column names
+    build_journey_sql         — a kind's (state, run) intervals over its lifecycles
 """
 
 from fabulexa_forge.derivations.guard import require_single_branch
+from fabulexa_forge.derivations.journey import JOURNEY_COLUMNS, build_journey_sql
 from fabulexa_forge.derivations.membership_events import (
     EVENT_CLASS_JOIN,
     EVENT_CLASS_LEAVE,
@@ -141,4 +144,6 @@ __all__ = [
     "build_translation_relations",
     "build_state_selected_at_sql",
     "build_state_selection_intervals_sql",
+    "JOURNEY_COLUMNS",
+    "build_journey_sql",
 ]

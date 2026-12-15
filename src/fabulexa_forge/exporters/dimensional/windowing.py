@@ -72,6 +72,7 @@ _GRAIN_TIME_KEY: dict[str, str] = {
     "history_point": "sim_time",
     "history_interval": "sim_time",
     "membership": "joined_sim_time",
+    "journey": "sim_time",
 }
 
 #: Grain-surface columns whose value the truncated tape may change between
@@ -108,8 +109,11 @@ def _source_variance(
     `ref_kind__` identity sibling changes only with its `prop__` sibling and
     is invariant iff that sibling is `temporal_class: constant` — a type-2
     read does not excuse it, since history carries no per-version identity.
-    Interval ends vary; everything else on a history or membership surface
-    (`join_index` included) is verbatim under truncation.
+    Interval ends vary; everything else on a history, journey or membership
+    surface (`join_index`, a journey row's `lifecycle`, `state` and `run`
+    included) is verbatim under truncation, so a journey `key` over any of
+    its columns but `lead_sim_time` is stable and the grain delivers as
+    `history_interval` does (doc § 8).
     """
     if name in _VARYING_SURFACE_COLUMNS:
         return f"is the interval end {name}"

@@ -4,8 +4,8 @@
 Claims 52-65 of the sprint. Over the spanning fixture (`_spanning.py`, witness
 rows in its module docstring) unless a test names the local emit: a
 dimension type `region` with only a constant column, a fact type `ticket`
-with two lifecycles (`triage`, then `billing`), a fact type `ticket_triage`
-whose `fact_ticket_triage` collides with `ticket`'s first journey fact, and a
+with two lifecycles (`triage`, then `billing`), a fact type `ticket_journey`
+whose `fact_ticket_journey` collides with `ticket`'s journey fact, and a
 fact-role engine kind `engine__slot` with no tracked column owning a `slots`
 collection whose reference field `occupant` lists the dimension-role `region`
 and the fact-role `ticket`. Every emit is built through
@@ -111,7 +111,7 @@ def write_local_emit(dest: Path, defect: Defect | None = None) -> None:
                 origins=listed,
                 properties=(constant_property("label", "VARCHAR"),),
             ),
-            TypeDecl(name="ticket_triage", role="fact", origins=listed),
+            TypeDecl(name="ticket_journey", role="fact", origins=listed),
         ),
         lifecycles=(_ticket_lifecycle("triage"), _ticket_lifecycle("billing")),
         engine_kinds=(
@@ -255,12 +255,12 @@ def local_text(tmp_path_factory: pytest.TempPathFactory) -> str:
 # ---------------------------------------------------------------------------
 
 
-def test_types_then_engine_kinds_each_type_followed_by_its_journey_facts(
+def test_types_then_engine_kinds_each_type_followed_by_its_journey_fact(
     spanning_text: str,
 ) -> None:
-    """Claim 52: one stub per type in name order, each followed by its journey
-    facts, then the commented engine-kind stubs in name order; `keys:` precedes
-    `dimensional:`."""
+    """Claim 52: one stub per type in name order, each type that runs a
+    lifecycle followed by its one journey fact, then the commented engine-kind
+    stubs in name order; `keys:` precedes `dimensional:`."""
     proposed = [
         (stub.table["name"], source_of(stub.table)["kind"], stub.active)
         for stub in stubs(spanning_text)
@@ -268,10 +268,10 @@ def test_types_then_engine_kinds_each_type_followed_by_its_journey_facts(
     assert proposed == [
         ("dim_courier", "courier", True),
         ("dim_customer", "customer", True),
-        ("fact_customer_loyalty", "customer", True),
+        ("fact_customer_journey", "customer", True),
         ("dim_depot", "depot", True),
         ("fact_order", "order", True),
-        ("fact_order_fulfilment", "order", True),
+        ("fact_order_journey", "order", True),
         ("fact_parcel", "parcel", True),
         ("<name this engine__decision table>", "engine__decision", False),
         ("<name this engine__pairing table>", "engine__pairing", False),
@@ -280,15 +280,24 @@ def test_types_then_engine_kinds_each_type_followed_by_its_journey_facts(
     assert spanning_text.index("\nkeys:\n") < spanning_text.index("\ndimensional:\n")
 
 
-def test_journey_facts_follow_the_types_lifecycle_order(local_text: str) -> None:
-    """Claim 52: `ticket` lists `triage` before `billing`, and its journey
-    facts follow that order, not name order."""
-    names = [
-        stub.table["name"]
-        for stub in stubs(local_text)
-        if source_of(stub.table)["kind"] == "ticket"
+def test_journey_fact_spans_the_types_lifecycles_in_registry_order(
+    local_text: str,
+) -> None:
+    """Claim 25: `ticket` runs `triage` then `billing`: one journey fact,
+    `fact_ticket_journey`, follows its records stub and lists both lifecycles
+    in that registry order, not name order."""
+    ticket = [
+        stub for stub in stubs(local_text) if source_of(stub.table)["kind"] == "ticket"
     ]
-    assert names == ["fact_ticket", "fact_ticket_triage", "fact_ticket_billing"]
+    assert [stub.table["name"] for stub in ticket] == [
+        "fact_ticket",
+        "fact_ticket_journey",
+    ]
+    assert source_of(ticket[1].table) == {
+        "grain": "journey",
+        "kind": "ticket",
+        "lifecycles": ["triage", "billing"],
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -381,14 +390,16 @@ def test_fact_type_proposes_a_fact_stub(spanning_text: str, kind: str) -> None:
 
 
 # ---------------------------------------------------------------------------
-# Claim 54: journey facts
+# Claims 54 and 25: journey facts
 # ---------------------------------------------------------------------------
 
 
 def _journey_tail() -> list[dict[str, object]]:
     """The columns every journey fact carries after its record column."""
     return [
-        {"name": "state", "from": "value"},
+        {"name": "lifecycle", "from": "lifecycle"},
+        {"name": "run", "from": "run"},
+        {"name": "state", "from": "state"},
         {"name": "entered_sim_time", "from": "sim_time"},
         {"name": "entered_at", "derived": {"timestamp": {"source": "sim_time"}}},
         {"name": "left_at", "derived": {"timestamp": {"source": "lead_sim_time"}}},
@@ -398,20 +409,17 @@ def _journey_tail() -> list[dict[str, object]]:
 def test_journey_fact_of_a_dimension_type_keys_an_fk_to_its_dim(
     spanning_text: str,
 ) -> None:
-    """Claim 54: `fact_customer_loyalty` is active, a `history_interval` over
-    `state__loyalty` keyed on `[customer_id, entered_sim_time]`, with
-    `customer_id` an `fk` to `dim_customer` via `reference`."""
-    stub = stub_named(spanning_text, "fact_customer_loyalty")
+    """Claims 54 and 25: `fact_customer_journey` is active, a `journey` over
+    `customer`'s lifecycles keyed on `[customer_id, lifecycle, run,
+    entered_sim_time]`, with `customer_id` an `fk` to `dim_customer` via
+    `reference`."""
+    stub = stub_named(spanning_text, "fact_customer_journey")
     assert stub.active
     assert stub.table == {
-        "name": "fact_customer_loyalty",
+        "name": "fact_customer_journey",
         "role": "fact",
-        "source": {
-            "grain": "history_interval",
-            "kind": "customer",
-            "property": "state__loyalty",
-        },
-        "key": ["customer_id", "entered_sim_time"],
+        "source": {"grain": "journey", "kind": "customer", "lifecycles": ["loyalty"]},
+        "key": ["customer_id", "lifecycle", "run", "entered_sim_time"],
         "columns": [
             {
                 "name": "customer_id",
@@ -425,16 +433,16 @@ def test_journey_fact_of_a_dimension_type_keys_an_fk_to_its_dim(
 def test_journey_fact_of_a_fact_type_carries_its_record_id(
     spanning_text: str,
 ) -> None:
-    """Claim 54: `fact_order_fulfilment`'s `order_id` is `from: record_id`
-    (`order` is fact-role), followed by the journey columns."""
-    stub = stub_named(spanning_text, "fact_order_fulfilment")
+    """Claims 54 and 25: `fact_order_journey`'s `order_id` is `from:
+    record_id` (`order` is fact-role), followed by the journey columns."""
+    stub = stub_named(spanning_text, "fact_order_journey")
     assert stub.active
     assert source_of(stub.table) == {
-        "grain": "history_interval",
+        "grain": "journey",
         "kind": "order",
-        "property": "state__fulfilment",
+        "lifecycles": ["fulfilment"],
     }
-    assert stub.table["key"] == ["order_id", "entered_sim_time"]
+    assert stub.table["key"] == ["order_id", "lifecycle", "run", "entered_sim_time"]
     assert columns_of(stub.table) == [
         {"name": "order_id", "from": "record_id"},
         *_journey_tail(),
@@ -951,24 +959,26 @@ def test_every_candidate_parses_and_carries_no_target_key(
 
 
 def test_colliding_stub_is_commented_with_a_note(local_text: str) -> None:
-    """Claim 63: `ticket_triage`'s `fact_ticket_triage` equals `ticket`'s
+    """Claim 63: `ticket_journey`'s `fact_ticket_journey` equals `ticket`'s
     earlier journey fact: the later stub is commented out with a note naming
     the collision, the journey fact stays active."""
     colliding = [
-        stub for stub in stubs(local_text) if stub.table["name"] == "fact_ticket_triage"
+        stub
+        for stub in stubs(local_text)
+        if stub.table["name"] == "fact_ticket_journey"
     ]
     assert [(source_of(s.table)["kind"], s.active) for s in colliding] == [
         ("ticket", True),
-        ("ticket_triage", False),
+        ("ticket_journey", False),
     ]
     assert any(
-        is_commented(line) and "'fact_ticket_triage' collides" in line
+        is_commented(line) and "'fact_ticket_journey' collides" in line
         for line in colliding[1].lines
     )
     (active,) = (
-        t for t in active_tables(local_text) if t["name"] == "fact_ticket_triage"
+        t for t in active_tables(local_text) if t["name"] == "fact_ticket_journey"
     )
-    assert source_of(active)["grain"] == "history_interval"
+    assert source_of(active)["grain"] == "journey"
 
 
 # ---------------------------------------------------------------------------
@@ -1008,6 +1018,82 @@ def test_unedited_proposal_loads_and_exports(
     )
 
 
+def export_proposal(emit_dir: Path, text: str, tmp_path: Path) -> Path:
+    """The proposal `text`, written unedited, exported over `emit_dir` to a
+    DuckDB file under `tmp_path`; returns the file."""
+    config_path = tmp_path / "dimensional.yaml"
+    config_path.write_text(text, encoding="utf-8")
+    out = tmp_path / "out.duckdb"
+    with open_emit(emit_dir) as emit:
+        export_dimensional(
+            emit,
+            load_export_config(config_path),
+            out,
+            "duckdb",
+            None,
+            discard_notice_sink,
+            None,
+            supplements=(),
+        )
+    return out
+
+
+def _row_count(conn: duckdb.DuckDBPyConnection, table: str) -> int:
+    """`table`'s row count."""
+    row = conn.execute(f'SELECT count(*) FROM "{table}"').fetchone()
+    assert row is not None
+    return int(row[0])
+
+
+def _repeated_keys(conn: duckdb.DuckDBPyConnection, table: dict[str, object]) -> int:
+    """The key values of an exported `table` occurring more than once."""
+    key = table["key"]
+    assert isinstance(key, list)
+    columns = ", ".join(f'"{column}"' for column in key)
+    row = conn.execute(
+        f'SELECT count(*) FROM (SELECT {columns} FROM "{table["name"]}"'
+        f" GROUP BY ALL HAVING count(*) > 1)"
+    ).fetchone()
+    assert row is not None
+    return int(row[0])
+
+
+def test_unedited_proposal_exports_gate_clean(
+    spanning_dir: Path, spanning_text: str, tmp_path: Path
+) -> None:
+    """Claim 25: the unedited proposal's journey facts hold the spanning
+    fixture's state intervals with run >= 1 (customer k01 member then gold,
+    k02 member; orders o01 three, o02 two, o03 one), and every active table
+    is populated with no repeated key."""
+    out = export_proposal(spanning_dir, spanning_text, tmp_path)
+    tables = active_tables(spanning_text)
+    with duckdb.connect(str(out), read_only=True) as conn:
+        counts = {
+            str(t["name"]): _row_count(conn, str(t["name"]))
+            for t in tables
+            if source_of(t)["grain"] == "journey"
+        }
+        empty = [t["name"] for t in tables if _row_count(conn, str(t["name"])) == 0]
+        repeated = {str(t["name"]): _repeated_keys(conn, t) for t in tables}
+    assert counts == {"fact_customer_journey": 3, "fact_order_journey": 6}
+    assert empty == []
+    assert repeated == dict.fromkeys(repeated, 0)
+
+
+def test_unedited_two_lifecycle_proposal_exports(tmp_path: Path) -> None:
+    """Claim 25: the local emit's proposal, whose `fact_ticket_journey` spans
+    `ticket`'s two lifecycles, exports unedited: the journey fact is
+    written."""
+    emit_dir = tmp_path / "emit"
+    emit_dir.mkdir()
+    write_local_emit(emit_dir)
+
+    out = export_proposal(emit_dir, propose(emit_dir), tmp_path)
+
+    with duckdb.connect(str(out), read_only=True) as conn:
+        assert _row_count(conn, "fact_ticket_journey") == 0
+
+
 def _records_table_of(tables: list[dict[str, object]], kind: str) -> str:
     """The active records-grain table sourcing `kind`."""
     (name,) = (
@@ -1035,20 +1121,8 @@ def test_unedited_proposal_facts_join_their_dimensions(
     """The unedited proposal's every active `fk` column's non-NULL values are
     keys of its target dim, every active correlation's values are ids of the
     target fact (0 orphans each), and `fact_order` carries both fk columns."""
-    config_path = tmp_path / "dimensional.yaml"
-    config_path.write_text(spanning_text, encoding="utf-8")
-    out = tmp_path / "out.duckdb"
+    out = export_proposal(spanning_dir, spanning_text, tmp_path)
     with open_emit(spanning_dir) as emit:
-        export_dimensional(
-            emit,
-            load_export_config(config_path),
-            out,
-            "duckdb",
-            None,
-            discard_notice_sink,
-            None,
-            supplements=(),
-        )
         sidecar = emit.sidecar
         tables = active_tables(spanning_text)
         edges: list[tuple[str, str, str]] = []

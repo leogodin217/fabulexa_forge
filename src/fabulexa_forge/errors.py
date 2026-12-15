@@ -336,6 +336,12 @@ class StateColumnAsWhereKey(ExportError):
     source and streaming name this error, not their not-constant error."""
 
 
+class JourneyLifecycleUnknown(ExportError):
+    """A journey `lifecycles` entry is not in `types[kind].lifecycles`, or
+    `kind` is not a declared type. Message names the location, the entry,
+    the kind's lifecycles and the closest match."""
+
+
 class MembershipOwnerWhereNotConstant(ExportError):
     """A dimensional membership grain's `where` key names a records column of
     the owner kind whose gating column's `temporal_class` is not `constant`

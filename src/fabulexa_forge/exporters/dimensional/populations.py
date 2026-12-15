@@ -45,6 +45,10 @@ from fabulexa_forge.derivations.presentation_key import (
 from fabulexa_forge.derivations.record_index import build_record_index_at_end_sql
 from fabulexa_forge.derivations.state_selection import build_state_selected_at_sql
 from fabulexa_forge.errors import ExportError
+from fabulexa_forge.exporters.dimensional.journey import (
+    journey_lifecycles,
+    journey_relation_sql,
+)
 from fabulexa_forge.exporters.selection_spine import (
     build_selection_spine_sql,
     matching_no_row_sql,
@@ -327,7 +331,8 @@ def fk_destination_population_sql(
     holds a value iff a history row of the record does;
     `build_membership_relation_sql` with `property` and its element / member
     `where` entries, its owner entries through `owner_selected_sql` as the
-    grain's own compile applies them), reading base
+    grain's own compile applies them; `journey_relation_sql` on the journey
+    grain — a record with an interval its `where` keeps), reading base
     tables by name so a truncated-tape compile's shadow wrap substitutes into
     it. A history or membership destination's `property`
     is parse-required (asserted, as the grain builders do). On a marked bundle,
@@ -380,6 +385,10 @@ def fk_destination_population_sql(
             relation_sql = state_selected_sql(
                 sidecar, fork_path, source.kind, state, relation_sql
             )
+    elif source.grain == "journey":
+        relation_sql = journey_relation_sql(
+            sidecar, fork_path, destination, journey_lifecycles(sidecar, destination)
+        )
     else:
         property_name = source.property
         assert property_name is not None, (

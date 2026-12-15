@@ -64,8 +64,8 @@
   "drip-dimensional": {
     "exit": 0,
     "files": {
-      ".fabulexa-forge-cursor.json": "4710afe088f91803744fbdce53cfd272a0ab095a2f61ffc12b6e9aa1168f0838",
-      "dimensional-manifest.json": "3eb7fbb56139d8d3bd5402976d277792c1c8e33a988a64365cad84bdc7339be5",
+      ".fabulexa-forge-cursor.json": "2dfd264f939f5c82ad82a6062e27e4fc1df3981e08f912658e70e7c8358c31fb",
+      "dimensional-manifest.json": "cd08d9f66dabd6f2b454e7efc2ca496728c2c3bead69eb790818a8143942d014",
       "dimensional-readme.md": "87308c45ffef84c1475eaef033c98d6af38706412b01571d528cf81916a61037",
       "w00000_ns0/dim_order.csv": "6622653740e96d7c9db83726dd3d9b7234803907394932cc0ffdb810318568ed",
       "w00000_ns0/fact_allocation.csv": "d30b47e3905a782031195f681d4aae1225942d3d6290b81c17056ef74e41bd64",
@@ -163,11 +163,11 @@
       "dim_courier.csv": "2df3bacfcc95c1893112907c4c05145b0eb45f512e5d57c4d012f57389793eda",
       "dim_customer.csv": "0b84b7fd528f24017588093a33ab200762a3e7ecb17e0c6597545d009bafe072",
       "dim_depot.csv": "57848b9cd1302095cb0e3dda3edb49a11eb0187e5e976652b3be2bf23a243109",
-      "dimensional-manifest.json": "4c9d12e9765f7f9a5e1bd65e3c23b47da59933b189a46a336808d32afdfb8c48",
-      "dimensional-readme.md": "4fcc7ecf8ff310c7ed4eeb93289f9beed9856cd86a78a4fba07fc64cd3e2156a",
-      "fact_customer_loyalty.csv": "0071dbbf66da95055aa1275046f6158cc24448967a9255054caf7b039639a5a8",
+      "dimensional-manifest.json": "fac795c1cbdf09307a50a297c8199df04f25775f604b34a992932aa5e602920e",
+      "dimensional-readme.md": "97ae210e9b71a1aef98c87af46eb46495908425d409e7363e0d4c65bb8c39d5c",
+      "fact_customer_journey.csv": "0e2db038afc2aa90a2594ea4d0f7cd3eff5253c2142aad508540a34afdd315a3",
       "fact_order.csv": "ba05425ae0a6091d3e84538f73459c0734e473d2b1a46acfcb0d7aad10d67535",
-      "fact_order_fulfilment.csv": "740f898e8fe33df3adacad781946c15870e4bfd604510f07c758ecb018ff7ffc",
+      "fact_order_journey.csv": "824ace4ba394c5ecb78a36df974e3481ce3678bf25021892a3e4648e03e7f56f",
       "fact_parcel.csv": "1a2148825e64c7ce18e2f80579229ba3d6a9eead6468d13063bf191dbf5bf7db"
     },
     "notices": []
@@ -176,7 +176,7 @@
     "exit": 0,
     "files": {
       "dim_order.csv": "89edc0754369715ff14699e26b044337fbae1ec02931997fdc2f8f48cc54749e",
-      "dimensional-manifest.json": "627e8c8227f38aec70197dfdb861f3623100e48ffba2e5cf70e75762500b17b6",
+      "dimensional-manifest.json": "d7535ba4214729c6619dc27edb6dd49097e379028eea7334eaa01261afd12659",
       "dimensional-readme.md": "0b5164db720a6d4b3233a13604df981cd891cdf60b018c6eba4aabfdecc66318",
       "fact_allocation.csv": "925b600fcf647d618f9ab6807f4e39e18fd8d82d5ff94cb2bde9e066a14e1709",
       "fact_courier_holder.csv": "f2814ea1ead3e5f95e5bc2fcf2667783d96198b5fb76f0fbfee1c50cca97796e",
@@ -225,7 +225,7 @@
   "init-dimensional": {
     "exit": 0,
     "files": {
-      "dimensional.yaml": "d4f516a0e99c50ba3e1f99adc8d3df2853525db34adda88b932598fe6aa34029"
+      "dimensional.yaml": "190f82192f85283570b7e05ae6e9a859549b077a1501ab40cc1392c7f6c2054e"
     },
     "notices": [
       "notice: kind 'courier': column 'prop__capacity__retiring' is temporal_class: slice_only; omitted from the stub's column proposal",
