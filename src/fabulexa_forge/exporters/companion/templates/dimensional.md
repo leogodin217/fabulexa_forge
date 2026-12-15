@@ -18,11 +18,11 @@ columns.
 
 **Fact tables** carry one row per event at the table's declared grain, with
 foreign keys into the surrounding dimensions and any declared measure
-columns. A fact's foreign key into an SCD-2 dimension is the dimension's
-surrogate key as of the fact's own timestamp — resolved once at build time,
-not re-derived by the consumer.
+columns. A foreign key into an SCD-2 dimension names the entity, not one of
+its versions: it holds the entity's key, which every version row of that
+entity repeats. A join on the key alone returns one row per version.
 
 To query this warehouse: join facts to dimensions on the declared key
-columns; for an SCD-2 dimension, either join on its current-row surrogate key
-(if you only need current attributes) or perform the validity-interval join
-above (if you need attribute-as-of-the-fact).
+columns. For an SCD-2 dimension, add the condition that picks one version:
+`valid_to IS NULL` for the entity's current attributes, or the
+validity-interval join above for its attributes as of the fact.

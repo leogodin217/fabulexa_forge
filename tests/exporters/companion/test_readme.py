@@ -996,6 +996,22 @@ def test_load_mode_template_both_paths_fail_raises_file_not_found(
 # ---------------------------------------------------------------------------
 
 
+def _render_template_only(tmp_path: Path, mode: str) -> str:
+    """Render `mode`'s README over the minimal emit with no tables reported."""
+    emit_dir = tmp_path / "emit"
+    emit_dir.mkdir()
+    write_minimal_emit(emit_dir)
+    with open_emit(emit_dir) as emit:
+        return render_readme(
+            mode=mode,
+            emit=emit,
+            report=ExportReport(tables=()),
+            overlay=None,
+            anchor=None,
+            manifest_filename=f"{mode}-manifest.json",
+        )
+
+
 @pytest.mark.parametrize(
     ("mode", "expected_terms"),
     [
@@ -1008,17 +1024,29 @@ def test_each_template_mentions_its_mode_semantics(
     tmp_path: Path, mode: str, expected_terms: tuple[str, str]
 ) -> None:
     """Each mode's rendered README mentions its shape's defining semantics."""
-    emit_dir = tmp_path / "emit"
-    emit_dir.mkdir()
-    write_minimal_emit(emit_dir)
-    with open_emit(emit_dir) as emit:
-        text = render_readme(
-            mode=mode,
-            emit=emit,
-            report=ExportReport(tables=()),
-            overlay=None,
-            anchor=None,
-            manifest_filename=f"{mode}-manifest.json",
-        )
+    text = _render_template_only(tmp_path, mode)
+
     for term in expected_terms:
         assert term in text
+
+
+def test_dimensional_template_says_a_type2_key_names_the_entity(
+    tmp_path: Path,
+) -> None:
+    """The dimensional README says a key into an SCD-2 dimension names the
+    entity, what a join on it alone returns, and the two conditions that pick
+    one version; it calls no key a surrogate.
+
+    Mutant: the text that had the key resolved as of the fact's timestamp."""
+    text = " ".join(_render_template_only(tmp_path, "dimensional").split())
+
+    assert (
+        "A foreign key into an SCD-2 dimension names the entity, not one of its"
+        " versions" in text
+    )
+    assert "A join on the key alone returns one row per version." in text
+    assert (
+        "`valid_to IS NULL` for the entity's current attributes, or the"
+        " validity-interval join above for its attributes as of the fact." in text
+    )
+    assert "surrogate key" not in text
