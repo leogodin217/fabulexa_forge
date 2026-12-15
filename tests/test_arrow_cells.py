@@ -85,6 +85,22 @@ def test_column_values_or_text_is_duckdb_s_text(sql_type: str, text: str) -> Non
     assert column_values_or_text(_column(sql_type, text, None)) == [text, None]
 
 
+@pytest.mark.parametrize(
+    ("sql_type", "text"),
+    [
+        ("TIMESTAMPTZ[]", "['2024-07-05 08:30:00-04', infinity]"),
+        (
+            "STRUCT(t TIMESTAMPTZ, n BIGINT)[]",
+            "[{'t': '2024-07-05 08:30:00-04', 'n': 1}, {'t': infinity, 'n': 2}]",
+        ),
+    ],
+)
+def test_nested_instant_s_text_is_in_the_column_s_zone(
+    sql_type: str, text: str
+) -> None:
+    assert column_values_or_text(_column(sql_type, text.replace("'", "''"))) == [text]
+
+
 def test_only_the_cell_python_cannot_equal_is_text() -> None:
     column = _column(
         "TIMESTAMP_NS", "2024-01-01 00:00:00.5", "2024-01-01 00:00:00.000000001"

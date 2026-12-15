@@ -9,11 +9,21 @@ read as another one.
 
 from __future__ import annotations
 
-from typing import cast
+from typing import TYPE_CHECKING, cast
 
 import pyarrow as pa
 
+if TYPE_CHECKING:
+    from collections.abc import Iterator
+
 from fabulexa_forge._sql import sql_literal
+
+
+def held_types(arrow_type: pa.DataType) -> Iterator[pa.DataType]:
+    """An Arrow type and every type nested in it, outermost first."""
+    yield arrow_type
+    for position in range(arrow_type.num_fields):
+        yield from held_types(arrow_type.field(position).type)
 
 
 def cell_value(cell: pa.Scalar) -> object:
@@ -90,12 +100,18 @@ def _converted_at_once(column: pa.ChunkedArray) -> list[object] | None:
 
 
 def _duckdb_texts(column: pa.ChunkedArray) -> list[str]:
-    """DuckDB's text of each cell; an instant's in the column's own zone."""
+    """DuckDB's text of each cell; an instant's, nested or not, in the column's own
+    zone, the one zone of the session it was read in."""
     import duckdb
 
+    zones = [
+        held.tz
+        for held in held_types(column.type)
+        if pa.types.is_timestamp(held) and held.tz is not None
+    ]
     with duckdb.connect(":memory:") as conn:
-        if pa.types.is_timestamp(column.type) and column.type.tz is not None:
-            conn.execute(f"SET TimeZone = {sql_literal(column.type.tz)}")
+        if zones:
+            conn.execute(f"SET TimeZone = {sql_literal(zones[0])}")
         conn.register("cells", pa.table({"cell": column}))
         rows = conn.execute("SELECT CAST(cell AS VARCHAR) FROM cells").fetchall()
     return [cast(str, text) for (text,) in rows]

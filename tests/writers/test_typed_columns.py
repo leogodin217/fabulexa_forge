@@ -230,7 +230,7 @@ def test_csv_holds_each_value_s_duckdb_text(tmp_path: Path) -> None:
             "TIMESTAMPTZ",
             {
                 "infinity": "infinity",
-                "2024-01-01 00:00:00+00": "2023-12-31 19:00:00.000000-05:00",
+                "2024-01-01 00:00:00+00": "2024-01-01 00:00:00.000000+00:00",
             },
         ),
         ("DATE", {"infinity": "infinity", "2024-01-01": "2024-01-01"}),

@@ -125,6 +125,21 @@ and stored order.
 
 **Whole-diff review:** `review.md`. No blocker; seven small findings fixed, the rest recorded there.
 
+## CI fix cycle (PR #111, shard 6)
+
+`test_csv_holds_a_temporal_value_python_cannot[TIMESTAMPTZ]` expected the text of this machine's zone; CI runs in UTC. The code was wrong, not
+only the test: without a pin the session had the host's zone (decision 19). Reproduced through the CLI under `TZ` = UTC, America/New_York and
+Asia/Tokyo, on 4e0b582 and on afed935. A first fix missed a nested zoned cell Python cannot hold; its review found it, and the cell's text now
+takes the zone the column was read in.
+
+| Claim | Deciding tests | Mutants -> assertion |
+|---|---|---|
+| a CSV, a sentinel, a retype and a `where` are the same under three host zones | `tests/integration/test_host_time_zone.py` (a process per zone) | the openers without UTC -> all four outputs differ in New York and Tokyo |
+| a nested instant's text is in the column's zone | `tests/test_arrow_cells.py::test_nested_instant_s_text_is_in_the_column_s_zone`, and the list column of the test above | the zone not set -> 5 failures |
+
+Probed, with no test of their own: drips, a type-2 drip, a stream and tier-1 playback, with and without a runtime, are identical under UTC and
+Asia/Tokyo; before the fix they differed. Gates, `make check`: host zone 11010 passed, 14 skipped, 12 warnings in 298.20s (0:04:58); `TZ=UTC` 11010 passed, 14 skipped, 12 warnings in 314.66s (0:05:14).
+
 ## Findings
 
 | Finding | Size | Decision |
@@ -155,6 +170,9 @@ and stored order.
 | F24 a `TIMESTAMPTZ` past year 9999 has a CSV offset of `-05`, not `-05:00` (it crashed before) | small | recorded, will not fix |
 | F25 an `elapsed` `other_where` over `value` is not checked against the property's closed domain, as a grain's `where` is | small | sprint B (control) |
 | F26 an `elapsed` start over `value` of a `DATE` property is a raw conversion error (pre-existing) | small | fast follow after the merge (control) |
+| F27 output depended on the host's zone wherever no anchor pinned the session (partly pre-existing) | medium | fixed in the CI fix cycle (decision 19) |
+| F28 a CSV of a nested column Arrow can hold (`TIMESTAMPTZ[]`, a `STRUCT` of dates) is Python's notation, `[datetime.datetime(...)]` (pre-existing) | medium | for control to schedule |
+| F29 a stream's `after` and tier-1 playback render a zoned value in UTC, an export in the anchor's zone (pre-existing choice, by host before) | medium | for control to rule |
 
 **F15.** `tests/corrupters/test_scale.py::test_operation_peak_does_not_scale_with_population[insert_rows]` failed one phase 3 gate:
 3,779 KiB at 200,000 rows against 23 KiB at 20,000 (bound 1.5). Not this sprint's: no corrupter file changes in the phase, and

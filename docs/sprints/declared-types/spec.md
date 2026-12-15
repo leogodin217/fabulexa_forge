@@ -854,6 +854,15 @@ Traps found at planning:
     dimension and an `elapsed` bound's `other_where` included: one type lookup for the read, the condition and the load check. An
     `other_where` that names no single property keeps the text. The corrupter's own `where` over `history.value` is sprint B's.
 
+19. **Every connection of the reader starts in UTC.** Found by CI on PR #111: an emit without a runtime anchor pinned no session zone, so
+    DuckDB used the host's. One emit and one config gave another CSV text for a `TIMESTAMPTZ`, another instant for a `corrupt` sentinel
+    without an offset, another text for a retype and other rows for a `where`, by machine (the first three on main too; the `where` was
+    refused there). A stream and tier-1 playback never take the anchor's pin for their `after` text, so there an anchored emit differed by
+    machine as well. Options: fix the CSV writer (leaves `corrupt`); pin in each caller (the next caller forgets); read a zone from the
+    environment (the defect itself). Chosen: both openers in `reader/emit.py` set UTC, the zone the load checks already use, and the
+    anchor's pin still overrides it. `corrupt` resolves no anchor, so it reads a text without an offset in UTC even where the emit's
+    runtime names another zone, while an export's `where` reads it in the anchor's: for sprint B's corrupter `where` to settle.
+
 Contracts that moved after Phase 1: `cast_predicate_element` and the events gate take the anchor's zone (F8); `date_parse_expr` takes the
 column's label (F23).
 
@@ -942,4 +951,6 @@ column's label (F23).
   does: under a zone other than UTC, two sources that log one row twice are refused now, and two that share none are accepted.
 - A `value_map` output may hold a quote. A CSV holds DuckDB's text for a temporal value Python cannot hold (it crashed, or wrote 24:00:00
   as 00:00:00). `compare` of a DuckDB file with itself is EQUAL.
+- A zoned value reads the same on every machine: in the anchor's zone in an export, in UTC in an export without an anchor, in a stream, in tier-1
+  playback and in `corrupt`. Wherever no anchor pinned the session, forge used the machine's own zone.
 - No published world's output, manifest or notice moves.

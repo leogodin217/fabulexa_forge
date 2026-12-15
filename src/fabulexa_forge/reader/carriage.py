@@ -51,6 +51,8 @@ def survives_arrow(sql_type: str) -> bool:
     import duckdb
     import pyarrow as pa
 
+    from fabulexa_forge._arrow_cells import held_types
+
     null = cast_to_declared_type("NULL", sql_type, try_cast=False)
     with duckdb.connect(":memory:") as conn:
         try:
@@ -62,7 +64,7 @@ def survives_arrow(sql_type: str) -> bool:
         returned = conn.execute(f"SELECT {null} AS x").fetch_arrow_table()
         conn.register("_returned", returned)
         same_type = _describe(conn, "SELECT * FROM _returned", ()) == described
-    held = list(_held_types(returned.schema.field(0).type))
+    held = list(held_types(returned.schema.field(0).type))
     if same_type and not any(isinstance(each, pa.OpaqueType) for each in held):
         return True
     if any(pa.types.is_union(each) for each in held):
@@ -72,13 +74,6 @@ def survives_arrow(sql_type: str) -> bool:
             " text does not say which member a value is"
         )
     return False
-
-
-def _held_types(arrow_type: "pyarrow.DataType") -> "Iterator[pyarrow.DataType]":
-    """An Arrow type and every type nested in it, outermost first."""
-    yield arrow_type
-    for position in range(arrow_type.num_fields):
-        yield from _held_types(arrow_type.field(position).type)
 
 
 def is_text_carried(field: "pyarrow.Field") -> bool:

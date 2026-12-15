@@ -17,7 +17,7 @@ import os
 import shutil
 import tempfile
 from pathlib import Path
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, Final, cast
 
 if TYPE_CHECKING:
     from collections.abc import Generator
@@ -313,11 +313,18 @@ def run_database_error(prefix: str, exc: Exception) -> RunDatabaseError:
     return RunDatabaseError(message)
 
 
+_INITIAL_ZONE_SQL: Final = "SET TimeZone = 'UTC'"
+"""The zone every connection of the reader starts in. DuckDB's own default is the
+host's, which would make a TIMESTAMPTZ's text, and the instant a text without an
+offset names, differ by machine."""
+
+
 def _open_duckdb_readonly(run_duckdb_path: Path) -> "_duckdb.DuckDBPyConnection":
     """Open run.duckdb read-only under the emit connection's DuckDB settings.
 
     The connect config carries the capped thread count, the spill directory,
-    and the memory limit (`_duckdb_settings`).
+    and the memory limit (`_duckdb_settings`). The session starts in UTC
+    (`_INITIAL_ZONE_SQL`).
 
     Args:
         run_duckdb_path: Path to run.duckdb.
@@ -339,6 +346,7 @@ def _open_duckdb_readonly(run_duckdb_path: Path) -> "_duckdb.DuckDBPyConnection"
         conn = duckdb.connect(
             str(run_duckdb_path), read_only=True, config=settings.config()
         )
+        conn.execute(_INITIAL_ZONE_SQL)
     except Exception as exc:
         _raise_if_memory_limit_refused(settings.memory_limit, exc)
         raise RunDatabaseError(
@@ -358,6 +366,7 @@ def connect_configured(database: str) -> "_duckdb.DuckDBPyConnection":
     created atomically on open and registered for removal at process exit, so
     two configured connections never share spill files and none is left behind under
     FABULEXA_FORGE_DUCKDB_TEMP_DIR. No setting changes what a statement returns.
+    The session starts in UTC (`_INITIAL_ZONE_SQL`).
 
     Args:
         database: ":memory:" for an in-memory instance, or the path of a
@@ -380,6 +389,7 @@ def connect_configured(database: str) -> "_duckdb.DuckDBPyConnection":
     )
     try:
         conn = duckdb.connect(database, config=settings.config())
+        conn.execute(_INITIAL_ZONE_SQL)
     except Exception as exc:
         _raise_if_memory_limit_refused(settings.memory_limit, exc)
         raise ExportRuntimeError(
@@ -651,7 +661,8 @@ def pin_session_timezone(emit: Emit, anchor: "EffectiveAnchor") -> None:
     `query_typed`, and `query_batches` copies it onto each cursor. A pure
     function of the resolved anchor — same anchor -> same
     session state -> byte-identical zone-bearing text forms on any machine.
-    Never called by a mode or a writer. With no resolved anchor there is no call.
+    Never called by a mode or a writer. With no resolved anchor there is no call,
+    and the session keeps the UTC it opened with.
 
     Args:
         emit: The open emit whose materialization session is pinned.
@@ -675,6 +686,9 @@ def open_emit(emit_dir: Path) -> Emit:
     FABULEXA_FORGE_DUCKDB_TEMP_DIR (spill directory). The latter two must
     hold for the life of the process: DuckDB refuses a second connection to
     one database under a different configuration.
+
+    The session's time zone is UTC until `pin_session_timezone` sets the anchor's,
+    so a zone-bearing value reads the same on every machine.
 
     Opening performs the version gate and a structural parse only — it does NOT
     run conformance (C1–C20). A sidecar may open successfully and still be
