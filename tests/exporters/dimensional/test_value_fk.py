@@ -564,11 +564,12 @@ def _refused_config(source: Mapping[str, object]) -> dict[str, object]:
 
 def _refusal(
     emit_dir: Path, source: Mapping[str, object], warehouse: Path | None
-) -> Exception:
-    """The error `_refused_config(source)` raises: from the one-shot export, or
-    from the incremental driver's first window into `warehouse` when given."""
+) -> FkValueNotReference:
+    """The `FkValueNotReference` `_refused_config(source)` raises: from the
+    one-shot export, or from the incremental driver's first window into
+    `warehouse` when given."""
     config = _refused_config(source)
-    with pytest.raises(Exception) as excinfo:
+    with pytest.raises(FkValueNotReference) as excinfo:
         if warehouse is None:
             export_dimensional_tables(emit_dir, config)
         else:
@@ -604,7 +605,6 @@ def test_grain_without_a_value_refused(
     Mutant: the check run by the builder alone, after the window reading."""
     error = _refusal(spanning_dir, source, tmp_path / "w.duckdb" if drip else None)
 
-    assert type(error) is FkValueNotReference
     message = str(error)
     assert "'fact_refused.customer_key'" in message
     assert f"grain '{source['grain']}'" in message
@@ -627,7 +627,6 @@ def test_property_that_is_no_reference_refused(
 
     error = _refusal(spanning_dir, source, tmp_path / "w.duckdb" if drip else None)
 
-    assert type(error) is FkValueNotReference
     message = str(error)
     assert "'fact_refused.customer_key'" in message
     assert "'state__loyalty' of kind 'customer'" in message

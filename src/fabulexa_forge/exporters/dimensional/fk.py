@@ -953,7 +953,7 @@ def _find_member_field(
     """Resolve the member_field (the reference field) on the membership table.
 
     When member_field_hint is given, verify it is a reference field; otherwise
-    take the table's sole reference field (`_reference_fields`).
+    take the table's sole reference field (`reference_fields`).
 
     Args:
         membership: The located membership table entry.

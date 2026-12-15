@@ -76,13 +76,14 @@
 # - Not on the dims: the tracked operational state. Rider status, ride_count
 #   and loyalty_band and driver status and session_rides change through the
 #   run; a Type-2 dim would version a rider on every trip step. loyalty_band
-#   is its own fact, and so is the driver's zone; ride_count and session_rides count completed trips,
-#   which fact_rider_journey's on_trip -> tally rows and fact_match already
-#   record. Also dropped: propensity and strategy (the generator's
-#   behaviour classes, which no operator's database holds), dest_weight (a
-#   generator draw weight), home_place_subdivision (equal to home_state on
-#   all 2,421 riders), full_name (first_name and last_name on all 2,073
-#   drivers) and match_type ('ride_match' on every match).
+#   is its own fact, and so is the driver's zone; ride_count and
+#   session_rides count completed trips, which fact_rider_journey's
+#   on_trip -> tally rows and fact_match already record. Also dropped:
+#   propensity and strategy (the generator's behaviour classes, which no
+#   operator's database holds), dest_weight (a generator draw weight),
+#   home_place_subdivision (equal to home_state on all 2,421 riders),
+#   full_name (first_name and last_name on all 2,073 drivers) and
+#   match_type ('ride_match' on every match).
 # - fact_match: records grain over engine__pairing, one row per match
 #   (6,520). match_id is the record_index, the match's creation-order number
 #   from 0 (the live feed's match_id). rider_id and driver_id follow the

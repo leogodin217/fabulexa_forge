@@ -194,7 +194,8 @@ has one row per stay of a driver in a zone: `fact_driver_zone.zone_id` is
 where the driver was, `dim_driver.base_zone_id` is where it is based. Add up
 the hours both ways to see which zones the drivers drain into. A driver's
 last stay has no `fact_driver_zone.exited_at`, even after the driver logs
-off, so end it at the driver's `offline` row:
+off, so end it at the driver's `offline` row, or, for a driver still online,
+at the end of the run (`2026-02-08`):
 
 ```sql
 -- on the dimensional.yaml export

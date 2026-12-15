@@ -42,6 +42,6 @@ phases:
     name: "the driver-zone fact and the skill"
     demo: "docs/sprints/history-value-fk/demos/phase_2_driver_zone_fact.py"
   3:
-    status: pending
+    status: complete
     name: "Cleanup"
     demo: "docs/sprints/history-value-fk/demos/phase_3_cleanup.py"
