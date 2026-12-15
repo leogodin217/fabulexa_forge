@@ -47,7 +47,8 @@ byte-identical SQL — no join, no CASE. A projected
 
 Layer-direction invariant: imports the reader, the derivations layer only
 via `build_recorded_trail_end_sql` / `RECORDED_TRAIL_COLUMNS` (the
-`updated_at` trail), fabulexa_forge.anchor, fabulexa_forge._sql
+`updated_at` trail) and `build_state_selected_at_sql` (a state table's
+`state` selection), fabulexa_forge.anchor, fabulexa_forge._sql
 (`render_predicate_condition` composes a `where` entry's condition;
 `render_date_parse_expr` / `render_decimal_expr` /
 `render_json_precision_expr` are the three typed-election authorities
@@ -103,6 +104,7 @@ from fabulexa_forge.derivations.recorded_trail import (
     RECORDED_TRAIL_COLUMNS,
     build_recorded_trail_end_sql,
 )
+from fabulexa_forge.derivations.state_selection import build_state_selected_at_sql
 from fabulexa_forge.exporters.edge_render import (
     EdgeRender,
     UnrenderableSite,
@@ -446,7 +448,11 @@ def _state_from_and_conditions(
 
     Returns:
         (`(<records relation>) AS "_rec"`, each `where` entry's
-        `render_predicate_condition`, declaration order).
+        `render_predicate_condition`, declaration order, then, when
+        `table.state` is set, the `record_id` semi-join against
+        `build_state_selected_at_sql` at the records cells: the tape's end at
+        the one-shot export, the truncated tape's cells — the as-of values —
+        under a horizon compile's shadow).
     """
     relation_sql = build_records_relation_sql(sidecar, fork_path, table.kind, {})
     conditions = [
@@ -455,6 +461,11 @@ def _state_from_and_conditions(
         )
         for entry in table.where
     ]
+    if table.state:
+        selected_sql = build_state_selected_at_sql(
+            sidecar, fork_path, table.kind, dict(table.state), horizon=None
+        )
+        conditions.append(f'"{_STATE_ALIAS}"."record_id" IN ({selected_sql})')
     return f'({relation_sql}) AS "{_STATE_ALIAS}"', conditions
 
 
@@ -523,8 +534,11 @@ def build_state_render_sql(
     stays NULL.
     When `table.where` is non-empty, each entry's
     `render_predicate_condition` (source column, sidecar type, base-relation
-    alias) AND-composes into the WHERE clause; under
-    `table.where_matches_no_row` the render yields no row. Total ORDER BY
+    alias) AND-composes into the WHERE clause; when `table.state` is set,
+    the table holds the records it selects at the render's horizon (doc §
+    5): `record_id` semi-joins `build_state_selected_at_sql` over the
+    records cells the query binds; under `table.where_matches_no_row` the
+    render yields no row. Total ORDER BY
     `(created_sim_time, record_id)` — raw keys, never rendered timestamps —
     then every output column in output order, ASC NULLS FIRST
     (`records_render_order_by_sql`: a duplicated record's copies in one order

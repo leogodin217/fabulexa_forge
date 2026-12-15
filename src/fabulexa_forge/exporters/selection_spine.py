@@ -5,7 +5,10 @@ sets and membership owner scoping through the same device rather than growing
 a sibling (design doc § The selection-spine device). Also the home of the one
 predicate value check every mode shares (`check_predicate_value` over a
 column's `declared_domain`, doc § 4) and the events-source gate's form rule
-(`predicates_disjoint`, doc § 6). `matching_no_row_sql` is the compiled form
+(`predicates_disjoint`, doc § 6), and of the one `state` check
+(`check_state_selection` over `lifecycle_state_domain`, doc § 3) and the
+refusal of a lifecycle's state column as a `where` key
+(`refuse_state_column_where_key`, doc § 2). `matching_no_row_sql` is the compiled form
 of a predicate a marked bundle's absent column empties, in every mode.
 On a membership unit a `where` entry reads one of two sides (doc § 2): the
 owner's records row, through the spine's parent lookup, or the membership row
@@ -32,7 +35,7 @@ from typing import TYPE_CHECKING, Literal
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
-    from fabulexa_forge.config.models import PredicateValue
+    from fabulexa_forge.config.models import PredicateValue, StateSelection
     from fabulexa_forge.reader.sidecar import Sidecar, TableSpec
 
 from fabulexa_forge._sql import cast_predicate_element, render_predicate_condition
@@ -40,11 +43,15 @@ from fabulexa_forge.errors import (
     PredicateSelectsNothing,
     PredicateValueOutsideDomain,
     PredicateValueUncastable,
+    StateColumnAsWhereKey,
+    StateLifecycleUnknown,
 )
 from fabulexa_forge.reader.records_columns import (
     PROP_PREFIX,
     RECORDS_TABLE_PREFIX,
     REF_KIND_PREFIX,
+    STATE_SQL_TYPE,
+    lifecycle_state_column,
     records_column_role,
     ref_sibling_property,
 )
@@ -254,6 +261,122 @@ def where_gate_column(key: str) -> str | None:
     if key in CREATION_SET_COLUMNS:
         return None
     return ref_sibling_property(key) or key
+
+
+def _kind_lifecycles(sidecar: Sidecar, kind: str) -> tuple[str, ...]:
+    """The lifecycles a kind runs, registry order: a type's
+    `types[kind].lifecycles`; none for an engine kind.
+
+    Args:
+        sidecar: The emit's sidecar.
+        kind: A declared type or engine kind.
+
+    Returns:
+        The lifecycle names, possibly empty.
+    """
+    type_entry = sidecar.types().get(kind)
+    return () if type_entry is None else type_entry.lifecycles
+
+
+def refuse_state_column_where_key(
+    sidecar: Sidecar, kind: str, key: str, location: str
+) -> None:
+    """Refuse a `where` key naming a lifecycle's state column (doc § 2,
+    Claim 10): `prop__state__<L>` for a lifecycle L the subject kind runs is
+    read only through `state`. Every mode's key gate calls it before its
+    creation-constant gate.
+
+    Args:
+        sidecar: The emit's sidecar.
+        kind: The unit's subject kind (the owner kind on a membership unit).
+        key: A `where` key as written.
+        location: The key's config path.
+
+    Raises:
+        StateColumnAsWhereKey: `key` is a state column of the kind.
+    """
+    for lifecycle in _kind_lifecycles(sidecar, kind):
+        if key == lifecycle_state_column(lifecycle):
+            raise StateColumnAsWhereKey(
+                f"{location}: select lifecycle '{lifecycle}''s state with"
+                f" `state: {{{lifecycle}: …}}`"
+            )
+
+
+def lifecycle_state_domain(
+    sidecar: "Sidecar", kind: str, lifecycle: str, location: str
+) -> DeclaredDomain:
+    """The states a `state` entry may name, from the lifecycle registry.
+
+    Args:
+        sidecar: The emit's sidecar.
+        kind: The unit's subject kind.
+        lifecycle: The `state` key.
+        location: The config path the refusal names.
+
+    Returns:
+        The lifecycle's states in declared order, described as "a state of
+        lifecycle 'L' (type T)".
+
+    Raises:
+        StateLifecycleUnknown: `kind` is an engine kind, or `lifecycle` is not
+            in `types[kind].lifecycles`.
+    """
+    lifecycles = _kind_lifecycles(sidecar, kind)
+    if lifecycle not in lifecycles:
+        subject = (
+            f"engine kind {kind}" if kind in sidecar.engine_kinds() else f"type {kind}"
+        )
+        message = f"{location}:\n  '{lifecycle}' is not a lifecycle of {subject}"
+        if not lifecycles:
+            message += ", which runs no lifecycle."
+        else:
+            message += f".\n  Its lifecycles: {', '.join(lifecycles)}."
+            matches = difflib.get_close_matches(lifecycle, lifecycles, n=1)
+            if matches:
+                message += f"\n  Did you mean '{matches[0]}'?"
+        raise StateLifecycleUnknown(message)
+    states = sidecar.lifecycles()[lifecycle].states
+    return DeclaredDomain(
+        tuple(state.name for state in states),
+        None,
+        None,
+        f"a state of lifecycle '{lifecycle}' (type {kind})",
+    )
+
+
+def check_state_selection(
+    sidecar: "Sidecar", kind: str, selection: "StateSelection", location: str
+) -> Mapping[str, TypedPredicate]:
+    """The one `state` check of every mode.
+
+    Each entry's lifecycle is resolved through lifecycle_state_domain and its
+    value checked by check_predicate_value over the states as VARCHAR, so
+    elements inside not_in are checked, null is never refused, and a not_in
+    covering every state and null is PredicateSelectsNothing (Claim 9).
+
+    Args:
+        sidecar: The emit's sidecar.
+        kind: The unit's subject kind.
+        selection: The unit's `state` mapping.
+        location: The unit's config path; an entry's refusal names
+            `<location>.state.<lifecycle>`.
+
+    Returns:
+        Lifecycle -> the entry's typed form (the events gate's input).
+
+    Raises:
+        StateLifecycleUnknown, PredicateValueOutsideDomain,
+        PredicateSelectsNothing: as named above.
+    """
+    typed: dict[str, TypedPredicate] = {}
+    for lifecycle, value in selection.items():
+        entry_location = f"{location}.state.{lifecycle}"
+        domain = lifecycle_state_domain(sidecar, kind, lifecycle, entry_location)
+        typed[lifecycle] = check_predicate_value(
+            value, domain, STATE_SQL_TYPE, entry_location
+        )
+    return typed
 
 
 def build_selection_spine_sql(

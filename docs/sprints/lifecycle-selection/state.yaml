@@ -2,7 +2,7 @@ sprint: lifecycle-selection
 parent_branch: lifecycle-selection-work
 baseline_sha: 146a515751a50f7da4badc9141ae1c8e23bb82a5
 started: 2026-12-14
-current_phase: 1
+current_phase: 2
 estimate_minutes: 465   # phases 55+50+75+45+55+25, cleanup 70 (15%), sprint end 90
 capabilities:
   - config: [state on source tables, events sources, kind streams and the dimensional records grain; parse refusal elsewhere; journey grain and lifecycles]
@@ -27,7 +27,7 @@ gates:
     - "uv run pytest -q tests/test_version_literal_hygiene.py tests/test_retired_format13_names.py"
 phases:
   1:
-    status: pending
+    status: complete
     name: "state on source state tables"
     demo: "docs/sprints/lifecycle-selection/demos/phase_1_source_state_tables.py"
     steps:

@@ -43,6 +43,7 @@ Public surface:
     build_tape_end_disagreement_sql — records rows whose cells disagree at slice_at
     least_key_relation_sql    — one row per record_id carrying its least key
     build_translation_relations — the translated-site order's steps 1-3
+    build_state_selected_at_sql — the record ids a `state` selector selects at a horizon
 """
 
 from fabulexa_forge.derivations.guard import require_single_branch
@@ -83,6 +84,7 @@ from fabulexa_forge.derivations.row_state_events import (
     build_records_row_ordinal_sql,
     build_row_state_events_sql,
 )
+from fabulexa_forge.derivations.state_selection import build_state_selected_at_sql
 from fabulexa_forge.derivations.tape_end import build_tape_end_disagreement_sql
 from fabulexa_forge.derivations.translated_order import (
     build_translation_relations,
@@ -133,4 +135,5 @@ __all__ = [
     "build_tape_end_disagreement_sql",
     "least_key_relation_sql",
     "build_translation_relations",
+    "build_state_selected_at_sql",
 ]

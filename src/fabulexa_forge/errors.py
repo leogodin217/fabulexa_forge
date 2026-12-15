@@ -322,6 +322,20 @@ class PredicateSelectsNothing(ExportError):
     """A not_in over a closed domain excludes every value and NULL."""
 
 
+class StateLifecycleUnknown(ExportError):
+    """A `state` key is not a lifecycle of the unit's subject kind, or the kind
+    is an engine kind (doc § 3). Message names the location, the key, the
+    kind's lifecycles in registry order (or "runs no lifecycle") and the
+    closest match when one is close (difflib, default cutoff)."""
+
+
+class StateColumnAsWhereKey(ExportError):
+    """A `where` key is `prop__state__<L>` (doc § 2, Claim 10), on any unit of
+    any mode. Message: "{location}: select lifecycle '{L}''s state with
+    `state: {{{L}: …}}`". Raised before the mode's creation-constant gate, so
+    source and streaming name this error, not their not-constant error."""
+
+
 class MembershipOwnerWhereNotConstant(ExportError):
     """A dimensional membership grain's `where` key names a records column of
     the owner kind whose gating column's `temporal_class` is not `constant`

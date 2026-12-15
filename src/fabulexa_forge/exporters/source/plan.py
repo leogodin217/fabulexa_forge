@@ -26,7 +26,9 @@ the mode-neutral `reserved_names` / `slice_only` / `query_spec`
 TYPE_CHECKING only) / `populations` (`check_kind_declared`) /
 `selection_spine` (`WhereEntry`, `check_predicate_value`,
 `declared_domain`, `predicates_disjoint` — the shared `where`-resolution
-primitives and value check streaming and dimensional share) modules, the sibling
+primitives and value check streaming and dimensional share;
+`check_state_selection` / `refuse_state_column_where_key`, the shared `state`
+checks) modules, the sibling
 `source.columns` (`_PROP_PREFIX`) and `source.events`
 (`SourceEventSourcePlan`, `SourceEventLogPlan`) modules, `notices`,
 `derivations.guard` (`require_single_branch`),
@@ -57,6 +59,7 @@ if TYPE_CHECKING:
         SourceEventsDecl,
         SourceEventSourceDecl,
         SourceTableDecl,
+        StateSelection,
     )
     from fabulexa_forge.exporters.election import Election
     from fabulexa_forge.exporters.query_spec import ColumnProvenance
@@ -108,9 +111,11 @@ from fabulexa_forge.exporters.reserved_names import (
 from fabulexa_forge.exporters.selection_spine import (
     CREATION_SET_COLUMNS,
     WhereEntry,
+    check_state_selection,
     is_membership_row_key,
     is_where_key,
     predicates_disjoint,
+    refuse_state_column_where_key,
     resolve_where_entry,
     split_membership_where,
     where_gate_column,
@@ -141,6 +146,7 @@ from fabulexa_forge.reader.records_columns import (
     RECORDS_TABLE_PREFIX,
     REF_INDEX_PREFIX,
     REF_KIND_PREFIX,
+    lifecycle_state_column,
     records_column_role,
     ref_sibling_property,
     structural_instant_columns,
@@ -261,9 +267,17 @@ class SourceStateTablePlan:
     with no `where`) need no change; `_build_state_table_plan` always
     passes it explicitly."""
     where_matches_no_row: bool = False
-    """True when a marked bundle lacks a `where` key (Decision 25): the
-    key is dropped from `where` with its notice and the render yields no row.
-    False on an unmarked bundle, whose gate refuses such a key."""
+    """True when a marked bundle lacks a `where` key or a `state` entry's
+    `prop__state__<L>` column (Decision 25, doc § 11): the entry is dropped
+    with its notice and the render yields no row. False on an unmarked
+    bundle, whose gate refuses such a key."""
+    state: "tuple[tuple[str, PredicateValue], ...]" = ()
+    """The table's checked lifecycle selector (`check_state_selection`),
+    (lifecycle, value) pairs in `state` declaration order: the render holds
+    the records selected at its horizon (doc § 5). Empty when `state` is
+    absent. Defaults to empty so a unit built for pure type discrimination
+    (never compiled) needs no change; `_build_state_table_plan` always
+    passes it explicitly."""
     render: "tuple[tuple[str, RenderElection], ...]" = ()
     """Resolved rendering elections, (source identity, elected form) pairs,
     `decl.render` iteration order; keys gated at plan time
@@ -1769,8 +1783,10 @@ def _resolve_unit_where(
     where_path: str,
     notice_sink: "NoticeSink",
 ) -> tuple[tuple[WhereEntry, ...], bool]:
-    """One unit's `where`: resolved and value-checked
-    (`_resolve_where_selection`), and Decision 25 applied.
+    """One unit's `where`: an owner key naming a lifecycle's state column
+    refused first (`refuse_state_column_where_key`, before the
+    creation-constant gate and the absent-key rule), then resolved and
+    value-checked (`_resolve_where_selection`), and Decision 25 applied.
 
     On a marked bundle, a key the table it reads lacks — the membership
     table for an element / member key of a membership unit, the subject
@@ -1795,6 +1811,8 @@ def _resolve_unit_where(
         None.
 
     Raises:
+        StateColumnAsWhereKey: An owner key is `prop__state__<L>` of a
+            lifecycle the subject kind runs.
         SourceWhereColumnUnresolved, SourceWhereNotConstant,
             PredicateValueUncastable, PredicateValueOutsideDomain,
             PredicateSelectsNothing, TemporalClassUnavailableError,
@@ -1805,6 +1823,8 @@ def _resolve_unit_where(
     membership_where, owner_where = (
         split_membership_where(where) if membership is not None else ({}, where)
     )
+    for key in owner_where:
+        refuse_state_column_where_key(sidecar, subject_kind, key, f"{where_path}.{key}")
     records_table = f"{RECORDS_TABLE_PREFIX}{subject_kind}"
     dropped = BundleTableSites(
         sidecar,
@@ -1828,6 +1848,65 @@ def _resolve_unit_where(
         membership,
         label,
         where_path,
+    )
+    return entries, bool(dropped)
+
+
+def _resolve_unit_state(
+    sidecar: "Sidecar",
+    state: "StateSelection | None",
+    kind: str,
+    label: str,
+    location: str,
+    notice_sink: "NoticeSink",
+) -> tuple[tuple[tuple[str, PredicateValue], ...], bool]:
+    """One state table's `state`: checked against the lifecycle registry
+    (`check_state_selection`), then the absent-key rule applied to each
+    entry's `prop__state__<L>` column (doc § 11), as `_resolve_unit_where`
+    applies it to a `where` key.
+
+    On a marked bundle, an entry whose column the records table lacks is
+    dropped with one `column_absent_notice` and the table matches no row; on
+    an unmarked bundle it is refused as an absent `where` key is.
+
+    Args:
+        sidecar: The open emit's sidecar.
+        state: The declaration's `state` mapping, or None when absent.
+        kind: The table's kind.
+        label: The declaring unit's message label (`table '<name>'`).
+        location: The unit's config path (`source.tables[<name>]`).
+        notice_sink: Receiver for the absent-column notices.
+
+    Returns:
+        (the checked entries over present columns, `state` declaration order;
+        whether the selector matches no row). `((), False)` when `state` is
+        None.
+
+    Raises:
+        StateLifecycleUnknown, PredicateValueOutsideDomain,
+            PredicateSelectsNothing: Propagated from `check_state_selection`.
+        SourceWhereColumnUnresolved: An entry's state column is absent from
+            an unmarked bundle.
+    """
+    if state is None:
+        return (), False
+    check_state_selection(sidecar, kind, state, location)
+    records_table = f"{RECORDS_TABLE_PREFIX}{kind}"
+    present = _column_types(sidecar, records_table)
+    columns = {lifecycle: lifecycle_state_column(lifecycle) for lifecycle in state}
+    dropped = BundleTableSites(
+        sidecar, notice_sink, label, records_table, present
+    ).drop(columns.values(), "state", MATCHES_NO_ROW)
+    for lifecycle, column in columns.items():
+        if column not in present and column not in dropped:
+            raise SourceWhereColumnUnresolved(
+                f"{label}: state key '{lifecycle}' reads column '{column}',"
+                f" which is not a records column of kind '{kind}'"
+            )
+    entries = tuple(
+        (lifecycle, value)
+        for lifecycle, value in state.items()
+        if columns[lifecycle] not in dropped
     )
     return entries, bool(dropped)
 
@@ -1870,10 +1949,13 @@ def _build_state_table_plan(
             default projection.
         PresentationKeysInvalidError: `declare_keys` and the block is
             present and incoherent.
-        SourceWhereColumnUnresolved, SourceWhereNotConstant,
-            PredicateValueUncastable, PredicateValueOutsideDomain,
-            PredicateSelectsNothing: `where`
+        StateColumnAsWhereKey, SourceWhereColumnUnresolved,
+            SourceWhereNotConstant, PredicateValueUncastable,
+            PredicateValueOutsideDomain, PredicateSelectsNothing: `where`
             resolution fails (the constant-column gate).
+        StateLifecycleUnknown, PredicateValueOutsideDomain,
+            PredicateSelectsNothing, SourceWhereColumnUnresolved: `state`
+            resolution fails (`_resolve_unit_state`).
         RenderKeyResolves, DecimalSourceIsDouble, InstantSourceIsBigint,
             JsonPrecisionSourceIsVarchar, DateParseSourceColumn: `render`
             resolution fails.
@@ -1960,6 +2042,14 @@ def _build_state_table_plan(
         f"source.tables[{decl.name}].where",
         notice_sink,
     )
+    state, state_matches_no_row = _resolve_unit_state(
+        sidecar,
+        decl.state,
+        kind,
+        f"table '{decl.name}'",
+        f"source.tables[{decl.name}]",
+        notice_sink,
+    )
 
     return SourceStateTablePlan(
         name=decl.name,
@@ -1969,7 +2059,8 @@ def _build_state_table_plan(
         edge_surfaces=edge_surfaces,
         keys=keys,
         where=where,
-        where_matches_no_row=where_matches_no_row,
+        where_matches_no_row=where_matches_no_row or state_matches_no_row,
+        state=state,
         render=render,
         provenance=build_carried_provenance(source_table, columns),
         author_descriptions=author_descriptions,
@@ -2534,9 +2625,9 @@ def _build_event_source_plan(
             expanded `_kind` / `_id` names) resolve one `changes` key — a
             records source's key surface including the fixed deactivation
             changeset keys (`DEACTIVATION_CHANGES_KEYS`).
-        SourceWhereColumnUnresolved, SourceWhereNotConstant,
-            PredicateValueUncastable, PredicateValueOutsideDomain,
-            PredicateSelectsNothing: `where`
+        StateColumnAsWhereKey, SourceWhereColumnUnresolved,
+            SourceWhereNotConstant, PredicateValueUncastable,
+            PredicateValueOutsideDomain, PredicateSelectsNothing: `where`
             resolution fails (the constant-column gate).
     """
     kind_labels_map = dict(kind_labels)

@@ -20,6 +20,7 @@ from pydantic import (
     Discriminator,
     Field,
     Tag,
+    ValidationInfo,
     field_validator,
     model_validator,
 )
@@ -372,6 +373,13 @@ and a nested not_in are refused at the entry's path.
 The well-formedness rule rides the type, not the models: every field declared
 `PredicateValue` carries it — including as the value type of a
 `dict[str, PredicateValue]`, where it applies per entry."""
+
+StateSelection: TypeAlias = dict[str, PredicateValue]
+"""Lifecycle name -> the states admitted (doc § 3). Entries AND-join. Checked
+against the subject kind's lifecycles and each lifecycle's states at plan time
+(check_state_selection); a mapping value is a PredicateValue, so a bare null,
+an empty list, a repeated element and a nested not_in are refused at parse at
+the entry's path, as on every predicate."""
 
 
 class PathHop(StrictBaseModel):
@@ -1426,6 +1434,12 @@ class SourceTableDecl(StrictBaseModel):
     `membership`): a `constant` `prop__<p>`, `origin`, `origin_number`, or a
     `ref_kind__<p>` beside a `constant` sibling (gated at plan time). Absent
     = every row of the selected population."""
+    state: StateSelection | None = None
+    """The lifecycle selector of a state table (`kind` form only): the table
+    holds the records selected at its horizon (doc § 5). On the `membership`
+    form a set `state` is refused at parse: "`state` selects records; on a
+    membership unit select with `where` over element fields" (doc § Validation
+    Rules)."""
     render: "dict[str, RenderElection] | None" = None
     """Per-column rendering election, keyed by source identity (e.g.
     `created_sim_time`, `prop__error_rate`). A bare temporal literal elects a
@@ -1443,6 +1457,33 @@ class SourceTableDecl(StrictBaseModel):
     """Author-supplied rendered description for this output table. Replaces
     the forwarded source-table description in the companion README and
     manifest. Absent -> forwarding as before."""
+
+    @field_validator("state")
+    @classmethod
+    def state_on_kind_form(
+        cls, value: StateSelection | None, info: ValidationInfo
+    ) -> StateSelection | None:
+        """`state` at its own path: refused on the `membership` form; when
+        present, non-empty with non-empty keys.
+
+        Args:
+            value: The parsed `state`, or None when absent.
+            info: The validation context; `membership` precedes `state`.
+
+        Returns:
+            The value unchanged.
+
+        Raises:
+            ValueError: `state` is set on a `membership` table, or is
+                present-but-empty, or has an empty key.
+        """
+        if value is not None and info.data.get("membership") is not None:
+            raise ValueError(
+                "`state` selects records; on a membership unit select with"
+                " `where` over element fields"
+            )
+        _require_where_map_valid(value, "SourceTableDecl.state")
+        return value
 
     @model_validator(mode="after")
     def table_shape(self) -> Self:
