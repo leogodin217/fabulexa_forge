@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from fabulexa_forge import SUPPORTED_BASE_FORMAT_VERSION
+from fabulexa_forge.corrupters.impact.drafts import ContractRule
 from fabulexa_forge.corrupters.manifest import (
     DefectManifest,
     DefectRecord,
@@ -103,8 +104,11 @@ def test_canonical_order_compares_impacts_as_sequences() -> None:
     """Impacts compare as sequences in impact order: check codes by number (C6
     before C10 before C17, a prefix before its extension), then the sentinels
     after every code, `contract-only` before `none`."""
-    impacts = [["none"], ["C17"], ["contract-only"], ["C6", "C10"], ["C10"], ["C6"]]
-    manifest = _build([_record(impact=impact) for impact in impacts])
+    impacts = [["none"], ["C17"], ["C6", "C10"], ["C10"], ["C6"]]
+    contract_only = _record(
+        impact=["contract-only"], contract_rules=[ContractRule.HISTORY_VALUE_CHANGES]
+    )
+    manifest = _build([contract_only, *(_record(impact=impact) for impact in impacts)])
     assert [d.impact for d in manifest.defects] == [
         ("C6",),
         ("C6", "C10"),
@@ -188,6 +192,7 @@ def test_orphan_key_is_outside_identity_order_and_counts() -> None:
         **{"class": "deleted_row"},
         rule="m_rule",
         impact=["contract-only"],
+        contract_rules=[ContractRule.RECORD_INDEX_DENSE],
         location=_row_locator(),
     )
 
@@ -202,6 +207,43 @@ def test_orphan_key_is_outside_identity_order_and_counts() -> None:
         "m_rule": key,
         "z_rule": None,
     }
+
+
+def test_contract_rules_are_outside_identity_order_and_counts() -> None:
+    """Records that name contract rules beside their codes, and the same
+    records with the member stripped, get the same defect_ids, canonical order
+    and counts, two of them apart only by their rules included; the built
+    defects carry the rules."""
+    time, value = (
+        (ContractRule.HISTORY_TIME_INCREASES,),
+        (ContractRule.HISTORY_VALUE_CHANGES,),
+    )
+    named = [
+        _record(rule="z_rule", contract_rules=time),
+        _record(rule="m_rule", contract_rules=value),
+        _record(rule="m_rule", contract_rules=time),
+        _record(rule="a_rule"),
+    ]
+    stripped = [record.model_copy(update={"contract_rules": None}) for record in named]
+
+    with_rules, without = _build(named), _build(stripped)
+
+    assert [d.defect_id for d in with_rules.defects] == [
+        d.defect_id for d in without.defects
+    ]
+    assert with_rules.counts == without.counts
+    assert [(d.rule, d.contract_rules) for d in with_rules.defects] == [
+        ("a_rule", None),
+        ("m_rule", value),
+        ("m_rule", time),
+        ("z_rule", time),
+    ]
+    assert [(d.rule, d.contract_rules) for d in without.defects] == [
+        ("a_rule", None),
+        ("m_rule", None),
+        ("m_rule", None),
+        ("z_rule", None),
+    ]
 
 
 # ---------------------------------------------------------------------------
@@ -235,6 +277,7 @@ def test_rowref_category_table_mismatch_raises_corrupt_error() -> None:
     record = _record(
         **{"class": "duplicate_row"},
         impact=["contract-only"],
+        contract_rules=[ContractRule.ONE_ROW_PER_RECORD],
         location={
             "kind": "row",
             "table": "records__patient",
@@ -277,6 +320,7 @@ def test_known_records_table_accepted() -> None:
     record = _record(
         **{"class": "duplicate_row"},
         impact=["contract-only"],
+        contract_rules=[ContractRule.ONE_ROW_PER_RECORD],
         location=_row_locator(table="records__patient", category="records"),
     )
     manifest = _build([record])

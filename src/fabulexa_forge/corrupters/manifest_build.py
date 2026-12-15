@@ -175,11 +175,11 @@ def build_defect_manifest(
     Canonicalizes `records` (total order over table, locator-kind rank,
     RowRef.keys, column, class, rule, impact -- residual ties broken by
     occurrence ordinal), assigns each an occurrence ordinal and a content-
-    derived `defect_id`, carries each record's `orphan_key` (read by neither
-    the order, the id nor the counts), computes the summary counts, stamps
-    `defect_manifest_version` from the module constant
-    `DEFECT_MANIFEST_VERSION`, and returns the frozen manifest. Pure and
-    deterministic: identical inputs yield an identical manifest, with no
+    derived `defect_id`, carries each record's `contract_rules` and
+    `orphan_key` (read by neither the order, the id nor the counts), computes
+    the summary counts, stamps `defect_manifest_version` from the module
+    constant `DEFECT_MANIFEST_VERSION`, and returns the frozen manifest. Pure
+    and deterministic: identical inputs yield an identical manifest, with no
     wall-clock or ambient state consulted.
 
     Args:
@@ -237,6 +237,7 @@ def build_defect_manifest(
                     "class": record.defect_class,
                     "rule": record.rule,
                     "impact": record.impact,
+                    "contract_rules": record.contract_rules,
                     "location": record.location,
                     "orphan_key": record.orphan_key,
                     "defect_id": defect_id,
@@ -262,8 +263,8 @@ def write_defect_manifest(manifest: DefectManifest, out_dir: Path) -> Path:
 
     Writes JSON with sorted object keys, fixed separators, and a trailing
     newline, so the same manifest always produces the same bytes. None
-    members are omitted: a defect's `orphan_key` and an orphan key's
-    `presentation_id` are the manifest's only optional members.
+    members are omitted: a defect's `contract_rules` and `orphan_key` and an
+    orphan key's `presentation_id` are the manifest's only optional members.
 
     Args:
         manifest: The assembled manifest.

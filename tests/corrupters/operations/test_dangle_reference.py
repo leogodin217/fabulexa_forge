@@ -188,6 +188,7 @@ def _membership_state(sc: Sidecar, pre_existing_sentinel: bool = False) -> Corru
         tables={
             _HOLDERS: membership,
             "records__doctor": doctors,
+            "history": working_table(_spec(sc, "history"), []),
         }
     )
 

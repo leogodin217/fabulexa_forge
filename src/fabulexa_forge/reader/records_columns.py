@@ -47,11 +47,11 @@ PROP_PREFIX: Final[str] = "prop__"
 
 #: Prefix of a lifecycle's state property: lifecycle `L`'s state is the
 #: property `state__<L>`, its records column `prop__state__<L>`.
-_LIFECYCLE_STATE_PREFIX: Final[str] = "state__"
+LIFECYCLE_STATE_PREFIX: Final[str] = "state__"
 
 #: Prefix of a lifecycle's run property: lifecycle `L`'s run is the property
 #: `run__<L>`.
-_LIFECYCLE_RUN_PREFIX: Final[str] = "run__"
+LIFECYCLE_RUN_PREFIX: Final[str] = "run__"
 
 #: The type a lifecycle state is compared as (state-selection.md): a `state` value's
 #: elements are checked against it and its condition renders over the state
@@ -69,7 +69,7 @@ def lifecycle_state_property(lifecycle: str) -> str:
     Returns:
         `state__<L>`.
     """
-    return _LIFECYCLE_STATE_PREFIX + lifecycle
+    return LIFECYCLE_STATE_PREFIX + lifecycle
 
 
 def lifecycle_run_property(lifecycle: str) -> str:
@@ -82,7 +82,7 @@ def lifecycle_run_property(lifecycle: str) -> str:
     Returns:
         `run__<L>`.
     """
-    return _LIFECYCLE_RUN_PREFIX + lifecycle
+    return LIFECYCLE_RUN_PREFIX + lifecycle
 
 
 def lifecycle_state_column(lifecycle: str) -> str:

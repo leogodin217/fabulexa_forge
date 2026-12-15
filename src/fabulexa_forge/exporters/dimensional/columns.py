@@ -49,6 +49,11 @@ from fabulexa_forge.derivations.properties import read_history_value
 from fabulexa_forge.errors import ExportError
 from fabulexa_forge.exporters.election import resolve_election
 from fabulexa_forge.exporters.query_spec import ColumnProvenance
+from fabulexa_forge.predicate_values import (
+    named_properties,
+    selected_kinds,
+    single_tracked_property,
+)
 from fabulexa_forge.reader.errors import TableNotFoundError
 
 __all__ = ["render_anchor_temporal_expr", "render_typed_literal"]
@@ -340,7 +345,7 @@ _ELAPSED_DIVISORS: dict[str, int] = {
 }
 
 
-def _history_value_type(sidecar: "Sidecar", kind: str, property_name: str) -> str:
+def history_value_type(sidecar: "Sidecar", kind: str, property_name: str) -> str:
     """The type the `history` values of one property are read in.
 
     Args:
@@ -388,46 +393,21 @@ def history_value_condition(
     if predicate is None:
         return None
     assert source.property is not None, "a history grain carries its property"
-    sql_type = _history_value_type(sidecar, source.kind, source.property)
+    sql_type = history_value_type(sidecar, source.kind, source.property)
     typed = read_history_value(value_column, sql_type).expr
     return render_expression_predicate(typed, predicate, sql_type)
 
 
-def _one_property_type(
-    sidecar: "Sidecar",
-    grain_kind: str,
-    kind: "PredicateValue | None",
-    property_name: "PredicateValue | None",
-) -> str | None:
-    """The declared type a selection of `history` rows gives their `value`.
-
-    Args:
-        sidecar: The open emit's sidecar.
-        grain_kind: The table's grain kind.
-        kind: The kind the rows are of, as the config selects it.
-        property_name: The property the rows are of, likewise.
-
-    Returns:
-        The property's declared type where the rows are of one property of
-        the grain's kind; otherwise None (rows of several properties share no
-        declared one).
-
-    Raises:
-        ExportError: The kind's records table is not in the sidecar.
-    """
-    if kind != grain_kind or not isinstance(property_name, str):
-        return None
-    return _history_value_type(sidecar, grain_kind, property_name)
-
-
-def other_where_value_type(
+def other_where_property(
     other_where: "Mapping[str, PredicateValue]", grain_kind: str, sidecar: "Sidecar"
 ) -> str | None:
-    """The declared type of `value` in the `history` rows an `elapsed`'s
-    `other_where` selects.
+    """The one property of the grain's kind the `history` rows an `elapsed`'s
+    `other_where` selects are of.
 
     The one lookup its start bound, its condition over `value` and that
-    condition's load check share.
+    condition's load check share: the corrupters' over the same entries
+    (`single_tracked_property`), and beside it the one property named whose
+    column a corrupt run dropped or renamed.
 
     Args:
         other_where: The `elapsed`'s `other_where`.
@@ -436,17 +416,17 @@ def other_where_value_type(
         sidecar: The open emit's sidecar.
 
     Returns:
-        As `_one_property_type`.
-
-    Raises:
-        ExportError: The kind's records table is not in the sidecar.
+        The property's bare name; None when the rows are of several
+        properties, of none, or of another kind's.
     """
-    return _one_property_type(
-        sidecar,
-        grain_kind,
-        other_where.get("kind", grain_kind),
-        other_where.get("property"),
-    )
+    where = {"kind": grain_kind, **other_where}
+    tracked = single_tracked_property(where, sidecar)
+    if tracked is not None:
+        return tracked.name if tracked.kind == grain_kind else None
+    named = named_properties(where)
+    if len(named) != 1 or selected_kinds(where, sidecar) != (grain_kind,):
+        return None
+    return next(iter(named))
 
 
 def elapsed_value_types(
@@ -463,8 +443,8 @@ def elapsed_value_types(
         sidecar: The open emit's sidecar.
 
     Returns:
-        (start, end): the declared type of the property `other_where` names at
-        the start, of the grain's at the end; BIGINT, what a bound is, where
+        (start, end): the declared type of the one property `other_where`
+        leaves at the start, of the grain's at the end; BIGINT, what a bound is, where
         the kind's records table lacks the property's column (a corrupt run
         dropped or renamed it); None for a bound that is not `value`, or whose
         rows are of no one property of the grain's kind.
@@ -472,21 +452,20 @@ def elapsed_value_types(
     Raises:
         ExportError: The kind's records table is not in the sidecar.
     """
-    other_kind = elapsed.other_where.get("kind", source.kind)
-    start_property = elapsed.other_where.get("property")
+    start_property = other_where_property(elapsed.other_where, source.kind, sidecar)
     types: list[str | None] = []
-    for column, kind, property_name in (
-        (elapsed.start_source, other_kind, start_property),
-        (elapsed.end_source, source.kind, source.property),
+    for column, property_name in (
+        (elapsed.start_source, start_property),
+        (elapsed.end_source, source.property),
     ):
         value_type = None
-        if column == "value":
-            value_type = _one_property_type(sidecar, source.kind, kind, property_name)
-        if value_type is not None and all(
-            spec.name != f"prop__{property_name}"
-            for spec in sidecar.columns(f"records__{source.kind}")
-        ):
-            value_type = "BIGINT"
+        if column == "value" and property_name is not None:
+            value_type = history_value_type(sidecar, source.kind, property_name)
+            if all(
+                spec.name != f"prop__{property_name}"
+                for spec in sidecar.columns(f"records__{source.kind}")
+            ):
+                value_type = "BIGINT"
         types.append(value_type)
     return types[0], types[1]
 
@@ -529,7 +508,7 @@ def build_elapsed_expr(
 
     Each bound is cast to BIGINT. Over a history grain's `value` the text is
     read in its property's declared type first (`elapsed_value_types`): the
-    grain's property at the end bound, the one `other_where` names at the
+    grain's property at the end bound, the one `other_where` leaves at the
     start and in a condition over `value`. Rows of no one property have no
     declared type: a bound over them is refused at load
     (`check_elapsed_bounds_are_numeric`), the condition compares the text. An
@@ -571,11 +550,11 @@ def build_elapsed_expr(
     # Build the other_where filter for the subquery (there is exactly one k/v pair
     # per the spec, but the model allows multiple; handle all of them)
     source = table_decl.source
-    value_type = (
-        other_where_value_type(el.other_where, source.kind, sidecar)
-        if source_table_name == "history"
-        else None
-    )
+    value_type = None
+    if source_table_name == "history":
+        property_name = other_where_property(el.other_where, source.kind, sidecar)
+        if property_name is not None:
+            value_type = history_value_type(sidecar, source.kind, property_name)
     where_parts = []
     for disc_col, disc_val in el.other_where.items():
         if disc_col == "value" and value_type is not None:

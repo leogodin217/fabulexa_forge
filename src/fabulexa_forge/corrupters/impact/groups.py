@@ -50,17 +50,18 @@ def dense_order_sql(group: "Sequence[str]", index_column: str, time_column: str)
     )
 
 
-def group_drafts(
+def failing_groups(
     state: "CorruptState",
     data: pa.Table,
     keys: "Sequence[str]",
     touches: "Sequence[tuple[int, tuple[object, ...]]]",
     failing_sql: str,
-    params: "Sequence[object]" = (),
-    projection: str = "SELECT * FROM {data}",
-) -> frozenset[int]:
-    """The drafts touching a group of `data` that fails on the post-operation
-    state, in one statement; none when nothing is touched.
+    params: "Sequence[object]",
+    projection: str,
+) -> list[tuple[object, ...]]:
+    """What `failing_sql` returns over the touched groups of `data` on the
+    post-operation state, in one statement; nothing, with no statement, when
+    nothing is touched.
 
     Args:
         state: The working set, for its connection.
@@ -68,17 +69,16 @@ def group_drafts(
         keys: The group key columns, as `projection` names them.
         touches: `(draft, group key)` for every group an act touches.
         failing_sql: A SELECT over `GROUP_ROWS` (the projected rows of the
-            touched groups) returning each failing group's key, in `keys`
-            order.
+            touched groups).
         params: The statement's parameters: `projection`'s, then
             `failing_sql`'s.
         projection: A SELECT over `{data}` giving the rows with `keys`.
 
     Returns:
-        Indices of the drafts touching a failing group.
+        The statement's rows.
     """
     if not touches:
-        return frozenset()
+        return []
     touched = pa.Table.from_pylist(
         [dict(zip(keys, key)) for key in {key for _draft, key in touches}]
     )
@@ -94,6 +94,39 @@ def group_drafts(
             f" AS p WHERE EXISTS (SELECT 1 FROM {touched_relation} AS t"
             f" WHERE {match})) {failing_sql}"
         )
-        rows = state.connection.execute(sql, list(params)).fetchall()
-    failing = {tuple(row) for row in rows}
+        rows: list[tuple[object, ...]] = state.connection.execute(
+            sql, list(params)
+        ).fetchall()
+    return rows
+
+
+def group_drafts(
+    state: "CorruptState",
+    data: pa.Table,
+    keys: "Sequence[str]",
+    touches: "Sequence[tuple[int, tuple[object, ...]]]",
+    failing_sql: str,
+    params: "Sequence[object]" = (),
+    projection: str = "SELECT * FROM {data}",
+) -> frozenset[int]:
+    """The drafts touching a group of `data` that fails on the post-operation
+    state (`failing_groups`); none when nothing is touched.
+
+    Args:
+        state: The working set, for its connection.
+        data: The table's post-operation content.
+        keys: The group key columns, as `projection` names them.
+        touches: `(draft, group key)` for every group an act touches.
+        failing_sql: A SELECT over `GROUP_ROWS` returning each failing
+            group's key, in `keys` order.
+        params: The statement's parameters: `projection`'s, then
+            `failing_sql`'s.
+        projection: A SELECT over `{data}` giving the rows with `keys`.
+
+    Returns:
+        Indices of the drafts touching a failing group.
+    """
+    failing = set(
+        failing_groups(state, data, keys, touches, failing_sql, params, projection)
+    )
     return frozenset(draft for draft, key in touches if key in failing)

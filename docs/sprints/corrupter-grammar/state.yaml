@@ -1,0 +1,67 @@
+sprint: corrupter-grammar
+parent_branch: corrupter-grammar-work
+baseline_sha: e07749459be767813cae2be1f7832e6b8fd0df1f
+started: 2026-12-15
+current_phase: 4
+tier: standard
+# Before Phase 1: spec § Step 0 (merge main if it moved).
+estimate_minutes: 340   # merge 10, phases 60+80+80+70 (25 configs, 45 cleanup), sprint end 40
+capabilities:
+  - corrupters: [where as predicate values with load checks, nine contract rules by name, defects.json version 4, an empty bundle is a legal output]
+  - reader: [C8 as the contract states it]
+  - dimensional: [an elapsed other_where over value checked against its property's domain]
+  - examples: [nhs outage over nine journeys, recipe outage-across-series]
+gates:
+  # Every phase, plus pre-commit (implementer and reviewer). Agents never run it. After a fix: `uv run pytest --lf -q`,
+  # then this once. Read pytest's own summary line before any commit. A third fix cycle in a phase stops and reports.
+  # Sprint end (one review, two real runs under gate --exclusive): spec § Sprint end.
+  tests:
+    - "PYTEST_ADDOPTS=--maxfail=3 ~/.claude/handoffs/control2/gate make check"
+phases:
+  1:
+    status: complete
+    name: "a bundle with no row, and the broken queue column"
+    demo: "docs/sprints/corrupter-grammar/demos/phase_1_empty_bundle.py"
+  2:
+    status: complete
+    name: "the predicate grammar in where"
+    demo: "docs/sprints/corrupter-grammar/demos/phase_2_where.py"
+    # Planned handoff after this phase's commit if the session is large, else after Phase 3.
+    steps:
+      - kind: source
+        summary: "predicate_values.py (a pure move, callers and two test imports), then Target.where as PredicateValue, the one renderer in selection.py, where_checks.py called from validate.py, F25 in check_other_where_values; the demo"
+      - kind: author
+        summary: "Claims 19-23, decision 4, F25 and the parse refusals per spec Phase 2 Tests"
+        files:
+          - "tests/corrupters/test_where_checks.py"
+          - "tests/corrupters/test_where_forms.py"
+          - "tests/corrupters/test_selection.py"
+          - "tests/corrupters/test_engine.py"
+          - "tests/corrupters/test_fingerprint.py"
+          - "tests/config/test_corrupt_config.py"
+          - "tests/exporters/dimensional/test_elapsed.py"
+  3:
+    status: complete
+    name: "the contract rules by name"
+    demo: "docs/sprints/corrupter-grammar/demos/phase_3_contract_rules.py"
+    steps:
+      - kind: source
+        summary: "ContractRule, contract_rules_broken, interval_rule.py (from spikes/review2/runend3.py), resolve.py, the version-4 manifest and its schema; the 145 defects.json goldens regenerated and proven to move by version and contract_rules only; the demo"
+      - kind: author
+        summary: "Claims 24-26 per spec Phase 3 Tests: the 13 cases and their mutant, the independent checker, statements, the model's refusals; the existing contract-rule and manifest tests moved to the new surface"
+        files:
+          - "tests/corrupters/_contract_checker.py"
+          - "tests/corrupters/_intervals.py"
+          - "tests/corrupters/impact/test_interval_rule.py"
+          - "tests/corrupters/impact/test_contract_rules.py"
+          - "tests/corrupters/impact/test_oracle_statements.py"
+          - "tests/corrupters/impact/test_resolve.py"
+          - "tests/corrupters/test_contract_rules_declared.py"
+          - "tests/corrupters/test_capacity_and_origin_targets.py"
+          - "tests/corrupters/test_manifest_models.py"
+          - "tests/corrupters/test_manifest_build.py"
+          - "tests/corrupters/test_orphan_keys.py"
+  4:
+    status: complete
+    name: "published configs and cleanup"
+    demo: "docs/sprints/corrupter-grammar/demos/phase_4_outage_recipe.py"

@@ -44,8 +44,9 @@ ROW_ALIAS = "m"
 SAME_FORK = '{alias}."fork_path" = m."fork_path"'
 """A row of alias `{alias}` on the clause row's fork_path."""
 
-_TIMING_COLUMNS = ("joined_sim_time", "left_sim_time")
-"""A membership row's timing cells, which C10's interval clause reads."""
+TIMING_COLUMNS = ("joined_sim_time", "left_sim_time")
+"""A membership row's timing cells, which C10's interval clause and the
+interval rule read."""
 
 _PIN_COLUMNS = frozenset({"fork_path", "record_id", "created_sim_time"})
 """The records cells C9 reads of a pinned id's rows."""
@@ -86,9 +87,16 @@ def null_group_clause(columns: "Sequence[str]") -> RowClause:
     )
 
 
-def _member_pairs(names: "Iterable[str]") -> list[tuple[str, str]]:
-    """The `(member__<f>__kind, member__<f>__id)` pairs among `names`, sorted
-    by kind column, each with its id column present."""
+def member_pairs(names: "Iterable[str]") -> list[tuple[str, str]]:
+    """The member pairs among `names`.
+
+    Args:
+        names: A membership table's column names.
+
+    Returns:
+        Each `(member__<f>__kind, member__<f>__id)` pair, sorted by kind
+        column, with both columns present.
+    """
     present = set(names)
     pairs: list[tuple[str, str]] = []
     for name in sorted(present):
@@ -114,7 +122,7 @@ def c7_clauses(working: "WorkingTable") -> tuple[RowClause, ...]:
     names = set(working.data.schema.names)
     spec = working.spec
     if spec.category == "membership":
-        return tuple(null_group_clause(pair) for pair in _member_pairs(names))
+        return tuple(null_group_clause(pair) for pair in member_pairs(names))
     if spec.category != "records":
         return ()
     clauses: list[RowClause] = []
@@ -219,12 +227,12 @@ def c10_clause(working: "WorkingTable", state: "CorruptState") -> RowClause | No
     columns: list[str] = []
     failing: list[str] = []
     params: list[object] = []
-    if set(_TIMING_COLUMNS) <= names:
-        columns.extend(_TIMING_COLUMNS)
-        joined, left = (quoted(c) for c in _TIMING_COLUMNS)
+    if set(TIMING_COLUMNS) <= names:
+        columns.extend(TIMING_COLUMNS)
+        joined, left = (quoted(c) for c in TIMING_COLUMNS)
         failing.append(f"({left} IS NOT NULL AND {left} < {joined})")
     kinds = _resolvable_kinds(state)
-    for kind_column, id_column in _member_pairs(names):
+    for kind_column, id_column in member_pairs(names):
         columns.extend((kind_column, id_column))
         member_kind, member_id = quoted(kind_column), quoted(id_column)
         for position, kind in enumerate(kinds):
@@ -306,10 +314,18 @@ def failing_rows(
     }
 
 
-def _identity_table(
+def identity_table(
     working: "WorkingTable", identities: "Iterable[tuple[object, ...]]"
 ) -> pa.Table:
-    """Row identities of `working` as an Arrow table typed as its data."""
+    """Row identities of `working` as an Arrow table typed as its data.
+
+    Args:
+        working: A working-set table.
+        identities: RowRef identities of its rows.
+
+    Returns:
+        One row per identity, over the table's RowRef identity columns.
+    """
     keys = identity_keys(working)
     return pa.Table.from_pylist(
         [dict(zip(keys, identity)) for identity in identities],
@@ -317,11 +333,19 @@ def _identity_table(
     )
 
 
-def _cell_touches(
+def cell_touches(
     scope: "ResolutionScope", table: str, read: "Collection[str]"
 ) -> list[tuple[int, tuple[object, ...], str]]:
-    """`act_cells`' rows on `table` whose column is in `read`, as
-    `(draft, row identity, column)`."""
+    """The cells of `read` the acts write on `table` (`act_cells`' rows).
+
+    Args:
+        scope: The operation's resolution scope.
+        table: A working-set table name.
+        read: The columns a subject reads.
+
+    Returns:
+        `(draft, row identity, column)` per written cell.
+    """
     cells = act_cells(scope, table)
     keys = identity_keys(scope.state.tables[table])
     touches = zip(
@@ -358,7 +382,7 @@ def row_clause_drafts(
         Indices into scope.drafts.
     """
     read = {column for clause in clauses for column in clause.columns}
-    touches = _cell_touches(scope, table, read)
+    touches = cell_touches(scope, table, read)
     columns = [
         (draft, act.column_after)
         for draft, act in draft_acts(scope, ColumnAct)
@@ -369,7 +393,7 @@ def row_clause_drafts(
     touched = (
         None
         if columns or table_reach
-        else _identity_table(
+        else identity_table(
             scope.state.tables[table],
             {identity for _draft, identity, _column in touches} | naming.keys(),
         )
@@ -457,7 +481,7 @@ def _naming_rows(
     data = working.data
     edges = [
         edge_table(data, keys, data.column(kind_column), data.column(id_column))
-        for kind_column, id_column in _member_pairs(data.schema.names)
+        for kind_column, id_column in member_pairs(data.schema.names)
     ]
     return naming_rows(edges, keys, identities)
 

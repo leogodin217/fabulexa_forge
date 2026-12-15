@@ -2,8 +2,9 @@
 
 Every check oracle runs over the operation's resolution scope; a draft some
 oracle returns declares those checks, sorted by number. A draft no oracle
-returns declares `contract-only` when `contract_rule_drafts` finds it breaking
-a contract rule, else `none`. See
+returns declares `contract-only` when `contract_rules_broken` finds it
+breaking a contract rule, else `none`. Either way the rules it breaks are
+named beside its impact. See
 `docs/architecture/corrupters.md` § The impact
 model and § The impact vocabulary.
 """
@@ -12,7 +13,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from fabulexa_forge.corrupters.impact.contract_rules import contract_rule_drafts
+from fabulexa_forge.corrupters.impact.contract_rules import contract_rules_broken
 from fabulexa_forge.corrupters.impact.oracles_history import (
     C6Oracle,
     C11Oracle,
@@ -61,10 +62,10 @@ def resolve_impacts(scope: ResolutionScope) -> tuple[DefectRecord, ...]:
     """Turn one operation's drafts into defect records.
 
     Runs every check oracle, gives each draft the codes whose oracle returned
-    it (in check-number order, the order of CHECK_ORACLES), and gives each
-    draft no oracle returned `contract-only` or `none` by
-    contract_rule_drafts. Each record carries its draft's class, rule and
-    locator.
+    it (in check-number order, the order of CHECK_ORACLES), and each draft no
+    oracle returned `contract-only` when contract_rules_broken names a rule it
+    breaks, else `none`. Each record carries its draft's class, rule and
+    locator, and the contract rules it breaks, beside check codes too.
 
     Args:
         scope: The operation's resolution scope.
@@ -76,21 +77,19 @@ def resolve_impacts(scope: ResolutionScope) -> tuple[DefectRecord, ...]:
     for oracle in CHECK_ORACLES:
         for index in oracle.declaring_drafts(scope):
             codes[index].append(oracle.code)
-    breaking = contract_rule_drafts(
-        scope,
-        frozenset(index for index, declared in enumerate(codes) if not declared),
-    )
+    broken = contract_rules_broken(scope)
     for index, declared in enumerate(codes):
         if not declared:
-            declared.append("contract-only" if index in breaking else "none")
+            declared.append("contract-only" if index in broken else "none")
     return tuple(
         DefectRecord.model_validate(
             {
                 "class": draft.defect_class,
                 "rule": draft.rule,
                 "impact": impact,
+                "contract_rules": broken.get(index),
                 "location": draft.location,
             }
         )
-        for draft, impact in zip(scope.drafts, codes, strict=True)
+        for index, (draft, impact) in enumerate(zip(scope.drafts, codes, strict=True))
     )

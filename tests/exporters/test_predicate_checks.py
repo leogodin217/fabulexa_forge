@@ -31,12 +31,8 @@ from fabulexa_forge.errors import (
     PredicateValueOutsideDomain,
     PredicateValueUncastable,
 )
-from fabulexa_forge.exporters.selection_spine import (
-    TypedPredicate,
-    check_predicate_value,
-    declared_domain,
-    type_predicate,
-)
+from fabulexa_forge.exporters.selection_spine import TypedPredicate, type_predicate
+from fabulexa_forge.predicate_values import check_predicate_value, declared_domain
 from fabulexa_forge.reader.emit import open_emit
 
 if TYPE_CHECKING:
@@ -249,6 +245,17 @@ def test_uncastable_element_refused(emit_dir: Path, value: object) -> None:
         check(emit_dir, PATIENTS_TABLE, "prop__score", value)
 
     assert str(excinfo.value) == f"{_LOCATION}: 'abc' does not cast to BIGINT"
+
+
+@pytest.mark.parametrize("element", ["99999999999999999999", "\u0665"])
+def test_number_duckdb_cannot_read_refused(emit_dir: Path, element: str) -> None:
+    """A number past its column's type, or of other digits than ASCII's, is an
+    uncastable element, not a conversion error of the run; the type answers
+    before the column's bounds do."""
+    with pytest.raises(PredicateValueUncastable) as excinfo:
+        check(emit_dir, PATIENTS_TABLE, "prop__score", element)
+
+    assert str(excinfo.value) == f"{_LOCATION}: '{element}' does not cast to BIGINT"
 
 
 def test_message_names_values_and_close_match(emit_dir: Path) -> None:

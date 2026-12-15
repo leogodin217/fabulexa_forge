@@ -18,6 +18,10 @@ from fabulexa_forge.config.models import (
     MutationTypo,
 )
 from fabulexa_forge.corrupters._shapes import row_category_for_table
+from fabulexa_forge.corrupters.eligibility import (
+    conflict_eligible_columns,
+    jitter_eligible_columns,
+)
 from fabulexa_forge.corrupters.impact.drafts import (
     AppliedOperation,
     DefectDraft,
@@ -41,10 +45,6 @@ from fabulexa_forge.corrupters.operations._units import (
 from fabulexa_forge.corrupters.selection import (
     match_column_entries,
     resolve_target_tables,
-)
-from fabulexa_forge.corrupters.validate import (
-    conflict_eligible_columns,
-    is_jitter_eligible,
 )
 
 if TYPE_CHECKING:
@@ -149,7 +149,7 @@ class DuplicateRowsCorrupter:
         assert isinstance(operation, DuplicateRows)
         table_names = resolve_target_tables(operation.target, sidecar)
         populations = resolve_pooled_populations(
-            state, table_names, fork_path, operation.target.where
+            state, table_names, fork_path, operation.target.where, sidecar
         )
         jitter = operation.jitter
         mutation = operation.mutation
@@ -159,11 +159,7 @@ class DuplicateRowsCorrupter:
             per_table_columns = [
                 match_column_entries(
                     entries,
-                    [
-                        col.name
-                        for col in population.working_table.spec.columns
-                        if is_jitter_eligible(col)
-                    ],
+                    jitter_eligible_columns(population.working_table.spec),
                 )
                 for population in populations
             ]

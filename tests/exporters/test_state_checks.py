@@ -36,11 +36,11 @@ from fabulexa_forge.errors import (
     StateLifecycleUnknown,
 )
 from fabulexa_forge.exporters.selection_spine import (
-    DeclaredDomain,
     TypedPredicate,
     check_state_selection,
     lifecycle_state_domain,
 )
+from fabulexa_forge.predicate_values import DeclaredDomain
 from fabulexa_forge.reader.emit import open_emit
 
 if TYPE_CHECKING:

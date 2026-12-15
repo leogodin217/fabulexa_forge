@@ -1,31 +1,33 @@
-"""The contract-rule oracle: which drafts no check declares still break a
-rule the contract states and its conformance procedure does not check (R1
-to R8), so declare `contract-only` rather than `none`.
+"""The contract-rule oracle: which rules the contract states and its
+conformance procedure does not check each draft breaks, by `ContractRule`
+name.
 
 Each rule's subject and read set follow the checks' participation model: a
-history series (R1 to R3), a records identity (R4), a table's index sequence
-(R5), a cell (R6, R8), a membership row (R7), or an engine-written column
-entry (R8). Each is evaluated on the post-operation state for the subjects
-the candidates' acts reach, in one statement per table and rule family; no
-statement when none is reached. See
+history series (its three rules), a records identity, a table's index
+sequence, a cell (a declared value, a never-NULL engine-written column), a
+membership row, an engine-written column entry, or a holders or waiters
+interval (`interval_rule`). Each is evaluated on the post-operation state for
+the subjects the drafts' acts reach, in one statement per table and rule (one
+for the three series rules); no statement when none is reached. See
 `docs/architecture/corrupters.md` § The impact
 vocabulary.
 """
 
 from __future__ import annotations
 
-from dataclasses import replace
 from typing import TYPE_CHECKING
 
 import pyarrow as pa
 
 from fabulexa_forge._sql import quote_identifier
-from fabulexa_forge.corrupters.impact.drafts import ColumnAct
+from fabulexa_forge.corrupters.impact.drafts import ColumnAct, ContractRule
 from fabulexa_forge.corrupters.impact.groups import (
     GROUP_ROWS,
     dense_order_sql,
+    failing_groups,
     group_drafts,
 )
+from fabulexa_forge.corrupters.impact.interval_rule import interval_rule_drafts
 from fabulexa_forge.corrupters.impact.oracles_rows import (
     IDENTITY_COLUMNS,
     SAME_FORK,
@@ -60,7 +62,7 @@ from fabulexa_forge.reader.conformance import (
 from fabulexa_forge.reader.records_columns import REF_INDEX_PREFIX
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Callable, Mapping
 
     from fabulexa_forge.corrupters.impact.drafts import ResolutionScope
     from fabulexa_forge.reader.sidecar import ColumnSpec, TableSpec
@@ -97,11 +99,19 @@ _RUN_KINDS = frozenset(kind for kind, _ in PS_LIFECYCLE_ENGINE_KINDS)
 cast)."""
 
 _INDEX_COLUMNS = frozenset({"fork_path", "record_index", "created_sim_time"})
-"""The records cells R5 reads: the index sequence and the creation order it
+"""The records cells the index rule reads: the index sequence and the creation order it
 follows."""
 
 _IDENTITY_KEYS = ("fork_path", "record_id")
-"""A records identity's key within its table (R4's group)."""
+"""A records identity's key within its table."""
+
+_SERIES_RULES = (
+    ContractRule.HISTORY_TIME_INCREASES,
+    ContractRule.HISTORY_VALUE_CHANGES,
+    ContractRule.HISTORY_WITHIN_SLICE,
+)
+"""The rules of a `history` series, in the order of the series statement's
+flags."""
 
 
 def engine_column_contract(
@@ -145,14 +155,17 @@ def engine_column_contract(
     return _ENGINE_COLUMN_CONTRACT.get(column.name)
 
 
-def _series_drafts(scope: "ResolutionScope") -> frozenset[int]:
-    """R1 to R3: a series a `history` act touches whose `sim_time` ties, two
-    consecutive rows of which hold the same value, or a row of which lies
-    past `slice_at`, after the operation."""
+def _series_drafts(
+    scope: "ResolutionScope",
+) -> dict[ContractRule, frozenset[int]]:
+    """The series rules: per rule, the drafts whose `history` act touches a
+    series that breaks it after the operation (a tied `sim_time`, two
+    consecutive rows of one value, a row past `slice_at`), in one statement
+    returning which rules each series breaks."""
     reach = series_reach(scope)
     reach = reach.filter(pa.array(column_is(reach, "reach", REACH_HISTORY)))
     if reach.num_rows == 0 or HISTORY_TABLE not in scope.state.tables:
-        return frozenset()
+        return {}
     touches = [
         (draft, tuple(key))
         for draft, *key in zip(
@@ -160,55 +173,73 @@ def _series_drafts(scope: "ResolutionScope") -> frozenset[int]:
         )
     ]
     series = ", ".join(quote_identifier(key) for key in SERIES_KEYS)
-    return group_drafts(
+    rows = failing_groups(
         scope.state,
         scope.state.tables[HISTORY_TABLE].data,
         SERIES_KEYS,
         touches,
-        f"SELECT DISTINCT {series} FROM ("
-        f"  SELECT {series}, sim_time, value, ROW_NUMBER() OVER w AS position,"
-        f"    LAG(sim_time) OVER w AS previous_time,"
-        f"    LAG(value) OVER w AS previous_value"
-        f"  FROM {GROUP_ROWS}"
-        f"  WINDOW w AS (PARTITION BY {series} ORDER BY sim_time, value)"
-        f") WHERE sim_time > ? OR (position > 1 AND (sim_time = previous_time"
-        f" OR value IS NOT DISTINCT FROM previous_value))",
+        f"SELECT {series}, bool_or(tied), bool_or(repeated), bool_or(past) FROM ("
+        f"  SELECT {series}, sim_time > ? AS past,"
+        f"    position > 1 AND sim_time = previous_time AS tied,"
+        f"    position > 1 AND value IS NOT DISTINCT FROM previous_value AS repeated"
+        f"  FROM (SELECT {series}, sim_time, value, ROW_NUMBER() OVER w AS position,"
+        f"      LAG(sim_time) OVER w AS previous_time,"
+        f"      LAG(value) OVER w AS previous_value"
+        f"    FROM {GROUP_ROWS}"
+        f"    WINDOW w AS (PARTITION BY {series} ORDER BY sim_time, value))"
+        f") WHERE tied OR repeated OR past GROUP BY {series}",
         (scope.slice_at,),
+        "SELECT * FROM {data}",
     )
+    broken = {row[: len(SERIES_KEYS)]: row[len(SERIES_KEYS) :] for row in rows}
+    return {
+        rule: frozenset(
+            draft for draft, key in touches if key in broken and broken[key][flag]
+        )
+        for flag, rule in enumerate(_SERIES_RULES)
+    }
 
 
-def _records_drafts(
+def _identity_drafts(
     scope: "ResolutionScope", records: "Mapping[str, TableSpec]"
 ) -> frozenset[int]:
-    """R4 and R5 per records table: an identity an act touches that more
-    than one row carries; an index sequence (per fork_path) an act touches
-    (a row added or removed, or its index, creation time or fork_path
-    written) whose record_index does not run 0..n-1 or does not follow
-    creation order (`created_sim_time` decreasing as it rises)."""
+    """The drafts touching a records identity that more than one row of its
+    table carries."""
     identities = act_identities(
         scope, added=True, removed=True, columns=IDENTITY_COLUMNS
     )
-    identity_touches = list(
+    touches = list(
         zip(*(identities.column(name).to_pylist() for name in IDENTITY_SCHEMA.names))
     )
-    declaring: set[int] = set()
     keys = ", ".join(quote_identifier(key) for key in _IDENTITY_KEYS)
+    declaring: set[int] = set()
     for kind, spec in records.items():
-        data = scope.state.tables[spec.name].data
         declaring |= group_drafts(
             scope.state,
-            data,
+            scope.state.tables[spec.name].data,
             _IDENTITY_KEYS,
             [
                 (draft, (fork_path, record_id))
-                for draft, touched_kind, fork_path, record_id in identity_touches
+                for draft, touched_kind, fork_path, record_id in touches
                 if touched_kind == kind
             ],
             f"SELECT {keys} FROM {GROUP_ROWS} GROUP BY {keys} HAVING count(*) > 1",
         )
+    return frozenset(declaring)
+
+
+def _index_drafts(
+    scope: "ResolutionScope", records: "Mapping[str, TableSpec]"
+) -> frozenset[int]:
+    """The drafts touching a records table's index sequence, per fork_path (a
+    row added or removed, or its index, creation time or fork_path written),
+    whose record_index does not run 0..n-1 or does not follow creation order
+    (`created_sim_time` decreasing as it rises)."""
+    declaring: set[int] = set()
+    for spec in records.values():
         declaring |= group_drafts(
             scope.state,
-            data,
+            scope.state.tables[spec.name].data,
             ("fork_path",),
             [
                 (draft, (image["fork_path"],))
@@ -221,26 +252,22 @@ def _records_drafts(
     return frozenset(declaring)
 
 
-def cell_clauses(spec: "TableSpec") -> tuple[RowClause, ...]:
-    """R6 and R8's cell clauses on one table: a column declaring `required`
+def declared_value_clauses(spec: "TableSpec") -> tuple[RowClause, ...]:
+    """The declared-value clauses on one table: a column declaring `required`
     holds NULL, or a value (read as DOUBLE) below its `min` or above its
-    `max`; a never-NULL engine-written column holds NULL.
+    `max`.
 
     Args:
         spec: A working-set table's post-operation spec.
 
     Returns:
-        One clause per column carrying a declaration or a never-NULL
-        contract.
+        One clause per column carrying a declaration.
     """
     clauses: list[RowClause] = []
     for column in spec.columns:
         cell = quoted(column.name)
-        contract = engine_column_contract(spec, column)
-        terms: list[str] = []
+        terms = [f"{cell} IS NULL"] if column.required is True else []
         params: list[object] = []
-        if column.required is True or (contract is not None and contract[1]):
-            terms.append(f"{cell} IS NULL")
         for bound, operator in ((column.min, "<"), (column.max, ">")):
             if bound is not None:
                 terms.append(f"TRY_CAST({cell} AS DOUBLE) {operator} ?")
@@ -257,13 +284,39 @@ def cell_clauses(spec: "TableSpec") -> tuple[RowClause, ...]:
     return tuple(clauses)
 
 
-def _cell_drafts(scope: "ResolutionScope") -> frozenset[int]:
-    """R6 and R8's cells: an act writing a declared or never-NULL cell (a
+def never_null_clauses(spec: "TableSpec") -> tuple[RowClause, ...]:
+    """The engine-written cell clauses on one table: a column whose contract
+    says its values are never NULL holds NULL.
+
+    Args:
+        spec: A working-set table's post-operation spec.
+
+    Returns:
+        One clause per never-NULL engine-written column.
+    """
+    return tuple(
+        RowClause(
+            columns=(column.name,),
+            failing_sql=f"{quoted(column.name)} IS NULL",
+            params=(),
+            reads=(),
+        )
+        for column in spec.columns
+        if (contract := engine_column_contract(spec, column)) is not None
+        and contract[1]
+    )
+
+
+def _cell_drafts(
+    scope: "ResolutionScope",
+    clauses_of: "Callable[[TableSpec], tuple[RowClause, ...]]",
+) -> frozenset[int]:
+    """The drafts writing a cell `clauses_of` its table holds to a clause (a
     copy counting only the cells it transformed) that fails after the
     operation."""
     declaring: set[int] = set()
     for table in touched_tables(scope):
-        clauses = cell_clauses(scope.state.tables[table].spec)
+        clauses = clauses_of(scope.state.tables[table].spec)
         if clauses:
             declaring |= row_clause_drafts(scope, table, clauses, {})
     return frozenset(declaring)
@@ -272,7 +325,7 @@ def _cell_drafts(scope: "ResolutionScope") -> frozenset[int]:
 def _owner_drafts(
     scope: "ResolutionScope", records: "Mapping[str, TableSpec]"
 ) -> frozenset[int]:
-    """R7: a membership row with no records row of its owner on its
+    """The drafts reaching a membership row with no records row of its owner on its
     fork_path, reached through its owner cells or by an act on the owner's
     identity (a removed or re-keyed records row)."""
     declaring: set[int] = set()
@@ -302,7 +355,7 @@ def _owner_drafts(
 
 
 def _retype_drafts(scope: "ResolutionScope") -> frozenset[int]:
-    """R8's column entries: a column act leaving an engine-written column
+    """The drafts whose column act leaves an engine-written column
     with a type other than its contract type. Reads the post-operation
     specs; no statement."""
     declaring: set[int] = set()
@@ -317,30 +370,32 @@ def _retype_drafts(scope: "ResolutionScope") -> frozenset[int]:
     return frozenset(declaring)
 
 
-def contract_rule_drafts(
-    scope: "ResolutionScope", candidates: frozenset[int]
-) -> frozenset[int]:
-    """The candidate drafts that break a contract rule (R1 to R8).
+def contract_rules_broken(
+    scope: "ResolutionScope",
+) -> "Mapping[int, tuple[ContractRule, ...]]":
+    """Every contract rule each draft of one operation breaks.
 
     Args:
         scope: The operation's resolution scope.
-        candidates: The drafts no check oracle declared.
 
     Returns:
-        The subset of candidates whose acts participate in a broken rule's
-        subject on the post-operation state; the rest of the candidates
-        declare `none`.
+        Draft index to rule names in ContractRule order; a draft that breaks
+        none is absent. A fixed number of statements per touched table and
+        rule, whatever the draft count.
     """
-    if not candidates:
-        return frozenset()
-    order = sorted(candidates)
-    narrowed = replace(scope, drafts=tuple(scope.drafts[i] for i in order))
-    records = records_by_kind(written_specs(narrowed))
-    breaking = (
-        _series_drafts(narrowed)
-        | _records_drafts(narrowed, records)
-        | _cell_drafts(narrowed)
-        | _owner_drafts(narrowed, records)
-        | _retype_drafts(narrowed)
-    )
-    return frozenset(order[i] for i in breaking)
+    records = records_by_kind(written_specs(scope))
+    drafts = {
+        **_series_drafts(scope),
+        ContractRule.ONE_ROW_PER_RECORD: _identity_drafts(scope, records),
+        ContractRule.RECORD_INDEX_DENSE: _index_drafts(scope, records),
+        ContractRule.DECLARED_VALUE_HOLDS: _cell_drafts(scope, declared_value_clauses),
+        ContractRule.MEMBERSHIP_OWNER_EXISTS: _owner_drafts(scope, records),
+        ContractRule.ENGINE_COLUMN_HOLDS_TYPE: _cell_drafts(scope, never_null_clauses)
+        | _retype_drafts(scope),
+        ContractRule.INTERVAL_WITHIN_HOLDER: interval_rule_drafts(scope),
+    }
+    broken: dict[int, tuple[ContractRule, ...]] = {}
+    for rule in ContractRule:
+        for draft in drafts.get(rule, frozenset()):
+            broken[draft] = (*broken.get(draft, ()), rule)
+    return broken

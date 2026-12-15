@@ -99,7 +99,7 @@ def _series_terminal_rows(
         f'"{col.name}" DESC NULLS LAST' for col in history_table.spec.columns
     )
     columns = ", ".join(f'h."{name}"' for name in history_table.data.schema.names)
-    predicate = build_predicate_clause(history_table, fork_path, None)
+    predicate = build_predicate_clause(history_table, fork_path, None, None)
     units = with_ordinal_column(pool.series, UNIT_COLUMN)
     with (
         state.register_relation(history_table.data) as history,
@@ -133,7 +133,7 @@ class FreezeSeriesCorrupter:
         assert isinstance(operation, FreezeSeries)
         table_names = resolve_target_tables(operation.target, sidecar)
         populations = resolve_pooled_populations(
-            state, table_names, fork_path, operation.target.where
+            state, table_names, fork_path, operation.target.where, sidecar
         )
         history_population = populations[0]
         history_table = history_population.working_table

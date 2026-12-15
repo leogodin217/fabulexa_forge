@@ -2,9 +2,8 @@
 owner/record parent lookup source's row selection composes, promoted here (the
 `exporters/election.py` precedent) so streaming resolves its `where` record
 sets and membership owner scoping through the same device rather than growing
-a sibling (design doc § The selection-spine device). Also the home of the one
-predicate value check every mode shares (`check_predicate_value` over a
-column's `declared_domain`, selection-spine.md) and the events-source gate's form rule
+a sibling (design doc § The selection-spine device). Also the home of the
+events-source gate's form rule
 (`predicates_disjoint`, selection-spine.md), and of the one `state` check
 (`check_state_selection` over `lifecycle_state_domain`, state-selection.md) and the
 refusal of a lifecycle's state column as a `where` key
@@ -19,7 +18,8 @@ selection build those conditions.
 
 Layer-direction invariant: imports the reader (`build_records_relation_sql`,
 the records-column prefixes, `Sidecar`), `fabulexa_forge._sql`
-(`render_predicate_condition`, `cast_predicate_element`) and
+(`render_predicate_condition`, `cast_predicate_element`),
+`fabulexa_forge.predicate_values` (the one predicate value check) and
 `fabulexa_forge.errors`. Never imports `exporters.source.*` or
 `exporters.streaming.*` — both modes import this module, never each other
 through it.
@@ -29,7 +29,6 @@ from __future__ import annotations
 
 import difflib
 from dataclasses import dataclass
-from decimal import Decimal
 from typing import TYPE_CHECKING, Literal
 
 if TYPE_CHECKING:
@@ -39,16 +38,17 @@ if TYPE_CHECKING:
     from fabulexa_forge.reader.sidecar import Sidecar, TableSpec
 
 from fabulexa_forge._sql import cast_predicate_element, render_predicate_condition
-from fabulexa_forge.errors import (
-    PredicateSelectsNothing,
-    PredicateValueOutsideDomain,
-    PredicateValueUncastable,
-    StateColumnAsWhereKey,
-    StateLifecycleUnknown,
+from fabulexa_forge.errors import StateColumnAsWhereKey, StateLifecycleUnknown
+from fabulexa_forge.predicate_values import (
+    MEMBER_KIND_SUFFIX,
+    MEMBER_PREFIX,
+    ORIGIN_COLUMN,
+    DeclaredDomain,
+    check_predicate_value,
+    declared_domain,
+    predicate_elements,
 )
 from fabulexa_forge.reader.records_columns import (
-    PROP_PREFIX,
-    RECORDS_TABLE_PREFIX,
     REF_KIND_PREFIX,
     STATE_SQL_TYPE,
     lifecycle_state_column,
@@ -60,46 +60,14 @@ from fabulexa_forge.reader.relations import (
     build_records_relation_sql,
 )
 
-#: The contract's records column naming the origin entry that made the row.
-_ORIGIN_COLUMN = "origin"
 #: The contract's records columns set once at creation from the origin entry:
 #: `where`-addressable and ungated by a temporal class.
-CREATION_SET_COLUMNS = frozenset({_ORIGIN_COLUMN, "origin_number"})
-#: The `origin` value of every engine-kind row (the contract's fixed origin id).
-_ENGINE_ORIGIN = "engine"
-#: A membership reference field's per-row kind column is
-#: `member__<f>__kind` (the contract's membership column naming).
-_MEMBER_PREFIX = "member__"
-_MEMBER_KIND_SUFFIX = "__kind"
+CREATION_SET_COLUMNS = frozenset({ORIGIN_COLUMN, "origin_number"})
 _MEMBER_ID_SUFFIX = "__id"
 #: A membership element column is `elem__<f>`; the membership row key is
 #: `(record_id, join_index)` (the contract's membership column naming).
 _ELEM_PREFIX = "elem__"
 _JOIN_INDEX_COLUMN = "join_index"
-#: The element column a roles collection binds to its owner type's
-#: lifecycles (C18), and the `engine_written` value marking a roles
-#: collection's membership table.
-_ELEM_LIFECYCLE_COLUMN = "elem__lifecycle"
-_ROLES_ENGINE_WRITTEN = "roles"
-#: How many declared values an outside-domain refusal lists (selection-spine.md).
-_LISTED_DOMAIN_VALUES = 40
-
-
-@dataclass(frozen=True)
-class DeclaredDomain:
-    """What a column's declaration admits, read from the sidecar alone."""
-
-    values: tuple[str, ...] | None
-    """The closed value list in declared order, or None when the column has
-    none."""
-    minimum: float | None
-    """The declared `min`, or None."""
-    maximum: float | None
-    """The declared `max`, or None."""
-    described_as: str
-    """How a refusal names it: after "is not" when `values` is set ("a
-    declared value of T.p", "an origin id of type T", ...); after "of" in a
-    bounds refusal otherwise ("T.p")."""
 
 
 @dataclass(frozen=True)
@@ -176,8 +144,8 @@ def is_membership_row_key(key: str) -> bool:
         True iff the key names an element or member column.
     """
     return key.startswith(_ELEM_PREFIX) or (
-        key.startswith(_MEMBER_PREFIX)
-        and key.endswith((_MEMBER_KIND_SUFFIX, _MEMBER_ID_SUFFIX))
+        key.startswith(MEMBER_PREFIX)
+        and key.endswith((MEMBER_KIND_SUFFIX, _MEMBER_ID_SUFFIX))
     )
 
 
@@ -550,16 +518,6 @@ def predicates_disjoint(a: TypedPredicate, b: TypedPredicate) -> bool:
     return a.elements.isdisjoint(b.elements)
 
 
-def _positive_elements(value: PredicateValue) -> tuple[list[str | None], bool]:
-    """The elements a predicate value lists (inside its `not_in` when it is
-    one), and whether it is a `not_in`."""
-    if isinstance(value, str | list):
-        complement, positive = False, value
-    else:
-        complement, positive = True, value.not_in
-    return ([positive] if isinstance(positive, str) else positive), complement
-
-
 def type_predicate(value: PredicateValue, sql_type: str, zone: str) -> TypedPredicate:
     """The typed form of a value `check_predicate_value` has passed, as a
     selection reads it under the session zone `zone`.
@@ -576,274 +534,9 @@ def type_predicate(value: PredicateValue, sql_type: str, zone: str) -> TypedPred
     Raises:
         SidecarStructureError: `sql_type` is not a type name.
     """
-    elements, complement = _positive_elements(value)
+    elements, complement = predicate_elements(value)
     typed = frozenset(
         None if element is None else cast_predicate_element(element, sql_type, zone)
         for element in elements
     )
     return TypedPredicate(elements=typed, complement=complement)
-
-
-def check_predicate_value(
-    value: PredicateValue, domain: DeclaredDomain | None, sql_type: str, location: str
-) -> None:
-    """The one value check of every mode: cast every non-null element (inside
-    not_in too), check it against the domain's values and bounds; null is
-    never checked.
-
-    Args:
-        value: The config value.
-        domain: The column's declared domain, or None.
-        sql_type: The column's sidecar-declared type.
-        location: The config path the refusal names, as the author wrote it.
-
-    Raises:
-        PredicateValueUncastable: an element does not cast to `sql_type`.
-        PredicateValueOutsideDomain: an element is outside the values or
-            bounds; message per selection-spine.md (location, element, what the domain
-            is, its first 40 values with the remainder counted, the difflib
-            close match at its default cutoff).
-        PredicateSelectsNothing: a not_in whose inner value covers every value
-            of a closed domain and null.
-        SidecarStructureError: `sql_type` is not a type name.
-    """
-    elements, complement = _positive_elements(value)
-    for element in elements:
-        if element is None:
-            continue
-        try:
-            # Whether a type holds an element does not depend on the zone.
-            typed_element = cast_predicate_element(element, sql_type, "UTC")
-        except ValueError as exc:
-            raise PredicateValueUncastable(
-                f"{location}: '{element}' does not cast to {sql_type}"
-            ) from exc
-        if domain is not None:
-            _check_in_domain(element, typed_element, domain, location)
-
-    if (
-        complement
-        and domain is not None
-        and domain.values is not None
-        and None in elements
-        and set(domain.values) <= set(elements)
-    ):
-        raise PredicateSelectsNothing(
-            f"{location}: {{not_in: …}} excludes every declared value and NULL,"
-            " so it selects no row"
-        )
-
-
-def _check_in_domain(
-    element: str, typed_element: object, domain: DeclaredDomain, location: str
-) -> None:
-    """Refuse an element outside the domain's values or numeric bounds.
-
-    Args:
-        element: The element as written.
-        typed_element: Its cast value.
-        domain: The column's declared domain.
-        location: The config path.
-
-    Raises:
-        PredicateValueOutsideDomain: the element is outside.
-    """
-    values = domain.values
-    if values is not None and element not in values:
-        listed = ", ".join(values[:_LISTED_DOMAIN_VALUES]) if values else "none"
-        if len(values) > _LISTED_DOMAIN_VALUES:
-            listed += f", and {len(values) - _LISTED_DOMAIN_VALUES} more"
-        message = (
-            f"{location}:\n  '{element}' is not {domain.described_as}."
-            f"\n  Declared values: {listed}."
-        )
-        matches = difflib.get_close_matches(element, values, n=1)
-        if matches:
-            message += f"\n  Did you mean '{matches[0]}'?"
-        raise PredicateValueOutsideDomain(message)
-    if not isinstance(typed_element, int | float | Decimal) or isinstance(
-        typed_element, bool
-    ):
-        return
-    if domain.minimum is not None and typed_element < domain.minimum:
-        raise PredicateValueOutsideDomain(
-            f"{location}:\n  '{element}' is below the declared minimum"
-            f" {_bound_text(domain.minimum)} of {domain.described_as}."
-        )
-    if domain.maximum is not None and typed_element > domain.maximum:
-        raise PredicateValueOutsideDomain(
-            f"{location}:\n  '{element}' is above the declared maximum"
-            f" {_bound_text(domain.maximum)} of {domain.described_as}."
-        )
-
-
-def _bound_text(bound: float) -> str:
-    """A declared bound as written: `0`, not `0.0`, for an integral bound.
-
-    Args:
-        bound: The declared `min` / `max`.
-
-    Returns:
-        Its text.
-    """
-    return str(int(bound)) if float(bound).is_integer() else str(bound)
-
-
-def declared_domain(
-    sidecar: Sidecar, table: TableSpec, column: str
-) -> DeclaredDomain | None:
-    """The declared domain of one column of a records or membership table (doc
-    § 4 rows sprint 1 owns): `prop__<p>` (enum_domains, numeric min/max),
-    `origin`, `ref_kind__<p>`, `member__<f>__kind`, a roles collection's
-    `elem__lifecycle`. None for a column with no declaration. Reads the
-    sidecar only, never rows.
-
-    Args:
-        sidecar: The open emit's sidecar.
-        table: The located table entry the column belongs to.
-        column: The column name.
-
-    Returns:
-        The domain, or None.
-    """
-    kind = table.record_kind
-    if kind is None:
-        return None
-    if table.category == "membership":
-        return _membership_column_domain(sidecar, table, kind, column)
-    if column == _ORIGIN_COLUMN:
-        return _origin_domain(sidecar, kind)
-    if column.startswith(REF_KIND_PREFIX):
-        prop = column.removeprefix(REF_KIND_PREFIX)
-        kinds = _column_references_kinds(table, PROP_PREFIX + prop)
-        if kinds is None:
-            return None
-        return DeclaredDomain(kinds, None, None, f"a kind {kind}.{prop} can reference")
-    if column.startswith(PROP_PREFIX):
-        return _property_domain(sidecar, table, kind, column)
-    return None
-
-
-def history_value_domain(
-    sidecar: Sidecar, kind: str, prop: str
-) -> DeclaredDomain | None:
-    """The domain a history grain's `where: {value}` checks against: the
-    property's own records-column declaration (enum_domains, min/max).
-
-    Args:
-        sidecar: The open emit's sidecar.
-        kind: The history grain's kind.
-        prop: The history grain's property.
-
-    Returns:
-        The property column's domain, or None.
-    """
-    table = sidecar.table(f"{RECORDS_TABLE_PREFIX}{kind}")
-    return _property_domain(sidecar, table, kind, PROP_PREFIX + prop)
-
-
-def _property_domain(
-    sidecar: Sidecar, table: TableSpec, kind: str, column: str
-) -> DeclaredDomain | None:
-    """A `prop__<p>` column's domain: its `enum_domains` entry, else its
-    numeric `min` / `max`, else None.
-
-    Args:
-        sidecar: The open emit's sidecar.
-        table: The records table.
-        kind: Its record kind.
-        column: The `prop__<p>` column.
-
-    Returns:
-        The domain, or None.
-    """
-    prop = column.removeprefix(PROP_PREFIX)
-    subject = f"{kind}.{prop}"
-    values = sidecar.enum_domains().get(kind, {}).get(prop)
-    if values is not None:
-        return DeclaredDomain(values, None, None, f"a declared value of {subject}")
-    spec = next((col for col in table.columns if col.name == column), None)
-    if spec is None or (spec.min is None and spec.max is None):
-        return None
-    return DeclaredDomain(None, spec.min, spec.max, subject)
-
-
-def _membership_column_domain(
-    sidecar: Sidecar, table: TableSpec, kind: str, column: str
-) -> DeclaredDomain | None:
-    """A membership column's domain: `member__<f>__kind`'s `references_kinds`,
-    a roles collection's `elem__lifecycle` (its owner type's lifecycles), or
-    None.
-
-    Args:
-        sidecar: The open emit's sidecar.
-        table: The membership table.
-        kind: Its owner kind.
-        column: The column name.
-
-    Returns:
-        The domain, or None.
-    """
-    if column.startswith(_MEMBER_PREFIX) and column.endswith(_MEMBER_KIND_SUFFIX):
-        kinds = _column_references_kinds(table, column)
-        if kinds is None:
-            return None
-        field = column.removeprefix(_MEMBER_PREFIX).removesuffix(_MEMBER_KIND_SUFFIX)
-        return DeclaredDomain(
-            kinds, None, None, f"a kind {kind}.{table.property}.{field} can reference"
-        )
-    if (
-        column == _ELEM_LIFECYCLE_COLUMN
-        and table.engine_written == _ROLES_ENGINE_WRITTEN
-    ):
-        type_entry = sidecar.types().get(kind)
-        if type_entry is None:
-            return None
-        return DeclaredDomain(
-            type_entry.lifecycles, None, None, f"a lifecycle of type {kind}"
-        )
-    return None
-
-
-def _origin_domain(sidecar: Sidecar, kind: str) -> DeclaredDomain | None:
-    """The `origin` column's domain: a type's origin ids in position order,
-    `("engine",)` for an engine kind, None for a kind in neither registry.
-
-    Args:
-        sidecar: The open emit's sidecar.
-        kind: The records kind.
-
-    Returns:
-        The domain, or None.
-    """
-    type_entry = sidecar.types().get(kind)
-    if type_entry is not None:
-        entries = sorted(type_entry.origins.values(), key=lambda o: o.position)
-        return DeclaredDomain(
-            tuple(o.origin_id for o in entries),
-            None,
-            None,
-            f"an origin id of type {kind}",
-        )
-    if kind in sidecar.engine_kinds():
-        return DeclaredDomain(
-            (_ENGINE_ORIGIN,), None, None, f"an origin id of engine kind {kind}"
-        )
-    return None
-
-
-def _column_references_kinds(table: TableSpec, column: str) -> tuple[str, ...] | None:
-    """A column's declared `references_kinds`, or None when the column is
-    absent or declares none.
-
-    Args:
-        table: The table entry.
-        column: The column carrying the declaration.
-
-    Returns:
-        Its `references_kinds`, or None.
-    """
-    for col in table.columns:
-        if col.name == column:
-            return col.references_kinds
-    return None

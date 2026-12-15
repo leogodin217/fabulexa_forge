@@ -41,6 +41,7 @@ from fabulexa_forge.config.models import (
     MutationTruncate,
     MutationTypo,
     MutationWhitespace,
+    NotIn,
     NullCells,
     SchemaDrift,
     ShiftCollide,
@@ -1537,6 +1538,102 @@ def test_load_corrupt_config_valid_file_returns_model(tmp_path: Path) -> None:
     assert isinstance(result, CorruptConfig)
     assert result.seed == 42
     assert len(result.operations) == 4
+
+
+# ---------------------------------------------------------------------------
+# target.where values
+# ---------------------------------------------------------------------------
+
+
+def _write_where_entry(dest: Path, entry: str) -> Path:
+    """A config file whose second operation's `where` holds `entry`, one line
+    of YAML."""
+    dest.write_text(
+        textwrap.dedent(f"""\
+            seed: 1
+            operations:
+              - kind: drop_events
+                target: {{table: history}}
+                amount: {{count: 1}}
+              - kind: drop_events
+                target:
+                  table: history
+                  where:
+                    kind: patient
+                    {entry}
+                amount: {{count: 1}}
+            """),
+        encoding="utf-8",
+    )
+    return dest
+
+
+@pytest.mark.parametrize(
+    ("entry", "message"),
+    [
+        pytest.param("property:", r"write `\[null\]` to select NULL", id="no-value"),
+        pytest.param("property: null", r"write `\[null\]` to select NULL", id="null"),
+        pytest.param("property: []", "must not be an empty list", id="empty"),
+        pytest.param(
+            "property: [status, shift, status]",
+            r"duplicate element\(s\): \['status'\]",
+            id="repeat",
+        ),
+        pytest.param(
+            "property: [null, null]",
+            r"duplicate element\(s\): \[None\]",
+            id="repeated-null",
+        ),
+        pytest.param(
+            "property: {not_in: {not_in: status}}",
+            r"not_in\.str\n  Input should be a valid string",
+            id="nested-not_in",
+        ),
+        pytest.param(
+            "property: {not_in: null}",
+            r"write `\[null\]` to select NULL",
+            id="null-in-not_in",
+        ),
+        pytest.param(
+            "property: {not_in: []}", "must not be an empty list", id="empty-not_in"
+        ),
+    ],
+)
+def test_malformed_where_value_is_a_config_error_at_its_entry(
+    tmp_path: Path, entry: str, message: str
+) -> None:
+    """A bare null, an empty list, a repeated element and a nested `not_in`
+    are refused at load, at the operation and the key that hold them."""
+    path = _write_where_entry(tmp_path / "corrupt.yaml", entry)
+
+    with pytest.raises(ConfigError, match=message) as excinfo:
+        load_corrupt_config(path)
+
+    assert "\noperations.1.drop_events.target.where.property." in str(excinfo.value)
+    assert ".where.kind" not in str(excinfo.value)
+
+
+@pytest.mark.parametrize(
+    ("entry", "value"),
+    [
+        pytest.param("property: status", "status", id="scalar"),
+        pytest.param("property: [status, null]", ["status", None], id="list"),
+        pytest.param("property: [null]", [None], id="null"),
+        pytest.param(
+            "property: {not_in: [status, null]}",
+            NotIn(not_in=["status", None]),
+            id="not_in",
+        ),
+    ],
+)
+def test_where_value_takes_every_predicate_form(
+    tmp_path: Path, entry: str, value: object
+) -> None:
+    """A value, a list that may name null, and either under `not_in` parse."""
+    config = load_corrupt_config(_write_where_entry(tmp_path / "corrupt.yaml", entry))
+
+    where = config.operations[1].target.where
+    assert where == {"kind": "patient", "property": value}
 
 
 # ---------------------------------------------------------------------------

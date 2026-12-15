@@ -58,8 +58,8 @@ class Corrupter(Protocol):
         Resolves the operation's population over the **current** `WorkingTable` in
         `state.tables` (its evolving Arrow and `WorkingTable.spec`, never the immutable
         source) narrowed to `fork_path` and `operation.target.where` (the `where`
-        predicate evaluated via DuckDB over the registered working Arrow, reusing
-        `render_typed_literal`'s coercion — see § *Selection is faithful*), imposes the
+        predicate evaluated via DuckDB over the registered working Arrow, rendered as
+        every export mode's is — see § *Selection is faithful*), imposes the
         canonical content order, draws the sampled units from `rng`, replaces the
         touched `WorkingTable` with the mutated table, and returns the applied
         operation: one DefectDraft per atomic injection, tagged with `rule`, its

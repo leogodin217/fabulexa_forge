@@ -1114,7 +1114,7 @@ What the reader deliberately does not own:
 | [`derivations.md`](derivations.md) | The interpretive layer that composes the faithful-read builders — the home for reads that reconstruct versions or resolve references |
 | [`row-predicates.md`](row-predicates.md) | The predicate grammar and the rendering authority the builders' predicate conditions compile through |
 | [`dimensional.md`](dimensional.md) | The first reshaping consumer — uses `query_typed`, the `history_tracked` flag, and the faithful-read builders |
-| [`corrupters.md`](corrupters.md) | The base-emit-writing consumer — materializes every table via `query_arrow`, reads column metadata and reference targets from the `Sidecar`, reuses the single-branch guard, opens its working and output databases through `connect_configured`, and reads and extends the corruption marks |
+| [`corrupters.md`](corrupters.md) | The base-emit-writing consumer — materializes every table via `query_typed`, reads column metadata and reference targets from the `Sidecar`, reuses the single-branch guard, opens its working and output databases through `connect_configured`, and reads and extends the corruption marks |
 | [`declared-keys.md`](declared-keys.md) | The `declare_keys` capability — the consumer the strict `presentation_keys` accessor exists for |
 | [`documentation-channel.md`](documentation-channel.md) | The downstream documentation channel — the inheritance/provenance rules and render sites built on the documentation view |
 | [`temporal-elections.md`](temporal-elections.md) | The session-zone pin's consumer — the elected temporal renderings whose zone-bearing serialization the pin makes machine-independent |

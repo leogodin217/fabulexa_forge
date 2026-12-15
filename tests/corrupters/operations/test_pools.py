@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING
 import pyarrow as pa
 import pyarrow.compute as pc
 import pytest
+from _support.sidecar_builder import OriginDecl, TypeDecl
 
 from fabulexa_forge.config.models import Amount
 from fabulexa_forge.corrupters.operations._units import (
@@ -27,10 +28,11 @@ from fabulexa_forge.corrupters.operations._units import (
 from fabulexa_forge.corrupters.selection import draw_weighted_sample
 from fabulexa_forge.corrupters.state import CorruptState
 
-from .._helpers import column_spec, table_spec, working_table
+from .._helpers import column_spec, declared_sidecar, table_spec, working_table
 
 if TYPE_CHECKING:
     from collections.abc import Iterator, Sequence
+    from pathlib import Path
 
     from fabulexa_forge.corrupters.state import WorkingTable
 
@@ -92,10 +94,22 @@ def state() -> Iterator[CorruptState]:
 
 
 @pytest.fixture
-def populations(state: CorruptState) -> tuple[TablePopulation, ...]:
+def populations(state: CorruptState, tmp_path: Path) -> tuple[TablePopulation, ...]:
     """The three tables' trunk populations, canonical table order."""
+    sidecar = declared_sidecar(
+        tmp_path,
+        types=(
+            TypeDecl(name="a", role="dimension", origins=(OriginDecl("a", "listed"),)),
+        ),
+        lifecycles=(),
+        engine_kinds=(),
+        extra=None,
+        slice_at=0,
+    )
     return tuple(
-        resolve_pooled_populations(state, sorted(_TABLE_ROWS), _FORK_PATH, None)
+        resolve_pooled_populations(
+            state, sorted(_TABLE_ROWS), _FORK_PATH, None, sidecar
+        )
     )
 
 

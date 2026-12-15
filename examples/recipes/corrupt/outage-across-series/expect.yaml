@@ -1,0 +1,25 @@
+defect_counts:
+  dropped_event: 7
+
+impact_union:
+  - C6
+  - C13
+
+contains_defects:
+  - class: dropped_event
+    rule: drop_three_series_outage
+    impact: [none]
+    location.table: history
+    location.row.keys: [[fork_path, trunk], [kind, patient], [record_id, p001], [property, status], [sim_time, "172800000000000"]]
+
+  - class: dropped_event
+    rule: drop_three_series_outage
+    impact: [C6]
+    location.table: history
+    location.row.keys: [[fork_path, trunk], [kind, team], [record_id, t001], [property, headcount], [sim_time, "172800000000000"]]
+
+  - class: dropped_event
+    rule: drop_three_series_outage
+    impact: [C13]
+    location.table: history
+    location.row.keys: [[fork_path, trunk], [kind, team], [record_id, t002], [property, shift], [sim_time, "172800000000000"]]

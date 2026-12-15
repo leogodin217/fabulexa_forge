@@ -284,8 +284,8 @@ def test_tombstone_records_record_id_membership_removal_records_nothing(
 def test_wake_c9_pinned_zero_survivors_table_non_empty(tmp_path: Path) -> None:
     """Removing the only row of pinned p1 from a non-empty table leaves the
     pin unresolved, yet a removal never declares C9 (Decision 14); the gap
-    it leaves at record_index 0 breaks the dense-index rule (R5), so the
-    impact is `contract-only`."""
+    it leaves at record_index 0 breaks `record-index-dense`, so the impact is
+    `contract-only`."""
     sc = _sidecar(tmp_path, pinned_ids={"patient": {"alice": "p1"}})
     p2 = _patient_row("p2", 1, age=40)
     state = _state(

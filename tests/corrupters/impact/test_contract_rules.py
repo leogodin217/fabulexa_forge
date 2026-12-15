@@ -1,14 +1,15 @@
-"""Decision cases for the contract-rule oracle: R1 to R8.
+"""Decision cases for the contract-rule oracle: the nine rules over series,
+records, cells, owners and column entries.
 
-Each case simulates one operation and resolves every draft as a candidate:
-the returned set must be exactly the drafts whose acts participate in a
-broken rule's subject after the operation. Each rule has a breaking and a
-non-breaking draft; each rule family also has a case built so an
-over-declaring oracle fails it (another subject of the family already broken
-by an earlier operation, this operation's act landing elsewhere). The cases
-run on the spanning fixture (`slice_at` 100) except R6's bounds, which the
-spanning fixture declares on no column: they run on a one-record emit whose
-`score` declares `min` 0 and `max` 10.
+Each case simulates one operation and resolves its drafts: the result must
+name exactly the drafts whose acts participate in a broken rule's subject
+after the operation, each with exactly the rules it breaks. Each rule has a
+breaking and a non-breaking draft; each rule family also has a case built so
+an over-declaring oracle fails it (another subject of the family already
+broken by an earlier operation, this operation's act landing elsewhere). The
+cases run on the spanning fixture (`slice_at` 100) except the declared
+bounds, which the spanning fixture declares on no column: they run on a
+one-record-type emit whose `score` declares `min` 0 and `max` 10.
 """
 
 from __future__ import annotations
@@ -22,15 +23,16 @@ from _support.emit_rows import structural_row
 from _support.sidecar_builder import OriginDecl, TypeDecl, prop_column, write_emit
 
 from fabulexa_forge.corrupters.impact.contract_rules import (
-    contract_rule_drafts,
+    contract_rules_broken,
     engine_column_contract,
 )
+from fabulexa_forge.corrupters.impact.drafts import ContractRule
 from fabulexa_forge.reader.emit import open_emit
 
 from ._working import StatementCounter, Working, draft, probe
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Iterator, Mapping
     from pathlib import Path
 
     import duckdb
@@ -49,9 +51,11 @@ _A04 = {"record_id": "a04"}
 _B01 = {"record_id": "b01"}
 
 
-def _returned(working: Working, *drafts: DefectDraft) -> frozenset[int]:
-    """`contract_rule_drafts` with every draft a candidate."""
-    return contract_rule_drafts(working.scope(*drafts), frozenset(range(len(drafts))))
+def _broken(
+    working: Working, *drafts: DefectDraft
+) -> Mapping[int, tuple[ContractRule, ...]]:
+    """The contract rules each draft breaks, by its index."""
+    return contract_rules_broken(working.scope(*drafts))
 
 
 def _event(record_id: str, prop: str, sim_time: int) -> dict[str, object]:
@@ -60,13 +64,14 @@ def _event(record_id: str, prop: str, sim_time: int) -> dict[str, object]:
 
 
 # ---------------------------------------------------------------------------
-# R1 to R3: history series
+# History series
 # ---------------------------------------------------------------------------
 
 
-def test_r1_tied_sim_time_breaks(working: Working) -> None:
-    """a03's state at 22 moved onto 15 ties; a04's at 25 moved to 26 does
-    not."""
+def test_tied_sim_time_breaks(working: Working) -> None:
+    """a03's discharge at 22 moved onto 15 ties, and ends its run before the
+    ward hold it took (15 to 22) does; a04's at 25 moved to 26 breaks
+    nothing."""
     tied = draft(
         working.write(_HISTORY, _event("a03", "state__care", 22), "sim_time", 15)
     )
@@ -74,10 +79,12 @@ def test_r1_tied_sim_time_breaks(working: Working) -> None:
         working.write(_HISTORY, _event("a04", "state__care", 25), "sim_time", 26)
     )
 
-    assert _returned(working, tied, moved) == {0}
+    assert _broken(working, tied, moved) == {
+        0: (ContractRule.HISTORY_TIME_INCREASES, ContractRule.INTERVAL_WITHIN_HOLDER)
+    }
 
 
-def test_r2_repeated_value_breaks(working: Working) -> None:
+def test_repeated_value_breaks(working: Working) -> None:
     """a03's state at 15 written to `waiting` repeats its predecessor's;
     a04's at 25 written to `admitted` does not."""
     repeated = draft(
@@ -87,10 +94,12 @@ def test_r2_repeated_value_breaks(working: Working) -> None:
         working.write(_HISTORY, _event("a04", "state__care", 25), "value", "admitted")
     )
 
-    assert _returned(working, repeated, changed) == {0}
+    assert _broken(working, repeated, changed) == {
+        0: (ContractRule.HISTORY_VALUE_CHANGES,)
+    }
 
 
-def test_r3_sim_time_past_slice_at_breaks(working: Working) -> None:
+def test_sim_time_past_slice_at_breaks(working: Working) -> None:
     """a03's state at 30 moved to 150 lies past slice_at; a04's at 25
     moved onto slice_at itself does not."""
     past = draft(
@@ -100,10 +109,10 @@ def test_r3_sim_time_past_slice_at_breaks(working: Working) -> None:
         working.write(_HISTORY, _event("a04", "state__care", 25), "sim_time", 100)
     )
 
-    assert _returned(working, past, at) == {0}
+    assert _broken(working, past, at) == {0: (ContractRule.HISTORY_WITHIN_SLICE,)}
 
 
-def test_series_touch_off_the_broken_series_is_not_returned(working: Working) -> None:
+def test_series_touch_off_the_broken_series_is_not_broken(working: Working) -> None:
     """An earlier operation tied a02's state series; a probe of a03's run
     series and a write to a02's records state cell (a records act, which
     reaches no series rule) are not returned."""
@@ -114,28 +123,30 @@ def test_series_touch_off_the_broken_series_is_not_returned(working: Working) ->
     )
     records = draft(working.write(_PATIENTS, _A02, "prop__state__care", "waiting"))
 
-    assert _returned(working, other, records) == frozenset()
+    assert _broken(working, other, records) == {}
 
 
 def test_no_history_table_returns_no_series_draft(working: Working) -> None:
     """A working set carrying no `history` table (an engine-invariant edge)
     reads no series: a02's tracked state written returns nothing, and the
     other rule families still resolve (a02's required run nulled breaks
-    R6)."""
+    its declaration and its engine contract)."""
     del working.state.tables[_HISTORY]
     working.begin()
     state = draft(working.write(_PATIENTS, _A02, "prop__state__care", "waiting"))
     required = draft(working.write(_PATIENTS, _A02, "prop__run__care", None))
 
-    assert _returned(working, state, required) == {1}
+    assert _broken(working, state, required) == {
+        1: (ContractRule.DECLARED_VALUE_HOLDS, ContractRule.ENGINE_COLUMN_HOLDS_TYPE)
+    }
 
 
 # ---------------------------------------------------------------------------
-# R4 and R5: records identities and index sequences
+# Records identities and index sequences
 # ---------------------------------------------------------------------------
 
 
-def test_r4_identity_on_two_rows_breaks(working: Working) -> None:
+def test_identity_on_two_rows_breaks(working: Working) -> None:
     """b02 re-keyed as b01 (its index kept; it owns no membership row)
     duplicates b01's identity; ward b03 appended at the next index and
     creation time does not."""
@@ -149,40 +160,43 @@ def test_r4_identity_on_two_rows_breaks(working: Working) -> None:
         )
     )
 
-    assert _returned(working, rekeyed, appended) == {0}
+    assert _broken(working, rekeyed, appended) == {
+        0: (ContractRule.ONE_ROW_PER_RECORD,)
+    }
 
 
-def test_r5_index_gap_breaks(working: Working) -> None:
+def test_index_gap_breaks(working: Working) -> None:
     """b01's index written to 5 leaves the ward sequence 1, 5; a04 created
     later keeps the patient sequence in creation order."""
     gap = draft(working.write(_WARDS, _B01, "record_index", 5))
     later = draft(working.write(_PATIENTS, _A04, "created_sim_time", 25))
 
-    assert _returned(working, gap, later) == {0}
+    assert _broken(working, gap, later) == {0: (ContractRule.RECORD_INDEX_DENSE,)}
 
 
-def test_r5_creation_order_reversed_breaks(working: Working) -> None:
+def test_creation_order_reversed_breaks(working: Working) -> None:
     """a03 created at 1, before a02 (index 1, created 5), breaks the
     order."""
     reversed_order = draft(working.write(_PATIENTS, _A03, "created_sim_time", 1))
 
-    assert _returned(working, reversed_order) == {0}
+    assert _broken(working, reversed_order) == {0: (ContractRule.RECORD_INDEX_DENSE,)}
 
 
-def test_records_touch_off_the_broken_sequence_is_not_returned(
+def test_records_touch_off_the_broken_sequence_is_not_broken(
     working: Working,
 ) -> None:
     """An earlier operation left a gap in the ward sequence; a04 created
-    later and b01's name written touch nothing R4 or R5 reads there."""
+    later and b01's name written touch nothing the identity and index
+    rules read there."""
     working.write(_WARDS, _B01, "record_index", 5)
     working.begin()
     later = draft(working.write(_PATIENTS, _A04, "created_sim_time", 25))
     name = draft(working.write(_WARDS, _B01, "prop__name", "East"))
 
-    assert _returned(working, later, name) == frozenset()
+    assert _broken(working, later, name) == {}
 
 
-def test_records_touch_off_the_broken_identity_is_not_returned(
+def test_records_touch_off_the_broken_identity_is_not_broken(
     working: Working,
 ) -> None:
     """An earlier operation copied b01 at the next index (its identity on
@@ -192,21 +206,23 @@ def test_records_touch_off_the_broken_identity_is_not_returned(
     working.begin()
     rekeyed = draft(working.write(_WARDS, {"record_id": "b02"}, "record_id", "b05"))
 
-    assert _returned(working, rekeyed) == frozenset()
+    assert _broken(working, rekeyed) == {}
 
 
 # ---------------------------------------------------------------------------
-# R6 and R8: cells
+# Declared values and never-NULL engine cells
 # ---------------------------------------------------------------------------
 
 
-def test_r6_required_cell_nulled_breaks(working: Working) -> None:
-    """a02's required run nulled breaks; its entered (neither required nor
-    never-NULL) nulled does not."""
+def test_required_cell_nulled_breaks(working: Working) -> None:
+    """a02's run, required and never-NULL by the engine's contract, nulled
+    breaks both rules; its entered (neither) nulled breaks none."""
     required = draft(working.write(_PATIENTS, _A02, "prop__run__care", None))
     optional = draft(working.write(_PATIENTS, _A02, "prop__entered__care", None))
 
-    assert _returned(working, required, optional) == {0}
+    assert _broken(working, required, optional) == {
+        0: (ContractRule.DECLARED_VALUE_HOLDS, ContractRule.ENGINE_COLUMN_HOLDS_TYPE)
+    }
 
 
 def _score_type() -> TypeDecl:
@@ -248,7 +264,7 @@ def bounded(tmp_path: Path) -> Iterator[Working]:
             opened.close()
 
 
-def test_r6_value_outside_its_bounds_breaks(bounded: Working) -> None:
+def test_value_outside_its_bounds_breaks(bounded: Working) -> None:
     """A score above `max` and one below `min` break; one at `max` does
     not."""
     above = draft(
@@ -261,19 +277,24 @@ def test_r6_value_outside_its_bounds_breaks(bounded: Working) -> None:
         bounded.write("records__item", {"record_id": "i2"}, "prop__score", 10)
     )
 
-    assert _returned(bounded, above, below, at_max) == {0, 1}
+    assert _broken(bounded, above, below, at_max) == {
+        0: (ContractRule.DECLARED_VALUE_HOLDS,),
+        1: (ContractRule.DECLARED_VALUE_HOLDS,),
+    }
 
 
-def test_r8_never_null_engine_cell_nulled_breaks(working: Working) -> None:
+def test_never_null_engine_cell_nulled_breaks(working: Working) -> None:
     """b01's never-NULL retiring flag nulled breaks; a04's parent link,
     which an engine writes NULL on other origins, does not."""
     retiring = draft(working.write(_WARDS, _B01, "prop__capacity__retiring", None))
     link = draft(working.write(_PATIENTS, _A04, "prop__mother", None))
 
-    assert _returned(working, retiring, link) == {0}
+    assert _broken(working, retiring, link) == {
+        0: (ContractRule.ENGINE_COLUMN_HOLDS_TYPE,)
+    }
 
 
-def test_cell_touch_off_the_broken_cell_is_not_returned(working: Working) -> None:
+def test_cell_touch_off_the_broken_cell_is_not_broken(working: Working) -> None:
     """An earlier operation nulled a02's run; this operation's writes to
     a02's ward and to b02's retiring flag (back to itself) are not
     returned."""
@@ -284,34 +305,38 @@ def test_cell_touch_off_the_broken_cell_is_not_returned(working: Working) -> Non
         _WARDS, working.row(_WARDS, {"record_id": "b02"}), "prop__capacity__retiring"
     )
 
-    assert _returned(working, ward, retiring) == frozenset()
+    assert _broken(working, ward, retiring) == {}
 
 
 # ---------------------------------------------------------------------------
-# R7: membership owners
+# Membership owners
 # ---------------------------------------------------------------------------
 
 
-def test_r7_owner_rekeyed_breaks(working: Working) -> None:
-    """Re-keying a03 (its index kept, so R4 and R5 hold) leaves its roles
-    and claims rows with no owner; removing decision d01, the one row of
-    its table, owns none."""
+def test_owner_rekeyed_breaks(working: Working) -> None:
+    """Re-keying a03 (its index kept, so the identity and index rules hold)
+    leaves its roles and claims rows with no owner; removing decision d01, the
+    one row of its table, owns none."""
     owner = draft(working.write(_PATIENTS, _A03, "record_id", "a09"))
     ownerless = draft(working.remove(_DECISIONS, {"record_id": "d01"}))
 
-    assert _returned(working, owner, ownerless) == {0}
+    assert _broken(working, owner, ownerless) == {
+        0: (ContractRule.MEMBERSHIP_OWNER_EXISTS,)
+    }
 
 
-def test_r7_owner_cell_naming_no_record_breaks(working: Working) -> None:
+def test_owner_cell_naming_no_record_breaks(working: Working) -> None:
     """a02's claim re-owned by a99 breaks; a03's re-owned by a01 does
     not."""
     dangling = draft(working.write(_CLAIMS, _A02, "record_id", "a99"))
     resolving = draft(working.write(_CLAIMS, _A03, "record_id", "a01"))
 
-    assert _returned(working, dangling, resolving) == {0}
+    assert _broken(working, dangling, resolving) == {
+        0: (ContractRule.MEMBERSHIP_OWNER_EXISTS,)
+    }
 
 
-def test_owner_touch_off_the_broken_row_is_not_returned(working: Working) -> None:
+def test_owner_touch_off_the_broken_row_is_not_broken(working: Working) -> None:
     """An earlier operation re-owned a02's claim by a99; this operation's
     write to a03's claim cell and removal of a04 (the last index, owning
     nothing) are not returned."""
@@ -320,11 +345,11 @@ def test_owner_touch_off_the_broken_row_is_not_returned(working: Working) -> Non
     claim = draft(working.write(_CLAIMS, _A03, "elem__claim", "x"))
     ownerless = draft(working.remove(_PATIENTS, _A04))
 
-    assert _returned(working, claim, ownerless) == frozenset()
+    assert _broken(working, claim, ownerless) == {}
 
 
 # ---------------------------------------------------------------------------
-# R8: engine-written column entries
+# Engine-written column entries
 # ---------------------------------------------------------------------------
 
 
@@ -376,7 +401,7 @@ def test_owner_touch_off_the_broken_row_is_not_returned(working: Working) -> Non
         ),
     ],
 )
-def test_r8_engine_column_retyped_off_its_contract_breaks(
+def test_engine_column_retyped_off_its_contract_breaks(
     working: Working,
     table: str,
     column: str,
@@ -384,17 +409,19 @@ def test_r8_engine_column_retyped_off_its_contract_breaks(
     arrow_type: pa.DataType,
     breaks: bool,
 ) -> None:
-    """A retype breaks R8 exactly when it leaves an engine-written column
+    """A retype breaks the type rule exactly when it leaves an engine-written column
     with a type other than its contract type. The run columns no
     `engine_written` tag marks (a roles `elem__run`, a decision `prop__run`)
     are covered; retyped to their contract type in another spelling they do
-    not break, so an R8 flagging every retype of them fails."""
+    not break, so a rule flagging every retype of them fails."""
     retyped = draft(working.retype(table, column, type_name, arrow_type))
 
-    assert _returned(working, retyped) == (frozenset({0}) if breaks else frozenset())
+    assert _broken(working, retyped) == (
+        {0: (ContractRule.ENGINE_COLUMN_HOLDS_TYPE,)} if breaks else {}
+    )
 
 
-def test_r8_dropped_or_renamed_engine_column_is_not_returned(
+def test_dropped_or_renamed_engine_column_is_not_broken(
     working: Working,
 ) -> None:
     """A dropped engine column leaves no entry, and a renamed capacity
@@ -404,31 +431,60 @@ def test_r8_dropped_or_renamed_engine_column_is_not_returned(
         working.rename(_WARDS, "prop__capacity__allocated", "prop__capacity__held")
     )
 
-    assert _returned(working, dropped, renamed) == frozenset()
+    assert _broken(working, dropped, renamed) == {}
 
 
 # ---------------------------------------------------------------------------
-# Candidates
+# Several rules, several drafts
 # ---------------------------------------------------------------------------
 
 
-def test_only_candidates_are_resolved(working: Working) -> None:
-    """Two breaking drafts, only the second a candidate: only it returns,
-    under its own index."""
-    first = draft(working.write(_WARDS, _B01, "prop__capacity__retiring", None))
-    second = draft(working.write(_PATIENTS, _A02, "prop__run__care", None))
+def test_each_draft_names_its_own_rules(working: Working) -> None:
+    """Two drafts breaking different rules around one that breaks none: each
+    breaking draft is named under its own index with its own rule, the other
+    is absent."""
+    repeated = draft(
+        working.write(_HISTORY, _event("a03", "state__care", 15), "value", "waiting")
+    )
+    name = draft(working.write(_WARDS, _B01, "prop__name", "East"))
+    gap = draft(working.write(_WARDS, _B01, "record_index", 5))
 
-    assert contract_rule_drafts(working.scope(first, second), frozenset({1})) == {1}
+    assert _broken(working, repeated, name, gap) == {
+        0: (ContractRule.HISTORY_VALUE_CHANGES,),
+        2: (ContractRule.RECORD_INDEX_DENSE,),
+    }
 
 
-def test_no_candidates_issue_no_statement(working: Working) -> None:
-    """With no candidate the oracle returns nothing and issues no
-    statement, though the draft breaks a rule."""
+def test_one_draft_names_its_rules_in_rule_order(working: Working) -> None:
+    """One draft whose acts break four rules, the last of them first, names
+    each once in ContractRule order."""
+    several = draft(
+        working.write(_WARDS, _B01, "prop__capacity__retiring", None),
+        working.write(_WARDS, {"record_id": "b02"}, "prop__capacity__retiring", None),
+        working.write(_CLAIMS, _A02, "record_id", "a99"),
+        working.write(_WARDS, _B01, "record_index", 5),
+        working.write(_HISTORY, _event("a03", "state__care", 30), "sim_time", 150),
+    )
+
+    assert _broken(working, several) == {
+        0: (
+            ContractRule.HISTORY_WITHIN_SLICE,
+            ContractRule.RECORD_INDEX_DENSE,
+            ContractRule.MEMBERSHIP_OWNER_EXISTS,
+            ContractRule.ENGINE_COLUMN_HOLDS_TYPE,
+        )
+    }
+
+
+def test_no_drafts_issue_no_statement(working: Working) -> None:
+    """An operation that injected nothing breaks no rule and issues no
+    statement, though an earlier operation left one broken."""
+    working.write(_WARDS, _B01, "prop__capacity__retiring", None)
+    working.begin()
     counter = StatementCounter(working.state.connection)
     working.state.connection = cast("duckdb.DuckDBPyConnection", counter)
-    breaking = draft(working.write(_WARDS, _B01, "prop__capacity__retiring", None))
 
-    assert contract_rule_drafts(working.scope(breaking), frozenset()) == frozenset()
+    assert _broken(working) == {}
     assert counter.count == 0
 
 

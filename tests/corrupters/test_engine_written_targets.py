@@ -506,7 +506,8 @@ def test_claim_57_varchar_retype_whose_values_cast_declares_contract_only(
     table: str, column: str, tmp_path: Path
 ) -> None:
     """Claim 57: retyping an engine-written run column to VARCHAR, every value
-    still casting, declares `contract-only` (R8), and `validate` passes."""
+    still casting, declares `contract-only` (`engine-column-holds-type`), and
+    `validate` passes."""
     run = corrupt_and_validate(
         tmp_path, build_spanning, _drift(table, retype_to={column: "VARCHAR"})
     )
