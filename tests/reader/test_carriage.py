@@ -16,12 +16,12 @@ from _support.typed_rows import (
     typed_texts,
 )
 
-from fabulexa_forge.reader import (
+from fabulexa_forge.reader import open_emit
+from fabulexa_forge.reader.carriage import (
     DUCKDB_TYPE_KEY,
     CarriedTable,
     carry_query,
     is_text_carried,
-    open_emit,
     survives_arrow,
     typed_relation,
 )

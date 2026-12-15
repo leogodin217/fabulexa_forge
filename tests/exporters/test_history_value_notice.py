@@ -29,6 +29,11 @@ from typing import TYPE_CHECKING
 import duckdb
 import pytest
 from _support.notices import RecordingNoticeSink
+from _support.typed_places import (
+    HORIZON,
+    execute,
+    run_export,
+)
 from _support.typed_world import (
     CHANGED_AT,
     DAY_NS,
@@ -51,17 +56,16 @@ from fabulexa_forge.playback.shaped import open_shaped_playback
 from fabulexa_forge.reader.emit import Emit, open_emit
 
 from ._corrupted_bundles import write_drifted_bundle
-from .test_declared_types import run_export
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping, Sequence
     from pathlib import Path
 
+    from _support.typed_places import Config, Texts
+
     from fabulexa_forge.notices import Notice
 
-    Config = dict[str, object]
     Row = dict[str, object]
-    Texts = dict[tuple[str, str, int], str]
     Delivered = list[tuple[str, str, int]]
     """(table, column, count) per notice, delivery order."""
 
@@ -72,7 +76,7 @@ if TYPE_CHECKING:
 
 
 @dataclass(frozen=True)
-class Damage:
+class HistoryDamage:
     """What one property's `history` holds from the change."""
 
     unreadable: tuple[str, ...]
@@ -83,22 +87,15 @@ class Damage:
     """The gadget with no value at all, the creation's included."""
 
 
-DAMAGE: dict[str, Damage] = {
-    "qty": Damage(("g0", "g3"), null="g1", absent="g2"),
-    "price": Damage(("g2",), null="g0", absent="g1"),
-    "due": Damage(("g1", "g2"), null="g3", absent="g0"),
-    "tag": Damage(("g3",), null="g2", absent="g1"),
-    "ok": Damage(("g0", "g1"), null="g2", absent="g3"),
-    "big": Damage((), null="g1", absent="g0"),
+DAMAGE: dict[str, HistoryDamage] = {
+    "qty": HistoryDamage(("g0", "g3"), null="g1", absent="g2"),
+    "price": HistoryDamage(("g2",), null="g0", absent="g1"),
+    "due": HistoryDamage(("g1", "g2"), null="g3", absent="g0"),
+    "tag": HistoryDamage(("g3",), null="g2", absent="g1"),
+    "ok": HistoryDamage(("g0", "g1"), null="g2", absent="g3"),
+    "big": HistoryDamage((), null="g1", absent="g0"),
 }
 """Property -> its damage; `big` has NULLs and nothing unreadable."""
-
-
-def execute(bundle: Path, *statements: str) -> None:
-    """Run statements on a bundle's database."""
-    with duckdb.connect(str(bundle / "run.duckdb")) as conn:
-        for statement in statements:
-            conn.execute(statement)
 
 
 def write_world(bundle: Path, texts: Texts) -> Path:
@@ -162,9 +159,6 @@ def two_qty(tmp_path_factory: pytest.TempPathFactory) -> Path:
 # ---------------------------------------------------------------------------
 # The exports
 # ---------------------------------------------------------------------------
-
-HORIZON = 12 * DAY_NS
-"""A horizon between the change and the tape's end."""
 
 ONE_SHOT: tuple[tuple[str, ...], ...] = ((),)
 """One plain export."""

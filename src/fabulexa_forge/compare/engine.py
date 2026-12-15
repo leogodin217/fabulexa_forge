@@ -337,7 +337,7 @@ def _materialize_encoded_rows(
     arrow_table = carry_query(conn, f"SELECT {column_list} FROM {table_ref}", ()).data
     families: list[CanonicalFamily] = [
         "text" if is_text_carried(field) else family
-        for field, (_, family) in zip(arrow_table.schema, columns)
+        for field, (_, family) in zip(arrow_table.schema, columns, strict=True)
     ]
     encoded = [
         [encode_value(value, family) for value in column_values_or_text(column)]

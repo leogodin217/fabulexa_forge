@@ -44,7 +44,8 @@ from fabulexa_forge.corrupters.engine import corrupt_emit
 from fabulexa_forge.corrupters.operations import CORRUPTER_REGISTRY
 from fabulexa_forge.corrupters.state import CorruptState
 from fabulexa_forge.errors import CorruptValidationError
-from fabulexa_forge.reader import RunDatabaseError, open_emit, survives_arrow
+from fabulexa_forge.reader import RunDatabaseError, open_emit
+from fabulexa_forge.reader.carriage import survives_arrow
 from fabulexa_forge.reader.emit import _OUT_OF_MEMORY_SENTENCE
 
 if TYPE_CHECKING:

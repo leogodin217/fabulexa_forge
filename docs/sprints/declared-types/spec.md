@@ -854,6 +854,9 @@ Traps found at planning:
     dimension and an `elapsed` bound's `other_where` included: one type lookup for the read, the condition and the load check. An
     `other_where` that names no single property keeps the text. The corrupter's own `where` over `history.value` is sprint B's.
 
+Contracts that moved after Phase 1: `cast_predicate_element` and the events gate take the anchor's zone (F8); `date_parse_expr` takes the
+column's label (F23).
+
 ## Owner rulings (2026-12-15, received during Phase 6; from Phase 7 on they replace what this spec says elsewhere)
 
 1. The phase gate is `~/.claude/handoffs/control2/gate make check` with `PYTEST_ADDOPTS=--maxfail=3` (lint, mypy, the whole suite),

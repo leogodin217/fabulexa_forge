@@ -33,7 +33,8 @@ from fabulexa_forge.playback import (
     open_playback,
 )
 from fabulexa_forge.playback.shaped import ShapedPlayback, open_shaped_playback
-from fabulexa_forge.reader import DUCKDB_TYPE_KEY, open_emit
+from fabulexa_forge.reader import open_emit
+from fabulexa_forge.reader.carriage import DUCKDB_TYPE_KEY
 
 from ._golden_cases import FIXTURES, GoldenFixture, every_atom_selection
 

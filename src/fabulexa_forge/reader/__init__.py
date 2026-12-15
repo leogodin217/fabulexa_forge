@@ -2,14 +2,7 @@
 
 from __future__ import annotations
 
-from fabulexa_forge.reader.carriage import (
-    DUCKDB_TYPE_KEY,
-    CarriedTable,
-    carry_query,
-    is_text_carried,
-    survives_arrow,
-    typed_relation,
-)
+from fabulexa_forge.reader.carriage import CarriedTable, carry_query
 from fabulexa_forge.reader.conformance import (
     CheckResult,
     ConformanceReport,
@@ -90,7 +83,6 @@ __all__ = [
     "ColumnSpec",
     "ConformanceReport",
     "CorruptionMark",
-    "DUCKDB_TYPE_KEY",
     "Documentation",
     "Emit",
     "EmitNotFoundError",
@@ -132,7 +124,6 @@ __all__ = [
     "build_records_relation_sql",
     "carry_query",
     "connect_configured",
-    "is_text_carried",
     "open_emit",
     "pin_session_timezone",
     "records_column_role",
@@ -141,7 +132,5 @@ __all__ = [
     "run_check",
     "run_database_error",
     "structural_instant_columns",
-    "survives_arrow",
-    "typed_relation",
     "validate",
 ]

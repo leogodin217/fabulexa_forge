@@ -21,10 +21,7 @@ from typing import TYPE_CHECKING
 
 import duckdb
 import pytest
-from _support.typed_world import CHANGED_AT, GADGET_IDS
-
-from .test_declared_types import run_export
-from .test_unreadable_history_values import (
+from _support.typed_places import (
     BASE,
     DRIP_WINDOW,
     EVENT_LOG,
@@ -35,16 +32,18 @@ from .test_unreadable_history_values import (
     Place,
     read_table,
     renders,
-    run_exports,
+    run_export,
+    run_one_shot,
     type2_config,
     write_bundle,
 )
+from _support.typed_world import CHANGED_AT, GADGET_IDS
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
     from pathlib import Path
 
-    from .test_unreadable_history_values import Config
+    from _support.typed_places import Config
 
 ROUNDED: dict[str | None, str | None] = {
     "32.535": "32.53",
@@ -104,11 +103,9 @@ def type1_config(props: Sequence[str], *, elected: bool) -> Config:
     return {"mode": "dimensional", "dimensional": {"tables": [type1]}}
 
 
-_ONE_SHOT = partial(run_exports, ((),))
-
 BASE_END = Place(
     base_end_config,
-    _ONE_SHOT,
+    run_one_shot,
     BASE.read,
     typed=True,
     from_creation=False,
@@ -116,7 +113,7 @@ BASE_END = Place(
 )
 SOURCE_END = Place(
     SOURCE_WINDOW.config,
-    _ONE_SHOT,
+    run_one_shot,
     SOURCE_WINDOW.read,
     typed=True,
     from_creation=False,
@@ -124,7 +121,7 @@ SOURCE_END = Place(
 )
 TYPE1_END = Place(
     type1_config,
-    _ONE_SHOT,
+    run_one_shot,
     partial(read_table, "dim_gadget", "{}", "id"),
     typed=True,
     from_creation=False,

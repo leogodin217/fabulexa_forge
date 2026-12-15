@@ -15,12 +15,15 @@ import json
 from typing import TYPE_CHECKING
 from unittest.mock import patch
 
-import duckdb
 import pytest
 from _support.emit_rows import history_row, structural_row
 from _support.sidecar_builder import OriginDecl, TypeDecl, prop_column, write_emit
 from _support.spanning import write_spanning
-from _support.typed_world import CHANGED_AT, DAY_NS, TYPED_SLICE_AT, write_typed_emit
+from _support.typed_places import (
+    execute,
+    write_world,
+)
+from _support.typed_world import CHANGED_AT, DAY_NS, TYPED_SLICE_AT
 from recipes._recipe_fixture import build_recipe_emit
 
 from fabulexa_forge.derivations import require_single_branch, unreadable_properties
@@ -32,13 +35,6 @@ if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
 
-    Texts = dict[tuple[str, str, int], str]
-
-
-def write_world(dest: Path, texts: Texts) -> Path:
-    """The typed world with `texts` written over its `history`."""
-    return write_typed_emit(dest, presentation_id_type=None, history_texts=texts)
-
 
 def write_clean_world(dest: Path) -> None:
     """The conformant typed world."""
@@ -48,12 +44,6 @@ def write_clean_world(dest: Path) -> None:
 def write_clean_spanning(dest: Path) -> None:
     """The conformant spanning fixture."""
     write_spanning(dest, None)
-
-
-def execute(bundle: Path, sql: str) -> None:
-    """Run one statement on a bundle's database."""
-    with duckdb.connect(str(bundle / "run.duckdb")) as conn:
-        conn.execute(sql)
 
 
 def unreadable_in(bundle: Path) -> frozenset[tuple[str, str]]:

@@ -20,24 +20,40 @@ from __future__ import annotations
 
 import json
 import re
-from collections import defaultdict
-from dataclasses import dataclass
 from functools import partial
 from typing import TYPE_CHECKING
 
-import duckdb
 import pytest
 from _support.duckdb_introspect import canonical_tables
 from _support.notices import discard_notice_sink
+from _support.typed_places import (
+    BASE,
+    DAMAGE,
+    DRIP_WINDOW,
+    ELECTIONS,
+    EVENT_LOG,
+    HORIZON,
+    SOURCE_WINDOW,
+    STREAM,
+    TYPE2,
+    Place,
+    grouped,
+    read_table,
+    run_export,
+    run_exports,
+    run_one_shot,
+    source_config,
+    text_rows,
+    type2_config,
+    write_bundle,
+)
 from _support.typed_world import (
     CHANGED_AT,
     DAY_NS,
     GADGET_IDS,
     TRACKED_PROPERTIES,
-    write_typed_emit,
 )
 
-from fabulexa_forge.cli import main
 from fabulexa_forge.playback import (
     PlaybackSelection,
     RecordAtomSelection,
@@ -45,66 +61,17 @@ from fabulexa_forge.playback import (
     open_playback,
 )
 
-from .test_declared_types import run_export, text_rows
-
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterable, Sequence
+    from collections.abc import Iterable, Sequence
     from pathlib import Path
 
-    Config = dict[str, object]
-    Values = dict[str, list[str | None]]
-    """Each gadget's delivered values of one property, tape order, as text."""
+    from _support.typed_places import Config, Texts, Values
 
 
-@dataclass(frozen=True)
-class Damage:
-    """One gadget's unreadable text and another one the type cannot hold."""
-
-    gadget: str
-    text: str
-    other_text: str
-
-
-DAMAGE: dict[str, Damage] = {
-    "qty": Damage("g0", "twelve", "dozen"),
-    "price": Damage("g1", "n/a", "free"),
-    "due": Damage("g2", "2024-13-45", "soon"),
-    "tag": Damage("g3", "not-a-uuid", "lost"),
-    "ok": Damage("g0", "maybe", "perhaps"),
-    "big": Damage("g1", "lots", "many"),
-}
-"""Property -> what its type cannot hold, and whose value it overwrites."""
-
-HORIZON = 12 * DAY_NS
-"""A horizon between the change and the tape's end."""
-
-WEEK_TWO = ("--from", "2024-01-08", "--to", "2024-01-15")
-"""The window the change falls in, ending before the tape does."""
-
-ELECTIONS: dict[str, dict[str, object]] = {
-    "price": {"decimal": [10, 2]},
-    "qty": {"instant": "timestamp"},
-}
-"""The election each property's type takes."""
-
-DERIVED_ELECTIONS: dict[str, dict[str, object]] = {
-    "price": {"decimal": {"from": "prop__price", "as": [10, 2]}},
-    "qty": {"timestamp": {"source": "prop__qty", "as": "timestamp"}},
-}
-"""`ELECTIONS` in dimensional's spelling."""
-
-
-def damaged_text(prop: str) -> dict[tuple[str, str, int], str]:
+def damaged_text(prop: str) -> Texts:
     """The `history_texts` entry of one property's damage."""
     damage = DAMAGE[prop]
     return {(damage.gadget, prop, CHANGED_AT): damage.text}
-
-
-def write_bundle(root: Path, texts: dict[tuple[str, str, int], str]) -> Path:
-    """The typed world with `texts` written over it, in a new directory."""
-    bundle = root / "bundle"
-    bundle.mkdir()
-    return write_typed_emit(bundle, presentation_id_type=None, history_texts=texts)
 
 
 @pytest.fixture(scope="module")
@@ -119,61 +86,6 @@ def bundles(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Path]:
 # ---------------------------------------------------------------------------
 # The places a value is delivered to
 # ---------------------------------------------------------------------------
-
-
-def renders(props: Sequence[str]) -> dict[str, object]:
-    """The `render` map electing every one of `props`, by column name."""
-    return {f"prop__{prop}": ELECTIONS[prop] for prop in props}
-
-
-def base_config(props: Sequence[str], *, elected: bool) -> Config:
-    """Base at `HORIZON`."""
-    base: dict[str, object] = {"slice_at": HORIZON}
-    if elected:
-        base["render"] = [{"table": "records__gadget", "render": renders(props)}]
-    return {"mode": "base", "base": base}
-
-
-def source_config(props: Sequence[str], *, elected: bool) -> Config:
-    """A source state table `gadgets` and the event log `log`."""
-    table: dict[str, object] = {"name": "gadgets", "kind": "gadget"}
-    if elected:
-        table["render"] = renders(props)
-    return {
-        "mode": "source",
-        "incremental": {"period": "week"},
-        "source": {
-            "tables": [table],
-            "events": {"name": "log", "sources": [{"kind": "gadget"}]},
-        },
-    }
-
-
-def type2_config(props: Sequence[str], *, elected: bool) -> Config:
-    """A type-2 dimension `dim_gadget` over `props`."""
-    values = [
-        {"name": prop, "derived": DERIVED_ELECTIONS[prop]}
-        if elected
-        else {"name": prop, "from": f"prop__{prop}"}
-        for prop in props
-    ]
-    table = {
-        "name": "dim_gadget",
-        "role": "dim",
-        "scd": "type2",
-        "source": {"grain": "records", "kind": "gadget"},
-        "key": ["id", "at"],
-        "columns": [
-            {"name": "id", "from": "record_id"},
-            {"name": "at", "derived": {"scd_window": "valid_from"}},
-            *values,
-        ],
-    }
-    return {
-        "mode": "dimensional",
-        "incremental": {"period": "week"},
-        "dimensional": {"tables": [table]},
-    }
 
 
 def history_fact(
@@ -201,171 +113,10 @@ def fact_config(grain: str, props: Sequence[str], *, elected: bool) -> Config:
     return {"mode": "dimensional", "dimensional": {"tables": [fact]}}
 
 
-def stream_config(props: Sequence[str], *, elected: bool) -> Config:
-    """A state-change stream `gadgets` carrying `props`."""
-    stream: dict[str, object] = {
-        "name": "gadgets",
-        "kind": "gadget",
-        "properties": list(props),
-    }
-    if elected:
-        stream["render"] = {prop: ELECTIONS[prop] for prop in props}
-    return {"content": "state-changes", "streams": [stream]}
-
-
-def run_exports(
-    runs: Sequence[tuple[str, ...]], bundle: Path, config: Config, out: Path
-) -> int:
-    """One `export` into `out` per flag tuple; the first failing exit code, or
-    0."""
-    codes = (run_export(bundle, json.dumps(config), out, *flags) for flags in runs)
-    return next((code for code in codes if code != 0), 0)
-
-
-def run_stream(bundle: Path, config: Config, out: Path) -> int:
-    """`stream --sink file` of a config into the directory `out`; the exit
-    code."""
-    config_path = out.with_suffix(".yaml")
-    config_path.write_text(json.dumps(config), encoding="utf-8")
-    out.mkdir()
-    sink = ["--fmt", "jsonl", "--sink", "file", "--out", str(out), "--fast"]
-    return main(["stream", str(bundle), str(config_path), *sink])
-
-
-def grouped(pairs: Iterable[tuple[str, str | None]]) -> Values:
-    """(gadget, value) pairs as each gadget's values, in order."""
-    values: Values = defaultdict(list)
-    for gadget, value in pairs:
-        values[gadget].append(value)
-    return dict(values)
-
-
-def read_table(table: str, column: str, order: str, out: Path, prop: str) -> Values:
-    """An exported table's `column` (`{}` standing for the property) as text,
-    each gadget's rows by `order`."""
-    with duckdb.connect(str(out), read_only=True) as conn:
-        return grouped(
-            conn.execute(
-                f'SELECT "id", CAST("{column.format(prop)}" AS VARCHAR)'
-                f' FROM "{table}" ORDER BY "id", "{order}"'
-            ).fetchall()
-        )
-
-
-def read_log(out: Path, prop: str) -> Values:
-    """Every new value the event log's `changes` gives the property."""
-    with duckdb.connect(str(out), read_only=True) as conn:
-        entries = conn.execute(
-            'SELECT "item_id", "changes" FROM "log" ORDER BY "id"'
-        ).fetchall()
-    changes = [(gadget, json.loads(text)) for gadget, text in entries]
-    return grouped((gadget, new[prop][1]) for gadget, new in changes if prop in new)
-
-
-def read_stream(out: Path, prop: str) -> Values:
-    """The property in every after-image of the stream."""
-    (path,) = out.rglob("*.jsonl")
-    images = [
-        json.loads(line)["after"]
-        for line in path.read_text(encoding="utf-8").splitlines()
-    ]
-    return grouped((image["record_id"], image[prop]) for image in images)
-
-
-@dataclass(frozen=True)
-class Place:
-    """One way a property's values are delivered."""
-
-    config: Callable[..., Config]
-    """(properties, elected=) -> the config an author writes."""
-    run: Callable[[Path, Config, Path], int]
-    """(bundle, config, output) -> the exit code."""
-    read: Callable[[Path, str], Values]
-    """(output, property) -> the delivered values."""
-    typed: bool
-    """A column of the property's type: an unreadable text is NULL."""
-    from_creation: bool
-    """Shows the value from creation before the changed one."""
-    closes: bool
-    """Ends with the records cell where it disagrees with the last value."""
-
-    def delivered(self, bundle: Path, prop: str, out: Path, *, elected: bool) -> Values:
-        """The property's values from `bundle`, the run exiting 0."""
-        assert self.run(bundle, self.config([prop], elected=elected), out) == 0
-        return self.read(out, prop)
-
-    def expected(
-        self, prop: str, text: str, created: Sequence[str], changed: Sequence[str]
-    ) -> Values:
-        """What the place shows when the damaged gadget's value at the change
-        is `text`, the others' values being `created` then `changed`."""
-        values: Values = {}
-        for index, gadget in enumerate(GADGET_IDS):
-            shown: list[str | None] = [created[index]] if self.from_creation else []
-            if gadget == DAMAGE[prop].gadget:
-                shown.append(None if self.typed else text)
-                if self.closes:
-                    shown.append(changed[index])
-            else:
-                shown.append(changed[index])
-            values[gadget] = shown
-        return values
-
-
-_ONE_SHOT = partial(run_exports, ((),))
-
-BASE = Place(
-    base_config,
-    _ONE_SHOT,
-    partial(read_table, "gadget", "prop__{}", "id"),
-    typed=True,
-    from_creation=False,
-    closes=False,
-)
-SOURCE_WINDOW = Place(
-    source_config,
-    partial(run_exports, (WEEK_TWO,)),
-    partial(read_table, "gadgets", "{}", "id"),
-    typed=True,
-    from_creation=False,
-    closes=False,
-)
-TYPE2 = Place(
-    type2_config,
-    _ONE_SHOT,
-    partial(read_table, "dim_gadget", "{}", "at"),
-    typed=True,
-    from_creation=True,
-    closes=True,
-)
-DRIP_WINDOW = Place(
-    type2_config,
-    partial(run_exports, (("--next",), ("--next",))),
-    partial(read_table, "dim_gadget", "{}", "at"),
-    typed=True,
-    from_creation=True,
-    closes=False,
-)
-EVENT_LOG = Place(
-    source_config,
-    _ONE_SHOT,
-    read_log,
-    typed=False,
-    from_creation=True,
-    closes=False,
-)
-STREAM = Place(
-    stream_config,
-    run_stream,
-    read_stream,
-    typed=False,
-    from_creation=True,
-    closes=True,
-)
 POINT_FACT, INTERVAL_FACT = (
     Place(
         partial(fact_config, grain),
-        _ONE_SHOT,
+        run_one_shot,
         partial(read_table, "fact", "{}", "at"),
         typed=False,
         from_creation=True,

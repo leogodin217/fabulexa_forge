@@ -866,9 +866,10 @@ def check_other_where_values(
     sidecar: "Sidecar",
 ) -> None:
     """Enforce PredicateValueDeclared over an elapsed column's `other_where`,
-    against the grain's source table (whose columns ElapsedColumnsExist has
-    already verified). Over `history`, `value` is typed as the condition reads
-    it (`other_where_value_type`).
+    against the grain's source table. Runs after `check_elapsed_columns_exist`,
+    which refuses a key the table lacks: every key is looked up unguarded, where
+    `_check_predicate_map` skips an absent one. Over `history`, `value` is
+    typed as the condition reads it (`other_where_value_type`).
 
     Args:
         col_decl: The column declaration.

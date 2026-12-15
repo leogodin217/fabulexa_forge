@@ -15,7 +15,8 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 from fabulexa_forge.errors import CorruptError
-from fabulexa_forge.reader import connect_configured, typed_relation
+from fabulexa_forge.reader import connect_configured
+from fabulexa_forge.reader.carriage import typed_relation
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Iterator, Mapping

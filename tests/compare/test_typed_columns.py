@@ -46,7 +46,7 @@ def _export(
 
 @pytest.mark.parametrize("column", SCALAR_COLUMNS, ids=lambda c: c.name)
 def test_family_of_a_type_arrow_cannot_carry(column: TypedColumn) -> None:
-    wanted = "integer" if is_integer_type(column.sql_type) else "text"
+    wanted = "integer" if column.sql_type in {"HUGEINT", "UHUGEINT"} else "text"
     assert family_of(column.sql_type) == wanted
 
 

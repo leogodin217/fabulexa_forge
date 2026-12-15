@@ -48,7 +48,8 @@ from fabulexa_forge import cli  # noqa: E402
 from fabulexa_forge.anchor import resolve_effective_anchor  # noqa: E402
 from fabulexa_forge.config.loader import load_export_config  # noqa: E402
 from fabulexa_forge.playback.shaped import open_shaped_playback  # noqa: E402
-from fabulexa_forge.reader import DUCKDB_TYPE_KEY, open_emit  # noqa: E402
+from fabulexa_forge.reader import open_emit  # noqa: E402
+from fabulexa_forge.reader.carriage import DUCKDB_TYPE_KEY  # noqa: E402
 
 if TYPE_CHECKING:
     import pyarrow as pa

@@ -28,6 +28,10 @@ from _support.dimensional_export import export_dimensional_tables, records_dim
 from _support.duckdb_introspect import canonical_tables
 from _support.notices import discard_notice_sink
 from _support.source_export import export_source_tables
+from _support.typed_places import (
+    run_export,
+    text_rows,
+)
 from _support.typed_world import (
     CHANGED_AT,
     GADGET_IDS,
@@ -136,25 +140,6 @@ dimensional:
         - {name: valid_from, derived: {scd_window: valid_from}}
         - {name: valid_to, derived: {scd_window: valid_to}}
 """ + "".join(f"        - {{name: {name}, from: prop__{name}}}\n" for name in _TRACKED)
-
-
-def run_export(bundle: Path, config: str, out: Path, *flags: str) -> int:
-    """`fabulexa-forge export --fmt duckdb` of a config text into `out`;
-    returns the exit code."""
-    config_path = out.with_suffix(".yaml")
-    config_path.write_text(config, encoding="utf-8")
-    return main(
-        ["export", str(bundle), str(config_path), str(out), "--fmt", "duckdb", *flags]
-    )
-
-
-def text_rows(
-    database: Path, table: str, columns: tuple[str, ...]
-) -> list[tuple[str | None, ...]]:
-    """`columns` of an exported table as DuckDB text, in the columns' order."""
-    cells = ", ".join(f'CAST("{column}" AS VARCHAR)' for column in columns)
-    with duckdb.connect(str(database), read_only=True) as conn:
-        return conn.execute(f'SELECT {cells} FROM "{table}" ORDER BY ALL').fetchall()
 
 
 def state_rows(*, changed: bool) -> list[tuple[str | None, ...]]:

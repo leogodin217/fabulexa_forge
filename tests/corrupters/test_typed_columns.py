@@ -42,6 +42,12 @@ from _support.corrupt_runs import (
     run_corrupt,
     spanning_dir,
 )
+from _support.typed_places import (
+    DAMAGE,
+    STREAM,
+    TYPE2,
+    Place,
+)
 from _support.typed_world import (
     CHANGED_AT,
     GADGET_BATCH,
@@ -53,12 +59,6 @@ from _support.typed_world import (
     write_typed_pairs_emit,
 )
 
-from exporters.test_unreadable_history_values import (
-    DAMAGE,
-    STREAM,
-    TYPE2,
-    Place,
-)
 from fabulexa_forge.cli import main
 from fabulexa_forge.corrupters.operations import CORRUPTER_REGISTRY
 from fabulexa_forge.corrupters.operations._acts import written_cell_acts

@@ -391,9 +391,9 @@ def check_state_selection(
     for lifecycle, value in selection.items():
         entry_location = f"{location}.state.{lifecycle}"
         domain = lifecycle_state_domain(sidecar, kind, lifecycle, entry_location)
-        typed[lifecycle] = check_predicate_value(
-            value, domain, STATE_SQL_TYPE, entry_location
-        )
+        check_predicate_value(value, domain, STATE_SQL_TYPE, entry_location)
+        # A state is text, which no zone changes.
+        typed[lifecycle] = type_predicate(value, STATE_SQL_TYPE, "UTC")
     return typed
 
 
@@ -535,7 +535,7 @@ def predicates_disjoint(a: TypedPredicate, b: TypedPredicate) -> bool:
     Reads the forms alone, so it is exact for open and closed domains alike.
 
     Args:
-        a: One entry, from `check_predicate_value`.
+        a: One entry, from `type_predicate`.
         b: The other entry, on the same column.
 
     Returns:
@@ -586,7 +586,7 @@ def type_predicate(value: PredicateValue, sql_type: str, zone: str) -> TypedPred
 
 def check_predicate_value(
     value: PredicateValue, domain: DeclaredDomain | None, sql_type: str, location: str
-) -> TypedPredicate:
+) -> None:
     """The one value check of every mode: cast every non-null element (inside
     not_in too), check it against the domain's values and bounds; null is
     never checked.
@@ -596,9 +596,6 @@ def check_predicate_value(
         domain: The column's declared domain, or None.
         sql_type: The column's sidecar-declared type.
         location: The config path the refusal names, as the author wrote it.
-
-    Returns:
-        The value's typed form, the disjointness gate's input.
 
     Raises:
         PredicateValueUncastable: an element does not cast to `sql_type`.
@@ -611,10 +608,8 @@ def check_predicate_value(
         SidecarStructureError: `sql_type` is not a type name.
     """
     elements, complement = _positive_elements(value)
-    typed: set[object] = set()
     for element in elements:
         if element is None:
-            typed.add(None)
             continue
         try:
             # Whether a type holds an element does not depend on the zone.
@@ -625,7 +620,6 @@ def check_predicate_value(
             ) from exc
         if domain is not None:
             _check_in_domain(element, typed_element, domain, location)
-        typed.add(typed_element)
 
     if (
         complement
@@ -638,7 +632,6 @@ def check_predicate_value(
             f"{location}: {{not_in: …}} excludes every declared value and NULL,"
             " so it selects no row"
         )
-    return TypedPredicate(elements=frozenset(typed), complement=complement)
 
 
 def _check_in_domain(

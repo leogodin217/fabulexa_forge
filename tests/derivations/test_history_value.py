@@ -83,11 +83,12 @@ def test_unreadable_text_is_null_and_flagged(sql_type: str, text: str) -> None:
     assert read(sql_type, text) == (sql_type, None, True)
 
 
-@pytest.mark.parametrize(("sql_type", "text"), _UNREADABLE)
-def test_null_text_is_null_and_not_flagged(sql_type: str, text: str) -> None:
+@pytest.mark.parametrize(
+    "sql_type", ["BIGINT", "DOUBLE", "DATE", "UUID", "BOOLEAN", "HUGEINT"]
+)
+def test_null_text_is_null_and_not_flagged(sql_type: str) -> None:
     """A NULL text is a typed NULL too, and `unreadable` is false, never
     NULL."""
-    del text
     assert read(sql_type, None) == (sql_type, None, False)
 
 
