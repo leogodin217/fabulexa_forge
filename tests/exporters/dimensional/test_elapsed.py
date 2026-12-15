@@ -11,6 +11,7 @@ Covers:
   (h) as: interval — a µs-precision INTERVAL equal to the numeric rendering
       at µs, sign-preserving (temporal-elections sprint Phase 4)
   (i) other_where over history's `value` → compared as the property's type
+  (j) a date or time bound → refused at load with its config path
 """
 
 from __future__ import annotations
@@ -38,6 +39,7 @@ from fabulexa_forge.exporters.dimensional.columns import (
     build_elapsed_expr,
 )
 from fabulexa_forge.exporters.dimensional.validation import (
+    check_elapsed_bounds_are_sim_time,
     check_elapsed_columns_exist,
 )
 from fabulexa_forge.reader.emit import open_emit
@@ -674,3 +676,142 @@ def test_other_where_value_the_property_cannot_hold_is_refused(
         match=r"elapsed\.other_where\.value: '2024-13-01' does not cast to DATE",
     ):
         _seconds_from(typed_bundle, {"property": "due", "value": "2024-13-01"})
+
+
+# ---------------------------------------------------------------------------
+# A date or time bound
+# ---------------------------------------------------------------------------
+
+
+def _elapsed_fact(
+    source: dict[str, object],
+    other_where: dict[str, object],
+    start_source: str,
+    end_source: str,
+) -> dict[str, object]:
+    """A config of one fact over the gadget with an `elapsed`, `took`, from
+    the rows `other_where` names."""
+    history = "property" in source
+    elapsed = {
+        "correlate_on": "record_id",
+        "other_where": other_where,
+        "start_source": start_source,
+        "end_source": end_source,
+        "as": "interval",
+    }
+    fact = {
+        "name": "fact",
+        "role": "fact",
+        "source": {"kind": "gadget", **source},
+        "key": ["id", "at"] if history else ["id"],
+        "columns": [
+            {"name": "id", "from": "record_id"},
+            *([{"name": "at", "from": "sim_time"}] if history else []),
+            {"name": "took", "derived": {"elapsed": elapsed}},
+        ],
+    }
+    return {"mode": "dimensional", "dimensional": {"tables": [fact]}}
+
+
+_QTY_POINTS: dict[str, object] = {"grain": "history_point", "property": "qty"}
+_DUE_POINTS: dict[str, object] = {"grain": "history_point", "property": "due"}
+_DUE_INTERVALS: dict[str, object] = {"grain": "history_interval", "property": "due"}
+_RECORDS: dict[str, object] = {"grain": "records"}
+
+
+@pytest.mark.parametrize(
+    ("source", "start_source", "end_source", "refused"),
+    [
+        pytest.param(
+            _QTY_POINTS, "value", "sim_time", "start_source: 'value'", id="start"
+        ),
+        pytest.param(_DUE_POINTS, "sim_time", "value", "end_source: 'value'", id="end"),
+        pytest.param(
+            _DUE_INTERVALS, "sim_time", "value", "end_source: 'value'", id="interval"
+        ),
+        pytest.param(
+            _RECORDS,
+            "prop__due",
+            "last_mutation_sim_time",
+            "start_source: 'prop__due'",
+            id="records-start",
+        ),
+        pytest.param(
+            _RECORDS,
+            "last_mutation_sim_time",
+            "prop__made",
+            "end_source: 'prop__made'",
+            id="records-end",
+        ),
+    ],
+)
+def test_date_bound_is_refused_with_its_config_path(
+    typed_bundle: Path,
+    source: dict[str, object],
+    start_source: str,
+    end_source: str,
+    refused: str,
+) -> None:
+    """A `DATE` is no sim time: refused at load, not a conversion error. At
+    the start `value` is of the property `other_where` names (`due`, over a
+    `qty` grain), at the end of the grain's."""
+    other_where = {"property": "due"} if "property" in source else {"active": "true"}
+    path = r"dimensional\.tables\[fact\]\.columns\[took\]\.derived\.elapsed\."
+    with pytest.raises(ExportError, match=f"^{path}{refused} is DATE here"):
+        export_dimensional_tables(
+            typed_bundle, _elapsed_fact(source, other_where, start_source, end_source)
+        )
+
+
+def test_grain_s_date_does_not_refuse_a_start_of_another_property(
+    typed_bundle: Path,
+) -> None:
+    """Over a `due` grain, a start over the `qty` rows' `value` is BIGINT."""
+    config = _elapsed_fact(_DUE_POINTS, {"property": "qty"}, "value", "sim_time")
+
+    rows = export_dimensional_tables(typed_bundle, config).rows["fact"]
+
+    assert {row["id"]: row["took"] for row in rows if row["at"] == CHANGED_AT} == {
+        gadget: timedelta(days=10) - timedelta(microseconds=1) for gadget in GADGET_IDS
+    }
+
+
+@pytest.mark.parametrize(
+    "sql_type",
+    [
+        "DATE",
+        "TIME",
+        "TIMESTAMP",
+        "TIMESTAMP WITH TIME ZONE",
+        "TIMESTAMP_NS",
+        "INTERVAL",
+    ],
+)
+def test_every_date_or_time_type_is_refused(tmp_path: Path, sql_type: str) -> None:
+    """The rule covers every DuckDB date or time type."""
+    kind = EngineKindDecl(
+        name=_KIND,
+        role="fact",
+        description="A decision taken on a visit",
+        columns=(constant_property("begun", sql_type),),
+    )
+    write_emit(tmp_path, types=(), engine_kinds=(kind,), rows={_TABLE: []})
+    col = ColumnDecl(
+        name="took",
+        derived=DerivedSpec(
+            elapsed=ElapsedSpec(
+                correlate_on="record_id",
+                other_where={"active": "true"},
+                start_source="prop__begun",
+                end_source="last_mutation_sim_time",
+                unit="hours",
+            )
+        ),
+    )
+    with (
+        open_emit(tmp_path) as emit,
+        pytest.raises(ExportError, match=f"'prop__begun' is {sql_type} here"),
+    ):
+        check_elapsed_bounds_are_sim_time(
+            col, _make_table_decl_with(col), _TABLE, emit.sidecar
+        )

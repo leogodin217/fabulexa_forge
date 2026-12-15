@@ -19,6 +19,7 @@ if TYPE_CHECKING:
         ColumnDecl,
         DateRefSpec,
         DimensionalConfig,
+        ElapsedSpec,
         PredicateValue,
         SourceDecl,
         TableDecl,
@@ -448,6 +449,40 @@ def other_where_value_type(
     )
 
 
+def elapsed_value_types(
+    elapsed: "ElapsedSpec", source: "SourceDecl", sidecar: "Sidecar"
+) -> tuple[str | None, str | None]:
+    """The declared types of an `elapsed`'s two bounds over `history.value`.
+
+    The one lookup the bounds' reads and their load check share. Called for a
+    grain whose source table is `history`.
+
+    Args:
+        elapsed: The column's `elapsed` spec.
+        source: The table's grain source.
+        sidecar: The open emit's sidecar.
+
+    Returns:
+        (start, end): the type of the property `other_where` names at the
+        start, of the grain's at the end; None for a bound that is not
+        `value`, or whose rows are of no one property.
+
+    Raises:
+        ExportError: The kind's records table is not in the sidecar.
+    """
+    start = (
+        other_where_value_type(elapsed.other_where, source.kind, sidecar)
+        if elapsed.start_source == "value"
+        else None
+    )
+    end = (
+        _one_property_type(sidecar, source.kind, source.kind, source.property)
+        if elapsed.end_source == "value"
+        else None
+    )
+    return start, end
+
+
 def _elapsed_instant_sql(qualified: str, history_type: str | None) -> str:
     """One bound of an `elapsed` delta as BIGINT ns.
 
@@ -549,13 +584,11 @@ def build_elapsed_expr(
     start_type: str | None = None
     end_type: str | None = None
     if source_table_name == "history":
+        start_value_type, end_value_type = elapsed_value_types(el, source, sidecar)
         if el.start_source == "value":
-            start_type = value_type or "BIGINT"
+            start_type = start_value_type or "BIGINT"
         if el.end_source == "value":
-            end_type = (
-                _one_property_type(sidecar, source.kind, source.kind, source.property)
-                or "BIGINT"
-            )
+            end_type = end_value_type or "BIGINT"
     start_sql = _elapsed_instant_sql(f'"{el.start_source}"', start_type)
     end_sql = _elapsed_instant_sql(f'"{grain_alias}"."{el.end_source}"', end_type)
     join_clause = (

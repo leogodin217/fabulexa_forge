@@ -722,9 +722,11 @@ class ElapsedSpec(StrictBaseModel):
     """Predicate identifying the counterpart event row(s); the earliest
     matching interval start per correlation key is the one correlated."""
     start_source: str
-    """The sim_time column on the counterpart row marking the interval start."""
+    """The sim_time column on the counterpart row marking the interval start;
+    a date or time column is refused at load."""
     end_source: str
-    """The sim_time column on this row marking the interval end."""
+    """The sim_time column on this row marking the interval end; a date or
+    time column is refused at load."""
     unit: Literal["minutes", "seconds", "hours"] | None = None
     """Numeric rendering: the delta divided to this unit (DOUBLE). Exclusive
     with `as_`; exactly one of the two is required (exactly_one_rendering)."""
