@@ -19,7 +19,7 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from fabulexa_forge.reader.sidecar import Sidecar
 
-from fabulexa_forge._sql import _sql_literal
+from fabulexa_forge._sql import sql_literal
 from fabulexa_forge.derivations.versioned_intervals import (
     build_versioned_intervals_sql,
 )
@@ -77,8 +77,8 @@ def _journey_arm_sql(
         reconcile_at=reconcile_at,
     )
     return (
-        f'SELECT {_sql_literal(fork_path)} AS "fork_path", "record_id",'
-        f' {_sql_literal(lifecycle)} AS "lifecycle",'
+        f'SELECT {sql_literal(fork_path)} AS "fork_path", "record_id",'
+        f' {sql_literal(lifecycle)} AS "lifecycle",'
         f' {state_column} AS "state", {run} AS "run",'
         ' "version_start" AS "sim_time", "version_end" AS "lead_sim_time"'
         f' FROM ({intervals_sql}) AS "_intervals" WHERE {run} >= 1'

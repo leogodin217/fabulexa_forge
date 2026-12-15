@@ -19,9 +19,10 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+import duckdb
 import pytest
 from _support.dimensional_export import export_dimensional_tables
-from _support.notices import RecordingNoticeSink
+from _support.notices import RecordingNoticeSink, discard_notice_sink
 from pydantic import ValidationError
 
 from exporters._corrupted_bundles import unmarked_copy, write_drifted_bundle
@@ -29,6 +30,7 @@ from fabulexa_forge.config.models import ExportConfig, SchemaDrift, Target
 from fabulexa_forge.errors import ExportError, StateColumnAsWhereKey
 from fabulexa_forge.exporters.dimensional.engine import build_query_specs
 from fabulexa_forge.exporters.dimensional.windowing import window_delivery_class
+from fabulexa_forge.incremental.driver import export_incremental_next
 from fabulexa_forge.incremental.windows import Window
 from fabulexa_forge.notices import (
     COLUMN_ABSENT_FROM_CORRUPTED_BUNDLE,
@@ -270,7 +272,7 @@ def test_state_column_as_where_key_refused_at_load(
         export_dimensional_tables(spanning_dir, _config([table]))
 
     assert str(excinfo.value) == (
-        f"{location}: select lifecycle 'fulfilment''s state with"
+        f"{location}: select the state of lifecycle 'fulfilment' with"
         " `state: {fulfilment: …}`"
     )
 
@@ -391,6 +393,30 @@ def test_record_moving_between_cutoffs_leaves_the_snapshot(spanning_dir: Path) -
     assert _ids(later.rows["fact_dispatched"]) == ["o02"]
 
 
+def test_driver_replaces_the_snapshot_window_by_window(
+    spanning_dir: Path, tmp_path: Path
+) -> None:
+    """Under `--next` into one DuckDB warehouse the fact holds, after each
+    window, the records selected at that window's cutoff: o01 and o02 at 40,
+    then o02 alone at 81 (o01 delivered at 60 left the replaced snapshot)."""
+    config = ExportConfig.model_validate(
+        {**_config([_dispatched_fact()]), "incremental": {"sim_period_ns": 41}}
+    )
+    warehouse = tmp_path / "warehouse.duckdb"
+    held: list[list[str]] = []
+
+    with open_emit(spanning_dir) as emit:
+        for _ in range(2):
+            export_incremental_next(
+                emit, config, warehouse, "duckdb", None, discard_notice_sink, None, ()
+            )
+            with duckdb.connect(str(warehouse), read_only=True) as conn:
+                rows = conn.execute('SELECT "id" FROM "fact_dispatched"').fetchall()
+            held.append(sorted(str(row[0]) for row in rows))
+
+    assert held == [["o01", "o02"], ["o02"]]
+
+
 # ---------------------------------------------------------------------------
 # FK closure over the selection at the horizon (Claim 15)
 # ---------------------------------------------------------------------------
@@ -503,3 +529,40 @@ def test_dropped_state_column_on_unmarked_bundle_refused(
         "output table 'dim_open_order' (state): column 'prop__state__fulfilment'"
         " not found on 'records__order'"
     )
+
+
+_LOYALTY_DROPPED = SchemaDrift(
+    kind="schema_drift",
+    target=Target(table="records__customer"),
+    drop=["prop__state__loyalty"],
+)
+
+
+def test_dropped_state_column_empties_type2_dim(
+    spanning_dir: Path, tmp_path: Path
+) -> None:
+    """A type-2 dim with `state: {loyalty: [gold]}` on a marked bundle that
+    lost `prop__state__loyalty` has no version at all — not k01's versions,
+    not one version per record — and one notice names the table's `state`
+    site beside the dropped versioning column's own."""
+    bundle = write_drifted_bundle(spanning_dir, _LOYALTY_DROPPED, tmp_path / "b")
+    config = _config([_type2_customer(state=_GOLD)])
+
+    tables = export_dimensional_tables(bundle, config)
+
+    assert tables.rows["dim_customer_hist"] == []
+    assert _absent_column_notices(bundle, config) == [
+        column_absent_notice(
+            "records__customer",
+            "prop__state__loyalty",
+            "output table 'dim_customer_hist' (state)",
+            MATCHES_NO_ROW,
+        ),
+        column_absent_notice(
+            "records__customer",
+            "prop__state__loyalty",
+            "output table 'dim_customer_hist' column 'loyalty' (from)",
+            "omitted from the output; it was the only versioning column of type-2"
+            " table 'dim_customer_hist', which keeps one version per record",
+        ),
+    ]

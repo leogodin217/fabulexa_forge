@@ -2,21 +2,8 @@
 (`build_state_selection_intervals_sql`) and the fold's `selection` keyword
 (`build_row_state_events_sql`), Claims 16, 21, 29 and 30.
 
-The Evidence world (`write_evidence_emit`, written through `write_emit`) is
-the design doc's spike fixture: one fact type, `patient`, running one
-lifecycle `ed` (`waiting` initial, `treating`, `discharged` terminal and
-deactivating, `left` terminal) beside a tracked author property `bed`. The
-trunk is sliced at 100:
-
-- e1 (deactivating terminal): waiting 0, treating 20, discharged 50
-  (deactivated at 50); bed b1 0, b2 30.
-- e2 (late start): created at 0 with no state; waiting 30, treating 60;
-  bed b3 0, b4 70.
-- e3 (re-entry): waiting 0, treating 10, waiting 40, treating 80; bed b5 0.
-- e4 (run restart): waiting 0, left 20, waiting 50 on run 2; bed b6 0.
-- e5 (never started): created at 10, no state ever; bed b7 10.
-
-Three corrupted bundles derive from it: `tie` (a `tick_collision` moving e2's
+The Evidence world is `_support.evidence_world`'s (its docstring tells each
+record's story). Three corrupted bundles derive from it: `tie` (a `tick_collision` moving e2's
 treating@60 onto 30: a same-instant tie {waiting, treating} whose tie-order
 winner is treating), `tape_end` (records cells hand-edited to disagree with
 `history` at the tape's end) and `outside` (a state a defect put outside
@@ -34,13 +21,16 @@ from _support.corrupt_runs import (
     mutate_cell,
     run_corrupt,
 )
-from _support.emit_rows import history_row, role_elements, structural_row
-from _support.sidecar_builder import (
-    LifecycleDecl,
-    OriginDecl,
-    StateDecl,
-    TypeDecl,
-    write_emit,
+from _support.evidence_world import (
+    BED,
+    FORK,
+    KIND,
+    RECORD_IDS,
+    ROWS,
+    SLICE_AT,
+    STATE,
+    STATE_COLUMN,
+    write_evidence_emit,
 )
 
 from fabulexa_forge.config.models import NotIn
@@ -55,8 +45,6 @@ from fabulexa_forge.derivations.state_selection import (
 )
 from fabulexa_forge.reader.emit import open_emit
 
-from ._fold_emits import tracked
-
 if TYPE_CHECKING:
     from collections.abc import Mapping
     from pathlib import Path
@@ -65,154 +53,11 @@ if TYPE_CHECKING:
 
 pytestmark = pytest.mark.conformant_emits
 
-KIND = "patient"
-"""The Evidence world's one type."""
-
-SLICE_AT = 100
-"""The trunk's `slice_at`: the tape's end."""
-
-STATE = "state__ed"
-"""The lifecycle's state property."""
-
-STATE_COLUMN = f"prop__{STATE}"
-"""Its records column."""
-
-BED = "bed"
-"""The tracked author property."""
 
 ALL_TRACKED = frozenset({BED, STATE, "run__ed"})
 """Every history-tracked property of `patient`: the default change scope."""
 
-_FORK = "trunk"
 _SEED = 3
-_ORIGIN = "arrives:walk_in"
-_IDS = ("e1", "e2", "e3", "e4", "e5")
-
-_ED = LifecycleDecl(
-    name="ed",
-    initial_state="waiting",
-    states=(
-        StateDecl("waiting"),
-        StateDecl("treating"),
-        StateDecl("discharged", terminal=True, deactivates_record=True),
-        StateDecl("left", terminal=True, deactivates_record=False),
-    ),
-)
-
-_PATIENT = TypeDecl(
-    name=KIND,
-    role="fact",
-    origins=(OriginDecl(_ORIGIN, "arrives", name="walk_in"),),
-    properties=(tracked(BED),),
-    lifecycles=("ed",),
-    element_columns={"roles__bound": role_elements(), "roles__output": role_elements()},
-)
-
-
-def _patient_row(
-    record_id: str,
-    created: int,
-    last_mutation: int,
-    ed: tuple[str | None, int, int | None],
-    bed: str,
-    deactivated_at: int | None,
-) -> dict[str, object]:
-    """One patient's records row at the tape's end; `ed` is the lifecycle's
-    (state, run, entered) cells; record_index follows `_IDS`."""
-    row = structural_row(
-        record_id,
-        _IDS.index(record_id),
-        created,
-        last_mutation,
-        _ORIGIN,
-        _IDS.index(record_id),
-    )
-    state, run, entered = ed
-    row["active"] = deactivated_at is None
-    row["deactivated_at"] = deactivated_at
-    row[f"prop__{BED}"] = bed
-    row[STATE_COLUMN] = state
-    row["prop__run__ed"] = run
-    row["prop__entered__ed"] = entered
-    return row
-
-
-_ROWS = [
-    _patient_row("e1", 0, 50, ("discharged", 1, 50), "b2", 50),
-    _patient_row("e2", 0, 70, ("treating", 1, 60), "b4", None),
-    _patient_row("e3", 0, 80, ("treating", 1, 80), "b5", None),
-    _patient_row("e4", 0, 50, ("waiting", 2, 50), "b6", None),
-    _patient_row("e5", 10, 10, (None, 0, None), "b7", None),
-]
-
-_HISTORY: list[tuple[str, str, int, str | None]] = [
-    ("e1", STATE, 0, "waiting"),
-    ("e1", "run__ed", 0, "1"),
-    ("e1", BED, 0, "b1"),
-    ("e1", STATE, 20, "treating"),
-    ("e1", BED, 30, "b2"),
-    ("e1", STATE, 50, "discharged"),
-    ("e2", STATE, 0, None),
-    ("e2", "run__ed", 0, "0"),
-    ("e2", BED, 0, "b3"),
-    ("e2", STATE, 30, "waiting"),
-    ("e2", "run__ed", 30, "1"),
-    ("e2", STATE, 60, "treating"),
-    ("e2", BED, 70, "b4"),
-    ("e3", STATE, 0, "waiting"),
-    ("e3", "run__ed", 0, "1"),
-    ("e3", BED, 0, "b5"),
-    ("e3", STATE, 10, "treating"),
-    ("e3", STATE, 40, "waiting"),
-    ("e3", STATE, 80, "treating"),
-    ("e4", STATE, 0, "waiting"),
-    ("e4", "run__ed", 0, "1"),
-    ("e4", BED, 0, "b6"),
-    ("e4", STATE, 20, "left"),
-    ("e4", STATE, 50, "waiting"),
-    ("e4", "run__ed", 50, "2"),
-    ("e5", STATE, 10, None),
-    ("e5", "run__ed", 10, "0"),
-    ("e5", BED, 10, "b7"),
-]
-"""(record_id, property, sim_time, value): every tracked series, creation
-seeds included."""
-
-
-def write_evidence_emit(dest: Path) -> Path:
-    """Write the Evidence world (module docstring) into `dest`, an existing
-    directory.
-
-    Returns:
-        `dest`.
-    """
-    write_emit(
-        dest,
-        types=(_PATIENT,),
-        lifecycles=(_ED,),
-        rows={
-            f"records__{KIND}": _ROWS,
-            "history": [
-                history_row(KIND, record_id, prop, sim_time, value)
-                for record_id, prop, sim_time, value in _HISTORY
-            ],
-        },
-        branches=[
-            {
-                "fork_path": _FORK,
-                "parent": None,
-                "slice_at": SLICE_AT,
-                "replication": "",
-            }
-        ],
-        extra={
-            "runtime": {
-                "timezone": "UTC",
-                "start_datetime": "2024-01-01T00:00:00+00:00",
-            }
-        },
-    )
-    return dest
 
 
 def _where_record(record_id: str) -> str:
@@ -292,7 +137,7 @@ def fold_events(
         names = fold_row_column_names(emit.sidecar, KIND, properties, ())
         sql = build_row_state_events_sql(
             emit.sidecar,
-            _FORK,
+            FORK,
             KIND,
             properties,
             change_scope,
@@ -310,10 +155,10 @@ def fold_events(
 
 
 def by_record(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """`events` grouped by record in `_IDS` order, fold order within one."""
+    """`events` grouped by record in `RECORD_IDS` order, fold order within one."""
     return [
         event
-        for record_id in _IDS
+        for record_id in RECORD_IDS
         for event in events
         if event["record_id"] == record_id
     ]
@@ -353,7 +198,7 @@ def selected_at(
     cells), sorted: the as-of selection."""
     with open_emit(emit_dir) as emit:
         sql = build_state_selected_at_sql(
-            emit.sidecar, _FORK, KIND, selection, horizon=horizon
+            emit.sidecar, FORK, KIND, selection, horizon=horizon
         )
         return sorted(str(row[0]) for row in emit.query(sql, ()))
 
@@ -364,7 +209,7 @@ def selection_spans(
     """Each (record_id, selected_from, selected_to) span, sorted."""
     with open_emit(emit_dir) as emit:
         sql = build_state_selection_intervals_sql(
-            emit.sidecar, _FORK, KIND, selection, reconcile_at=reconcile_at
+            emit.sidecar, FORK, KIND, selection, reconcile_at=reconcile_at
         )
         return sorted(
             (str(row[0]), int(row[2]), None if row[3] is None else int(row[3]))
@@ -386,7 +231,7 @@ def live_at(at: int) -> set[str]:
     it."""
     return {
         str(row["record_id"])
-        for row in _ROWS
+        for row in ROWS
         if int(str(row["created_sim_time"])) <= at
         and (row["deactivated_at"] is None or int(str(row["deactivated_at"])) > at)
     }

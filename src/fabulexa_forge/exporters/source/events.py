@@ -65,12 +65,12 @@ if TYPE_CHECKING:
 
 from fabulexa_forge._sql import (
     INSTANT_DENOTED_TYPE,
-    _sql_literal,
     date_parse_denoted_type,
     pinned_temporal_text_sql,
     render_date_parse_expr,
     render_decimal_expr,
     render_json_precision_expr,
+    sql_literal,
 )
 from fabulexa_forge.anchor import render_anchor_temporal_expr
 from fabulexa_forge.config.models import (
@@ -280,7 +280,7 @@ def _json_key_literal(key: str) -> str:
     Returns:
         A SQL string literal rendering `"<escaped-key>"` (JSON-quoted).
     """
-    return _sql_literal(json.dumps(key))
+    return sql_literal(json.dumps(key))
 
 
 def _json_value_sql(value_expr: str) -> str:
@@ -1001,7 +1001,7 @@ def _build_records_arm_sql(
     )
     final_select = ", ".join(
         [
-            f'{_sql_literal(source.item_type)} AS "item_type"',
+            f'{sql_literal(source.item_type)} AS "item_type"',
             '"_events"."_item_id" AS "item_id"',
             '"_events"."_event" AS "event"',
             occurred_at_expr,
@@ -1319,7 +1319,7 @@ def _build_membership_arm_sql(
 
     final_select = ", ".join(
         [
-            f'{_sql_literal(source.item_type)} AS "item_type"',
+            f'{sql_literal(source.item_type)} AS "item_type"',
             f'{item.expr} AS "item_id"',
             f'{event_expr} AS "event"',
             occurred_at_expr,
@@ -1448,6 +1448,13 @@ def build_event_log_sql(
     the key: the two agree wherever the key is injective, and where it is
     not (a contract-permitted duplicate membership interval) only the
     former keeps the emitted row order monotone in `id`.
+
+    A record that enters a source's selection and is deactivated at one
+    instant renders its `create`, then the deactivation `update`. The two
+    take consecutive `id`s only when no other record of the same
+    `item_type` has an event at that instant: the key orders
+    `event_class` before `record_id`, so that instant's other events of
+    the `item_type` may number between them.
 
     The tape truncated at T carries exactly the events at or before T, so
     its log's numbering is a prefix of the full tape's; a windowed export

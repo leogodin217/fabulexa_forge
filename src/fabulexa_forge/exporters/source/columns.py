@@ -21,7 +21,7 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from fabulexa_forge.reader.sidecar import Sidecar
 
-from fabulexa_forge._sql import _sql_literal
+from fabulexa_forge._sql import sql_literal
 
 #: Prefix marking a records-table scalar-property column.
 _PROP_PREFIX = "prop__"
@@ -79,7 +79,7 @@ def build_kind_label_expr(
     if not labels:
         return value_expr
     whens = " ".join(
-        f"WHEN {value_expr} = {_sql_literal(kind)} THEN {_sql_literal(label)}"
+        f"WHEN {value_expr} = {sql_literal(kind)} THEN {sql_literal(label)}"
         for kind, label in labels
     )
     return f"CASE {whens} ELSE {value_expr} END"

@@ -94,26 +94,6 @@ def journey_lifecycles(sidecar: "Sidecar", table_decl: "TableDecl") -> tuple[str
     return tuple(name for name in registry if name in source.lifecycles)
 
 
-def journey_lifecycle_options(
-    sidecar: "Sidecar", lifecycles: tuple[str, ...]
-) -> tuple[EnumOption, ...]:
-    """The `lifecycle` channel's declared values: each lifecycle, glossed
-    with its registry description.
-
-    Args:
-        sidecar: The emit's sidecar.
-        lifecycles: The grain's lifecycles, registry order.
-
-    Returns:
-        One option per lifecycle, in that order.
-    """
-    registry = sidecar.lifecycles()
-    return tuple(
-        EnumOption(value=name, description=registry[name].description)
-        for name in lifecycles
-    )
-
-
 def journey_state_options(
     sidecar: "Sidecar", lifecycles: tuple[str, ...]
 ) -> tuple[EnumOption, ...]:
@@ -151,12 +131,17 @@ def journey_channel_docs(
         lifecycles: The grain's lifecycles, registry order.
 
     Returns:
-        Surface column -> its channel documentation.
+        Surface column -> its channel documentation; each lifecycle option is
+        glossed with its registry description.
     """
+    registry = sidecar.lifecycles()
     return {
         "lifecycle": GrainChannelDoc(
             _CHANNEL_DESCRIPTIONS["lifecycle"],
-            journey_lifecycle_options(sidecar, lifecycles),
+            tuple(
+                EnumOption(value=name, description=registry[name].description)
+                for name in lifecycles
+            ),
         ),
         "state": GrainChannelDoc(
             _CHANNEL_DESCRIPTIONS["state"], journey_state_options(sidecar, lifecycles)

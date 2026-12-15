@@ -40,7 +40,7 @@ if TYPE_CHECKING:
     from fabulexa_forge.config.models import PredicateValue
     from fabulexa_forge.reader.sidecar import ColumnSpec, Sidecar, TableSpec
 
-from fabulexa_forge._sql import _sql_literal, render_predicate_condition
+from fabulexa_forge._sql import render_predicate_condition, sql_literal
 from fabulexa_forge.derivations.membership_events import JOIN_INDEX_COLUMN
 from fabulexa_forge.derivations.row_state_events import (
     ROW_ORDINAL_COLUMN,
@@ -486,7 +486,7 @@ def _least_copy_sql(fork_path: str, kind: str, columns: "Sequence[str]") -> str:
         A SELECT of (record_id, *columns). No ORDER BY.
     """
     table = f"{RECORDS_TABLE_PREFIX}{kind}"
-    where = f'WHERE "fork_path" = {_sql_literal(fork_path)}'
+    where = f'WHERE "fork_path" = {sql_literal(fork_path)}'
     if not columns:
         return f'SELECT DISTINCT "record_id" FROM "{table}" {where}'
     projected = ", ".join(f'"{col}"' for col in columns)
@@ -528,7 +528,7 @@ def _kind_condition(hop: ReferenceHop, alias: str) -> str | None:
     kind."""
     if hop.kind_column is None:
         return None
-    return f'"{alias}"."{hop.kind_column}" = {_sql_literal(hop.target_kind)}'
+    return f'"{alias}"."{hop.kind_column}" = {sql_literal(hop.target_kind)}'
 
 
 def build_reference_path_sql(

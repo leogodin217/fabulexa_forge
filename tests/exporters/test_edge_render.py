@@ -32,7 +32,7 @@ from _support.corrupt_runs import (
 from _support.notices import RecordingNoticeSink
 from _support.spanning import write_spanning_presentation_typed
 
-from fabulexa_forge._sql import _sql_literal
+from fabulexa_forge._sql import sql_literal
 from fabulexa_forge.derivations.translated_order import least_key_relation_sql
 from fabulexa_forge.errors import ExportError
 from fabulexa_forge.exporters.edge_render import (
@@ -58,7 +58,7 @@ def _value_sql(value: str | int | None) -> str:
     """A spine value as a SQL literal (NULL for None)."""
     if value is None:
         return "NULL"
-    return _sql_literal(value) if isinstance(value, str) else str(value)
+    return sql_literal(value) if isinstance(value, str) else str(value)
 
 
 def _spine_sql(spine: Sequence[_Spine]) -> str:

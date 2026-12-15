@@ -21,7 +21,7 @@ from typing import TYPE_CHECKING, Literal
 if TYPE_CHECKING:
     from fabulexa_forge.reader.sidecar import Sidecar
 
-from fabulexa_forge._sql import _sql_literal
+from fabulexa_forge._sql import sql_literal
 from fabulexa_forge.reader.records_columns import RECORDS_TABLE_PREFIX
 from fabulexa_forge.reader.relations import build_orphan_key_relation_sql
 
@@ -86,7 +86,7 @@ def physical_identity_relation_sql(
     return (
         f'SELECT DISTINCT "record_id", "{surface}"'
         f' FROM main."{RECORDS_TABLE_PREFIX}{kind}"'
-        f' WHERE "fork_path" = {_sql_literal(fork_path)}{bound}'
+        f' WHERE "fork_path" = {sql_literal(fork_path)}{bound}'
     )
 
 

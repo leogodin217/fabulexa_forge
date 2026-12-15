@@ -27,7 +27,7 @@ if TYPE_CHECKING:
     from fabulexa_forge.config.models import PredicateValue
     from fabulexa_forge.reader.sidecar import Sidecar
 
-from fabulexa_forge._sql import _sql_literal, render_predicate_condition
+from fabulexa_forge._sql import render_predicate_condition, sql_literal
 from fabulexa_forge.derivations.properties import (
     build_history_asof_join,
     build_tracked_carry_sql,
@@ -199,7 +199,7 @@ def build_state_selected_at_sql(
     states_sql = (
         f'SELECT "{_RECORDS_ALIAS}"."record_id", {", ".join(state_parts)}'
         f' FROM "{table_name}" AS "{_RECORDS_ALIAS}"{"".join(joins)}'
-        f' WHERE "{_RECORDS_ALIAS}"."fork_path" = {_sql_literal(fork_path)}'
+        f' WHERE "{_RECORDS_ALIAS}"."fork_path" = {sql_literal(fork_path)}'
         f"{created_bound}"
     )
     return (
@@ -228,13 +228,13 @@ def _interval_probes_sql(
         A SELECT of (record_id, row_ordinal, _t, _cell, _tie_rank); the tie
         rank is NULL (each probe reads its instant's as-of winner).
     """
-    prop_list = ", ".join(_sql_literal(prop) for prop in sorted(state_props))
+    prop_list = ", ".join(sql_literal(prop) for prop in sorted(state_props))
     no_rank = "CAST(NULL AS BIGINT)"
     history_bound = "" if reconcile_at is None else f' AND "sim_time" <= {reconcile_at}'
     instants = (
         'SELECT DISTINCT "record_id", "sim_time" FROM "history"'
-        f' WHERE "fork_path" = {_sql_literal(fork_path)}'
-        f' AND "kind" = {_sql_literal(kind)}'
+        f' WHERE "fork_path" = {sql_literal(fork_path)}'
+        f' AND "kind" = {sql_literal(kind)}'
         f' AND "property" IN ({prop_list}){history_bound}'
     )
     parts = [

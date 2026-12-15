@@ -331,8 +331,8 @@ class StateLifecycleUnknown(ExportError):
 
 class StateColumnAsWhereKey(ExportError):
     """A `where` key is `prop__state__<L>` (doc § 2, Claim 10), on any unit of
-    any mode. Message: "{location}: select lifecycle '{L}''s state with
-    `state: {{{L}: …}}`". Raised before the mode's creation-constant gate, so
+    any mode. Message: "{location}: select the state of lifecycle '{L}'
+    with `state: {{{L}: …}}`". Raised before the mode's creation-constant gate, so
     source and streaming name this error, not their not-constant error."""
 
 
@@ -522,7 +522,10 @@ class StreamWhereColumnUnresolved(ExportError):
     `"stream '{name}': where key '{key}' is not a records column of kind
     '{kind}' that row selection can read"`; for an element / member key the
     membership table lacks: `"stream '{name}': where key '{key}' is not a
-    column of membership table '{table}' that row selection can read"`."""
+    column of membership table '{table}' that row selection can read"`; for a
+    `state` entry whose state column an unmarked bundle lacks: `"stream
+    '{name}': state key '{lifecycle}' reads column '{column}', which is not a
+    records column of kind '{kind}'"`."""
 
 
 class StreamChangeScopeUnresolvable(ExportError):

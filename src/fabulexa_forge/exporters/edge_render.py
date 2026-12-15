@@ -34,7 +34,7 @@ if TYPE_CHECKING:
     from fabulexa_forge.reader.emit import Emit
     from fabulexa_forge.reader.sidecar import Sidecar
 
-from fabulexa_forge._sql import _sql_literal, is_varchar_type
+from fabulexa_forge._sql import is_varchar_type, sql_literal
 from fabulexa_forge.derivations.translated_order import build_translation_relations
 from fabulexa_forge.errors import ExportError
 from fabulexa_forge.exporters.election import (
@@ -124,7 +124,7 @@ def _row_kind_expr(target_kinds: tuple[str, ...], kind_expr: str | None) -> str 
     """
     if not target_kinds:
         return None
-    sole = _sql_literal(target_kinds[0]) if len(target_kinds) == 1 else None
+    sole = sql_literal(target_kinds[0]) if len(target_kinds) == 1 else None
     if kind_expr is None:
         return sole
     if sole is None:
@@ -336,7 +336,7 @@ def build_edge_render(
             kind,
             surfaces[kind],
             id_expr,
-            None if fixed_kind else f"{row_kind} = {_sql_literal(kind)}",
+            None if fixed_kind else f"{row_kind} = {sql_literal(kind)}",
             index_cell_expr,
             horizon_ns,
             column_type,
@@ -379,7 +379,7 @@ def _kind_case(
         `CASE <row_kind> WHEN '<K>' THEN <value> ... ELSE <otherwise> END`.
     """
     branches = " ".join(
-        f"WHEN {_sql_literal(kind)} THEN {value}"
+        f"WHEN {sql_literal(kind)} THEN {value}"
         for kind, value in zip(target_kinds, values, strict=True)
     )
     return f"CASE {row_kind} {branches} ELSE {otherwise} END"

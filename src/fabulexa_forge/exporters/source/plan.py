@@ -2843,10 +2843,11 @@ def _check_events_source_overlap(sources: tuple[SourceEventSourcePlan, ...]) -> 
 
     Raises:
         SourceEventSourceOverlap: Two sources share an item space that no
-            declared selection disjoins.
+            declared selection disjoins; the message names both by their
+            1-based declaration number.
     """
-    for index, a in enumerate(sources):
-        for b in sources[index + 1 :]:
+    for index, a in enumerate(sources, start=1):
+        for b_index, b in enumerate(sources[index:], start=index + 1):
             if not _events_share_item_space(a, b):
                 continue
             if a.where_matches_no_row or b.where_matches_no_row:
@@ -2854,7 +2855,8 @@ def _check_events_source_overlap(sources: tuple[SourceEventSourcePlan, ...]) -> 
             if _events_sources_disjoint(a, b):
                 continue
             raise SourceEventSourceOverlap(
-                f"events: sources overlap on population '{a.kind}'; selections"
+                f"events: sources #{index} and #{b_index} overlap on population"
+                f" '{a.kind}'; selections"
                 " do not establish disjointness: no common `where` column and"
                 " no common `state` lifecycle carries disjoint entries"
             )

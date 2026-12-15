@@ -119,6 +119,6 @@ phases:
     name: "nhs fact_pathway_state and the skill"
     demo: "docs/sprints/lifecycle-selection/demos/phase_6_nhs_pathway_state.py"
   7:
-    status: pending
+    status: complete
     name: "Cleanup"
     demo: "docs/sprints/lifecycle-selection/demos/phase_7_cleanup.py"

@@ -34,7 +34,7 @@ if TYPE_CHECKING:
     from fabulexa_forge.config.models import PredicateValue
     from fabulexa_forge.reader.sidecar import ColumnSpec, Sidecar
 
-from fabulexa_forge._sql import _sql_literal
+from fabulexa_forge._sql import sql_literal
 from fabulexa_forge.derivations.properties import (
     TIE_PROBE_RANK_COLUMN,
     _validate_selected_properties,
@@ -287,7 +287,7 @@ def _build_rows_cte(
         SQL for the _rows CTE body: carried_columns, then ROW_ORDINAL_COLUMN.
     """
     records_table = f"records__{kind}"
-    fp_lit = _sql_literal(fork_path)
+    fp_lit = sql_literal(fork_path)
     carried = ", ".join(f'"{col}"' for col in carried_columns)
     repeated = (
         f'SELECT "record_id" FROM "{records_table}"'
@@ -1080,7 +1080,7 @@ def build_record_id_repeat_sql(fork_path: str, kind: str) -> str:
     """
     return (
         f'SELECT count(*) - count(DISTINCT "record_id") FROM "records__{kind}"'
-        f' WHERE "fork_path" = {_sql_literal(fork_path)}'
+        f' WHERE "fork_path" = {sql_literal(fork_path)}'
     )
 
 

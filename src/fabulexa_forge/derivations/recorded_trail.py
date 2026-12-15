@@ -20,7 +20,7 @@ Layer-direction invariant: imports only fabulexa_forge._sql and stdlib.
 
 from __future__ import annotations
 
-from fabulexa_forge._sql import _sql_literal
+from fabulexa_forge._sql import sql_literal
 
 RECORDED_TRAIL_COLUMNS: tuple[str, ...] = ("record_id", "recorded_trail")
 
@@ -44,8 +44,8 @@ def _build_recorded_trail_sql(
     Returns:
         A SELECT of RECORDED_TRAIL_COLUMNS, one row per record_id.
     """
-    fp_lit = _sql_literal(fork_path)
-    kind_lit = _sql_literal(kind)
+    fp_lit = sql_literal(fork_path)
+    kind_lit = sql_literal(kind)
     if at_sim_time is None:
         records_bound = history_bound = ""
         deactivated = '"_rec"."deactivated_at"'

@@ -646,12 +646,12 @@ def test_dictionary_declares_lifecycle_and_state_values(journey_export: Path) ->
 
 
 # ---------------------------------------------------------------------------
-# Key stability and delivery (Claim 33)
+# Key stability and delivery class
 # ---------------------------------------------------------------------------
 
 
 def test_key_over_every_invariant_column_passes(journey_dir: Path) -> None:
-    """Claim 33: a `key` over `fork_path`, `record_id`, `lifecycle`, `state`,
+    """Key stability: a `key` over `fork_path`, `record_id`, `lifecycle`, `state`,
     `run` and `sim_time` passes KeyColumnsStable and the export renders."""
     columns = [
         {"name": "branch", "from": "fork_path"},
@@ -666,7 +666,7 @@ def test_key_over_every_invariant_column_passes(journey_dir: Path) -> None:
 
 
 def test_key_over_lead_sim_time_refused(journey_dir: Path) -> None:
-    """Claim 33: a `key` naming the `lead_sim_time` projection is refused
+    """Key stability: a `key` naming the `lead_sim_time` projection is refused
     by KeyColumnsStable: the interval end moves with the horizon."""
     table = _journey_table(key=[*_NATURAL_KEY, "left_sim_time"])
 

@@ -298,7 +298,7 @@ def refuse_state_column_where_key(
     for lifecycle in _kind_lifecycles(sidecar, kind):
         if key == lifecycle_state_column(lifecycle):
             raise StateColumnAsWhereKey(
-                f"{location}: select lifecycle '{lifecycle}''s state with"
+                f"{location}: select the state of lifecycle '{lifecycle}' with"
                 f" `state: {{{lifecycle}: …}}`"
             )
 

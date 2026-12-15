@@ -21,6 +21,13 @@ Base mode (claim 78):
 - under `keys: {customer: record_index}` the any-kind `prop__subject` is
   skipped (a declared target elects a non-`record_id` surface); with no
   election it is traced against its records column and passes
+
+Journey grain:
+- a `journey` fact over `order`'s `fulfilment` traces `lifecycle`, `state`,
+  `run` and `sim_time` to the lifecycle's tracked properties and `record_id`
+  to its records column, and passes
+- one cell of each set to a value outside its domain (`lifecycle` to a
+  lifecycle the table does not list) -> exit 1, sampled
 """
 
 from __future__ import annotations
@@ -94,6 +101,33 @@ keys: {customer: record_index}
 
 #: A kind name no `engine__decision.subject` (records or history) ever named.
 _FABRICATED_KIND = "warehouse"
+
+_JOURNEY_CONFIG = """
+mode: dimensional
+dimensional:
+  tables:
+    - name: fact_order_journey
+      role: fact
+      source: {grain: journey, kind: order, lifecycles: [fulfilment]}
+      key: [order_id, lifecycle, run, entered_sim_time]
+      columns:
+        - {name: order_id, from: record_id}
+        - {name: lifecycle, from: lifecycle}
+        - {name: run, from: run}
+        - {name: state, from: state}
+        - {name: entered_sim_time, from: sim_time}
+        - {name: left_sim_time, from: lead_sim_time}
+"""
+
+#: (column, source table, a value outside its domain) of each traced journey
+#: column; `loyalty` is a lifecycle, but not one the table lists.
+_JOURNEY_TRACES = (
+    ("order_id", "records__order", "o99"),
+    ("lifecycle", "history", "loyalty"),
+    ("run", "history", 7),
+    ("state", "history", "returned"),
+    ("entered_sim_time", "history", 999),
+)
 
 
 @pytest.fixture
@@ -274,3 +308,45 @@ def test_base_any_kind_value_traced_without_election(tmp_path: Path) -> None:
         "prop__subject",
     )
     assert entry["fail"] is False
+
+
+def _journey_export(root: Path) -> tuple[Path, Path, Path]:
+    """(config, dataset, bundle run.duckdb) of `_JOURNEY_CONFIG`'s export."""
+    bundle = write_spanning_bundle(root / "bundle")
+    config, dataset = export_to_duckdb(bundle, _JOURNEY_CONFIG, root)
+    return config, dataset, bundle / "run.duckdb"
+
+
+def test_journey_columns_trace_to_lifecycle_properties(tmp_path: Path) -> None:
+    """Each journey column traces to its lifecycle-property domain and passes."""
+    config, dataset, run_duckdb = _journey_export(tmp_path)
+    assert _distinct(dataset, "fact_order_journey", "lifecycle") == {"fulfilment"}
+
+    code, report = run_gate("trace_domain.py", config, dataset, run_duckdb)
+
+    assert code == 0, report["failures"]
+    assert _traced_columns(report) == {
+        ("fact_order_journey", column) for column, _, _ in _JOURNEY_TRACES
+    }
+    for column, source_table, _ in _JOURNEY_TRACES:
+        entry = _result(report, "fact_order_journey", column)
+        assert entry["source_table"] == source_table
+        assert entry["fail"] is False
+
+
+@pytest.mark.parametrize(
+    ("column", "fabricated"), [(c, v) for c, _, v in _JOURNEY_TRACES]
+)
+def test_journey_fabricated_cell_fails(
+    tmp_path: Path, column: str, fabricated: object
+) -> None:
+    """One journey cell outside its column's domain exits 1, sampled."""
+    config, dataset, run_duckdb = _journey_export(tmp_path)
+    set_one_cell(dataset, "fact_order_journey", column, fabricated)
+
+    code, report = run_gate("trace_domain.py", config, dataset, run_duckdb)
+
+    assert code == 1
+    entry = _result(report, "fact_order_journey", column)
+    assert entry["fail"] is True
+    assert entry["fabricated_sample"] == [str(fabricated)]

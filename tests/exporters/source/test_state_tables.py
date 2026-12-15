@@ -23,7 +23,7 @@ from _support.source_export import (
     compile_source_window,
     export_source_tables,
 )
-from derivations.test_state_selected_at import WARD_IDS, WARD_KIND, write_ward_emit
+from _support.ward_world import WARD_IDS, WARD_KIND, write_ward_emit
 
 from exporters._corrupted_bundles import unmarked_copy, write_drifted_bundle
 from fabulexa_forge.anchor import resolve_effective_anchor
@@ -282,8 +282,8 @@ def test_state_column_as_where_key_refused(
         _plan_rows(ward_emit, config, RecordingNoticeSink())
 
     assert str(excinfo.value) == (
-        "source.tables[t].where.prop__state__visit: select lifecycle 'visit''s"
-        " state with `state: {visit: …}`"
+        "source.tables[t].where.prop__state__visit: select the state of lifecycle"
+        " 'visit' with `state: {visit: …}`"
     )
 
 

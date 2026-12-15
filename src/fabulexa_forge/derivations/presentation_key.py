@@ -26,7 +26,7 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from fabulexa_forge.reader.sidecar import Sidecar
 
-from fabulexa_forge._sql import _sql_literal
+from fabulexa_forge._sql import sql_literal
 from fabulexa_forge.errors import ExportError
 
 #: The canonical column list of the presentation-key relation, in emission order.
@@ -101,7 +101,7 @@ def build_presentation_key_at_sql(
     table_name = f"records__{kind}"
     _require_presentation_id_column(sidecar, table_name, kind)
 
-    fp_lit = _sql_literal(fork_path)
+    fp_lit = sql_literal(fork_path)
 
     return (
         'SELECT DISTINCT "record_id", "presentation_id"'
@@ -143,7 +143,7 @@ def build_presentation_key_at_end_sql(
     table_name = f"records__{kind}"
     _require_presentation_id_column(sidecar, table_name, kind)
 
-    fp_lit = _sql_literal(fork_path)
+    fp_lit = sql_literal(fork_path)
 
     return (
         'SELECT DISTINCT "record_id", "presentation_id"'

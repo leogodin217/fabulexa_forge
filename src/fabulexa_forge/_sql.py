@@ -35,7 +35,7 @@ def quote_identifier(name: str) -> str:
     return '"' + name.replace('"', '""') + '"'
 
 
-def _sql_literal(value: str) -> str:
+def sql_literal(value: str) -> str:
     """Render a Python string as a single-quoted SQL literal (escaped).
 
     Args:
@@ -576,11 +576,11 @@ def date_parse_expr(
     denoted_type = date_parse_denoted_type(date_format)
     column_label = qualified_source.rsplit(".", 1)[-1].strip('"')
     strptime_format = date_format.replace("%g", "%f")
-    format_literal = _sql_literal(strptime_format)
-    message_prefix = _sql_literal(
+    format_literal = sql_literal(strptime_format)
+    message_prefix = sql_literal(
         f"date_parse on '{table_label}.{column_label}': value '"
     )
-    message_suffix = _sql_literal(f"' does not match format '{date_format}'")
+    message_suffix = sql_literal(f"' does not match format '{date_format}'")
     error_expr = (
         f"error({message_prefix}"
         f" || CAST({qualified_source} AS VARCHAR) || {message_suffix})"
@@ -714,7 +714,7 @@ def _pinned_timestamptz_offset_sql(instant_expr: str, zone: str) -> str:
     Returns:
         A parenthesized VARCHAR SQL expression.
     """
-    zone_literal = _sql_literal(zone)
+    zone_literal = sql_literal(zone)
     seconds_expr = (
         f"date_diff('second', timezone('UTC', {instant_expr}),"
         f" timezone({zone_literal}, {instant_expr}))"
@@ -738,7 +738,7 @@ def _pinned_timestamptz_text_sql(instant_expr: str, zone: str) -> str:
     Returns:
         A parenthesized VARCHAR SQL expression.
     """
-    zone_literal = _sql_literal(zone)
+    zone_literal = sql_literal(zone)
     wall_clock = (
         f"strftime(timezone({zone_literal}, {instant_expr}), '%Y-%m-%d %H:%M:%S.%f')"
     )
@@ -810,8 +810,8 @@ def render_decimal_expr(
         offending value.
     """
     decimal_type = f"DECIMAL({precision},{scale})"
-    message_prefix = _sql_literal(f"column '{column_label}' on '{table_label}': value ")
-    message_suffix = _sql_literal(f" does not fit {decimal_type}")
+    message_prefix = sql_literal(f"column '{column_label}' on '{table_label}': value ")
+    message_suffix = sql_literal(f" does not fit {decimal_type}")
     error_expr = (
         f"error({message_prefix} || CAST({source_expr} AS VARCHAR) || {message_suffix})"
     )
@@ -848,9 +848,9 @@ def render_json_precision_expr(
         declared leaves rounded in place, all other bytes preserved; NULL
         in, NULL out.
     """
-    leaves_literal = _sql_literal(json.dumps(dict(leaves)))
-    column_literal = _sql_literal(column_label)
-    table_literal = _sql_literal(table_label)
+    leaves_literal = sql_literal(json.dumps(dict(leaves)))
+    column_literal = sql_literal(column_label)
+    table_literal = sql_literal(table_label)
     return (
         f"forge_json_precision({source_expr}, {leaves_literal},"
         f" {column_literal}, {table_literal})"

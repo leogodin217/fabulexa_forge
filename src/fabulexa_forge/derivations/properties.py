@@ -26,7 +26,7 @@ if TYPE_CHECKING:
 
     from fabulexa_forge.reader.sidecar import ColumnSpec, Sidecar
 
-from fabulexa_forge._sql import _sql_literal, is_recognized_sql_type
+from fabulexa_forge._sql import is_recognized_sql_type, sql_literal
 from fabulexa_forge.errors import ExportError
 from fabulexa_forge.reader.records_columns import PROP_PREFIX, REF_KIND_PREFIX
 
@@ -175,9 +175,9 @@ def build_history_asof_join(
         space, bound to alias) and the VARCHAR value expression to select
         for this property's as-of value.
     """
-    fp_lit = _sql_literal(fork_path)
-    kind_lit = _sql_literal(kind)
-    prop_lit = _sql_literal(prop)
+    fp_lit = sql_literal(fork_path)
+    kind_lit = sql_literal(kind)
+    prop_lit = sql_literal(prop)
     if bound_ns is None:
         bound_predicate = ""
     else:
@@ -261,7 +261,7 @@ def build_tracked_carry_sql(
     history_cols = ", ".join(
         history_sources.get(col, f'NULL AS "{col}"') for col in probe_columns
     )
-    prop_list = ", ".join(_sql_literal(p) for p in sorted(tracked_props))
+    prop_list = ", ".join(sql_literal(p) for p in sorted(tracked_props))
     history_tie_rank = (
         'row_number() OVER (PARTITION BY "record_id", "property", "sim_time"'
         ' ORDER BY CAST("value" AS VARCHAR) DESC NULLS FIRST)'
@@ -273,12 +273,12 @@ def build_tracked_carry_sql(
         f" UNION ALL SELECT {history_cols}, {history_tie_rank}, FALSE,"
         f' "property", CAST("value" AS VARCHAR)'
         f' FROM "history"'
-        f' WHERE "fork_path" = {_sql_literal(fork_path)}'
-        f' AND "kind" = {_sql_literal(kind)}'
+        f' WHERE "fork_path" = {sql_literal(fork_path)}'
+        f' AND "kind" = {sql_literal(kind)}'
         f' AND "property" IN ({prop_list})'
     )
     carried = ", ".join(
-        f'LAST_VALUE(CASE WHEN "property" = {_sql_literal(prop)}'
+        f'LAST_VALUE(CASE WHEN "property" = {sql_literal(prop)}'
         f' THEN ["value"] END IGNORE NULLS) OVER "_w"[1] AS "_v{index}"'
         for index, prop in enumerate(tracked_props)
     )
@@ -312,13 +312,13 @@ def build_tie_counts_sql(
     Returns:
         A SELECT of record_id, sim_time, tie_count (BIGINT). No ORDER BY.
     """
-    prop_list = ", ".join(_sql_literal(p) for p in sorted(tracked_props))
+    prop_list = ", ".join(sql_literal(p) for p in sorted(tracked_props))
     return (
         'SELECT "record_id", "sim_time", max("_rows") AS "tie_count"'
         ' FROM (SELECT "record_id", "sim_time", count(*) AS "_rows"'
         ' FROM "history"'
-        f' WHERE "fork_path" = {_sql_literal(fork_path)}'
-        f' AND "kind" = {_sql_literal(kind)}'
+        f' WHERE "fork_path" = {sql_literal(fork_path)}'
+        f' AND "kind" = {sql_literal(kind)}'
         f' AND "property" IN ({prop_list})'
         ' GROUP BY "record_id", "property", "sim_time")'
         ' GROUP BY "record_id", "sim_time"'

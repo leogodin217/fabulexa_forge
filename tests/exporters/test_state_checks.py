@@ -293,8 +293,8 @@ def _export_one_unit(
         pytest.param(
             {"where": {"prop__state__fulfilment": "placed"}},
             StateColumnAsWhereKey,
-            ".where.prop__state__fulfilment: select lifecycle 'fulfilment''s"
-            " state with `state: {fulfilment: …}`",
+            ".where.prop__state__fulfilment: select the state of lifecycle"
+            " 'fulfilment' with `state: {fulfilment: …}`",
             id="state-column-where-key",
         ),
     ],

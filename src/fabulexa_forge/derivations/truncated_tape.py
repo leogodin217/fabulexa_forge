@@ -36,7 +36,7 @@ if TYPE_CHECKING:
 
     from fabulexa_forge.reader.sidecar import ColumnSpec, TableSpec
 
-from fabulexa_forge._sql import _sql_literal
+from fabulexa_forge._sql import sql_literal
 from fabulexa_forge.derivations.guard import branch_slice_at
 from fabulexa_forge.derivations.properties import (
     build_history_asof_join,
@@ -91,7 +91,7 @@ def build_truncated_history_sql(
         Nothing — history is a fixed table; there is no resolvability to
         check.
     """
-    fp_lit = _sql_literal(fork_path)
+    fp_lit = sql_literal(fork_path)
     return (
         'SELECT * FROM main."history"'
         f' WHERE "fork_path" = {fp_lit} AND "sim_time" <= {at_sim_time}'
@@ -135,7 +135,7 @@ def build_truncated_membership_sql(
     table = sidecar.membership_table(owner_kind, property_name)
     table_name = table.name
     cols = table.columns
-    fp_lit = _sql_literal(fork_path)
+    fp_lit = sql_literal(fork_path)
 
     select_parts = [
         (
@@ -237,7 +237,7 @@ def _build_ref_index_joins(
     # key, which joins nothing — the same rows match.
     join_key = value_expr
     if kind_expr is not None:
-        kind_match = f"{kind_expr} = {_sql_literal(target_kind)}"
+        kind_match = f"{kind_expr} = {sql_literal(target_kind)}"
         join_key = f"CASE WHEN {kind_match} THEN {value_expr} END"
     join_sqls: list[str] = []
     indexes: list[str] = []
@@ -407,7 +407,7 @@ def build_truncated_records_sql(
     """
     table_name = f"records__{kind}"
     cols = sidecar.columns(table_name)  # raises TableNotFoundError if absent
-    fp_lit = _sql_literal(fork_path)
+    fp_lit = sql_literal(fork_path)
     identity = at_sim_time >= branch_slice_at(sidecar, fork_path)
 
     select_parts: list[str] = []

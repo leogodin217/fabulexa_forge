@@ -40,10 +40,10 @@ from typing import TYPE_CHECKING, Iterator, Literal, Sequence, cast
 
 from fabulexa_forge._sql import (
     INSTANT_DENOTED_TYPE,
-    _sql_literal,
     pinned_temporal_text_sql,
     render_decimal_expr,
     render_json_precision_expr,
+    sql_literal,
 )
 from fabulexa_forge.anchor import anchor_temporal_expr, render_ts
 from fabulexa_forge.config.models import (
@@ -1127,7 +1127,7 @@ def _records_cells_sql(
     )
     return (
         f'SELECT "record_id", {cells} FROM "{RECORDS_TABLE_PREFIX}{kind}"'
-        f' WHERE "fork_path" = {_sql_literal(fork_path)}'
+        f' WHERE "fork_path" = {sql_literal(fork_path)}'
     )
 
 

@@ -11,7 +11,7 @@ rule must not change) build a source plan over the predicate fixture emit
 
 Two records sources of one kind are also disjoint through a common `state`
 lifecycle whose two entries are disjoint by the same rule (Claim 20), over
-the ward world (`derivations.test_state_selected_at.write_ward_emit`:
+the ward world (`_support.ward_world.write_ward_emit`:
 `patient` runs `visit`, arrived / treated / discharged).
 """
 
@@ -22,7 +22,7 @@ from typing import TYPE_CHECKING
 import pytest
 from _support.notices import discard_notice_sink
 from _support.predicate_emit import PATIENT, write_predicate_emit
-from derivations.test_state_selected_at import WARD_KIND, write_ward_emit
+from _support.ward_world import WARD_KIND, write_ward_emit
 
 from fabulexa_forge.anchor import resolve_effective_anchor
 from fabulexa_forge.config.models import ExportConfig
@@ -58,19 +58,18 @@ def plan_events(emit_dir: Path, column: str, a: object, b: object) -> None:
     )
 
 
-def plan_sources(emit_dir: Path, a: object, b: object) -> None:
-    """Build the source plan of one event log over the two sources `a` and
-    `b`, as an author writes them.
+def plan_sources(emit_dir: Path, *sources: object) -> None:
+    """Build the source plan of one event log over `sources`, as an author
+    writes them.
 
     Args:
         emit_dir: The fixture emit.
-        a: The first source's declaration.
-        b: The second source's declaration.
+        sources: The sources' declarations, in declaration order.
     """
     config = ExportConfig.model_validate(
         {
             "mode": "source",
-            "source": {"events": {"name": "log", "sources": [a, b]}},
+            "source": {"events": {"name": "log", "sources": list(sources)}},
         }
     )
     with open_emit(emit_dir) as emit:
@@ -227,7 +226,7 @@ def test_state_entries_decide_the_gate(
 ) -> None:
     """Two records sources of one kind pass when a common `where` column or
     a common `state` lifecycle carries disjoint entries, and are refused,
-    naming both readings, otherwise — in either order."""
+    naming both sources and both readings, otherwise — in either order."""
     for first, second in ((a, b), (b, a)):
         sources = (_ward_source("a", **first), _ward_source("b", **second))
         if disjoint:
@@ -236,7 +235,21 @@ def test_state_entries_decide_the_gate(
             with pytest.raises(SourceEventSourceOverlap) as excinfo:
                 plan_sources(ward_emit, *sources)
             assert str(excinfo.value) == (
-                f"events: sources overlap on population '{WARD_KIND}'; selections"
+                "events: sources #1 and #2 overlap on population"
+                f" '{WARD_KIND}'; selections"
                 " do not establish disjointness: no common `where` column and no"
                 " common `state` lifecycle carries disjoint entries"
             )
+
+
+def test_overlap_refusal_names_the_overlapping_pair(ward_emit: Path) -> None:
+    """Of three sources where only #1 and #3 overlap, the refusal names
+    those two by declaration number."""
+    sources = (
+        _ward_source("a", state={"visit": ["arrived"]}),
+        _ward_source("b", state={"visit": ["treated"]}),
+        _ward_source("c", state={"visit": ["arrived", "discharged"]}),
+    )
+
+    with pytest.raises(SourceEventSourceOverlap, match=r"^events: sources #1 and #3 "):
+        plan_sources(ward_emit, *sources)

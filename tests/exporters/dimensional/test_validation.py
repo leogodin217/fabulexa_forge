@@ -958,8 +958,8 @@ def test_state_column_where_key_refused(spanning_dir: Path) -> None:
         with pytest.raises(StateColumnAsWhereKey) as exc_info:
             check_source_selection(tbl, emit.sidecar)
     assert str(exc_info.value) == (
-        "dimensional.tables[t].source.where.prop__state__loyalty: select"
-        " lifecycle 'loyalty''s state with `state: {loyalty: …}`"
+        "dimensional.tables[t].source.where.prop__state__loyalty: select the"
+        " state of lifecycle 'loyalty' with `state: {loyalty: …}`"
     )
 
 

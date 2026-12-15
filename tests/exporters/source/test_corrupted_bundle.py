@@ -285,8 +285,8 @@ def _expected_error(template: str, kind: str, column: str) -> tuple[str, str]:
         lifecycle = column.removeprefix(_STATE_COLUMN_PREFIX)
         return (
             "StateColumnAsWhereKey",
-            f"source.tables[{kind}_state].where.{column}: select lifecycle"
-            f" '{lifecycle}''s state with `state: {{{lifecycle}: …}}`",
+            f"source.tables[{kind}_state].where.{column}: select the state of"
+            f" lifecycle '{lifecycle}' with `state: {{{lifecycle}: …}}`",
         )
     error_class, message = _TODAYS_ERRORS[template]
     return error_class, _fill(message, kind, column)

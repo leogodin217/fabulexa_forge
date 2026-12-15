@@ -21,9 +21,9 @@ if TYPE_CHECKING:
     from fabulexa_forge.reader.sidecar import ColumnSpec, OrphanKey, Sidecar
 
 from fabulexa_forge._sql import (
-    _sql_literal,
     quote_identifier,
     render_predicate_condition,
+    sql_literal,
 )
 from fabulexa_forge.reader.errors import ColumnNotFoundError
 from fabulexa_forge.reader.records_columns import (
@@ -80,7 +80,7 @@ def build_records_relation_sql(
 
     col_list = ", ".join(f'"{c.name}"' for c in cols)
     conditions = [
-        f'"fork_path" = {_sql_literal(fork_path)}',
+        f'"fork_path" = {sql_literal(fork_path)}',
         *predicate_conditions(table_name, cols, records_filter),
     ]
     where = " AND ".join(conditions)
@@ -159,9 +159,9 @@ def build_history_relation_sql(
     col_list = ", ".join(quote_identifier(c) for c in _HISTORY_FIXED_COLS)
 
     conditions: list[str] = [
-        f'"fork_path" = {_sql_literal(fork_path)}',
-        f'"kind" = {_sql_literal(kind)}',
-        f'"property" = {_sql_literal(property_name)}',
+        f'"fork_path" = {sql_literal(fork_path)}',
+        f'"kind" = {sql_literal(kind)}',
+        f'"property" = {sql_literal(property_name)}',
     ]
     if value_filter is not None:
         conditions.append(
@@ -215,7 +215,7 @@ def build_membership_relation_sql(
 
     col_list = ", ".join(f'"{c.name}"' for c in cols)
     conditions = [
-        f'"fork_path" = {_sql_literal(fork_path)}',
+        f'"fork_path" = {sql_literal(fork_path)}',
         *predicate_conditions(table_name, cols, where_predicate),
     ]
     where = " AND ".join(conditions)
@@ -258,12 +258,12 @@ def build_orphan_key_relation_sql(
     )
     if surface == "record_index":
         rows = [
-            f"({_sql_literal(key.record_id)}, CAST({key.record_index} AS BIGINT))"
+            f"({sql_literal(key.record_id)}, CAST({key.record_index} AS BIGINT))"
             for key in keys
         ]
     else:
         rows = [
-            f"({_sql_literal(key.record_id)}, {literal})"
+            f"({sql_literal(key.record_id)}, {literal})"
             for key, literal in _presentation_key_literals(sidecar, kind, keys)
         ]
     if not rows:
@@ -303,7 +303,7 @@ def _presentation_key_literals(
             cast_to_declared_type(
                 str(key.presentation_id)
                 if isinstance(key.presentation_id, int)
-                else _sql_literal(str(key.presentation_id)),
+                else sql_literal(str(key.presentation_id)),
                 sql_type,
                 try_cast=False,
             ),

@@ -20,7 +20,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 from _support.source_export import compile_source_window, export_source_tables
-from derivations.test_state_selected_at import WARD_IDS, WARD_KIND, write_ward_emit
+from _support.ward_world import WARD_IDS, WARD_KIND, write_ward_emit
 from pydantic import ValidationError
 
 from exporters._corrupted_bundles import write_drifted_bundle

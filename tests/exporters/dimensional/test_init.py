@@ -22,7 +22,12 @@ from typing import TYPE_CHECKING, Literal
 import duckdb
 import pytest
 import yaml
-from _support.emit_rows import member_columns, role_elements
+from _support.emit_rows import (
+    history_row,
+    member_columns,
+    role_elements,
+    structural_row,
+)
 from _support.notices import RecordingNoticeSink, discard_notice_sink
 from _support.sidecar_builder import (
     Defect,
@@ -45,6 +50,7 @@ from fabulexa_forge.reader.errors import RegistryValueError
 from fabulexa_forge.reader.records_columns import RECORDS_TABLE_PREFIX
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping, Sequence
     from pathlib import Path
 
     from fabulexa_forge.notices import NoticeSink
@@ -89,8 +95,13 @@ def _ticket_lifecycle(name: str) -> LifecycleDecl:
     )
 
 
-def write_local_emit(dest: Path, defect: Defect | None = None) -> None:
-    """The local emit (see the module docstring), with no rows."""
+def write_local_emit(
+    dest: Path,
+    defect: Defect | None = None,
+    rows: Mapping[str, Sequence[Mapping[str, object]]] | None = None,
+) -> None:
+    """The local emit (see the module docstring), holding `rows` (none when
+    None)."""
     listed = (OriginDecl("listed", "listed"),)
     write_emit(
         dest,
@@ -128,7 +139,7 @@ def write_local_emit(dest: Path, defect: Defect | None = None) -> None:
                 },
             ),
         ),
-        rows={},
+        rows={} if rows is None else rows,
         defect=defect,
     )
 
@@ -1080,18 +1091,56 @@ def test_unedited_proposal_exports_gate_clean(
     assert repeated == dict.fromkeys(repeated, 0)
 
 
+def _ticket_row(
+    record_id: str, triage: tuple[str, int], billing: tuple[str, int]
+) -> dict[str, object]:
+    """A local-emit ticket's records row at the tape's end, created at 0;
+    `triage` and `billing` are each lifecycle's (state, entered) on run 1."""
+    row = structural_row(record_id, 0, 0, max(triage[1], billing[1]), "listed", None)
+    for lifecycle, (state, entered) in (("triage", triage), ("billing", billing)):
+        row[f"prop__state__{lifecycle}"] = state
+        row[f"prop__run__{lifecycle}"] = 1
+        row[f"prop__entered__{lifecycle}"] = entered
+    return row
+
+
+_TICKET_ROWS = {
+    "records__ticket": [_ticket_row("t1", ("closed", 10), ("open", 0))],
+    "history": [
+        history_row("ticket", "t1", prop, sim_time, value)
+        for prop, sim_time, value in (
+            ("state__triage", 0, "open"),
+            ("run__triage", 0, "1"),
+            ("state__billing", 0, "open"),
+            ("run__billing", 0, "1"),
+            ("state__triage", 10, "closed"),
+        )
+    ],
+}
+"""Ticket t1: triage open at 0 and closed at 10; billing open from 0."""
+
+
 def test_unedited_two_lifecycle_proposal_exports(tmp_path: Path) -> None:
     """Claim 25: the local emit's proposal, whose `fact_ticket_journey` spans
-    `ticket`'s two lifecycles, exports unedited: the journey fact is
-    written."""
+    `ticket`'s two lifecycles, exports unedited: one row per (lifecycle,
+    state, run) interval of either lifecycle — t1's triage open and closed,
+    its billing open."""
     emit_dir = tmp_path / "emit"
     emit_dir.mkdir()
-    write_local_emit(emit_dir)
+    write_local_emit(emit_dir, rows=_TICKET_ROWS)
 
     out = export_proposal(emit_dir, propose(emit_dir), tmp_path)
 
     with duckdb.connect(str(out), read_only=True) as conn:
-        assert _row_count(conn, "fact_ticket_journey") == 0
+        rows = conn.execute(
+            'SELECT "ticket_id", "lifecycle", "run", "state", "entered_sim_time"'
+            ' FROM "fact_ticket_journey"'
+        ).fetchall()
+    assert sorted(rows) == [
+        ("t1", "billing", 1, "open", 0),
+        ("t1", "triage", 1, "closed", 10),
+        ("t1", "triage", 1, "open", 0),
+    ]
 
 
 def _records_table_of(tables: list[dict[str, object]], kind: str) -> str:

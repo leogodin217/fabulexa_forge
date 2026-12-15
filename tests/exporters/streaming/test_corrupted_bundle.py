@@ -339,8 +339,8 @@ def _expected_error(template: str, kind: str, bare: str) -> tuple[str, str]:
         lifecycle = bare.removeprefix(_STATE_PROPERTY_PREFIX)
         return (
             "StateColumnAsWhereKey",
-            f"streams[{_STREAM}].where.prop__{bare}: select lifecycle"
-            f" '{lifecycle}''s state with `state: {{{lifecycle}: …}}`",
+            f"streams[{_STREAM}].where.prop__{bare}: select the state of"
+            f" lifecycle '{lifecycle}' with `state: {{{lifecycle}: …}}`",
         )
     error_class, message = _TODAYS_ERRORS[template]
     return error_class, message.format(stream=_STREAM, kind=kind, bare=bare)

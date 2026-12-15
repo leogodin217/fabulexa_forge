@@ -20,21 +20,21 @@ from typing import TYPE_CHECKING
 
 import pytest
 import yaml
-from _support.corrupt_runs import collide_history, hand_edited, run_corrupt
+from _support.evidence_world import (
+    BED,
+    SLICE_AT,
+    SPLIT_SOURCE,
+    SPLIT_STREAMS,
+    SPLITS,
+    build_split_bundles,
+    emit_anchor,
+    every_horizon,
+)
 from _support.notices import RecordingNoticeSink, discard_notice_sink
 from _support.spanning import write_spanning
 from _support.state_split_compare import (
-    event_horizons,
     materialize_topic,
     state_split_mismatches,
-)
-from derivations.test_state_selection_fold import (
-    BED,
-    KIND,
-    SLICE_AT,
-    STATE,
-    STATE_COLUMN,
-    write_evidence_emit,
 )
 from pydantic import ValidationError
 
@@ -43,7 +43,6 @@ from exporters._corrupted_bundles import (
     unmarked_copy,
     write_drifted_bundle,
 )
-from fabulexa_forge.anchor import EffectiveAnchor, resolve_effective_anchor
 from fabulexa_forge.config.models import ExportConfig, StreamConfig
 from fabulexa_forge.errors import StreamWhereColumnUnresolved
 from fabulexa_forge.exporters.streaming.driver import stream_export
@@ -53,7 +52,7 @@ from fabulexa_forge.notices import (
     MATCHES_NO_ROW,
     column_absent_notice,
 )
-from fabulexa_forge.reader.emit import Emit, open_emit
+from fabulexa_forge.reader.emit import open_emit
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -61,90 +60,15 @@ if TYPE_CHECKING:
     from fabulexa_forge.exporters.streaming.types import StreamEvent
     from fabulexa_forge.notices import Notice
 
-SPLIT_STREAMS = """
-content: state-changes
-streams:
-  - name: waiting
-    kind: patient
-    properties: [bed]
-    state: {ed: [waiting]}
-  - name: elsewhere
-    kind: patient
-    properties: [bed]
-    state: {ed: {not_in: [waiting]}}
-"""
-"""Two topics splitting `patient` by `ed`: waiting, and every other state or
-none."""
-
-SPLIT_SOURCE = """
-mode: source
-source:
-  tables:
-    - {name: waiting_rows, kind: patient, state: {ed: [waiting]}}
-    - {name: elsewhere_rows, kind: patient, state: {ed: {not_in: [waiting]}}}
-"""
-"""The same two splits as source state tables (no `keys`: `id` is
-`record_id`)."""
-
-SPLITS = {"waiting": "waiting_rows", "elsewhere": "elsewhere_rows"}
-"""Topic -> the source state table of the same split."""
-
-_TAPE_END_EDITS = tuple(
-    f'UPDATE "records__{KIND}" SET "{column}" = \'{value}\''
-    f" WHERE \"record_id\" = '{record_id}'"
-    for record_id, column, value in (
-        ("e3", STATE_COLUMN, "waiting"),
-        ("e4", STATE_COLUMN, "treating"),
-        ("e5", STATE_COLUMN, "left"),
-        ("e2", f"prop__{BED}", "b9"),
-    )
-)
-"""Cells disagreeing with `history` at the tape's end: e3 enters waiting by
-its `r`, e4 leaves it, e5 (never started) and e2 (a bed edit) stay in
-`elsewhere`."""
 
 Moves = list[tuple[str, int, str, object]]
 """Per event: (record_id, event_sim_time, op, the after-image's `bed`)."""
-
-
-def build_split_bundles(root: Path) -> dict[str, Path]:
-    """Write the clean Evidence world and its corrupted bundle (a tie and an
-    `r`) under `root`, an existing empty directory.
-
-    Returns:
-        `clean` and `corrupted` -> the bundle directory.
-    """
-    clean = root / "clean"
-    clean.mkdir()
-    write_evidence_emit(clean)
-    tie = run_corrupt(
-        clean, [collide_history(KIND, "e2", STATE, "treating")], root / "tie", 1
-    )
-    return {
-        "clean": clean,
-        "corrupted": hand_edited(tie, root / "corrupted", _TAPE_END_EDITS),
-    }
 
 
 @pytest.fixture(scope="module")
 def bundles(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Path]:
     """`build_split_bundles`, written once for the module."""
     return build_split_bundles(tmp_path_factory.mktemp("state_split_streams"))
-
-
-def emit_anchor(emit: Emit) -> EffectiveAnchor:
-    """The emit's own `runtime` anchor."""
-    anchor = resolve_effective_anchor(emit.sidecar.runtime(), None, None, None)
-    assert anchor is not None, "the Evidence world declares a runtime block"
-    return anchor
-
-
-def every_horizon(events: list[StreamEvent]) -> list[int]:
-    """Every instant of the Evidence tape (each a multiple of 10, the tape's
-    end included) and every instant an event lands on, ascending."""
-    return sorted(
-        set(event_horizons(events, SLICE_AT)) | set(range(0, SLICE_AT + 1, 10))
-    )
 
 
 def _stream_events(emit_dir: Path, config_text: str) -> list[StreamEvent]:

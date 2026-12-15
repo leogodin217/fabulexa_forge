@@ -4,8 +4,7 @@ selects at T, each with its image at T, and snapshot plus the events after T
 equals the unseeked stream.
 
 Reads the split streams over the Evidence world and its corrupted bundle (a
-same-instant tie and tape's-end `r`s) from
-`exporters.streaming.test_state_split_streams`; the records selected at T are
+same-instant tie and tape's-end `r`s) from `_support.evidence_world`; the records selected at T are
 the source split tables' live rows at T (`_support.state_split_compare`).
 """
 
@@ -15,10 +14,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 import yaml
-from _support.notices import discard_notice_sink
-from _support.state_split_compare import materialize_topic, source_live_ids
-
-from exporters.streaming.test_state_split_streams import (
+from _support.evidence_world import (
     SLICE_AT,
     SPLIT_SOURCE,
     SPLIT_STREAMS,
@@ -27,6 +23,9 @@ from exporters.streaming.test_state_split_streams import (
     emit_anchor,
     every_horizon,
 )
+from _support.notices import discard_notice_sink
+from _support.state_split_compare import materialize_topic, source_live_ids
+
 from fabulexa_forge.config.models import ExportConfig, StreamConfig
 from fabulexa_forge.playback.shaped import open_shaped_playback
 from fabulexa_forge.playback.stream import open_stream_playback
