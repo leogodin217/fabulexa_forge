@@ -81,15 +81,18 @@ def _zone_config(
     surface: str,
     where: Mapping[str, object] | None = None,
     grain: Literal["history_point", "history_interval"] = "history_interval",
+    target_key: str | None = None,
 ) -> dict[str, object]:
     """`dim_zone` keyed by `surface` (narrowed by `where` when given) and
-    `fact_stay` over `driver.zone` with its `zone_key` fk into it."""
+    `fact_stay` over `driver.zone` with its `zone_key` fk into it, which names
+    `target_key` when given."""
+    zone_fk = _ZONE_FK if target_key is None else {**_ZONE_FK, "target_key": target_key}
     return dimensional_config(
         {"zone_market": surface},
         [
             records_dim("dim_zone", "zone_market", surface, where),
             history_fact(
-                "fact_stay", "driver", "zone", {"zone_key": _ZONE_FK}, grain=grain
+                "fact_stay", "driver", "zone", {"zone_key": zone_fk}, grain=grain
             ),
         ],
     )
@@ -145,6 +148,28 @@ def _next_window(emit_dir: Path, config: Mapping[str, object], warehouse: Path) 
         ).status
 
 
+def _assert_drip_equals_one_shot(
+    emit_dir: Path,
+    config: Mapping[str, object],
+    warehouse: Path,
+    expected: set[tuple[object, ...]],
+) -> None:
+    """`config`'s `fact_stay` holds exactly `expected`, both one-shot and after
+    three windows, drained, into `warehouse`."""
+    one_shot = export_dimensional_tables(emit_dir, config).rows["fact_stay"]
+    assert len(one_shot) == len(expected)
+    assert {tuple(row.values()) for row in one_shot} == expected
+
+    statuses: list[str] = []
+    while "drained" not in statuses and len(statuses) < _MAX_WINDOWS:
+        statuses.append(_next_window(emit_dir, config, warehouse))
+
+    assert statuses == ["emitted", "emitted", "emitted", "drained"]
+    dripped = canonical_tables(warehouse)["fact_stay"][1]
+    assert len(dripped) == len(expected)
+    assert set(dripped) == expected
+
+
 def _by_hour(
     tables: DimensionalTables, column: str, table: str = "fact_stay"
 ) -> dict[tuple[object, float], object]:
@@ -168,26 +193,34 @@ def _hour(sim_time: object) -> float:
 
 @pytest.mark.parametrize("grain", ["history_point", "history_interval"])
 @pytest.mark.parametrize(
-    ("surface", "z1", "z2", "z3"),
+    ("surface", "target_key", "z1", "z2", "z3"),
     [
-        pytest.param("record_id", "z1", "z2", "z3", id="record_id"),
-        pytest.param("record_index", 1, 2, 0, id="record_index"),
-        pytest.param("presentation_id", 102, 103, 101, id="presentation_id"),
+        pytest.param("record_id", None, "z1", "z2", "z3", id="record_id"),
+        pytest.param("record_index", None, 1, 2, 0, id="record_index"),
+        pytest.param("presentation_id", None, 102, 103, 101, id="presentation_id"),
+        pytest.param(
+            "record_id", "presentation_id", 102, 103, 101, id="target_key_over_elected"
+        ),
     ],
 )
 def test_each_stay_renders_its_own_zone(
     world: Path,
     grain: Literal["history_point", "history_interval"],
     surface: str,
+    target_key: str | None,
     z1: object,
     z2: object,
     z3: object,
 ) -> None:
     """Each row carries the key of the zone its own value names, not of the
-    zone the driver ends the tape in.
+    zone the driver ends the tape in; an fk's own `target_key` wins over the
+    elected surface.
 
-    Mutant: the hop reads the driver's records cell (d1 at 10 renders z1)."""
-    tables = export_dimensional_tables(world, _zone_config(surface, grain=grain))
+    Mutants: the hop reads the driver's records cell (d1 at 10 renders z1);
+    `target_key` ignored on a value edge (record ids render)."""
+    config = _zone_config(surface, grain=grain, target_key=target_key)
+
+    tables = export_dimensional_tables(world, config)
 
     assert _by_hour(tables, "zone_key") == {
         ("d1", 0): z1,
@@ -514,23 +547,48 @@ def test_drained_drip_equals_the_one_shot(
 
     Mutant: a value fk's filtered destination read as invariant (the point
     fact appends the NULL row beside the one with z1's key)."""
-    config = _zone_config("record_index", where, grain)
-    warehouse = tmp_path / "drip.duckdb"
-
-    statuses: list[str] = []
-    while "drained" not in statuses and len(statuses) < _MAX_WINDOWS:
-        statuses.append(_next_window(world, config, warehouse))
-
-    assert statuses == ["emitted", "emitted", "emitted", "drained"]
     in_ns = {
         (row[0], *(None if t is None else t * HOUR_NS for t in row[1:-1]), row[-1])
         for row in expected
     }
-    one_shot = export_dimensional_tables(world, config).rows["fact_stay"]
-    assert {tuple(row.values()) for row in one_shot} == in_ns
-    dripped = canonical_tables(warehouse)["fact_stay"][1]
-    assert set(dripped) == in_ns
-    assert len(dripped) == len(expected)
+    _assert_drip_equals_one_shot(
+        world,
+        _zone_config("record_index", where, grain),
+        tmp_path / "drip.duckdb",
+        in_ns,
+    )
+
+
+def test_two_value_fks_on_one_table(world: Path, tmp_path: Path) -> None:
+    """One value keys both `dim_zone` (its fk in the table's `key`) and, one
+    hop further, `dim_region`, each column by its own dimension's index.
+
+    Mutant: the two edges of one table share a hop chain (`region_key` stops
+    at the zone and renders NULL)."""
+    stay = history_fact(
+        "fact_stay", "driver", "zone", {"zone_key": _ZONE_FK, "region_key": _REGION_FK}
+    )
+    config = dimensional_config(
+        {"zone_market": "record_index", "region": "record_index"},
+        [
+            records_dim("dim_zone", "zone_market", "record_index"),
+            records_dim("dim_region", "region", "record_index"),
+            {**stay, "key": ["id", "entered", "zone_key"]},
+        ],
+    )
+
+    _assert_drip_equals_one_shot(
+        world,
+        config,
+        tmp_path / "drip.duckdb",
+        {
+            ("d1", 0, 10 * HOUR_NS, 1, 0),
+            ("d1", 10 * HOUR_NS, 30 * HOUR_NS, 2, 1),
+            ("d1", 30 * HOUR_NS, None, 1, 0),
+            ("d2", 5 * HOUR_NS, 20 * HOUR_NS, None, None),
+            ("d2", 20 * HOUR_NS, None, 0, 1),
+        },
+    )
 
 
 # ---------------------------------------------------------------------------
