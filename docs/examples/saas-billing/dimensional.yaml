@@ -159,6 +159,7 @@
 # the run, so the latest credit's expiry (issued 2030-12-25, valid 365 days)
 # and a term end a year out still key into the calendar.
 
+title: "B2B software vendor: billing warehouse"
 mode: dimensional
 
 readme_overlay: README-overlay.md

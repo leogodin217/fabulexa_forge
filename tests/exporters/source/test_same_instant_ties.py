@@ -65,6 +65,7 @@ _TAPE_END = 100
 _CONFIG = ExportConfig.model_validate(
     yaml.safe_load(
         """
+title: Test export
 mode: source
 source:
   events:

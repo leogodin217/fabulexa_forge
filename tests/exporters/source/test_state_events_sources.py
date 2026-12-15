@@ -73,7 +73,11 @@ def ward_emit(tmp_path_factory: pytest.TempPathFactory) -> Path:
 
 def _log_config(sources: list[dict[str, object]]) -> dict[str, object]:
     """A source config of one event log over `sources`."""
-    return {"mode": "source", "source": {"events": {"name": _LOG, "sources": sources}}}
+    return {
+        "title": "Test export",
+        "mode": "source",
+        "source": {"events": {"name": _LOG, "sources": sources}},
+    }
 
 
 def _log_rows(rows: list[dict[str, object]]) -> list[LogRow]:

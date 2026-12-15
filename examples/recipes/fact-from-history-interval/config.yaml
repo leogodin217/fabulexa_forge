@@ -32,6 +32,7 @@
 #     p001 discharged [3*DAY, NULL)    still the status at tape's end
 #     p002 pending    [2*DAY, NULL)    still the status at tape's end
 
+title: "Riverside Hospital: data warehouse"
 mode: dimensional
 
 dimensional:

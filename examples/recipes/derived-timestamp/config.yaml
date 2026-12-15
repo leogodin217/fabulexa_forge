@@ -23,6 +23,7 @@
 #     2*DAY → 2024-01-03 00:00:00
 #     3*DAY → 2024-01-04 00:00:00
 
+title: "Riverside Hospital: data warehouse"
 mode: dimensional
 
 dimensional:

@@ -16,6 +16,7 @@
 #   region_code    — file supplement, 2 rows (US, CA)
 #   priority_level — inline supplement, 2 rows
 
+title: "Riverside Hospital: data warehouse"
 mode: dimensional
 
 dimensional:

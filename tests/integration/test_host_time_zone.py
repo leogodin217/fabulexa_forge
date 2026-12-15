@@ -86,7 +86,7 @@ def print_outputs(emit_dir: Path, work: Path) -> None:
     JSON line; a child process's whole run."""
     outputs: dict[str, object] = {}
     config = work / "base.yaml"
-    config.write_text("mode: base\n", encoding="utf-8")
+    config.write_text("title: Test export\nmode: base\n", encoding="utf-8")
     (work / "csv").mkdir()
     _run(["export", str(emit_dir), str(config), str(work / "csv"), "--fmt", "csv"])
     (path,) = (work / "csv").glob("*visit*.csv")

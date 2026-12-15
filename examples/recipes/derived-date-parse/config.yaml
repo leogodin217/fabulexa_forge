@@ -28,6 +28,7 @@
 # Output:
 #   dim_patient — 2 rows (p001, p002), birth_date the parsed DATE
 
+title: "Riverside Hospital: data warehouse"
 mode: dimensional
 
 dimensional:

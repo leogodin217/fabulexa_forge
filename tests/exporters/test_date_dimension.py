@@ -8,9 +8,16 @@ from datetime import date
 from typing import TYPE_CHECKING
 
 import pytest
+from _support.dimensional_export import records_fact
+from _support.notices import discard_notice_sink
+from _support.spanning import write_spanning
 
 from exporters._emit_fixtures import build_test_emit
-from fabulexa_forge.config.models import DateDimensionConfig
+from fabulexa_forge.anchor import resolve_effective_anchor
+from fabulexa_forge.config.models import (
+    DateDimensionConfig,
+    DimensionalConfig,
+)
 from fabulexa_forge.errors import DateRefOutOfRange
 from fabulexa_forge.exporters.date_dimension import (
     DATE_DIMENSION_COLUMNS,
@@ -19,13 +26,19 @@ from fabulexa_forge.exporters.date_dimension import (
     check_date_refs_in_range,
     compile_date_dimension_spec,
 )
-from fabulexa_forge.exporters.query_spec import QuerySpec
+from fabulexa_forge.exporters.dimensional.engine import build_query_specs
+from fabulexa_forge.exporters.query_spec import ColumnReference, QuerySpec
 from fabulexa_forge.reader.emit import open_emit
 
 if TYPE_CHECKING:
     from pathlib import Path
 
     from fabulexa_forge.reader.emit import Emit
+
+
+_CALENDAR_KEY = ColumnReference(
+    table=DATE_DIMENSION_TABLE_NAME, column="date_key", when=None, partial=False
+)
 
 
 def _config(from_: str, to: str) -> DateDimensionConfig:
@@ -231,7 +244,7 @@ def _spec_with_keys(
         table_name=table_name,
         parts=(sql,),
         write_mode="create",
-        references={column: DATE_DIMENSION_TABLE_NAME},
+        references={column: (_CALENDAR_KEY,)},
     )
 
 
@@ -300,7 +313,7 @@ def test_spec_with_no_date_ref_references_is_not_probed(tmp_path: "Path") -> Non
         table_name="fact_x",
         parts=('SELECT CAST(1 AS INTEGER) AS "dim_id"',),
         write_mode="create",
-        references={"dim_id": "dim_thing"},
+        references={"dim_id": (ColumnReference("dim_thing", "id", None, False),)},
     )
     with open_emit(emit_dir) as emit:
         check_date_refs_in_range(emit, [spec], _config("2020-01-01", "2026-12-31"))
@@ -315,8 +328,8 @@ def test_first_violating_column_in_output_order_is_named(tmp_path: "Path") -> No
         parts=(sql,),
         write_mode="create",
         references={
-            "first_key": DATE_DIMENSION_TABLE_NAME,
-            "second_key": DATE_DIMENSION_TABLE_NAME,
+            "first_key": (_CALENDAR_KEY,),
+            "second_key": (_CALENDAR_KEY,),
         },
     )
     with open_emit(emit_dir) as emit:
@@ -348,3 +361,30 @@ def test_a_violation_in_a_later_part_refuses(tmp_path: "Path") -> None:
         with pytest.raises(DateRefOutOfRange) as exc_info:
             check_date_refs_in_range(emit, [spec], _config("2020-01-01", "2026-12-31"))
     assert "date key 20270101" in str(exc_info.value)
+
+
+def test_guard_refuses_a_compiled_date_ref_out_of_range(tmp_path: "Path") -> None:
+    """The guard finds the `date_ref` column of a compiled spec by the
+    reference the compile stamps: the spanning orders, all created on
+    2024-01-01, pass a calendar holding that day and are refused by one that
+    ends the day before."""
+    write_spanning(tmp_path, None)
+    created_key = {"name": "created_key", "date_ref": {"source": "created_sim_time"}}
+    fact = records_fact("fact_order", "order", {}, [created_key])
+    with open_emit(tmp_path) as emit:
+        specs = build_query_specs(
+            emit,
+            DimensionalConfig.model_validate({"tables": [fact]}),
+            resolve_effective_anchor(emit.sidecar.runtime(), None, None, None),
+            None,
+            discard_notice_sink,
+            base_relations=None,
+            tables=None,
+        )
+        check_date_refs_in_range(emit, specs, _config("2024-01-01", "2024-01-01"))
+        with pytest.raises(DateRefOutOfRange) as exc_info:
+            check_date_refs_in_range(emit, specs, _config("2023-01-01", "2023-12-31"))
+    assert str(exc_info.value) == (
+        "table 'fact_order' column 'created_key': date key 20240101 lies"
+        " outside date_dimension 2023-01-01..2023-12-31"
+    )

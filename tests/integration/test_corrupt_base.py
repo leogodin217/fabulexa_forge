@@ -57,7 +57,7 @@ def _export_base_row_counts(emit_dir: Path, out_dir: Path) -> dict[str, int]:
     """Run a bare mode='base' export of emit_dir into out_dir/csv; return row
     counts per output table."""
     out_dir.mkdir(parents=True, exist_ok=True)
-    config = ExportConfig(mode="base")
+    config = ExportConfig(title="Test export", mode="base")
     with open_emit(emit_dir) as emit:
         anchor = resolve_effective_anchor(emit.sidecar.runtime(), None, None, None)
         report = export_base(

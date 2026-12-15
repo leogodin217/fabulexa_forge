@@ -125,6 +125,7 @@
 # Timestamps: no `rebase:` block. The anchor is the sidecar runtime
 # (2026-01-05T00:00 UTC); the tape runs 7 days to 2026-01-12T00:00.
 
+title: "City ride-hailing, one week: app database"
 mode: source
 
 keys:

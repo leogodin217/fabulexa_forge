@@ -88,6 +88,7 @@ _MISSPELT = ("patient", "prop__nmae")
 # ---------------------------------------------------------------------------
 
 _STATE_AND_ONLY = """
+title: Test export
 mode: source
 source:
   tables:
@@ -104,6 +105,7 @@ source:
 """A state table's `columns` and `rename`, and an event source's `only`."""
 
 _WHERES = """
+title: Test export
 mode: source
 source:
   tables:
@@ -119,6 +121,7 @@ source:
 """A table `where` and an event-source `where`."""
 
 _ONLY = """
+title: Test export
 mode: source
 source:
   tables: []
@@ -131,6 +134,7 @@ source:
 """An event source's `only`."""
 
 _IGNORE = """
+title: Test export
 mode: source
 source:
   tables: []
@@ -143,6 +147,7 @@ source:
 """An event source's `ignore`."""
 
 _TABLE_IGNORE = """
+title: Test export
 mode: source
 source:
   tables:
@@ -153,6 +158,7 @@ source:
 """A state table's `ignore`."""
 
 _RENDER = """
+title: Test export
 mode: source
 source:
   tables:

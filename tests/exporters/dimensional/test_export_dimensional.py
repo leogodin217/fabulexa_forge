@@ -189,6 +189,7 @@ def _make_export_config() -> ExportConfig:
     )
 
     return ExportConfig(
+        title="Test export",
         mode="dimensional",
         dimensional=DimensionalConfig(
             tables=[dim_customer_scd2, dim_order, fact_order_with_fk, fact_empty]
@@ -487,6 +488,7 @@ def _build_records_instant_emit(tmp_path: Path) -> Path:
 def _make_records_instant_config() -> ExportConfig:
     """Return a config for a records-grain fact carrying its three instants."""
     return ExportConfig(
+        title="Test export",
         mode="dimensional",
         dimensional=DimensionalConfig(
             tables=[

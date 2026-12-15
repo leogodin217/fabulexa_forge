@@ -20,6 +20,7 @@
 # Output: identical to base-rename-table — every table as in
 # base-current-state, with `engine__queue` renamed to `queues`.
 
+title: "Riverside Hospital: every record"
 mode: base
 
 base:

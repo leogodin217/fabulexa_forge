@@ -30,6 +30,7 @@
 # Output:
 #   bed — 2 rows; the default columns less `capacity__queue`.
 
+title: "Riverside Hospital: app database"
 mode: source
 
 source:

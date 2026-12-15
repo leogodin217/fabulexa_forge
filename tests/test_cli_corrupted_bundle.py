@@ -63,6 +63,7 @@ _ENTRY_DROPPED = "the entry is dropped; the rest of the map applies"
 
 _CONFIGS: dict[str, str] = {
     "dimensional": """
+title: Test export
 mode: dimensional
 dimensional:
   tables:
@@ -76,6 +77,7 @@ dimensional:
         - {{name: vanished, from: {column}}}
 """,
     "source": """
+title: Test export
 mode: source
 source:
   tables:
@@ -89,6 +91,7 @@ source:
         only: [{bare}]
 """,
     "base": """
+title: Test export
 mode: base
 base:
   rename:

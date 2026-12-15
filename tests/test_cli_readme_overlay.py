@@ -49,7 +49,7 @@ def _write_config(config_path: Path, *, readme_overlay: str | None) -> None:
     """Write a minimal `mode: dimensional` export config, optionally carrying
     a `readme_overlay` path (written verbatim, relative to the config file).
     """
-    lines = ["mode: dimensional"]
+    lines = ["title: Test export\nmode: dimensional"]
     if readme_overlay is not None:
         lines.append(f"readme_overlay: {readme_overlay}")
     config_path.write_text(

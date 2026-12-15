@@ -236,6 +236,7 @@ def test_explicit_presentation_id_subsumption_no_keys_block(tmp_path: Path) -> N
     at all — the pre-election subsumption."""
     emit_dir = build_star_emit(tmp_path)
     config = ExportConfig(
+        title="Test export",
         mode="dimensional",
         dimensional=DimensionalConfig(
             tables=[
@@ -375,6 +376,7 @@ def test_incremental_driver_export_window_threads_election(tmp_path: Path) -> No
     windowed export renders the elected surface."""
     emit_dir = build_star_emit(tmp_path)
     config = ExportConfig(
+        title="Test export",
         mode="dimensional",
         keys=_ENTITY_ELECTION_KEYS,
         dimensional=star_config(),
@@ -411,6 +413,7 @@ def test_shaped_playback_threads_election_into_window_and_state(tmp_path: Path) 
     both render the elected surface."""
     emit_dir = build_star_emit(tmp_path)
     config = ExportConfig(
+        title="Test export",
         mode="dimensional",
         keys=_ENTITY_ELECTION_KEYS,
         dimensional=star_config(),
@@ -447,6 +450,7 @@ def test_keys_field_changes_incremental_fingerprint(tmp_path: Path) -> None:
     dimensional = star_config()
     keyed = ExportConfig.model_validate(
         {
+            "title": "Test export",
             "mode": "dimensional",
             "keys": _ENTITY_ELECTION_KEYS,
             "dimensional": dimensional.model_dump(by_alias=True),
@@ -455,6 +459,7 @@ def test_keys_field_changes_incremental_fingerprint(tmp_path: Path) -> None:
     )
     unkeyed = ExportConfig.model_validate(
         {
+            "title": "Test export",
             "mode": "dimensional",
             "dimensional": dimensional.model_dump(by_alias=True),
             "incremental": {"sim_period_ns": 500},

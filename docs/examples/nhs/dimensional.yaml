@@ -193,6 +193,7 @@
 #     harm while waiting, infection control, the patient's care-status trail
 #   fact_patient_intake, fact_pathway_state (patient_intake): arrivals by route
 
+title: "Acute hospital trust: performance warehouse"
 mode: dimensional
 
 keys:

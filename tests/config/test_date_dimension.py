@@ -317,6 +317,7 @@ def test_export_config_date_dimension_under_mode_source_refused() -> None:
     with pytest.raises(ValidationError, match="date_dimension requires mode"):
         ExportConfig.model_validate(
             {
+                "title": "Test export",
                 "mode": "source",
                 "source": {"tables": [{"name": "actors", "kind": "actor"}]},
                 "date_dimension": {"from": "2024-01-01", "to": "2024-12-31"},
@@ -329,6 +330,7 @@ def test_export_config_date_dimension_under_mode_base_refused() -> None:
     with pytest.raises(ValidationError, match="date_dimension requires mode"):
         ExportConfig.model_validate(
             {
+                "title": "Test export",
                 "mode": "base",
                 "date_dimension": {"from": "2024-01-01", "to": "2024-12-31"},
             }
@@ -343,6 +345,7 @@ def test_export_config_date_ref_without_block_refused_naming_table_and_column() 
     ):
         ExportConfig.model_validate(
             {
+                "title": "Test export",
                 "mode": "dimensional",
                 "dimensional": _dimensional_with_date_ref_column(),
             }
@@ -366,6 +369,7 @@ def test_export_config_date_dimension_with_dim_date_table_refused() -> None:
     with pytest.raises(ValidationError, match="dim_date"):
         ExportConfig.model_validate(
             {
+                "title": "Test export",
                 "mode": "dimensional",
                 "dimensional": dimensional,
                 "date_dimension": {"from": "2024-01-01", "to": "2024-12-31"},
@@ -378,6 +382,7 @@ def test_export_config_date_dimension_with_dim_date_supplement_refused() -> None
     with pytest.raises(ValidationError, match="dim_date"):
         ExportConfig.model_validate(
             {
+                "title": "Test export",
                 "mode": "dimensional",
                 "dimensional": _MINIMAL_DIMENSIONAL,
                 "date_dimension": {"from": "2024-01-01", "to": "2024-12-31"},
@@ -407,7 +412,7 @@ def test_export_config_dim_date_table_without_block_accepted() -> None:
         ]
     }
     cfg = ExportConfig.model_validate(
-        {"mode": "dimensional", "dimensional": dimensional}
+        {"title": "Test export", "mode": "dimensional", "dimensional": dimensional}
     )
     assert cfg.dimensional is not None
     assert cfg.dimensional.tables[0].name == "dim_date"
@@ -419,6 +424,7 @@ def test_export_config_date_dimension_block_with_no_date_ref_anywhere_accepted()
     """`date_dimension` present with no `date_ref` column anywhere is accepted."""
     cfg = ExportConfig.model_validate(
         {
+            "title": "Test export",
             "mode": "dimensional",
             "dimensional": _MINIMAL_DIMENSIONAL,
             "date_dimension": {"from": "2024-01-01", "to": "2024-12-31"},
@@ -452,13 +458,16 @@ def test_export_config_date_ref_bound_shape_without_block_refused() -> None:
     with pytest.raises(
         ValidationError, match="table 'dim_company' column 'valid_from_date_key'"
     ):
-        ExportConfig.model_validate({"mode": "dimensional", "dimensional": dimensional})
+        ExportConfig.model_validate(
+            {"title": "Test export", "mode": "dimensional", "dimensional": dimensional}
+        )
 
 
 def test_export_config_date_dimension_and_date_ref_together_accepted() -> None:
     """`date_dimension` present with a `date_ref` column is accepted."""
     cfg = ExportConfig.model_validate(
         {
+            "title": "Test export",
             "mode": "dimensional",
             "dimensional": _dimensional_with_date_ref_column(),
             "date_dimension": {"from": "2024-01-01", "to": "2024-12-31"},

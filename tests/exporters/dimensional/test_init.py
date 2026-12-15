@@ -1360,6 +1360,17 @@ def _exported_tables(out: Path, fmt: Literal["csv", "duckdb"]) -> list[str]:
         return sorted(row[0] for row in conn.execute("SHOW TABLES").fetchall())
 
 
+def test_proposal_opens_with_an_active_title(spanning_text: str) -> None:
+    """The title and its comment sit under the header comments, above `mode`;
+    an emit with no `scenario_name` (spanning) is named for what the mode
+    writes. Declared names: `tests/test_cli_init.py`."""
+    assert (
+        "\n\n# The README's first line: name the dataset for the people who will"
+        ' open it.\ntitle: "Data warehouse"\nmode: dimensional\n'
+    ) in spanning_text
+    assert next(iter(yaml.safe_load(spanning_text))) == "title"
+
+
 @pytest.mark.parametrize("fmt", ["duckdb", "csv"])
 def test_unedited_proposal_loads_and_exports(
     spanning_dir: Path,

@@ -20,6 +20,7 @@
 # Output:
 #   customer — 2 rows; the patient kind re-presented under domain-neutral names
 
+title: "Riverside Hospital: data warehouse"
 mode: dimensional
 
 dimensional:

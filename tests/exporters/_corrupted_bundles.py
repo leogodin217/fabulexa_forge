@@ -81,6 +81,7 @@ BED_DRIFTS: Mapping[str, SchemaDrift] = {
 only versioning column."""
 
 KEYED_ON_PAYLOAD = """
+title: Test export
 mode: dimensional
 dimensional:
   tables:

@@ -21,6 +21,7 @@
 # Output: six tables — admission, bed, doctor, patient, staff, team —
 # `engine__queue` is entirely absent.
 
+title: "Riverside Hospital: every record"
 mode: base
 
 base:

@@ -83,7 +83,10 @@ def export_link_tables(
     emit_dir.mkdir()
     build_declared_targets_emit(emit_dir, defect)
     config = ExportConfig(
-        mode="source", source=SourceConfig(tables=(_LINKS, _SLOTS)), keys=keys
+        title="Test export",
+        mode="source",
+        source=SourceConfig(tables=(_LINKS, _SLOTS)),
+        keys=keys,
     )
     return export_to_duckdb(emit_dir, config, tmp_path / "out.duckdb", notice_sink)
 
@@ -349,7 +352,10 @@ def test_event_log_item_id_follows_rendered_type_rule(
     `presentation_id` `BIGINT` — and `VARCHAR` when they differ, the index
     digit-rendered (claim 13)."""
     config = ExportConfig(
-        mode="source", source=SourceConfig(events=_VERSIONS), keys=keys
+        title="Test export",
+        mode="source",
+        source=SourceConfig(events=_VERSIONS),
+        keys=keys,
     )
     emit_dir = tmp_path / "emit"
     emit_dir.mkdir()

@@ -74,6 +74,7 @@ def stay_rows(
     write_driver_zone_world(emit_dir)
     keys = {kind: published["keys"][kind] for kind in _WORLD_KINDS}
     config = {
+        "title": "Test export",
         "mode": "dimensional",
         "keys": keys,
         "date_dimension": {"from": "2024-01-01", "to": "2024-01-31"},

@@ -132,7 +132,7 @@ def test_missing_file_is_a_compare_input_error(tmp_path: Path) -> None:
 def test_manifest_without_tables_is_a_compare_input_error(tmp_path: Path) -> None:
     previous = _manifest(tmp_path / "prev.json", {"fact_b": 5})
     fresh = tmp_path / "fresh.json"
-    fresh.write_text(json.dumps({"mode": "dimensional"}))
+    fresh.write_text(json.dumps({"title": "Test export", "mode": "dimensional"}))
     with pytest.raises(CompareInputError, match="fresh manifest has no `tables` list"):
         diff_manifest_row_counts(previous, fresh)
 

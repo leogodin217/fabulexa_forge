@@ -143,11 +143,12 @@ not only what it adds — the bump becomes a port, run as its own line of work:
   hung step releases the shared exclusive gate within half an hour): at the bound
   its whole process group is killed and its row is recorded `timeout`, not clean.
   The report carries each run's and its gates' resident peak and wall seconds.
-  The scd2 and refs gates check only what a dimensional config declares
-  (`scd: type2` tables, `fk:` columns); a gate whose config declares nothing
-  exits 4 and `run_gates.sh` prints `PASS(none-declared)` for it (on every
-  source and base row, and on a dimensional row without a Type-2 table or an
-  `fk:`). The every-operation row's coverage counts the operations
+  The scd2 and refs gates check only what is declared: a dimensional config's
+  `scd: type2` tables; its `fk:` columns, and every reference the export's
+  companion manifest states, in any mode. A gate with nothing declared exits 4
+  and `run_gates.sh` prints `PASS(none-declared)` for it (scd2 on every source
+  and base row and on a dimensional row without a Type-2 table; refs only where
+  neither the config nor the manifest states an edge). The every-operation row's coverage counts the operations
   that injected at least one defect (read from its `defects.json`) beside those
   targeted, and names each targeted operation that injected nothing. It
   exits 0 only when every row is clean, and its report (`matrix.md`, `matrix.tsv`,
@@ -284,6 +285,6 @@ A feature is verified when its behavior is exercised by the conformance suite an
 
 ## Dataset QA round
 
-A published dataset is judged in the fleet's **dataset QA round**, invoked from the ecosystem repo's `/dataset-qa` skill — two lenses: **mechanism QA** (intent-aware: does the export faithfully reshape what the bundle declares) and **realism QA** (intent-blind reviewers reading the output cold). Forge owns the export half of mechanism QA and is driven only through three stable entry points: `tools/qa/run_gates.sh` (the five mechanical gates — scd2, refs, trace, zero-row, determinism — on an example or, with `--dataset/--config/--bundle`, on a staged pack at any path; `--base-date/--timezone` carry the anchor a pack of an anchorless emit was exported under into the determinism gate's re-export), `fabulexa-forge export`, and `fabulexa-forge compare` (dataset equality, or `--manifests` for the per-table row-count diff of a fresh render against the previously published one). Nothing else in the repo is a round-facing surface.
+A published dataset is judged in the fleet's **dataset QA round**, invoked from the ecosystem repo's `/dataset-qa` skill — two lenses: **mechanism QA** (intent-aware: does the export faithfully reshape what the bundle declares) and **realism QA** (intent-blind reviewers reading the output cold). Forge owns the export half of mechanism QA and is driven only through three stable entry points: `tools/qa/run_gates.sh` (the five mechanical gates — scd2, refs, trace, zero-row, determinism — on an example or, with `--dataset/--config/--bundle`, on a staged pack at any path, its companion manifest `<dataset stem>-<mode>-manifest.json` beside the dataset, without which refs reads `UNGATED`; `--base-date/--timezone` carry the anchor a pack of an anchorless emit was exported under into the determinism gate's re-export), `fabulexa-forge export`, and `fabulexa-forge compare` (dataset equality, or `--manifests` for the per-table row-count diff of a fresh render against the previously published one). Nothing else in the repo is a round-facing surface.
 
 Forge triages every finding into one of four buckets: **config error** (fix the export config), **forge gap** (a reshape the grammar cannot express or a defect in the engine — a sprint), **inherited from emit** (the bundle itself carries it — handed to composite through the round, never patched here), or **faithful-and-dropped** (a true reshape of something not worth keeping — closed with a note). The expected-empty allowlist a gate consults lives beside the example's configs (`docs/examples/<example>/expected-empty.yaml`; see `tools/qa/zero_rows.py`); the row-count diff lives in the compare surface ([`architecture/compare.md`](architecture/compare.md) § The manifest row-count diff). The fleet vocabulary above is the round's; forge's own earlier tier A / tier B record stays as written in [`qa/data_qa-round.md`](qa/data_qa-round.md).

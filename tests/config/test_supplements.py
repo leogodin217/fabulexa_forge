@@ -35,6 +35,7 @@ def _dimensional_config(
     if extra_table is not None:
         tables.append(extra_table)
     config: dict[str, object] = {
+        "title": "Test export",
         "mode": "dimensional",
         "dimensional": {"tables": tables},
     }
@@ -145,6 +146,7 @@ def test_inline_supplement_empty_rows_parses() -> None:
 def test_supplements_under_mode_source_refused() -> None:
     """`supplements` under mode='source' is refused."""
     config: dict[str, object] = {
+        "title": "Test export",
         "mode": "source",
         "source": {"tables": [{"name": "actors", "kind": "actor"}]},
         "supplements": [_region_supplement()],
@@ -155,7 +157,11 @@ def test_supplements_under_mode_source_refused() -> None:
 
 def test_supplements_under_mode_base_refused() -> None:
     """`supplements` under mode='base' is refused."""
-    config: dict[str, object] = {"mode": "base", "supplements": [_region_supplement()]}
+    config: dict[str, object] = {
+        "title": "Test export",
+        "mode": "base",
+        "supplements": [_region_supplement()],
+    }
     with pytest.raises(ValidationError, match="dimensional"):
         ExportConfig.model_validate(config)
 

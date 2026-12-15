@@ -30,6 +30,7 @@
 #   fact_length_of_stay — 1 row (only p001 was discharged)
 #     stay_hours = (3*DAY - 1*DAY) / 1 hour = 48
 
+title: "Riverside Hospital: data warehouse"
 mode: dimensional
 
 dimensional:

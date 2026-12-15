@@ -25,6 +25,7 @@ import yaml
 from fabulexa_forge.config.models import ExportConfig
 
 _SPANNING_DIMENSIONAL_CONFIG = """
+title: Test export
 mode: dimensional
 keys: {customer: record_index, courier: record_index}
 dimensional:

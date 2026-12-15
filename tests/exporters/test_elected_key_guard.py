@@ -69,9 +69,14 @@ _NULL_K02 = {
 }
 """k02's `presentation_id` nulled."""
 
-_BASE = {"mode": "base", "keys": {"customer": "presentation_id"}}
+_BASE = {
+    "title": "Test export",
+    "mode": "base",
+    "keys": {"customer": "presentation_id"},
+}
 
 _DIMENSIONAL = """
+title: Test export
 mode: dimensional
 keys: {customer: presentation_id}
 dimensional:

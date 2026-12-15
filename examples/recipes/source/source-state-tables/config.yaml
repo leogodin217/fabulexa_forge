@@ -29,6 +29,7 @@
 #             p001 discharged (the latest history value), p002 pending.
 #   doctor  — 1 row (d001), the plain reference shape.
 
+title: "Riverside Hospital: app database"
 mode: source
 
 source:

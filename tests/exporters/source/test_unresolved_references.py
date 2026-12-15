@@ -126,7 +126,12 @@ def _config(
     keys: Mapping[str, str] | None, source: Mapping[str, object] = _SOURCE
 ) -> dict[str, object]:
     """A source export config over `source` with `keys` elected."""
-    return {"mode": "source", "source": dict(source), "keys": keys}
+    return {
+        "title": "Test export",
+        "mode": "source",
+        "source": dict(source),
+        "keys": keys,
+    }
 
 
 _HORIZONS = ("full", "window", "horizon")

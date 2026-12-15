@@ -63,7 +63,7 @@ def _config(
 ) -> dict[str, object]:
     """A base export config with `base` as its section (omitted when empty,
     as an author writes a bare current-state dump) and `keys` elected."""
-    config: dict[str, object] = {"mode": "base"}
+    config: dict[str, object] = {"title": "Test export", "mode": "base"}
     if base:
         config["base"] = dict(base)
     if keys is not None:

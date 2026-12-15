@@ -25,7 +25,11 @@ if TYPE_CHECKING:
 def _export(emit_dir: Path, out_path: Path, table: dict[str, object]) -> None:
     """Export the one declared `table` over the emit to DuckDB at `out_path`."""
     config = ExportConfig.model_validate(
-        {"mode": "dimensional", "dimensional": {"tables": [table]}}
+        {
+            "title": "Test export",
+            "mode": "dimensional",
+            "dimensional": {"tables": [table]},
+        }
     )
     with open_emit(emit_dir) as emit:
         export_dimensional(

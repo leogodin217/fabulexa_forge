@@ -17,6 +17,7 @@
 # Output: identical to base-current-state, but `engine__queue` -> renamed to
 # `queues` (and the default name `engine__queue` no longer present).
 
+title: "Riverside Hospital: every record"
 mode: base
 
 base:

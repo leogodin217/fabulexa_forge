@@ -183,9 +183,15 @@ def test_dangling_reference_id_present_key_null(tmp_path: Path) -> None:
     `reference-unrenderable` notice (design doc § Mechanism 1, The rendering
     and The `reference-unrenderable` notice)."""
     emit_dir = build_reference_edge_emit(tmp_path)
-    end = export_base_table(emit_dir, {"mode": "base"}, "actor")
+    end = export_base_table(emit_dir, {"title": "Test export", "mode": "base"}, "actor")
     sliced = export_base_table(
-        emit_dir, {"mode": "base", "base": {"slice_at": _MID_TAPE_HORIZON - 1}}, "actor"
+        emit_dir,
+        {
+            "title": "Test export",
+            "mode": "base",
+            "base": {"slice_at": _MID_TAPE_HORIZON - 1},
+        },
+        "actor",
     )
 
     for table in (end, sliced):

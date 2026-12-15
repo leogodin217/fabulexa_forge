@@ -147,6 +147,7 @@ def _simple_config(with_incremental: bool = True) -> ExportConfig:
         ExportConfig for a fact-only (records grain) table.
     """
     data: dict[str, object] = {
+        "title": "Test export",
         "mode": "dimensional",
         "dimensional": {
             "tables": [
@@ -173,6 +174,7 @@ def _simple_config_with_description(with_incremental: bool = True) -> ExportConf
     """Build `_simple_config`'s dim config with a `description` override on
     the `name` column, for the `author_descriptions` forwarding test."""
     data: dict[str, object] = {
+        "title": "Test export",
         "mode": "dimensional",
         "dimensional": {
             "tables": [
@@ -205,6 +207,7 @@ def _simple_config_with_table_description(
     """Build `_simple_config`'s dim config with a table-level `description`
     override, for the `author_table_description` forwarding test."""
     data: dict[str, object] = {
+        "title": "Test export",
         "mode": "dimensional",
         "dimensional": {
             "tables": [
@@ -231,6 +234,7 @@ def _simple_config_with_table_description(
 def _fact_config(with_incremental: bool = True) -> ExportConfig:
     """Build a config with a facts table (records grain, role=fact)."""
     data: dict[str, object] = {
+        "title": "Test export",
         "mode": "dimensional",
         "dimensional": {
             "tables": [
@@ -712,6 +716,7 @@ def test_duckdb_fingerprint_mismatch_raises(tmp_path: Path) -> None:
     # Change the config (adds a new table) to get a different fingerprint
     altered_config = ExportConfig.model_validate(
         {
+            "title": "Test export",
             "mode": "dimensional",
             "incremental": {"sim_period_ns": _PERIOD_NS},
             "dimensional": {
@@ -1490,6 +1495,7 @@ def _source_config(
         Validated ExportConfig.
     """
     data: dict[str, object] = {
+        "title": "Test export",
         "mode": "source",
         "incremental": {"period": period},
         "source": source,
@@ -1504,7 +1510,11 @@ def _source_config_no_incremental(source: dict[str, object]) -> ExportConfig:
         source: The `source` section dict (`tables` / `events` /
             `declare_keys` — the declared grammar).
     """
-    data: dict[str, object] = {"mode": "source", "source": source}
+    data: dict[str, object] = {
+        "title": "Test export",
+        "mode": "source",
+        "source": source,
+    }
     return ExportConfig.model_validate(data)
 
 
@@ -1811,7 +1821,11 @@ def _base_config(sim_period_ns: int) -> ExportConfig:
         Validated ExportConfig.
     """
     return ExportConfig.model_validate(
-        {"mode": "base", "incremental": {"sim_period_ns": sim_period_ns}}
+        {
+            "title": "Test export",
+            "mode": "base",
+            "incremental": {"sim_period_ns": sim_period_ns},
+        }
     )
 
 
@@ -1952,6 +1966,7 @@ def _base_config_declare_keys(sim_period_ns: int, declare_keys: bool) -> ExportC
     incremental block."""
     return ExportConfig.model_validate(
         {
+            "title": "Test export",
             "mode": "base",
             "base": {"declare_keys": declare_keys},
             "incremental": {"sim_period_ns": sim_period_ns},

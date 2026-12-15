@@ -79,6 +79,7 @@
 # Timestamps: no `rebase:` block — the anchor is the sidecar runtime
 # (2026-01-05T08:00:00 UTC); the tape runs 90 days to 2026-04-05.
 
+title: "Corporate network logs: labelled warehouse"
 mode: dimensional
 
 date_dimension:

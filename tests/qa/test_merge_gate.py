@@ -495,7 +495,7 @@ def test_only_rerun_merges_into_the_existing_report(
     shutil.copytree(clean_run.report.parent / "examples", tmp_path / "examples")
     shutil.copytree(clean_run.report, tmp_path / "report")
     (tmp_path / "examples" / WORLD / "base.yaml").write_text(
-        "mode: base\nnot_a_config_key: true\n", encoding="utf-8"
+        "title: Test export\nmode: base\nnot_a_config_key: true\n", encoding="utf-8"
     )
 
     run = run_runner(
@@ -526,17 +526,20 @@ def test_corrupted_source_records_scd2_and_refs_as_info(clean_run: MatrixRun) ->
 
 
 def test_declared_only_gates_say_nothing_was_declared(clean_run: MatrixRun) -> None:
-    """The scd2 and refs cells read run_gates.sh's `PASS(none-declared)` on
-    every export row of the bed world (`info:` on corrupted-source): its
-    curated dimensional config declares no `scd: type2` table and no `fk:`,
-    and its source and base configs cannot. Every such row is clean, and
-    `matrix.md`'s preamble says why."""
+    """The scd2 cell reads run_gates.sh's `PASS(none-declared)` on every
+    export row of the bed world (`info:` on corrupted-source), and the refs
+    cell on the dimensional row: its one curated dimension is type-1 and
+    references nothing. The source and base rows' refs cells read PASS, their
+    references being in the manifest; corrupted-source's is `info:PASS`, not
+    counted: in this world the mispointed reference overwrites the one cell
+    the run had dangled. Every row is clean, and `matrix.md`'s preamble
+    says why."""
     nothing = merge_gate.NOTHING_DECLARED
     expected = {
         "dimensional": (nothing, nothing),
-        "source": (nothing, nothing),
-        "base": (nothing, nothing),
-        "corrupted-source": (f"info:{nothing}", f"info:{nothing}"),
+        "source": (nothing, "PASS"),
+        "base": (nothing, "PASS"),
+        "corrupted-source": (f"info:{nothing}", "info:PASS"),
     }
     found = {}
     for r in clean_run.rows:
@@ -549,6 +552,7 @@ def test_declared_only_gates_say_nothing_was_declared(clean_run: MatrixRun) -> N
     text = preamble(clean_run)
     assert "`scd: type2`" in text
     assert "`fk:`" in text
+    assert "companion manifest" in text
     assert nothing in text
 
 
@@ -817,7 +821,7 @@ def _unlabeled_source_row(tmp_path: Path, labels: str) -> tuple[object, Path]:
     link.mkdir(parents=True)
     (link / "labels.yaml").write_text(labels, encoding="utf-8")
     config = tmp_path / "source.yaml"
-    config.write_text("mode: source\n", encoding="utf-8")
+    config.write_text("title: Test export\nmode: source\n", encoding="utf-8")
     row = merge_gate.MatrixRow(WORLD, "source", "init", config, ())
     with duckdb.connect(str(merge_gate.row_output(work, row))) as con:
         con.execute("CREATE TABLE t AS SELECT 'clean' AS v")

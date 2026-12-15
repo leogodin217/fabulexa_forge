@@ -29,6 +29,7 @@
 #     "active"     → "Currently Active"
 #     "discharged" → "Discharged"
 
+title: "Riverside Hospital: data warehouse"
 mode: dimensional
 
 dimensional:

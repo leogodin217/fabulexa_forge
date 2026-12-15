@@ -85,6 +85,7 @@ _UNITS_ENTRY = "- {name: capacity__units, from: prop__capacity__units}"
 # ---------------------------------------------------------------------------
 
 _RECORDS_WHERE_ON_VANISHED = """
+title: Test export
 mode: dimensional
 dimensional:
   tables:
@@ -100,6 +101,7 @@ dimensional:
 """A records `where` on `prop__name` (a sidecar-checked key today)."""
 
 _RECORDS_WHERE_BINDER_SITE = """
+title: Test export
 mode: dimensional
 dimensional:
   tables:
@@ -115,6 +117,7 @@ dimensional:
 so an unmarked bundle reaches DuckDB."""
 
 _MEMBERSHIP_WHERE = """
+title: Test export
 mode: dimensional
 dimensional:
   tables:
@@ -135,6 +138,7 @@ dimensional:
 bundle)."""
 
 _FK_WHERE = """
+title: Test export
 mode: dimensional
 dimensional:
   tables:
@@ -162,6 +166,7 @@ dimensional:
 """A membership fk `where` key."""
 
 _DERIVED_INPUTS = """
+title: Test export
 mode: dimensional
 dimensional:
   tables:
@@ -187,6 +192,7 @@ dimensional:
 """A `value_map` `from` and an elapsed `start_source` on `prop__name`."""
 
 _MISSPELT_FROM = """
+title: Test export
 mode: dimensional
 dimensional:
   tables:
@@ -202,6 +208,7 @@ dimensional:
 """A misspelt `from` on the spanning fixture's courier."""
 
 _WINDOWED_INVALID = """
+title: Test export
 mode: dimensional
 dimensional:
   tables:

@@ -12,6 +12,7 @@ import pytest
 import yaml
 from pydantic import ValidationError
 
+from exporters.companion._fixtures import titled_config
 from fabulexa_forge.config.loader import load_export_config
 from fabulexa_forge.config.models import (
     ColumnDecl,
@@ -76,6 +77,7 @@ def _make_table(**overrides: object) -> dict:
 # ---------------------------------------------------------------------------
 
 WORKED_CONFIG = {
+    "title": "Test export",
     "mode": "dimensional",
     "dimensional": {
         "exclude": {"kinds": ["scheduler", "clock"]},
@@ -1702,6 +1704,7 @@ def test_export_config_without_rebase_loads_cleanly() -> None:
     """ExportConfig without rebase block loads cleanly (identity default)."""
     config = ExportConfig.model_validate(
         {
+            "title": "Test export",
             "mode": "dimensional",
             "dimensional": {
                 "tables": [
@@ -1724,6 +1727,7 @@ def test_export_config_with_rebase_loads_cleanly() -> None:
     """ExportConfig with a valid rebase block loads cleanly."""
     config = ExportConfig.model_validate(
         {
+            "title": "Test export",
             "mode": "dimensional",
             "rebase": {"timezone": "UTC"},
             "dimensional": {
@@ -1817,6 +1821,7 @@ def test_export_config_accepts_incremental_block() -> None:
     """ExportConfig accepts an incremental block."""
     cfg = ExportConfig.model_validate(
         {
+            "title": "Test export",
             "mode": "dimensional",
             "incremental": {"period": "day"},
             "dimensional": _MINIMAL_DIMENSIONAL,
@@ -1830,11 +1835,53 @@ def test_export_config_accepts_no_incremental_block() -> None:
     """ExportConfig without incremental is valid (incremental is optional)."""
     cfg = ExportConfig.model_validate(
         {
+            "title": "Test export",
             "mode": "dimensional",
             "dimensional": _MINIMAL_DIMENSIONAL,
         }
     )
     assert cfg.incremental is None
+
+
+# ---------------------------------------------------------------------------
+# ExportConfig.title — required, one non-blank line (the refusals an author
+# meets are tested through the CLI in test_loader.py)
+# ---------------------------------------------------------------------------
+
+
+def test_title_absent_is_one_error_saying_what_to_write() -> None:
+    """A mapping without `title` gets the one message, with no second error
+    beside it."""
+    untitled = titled_config("base").model_dump(exclude={"title"}, exclude_none=True)
+    with pytest.raises(ValidationError) as exc_info:
+        ExportConfig.model_validate(untitled)
+    assert [error["msg"] for error in exc_info.value.errors()] == [
+        "Value error, title is required: the dataset's name, shown as the first"
+        " line of the export's README, e.g."
+        ' title: "Riverside Hospital: data warehouse"'
+    ]
+
+
+@pytest.mark.parametrize(
+    "data", [["title"], "title", None], ids=["list", "str", "none"]
+)
+def test_config_that_is_not_a_mapping_gets_the_type_refusal(data: object) -> None:
+    """A non-mapping is refused for its type, never for a missing title."""
+    with pytest.raises(ValidationError) as exc_info:
+        ExportConfig.model_validate(data)
+    assert [error["type"] for error in exc_info.value.errors()] == ["model_type"]
+
+
+def test_title_null_raises() -> None:
+    """A `title:` key with no value is refused: present is not enough."""
+    with pytest.raises(ValidationError, match=r"(?m)^title$"):
+        ExportConfig.model_validate({"title": None, "mode": "base"})
+
+
+def test_title_of_one_line_is_kept_verbatim() -> None:
+    """Punctuation, quotes and non-ASCII text are the author's own."""
+    title = '#1 “Cité”: the "north" ward\'s data '
+    assert ExportConfig(title=title, mode="base").title == title
 
 
 # ---------------------------------------------------------------------------
@@ -1845,7 +1892,7 @@ def test_export_config_accepts_no_incremental_block() -> None:
 def test_export_config_mode_dimensional_missing_section_raises() -> None:
     """mode='dimensional' without dimensional section raises."""
     with pytest.raises(ValidationError, match="requires a 'dimensional' section"):
-        ExportConfig.model_validate({"mode": "dimensional"})
+        ExportConfig.model_validate({"title": "Test export", "mode": "dimensional"})
 
 
 def test_export_config_mode_source_with_dimensional_section_raises() -> None:
@@ -1853,6 +1900,7 @@ def test_export_config_mode_source_with_dimensional_section_raises() -> None:
     with pytest.raises(ValidationError, match="forbids a 'dimensional' section"):
         ExportConfig.model_validate(
             {
+                "title": "Test export",
                 "mode": "source",
                 "source": {"tables": [{"name": "actors", "kind": "actor"}]},
                 "dimensional": _MINIMAL_DIMENSIONAL,
@@ -1865,6 +1913,7 @@ def test_export_config_mode_dimensional_with_source_section_raises() -> None:
     with pytest.raises(ValidationError, match="forbids a 'source' section"):
         ExportConfig.model_validate(
             {
+                "title": "Test export",
                 "mode": "dimensional",
                 "dimensional": _MINIMAL_DIMENSIONAL,
                 "source": {"tables": [{"name": "actors", "kind": "actor"}]},
@@ -1877,6 +1926,7 @@ def test_export_config_cdc_block_rejected_as_unknown_field() -> None:
     with pytest.raises(ValidationError):
         ExportConfig.model_validate(
             {
+                "title": "Test export",
                 "mode": "dimensional",
                 "dimensional": _MINIMAL_DIMENSIONAL,
                 "cdc": {"table": "change_events"},
@@ -1886,9 +1936,13 @@ def test_export_config_cdc_block_rejected_as_unknown_field() -> None:
 
 def test_export_config_unknown_mode_raises() -> None:
     """Unknown mode string raises."""
-    with pytest.raises(ValidationError):
+    with pytest.raises(ValidationError, match=r"(?m)^mode$"):
         ExportConfig.model_validate(
-            {"mode": "streaming", "dimensional": _MINIMAL_DIMENSIONAL}
+            {
+                "title": "Test export",
+                "mode": "streaming",
+                "dimensional": _MINIMAL_DIMENSIONAL,
+            }
         )
 
 
@@ -1896,6 +1950,7 @@ def test_incremental_with_mode_dimensional_valid() -> None:
     """incremental block with mode='dimensional' is valid."""
     cfg = ExportConfig.model_validate(
         {
+            "title": "Test export",
             "mode": "dimensional",
             "incremental": {"period": "day"},
             "dimensional": _MINIMAL_DIMENSIONAL,
@@ -1986,7 +2041,11 @@ def test_table_decl_description_whitespace_only_raises() -> None:
 def test_keys_absent_parses_as_none() -> None:
     """No `keys` block parses cleanly; the field is None."""
     cfg = ExportConfig.model_validate(
-        {"mode": "dimensional", "dimensional": _MINIMAL_DIMENSIONAL}
+        {
+            "title": "Test export",
+            "mode": "dimensional",
+            "dimensional": _MINIMAL_DIMENSIONAL,
+        }
     )
     assert cfg.keys is None
 
@@ -1996,6 +2055,7 @@ def test_keys_empty_map_raises() -> None:
     with pytest.raises(ValidationError, match="must not be empty"):
         ExportConfig.model_validate(
             {
+                "title": "Test export",
                 "mode": "dimensional",
                 "dimensional": _MINIMAL_DIMENSIONAL,
                 "keys": {},
@@ -2008,6 +2068,7 @@ def test_keys_scalar_election_parses_for_each_surface(surface: str) -> None:
     """A scalar election parses for each of the three surfaces."""
     cfg = ExportConfig.model_validate(
         {
+            "title": "Test export",
             "mode": "dimensional",
             "dimensional": _MINIMAL_DIMENSIONAL,
             "keys": {"entity": surface},
@@ -2021,6 +2082,7 @@ def test_keys_non_surface_value_raises() -> None:
     with pytest.raises(ValidationError):
         ExportConfig.model_validate(
             {
+                "title": "Test export",
                 "mode": "dimensional",
                 "dimensional": _MINIMAL_DIMENSIONAL,
                 "keys": {"entity": "uuid"},
@@ -2034,6 +2096,7 @@ def test_keys_mapping_value_refused_at_load(tmp_path: Path) -> None:
     config_path.write_text(
         yaml.safe_dump(
             {
+                "title": "Test export",
                 "mode": "dimensional",
                 "dimensional": _MINIMAL_DIMENSIONAL,
                 "keys": {
@@ -2053,6 +2116,7 @@ def test_keys_kind_existence_not_checked_at_parse_time() -> None:
     (emit-independence)."""
     cfg = ExportConfig.model_validate(
         {
+            "title": "Test export",
             "mode": "dimensional",
             "dimensional": _MINIMAL_DIMENSIONAL,
             "keys": {"no_such_kind": "presentation_id"},

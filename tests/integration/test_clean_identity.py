@@ -101,6 +101,7 @@ _DEBEZIUM_BLOCK = {
 """The source identity `--fmt debezium` requires; `init` never proposes it."""
 
 GRAINS_CONFIG = """
+title: Test export
 mode: dimensional
 dimensional:
   tables:
@@ -421,9 +422,10 @@ def clean_identity_record(emit: Path, work: Path) -> dict[str, Record]:
         configs / "grains-upsertable.yaml",
         yaml.safe_dump(upsertable_grains(), sort_keys=False),
     )
-    base_end = write_config(configs / "base.yaml", "mode: base\n")
+    base_end = write_config(configs / "base.yaml", "title: Test export\nmode: base\n")
     base_50 = write_config(
-        configs / "base-50.yaml", f"mode: base\nbase:\n  slice_at: {_SNAPSHOT_AT}\n"
+        configs / "base-50.yaml",
+        f"title: Test export\nmode: base\nbase:\n  slice_at: {_SNAPSHOT_AT}\n",
     )
     sim_drip = {"incremental": {"sim_period_ns": _SIM_PERIOD_NS}}
     exports = {

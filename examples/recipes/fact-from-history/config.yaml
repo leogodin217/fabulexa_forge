@@ -15,6 +15,7 @@
 # Output:
 #   fact_status_event — one row per history status-change event (4 rows total)
 
+title: "Riverside Hospital: data warehouse"
 mode: dimensional
 
 dimensional:

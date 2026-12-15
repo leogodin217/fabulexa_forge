@@ -2374,6 +2374,11 @@ class SupplementDecl(StrictBaseModel):
 class ExportConfig(StrictBaseModel):
     """Top-level export configuration block."""
 
+    title: str
+    """The dataset's name for the people who open it: the first line of the
+    export's README and the manifest's `title`. One non-blank line.
+    Presentation only: it shapes no table, and changing it mid-drip is not a
+    fingerprint change."""
     mode: Literal["dimensional", "source", "base"]
     """The export mode; determines which mode-specific section is required."""
     rebase: RebaseConfig | None = None
@@ -2411,6 +2416,43 @@ class ExportConfig(StrictBaseModel):
     (`supplements_require_dimensional`); non-empty when present, names
     unique among themselves and against the declared dimensional tables
     (`supplements_names_unique`)."""
+
+    @model_validator(mode="before")
+    @classmethod
+    def title_is_present(cls, data: object) -> object:
+        """Refuse a config mapping with no `title`, saying what to write.
+
+        Args:
+            data: The raw config value.
+
+        Returns:
+            `data`, unchanged. A value that is not a mapping passes through to
+            Pydantic's own type refusal.
+
+        Raises:
+            ValueError: `data` is a mapping without a `title` key.
+        """
+        if isinstance(data, Mapping) and "title" not in data:
+            raise ValueError(
+                "title is required: the dataset's name, shown as the first line "
+                "of the export's README, e.g. "
+                'title: "Riverside Hospital: data warehouse"'
+            )
+        return data
+
+    @model_validator(mode="after")
+    def title_is_one_line(self) -> Self:
+        """`title` is one non-blank line.
+
+        Returns:
+            The config.
+
+        Raises:
+            ValueError: `title` is blank, or holds a line break.
+        """
+        if not self.title.strip() or self.title.splitlines() != [self.title]:
+            raise ValueError("title must be one non-blank line")
+        return self
 
     @model_validator(mode="after")
     def readme_overlay_nonempty(self) -> Self:

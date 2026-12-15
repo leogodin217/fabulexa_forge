@@ -59,6 +59,7 @@ from fabulexa_forge.exporters.dimensional.windowing import (
     window_delivery_class,
 )
 from fabulexa_forge.exporters.horizon import compose_window_delta_sql
+from fabulexa_forge.exporters.query_spec import ColumnReference
 from fabulexa_forge.incremental.windows import Window
 from fabulexa_forge.reader.emit import open_emit
 from fabulexa_forge.reader.sidecar import Sidecar
@@ -1087,4 +1088,6 @@ def test_windowed_date_ref_references_carried_through_replace(emit: Emit) -> Non
         tables=None,
     )
     fact_spec = next(s for s in specs if s.table_name == "fact")
-    assert dict(fact_spec.references) == {"created_key": "dim_date"}
+    assert dict(fact_spec.references) == {
+        "created_key": (ColumnReference("dim_date", "date_key", None, False),)
+    }

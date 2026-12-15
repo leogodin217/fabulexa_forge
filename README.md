@@ -132,7 +132,9 @@ fabulexa-forge export <emit_dir> <config.yaml> <out> --fmt csv|duckdb \
     [--next | --from START --to END]
 ```
 
-The export mode comes from the config's `mode:` key. `<out>` is an output directory
+Every config needs a `title`, the dataset's name in one line: it heads the README
+written beside the export, and a config without one is refused. The export mode comes
+from the config's `mode:` key. `<out>` is an output directory
 for `--fmt csv` or a `.duckdb` file path for `--fmt duckdb`. Missing directories are
 created, and a full export never writes over an earlier one: it refuses, by name, a
 file (CSV) or a table (DuckDB) that is already there, so configs whose tables have

@@ -44,7 +44,7 @@ dimensional:
 """
 
 _DIMENSIONAL_WITH_FILE_SUPPLEMENT_YAML = (
-    "mode: dimensional\n"
+    "title: Test export\nmode: dimensional\n"
     + _DIMENSIONAL_TABLE_YAML
     + """\
 supplements:
@@ -55,7 +55,7 @@ supplements:
 )
 
 _DIMENSIONAL_WITH_INLINE_SUPPLEMENT_YAML = (
-    "mode: dimensional\n"
+    "title: Test export\nmode: dimensional\n"
     + _DIMENSIONAL_TABLE_YAML
     + """\
 supplements:
@@ -125,7 +125,9 @@ def _write_full_example(example_dir: Path, configs: list[str] | None = None) -> 
     write_reader_emit(bundle_dir)
     (bundle_dir / "ATLAS.md").write_text("# Atlas\n", encoding="utf-8")
     for name in configs or ["dimensional.yaml"]:
-        (example_dir / name).write_text("mode: base\n", encoding="utf-8")
+        (example_dir / name).write_text(
+            "title: Test export\nmode: base\n", encoding="utf-8"
+        )
 
 
 def _write_unsupported_version_example(
@@ -144,7 +146,9 @@ def _write_unsupported_version_example(
     duckdb.connect(str(bundle_dir / "run.duckdb")).close()
     (bundle_dir / "ATLAS.md").write_text("# Atlas\n", encoding="utf-8")
     for name in configs or ["dimensional.yaml"]:
-        (example_dir / name).write_text("mode: base\n", encoding="utf-8")
+        (example_dir / name).write_text(
+            "title: Test export\nmode: base\n", encoding="utf-8"
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -393,7 +397,7 @@ def test_readme_overlay_becomes_archive_member(tmp_path: Path) -> None:
     example_dir = tmp_path / "example"
     _write_full_example(example_dir)
     (example_dir / "dimensional.yaml").write_text(
-        "mode: dimensional\nreadme_overlay: notes/README-overlay.md\n"
+        "title: Test export\nmode: dimensional\nreadme_overlay: notes/README-overlay.md\n"
         + _DIMENSIONAL_TABLE_YAML,
         encoding="utf-8",
     )
@@ -422,12 +426,13 @@ def test_overlay_named_by_two_configs_is_one_member(tmp_path: Path) -> None:
     example_dir = tmp_path / "example"
     _write_full_example(example_dir, ["dimensional.yaml", "base.yaml"])
     (example_dir / "dimensional.yaml").write_text(
-        "mode: dimensional\nreadme_overlay: README-evaluate.md\n"
+        "title: Test export\nmode: dimensional\nreadme_overlay: README-evaluate.md\n"
         + _DIMENSIONAL_TABLE_YAML,
         encoding="utf-8",
     )
     (example_dir / "base.yaml").write_text(
-        "mode: base\nreadme_overlay: README-evaluate.md\n", encoding="utf-8"
+        "title: Test export\nmode: base\nreadme_overlay: README-evaluate.md\n",
+        encoding="utf-8",
     )
     (example_dir / "README-evaluate.md").write_bytes(b"## overview\n\nShared.\n")
 
@@ -447,7 +452,7 @@ def test_missing_readme_overlay_names_dataset_config_path(tmp_path: Path) -> Non
     example_dir = tmp_path / "example"
     _write_full_example(example_dir)
     (example_dir / "dimensional.yaml").write_text(
-        "mode: dimensional\nreadme_overlay: README-overlay.md\n"
+        "title: Test export\nmode: dimensional\nreadme_overlay: README-overlay.md\n"
         + _DIMENSIONAL_TABLE_YAML,
         encoding="utf-8",
     )
@@ -466,7 +471,8 @@ def test_readme_overlay_escaping_dataset_directory_refused(tmp_path: Path) -> No
     example_dir = tmp_path / "example"
     _write_full_example(example_dir)
     (example_dir / "dimensional.yaml").write_text(
-        "mode: dimensional\nreadme_overlay: ../outside.md\n" + _DIMENSIONAL_TABLE_YAML,
+        "title: Test export\nmode: dimensional\nreadme_overlay: ../outside.md\n"
+        + _DIMENSIONAL_TABLE_YAML,
         encoding="utf-8",
     )
     (tmp_path / "outside.md").write_text("## overview\n\nx\n", encoding="utf-8")
@@ -516,7 +522,9 @@ def test_supplement_file_escaping_dataset_directory_refused(tmp_path: Path) -> N
     example_dir = tmp_path / "example"
     _write_full_example(example_dir)
     (example_dir / "dimensional.yaml").write_text(
-        "mode: dimensional\n" + _DIMENSIONAL_TABLE_YAML + "supplements:\n"
+        "title: Test export\nmode: dimensional\n"
+        + _DIMENSIONAL_TABLE_YAML
+        + "supplements:\n"
         "  - name: region_code\n"
         "    file: ../outside.csv\n"
         "    columns: {code: VARCHAR, label: VARCHAR}\n",
@@ -538,7 +546,9 @@ def test_supplement_absolute_path_refused(tmp_path: Path) -> None:
     outside_path = tmp_path / "abs_outside.csv"
     outside_path.write_text("code,label\nUS,United States\n", encoding="utf-8")
     (example_dir / "dimensional.yaml").write_text(
-        "mode: dimensional\n" + _DIMENSIONAL_TABLE_YAML + "supplements:\n"
+        "title: Test export\nmode: dimensional\n"
+        + _DIMENSIONAL_TABLE_YAML
+        + "supplements:\n"
         "  - name: region_code\n"
         f'    file: "{outside_path}"\n'
         "    columns: {code: VARCHAR, label: VARCHAR}\n",
@@ -648,7 +658,7 @@ def test_config_loader_refusal_carries_dataset_and_config_prefix(
     example_dir = tmp_path / "example"
     _write_full_example(example_dir)
     (example_dir / "dimensional.yaml").write_text(
-        "mode: dimensional\nbogus_field: true\n", encoding="utf-8"
+        "title: Test export\nmode: dimensional\nbogus_field: true\n", encoding="utf-8"
     )
 
     with pytest.raises(

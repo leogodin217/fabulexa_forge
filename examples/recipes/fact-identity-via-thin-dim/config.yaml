@@ -43,6 +43,7 @@
 #                   the election through the fk edge, patient_record_id
 #                   shows the raw member id
 
+title: "Riverside Hospital: data warehouse"
 mode: dimensional
 
 keys:

@@ -130,6 +130,7 @@ _CASES: dict[str, _DripCase] = {
     "dimensional_with_append_fact": _DripCase(
         bundle=_NAME_DROPPED,
         config="""
+title: Test export
 mode: dimensional
 dimensional:
   tables:
@@ -155,6 +156,7 @@ dimensional:
     "source": _DripCase(
         bundle=_NAME_DROPPED,
         config="""
+title: Test export
 mode: source
 source:
   tables:
@@ -172,6 +174,7 @@ source:
     "base": _DripCase(
         bundle=_NAME_DROPPED,
         config="""
+title: Test export
 mode: base
 base:
   rename:
@@ -183,6 +186,7 @@ base:
     "base_loyalty_rename": _DripCase(
         bundle=_LOYALTY,
         config="""
+title: Test export
 mode: base
 base:
   rename:

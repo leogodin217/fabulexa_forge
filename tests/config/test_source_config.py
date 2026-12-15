@@ -22,6 +22,7 @@ from fabulexa_forge.errors import ConfigError
 # ---------------------------------------------------------------------------
 
 _DESIGN_DOC_EXAMPLE = {
+    "title": "Test export",
     "mode": "source",
     "keys": {"trip": "presentation_id"},
     "source": {
@@ -102,7 +103,7 @@ def test_bare_mode_source_is_a_load_time_error() -> None:
     """A bare `mode: source` (no `source` section) is refused — the
     bare-dump allowance dies with the exclude/rename grammar."""
     with pytest.raises(ValidationError, match="requires a 'source' section"):
-        ExportConfig.model_validate({"mode": "source"})
+        ExportConfig.model_validate({"title": "Test export", "mode": "source"})
 
 
 def test_empty_source_block_is_a_load_time_error() -> None:
@@ -110,7 +111,9 @@ def test_empty_source_block_is_a_load_time_error() -> None:
     requires >= 1 of `tables` / `events`, since a source config declares its
     output or is refused at load."""
     with pytest.raises(ValidationError, match="at least one output"):
-        ExportConfig.model_validate({"mode": "source", "source": {}})
+        ExportConfig.model_validate(
+            {"title": "Test export", "mode": "source", "source": {}}
+        )
 
 
 def test_no_output_declaration_is_a_load_time_error() -> None:
@@ -125,6 +128,7 @@ def test_source_forbids_dimensional_section() -> None:
     with pytest.raises(ValidationError, match="forbids a 'dimensional' section"):
         ExportConfig.model_validate(
             {
+                "title": "Test export",
                 "mode": "source",
                 "source": {"tables": [{"name": "t", "kind": "k"}]},
                 "dimensional": {
@@ -148,6 +152,7 @@ def test_source_forbids_base_section() -> None:
     with pytest.raises(ValidationError, match="forbids a 'base' section"):
         ExportConfig.model_validate(
             {
+                "title": "Test export",
                 "mode": "source",
                 "source": {"tables": [{"name": "t", "kind": "k"}]},
                 "base": {"slice_at": 100},
@@ -320,6 +325,7 @@ def test_rebase_and_incremental_are_valid_siblings_under_mode_source() -> None:
     """rebase and incremental parse alongside mode: source."""
     config = ExportConfig.model_validate(
         {
+            "title": "Test export",
             "mode": "source",
             "source": {"tables": [{"name": "trips", "kind": "trip"}]},
             "rebase": {"timezone": "UTC"},
@@ -348,6 +354,7 @@ def test_events_records_source_where_parses() -> None:
     grammar."""
     config = ExportConfig.model_validate(
         {
+            "title": "Test export",
             "mode": "source",
             "source": {
                 "events": {
@@ -389,7 +396,8 @@ def _load_source(tmp_path: Path, source: dict[str, object]) -> ExportConfig:
     """Load a `mode: source` config carrying `source` from a YAML file."""
     config_path = tmp_path / "config.yaml"
     config_path.write_text(
-        yaml.safe_dump({"mode": "source", "source": source}), encoding="utf-8"
+        yaml.safe_dump({"title": "Test export", "mode": "source", "source": source}),
+        encoding="utf-8",
     )
     return load_export_config(config_path)
 

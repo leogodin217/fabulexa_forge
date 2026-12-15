@@ -85,6 +85,7 @@
 # Timestamps: no `rebase:` block. The anchor is the sidecar runtime
 # (2022-03-01T00:00 UTC); the tape runs 1,037 days to 2025-01-01T00:00.
 
+title: "TechMart Electronics: every record"
 mode: base
 
 keys:

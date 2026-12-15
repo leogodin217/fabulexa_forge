@@ -23,6 +23,7 @@
 #     2*DAY → 2030-06-17 00:00:00
 #     3*DAY → 2030-06-18 00:00:00
 
+title: "Riverside Hospital: data warehouse"
 mode: dimensional
 
 # Repin the origin: sim_time = 0 becomes 2030-06-15 00:00:00 UTC.

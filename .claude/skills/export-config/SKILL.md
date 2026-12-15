@@ -119,7 +119,7 @@ copying a recipe and, when you change a block, reading that model class via ccls
 |---|---|---|
 | `docs/recipes/README.md` | **The recipe index: the primary copy-adapt source.** One narrow recipe per capability, every one run by a test against one of two fixture worlds: the bed world (patients wait in a bed queue and hold beds; the index's § The recipe world lists every row) or, for lifecycles and a reference that moves, the pathway world (patients move through an emergency department and onto wards; § The pathway world). Dimensional: SCD-2 / Type-1 dims, the discriminator split, the lifecycle-state split (`dim-type1-state-split`), facts from records / history / history interval / journey (`fact-from-journey`) / membership, FK via reference, membership or the row's own value (`fact-fk-via-value`) with the `path` hint, `lookup`, derived columns, `exclude`, `rebase`, renames, descriptions, supplements, the generated calendar. Source: state tables, the lifecycle-state split and its log (`source/source-state-split`), junctions, the event log, `columns` / `ignore` / `rename`, `kind_labels`, render elections. Base: the bare dump, `exclude`, `rename`, `slice_at`, render. Streaming: state-changes, membership-events, `where`, `state` (`streaming/stream-state-split`), `only` / `ignore`, `rename`, `kind_labels`, debezium, pacing. | `tools/mdnav docs/recipes/README.md`, pick the recipe whose capability matches, copy its `config.yaml`. |
 | `src/fabulexa_forge/config/models.py` | **Every config type: fields, types, required / optional, cross-field rules.** Its field types and validators are authoritative; its docstring prose is checked against a running recipe (Code Is Truth). | Locate the class with cclsp `find_workspace_symbols` / `find_definition` (`TableDecl`, `SourceDecl`, `ColumnDecl`, `FkClause`, `DerivedSpec`, `LookupClause`, `ExcludeDecl`, `SourceConfig`, `SourceTableDecl`, `SourceEventSourceDecl`, `BaseConfig`, `RenameEntry`, `StreamConfig`, `KindStream`, `MembershipStream`, `MembershipRef`), then read that class's body from the returned line with an offset and a limit: field types, attribute docstrings (field meaning) and `@model_validator` docstrings (the rules). `get_hover` returns only the class docstring. A first-call timeout means the index is warming: retry. **Never read the whole file to find one field.** |
-| `uv run fabulexa-forge init <emit_dir> [<out>] [--mode dimensional\|source\|streaming]` | A commented **candidate config** read from the sidecar. A starting point to edit, never a finished config: its names are type and engine nouns, its keys are bare `id`, its engine-kind tables are commented out (`--mode source` proposes them active), and its foreign keys through a collection are commented-out candidates (`bound_<type>_id`) whose note says to add the role `where`; the role name is yours to look up. Dimensional `init` proposes a fact type's constant fixed references to other types active (an `fk` into the dim, a `correlation` to a fact), so the unedited facts join their dims; any-kind, tracked, engine-kind and membership edges stay commented candidates. It proposes a Type-2 dim only for a type with a proposed column of `temporal_class: tracked`: a column written once at creation (`constant`) makes no dim Type-2, and the engine's capacity and booking timelines are commented-out candidates with their versions per record. It still proposes what § Decision rules rejects: a Type-2 dim over a scenario's own counter at many versions per record. It also proposes one journey fact per type that runs a lifecycle, `fact_<type>_journey` (`grain: journey` over all the type's lifecycles in registry order, keyed `[<type>_id, lifecycle, run, entered_sim_time]`). Judge each against the census. | Run it against the real emit, then rename, re-key, split and wire FKs from your mapping table (§ Workflow step 2). `mode: base` has no `init`: a bare `mode: base` is already complete. |
+| `uv run fabulexa-forge init <emit_dir> [<out>] [--mode dimensional\|source\|streaming]` | A commented **candidate config** read from the sidecar. A starting point to edit, never a finished config: its names are type and engine nouns, its keys are bare `id`, its engine-kind tables are commented out (`--mode source` proposes them active), and its foreign keys through a collection are commented-out candidates (`bound_<type>_id`) whose note says to add the role `where`; the role name is yours to look up. Dimensional `init` proposes a fact type's constant fixed references to other types active (an `fk` into the dim, a `correlation` to a fact), so the unedited facts join their dims; any-kind, tracked, engine-kind and membership edges stay commented candidates. It proposes a Type-2 dim only for a type with a proposed column of `temporal_class: tracked`: a column written once at creation (`constant`) makes no dim Type-2, and the engine's capacity and booking timelines are commented-out candidates with their versions per record. It still proposes what § Decision rules rejects: a Type-2 dim over a scenario's own counter at many versions per record. It also proposes one journey fact per type that runs a lifecycle, `fact_<type>_journey` (`grain: journey` over all the type's lifecycles in registry order, keyed `[<type>_id, lifecycle, run, entered_sim_time]`). Judge each against the census. | Run it against the real emit, then rename, re-key, split and wire FKs from your mapping table (§ Workflow step 2). `mode: base` has no `init`: a `title` and `mode: base` are already complete. |
 | `uv run fabulexa-forge export` / `uv run fabulexa-forge stream` | The **mechanical** gate: the YAML load plus the full reshape against an emit. It judges grammar, never meaning. | Run until exit 0, then profile (§ Workflow step 5). There is no config-only `validate` verb for export configs. |
 | `docs/examples/<world>/` | Curated full-world configs with a header decision log. | Optional: § Decision logs carries a worked header of its own. Read as a model of *reasoning*, never copy their claims. A curated config that names a column or kind this emit's sidecar lacks was written for another emit or format: it teaches nothing about this one. |
 
@@ -127,15 +127,19 @@ copying a recipe and, when you change a block, reading that model class via ccls
 
 | Shape | Envelope | Distinguishing key | Section | Run with |
 |---|---|---|---|---|
-| Dimensional (star schema) | `ExportConfig` | `mode: dimensional` | `dimensional:` (`tables`, optional `exclude`); optional top-level `keys`, `rebase`, `incremental`, `date_dimension`, `supplements`, `readme_overlay` | `uv run fabulexa-forge export <emit> <config> <out> --fmt <csv\|duckdb>` |
-| Source (operational app database) | `ExportConfig` | `mode: source` | required `source:` (`tables`, `events`, `declare_keys`, `kind_labels`) | same |
-| Base (flat kind-shaped answer key) | `ExportConfig` | `mode: base` | optional `base:` (`exclude`, `rename`, `render`, `slice_at`, `declare_keys`) | same |
+| Dimensional (star schema) | `ExportConfig` | `mode: dimensional` | required `title`; `dimensional:` (`tables`, optional `exclude`); optional top-level `keys`, `rebase`, `incremental`, `date_dimension`, `supplements`, `readme_overlay` | `uv run fabulexa-forge export <emit> <config> <out> --fmt <csv\|duckdb>` |
+| Source (operational app database) | `ExportConfig` | `mode: source` | required `title` and `source:` (`tables`, `events`, `declare_keys`, `kind_labels`) | same |
+| Base (flat kind-shaped answer key) | `ExportConfig` | `mode: base` | required `title`; optional `base:` (`exclude`, `rename`, `render`, `slice_at`, `declare_keys`) | same |
 | Event stream | `StreamConfig` | `content: state-changes` or `membership-events` | `streams:` (a list of `KindStream` or `MembershipStream`); optional `keys`, `rebase`, `debezium`, `clock`, `kafka`, `kind_labels` | `uv run fabulexa-forge stream <emit> <config> --fmt <jsonl\|debezium> --sink <stdout\|file\|kafka> [--out <dir>]` |
 
 The three `ExportConfig` modes are one discriminated envelope: the named mode's
-section must be present and the others absent (a bare `mode: base` is the one legal
-section-less config; an empty `base: {}` is refused). `StreamConfig` is a separate
-envelope with its own loader. All four accept `--base-date` / `--timezone`. The
+section must be present and the others absent (a `title` and `mode: base` alone is the one legal
+section-less config; an empty `base: {}` is refused). All three require a top-level
+`title`: one non-blank line naming the dataset for the people who open it, the world
+then what this export of it is (`title: "Riverside Hospital: data warehouse"`). It is
+the README's first line and the manifest's `title`; a config without one is refused
+at load. `StreamConfig` is a separate
+envelope with its own loader and takes no `title`. All four accept `--base-date` / `--timezone`. The
 `keys:` block elects, per population, which identity surface (`record_id`,
 `record_index`, `presentation_id`) presents as its exported key, resolved against the
 sidecar's `presentation_keys` at export time. It reaches only fk columns and dim
@@ -506,6 +510,7 @@ by the shape of a name.
   § Per mode).
 
   ```yaml
+  title: "Riverside Hospital: data warehouse"
   mode: dimensional
   dimensional:
     tables:
@@ -527,6 +532,7 @@ by the shape of a name.
   record in the table?"):
 
   ```yaml
+  title: "Riverside Hospital: app database"
   mode: source
   source:
     tables:
@@ -578,6 +584,7 @@ by the shape of a name.
   `fact_pathway_state` (`docs/examples/nhs/dimensional.yaml`):
 
   ```yaml
+  title: "Riverside Hospital: data warehouse"
   mode: dimensional
   dimensional:
     tables:
@@ -710,6 +717,7 @@ by the shape of a name.
   of its own membership fact, never an fk:
 
   ```yaml
+  title: "Riverside Hospital: data warehouse"
   mode: dimensional
   keys:                                   # each dim key is from: the surface elected here
     patient: record_index
@@ -1034,6 +1042,7 @@ or `junction` tables (`membership: {kind, property}`); `source.events` is the on
   `roles__bound` one repeats it with an engine release time. Record the call.
 
   ```yaml
+  title: "Riverside Hospital: app database"
   mode: source
   source:
     tables:
@@ -1061,6 +1070,7 @@ other tables' keys into it (`capacity__queue_key`) pointing at nothing. `rename`
 relabels a table (`table: records__<kind>`) or its columns, never splits:
 
   ```yaml
+  title: "Riverside Hospital: every record"
   mode: base
   base:
     rename:
@@ -1201,10 +1211,13 @@ table it declares `scd: type2`, whatever its key and window columns are named
 collapse to `valid_from = valid_to` and pass). A declared Type-2 table it cannot
 check (absent from the dataset, a declared column missing, no `valid_to` declared)
 is UNGATED, never PASS. A config declaring no Type-2 table reads
-`PASS(none-declared)` (the gate exits 4, `scd2_tables_declared: []`), and one
-declaring no `fk:` reads the same on the refs cell: an absence of coverage, not
-evidence. A dimensional star you expected to carry history or foreign keys that
-reads `PASS(none-declared)` is a config that forgot to declare them.
+`PASS(none-declared)` (the gate exits 4, `scd2_tables_declared: []`): an absence
+of coverage, not evidence. The refs gate checks a dimensional config's `fk:`
+columns and, in any mode, every reference the export's companion manifest states,
+so a source or base export reads `PASS` once its manifest states one; its cell
+reads `PASS(none-declared)` only when neither states any. A dimensional star you
+expected to carry history or foreign keys that reads `PASS(none-declared)` is a
+config that forgot to declare them.
 
 **An unlabeled tier is checked on what was written.** When an example promises
 that no row names the answer (a source database or feed students hunt in), the

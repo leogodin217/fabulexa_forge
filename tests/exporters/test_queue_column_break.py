@@ -79,6 +79,7 @@ _AT = 100
 
 _NAMING: dict[str, str] = {
     "dimensional": """
+title: Test export
 mode: dimensional
 dimensional:
   tables:
@@ -101,6 +102,7 @@ dimensional:
         - {name: eligible, from: elem__eligible}
 """,
     "source": """
+title: Test export
 mode: source
 source:
   tables:
@@ -116,6 +118,7 @@ source:
       - membership: {kind: engine__queue, property: waiters}
 """,
     "base": """
+title: Test export
 mode: base
 base:
   rename:
@@ -127,12 +130,13 @@ base:
 
 _TAKING_ALL: dict[str, str] = {
     "source": """
+title: Test export
 mode: source
 source:
   tables:
     - {name: queue, kind: engine__queue}
 """,
-    "base": "mode: base\n",
+    "base": "title: Test export\nmode: base\n",
 }
 """Per export mode that has one: a config taking every column of the queue."""
 

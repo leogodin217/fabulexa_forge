@@ -690,6 +690,7 @@ def test_zero_row_engine_kind_emits_empty_tables_and_no_events(
 # ---------------------------------------------------------------------------
 
 _DETERMINISM_CONFIG = """\
+title: Test export
 mode: source
 keys:
   customer: record_index

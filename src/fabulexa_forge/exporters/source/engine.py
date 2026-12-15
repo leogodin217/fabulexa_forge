@@ -32,13 +32,13 @@ from functools import partial
 from typing import TYPE_CHECKING, Literal
 
 if TYPE_CHECKING:
-    from collections.abc import Collection
+    from collections.abc import Collection, Mapping
     from pathlib import Path
 
     from fabulexa_forge.anchor import EffectiveAnchor
     from fabulexa_forge.config.models import ExportConfig
     from fabulexa_forge.exporters.companion.overlay import ReadmeOverlay
-    from fabulexa_forge.exporters.query_spec import ExportReport
+    from fabulexa_forge.exporters.query_spec import ColumnReference, ExportReport
     from fabulexa_forge.incremental.windows import Window
     from fabulexa_forge.notices import NoticeSink
     from fabulexa_forge.reader.emit import Emit
@@ -87,6 +87,7 @@ from fabulexa_forge.exporters.source.plan import (
     SourceStateTablePlan,
     build_source_plan,
 )
+from fabulexa_forge.exporters.source.references import resolve_source_references
 from fabulexa_forge.exporters.source.renders import (
     build_junction_render_sql,
     build_junction_unrenderable_sites,
@@ -130,6 +131,7 @@ def _compile_table_spec(
     unit: "SourceStateTablePlan | SourceJunctionTablePlan",
     anchor: "EffectiveAnchor",
     cell_sites: bool,
+    references: "Mapping[str, tuple[ColumnReference, ...]]",
 ) -> QuerySpec:
     """Compile one `tables[]` plan unit to its full-export QuerySpec.
 
@@ -139,6 +141,7 @@ def _compile_table_spec(
         unit: The resolved state or junction table unit.
         anchor: The resolved wallclock anchor.
         cell_sites: As `build_source_query_specs`.
+        references: The unit's references (`resolve_source_references`).
 
     Returns:
         The compiled spec, `write_mode='create'`. `keys` is the unit's
@@ -166,6 +169,7 @@ def _compile_table_spec(
         provenance=unit.provenance,
         author_descriptions=unit.author_descriptions,
         author_table_description=unit.description,
+        references=references,
     )
 
 
@@ -192,15 +196,25 @@ def build_source_query_specs(
         One spec per output table, declared order; the event log last. The
         log's `keys` is its plan unit's — `PRIMARY KEY (id)` under
         `declare_keys`, else None. Every spec's `provenance` and
-        `kind_values` are copied verbatim from their plan unit; the log's
+        `kind_values` are copied verbatim from their plan unit, and its
+        `references` resolved over the whole plan
+        (`resolve_source_references`); the log's
         `author_descriptions` stays the QuerySpec default (empty) — the
         events surface declares no `descriptions` field. The log's
         `event_log` is True — the only construction site anywhere that sets
         it; its `author_table_description` stays the QuerySpec default
         (None) — no config surface exists for it.
     """
+    references = resolve_source_references(plan)
     specs = [
-        _compile_table_spec(plan.sidecar, plan.fork_path, unit, plan.anchor, cell_sites)
+        _compile_table_spec(
+            plan.sidecar,
+            plan.fork_path,
+            unit,
+            plan.anchor,
+            cell_sites,
+            references[unit.name],
+        )
         for unit in plan.tables
     ]
     if plan.events is not None:
@@ -216,6 +230,7 @@ def build_source_query_specs(
                 provenance=plan.events.provenance,
                 kind_values=plan.events.kind_values,
                 event_log=True,
+                references=references[plan.events.name],
             )
         )
     return tuple(specs)

@@ -45,6 +45,7 @@
 #   bed_queues — 2 rows (q001, q002).
 #   patients   — 2 rows (p001, p002).
 
+title: "Riverside Hospital: app database"
 mode: source
 
 source:

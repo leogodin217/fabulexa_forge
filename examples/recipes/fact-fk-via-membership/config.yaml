@@ -38,6 +38,7 @@
 #   dim_bed     — 2 rows; stay_patient_fk = p001 on b001, NULL on b002
 #                 (one patient → one row; none → one row, NULL)
 
+title: "Riverside Hospital: data warehouse"
 mode: dimensional
 
 dimensional:

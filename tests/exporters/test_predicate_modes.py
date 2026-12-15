@@ -102,6 +102,7 @@ def source_split(
 ) -> tuple[set[str], set[str]]:
     """The ids of source state tables `where` X and `where` `{not_in: X}`."""
     config = {
+        "title": "Test export",
         "mode": "source",
         "source": {
             "tables": [
@@ -153,6 +154,7 @@ def dimensional_split(
     """The keys of records dimensions `where` X and `{not_in: X}`."""
     del work
     config = {
+        "title": "Test export",
         "mode": "dimensional",
         "dimensional": {
             "tables": [
@@ -200,6 +202,7 @@ def test_value_and_its_complement_partition_the_rows(
 def source_config(where: Mapping[str, object]) -> dict[str, object]:
     """A source state table `typo` over patients, narrowed by `where`."""
     return {
+        "title": "Test export",
         "mode": "source",
         "source": {"tables": [{"name": "typo", "kind": PATIENT, "where": dict(where)}]},
     }
@@ -235,6 +238,7 @@ def run_dimensional(emit_dir: Path, where: Mapping[str, object], work: Path) -> 
     export_dimensional_tables(
         emit_dir,
         {
+            "title": "Test export",
             "mode": "dimensional",
             "dimensional": {
                 "tables": [records_dim("typo", PATIENT, "record_id", where)]
@@ -418,6 +422,7 @@ def test_dimensional_predicate_surfaces_refuse_outside_values(
     against the property's own declaration) refuse an outside value, located
     at the surface's config path."""
     config = {
+        "title": "Test export",
         "mode": "dimensional",
         "dimensional": {
             "tables": [records_dim("dim_patient", PATIENT, "record_id"), table(where)]
@@ -436,6 +441,7 @@ def test_dimensional_uncastable_refused_at_load_before_any_sql(
     on — refuses an uncastable dimensional `where` element."""
     config = ExportConfig.model_validate(
         {
+            "title": "Test export",
             "mode": "dimensional",
             "dimensional": {
                 "tables": [

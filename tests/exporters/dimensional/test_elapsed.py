@@ -648,7 +648,12 @@ def _seconds_rows(
         ],
     }
     return export_dimensional_tables(
-        bundle, {"mode": "dimensional", "dimensional": {"tables": [fact]}}
+        bundle,
+        {
+            "title": "Test export",
+            "mode": "dimensional",
+            "dimensional": {"tables": [fact]},
+        },
     ).rows["fact"]
 
 
@@ -922,7 +927,11 @@ def _elapsed_fact(
             {"name": "took", "derived": {"elapsed": elapsed}},
         ],
     }
-    return {"mode": "dimensional", "dimensional": {"tables": [fact]}}
+    return {
+        "title": "Test export",
+        "mode": "dimensional",
+        "dimensional": {"tables": [fact]},
+    }
 
 
 _QTY_POINTS: dict[str, object] = {"grain": "history_point", "property": "qty"}

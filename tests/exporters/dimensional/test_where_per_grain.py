@@ -45,6 +45,7 @@ _WIDGET = TypeDecl(
 )
 
 _HISTORY_POINT_CONFIG = """
+title: Test export
 mode: dimensional
 dimensional:
   tables:
@@ -63,6 +64,7 @@ dimensional:
 """
 
 _HISTORY_INTERVAL_CONFIG = """
+title: Test export
 mode: dimensional
 dimensional:
   tables:
@@ -144,7 +146,7 @@ def config_with_source(source: str) -> dict[str, object]:
         The parsed (not yet validated) config mapping.
     """
     loaded: dict[str, object] = yaml.safe_load(
-        "mode: dimensional\ndimensional:\n  tables:\n"
+        "title: Test export\nmode: dimensional\ndimensional:\n  tables:\n"
         "    - {name: t, role: fact, key: [i],"
         " columns: [{name: i, from: record_id}],"
         f" source: {source}}}\n"

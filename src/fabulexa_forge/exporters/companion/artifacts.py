@@ -120,7 +120,7 @@ def write_companion_artifacts(
     )
     manifest_bytes = render_manifest_bytes(manifest_document)
     readme_text = render_readme(
-        mode=config.mode,
+        config=config,
         emit=emit,
         report=report,
         overlay=overlay,

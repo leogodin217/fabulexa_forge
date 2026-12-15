@@ -533,6 +533,18 @@ def test_two_runs_byte_identical(tmp_path: Path) -> None:
 # ---------------------------------------------------------------------------
 
 
+def test_proposal_opens_with_an_active_title(spanning: Path) -> None:
+    """The title and its comment sit under the header comments, above `mode`;
+    an emit with no `scenario_name` (spanning) is named for what the mode
+    writes. Declared names: `tests/test_cli_init.py`."""
+    content = _generate(spanning)
+    assert (
+        "\n\n# The README's first line: name the dataset for the people who will"
+        ' open it.\ntitle: "Application database"\nmode: source\n'
+    ) in content
+    assert next(iter(yaml.safe_load(content))) == "title"
+
+
 @pytest.mark.parametrize("fmt", ["duckdb", "csv"])
 def test_unedited_proposal_exports_clean(
     spanning: Path, tmp_path: Path, fmt: Literal["duckdb", "csv"]

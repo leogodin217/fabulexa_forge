@@ -175,6 +175,7 @@
 # - One match (its rider en route) is still open at the horizon: its
 #   released_at is NULL, as is the en route rider's exited_at.
 
+title: "Three-zone ride-hailing marketplace: data warehouse"
 mode: dimensional
 
 keys:

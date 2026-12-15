@@ -36,6 +36,7 @@ if TYPE_CHECKING:
     from _support.source_export import SourceTables
 
 _CONFIG: dict[str, object] = {
+    "title": "Test export",
     "mode": "source",
     "source": {"tables": [{"name": "orders", "kind": "order"}]},
     "keys": {"customer": "record_index"},

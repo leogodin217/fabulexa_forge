@@ -203,7 +203,9 @@ def _source_refusal(
     table = {"name": "t", "kind": kind, **unit}
     with pytest.raises(_EXPORT_REFUSALS) as excinfo:
         export_source_tables(
-            emit_dir, {"mode": "source", "source": {"tables": [table]}}, out
+            emit_dir,
+            {"title": "Test export", "mode": "source", "source": {"tables": [table]}},
+            out,
         )
     return _after(str(excinfo.value), f"source.tables[t].{entry}")
 
@@ -230,7 +232,12 @@ def _history_grain_refusal(
     }
     with pytest.raises(_EXPORT_REFUSALS) as excinfo:
         export_dimensional_tables(
-            emit_dir, {"mode": "dimensional", "dimensional": {"tables": [fact]}}
+            emit_dir,
+            {
+                "title": "Test export",
+                "mode": "dimensional",
+                "dimensional": {"tables": [fact]},
+            },
         )
     return _after(str(excinfo.value), "dimensional.tables[t].source.where.value")
 
