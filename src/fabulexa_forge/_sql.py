@@ -107,7 +107,7 @@ def is_integer_type(sql_type: str) -> bool:
 def is_signed_integer_type(sql_type: str) -> bool:
     """Whether `sql_type` is a signed DuckDB integer family (TINYINT, SMALLINT,
     INTEGER, BIGINT, HUGEINT): the types that can hold a dangle's negative
-    presentation mint (sprint decision 5).
+    presentation mint.
 
     Args:
         sql_type: A DuckDB type name as the sidecar declares it.
@@ -126,7 +126,7 @@ def is_varchar_type(sql_type: str) -> bool:
     """Whether `sql_type` is DuckDB's VARCHAR, bare or length-parameterized.
 
     The one VARCHAR test: `render_typed_literal`, the second `_sql.py` site
-    and `dangle_reference` all call it (vault O2.2).
+    and `dangle_reference` all call it.
 
     Args:
         sql_type: A DuckDB type name as the sidecar or config declares it.
@@ -303,9 +303,7 @@ def render_predicate_condition(
         column: The predicate column name, quoted through `quote_identifier`.
         value: The config value, well-formed by its type.
         sql_type: The column's DuckDB type from the sidecar, used to type each
-            literal. `VARCHAR` yields the raw single-quoted literal, which is
-            how the `history.value` surface gets its untyped comparison — a
-            caller's type choice, not a mode of this function.
+            literal. `VARCHAR` yields the raw single-quoted literal.
         alias: A relation alias to qualify the column with, or None for an
             unqualified condition.
 
@@ -318,34 +316,38 @@ def render_predicate_condition(
     """
     quoted_column = quote_identifier(column)
     qualified = quoted_column if alias is None else f"{alias}.{quoted_column}"
-    return _render_predicate_form(qualified, value, sql_type)
+    return render_expression_predicate(qualified, value, sql_type)
 
 
-def _render_predicate_form(qualified: str, value: PredicateValue, sql_type: str) -> str:
-    """`render_predicate_condition`'s form dispatch over a qualified column.
+def render_expression_predicate(expr: str, value: PredicateValue, sql_type: str) -> str:
+    """`render_predicate_condition` over a SQL expression instead of a column
+    (a `history` value read as its property's type).
 
     Args:
-        qualified: The quoted, possibly alias-qualified column.
+        expr: A SQL expression of type `sql_type`, already rendered.
         value: The config value.
-        sql_type: The column's DuckDB type.
+        sql_type: The expression's DuckDB type.
 
     Returns:
         One SQL condition.
+
+    Raises:
+        SidecarStructureError: `sql_type` is not a type name.
     """
     if isinstance(value, str):
-        return f"{qualified} = {render_typed_literal(value, sql_type)}"
+        return f"{expr} = {render_typed_literal(value, sql_type)}"
     if not isinstance(value, list):
-        inner = _render_predicate_form(qualified, value.not_in, sql_type)
+        inner = render_expression_predicate(expr, value.not_in, sql_type)
         return f"({inner}) IS NOT TRUE"
 
     non_null = [element for element in value if element is not None]
-    is_null = f"{qualified} IS NULL"
+    is_null = f"{expr} IS NULL"
     if not non_null:
         return is_null
     literals = ", ".join(
         render_typed_literal(element, sql_type) for element in non_null
     )
-    in_list = f"{qualified} IN ({literals})"
+    in_list = f"{expr} IN ({literals})"
     if len(non_null) == len(value):
         return in_list
     return f"({in_list} OR {is_null})"
@@ -363,7 +365,7 @@ _DECIMAL_TYPE_RE = re.compile(
 )
 
 
-def cast_predicate_element(element: str, sql_type: str) -> object:
+def cast_predicate_element(element: str, sql_type: str, zone: str) -> object:
     """The plan-time constant evaluation of the CAST `render_typed_literal`
     compiles: one predicate element's typed value under its column's declared
     type.
@@ -377,6 +379,8 @@ def cast_predicate_element(element: str, sql_type: str) -> object:
     Args:
         element: The raw config string element.
         sql_type: The column's DuckDB type from the sidecar.
+        zone: The session zone a zoned type reads an element without an
+            offset in.
 
     Returns:
         The typed value; the cast result's DuckDB text for a type DuckDB
@@ -418,18 +422,19 @@ def cast_predicate_element(element: str, sql_type: str) -> object:
         except InvalidOperation as exc:
             raise ValueError(f"{element!r} does not cast to {sql_type}") from exc
 
-    return _duckdb_cast_text(element, sql_type)
+    return _duckdb_cast_text(element, sql_type, zone)
 
 
-def _duckdb_cast_text(element: str, sql_type: str) -> str:
+def _duckdb_cast_text(element: str, sql_type: str, zone: str) -> str:
     """`element` cast to `sql_type` by an in-memory DuckDB, as DuckDB text.
 
-    The session zone is fixed to UTC, so the text of a zoned type is the same
+    The session zone is set to `zone`, so the text of a zoned type is the same
     on every machine.
 
     Args:
         element: The raw config string element.
         sql_type: The column's declared type.
+        zone: The session's IANA zone.
 
     Returns:
         The cast value's `CAST(... AS VARCHAR)` text.
@@ -442,7 +447,7 @@ def _duckdb_cast_text(element: str, sql_type: str) -> str:
 
     literal = render_typed_literal(element, sql_type)
     with duckdb.connect(":memory:") as conn:
-        conn.execute("SET TimeZone = 'UTC'")
+        conn.execute(f"SET TimeZone = {sql_literal(zone)}")
         try:
             row = conn.execute(f"SELECT CAST({literal} AS VARCHAR)").fetchone()
         except duckdb.Error as exc:
@@ -664,24 +669,25 @@ def date_key_expr(date_sql: str) -> str:
 def date_parse_expr(
     qualified_source: str,
     date_format: str,
+    column_label: str,
     table_label: str,
 ) -> str:
     """The bare (unaliased) expression of the declared-parse renderer.
 
     Byte-identical to the `CASE` expression `render_date_parse_expr` aliases
-    today — the loud non-matching-cell guard naming `table_label` included;
+    today — the loud non-matching-cell guard naming both labels included;
     that function becomes this expression wrapped in `AS "<out_name>"`.
 
     Args:
         qualified_source: The fully table-qualified VARCHAR source SQL.
         date_format: The validated declared parse format.
+        column_label: The source column name interpolated into the guard.
         table_label: The output table name interpolated into the guard.
 
     Returns:
         A SQL expression of the format's denoted type (no alias).
     """
     denoted_type = date_parse_denoted_type(date_format)
-    column_label = qualified_source.rsplit(".", 1)[-1].strip('"')
     strptime_format = date_format.replace("%g", "%f")
     format_literal = sql_literal(strptime_format)
     message_prefix = sql_literal(
@@ -706,6 +712,7 @@ def render_date_parse_expr(
     qualified_source: str,
     date_format: str,
     out_name: str,
+    column_label: str,
     table_label: str,
 ) -> str:
     """Render the SQL SELECT fragment reinterpreting a VARCHAR column as its
@@ -715,7 +722,7 @@ def render_date_parse_expr(
     through this one function. The output type is the format's denoted type
     (date_parse_denoted_type). NULL source values yield NULL of that type.
     A non-NULL value not matching the format fails the export loudly at
-    query time, naming table_label, the source column, and the offending
+    query time, naming table_label, column_label, and the offending
     value — never a silent NULL. TIMESTAMP and TIME denotations truncate to
     µs (the family-wide presentation rule; `%g` milliseconds widen exactly
     to µs — DuckDB's `%f` already zero-pads a shorter fraction on the
@@ -726,6 +733,8 @@ def render_date_parse_expr(
         qualified_source: The fully table-qualified VARCHAR source column SQL.
         date_format: The author-declared strptime-style format.
         out_name: The output column name (the `AS "<out_name>"` alias).
+        column_label: The source column name interpolated into the guard's
+            error message.
         table_label: The output table name interpolated into the guard's
             error message.
 
@@ -733,9 +742,8 @@ def render_date_parse_expr(
         A SQL SELECT-list expression fragment ending in `AS "<out_name>"`,
         typed as the format's denoted type.
     """
-    return (
-        f'{date_parse_expr(qualified_source, date_format, table_label)} AS "{out_name}"'
-    )
+    parsed = date_parse_expr(qualified_source, date_format, column_label, table_label)
+    return f'{parsed} AS "{out_name}"'
 
 
 # ---------------------------------------------------------------------------

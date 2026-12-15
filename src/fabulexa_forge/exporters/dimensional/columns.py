@@ -20,6 +20,7 @@ if TYPE_CHECKING:
         DateRefSpec,
         DimensionalConfig,
         PredicateValue,
+        SourceDecl,
         TableDecl,
     )
     from fabulexa_forge.exporters.election import Election
@@ -31,9 +32,11 @@ from fabulexa_forge._sql import (
     date_parse_expr,
     render_date_parse_expr,
     render_decimal_expr,
+    render_expression_predicate,
     render_json_precision_expr,
     render_predicate_condition,
     render_typed_literal,
+    sql_literal,
 )
 from fabulexa_forge.anchor import anchor_temporal_expr, render_anchor_temporal_expr
 from fabulexa_forge.config.models import (
@@ -281,7 +284,7 @@ def build_value_map_expr(
     for src_val, out_val in vm.map.items():
         src_literal = render_typed_literal(src_val, source_col_type)
         if isinstance(out_val, str):
-            out_literal = f"'{out_val}'"
+            out_literal = sql_literal(out_val)
         elif isinstance(out_val, bool):
             out_literal = "TRUE" if out_val else "FALSE"
         elif isinstance(out_val, int):
@@ -336,35 +339,112 @@ _ELAPSED_DIVISORS: dict[str, int] = {
 }
 
 
-def _history_bound_type(
+def _history_value_type(sidecar: "Sidecar", kind: str, property_name: str) -> str:
+    """The type the `history` values of one property are read in.
+
+    Args:
+        sidecar: The open emit's sidecar.
+        kind: The property's record kind.
+        property_name: The property, bare name.
+
+    Returns:
+        The declared type of its records column; VARCHAR, the text itself,
+        where a marked bundle lacks that column.
+
+    Raises:
+        ExportError: The kind's records table is not in the sidecar.
+    """
+    return resolve_source_column_type(
+        sidecar,
+        f"records__{kind}",
+        f"prop__{property_name}",
+        f"history value of '{property_name}'",
+    )
+
+
+def history_value_condition(
+    source: "SourceDecl", sidecar: "Sidecar", value_column: str
+) -> str | None:
+    """A history grain's `where: {value: …}` as a condition over the value
+    read in its property's declared type (a text the type cannot hold is NULL).
+
+    The one rendering of the predicate: the grain's own rows and the
+    population an fk into the table closes over share it.
+
+    Args:
+        source: The history grain's source.
+        sidecar: The open emit's sidecar.
+        value_column: The quoted column holding the `history` text.
+
+    Returns:
+        One SQL condition, or None when the source has no `where`.
+
+    Raises:
+        ExportError: The kind's records table is not in the sidecar.
+        SidecarStructureError: The property's type is not a type name.
+    """
+    predicate = source.history_value()
+    if predicate is None:
+        return None
+    assert source.property is not None, "a history grain carries its property"
+    sql_type = _history_value_type(sidecar, source.kind, source.property)
+    typed = read_history_value(value_column, sql_type).expr
+    return render_expression_predicate(typed, predicate, sql_type)
+
+
+def _one_property_type(
     sidecar: "Sidecar",
     grain_kind: str,
     kind: "PredicateValue | None",
     property_name: "PredicateValue | None",
-) -> str:
-    """The type an `elapsed` bound over `history.value` is read in.
+) -> str | None:
+    """The declared type a selection of `history` rows gives their `value`.
 
     Args:
         sidecar: The open emit's sidecar.
         grain_kind: The table's grain kind.
-        kind: The kind the bound's rows are of, as the config selects it.
-        property_name: The property the bound's rows are of, likewise.
+        kind: The kind the rows are of, as the config selects it.
+        property_name: The property the rows are of, likewise.
 
     Returns:
         The property's declared type where the rows are of one property of
-        the grain's kind; otherwise BIGINT, the bound's own type (rows of
-        several properties share no declared one).
+        the grain's kind; otherwise None (rows of several properties share no
+        declared one).
 
     Raises:
         ExportError: The kind's records table is not in the sidecar.
     """
     if kind != grain_kind or not isinstance(property_name, str):
-        return "BIGINT"
-    return resolve_source_column_type(
+        return None
+    return _history_value_type(sidecar, grain_kind, property_name)
+
+
+def other_where_value_type(
+    other_where: "Mapping[str, PredicateValue]", grain_kind: str, sidecar: "Sidecar"
+) -> str | None:
+    """The declared type of `value` in the `history` rows an `elapsed`'s
+    `other_where` selects.
+
+    The one lookup its start bound, its condition over `value` and that
+    condition's load check share.
+
+    Args:
+        other_where: The `elapsed`'s `other_where`.
+        grain_kind: The table's grain kind, which the rows are of unless
+            `other_where` names a `kind`.
+        sidecar: The open emit's sidecar.
+
+    Returns:
+        As `_one_property_type`.
+
+    Raises:
+        ExportError: The kind's records table is not in the sidecar.
+    """
+    return _one_property_type(
         sidecar,
-        f"records__{grain_kind}",
-        f"prop__{property_name}",
-        "elapsed bound 'value'",
+        grain_kind,
+        other_where.get("kind", grain_kind),
+        other_where.get("property"),
     )
 
 
@@ -405,10 +485,12 @@ def build_elapsed_expr(
     numeric rendering at µs.
 
     Each bound is cast to BIGINT. Over a history grain's `value` the text is
-    read in its property's declared type first (`_history_bound_type`): the
+    read in its property's declared type first (`_one_property_type`): the
     grain's property at the end bound, the one `other_where` names at the
-    start. An unreadable end renders NULL; an unreadable start is skipped by
-    the MIN.
+    start and in a condition over `value`. Rows of no one property have no
+    declared type: a bound is then read as BIGINT, the condition compares the
+    text. An unreadable end renders NULL; an unreadable start is skipped by
+    the MIN; an unreadable value is NULL in the condition.
 
     Args:
         col_decl: A ColumnDecl with derived.elapsed set.
@@ -444,8 +526,18 @@ def build_elapsed_expr(
 
     # Build the other_where filter for the subquery (there is exactly one k/v pair
     # per the spec, but the model allows multiple; handle all of them)
+    source = table_decl.source
+    value_type = (
+        other_where_value_type(el.other_where, source.kind, sidecar)
+        if source_table_name == "history"
+        else None
+    )
     where_parts = []
     for disc_col, disc_val in el.other_where.items():
+        if disc_col == "value" and value_type is not None:
+            typed = read_history_value('"value"', value_type).expr
+            where_parts.append(render_expression_predicate(typed, disc_val, value_type))
+            continue
         # disc_col existence is guaranteed by check_elapsed_columns_exist at
         # resolve_table; hard lookup fails loud if that invariant is ever bypassed.
         col_type = col_types[disc_col]
@@ -456,18 +548,13 @@ def build_elapsed_expr(
 
     start_type: str | None = None
     end_type: str | None = None
-    if source_table_name == "history" and "value" in (el.start_source, el.end_source):
-        source = table_decl.source
+    if source_table_name == "history":
         if el.start_source == "value":
-            start_type = _history_bound_type(
-                sidecar,
-                source.kind,
-                el.other_where.get("kind", source.kind),
-                el.other_where.get("property"),
-            )
+            start_type = value_type or "BIGINT"
         if el.end_source == "value":
-            end_type = _history_bound_type(
-                sidecar, source.kind, source.kind, source.property
+            end_type = (
+                _one_property_type(sidecar, source.kind, source.kind, source.property)
+                or "BIGINT"
             )
     start_sql = _elapsed_instant_sql(f'"{el.start_source}"', start_type)
     end_sql = _elapsed_instant_sql(f'"{grain_alias}"."{el.end_source}"', end_type)
@@ -516,7 +603,9 @@ def build_date_parse_expr(
     """
     assert col_decl.derived is not None and col_decl.derived.date_parse is not None
     dp = col_decl.derived.date_parse
-    return render_date_parse_expr(source_expr, dp.format, col_decl.name, table_label)
+    return render_date_parse_expr(
+        source_expr, dp.format, col_decl.name, dp.from_, table_label
+    )
 
 
 def build_decimal_expr(
@@ -640,10 +729,8 @@ def render_date_ref_expr(
     """
     if spec.from_ is not None:
         assert spec.format is not None
-        date_sql = (
-            f"CAST({date_parse_expr(qualified_source, spec.format, table_label)}"
-            " AS DATE)"
-        )
+        parsed = date_parse_expr(qualified_source, spec.format, spec.from_, table_label)
+        date_sql = f"CAST({parsed} AS DATE)"
     else:
         assert anchor is not None, (
             "date_ref instant/bound shape requires a resolved anchor"

@@ -134,9 +134,6 @@ class WhereEntry:
     """The column's sidecar-declared DuckDB type."""
     value: PredicateValue
     """The config value, verbatim — what the rendering authority compiles."""
-    typed: TypedPredicate
-    """The value's typed form (`check_predicate_value`) — the disjointness
-    gate's input (selection-spine.md)."""
 
 
 def is_where_key(key: str) -> bool:
@@ -211,7 +208,7 @@ def resolve_where_entry(
 ) -> WhereEntry:
     """One gate-passed `where` key's entry: its sidecar type, its value
     checked (`check_predicate_value` over `declared_domain` of the located
-    table, sprint decision 6).
+    table).
 
     Args:
         sidecar: The open emit's sidecar.
@@ -232,7 +229,7 @@ def resolve_where_entry(
         SidecarStructureError: The column's declared type is not a type name.
     """
     sql_type = next(col.type for col in table.columns if col.name == key)
-    typed = check_predicate_value(
+    check_predicate_value(
         value, declared_domain(sidecar, table, key), sql_type, location
     )
     return WhereEntry(
@@ -241,7 +238,6 @@ def resolve_where_entry(
         source_column=key,
         sql_type=sql_type,
         value=value,
-        typed=typed,
     )
 
 
@@ -554,6 +550,40 @@ def predicates_disjoint(a: TypedPredicate, b: TypedPredicate) -> bool:
     return a.elements.isdisjoint(b.elements)
 
 
+def _positive_elements(value: PredicateValue) -> tuple[list[str | None], bool]:
+    """The elements a predicate value lists (inside its `not_in` when it is
+    one), and whether it is a `not_in`."""
+    if isinstance(value, str | list):
+        complement, positive = False, value
+    else:
+        complement, positive = True, value.not_in
+    return ([positive] if isinstance(positive, str) else positive), complement
+
+
+def type_predicate(value: PredicateValue, sql_type: str, zone: str) -> TypedPredicate:
+    """The typed form of a value `check_predicate_value` has passed, as a
+    selection reads it under the session zone `zone`.
+
+    Args:
+        value: The config value.
+        sql_type: The column's sidecar-declared type.
+        zone: The IANA zone the selection runs in: a zoned type reads an
+            element without an offset in it.
+
+    Returns:
+        The disjointness gate's input.
+
+    Raises:
+        SidecarStructureError: `sql_type` is not a type name.
+    """
+    elements, complement = _positive_elements(value)
+    typed = frozenset(
+        None if element is None else cast_predicate_element(element, sql_type, zone)
+        for element in elements
+    )
+    return TypedPredicate(elements=typed, complement=complement)
+
+
 def check_predicate_value(
     value: PredicateValue, domain: DeclaredDomain | None, sql_type: str, location: str
 ) -> TypedPredicate:
@@ -580,19 +610,15 @@ def check_predicate_value(
             of a closed domain and null.
         SidecarStructureError: `sql_type` is not a type name.
     """
-    if isinstance(value, str | list):
-        complement, positive = False, value
-    else:
-        complement, positive = True, value.not_in
-    elements: list[str | None] = [positive] if isinstance(positive, str) else positive
-
+    elements, complement = _positive_elements(value)
     typed: set[object] = set()
     for element in elements:
         if element is None:
             typed.add(None)
             continue
         try:
-            typed_element = cast_predicate_element(element, sql_type)
+            # Whether a type holds an element does not depend on the zone.
+            typed_element = cast_predicate_element(element, sql_type, "UTC")
         except ValueError as exc:
             raise PredicateValueUncastable(
                 f"{location}: '{element}' does not cast to {sql_type}"

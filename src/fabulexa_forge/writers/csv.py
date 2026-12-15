@@ -21,6 +21,7 @@ if TYPE_CHECKING:
 
     from fabulexa_forge.reader.emit import Emit
 
+from fabulexa_forge._arrow_cells import column_values_or_text
 from fabulexa_forge.errors import ExportRuntimeError
 from fabulexa_forge.writers.relation import WrittenRelation
 
@@ -196,9 +197,9 @@ def _format_column(column: "pa.Array") -> "list[object]":
     DATE / TIME / TIMESTAMPTZ / INTERVAL / DECIMAL format by the pinned
     per-type text forms (§ Serialization); every other type is its
     `.as_py()` representation, the DuckDB text of a type Arrow cannot
-    carry. The column converts once (`to_pylist`, each element its
-    `.as_py()`) and its formatter is chosen once by the column's type, not
-    per cell.
+    carry. A value no Python value equals (a `TIMESTAMP_NS` between two
+    microseconds, `infinity`, the time 24:00:00) is its DuckDB text. The
+    column's formatter is chosen once by its type, not per cell.
 
     Args:
         column: One column of an Arrow record batch.
@@ -206,11 +207,16 @@ def _format_column(column: "pa.Array") -> "list[object]":
     Returns:
         The column's values in row order (None for null).
     """
-    values = cast("list[object]", column.to_pylist())
+    import pyarrow as pa
+
+    values = column_values_or_text(pa.chunked_array([column]))
     formatter = _formatter(column.type)
     if formatter is None:
         return values
-    return [None if value is None else formatter(value) for value in values]
+    return [
+        value if value is None or isinstance(value, str) else formatter(value)
+        for value in values
+    ]
 
 
 def _formatter(arrow_type: "pa.DataType") -> "Callable[[Any], str] | None":

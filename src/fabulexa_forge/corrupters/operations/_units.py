@@ -19,9 +19,9 @@ from typing import TYPE_CHECKING, TypeVar
 
 import pyarrow as pa
 
+from fabulexa_forge._arrow_cells import cell_value
 from fabulexa_forge._sql import render_typed_literal
 from fabulexa_forge.corrupters._shapes import (
-    cell_value,
     require_history_columns,
     with_ordinal_column,
 )

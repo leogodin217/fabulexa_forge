@@ -10,7 +10,8 @@ in seconds instead of running for minutes.
 Claim 4: every operation but `schema_drift` (which samples nothing), applied at a
 uniform `count: 1` to a synthetic working set whose target tables hold
 `SMALL_POPULATION` and then `LARGE_POPULATION` rows, peaks under
-`PEAK_RATIO_BOUND` times as much traced Python memory on the larger. tracemalloc
+`PEAK_RATIO_BOUND` times as much traced Python memory on the larger. Each
+operation is measured in its own subprocess, so nothing else is traced. tracemalloc
 traces Python allocations only, not Arrow buffers, so the peak counts the
 per-unit and per-row Python objects an operation builds.
 """
@@ -18,14 +19,17 @@ per-unit and per-row Python objects an operation builds.
 from __future__ import annotations
 
 import gc
+import json
 import os
+import pickle
 import random
 import signal
 import subprocess
 import sys
 import time
 import tracemalloc
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pyarrow as pa
@@ -64,12 +68,14 @@ from fabulexa_forge.reader.sidecar import Sidecar
 from ._helpers import declared_sidecar
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping, Sequence
-    from pathlib import Path
+    from collections.abc import Callable, Mapping, Sequence
+    from types import FrameType
 
     from fabulexa_forge.config.models import CorruptOperation
     from fabulexa_forge.corrupters.impact.drafts import AppliedOperation
     from fabulexa_forge.reader.sidecar import TableSpec
+
+    TraceFunction = Callable[[FrameType, str, object], "TraceFunction"]
 
 RECORDS = 1_000
 """Records of the one tracked kind."""
@@ -158,11 +164,48 @@ def build_scale_emit(dest: Path) -> None:
     )
 
 
-def run_arm(emit_dir: Path, out_dir: Path, count: int, timeout: float | None) -> float:
-    """Run one arm's `corrupt_emit` in a subprocess and time it.
+def run_child(
+    program: str, args: Sequence[str], timeout: float | None
+) -> tuple[str, float]:
+    """Run a program in a Python process of its own and time it.
 
     The child leads its own process group; on timeout the whole group is
     killed and reaped before the exception propagates.
+
+    Args:
+        program: The child's source text.
+        args: Its arguments.
+        timeout: Seconds the child may run; None waits for it.
+
+    Returns:
+        Its standard output and its wall time in seconds.
+
+    Raises:
+        subprocess.TimeoutExpired: The child outran `timeout`.
+        RuntimeError: The child exited non-zero; names its standard error.
+    """
+    start = time.perf_counter()
+    child = subprocess.Popen(
+        [sys.executable, "-c", program, *args],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        start_new_session=True,
+        text=True,
+    )
+    try:
+        stdout, stderr = child.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        os.killpg(child.pid, signal.SIGKILL)
+        child.communicate()
+        raise
+    elapsed = time.perf_counter() - start
+    if child.returncode != 0:
+        raise RuntimeError(f"the child exited {child.returncode}:\n{stderr}")
+    return stdout, elapsed
+
+
+def run_arm(emit_dir: Path, out_dir: Path, count: int, timeout: float | None) -> float:
+    """Run one arm's `corrupt_emit` in a process of its own.
 
     Args:
         emit_dir: The source emit.
@@ -175,21 +218,9 @@ def run_arm(emit_dir: Path, out_dir: Path, count: int, timeout: float | None) ->
 
     Raises:
         subprocess.TimeoutExpired: The arm outran `timeout`.
-        subprocess.CalledProcessError: The arm exited non-zero.
     """
-    argv = [sys.executable, "-c", _ARM_PROGRAM, str(emit_dir), str(out_dir), str(count)]
-    start = time.perf_counter()
-    child = subprocess.Popen(argv, stderr=subprocess.PIPE, start_new_session=True)
-    try:
-        _, stderr = child.communicate(timeout=timeout)
-    except subprocess.TimeoutExpired:
-        os.killpg(child.pid, signal.SIGKILL)
-        child.communicate()
-        raise
-    elapsed = time.perf_counter() - start
-    if child.returncode != 0:
-        raise subprocess.CalledProcessError(child.returncode, argv, stderr=stderr)
-    return elapsed
+    args = (str(emit_dir), str(out_dir), str(count))
+    return run_child(_ARM_PROGRAM, args, timeout)[1]
 
 
 def test_drop_events_cost_does_not_scale_with_count(tmp_path: Path) -> None:
@@ -221,6 +252,22 @@ LARGE_POPULATION = 200_000
 
 PEAK_RATIO_BOUND = 1.5
 """The large population's tracemalloc peak, in multiples of the small one's."""
+
+LARGEST_SHOWN = 5
+"""Allocating source lines named when an operation breaks the bound."""
+
+_TESTS_DIR = str(Path(__file__).parents[1])
+
+_PEAK_PROGRAM = """
+import sys
+
+sys.path.insert(0, sys.argv[1])
+
+from corrupters.test_scale import print_peak_report
+
+print_peak_report(*sys.argv[2:])
+"""
+"""A child process's whole run: measure one operation's two peaks."""
 
 SERIES_EVENTS = 4
 """History events per `item.level` series, at ticks 1..SERIES_EVENTS."""
@@ -508,40 +555,154 @@ def warm_up(worlds: Sequence[World], operation: CorruptOperation) -> int:
     return sum(len(measure_peak(world, operation)[1].drafts) for world in worlds)
 
 
-@pytest.fixture(scope="module")
-def small_world(tmp_path_factory: pytest.TempPathFactory) -> World:
-    """The SMALL_POPULATION working set."""
-    return build_world(SMALL_POPULATION, tmp_path_factory.mktemp("small_world"))
+class HalfPeakSnapshot:
+    """A trace function taking one snapshot, at the first source line where half
+    of `peak` is traced; `snapshot` stays None when no line sees that much."""
+
+    def __init__(self, peak: int) -> None:
+        self.peak = peak
+        self.snapshot: tracemalloc.Snapshot | None = None
+
+    def __call__(self, _frame: FrameType, _event: str, _arg: object) -> TraceFunction:
+        if self.snapshot is None and tracemalloc.get_traced_memory()[0] > self.peak / 2:
+            self.snapshot = tracemalloc.take_snapshot()
+        return self
+
+
+def largest_allocations(
+    world: World, operation: CorruptOperation, peak: int
+) -> list[str]:
+    """The source lines holding the most Python memory on the way to the peak.
+
+    Args:
+        world: The source tables and sidecar.
+        operation: The operation to apply once more.
+        peak: The peak it measured.
+
+    Returns:
+        Up to LARGEST_SHOWN lines, the largest first, each with its size;
+        empty when half of `peak` is only ever held within one statement.
+    """
+    trace = HalfPeakSnapshot(peak)
+    previous = sys.gettrace()
+    sys.settrace(trace)
+    try:
+        measure_peak(world, operation)
+    finally:
+        sys.settrace(previous)
+    if trace.snapshot is None:
+        return []
+    return [
+        f"{stat.traceback}: {stat.size / 1024:.0f} KiB in {stat.count} blocks"
+        for stat in trace.snapshot.statistics("lineno")[:LARGEST_SHOWN]
+    ]
+
+
+@dataclass(frozen=True)
+class PeakReport:
+    """What one operation's child process measured."""
+
+    warm_up_defects: int
+    small_peak: int
+    large_peak: int
+    units_selected: tuple[int, int]
+    """Units the measured runs selected, on the small and the large world."""
+    largest: list[str]
+    """`largest_allocations` on the large world; empty within the bound."""
+
+
+def print_peak_report(kind: str, small_path: str, large_path: str) -> None:
+    """Measure one operation on both worlds and print its PeakReport as JSON.
+
+    Runs in the operation's own process, so nothing else is traced.
+
+    Args:
+        kind: The operation's kind.
+        small_path: The pickled SMALL_POPULATION working set.
+        large_path: The pickled LARGE_POPULATION working set.
+    """
+    operation = OPERATIONS[kind]
+    small, large = (
+        pickle.loads(Path(path).read_bytes()) for path in (small_path, large_path)
+    )
+    warm_up_defects = warm_up((small, large), operation)
+    small_peak, small_outcome = measure_peak(small, operation)
+    large_peak, large_outcome = measure_peak(large, operation)
+    within = large_peak < PEAK_RATIO_BOUND * small_peak
+    report = PeakReport(
+        warm_up_defects=warm_up_defects,
+        small_peak=small_peak,
+        large_peak=large_peak,
+        units_selected=(small_outcome.units_selected, large_outcome.units_selected),
+        largest=[] if within else largest_allocations(large, operation, large_peak),
+    )
+    print(json.dumps(asdict(report)))
+
+
+def assert_peak_within_bound(kind: str, report: PeakReport) -> None:
+    """Fail, naming both peaks and the largest lines, when the bound is broken."""
+    small_peak, large_peak = report.small_peak, report.large_peak
+    largest = "\n  ".join(report.largest)
+    assert large_peak < PEAK_RATIO_BOUND * small_peak, (
+        f"{kind}: peak {large_peak / 1024:.0f} KiB at {LARGE_POPULATION} rows is"
+        f" {large_peak / small_peak:.2f} x the {small_peak / 1024:.0f} KiB at"
+        f" {SMALL_POPULATION} (bound {PEAK_RATIO_BOUND:g}); largest lines at half"
+        f" the peak:\n  {largest}"
+    )
 
 
 @pytest.fixture(scope="module")
-def large_world(tmp_path_factory: pytest.TempPathFactory) -> World:
-    """The LARGE_POPULATION working set."""
-    return build_world(LARGE_POPULATION, tmp_path_factory.mktemp("large_world"))
+def world_paths(tmp_path_factory: pytest.TempPathFactory) -> tuple[str, str]:
+    """The SMALL_POPULATION and LARGE_POPULATION working sets, each pickled."""
+    directory = tmp_path_factory.mktemp("worlds")
+    paths = []
+    for population in (SMALL_POPULATION, LARGE_POPULATION):
+        emit_dir = directory / str(population)
+        emit_dir.mkdir()
+        path = directory / f"{population}.pickle"
+        path.write_bytes(pickle.dumps(build_world(population, emit_dir), protocol=5))
+        paths.append(str(path))
+    return paths[0], paths[1]
 
 
 @pytest.mark.parametrize(
     "kind", sorted(kind for kind in CORRUPTER_REGISTRY if kind != "schema_drift")
 )
 def test_operation_peak_does_not_scale_with_population(
-    kind: str, small_world: World, large_world: World
+    kind: str, world_paths: tuple[str, str]
 ) -> None:
     """The LARGE_POPULATION peak is under PEAK_RATIO_BOUND x the small one's."""
-    # Arrange
-    operation = OPERATIONS[kind]
-    assert warm_up((small_world, large_world), operation) >= 1, (
+    # Act
+    stdout, _ = run_child(_PEAK_PROGRAM, (_TESTS_DIR, kind, *world_paths), None)
+    report = PeakReport(**json.loads(stdout))
+
+    # Assert
+    assert report.warm_up_defects >= 1, (
         f"{kind}: the warm-up declared no defect, so the defect path's one-time"
         " setup would land in a measured window"
     )
+    assert list(report.units_selected) == [1, 1]
+    assert_peak_within_bound(kind, report)
+
+
+def test_a_broken_bound_reports_both_peaks_and_the_largest_lines(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Two equal small worlds under a bound no operation meets."""
+    # Arrange
+    (tmp_path / "emit").mkdir()
+    world = tmp_path / "world.pickle"
+    world.write_bytes(pickle.dumps(build_world(200, tmp_path / "emit")))
+    monkeypatch.setattr(sys.modules[__name__], "PEAK_RATIO_BOUND", 0.1)
 
     # Act
-    small_peak, small_outcome = measure_peak(small_world, operation)
-    large_peak, large_outcome = measure_peak(large_world, operation)
+    print_peak_report("drop_events", str(world), str(world))
+    report = PeakReport(**json.loads(capsys.readouterr().out))
+    with pytest.raises(AssertionError) as caught:
+        assert_peak_within_bound("drop_events", report)
 
     # Assert
-    assert small_outcome.units_selected == large_outcome.units_selected == 1
-    assert large_peak < PEAK_RATIO_BOUND * small_peak, (
-        f"{kind}: peak {large_peak / 1024:.0f} KiB at {LARGE_POPULATION} rows is"
-        f" {large_peak / small_peak:.2f} x the {small_peak / 1024:.0f} KiB at"
-        f" {SMALL_POPULATION} (bound {PEAK_RATIO_BOUND:g})"
-    )
+    message = str(caught.value)
+    assert f"peak {report.large_peak / 1024:.0f} KiB" in message
+    assert f"the {report.small_peak / 1024:.0f} KiB" in message
+    assert report.largest and all(line in message for line in report.largest)

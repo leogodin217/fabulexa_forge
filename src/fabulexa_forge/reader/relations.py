@@ -132,25 +132,21 @@ def build_history_relation_sql(
     fork_path: str,
     kind: str,
     property_name: str,
-    value_filter: PredicateValue | None,
+    value_condition: str | None,
 ) -> str:
-    """Build a faithful SELECT over history for one (kind, property[, value]).
+    """Build a faithful SELECT over history for one (kind, property).
 
-    Filtered to fork_path, kind, property_name, and — when value_filter is not
-    None — value. The value comparison goes through `render_predicate_condition`
-    with `sql_type: VARCHAR` (`history.value` is VARCHAR by contract), yielding
-    the raw literals it renders today rather than a coercion against a source
-    property's type; a list renders `IN` over those same raw literals. Columns
-    are the six fixed history columns in contract order (C4 fixes history at
-    exactly those six, in that order), so the sidecar is not read; no ORDER BY.
+    Filtered to fork_path, kind, property_name, and — when value_condition is
+    not None — by that condition. Columns are the six fixed history columns in
+    contract order (C4 fixes history at exactly those six, in that order), so
+    the sidecar is not read; no ORDER BY.
 
     Args:
         fork_path: The sole branch, from require_single_branch.
         kind: The record kind to filter history to.
         property_name: The property to filter history to.
-        value_filter: A predicate value matched against history.value, or
-            None for no value filter.
-            Callers pass None explicitly.
+        value_condition: A SQL condition over the unqualified `"value"`
+            column, or None to keep every value.
 
     Returns:
         A complete SELECT producing the matching history rows in no declared order.
@@ -162,10 +158,8 @@ def build_history_relation_sql(
         f'"kind" = {sql_literal(kind)}',
         f'"property" = {sql_literal(property_name)}',
     ]
-    if value_filter is not None:
-        conditions.append(
-            render_predicate_condition("value", value_filter, "VARCHAR", None)
-        )
+    if value_condition is not None:
+        conditions.append(value_condition)
 
     where = " AND ".join(conditions)
     return f'SELECT {col_list} FROM "history" WHERE {where}'

@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import datetime
 import decimal
+import re
 from typing import TYPE_CHECKING, Literal
 
 from fabulexa_forge._sql import _INTEGER_TYPES
@@ -45,6 +46,10 @@ _FLOAT_TYPES = frozenset({"DOUBLE", "FLOAT"})
 
 # Compared as DuckDB's text of the value, so a column of one matches its text copy.
 _TEXT_TYPES = frozenset({"VARCHAR", "UUID", "JSON", "BIT", "TIME WITH TIME ZONE"})
+
+_TEMPORAL_FAMILIES = frozenset({"timestamp", "date", "time", "timestamptz"})
+
+_BELOW_MICROSECOND = re.compile(r"(?<=\.\d{6})\d+")
 
 _NESTED_TYPE_PREFIXES = ("STRUCT(", "MAP(", "UNION(")
 
@@ -111,6 +116,10 @@ def encode_value(value: object, family: CanonicalFamily) -> str | None:
     for the four families it covers (integer, float, boolean, text) —
     asserted by test, never imported.
 
+    A temporal value Python's types do not reach (`infinity`, the time
+    24:00:00, a `TIMESTAMP_NS` between two microseconds) arrives as its
+    DuckDB text and encodes as that text, digits below the microsecond cut.
+
     Args:
         value: The materialized cell value. NULL arrives as None. Interval
             values arrive as the Arrow month/day/nanosecond triple so
@@ -124,6 +133,8 @@ def encode_value(value: object, family: CanonicalFamily) -> str | None:
     """
     if value is None:
         return None
+    if isinstance(value, str) and family in _TEMPORAL_FAMILIES:
+        return _BELOW_MICROSECOND.sub("", value)
     if family == "integer":
         assert isinstance(value, int)
         return str(value)

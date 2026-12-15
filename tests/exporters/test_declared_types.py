@@ -8,6 +8,8 @@ HUGEINT properties, constant DATE and UUID ones).
 - A `where` on the DATE and on the UUID column selects the known gadgets in
   source, dimensional and streaming; an element the type cannot hold is
   refused at its config path before any row is read.
+- A history grain's `where: {value: ...}` compares the value as the property's
+  declared type, and the population of a dimension over it is the same.
 - Two spellings of one value are one value to the events sources' overlap
   gate and to a `value_map` key.
 """
@@ -16,6 +18,8 @@ from __future__ import annotations
 
 import json
 import shutil
+import tempfile
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 import duckdb
@@ -25,6 +29,7 @@ from _support.duckdb_introspect import canonical_tables
 from _support.notices import discard_notice_sink
 from _support.source_export import export_source_tables
 from _support.typed_world import (
+    CHANGED_AT,
     GADGET_IDS,
     GADGET_OWNER_CHANGED,
     GADGET_OWNER_CREATED,
@@ -37,19 +42,22 @@ from _support.typed_world import (
 )
 
 from fabulexa_forge.cli import main
-from fabulexa_forge.config.models import StreamConfig
+from fabulexa_forge.config.models import StreamConfig, TableDecl
 from fabulexa_forge.errors import (
     ExporterError,
     PredicateValueUncastable,
     SourceEventSourceOverlap,
 )
+from fabulexa_forge.exporters.dimensional.populations import (
+    fk_destination_population_sql,
+)
+from fabulexa_forge.reader.emit import open_emit
 from fabulexa_forge.reader.errors import RunDatabaseError
 
 from .streaming._helpers import collect_events
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
-    from pathlib import Path
 
 _CREATED_TS = "2024-01-01 00:00:00"
 """The instant of every creation."""
@@ -323,7 +331,7 @@ def test_drip_holds_each_weeks_values_and_drains_to_the_one_shot(
 # ---------------------------------------------------------------------------
 
 
-def select_source(bundle: Path, where: Mapping[str, object], work: Path) -> list[str]:
+def select_source(bundle: Path, where: Mapping[str, object]) -> list[str]:
     """The ids a source state table `gadgets` holds under `where`, sorted."""
     config = {
         "mode": "source",
@@ -331,15 +339,13 @@ def select_source(bundle: Path, where: Mapping[str, object], work: Path) -> list
             "tables": [{"name": "gadgets", "kind": "gadget", "where": dict(where)}]
         },
     }
-    tables = export_source_tables(bundle, config, work / "where.duckdb")
+    with tempfile.TemporaryDirectory() as work:
+        tables = export_source_tables(bundle, config, Path(work) / "where.duckdb")
     return sorted(str(row["id"]) for row in tables.rows["gadgets"])
 
 
-def select_dimensional(
-    bundle: Path, where: Mapping[str, object], work: Path
-) -> list[str]:
+def select_dimensional(bundle: Path, where: Mapping[str, object]) -> list[str]:
     """The keys a records dimension `gadgets` holds under `where`, sorted."""
-    del work
     config = {
         "mode": "dimensional",
         "dimensional": {
@@ -350,12 +356,9 @@ def select_dimensional(
     return sorted(str(row["key"]) for row in tables.rows["gadgets"])
 
 
-def select_streaming(
-    bundle: Path, where: Mapping[str, object], work: Path
-) -> list[str]:
+def select_streaming(bundle: Path, where: Mapping[str, object]) -> list[str]:
     """The gadgets a state-change stream `gadgets` creates under `where`,
     sorted."""
-    del work
     config = StreamConfig.model_validate(
         {
             "content": "state-changes",
@@ -415,21 +418,127 @@ _SELECTIONS = [
 """Each `where` entry and the gadgets it selects."""
 
 
-@pytest.mark.parametrize(("select", "where_path"), _MODES)
+@pytest.mark.parametrize(
+    "select", [select_source, select_dimensional, select_streaming]
+)
 @pytest.mark.parametrize(("column", "value", "selected"), _SELECTIONS)
 def test_where_on_a_typed_column_selects_the_known_gadgets(
     bundle: Path,
-    tmp_path: Path,
-    select: Callable[[Path, Mapping[str, object], Path], list[str]],
-    where_path: str,
+    select: Callable[[Path, Mapping[str, object]], list[str]],
     column: str,
     value: object,
     selected: list[str],
 ) -> None:
     """A scalar, a list, `[null]` and a `not_in` (which keeps the NULL row)
     select the same gadgets in every mode."""
-    del where_path
-    assert select(bundle, {column: value}, tmp_path) == selected
+    assert select(bundle, {column: value}) == selected
+
+
+# ---------------------------------------------------------------------------
+# `where: {value: ...}` on a history grain
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture(scope="module")
+def spelled_bundle(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """The typed world whose `history` writes g1's first `qty`, a 5, as `05`,
+    and gives g0 a `due` that is no date at the change."""
+    return write_typed_emit(
+        tmp_path_factory.mktemp("spelled"),
+        presentation_id_type=None,
+        history_texts={
+            ("g1", "qty", 0): "05",
+            ("g0", "due", CHANGED_AT): "soon",
+        },
+    )
+
+
+def history_source(grain: str, prop: str, value: object) -> dict[str, object]:
+    """A history grain over one gadget property under `where: {value: ...}`."""
+    return {
+        "grain": grain,
+        "kind": "gadget",
+        "property": prop,
+        "where": {"value": value},
+    }
+
+
+_DUE = TRACKED_PROPERTIES["due"]
+_TAG = TRACKED_PROPERTIES["tag"]
+
+_HISTORY_SELECTIONS = [
+    pytest.param("due", "2024-1-5", [("g0", "2024-01-05")], id="date-spelling"),
+    pytest.param(
+        "tag", _TAG.created[1].upper(), [("g1", _TAG.created[1])], id="uuid-upper-case"
+    ),
+    pytest.param("qty", "05", [("g0", "5"), ("g1", "05")], id="bigint-zero-padded"),
+    pytest.param(
+        "due",
+        ["2024-1-6", "2024-2-7"],
+        [("g1", "2024-01-06"), ("g2", "2024-02-07")],
+        id="list",
+    ),
+    pytest.param("due", [None], [("g0", "soon")], id="null-is-the-unreadable-value"),
+    pytest.param(
+        "due",
+        {"not_in": [f"2024-1-{day}" for day in range(5, 9)]},
+        [("g0", "soon"), *zip(GADGET_IDS[1:], _DUE.changed[1:], strict=True)],
+        id="not_in-keeps-the-unreadable-value",
+    ),
+    pytest.param("state__sale", "sold", [("g0", "sold"), ("g1", "sold")], id="varchar"),
+]
+"""Each property, its `where` value, and the (gadget, text) rows it selects."""
+
+
+@pytest.mark.parametrize("grain", ["history_point", "history_interval"])
+@pytest.mark.parametrize(("prop", "value", "selected"), _HISTORY_SELECTIONS)
+def test_history_grain_where_compares_the_typed_value(
+    spelled_bundle: Path,
+    grain: str,
+    prop: str,
+    value: object,
+    selected: list[tuple[str, str]],
+) -> None:
+    """The condition reads `value` as the property's declared type, however
+    either side spells it, a text that is no such value as NULL; the column
+    still carries the text."""
+    fact = {
+        "name": "fact",
+        "role": "fact",
+        "source": history_source(grain, prop, value),
+        "key": ["id", "at"],
+        "columns": [
+            {"name": "id", "from": "record_id"},
+            {"name": "at", "from": "sim_time"},
+            {"name": "value", "from": "value"},
+        ],
+    }
+    tables = export_dimensional_tables(
+        spelled_bundle, {"mode": "dimensional", "dimensional": {"tables": [fact]}}
+    )
+
+    rows = sorted((str(row["id"]), str(row["value"])) for row in tables.rows["fact"])
+    assert rows == selected
+
+
+def test_population_of_a_history_dim_is_its_typed_selection(
+    spelled_bundle: Path,
+) -> None:
+    """A foreign key into a history-grain dimension closes over the records
+    the dimension's own `where` selects."""
+    dim = TableDecl.model_validate(
+        {
+            "name": "dim",
+            "role": "dim",
+            "source": history_source("history_point", "qty", "5"),
+            "key": ["id"],
+            "columns": [{"name": "id", "from": "record_id"}],
+        }
+    )
+    with open_emit(spelled_bundle) as emit:
+        population = fk_destination_population_sql(emit.sidecar, "trunk", dim)
+        assert population is not None
+        assert sorted(emit.query(population, ())) == [("g0",), ("g1",)]
 
 
 @pytest.fixture(scope="module")
@@ -452,8 +561,7 @@ def tableless_bundle(bundle: Path, tmp_path_factory: pytest.TempPathFactory) -> 
 )
 def test_uncastable_element_refused_at_its_path_before_any_row_is_read(
     tableless_bundle: Path,
-    tmp_path: Path,
-    select: Callable[[Path, Mapping[str, object], Path], list[str]],
+    select: Callable[[Path, Mapping[str, object]], list[str]],
     where_path: str,
     column: str,
     element: str,
@@ -463,10 +571,10 @@ def test_uncastable_element_refused_at_its_path_before_any_row_is_read(
     naming the config path, on a bundle whose rows cannot be read; a value the
     type holds loads there and fails at the read."""
     with pytest.raises((ExporterError, RunDatabaseError), match="does not exist"):
-        select(tableless_bundle, {column: [None]}, tmp_path)
+        select(tableless_bundle, {column: [None]})
 
     with pytest.raises((ExporterError, RunDatabaseError)) as excinfo:
-        select(tableless_bundle, {column: [None, element]}, tmp_path)
+        select(tableless_bundle, {column: [None, element]})
 
     assert str(excinfo.value) == (
         f"{where_path}.{column}: '{element}' does not cast to {sql_type}"

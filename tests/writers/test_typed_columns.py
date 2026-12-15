@@ -213,6 +213,42 @@ def test_csv_holds_each_value_s_duckdb_text(tmp_path: Path) -> None:
     assert (written.row_count, written.columns) == (4, _SCHEMA)
 
 
+@pytest.mark.parametrize(
+    ("sql_type", "values"),
+    [
+        (
+            "TIMESTAMP_NS",
+            {
+                "2024-01-01 00:00:00.123456789": "2024-01-01 00:00:00.123456789",
+                "2024-01-01 00:00:00.12": "2024-01-01 00:00:00.120000",
+                "2024-01-01 00:00:00": "2024-01-01 00:00:00",
+                "infinity": "infinity",
+            },
+        ),
+        ("TIMESTAMP", {"-infinity": "-infinity", "2024-01-01": "2024-01-01 00:00:00"}),
+        (
+            "TIMESTAMPTZ",
+            {
+                "infinity": "infinity",
+                "2024-01-01 00:00:00+00": "2023-12-31 19:00:00.000000-05:00",
+            },
+        ),
+        ("DATE", {"infinity": "infinity", "2024-01-01": "2024-01-01"}),
+        ("TIME", {"24:00:00": "24:00:00", "00:00:00": "00:00:00.000000"}),
+    ],
+)
+def test_csv_holds_a_temporal_value_python_cannot(
+    tmp_path: Path, sql_type: str, values: dict[str, str]
+) -> None:
+    """Such a value is its DuckDB text; its neighbours keep the pinned form."""
+    parts = tuple(f"SELECT CAST('{text}' AS {sql_type}) AS v" for text in values)
+    with open_emit(build_test_emit(tmp_path)) as emit:
+        write_csv(emit, "t", (" UNION ALL ".join(parts),), tmp_path)
+    with (tmp_path / "t.csv").open(encoding="utf-8", newline="") as handle:
+        _, *rows = csv.reader(handle)
+    assert rows == [[text] for text in values.values()]
+
+
 # ---------------------------------------------------------------------------
 # The export and its manifest
 # ---------------------------------------------------------------------------

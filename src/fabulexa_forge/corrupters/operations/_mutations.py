@@ -14,6 +14,7 @@ from __future__ import annotations
 import re
 from typing import TYPE_CHECKING
 
+from fabulexa_forge._arrow_cells import cell_value, column_values
 from fabulexa_forge._sql import cast_to_declared_type, render_typed_literal
 from fabulexa_forge.config.models import (
     MutationCase,
@@ -28,7 +29,6 @@ from fabulexa_forge.config.models import (
     MutationTypo,
     MutationWhitespace,
 )
-from fabulexa_forge.corrupters._shapes import cell_value
 from fabulexa_forge.errors import CorruptValidationError
 from fabulexa_forge.reader.carriage import carry_query
 
@@ -326,7 +326,7 @@ def resample_donor_pool(
             " ORDER BY v ASC"
         )
         pool = carry_query(state.connection, sql, ()).data
-    return [cell_value(cell) for cell in pool.column("v")]
+    return column_values(pool.column("v"))
 
 
 def transform(

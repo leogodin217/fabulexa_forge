@@ -21,6 +21,7 @@ if TYPE_CHECKING:
 
     import duckdb as _duckdb
 
+from fabulexa_forge._arrow_cells import column_values_or_text
 from fabulexa_forge._sql import quote_identifier
 from fabulexa_forge.compare.canonical import CanonicalFamily, encode_value, family_of
 from fabulexa_forge.compare.errors import CompareInputError
@@ -28,6 +29,7 @@ from fabulexa_forge.compare.inputs import (
     ActualSide,
     CsvSide,
     CsvTable,
+    DuckDbSide,
     attach_expected,
     csv_column_values,
     list_columns,
@@ -93,7 +95,12 @@ def compare_datasets(
 
     conn = open_compare_session()
     attach_expected(conn, expected)
-    actual_side = resolve_actual(conn, actual)
+    # DuckDB attaches one file once, so a file compared with itself is read there.
+    actual_side = (
+        DuckDbSide("expected_db")
+        if actual.exists() and actual.samefile(expected)
+        else resolve_actual(conn, actual)
+    )
 
     expected_tables = list_tables(conn, "expected_db")
     actual_tables = _actual_table_names(conn, actual_side)
@@ -332,16 +339,11 @@ def _materialize_encoded_rows(
         "text" if is_text_carried(field) else family
         for field, (_, family) in zip(arrow_table.schema, columns)
     ]
-    arrow_columns = [arrow_table.column(i) for i in range(len(columns))]
-    rows: list[tuple[str | None, ...]] = []
-    for i in range(arrow_table.num_rows):
-        rows.append(
-            tuple(
-                encode_value(arrow_columns[j][i].as_py(), families[j])
-                for j in range(len(columns))
-            )
-        )
-    return rows
+    encoded = [
+        [encode_value(value, family) for value in column_values_or_text(column)]
+        for column, family in zip(arrow_table.columns, families, strict=True)
+    ]
+    return list(zip(*encoded, strict=True))
 
 
 def _materialize_actual_rows(

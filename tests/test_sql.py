@@ -470,7 +470,7 @@ def test_cast_predicate_element_typed_value(
 ) -> None:
     """Each recognized type family casts its element to the matching Python
     type — the same value `render_typed_literal`'s CAST would produce."""
-    assert cast_predicate_element(element, sql_type) == expected
+    assert cast_predicate_element(element, sql_type, "UTC") == expected
 
 
 @pytest.mark.parametrize(
@@ -479,7 +479,7 @@ def test_cast_predicate_element_typed_value(
 )
 def test_cast_predicate_element_boolean_true_literals(true_literal: str) -> None:
     """Every DuckDB-recognized truthy literal (case-insensitive) casts True."""
-    assert cast_predicate_element(true_literal, "BOOLEAN") is True
+    assert cast_predicate_element(true_literal, "BOOLEAN", "UTC") is True
 
 
 @pytest.mark.parametrize(
@@ -488,15 +488,15 @@ def test_cast_predicate_element_boolean_true_literals(true_literal: str) -> None
 )
 def test_cast_predicate_element_boolean_false_literals(false_literal: str) -> None:
     """Every DuckDB-recognized falsy literal (case-insensitive) casts False."""
-    assert cast_predicate_element(false_literal, "BOOLEAN") is False
+    assert cast_predicate_element(false_literal, "BOOLEAN", "UTC") is False
 
 
 def test_cast_predicate_element_bigint_two_spellings_equate() -> None:
     """'5' and '05' under BIGINT are one typed value — `==` and `hash` both
     realize typed-value identity, never string identity (the disjointness
     gate's comparison set relies on this)."""
-    five = cast_predicate_element("5", "BIGINT")
-    zero_five = cast_predicate_element("05", "BIGINT")
+    five = cast_predicate_element("5", "BIGINT", "UTC")
+    zero_five = cast_predicate_element("05", "BIGINT", "UTC")
     assert five == zero_five
     assert hash(five) == hash(zero_five)
     assert {five, zero_five} == {five}
@@ -505,8 +505,8 @@ def test_cast_predicate_element_bigint_two_spellings_equate() -> None:
 def test_cast_predicate_element_bigint_distinct_values_not_equal() -> None:
     """Two genuinely distinct BIGINT values are not equal — the equating
     above is about spelling, not about collapsing every value to one."""
-    assert cast_predicate_element("5", "BIGINT") != cast_predicate_element(
-        "6", "BIGINT"
+    assert cast_predicate_element("5", "BIGINT", "UTC") != cast_predicate_element(
+        "6", "BIGINT", "UTC"
     )
 
 
@@ -527,7 +527,7 @@ def test_cast_predicate_element_uncastable_raises_value_error(
     """An element the declared type cannot cast raises ValueError naming the
     element — the caller wraps this into `PredicateValueUncastable`."""
     with pytest.raises(ValueError) as excinfo:
-        cast_predicate_element(element, sql_type)
+        cast_predicate_element(element, sql_type, "UTC")
     assert f"{element!r} does not cast to {sql_type}" == str(excinfo.value)
 
 
@@ -555,8 +555,8 @@ def test_cast_predicate_element_other_types_are_duckdb_text(
 ) -> None:
     """A type Python does not evaluate yields DuckDB's text of the cast value,
     so two spellings of one value are one value; a zoned type reads in UTC."""
-    assert cast_predicate_element(element, sql_type) == expected
-    assert cast_predicate_element(other_spelling, sql_type) == expected
+    assert cast_predicate_element(element, sql_type, "UTC") == expected
+    assert cast_predicate_element(other_spelling, sql_type, "UTC") == expected
 
 
 @pytest.mark.parametrize(
@@ -574,24 +574,35 @@ def test_cast_predicate_element_duckdb_refusal_raises_value_error(
     """An element DuckDB cannot cast, under a type it knows or not, raises the
     ValueError the Python-evaluated families raise."""
     with pytest.raises(ValueError) as excinfo:
-        cast_predicate_element(element, sql_type)
+        cast_predicate_element(element, sql_type, "UTC")
     assert f"{element!r} does not cast to {sql_type}" == str(excinfo.value)
+
+
+def test_cast_predicate_element_reads_a_zoned_element_in_the_zone() -> None:
+    """Under a zoned type an element without an offset is an instant of the
+    given zone; one with an offset is the same instant in every zone."""
+
+    def berlin(element: str) -> object:
+        return cast_predicate_element(element, "TIMESTAMPTZ", "Europe/Berlin")
+
+    assert berlin("2024-01-05 00:00:00") == berlin("2024-01-04 23:00:00+00")
+    assert berlin("2024-01-05 00:00:00") != berlin("2024-01-05 00:00:00+00")
 
 
 def test_cast_predicate_element_non_type_name_raises() -> None:
     """A string that is no type name raises SidecarStructureError naming it,
     not the uncastable-element ValueError."""
     with pytest.raises(SidecarStructureError, match="'DATE; SELECT 1'"):
-        cast_predicate_element("2024-01-05", "DATE; SELECT 1")
+        cast_predicate_element("2024-01-05", "DATE; SELECT 1", "UTC")
 
 
 def test_cast_predicate_element_returns_hashable_value() -> None:
     """Every returned typed value is hashable — the disjointness gate builds
     a set from each `TypedPredicate`'s `elements` across `where` entries."""
-    hash(cast_predicate_element("hello", "VARCHAR"))
-    hash(cast_predicate_element("7", "BIGINT"))
-    hash(cast_predicate_element("true", "BOOLEAN"))
-    hash(cast_predicate_element("9.99", "DECIMAL(10,2)"))
+    hash(cast_predicate_element("hello", "VARCHAR", "UTC"))
+    hash(cast_predicate_element("7", "BIGINT", "UTC"))
+    hash(cast_predicate_element("true", "BOOLEAN", "UTC"))
+    hash(cast_predicate_element("9.99", "DECIMAL(10,2)", "UTC"))
 
 
 # ---------------------------------------------------------------------------
@@ -620,7 +631,11 @@ def _execute_date_parse(
     conn.execute(f'CREATE TABLE "{from_table}" ("{column_name}" VARCHAR)')
     conn.execute(f'INSERT INTO "{from_table}" VALUES (?)', [value])
     expr = render_date_parse_expr(
-        f'"{from_table}"."{column_name}"', date_format, "parsed", table_label
+        f'"{from_table}"."{column_name}"',
+        date_format,
+        "parsed",
+        column_name,
+        table_label,
     )
     try:
         row = conn.execute(
@@ -668,7 +683,9 @@ def test_render_date_parse_expr_mismatch_names_table_column_value() -> None:
     conn = duckdb.connect(":memory:")
     conn.execute('CREATE TABLE "_grain" ("dob" VARCHAR)')
     conn.execute('INSERT INTO "_grain" VALUES (?)', ["not-a-date"])
-    expr = render_date_parse_expr('"_grain"."dob"', "%Y-%m-%d", "birth_date", "visits")
+    expr = render_date_parse_expr(
+        '"_grain"."dob"', "%Y-%m-%d", "birth_date", "dob", "visits"
+    )
     try:
         with pytest.raises(duckdb.Error) as excinfo:
             conn.execute(f'SELECT {expr} FROM "_grain"').fetchall()
@@ -681,13 +698,25 @@ def test_render_date_parse_expr_mismatch_names_table_column_value() -> None:
     assert "%Y-%m-%d" in message
 
 
+def test_render_date_parse_expr_names_the_column_of_a_wrapped_source() -> None:
+    """Over an expression, the guard names the column it is told, not a piece
+    of the SQL."""
+    source = """NULLIF("_grain"."dob", 'n.a.')"""
+    expr = render_date_parse_expr(source, "%Y-%m-%d", "birth_date", "dob", "visits")
+    with duckdb.connect(":memory:") as conn:
+        conn.execute('CREATE TABLE "_grain" ("dob" VARCHAR)')
+        conn.execute('INSERT INTO "_grain" VALUES (?)', ["nope"])
+        with pytest.raises(duckdb.Error, match=r"date_parse on 'visits\.dob': value"):
+            conn.execute(f'SELECT {expr} FROM "_grain"').fetchall()
+
+
 def test_render_date_parse_expr_table_label_independent_of_from_table() -> None:
     """The guard names table_label, not the physical FROM table it reads."""
     conn = duckdb.connect(":memory:")
     conn.execute('CREATE TABLE "_grain" ("dob" VARCHAR)')
     conn.execute('INSERT INTO "_grain" VALUES (?)', ["nope"])
     expr = render_date_parse_expr(
-        '"_grain"."dob"', "%Y-%m-%d", "birth_date", "output_table"
+        '"_grain"."dob"', "%Y-%m-%d", "birth_date", "dob", "output_table"
     )
     try:
         with pytest.raises(duckdb.Error) as excinfo:
@@ -708,7 +737,9 @@ def test_render_date_parse_expr_quotes_splice_safely() -> None:
     conn = duckdb.connect(":memory:")
     conn.execute('CREATE TABLE "_grain" ("dob" VARCHAR)')
     conn.execute('INSERT INTO "_grain" VALUES (?)', ["bad-value"])
-    expr = render_date_parse_expr('"_grain"."dob"', "%Y-%m-%d", "parsed", "vi'sits")
+    expr = render_date_parse_expr(
+        '"_grain"."dob"', "%Y-%m-%d", "parsed", "dob", "vi'sits"
+    )
     try:
         with pytest.raises(duckdb.Error) as excinfo:
             conn.execute(f'SELECT {expr} FROM "_grain"').fetchall()
@@ -841,8 +872,10 @@ def test_date_parse_expr_plus_alias_equals_render_date_parse_expr(
 ) -> None:
     """`date_parse_expr(...) + ' AS "x"'` equals `render_date_parse_expr(...)`
     byte-for-byte, for a DATE, a naive TIMESTAMP, and a TIME format."""
-    bare = date_parse_expr('"_grain"."dob"', date_format, "visits")
-    aliased = render_date_parse_expr('"_grain"."dob"', date_format, "x", "visits")
+    bare = date_parse_expr('"_grain"."dob"', date_format, "dob", "visits")
+    aliased = render_date_parse_expr(
+        '"_grain"."dob"', date_format, "x", "dob", "visits"
+    )
     assert f'{bare} AS "x"' == aliased
 
 
@@ -861,7 +894,9 @@ def test_render_date_parse_expr_mismatch_names_table_column_value_time_family(
     conn = duckdb.connect(":memory:")
     conn.execute('CREATE TABLE "_grain" ("dob" VARCHAR)')
     conn.execute('INSERT INTO "_grain" VALUES (?)', ["not-a-value"])
-    expr = render_date_parse_expr('"_grain"."dob"', date_format, "parsed", "visits")
+    expr = render_date_parse_expr(
+        '"_grain"."dob"', date_format, "parsed", "dob", "visits"
+    )
     try:
         with pytest.raises(duckdb.Error) as excinfo:
             conn.execute(f'SELECT {expr} FROM "_grain"').fetchall()

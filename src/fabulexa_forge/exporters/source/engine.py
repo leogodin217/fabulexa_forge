@@ -483,7 +483,8 @@ def build_windowed_source_query_specs(
         election: The resolved key-election view.
         window: The half-open window to compile.
         notice_sink: Receiver for the plan notices, then the elected-key
-            notices, each once.
+            notices, then the `reference-unrenderable` notices, then the
+            `history-value-uncastable` notices, each once.
         tables: The output table names to return, set semantics, or None
             for every unit. Every name must be an output table of the
             plan — the seam validates this before calling; an unknown name

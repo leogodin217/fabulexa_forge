@@ -10,6 +10,7 @@ Covers:
   (g) counterpart later than grain row → negative elapsed, no abs()
   (h) as: interval — a µs-precision INTERVAL equal to the numeric rendering
       at µs, sign-preserving (temporal-elections sprint Phase 4)
+  (i) other_where over history's `value` → compared as the property's type
 """
 
 from __future__ import annotations
@@ -18,17 +19,21 @@ from datetime import timedelta
 from pathlib import Path
 
 import pytest
+from _support.dimensional_export import export_dimensional_tables
 from _support.emit_rows import structural_row
 from _support.sidecar_builder import EngineKindDecl, write_emit
 from _support.spanning import constant_property
+from _support.typed_world import CHANGED_AT, GADGET_IDS, write_typed_emit
 from pydantic import ValidationError
 
 from fabulexa_forge.config.models import (
     ColumnDecl,
     DerivedSpec,
     ElapsedSpec,
+    SourceDecl,
+    TableDecl,
 )
-from fabulexa_forge.errors import ExportError
+from fabulexa_forge.errors import ExportError, PredicateValueUncastable
 from fabulexa_forge.exporters.dimensional.columns import (
     build_elapsed_expr,
 )
@@ -113,7 +118,7 @@ def _make_col(unit: str = "minutes") -> ColumnDecl:
                 other_where={"prop__decision_type": "ed_arrival"},
                 start_source="last_mutation_sim_time",
                 end_source="last_mutation_sim_time",
-                unit=unit,  # type: ignore[arg-type]
+                unit=unit,
             )
         ),
     )
@@ -147,7 +152,7 @@ def _make_col_with_other_where(
                 other_where=other_where,
                 start_source="last_mutation_sim_time",
                 end_source="last_mutation_sim_time",
-                unit=unit,  # type: ignore[arg-type]
+                unit=unit,
             )
         ),
     )
@@ -475,9 +480,7 @@ def test_build_elapsed_expr_seconds_divisor(tmp_path: Path) -> None:
 # ---------------------------------------------------------------------------
 
 
-def _make_table_decl_with(col: ColumnDecl) -> "object":
-    from fabulexa_forge.config.models import SourceDecl, TableDecl
-
+def _make_table_decl_with(col: ColumnDecl) -> TableDecl:
     return TableDecl(
         name="fact_ed_assessment",
         role="fact",
@@ -504,7 +507,7 @@ def test_elapsed_absent_correlate_on_raises(tmp_path: Path) -> None:
     )
     table_decl = _make_table_decl_with(col)
     with pytest.raises(ExportError, match="prop__missing_key"):
-        check_elapsed_columns_exist(col, table_decl, _TABLE, sidecar)  # type: ignore[arg-type]
+        check_elapsed_columns_exist(col, table_decl, _TABLE, sidecar)
 
 
 def test_elapsed_absent_start_source_raises(tmp_path: Path) -> None:
@@ -524,7 +527,7 @@ def test_elapsed_absent_start_source_raises(tmp_path: Path) -> None:
     )
     table_decl = _make_table_decl_with(col)
     with pytest.raises(ExportError, match="nonexistent_start"):
-        check_elapsed_columns_exist(col, table_decl, _TABLE, sidecar)  # type: ignore[arg-type]
+        check_elapsed_columns_exist(col, table_decl, _TABLE, sidecar)
 
 
 def test_elapsed_absent_end_source_raises(tmp_path: Path) -> None:
@@ -544,7 +547,7 @@ def test_elapsed_absent_end_source_raises(tmp_path: Path) -> None:
     )
     table_decl = _make_table_decl_with(col)
     with pytest.raises(ExportError, match="nonexistent_end"):
-        check_elapsed_columns_exist(col, table_decl, _TABLE, sidecar)  # type: ignore[arg-type]
+        check_elapsed_columns_exist(col, table_decl, _TABLE, sidecar)
 
 
 # ---------------------------------------------------------------------------
@@ -580,3 +583,94 @@ def test_derived_spec_elapsed_exactly_one_validates() -> None:
     assert spec.elapsed is not None
     assert spec.ordinal is None
     assert spec.timestamp is None
+
+
+# ---------------------------------------------------------------------------
+# other_where over `history`'s `value`
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture(scope="module")
+def typed_bundle(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """The typed world with g0's `due` at the change no date."""
+    return write_typed_emit(
+        tmp_path_factory.mktemp("typed"),
+        presentation_id_type=None,
+        history_texts={("g0", "due", CHANGED_AT): "soon"},
+    )
+
+
+def _seconds_from(bundle: Path, other_where: dict[str, object]) -> dict[str, object]:
+    """Each gadget's seconds from the `history` row `other_where` names to its
+    first `qty` row; NULL where it names none."""
+    elapsed = {
+        "correlate_on": "record_id",
+        "other_where": other_where,
+        "start_source": "sim_time",
+        "end_source": "sim_time",
+        "unit": "seconds",
+    }
+    fact = {
+        "name": "fact",
+        "role": "fact",
+        "source": {"grain": "history_point", "kind": "gadget", "property": "qty"},
+        "key": ["id", "at"],
+        "columns": [
+            {"name": "id", "from": "record_id"},
+            {"name": "at", "from": "sim_time"},
+            {"name": "seconds", "derived": {"elapsed": elapsed}},
+        ],
+    }
+    tables = export_dimensional_tables(
+        bundle, {"mode": "dimensional", "dimensional": {"tables": [fact]}}
+    )
+    return {
+        str(row["id"]): row["seconds"] for row in tables.rows["fact"] if row["at"] == 0
+    }
+
+
+_CHANGED = -CHANGED_AT / 10**9
+
+
+@pytest.mark.parametrize(
+    ("other_where", "found"),
+    [
+        pytest.param({"property": "due", "value": "2024-1-5"}, {"g0": 0.0}, id="date"),
+        pytest.param({"property": "qty", "value": "05"}, {"g0": 0.0}, id="bigint"),
+        pytest.param(
+            {"property": "due", "value": ["2024-1-6", "2024-2-7"]},
+            {"g1": 0.0, "g2": _CHANGED},
+            id="list",
+        ),
+        pytest.param(
+            {"property": "due", "value": [None]},
+            {"g0": _CHANGED},
+            id="unreadable-is-null",
+        ),
+        pytest.param(
+            {"property": "state__sale", "value": "sold"},
+            {"g0": _CHANGED, "g1": _CHANGED},
+            id="varchar",
+        ),
+        pytest.param({"value": "05"}, {}, id="no-one-property-is-text"),
+    ],
+)
+def test_other_where_value_compares_as_the_propertys_type(
+    typed_bundle: Path, other_where: dict[str, object], found: dict[str, float]
+) -> None:
+    """`value` is read as the declared type of the one property `other_where`
+    names, so any spelling selects its row and an unreadable text is NULL;
+    rows of no one property compare as text."""
+    expected = {gadget: found.get(gadget) for gadget in GADGET_IDS}
+    assert _seconds_from(typed_bundle, other_where) == expected
+
+
+def test_other_where_value_the_property_cannot_hold_is_refused(
+    typed_bundle: Path,
+) -> None:
+    """The load check types the element as the condition does."""
+    with pytest.raises(
+        PredicateValueUncastable,
+        match=r"elapsed\.other_where\.value: '2024-13-01' does not cast to DATE",
+    ):
+        _seconds_from(typed_bundle, {"property": "due", "value": "2024-13-01"})

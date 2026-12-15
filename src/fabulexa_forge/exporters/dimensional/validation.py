@@ -74,6 +74,7 @@ from fabulexa_forge.errors import (
     TemporalRenderRequiresAnchor,
 )
 from fabulexa_forge.exporters.dimensional.columns import (
+    other_where_value_type,
     resolve_carried_source_column,
     resolve_date_ref_source,
 )
@@ -736,8 +737,8 @@ def _check_predicate_map(
     """The shared value check over one predicate mapping on one table: each
     key the table carries is checked against its sidecar type and its
     `declared_domain`, located `<where_path>.<key>`. A key the table lacks is
-    left to the rule that refuses it (PredicateKeyDeclared, the elapsed and
-    membership-edge column rules).
+    left to the rule that refuses it (PredicateKeyDeclared, the
+    membership-edge column rule).
 
     Args:
         where: Column -> predicate value.
@@ -771,9 +772,9 @@ def check_source_where_values(
     keys against the membership table and its owner keys against the owner
     kind's records table (row-predicates.md). A history grain's `value`
     checks against the property's own records column: its type for
-    castability, `history_value_domain` for the domain (row-predicates.md — the
-    condition still renders against `history.value` as VARCHAR). A journey
-    grain's keys check per `check_journey_where_values`.
+    castability, the one the condition reads the value in
+    (`history_value_condition`), and `history_value_domain` for the domain. A
+    journey grain's keys check per `check_journey_where_values`.
 
     Args:
         table_decl: The output table declaration.
@@ -866,7 +867,8 @@ def check_other_where_values(
 ) -> None:
     """Enforce PredicateValueDeclared over an elapsed column's `other_where`,
     against the grain's source table (whose columns ElapsedColumnsExist has
-    already verified).
+    already verified). Over `history`, `value` is typed as the condition reads
+    it (`other_where_value_type`).
 
     Args:
         col_decl: The column declaration.
@@ -891,9 +893,21 @@ def check_other_where_values(
         refuse_state_column_where_key(
             sidecar, table_decl.source.kind, key, f"{where_path}.{key}"
         )
-    _check_predicate_map(
-        other_where, sidecar.table(source_table_name), where_path, sidecar
-    )
+    table = sidecar.table(source_table_name)
+    col_types = {c.name: c.type for c in table.columns}
+    if source_table_name == "history" and "value" in other_where:
+        value_type = other_where_value_type(
+            other_where, table_decl.source.kind, sidecar
+        )
+        if value_type is not None:
+            col_types["value"] = value_type
+    for key, value in other_where.items():
+        check_predicate_value(
+            value,
+            declared_domain(sidecar, table, key),
+            col_types[key],
+            f"{where_path}.{key}",
+        )
 
 
 def check_source_selection(table_decl: "TableDecl", sidecar: "Sidecar") -> None:

@@ -186,12 +186,14 @@ def _load(content: str, tmp_path: Path) -> ExportConfig:
 
 
 def _assert_plans_clean(emit_dir: Path, content: str, tmp_path: Path) -> None:
-    """Load the generated YAML and build a source plan against it — must not raise."""
+    """Load the generated YAML and build a source plan against it, anchored as
+    by the CLI's `--base-date 2024-01-01 --timezone UTC` — must not raise."""
     config = _load(content, tmp_path)
     with open_emit(emit_dir) as emit:
         anchor = resolve_effective_anchor(
-            emit.sidecar.runtime(), config.rebase, None, None
+            emit.sidecar.runtime(), config.rebase, datetime(2024, 1, 1), "UTC"
         )
+        assert anchor is not None
         election = resolve_election(emit.sidecar, config.keys)
         build_source_plan(emit, config, anchor, election, discard_notice_sink)
 

@@ -44,7 +44,6 @@ from fabulexa_forge.errors import (
     SourceWhereNotConstant,
 )
 from fabulexa_forge.exporters.election import resolve_election
-from fabulexa_forge.exporters.selection_spine import TypedPredicate
 from fabulexa_forge.exporters.source.engine import build_source_query_specs
 from fabulexa_forge.exporters.source.plan import (
     SourceJunctionTablePlan,
@@ -148,8 +147,8 @@ def _junction(plan: "SourcePlan", name: str) -> SourceJunctionTablePlan:
 
 def test_where_constant_property_accepted(tmp_path: Path) -> None:
     """A `constant`-class payload property resolves: one
-    `SourceWhereEntry` carrying the source column, sidecar type, verbatim
-    value, and its typed cast."""
+    `SourceWhereEntry` carrying the source column, sidecar type and verbatim
+    value."""
     tables = (
         SourceTableDecl(name="loc", kind="location", where={"prop__name": "Ward A"}),
     )
@@ -161,7 +160,6 @@ def test_where_constant_property_accepted(tmp_path: Path) -> None:
     assert entry.source_column == "prop__name"
     assert entry.sql_type == "VARCHAR"
     assert entry.value == "Ward A"
-    assert entry.typed == TypedPredicate(frozenset({"Ward A"}), complement=False)
 
 
 def test_where_tracked_column_refused(tmp_path: Path) -> None:
@@ -340,12 +338,12 @@ def test_where_uncastable_element_refused(tmp_path: Path) -> None:
         _open_plan(_write_sensor_emit(tmp_path), _config(tables))
 
 
-def test_where_castable_element_resolves_typed_value(tmp_path: Path) -> None:
-    """A castable BIGINT element resolves to its typed (int) value."""
+def test_where_castable_element_resolves_under_its_type(tmp_path: Path) -> None:
+    """A castable BIGINT element resolves beside its column's type."""
     tables = (SourceTableDecl(name="s", kind="sensor", where={"prop__reading": "42"}),)
     plan = _open_plan(_write_sensor_emit(tmp_path), _config(tables))
     table = _state(plan, "s")
-    assert table.where[0].typed == TypedPredicate(frozenset({42}), complement=False)
+    assert (table.where[0].sql_type, table.where[0].value) == ("BIGINT", "42")
 
 
 # ---------------------------------------------------------------------------
@@ -661,7 +659,7 @@ def test_where_origin_origin_number_and_constant_ref_kind_accepted_typed(
     tmp_path: Path,
 ) -> None:
     """Doc § 2 (keys): `origin`, `origin_number`, and `ref_kind__subject` beside a
-    constant sibling are accepted, each cast to its column's type —
+    constant sibling are accepted, each under its column's type —
     `origin` / `ref_kind__<p>` `VARCHAR`, `origin_number` `BIGINT`."""
     tables = (
         SourceTableDecl(name="c", kind="customer", where={"origin": "listed"}),
@@ -672,18 +670,14 @@ def test_where_origin_origin_number_and_constant_ref_kind_accepted_typed(
     )
     plan = _open_plan(_spanning_emit(tmp_path), _config(tables))
     resolved = {
-        name: (e.source_column, e.sql_type, e.typed)
+        name: (e.source_column, e.sql_type, e.value)
         for name in ("c", "r", "x")
         for e in _state(plan, name).where
     }
     assert resolved == {
-        "c": ("origin", "VARCHAR", TypedPredicate(frozenset({"listed"}), False)),
-        "r": ("origin_number", "BIGINT", TypedPredicate(frozenset({0}), False)),
-        "x": (
-            "ref_kind__subject",
-            "VARCHAR",
-            TypedPredicate(frozenset({"order"}), False),
-        ),
+        "c": ("origin", "VARCHAR", "listed"),
+        "r": ("origin_number", "BIGINT", "0"),
+        "x": ("ref_kind__subject", "VARCHAR", "order"),
     }
 
 
@@ -765,9 +759,9 @@ def test_events_sources_split_by_origin_disjoint(tmp_path: Path) -> None:
     )
     plan = _open_plan(_spanning_emit(tmp_path), _config(events=events))
     assert plan.events is not None
-    assert [s.where[0].typed for s in plan.events.sources] == [
-        TypedPredicate(frozenset({"listed"}), complement=False),
-        TypedPredicate(frozenset({"arrives:signup"}), complement=False),
+    assert [s.where[0].value for s in plan.events.sources] == [
+        "listed",
+        "arrives:signup",
     ]
 
 

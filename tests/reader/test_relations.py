@@ -348,22 +348,15 @@ def test_history_relation_filtered_to_kind_and_property() -> None:
     assert "\"property\" = 'state'" in sql
 
 
-def test_history_relation_value_filter_varchar_literal() -> None:
-    """value_filter is rendered as a raw VARCHAR literal, never type-coerced."""
-    sql = build_history_relation_sql("trunk", "entity", "state", "completed")
-    assert "\"value\" = 'completed'" in sql
+def test_history_relation_value_condition_joins_the_filter() -> None:
+    """A value condition narrows the relation as the caller rendered it."""
+    condition = "\"value\" IN ('completed', 'cancelled')"
+    sql = build_history_relation_sql("trunk", "entity", "state", condition)
+    assert sql.endswith(f"\"property\" = 'state' AND {condition}")
 
 
-def test_history_relation_list_value_filter_renders_in_over_raw_literals() -> None:
-    """A list-valued value_filter renders `IN` over raw (untyped) literals."""
-    sql = build_history_relation_sql(
-        "trunk", "entity", "state", ["completed", "cancelled"]
-    )
-    assert "\"value\" IN ('completed', 'cancelled')" in sql
-
-
-def test_history_relation_no_value_filter_omits_predicate() -> None:
-    """When value_filter is None, no value predicate is emitted."""
+def test_history_relation_no_value_condition_omits_predicate() -> None:
+    """When value_condition is None, no value predicate is emitted."""
     sql = build_history_relation_sql("trunk", "entity", "state", None)
     assert '"value" =' not in sql
 

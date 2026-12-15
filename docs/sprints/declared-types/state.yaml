@@ -148,7 +148,7 @@ phases:
     name: "one rounding for an elected decimal (F1)"
     demo: "docs/sprints/declared-types/demos/phase_6_decimal_rounding.py"
   7:
-    status: pending
+    status: complete
     gate: "PYTEST_ADDOPTS=--maxfail=3 ~/.claude/handoffs/control2/gate make check"
     name: "Cleanup"
     demo: "docs/sprints/declared-types/demos/phase_7_cleanup.py"

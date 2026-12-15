@@ -32,6 +32,7 @@ if TYPE_CHECKING:
     import duckdb as _duckdb
     import pyarrow as _pyarrow
 
+from fabulexa_forge._arrow_cells import column_values_or_text
 from fabulexa_forge._sql import quote_identifier, sql_literal
 from fabulexa_forge.compare.canonical import CanonicalFamily, encode_value
 from fabulexa_forge.compare.errors import CompareInputError
@@ -54,7 +55,8 @@ _INTERVAL_WRITER_FORM = re.compile(r"^(-)?(\d+):([0-5]\d):([0-5]\d)\.(\d{6})$")
 
 @dataclass(frozen=True)
 class DuckDbSide:
-    """A DuckDB-backed compare side: its `ATTACH` alias in the compare session."""
+    """A DuckDB-backed compare side: its `ATTACH` alias in the compare session
+    (the expected side's own when both sides are one file)."""
 
     alias: str
 
@@ -481,7 +483,7 @@ def csv_column_values(
     arrow_table = conn.execute(sql).fetch_arrow_table()
     raw_cols = [arrow_table.column(f"{name}__raw") for name, _ in columns]
     cast_cols = [
-        arrow_table.column(f"{name}__cast") if present else None
+        column_values_or_text(arrow_table.column(f"{name}__cast")) if present else None
         for (name, _), present in zip(columns, has_cast)
     ]
     rows: list[tuple[str | None, ...]] = []
@@ -490,7 +492,7 @@ def csv_column_values(
         for j, (_, family) in enumerate(columns):
             raw = raw_cols[j][i].as_py()
             cast_col = cast_cols[j]
-            cast_value = cast_col[i].as_py() if cast_col is not None else None
+            cast_value = cast_col[i] if cast_col is not None else None
             row.append(_resolve_csv_cell(raw, cast_value, family))
         rows.append(tuple(row))
     return rows

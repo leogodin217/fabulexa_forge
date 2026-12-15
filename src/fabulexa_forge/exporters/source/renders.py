@@ -264,7 +264,7 @@ def _render_elected_column(
     """
     if isinstance(value, DateParseElection):
         return render_date_parse_expr(
-            qualified_source, value.date_parse, out, table_name
+            qualified_source, value.date_parse, out, src, table_name
         )
     if isinstance(value, InstantElection):
         return render_anchor_temporal_expr(anchor, qualified_source, out, value.instant)

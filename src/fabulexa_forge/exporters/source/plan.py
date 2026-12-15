@@ -119,6 +119,7 @@ from fabulexa_forge.exporters.selection_spine import (
     refuse_state_column_where_key,
     resolve_where_entry,
     split_membership_where,
+    type_predicate,
     where_gate_column,
 )
 from fabulexa_forge.exporters.slice_only import (
@@ -2800,20 +2801,26 @@ def _disjoint_on_common_key(
     )
 
 
-def _where_typed(source: SourceEventSourcePlan) -> list[tuple[str, TypedPredicate]]:
+def _where_typed(
+    source: SourceEventSourcePlan, zone: str
+) -> list[tuple[str, TypedPredicate]]:
     """A source's `where` entries keyed by their `source_column`.
 
     Args:
         source: One resolved events source.
+        zone: The anchor's zone, the session zone the selection runs in.
 
     Returns:
         (source column, typed form) per entry, `where` order.
     """
-    return [(entry.source_column, entry.typed) for entry in source.where]
+    return [
+        (entry.source_column, type_predicate(entry.value, entry.sql_type, zone))
+        for entry in source.where
+    ]
 
 
 def _events_sources_disjoint(
-    a: SourceEventSourcePlan, b: SourceEventSourcePlan
+    a: SourceEventSourcePlan, b: SourceEventSourcePlan, zone: str
 ) -> bool:
     """Whether a declared selection disjoins two sources of one item space
     (selection-spine.md): a common `where` column, or (records sources) a common
@@ -2822,16 +2829,19 @@ def _events_sources_disjoint(
     Args:
         a: One resolved events source.
         b: Another resolved events source.
+        zone: The anchor's zone (§ `_where_typed`).
 
     Returns:
         True iff either reading establishes disjointness.
     """
     return _disjoint_on_common_key(
-        _where_typed(a), _where_typed(b)
+        _where_typed(a, zone), _where_typed(b, zone)
     ) or _disjoint_on_common_key(a.state_typed, b.state_typed)
 
 
-def _check_events_source_overlap(sources: tuple[SourceEventSourcePlan, ...]) -> None:
+def _check_events_source_overlap(
+    sources: tuple[SourceEventSourcePlan, ...], zone: str
+) -> None:
     """Enforce selection-aware disjointness across `events.sources` (doc §
     Event-source disjointness): two sources auditing one item space
     (`_events_share_item_space`) are legal only via a common `where` column
@@ -2841,6 +2851,7 @@ def _check_events_source_overlap(sources: tuple[SourceEventSourcePlan, ...]) -> 
 
     Args:
         sources: The resolved events sources, declaration order.
+        zone: The anchor's zone (§ `_where_typed`).
 
     Raises:
         SourceEventSourceOverlap: Two sources share an item space that no
@@ -2853,7 +2864,7 @@ def _check_events_source_overlap(sources: tuple[SourceEventSourcePlan, ...]) -> 
                 continue
             if a.where_matches_no_row or b.where_matches_no_row:
                 continue
-            if _events_sources_disjoint(a, b):
+            if _events_sources_disjoint(a, b, zone):
                 continue
             raise SourceEventSourceOverlap(
                 f"events: sources #{index} and #{b_index} overlap on population"
@@ -3278,6 +3289,7 @@ def _build_event_log_plan(
     notice_sink: "NoticeSink",
     kind_labels: "tuple[tuple[str, str], ...]",
     tables: "tuple[_DeclaredTable, ...]",
+    zone: str,
 ) -> SourceEventLogPlan:
     """Resolve the `events` declaration to a `SourceEventLogPlan`.
 
@@ -3294,6 +3306,7 @@ def _build_event_log_plan(
             `_resolve_kind_labels`), threaded onto every source.
         tables: The plan's resolved declared tables (`tables[]`) — the
             `ElectionKindConflict` agreement gate's declaring side.
+        zone: The anchor's zone, for the overlap gate.
 
     Returns:
         The resolved event-log plan.
@@ -3332,7 +3345,7 @@ def _build_event_log_plan(
         )
         for index, source_decl in enumerate(decl.sources, start=1)
     )
-    _check_events_source_overlap(sources)
+    _check_events_source_overlap(sources, zone)
     _check_item_type_distinctness(sources, known_kinds, kind_labels)
     election_map = _resolve_election_kind_conflicts(tables, sources)
     sources = tuple(
@@ -3615,6 +3628,7 @@ def build_source_plan(
             notices,
             kind_labels,
             tables_t,
+            str(anchor.timezone),
         )
 
     _check_output_collisions(tables_t, events_plan)

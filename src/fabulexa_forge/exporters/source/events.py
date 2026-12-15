@@ -497,7 +497,7 @@ def _change_edge_render(
     query binds (the truncated tape's under the horizon compile's shadow),
     in a `VARCHAR` column: an entry is codec text in a JSON document, so an
     id no step resolves renders verbatim (step 4) and the log's `changes`
-    never draws `reference-unrenderable` (sprint decision 13). Under a
+    never draws `reference-unrenderable`. Under a
     `record_id` surface the entry is the id.
 
     Args:
@@ -701,7 +701,11 @@ def _render_elected_changes_value_sql(
     )
     parsed_expr = _strip_output_alias(
         render_date_parse_expr(
-            typed_expr, election.date_parse, _BARE_EXPR_ALIAS, table_label
+            typed_expr,
+            election.date_parse,
+            _BARE_EXPR_ALIAS,
+            column_label,
+            table_label,
         )
     )
     return pinned_temporal_text_sql(

@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING
 
 import pyarrow as pa
 
-from fabulexa_forge.corrupters._shapes import cell_value
+from fabulexa_forge._arrow_cells import cell_value
 from fabulexa_forge.corrupters.impact.drafts import CellAct
 from fabulexa_forge.corrupters.operations._units import (
     current_value,

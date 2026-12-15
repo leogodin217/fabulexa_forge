@@ -84,6 +84,25 @@ box. No golden moved. Decision 13.
 
 Phase 2's row above states base's 32.54; this phase replaced it with 32.53 (`test_base_decimal_at_a_horizon_rounds_the_double`).
 
+## Phase 7: cleanup
+
+Gate (owner ruling: `make check`): 11,005 passed, 14 skipped, 5m33s, after a green run of 11,004 before the last fix (a test file). Review: 2 rounds (1 fix cycle: the
+memory test's failure report crashed; the first review also left the exporter tests unread and was sent back to finish).
+
+| Finding | Outcome | Deciding test |
+|---|---|---|
+| F3 | fixed: the grain's `where`, the `fk` population and an `elapsed` bound's `other_where` compare the typed value (decision 18). Mutants, the text comparison: `[] == [('g0', '2024-01-05')]`; `{'g0': None} != {'g0': 0.0}` | `test_history_grain_where_compares_the_typed_value`, `test_population_of_a_history_dim_is_its_typed_selection`, `test_other_where_value_compares_as_the_propertys_type` |
+| F4 | fixed | `test_build_value_map_expr_output_holding_a_quote_is_escaped` |
+| F8 | reproduced both ways (one row logged twice; a disjoint pair refused), fixed | `test_gate_reads_a_zoned_element_in_the_anchors_zone` |
+| F15 | fixed: one process per operation, bound unchanged; a copy that scales breaks it (9.86), and the report names the line | `test_operation_peak_does_not_scale_with_population`, `test_a_broken_bound_reports_both_peaks_and_the_largest_lines` |
+| F17 | fixed (decision 17); a million-row CSV is byte-identical, 17.9 s before and 18.8 s after | `test_csv_holds_a_temporal_value_python_cannot`, `test_temporal_values_python_cannot_hold_equal_themselves` |
+| F18 | fixed | `test_a_file_equals_itself` |
+| F21 | fixed: per million cells `TIMESTAMP` 2.69 to 0.98 s, `DATE` 2.18 to 0.67 s | `tests/test_arrow_cells.py` |
+| F23 | fixed | `test_render_date_parse_expr_names_the_column_of_a_wrapped_source` |
+| F5, F6, F7, F11, F12 | fixed, no behaviour change | |
+| F9, F14 | kept: each helper names a rule, and inlined it reads worse | |
+| F13 | kept: needs a count of its own for the start and would reverse decision 14 | |
+
 ## Sprint end
 
 Owner rulings of 2026-12-15 (spec.md § Owner rulings) changed the sprint-end checks. **Claim 13 (the 22 published exports are

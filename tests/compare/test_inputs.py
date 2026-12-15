@@ -57,6 +57,31 @@ def test_actual_missing_path_raises(tmp_path: "Path") -> None:
         compare_datasets(expected, tmp_path / "missing")
 
 
+@pytest.mark.parametrize("linked", [False, True], ids=["same-path", "symlink"])
+def test_a_file_equals_itself(tmp_path: "Path", linked: bool) -> None:
+    expected = build_duckdb(
+        tmp_path / "data.duckdb",
+        ["CREATE TABLE t (id BIGINT)", "INSERT INTO t VALUES (1), (2)"],
+    )
+    actual = expected
+    if linked:
+        actual = tmp_path / "link.duckdb"
+        actual.symlink_to(expected)
+    result = compare_datasets(expected, actual)
+    assert result.equal
+    (table,) = result.tables
+    assert (table.expected_rows, table.actual_rows) == (2, 2)
+
+
+def test_one_file_that_is_no_database_names_the_expected_side(
+    tmp_path: "Path",
+) -> None:
+    text_file = tmp_path / "data.duckdb"
+    text_file.write_text("not a duckdb file")
+    with pytest.raises(CompareInputError, match="expected side must be a DuckDB file"):
+        compare_datasets(text_file, text_file)
+
+
 def test_actual_empty_directory_raises(tmp_path: "Path") -> None:
     expected = build_duckdb(
         tmp_path / "expected.duckdb", ["CREATE TABLE t (id BIGINT)"]

@@ -846,6 +846,14 @@ Traps found at planning:
     every nanosecond type as text (the seam would lose a type Arrow does hold). Chosen: `cell_value` hands back the Arrow scalar when
     no Python value equals it, and it is written back exactly.
 
+17. **A temporal value Python cannot hold is DuckDB's text in a CSV and in `compare`.** `TIMESTAMP_NS` between two microseconds, `infinity`
+    and a year outside 1 to 9999 crashed a CSV export, and 24:00:00 was written as 00:00:00. Options: refuse them (no CSV of a column the
+    bundle may declare); cut them (a silent change of value); carry the whole column as text (moves the CSV of every ordinary value in it).
+    Chosen: the one cell's DuckDB text, every other cell unchanged. `compare` cuts digits below the microsecond, as its encoding states.
+18. **Every condition over a history grain's `value` compares the typed value** (control's ruling on F3), the `fk` population of such a
+    dimension and an `elapsed` bound's `other_where` included: one type lookup for the read, the condition and the load check. An
+    `other_where` that names no single property keeps the text. The corrupter's own `where` over `history.value` is sprint B's.
+
 ## Owner rulings (2026-12-15, received during Phase 6; from Phase 7 on they replace what this spec says elsewhere)
 
 1. The phase gate is `~/.claude/handoffs/control2/gate make check` with `PYTEST_ADDOPTS=--maxfail=3` (lint, mypy, the whole suite),
@@ -925,4 +933,10 @@ Traps found at planning:
 - A base export's `decimal` election rounds the number as every other mode does: 32.535 under `[10, 2]` is 32.53, where it was 32.54.
 - A `UNION` column with a member type Arrow loses is refused by name; a `UHUGEINT` or `VARINT` column's CSV holds its digits.
 - A `corrupt` sentinel is written exactly: an integer past 64 bits, nanoseconds, `infinity`.
+- `where: {value: ...}` on a history grain, and an `elapsed` bound's `other_where` over `value`, compare the typed value: `2024-1-5`, `05` and
+  an upper-case `UUID` select their rows, where they selected none; an element the property's type cannot hold is refused at load.
+- Source's overlap check between two `events` sources reads a zoned element without an offset in the anchor's zone, as the selection
+  does: under a zone other than UTC, two sources that log one row twice are refused now, and two that share none are accepted.
+- A `value_map` output may hold a quote. A CSV holds DuckDB's text for a temporal value Python cannot hold (it crashed, or wrote 24:00:00
+  as 00:00:00). `compare` of a DuckDB file with itself is EQUAL.
 - No published world's output, manifest or notice moves.

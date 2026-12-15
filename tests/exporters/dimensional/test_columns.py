@@ -777,6 +777,21 @@ def test_render_typed_literal_empty_string_varchar() -> None:
 # ---------------------------------------------------------------------------
 
 
+def test_build_value_map_expr_output_holding_a_quote_is_escaped() -> None:
+    """An output value's quote is part of the value, not the end of the
+    literal."""
+    col = ColumnDecl.model_validate(
+        {
+            "name": "label",
+            "derived": {"value_map": {"from": "code", "map": {"a": "driver's"}}},
+        }
+    )
+    expr = build_value_map_expr(col, '"code"', "VARCHAR")
+    with duckdb.connect(":memory:") as conn:
+        rows = conn.execute(f"SELECT {expr} FROM (SELECT 'a' AS \"code\")").fetchall()
+    assert rows == [("driver's",)]
+
+
 def test_build_value_map_expr_varchar_source_predicate_quoted() -> None:
     """value_map with VARCHAR source uses single-quoted WHEN predicate (byte-stable)."""
     col = ColumnDecl(
