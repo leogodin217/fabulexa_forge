@@ -16,6 +16,7 @@ the helper the sprint-end real-emit checker calls (sprint decision 7).
 
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import TYPE_CHECKING
 
 import pytest
@@ -33,6 +34,7 @@ from _support.evidence_world import (
 from _support.notices import RecordingNoticeSink, discard_notice_sink
 from _support.spanning import write_spanning
 from _support.state_split_compare import (
+    SplitMismatch,
     materialize_topic,
     state_split_mismatches,
 )
@@ -230,6 +232,32 @@ def test_materialized_topics_equal_source_split_tables(
 
     assert materialize_topic(events, "waiting", SLICE_AT), "the topic is not empty"
     assert mismatches == []
+
+
+def test_wrong_enter_image_is_an_image_mismatch(bundles: dict[str, Path]) -> None:
+    """A stream whose live records are right but whose enter `c` carries an
+    image the table never held (e2 entering `elsewhere` at 60 on bed b9, not
+    b3) is reported at exactly that horizon as `image_differs`, the live ids
+    agreeing; its `u` at 70 rewrites the image, so no later horizon differs
+    (Claim 17's image half)."""
+    config = StreamConfig.model_validate(yaml.safe_load(SPLIT_STREAMS))
+    source = ExportConfig.model_validate(yaml.safe_load(SPLIT_SOURCE))
+    with open_emit(bundles["clean"]) as emit:
+        events = [
+            replace(event, after={**event.after, BED: "b9"})
+            if (event.topic, event.record_id, event.event_sim_time, event.op)
+            == ("elsewhere", "e2", 60, "c")
+            and event.after is not None
+            else event
+            for event in iter_stream_events(emit, config, None, discard_notice_sink)
+        ]
+        mismatches = state_split_mismatches(
+            emit, source, emit_anchor(emit), events, SPLITS, every_horizon(events)
+        )
+
+    assert mismatches == [
+        SplitMismatch("elsewhere", "elsewhere_rows", 60, (), (), ("e2",))
+    ]
 
 
 # ---------------------------------------------------------------------------
