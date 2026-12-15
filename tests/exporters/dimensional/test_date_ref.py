@@ -176,7 +176,7 @@ def _compile_and_run(
             base_relations=None,
             tables=None,
         )
-        return emit.query_arrow(spec.sql, ()).to_pydict()
+        return emit.query_typed(spec.sql, ()).data.to_pydict()
 
 
 # ---------------------------------------------------------------------------
@@ -225,9 +225,8 @@ def test_render_date_ref_expr_parse_shape_composes_shared_renderers() -> None:
     qualified_source = '"_grain"."prop__dob"'
     expr = render_date_ref_expr(spec, qualified_source, "dob_key", "dim_patient", None)
 
-    date_sql = (
-        f"CAST({date_parse_expr(qualified_source, '%Y-%m-%d', 'dim_patient')} AS DATE)"
-    )
+    parsed = date_parse_expr(qualified_source, "%Y-%m-%d", "prop__dob", "dim_patient")
+    date_sql = f"CAST({parsed} AS DATE)"
     assert expr == f'{date_key_expr(date_sql)} AS "dob_key"'
 
 

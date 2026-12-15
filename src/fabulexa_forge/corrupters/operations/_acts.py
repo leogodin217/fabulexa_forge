@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING
 
 import pyarrow as pa
 
+from fabulexa_forge._arrow_cells import cell_value
 from fabulexa_forge.corrupters.impact.drafts import CellAct
 from fabulexa_forge.corrupters.operations._units import (
     current_value,
@@ -113,7 +114,7 @@ def written_cell_acts(
             table=population.table_name,
             row=row,
             column=column,
-            before=content.column(column)[row_pos].as_py(),
+            before=cell_value(content.column(column)[row_pos]),
             after=written[(row_pos, column)],
         )
         for column in columns

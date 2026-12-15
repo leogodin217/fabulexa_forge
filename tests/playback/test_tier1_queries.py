@@ -2,7 +2,7 @@
 
 A spy on `Emit.query_batches` and `Emit.query` records every statement a play
 runs; each answer statement's columns are read back through
-`Emit.query_arrow` at `LIMIT 0`.
+`Emit.query_typed` at `LIMIT 0`.
 
 - On a conformant emit no batch statement joins `copy_rank`: the no-repeat
   path reads the plain fold (playback.md: the copy order is computed only
@@ -142,9 +142,9 @@ def relation_columns(
 ) -> dict[str, str]:
     """A relation's columns, name -> Arrow type, read at LIMIT 0."""
     with open_emit(emit_dir) as emit:
-        schema = emit.query_arrow(
+        schema = emit.query_typed(
             f'SELECT * FROM ({sql}) AS "_q" LIMIT 0', parameters
-        ).schema
+        ).data.schema
     return {name: str(schema.field(name).type) for name in schema.names}
 
 

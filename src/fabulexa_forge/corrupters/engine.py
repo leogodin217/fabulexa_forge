@@ -108,7 +108,7 @@ def _check_out_dir_available(out_dir: "Path") -> None:
 def _materialize_state(emit: "Emit") -> CorruptState:
     """Materialize every source table into a `CorruptState`, verbatim.
 
-    The corrupter's one faithful read: `Emit.query_arrow` over each sidecar
+    The corrupter's one faithful read: `Emit.query_typed` over each sidecar
     table, in the sidecar's own (DuckDB-catalog) order. `CorruptState.tables`
     is a dict, whose insertion order therefore *is* source table order --
     `write_base_emit` reuses that order directly. The record_index high-water
@@ -122,16 +122,17 @@ def _materialize_state(emit: "Emit") -> CorruptState:
         A `CorruptState` with one `WorkingTable` per sidecar table.
 
     Raises:
-        RunDatabaseError: Reading a source table fails.
+        RunDatabaseError: Reading a source table fails, or a column's type
+            cannot be carried (`survives_arrow`).
         SidecarStructureError: The source's forge_corruption member is
             malformed or records conflicting orphan keys.
     """
     tables: dict[str, WorkingTable] = {}
     for table_spec in emit.sidecar.tables():
-        data = emit.query_arrow(
+        carried = emit.query_typed(
             f"SELECT * FROM {quote_identifier(table_spec.name)}", ()
         )
-        tables[table_spec.name] = WorkingTable(spec=table_spec, data=data)
+        tables[table_spec.name] = WorkingTable(spec=table_spec, data=carried.data)
     state = CorruptState(tables=tables)
     state.floor_record_index_marks(emit.sidecar.orphan_keys)
     return state
@@ -300,7 +301,7 @@ def corrupt_emit(
             retype cast is impossible, out_dir already holds an emit, or the
             working set is left with zero rows across every table after the
             last operation (the total-erasure guard).
-        RunDatabaseError: Reading a source table via Emit.query_arrow fails (the
+        RunDatabaseError: Reading a source table via Emit.query_typed fails (the
             reader failure domain), or a DuckDB statement of the operations or
             the base-emit write runs out of memory (carrying the reader's
             sentence naming FABULEXA_FORGE_DUCKDB_MEMORY_LIMIT), or reading the

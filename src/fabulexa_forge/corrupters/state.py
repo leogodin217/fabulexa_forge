@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING
 
 from fabulexa_forge.errors import CorruptError
 from fabulexa_forge.reader import connect_configured
+from fabulexa_forge.reader.carriage import typed_relation
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Iterator, Mapping
@@ -35,7 +36,8 @@ class WorkingTable:
     """The table's evolving descriptor (columns change under schema_drift; rows
     under duplicate_rows)."""
     data: "pyarrow.Table"
-    """The table's evolving row content."""
+    """The table's evolving row content. A column of a type Arrow cannot
+    return holds its DuckDB text, its field naming the type (`carry_query`)."""
 
 
 def _table_record_index_mark(working_table: "WorkingTable") -> int | None:
@@ -117,8 +119,9 @@ class CorruptState:
 
     @contextmanager
     def register_relation(self, table: "pyarrow.Table") -> "Iterator[str]":
-        """Register `table` on the working connection under a fresh, run-unique
-        name (`w<n>`), yield the name, unregister on exit.
+        """Make `table` readable on the working connection under a fresh,
+        run-unique name (`w<n>`), each column in its own DuckDB type
+        (`typed_relation`), yield the name, remove it on exit.
 
         Args:
             table: The Arrow table a statement reads.
@@ -127,11 +130,8 @@ class CorruptState:
             The relation name `table` is registered under.
         """
         name = f"w{next(self._relation_numbers)}"
-        self.connection.register(name, table)
-        try:
+        with typed_relation(self.connection, name, table):
             yield name
-        finally:
-            self.connection.unregister(name)
 
     def close(self) -> None:
         """Close the working connection. Idempotent."""

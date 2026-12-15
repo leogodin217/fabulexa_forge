@@ -1,7 +1,7 @@
 """Emit I/O layer for fabulexa_forge.reader.
 
 Provides open_emit (file-location, JSON-parse, Sidecar.from_raw delegation,
-read-only DuckDB open), the Emit handle (query, query_arrow, query_batches,
+read-only DuckDB open), the Emit handle (query, query_typed, query_batches,
 close, context manager), and connect_configured (any other DuckDB database
 under the emit connection's resource settings).
 """
@@ -17,18 +17,18 @@ import os
 import shutil
 import tempfile
 from pathlib import Path
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, Final, cast
 
 if TYPE_CHECKING:
     from collections.abc import Generator
 
     import duckdb as _duckdb
-    import pyarrow as _pyarrow
 
     from fabulexa_forge.anchor import EffectiveAnchor
 
 from fabulexa_forge._sql import register_render_functions
 from fabulexa_forge.errors import ExportRuntimeError
+from fabulexa_forge.reader.carriage import CarriedTable, carry_query
 from fabulexa_forge.reader.errors import (
     EmitNotFoundError,
     RunDatabaseError,
@@ -313,11 +313,18 @@ def run_database_error(prefix: str, exc: Exception) -> RunDatabaseError:
     return RunDatabaseError(message)
 
 
+_INITIAL_ZONE_SQL: Final = "SET TimeZone = 'UTC'"
+"""The zone every connection of the reader starts in. DuckDB's own default is the
+host's, which would make a TIMESTAMPTZ's text, and the instant a text without an
+offset names, differ by machine."""
+
+
 def _open_duckdb_readonly(run_duckdb_path: Path) -> "_duckdb.DuckDBPyConnection":
     """Open run.duckdb read-only under the emit connection's DuckDB settings.
 
     The connect config carries the capped thread count, the spill directory,
-    and the memory limit (`_duckdb_settings`).
+    and the memory limit (`_duckdb_settings`). The session starts in UTC
+    (`_INITIAL_ZONE_SQL`).
 
     Args:
         run_duckdb_path: Path to run.duckdb.
@@ -339,6 +346,7 @@ def _open_duckdb_readonly(run_duckdb_path: Path) -> "_duckdb.DuckDBPyConnection"
         conn = duckdb.connect(
             str(run_duckdb_path), read_only=True, config=settings.config()
         )
+        conn.execute(_INITIAL_ZONE_SQL)
     except Exception as exc:
         _raise_if_memory_limit_refused(settings.memory_limit, exc)
         raise RunDatabaseError(
@@ -358,6 +366,7 @@ def connect_configured(database: str) -> "_duckdb.DuckDBPyConnection":
     created atomically on open and registered for removal at process exit, so
     two configured connections never share spill files and none is left behind under
     FABULEXA_FORGE_DUCKDB_TEMP_DIR. No setting changes what a statement returns.
+    The session starts in UTC (`_INITIAL_ZONE_SQL`).
 
     Args:
         database: ":memory:" for an in-memory instance, or the path of a
@@ -380,6 +389,7 @@ def connect_configured(database: str) -> "_duckdb.DuckDBPyConnection":
     )
     try:
         conn = duckdb.connect(database, config=settings.config())
+        conn.execute(_INITIAL_ZONE_SQL)
     except Exception as exc:
         _raise_if_memory_limit_refused(settings.memory_limit, exc)
         raise ExportRuntimeError(
@@ -521,39 +531,35 @@ class Emit:
             raise run_database_error("query failed", exc) from exc
         return cast(list[tuple[object, ...]], rows)
 
-    def query_arrow(
+    def query_typed(
         self,
         sql: str,
         parameters: tuple[object, ...],
-    ) -> "_pyarrow.Table":
-        """Execute a read-only SELECT and return the result as a pyarrow.Table.
+    ) -> CarriedTable:
+        """Execute a read-only SELECT and return its result with each column's
+        DuckDB type (`carry_query` on the emit's connection).
 
         The sanctioned columnar read surface over the emit's DuckDB, alongside
-        the row-tuple `query`. Backed by `conn.execute(sql, params).fetch_arrow_table()`
-        on the same read-only connection, so the column types are DuckDB's own — a
-        zero-row result still carries the typed schema, and a `CAST(NULL AS T)`
-        column arrives as a typed all-NULL column (not an untyped object column).
+        the row-tuple `query`.
 
         Args:
             sql: A read-only SELECT against run.duckdb.
             parameters: Positional bind parameters; the empty tuple when none.
 
         Returns:
-            The full result set as a pyarrow.Table, in the query's result order.
+            The result, typed at zero rows. A column of a type Arrow cannot
+            return holds its DuckDB text, its field naming the type.
 
         Raises:
-            RunDatabaseError: The statement fails to execute against run.duckdb.
+            RunDatabaseError: The statement fails, DuckDB refuses to describe
+                it, or a column's type cannot be carried (`survives_arrow`).
                 DuckDB's out-of-memory error carries one appended sentence
                 naming FABULEXA_FORGE_DUCKDB_MEMORY_LIMIT.
         """
-        import pyarrow  # noqa: F401 — lazy import, mirrors existing duckdb pattern
-
         try:
-            result = self._conn.execute(sql, list(parameters))
-            table = result.fetch_arrow_table()
+            return carry_query(self._conn, sql, parameters)
         except Exception as exc:
-            raise run_database_error("query_arrow failed", exc) from exc
-        return cast("_pyarrow.Table", table)
+            raise run_database_error("query_typed failed", exc) from exc
 
     def query_batches(
         self,
@@ -564,10 +570,11 @@ class Emit:
         """Execute a read-only SELECT and yield its rows in batches, on its own cursor.
 
         The batched read surface over the emit's DuckDB, beside the row-tuple
-        `query` and the columnar `query_arrow`. Lazy: nothing executes until the
-        first batch is pulled. The statement then runs on a cursor opened for this
-        call alone on the emit's database, so several batched answers read
-        concurrently and the emit's own connection stays free for `query`. Rows
+        `query` and the columnar `query_typed`. Lazy: nothing executes until
+        the first batch is pulled. The statement then
+        runs on a cursor opened for this call alone on the emit's database, so
+        several batched answers read concurrently and the emit's own
+        connection stays free for `query`. Rows
         and values are exactly what `query` returns for the same statement, in the
         statement's result order, at most `batch_rows` per batch; the last batch
         may be shorter and no batch is empty. The cursor opens at the first pull
@@ -651,10 +658,11 @@ def pin_session_timezone(emit: Emit, anchor: "EffectiveAnchor") -> None:
     Called once by the anchor-resolving driver (the export driver in
     cli.py; tier-2 shaped playback's open) after anchor resolution, before
     any relation materializes. Connection-scoped: covers `query` and
-    `query_arrow`, and `query_batches` copies it onto each cursor. A pure
-    function of the resolved anchor — same anchor -> same session state ->
-    byte-identical zone-bearing text forms on any machine. Never called by a mode or a
-    writer. With no resolved anchor there is no call.
+    `query_typed`, and `query_batches` copies it onto each cursor. A pure
+    function of the resolved anchor — same anchor -> same
+    session state -> byte-identical zone-bearing text forms on any machine.
+    Never called by a mode or a writer. With no resolved anchor there is no call,
+    and the session keeps the UTC it opened with.
 
     Args:
         emit: The open emit whose materialization session is pinned.
@@ -678,6 +686,9 @@ def open_emit(emit_dir: Path) -> Emit:
     FABULEXA_FORGE_DUCKDB_TEMP_DIR (spill directory). The latter two must
     hold for the life of the process: DuckDB refuses a second connection to
     one database under a different configuration.
+
+    The session's time zone is UTC until `pin_session_timezone` sets the anchor's,
+    so a zone-bearing value reads the same on every machine.
 
     Opening performs the version gate and a structural parse only — it does NOT
     run conformance (C1–C20). A sidecar may open successfully and still be

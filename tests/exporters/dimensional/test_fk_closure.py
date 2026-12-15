@@ -163,7 +163,7 @@ def _fact_rows(
     """Compile `tables` and run `fact`; its rows by column."""
     sql = _compile_sql(emit_dir, _config(*tables), keys)["fact"]
     with open_emit(emit_dir) as emit:
-        return emit.query_arrow(sql, ()).to_pydict()
+        return emit.query_typed(sql, ()).data.to_pydict()
 
 
 def _by_id(rows: dict[str, list[object]], column: str) -> dict[object, object]:
@@ -186,7 +186,7 @@ def _dim_record_ids(emit_dir: Path, destination: dict[str, object]) -> set[objec
     """The distinct `id`s (record ids) of `destination`'s own compiled rows."""
     sql = _compile_sql(emit_dir, _config(destination), None)[str(destination["name"])]
     with open_emit(emit_dir) as emit:
-        return set(emit.query_arrow(sql, ()).to_pydict()["id"])
+        return set(emit.query_typed(sql, ()).data.to_pydict()["id"])
 
 
 # ---------------------------------------------------------------------------

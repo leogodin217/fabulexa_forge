@@ -6,7 +6,9 @@ Base's counterpart to the source engine: resolves the election
 (`exporters.base.renders.build_base_render_sql`) at a single horizon, guards every
 elected self identity relation (`exporters.election.check_elected_key_unique`) and
 reports every reference column rendering NULL
-(`exporters.edge_render.report_unrenderable_references`) before any writer runs,
+(`exporters.edge_render.report_unrenderable_references`), then every column
+rendering an unreadable `history` value NULL
+(`exporters.history_notice.report_uncastable_history_values`), before any writer runs,
 and dispatches to the fmt-selected writer via the shared
 `write_query_specs`. Base never uses the compile-indirection (`base_relations`) wrapping
 and never requires a resolved anchor — unlike source, `anchor=None` renders lifecycle
@@ -17,7 +19,8 @@ derivations layer's single-branch guard, the mode-neutral election module
 (including its record-index / presentation-key horizon dispatchers
 `_record_index_sql` / `_presentation_key_sql`, composing the self identity
 relation the guard counts), the mode-neutral edge render module (the
-`reference-unrenderable` report), the sibling base plan/renders modules,
+`reference-unrenderable` report) and history notice module (the
+`history-value-uncastable` report), the sibling base plan/renders modules,
 config.models and anchor
 (TYPE_CHECKING only where runtime use is not needed), and the mode-neutral
 query_spec module. Never imports exporters.dimensional.* or
@@ -45,6 +48,7 @@ from fabulexa_forge.derivations.guard import require_single_branch
 from fabulexa_forge.exporters.base.plan import build_base_plan, resolve_base_table_keys
 from fabulexa_forge.exporters.base.renders import (
     build_base_render_sql,
+    build_base_uncastable_sites,
     build_base_unrenderable_sites,
 )
 from fabulexa_forge.exporters.companion import (
@@ -60,6 +64,10 @@ from fabulexa_forge.exporters.election import (
     _record_index_sql,
     check_elected_key_unique,
     resolve_election,
+)
+from fabulexa_forge.exporters.history_notice import (
+    UncastableSite,
+    report_uncastable_history_values,
 )
 from fabulexa_forge.exporters.query_spec import (
     QuerySpec,
@@ -166,7 +174,11 @@ def build_base_query_specs(
     (`build_base_unrenderable_sites`, tables in plan order, columns in output
     order) and delivers one `reference-unrenderable` notice per column with a
     non-zero count (`report_unrenderable_references`), per compile — each
-    window of an incremental run counts its own rows. The horizon is `window.end_ns`
+    window of an incremental run counts its own rows. Then, in the same order,
+    counts each typed tracked column reconstructed at a horizon
+    (`build_base_uncastable_sites`) and delivers one `history-value-uncastable`
+    notice per column with a non-zero count
+    (`report_uncastable_history_values`). The horizon is `window.end_ns`
     when `window` is set (a per-window snapshot), else `config.base.slice_at + 1` when
     `slice_at` is set, else None (the tape's end). Every base spec is view-less;
     `write_mode` is `'create'` for a full or sliced export and `'replace'` for a
@@ -185,7 +197,8 @@ def build_base_query_specs(
         window: The window to snapshot at, or None for a full or sliced
             export.
         notice_sink: Receiver for `slice-only-column-omitted`,
-            `elected-key-duplicate` and `reference-unrenderable` notices.
+            `elected-key-duplicate`, `reference-unrenderable` and
+            `history-value-uncastable` notices.
 
     Returns:
         One QuerySpec per surviving kind, in deterministic sidecar order.
@@ -230,6 +243,7 @@ def build_base_query_specs(
 
     specs: list[QuerySpec] = []
     sites: list[UnrenderableSite] = []
+    uncastable_sites: list[UncastableSite] = []
     for table_spec in plan.tables:
         sql = build_base_render_sql(sidecar, fork_path, table_spec, anchor, horizon_ns)
         _guard_self_identity(
@@ -237,6 +251,9 @@ def build_base_query_specs(
         )
         sites.extend(
             build_base_unrenderable_sites(sidecar, fork_path, table_spec, horizon_ns)
+        )
+        uncastable_sites.extend(
+            build_base_uncastable_sites(sidecar, fork_path, table_spec, horizon_ns)
         )
         specs.append(
             QuerySpec(
@@ -254,6 +271,7 @@ def build_base_query_specs(
             )
         )
     report_unrenderable_references(emit, sites, notice_sink)
+    report_uncastable_history_values(emit, fork_path, uncastable_sites, notice_sink)
     return specs
 
 

@@ -17,7 +17,8 @@ its per-row join keys on.
 
 Layer-direction invariant: imports the reader (through the derivations
 layer, and directly for the membership locator's
-`membership_reference_fields`), the derivations layer's two event folds,
+`membership_reference_fields`), the derivations layer's two event folds and
+its history-value read (`read_history_value`, `election_or_text`),
 the mode-neutral election module (`build_identity_translation_sql`, a
 records source's `item_id`), the mode-neutral edge render module
 (`build_edge_render`, `UnrenderableSite`), the mode-neutral
@@ -65,6 +66,7 @@ if TYPE_CHECKING:
 
 from fabulexa_forge._sql import (
     INSTANT_DENOTED_TYPE,
+    cast_to_declared_type,
     date_parse_denoted_type,
     pinned_temporal_text_sql,
     render_date_parse_expr,
@@ -82,6 +84,10 @@ from fabulexa_forge.config.models import (
 from fabulexa_forge.derivations.membership_events import (
     JOIN_INDEX_COLUMN,
     build_membership_events_sql,
+)
+from fabulexa_forge.derivations.properties import (
+    election_or_text,
+    read_history_value,
 )
 from fabulexa_forge.derivations.row_state_events import (
     EVENT_CLASS_DELETE,
@@ -491,7 +497,7 @@ def _change_edge_render(
     query binds (the truncated tape's under the horizon compile's shadow),
     in a `VARCHAR` column: an entry is codec text in a JSON document, so an
     id no step resolves renders verbatim (step 4) and the log's `changes`
-    never draws `reference-unrenderable` (sprint decision 13). Under a
+    never draws `reference-unrenderable`. Under a
     `record_id` surface the entry is the id.
 
     Args:
@@ -544,12 +550,15 @@ def _item_id_join_and_expr(
         A 2-tuple: the LEFT JOIN clause (leading space), and the
         `item_id` value expression (CAST to `item_id_type` when it is not
         `'VARCHAR'`).
+
+    Raises:
+        SidecarStructureError: `item_id_type` is not a type name.
     """
     rel_sql = build_identity_translation_sql(sidecar, fork_path, kind, item_surface)
     join = f' LEFT JOIN ({rel_sql}) AS "_item" ON {id_expr} = "_item"."record_id"'
     value_expr = '"_item"."elected_value"'
     if item_id_type != "VARCHAR":
-        value_expr = f"CAST({value_expr} AS {item_id_type})"
+        value_expr = cast_to_declared_type(value_expr, item_id_type, try_cast=False)
     return join, value_expr
 
 
@@ -600,7 +609,7 @@ def _narrow_fold_by_spine_sql(
 
 # ---------------------------------------------------------------------------
 # Rendering elections at the codec seam (doc § Event-log and after-image
-# reach): CAST the fold's codec VARCHAR after-image back to its declared
+# reach): read the fold's codec VARCHAR after-image back as its declared
 # source type and apply the same rendering authorities every table render
 # composes, producing pinned in-JSON temporal text for the four elected
 # types (writers.md § Temporal text forms) or the decimal / json_precision
@@ -641,10 +650,12 @@ def _render_elected_changes_value_sql(
 ) -> str:
     """The elected VARCHAR text for one audited property's codec after-
     image, at the log's codec seam (doc § Event-log and after-image reach):
-    CASTs the fold's codec VARCHAR back to the election's fixed required
+    reads the fold's codec VARCHAR back as the election's fixed required
     source type (`_ELECTION_SOURCE_TYPE`), then applies the same rendering
     authority every table render composes — so the log's `changes` text is
-    byte-identical to the declaring table's own column. NULL-preserving
+    byte-identical to the declaring table's own column. A text that type
+    cannot hold (`decimal`, `instant`) is shown itself, the log being a text
+    place, where the table's column is NULL. NULL-preserving
     throughout (every composed authority NULL-preserves).
 
     Args:
@@ -652,7 +663,7 @@ def _render_elected_changes_value_sql(
         election: The property's resolved election — uniform across every
             declared table that emits it (the agreement gate's guarantee).
         codec_expr: The fold's codec VARCHAR after-image expression (a lag
-            output, or a join/leave field value) — not yet CAST.
+            output, or a join/leave field value) — not yet typed.
         column_label: The bare property name, for guard attribution.
         table_label: The log's own output name, for guard attribution — a
             log can fail loudly on a value no declared table selects.
@@ -660,13 +671,16 @@ def _render_elected_changes_value_sql(
     Returns:
         A bare VARCHAR SQL expression (no alias).
     """
-    typed_expr = f"CAST({codec_expr} AS {_ELECTION_SOURCE_TYPE[type(election)]})"
+    source_type = _ELECTION_SOURCE_TYPE[type(election)]
+    typed_expr = read_history_value(codec_expr, source_type).expr
     if isinstance(election, DecimalElection):
         precision, scale = election.decimal
         decimal_expr = render_decimal_expr(
             typed_expr, precision, scale, column_label, table_label
         )
-        return f"CAST({decimal_expr} AS VARCHAR)"
+        return election_or_text(
+            codec_expr, source_type, f"CAST({decimal_expr} AS VARCHAR)"
+        )
     if isinstance(election, JsonPrecisionElection):
         return render_json_precision_expr(
             typed_expr, election.json_precision, column_label, table_label
@@ -678,15 +692,20 @@ def _render_elected_changes_value_sql(
             )
         )
         zone = str(anchor.timezone) if election.instant == "timestamptz" else None
-        return pinned_temporal_text_sql(
+        text_expr = pinned_temporal_text_sql(
             native_expr, INSTANT_DENOTED_TYPE[election.instant], zone
         )
+        return election_or_text(codec_expr, source_type, text_expr)
     assert isinstance(election, DateParseElection), (
         f"unrecognized RenderElection form for {column_label!r}: {election!r}"
     )
     parsed_expr = _strip_output_alias(
         render_date_parse_expr(
-            typed_expr, election.date_parse, _BARE_EXPR_ALIAS, table_label
+            typed_expr,
+            election.date_parse,
+            _BARE_EXPR_ALIAS,
+            column_label,
+            table_label,
         )
     )
     return pinned_temporal_text_sql(

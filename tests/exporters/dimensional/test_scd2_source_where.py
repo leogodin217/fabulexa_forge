@@ -186,7 +186,7 @@ def test_scd2_full_export_honors_source_where(tmp_path: Path) -> None:
             base_relations=None,
             tables=None,
         )
-        result = emit.query_arrow(specs[0].sql, ())
+        result = emit.query_typed(specs[0].sql, ()).data
 
     rows = result.to_pydict()
     # Only a001 (patient): 2 versions. s001 (staff) must be absent.
@@ -210,7 +210,7 @@ def test_scd2_full_export_without_where_keeps_every_record(tmp_path: Path) -> No
             base_relations=None,
             tables=None,
         )
-        result = emit.query_arrow(specs[0].sql, ())
+        result = emit.query_typed(specs[0].sql, ()).data
 
     rows = result.to_pydict()
     assert result.num_rows == 3
@@ -237,7 +237,7 @@ def test_scd2_full_export_honors_list_where(tmp_path: Path) -> None:
             base_relations=None,
             tables=None,
         )
-        result = emit.query_arrow(specs[0].sql, ())
+        result = emit.query_typed(specs[0].sql, ()).data
 
     rows = result.to_pydict()
     # a001 (patient): 2 versions; s001 (staff): 1 version. v001 (visitor) absent.

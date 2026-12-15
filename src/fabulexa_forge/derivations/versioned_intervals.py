@@ -278,7 +278,8 @@ def _build_closing_versions_sql(
         prop__<p> per `ordered_props`. No ORDER BY.
 
     Raises:
-        ExportError: As build_tape_end_disagreement_sql.
+        ExportError, SidecarStructureError: As
+            build_tape_end_disagreement_sql.
     """
     disagreement_sql = build_tape_end_disagreement_sql(
         sidecar, fork_path, kind, ordered_props, reconcile_at
@@ -382,9 +383,9 @@ def build_versioned_intervals_sql(
 
     Raises:
         TableNotFoundError: records__<kind> is not in the sidecar.
-        ExportError: A records_filter column's sidecar type is not one the
-            shared typed-literal renderer recognizes (from the reader records
-            relation); under `reconcile_at`, as
+        SidecarStructureError: A records_filter column's sidecar type is not
+            a type name (from the reader records relation).
+        ExportError, SidecarStructureError: Under `reconcile_at`, as
             build_tape_end_disagreement_sql.
     """
     ordered_props = _ordered_tracked_properties(sidecar, kind, tracked_properties)

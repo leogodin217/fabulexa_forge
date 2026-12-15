@@ -13,8 +13,8 @@ a VARCHAR column, (5) NULL. `report_unrenderable_references` delivers one
 `reference-unrenderable` notice per output column whose rendering reached
 step 5.
 
-Layer-direction invariant: imports the reader (`cast_to_declared_type`;
-`Emit` / `Sidecar` TYPE_CHECKING only), the derivations layer's translated
+Layer-direction invariant: imports the reader (`Emit` / `Sidecar`
+TYPE_CHECKING only), the derivations layer's translated
 order (`build_translation_relations`, steps 1-3 written once), the mode-neutral
 election module (the horizon-dispatched identity relations),
 `fabulexa_forge._sql`, `fabulexa_forge.errors` and `fabulexa_forge.notices`.
@@ -34,7 +34,11 @@ if TYPE_CHECKING:
     from fabulexa_forge.reader.emit import Emit
     from fabulexa_forge.reader.sidecar import Sidecar
 
-from fabulexa_forge._sql import is_varchar_type, sql_literal
+from fabulexa_forge._sql import (
+    cast_to_declared_type,
+    is_varchar_type,
+    sql_literal,
+)
 from fabulexa_forge.derivations.translated_order import build_translation_relations
 from fabulexa_forge.errors import ExportError
 from fabulexa_forge.exporters.election import (
@@ -42,7 +46,6 @@ from fabulexa_forge.exporters.election import (
     _record_index_sql,
 )
 from fabulexa_forge.notices import REFERENCE_UNRENDERABLE, Notice
-from fabulexa_forge.reader.records_columns import cast_to_declared_type
 
 
 @dataclass(frozen=True)

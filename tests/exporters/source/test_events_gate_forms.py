@@ -20,8 +20,10 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 import pytest
+from _support.emit_rows import structural_row
 from _support.notices import discard_notice_sink
 from _support.predicate_emit import PATIENT, write_predicate_emit
+from _support.sidecar_builder import OriginDecl, TypeDecl, prop_column, write_emit
 from _support.ward_world import WARD_KIND, write_ward_emit
 
 from fabulexa_forge.anchor import resolve_effective_anchor
@@ -253,3 +255,60 @@ def test_overlap_refusal_names_the_overlapping_pair(ward_emit: Path) -> None:
 
     with pytest.raises(SourceEventSourceOverlap, match=r"^events: sources #1 and #3 "):
         plan_sources(ward_emit, *sources)
+
+
+@pytest.fixture(scope="module")
+def zoned_emit(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """One `item` with a constant `seen` TIMESTAMPTZ, on a Berlin clock."""
+    dest = tmp_path_factory.mktemp("zoned")
+    row = structural_row("i0", 0, 0, 0, "listed", None)
+    row["prop__seen"] = "2024-01-04 23:00:00+00"
+    seen = prop_column(
+        "prop__seen", "TIMESTAMPTZ", history_tracked=False, temporal_class="constant"
+    )
+    item = TypeDecl(
+        name="item",
+        role="dimension",
+        origins=(OriginDecl("listed", "listed"),),
+        properties=(seen,),
+    )
+    write_emit(
+        dest,
+        types=(item,),
+        lifecycles=(),
+        engine_kinds=(),
+        rows={"records__item": [row], "history": []},
+        branches=[
+            {"fork_path": "trunk", "parent": None, "slice_at": 1, "replication": ""}
+        ],
+        extra={
+            "runtime": {
+                "timezone": "Europe/Berlin",
+                "start_datetime": "2024-01-01T00:00:00+01:00",
+            }
+        },
+    )
+    return dest
+
+
+@pytest.mark.parametrize(
+    ("with_offset", "disjoint"),
+    [
+        pytest.param("2024-01-04 23:00:00+00", False, id="one-instant"),
+        pytest.param("2024-01-05 00:00:00+00", True, id="two-instants"),
+    ],
+)
+def test_gate_reads_a_zoned_element_in_the_anchors_zone(
+    zoned_emit: Path, with_offset: str, disjoint: bool
+) -> None:
+    """Midnight without an offset is Berlin's, as the selection reads it: the
+    same instant as 23:00 UTC the day before, another than midnight UTC."""
+    sources = [
+        {"kind": "item", "where": {"prop__seen": element}}
+        for element in ("2024-01-05 00:00:00", with_offset)
+    ]
+    if disjoint:
+        plan_sources(zoned_emit, *sources)
+    else:
+        with pytest.raises(SourceEventSourceOverlap):
+            plan_sources(zoned_emit, *sources)

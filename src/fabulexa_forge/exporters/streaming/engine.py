@@ -63,7 +63,11 @@ from fabulexa_forge.derivations.membership_events import (
 from fabulexa_forge.derivations.membership_events import (
     fold_row_column_names as membership_fold_row_column_names,
 )
-from fabulexa_forge.derivations.properties import has_presentation_id
+from fabulexa_forge.derivations.properties import (
+    election_or_text,
+    has_presentation_id,
+    read_history_value,
+)
 from fabulexa_forge.derivations.row_state_events import (
     COPY_RANK_COLUMN,
     ROW_ORDINAL_COLUMN,
@@ -1765,7 +1769,9 @@ def _render_select_list(
     renders through the shared decimal/instant/json_precision authorities in
     place — an `instant` entry through the shared temporal renderer, pinned
     to the writers' temporal text form (the same text the event log's
-    `changes` entries carry); every other column passes through verbatim.
+    `changes` entries carry); a text a `decimal` or `instant` entry's source
+    type cannot hold is shown itself (`election_or_text`); every other column
+    passes through verbatim.
 
     Args:
         col_names: The fold row's column names, in emission order (the fixed
@@ -1794,18 +1800,25 @@ def _render_select_list(
             select_parts.append(f'{qualified} AS "{name}"')
         elif isinstance(election, DecimalElection):
             precision, scale = election.decimal
-            double_expr = f"CAST({qualified} AS DOUBLE)"
+            double_expr = read_history_value(qualified, "DOUBLE").expr
             decimal_expr = render_decimal_expr(
                 double_expr, precision, scale, name, stream_name
             )
-            select_parts.append(f'CAST({decimal_expr} AS VARCHAR) AS "{name}"')
+            text_expr = election_or_text(
+                qualified, "DOUBLE", f"CAST({decimal_expr} AS VARCHAR)"
+            )
+            select_parts.append(f'{text_expr} AS "{name}"')
         elif isinstance(election, InstantElection):
             assert anchor is not None, "validated: instant election has an anchor"
-            bigint_expr = f"CAST({qualified} AS BIGINT)"
+            bigint_expr = read_history_value(qualified, "BIGINT").expr
             native_expr = anchor_temporal_expr(anchor, bigint_expr, election.instant)
             zone = str(anchor.timezone) if election.instant == "timestamptz" else None
-            text_expr = pinned_temporal_text_sql(
-                native_expr, INSTANT_DENOTED_TYPE[election.instant], zone
+            text_expr = election_or_text(
+                qualified,
+                "BIGINT",
+                pinned_temporal_text_sql(
+                    native_expr, INSTANT_DENOTED_TYPE[election.instant], zone
+                ),
             )
             select_parts.append(f'{text_expr} AS "{name}"')
         else:

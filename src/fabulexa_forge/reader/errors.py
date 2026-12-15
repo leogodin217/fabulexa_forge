@@ -33,7 +33,8 @@ class UnsupportedBaseFormatVersionError(ReaderError):
 
 
 class SidecarStructureError(ReaderError):
-    """base.json is the supported version but lacks the required top-level structure."""
+    """base.json is the supported version but lacks the required top-level
+    structure, or declares a column type that is not a DuckDB type name."""
 
 
 class RegistryValueError(ReaderError):

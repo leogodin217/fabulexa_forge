@@ -21,6 +21,7 @@ if TYPE_CHECKING:
     from fabulexa_forge.reader.sidecar import ColumnSpec, OrphanKey, Sidecar
 
 from fabulexa_forge._sql import (
+    cast_to_declared_type,
     quote_identifier,
     render_predicate_condition,
     sql_literal,
@@ -28,7 +29,6 @@ from fabulexa_forge._sql import (
 from fabulexa_forge.reader.errors import ColumnNotFoundError
 from fabulexa_forge.reader.records_columns import (
     RECORDS_TABLE_PREFIX,
-    cast_to_declared_type,
     presentation_id_type,
 )
 
@@ -71,9 +71,8 @@ def build_records_relation_sql(
         TableNotFoundError: records__<kind> is not in the sidecar.
         ColumnNotFoundError: a predicate column is not a column of
             records__<kind>.
-        ExportError: a predicate column's sidecar type is not one the shared
-            typed-literal renderer recognizes (§ Consolidating the literal
-            renderers).
+        SidecarStructureError: a predicate column's sidecar type is not a
+            type name.
     """
     table_name = f"records__{kind}"
     cols = sidecar.columns(table_name)  # raises TableNotFoundError if absent
@@ -113,8 +112,8 @@ def predicate_conditions(
 
     Raises:
         ColumnNotFoundError: a predicate column is not in `columns`.
-        ExportError: a predicate column's sidecar type is not one the shared
-            typed-literal renderer recognizes.
+        SidecarStructureError: a predicate column's sidecar type is not a
+            type name.
     """
     col_types = {c.name: c.type for c in columns}
     conditions: list[str] = []
@@ -133,25 +132,21 @@ def build_history_relation_sql(
     fork_path: str,
     kind: str,
     property_name: str,
-    value_filter: PredicateValue | None,
+    value_condition: str | None,
 ) -> str:
-    """Build a faithful SELECT over history for one (kind, property[, value]).
+    """Build a faithful SELECT over history for one (kind, property).
 
-    Filtered to fork_path, kind, property_name, and — when value_filter is not
-    None — value. The value comparison goes through `render_predicate_condition`
-    with `sql_type: VARCHAR` (`history.value` is VARCHAR by contract), yielding
-    the raw literals it renders today rather than a coercion against a source
-    property's type; a list renders `IN` over those same raw literals. Columns
-    are the six fixed history columns in contract order (C4 fixes history at
-    exactly those six, in that order), so the sidecar is not read; no ORDER BY.
+    Filtered to fork_path, kind, property_name, and — when value_condition is
+    not None — by that condition. Columns are the six fixed history columns in
+    contract order (C4 fixes history at exactly those six, in that order), so
+    the sidecar is not read; no ORDER BY.
 
     Args:
         fork_path: The sole branch, from require_single_branch.
         kind: The record kind to filter history to.
         property_name: The property to filter history to.
-        value_filter: A predicate value matched against history.value, or
-            None for no value filter.
-            Callers pass None explicitly.
+        value_condition: A SQL condition over the unqualified `"value"`
+            column, or None to keep every value.
 
     Returns:
         A complete SELECT producing the matching history rows in no declared order.
@@ -163,10 +158,8 @@ def build_history_relation_sql(
         f'"kind" = {sql_literal(kind)}',
         f'"property" = {sql_literal(property_name)}',
     ]
-    if value_filter is not None:
-        conditions.append(
-            render_predicate_condition("value", value_filter, "VARCHAR", None)
-        )
+    if value_condition is not None:
+        conditions.append(value_condition)
 
     where = " AND ".join(conditions)
     return f'SELECT {col_list} FROM "history" WHERE {where}'
@@ -205,9 +198,8 @@ def build_membership_relation_sql(
             property_name), with the locator's message.
         ColumnNotFoundError: a predicate column is not a column of the
             membership table.
-        ExportError: a predicate column's sidecar type is not one the shared
-            typed-literal renderer recognizes (§ Consolidating the literal
-            renderers).
+        SidecarStructureError: a predicate column's sidecar type is not a
+            type name.
     """
     table = sidecar.membership_table(owner_kind, property_name)
     table_name = table.name

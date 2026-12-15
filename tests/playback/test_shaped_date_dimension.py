@@ -230,7 +230,7 @@ def test_window_date_ref_matches_direct_engine_compile(tmp_path: Path) -> None:
         head = _open_head(emit, config, _anchor_for(emit))
         stated = _tables_by_name(head.window(0, _TAPE_END))
         direct = {
-            spec.table_name: emit.query_arrow(spec.sql, ()).to_pydict()
+            spec.table_name: emit.query_typed(spec.sql, ()).data.to_pydict()
             for spec in _direct_window_specs(emit, config, 0, _TAPE_END)
         }
     assert (
@@ -257,7 +257,7 @@ def test_state_date_ref_matches_full_export_at_tape_end(tmp_path: Path) -> None:
             tables=None,
         )
         full_by_name = {
-            spec.table_name: emit.query_arrow(spec.sql, ()).to_pydict()
+            spec.table_name: emit.query_typed(spec.sql, ()).data.to_pydict()
             for spec in full_specs
         }
     assert (

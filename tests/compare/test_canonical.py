@@ -90,8 +90,19 @@ def test_family_of_blob() -> None:
     assert family_of("BLOB") == "blob"
 
 
-@pytest.mark.parametrize("duckdb_type", ["UUID"])
-def test_family_of_unclassified_type_returns_none(duckdb_type: str) -> None:
+@pytest.mark.parametrize(
+    "duckdb_type",
+    [
+        "UUID[]",
+        "ENUM('a', 'b')[]",
+        "DECIMAL(5,2)[]",
+        "INTEGER[3]",
+        "STRUCT(t TIME WITH TIME ZONE)",
+        "MAP(VARCHAR, HUGEINT)",
+        "UNION(n INTEGER, s VARCHAR)",
+    ],
+)
+def test_family_of_nested_type_returns_none(duckdb_type: str) -> None:
     assert family_of(duckdb_type) is None
 
 

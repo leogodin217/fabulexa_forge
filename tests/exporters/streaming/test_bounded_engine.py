@@ -424,7 +424,7 @@ def test_stream_reads_go_through_query_batches(
     kind_streams = len(config.streams) if config.content == "state-changes" else 0
     queries = counting.sql_of("query")
     assert len(counting.sql_of("query_batches")) == len(config.streams)
-    assert counting.sql_of("query_arrow") == []
+    assert counting.sql_of("query_typed") == []
     guard_counts = [sql for sql in queries if sql.startswith(_GUARD_COUNT)]
     repeat_checks = [sql for sql in queries if sql.startswith(_REPEAT_CHECK)]
     assert len(guard_counts) == len(identity_reads)

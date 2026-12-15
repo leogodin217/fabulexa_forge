@@ -35,9 +35,14 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Literal
 
+from fabulexa_forge._sql import cast_to_declared_type
 from fabulexa_forge.anchor import render_anchor_temporal_expr
 from fabulexa_forge.config.models import scd_window_bound, scd_window_render
-from fabulexa_forge.derivations.properties import split_any_kind_history_value
+from fabulexa_forge.derivations.properties import (
+    HistoryValue,
+    read_history_value,
+    split_any_kind_history_value,
+)
 from fabulexa_forge.derivations.row_state_events import (
     ROW_ORDINAL_COLUMN,
     TIE_ORDINAL_COLUMN,
@@ -118,6 +123,39 @@ def presented_tracked_value_expr(
         return versioned_expr
     _, id_expr = split_any_kind_history_value(versioned_expr)
     return id_expr
+
+
+def _version_history_value(
+    sidecar: "Sidecar",
+    source_table_name: str,
+    src: str,
+    sql_type: str,
+    version_alias: str,
+) -> HistoryValue:
+    """A tracked column's versioned value read as its declared type.
+
+    Shared by the per-version column read and the count of the versions it
+    cannot read, so the two cannot drift.
+
+    Args:
+        sidecar: The emit's typed sidecar.
+        source_table_name: The dim's source records table.
+        src: The tracked source column name (`prop__<p>`).
+        sql_type: The column's declared type.
+        version_alias: Alias of the versioned-intervals derivation subquery.
+
+    Returns:
+        The typed expression and its unreadable predicate.
+
+    Raises:
+        SidecarStructureError: `sql_type` is not a type name.
+    """
+    return read_history_value(
+        presented_tracked_value_expr(
+            sidecar, source_table_name, src, f'"{version_alias}"."{src}"'
+        ),
+        sql_type,
+    )
 
 
 def build_scd2_merge_sql(
@@ -202,11 +240,16 @@ def build_one_version_sql(
     Returns:
         A SELECT of `record_id`, `version_start`, `version_end`,
         `tie_ordinal` and `row_ordinal`.
+
+    Raises:
+        SidecarStructureError: `created_sim_time`'s declared type is not a type
+            name.
     """
     created_type = sidecar.column(source_table_name, "created_sim_time").type
+    open_end = cast_to_declared_type("NULL", created_type, try_cast=False)
     return (
         f'SELECT "record_id", "created_sim_time" AS "version_start",'
-        f' CAST(NULL AS {created_type}) AS "version_end",'
+        f' {open_end} AS "version_end",'
         f' CAST(1 AS BIGINT) AS "{TIE_ORDINAL_COLUMN}", "{ROW_ORDINAL_COLUMN}"'
         f' FROM ({rows_sql}) AS "_genesis"'
     )
@@ -252,8 +295,9 @@ def build_scd2_column_expr_flag(
       (build_timestamp_expr / build_date_parse_expr / build_value_map_expr /
       build_decimal_expr / build_json_precision_expr), handed a source
       expression per the source class: tracked ->
-      CAST("<version_alias>"."prop__<p>" AS <sidecar declared type>) — the
-      derivation serves tracked values as codec VARCHAR; the cast is the
+      `"<version_alias>"."prop__<p>"` read as the sidecar declared type
+      (read_history_value; a text the type cannot hold is NULL) — the
+      derivation serves tracked values as codec VARCHAR; the read is the
       same representation step the tracked `from` path performs; a tracked
       any-kind reference (one carrying `references_kind_column`) first takes
       the id part of split_any_kind_history_value over the versioned
@@ -291,6 +335,7 @@ def build_scd2_column_expr_flag(
         ExportError: source_table_name is not found in the sidecar
             (resolve_source_column_type, on paths that read a declared
             type).
+        SidecarStructureError: A declared type a path reads is not a type name.
     """
     if col_decl.derived is not None and col_decl.derived.scd_window is not None:
         bound = scd_window_bound(col_decl.derived.scd_window)
@@ -324,10 +369,9 @@ def build_scd2_column_expr_flag(
         source_col_type = resolve_source_column_type(
             sidecar, source_table_name, src, f"tracked column '{col_decl.name}'"
         )
-        versioned_expr = presented_tracked_value_expr(
-            sidecar, source_table_name, src, f'"{version_alias}"."{src}"'
-        )
-        source_expr = f"CAST({versioned_expr} AS {source_col_type})"
+        source_expr = _version_history_value(
+            sidecar, source_table_name, src, source_col_type, version_alias
+        ).expr
     else:
         source_expr = f'"{records_alias}"."{src}"'
         source_col_type = (
@@ -399,6 +443,120 @@ def projected_tracked_props(
         resolve_carried_source_column(col_decl) for col_decl in table_decl.columns
     }
     return frozenset(src[len("prop__") :] for src in carried if src in tracked_columns)
+
+
+def _scd2_relation_sql(
+    table_decl: "TableDecl",
+    source_table_name: str,
+    sidecar: "Sidecar",
+    fork_path: str,
+    tracked_props: frozenset[str],
+    reconcile_at: int | None,
+) -> tuple[str, str]:
+    """The type-2 table's rows: what its SELECT and its counts read.
+
+    The versioned relation (merged, its `state` selection applied) LEFT JOIN
+    the numbered records rows, `source.where` narrowing both
+    (§ `build_scd2_sql`).
+
+    Args:
+        table_decl: The output table declaration (scd: type2, grain: records).
+        source_table_name: The resolved records__<kind> DuckDB table name.
+        sidecar: The open emit's sidecar.
+        fork_path: The sole branch fork_path.
+        tracked_props: The projected tracked properties.
+        reconcile_at: As `build_scd2_sql`.
+
+    Returns:
+        (the leading WITH clause, the FROM clause with its join).
+    """
+    source = table_decl.source
+    kind = source.kind
+
+    # records_filter from source.where — a narrowed scd: type2 dim must
+    # contain only the selected records' rows.
+    records_filter: dict[str, PredicateValue] = (
+        dict(source.where) if source.where else {}
+    )
+
+    rows_sql = build_records_row_ordinal_sql(sidecar, fork_path, kind, records_filter)
+    rows_read = f'SELECT * FROM "{_ROWS_CTE}"'
+
+    # Compose the per-row versioned-intervals derivation, merged.
+    if tracked_props:
+        versions_sql = build_versioned_intervals_sql(
+            sidecar=sidecar,
+            fork_path=fork_path,
+            kind=kind,
+            tracked_properties=tracked_props,
+            records_filter=records_filter,
+            reconcile_at=reconcile_at,
+        )
+        if reconcile_at is None:
+            versions_sql = build_versions_per_row_sql(
+                versions_sql,
+                rows_read,
+                [f"prop__{prop}" for prop in sorted(tracked_props)],
+            )
+        derivation_sql = build_scd2_merge_sql(
+            versions_sql, tracked_props, sidecar, source_table_name
+        )
+    else:
+        derivation_sql = build_one_version_sql(rows_read, sidecar, source_table_name)
+    if source.state:
+        derivation_sql = state_selected_sql(
+            sidecar, fork_path, kind, source.state, derivation_sql
+        )
+    from_sql = (
+        f'FROM ({derivation_sql}) AS "{_VERSIONS_ALIAS}"'
+        f' LEFT JOIN "{_ROWS_CTE}" AS "{_RECORDS_ALIAS}"'
+        f' ON "{_RECORDS_ALIAS}"."record_id" = "{_VERSIONS_ALIAS}"."record_id"'
+        f' AND "{_RECORDS_ALIAS}"."{ROW_ORDINAL_COLUMN}"'
+        f' = "{_VERSIONS_ALIAS}"."{ROW_ORDINAL_COLUMN}"'
+    )
+    return f'WITH "{_ROWS_CTE}" AS ({rows_sql})', from_sql
+
+
+def build_scd2_unreadable_count_sql(
+    table_decl: "TableDecl",
+    source_table_name: str,
+    sidecar: "Sidecar",
+    fork_path: str,
+    src: str,
+    sql_type: str,
+    *,
+    reconcile_at: int | None,
+) -> str:
+    """Count a type-2 table's version rows whose own value of one tracked
+    column cannot be read as its declared type.
+
+    Args:
+        table_decl: The output table declaration (scd: type2, grain: records).
+        source_table_name: The resolved records__<kind> DuckDB table name.
+        sidecar: The open emit's sidecar.
+        fork_path: The sole branch fork_path.
+        src: A tracked source column the table projects (`prop__<p>`).
+        sql_type: The column's declared type.
+        reconcile_at: As `build_scd2_sql`.
+
+    Returns:
+        A SELECT returning one BIGINT, over the rows `build_scd2_sql` renders.
+
+    Raises:
+        SidecarStructureError: `sql_type` is not a type name.
+    """
+    with_sql, from_sql = _scd2_relation_sql(
+        table_decl,
+        source_table_name,
+        sidecar,
+        fork_path,
+        projected_tracked_props(table_decl, sidecar, source_table_name),
+        reconcile_at,
+    )
+    unreadable = _version_history_value(
+        sidecar, source_table_name, src, sql_type, _VERSIONS_ALIAS
+    ).unreadable
+    return f"{with_sql} SELECT COUNT(*) {from_sql} WHERE {unreadable}"
 
 
 def build_scd2_sql(
@@ -478,45 +636,10 @@ def build_scd2_sql(
         ExportError: A column's declared-type read finds source_table_name
             missing from the sidecar (build_scd2_column_expr_flag).
     """
-    source = table_decl.source
-    kind = source.kind
-
     tracked_props = projected_tracked_props(table_decl, sidecar, source_table_name)
-
-    # records_filter from source.where — a narrowed scd: type2 dim must
-    # contain only the selected records' rows.
-    records_filter: dict[str, PredicateValue] = (
-        dict(source.where) if source.where else {}
+    with_sql, from_sql = _scd2_relation_sql(
+        table_decl, source_table_name, sidecar, fork_path, tracked_props, reconcile_at
     )
-
-    rows_sql = build_records_row_ordinal_sql(sidecar, fork_path, kind, records_filter)
-    rows_read = f'SELECT * FROM "{_ROWS_CTE}"'
-
-    # Compose the per-row versioned-intervals derivation, merged.
-    if tracked_props:
-        versions_sql = build_versioned_intervals_sql(
-            sidecar=sidecar,
-            fork_path=fork_path,
-            kind=kind,
-            tracked_properties=tracked_props,
-            records_filter=records_filter,
-            reconcile_at=reconcile_at,
-        )
-        if reconcile_at is None:
-            versions_sql = build_versions_per_row_sql(
-                versions_sql,
-                rows_read,
-                [f"prop__{prop}" for prop in sorted(tracked_props)],
-            )
-        derivation_sql = build_scd2_merge_sql(
-            versions_sql, tracked_props, sidecar, source_table_name
-        )
-    else:
-        derivation_sql = build_one_version_sql(rows_read, sidecar, source_table_name)
-    if source.state:
-        derivation_sql = state_selected_sql(
-            sidecar, fork_path, kind, source.state, derivation_sql
-        )
 
     col_exprs: list[str] = []
     for col_decl in table_decl.columns:
@@ -533,18 +656,9 @@ def build_scd2_sql(
         col_exprs.append(expr)
 
     select_list = ", ".join(col_exprs)
-    join_clause = (
-        f' LEFT JOIN "{_ROWS_CTE}" AS "{_RECORDS_ALIAS}"'
-        f' ON "{_RECORDS_ALIAS}"."record_id" = "{_VERSIONS_ALIAS}"."record_id"'
-        f' AND "{_RECORDS_ALIAS}"."{ROW_ORDINAL_COLUMN}"'
-        f' = "{_VERSIONS_ALIAS}"."{ROW_ORDINAL_COLUMN}"'
-    )
 
     return (
-        f'WITH "{_ROWS_CTE}" AS ({rows_sql})'
-        f" SELECT {select_list}"
-        f' FROM ({derivation_sql}) AS "{_VERSIONS_ALIAS}"'
-        f"{join_clause}"
+        f"{with_sql} SELECT {select_list} {from_sql}"
         f' ORDER BY "{_VERSIONS_ALIAS}"."record_id",'
         f' "{_VERSIONS_ALIAS}"."version_start",'
         f' "{_VERSIONS_ALIAS}"."{TIE_ORDINAL_COLUMN}",'

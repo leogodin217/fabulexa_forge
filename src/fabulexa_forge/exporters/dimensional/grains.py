@@ -25,7 +25,6 @@ if TYPE_CHECKING:
     from fabulexa_forge.exporters.query_spec import ColumnProvenance
     from fabulexa_forge.reader.sidecar import ColumnSpec, Sidecar
 
-from fabulexa_forge._sql import render_predicate_condition
 from fabulexa_forge.derivations.row_state_events import (
     ROW_ORDINAL_COLUMN,
     TIE_ORDINAL_COLUMN,
@@ -37,6 +36,7 @@ from fabulexa_forge.derivations.versioned_intervals import (
 from fabulexa_forge.exporters.dimensional.columns import (
     build_column_expr,
     build_table_provenance,
+    history_value_condition,
 )
 from fabulexa_forge.exporters.dimensional.fk import (
     find_membership_table,
@@ -318,7 +318,7 @@ def _history_point_query(
         fork_path=fork_path,
         kind=source.kind,
         property_name=property_name,
-        value_filter=source.history_value(),
+        value_condition=history_value_condition(source, sidecar, '"value"'),
     )
     return _GrainQuery(
         col_exprs,
@@ -384,14 +384,14 @@ def _build_history_interval_grain_inner(
     kind: str,
     property_name: str,
     fork_path: str,
-    value_predicate: "PredicateValue | None",
+    value_condition: str | None,
 ) -> str:
     """Build the inner subquery for the history-interval grain (_grain alias).
 
     Maps versioned-interval derivation columns to the history-grain projectable
     surface (sim_time, lead_sim_time, value, kind, property, fork_path), and
     passes tie_ordinal through for the grain's order (never an output column).
-    A `value_predicate` keeps the intervals whose value it selects, applied
+    A `value_condition` keeps the intervals whose value it selects, applied
     over the derivation's output: the intervals are formed over the whole
     series first, so a kept interval ends at the series' next change whatever
     that value is (dimensional.md).
@@ -402,9 +402,9 @@ def _build_history_interval_grain_inner(
         kind: The source kind (projected as a SQL constant).
         property_name: The sole tracked property (projected as a SQL constant).
         fork_path: The sole branch fork_path (projected as a SQL constant).
-        value_predicate: The source's `where: {value}`, rendered through
-            `render_predicate_condition` against the interval's VARCHAR value,
-            or None to keep every interval.
+        value_condition: The source's `where: {value}` as a condition over
+            `prop_col` (`history_value_condition`), or None to keep every
+            interval.
 
     Returns:
         A SELECT fragment forming the _grain inner subquery.
@@ -412,12 +412,7 @@ def _build_history_interval_grain_inner(
     k_lit = _grain_sql_literal(kind)
     p_lit = _grain_sql_literal(property_name)
     fp_lit = _grain_sql_literal(fork_path)
-    narrowing = (
-        ""
-        if value_predicate is None
-        else " WHERE "
-        + render_predicate_condition(prop_col, value_predicate, "VARCHAR", None)
-    )
+    narrowing = "" if value_condition is None else f" WHERE {value_condition}"
 
     return (
         f'SELECT "record_id",'
@@ -516,7 +511,7 @@ def _history_interval_query(
         kind=kind,
         property_name=property_name,
         fork_path=fork_path,
-        value_predicate=source.history_value(),
+        value_condition=history_value_condition(source, sidecar, f'"{prop_col}"'),
     )
 
     col_exprs, join_clauses = _collect_column_exprs_and_joins(

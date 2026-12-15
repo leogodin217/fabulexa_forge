@@ -305,8 +305,8 @@ def test_every_window_keeps_the_pre_change_write_metadata(emit: Emit) -> None:
                 want.write_mode,
                 want.upsert_key,
             )
-            got_schema = emit.query_arrow(got.sql, ()).schema
-            assert got_schema.equals(emit.query_arrow(want.sql, ()).schema)
+            got_schema = emit.query_typed(got.sql, ()).data.schema
+            assert got_schema.equals(emit.query_typed(want.sql, ()).data.schema)
 
 
 #: The memory fixture: one wide kind (`write_wide_fold_emit`), every property

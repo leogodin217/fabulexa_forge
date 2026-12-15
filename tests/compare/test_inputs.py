@@ -57,6 +57,31 @@ def test_actual_missing_path_raises(tmp_path: "Path") -> None:
         compare_datasets(expected, tmp_path / "missing")
 
 
+@pytest.mark.parametrize("linked", [False, True], ids=["same-path", "symlink"])
+def test_a_file_equals_itself(tmp_path: "Path", linked: bool) -> None:
+    expected = build_duckdb(
+        tmp_path / "data.duckdb",
+        ["CREATE TABLE t (id BIGINT)", "INSERT INTO t VALUES (1), (2)"],
+    )
+    actual = expected
+    if linked:
+        actual = tmp_path / "link.duckdb"
+        actual.symlink_to(expected)
+    result = compare_datasets(expected, actual)
+    assert result.equal
+    (table,) = result.tables
+    assert (table.expected_rows, table.actual_rows) == (2, 2)
+
+
+def test_one_file_that_is_no_database_names_the_expected_side(
+    tmp_path: "Path",
+) -> None:
+    text_file = tmp_path / "data.duckdb"
+    text_file.write_text("not a duckdb file")
+    with pytest.raises(CompareInputError, match="expected side must be a DuckDB file"):
+        compare_datasets(text_file, text_file)
+
+
 def test_actual_empty_directory_raises(tmp_path: "Path") -> None:
     expected = build_duckdb(
         tmp_path / "expected.duckdb", ["CREATE TABLE t (id BIGINT)"]
@@ -154,26 +179,28 @@ def test_max_row_diffs_zero_accepted_empty_listings_totals_reported(
 # ---------------------------------------------------------------------------
 
 
-def test_expected_uuid_column_in_universe_raises(tmp_path: "Path") -> None:
+def test_expected_uuid_list_column_in_universe_raises(tmp_path: "Path") -> None:
     expected = build_duckdb(
         tmp_path / "expected.duckdb",
-        ["CREATE TABLE t (id BIGINT, token UUID)"],
+        ["CREATE TABLE t (id BIGINT, token UUID[])"],
     )
     actual = build_duckdb(
         tmp_path / "actual.duckdb",
-        ["CREATE TABLE t (id BIGINT, token UUID)"],
+        ["CREATE TABLE t (id BIGINT, token UUID[])"],
     )
-    with pytest.raises(CompareInputError, match="unsupported type"):
+    with pytest.raises(
+        CompareInputError, match=r"t\.token has unsupported type UUID\[\]"
+    ):
         compare_datasets(expected, actual)
 
 
-def test_expected_uuid_column_excluded_by_tables_no_error(
+def test_expected_uuid_list_column_excluded_by_tables_no_error(
     tmp_path: "Path",
 ) -> None:
     expected = build_duckdb(
         tmp_path / "expected.duckdb",
         [
-            "CREATE TABLE t (id BIGINT, token UUID)",
+            "CREATE TABLE t (id BIGINT, token UUID[])",
             "CREATE TABLE u (id BIGINT)",
             "INSERT INTO u VALUES (1)",
         ],
@@ -181,7 +208,7 @@ def test_expected_uuid_column_excluded_by_tables_no_error(
     actual = build_duckdb(
         tmp_path / "actual.duckdb",
         [
-            "CREATE TABLE t (id BIGINT, token UUID)",
+            "CREATE TABLE t (id BIGINT, token UUID[])",
             "CREATE TABLE u (id BIGINT)",
             "INSERT INTO u VALUES (1)",
         ],

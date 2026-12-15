@@ -93,9 +93,9 @@ def materialise(emit: Emit) -> CorruptState:
         tables={
             spec.name: WorkingTable(
                 spec=spec,
-                data=emit.query_arrow(
+                data=emit.query_typed(
                     f"SELECT * FROM {quote_identifier(spec.name)}", ()
-                ),
+                ).data,
             )
             for spec in emit.sidecar.tables()
         }

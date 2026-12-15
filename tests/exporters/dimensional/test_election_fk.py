@@ -222,7 +222,7 @@ def test_correlation_column_stays_verbatim_record_id_space(tmp_path: Path) -> No
             tables=None,
         )
         fact_spec = next(s for s in specs if s.table_name == "fact_booking")
-        rows = emit.query_arrow(fact_spec.sql, ()).to_pydict()
+        rows = emit.query_typed(fact_spec.sql, ()).data.to_pydict()
 
     by_id = dict(zip(rows["booking_key"], rows["raw_entity_ref"]))
     assert by_id["b1"] == "e1"
@@ -266,7 +266,7 @@ def test_explicit_presentation_id_subsumption_no_keys_block(tmp_path: Path) -> N
             tables=None,
         )
         fact_spec = next(s for s in specs if s.table_name == "fact_booking")
-        rows = emit.query_arrow(fact_spec.sql, ()).to_pydict()
+        rows = emit.query_typed(fact_spec.sql, ()).data.to_pydict()
 
     by_id = dict(zip(rows["booking_key"], rows["entity_id"]))
     assert by_id["b1"] == "ENT_001"
@@ -333,7 +333,7 @@ def test_dim_key_agreement_explicit_target_key_escapes(tmp_path: Path) -> None:
             tables=None,
         )
         fact_spec = next(s for s in specs if s.table_name == "fact_booking")
-        rows = emit.query_arrow(fact_spec.sql, ()).to_pydict()
+        rows = emit.query_typed(fact_spec.sql, ()).data.to_pydict()
 
     by_id = dict(zip(rows["booking_key"], rows["entity_id"]))
     assert by_id["b1"] == "ENT_001"

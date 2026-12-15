@@ -211,9 +211,9 @@ def read_by_query(emit: Emit, sql: str) -> object:
     return emit.query(sql, ())
 
 
-def read_by_query_arrow(emit: Emit, sql: str) -> object:
-    """Read `sql` whole through `query_arrow`."""
-    return emit.query_arrow(sql, ())
+def read_by_query_typed(emit: Emit, sql: str) -> object:
+    """Read `sql` whole through `query_typed`."""
+    return emit.query_typed(sql, ())
 
 
 def read_by_query_batches(emit: Emit, sql: str) -> object:
@@ -222,7 +222,8 @@ def read_by_query_batches(emit: Emit, sql: str) -> object:
 
 
 @pytest.mark.parametrize(
-    "read", [read_by_query, read_by_query_arrow, read_by_query_batches]
+    "read",
+    [read_by_query, read_by_query_typed, read_by_query_batches],
 )
 def test_out_of_memory_names_the_memory_limit_variable(
     tmp_path: Path,

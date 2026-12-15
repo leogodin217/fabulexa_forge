@@ -138,7 +138,7 @@ class TableReport:
     """One output table as written.
 
     `columns` are (output name, type-text) pairs in output order, transcribed
-    from the materialized relation via the writers' DESCRIBE authority.
+    from the written relation (`WrittenRelation.columns`).
     `row_count` is None on windowed invocations. `keys` is the table's
     declared `TableKeys`, or None when nothing was declared or the
     declaration was CSV-dropped. `provenance`, `kind_values`,
@@ -264,7 +264,7 @@ class QuerySpec:
 def query_parts_arrow(emit: "Emit", parts: tuple[str, ...]) -> "pa.Table":
     """Materialize a table's ordered parts as one Arrow table.
 
-    Runs each part on its own (`emit.query_arrow`) and concatenates the
+    Runs each part on its own (`emit.query_typed`) and concatenates the
     results in part order, so DuckDB never plans two parts in one query.
 
     Args:
@@ -272,11 +272,13 @@ def query_parts_arrow(emit: "Emit", parts: tuple[str, ...]) -> "pa.Table":
         parts: A compiled table's `QuerySpec.parts`.
 
     Returns:
-        The parts' rows, concatenated in order.
+        The parts' rows, concatenated in order; a column of a type Arrow
+        cannot carry holds its DuckDB text, its field naming the type
+        (`CarriedTable.data`).
     """
     import pyarrow as pa
 
-    return pa.concat_tables([emit.query_arrow(part, ()) for part in parts])
+    return pa.concat_tables([emit.query_typed(part, ()).data for part in parts])
 
 
 NOTICE_KEYS_NOT_DECLARABLE_CSV = "keys-not-declarable-csv"

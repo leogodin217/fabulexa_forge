@@ -18,12 +18,14 @@ scd2-derived-temporal-parse sprint Phase 1 widens the family beyond DATE).
 Also covers `render_decimal_expr` / `render_json_precision_expr` /
 `forge_json_precision` / `register_render_functions` — the two value-
 rendering-election authorities (value-rendering-elections sprint Phase 1).
-Also covers `is_varchar_type`, the one VARCHAR predicate.
+Also covers `is_varchar_type`, the one VARCHAR predicate, and the producer-declared
+type surface: `is_declared_type_name` and the one cast, `cast_to_declared_type`.
 """
 
 from __future__ import annotations
 
 import ast
+import random
 from datetime import date, datetime, time
 from decimal import Decimal
 from pathlib import Path
@@ -35,10 +37,12 @@ from pydantic import TypeAdapter
 import fabulexa_forge
 from fabulexa_forge._sql import (
     cast_predicate_element,
+    cast_to_declared_type,
     date_key_expr,
     date_parse_denoted_type,
     date_parse_expr,
     forge_json_precision,
+    is_declared_type_name,
     is_integer_type,
     is_signed_integer_type,
     is_varchar_type,
@@ -50,7 +54,7 @@ from fabulexa_forge._sql import (
     render_predicate_condition,
 )
 from fabulexa_forge.config.models import PredicateValue
-from fabulexa_forge.errors import ExportError
+from fabulexa_forge.reader.errors import SidecarStructureError
 
 # ---------------------------------------------------------------------------
 # Scalar rendering — byte-identical to a manual render_typed_literal composition
@@ -177,21 +181,28 @@ def test_multi_char_str_value_never_iterated() -> None:
 
 
 # ---------------------------------------------------------------------------
-# Refusal — unrecognized SQL type
+# Any declared type casts; a string that is no type name is refused
 # ---------------------------------------------------------------------------
 
 
-def test_unrecognized_type_raises_export_error() -> None:
-    """An unrecognized SQL type raises ExportError — no silent VARCHAR fallback."""
-    with pytest.raises(ExportError, match="unrecognized SQL type"):
-        render_predicate_condition("prop__blob_col", "x", "BLOB", None)
+@pytest.mark.parametrize("sql_type", ["BLOB", "TIMESTAMP", "JSON", "DATE", "UUID"])
+def test_any_declared_type_renders_a_cast(sql_type: str) -> None:
+    """A type outside the scalar families casts each element to itself, in the
+    scalar and the list form."""
+    assert render_predicate_condition("prop__c", "x", sql_type, None) == (
+        f"\"prop__c\" = CAST('x' AS {sql_type})"
+    )
+    assert render_predicate_condition("prop__c", ["x", "y"], sql_type, None) == (
+        f"\"prop__c\" IN (CAST('x' AS {sql_type}), CAST('y' AS {sql_type}))"
+    )
 
 
-def test_unrecognized_type_raises_for_list_value_too() -> None:
-    """The list branch raises the same ExportError for an unrecognized type,
-    on the first offending element."""
-    with pytest.raises(ExportError, match="unrecognized SQL type"):
-        render_predicate_condition("prop__blob_col", ["x", "y"], "BLOB", None)
+@pytest.mark.parametrize("value", ["1", ["1", "2"]], ids=["scalar", "list"])
+def test_column_type_that_is_no_type_name_raises(value: PredicateValue) -> None:
+    """A column type that is no type name raises SidecarStructureError naming
+    it, in the scalar and the list form."""
+    with pytest.raises(SidecarStructureError, match="'BIGINT; SELECT 1'"):
+        render_predicate_condition("prop__c", value, "BIGINT; SELECT 1", None)
 
 
 # ---------------------------------------------------------------------------
@@ -459,7 +470,7 @@ def test_cast_predicate_element_typed_value(
 ) -> None:
     """Each recognized type family casts its element to the matching Python
     type — the same value `render_typed_literal`'s CAST would produce."""
-    assert cast_predicate_element(element, sql_type) == expected
+    assert cast_predicate_element(element, sql_type, "UTC") == expected
 
 
 @pytest.mark.parametrize(
@@ -468,7 +479,7 @@ def test_cast_predicate_element_typed_value(
 )
 def test_cast_predicate_element_boolean_true_literals(true_literal: str) -> None:
     """Every DuckDB-recognized truthy literal (case-insensitive) casts True."""
-    assert cast_predicate_element(true_literal, "BOOLEAN") is True
+    assert cast_predicate_element(true_literal, "BOOLEAN", "UTC") is True
 
 
 @pytest.mark.parametrize(
@@ -477,15 +488,15 @@ def test_cast_predicate_element_boolean_true_literals(true_literal: str) -> None
 )
 def test_cast_predicate_element_boolean_false_literals(false_literal: str) -> None:
     """Every DuckDB-recognized falsy literal (case-insensitive) casts False."""
-    assert cast_predicate_element(false_literal, "BOOLEAN") is False
+    assert cast_predicate_element(false_literal, "BOOLEAN", "UTC") is False
 
 
 def test_cast_predicate_element_bigint_two_spellings_equate() -> None:
     """'5' and '05' under BIGINT are one typed value — `==` and `hash` both
     realize typed-value identity, never string identity (the disjointness
     gate's comparison set relies on this)."""
-    five = cast_predicate_element("5", "BIGINT")
-    zero_five = cast_predicate_element("05", "BIGINT")
+    five = cast_predicate_element("5", "BIGINT", "UTC")
+    zero_five = cast_predicate_element("05", "BIGINT", "UTC")
     assert five == zero_five
     assert hash(five) == hash(zero_five)
     assert {five, zero_five} == {five}
@@ -494,8 +505,8 @@ def test_cast_predicate_element_bigint_two_spellings_equate() -> None:
 def test_cast_predicate_element_bigint_distinct_values_not_equal() -> None:
     """Two genuinely distinct BIGINT values are not equal — the equating
     above is about spelling, not about collapsing every value to one."""
-    assert cast_predicate_element("5", "BIGINT") != cast_predicate_element(
-        "6", "BIGINT"
+    assert cast_predicate_element("5", "BIGINT", "UTC") != cast_predicate_element(
+        "6", "BIGINT", "UTC"
     )
 
 
@@ -516,24 +527,82 @@ def test_cast_predicate_element_uncastable_raises_value_error(
     """An element the declared type cannot cast raises ValueError naming the
     element — the caller wraps this into `PredicateValueUncastable`."""
     with pytest.raises(ValueError) as excinfo:
-        cast_predicate_element(element, sql_type)
+        cast_predicate_element(element, sql_type, "UTC")
     assert f"{element!r} does not cast to {sql_type}" == str(excinfo.value)
 
 
-def test_cast_predicate_element_unrecognized_type_raises_export_error() -> None:
-    """An unrecognized SQL type raises `ExportError` — never a silent VARCHAR
-    fallback, matching `render_typed_literal`'s posture."""
-    with pytest.raises(ExportError, match="unrecognized SQL type"):
-        cast_predicate_element("x", "BLOB")
+@pytest.mark.parametrize(
+    "element,other_spelling,sql_type,expected",
+    [
+        ("2024-1-5", "2024-01-05", "DATE", "2024-01-05"),
+        (
+            "A0EEBC99-9C0B-4EF8-BB6D-6BB9BD380A11",
+            "a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11",
+            "UUID",
+            "a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11",
+        ),
+        (
+            "2024-01-05 10:00:00+02",
+            "2024-01-05 08:00:00",
+            "TIMESTAMP WITH TIME ZONE",
+            "2024-01-05 08:00:00+00",
+        ),
+        ("[1,2]", "[ 1, 2 ]", "INTEGER[]", "[1, 2]"),
+    ],
+)
+def test_cast_predicate_element_other_types_are_duckdb_text(
+    element: str, other_spelling: str, sql_type: str, expected: str
+) -> None:
+    """A type Python does not evaluate yields DuckDB's text of the cast value,
+    so two spellings of one value are one value; a zoned type reads in UTC."""
+    assert cast_predicate_element(element, sql_type, "UTC") == expected
+    assert cast_predicate_element(other_spelling, sql_type, "UTC") == expected
+
+
+@pytest.mark.parametrize(
+    "element,sql_type",
+    [
+        ("2024-13-01", "DATE"),
+        ("not-a-uuid", "UUID"),
+        ("x", "ENUM('a', 'b')"),
+        ("x", "NO_SUCH_TYPE"),
+    ],
+)
+def test_cast_predicate_element_duckdb_refusal_raises_value_error(
+    element: str, sql_type: str
+) -> None:
+    """An element DuckDB cannot cast, under a type it knows or not, raises the
+    ValueError the Python-evaluated families raise."""
+    with pytest.raises(ValueError) as excinfo:
+        cast_predicate_element(element, sql_type, "UTC")
+    assert f"{element!r} does not cast to {sql_type}" == str(excinfo.value)
+
+
+def test_cast_predicate_element_reads_a_zoned_element_in_the_zone() -> None:
+    """Under a zoned type an element without an offset is an instant of the
+    given zone; one with an offset is the same instant in every zone."""
+
+    def berlin(element: str) -> object:
+        return cast_predicate_element(element, "TIMESTAMPTZ", "Europe/Berlin")
+
+    assert berlin("2024-01-05 00:00:00") == berlin("2024-01-04 23:00:00+00")
+    assert berlin("2024-01-05 00:00:00") != berlin("2024-01-05 00:00:00+00")
+
+
+def test_cast_predicate_element_non_type_name_raises() -> None:
+    """A string that is no type name raises SidecarStructureError naming it,
+    not the uncastable-element ValueError."""
+    with pytest.raises(SidecarStructureError, match="'DATE; SELECT 1'"):
+        cast_predicate_element("2024-01-05", "DATE; SELECT 1", "UTC")
 
 
 def test_cast_predicate_element_returns_hashable_value() -> None:
     """Every returned typed value is hashable — the disjointness gate builds
     a set from each `TypedPredicate`'s `elements` across `where` entries."""
-    hash(cast_predicate_element("hello", "VARCHAR"))
-    hash(cast_predicate_element("7", "BIGINT"))
-    hash(cast_predicate_element("true", "BOOLEAN"))
-    hash(cast_predicate_element("9.99", "DECIMAL(10,2)"))
+    hash(cast_predicate_element("hello", "VARCHAR", "UTC"))
+    hash(cast_predicate_element("7", "BIGINT", "UTC"))
+    hash(cast_predicate_element("true", "BOOLEAN", "UTC"))
+    hash(cast_predicate_element("9.99", "DECIMAL(10,2)", "UTC"))
 
 
 # ---------------------------------------------------------------------------
@@ -562,7 +631,11 @@ def _execute_date_parse(
     conn.execute(f'CREATE TABLE "{from_table}" ("{column_name}" VARCHAR)')
     conn.execute(f'INSERT INTO "{from_table}" VALUES (?)', [value])
     expr = render_date_parse_expr(
-        f'"{from_table}"."{column_name}"', date_format, "parsed", table_label
+        f'"{from_table}"."{column_name}"',
+        date_format,
+        "parsed",
+        column_name,
+        table_label,
     )
     try:
         row = conn.execute(
@@ -610,7 +683,9 @@ def test_render_date_parse_expr_mismatch_names_table_column_value() -> None:
     conn = duckdb.connect(":memory:")
     conn.execute('CREATE TABLE "_grain" ("dob" VARCHAR)')
     conn.execute('INSERT INTO "_grain" VALUES (?)', ["not-a-date"])
-    expr = render_date_parse_expr('"_grain"."dob"', "%Y-%m-%d", "birth_date", "visits")
+    expr = render_date_parse_expr(
+        '"_grain"."dob"', "%Y-%m-%d", "birth_date", "dob", "visits"
+    )
     try:
         with pytest.raises(duckdb.Error) as excinfo:
             conn.execute(f'SELECT {expr} FROM "_grain"').fetchall()
@@ -623,13 +698,25 @@ def test_render_date_parse_expr_mismatch_names_table_column_value() -> None:
     assert "%Y-%m-%d" in message
 
 
+def test_render_date_parse_expr_names_the_column_of_a_wrapped_source() -> None:
+    """Over an expression, the guard names the column it is told, not a piece
+    of the SQL."""
+    source = """NULLIF("_grain"."dob", 'n.a.')"""
+    expr = render_date_parse_expr(source, "%Y-%m-%d", "birth_date", "dob", "visits")
+    with duckdb.connect(":memory:") as conn:
+        conn.execute('CREATE TABLE "_grain" ("dob" VARCHAR)')
+        conn.execute('INSERT INTO "_grain" VALUES (?)', ["nope"])
+        with pytest.raises(duckdb.Error, match=r"date_parse on 'visits\.dob': value"):
+            conn.execute(f'SELECT {expr} FROM "_grain"').fetchall()
+
+
 def test_render_date_parse_expr_table_label_independent_of_from_table() -> None:
     """The guard names table_label, not the physical FROM table it reads."""
     conn = duckdb.connect(":memory:")
     conn.execute('CREATE TABLE "_grain" ("dob" VARCHAR)')
     conn.execute('INSERT INTO "_grain" VALUES (?)', ["nope"])
     expr = render_date_parse_expr(
-        '"_grain"."dob"', "%Y-%m-%d", "birth_date", "output_table"
+        '"_grain"."dob"', "%Y-%m-%d", "birth_date", "dob", "output_table"
     )
     try:
         with pytest.raises(duckdb.Error) as excinfo:
@@ -650,7 +737,9 @@ def test_render_date_parse_expr_quotes_splice_safely() -> None:
     conn = duckdb.connect(":memory:")
     conn.execute('CREATE TABLE "_grain" ("dob" VARCHAR)')
     conn.execute('INSERT INTO "_grain" VALUES (?)', ["bad-value"])
-    expr = render_date_parse_expr('"_grain"."dob"', "%Y-%m-%d", "parsed", "vi'sits")
+    expr = render_date_parse_expr(
+        '"_grain"."dob"', "%Y-%m-%d", "parsed", "dob", "vi'sits"
+    )
     try:
         with pytest.raises(duckdb.Error) as excinfo:
             conn.execute(f'SELECT {expr} FROM "_grain"').fetchall()
@@ -783,8 +872,10 @@ def test_date_parse_expr_plus_alias_equals_render_date_parse_expr(
 ) -> None:
     """`date_parse_expr(...) + ' AS "x"'` equals `render_date_parse_expr(...)`
     byte-for-byte, for a DATE, a naive TIMESTAMP, and a TIME format."""
-    bare = date_parse_expr('"_grain"."dob"', date_format, "visits")
-    aliased = render_date_parse_expr('"_grain"."dob"', date_format, "x", "visits")
+    bare = date_parse_expr('"_grain"."dob"', date_format, "dob", "visits")
+    aliased = render_date_parse_expr(
+        '"_grain"."dob"', date_format, "x", "dob", "visits"
+    )
     assert f'{bare} AS "x"' == aliased
 
 
@@ -803,7 +894,9 @@ def test_render_date_parse_expr_mismatch_names_table_column_value_time_family(
     conn = duckdb.connect(":memory:")
     conn.execute('CREATE TABLE "_grain" ("dob" VARCHAR)')
     conn.execute('INSERT INTO "_grain" VALUES (?)', ["not-a-value"])
-    expr = render_date_parse_expr('"_grain"."dob"', date_format, "parsed", "visits")
+    expr = render_date_parse_expr(
+        '"_grain"."dob"', date_format, "parsed", "dob", "visits"
+    )
     try:
         with pytest.raises(duckdb.Error) as excinfo:
             conn.execute(f'SELECT {expr} FROM "_grain"').fetchall()
@@ -1236,3 +1329,210 @@ def test_is_varchar_type(sql_type: str, expected: bool) -> None:
     """VARCHAR bare, in any case, or length-parameterized is VARCHAR; a name
     merely starting with VARCHAR ('VARCHAR2'), UUID and BIGINT are not."""
     assert is_varchar_type(sql_type) is expected
+
+
+# ---------------------------------------------------------------------------
+# is_declared_type_name / cast_to_declared_type: the producer-declared types
+# ---------------------------------------------------------------------------
+
+_DECLARED_TYPES = (
+    "BIGINT",
+    "UBIGINT",
+    "HUGEINT",
+    "UUID",
+    "DATE",
+    "JSON",
+    "BLOB",
+    "BIT",
+    "VARCHAR(12)",
+    "DECIMAL(18,3)",
+    "DECIMAL(18, 3)",
+    "TIMESTAMP WITH TIME ZONE",
+    "TIME WITH TIME ZONE",
+    "INTEGER[]",
+    "INTEGER[3]",
+    "ENUM('a', 'it''s')",
+    "ENUM(')', '--', ';', '/*')",
+    'STRUCT(a INTEGER, "b c" VARCHAR[])',
+    'STRUCT("say ""hi"")" UUID, b VARCHAR)[]',
+    "MAP(VARCHAR, HUGEINT)",
+    "UNION(n INTEGER, s VARCHAR)",
+)
+
+#: Balanced to a checker that reads `E'` as a word and a plain string; DuckDB
+#: ends the escape string later and reads two output columns.
+_ESCAPE_STRING_INJECTION = r"ENUM(E'\' , ')) AS x , 42 AS leaked --')"
+
+
+@pytest.mark.parametrize("sql_type", _DECLARED_TYPES)
+def test_declared_type_name_admits_a_type_and_duckdbs_print_of_it(
+    sql_type: str,
+) -> None:
+    """Each type is admitted as written and as DuckDB's DESCRIBE prints it, and
+    the printed name casts back to the same type."""
+    assert is_declared_type_name(sql_type) is True
+    with duckdb.connect(":memory:") as conn:
+
+        def described(declared: str) -> str:
+            cell = cast_to_declared_type("NULL", declared, try_cast=False)
+            row = conn.execute(f"DESCRIBE SELECT {cell} AS y").fetchone()
+            assert row is not None
+            return str(row[1])
+
+        printed = described(sql_type)
+        assert is_declared_type_name(printed) is True
+        assert described(printed) == printed
+
+
+@pytest.mark.parametrize(
+    "sql_type",
+    [
+        pytest.param("BIGINT) FROM x --", id="closes-the-cast"),
+        pytest.param("BIGINT; SELECT 1", id="second-statement"),
+        pytest.param("BIGINT /* */", id="block-comment"),
+        pytest.param("BIGINT -- c", id="line-comment"),
+        pytest.param("BIGINT, 42", id="top-level-comma"),
+        pytest.param("STRUCT(a INTEGER), b", id="comma-after-brackets"),
+        pytest.param("DECIMAL(18", id="unclosed"),
+        pytest.param("DECIMAL 18)", id="unopened"),
+        pytest.param("STRUCT(a INTEGER[)]", id="crossed-brackets"),
+        pytest.param("ENUM('a)", id="unclosed-string"),
+        pytest.param('STRUCT("a INTEGER)', id="unclosed-name"),
+        pytest.param("", id="empty"),
+        pytest.param(" BIGINT", id="leading-space"),
+        pytest.param("(BIGINT)", id="leading-bracket"),
+        pytest.param("'BIGINT'", id="leading-string"),
+        pytest.param("BIGINT\n", id="newline"),
+        pytest.param("ENUM($$a$$)", id="dollar-quoted"),
+        pytest.param("ENUM(X'41')", id="prefixed-string"),
+        pytest.param(_ESCAPE_STRING_INJECTION, id="escape-string"),
+    ],
+)
+def test_non_type_name_is_refused_by_name(sql_type: str) -> None:
+    """A string outside the grammar is no type name, and the cast raises
+    SidecarStructureError naming it under CAST and TRY_CAST alike."""
+    assert is_declared_type_name(sql_type) is False
+    for try_cast in (False, True):
+        with pytest.raises(SidecarStructureError) as excinfo:
+            cast_to_declared_type("?", sql_type, try_cast=try_cast)
+        assert repr(sql_type) in str(excinfo.value)
+
+
+def test_escape_string_injection_runs_when_spliced_unchecked() -> None:
+    """The refused escape-string name is a live injection: spliced without the
+    check, DuckDB runs it as a second output column."""
+    with duckdb.connect(":memory:") as conn:
+        result = conn.execute(f"SELECT CAST(NULL AS {_ESCAPE_STRING_INJECTION}) AS y")
+        assert [column[0] for column in result.description] == ["x", "leaked"]
+
+
+@pytest.mark.parametrize(
+    ("try_cast", "expected"),
+    [(False, "CAST(? AS UUID)"), (True, "TRY_CAST(? AS UUID)")],
+)
+def test_cast_to_declared_type_renders_cast_or_try_cast(
+    try_cast: bool, expected: str
+) -> None:
+    """A declared type renders `CAST(expr AS type)`, or `TRY_CAST` when asked."""
+    assert cast_to_declared_type("?", "UUID", try_cast=try_cast) == expected
+
+
+def _assert_never_evaluated(conn: duckdb.DuckDBPyConnection) -> None:
+    """The sequence `s` was never advanced on `conn`."""
+    with pytest.raises(duckdb.Error, match="not yet defined"):
+        conn.execute("SELECT currval('s')")
+
+
+@pytest.mark.parametrize(
+    "sql_type",
+    [
+        "DECIMAL(nextval('s'))",
+        "DECIMAL(nextval('s'), 2)",
+        "DECIMAL((SELECT 5), 2)",
+        "VARCHAR(nextval('s'))",
+        "INTEGER[nextval('s')]",
+        "INTEGER[(SELECT 3)]",
+        "ENUM((SELECT 'a'))",
+        "ENUM(SELECT 'a')",
+        "STRUCT(a DECIMAL(nextval('s')))",
+    ],
+)
+def test_duckdb_refuses_an_expression_inside_an_admitted_name(sql_type: str) -> None:
+    """A call or a subquery passes the structural check, and DuckDB refuses it
+    inside a type without evaluating it."""
+    assert is_declared_type_name(sql_type) is True
+    with duckdb.connect(":memory:") as conn:
+        conn.execute("CREATE SEQUENCE s")
+        with pytest.raises(duckdb.Error):
+            conn.execute(
+                f"SELECT {cast_to_declared_type('NULL', sql_type, try_cast=True)}"
+            )
+        _assert_never_evaluated(conn)
+
+
+_FUZZ_WORDS = (
+    "INTEGER VARCHAR STRUCT ENUM MAP UNION DECIMAL SELECT AS FROM a x NULL CAST"
+    " TIMESTAMP WITH TIME ZONE INTERVAL ARRAY COLLATE E U X nextval DEFAULT VALUES"
+).split()
+_FUZZ_QUOTED = (
+    "''",
+    "'a'",
+    "'\\'",
+    "' , '",
+    "')) AS x --'",
+    "'--'",
+    "'/*'",
+    "') , 42 AS leaked --'",
+    "'s'",
+    '"a"',
+    '"\\"',
+    '")"',
+    '"a""b"',
+)
+_FUZZ_WRAPPERS = ("ENUM({})", "STRUCT(a {})", "DECIMAL({})")
+
+
+def _fuzz_body(rnd: random.Random, depth: int) -> str:
+    """Random type-name tokens, nesting at most three brackets deep."""
+    parts: list[str] = []
+    for _ in range(rnd.randint(1, 4)):
+        kind = rnd.random()
+        if kind < 0.45:
+            parts.append(rnd.choice(_FUZZ_WORDS))
+        elif kind < 0.55:
+            parts.append(str(rnd.randint(0, 40)))
+        elif kind < 0.8:
+            parts.append(rnd.choice(_FUZZ_QUOTED))
+        elif depth < 3:
+            opening, closing = rnd.choice(["()", "[]"])
+            parts.append(opening + _fuzz_body(rnd, depth + 1) + closing)
+        if rnd.random() < 0.4:
+            parts.append(",")
+        if rnd.random() < 0.6:
+            parts.append(" ")
+    return "".join(parts)
+
+
+def test_no_admitted_name_changes_the_statement_it_is_spliced_into() -> None:
+    """Over a seeded sample of token soup, DuckDB either refuses an admitted
+    name or reads it as one type: the statement keeps its one column and one
+    row, and nothing is evaluated."""
+    rnd = random.Random(1)
+    admitted = read_as_type = 0
+    with duckdb.connect(":memory:") as conn:
+        conn.execute("CREATE SEQUENCE s")
+        for _ in range(4000):
+            sql_type = rnd.choice(_FUZZ_WRAPPERS).format(_fuzz_body(rnd, 1))
+            if not is_declared_type_name(sql_type):
+                continue
+            admitted += 1
+            cell = cast_to_declared_type("NULL", sql_type, try_cast=False)
+            try:
+                result = conn.execute(f"SELECT {cell} AS y")
+            except duckdb.Error:
+                continue
+            read_as_type += 1
+            assert [column[0] for column in result.description] == ["y"], sql_type
+            assert result.fetchall() == [(None,)], sql_type
+        _assert_never_evaluated(conn)
+    assert admitted > read_as_type > 0

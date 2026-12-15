@@ -319,22 +319,22 @@ class TestSeek:
         with open_emit(emit_dir) as emit:
             playback = open_playback(emit, full_selection(), None, discard_notice_sink)
             calls = {"n": 0}
-            original_query_arrow = emit.query_arrow
+            original_query_typed = emit.query_typed
 
-            def _tracking_query_arrow(
+            def _tracking_query_typed(
                 sql: str, parameters: tuple[object, ...]
             ) -> object:
                 calls["n"] += 1
-                return original_query_arrow(sql, parameters)
+                return original_query_typed(sql, parameters)
 
-            monkeypatch.setattr(emit, "query_arrow", _tracking_query_arrow)
+            monkeypatch.setattr(emit, "query_typed", _tracking_query_typed)
 
             position = playback.seek(20)
             events_iter = position.events()
             assert calls["n"] == 0
 
             next(events_iter)
-            assert calls["n"] == 0  # events reads via emit.query, not query_arrow
+            assert calls["n"] == 0  # events reads via emit.query, not query_typed
 
             position.snapshot().record_state("van")
             assert calls["n"] == 1
