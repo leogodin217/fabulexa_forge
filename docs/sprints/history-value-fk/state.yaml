@@ -2,7 +2,7 @@ sprint: history-value-fk
 parent_branch: history-value-fk-work
 baseline_sha: c8578b0131086ca1dd0774b2f51cfb05591a7cb5
 started: 2026-12-15
-current_phase: 2
+current_phase: 3
 estimate_minutes: 175   # phases 60+40, cleanup 30 (17%), sprint end 45
 capabilities:
   - config: [fk.via value and its parse refusals]
@@ -38,7 +38,7 @@ phases:
           - "tests/derivations/test_reference_resolution.py"
           - "tests/exporters/dimensional/test_windowing.py"
   2:
-    status: pending
+    status: complete
     name: "the driver-zone fact and the skill"
     demo: "docs/sprints/history-value-fk/demos/phase_2_driver_zone_fact.py"
   3:

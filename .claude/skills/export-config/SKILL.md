@@ -616,12 +616,7 @@ by the shape of a name.
   `value` column is the history value verbatim, so it exports as `VARCHAR` whatever
   the property's declared type, and a property with no value at creation gives each
   record a first interval whose `value` is NULL: say both in the column's
-  `description`. A tracked *reference* (a driver's current zone) is the exception:
-  a tracked fixed reference's history `value` is the target's `record_id` text,
-  and a tracked any-kind reference's is `<kind>:<id>`. No dim keyed on a
-  `presentation_id` or `record_index` election carries either, so an interval
-  fact over it joins nothing. Answer its question from a series the target kind carries
-  (a per-zone supply count), or leave it out and say why in the header.
+  `description`.
 
   A tracked column at a low ratio, where most records never change it (a
   lifetime order count most customers leave at zero), is a judgement, not a
@@ -630,6 +625,45 @@ by the shape of a name.
   purchase actions that increment the count), keep the dim Type-1 and ship the
   column as its value at the horizon, saying so in its `description` and the
   header: the timeline is that fact.
+
+- **A tracked reference's past value is an fk: write `fk: {via: value}`.** A
+  reference that moves (the zone a driver is in) ships as a `history_interval` fact
+  over that property, one row per stay. Never ship its raw `value`: a fixed
+  reference's is the target's `record_id` text and an any-kind reference's is
+  `<kind>:<id>`, which no dim keyed on a `presentation_id` or `record_index`
+  election carries. `via: value` renders the key of the record the row's own value
+  names, under the dim's election; `via: reference` with a `path` through the same
+  property gives every row the record's final target instead. It works on
+  `history_point` and `history_interval` over a reference property and is refused
+  anywhere else (`FkValueNotReference`). The published one is
+  ride-sharing-marketplace's `fact_driver_zone`
+  (`docs/examples/ride-sharing-marketplace/dimensional.yaml`):
+
+  ```yaml
+  source: {grain: history_interval, kind: driver, property: zone}
+  key: [driver_id, entered_sim_time]        # not (driver_id, zone_id): drivers come back
+  columns:
+    - {name: driver_id, fk: {to: dim_driver, via: reference}}   # whose history it is
+    - {name: zone_id, fk: {to: dim_zone, via: value}}           # what the row's value names
+    - {name: entered_sim_time, from: sim_time}
+  ```
+
+  - **NULL keys.** The fk is NULL where the value is NULL (the reference was unset),
+    where the target is outside the dim's `where` or `state`, and, on an any-kind
+    reference, where the value names another kind. An any-kind reference that
+    reaches several kinds takes one fk per dim, each filled on its own rows.
+  - **`path`** is needed only to pick between several routes or to pass through an
+    any-kind value's kind. Its first entry is always the grain's own property:
+    `path: [prop__zone, prop__region]`, or
+    `path: [{column: prop__head, kind: order}, prop__customer]` when that property
+    is any-kind and more hops follow. Hops after the first read the records' final
+    values, not their values at the row's time.
+  - **A Type-2 dim** gets its durable id, not a version. The query picks the version
+    by the row's start: `dim.valid_from <= fact.entered_at and (fact.entered_at <
+    dim.valid_to or dim.valid_to is null)`.
+  - **The last row stays open** when the record goes on existing after its work ends
+    (a driver that logged off keeps its last zone). Say in the header and the column's
+    `description` which other fact ends it.
 
 - **An fk targets a dimension, and a keyed population reaches other tables only
   through one.** An `fk`'s `to:` names a declared `role: dim` table of this config
@@ -807,6 +841,12 @@ refuse a name the emit lacks**: a misspelt or stale name guards nothing, silentl
 Check every `exclude.kinds` and `exclude.tables` name against the census output
 before you rely on it.
 
+- **An `fk` takes one of three edges.** `via: reference` follows the source record's
+  own references to the dim, as they stand at the horizon; into a dim over the
+  source's own kind, with no `path`, it is the record itself. `via: membership`
+  follows a collection's member. `via: value`, on the history grains, follows the
+  reference the row's own `value` names (§ Decision rules, a tracked reference's
+  past value).
 - **`keys:` reaches only fk columns and dim keys.** An election renders through an
   `fk` edge (which writes the target dim's kind's elected surface, or `record_id`
   when the kind elects none) and through a dim key you write `from:` that surface. A

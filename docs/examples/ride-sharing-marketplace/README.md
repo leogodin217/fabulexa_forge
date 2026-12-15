@@ -28,7 +28,7 @@ commands at any ride-sharing-marketplace emit.
 
 | Config | Shape | What it teaches |
 |---|---|---|
-| `dimensional.yaml` | The analytics star: `dim_rider`, `dim_driver`, `dim_zone` (with each zone's shares), `dim_date`, `fact_match`, the two journeys (`fact_rider_journey`, `fact_driver_journey`), the two surge signals (`fact_zone_demand_pressure`, `fact_zone_supply_pressure`), the surge's two pulls (`fact_zone_rider_pull`, `fact_zone_driver_pull`) and `fact_rider_loyalty` | Wait and match success by zone and hour, surge and its response, supply deserts, loyalty churn |
+| `dimensional.yaml` | The analytics star: `dim_rider`, `dim_driver`, `dim_zone` (with each zone's shares), `dim_date`, `fact_match`, the two journeys (`fact_rider_journey`, `fact_driver_journey`), where each driver was (`fact_driver_zone`), the two surge signals (`fact_zone_demand_pressure`, `fact_zone_supply_pressure`), the surge's two pulls (`fact_zone_rider_pull`, `fact_zone_driver_pull`) and `fact_rider_loyalty` | Wait and match success by zone and hour, surge and its response, supply deserts and where their drivers go, loyalty churn |
 | `source.yaml` | The platform's app database: `riders`, `drivers`, `zones`, `matches` and the `versions` audit log | The state tables hold only the horizon; every timeline is in the audit log |
 | `base.yaml` | The answer key: one table per kind, every column, the same ids as `source.yaml` (`riders`, `drivers`, `zones`, `matches`, and the empty `engine__decision`) | Checking a student's answer row by row |
 | `stream.yaml` | The live feed: `marketplace.rider`, `marketplace.driver`, `marketplace.zone` and `marketplace.match` | The app database going live, in the same words |
@@ -186,9 +186,43 @@ order by zone_name;
 ```
 
 Riverside, pulled longest, made fewer riders and more drivers than its
-share; Downtown, pulled least, the reverse. Read the surge against
-`fact_driver_journey` (drivers `repositioning` home) for where the deserts
-come from.
+share; Downtown, pulled least, the reverse.
+
+Where do the deserts come from? A trip leaves its driver in the rider's
+drop-off zone, and not every driver goes straight home. `fact_driver_zone`
+has one row per stay of a driver in a zone: `fact_driver_zone.zone_id` is
+where the driver was, `dim_driver.base_zone_id` is where it is based. Add up
+the hours both ways to see which zones the drivers drain into. A driver's
+last stay has no `fact_driver_zone.exited_at`, even after the driver logs
+off, so end it at the driver's `offline` row:
+
+```sql
+-- on the dimensional.yaml export
+select zone_name,
+       round(sum(hours) filter (where dim_zone.zone_id = stay_zone_id), 1) as hours_in_zone,
+       round(sum(hours) filter (where dim_zone.zone_id = base_zone_id), 1) as hours_of_drivers_based_there
+from (select fact_driver_zone.zone_id as stay_zone_id,
+             base_zone_id,
+             epoch(coalesce(fact_driver_zone.exited_at, logged_off_at, timestamp '2026-02-08')
+                   - fact_driver_zone.entered_at) / 3600 as hours
+      from fact_driver_zone
+      join dim_driver using (driver_id)
+      left join (select driver_id, entered_at as logged_off_at
+                 from fact_driver_journey
+                 where state = 'offline') using (driver_id))
+join dim_zone on dim_zone.zone_id in (stay_zone_id, base_zone_id)
+group by zone_name
+order by zone_name;
+-- Downtown  3,440.7 hours in the zone, 2,664.3 hours of drivers based there
+-- Midtown   2,314.6, 2,690.8
+-- Riverside 1,699.4, 2,099.6
+```
+
+Trips drain drivers into Downtown. Riverside, the zone that matches least,
+loses a fifth of its own drivers' hours. Drivers also pick up riders where
+they end up: on 1,820 of the 6,520 matches the driver was away from its base
+(`fact_match.pickup_zone_id`, the zone rider and driver were both in, is not
+the driver's `dim_driver.base_zone_id`).
 
 ## Lesson three: who rides again?
 
@@ -315,9 +349,6 @@ exercise.
 
 - Why a driver declined or a rider gave up: no reason is recorded.
 - A price: the pressures are the surge's inputs, not a fare.
-- Where a driver was when matched: the warehouse ships no fact over the
-  driver's current zone (`dimensional.yaml`'s header says why); the app
-  database's `drivers.current_zone_id` and its changes in the audit log do.
 
 ## Pointers
 

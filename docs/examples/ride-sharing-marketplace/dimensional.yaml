@@ -42,8 +42,9 @@
 #                6,519 released; 1 still held at the horizon.
 #   history      187,181 rows. The timelines read here: rider
 #                state__rider_journey 37,123, driver state__driver_journey
-#                23,934, rider loyalty_band 4,978, zone supply_pressure 1,355,
-#                demand_pressure 675, rider_pull 472 and driver_pull 472.
+#                23,934, driver zone 5,777, rider loyalty_band 4,978, zone
+#                supply_pressure 1,355, demand_pressure 675, rider_pull 472
+#                and driver_pull 472.
 #   engine__decision 0: the world makes no decisions; its events are the
 #                matches. Every membership table is 0 rows (rider and driver
 #                roles__bound and roles__output, the decision bindings): no
@@ -67,14 +68,15 @@
 #   signup chain (where the rider hails, pickup_zone_id) and dest_zone where
 #   its trips end (dropoff_zone_id), both constant and role-prefixed because
 #   both target dim_zone. The driver's base_zone is the parent link of its
-#   log-on chain (base_zone_id); its current zone is not constant (below).
+#   log-on chain (base_zone_id); the zone it is in moves with every trip to
+#   another zone, so that is fact_driver_zone, not a column here.
 # - dim_zone carries rider_share and driver_share: the declared split of the
 #   city's signups and log-ons, which the surge lesson compares with the
 #   riders and drivers each zone actually made.
 # - Not on the dims: the tracked operational state. Rider status, ride_count
 #   and loyalty_band and driver status and session_rides change through the
 #   run; a Type-2 dim would version a rider on every trip step. loyalty_band
-#   is its own fact; ride_count and session_rides count completed trips,
+#   is its own fact, and so is the driver's zone; ride_count and session_rides count completed trips,
 #   which fact_rider_journey's on_trip -> tally rows and fact_match already
 #   record. Also dropped: propensity and strategy (the generator's
 #   behaviour classes, which no operator's database holds), dest_weight (a
@@ -103,10 +105,13 @@
 #   tenure in a band (new, silver, gold). The churn story: bands climb on
 #   completed trips and drop one tier on every bad outcome, and the band
 #   keys whether an idle rider rides again.
-# - Not shipped: the driver's current zone (zone, 5,777 history rows). Its
-#   history value is the zone's engine record_id, which no dim key carries
-#   under the presentation election, so an interval fact over it would join
-#   nothing. Supply by zone is fact_zone_supply_pressure.
+# - fact_driver_zone: history_interval over the driver's zone, one row per
+#   stay of a driver in a zone (5,777). Its history value is the zone's engine
+#   record_id, which no dim key carries under the presentation election, so
+#   zone_id is an fk `via: value`: the key of the zone the row itself names.
+#   `via: reference` would give the zone the driver ends the run in on every
+#   row. Keyed on the driver and the raw instant (entered_sim_time): a driver
+#   comes back to the same zone, so (driver_id, zone_id) repeats.
 # - date_dimension: the emit's span, runtime.start_datetime 2026-01-09T00:00
 #   UTC to the horizon (slice_at 2,592,000,000,000,000 ns = 30 days),
 #   2026-02-08: 31 dates. Every instant carries a date key named for its stem.
@@ -134,6 +139,13 @@
 #     local surge. Trips end in Downtown far more often (1,423 riders'
 #     drop-off zone) than they start there, which drains supply from the
 #     other zones.
+#   fact_driver_zone, dim_driver, dim_zone: where the drivers go. 5,777 stays:
+#     2,073 log-ons (each at the driver's base zone), 2,610 trips that ended
+#     in another zone and 1,094 returns to base. Hours drivers spent in each
+#     zone against the hours of the drivers based there: Downtown 3,440.7
+#     against 2,664.3, Midtown 2,314.6 against 2,690.8, Riverside 1,699.4
+#     against 2,099.6. 1,820 of the 6,520 matches found the driver away from
+#     its base.
 #   fact_zone_rider_pull, fact_zone_driver_pull, dim_zone: surge's response.
 #     Riverside's pulls are off neutral 152 hours, Midtown's 112, Downtown's
 #     50; Riverside made 23.8% of the riders on a 0.25 share and 26.7% of the
@@ -153,6 +165,9 @@
 # - idle is not the end of a rider: the restart may recycle it into a new
 #   request, and an idle row still open at the horizon is a rider that has
 #   not come back yet, not one that left (no rider is deactivated).
+# - A driver's last stay in a zone stays open after it logs off: 2,073 stays
+#   have no exited_at, but only 13 drivers are online at the horizon. Time in
+#   a zone ends at the driver's offline row in fact_driver_journey.
 # - The pressure, pull and loyalty values are the history value verbatim, so
 #   they export as VARCHAR; cast the pressures and pulls to DOUBLE before
 #   comparing.
@@ -332,6 +347,32 @@ dimensional:
         - name: exited_at
           derived: {timestamp: {source: lead_sim_time}}
           description: "When the driver left the state; NULL on the state the driver holds at the horizon (offline is always open)."
+
+    # ---- where the drivers are -------------------------------------------------
+    - name: fact_driver_zone
+      role: fact
+      description: "Where each driver was over time: one row per stay of a driver in a zone. A stay begins when the driver logs on at its base zone, ends a trip in another zone or returns to base."
+      source: {grain: history_interval, kind: driver, property: zone}
+      key: [driver_id, entered_sim_time]
+      columns:
+        - name: driver_id
+          fk: {to: dim_driver, via: reference}
+          description: "The driver; joins dim_driver.driver_id."
+        - name: zone_id
+          fk: {to: dim_zone, via: value}
+          description: "The zone the driver was in during this stay; joins dim_zone.zone_id. The driver's home zone is dim_driver.base_zone_id."
+        - name: entered_sim_time
+          from: sim_time
+          description: "When the stay began, as simulated nanoseconds from the start of the run; with driver_id it identifies the row."
+        - name: entered_at
+          derived: {timestamp: {source: sim_time}}
+          description: "When the driver entered the zone."
+        - name: entered_date_key
+          date_ref: {source: sim_time}
+          description: "dim_date.date_key of the day the driver entered the zone."
+        - name: exited_at
+          derived: {timestamp: {source: lead_sim_time}}
+          description: "When the driver moved to another zone; NULL on the driver's last stay, which stays open even after the driver logs off. End that stay at the driver's offline row in fact_driver_journey."
 
     # ---- surge -----------------------------------------------------------------
     - name: fact_zone_demand_pressure
