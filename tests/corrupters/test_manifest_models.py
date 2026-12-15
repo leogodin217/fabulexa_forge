@@ -6,10 +6,12 @@ import json
 from pathlib import Path
 from typing import get_args
 
+import jsonschema
 import pytest
 from pydantic import ValidationError
 
 from fabulexa_forge import SUPPORTED_BASE_FORMAT_VERSION
+from fabulexa_forge.corrupters.impact.drafts import ContractRule
 from fabulexa_forge.corrupters.manifest import (
     DEFECT_MANIFEST_VERSION,
     DefectCounts,
@@ -126,6 +128,97 @@ def test_defect_record_invalid_impact_code_rejected() -> None:
     """An impact code outside the ImpactCode literal is rejected."""
     with pytest.raises(ValidationError):
         DefectRecord.model_validate(_defect_record_kwargs(impact=["C1"]))
+
+
+# ---------------------------------------------------------------------------
+# contract_rules
+# ---------------------------------------------------------------------------
+
+
+def test_contract_rule_vocabulary_is_the_nine_published_names() -> None:
+    """ContractRule holds exactly the nine names a manifest can carry, in
+    table order."""
+    assert [rule.value for rule in ContractRule] == [
+        "history-time-increases",
+        "history-value-changes",
+        "history-within-slice",
+        "one-row-per-record",
+        "record-index-dense",
+        "declared-value-holds",
+        "membership-owner-exists",
+        "engine-column-holds-type",
+        "interval-within-holder",
+    ]
+
+
+@pytest.mark.parametrize("impact", [["contract-only"], ["C6"], ["C6", "C17"]])
+def test_contract_rules_accepted_beside_contract_only_and_codes(
+    impact: list[str],
+) -> None:
+    """Names in rule order are read beside `contract-only` and beside check
+    codes."""
+    record = DefectRecord.model_validate(
+        _defect_record_kwargs(
+            impact=impact,
+            contract_rules=["record-index-dense", "membership-owner-exists"],
+        )
+    )
+    assert record.contract_rules == (
+        ContractRule.RECORD_INDEX_DENSE,
+        ContractRule.MEMBERSHIP_OWNER_EXISTS,
+    )
+
+
+@pytest.mark.parametrize("impact", [["none"], ["C6"]])
+def test_contract_rules_absent_beside_none_and_codes(impact: list[str]) -> None:
+    """A record that breaks no contract rule carries no member."""
+    record = DefectRecord.model_validate(_defect_record_kwargs(impact=impact))
+    assert record.contract_rules is None
+
+
+def test_contract_only_without_contract_rules_rejected() -> None:
+    """`contract-only` says a contract rule is broken: the record must name
+    it."""
+    with pytest.raises(ValidationError, match="requires contract_rules"):
+        DefectRecord.model_validate(_defect_record_kwargs(impact=["contract-only"]))
+
+
+def test_none_with_contract_rules_rejected() -> None:
+    """`none` says nothing is broken: the record cannot name a rule."""
+    with pytest.raises(ValidationError, match="cannot carry contract_rules"):
+        DefectRecord.model_validate(
+            _defect_record_kwargs(
+                impact=["none"], contract_rules=["history-value-changes"]
+            )
+        )
+
+
+@pytest.mark.parametrize("impact", [["contract-only"], ["C6"]])
+@pytest.mark.parametrize(
+    "rules",
+    [
+        pytest.param([], id="empty"),
+        pytest.param(["record-index-dense", "record-index-dense"], id="repeat"),
+        pytest.param(["record-index-dense", "history-value-changes"], id="order"),
+    ],
+)
+def test_contract_rules_empty_repeated_or_out_of_order_rejected(
+    impact: list[str], rules: list[str]
+) -> None:
+    """An empty tuple, a repeated name and names out of rule order are
+    refused, not normalized."""
+    with pytest.raises(ValidationError, match="must be non-empty, in ContractRule"):
+        DefectRecord.model_validate(
+            _defect_record_kwargs(impact=impact, contract_rules=rules)
+        )
+
+
+def test_unknown_contract_rule_rejected() -> None:
+    """A name outside ContractRule is refused."""
+    with pytest.raises(ValidationError, match="contract_rules"):
+        DefectRecord.model_validate(
+            _defect_record_kwargs(contract_rules=["history-is-tidy"])
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -358,12 +451,12 @@ def _build_manifest(records: list[DefectRecord]) -> DefectManifest:
     )
 
 
-def test_built_manifest_is_version_three() -> None:
-    """Claim 7: build_defect_manifest stamps defect_manifest_version 3, the
-    version that carries `orphan_key`."""
+def test_built_manifest_is_version_four() -> None:
+    """build_defect_manifest stamps defect_manifest_version 4, the version
+    that carries `contract_rules`."""
     manifest = _build_manifest([DefectRecord.model_validate(_defect_record_kwargs())])
-    assert DEFECT_MANIFEST_VERSION == 3
-    assert manifest.defect_manifest_version == 3
+    assert DEFECT_MANIFEST_VERSION == 4
+    assert manifest.defect_manifest_version == 4
 
 
 @pytest.mark.parametrize(
@@ -413,6 +506,46 @@ def test_written_manifest_omits_absent_orphan_keys(tmp_path: Path) -> None:
     assert by_rule == {"keyed": key, "plain": None}
 
 
+@pytest.mark.parametrize(
+    "rules",
+    [
+        pytest.param({"plain": None}, id="without"),
+        pytest.param(
+            {
+                "named": ["history-time-increases", "interval-within-holder"],
+                "plain": None,
+            },
+            id="with",
+        ),
+    ],
+)
+def test_written_manifest_carries_contract_rules_only_where_broken(
+    tmp_path: Path, rules: dict[str, list[str] | None]
+) -> None:
+    """A written manifest carries `contract_rules`, as names, only on the
+    defects that break one, and no `null`; with the member and without it the
+    file validates against the checked-in schema and reads back equal."""
+    manifest = _build_manifest(
+        [
+            DefectRecord.model_validate(
+                _defect_record_kwargs(rule=rule, contract_rules=names)
+            )
+            for rule, names in rules.items()
+        ]
+    )
+
+    text = write_defect_manifest(manifest, tmp_path).read_text(encoding="utf-8")
+
+    written = json.loads(text)
+    assert "null" not in text
+    assert {
+        defect["rule"]: defect.get("contract_rules") for defect in written["defects"]
+    } == rules
+    schema = json.loads(_SCHEMA_PATH.read_text(encoding="utf-8"))
+    jsonschema.Draft202012Validator(schema).validate(written)
+    assert DefectManifest.model_validate_json(text) == manifest
+
+
 def test_schema_drift_guard() -> None:
     """The checked-in defect_manifest.schema.json equals a fresh regeneration
     from the models. If this fails, regenerate it: run
@@ -452,3 +585,13 @@ def test_schema_names_orphan_key_as_optional() -> None:
         "record_id",
         "record_index",
     ]
+
+
+def test_schema_names_contract_rules_as_optional() -> None:
+    """The checked-in schema names `contract_rules` on a manifest defect, does
+    not require it, and lists the rule names it may hold."""
+    schema = json.loads(_SCHEMA_PATH.read_text(encoding="utf-8"))
+    defect = schema["$defs"]["ManifestDefect"]
+    assert "contract_rules" in defect["properties"]
+    assert "contract_rules" not in defect["required"]
+    assert schema["$defs"]["ContractRule"]["enum"] == [r.value for r in ContractRule]

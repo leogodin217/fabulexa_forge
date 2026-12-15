@@ -1142,6 +1142,7 @@ def test_constrained_membership_mispoint_declares_point_in_time_class_and_none()
         tables={
             _MEMBERSHIP: membership,
             "records__doctor": _doctors_with_created([("d1", 0), ("d2", 10)]),
+            "history": working_table(_history_spec(), []),
         }
     )
     op = MispointReference(

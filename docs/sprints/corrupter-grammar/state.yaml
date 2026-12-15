@@ -2,7 +2,7 @@ sprint: corrupter-grammar
 parent_branch: corrupter-grammar-work
 baseline_sha: e07749459be767813cae2be1f7832e6b8fd0df1f
 started: 2026-12-15
-current_phase: 3
+current_phase: 4
 tier: standard
 # Before Phase 1: spec § Step 0 (merge main if it moved).
 estimate_minutes: 340   # merge 10, phases 60+80+80+70 (25 configs, 45 cleanup), sprint end 40
@@ -41,7 +41,7 @@ phases:
           - "tests/config/test_corrupt_config.py"
           - "tests/exporters/dimensional/test_elapsed.py"
   3:
-    status: pending
+    status: complete
     name: "the contract rules by name"
     demo: "docs/sprints/corrupter-grammar/demos/phase_3_contract_rules.py"
     steps:

@@ -3,7 +3,8 @@
 Each case simulates one operation on the spanning fixture and resolves its
 drafts: a draft some oracle returns declares those checks sorted by number;
 a draft no oracle returns declares `contract-only` when a contract rule
-breaks, else `none`; every oracle runs once per operation, its statements
+breaks, else `none`; the rules a draft breaks are named beside either; every
+oracle runs once per operation, its statements
 independent of the number of drafts.
 """
 
@@ -12,7 +13,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, cast, get_args
 
 from fabulexa_forge.corrupters.impact import resolve
-from fabulexa_forge.corrupters.impact.drafts import CheckCode
+from fabulexa_forge.corrupters.impact.drafts import CheckCode, ContractRule
 from fabulexa_forge.corrupters.impact.resolve import CHECK_ORACLES, resolve_impacts
 
 from ._working import StatementCounter, Working, draft, probe
@@ -33,14 +34,29 @@ _A02 = {"record_id": "a02"}
 _A03 = {"record_id": "a03"}
 
 
-def _impacts(working: Working, *drafts: DefectDraft) -> list[tuple[str, ...]]:
-    """Each draft's resolved impact, in draft order."""
-    return [record.impact for record in resolve_impacts(working.scope(*drafts))]
+_Declared = tuple[tuple[str, ...], tuple[ContractRule, ...] | None]
+"""A record's `impact` and `contract_rules`."""
+
+_DELETED: _Declared = (
+    ("C6", "C10", "C17", "C18"),
+    (ContractRule.RECORD_INDEX_DENSE, ContractRule.MEMBERSHIP_OWNER_EXISTS),
+)
+"""What patient a02's deletion declares: its history (C6), the memberships it
+owns and is named by (C10) and the references to it (C17, C18) are orphaned,
+the index sequence has a gap and its claim no owner."""
+
+
+def _declared(working: Working, *drafts: DefectDraft) -> list[_Declared]:
+    """Each draft's resolved impact and contract rules, in draft order."""
+    return [
+        (record.impact, record.contract_rules)
+        for record in resolve_impacts(working.scope(*drafts))
+    ]
 
 
 def _repeated_value(working: Working) -> DefectDraft:
-    """a03's state at 15 written to its predecessor's value: R2 breaks, no
-    check fires."""
+    """a03's state at 15 written to its predecessor's value: the series
+    repeats, and no check fires."""
     match = {"record_id": "a03", "property": "state__care", "sim_time": 15}
     return draft(working.write(_HISTORY, match, "value", "waiting"))
 
@@ -76,26 +92,36 @@ def test_check_oracles_are_one_per_check_code_in_number_order() -> None:
 
 
 def test_codes_are_sorted_by_number(working: Working) -> None:
-    """Patient a02 deleted orphans its history (C6) and memberships (C10)
-    and strands references to it (C17, C18): declared in check-number order,
-    not text order."""
+    """Patient a02 deleted breaks C6, C10, C17 and C18: declared in
+    check-number order, not text order, the contract rules it breaks named
+    beside them."""
     deleted = draft(working.remove(_PATIENTS, _A02))
 
-    assert _impacts(working, deleted) == [("C6", "C10", "C17", "C18")]
+    assert _declared(working, deleted) == [_DELETED]
+
+
+def test_codes_alone_carry_no_contract_rules(working: Working) -> None:
+    """a02's ward reference to an id no ward has breaks C17 and no
+    contract rule: the code, and no `contract_rules`."""
+    dangling = draft(working.write(_PATIENTS, _A02, "prop__ward", "b99"))
+
+    assert _declared(working, dangling) == [(("C17",), None)]
 
 
 def test_contract_rule_alone_declares_contract_only(working: Working) -> None:
-    """A history value repeating its predecessor breaks R2 and no check:
-    `contract-only`."""
-    assert _impacts(working, _repeated_value(working)) == [("contract-only",)]
+    """A history value repeating its predecessor breaks one contract rule
+    and no check: `contract-only`, the rule named."""
+    assert _declared(working, _repeated_value(working)) == [
+        (("contract-only",), (ContractRule.HISTORY_VALUE_CHANGES,))
+    ]
 
 
 def test_nothing_broken_declares_none(working: Working) -> None:
     """a03's records state written back to its own value breaks nothing:
-    `none`."""
+    `none`, and no `contract_rules`."""
     unchanged = probe(_PATIENTS, working.row(_PATIENTS, _A03), "prop__state__care")
 
-    assert _impacts(working, unchanged) == [("none",)]
+    assert _declared(working, unchanged) == [(("none",), None)]
 
 
 def test_one_record_per_draft_in_draft_order(working: Working) -> None:
@@ -110,10 +136,10 @@ def test_one_record_per_draft_in_draft_order(working: Working) -> None:
 
     records = resolve_impacts(working.scope(*drafts))
 
-    assert [record.impact for record in records] == [
-        ("none",),
-        ("contract-only",),
-        ("C6", "C10", "C17", "C18"),
+    assert [(record.impact, record.contract_rules) for record in records] == [
+        (("none",), None),
+        (("contract-only",), (ContractRule.HISTORY_VALUE_CHANGES,)),
+        _DELETED,
     ]
     assert [
         (record.defect_class, record.rule, record.location) for record in records

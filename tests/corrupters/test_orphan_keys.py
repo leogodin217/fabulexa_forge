@@ -691,7 +691,7 @@ def _records_pair(location: Mapping[str, object]) -> tuple[str, str]:
 
 
 def test_manifest_orphan_keys_equal_the_run_entry(tmp_path: Path) -> None:
-    """Claim 7, defects.json version 3: every dangling_reference carries the
+    """In the written defects.json, every dangling_reference carries the
     run entry's key for its sentinel (of the kind its column references);
     every records deleted_row whose id is gone carries its id's entry, both
     copies of k01 the least key; the deleted o01 copy whose sibling survives,
@@ -705,7 +705,7 @@ def test_manifest_orphan_keys_equal_the_run_entry(tmp_path: Path) -> None:
         (key["kind"], key["record_id"]): key for key in _marks(out)[-1]["orphan_keys"]
     }
     manifest = json.loads((out / "defects.json").read_text(encoding="utf-8"))
-    assert manifest["defect_manifest_version"] == 3
+    assert manifest["defect_manifest_version"] == 4
 
     carried: dict[tuple[str, str], list[object]] = {}
     unkeyed: list[str] = []
