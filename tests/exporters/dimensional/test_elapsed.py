@@ -776,6 +776,14 @@ def test_grain_s_date_does_not_refuse_a_start_of_another_property(
     }
 
 
+def test_absent_bound_is_reported_as_absent(typed_bundle: Path) -> None:
+    """The type check looks each bound up unguarded, so the check that the
+    column exists answers first."""
+    config = _elapsed_fact(_QTY_POINTS, {"property": "due"}, "begun", "sim_time")
+    with pytest.raises(ExportError, match="start_source 'begun' not found"):
+        export_dimensional_tables(typed_bundle, config)
+
+
 @pytest.mark.parametrize(
     "sql_type",
     [
