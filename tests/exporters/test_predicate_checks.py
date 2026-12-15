@@ -31,12 +31,8 @@ from fabulexa_forge.errors import (
     PredicateValueOutsideDomain,
     PredicateValueUncastable,
 )
-from fabulexa_forge.exporters.selection_spine import (
-    TypedPredicate,
-    check_predicate_value,
-    declared_domain,
-    type_predicate,
-)
+from fabulexa_forge.exporters.selection_spine import TypedPredicate, type_predicate
+from fabulexa_forge.predicate_values import check_predicate_value, declared_domain
 from fabulexa_forge.reader.emit import open_emit
 
 if TYPE_CHECKING:

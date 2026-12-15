@@ -655,8 +655,8 @@ def test_mutate_cells_then_duplicate_rows_copies_carry_mutated_values(
 
 
 def test_mutate_cells_zero_unit_population_is_a_no_op(tmp_path: Path) -> None:
-    """An empty cell population (a `where` filter matching no rows) is a
-    no-op: units selected and affected are both 0, and no error is raised."""
+    """An empty cell population (a `where` over declared values no row holds)
+    is a no-op: units selected and affected are both 0, and no error is raised."""
     emit_dir = _history_series_emit(tmp_path)
     out_dir = tmp_path / "out"
     config = CorruptConfig(
@@ -666,7 +666,7 @@ def test_mutate_cells_zero_unit_population_is_a_no_op(tmp_path: Path) -> None:
                 kind="mutate_cells",
                 target=Target(
                     table="history",
-                    where={"property": "does_not_exist"},
+                    where={"property": "status", "value": "discharged"},
                     columns=["value"],
                 ),
                 amount=Amount(count=1),

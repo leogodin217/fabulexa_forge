@@ -338,8 +338,8 @@ _LITERAL_BUILDERS = {
 }
 
 #: The modules that read a `NotIn`'s `not_in`: the authority renders it; the
-#: selection spine type-checks its elements and renders no SQL.
-_COMPLEMENT_READERS = {"_sql.py", "exporters/selection_spine.py"}
+#: shared value check type-checks its elements and renders no SQL.
+_COMPLEMENT_READERS = {"_sql.py", "predicate_values.py"}
 
 
 def predicate_rendering_sites(root: Path) -> dict[str, set[str]]:
@@ -393,7 +393,7 @@ def predicate_rendering_sites(root: Path) -> dict[str, set[str]]:
 
 def test_render_predicate_condition_is_the_only_predicate_renderer() -> None:
     """Claim 2: only `_sql.py` writes the complement's SQL; only it and the
-    selection spine (which renders nothing) dispatch the complement form; and
+    shared value check (which renders nothing) dispatch the complement form; and
     every module typing a string into a SQL literal is a listed builder of
     something other than a config predicate value. The authority carries all
     three markers, so the scan is not vacuous."""

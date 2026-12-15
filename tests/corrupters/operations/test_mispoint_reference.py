@@ -371,7 +371,7 @@ def _write_anchor(
     tracked_anchor = None
     if is_tracked_reference(table, column):
         populations = resolve_pooled_populations(
-            state, ["records__patient"], _FORK_PATH, None
+            state, ["records__patient"], _FORK_PATH, None, _sidecar()
         )
         pool = PooledCells(tuple(populations), ((column.name,),))
         anchors = tracked_reference_anchors(state, pool, _FORK_PATH, _SLICE_AT)

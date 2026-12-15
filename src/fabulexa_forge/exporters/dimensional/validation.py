@@ -107,10 +107,7 @@ from fabulexa_forge.exporters.reserved_names import (
     is_reserved_table_name,
 )
 from fabulexa_forge.exporters.selection_spine import (
-    check_predicate_value,
     check_state_selection,
-    declared_domain,
-    history_value_domain,
     is_where_key,
     refuse_state_column_where_key,
     split_membership_where,
@@ -124,6 +121,11 @@ from fabulexa_forge.notices import (
     MATCHES_NO_ROW,
     OMITTED_FROM_OUTPUT,
     column_absent_notice,
+)
+from fabulexa_forge.predicate_values import (
+    check_predicate_value,
+    declared_domain,
+    history_value_domain,
 )
 from fabulexa_forge.reader.errors import TableNotFoundError
 from fabulexa_forge.reader.records_columns import (
@@ -920,8 +922,10 @@ def check_other_where_values(
     """Enforce PredicateValueDeclared over an elapsed column's `other_where`,
     against the grain's source table. Runs after `check_elapsed_columns_exist`,
     which refuses a key the table lacks: every key is looked up unguarded, where
-    `_check_predicate_map` skips an absent one. Over `history`, `value` is
-    typed as the condition reads it (`other_where_value_type`).
+    `_check_predicate_map` skips an absent one. Over `history`, where the rows
+    are of one property, `value` is typed as the condition reads it
+    (`other_where_value_type`) and checked against that property's
+    `history_value_domain`, as a history grain's is.
 
     Args:
         col_decl: The column declaration.
@@ -948,16 +952,21 @@ def check_other_where_values(
         )
     table = sidecar.table(source_table_name)
     col_types = {c.name: c.type for c in table.columns}
+    domains = {key: declared_domain(sidecar, table, key) for key in other_where}
     if source_table_name == "history" and "value" in other_where:
-        value_type = other_where_value_type(
-            other_where, table_decl.source.kind, sidecar
-        )
+        kind = table_decl.source.kind
+        value_type = other_where_value_type(other_where, kind, sidecar)
         if value_type is not None:
             col_types["value"] = value_type
+            property_name = other_where["property"]
+            assert isinstance(property_name, str), "one property types the value"
+            records_columns = sidecar.columns(f"{RECORDS_TABLE_PREFIX}{kind}")
+            if any(c.name == f"{PROP_PREFIX}{property_name}" for c in records_columns):
+                domains["value"] = history_value_domain(sidecar, kind, property_name)
     for key, value in other_where.items():
         check_predicate_value(
             value,
-            declared_domain(sidecar, table, key),
+            domains[key],
             col_types[key],
             f"{where_path}.{key}",
         )

@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING
 import pyarrow as pa
 import pytest
 from _support.emit_rows import member_columns
-from _support.sidecar_builder import EngineKindDecl, OriginDecl, TypeDecl
+from _support.sidecar_builder import EngineKindDecl, OriginDecl, TypeDecl, prop_column
 from recipes._recipe_fixture import build_recipe_emit
 
 from fabulexa_forge.config.models import (
@@ -19,7 +19,15 @@ from fabulexa_forge.config.models import (
     ClusteredTemporal,
     Correlated,
     EntityScoped,
+    NotIn,
+    PredicateValue,
     Target,
+)
+from fabulexa_forge.corrupters.eligibility import (
+    insert_eligible_columns,
+    is_jitter_eligible,
+    is_mutable_column,
+    is_nullable_column,
 )
 from fabulexa_forge.corrupters.selection import (
     build_canonical_order_clause,
@@ -30,15 +38,10 @@ from fabulexa_forge.corrupters.selection import (
     match_column_entries,
     resolve_population,
     resolve_target_tables,
+    single_tracked_property,
 )
 from fabulexa_forge.corrupters.state import CorruptState, WorkingTable
-from fabulexa_forge.corrupters.validate import (
-    _is_drift_eligible,
-    insert_eligible_columns,
-    is_jitter_eligible,
-    is_mutable_column,
-    is_nullable_column,
-)
+from fabulexa_forge.corrupters.validate import _is_drift_eligible
 from fabulexa_forge.errors import CorruptValidationError
 from fabulexa_forge.reader.emit import open_emit
 from fabulexa_forge.reader.sidecar import ColumnSpec, Sidecar, TableSpec
@@ -94,7 +97,7 @@ def test_canonical_order_orders_every_column_ascending_nulls_first() -> None:
             {"fork_path": _FORK_PATH, "record_id": "p1", "age": 10},
         ],
     )
-    population = resolve_population(_STATE, wt, _FORK_PATH, None)
+    population = resolve_population(_STATE, wt, _FORK_PATH, None, None)
     assert population.column("age").to_pylist() == [None, 10, 40]
 
 
@@ -112,8 +115,8 @@ def test_canonical_order_independent_of_arrow_input_order() -> None:
     ]
     wt_a = working_table(spec, rows)
     wt_b = working_table(spec, list(reversed(rows)))
-    pop_a = resolve_population(_STATE, wt_a, _FORK_PATH, None)
-    pop_b = resolve_population(_STATE, wt_b, _FORK_PATH, None)
+    pop_a = resolve_population(_STATE, wt_a, _FORK_PATH, None, None)
+    pop_b = resolve_population(_STATE, wt_b, _FORK_PATH, None, None)
     assert (
         pop_a.column("record_id").to_pylist() == pop_b.column("record_id").to_pylist()
     )
@@ -129,7 +132,7 @@ def test_canonical_order_byte_identical_rows_tie_as_multiset() -> None:
         "name": "dup",
     }
     wt = working_table(spec, [row, row, row])
-    population = resolve_population(_STATE, wt, _FORK_PATH, None)
+    population = resolve_population(_STATE, wt, _FORK_PATH, None, None)
     assert population.num_rows == 3
     assert set(population.column("record_id").to_pylist()) == {"p1"}
 
@@ -175,38 +178,175 @@ def _mixed_type_wt() -> WorkingTable:
 
 def test_where_matches_bigint_column_with_string_literal() -> None:
     wt = _mixed_type_wt()
-    population = resolve_population(_STATE, wt, _FORK_PATH, {"age": "40"})
+    population = resolve_population(_STATE, wt, _FORK_PATH, {"age": "40"}, None)
     assert population.column("record_id").to_pylist() == ["p1"]
 
 
 def test_where_matches_boolean_column() -> None:
     wt = _mixed_type_wt()
-    population = resolve_population(_STATE, wt, _FORK_PATH, {"active": "false"})
+    population = resolve_population(_STATE, wt, _FORK_PATH, {"active": "false"}, None)
     assert population.column("record_id").to_pylist() == ["p2"]
 
 
 def test_where_matches_varchar_column_needing_quoting() -> None:
     wt = _mixed_type_wt()
-    population = resolve_population(_STATE, wt, _FORK_PATH, {"name": "a"})
+    population = resolve_population(_STATE, wt, _FORK_PATH, {"name": "a"}, None)
     assert population.column("record_id").to_pylist() == ["p1"]
 
 
 def test_where_conjunction_of_two_keys() -> None:
     wt = _mixed_type_wt()
     population = resolve_population(
-        _STATE, wt, _FORK_PATH, {"age": "40", "active": "true"}
+        _STATE, wt, _FORK_PATH, {"age": "40", "active": "true"}, None
     )
     assert population.column("record_id").to_pylist() == ["p1"]
     population_none = resolve_population(
-        _STATE, wt, _FORK_PATH, {"age": "40", "active": "false"}
+        _STATE, wt, _FORK_PATH, {"age": "40", "active": "false"}, None
     )
     assert population_none.num_rows == 0
 
 
 def test_where_zero_matches_yields_empty_population() -> None:
     wt = _mixed_type_wt()
-    population = resolve_population(_STATE, wt, _FORK_PATH, {"age": "999"})
+    population = resolve_population(_STATE, wt, _FORK_PATH, {"age": "999"}, None)
     assert population.num_rows == 0
+
+
+@pytest.mark.parametrize(
+    ("value", "selected"),
+    [
+        pytest.param(["05", "6"], ["r1", "r2"], id="list"),
+        pytest.param([None], ["r3"], id="null"),
+        pytest.param(["5", None], ["r1", "r3"], id="list-with-null"),
+        pytest.param(NotIn(not_in=["5"]), ["r2", "r3"], id="not-in"),
+        pytest.param(NotIn(not_in=["5", None]), ["r2"], id="not-in-with-null"),
+    ],
+)
+def test_where_list_null_and_not_in_forms(
+    value: PredicateValue, selected: list[str]
+) -> None:
+    """A list selects its alternatives, null the NULL rows, and `not_in` the
+    exact complement, NULL rows included unless null is listed."""
+    spec = table_spec(
+        "records__patient",
+        "records",
+        (
+            column_spec("fork_path", "VARCHAR"),
+            column_spec("record_id", "VARCHAR"),
+            column_spec("age", "BIGINT"),
+        ),
+        record_kind="patient",
+    )
+    wt = working_table(
+        spec,
+        [
+            {"fork_path": _FORK_PATH, "record_id": record_id, "age": age}
+            for record_id, age in (("r1", 5), ("r2", 6), ("r3", None))
+        ],
+    )
+    population = resolve_population(_STATE, wt, _FORK_PATH, {"age": value}, None)
+    assert population.column("record_id").to_pylist() == selected
+
+
+@pytest.mark.parametrize(
+    ("history_value_type", "value", "selected"),
+    [
+        pytest.param("BIGINT", "05", ["r1"], id="typed-other-spelling"),
+        pytest.param("BIGINT", [None], ["r2", "r3"], id="typed-null"),
+        pytest.param("BIGINT", NotIn(not_in=["5"]), ["r2", "r3"], id="typed-not-in"),
+        pytest.param(None, "05", [], id="text-other-spelling"),
+        pytest.param(None, "twelve", ["r2"], id="text-stored-spelling"),
+        pytest.param(None, [None], ["r3"], id="text-null"),
+    ],
+)
+def test_where_reads_a_history_value_in_the_type_given(
+    history_value_type: str | None, value: PredicateValue, selected: list[str]
+) -> None:
+    """Under a type, `value` is compared as that type and an unreadable text is
+    NULL; under None, as the stored text."""
+    spec = table_spec(
+        "history",
+        "fixed",
+        (
+            column_spec("fork_path", "VARCHAR"),
+            column_spec("record_id", "VARCHAR"),
+            column_spec("value", "VARCHAR"),
+        ),
+    )
+    wt = working_table(
+        spec,
+        [
+            {"fork_path": _FORK_PATH, "record_id": record_id, "value": text}
+            for record_id, text in (("r1", "5"), ("r2", "twelve"), ("r3", None))
+        ],
+    )
+    population = resolve_population(
+        _STATE, wt, _FORK_PATH, {"value": value}, history_value_type
+    )
+    assert population.column("record_id").to_pylist() == selected
+
+
+def _tracking(name: str, *properties: tuple[str, str]) -> TypeDecl:
+    """A type whose tracked properties are the (column, type) pairs."""
+    return TypeDecl(
+        name=name,
+        role="dimension",
+        origins=(OriginDecl("listed", "listed"),),
+        properties=tuple(
+            prop_column(
+                column, sql_type, history_tracked=True, temporal_class="tracked"
+            )
+            for column, sql_type in properties
+        ),
+    )
+
+
+@pytest.mark.parametrize(
+    ("where", "selected"),
+    [
+        pytest.param({"property": "due"}, ("tank", "due", "DATE"), id="one-kind-has"),
+        pytest.param(
+            {"kind": "tank", "property": "level"},
+            ("tank", "level", "BIGINT"),
+            id="kind-and-property",
+        ),
+        pytest.param(
+            {"kind": NotIn(not_in=["tank"])},
+            ("valve", "level", "DOUBLE"),
+            id="kind-of-one-property",
+        ),
+        pytest.param(
+            {"kind": "tank", "property": NotIn(not_in=["due"])},
+            ("tank", "level", "BIGINT"),
+            id="not-in-leaves-one",
+        ),
+        pytest.param({"property": "level"}, None, id="two-kinds-have"),
+        pytest.param({"property": ["level", "due"]}, None, id="several"),
+        pytest.param({}, None, id="no-entry"),
+        pytest.param({"kind": "pump", "property": "due"}, None, id="no-kind"),
+    ],
+)
+def test_single_tracked_property_is_the_one_pair_left(
+    tmp_path: Path,
+    where: dict[str, PredicateValue],
+    selected: tuple[str, str, str] | None,
+) -> None:
+    """The (kind, property) pair the two entries leave, typed as its records
+    column; None when they leave several, or none."""
+    sidecar = declared_sidecar(
+        tmp_path,
+        types=(
+            _tracking("tank", ("prop__level", "BIGINT"), ("prop__due", "DATE")),
+            _tracking("valve", ("prop__level", "DOUBLE")),
+        ),
+        lifecycles=(),
+        engine_kinds=(),
+        extra=None,
+        slice_at=0,
+    )
+    tracked = single_tracked_property(where, sidecar)
+    found = tracked and (tracked.kind, tracked.name, tracked.sql_type)
+    assert found == selected
 
 
 def test_where_composes_with_prior_mutations() -> None:
@@ -232,15 +372,19 @@ def test_where_composes_with_prior_mutations() -> None:
     )
     mutated_wt = WorkingTable(spec=wt.spec, data=mutated_data)
 
-    matches_old = resolve_population(_STATE, mutated_wt, _FORK_PATH, {"age": "40"})
-    matches_new = resolve_population(_STATE, mutated_wt, _FORK_PATH, {"age": "99"})
+    matches_old = resolve_population(
+        _STATE, mutated_wt, _FORK_PATH, {"age": "40"}, None
+    )
+    matches_new = resolve_population(
+        _STATE, mutated_wt, _FORK_PATH, {"age": "99"}, None
+    )
     assert matches_old.num_rows == 0
     assert matches_new.num_rows == 1
 
 
 def test_build_predicate_clause_always_includes_fork_path() -> None:
     wt = _mixed_type_wt()
-    clause = build_predicate_clause(wt, _FORK_PATH, None)
+    clause = build_predicate_clause(wt, _FORK_PATH, None, None)
     assert clause == "WHERE \"fork_path\" = 'trunk'"
 
 
@@ -671,8 +815,8 @@ def test_derive_row_weights_entity_scoped_subset_via_one_rng_sample() -> None:
             {"fork_path": _FORK_PATH, "record_id": "x3"},
         ],
     )
-    content_a = resolve_population(_STATE, wt_a, _FORK_PATH, None)
-    content_b = resolve_population(_STATE, wt_b, _FORK_PATH, None)
+    content_a = resolve_population(_STATE, wt_a, _FORK_PATH, None, None)
+    content_b = resolve_population(_STATE, wt_b, _FORK_PATH, None, None)
     placement = EntityScoped(kind="entity_scoped", entities=Amount(count=1))
     rng = _StubSample(["x2"])
     weights = derive_row_weights(
@@ -696,7 +840,7 @@ def test_derive_row_weights_clustered_temporal_window_membership() -> None:
             {"fork_path": _FORK_PATH, "record_id": "r4", "ts": None},
         ],
     )
-    content = resolve_population(_STATE, wt, _FORK_PATH, None)
+    content = resolve_population(_STATE, wt, _FORK_PATH, None, None)
     placement = ClusteredTemporal(
         kind="clustered_temporal", column="ts", clusters=1, width=5
     )
@@ -722,8 +866,8 @@ def test_derive_row_weights_clustered_temporal_table_lacking_column_all_zero() -
     wt_without = working_table(
         spec_without, [{"fork_path": _FORK_PATH, "record_id": "r2"}]
     )
-    content_with = resolve_population(_STATE, wt_with, _FORK_PATH, None)
-    content_without = resolve_population(_STATE, wt_without, _FORK_PATH, None)
+    content_with = resolve_population(_STATE, wt_with, _FORK_PATH, None, None)
+    content_without = resolve_population(_STATE, wt_without, _FORK_PATH, None, None)
     placement = ClusteredTemporal(
         kind="clustered_temporal", column="ts", clusters=1, width=5
     )
@@ -746,7 +890,7 @@ def test_derive_row_weights_correlated_match_and_nonmatch_and_null() -> None:
             {"fork_path": _FORK_PATH, "record_id": "p3", "status": None},
         ],
     )
-    content = resolve_population(_STATE, wt, _FORK_PATH, None)
+    content = resolve_population(_STATE, wt, _FORK_PATH, None, None)
     placement = Correlated(
         kind="correlated", column="status", value="active", weight=5.0
     )
@@ -767,7 +911,7 @@ def test_derive_row_weights_correlated_typed_equality_string_against_bigint() ->
             {"fork_path": _FORK_PATH, "record_id": "a2", "age": 10},
         ],
     )
-    content = resolve_population(_STATE, wt, _FORK_PATH, None)
+    content = resolve_population(_STATE, wt, _FORK_PATH, None, None)
     placement = Correlated(kind="correlated", column="age", value="40", weight=2.0)
     weights = derive_row_weights(_STATE, placement, [(wt, content)], random.Random(0))
     assert weights[0] == [2.0, 1.0]
@@ -776,7 +920,7 @@ def test_derive_row_weights_correlated_typed_equality_string_against_bigint() ->
 def test_derive_row_weights_correlated_table_lacking_column_all_one() -> None:
     spec = _spec_with_record_id("records__other", "other")
     wt = working_table(spec, [{"fork_path": _FORK_PATH, "record_id": "o1"}])
-    content = resolve_population(_STATE, wt, _FORK_PATH, None)
+    content = resolve_population(_STATE, wt, _FORK_PATH, None, None)
     placement = Correlated(
         kind="correlated", column="status", value="active", weight=5.0
     )
@@ -791,7 +935,7 @@ def test_derive_row_weights_correlated_consumes_no_rng() -> None:
     wt = working_table(
         spec, [{"fork_path": _FORK_PATH, "record_id": "p1", "status": "active"}]
     )
-    content = resolve_population(_STATE, wt, _FORK_PATH, None)
+    content = resolve_population(_STATE, wt, _FORK_PATH, None, None)
     placement = Correlated(
         kind="correlated", column="status", value="active", weight=5.0
     )
@@ -815,7 +959,7 @@ def test_derive_row_weights_alignment_matches_canonical_row_order() -> None:
             {"fork_path": _FORK_PATH, "record_id": "p1", "status": "discharged"},
         ],
     )
-    content = resolve_population(_STATE, wt, _FORK_PATH, None)
+    content = resolve_population(_STATE, wt, _FORK_PATH, None, None)
     assert content.column("record_id").to_pylist() == ["p1", "p9"]
     placement = Correlated(
         kind="correlated", column="status", value="active", weight=9.0

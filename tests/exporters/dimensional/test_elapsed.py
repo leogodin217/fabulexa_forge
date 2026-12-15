@@ -9,8 +9,9 @@ Covers:
   (f) fractional quotient → DOUBLE, not integer-truncated (1.5 minutes)
   (g) counterpart later than grain row → negative elapsed, no abs()
   (h) as: interval — a µs-precision INTERVAL equal to the numeric rendering
-      at µs, sign-preserving (temporal-elections sprint Phase 4)
-  (i) other_where over history's `value` → compared as the property's type
+      at µs, sign-preserving
+  (i) other_where over history's `value` → compared as the property's type,
+      refused at load outside the property's declared values or bounds
   (j) a bound of no numeric type → refused at load with its config path
 """
 
@@ -22,8 +23,15 @@ from pathlib import Path
 
 import pytest
 from _support.dimensional_export import export_dimensional_tables
-from _support.emit_rows import structural_row
-from _support.sidecar_builder import EngineKindDecl, write_emit
+from _support.emit_rows import history_row, structural_row
+from _support.sidecar_builder import (
+    EngineKindDecl,
+    OriginDecl,
+    TypeDecl,
+    enum_options,
+    prop_column,
+    write_emit,
+)
 from _support.spanning import constant_property
 from _support.typed_world import CHANGED_AT, GADGET_IDS, write_typed_emit
 from pydantic import ValidationError
@@ -38,7 +46,11 @@ from fabulexa_forge.config.models import (
     TableDecl,
     Target,
 )
-from fabulexa_forge.errors import ExportError, PredicateValueUncastable
+from fabulexa_forge.errors import (
+    ExportError,
+    PredicateValueOutsideDomain,
+    PredicateValueUncastable,
+)
 from fabulexa_forge.exporters.dimensional.columns import (
     build_elapsed_expr,
 )
@@ -606,9 +618,11 @@ def typed_bundle(tmp_path_factory: pytest.TempPathFactory) -> Path:
     )
 
 
-def _seconds_from(bundle: Path, other_where: dict[str, object]) -> dict[str, object]:
-    """Each gadget's seconds from the `history` row `other_where` names to its
-    first `qty` row; NULL where it names none."""
+def _seconds_rows(
+    bundle: Path, kind: str, property_name: str, other_where: dict[str, object]
+) -> list[dict[str, object]]:
+    """The rows of a fact over one property's history: `id`, `at`, and the
+    `seconds` from the `history` row `other_where` names."""
     elapsed = {
         "correlate_on": "record_id",
         "other_where": other_where,
@@ -619,7 +633,7 @@ def _seconds_from(bundle: Path, other_where: dict[str, object]) -> dict[str, obj
     fact = {
         "name": "fact",
         "role": "fact",
-        "source": {"grain": "history_point", "kind": "gadget", "property": "qty"},
+        "source": {"grain": "history_point", "kind": kind, "property": property_name},
         "key": ["id", "at"],
         "columns": [
             {"name": "id", "from": "record_id"},
@@ -627,12 +641,16 @@ def _seconds_from(bundle: Path, other_where: dict[str, object]) -> dict[str, obj
             {"name": "seconds", "derived": {"elapsed": elapsed}},
         ],
     }
-    tables = export_dimensional_tables(
+    return export_dimensional_tables(
         bundle, {"mode": "dimensional", "dimensional": {"tables": [fact]}}
-    )
-    return {
-        str(row["id"]): row["seconds"] for row in tables.rows["fact"] if row["at"] == 0
-    }
+    ).rows["fact"]
+
+
+def _seconds_from(bundle: Path, other_where: dict[str, object]) -> dict[str, object]:
+    """Each gadget's seconds from the `history` row `other_where` names to its
+    first `qty` row; NULL where it names none."""
+    rows = _seconds_rows(bundle, "gadget", "qty", other_where)
+    return {str(row["id"]): row["seconds"] for row in rows if row["at"] == 0}
 
 
 _CHANGED = -CHANGED_AT / 10**9
@@ -680,6 +698,117 @@ def test_other_where_value_the_property_cannot_hold_is_refused(
         match=r"elapsed\.other_where\.value: '2024-13-01' does not cast to DATE",
     ):
         _seconds_from(typed_bundle, {"property": "due", "value": "2024-13-01"})
+
+
+@pytest.fixture(scope="module")
+def declared_bundle(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """One patient under two tracked properties with a declared domain: `band`
+    (low / high), `low` from 0, and `dose` (0 to 10), 5 from 0."""
+    dest = tmp_path_factory.mktemp("declared")
+    patient = TypeDecl(
+        name="patient",
+        role="dimension",
+        origins=(OriginDecl("listed", "listed"),),
+        properties=(
+            prop_column(
+                "prop__band", "VARCHAR", history_tracked=True, temporal_class="tracked"
+            ),
+            prop_column(
+                "prop__dose",
+                "BIGINT",
+                history_tracked=True,
+                temporal_class="tracked",
+                min=0,
+                max=10,
+            ),
+        ),
+    )
+    write_emit(
+        dest,
+        types=(patient,),
+        rows={
+            "records__patient": [
+                {
+                    **structural_row("p1", 0, 0, 0, "listed", None),
+                    "prop__band": "low",
+                    "prop__dose": 5,
+                }
+            ],
+            "history": [
+                history_row("patient", "p1", "band", 0, "low"),
+                history_row("patient", "p1", "dose", 0, "5"),
+            ],
+        },
+        extra={"enum_domains": {"patient": {"band": enum_options("low", "high")}}},
+    )
+    return dest
+
+
+@pytest.mark.parametrize(
+    ("other_where", "refused"),
+    [
+        pytest.param(
+            {"property": "band", "value": "hgih"},
+            "'hgih' is not a declared value of patient.band.\n"
+            "  Declared values: low, high.\n"
+            "  Did you mean 'high'?",
+            id="enum",
+        ),
+        pytest.param(
+            {"property": "band", "value": ["low", "hgih"]},
+            "'hgih' is not a declared value of patient.band.\n"
+            "  Declared values: low, high.\n"
+            "  Did you mean 'high'?",
+            id="enum-in-list",
+        ),
+        pytest.param(
+            {"kind": "patient", "property": "dose", "value": "11"},
+            "'11' is above the declared maximum 10 of patient.dose.",
+            id="max",
+        ),
+        pytest.param(
+            {"property": "dose", "value": {"not_in": "-1"}},
+            "'-1' is below the declared minimum 0 of patient.dose.",
+            id="min-in-not_in",
+        ),
+    ],
+)
+def test_other_where_value_outside_the_propertys_domain_is_refused(
+    declared_bundle: Path, other_where: dict[str, object], refused: str
+) -> None:
+    """With one property named, `value` is held to its declared values and
+    bounds; the counterpart could match no row."""
+    with pytest.raises(PredicateValueOutsideDomain) as excinfo:
+        _seconds_rows(declared_bundle, "patient", "dose", other_where)
+
+    assert str(excinfo.value) == (
+        "dimensional.tables[fact].columns[seconds].derived.elapsed.other_where.value:\n"
+        f"  {refused}"
+    )
+
+
+@pytest.mark.parametrize(
+    ("other_where", "seconds"),
+    [
+        pytest.param({"property": "band", "value": "low"}, 0.0, id="held"),
+        pytest.param({"property": "band", "value": "high"}, None, id="held-by-no-row"),
+        pytest.param({"property": "dose", "value": "10"}, None, id="at-the-bound"),
+        pytest.param({"value": "hgih"}, None, id="no-property"),
+        pytest.param(
+            {"property": ["band", "dose"], "value": ["hgih", "5"]},
+            0.0,
+            id="list-of-properties",
+        ),
+    ],
+)
+def test_other_where_value_no_one_domain_refuses_is_accepted(
+    declared_bundle: Path, other_where: dict[str, object], seconds: float | None
+) -> None:
+    """A declared value passes, held or not; without one named property there
+    is no domain to hold `value` to."""
+    (row,) = _seconds_rows(declared_bundle, "patient", "dose", other_where)
+
+    assert row["seconds"] == seconds
 
 
 # ---------------------------------------------------------------------------

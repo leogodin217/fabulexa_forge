@@ -423,7 +423,7 @@ class DistortIntervalsCorrupter:
         assert isinstance(operation, DistortIntervals)
         table_names = resolve_target_tables(operation.target, sidecar)
         populations = resolve_pooled_populations(
-            state, table_names, fork_path, operation.target.where
+            state, table_names, fork_path, operation.target.where, sidecar
         )
         slice_at = branch_slice_at(sidecar, fork_path)
         unit_populations: list[TablePopulation] = []

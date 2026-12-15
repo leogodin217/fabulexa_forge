@@ -473,7 +473,7 @@ def series_timelines(
     """
     tagged = with_ordinal_column(history.data, _ROW_COLUMN)
     units = with_ordinal_column(series, UNIT_COLUMN)
-    predicate = build_predicate_clause(history, fork_path, None)
+    predicate = build_predicate_clause(history, fork_path, None, None)
     canonical = build_canonical_order_clause(history).removeprefix("ORDER BY ")
     with (
         _registered(conn, tagged) as history_relation,

@@ -16,6 +16,7 @@ from fabulexa_forge.config.models import (
     MutationSentinel,
 )
 from fabulexa_forge.corrupters._shapes import row_category_for_table
+from fabulexa_forge.corrupters.eligibility import mutation_eligible_columns
 from fabulexa_forge.corrupters.impact.drafts import AppliedOperation, DefectDraft
 from fabulexa_forge.corrupters.operations._acts import (
     write_back_cells,
@@ -42,7 +43,6 @@ from fabulexa_forge.corrupters.selection import (
     match_column_entries,
     resolve_target_tables,
 )
-from fabulexa_forge.corrupters.validate import mutation_eligible_columns
 
 if TYPE_CHECKING:
     import random
@@ -185,7 +185,7 @@ class MutateCellsCorrupter:
         assert entries is not None
         table_names = resolve_target_tables(operation.target, sidecar)
         populations = resolve_pooled_populations(
-            state, table_names, fork_path, operation.target.where
+            state, table_names, fork_path, operation.target.where, sidecar
         )
         per_table_columns = tuple(
             tuple(
