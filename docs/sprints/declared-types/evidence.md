@@ -141,7 +141,7 @@ and stored order.
 | F10 `elapsed` over a history grain's `value` crashed on an unreadable value (site the doc omits) | small | fixed in Phase 2; declared-type read and notice site in Phase 3 (decision 14) |
 | F11 `build_windowed_source_query_specs`' docstring names only two of the notices its sink gets | small | fixed in Phase 7 |
 | F12 `test_elapsed.py:478` `_make_table_decl_with` is annotated `object`; three `type: ignore` hide it | small | fixed in Phase 7 |
-| F13 a records-grain `elapsed` whose START is an unreadable reconstructed cell renders NULL and is not counted | small | kept (Phase 7): decision 14 stands |
+| F13 a records-grain `elapsed` whose START is an unreadable reconstructed cell renders NULL and is not counted | small | will not fix (control): decision 14 stands |
 | F14 a helper with one caller, `_history_backed_column` (`dimensional/columns.py`) | small | kept (Phase 7) |
 | F15 the corrupter memory-peak test counts the whole process | small | fixed in Phase 7 |
 | F16 `UHUGEINT` and `VARINT` reached a CSV as raw bytes; a lost `UNION` changed member silently | small | fixed in Phase 4 (decision 15) |
@@ -153,8 +153,8 @@ and stored order.
 | F22 base's `date_parse` error garbled its column name at a horizon (Phase 2's CASE wrapper) | small | fixed in Phase 6 |
 | F23 `date_parse_expr` takes the column name for its error by splitting the source SQL on dots, so a wrapped expression garbles it (`_sql.py`, pre-existing) | small | fixed in Phase 7 |
 | F24 a `TIMESTAMPTZ` past year 9999 has a CSV offset of `-05`, not `-05:00` (it crashed before) | small | recorded, will not fix |
-| F25 an `elapsed` `other_where` over `value` is not checked against the property's closed domain, as a grain's `where` is | small | recorded: a new refusal for authors, for control to rule |
-| F26 an `elapsed` start over `value` of a `DATE` property is a raw conversion error (pre-existing) | small | recorded, for control to rule |
+| F25 an `elapsed` `other_where` over `value` is not checked against the property's closed domain, as a grain's `where` is | small | sprint B (control) |
+| F26 an `elapsed` start over `value` of a `DATE` property is a raw conversion error (pre-existing) | small | fast follow after the merge (control) |
 
 **F15.** `tests/corrupters/test_scale.py::test_operation_peak_does_not_scale_with_population[insert_rows]` failed one phase 3 gate:
 3,779 KiB at 200,000 rows against 23 KiB at 20,000 (bound 1.5). Not this sprint's: no corrupter file changes in the phase, and

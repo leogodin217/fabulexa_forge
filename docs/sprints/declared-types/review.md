@@ -36,7 +36,9 @@ Blockers: none.
 | 9 | a temporal column is converted and compared once more in a CSV and in `compare` | kept: 5% of a million-row CSV (17.9 s, 18.8 s), the price of not changing a value silently |
 | 10 | `tests/corrupters/test_scale.py` takes 81 s serial | kept: 89 s before the sprint |
 | 11 | `test_as_of_value_casts_to_any_declared_type` pins SQL text | kept: the behaviour is decided by the typed-world tests |
-| 12 | an `elapsed` start over `value` of a `DATE` property is a raw conversion error (as on main for the exact spelling) | recorded, small; for sprint B or a fast follow, control to rule |
+| 12 | an `elapsed` start over `value` of a `DATE` property is a raw conversion error (as on main for the exact spelling) | a fast follow after the merge (F26, control's ruling) |
+| 13 | a records-grain `elapsed` whose start is an unreadable history value is NULL with no notice (F13) | **will not fix** (control's ruling): the notice counts the end bound only, decision 14 |
+| 14 | an `elapsed` `other_where` over `value` is not checked against the property's closed domain (F25) | sprint B (control's ruling) |
 
 ## Recommendation
 
