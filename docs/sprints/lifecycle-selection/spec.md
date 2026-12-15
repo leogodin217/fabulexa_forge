@@ -1063,6 +1063,18 @@ numbers. About 90 min with the review.
     rule, and one entry each for `state` and the journey grain. Canonical architecture
     docs wait for the fold.
 
+12. **The journey grain runs one part per lifecycle, lifecycle-major (control ruling at sprint end).**
+    The sprint-end measurement put nhs dimensional's peak at 0.74 GiB against the 0.44 GiB median (+68%):
+    one query unioning one arm per lifecycle made DuckDB build every arm at once. Options: (1) stage each
+    arm in a writable scratch database through every executor, keeping record-major order; (2) a
+    multi-part spec run one part at a time and appended, with the journey grain ordered lifecycle
+    (registry order), record_id, run, raw entered sim_time. Option 1 lost: about 3 h of scratch staging
+    through every executor to keep an order nobody reads yet (the grain is new this sprint). Per-lifecycle
+    nhs tables stay out (ruling 13). Result: 0.41 GiB, 6.91 s on the final tree. An `fk` into a
+    journey-grain table is refused (`FkIntoJourneyTable`): its population would rebuild the union, and a
+    journey row is an interval, not a record. Would change the call: a consumer that needs record-major
+    order, or a DuckDB that schedules union arms by memory.
+
 ## What Doesn't Change
 
 - `Target.where` and every corrupter (S4).
