@@ -58,8 +58,8 @@ render:
 | `{}` | `{}` |
 
 **The guarantee.** Take an emit, and a twin of it in which the left-out keys never existed. The table, event log,
-type-2 dimension and stream exported from each are byte-identical, apart from the record-level facts listed under
-"What `keep` does not hide".
+type-2 dimension and stream exported from each are byte-identical, apart from what "What `keep` does not hide"
+lists.
 
 ## Affected Subsystems
 
@@ -72,12 +72,16 @@ type-2 dimension and stream exported from each are byte-identical, apart from th
 - **Source, streaming, dimensional.** Each passes its declared `keep` to the fold, the audit diff or the version
   merge.
 - **Notices.** One new notice: a named key that no value in the emit has.
-- **Companion README and manifest.** A column under `keep` gets a description forge writes from the kept keys.
+- **Companion README and manifest.** A column under `keep` gets a description forge writes from the kept keys, and
+  none of the emit's other statements about the whole payload.
 - **security-logs pack.** Its source and stream configs publish `details` again.
 
 ## What Doesn't Change
 
-- A config without `json_keys` exports byte for byte what it exports today.
+- A config without `json_keys` exports the same tables, events, README and notices, byte for byte. One spelling
+  moves in the manifest: its copy of the config lists every field, unset ones included, so each dimensional
+  `derived` block shows `"json_keys": null` where it showed `"json_precision": null`. For the same reason a
+  dimensional `--next` sequence started before the change is refused on its fingerprint and starts again.
 - `round` without `keep`: the same bytes, the same event set and the same errors as `json_precision`.
 - Top-level keys only. No nested paths, no recoding of values, no splitting a key into its own column.
 - `where` reads the emit's own value, as it does beside every election.
@@ -95,7 +99,7 @@ type-2 dimension and stream exported from each are byte-identical, apart from th
 | No kept key in the cell | `{}` |
 | A kept key is absent from this row | That member is absent; no `null` is invented |
 | Keys are matched | By decoded name (`"stage"` is `stage`), exactly and case-sensitively |
-| A kept key occurs twice at top level | Both members, in order |
+| A kept key occurs twice at top level | Both members, in order (refused if `round` names it too) |
 | A left-out key occurs twice, or holds any value | Nothing: no error, no trace |
 | A kept key's value is an object or array | Its whole source text |
 | A kept key also has `round` | The value's rounded text, by today's rounding rules |
@@ -124,9 +128,11 @@ rounding.
 | Any | The cell goes from `NULL` to an object with no kept key | A change, `NULL` to `{}`: whether a payload exists is not a key |
 | Stream's closing `r` event, type-2 closing version | A marked bundle's record disagrees with `history` only in a left-out key | None |
 
-An instant with several tied rows (marked bundles only) is dropped when every row tied there has the kept text of
-the value standing before that instant. Otherwise all its rows stay, so an injected duplicate of a visible change
-still shows. A creation is never dropped.
+The test is per property. An instant where a property's `history` has rows is no change of it when every row tied
+there has the kept text of the value standing before that instant: the one today's as-of rule gives, the latest
+earlier instant's winner among its tied rows. Otherwise all the rows tied there count, so an injected duplicate of a
+visible change still shows. A property's first `history` row always counts, and a record's creation is never dropped.
+Several rows at one instant are a tie, which in practice only a marked bundle holds.
 
 For the comparison alone, text that is not a JSON object compares as itself. The comparison never raises; the error
 comes from rendering, and so only for a row the export selects.
@@ -140,26 +146,37 @@ scope and the `keep` of the properties it projects.
 
 ### What `keep` does not hide
 
-Facts about the record rather than the property, the same ones an unlisted column leaves visible today:
+The first is a fact about the record. The rest are places this column's `keep` does not reach:
 
-- `last_mutation_sim_time` (`updated_at` in source) moves on any write, and an incremental window delivers a
-  record again after one.
-- A column that publishes the same property without `keep`, in another table.
+- `last_mutation_sim_time` (`updated_at` in source) moves on any write, as it does for a write to any property the
+  table leaves out (Decision 12). An author who hides a key of a *tracked* property leaves that column out too.
+- A column that publishes the same property without `keep`: in another table, or through a `lookup`.
+- A key inside a kept key's object or array. Selection is top-level.
 - The value of a `where` entry, which the manifest's copy of the config carries.
-- On a marked bundle only: a duplicated write of a hidden change may show as an empty `{}` update, and the order of
-  a duplicated record's copies in a stream follows raw values.
+- The emit's prose about the table or the scenario, which the README forwards. The author replaces it with a table
+  `description` and the overlay's `scenario`.
+- On a tie only: which tied row wins, and the order of a duplicated record's copies, follow raw values. Rows tied
+  at creation, or beside a visible change of the same property, can show as an update with no difference (`{}` in
+  the log).
+
+An incremental window is not on this list. Source and base deliver their record tables whole, the log delivers its
+new rows, of which a hidden write makes none, and dimensional delivers its latest-value tables whole and otherwise
+the rows whose *published* values differ between the window's two ends. So a window that holds only writes to
+left-out keys delivers what an empty window does, unless `updated_at` is published. The cursor holds a hash of the
+config and a window number.
 
 ### Where it applies
 
 | Place | Behaviour |
 |---|---|
 | Source state table, base table | The column |
+| A property the log audits and no table emits | Not reached: the log shows the whole value, as today, because it takes its elections from tables. Emit the property from a table under `keep`, or `ignore` it in the log |
 | Source junction, membership stream | An element field, under its existing key |
 | Source event log | Inherits the tables' election by today's agreement rule: where the log renders the property, every table that emits it declares the same election, or the config is refused. Two `keep` lists with the same keys in another order are the same election |
 | Stream | The projected property |
 | Dimensional column on a record or membership grain, either SCD type | `derived: {json_keys: …}` |
 | Dimensional `history_point` and `history_interval` grains | `round` works on `value`; `keep` is refused. The grain has one row per write, so a write to a left-out key would be a row |
-| Dimensional `lookup` | Not reached, like every `derived` rendering: a lookup copies the other record's whole value. Select the keys on the table that owns the property and join to it |
+| Dimensional `lookup` | Not reached, like every `derived` rendering: a lookup copies the other record's whole value, as `from` does, and its column keeps the emit's description. It reads only constant properties, so it carries no timing. To publish some keys, select them on the table that owns the property and join to it |
 | `slice_only` property | Refused, as for any election |
 | Incremental windows, shaped playback | Same compile, same result |
 
@@ -175,7 +192,9 @@ notice: table 'security_events': json_keys names 'bytes_transfered' in 'prop__co
 - One notice per output table, column and key, in plan order, `keep` before `round`; a key in both is reported once.
 - The check reads the whole emit: the column's cells and, for a tracked property, its `history`. It does not depend
   on `where`, window or horizon, so each `--next` repeats the same notice.
-- Cells that are not JSON objects are skipped.
+- Cells that are not JSON objects are skipped, behind a `json_valid` guard: DuckDB's JSON functions fail the query on
+  invalid text and print it.
+- A column the export dropped because a marked bundle lacks it is not checked; its own notice already says so.
 - It never stops the run. A short emit may have no such row yet.
 
 ### Errors
@@ -189,21 +208,31 @@ notice: table 'security_events': json_keys names 'bytes_transfered' in 'prop__co
 column 'prop__context' on 'security_events': json_keys requires a JSON object (the text is not shown, because `keep` leaves keys out; find the rows in run.duckdb with NOT json_valid(...) or json_type(...) <> 'OBJECT')
 ```
 
+The query in the message finds every such row but one that DuckDB reads as JSON and forge does not: a trailing comma,
+`NaN` or `Infinity`.
+
 No message, notice, README or manifest text that forge writes names a key or a value `keep` left out.
 
 ### README and manifest
 
-- A column under `keep` does not inherit the emit's description, which describes the whole payload and may name a
-  left-out key. Forge writes: *"A JSON object holding `bytes_transferred`. A row has only the keys recorded for it."*
-  An author's description wins, as for every column.
-- Neither file says that keys were left out, as neither says that a column was.
-- The manifest's copy of the config shows `keep`, so it names what is published and nothing else.
+- A column under `keep` inherits nothing the emit says about the whole payload, since each may name a left-out key:
+  - **Description.** Forge writes *"A JSON object holding `bytes_transferred`. A row has only the keys recorded for
+    it."* Several keys are listed in `keep` order, each in backticks, joined by `, `. An author's description wins,
+    as for every column.
+  - **Declared values.** A property may declare a closed list of values, which both files print in full. For a JSON
+    column those are whole payloads, so under `keep` the list is not printed, whoever wrote the description.
+  - **Unit.** Not printed: it is stated of the whole cell.
+- With `round` alone all three are inherited, as today.
+- Neither file says that keys were left out, as neither says that a column was. The manifest's copy of the config
+  shows `keep`, so a reader can tell the column is a selection, but not what else the payload held.
 
 ### Cost
 
 The shared function is registered with DuckDB as a batched (Arrow) function. Registered one row at a time, as
 today, DuckDB attempts `import pandas` twice for every value; forge does not install pandas, and a failed import is
-never cached. Within a batch, equal payloads are computed once.
+never cached. Within a batch, equal payloads are computed once. Batching moves no byte: on 6,000 generated payloads
+(whitespace, escapes, exponents, nested values, nulls) the batched and the row-at-a-time form of today's function agree
+on every row, and their errors carry the same text.
 
 | 438,499 cells | Time |
 |---|---|
@@ -318,7 +347,9 @@ def register_render_functions(conn: "duckdb.DuckDBPyConnection") -> None:
     """Register the rendering and the comparison functions, batched.
 
     Each is a pure function of its arguments. A function the database already
-    holds is not registered again.
+    holds is not registered again. DuckDB takes NULL cells out of a batch
+    before the call, so a batch of NULLs arrives with no rows: each function
+    returns an empty result for it and reads no argument.
 
     Args:
         conn: The emit's connection.
@@ -349,6 +380,22 @@ presented values repeat the previous one's, takes the same mapping and treats th
 ### Notices and provenance
 
 ```python
+@dataclass(frozen=True)
+class JsonKeysRead:
+    """One output column under `json_keys`, as the unseen-key check reads it."""
+
+    output_table: str
+    """The table or stream the notice names."""
+    source_table: str
+    """The emit's records or membership table holding the cells."""
+    source_column: str
+    """The column there, which the notice names."""
+    tracked_property: str | None
+    """The bare property whose `history` is read too; None when it has none."""
+    keys: tuple[str, ...]
+    """`keep`, then the `round` keys not in it."""
+
+
 def emit_unseen_json_keys(
     emit: "Emit",
     reads: "Sequence[JsonKeysRead]",
@@ -358,8 +405,7 @@ def emit_unseen_json_keys(
 
     Args:
         emit: The open emit; its whole column is read, never a truncation.
-        reads: Per elected output column: output table, source table, source
-            column, tracked property or None, keys in `keep` then `round` order.
+        reads: One per elected output column, in plan order.
         notice_sink: Receives one notice per unseen key, in `reads` order,
             after the compile and before any data.
 
@@ -371,8 +417,8 @@ def emit_unseen_json_keys(
     """
 ```
 
-A carried column's provenance gains `kept_keys: tuple[str, ...] | None`, read by the README and manifest
-description.
+A carried column's provenance (`ColumnProvenance`) gains `kept_keys: tuple[str, ...] | None`, in `keep` order. Where it
+is set, the README and manifest write the description from it and print neither declared values nor a unit.
 
 ## Validation Rules
 
@@ -420,15 +466,24 @@ Plan time:
    author's `keep` order would reorder data for no gain.
 7. **Errors withhold the payload only under `keep`.** Without it nothing is hidden, and the value is the best
    diagnostic.
-8. **A column under `keep` gets forge's own description.** The inherited one describes a payload the column does not
-   hold. Printing it and trusting the author to notice is the mistake `keep` exists to prevent.
+8. **A column under `keep` gets forge's own description, and no declared values or unit.** The inherited ones describe
+   a payload the column does not hold, and the value list would print whole payloads, left-out keys included.
+   Printing them and trusting the author to notice is the mistake `keep` exists to prevent. Cutting each declared
+   value down to its kept keys would be possible, but no world declares values for a JSON column.
 9. **`keep` is refused on history grains.** Their rows are writes. Merging rows there would change what the grain
    means.
 10. **`keep` covers its column, not the property everywhere.** Refusing a config that publishes the property whole
     elsewhere would be a new kind of rule: leaving a column out of one table does not remove it from others either.
-    `label_free.py` is the check on the finished dataset.
+    A `lookup` is the same case: the config names the whole property at that column. `label_free.py` is the check on
+    the finished dataset. *Would change it:* an author who ships a key this way by mistake; the answer would then be
+    a notice, not a refusal.
 11. **Batched registration is part of this feature.** The cost is old, but no published config reached it; the
     first one that does would take three minutes instead of seconds.
+12. **`updated_at` still moves on a hidden write.** It could be computed from kept changes only. But it says when the
+    *record* was last written, and it already moves when a property the table does not publish is written. One
+    property kind with another rule would make the column mean two things. The author leaves the column out, as for
+    any hidden property. *Would change it:* a dataset that needs both `updated_at` and a hidden key on a tracked
+    property.
 
 ## Claims
 
@@ -447,18 +502,23 @@ Plan time:
    comparison.
 9. `round` alone gives the bytes, events and errors `json_precision` gives today, and `json_precision` is refused as
    an unknown key.
-10. An export with no `json_keys` is byte-identical, and the fold's SQL text is unchanged.
+10. An export with no `json_keys` is byte-identical but for the unset field's name in a dimensional manifest's config
+    copy, and the fold's SQL text is unchanged.
 11. The same election gives the same text in source, base, dimensional, the log's `changes` and a stream.
 12. Under `keep`, no error text contains any part of a payload that is not an object; a rounding error shows only
-    the rounded key's value.
+    the rounded key's value. The unseen-key check neither fails on such a payload nor prints it.
 13. A kept or rounded key that no value has gives one notice per table, column and key, before data, in every mode,
     the same in every window; a key only in `history` is seen.
-14. The README and manifest of an export under `keep` hold no left-out key name and describe the column by its kept
-    keys; an author's description wins.
+14. The README and manifest of an export under `keep` describe the column by its kept keys, with no declared values and
+    no unit, on an emit whose description and declared values for it name a left-out key; an author's description
+    wins and brings neither back.
 15. Each parse-time and plan-time rule above refuses its case with its message; two tables whose `keep` lists differ
     only in order share one log rendering.
 16. `where` on a column under `keep` selects the rows the emit's own value selects.
-17. An incremental source log and type-2 dimension under `keep` number and version as the full export does.
-18. The rendering function runs batched: 438,499 cells of security-logs' mix in under 5 s on the development machine.
+17. An incremental source log and type-2 dimension under `keep` number and version as the full export does, and a
+    window holding only writes to left-out keys moves no row of either, nor of the state table (`updated_at` not
+    projected).
+18. The rendering and comparison functions run batched: one call serves many rows, a batch of NULLs gives NULLs, and
+    438,499 cells of security-logs' mix render in under 5 s on the development machine.
 19. security-logs' source and stream publish `details` with `bytes_transferred` alone and pass `label_free.py`; the
     same export without `keep` fails it.
