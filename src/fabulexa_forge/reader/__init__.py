@@ -8,6 +8,7 @@ from fabulexa_forge.reader.carriage import (
     carry_query,
     is_text_carried,
     survives_arrow,
+    typed_relation,
 )
 from fabulexa_forge.reader.conformance import (
     CheckResult,
@@ -141,5 +142,6 @@ __all__ = [
     "run_database_error",
     "structural_instant_columns",
     "survives_arrow",
+    "typed_relation",
     "validate",
 ]

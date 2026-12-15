@@ -18,15 +18,27 @@ Two types on a trunk sliced at day 20, zone UTC, starting 2024-01-01:
 `history` row at another instant, while the records cells keep the world's
 values: the bundle of a run that damaged them. With none chosen the emit is
 conformant.
+
+`write_typed_pairs_emit` adds to the conformant world an engine kind whose one
+collection, `PAIRS_TABLE`, holds gadgets under a `token` UUID and a `stake`
+HUGEINT (`PAIR_INTERVALS`).
 """
 
 from __future__ import annotations
 
+from collections import Counter
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from _support.emit_rows import history_row, role_elements, structural_row
+from _support.emit_rows import (
+    history_row,
+    member_columns,
+    membership_row,
+    role_elements,
+    structural_row,
+)
 from _support.sidecar_builder import (
+    EngineKindDecl,
     LifecycleDecl,
     OriginDecl,
     StateDecl,
@@ -136,6 +148,54 @@ _PRESENTATION_KEY_SPACES: dict[str, dict[str, object]] = {
     "BIGINT": key_space("counter", prefix="", width=0, start=1001),
     "VARCHAR": key_space("counter", prefix="OW-", width=2, start=1),
 }
+
+
+@dataclass(frozen=True)
+class PairInterval:
+    """One interval of a gadget in a pairing."""
+
+    pairing: str
+    """The owner, one of `PAIRING_IDS`."""
+    gadget: str
+    token: str
+    """The `elem__token` UUID, as text."""
+    stake: str
+    """The `elem__stake` HUGEINT, as text."""
+    joined_day: int
+    left_day: int | None
+    """None where the interval is open."""
+
+
+PAIRS_TABLE = "membership__engine__pairing__pairs"
+"""The membership table `write_typed_pairs_emit` adds."""
+
+PAIRING_IDS = ("x01", "x02")
+"""Every pairing, record_index order."""
+
+PAIR_INTERVALS = (
+    PairInterval("x01", "g0", typed_uuid(301), "9", 1, 3),
+    PairInterval("x01", "g0", typed_uuid(301), "9", 5, 9),
+    PairInterval("x01", "g0", typed_uuid(302), "9", 11, 13),
+    PairInterval("x02", "g1", typed_uuid(303), str(10**30), 2, 6),
+    PairInterval("x02", "g1", typed_uuid(303), str(10**30 + 1), 8, None),
+)
+"""Every interval, join order within its pairing. Only the first two are one
+member's successive intervals under the same element values; the others differ
+from a neighbour in the token or the stake alone."""
+
+_PAIRING = EngineKindDecl(
+    name="engine__pairing",
+    role="fact",
+    description="A pairing of gadgets",
+    columns=(),
+    element_columns={
+        "pairs": (
+            *member_columns("partner", ("gadget",)),
+            {"name": "elem__token", "type": "UUID"},
+            {"name": "elem__stake", "type": "HUGEINT"},
+        )
+    },
+)
 
 _SALE = LifecycleDecl(
     name="sale",
@@ -271,7 +331,73 @@ def write_typed_emit(
     if unknown:
         raise ValueError(f"history_texts names no history series: {unknown[0]!r}")
     history.update(history_texts)
+    return _write_world(
+        dest,
+        presentation_id_type=presentation_id_type,
+        history=history,
+        engine_kinds=(),
+        engine_rows={},
+    )
 
+
+def write_typed_pairs_emit(dest: Path) -> Path:
+    """Write the conformant typed world, its owners keyed by UUID, with the
+    pairings and their typed collection (module docstring) into `dest`, an
+    existing directory.
+
+    Returns:
+        `dest`.
+    """
+    return _write_world(
+        dest,
+        presentation_id_type="UUID",
+        history=_gadget_history(),
+        engine_kinds=(_PAIRING,),
+        engine_rows={
+            "records__engine__pairing": [
+                structural_row(pairing, index, 0, 0, "engine", None)
+                for index, pairing in enumerate(PAIRING_IDS)
+            ],
+            PAIRS_TABLE: _pair_rows(),
+        },
+    )
+
+
+def _pair_rows() -> list[dict[str, object]]:
+    """Every `PAIR_INTERVALS` row, `join_index` dense per pairing."""
+    joined: Counter[str] = Counter()
+    rows: list[dict[str, object]] = []
+    for pair in PAIR_INTERVALS:
+        left = None if pair.left_day is None else pair.left_day * DAY_NS
+        elements: dict[str, object] = {
+            "member__partner__kind": "gadget",
+            "member__partner__id": pair.gadget,
+            "elem__token": pair.token,
+            "elem__stake": pair.stake,
+        }
+        rows.append(
+            membership_row(
+                pair.pairing,
+                pair.joined_day * DAY_NS,
+                left,
+                joined[pair.pairing],
+                elements,
+            )
+        )
+        joined[pair.pairing] += 1
+    return rows
+
+
+def _write_world(
+    dest: Path,
+    *,
+    presentation_id_type: str | None,
+    history: Mapping[tuple[str, str, int], str],
+    engine_kinds: tuple[EngineKindDecl, ...],
+    engine_rows: Mapping[str, list[dict[str, object]]],
+) -> Path:
+    """Write the owners and gadgets with `history`, beside `engine_kinds` and
+    their tables' rows, into `dest`; returns it."""
     extra: dict[str, object] = {
         "runtime": {"timezone": "UTC", "start_datetime": "2024-01-01T00:00:00+00:00"}
     }
@@ -285,6 +411,7 @@ def write_typed_emit(
         dest,
         types=(_owner_decl(presentation_id_type), _GADGET),
         lifecycles=(_SALE,),
+        engine_kinds=engine_kinds,
         rows={
             "records__owner": _owner_rows(presentation_id_type),
             "records__gadget": _gadget_rows(),
@@ -292,6 +419,7 @@ def write_typed_emit(
                 history_row("gadget", record_id, prop, sim_time, value)
                 for (record_id, prop, sim_time), value in history.items()
             ],
+            **engine_rows,
         },
         branches=[
             {

@@ -21,6 +21,7 @@ from fabulexa_forge.corrupters.operations._units import column_locator
 from fabulexa_forge.corrupters.state import WorkingTable
 from fabulexa_forge.corrupters.validate import _apply_drift_to_spec
 from fabulexa_forge.errors import CorruptValidationError
+from fabulexa_forge.reader.carriage import carry_query
 
 if TYPE_CHECKING:
     import random
@@ -70,7 +71,7 @@ def _cast_column(
     column: str,
     target_type: str,
     table_name: str,
-) -> "pa.Array":
+) -> "pa.Table":
     """Cast `column`'s every value to `target_type` via DuckDB `CAST`.
 
     The one type-validity oracle for `retype_to`: DuckDB performs the cast, so
@@ -85,7 +86,8 @@ def _cast_column(
         table_name: The table name, for the error message.
 
     Returns:
-        The cast column, as an Arrow array aligned with `data`'s row order.
+        The cast column as a table of that one column, aligned with `data`'s
+        row order; its field names a `target_type` Arrow cannot return.
 
     Raises:
         CorruptValidationError: `target_type` is not a recognized DuckDB type,
@@ -106,7 +108,7 @@ def _cast_column(
     with state.register_relation(data) as relation:
         sql = f"SELECT CAST({cq} AS {target_type}) AS {cq} FROM {relation}"
         try:
-            result = state.connection.execute(sql).fetch_arrow_table()
+            return carry_query(state.connection, sql, ()).data
         except duckdb.OutOfMemoryException:
             raise
         except duckdb.Error as exc:
@@ -114,7 +116,6 @@ def _cast_column(
                 f"schema_drift on {table_name!r}: cannot retype {column!r} to"
                 f" {target_type!r}: {exc}"
             ) from exc
-    return result.column(column)
 
 
 class SchemaDriftCorrupter:
@@ -147,7 +148,7 @@ class SchemaDriftCorrupter:
         drafts: list[DefectDraft] = []
 
         for column in sorted(retype_to):
-            cast_array = _cast_column(
+            cast = _cast_column(
                 state, working_table.data, column, retype_to[column], table_name
             )
             drafts.append(
@@ -159,7 +160,9 @@ class SchemaDriftCorrupter:
                 )
             )
             field_index = new_data.schema.get_field_index(column)
-            new_data = new_data.set_column(field_index, column, cast_array)
+            new_data = new_data.set_column(
+                field_index, cast.schema.field(0), cast.column(0)
+            )
 
         for column in sorted(rename_to):
             drafts.append(

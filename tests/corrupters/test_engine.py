@@ -733,9 +733,9 @@ def test_dangle_reference_then_mispoint_reference_heals_c10(tmp_path: Path) -> N
     }
 
     with open_emit(out_dir) as corrupted:
-        final_id = corrupted.query_arrow(
+        final_id = corrupted.query_typed(
             "SELECT member__doctor__id FROM membership__actor__capacity__holders", ()
-        ).to_pylist()[0]["member__doctor__id"]
+        ).data.to_pylist()[0]["member__doctor__id"]
         result = conformance.validate(corrupted)
     assert final_id in {"d001", "d002", "d003"}
     c10 = next(check for check in result.results if check.check == "C10")
@@ -864,12 +864,12 @@ def test_duplicate_rows_then_mispoint_reference_donor_universe_unchanged(
     assert mispoint_outcome.units_affected == 1
 
     with open_emit(out_dir) as corrupted:
-        doctor_rows = corrupted.query_arrow(
+        doctor_rows = corrupted.query_typed(
             "SELECT record_id FROM records__doctor", ()
-        ).to_pylist()
-        final_id = corrupted.query_arrow(
+        ).data.to_pylist()
+        final_id = corrupted.query_typed(
             "SELECT member__doctor__id FROM membership__actor__capacity__holders", ()
-        ).to_pylist()[0]["member__doctor__id"]
+        ).data.to_pylist()[0]["member__doctor__id"]
     assert [row["record_id"] for row in doctor_rows].count("d001") == 2
     # d003 is the sole donor created strictly after the write anchor (10),
     # whether or not d001 carries a duplicate physical row.
@@ -896,17 +896,17 @@ def test_mispoint_reference_then_mispoint_reference_excludes_prior_donor(
     with open_emit(emit_dir) as emit:
         corrupt_emit(emit, solo_config, tmp_path / "solo")
     with open_emit(tmp_path / "solo") as solo_out:
-        first_donor = solo_out.query_arrow(
+        first_donor = solo_out.query_typed(
             "SELECT member__doctor__id FROM membership__actor__capacity__holders", ()
-        ).to_pylist()[0]["member__doctor__id"]
+        ).data.to_pylist()[0]["member__doctor__id"]
 
     twice_config = CorruptConfig(seed=7, operations=[op, op])
     with open_emit(emit_dir) as emit:
         report = corrupt_emit(emit, twice_config, tmp_path / "twice")
     with open_emit(tmp_path / "twice") as twice_out:
-        final_id = twice_out.query_arrow(
+        final_id = twice_out.query_typed(
             "SELECT member__doctor__id FROM membership__actor__capacity__holders", ()
-        ).to_pylist()[0]["member__doctor__id"]
+        ).data.to_pylist()[0]["member__doctor__id"]
 
     assert [o.kind for o in report.outcomes] == [
         "mispoint_reference",
@@ -1144,9 +1144,9 @@ def test_duplicate_then_delete_some_copies_of_pinned_id_declares_nothing(
     assert defect.impact == ("none",)
 
     with open_emit(out_dir) as corrupted:
-        actor_ids = corrupted.query_arrow(
+        actor_ids = corrupted.query_typed(
             "SELECT record_id FROM records__actor", ()
-        ).to_pylist()
+        ).data.to_pylist()
     assert [row["record_id"] for row in actor_ids].count("a001") == 1
 
 
@@ -1344,9 +1344,9 @@ def test_schema_drift_then_insert_rows_resample_eligibility_evolved_schema(
     assert insert_outcome.units_affected == 1
 
     with open_emit(out_dir) as corrupted:
-        rows = corrupted.query_arrow(
+        rows = corrupted.query_typed(
             "SELECT record_id, prop__full_name FROM records__doctor", ()
-        ).to_pylist()
+        ).data.to_pylist()
     assert "prop__name" not in {k for row in rows for k in row}
     assert all(row["prop__full_name"] is not None for row in rows)
 
@@ -1435,9 +1435,9 @@ def test_duplicate_rows_mutation_after_mutate_cells_clones_then_transforms(
         corrupt_emit(emit, config, out_dir)
 
     with open_emit(out_dir) as corrupted:
-        rows = corrupted.query_arrow(
+        rows = corrupted.query_typed(
             "SELECT prop__name FROM records__doctor WHERE record_id = 'd001'", ()
-        ).to_pylist()
+        ).data.to_pylist()
     values = sorted(row["prop__name"] for row in rows)
     assert values == ["N/A", "n/a"]
 

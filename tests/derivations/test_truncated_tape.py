@@ -252,7 +252,7 @@ def _truncated_membership(
         sql = build_truncated_membership_sql(
             emit.sidecar, FORK_PATH, owner_kind, property_name, at_sim_time
         )
-        rows: list[dict[str, Any]] = emit.query_arrow(sql, ()).to_pylist()
+        rows: list[dict[str, Any]] = emit.query_typed(sql, ()).data.to_pylist()
     return sorted(rows, key=lambda row: (row["record_id"], row["join_index"]))
 
 
@@ -686,12 +686,12 @@ class TestBuildTruncatedRecordsSqlOrigin:
         not kept."""
         _build_origin_emit(tmp_path)
         with open_emit(tmp_path) as emit:
-            truncated = emit.query_arrow(
+            truncated = emit.query_typed(
                 build_truncated_records_sql(
                     emit.sidecar, FORK_PATH, "patient", _ORIGIN_T
                 ),
                 (),
-            )
+            ).data
             physical = emit.query(
                 'SELECT "record_id", "origin", "origin_number"'
                 ' FROM "records__patient" WHERE "created_sim_time" <= ?',
@@ -713,12 +713,12 @@ class TestBuildTruncatedRecordsSqlOrigin:
         included, is exactly the relation's column list."""
         _build_origin_emit(tmp_path)
         with open_emit(tmp_path) as emit:
-            truncated = emit.query_arrow(
+            truncated = emit.query_typed(
                 build_truncated_records_sql(
                     emit.sidecar, FORK_PATH, "patient", _ORIGIN_T
                 ),
                 (),
-            )
+            ).data
             declared = [
                 c.name
                 for c in build_truncated_sidecar(emit.sidecar).columns(

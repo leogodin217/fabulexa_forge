@@ -28,7 +28,9 @@ from fabulexa_forge.config.models import (
     MutationTypo,
     MutationWhitespace,
 )
+from fabulexa_forge.corrupters._shapes import cell_value
 from fabulexa_forge.errors import CorruptValidationError
+from fabulexa_forge.reader.carriage import carry_query
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -56,6 +58,10 @@ def cast_sentinel(
     """Cast `value` into `target_type` via DuckDB `CAST` -- the sentinel
     apply-time cast oracle (the `schema_drift`-retype cast-oracle stance).
 
+    An integer outside the BIGINT range is cast from its digits: DuckDB binds
+    a Python integer past 64 bits as a DOUBLE, which would store another
+    number in a `HUGEINT` column.
+
     Args:
         state: The run's working set, whose connection runs the cast.
         value: The author's sentinel literal.
@@ -67,7 +73,9 @@ def cast_sentinel(
             (`mutate_cells` or `duplicate_rows`).
 
     Returns:
-        The cast value, in the column's Python-native representation.
+        The cast value, in the representation the working column holds: the
+        value's DuckDB text for a column of a type Arrow cannot return, the
+        Arrow scalar where Python has no equal value (`cell_value`).
 
     Raises:
         CorruptValidationError: `value` does not cast into `target_type`.
@@ -79,8 +87,10 @@ def cast_sentinel(
     import duckdb
 
     sentinel = cast_to_declared_type("?", target_type, try_cast=False)
+    beyond_bigint = isinstance(value, int) and not INT64_MIN <= value <= INT64_MAX
+    bound = str(value) if beyond_bigint else value
     try:
-        result = state.connection.execute(f"SELECT {sentinel}", [value]).fetchone()
+        result = carry_query(state.connection, f"SELECT {sentinel}", (bound,)).data
     except duckdb.OutOfMemoryException:
         raise
     except duckdb.Error as exc:
@@ -88,8 +98,7 @@ def cast_sentinel(
             f"{operation_label} ({rule}): sentinel value {value!r} does not"
             f" cast into {table_name}.{column} ({target_type}): {exc}"
         ) from exc
-    assert result is not None
-    return result[0]
+    return cell_value(result.column(0)[0])
 
 
 def sentinel_cast_cache(
@@ -299,7 +308,8 @@ def resample_donor_pool(
 
     Returns:
         The donor pool, ascending in DuckDB's total order for the column's
-        type; possibly empty.
+        type, each value in the representation the working column holds;
+        possibly empty.
     """
     column_types = {col.name: col.type for col in working_table.spec.columns}
     fork_literal = render_typed_literal(fork_path, column_types["fork_path"])
@@ -315,8 +325,8 @@ def resample_donor_pool(
             f" WHERE {predicate}"
             " ORDER BY v ASC"
         )
-        rows = state.connection.execute(sql).fetchall()
-    return [row[0] for row in rows]
+        pool = carry_query(state.connection, sql, ()).data
+    return [cell_value(cell) for cell in pool.column("v")]
 
 
 def transform(

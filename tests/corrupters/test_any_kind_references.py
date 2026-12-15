@@ -160,11 +160,11 @@ def _subject_target_kind(emit_dir: Path) -> str | None:
             for col in emit.sidecar.table(_DECISION).columns
             if col.name == "prop__subject"
         )
-        content = emit.query_arrow(
+        content = emit.query_typed(
             f"SELECT prop__subject, ref_kind__subject FROM {_DECISION}"
             " WHERE record_id = ?",
             ("d01",),
-        )
+        ).data
     return reference_target_kind("prop__subject", col_spec, content, 0)
 
 

@@ -85,7 +85,7 @@ def _fact_column(
             tables=None,
         )
         fact_spec = next(s for s in specs if s.table_name == "fact")
-        rows = emit.query_arrow(fact_spec.sql, ()).to_pydict()
+        rows = emit.query_typed(fact_spec.sql, ()).data.to_pydict()
     return dict(zip(rows["record_id"], rows[str(column["name"])], strict=True))
 
 

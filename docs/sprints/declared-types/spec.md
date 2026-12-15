@@ -832,6 +832,12 @@ Traps found at planning:
     Accepted limit: a `TIMESTAMPTZ` before about 1900 nested beside a lost type (`STRUCT(u UUID, t TIMESTAMPTZ)`) can shift by seconds,
     because DuckDB's text of a local-mean-time offset drops them.
 
+16. **A cell Python cannot hold stays an Arrow value in the corrupter.** Found in Phase 5's review: reading the sentinel and the donor
+    pool through Arrow made a `TIMESTAMP_NS` between two microseconds a crash, where main cut it to microseconds. Options: read those
+    values from DuckDB as main did (a silent change of value, and `infinity` became 9999-12-31); refuse them (an ability lost); carry
+    every nanosecond type as text (the seam would lose a type Arrow does hold). Chosen: `cell_value` hands back the Arrow scalar when
+    no Python value equals it, and it is written back exactly.
+
 ## What Doesn't Change
 
 - Clean output of every published world, manifests and notices included; every golden in the repo.

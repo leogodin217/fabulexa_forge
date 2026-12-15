@@ -170,7 +170,7 @@ def _compile_at(emit_dir: Path, config: ExportConfig, at: int | None) -> _Tables
             tables=None,
         )
         return {
-            spec.table_name: tape_emit.query_arrow(spec.sql, ()).to_pydict()
+            spec.table_name: tape_emit.query_typed(spec.sql, ()).data.to_pydict()
             for spec in specs
         }
 
@@ -262,9 +262,9 @@ def _subject_kinds_at(emit: Emit, at: int) -> tuple[list[str], list[object]]:
     tape = open_truncated_tape(emit.sidecar, require_single_branch(emit.sidecar), at)
     columns = [column.name for column in tape.sidecar.columns(_ENGINE_TABLE)]
     relation = tape.base_relations[_ENGINE_TABLE]
-    kinds = emit.query_arrow(
+    kinds = emit.query_typed(
         f'SELECT "ref_kind__subject" FROM ({relation}) ORDER BY "record_index"', ()
-    ).to_pydict()["ref_kind__subject"]
+    ).data.to_pydict()["ref_kind__subject"]
     return columns, kinds
 
 

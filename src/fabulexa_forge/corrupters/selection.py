@@ -19,6 +19,7 @@ from typing import TYPE_CHECKING, cast
 from fabulexa_forge._sql import render_typed_literal
 from fabulexa_forge.config.models import ClusteredTemporal, Correlated, EntityScoped
 from fabulexa_forge.errors import CorruptValidationError
+from fabulexa_forge.reader.carriage import carry_query
 
 if TYPE_CHECKING:
     import random
@@ -207,7 +208,7 @@ def resolve_population(
     order_clause = build_canonical_order_clause(working_table)
     with state.register_relation(working_table.data) as relation:
         sql = f"SELECT * FROM {relation} {predicate_clause} {order_clause}"
-        return state.connection.execute(sql).fetch_arrow_table()
+        return carry_query(state.connection, sql, ()).data
 
 
 def _amount_k(amount: "Amount", n: int) -> int:

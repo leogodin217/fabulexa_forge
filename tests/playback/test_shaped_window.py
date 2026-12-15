@@ -124,7 +124,7 @@ def test_window_promotes_dimensional_engine_compile_verbatim(tmp_path: "Path") -
         tables = head.window(0, 12)
         expected_specs = _direct_dimensional_specs(emit, config, 0, 12)
         expected_by_name = {
-            spec.table_name: emit.query_arrow(spec.sql, ()).to_pydict()
+            spec.table_name: emit.query_typed(spec.sql, ()).data.to_pydict()
             for spec in expected_specs
         }
         for table in tables:
@@ -139,7 +139,7 @@ def test_window_promotes_source_engine_compile_verbatim(tmp_path: "Path") -> Non
         tables = head.window(0, 12)
         expected_specs = _direct_source_specs(emit, config, 0, 12)
         expected_by_name = {
-            spec.table_name: emit.query_arrow(spec.sql, ()).to_pydict()
+            spec.table_name: emit.query_typed(spec.sql, ()).data.to_pydict()
             for spec in expected_specs
         }
         for table in tables:
@@ -293,7 +293,7 @@ def test_window_values_equal_full_export_values(tmp_path: "Path") -> None:
         )
     full_spec = next(s for s in full_specs if s.table_name == "fact_shipment")
     with open_emit(emit_dir) as emit:
-        full_rows = emit.query_arrow(full_spec.sql, ()).to_pydict()
+        full_rows = emit.query_typed(full_spec.sql, ()).data.to_pydict()
     windowed_rows = windowed.table.to_pydict()
     full_by_id = dict(zip(full_rows["id"], full_rows["amount"]))
     for i, rid in enumerate(windowed_rows["id"]):

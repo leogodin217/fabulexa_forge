@@ -130,7 +130,7 @@ def test_join_index_is_fifth_and_matches_the_select(
         sql = build_membership_events_sql(
             emit.sidecar, FORK_PATH, QUEUE_KIND, WAITERS, fields, ordered=True
         )
-        selected = emit.query_arrow(sql, ()).column_names
+        selected = emit.query_typed(sql, ()).data.column_names
     assert names == [*MEMBERSHIP_EVENT_COLUMNS, JOIN_INDEX_COLUMN, *payload]
     assert names[4] == JOIN_INDEX_COLUMN
     assert selected == names

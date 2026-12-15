@@ -240,7 +240,7 @@ def test_reference_value_column_unaffected_by_render_entry(tmp_path: Path) -> No
             ),
         )
         sql = build_base_render_sql(emit.sidecar, fork_path, elected_spec, anchor, None)
-        table = emit.query_arrow(sql, ()).to_pydict()
+        table = emit.query_typed(sql, ()).data.to_pydict()
     assert "forge_json_precision(" not in sql
     id_out = elected_spec.column_renames["record_id"]
     lead_out = elected_spec.column_renames.get("ref_index__lead_id", "lead_id_key")

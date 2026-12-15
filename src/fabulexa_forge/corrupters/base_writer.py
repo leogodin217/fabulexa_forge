@@ -18,17 +18,16 @@ from fabulexa_forge._sql import quote_identifier
 from fabulexa_forge.corrupters.impact.touched import HISTORY_TABLE
 from fabulexa_forge.corrupters.selection import build_canonical_order_clause
 from fabulexa_forge.errors import ExportRuntimeError
-from fabulexa_forge.reader import connect_configured
+from fabulexa_forge.reader import carry_query, connect_configured
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
     from pathlib import Path
 
     import duckdb
-    import pyarrow
 
     from fabulexa_forge.corrupters.state import CorruptState, WorkingTable
-    from fabulexa_forge.reader import CorruptionMark, OrphanKey
+    from fabulexa_forge.reader import CarriedTable, CorruptionMark, OrphanKey
 
 _HistorySeriesCounts = dict[str, dict[str, dict[str, int]]]
 """A census `history_series` sub-block: {kind: {property: {"rows", "records"}}}."""
@@ -94,7 +93,7 @@ def _build_row_census(
 
 def _canonical_rows(
     state: "CorruptState", working_table: "WorkingTable"
-) -> "pyarrow.Table":
+) -> "CarriedTable":
     """Project + order a working table's content for writing.
 
     Registers the working Arrow on the run's working connection and selects
@@ -109,7 +108,8 @@ def _canonical_rows(
         working_table: The table's final in-flight state.
 
     Returns:
-        The table's content, columns and rows in writing order.
+        The table's content, columns and rows in writing order, with each
+        column's type.
     """
     columns_sql = ", ".join(
         quote_identifier(col.name) for col in working_table.spec.columns
@@ -117,7 +117,7 @@ def _canonical_rows(
     order_clause = build_canonical_order_clause(working_table)
     with state.register_relation(working_table.data) as relation:
         sql = f"SELECT {columns_sql} FROM {relation} {order_clause}"
-        return state.connection.execute(sql).fetch_arrow_table()
+        return carry_query(state.connection, sql, ())
 
 
 def _remove_partial_output(out_dir: "Path") -> None:
@@ -147,7 +147,8 @@ def _write_run_duckdb(
     Tables are written in `state.tables`' own order (the engine's
     materialization order, itself source-table order -- preserved by dict
     insertion order), each in working-schema column order and canonical
-    content row order (`_canonical_rows`). The read-only source is never
+    content row order (`_canonical_rows`), each column in its own type
+    (`CarriedTable.restoring_select`). The read-only source is never
     touched; this always opens a fresh output file, through the reader's
     `connect_configured` (its thread cap, memory limit and spill directory).
     On any mid-write failure
@@ -189,10 +190,10 @@ def _write_run_duckdb(
             for table_name, working_table in state.tables.items():
                 try:
                     canonical = _canonical_rows(state, working_table)
-                    conn.register("_arrow_src", canonical)
+                    conn.register("_arrow_src", canonical.data)
                     conn.execute(
                         f"CREATE TABLE {quote_identifier(table_name)}"
-                        " AS SELECT * FROM _arrow_src"
+                        f" AS {canonical.restoring_select('_arrow_src')}"
                     )
                     conn.unregister("_arrow_src")
                     described = conn.execute(
@@ -206,7 +207,7 @@ def _write_run_duckdb(
                     ) from exc
                 written[table_name] = _WrittenTable(
                     columns=tuple((row[0], row[1]) for row in described),
-                    rows=canonical.num_rows,
+                    rows=canonical.data.num_rows,
                 )
             row_census: dict[str, object] | None = None
             if census_branch is not None:

@@ -57,6 +57,20 @@ one word of a docstring, changed during the gate; `test_grains.py` re-ran green)
 29 mutants, 24 killed. Equivalent, confirmed by the review over nine types and a NULL key: the upsert's delete matching on the text, and
 the four inserts reading the text (DuckDB casts the text to the column's type either way).
 
+## Phase 5: carriage in `corrupt`
+
+Gate: union 10,713 passed, 7m07s, shuffled; hygiene pair and the splice scan 27 passed. A first gate was stopped at 6 min (9,351 passed
+so far) because the review's findings changed the code. Review: 2 rounds (1 fix cycle: a `TIMESTAMP_NS` sentinel or donor crashed;
+`typed_relation`'s documented error). No golden moved. 127 calls in 34 test files migrated by one script.
+
+| Claim | Deciding tests (`tests/corrupters/test_typed_columns.py`) | Mutants -> assertion |
+|---|---|---|
+| 11 | every operation kind keeps the declared and physical types and every untouched value, each run with defects; `null_cells` on the tracked `UUID`; numeric order, pool and placement over `HUGEINT` | a column rebuilt by name in `_units.py`, in `schema_drift.py` -> exit `1 == 0`; raw registration, a writer without the restoring cast -> 28 failures each; order, pool, equality as text -> `10, 100, 9 != 9, 10, 100`, `g2 != g1` |
+| 12 | sentinels written exactly past 64 bits and past 38 digits; `n/a` refused by table, column and type; `TIMESTAMP_NS`, `infinity`, `24:00:00` exact | the integer bound raw, the sentinel by `fetchone`, the pool by `fetchall`, the act's `before` by `as_py` -> another value |
+| 14 | `test_golden_output.py` unchanged; no statement on the spanning fixture gains a projection, with a control on the typed world | always projecting -> 50+ projections |
+| 5, 6 through `corrupt` | six types, a type-2 table and a stream | (Phase 2's mutants) |
+| `typed_relation` | `tests/reader/test_carriage.py`: types, gone after the block and after an exception, bad names | view, rows or name left -> `relations == []`; raw registration -> types |
+
 ## Findings
 
 | Finding | Size | Decision |
@@ -80,6 +94,8 @@ the four inserts reading the text (DuckDB casts the text to the column's type ei
 | F17 a `TIMESTAMP_NS` with a nanosecond part: pyarrow refuses the Python value, so a CSV may fail (pre-existing) | small | Phase 7: probe, then fix or record |
 | F18 `compare` of a DuckDB file with itself (one path) says the actual side is neither a DuckDB file nor a CSV directory (`compare/inputs.py`, pre-existing) | small | Phase 7 |
 | F19 a `TIMESTAMPTZ` before about 1900 nested beside a lost type can shift by seconds | small | recorded, will not fix (decision 15) |
+| F20 `TIMESTAMP_NS` sentinel and donor values crashed `corrupt` (caused by Phase 5) | small | fixed in Phase 5 (decision 16) |
+| F21 `cell_value` costs about 2 s more per million temporal cells a `resample` pool reads (0.3 s for other types) | small | Phase 7 if a fast path stays simple, else recorded |
 
 **F15.** `tests/corrupters/test_scale.py::test_operation_peak_does_not_scale_with_population[insert_rows]` failed one phase 3 gate:
 3,779 KiB at 200,000 rows against 23 KiB at 20,000 (bound 1.5). Not this sprint's: no corrupter file changes in the phase, and

@@ -44,12 +44,14 @@ from fabulexa_forge.corrupters.engine import corrupt_emit
 from fabulexa_forge.corrupters.operations import CORRUPTER_REGISTRY
 from fabulexa_forge.corrupters.state import CorruptState
 from fabulexa_forge.errors import CorruptValidationError
-from fabulexa_forge.reader import RunDatabaseError, open_emit
+from fabulexa_forge.reader import RunDatabaseError, open_emit, survives_arrow
 from fabulexa_forge.reader.emit import _OUT_OF_MEMORY_SENTENCE
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
     from contextlib import AbstractContextManager
+
+    from fabulexa_forge.reader import Emit
 
 TEMP_DIR_ENV = "FABULEXA_FORGE_DUCKDB_TEMP_DIR"
 THREADS_ENV = "FABULEXA_FORGE_DUCKDB_THREADS"
@@ -107,6 +109,15 @@ class RunRecord(NamedTuple):
     out_dir: Path
 
 
+def ask_column_types(emit: Emit) -> None:
+    """Ask `survives_arrow` for every column type of `emit`. The first question
+    per type and process opens a `:memory:` connection of its own, which a
+    `duckdb.connect` stand-in installed afterwards does not see."""
+    for table in emit.sidecar.tables():
+        for column in table.columns:
+            survives_arrow(column.type)
+
+
 def run_recorded(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> RunRecord:
     """Corrupt the history_series fixture under CONFIG, recording every
     `duckdb.connect` the run makes (the emit is opened before recording starts).
@@ -117,6 +128,7 @@ def run_recorded(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> RunRecord:
     recorder = RecordingConnect(duckdb.connect)
     with open_emit(emit_dir) as emit:
         emit_settings = emit_resource_settings(emit)
+        ask_column_types(emit)
         monkeypatch.setattr(duckdb, "connect", recorder)
         corrupt_emit(emit, CONFIG, out_dir)
         monkeypatch.setattr(duckdb, "connect", recorder.real_connect)
@@ -327,6 +339,7 @@ def run_cast_out_of_memory(
         return CastOutOfMemoryConnection(conn) if database == ":memory:" else conn
 
     with open_emit(emit_dir) as emit:
+        ask_column_types(emit)
         monkeypatch.setattr(duckdb, "connect", connect)
         corrupt_emit(emit, config, tmp_path / "out")
 

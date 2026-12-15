@@ -2,7 +2,7 @@ sprint: declared-types
 parent_branch: declared-types-work
 baseline_sha: 4e0b5821e76f3c107cdb838c4101c2be02098597
 started: 2026-12-15
-current_phase: 5
+current_phase: 6
 estimate_minutes: 355   # phases 40+40+40+45+50, F1 40 (control's ruling), cleanup 50, sprint end 50
 capabilities:
   - reader: [structural type-name check, the one cast function, query_typed and typed carriage]
@@ -86,7 +86,7 @@ phases:
           - "tests/playback/test_typed_seam.py"
           - "tests/compare/test_typed_columns.py"
   5:
-    status: pending
+    status: complete
     name: "carriage in corrupt"
     demo: "docs/sprints/declared-types/demos/phase_5_corrupt.py"
     steps:

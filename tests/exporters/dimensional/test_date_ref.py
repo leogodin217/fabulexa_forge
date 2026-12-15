@@ -176,7 +176,7 @@ def _compile_and_run(
             base_relations=None,
             tables=None,
         )
-        return emit.query_arrow(spec.sql, ()).to_pydict()
+        return emit.query_typed(spec.sql, ()).data.to_pydict()
 
 
 # ---------------------------------------------------------------------------

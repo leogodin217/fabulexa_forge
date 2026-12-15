@@ -1,7 +1,7 @@
 """Tests for pin_session_timezone.
 
 Verifies: pins the connection's session TimeZone to the anchor's IANA zone,
-visible on both reader query surfaces (query and query_arrow); is a pure
+visible on both reader query surfaces (query and query_typed); is a pure
 function of the anchor (idempotent, independent of the host process's TZ).
 """
 
@@ -35,12 +35,12 @@ def test_pin_session_timezone_sets_current_setting(tmp_path: Path) -> None:
     assert rows[0][0] == "America/New_York"
 
 
-def test_pin_session_timezone_covers_query_arrow_surface(tmp_path: Path) -> None:
-    """The pin covers query_arrow, not just the row-tuple query surface."""
+def test_pin_session_timezone_covers_query_typed_surface(tmp_path: Path) -> None:
+    """The pin covers query_typed, not just the row-tuple query surface."""
     emit_dir = write_minimal_emit(tmp_path)
     with open_emit(emit_dir) as emit:
         pin_session_timezone(emit, _anchor("Asia/Tokyo"))
-        table = emit.query_arrow("SELECT current_setting('TimeZone') AS tz", ())
+        table = emit.query_typed("SELECT current_setting('TimeZone') AS tz", ()).data
     assert table.column("tz")[0].as_py() == "Asia/Tokyo"
 
 

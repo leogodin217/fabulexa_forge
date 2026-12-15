@@ -1,9 +1,9 @@
 """Emit I/O layer for fabulexa_forge.reader.
 
 Provides open_emit (file-location, JSON-parse, Sidecar.from_raw delegation,
-read-only DuckDB open), the Emit handle (query, query_arrow, query_typed,
-query_batches, close, context manager), and connect_configured (any other
-DuckDB database under the emit connection's resource settings).
+read-only DuckDB open), the Emit handle (query, query_typed, query_batches,
+close, context manager), and connect_configured (any other DuckDB database
+under the emit connection's resource settings).
 """
 
 from __future__ import annotations
@@ -23,7 +23,6 @@ if TYPE_CHECKING:
     from collections.abc import Generator
 
     import duckdb as _duckdb
-    import pyarrow as _pyarrow
 
     from fabulexa_forge.anchor import EffectiveAnchor
 
@@ -522,40 +521,6 @@ class Emit:
             raise run_database_error("query failed", exc) from exc
         return cast(list[tuple[object, ...]], rows)
 
-    def query_arrow(
-        self,
-        sql: str,
-        parameters: tuple[object, ...],
-    ) -> "_pyarrow.Table":
-        """Execute a read-only SELECT and return the result as a pyarrow.Table.
-
-        The sanctioned columnar read surface over the emit's DuckDB, alongside
-        the row-tuple `query`. Backed by `conn.execute(sql, params).fetch_arrow_table()`
-        on the same read-only connection, so the column types are DuckDB's own — a
-        zero-row result still carries the typed schema, and a `CAST(NULL AS T)`
-        column arrives as a typed all-NULL column (not an untyped object column).
-
-        Args:
-            sql: A read-only SELECT against run.duckdb.
-            parameters: Positional bind parameters; the empty tuple when none.
-
-        Returns:
-            The full result set as a pyarrow.Table, in the query's result order.
-
-        Raises:
-            RunDatabaseError: The statement fails to execute against run.duckdb.
-                DuckDB's out-of-memory error carries one appended sentence
-                naming FABULEXA_FORGE_DUCKDB_MEMORY_LIMIT.
-        """
-        import pyarrow  # noqa: F401 — lazy import, mirrors existing duckdb pattern
-
-        try:
-            result = self._conn.execute(sql, list(parameters))
-            table = result.fetch_arrow_table()
-        except Exception as exc:
-            raise run_database_error("query_arrow failed", exc) from exc
-        return cast("_pyarrow.Table", table)
-
     def query_typed(
         self,
         sql: str,
@@ -563,6 +528,9 @@ class Emit:
     ) -> CarriedTable:
         """Execute a read-only SELECT and return its result with each column's
         DuckDB type (`carry_query` on the emit's connection).
+
+        The sanctioned columnar read surface over the emit's DuckDB, alongside
+        the row-tuple `query`.
 
         Args:
             sql: A read-only SELECT against run.duckdb.
@@ -592,8 +560,8 @@ class Emit:
         """Execute a read-only SELECT and yield its rows in batches, on its own cursor.
 
         The batched read surface over the emit's DuckDB, beside the row-tuple
-        `query` and the columnar `query_arrow` and `query_typed`. Lazy:
-        nothing executes until the first batch is pulled. The statement then
+        `query` and the columnar `query_typed`. Lazy: nothing executes until
+        the first batch is pulled. The statement then
         runs on a cursor opened for this call alone on the emit's database, so
         several batched answers read concurrently and the emit's own
         connection stays free for `query`. Rows
@@ -679,9 +647,9 @@ def pin_session_timezone(emit: Emit, anchor: "EffectiveAnchor") -> None:
 
     Called once by the anchor-resolving driver (the export driver in
     cli.py; tier-2 shaped playback's open) after anchor resolution, before
-    any relation materializes. Connection-scoped: covers `query`,
-    `query_arrow` and `query_typed`, and `query_batches` copies it onto each
-    cursor. A pure function of the resolved anchor — same anchor -> same
+    any relation materializes. Connection-scoped: covers `query` and
+    `query_typed`, and `query_batches` copies it onto each cursor. A pure
+    function of the resolved anchor — same anchor -> same
     session state -> byte-identical zone-bearing text forms on any machine.
     Never called by a mode or a writer. With no resolved anchor there is no call.
 

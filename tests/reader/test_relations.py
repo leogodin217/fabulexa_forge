@@ -573,11 +573,11 @@ def _orphan_relation(
         sql = build_orphan_key_relation_sql(emit.sidecar, kind, surface)
         if sql is None:
             return None
-        described = emit.query_arrow(f"DESCRIBE {sql}", ()).to_pylist()
-        rows = emit.query_arrow(sql, ()).to_pylist()
-    assert [column["column_name"] for column in described] == ["record_id", surface]
-    assert described[0]["column_type"] == "VARCHAR"
-    key_type = described[1]["column_type"]
+        described = emit.query(f"DESCRIBE {sql}", ())
+        rows = emit.query_typed(sql, ()).data.to_pylist()
+    assert [column[0] for column in described] == ["record_id", surface]
+    assert described[0][1] == "VARCHAR"
+    key_type = described[1][1]
     assert isinstance(key_type, str)
     return key_type, {
         (row["record_id"], row[surface] if key_type != "UUID" else str(row[surface]))

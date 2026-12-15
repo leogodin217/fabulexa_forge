@@ -85,6 +85,34 @@ def with_ordinal_column(table: pa.Table, name: str) -> pa.Table:
     return table.append_column(name, pa.array(range(table.num_rows), type=pa.int64()))
 
 
+def cell_value(cell: pa.Scalar) -> object:
+    """One Arrow cell as the Python value an operation compares and writes.
+
+    Python's date and time types do not reach every DuckDB value (a
+    `TIMESTAMP_NS` between two microseconds, `infinity`, the time 24:00:00).
+    Such a cell stays the Arrow scalar, which equals its own value alone and
+    is written back exactly.
+
+    Args:
+        cell: A cell of a working table, or of a statement's carried result.
+
+    Returns:
+        The Python value, None for NULL; `cell` itself when no Python value
+        is equal to it.
+    """
+    try:
+        value: object = cell.as_py()
+    except (ValueError, OverflowError):
+        return cell
+    if (
+        value is not None
+        and pa.types.is_temporal(cell.type)
+        and pa.scalar(value, type=cell.type) != cell
+    ):
+        return cell
+    return value
+
+
 def require_history_columns(table: pa.Table) -> None:
     """Raise unless `table` carries every contract-pinned `history` column.
 

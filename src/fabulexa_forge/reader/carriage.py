@@ -10,6 +10,7 @@ those are is DuckDB's answer, never a list here.
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 from dataclasses import dataclass
 from functools import lru_cache
 from typing import TYPE_CHECKING, Final, cast
@@ -118,16 +119,69 @@ class CarriedTable:
             SidecarStructureError: A text-carried column's type is not a type
                 name.
         """
-        carried = [is_text_carried(field) for field in self.data.schema]
-        if not any(carried):
-            return f"SELECT * FROM {relation}"
-        return _casting_select(
-            relation,
-            [
-                (name, sql_type if is_text else None)
-                for (name, sql_type), is_text in zip(self.types, carried, strict=True)
-            ],
-        )
+        return _restoring_select(relation, self.data.schema)
+
+
+def _restoring_select(relation: str, schema: "pyarrow.Schema") -> str:
+    """`CarriedTable.restoring_select` over the schema of the rows `relation`
+    names."""
+    if not any(is_text_carried(field) for field in schema):
+        return f"SELECT * FROM {relation}"
+    return _casting_select(
+        relation,
+        [
+            (
+                field.name,
+                field.metadata[DUCKDB_TYPE_KEY.encode()].decode()
+                if is_text_carried(field)
+                else None,
+            )
+            for field in schema
+        ],
+    )
+
+
+@contextmanager
+def typed_relation(
+    conn: "duckdb.DuckDBPyConnection", name: str, table: "pyarrow.Table"
+) -> "Iterator[None]":
+    """`table` readable on `conn` as `name`, each column in its own DuckDB type;
+    removed on exit.
+
+    A table without a text-carried field is registered as it is. Otherwise
+    `name` is a projection over the registered rows that casts each such field
+    to the type its metadata names; the casts run as a statement reads them, so
+    the rows are held once.
+
+    Args:
+        conn: The connection.
+        name: The relation name, free on `conn`.
+        table: The rows; a field with a DUCKDB_TYPE_KEY entry holds text of
+            that type.
+
+    Raises:
+        SidecarStructureError: A named type is not written as a type name.
+        duckdb.CatalogException: A named type is one DuckDB does not have
+            (never so in a table `carry_query` returned).
+    """
+    if not any(is_text_carried(field) for field in table.schema):
+        conn.register(name, table)
+        try:
+            yield
+        finally:
+            conn.unregister(name)
+        return
+    rows, view = f"{name}_text", quote_identifier(name)
+    projection = _restoring_select(quote_identifier(rows), table.schema)
+    conn.register(rows, table)
+    try:
+        conn.execute(f"CREATE TEMP VIEW {view} AS {projection}")
+        try:
+            yield
+        finally:
+            conn.execute(f"DROP VIEW {view}")
+    finally:
+        conn.unregister(rows)
 
 
 def carry_query(

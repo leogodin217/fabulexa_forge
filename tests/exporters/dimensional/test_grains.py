@@ -79,7 +79,7 @@ def _compile(emit_dir: Path, table: TableDecl, *, anchored: bool = False) -> str
 def _query(emit_dir: Path, sql: str) -> pa.Table:
     """Run a compiled query against the emit."""
     with open_emit(emit_dir) as emit:
-        return emit.query_arrow(sql, ())
+        return emit.query_typed(sql, ()).data
 
 
 def _rows(emit_dir: Path, table: TableDecl, *, anchored: bool = False) -> pa.Table:

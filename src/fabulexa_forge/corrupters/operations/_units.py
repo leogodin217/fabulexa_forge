@@ -21,6 +21,7 @@ import pyarrow as pa
 
 from fabulexa_forge._sql import render_typed_literal
 from fabulexa_forge.corrupters._shapes import (
+    cell_value,
     require_history_columns,
     with_ordinal_column,
 )
@@ -40,6 +41,7 @@ from fabulexa_forge.corrupters.selection import (
 )
 from fabulexa_forge.corrupters.state import WorkingTable
 from fabulexa_forge.corrupters.validate import is_records_reference
+from fabulexa_forge.reader.carriage import carry_query
 from fabulexa_forge.reader.conformance import to_csv_text
 from fabulexa_forge.reader.records_columns import ref_index_sibling
 
@@ -128,7 +130,7 @@ def resolve_population_with_indices(
     order_clause = build_canonical_order_clause(working_table)
     with state.register_relation(tagged) as relation:
         sql = f"SELECT * FROM {relation} {predicate_clause} {order_clause}"
-        result = state.connection.execute(sql).fetch_arrow_table()
+        result = carry_query(state.connection, sql, ()).data
     indices = result.column(_ROW_ID_COLUMN).combine_chunks()
     content = result.drop_columns([_ROW_ID_COLUMN])
     return content, indices
@@ -330,7 +332,8 @@ def write_back_written_cells(
 
     Each written column is rebuilt in Arrow: the written cells' values replace
     the column's values at their physical rows, spliced between zero-copy
-    slices of the column that carry every other value as it is.
+    slices of the column that carry every other value as it is. The column
+    keeps its Arrow field, so a text-carried one still names its type.
 
     Args:
         state: The engine's current working set, mutated in place.
@@ -356,7 +359,7 @@ def write_back_written_cells(
             field_index = new_data.schema.get_field_index(column)
             new_data = new_data.set_column(
                 field_index,
-                column,
+                new_data.schema.field(field_index),
                 splice_cells(new_data.column(field_index), cells),
             )
         state.tables[population.table_name] = WorkingTable(
@@ -527,7 +530,7 @@ def current_value(
     """
     if (row_pos, column) in written:
         return written[(row_pos, column)]
-    return content.column(column)[row_pos].as_py()
+    return cell_value(content.column(column)[row_pos])
 
 
 def row_dict(content: "pa.Table", row_pos: int) -> dict[str, object]:
@@ -541,7 +544,7 @@ def row_dict(content: "pa.Table", row_pos: int) -> dict[str, object]:
         A dict mapping every column of `content` to its value at `row_pos`.
     """
     return {
-        name: content.column(name)[row_pos].as_py() for name in content.schema.names
+        name: cell_value(content.column(name)[row_pos]) for name in content.schema.names
     }
 
 

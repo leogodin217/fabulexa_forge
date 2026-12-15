@@ -23,6 +23,7 @@ from fabulexa_forge.reader import (
     is_text_carried,
     open_emit,
     survives_arrow,
+    typed_relation,
 )
 from fabulexa_forge.reader.errors import RunDatabaseError, SidecarStructureError
 
@@ -291,3 +292,89 @@ def test_query_typed_names_a_type_it_cannot_carry(tmp_path: Path) -> None:
             emit.query_typed(f"SELECT CAST(NULL AS {union}) AS u", ())
     assert union in str(caught.value)
     assert "which member a value is" in str(caught.value)
+
+
+# ---------------------------------------------------------------------------
+# typed_relation
+# ---------------------------------------------------------------------------
+
+
+def _relations(conn: duckdb.DuckDBPyConnection) -> list[tuple[object, ...]]:
+    """Every table and view on `conn` that DuckDB did not make."""
+    return conn.execute(
+        "SELECT view_name FROM duckdb_views() WHERE NOT internal"
+        " UNION ALL SELECT table_name FROM duckdb_tables() WHERE NOT internal"
+    ).fetchall()
+
+
+def _text_naming(sql_type: str) -> pa.Table:
+    """One text-carried column `x` whose field names `sql_type`."""
+    import pyarrow as pa
+
+    field = pa.field("x", pa.string(), metadata={DUCKDB_TYPE_KEY: sql_type})
+    return pa.table([pa.array(["1"])], schema=pa.schema([field]))
+
+
+_RELATION_QUERIES = [
+    pytest.param(_PLAIN_SQL, id="plain"),
+    pytest.param(typed_select(TYPED_COLUMNS, ALL_VERSIONS), id="typed"),
+]
+
+
+@pytest.mark.parametrize("sql", _RELATION_QUERIES)
+def test_typed_relation_has_each_column_s_own_type(
+    conn: duckdb.DuckDBPyConnection, sql: str
+) -> None:
+    carried = carry_query(conn, sql, ())
+
+    with typed_relation(conn, "rel", carried.data):
+        described = conn.execute("DESCRIBE rel").fetchall()
+        rows = conn.execute("SELECT * FROM rel").fetchall()
+
+    assert tuple((row[0], row[1]) for row in described) == carried.types
+    assert rows == conn.execute(sql).fetchall()
+
+
+@pytest.mark.parametrize("sql", _RELATION_QUERIES)
+def test_typed_relation_is_gone_after_its_block(
+    conn: duckdb.DuckDBPyConnection, sql: str
+) -> None:
+    """Nothing stays on the connection, so the name can be taken again."""
+    data = carry_query(conn, sql, ()).data
+
+    for _ in range(2):
+        with typed_relation(conn, "rel", data):
+            assert ("rel",) in _relations(conn)
+        assert _relations(conn) == []
+
+
+@pytest.mark.parametrize("sql", _RELATION_QUERIES)
+def test_typed_relation_is_gone_after_an_exception(
+    conn: duckdb.DuckDBPyConnection, sql: str
+) -> None:
+    data = carry_query(conn, sql, ()).data
+
+    with pytest.raises(KeyError), typed_relation(conn, "rel", data):
+        raise KeyError("inside the block")
+
+    assert _relations(conn) == []
+
+
+@pytest.mark.parametrize(
+    ("sql_type", "error"),
+    [
+        pytest.param("UUID); DROP", SidecarStructureError, id="not-a-name"),
+        pytest.param("NOPE", duckdb.CatalogException, id="no-such-type"),
+    ],
+)
+def test_typed_relation_of_a_bad_type_name_leaves_nothing(
+    conn: duckdb.DuckDBPyConnection, sql_type: str, error: type[Exception]
+) -> None:
+    """The block does not run, and the rows are not left registered."""
+    entered = False
+
+    with pytest.raises(error), typed_relation(conn, "rel", _text_naming(sql_type)):
+        entered = True
+
+    assert not entered
+    assert _relations(conn) == []
