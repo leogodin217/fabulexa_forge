@@ -2,7 +2,7 @@ sprint: s1-teaching
 parent_branch: s1-teaching-work
 baseline_sha: d58b98315f240ce62dc62fd431141863fe61d6ef
 started: 2026-12-15
-current_phase: 3
+current_phase: 4
 estimate_minutes: 92   # phases 15+30+12, cleanup 15 (16%), sprint end 20
 capabilities:
   - recipes: [state split in three modes, journey grain, fk via value, pathway world, index]
@@ -34,7 +34,7 @@ phases:
         files:
           - "docs/recipes/README.md"
   3:
-    status: pending
+    status: complete
     name: "the text S1 made false, and the skill"
     demo: "docs/sprints/s1-teaching/demos/phase_3_corrected_text.py"
   4:

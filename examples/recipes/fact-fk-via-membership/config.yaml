@@ -18,10 +18,11 @@
 #   member_field: the member__<field>__id column to resolve
 #                 (inferable when the table has exactly one)
 #
-# Cardinality rule: the edge resolves EVERY binding the owner ever had.
-# A bed held by several patients over time fans its dim row out (one row
-# per binding) unless a `where` narrows the bindings. An owner with no
-# binding keeps one row with a NULL fk.
+# Cardinality rule: one row per owner and DISTINCT member, over every
+# binding the owner ever had. A patient who leaves a bed and returns to it
+# does not repeat the bed's row. Two patients who held the same bed do give
+# it two rows, unless a `where` on the fk narrows the bindings to one of
+# them. An owner with no binding keeps one row with a NULL fk.
 #
 # The column is named for a STAY, not an occupant: the edge does not
 # answer who holds a bed now (b001 is empty at the tape's end).
@@ -35,7 +36,7 @@
 # Output:
 #   dim_patient — 2 rows (p001, p002)
 #   dim_bed     — 2 rows; stay_patient_fk = p001 on b001, NULL on b002
-#                 (one binding → no fan-out; none → NULL)
+#                 (one patient → one row; none → one row, NULL)
 
 mode: dimensional
 

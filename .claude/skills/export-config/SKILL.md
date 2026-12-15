@@ -117,7 +117,7 @@ copying a recipe and, when you change a block, reading that model class via ccls
 
 | Material | What it gives you | How to read it |
 |---|---|---|
-| `docs/recipes/README.md` | **The recipe index: the primary copy-adapt source.** One narrow recipe per capability, every one run by a test against the recipe fixture (the bed world: patients wait in a bed queue and hold beds; the index's § The recipe world lists every row). Dimensional: SCD-2 / Type-1 dims, the discriminator split, facts from records / history / history interval / membership, FK via reference or membership with the `path` hint, `lookup`, derived columns, `exclude`, `rebase`, renames, descriptions, supplements, the generated calendar. Source: state tables, junctions, the event log, `columns` / `ignore` / `rename`, `kind_labels`, render elections. Base: the bare dump, `exclude`, `rename`, `slice_at`, render. Streaming: state-changes, membership-events, `where`, `only` / `ignore`, `rename`, `kind_labels`, debezium, pacing. | `tools/mdnav docs/recipes/README.md`, pick the recipe whose capability matches, copy its `config.yaml`. |
+| `docs/recipes/README.md` | **The recipe index: the primary copy-adapt source.** One narrow recipe per capability, every one run by a test against one of two fixture worlds: the bed world (patients wait in a bed queue and hold beds; the index's § The recipe world lists every row) or, for lifecycles and a reference that moves, the pathway world (patients move through an emergency department and onto wards; § The pathway world). Dimensional: SCD-2 / Type-1 dims, the discriminator split, the lifecycle-state split (`dim-type1-state-split`), facts from records / history / history interval / journey (`fact-from-journey`) / membership, FK via reference, membership or the row's own value (`fact-fk-via-value`) with the `path` hint, `lookup`, derived columns, `exclude`, `rebase`, renames, descriptions, supplements, the generated calendar. Source: state tables, the lifecycle-state split and its log (`source/source-state-split`), junctions, the event log, `columns` / `ignore` / `rename`, `kind_labels`, render elections. Base: the bare dump, `exclude`, `rename`, `slice_at`, render. Streaming: state-changes, membership-events, `where`, `state` (`streaming/stream-state-split`), `only` / `ignore`, `rename`, `kind_labels`, debezium, pacing. | `tools/mdnav docs/recipes/README.md`, pick the recipe whose capability matches, copy its `config.yaml`. |
 | `src/fabulexa_forge/config/models.py` | **Every config type: fields, types, required / optional, cross-field rules.** Its field types and validators are authoritative; its docstring prose is checked against a running recipe (Code Is Truth). | Locate the class with cclsp `find_workspace_symbols` / `find_definition` (`TableDecl`, `SourceDecl`, `ColumnDecl`, `FkClause`, `DerivedSpec`, `LookupClause`, `ExcludeDecl`, `SourceConfig`, `SourceTableDecl`, `SourceEventSourceDecl`, `BaseConfig`, `RenameEntry`, `StreamConfig`, `KindStream`, `MembershipStream`, `MembershipRef`), then read that class's body from the returned line with an offset and a limit: field types, attribute docstrings (field meaning) and `@model_validator` docstrings (the rules). `get_hover` returns only the class docstring. A first-call timeout means the index is warming: retry. **Never read the whole file to find one field.** |
 | `uv run fabulexa-forge init <emit_dir> [<out>] [--mode dimensional\|source\|streaming]` | A commented **candidate config** read from the sidecar. A starting point to edit, never a finished config: its names are type and engine nouns, its keys are bare `id`, its engine-kind tables are commented out (`--mode source` proposes them active), and its foreign keys through a collection are commented-out candidates (`bound_<type>_id`) with no `where` on the role they bind. Dimensional `init` proposes a fact type's constant fixed references to other types active (an `fk` into the dim, a `correlation` to a fact), so the unedited facts join their dims; any-kind, tracked, engine-kind and membership edges stay commented candidates. It also proposes what § Decision rules rejects: a Type-2 dim for any type with a tracked column (a capacity counter at hundreds of versions per record included; so is a column whose census series is 1.0x, written once at creation and `temporal_class: constant`, which starts no version: make that dim Type-1), and one journey fact per type that runs a lifecycle, `fact_<type>_journey` (`grain: journey` over all the type's lifecycles in registry order, keyed `[<type>_id, lifecycle, run, entered_sim_time]`). Judge each against the census. | Run it against the real emit, then rename, re-key, split and wire FKs from your mapping table (§ Workflow step 2). `mode: base` has no `init`: a bare `mode: base` is already complete. |
 | `uv run fabulexa-forge export` / `uv run fabulexa-forge stream` | The **mechanical** gate: the YAML load plus the full reshape against an emit. It judges grammar, never meaning. | Run until exit 0, then profile (§ Workflow step 5). There is no config-only `validate` verb for export configs. |
@@ -330,18 +330,19 @@ keys (§ Per mode, Dimensional).
    dimensional table's per-table `source:` is a `SourceDecl` (its grain binding); the
    top-level `source:` section of a `mode: source` config is a `SourceConfig`.
 
-4. **Run-iterate until exit 0.** Against the real emit, or first against the recipe
-   fixture. Build the fixture once per session, into a fresh directory (the build
+4. **Run-iterate until exit 0.** Against the real emit, or first against a recipe
+   fixture: `bed`, or `pathway` when the recipe's `expect.yaml` says `world: pathway`.
+   Build it once per session, into a fresh directory (the build
    fails on one that already holds a fixture; `PYTHONPATH=tests` resolves the
    fixture's test-support imports). It prints the path to use as `<fixture>`:
 
    ```bash
    FIXTURE="$(mktemp -d)/recipe-emit"
-   PYTHONPATH=tests uv run python - "$FIXTURE" <<'EOF'
+   PYTHONPATH=tests uv run python - "$FIXTURE" bed <<'EOF'   # or: pathway
    import sys
    from pathlib import Path
-   from tests.recipes._recipe_fixture import build_recipe_emit
-   build_recipe_emit(Path(sys.argv[1]))
+   from tests.recipes._harness import WORLD_BUILDERS
+   WORLD_BUILDERS[sys.argv[2]](Path(sys.argv[1]))
    print("fixture:", sys.argv[1])
    EOF
    ```
@@ -493,7 +494,9 @@ by the shape of a name.
   against the declared domain (`enum_domains`) where there is one: a declared value
   with no live rows still names a table that will be empty (§ empty kinds below).
   Two populations the scenario declared as two types need no `where`: they already
-  have two tables.
+  have two tables. A split by where a record is in a lifecycle is a `state`, never a
+  `where`: `examples/recipes/dim-type1-state-split/config.yaml` (source and streaming:
+  § Per mode).
 
   ```yaml
   mode: dimensional
@@ -563,7 +566,8 @@ by the shape of a name.
   history's values (step 1's comparison script) before a header or an overlay names
   a state as where something happens. A type whose only tracked
   values are its lifecycle is a fact even when its `role` says `dimension`; a thin
-  Type-1 dim for its constant attributes is optional. The published journey is nhs's
+  Type-1 dim for its constant attributes is optional. The pattern is
+  `examples/recipes/fact-from-journey/config.yaml`; the published journey is nhs's
   `fact_pathway_state` (`docs/examples/nhs/dimensional.yaml`):
 
   ```yaml
@@ -635,7 +639,8 @@ by the shape of a name.
   names, under the dim's election; `via: reference` with a `path` through the same
   property gives every row the record's final target instead. It works on
   `history_point` and `history_interval` over a reference property and is refused
-  anywhere else (`FkValueNotReference`). The published one is
+  anywhere else (`FkValueNotReference`). The pattern is
+  `examples/recipes/fact-fk-via-value/config.yaml`; the published one is
   ride-sharing-marketplace's `fact_driver_zone`
   (`docs/examples/ride-sharing-marketplace/dimensional.yaml`):
 
@@ -691,8 +696,9 @@ by the shape of a name.
   list: when several single-pick roles name the same target kind and each owner
   binds at most one of them (a view's viewed product, a cart add's carted
   product), one fk narrowed to the list is one column that fans nothing out.
-  Check the fan-out first: count each owner's bindings over the listed roles
-  (`group by record_id having count(*) > 1` must return nothing). A role that
+  Check the fan-out first: count each owner's distinct members over the listed roles
+  (`group by record_id having count(distinct member__<f>__id) > 1` must return
+  nothing; one member bound twice does not repeat the row). A role that
   binds several members per owner (a comparison's two products) is the grain
   of its own membership fact, never an fk:
 
@@ -824,8 +830,8 @@ every count from step 1's reports run on the recipe fixture (which has no
 only), `source` (`grain`: `records`, `history_point`, `history_interval`,
 `membership` or `journey`, with `kind`; `property` on `history_point`,
 `history_interval` and `membership`; `lifecycles` on `journey`), `key` and `columns`.
-`where` is the row predicate on every grain: records columns on `records`, element
-columns on `membership`, exactly the key `value` (`where: {value: …}`) on
+`where` is the row predicate on every grain: records columns on `records`, element and
+member columns and the owner's constant columns on `membership`, exactly the key `value` (`where: {value: …}`) on
 `history_point` and `history_interval` — on `history_interval` it keeps the intervals
 holding that value, each spanning to the series' next change — and `lifecycle`,
 `state` and `run` on `journey` (narrowed after the intervals form). A lifecycle state
@@ -833,7 +839,7 @@ is never a `where` key (`prop__state__<L>` is refused with `StateColumnAsWhereKe
 select by state with `state: {<L>: [<states>]}` (or `{not_in: [...]}`; `null` admits
 a record that never started L) on the `records` grain, which holds the records
 selected at the horizon; a fk into a state-selected dim is NULL for an unselected
-target. `state` keys and values are checked against the lifecycle registry, and
+target (`examples/recipes/dim-type1-state-split/config.yaml`). `state` keys and values are checked against the lifecycle registry, and
 `state` on any other grain is refused. `filter` and `value`
 are retired and refused with the new spelling. `exclude: {kinds: [...], tables: [...]}` is a
 guard that fails the export if any table reads a named kind or table. **It does not
@@ -964,7 +970,8 @@ or `junction` tables (`membership: {kind, property}`); `source.events` is the on
 - A state table splits one kind by lifecycle state with `state: {<L>: [...]}`
   (records selected at the horizon); the matching `events.sources` entry with the
   same `state` logs a `create` when a record enters the selection and a `destroy`
-  when it leaves, so each split table has its own log. `state` is refused on a
+  when it leaves, so each split table has its own log
+  (`examples/recipes/source/source-state-split/config.yaml`). `state` is refused on a
   junction (select with `where` over its element fields).
 - `columns` and `ignore` say two different things, and a table takes at most one.
   `columns: [...]` is the whole projection, in the records table's column order
@@ -990,8 +997,8 @@ or `junction` tables (`membership: {kind, property}`); `source.events` is the on
   on every row: leave `ref_kind__<p>` out of `columns` (or `ignore` it) and name the
   id after its one target (`patient_id`). A junction's member pair is the same:
   drop `member__<f>__kind` when its targets are one kind.
-- A junction over a `roles__bound` collection cannot be split by role: a source
-  `where` keys owner columns only, never an `elem__` field. Ship one junction
+- A junction over a `roles__bound` collection splits by role with
+  `where: {elem__role_name: <role>}`, one table per role. Or ship one junction
   with the role as a column (`elem__role_name` renamed `role_name`) and, when the
   roles bind different kinds, the member's kind as the column saying which table
   its id joins.
@@ -1087,10 +1094,11 @@ records as `c` / `u` / `d` after-images (`properties` is the payload, `only` /
 `ignore` the change scope, `where` the record selection on constant columns); a
 `MembershipStream` streams one collection's intervals as `join` / `leave`
 (`membership: {kind, property}`, `fields` the element fields, `where` on the owner's
-constant columns). A `KindStream` also takes `state: {<L>: [...]}`, the lifecycle
+constant columns and the interval's own `elem__<f>` / `member__<f>__kind` /
+`member__<f>__id`). A `KindStream` also takes `state: {<L>: [...]}`, the lifecycle
 selector: the topic emits a `c` when a record enters the selection and a `d` when it
 leaves, so the topic materialized to T equals the source state table with the same
-`state` at T. One stream per discriminator value is one `where` per stream, one
+`state` at T (`examples/recipes/streaming/stream-state-split/config.yaml`). One stream per discriminator value is one `where` per stream, one
 stream per state split one `state` per stream; a `MembershipStream` takes no
 `state`. Engine kinds stay active in streaming
 `init`; their names leave the wire through `kind_labels` / `kind_label`
@@ -1325,8 +1333,11 @@ While authoring, flag (a `note` finding, or fix in passing):
 ## When authoring a recipe (not just a one-off config)
 
 - **One capability per recipe**: a minimal diff against the nearest existing recipe.
-- It runs against the recipe fixture (`tests/recipes/_recipe_fixture.py`), so every
-  `expect.yaml` assertion is hand-traceable to that fixture (no invented counts).
+- It runs against the bed world (`tests/recipes/_recipe_fixture.py`) unless its
+  `expect.yaml` says `world: pathway` (`tests/recipes/_pathway_fixture.py`): choose that
+  one when the lesson needs a lifecycle or a reference that moves. Every `expect.yaml`
+  assertion is hand-traceable to its world (no invented counts). Corrupt recipes run on
+  the bed world and take no `world:`.
 - The folder holds `{config.yaml, expect.yaml}` (plus a file supplement's CSV);
   dimensional recipes sit flat under `examples/recipes/<name>/`, the others under
   `examples/recipes/{source,base,streaming}/<name>/`.

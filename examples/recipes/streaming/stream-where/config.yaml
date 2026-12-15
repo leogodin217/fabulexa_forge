@@ -12,12 +12,12 @@
 # predicated property need not appear in `properties` and never joins the
 # after-image.
 #
-# The constant-class gate (the teaching point): a `where` key must name a
-# CONSTANT-class property — one whose value is fixed for the record's whole
+# The constant-class gate (the teaching point): a property named in `where`
+# must be CONSTANT-class — one whose value is fixed for the record's whole
 # life, so "does this record satisfy the predicate?" has a single answer. A
 # history-tracked property has a different value at different instants, so it
-# cannot gate the record; naming one is a load-time error (Principle #7 — no
-# invented values, no silently-picked as-of instant):
+# cannot gate the record. The export refuses it when it checks the config
+# against the emit, before it writes any output:
 #
 #   where: {prop__status: pending}
 #     -> ERROR: stream 'patient': where key 'prop__status' is not
