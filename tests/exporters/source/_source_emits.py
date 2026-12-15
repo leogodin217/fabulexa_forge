@@ -1721,7 +1721,7 @@ def build_value_election_source_emit(tmp_path: Path) -> Path:
     per election kind — `error_rate` 12.3456 (`decimal`),
     `requested_offset_ns` (`instant`), `opened_at` '2024-02-01'
     (`date_parse`), `context` `{"discount_pct": 0.125, "note": "vip"}`
-    (`json_precision`) — alongside the structural `created_sim_time` the
+    (`json_keys`) — alongside the structural `created_sim_time` the
     `instant` election's identical-value comparison needs.
 
     Args:
@@ -1808,7 +1808,7 @@ def build_value_election_events_emit(tmp_path: Path) -> Path:
         second raw change rounding to the SAME decimal(6,3) text as the
         prior value, "45.679" — the invariance fixture: an "equal-looking"
         `u` pair over a genuine raw change).
-    - payload (VARCHAR JSON, `json_precision`): w001 created@100ms
+    - payload (VARCHAR JSON, `json_keys`): w001 created@100ms
         `{"pct": 0.125, "note": "x"}`, updated@150ms
         `{"pct": 0.25, "note": "y"}`.
     - opened_at (VARCHAR, `date_parse` "%Y-%m-%d"): w001 created@100ms

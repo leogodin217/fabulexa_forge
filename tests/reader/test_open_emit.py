@@ -213,25 +213,30 @@ def test_emit_exposes_emit_dir_and_sidecar(tmp_path: Path) -> None:
 
 # ---------------------------------------------------------------------------
 # register_render_functions is called at open — the connection can evaluate
-# a forge_json_precision call
+# a forge_json_keys call
 # ---------------------------------------------------------------------------
 
 
-def test_open_emit_connection_evaluates_forge_json_precision(tmp_path: Path) -> None:
+def test_open_emit_connection_evaluates_forge_json_keys(tmp_path: Path) -> None:
     """open_emit registers the shared rendering scalar on the connection it
-    creates: a `forge_json_precision` call evaluates directly on it."""
+    creates: a `forge_json_keys` call evaluates directly on it."""
     write_minimal_emit(tmp_path)
     with open_emit(tmp_path) as emit:
         rows = emit.query(
-            "SELECT forge_json_precision(?, ?, ?, ?)",
-            ('{"amount": 1.005}', '{"amount": 2}', "amount", "orders"),
+            "SELECT forge_json_keys(?, ?, ?, ?)",
+            (
+                '{"amount": 1.005}',
+                '{"keep": null, "round": {"amount": 2}}',
+                "amount",
+                "orders",
+            ),
         )
     assert rows == [('{"amount": 1.01}',)]
 
 
 def test_open_emit_normal_reads_unaffected_by_registration(tmp_path: Path) -> None:
     """Registration is additive session setup: an ordinary query against the
-    sidecar's own tables (unrelated to json_precision) still works
+    sidecar's own tables (unrelated to json_keys) still works
     unaffected — conformance and corrupter reads never call the scalar."""
     write_minimal_emit(tmp_path)
     with open_emit(tmp_path) as emit:

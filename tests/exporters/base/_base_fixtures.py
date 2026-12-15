@@ -284,7 +284,7 @@ def build_base_value_election_emit(tmp_path: Path) -> Path:
     records kind, one row, carrying one payload column per new election kind
     (`decimal`: `prop__error_rate` DOUBLE; `instant`: `prop__requested_offset_ns`
     BIGINT, seeded to the same raw ns value as `created_sim_time`;
-    `json_precision`: `prop__context` VARCHAR JSON) alongside an unelected
+    `json_keys`: `prop__context` VARCHAR JSON) alongside an unelected
     VARCHAR payload (`prop__opened_at`) whose cast-back-verbatim rendering a
     render test asserts stays unaffected by a sibling column's election.
 

@@ -12,7 +12,7 @@ the stream's declared properties), and every stream's rows merge under a
 canonical key whose source-identity component is the declared stream name.
 Also resolves the message-key election (`exporters.election`) and renders the
 elected key and after-image identity through it (design doc § Message-key
-election). A declared stream's `render` map (`decimal` / `json_precision` /
+election). A declared stream's `render` map (`decimal` / `json_keys` /
 payload `instant`) applies at the codec seam — the select list
 `_render_select_list` composes at the stream query's outermost SELECT, ahead
 of the after-image assembly, through the same `fabulexa_forge._sql` /
@@ -42,14 +42,14 @@ from fabulexa_forge._sql import (
     INSTANT_DENOTED_TYPE,
     pinned_temporal_text_sql,
     render_decimal_expr,
-    render_json_precision_expr,
+    render_json_keys_expr,
     sql_literal,
 )
 from fabulexa_forge.anchor import anchor_temporal_expr, render_ts
 from fabulexa_forge.config.models import (
     DecimalElection,
     InstantElection,
-    JsonPrecisionElection,
+    JsonKeysElection,
     KindStream,
     MembershipStream,
 )
@@ -91,7 +91,7 @@ from fabulexa_forge.errors import (
     DecimalSourceIsDouble,
     ExportError,
     InstantSourceIsBigint,
-    JsonPrecisionSourceIsVarchar,
+    JsonKeysSourceIsVarchar,
     RenderKeyResolves,
     StreamChangeScopeUnresolvable,
     StreamIdentityMissingElected,
@@ -299,7 +299,7 @@ def _check_stream_change_scope(
 
 #: Per streaming election kind: the required declared source type and the
 #: error class its gate raises — streaming's own addressing of the decimal /
-#: instant / json_precision source-type gates (design doc § Streaming attach).
+#: instant / json_keys source-type gates (design doc § Streaming attach).
 _STREAM_RENDER_SOURCE_GATES: dict[type, tuple[str, type[ExportError], str]] = {
     DecimalElection: (
         "DOUBLE",
@@ -311,10 +311,10 @@ _STREAM_RENDER_SOURCE_GATES: dict[type, tuple[str, type[ExportError], str]] = {
         InstantSourceIsBigint,
         "instant rendering requires a BIGINT sim-time source",
     ),
-    JsonPrecisionElection: (
+    JsonKeysElection: (
         "VARCHAR",
-        JsonPrecisionSourceIsVarchar,
-        "json_precision requires a VARCHAR JSON payload source",
+        JsonKeysSourceIsVarchar,
+        "json_keys requires a VARCHAR JSON column",
     ),
 }
 
@@ -338,7 +338,7 @@ def _verify_stream_render_source_type(
 
     Raises:
         DecimalSourceIsDouble, InstantSourceIsBigint,
-            JsonPrecisionSourceIsVarchar: `column_name`'s declared type
+            JsonKeysSourceIsVarchar: `column_name`'s declared type
             fails the election's source-type gate.
     """
     expected_type, error_cls, reason = _STREAM_RENDER_SOURCE_GATES[type(election)]
@@ -385,7 +385,7 @@ def _validate_kind_stream_render(
     Raises:
         RenderKeyResolves: A render key is not a member of `stream.properties`.
         DecimalSourceIsDouble, InstantSourceIsBigint,
-            JsonPrecisionSourceIsVarchar: The election's source-type gate
+            JsonKeysSourceIsVarchar: The election's source-type gate
             fails.
     """
     if not stream.render:
@@ -415,7 +415,7 @@ def _validate_membership_stream_render(
             or names a reference field (outside the typed-election domain —
             reference identity is key election's surface).
         DecimalSourceIsDouble, InstantSourceIsBigint,
-            JsonPrecisionSourceIsVarchar: The election's source-type gate
+            JsonKeysSourceIsVarchar: The election's source-type gate
             fails.
     """
     if not stream.render:
@@ -604,7 +604,7 @@ def _validate_kind_stream(
         RenderKeyResolves: A `render` key is not a member of
             `stream.properties`.
         DecimalSourceIsDouble, InstantSourceIsBigint,
-            JsonPrecisionSourceIsVarchar: A `render`
+            JsonKeysSourceIsVarchar: A `render`
             entry's source-type gate fails.
         TemporalClassUnavailableError: Propagated from the slice_only check.
     """
@@ -672,7 +672,7 @@ def _validate_membership_stream(
         RenderKeyResolves: A `render` key is not a member of `stream.fields`,
             or names a reference field.
         DecimalSourceIsDouble, InstantSourceIsBigint,
-            JsonPrecisionSourceIsVarchar: A `render`
+            JsonKeysSourceIsVarchar: A `render`
             entry's source-type gate fails.
     """
     kind = stream.membership.kind
@@ -1766,7 +1766,7 @@ def _render_select_list(
     § Streaming attach): the select list of the stream query's outermost
     SELECT, which assembles after-images upstream of `_build_after_image` /
     `_build_membership_after_image`. An elected column's codec-VARCHAR value
-    renders through the shared decimal/instant/json_precision authorities in
+    renders through the shared decimal/instant/json_keys authorities in
     place — an `instant` entry through the shared temporal renderer, pinned
     to the writers' temporal text form (the same text the event log's
     `changes` entries carry); a text a `decimal` or `instant` entry's source
@@ -1822,8 +1822,12 @@ def _render_select_list(
             )
             select_parts.append(f'{text_expr} AS "{name}"')
         else:
-            json_expr = render_json_precision_expr(
-                qualified, election.json_precision, name, stream_name
+            json_expr = render_json_keys_expr(
+                qualified,
+                election.json_keys.keep,
+                election.json_keys.round or {},
+                name,
+                stream_name,
             )
             select_parts.append(f'{json_expr} AS "{name}"')
     return ", ".join(select_parts)

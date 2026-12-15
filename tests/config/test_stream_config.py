@@ -16,7 +16,8 @@ from fabulexa_forge.config.models import (
     DebeziumSourceIdentity,
     DecimalElection,
     InstantElection,
-    JsonPrecisionElection,
+    JsonKeys,
+    JsonKeysElection,
     KafkaConfig,
     KindStream,
     MembershipStream,
@@ -289,12 +290,12 @@ def test_kind_stream_render_decimal_parses() -> None:
     assert ks.render == {"status": DecimalElection(decimal=(6, 3))}
 
 
-def test_kind_stream_render_json_precision_parses() -> None:
-    """A `json_precision` election, keyed by a bare property name, parses."""
+def test_kind_stream_render_json_keys_parses() -> None:
+    """A `json_keys` election, keyed by a bare property name, parses."""
     ks = KindStream.model_validate(
-        _make_kind_stream(render={"status": {"json_precision": {"x": 2}}})
+        _make_kind_stream(render={"status": {"json_keys": {"round": {"x": 2}}}})
     )
-    assert ks.render == {"status": JsonPrecisionElection(json_precision={"x": 2})}
+    assert ks.render == {"status": JsonKeysElection(json_keys=JsonKeys(round={"x": 2}))}
 
 
 def test_kind_stream_render_instant_parses() -> None:
@@ -403,12 +404,14 @@ def test_membership_stream_render_decimal_parses() -> None:
     assert ms.render == {"priority": DecimalElection(decimal=(6, 3))}
 
 
-def test_membership_stream_render_json_precision_parses() -> None:
-    """A `json_precision` election, keyed by a bare field name, parses."""
+def test_membership_stream_render_json_keys_parses() -> None:
+    """A `json_keys` election, keyed by a bare field name, parses."""
     ms = MembershipStream.model_validate(
-        _make_membership_stream(render={"priority": {"json_precision": {"x": 2}}})
+        _make_membership_stream(render={"priority": {"json_keys": {"round": {"x": 2}}}})
     )
-    assert ms.render == {"priority": JsonPrecisionElection(json_precision={"x": 2})}
+    assert ms.render == {
+        "priority": JsonKeysElection(json_keys=JsonKeys(round={"x": 2}))
+    }
 
 
 def test_membership_stream_render_instant_parses() -> None:

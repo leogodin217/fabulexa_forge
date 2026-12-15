@@ -34,7 +34,7 @@ authority, also the junction render's call site), `exporters.query_spec`
 `KindValueEntry`, `TableKeys`, TYPE_CHECKING only), config.models
 (`KeySurface`, `TemporalRender`, `RenderElection`, TYPE_CHECKING only, except
 the four typed-election classes — `DateParseElection` / `InstantElection` /
-`DecimalElection` / `JsonPrecisionElection` — imported at runtime for the
+`DecimalElection` / `JsonKeysElection` — imported at runtime for the
 election-form dispatch), and stdlib. Never imports `exporters.dimensional.*`
 or `exporters.streaming.*`.
 """
@@ -71,7 +71,7 @@ from fabulexa_forge._sql import (
     pinned_temporal_text_sql,
     render_date_parse_expr,
     render_decimal_expr,
-    render_json_precision_expr,
+    render_json_keys_expr,
     sql_literal,
 )
 from fabulexa_forge.anchor import render_anchor_temporal_expr
@@ -79,7 +79,7 @@ from fabulexa_forge.config.models import (
     DateParseElection,
     DecimalElection,
     InstantElection,
-    JsonPrecisionElection,
+    JsonKeysElection,
 )
 from fabulexa_forge.derivations.membership_events import (
     JOIN_INDEX_COLUMN,
@@ -139,12 +139,12 @@ DEACTIVATION_CHANGES_KEYS: tuple[str, str] = ("active", "deactivated_at")
 _ELECTION_SOURCE_TYPE: "dict[type, str]" = {
     DecimalElection: "DOUBLE",
     InstantElection: "BIGINT",
-    JsonPrecisionElection: "VARCHAR",
+    JsonKeysElection: "VARCHAR",
     DateParseElection: "VARCHAR",
 }
 """Every typed election's fixed required source type — mode-definitional:
 the table-render source-type gates (`DecimalSourceIsDouble` /
-`InstantSourceIsBigint` / `JsonPrecisionSourceIsVarchar` /
+`InstantSourceIsBigint` / `JsonKeysSourceIsVarchar` /
 `DateParseSourceColumn`) already enforce it at plan time on every declared
 table carrying the election, so the log site derives the CAST-back type
 from the election's own class rather than re-reading the sidecar."""
@@ -612,7 +612,7 @@ def _narrow_fold_by_spine_sql(
 # reach): read the fold's codec VARCHAR after-image back as its declared
 # source type and apply the same rendering authorities every table render
 # composes, producing pinned in-JSON temporal text for the four elected
-# types (writers.md § Temporal text forms) or the decimal / json_precision
+# types (writers.md § Temporal text forms) or the decimal / json_keys
 # text form directly.
 # ---------------------------------------------------------------------------
 
@@ -681,9 +681,13 @@ def _render_elected_changes_value_sql(
         return election_or_text(
             codec_expr, source_type, f"CAST({decimal_expr} AS VARCHAR)"
         )
-    if isinstance(election, JsonPrecisionElection):
-        return render_json_precision_expr(
-            typed_expr, election.json_precision, column_label, table_label
+    if isinstance(election, JsonKeysElection):
+        return render_json_keys_expr(
+            typed_expr,
+            election.json_keys.keep,
+            election.json_keys.round or {},
+            column_label,
+            table_label,
         )
     if isinstance(election, InstantElection):
         native_expr = _strip_output_alias(

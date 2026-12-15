@@ -17,10 +17,10 @@ reference's `ref_kind__<p>`;
 (6) `render` — the unified per-table rendering-election map, keyed on the
 same pre-default column identities `rename` shares: the bare shorthand form
 elects a lifecycle instant, the typed forms (`date_parse` / `instant` /
-`decimal` / `json_precision`) elect a payload column
+`decimal` / `json_keys`) elect a payload column
 (`TemporalRenderRequiresAnchor`, `RenderKeyResolves`, `DateParseSourceColumn`,
 `DecimalSourceIsDouble`, `InstantSourceIsBigint`,
-`JsonPrecisionSourceIsVarchar`); (7) the collision and reserved-name checks.
+`JsonKeysSourceIsVarchar`); (7) the collision and reserved-name checks.
 See `docs/architecture/base.md` for the semantics this module implements (no
 horizon here — render.py's concern) and
 `docs/architecture/key-election.md` § Rendering: base for
@@ -38,7 +38,7 @@ mode-neutral query_spec and election modules (`TableKeys`, `build_carried_proven
 slice_only modules,
 config.models (the `RenderElection` typed-election classes —
 `DateParseElection` / `InstantElection` / `DecimalElection` /
-`JsonPrecisionElection` — imported at runtime for the render-map form
+`JsonKeysElection` — imported at runtime for the render-map form
 dispatch; TYPE_CHECKING only otherwise, except `KeySurface`),
 fabulexa_forge.anchor (TYPE_CHECKING only), and stdlib. Never imports
 exporters.dimensional.*, exporters.source.*, or exporters.streaming.*.
@@ -69,7 +69,7 @@ from fabulexa_forge.config.models import (
     DateParseElection,
     DecimalElection,
     InstantElection,
-    JsonPrecisionElection,
+    JsonKeysElection,
 )
 from fabulexa_forge.derivations.properties import has_presentation_id
 from fabulexa_forge.derivations.reference_resolution import column_target_kinds
@@ -83,7 +83,7 @@ from fabulexa_forge.errors import (
     DecimalSourceIsDouble,
     ExportError,
     InstantSourceIsBigint,
-    JsonPrecisionSourceIsVarchar,
+    JsonKeysSourceIsVarchar,
     RenderKeyResolves,
     TemporalRenderRequiresAnchor,
 )
@@ -204,7 +204,7 @@ class BaseTableSpec:
     against the records category's instant-carrying structural columns, a
     typed election against `prop__<p>` payload columns), and against the
     election's own source-type gate (`DecimalSourceIsDouble` /
-    `InstantSourceIsBigint` / `JsonPrecisionSourceIsVarchar` /
+    `InstantSourceIsBigint` / `JsonKeysSourceIsVarchar` /
     `DateParseSourceColumn`). An explicitly-elected lifecycle rendering
     (shorthand or `instant`) additionally requires a resolved anchor
     (`TemporalRenderRequiresAnchor`). Empty when no `render` entry matches
@@ -791,10 +791,10 @@ _TYPED_ELECTION_SOURCE_GATES: dict[str, tuple[str, type[ExportError], str]] = {
         InstantSourceIsBigint,
         "instant rendering requires a BIGINT sim-time source",
     ),
-    "json_precision": (
+    "json_keys": (
         "VARCHAR",
-        JsonPrecisionSourceIsVarchar,
-        "json_precision requires a VARCHAR JSON payload source",
+        JsonKeysSourceIsVarchar,
+        "json_keys requires a VARCHAR JSON column",
     ),
 }
 
@@ -803,21 +803,21 @@ def _verify_typed_election_source_type(
     key: str, form: str, col_types: dict[str, str], table_name: str
 ) -> None:
     """Enforce one typed election's source-type gate (`DecimalSourceIsDouble`
-    / `InstantSourceIsBigint` / `JsonPrecisionSourceIsVarchar`) — the one
+    / `InstantSourceIsBigint` / `JsonKeysSourceIsVarchar`) — the one
     shape every non-`date_parse` typed election's gate shares, per
     `_TYPED_ELECTION_SOURCE_GATES`.
 
     Args:
         key: The `render` key, already confirmed a payload column.
         form: The election's form name (`decimal` / `instant` /
-            `json_precision`), keying `_TYPED_ELECTION_SOURCE_GATES`.
+            `json_keys`), keying `_TYPED_ELECTION_SOURCE_GATES`.
         col_types: Every declared column of the kind's `records__<kind>`
             table, name -> declared DuckDB type.
         table_name: The kind's `records__<kind>` table, for the error.
 
     Raises:
         DecimalSourceIsDouble, InstantSourceIsBigint,
-            JsonPrecisionSourceIsVarchar: `key`'s declared type does not
+            JsonKeysSourceIsVarchar: `key`'s declared type does not
             match `form`'s required source type.
     """
     expected_type, error_cls, reason = _TYPED_ELECTION_SOURCE_GATES[form]
@@ -847,7 +847,7 @@ def _verify_render_election(
     Raises:
         RenderKeyResolves: `key` is outside `value`'s form domain.
         DecimalSourceIsDouble, InstantSourceIsBigint,
-            JsonPrecisionSourceIsVarchar, DateParseSourceColumn: `key`'s
+            JsonKeysSourceIsVarchar, DateParseSourceColumn: `key`'s
             declared type fails the election's source-type gate.
     """
     if isinstance(value, str):
@@ -858,8 +858,8 @@ def _verify_render_election(
         _verify_typed_election_source_type(key, "decimal", col_types, table_name)
     elif isinstance(value, InstantElection):
         _verify_typed_election_source_type(key, "instant", col_types, table_name)
-    elif isinstance(value, JsonPrecisionElection):
-        _verify_typed_election_source_type(key, "json_precision", col_types, table_name)
+    elif isinstance(value, JsonKeysElection):
+        _verify_typed_election_source_type(key, "json_keys", col_types, table_name)
     else:
         assert isinstance(value, DateParseElection), (
             f"unrecognized RenderElection form for key {key!r}: {value!r}"
@@ -870,7 +870,7 @@ def _verify_render_election(
 def _render_requires_anchor(value: "RenderElection") -> bool:
     """Whether an elected rendering is a temporal-family election requiring
     a resolved anchor: the bare shorthand or `instant` (both compile through
-    the wallclock renderer); `decimal` / `json_precision` / `date_parse`
+    the wallclock renderer); `decimal` / `json_keys` / `date_parse`
     read no sim_time and carry no anchor requirement.
 
     Args:
@@ -900,7 +900,7 @@ def _resolve_table_render(
     shorthand or `instant`): every explicitly-elected lifecycle rendering
     requires a resolved anchor, since base's anchor is optional and a None
     anchor has no wallclock calendar to interpolate against; `decimal` /
-    `json_precision` / `date_parse` carry no such requirement.
+    `json_keys` / `date_parse` carry no such requirement.
 
     Args:
         render: The `render` map of the `BaseRenderDecl` matching this kind's
@@ -921,7 +921,7 @@ def _resolve_table_render(
         BaseRenameSliceOnly, BaseRenameUnresolved: Propagated from
             `_check_column_domain`.
         RenderKeyResolves, DecimalSourceIsDouble, InstantSourceIsBigint,
-            JsonPrecisionSourceIsVarchar, DateParseSourceColumn: Propagated
+            JsonKeysSourceIsVarchar, DateParseSourceColumn: Propagated
             from `_verify_render_election`.
         TemporalRenderRequiresAnchor: A temporal-family election is set and
             no anchor resolved.
@@ -1008,7 +1008,7 @@ def _resolve_specs(
         DateParseSourceColumn: A `date_parse` election's key does not resolve
             to a declared VARCHAR column.
         DecimalSourceIsDouble, InstantSourceIsBigint,
-            JsonPrecisionSourceIsVarchar: A typed election's key does not
+            JsonKeysSourceIsVarchar: A typed election's key does not
             resolve to its required declared source type.
         RenderKeyResolves: A `render` key is outside its value form's key
             domain — the bare shorthand against the records category's
@@ -1374,7 +1374,7 @@ def build_base_plan(
         DateParseSourceColumn: A `date_parse` election's key does not resolve
             to a declared VARCHAR column.
         DecimalSourceIsDouble, InstantSourceIsBigint,
-            JsonPrecisionSourceIsVarchar: A typed election's key does not
+            JsonKeysSourceIsVarchar: A typed election's key does not
             resolve to its required declared source type.
         ExportError: A resolved output name is reserved under incremental export
             (`_export_meta`/`_export_windows`, `last_mutation_sim_time`) —

@@ -36,7 +36,8 @@ from fabulexa_forge.config.models import (
     DecimalElection,
     ExportConfig,
     InstantElection,
-    JsonPrecisionElection,
+    JsonKeys,
+    JsonKeysElection,
     MembershipRef,
     SourceConfig,
     SourceEventsDecl,
@@ -292,14 +293,16 @@ class TestElectedRendering:
         assert changes_of(create)["amount"] == [None, "12.346"]
         assert ["12.346", "45.679"] in _update_changes(rows, "w001", "amount")
 
-    def test_json_precision_create_and_update_carry_elected_text(
+    def test_json_keys_create_and_update_carry_elected_text(
         self, tmp_path: Path
     ) -> None:
         table = SourceTableDecl(
             name="widget_a",
             kind="widget",
             where=_SAFE_TABLE_WHERE,
-            render={"prop__payload": JsonPrecisionElection(json_precision={"pct": 2})},
+            render={
+                "prop__payload": JsonKeysElection(json_keys=JsonKeys(round={"pct": 2}))
+            },
         )
         config = ExportConfig(
             title="Test export",
@@ -517,13 +520,15 @@ class TestGuardsFireAtLogSite:
     ) -> None:
         """w002's payload carries a non-numeric declared leaf
         (`{"pct": "oops"}`) — a value `widget_a` never selects (`safe` tier
-        only) — yet `forge_json_precision`'s guard fires at the log's own
+        only) — yet `forge_json_keys`'s guard fires at the log's own
         render."""
         table = SourceTableDecl(
             name="widget_a",
             kind="widget",
             where=_SAFE_TABLE_WHERE,
-            render={"prop__payload": JsonPrecisionElection(json_precision={"pct": 2})},
+            render={
+                "prop__payload": JsonKeysElection(json_keys=JsonKeys(round={"pct": 2}))
+            },
         )
         events = SourceEventsDecl(
             name="widget_events", sources=(SourceEventSourceDecl(kind="widget"),)

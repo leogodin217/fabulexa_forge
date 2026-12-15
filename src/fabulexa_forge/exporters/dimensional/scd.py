@@ -55,7 +55,7 @@ from fabulexa_forge.derivations.versioned_intervals import (
 from fabulexa_forge.exporters.dimensional.columns import (
     build_date_parse_expr,
     build_decimal_expr,
-    build_json_precision_expr,
+    build_json_keys_expr,
     build_timestamp_expr,
     build_value_map_expr,
     render_date_ref_expr,
@@ -290,10 +290,10 @@ def build_scd2_column_expr_flag(
       declared-type cast, untracked per record, the source-class-blind
       posture the other value renderings have.
     - A pure per-row value rendering (`derived: timestamp` / `date_parse` /
-      `value_map` / `decimal` / `json_precision`) compiles through the same
+      `value_map` / `decimal` / `json_keys`) compiles through the same
       per-column builder every records-grain column uses
       (build_timestamp_expr / build_date_parse_expr / build_value_map_expr /
-      build_decimal_expr / build_json_precision_expr), handed a source
+      build_decimal_expr / build_json_keys_expr), handed a source
       expression per the source class: tracked ->
       `"<version_alias>"."prop__<p>"` read as the sidecar declared type
       (read_history_value; a text the type cannot hold is NULL) — the
@@ -399,8 +399,8 @@ def build_scd2_column_expr_flag(
     if col_decl.derived is not None and col_decl.derived.decimal is not None:
         return build_decimal_expr(col_decl, source_expr, table_label)
 
-    if col_decl.derived is not None and col_decl.derived.json_precision is not None:
-        return build_json_precision_expr(col_decl, source_expr, table_label)
+    if col_decl.derived is not None and col_decl.derived.json_keys is not None:
+        return build_json_keys_expr(col_decl, source_expr, table_label)
 
     # `from`: the tracked cast or the records-relation column.
     return f'{source_expr} AS "{col_decl.name}"'

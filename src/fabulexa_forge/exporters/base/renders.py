@@ -14,7 +14,7 @@ back from the state-at codec VARCHAR to their sidecar-declared type — a tracke
 text the type cannot hold is NULL there — except a
 `prop__<p>` column named in `spec.render`, which is that typed value in its
 elected rendering (§ `_render_elected_column` — `date_parse` / `instant` /
-`decimal` / `json_precision`); `record_id` / `active` pass through verbatim
+`decimal` / `json_keys`); `record_id` / `active` pass through verbatim
 (the state-at derivation's own native columns). `origin` / `origin_number`
 read the origin relation — the distinct `(record_id, origin,
 origin_number)` of the kind's records rows on the branch — LEFT JOINed on
@@ -44,11 +44,11 @@ fabulexa_forge.anchor (`render_anchor_temporal_expr` — every
 lifecycle instant renders through it, in the spec's resolved `render`
 election), fabulexa_forge._sql (`cast_to_declared_type` / `is_varchar_type`;
 `render_date_parse_expr` / `render_decimal_expr` /
-`render_json_precision_expr` — the three typed-
+`render_json_keys_expr` — the three typed-
 election authorities `_render_elected_column` dispatches to, the one
 dispatch every render composes), config.models (the `RenderElection` typed-
 election classes — `DateParseElection` / `InstantElection` /
-`DecimalElection` / `JsonPrecisionElection` — imported at runtime for the
+`DecimalElection` / `JsonKeysElection` — imported at runtime for the
 render-map form dispatch; `RenderElection` TYPE_CHECKING only), the sibling
 base.plan module (`ORIGIN_COLUMNS` / `REF_INDEX_PREFIX` / `_self_identity` at
 runtime; `BaseTableSpec` / `ReferenceKey` TYPE_CHECKING only), and stdlib. Never imports
@@ -72,7 +72,7 @@ from fabulexa_forge._sql import (
     records_render_order_by_sql,
     render_date_parse_expr,
     render_decimal_expr,
-    render_json_precision_expr,
+    render_json_keys_expr,
     sql_literal,
 )
 from fabulexa_forge.anchor import render_anchor_temporal_expr
@@ -80,7 +80,7 @@ from fabulexa_forge.config.models import (
     DateParseElection,
     DecimalElection,
     InstantElection,
-    JsonPrecisionElection,
+    JsonKeysElection,
 )
 from fabulexa_forge.derivations.guard import branch_slice_at
 from fabulexa_forge.derivations.properties import (
@@ -594,11 +594,15 @@ def _render_elected_column(
         precision, scale = value.decimal
         expr = render_decimal_expr(qualified_source, precision, scale, src, table_name)
         return f'{expr} AS "{out}"'
-    assert isinstance(value, JsonPrecisionElection), (
+    assert isinstance(value, JsonKeysElection), (
         f"unrecognized RenderElection form for {src!r}: {value!r}"
     )
-    expr = render_json_precision_expr(
-        qualified_source, value.json_precision, src, table_name
+    expr = render_json_keys_expr(
+        qualified_source,
+        value.json_keys.keep,
+        value.json_keys.round or {},
+        src,
+        table_name,
     )
     return f'{expr} AS "{out}"'
 
@@ -631,7 +635,7 @@ def build_base_render_sql(
     cannot hold the `history` text), except a `prop__<p>` column named in
     `spec.render`, which is that typed value in its elected rendering
     (§ `_render_elected_column` — `date_parse` / `instant` / `decimal` /
-    `json_precision`), and a `prop__<p>` reference column, which
+    `json_keys`), and a `prop__<p>` reference column, which
     renders, per row, the elected surface of the declared target the row
     names, typed by the rendered-type rule (§ `_reference_render` — takes
     priority over a `render` entry, mirroring source's precedent).

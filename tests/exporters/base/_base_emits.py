@@ -345,7 +345,7 @@ def build_base_value_election_emit(tmp_path: Path) -> Path:
     """Build the value-rendering-election fixture: one `widget` kind, one row
     w001, carrying one payload column per value election (`decimal`:
     `prop__error_rate` DOUBLE; `instant`: `prop__requested_offset_ns` BIGINT,
-    the raw ns of `created_sim_time`; `json_precision`: `prop__context`
+    the raw ns of `created_sim_time`; `json_keys`: `prop__context`
     VARCHAR JSON) beside an unelected VARCHAR `prop__opened_at`.
 
     Args:

@@ -54,7 +54,7 @@ via `build_recorded_trail_end_sql` / `RECORDED_TRAIL_COLUMNS` (the
 fabulexa_forge._sql
 (`render_predicate_condition` composes a `where` entry's condition;
 `render_date_parse_expr` / `render_decimal_expr` /
-`render_json_precision_expr` are the three typed-election authorities
+`render_json_keys_expr` are the three typed-election authorities
 `_render_elected_column` dispatches to — the one dispatch every render
 composes), the mode-neutral
 `exporters.selection_spine` (`build_selection_spine_sql` — the promoted
@@ -69,7 +69,7 @@ through) and source.plan modules (the
 constants at runtime; `SourceEdgeSurface` / `SourceStateTablePlan` /
 `SourceJunctionTablePlan` TYPE_CHECKING only), config.models (the
 `RenderElection` typed-election classes — `DateParseElection` /
-`InstantElection` / `DecimalElection` / `JsonPrecisionElection` — imported
+`InstantElection` / `DecimalElection` / `JsonKeysElection` — imported
 at runtime for the render-map form dispatch; TYPE_CHECKING only otherwise),
 and stdlib. Never imports exporters.dimensional.* or exporters.streaming.*.
 """
@@ -94,7 +94,7 @@ from fabulexa_forge._sql import (
     records_render_order_by_sql,
     render_date_parse_expr,
     render_decimal_expr,
-    render_json_precision_expr,
+    render_json_keys_expr,
     render_predicate_condition,
 )
 from fabulexa_forge.anchor import render_anchor_temporal_expr
@@ -102,7 +102,7 @@ from fabulexa_forge.config.models import (
     DateParseElection,
     DecimalElection,
     InstantElection,
-    JsonPrecisionElection,
+    JsonKeysElection,
 )
 from fabulexa_forge.derivations.recorded_trail import (
     RECORDED_TRAIL_COLUMNS,
@@ -272,11 +272,15 @@ def _render_elected_column(
         precision, scale = value.decimal
         expr = render_decimal_expr(qualified_source, precision, scale, src, table_name)
         return f'{expr} AS "{out}"'
-    assert isinstance(value, JsonPrecisionElection), (
+    assert isinstance(value, JsonKeysElection), (
         f"unrecognized RenderElection form for {src!r}: {value!r}"
     )
-    expr = render_json_precision_expr(
-        qualified_source, value.json_precision, src, table_name
+    expr = render_json_keys_expr(
+        qualified_source,
+        value.json_keys.keep,
+        value.json_keys.round or {},
+        src,
+        table_name,
     )
     return f'{expr} AS "{out}"'
 

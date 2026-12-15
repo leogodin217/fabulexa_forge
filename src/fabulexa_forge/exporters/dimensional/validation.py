@@ -70,7 +70,8 @@ from fabulexa_forge.errors import (
     DecimalSourceIsDouble,
     ElectionDimKeyDisagrees,
     ExportError,
-    JsonPrecisionSourceIsVarchar,
+    JsonKeepOnHistoryGrain,
+    JsonKeysSourceIsVarchar,
     MembershipOwnerWhereNotConstant,
     TemporalRenderRequiresAnchor,
 )
@@ -333,7 +334,7 @@ def check_projection_column_exists(
     """Enforce ProjectionColumnExists for a single column declaration.
 
     Checks from, correlation, derived.value_map.from, derived.date_parse.from,
-    derived.decimal.from, derived.json_precision.from, and a `date_ref` parse
+    derived.decimal.from, derived.json_keys.from, and a `date_ref` parse
     shape's `from_` against the grain surface — each derived `from` (and a
     `date_ref` parse shape's `from_`) resolves off the grain's projectable
     surface exactly as `value_map.from` does.
@@ -357,8 +358,8 @@ def check_projection_column_exists(
         src = col_decl.derived.date_parse.from_
     elif col_decl.derived is not None and col_decl.derived.decimal is not None:
         src = col_decl.derived.decimal.from_
-    elif col_decl.derived is not None and col_decl.derived.json_precision is not None:
-        src = col_decl.derived.json_precision.from_
+    elif col_decl.derived is not None and col_decl.derived.json_keys is not None:
+        src = col_decl.derived.json_keys.from_
     elif col_decl.date_ref is not None and col_decl.date_ref.from_ is not None:
         src = col_decl.date_ref.from_
 
@@ -543,7 +544,7 @@ def _resolve_grain_source_type(
     'history', whose sidecar `value` column carries the type). A structural,
     virtual, or grain-constant source with no matching sidecar column
     returns None — no declared type behind it. Shared by the three typed
-    derived-source gates (`date_parse`, `decimal`, `json_precision`).
+    derived-source gates (`date_parse`, `decimal`, `json_keys`).
 
     Args:
         from_: The source column's name (source spelling).
@@ -640,13 +641,13 @@ def check_decimal_source_column(
         )
 
 
-def check_json_precision_source_column(
+def check_json_keys_source_column(
     col_decl: "ColumnDecl",
     table_decl: "TableDecl",
     source_table_name: str,
     sidecar: "Sidecar",
 ) -> None:
-    """Enforce JsonPrecisionSourceIsVarchar: the source is a declared VARCHAR column.
+    """Enforce JsonKeysSourceIsVarchar: the source is a declared VARCHAR column.
 
     Existence/resolution is ProjectionColumnExists' (`from` resolves off the
     grain's projectable surface exactly as `value_map.from` does); this rule
@@ -654,25 +655,56 @@ def check_json_precision_source_column(
 
     Args:
         col_decl: The column declaration potentially containing a
-            json_precision spec.
+            json_keys spec.
         table_decl: The output table declaration (for error messages).
         source_table_name: The resolved DuckDB source table name.
         sidecar: The open emit's sidecar.
 
     Raises:
-        JsonPrecisionSourceIsVarchar: The resolved source column carries no
+        JsonKeysSourceIsVarchar: The resolved source column carries no
             declared VARCHAR type.
     """
-    if col_decl.derived is None or col_decl.derived.json_precision is None:
+    if col_decl.derived is None or col_decl.derived.json_keys is None:
         return
 
-    jp_from = col_decl.derived.json_precision.from_
-    resolved_type = _resolve_grain_source_type(jp_from, source_table_name, sidecar)
+    source_column = col_decl.derived.json_keys.from_
+    resolved_type = _resolve_grain_source_type(
+        source_column, source_table_name, sidecar
+    )
     if resolved_type is None or resolved_type.upper() != "VARCHAR":
         got = resolved_type if resolved_type is not None else "no declared type"
-        raise JsonPrecisionSourceIsVarchar(
-            f"json_precision column '{col_decl.name}' on '{table_decl.name}':"
-            f" source must be an existing VARCHAR column (got {got})"
+        raise JsonKeysSourceIsVarchar(
+            f"column '{col_decl.name}' on '{table_decl.name}':"
+            f" json_keys requires a VARCHAR JSON column (got {got})"
+        )
+
+
+def check_json_keep_grain(col_decl: "ColumnDecl", table_decl: "TableDecl") -> None:
+    """Enforce JsonKeepOnHistoryGrain: no `json_keys.keep` on a history grain.
+
+    Such a grain has one row per write, so a write to a left-out key would be
+    a row. `round` alone is available there.
+
+    Args:
+        col_decl: The column declaration potentially containing a json_keys
+            spec.
+        table_decl: The output table declaration.
+
+    Raises:
+        JsonKeepOnHistoryGrain: The column sets `keep` and the table's grain
+            is `history_point` or `history_interval`.
+    """
+    if col_decl.derived is None or col_decl.derived.json_keys is None:
+        return
+    grain = table_decl.source.grain
+    if col_decl.derived.json_keys.keep is not None and grain in (
+        "history_point",
+        "history_interval",
+    ):
+        raise JsonKeepOnHistoryGrain(
+            f"column '{col_decl.name}' on '{table_decl.name}': json_keys.keep is"
+            f" not available on a {grain} grain, which has one row per write;"
+            " use an scd: type2 dimension"
         )
 
 
@@ -1130,7 +1162,7 @@ def _labeled_value_reads(col_decl: "ColumnDecl") -> list[tuple[str, str]]:
     The one enumeration behind `_collect_value_read_sources` (the names) and
     the marked-bundle absent-input reading (`_absent_input`, which labels a
     notice's site with the key): `from`, `correlation`, `value_map` /
-    `date_parse` / `decimal` / `json_precision` `from`, `timestamp` `source`,
+    `date_parse` / `decimal` / `json_keys` `from`, `timestamp` `source`,
     elapsed `correlate_on` / `start_source` / `end_source` / `other_where`
     keys, and a `date_ref`'s `source` or `from`.
 
@@ -1161,8 +1193,8 @@ def _labeled_value_reads(col_decl: "ColumnDecl") -> list[tuple[str, str]]:
             reads.append((derived.date_parse.from_, "from"))
         if derived.decimal is not None:
             reads.append((derived.decimal.from_, "from"))
-        if derived.json_precision is not None:
-            reads.append((derived.json_precision.from_, "from"))
+        if derived.json_keys is not None:
+            reads.append((derived.json_keys.from_, "from"))
     if col_decl.date_ref is not None:
         date_ref_source = resolve_date_ref_source(col_decl.date_ref)
         if date_ref_source is not None:
@@ -1177,7 +1209,7 @@ def _collect_value_read_sources(col_decl: "ColumnDecl") -> list[str]:
     Covers from, correlation, resolved value_map.from, derived: timestamp
     source, derived: elapsed correlate_on/start_source/end_source/
     other_where keys, derived: date_parse.from, derived: decimal.from,
-    derived: json_precision.from, and date_ref.source / date_ref.from_
+    derived: json_keys.from, and date_ref.source / date_ref.from_
     (whichever is set) — the exhaustive SliceOnlyColumnRefused value-read
     surface (lookup and fk hops are checked separately). Each derived
     source is a value-read like any other: it joins this surface list, so
@@ -1398,7 +1430,7 @@ def check_scd2_column_mode_supported(
 
     The type2 surface admits from, null, derived: scd_window, date_ref, and
     the pure per-row value renderings derived: timestamp / date_parse /
-    value_map / decimal / json_precision — each a pure function of one row's
+    value_map / decimal / json_keys — each a pure function of one row's
     source value, evaluated per record for constant sources and per version
     for tracked sources. It refuses fk, correlation, derived: ordinal, and
     derived: elapsed — cross-row or grain-surface semantics the type2 build
@@ -1434,7 +1466,7 @@ def check_scd2_column_mode_supported(
             f" {mode} is not supported on an scd: type2 table; type2 columns"
             " support only from, null, derived: scd_window, date_ref, and the"
             " value renderings derived: timestamp, derived: date_parse,"
-            " derived: value_map, derived: decimal, and derived: json_precision"
+            " derived: value_map, derived: decimal, and derived: json_keys"
         )
 
 
@@ -1448,7 +1480,7 @@ def check_scd2_tracked_sibling_refused(
 
     No-op unless `table_decl.scd == "type2"`. For each value read of the
     column that a type-2 table admits (`from`, the `derived` value renderings
-    value_map / timestamp / date_parse / decimal / json_precision, and
+    value_map / timestamp / date_parse / decimal / json_keys, and
     `date_ref`'s source), refuse a `ref_index__<p>` or `ref_kind__<p>` whose
     sibling `prop__<p>` is `history_tracked: true`. Runs in `resolve_table`'s
     per-column loop right after `check_scd2_column_mode_supported` (which
@@ -2144,8 +2176,10 @@ def resolve_table(
             column.
         DecimalSourceIsDouble: A decimal source is not a declared DOUBLE
             column.
-        JsonPrecisionSourceIsVarchar: A json_precision source is not a
+        JsonKeysSourceIsVarchar: A json_keys source is not a
             declared VARCHAR column.
+        JsonKeepOnHistoryGrain: A json_keys column sets keep on a history
+            grain.
         ElectionPresentationUndeclared: An fk column resolves
             presentation_id on a destination kind with no presentation_keys
             claim.
@@ -2273,9 +2307,8 @@ def _validate_declaration(
         check_temporal_render_requires_anchor(col_decl, anchor)
         check_date_parse_source_column(col_decl, table_decl, source_table_name, sidecar)
         check_decimal_source_column(col_decl, table_decl, source_table_name, sidecar)
-        check_json_precision_source_column(
-            col_decl, table_decl, source_table_name, sidecar
-        )
+        check_json_keys_source_column(col_decl, table_decl, source_table_name, sidecar)
+        check_json_keep_grain(col_decl, table_decl)
         check_elapsed_columns_exist(col_decl, table_decl, source_table_name, sidecar)
         check_other_where_values(col_decl, table_decl, source_table_name, sidecar)
         check_slice_only_column_reads(

@@ -2,7 +2,7 @@ sprint: json-key-selection
 parent_branch: json-key-selection-work
 baseline_sha: a159e350a7abe8a410e283d8be2d8f2edfa097ad
 started: 2026-12-15
-current_phase: 1
+current_phase: 2
 tier: standard
 # Before Phase 1: spec § Step 0 (merge main). Phase 4 starts only with S7 sprint B (consumer-readme) merged in; it lands first (control).
 estimate_minutes: 275   # step 0 5, phases 65+55+25+55, cleanup 40, sprint end 30
@@ -22,7 +22,7 @@ gates:
     - "PYTEST_ADDOPTS=--maxfail=3 ~/.claude/handoffs/control2/gate make check"
 phases:
   1:
-    status: pending
+    status: complete
     name: "what the column shows"
     demo: "docs/sprints/json-key-selection/demos/phase_1_columns.py"
     steps:

@@ -30,7 +30,7 @@ has left the naming domain those clauses point into). Unit inheritance
 stops where a rendering election left the source's raw-nanosecond ("ns")
 form for something else -- a temporal/instant rendering turns a raw ns
 integer into a DATE/TIMESTAMPTZ value the unit no longer describes; every
-other declared unit rides its rendering (decimal, json_precision,
+other declared unit rides its rendering (decimal, json_keys,
 cast-back) unchanged, since none of those change *what* the value counts.
 
 **Table resolution.** Author-first: the report's `author_table_description`

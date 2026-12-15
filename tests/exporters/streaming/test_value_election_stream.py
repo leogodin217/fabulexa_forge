@@ -1,5 +1,5 @@
 """Tests for the streaming attach (design doc § Streaming attach): a
-declared stream's own `render:` map (`decimal` / `json_precision` only),
+declared stream's own `render:` map (`decimal` / `json_keys` only),
 validated against the stream's own projection and sidecar column types, and
 applied at the codec seam upstream of after-image assembly.
 
@@ -25,7 +25,8 @@ from fabulexa_forge.anchor import EffectiveAnchor
 from fabulexa_forge.config.models import (
     DecimalElection,
     InstantElection,
-    JsonPrecisionElection,
+    JsonKeys,
+    JsonKeysElection,
     KindStream,
     MembershipStream,
     StreamConfig,
@@ -33,7 +34,7 @@ from fabulexa_forge.config.models import (
 from fabulexa_forge.errors import (
     DecimalSourceIsDouble,
     InstantSourceIsBigint,
-    JsonPrecisionSourceIsVarchar,
+    JsonKeysSourceIsVarchar,
     RenderKeyResolves,
     TemporalRenderRequiresAnchor,
 )
@@ -295,22 +296,22 @@ class TestKindStreamRenderValidation:
         with open_emit(emit_dir) as emit, pytest.raises(DecimalSourceIsDouble):
             iter_stream_events(emit, config, None, notice_sink=discard_notice_sink)
 
-    def test_json_precision_on_non_varchar_property_raises(
-        self, tmp_path: Path
-    ) -> None:
-        """`json_precision` elected on a DOUBLE property raises
-        JsonPrecisionSourceIsVarchar."""
+    def test_json_keys_on_non_varchar_property_raises(self, tmp_path: Path) -> None:
+        """`json_keys` elected on a DOUBLE property raises
+        JsonKeysSourceIsVarchar."""
         emit_dir = _build_kind_render_emit(tmp_path)
         config = _state_changes_config(
             [
                 _kind_stream_render(
                     "widgets",
                     ["volume"],
-                    render={"volume": JsonPrecisionElection(json_precision={"x": 2})},
+                    render={
+                        "volume": JsonKeysElection(json_keys=JsonKeys(round={"x": 2}))
+                    },
                 )
             ]
         )
-        with open_emit(emit_dir) as emit, pytest.raises(JsonPrecisionSourceIsVarchar):
+        with open_emit(emit_dir) as emit, pytest.raises(JsonKeysSourceIsVarchar):
             iter_stream_events(emit, config, None, notice_sink=discard_notice_sink)
 
     def test_instant_on_non_bigint_property_raises(self, tmp_path: Path) -> None:
@@ -387,20 +388,22 @@ class TestMembershipStreamRenderValidation:
         with open_emit(emit_dir) as emit, pytest.raises(DecimalSourceIsDouble):
             iter_stream_events(emit, config, None, notice_sink=discard_notice_sink)
 
-    def test_json_precision_on_non_varchar_field_raises(self, tmp_path: Path) -> None:
-        """`json_precision` elected on a DOUBLE field raises
-        JsonPrecisionSourceIsVarchar."""
+    def test_json_keys_on_non_varchar_field_raises(self, tmp_path: Path) -> None:
+        """`json_keys` elected on a DOUBLE field raises
+        JsonKeysSourceIsVarchar."""
         emit_dir = _build_membership_render_emit(tmp_path)
         config = _membership_events_config(
             [
                 _membership_stream_render(
                     "waiters",
                     ["amount"],
-                    render={"amount": JsonPrecisionElection(json_precision={"x": 2})},
+                    render={
+                        "amount": JsonKeysElection(json_keys=JsonKeys(round={"x": 2}))
+                    },
                 )
             ]
         )
-        with open_emit(emit_dir) as emit, pytest.raises(JsonPrecisionSourceIsVarchar):
+        with open_emit(emit_dir) as emit, pytest.raises(JsonKeysSourceIsVarchar):
             iter_stream_events(emit, config, None, notice_sink=discard_notice_sink)
 
     def test_render_key_naming_reference_field_raises(self, tmp_path: Path) -> None:
@@ -456,7 +459,9 @@ class TestKindStreamRenderEvents:
                     ["volume", "context"],
                     render={
                         "volume": DecimalElection(decimal=(6, 3)),
-                        "context": JsonPrecisionElection(json_precision={"pct": 2}),
+                        "context": JsonKeysElection(
+                            json_keys=JsonKeys(round={"pct": 2})
+                        ),
                     },
                 )
             ]
@@ -478,7 +483,7 @@ class TestKindStreamRenderEvents:
 
     def test_create_after_image_carries_elected_text(self, tmp_path: Path) -> None:
         """The 'c' after-image's elected columns carry the rendered text —
-        byte-identical to the table modes' decimal/json_precision render of
+        byte-identical to the table modes' decimal/json_keys render of
         the same source values."""
         events = self._elect(tmp_path)
         c = _events_by_op(events, "w1")["c"]
@@ -549,7 +554,9 @@ class TestMembershipStreamRenderEvents:
                     ["amount", "payload"],
                     render={
                         "amount": DecimalElection(decimal=(6, 3)),
-                        "payload": JsonPrecisionElection(json_precision={"pct": 2}),
+                        "payload": JsonKeysElection(
+                            json_keys=JsonKeys(round={"pct": 2})
+                        ),
                     },
                 )
             ]

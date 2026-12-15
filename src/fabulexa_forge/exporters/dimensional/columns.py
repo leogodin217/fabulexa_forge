@@ -34,7 +34,7 @@ from fabulexa_forge._sql import (
     render_date_parse_expr,
     render_decimal_expr,
     render_expression_predicate,
-    render_json_precision_expr,
+    render_json_keys_expr,
     render_predicate_condition,
     render_typed_literal,
     sql_literal,
@@ -657,21 +657,21 @@ def build_decimal_expr(
     return f'{expr} AS "{col_decl.name}"'
 
 
-def build_json_precision_expr(
+def build_json_keys_expr(
     col_decl: "ColumnDecl",
     source_expr: str,
     table_label: str,
 ) -> str:
-    """Build a SQL expression for a `derived: json_precision` column.
+    """Build a SQL expression for a `derived: json_keys` column.
 
-    Delegates to `render_json_precision_expr` — the one JSON-leaf rendering
+    Delegates to `render_json_keys_expr` — the one JSON rendering
     authority every mode shares — and aliases its bare expression. The
-    source-type gate (JsonPrecisionSourceIsVarchar) runs at plan time; this
+    source-type gate (JsonKeysSourceIsVarchar) runs at plan time; this
     builder assumes it already passed. A pure per-row value function of
     source_expr.
 
     Args:
-        col_decl: A ColumnDecl with derived.json_precision set.
+        col_decl: A ColumnDecl with derived.json_keys set.
         source_expr: SQL expression producing the VARCHAR JSON payload.
         table_label: The output table name interpolated into the payload
             guard's error messages.
@@ -679,10 +679,14 @@ def build_json_precision_expr(
     Returns:
         A SQL expression fragment ending in `AS "<col_decl.name>"`.
     """
-    assert col_decl.derived is not None and col_decl.derived.json_precision is not None
-    jp = col_decl.derived.json_precision
-    expr = render_json_precision_expr(
-        source_expr, jp.leaves, col_decl.name, table_label
+    assert col_decl.derived is not None and col_decl.derived.json_keys is not None
+    json_keys = col_decl.derived.json_keys
+    expr = render_json_keys_expr(
+        source_expr,
+        json_keys.keep,
+        json_keys.round or {},
+        col_decl.name,
+        table_label,
     )
     return f'{expr} AS "{col_decl.name}"'
 
@@ -896,12 +900,10 @@ def build_column_expr(
             assert table_decl is not None, "table_decl required for decimal column"
             source_expr = f'"{grain_alias}"."{derived.decimal.from_}"'
             return build_decimal_expr(col_decl, source_expr, table_decl.name), []
-        if derived.json_precision is not None:
-            assert table_decl is not None, (
-                "table_decl required for json_precision column"
-            )
-            source_expr = f'"{grain_alias}"."{derived.json_precision.from_}"'
-            return build_json_precision_expr(col_decl, source_expr, table_decl.name), []
+        if derived.json_keys is not None:
+            assert table_decl is not None, "table_decl required for json_keys column"
+            source_expr = f'"{grain_alias}"."{derived.json_keys.from_}"'
+            return build_json_keys_expr(col_decl, source_expr, table_decl.name), []
         # scd_window columns are assembled by the SCD-2 builder in scd.py;
         # if reached here the caller passed an scd_window column outside that path
         raise AssertionError(f"unsupported derived spec on column '{col_decl.name}'")
@@ -928,7 +930,7 @@ def resolve_carried_source_column(col_decl: "ColumnDecl") -> str | None:
 
     Covers every source-bearing spelling: `from` -> from_; `correlation` ->
     correlation; the pure per-row value renderings `derived: decimal` /
-    `json_precision` / `date_parse` / `value_map` -> the mode's own `from_`;
+    `json_keys` / `date_parse` / `value_map` -> the mode's own `from_`;
     `derived: timestamp` -> timestamp.source; `date_ref` -> its instant
     shape's `source` or its parse shape's `from_` (via `resolve_date_ref_source`;
     a bound-shape `date_ref` returns None — it reads no single source column,
@@ -953,8 +955,8 @@ def resolve_carried_source_column(col_decl: "ColumnDecl") -> str | None:
         derived = col_decl.derived
         if derived.decimal is not None:
             return derived.decimal.from_
-        if derived.json_precision is not None:
-            return derived.json_precision.from_
+        if derived.json_keys is not None:
+            return derived.json_keys.from_
         if derived.date_parse is not None:
             return derived.date_parse.from_
         if derived.value_map is not None:
