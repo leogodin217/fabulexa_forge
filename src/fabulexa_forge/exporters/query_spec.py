@@ -27,7 +27,7 @@ if TYPE_CHECKING:
     from fabulexa_forge.config.models import ExportConfig
     from fabulexa_forge.exporters.date_dimension import CalendarSource
     from fabulexa_forge.exporters.supplements import SupplementSource
-    from fabulexa_forge.reader.documentation import EnumOption
+    from fabulexa_forge.reader.documentation import ColumnDoc, EnumOption
     from fabulexa_forge.reader.emit import Emit
 
 
@@ -143,9 +143,10 @@ class TableReport:
     declared `TableKeys`, or None when nothing was declared or the
     declaration was CSV-dropped. `provenance`, `kind_values`,
     `author_descriptions`, `author_table_description`, `event_log`,
-    `supplement`, `calendar`, `references`, and `window_bounds` are forwarded
-    verbatim from the compiled `QuerySpec` that produced this table — no
-    default, so every report-assembly call site states them explicitly.
+    `supplement`, `calendar`, `references`, `window_bounds`, and
+    `computed_docs` are forwarded verbatim from the compiled `QuerySpec` that
+    produced this table — no default, so every report-assembly call site
+    states them explicitly.
     `supplement` is set iff this table is a supplement, None for a mode
     table. `calendar` is set iff this table is the generated `dim_date`.
     `references` maps each output column that points at another output
@@ -153,7 +154,8 @@ class TableReport:
     dim) to that table's name; empty when the table references nothing.
     `window_bounds` maps each bound-shape `date_ref` output column to the
     bound it addresses; every key is also a `references` key mapped to
-    `dim_date`.
+    `dim_date`. `computed_docs` maps each described computed column to
+    forge's description of it; disjoint from `provenance`.
     """
 
     name: str
@@ -169,6 +171,7 @@ class TableReport:
     calendar: "CalendarSource | None"
     references: "Mapping[str, str]"
     window_bounds: "Mapping[str, Literal['valid_from', 'valid_to']]"
+    computed_docs: "Mapping[str, ColumnDoc]"
 
 
 @dataclass(frozen=True)
@@ -223,7 +226,11 @@ class QuerySpec:
     compile beside `references`, in declaration order
     (`_table_window_bounds`); every other mode and the calendar / supplement
     compilers leave it empty. Forwarded to `TableReport` by both
-    report-assembly sites.
+    report-assembly sites. `computed_docs` maps an output column the plan
+    computes, which no source column documents, to forge's description of
+    it; disjoint from `provenance`. Stamped at dimensional plan compile
+    (`_table_computed_docs`), empty for every other mode, and forwarded to
+    `TableReport` the same way.
     """
 
     table_name: str
@@ -244,6 +251,7 @@ class QuerySpec:
     window_bounds: "Mapping[str, Literal['valid_from', 'valid_to']]" = field(
         default_factory=dict
     )
+    computed_docs: "Mapping[str, ColumnDoc]" = field(default_factory=dict)
 
     @property
     def sql(self) -> str:
@@ -386,6 +394,7 @@ def write_query_specs(
                     calendar=spec.calendar,
                     references=spec.references,
                     window_bounds=spec.window_bounds,
+                    computed_docs=spec.computed_docs,
                 )
                 for spec in specs
             )
@@ -411,6 +420,7 @@ def write_query_specs(
                 calendar=spec.calendar,
                 references=spec.references,
                 window_bounds=spec.window_bounds,
+                computed_docs=spec.computed_docs,
             )
         )
     return ExportReport(tables=tuple(tables))

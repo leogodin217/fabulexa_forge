@@ -408,6 +408,8 @@ write fresh paths.
   config that names it, or remove it if another case already does.
 
 Canonical docs, in this phase's commit (there is no design doc to fold):
+- `companion-artifacts.md` and the README also say: two configs of one mode written into one `.duckdb` share one README and
+  manifest pair, so the later run's pair describes only its own tables. Give configs of different purposes their own file if each needs its pair.
 - `companion-artifacts.md`: § Writing rules ("Overwritten unconditionally" holds for `--next` and for a second config into one `.duckdb`, not for CSV; a failed export puts back what was there), Invariant 4, the computed-column rule.
 - `dimensional.md` § `init` inference contract: the Type-2 rule, supply candidates, the role note, and the passage that says the ratio leaves the proposal unchanged.
 - `streaming.md`: the "kind with no rows" row, the passage that reserves commenting-out for alternatives, the file sink's target, the stdout sink's counts.

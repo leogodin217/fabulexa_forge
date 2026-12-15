@@ -10,16 +10,18 @@ doc § The data dictionary in companion artifacts).
 `rename[].descriptions` — stamped onto `TableReport.author_descriptions` at
 plan compile, keyed by output column name) is consulted first, on any
 report; an entry re-voices a carried column's description while its unit
-still inherits under the rules below, or gives a column with no carried
-provenance a description-only doc where one otherwise wouldn't exist. Absent
+still inherits under the rules below, re-voices a described computed
+column's the same way, or gives any other column with no carried provenance a
+description-only doc where one otherwise wouldn't exist. Absent
 an author entry, a report marked as the source event log resolves its
 forge-pinned per-column descriptions next (mode-definitional, no config
 surface — see `_EVENT_LOG_COLUMN_DESCRIPTIONS`). Absent both, resolution
 falls to the carried-column rule that follows.
 
 A column with no carried provenance entry (computed,
-or fed by more than one source) inherits nothing. A carried column's
-documentation is its source column's resolved `ColumnDoc` — except the
+or fed by more than one source) inherits nothing; it resolves to the doc the
+plan stamped for it (`TableReport.computed_docs`), or to none. A carried
+column's documentation is its source column's resolved `ColumnDoc` — except the
 pinned structural strings whose prose points at base-layer structure a
 shaped export does not contain, which render here with that pointer clause
 rewritten out (`_EXPORT_STRUCTURAL_REWRITES`; the contract's § Structural
@@ -367,17 +369,19 @@ def resolve_column_doc(
         `provenance` is present and never both. Otherwise, with an
         `author_descriptions` entry for
         the column: the resolved doc with the author's description and
-        origin "author" — on a carried column the inherited unit rides
-        along under today's unit rules; on a column with no carried
-        provenance the doc is description-only (unit None). Without an
-        entry: exactly today's resolution — the source column's resolved
-        `ColumnDoc` (history_interval's virtual `lead_sim_time` case above),
+        origin "author" — on a carried column the inherited unit, on a
+        computed column its `computed_docs` unit, rides along under the unit
+        rules below; on any other column the doc is description-only (unit
+        None). Without an entry: a computed column's `computed_docs` entry,
+        under the same raw-nanosecond unit rule; else the source column's
+        resolved `ColumnDoc` (history_interval's virtual `lead_sim_time` case above),
         a contract-answered description rewritten per
         `_EXPORT_STRUCTURAL_REWRITES` where the pinned string points at
         base-layer structure the export does not contain, unit dropped
         where `output_type` shows the rendering left the source's
-        raw-nanosecond form behind; None for a column with no carried
-        provenance, or whose source carries neither description nor unit.
+        raw-nanosecond form behind; None for a column with neither carried
+        provenance nor a `computed_docs` entry, or whose source carries
+        neither description nor unit.
     """
     if table.event_log:
         pinned = _EVENT_LOG_COLUMN_DESCRIPTIONS.get(column_name)
@@ -407,24 +411,23 @@ def resolve_column_doc(
             origin="forge",
         )
     provenance = table.provenance.get(column_name)
+    column_doc = (
+        table.computed_docs.get(column_name)
+        if provenance is None
+        else _resolve_source_doc(doc, provenance)
+    )
     override = table.author_descriptions.get(column_name)
     if override is not None:
-        source_doc = (
-            None if provenance is None else _resolve_source_doc(doc, provenance)
-        )
         unit = (
-            source_doc.unit
-            if source_doc is not None
-            and _ns_unit_survives(source_doc.unit, output_type)
+            column_doc.unit
+            if column_doc is not None
+            and _ns_unit_survives(column_doc.unit, output_type)
             else None
         )
         return ColumnDoc(description=override, unit=unit, origin="author")
-    if provenance is None:
-        return None
-    column_doc = _resolve_source_doc(doc, provenance)
     if column_doc is None:
         return None
-    if column_doc.origin == "contract":
+    if provenance is not None and column_doc.origin == "contract":
         family = _structural_family(doc, provenance.source_table)
         rewrite = (
             None

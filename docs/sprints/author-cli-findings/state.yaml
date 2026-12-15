@@ -2,7 +2,7 @@ sprint: author-cli-findings
 parent_branch: author-cli-findings-work
 baseline_sha: 4e0b5821e76f3c107cdb838c4101c2be02098597
 started: 2026-12-15
-current_phase: 3
+current_phase: 4
 tier: standard
 # Phase 1 starts with spec § Step 0: merge main once control says S4 sprint A (declared-types) has landed.
 estimate_minutes: 285   # merge 15, phases 75+60+60, cleanup 40, sprint end 35
@@ -25,7 +25,7 @@ phases:
     name: "what init proposes"
     demo: "docs/sprints/author-cli-findings/demos/phase_2_init_proposals.py"
   3:
-    status: pending
+    status: complete
     name: "what the README says of a computed column"
     demo: "docs/sprints/author-cli-findings/demos/phase_3_computed_columns.py"
   4:

@@ -51,7 +51,7 @@ if TYPE_CHECKING:
     from fabulexa_forge.reader.sidecar import Sidecar
 
 from fabulexa_forge._sql import quote_identifier
-from fabulexa_forge.config.models import DimensionalConfig
+from fabulexa_forge.config.models import DimensionalConfig, scd_window_bound
 from fabulexa_forge.derivations import open_truncated_tape, require_single_branch
 from fabulexa_forge.derivations.guard import branch_slice_at
 from fabulexa_forge.derivations.properties import read_history_value
@@ -118,6 +118,7 @@ from fabulexa_forge.exporters.supplements import (
     compile_supplement_specs,
 )
 from fabulexa_forge.notices import record_notice
+from fabulexa_forge.reader.documentation import ColumnDoc
 
 __all__ = ["QuerySpec", "build_query_specs", "export_dimensional"]
 
@@ -482,6 +483,93 @@ def _table_window_bounds(
     return bounds
 
 
+_ELAPSED_DESCRIPTION = "Elapsed time from the correlated event to this one."
+"""A `derived: elapsed` column's description."""
+
+_SCD_WINDOW_DESCRIPTIONS: "Mapping[Literal['valid_from', 'valid_to'], str]" = {
+    "valid_from": "When this version took effect.",
+    "valid_to": "When this version stopped being current; NULL while it is.",
+}
+"""A `derived: scd_window` column's description, by the bound it carries."""
+
+
+def _computed_column_doc(
+    col_decl: "ColumnDecl", table_decl: "TableDecl", config: DimensionalConfig
+) -> ColumnDoc | None:
+    """Forge's description of one computed column, or None for any other mode.
+
+    A window bound's unit is the raw instant's `ns`; the companion dictionary
+    drops it where the column is rendered as anything but an integer.
+
+    Args:
+        col_decl: The output column declaration.
+        table_decl: The table declaring it.
+        config: The dimensional config (fk resolution).
+
+    Returns:
+        The description and unit, origin "forge", of an `fk`,
+        `derived: ordinal`, `derived: elapsed` or `derived: scd_window`
+        column; None for every other mode.
+    """
+    if col_decl.fk is not None:
+        dim = check_fk_target_is_dim(col_decl, table_decl, config).name
+        return ColumnDoc(
+            description=(
+                f"Which `{dim}` this row belongs to; NULL when there is none in"
+                " that table."
+            ),
+            unit=None,
+            origin="forge",
+        )
+    derived = col_decl.derived
+    if derived is None:
+        return None
+    if derived.ordinal is not None:
+        return ColumnDoc(
+            description=(
+                f"Position of the row within its `{derived.ordinal.partition_by}`,"
+                f" from 1, in `{derived.ordinal.order_by}` order."
+            ),
+            unit=None,
+            origin="forge",
+        )
+    if derived.elapsed is not None:
+        return ColumnDoc(
+            description=_ELAPSED_DESCRIPTION,
+            unit=derived.elapsed.unit,
+            origin="forge",
+        )
+    bound = scd_window_bound(derived.scd_window)
+    if bound is None:
+        return None
+    return ColumnDoc(
+        description=_SCD_WINDOW_DESCRIPTIONS[bound], unit="ns", origin="forge"
+    )
+
+
+def _table_computed_docs(
+    table_decl: "TableDecl", config: DimensionalConfig
+) -> "Mapping[str, ColumnDoc]":
+    """The table's computed column -> forge-authored doc map, declaration order.
+
+    One entry per `fk`, `derived: ordinal`, `derived: elapsed` and
+    `derived: scd_window` column, origin "forge"; no entry for any other mode.
+
+    Args:
+        table_decl: The output table declaration.
+        config: The dimensional config (fk resolution, as `_table_references`).
+
+    Returns:
+        Output column name -> ColumnDoc; empty when the table computes none.
+    """
+    docs: dict[str, ColumnDoc] = {}
+    for col_decl in table_decl.columns:
+        column_doc = _computed_column_doc(col_decl, table_decl, config)
+        if column_doc is not None:
+            docs[col_decl.name] = column_doc
+    return docs
+
+
 def build_query_specs(
     emit: "Emit",
     config: DimensionalConfig,
@@ -582,9 +670,10 @@ def build_query_specs(
         from the table's column entries (§ `_table_author_descriptions`),
         keyed by each entry's own output name. `references` is stamped from
         `_table_references(table_decl, config)`; `window_bounds` from
-        `_table_window_bounds(table_decl)`. The windowed compile derives its
-        specs from the full compile through `dataclasses.replace` and so
-        carries `window_bounds` unchanged.
+        `_table_window_bounds(table_decl)`; `computed_docs` from
+        `_table_computed_docs(table_decl, config)`. The windowed compile
+        derives its specs from the full compile through
+        `dataclasses.replace` and so carries all three unchanged.
 
     Raises:
         ExportError: An always-on business rule fails (including
@@ -853,6 +942,7 @@ def _compile_tables(
             author_table_description=table_decl.description,
             references=_table_references(table_decl, config),
             window_bounds=_table_window_bounds(table_decl),
+            computed_docs=_table_computed_docs(table_decl, config),
         )
         sites = _unrenderable_fk_sites(
             resolution, sidecar, anchor, fork_path, config, election

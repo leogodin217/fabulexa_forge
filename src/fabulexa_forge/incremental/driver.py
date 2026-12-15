@@ -248,8 +248,8 @@ def _build_windowed_report(
     full exports: DuckDB carries the spec's declared keys, CSV always None.
     `provenance`, `kind_values`, `author_descriptions`,
     `author_table_description`, `event_log`, `supplement`, `calendar`,
-    `references`, and `window_bounds` are forwarded from each spec
-    verbatim — windowed and full stamping are identical for the same table.
+    `references`, `window_bounds`, and `computed_docs` are forwarded from
+    each spec verbatim — windowed and full stamping are identical for the same table.
 
     Args:
         specs: The compiled windowed QuerySpecs, in plan iteration order.
@@ -277,6 +277,7 @@ def _build_windowed_report(
                     calendar=spec.calendar,
                     references=spec.references,
                     window_bounds=spec.window_bounds,
+                    computed_docs=spec.computed_docs,
                 )
                 for spec in specs
             )

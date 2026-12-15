@@ -22,6 +22,11 @@ columns. A foreign key into an SCD-2 dimension names the entity, not one of
 its versions: it holds the entity's key, which every version row of that
 entity repeats. A join on the key alone returns one row per version.
 
+**Facts over holds, waits and other memberships** carry one row per interval,
+ended ones included. Where a description says a record is "currently" holding
+or waiting, read it as of that row's own interval: an interval that is still
+open has no end.
+
 To query this warehouse: join facts to dimensions on the declared key
 columns. For an SCD-2 dimension, add the condition that picks one version:
 `valid_to IS NULL` for the entity's current attributes, or the
