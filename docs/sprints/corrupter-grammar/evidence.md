@@ -111,3 +111,19 @@ Mutants, all killed by assertions: no integer bounds; no decimal cast; spaces st
 | The fixtures `history_series` and `build_interval_timelines` break contract rules as written (Phase 3's finding) | small | will not fix: changing them moves goldens, and the checker compares before with after |
 | `state__` is spelled inline in `oracles_references.py:496`, `conformance.py:2146` and `:3278` where `lifecycle_state_property` builds the name (pre-existing) | small | S4 sprint C's cleanup |
 | Six demos of earlier sprints under `docs/sprints` call the removed `Emit.query_arrow` | small | will not fix: records of finished sprints |
+
+## Sprint end
+
+Review: two passes, together every file of the diff (the first left test files unread, a second reviewer read them). No blocker; `review.md`. The delivery check has
+no gap: Claims 15-26 and F25 each have a deciding test or one of the two runs below.
+
+Two real runs on c0e4b99f, emits `4a284c048`, once each under `gate --exclusive`, THP `madvise`:
+
+| Run | Wall | Peak | Against § Predicted moves |
+|---|---|---|---|
+| security-logs, packaged `corrupt.yaml` | 43.4 s | 3,451,488 KiB (3.29 GiB) | 53,025 defects; every `impact` and `contract_rules` count equal; 93 defects carry a rule beside a code |
+| nhs, packaged `corrupt.yaml` | 8.9 s | 1,862,412 KiB (1.78 GiB) | 2,499 defects; every `impact` and `contract_rules` count equal; windows of 420 and 816 events, 178 patients, 67 created inside a window |
+
+Planned 39 s and 7.8 s: 11% and 14% over, inside the ±15% that counts as met; the stop lines (58 s, 4 GiB) are far. The nhs header's `fact_pathway_state` counts (513 rows short) are
+the planning probe's: no export ran here, and the nightly's corrupted nhs export reads them.
+`corrupters.md` and `CAPABILITIES.md` carry these measured figures. They are text only, so `make check` was not repeated after c0e4b99f.

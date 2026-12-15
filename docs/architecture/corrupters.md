@@ -739,11 +739,11 @@ nhs), at the default thread cap and the 3 GiB memory-limit default, THP `madvise
 
 | Run | Wall | Peak RSS |
 |---|---|---|
-| security-logs, 21 operations covering all twelve kinds at about 1 % (53,025 defects) | 39 s | 3.20-3.33 GiB |
+| security-logs, 21 operations covering all twelve kinds at about 1 % (53,025 defects) | 43.4 s | 3.29 GiB |
 | security-logs, `drop_events` at `rate: 0.01` on `history` | 8.45 s | 2.24 GiB |
 | security-logs, engine-written columns renamed and dropped, an author column dropped | 7.6 s | 2.054 GiB |
 | nhs, an earlier operation set at about 1 % (2,013 defects), not the shipped `corrupt.yaml` | 8.2 s | 1.80 GiB |
-| nhs, the shipped [`docs/examples/nhs/corrupt.yaml`](../examples/nhs/corrupt.yaml) (2,499 defects, emit `4a284c048`) | 7.8 s | 1.69 GiB |
+| nhs, the shipped [`docs/examples/nhs/corrupt.yaml`](../examples/nhs/corrupt.yaml) (2,499 defects, emit `4a284c048`) | 8.9 s | 1.78 GiB |
 
 Every run of that check (corrupt, `validate`, `init`, export, stream over the corrupted
 outputs) peaks under 4 GiB, the highest at 3.33 GiB. The synthetic guard is a ratio test:
