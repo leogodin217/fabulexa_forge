@@ -82,13 +82,13 @@ labeling a training set, never for hunting in.
 
 ## Running them
 
-From the repo root; output paths are yours. A `.duckdb` target must not exist
-yet, and a stream's output directory must.
+From the repo root; output paths are yours. A run creates the directories it
+needs and never writes over an earlier one: remove the files or tables the
+refusal names, or write to a new path.
 
 ```bash
 # hunt
 uv run fabulexa-forge export <emit> docs/examples/security-logs/source.yaml out/appdb.duckdb --fmt duckdb
-mkdir -p out/feed
 uv run fabulexa-forge stream <emit> docs/examples/security-logs/stream.yaml --fmt jsonl --sink file --out out/feed --fast
 uv run fabulexa-forge mixer  <emit> docs/examples/security-logs/stream.yaml --fmt debezium --bootstrap-servers localhost:9092
 

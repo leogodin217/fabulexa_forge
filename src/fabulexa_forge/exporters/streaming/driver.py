@@ -35,6 +35,7 @@ from fabulexa_forge.errors import (
 )
 from fabulexa_forge.exporters.output_target import (
     create_output_directories,
+    refuse_blocked_directories,
     refuse_existing_files,
 )
 from fabulexa_forge.exporters.streaming.engine import build_topic_set
@@ -56,6 +57,11 @@ _KAFKA_REQUIRES_ANCHOR_MSG = (
     " (set rebase.base_date / rebase.timezone, or rely on the sidecar runtime anchor);"
     " the Kafka record timestamp must be epoch-milliseconds"
 )
+
+
+def _topic_file(out: Path, topic: str) -> Path:
+    """The file the file sink writes `topic` to."""
+    return out / f"{topic}.jsonl"
 
 
 def stream_export(
@@ -110,7 +116,8 @@ def stream_export(
         OutputTargetExists: sink='file' and `out` already holds a
             `<topic>.jsonl` of the run's topic set; raised before the head opens.
         ExportRuntimeError: an unsupported fmt, a sink/out mismatch, or
-            sink='file' with an `out` that is not a directory or cannot be created.
+            sink='file' with an `out` that is not a directory (raised before the
+            head opens) or cannot be created.
         KafkaDeliveryError: sink='kafka' and a connection, topic-creation, produce, or
             flush failure (a child of ExportRuntimeError).
         KafkaClientUnavailable: sink='kafka' and confluent-kafka is not installed.
@@ -132,9 +139,10 @@ def stream_export(
 
     topic_set = build_topic_set(config)
     topic_files = (
-        tuple(out / f"{topic}.jsonl" for topic in topic_set) if out is not None else ()
+        tuple(_topic_file(out, topic) for topic in topic_set) if out is not None else ()
     )
     if sink == "file":
+        refuse_blocked_directories(topic_files)
         refuse_existing_files(topic_files)
 
     # Business rule: KafkaRequiresAnchor — checked before the head opens or the
@@ -249,7 +257,7 @@ def _write_line_file(
         for event in events:
             topic = event.topic
             if topic not in handles:
-                handles[topic] = open(out / f"{topic}.jsonl", "wb")  # noqa: WPS515
+                handles[topic] = open(_topic_file(out, topic), "wb")  # noqa: WPS515
             handles[topic].write(render_value(event) + b"\n")
             if paced:
                 handles[topic].flush()
@@ -357,7 +365,7 @@ def _merge_outcome(
     # For file sink, create empty files for any topic with zero events
     if sink == "file" and out is not None:
         for topic in topic_set:
-            file_path = out / f"{topic}.jsonl"
+            file_path = _topic_file(out, topic)
             if not file_path.exists():
                 file_path.write_text("", encoding="utf-8")
 

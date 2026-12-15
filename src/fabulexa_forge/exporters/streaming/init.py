@@ -17,7 +17,8 @@ name is composed from a kind and a property: each entry is named
 `<name this stream>`, a placeholder the topic-name rule refuses, so an
 uncommented entry will not load until the author names it. A collection with no
 rows is commented one level deeper, so uncommenting the block leaves it
-commented. An empty `properties` or `fields` list is written `[]`.
+commented; when no collection has rows, one line says so in the block's place.
+An empty `properties` or `fields` list is written `[]`.
 `StreamInitNothingToStream` refuses outright when the emit carries no
 records kind, or none with rows.
 
@@ -380,6 +381,9 @@ def _write_membership_alternative(
 ) -> None:
     """Write the fully-commented `content: membership-events` alternative block.
 
+    When no unit's collection has rows there is no live entry to uncomment, so
+    one line saying that is written instead.
+
     Every entry is named `<name this stream>`: the author names each
     membership stream, and an unnamed uncommented entry is refused at load.
 
@@ -396,6 +400,9 @@ def _write_membership_alternative(
         sidecar: The open emit's sidecar.
     """
     w("")
+    if all(unit.table.rows == 0 for unit in units):
+        w("# No membership-events alternative: no collection in this emit has rows.")
+        return
     w(
         "# Alternative: membership-events -- one stream per collection. Uncomment"
         " this block"
@@ -496,7 +503,8 @@ def generate_stream_init_config(emit: "Emit", notice_sink: "NoticeSink") -> str:
     `name: <name this stream>`, `membership: {kind, property}`, and every
     element field of the located entry block-listed with its documentation,
     or `fields: []`; a collection with no rows is commented one level deeper,
-    so it stays commented when the block is uncommented. No name is composed
+    so it stays commented when the block is uncommented, and when no collection
+    has rows one line saying so replaces the block. No name is composed
     from a kind and a property; kind names are distinct by construction, so no
     two proposals share a name.
     The active part, unedited, parses into a valid StreamConfig and streams

@@ -383,7 +383,8 @@ Each mode reads the same emit and writes a different target shape.
   selects the target (`dimensional`, the default, `source`, or `streaming`). Dimensional
   proposes **from the registries**: one stub per type in name order (`dim_<T>` or
   `fact_<T>` by its role from `Sidecar.role_of`; a dimension stub proposes no lifecycle
-  columns and is type-2 only when a column it proposes is tracked), each followed by one
+  columns, offers the engine's capacity and booking timelines as comment candidates,
+  and is type-2 only when a column it proposes can change over the run), each followed by one
   active journey fact over all its lifecycles when it runs any (`fact_<T>_journey`); then one commented-out stub per engine kind, its name left to the author
   beside the kind's description, so no active table is named for the base layer's
   vocabulary. `origin` is proposed on a multi-origin type. A fact stub's constant
@@ -391,7 +392,7 @@ Each mode reads the same emit and writes a different target shape.
   declared role — an `fk` to a dimension, a correlation key to a fact — so the
   unedited proposal's facts join their dimensions. Every other reference edge (on a
   dimension stub, tracked, any-kind, or into an engine kind) and every membership
-  reference field is offered as a comment candidate; the active part exports unedited. Each SCD-2 column proposal states its versions-per-record ratio
+  reference field is offered as a comment candidate; the active part exports unedited. Each tracked column of a type-2 stub, and each supply candidate, states its versions-per-record ratio
   from the sidecar's advisory `row_census` — the evidence that a tracked column is
   operational state rather than a slowly-changing attribute — and says so
   explicitly when the emit carries no census. Source proposes one active state table per records kind (an engine kind's
@@ -399,11 +400,11 @@ Each mode reads the same emit and writes a different target shape.
   here on purpose), one commented junction stub per membership table, an
   `events` stub covering every tracked kind (lifecycle-only kinds and membership
   sources commented out), and the election-menu `keys` block; the emitted config always parses and plans clean. Streaming
-  proposes one live stream per records kind, named by its kind (types, then engine
-  kinds), the membership-events alternative fully commented with each stream's name
+  proposes one live stream per records kind with rows, named by its kind (types, then
+  engine kinds), a kind with no rows commented out under a note, the membership-events alternative fully commented with each stream's name
   left to the author, a commented `debezium.source` skeleton for `--fmt debezium`, and
   the election-menu `keys` block; the emitted config always parses and streams clean,
-  and a recordless emit is refused rather than proposed. Every mode's `keys`
+  and an emit whose kinds have no rows is refused rather than proposed. Every mode's `keys`
   proposal is the one shared election menu — a uniform `record_index` active line
   with each kind's resolvable alternatives as comments, rendered by a single
   renderer and gate-clean by construction.
@@ -602,7 +603,10 @@ Each mode reads the same emit and writes a different target shape.
   refusal of notes naming tables the export does not produce), and derived facts (columns/types from the
   materialized Arrow schema, declared keys, row counts, anchor, emit identity).
   The manifest embeds the full config and per-table facts under a pinned byte
-  form. Artifacts are inert (dataset bytes, notices, exit codes identical with
+  form. A full export never writes over an earlier one: an existing file (CSV) or
+  table (DuckDB) is refused by name, missing directories are created, and a failed run
+  leaves nothing of its own. Two configs of one mode in one `.duckdb` file share one
+  artifact pair, which describes the later run's tables. Artifacts are inert (dataset bytes, notices, exit codes identical with
   or without them) and rewritten whole-state per emitting incremental window;
   the incremental fingerprint ignores `readme_overlay` and the per-column and
   table-level description overrides, so documentation can improve mid-drip. See
@@ -612,12 +616,13 @@ Each mode reads the same emit and writes a different target shape.
 - ✓ **Documentation channel (data dictionary + annotated proposals)** — the
   companion README and manifest embed the emit's forwarded documentation:
   scenario narrative, per-table descriptions, per-column description/unit under
-  the single-source inheritance rule (provenance stamped at plan compile), and
+  the single-source inheritance rule (provenance stamped at plan compile), forge's own
+  description of each dimensional `fk`, `ordinal`, `elapsed` and `scd_window` column, and
   declared-value gloss lists; the manifest mirrors it machine-readably (`null`
   for absence). An optional per-column `description` override in each
   companion-writing mode's config (dimensional column entry, source / base
   `descriptions` maps) re-voices a column's rendered description author-first
-  — inherited prose replaced, computed columns documentable, units and value
+  — inherited prose and forge's computed-column text replaced, units and value
   lists untouched; a source events source's `description` re-voices its
   `item_type` label's gloss. An optional table-level `description` on the same modes'
   table-addressing entries (dimensional / source table entries, base rename
@@ -887,10 +892,13 @@ it breaks. See [`architecture/corrupters.md`](architecture/corrupters.md).
 - ✓ `fabulexa-forge validate` *(Stage 1)* — run C1–C13, C15–C20 against an emit.
 - ✓ `fabulexa-forge export` *(Stage 2)* — run an export config against an emit,
   dispatching on `config.mode` to the dimensional, source, or base engine;
-  `--fmt csv|duckdb` selects delivery; `--next` / `--from` / `--to` drive
+  `--fmt csv|duckdb` selects delivery; a full export creates missing directories and
+  refuses to write over an existing file or table; `--next` / `--from` / `--to` drive
   incremental window-at-a-time export.
 - ✓ `fabulexa-forge stream` *(Stage 3)* — replay the base layer as a CDC event stream;
-  `--fmt jsonl|debezium`, `--sink stdout|file|kafka` (output directory for `file`;
+  `--fmt jsonl|debezium`, `--sink stdout|file|kafka` (output directory for `file`,
+  created when missing, refused when it holds one of the topic files; per-topic counts
+  on stdout, or on stderr under the `stdout` sink;
   `--bootstrap-servers` / `FABEXPORT_KAFKA_BOOTSTRAP` for `kafka`), plus the
   shared `--base-date` / `--timezone` anchor overrides. See
   [`architecture/streaming.md`](architecture/streaming.md).

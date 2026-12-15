@@ -37,14 +37,14 @@ drops and why, with counts from the emit.
 
 ## Running them
 
-From the repo root; output paths are yours. A `.duckdb` target must not exist
-yet, and a stream's output directory must.
+From the repo root; output paths are yours. A run creates the directories it
+needs and never writes over an earlier one: remove the files or tables the
+refusal names, or write to a new path.
 
 ```bash
 uv run fabulexa-forge export docs/examples/ride-sharing/bundle docs/examples/ride-sharing/dimensional.yaml out/warehouse.duckdb --fmt duckdb
 uv run fabulexa-forge export docs/examples/ride-sharing/bundle docs/examples/ride-sharing/source.yaml      out/appdb.duckdb     --fmt duckdb
 uv run fabulexa-forge export docs/examples/ride-sharing/bundle docs/examples/ride-sharing/base.yaml        out/answers.duckdb   --fmt duckdb
-mkdir -p out/feed
 uv run fabulexa-forge stream docs/examples/ride-sharing/bundle docs/examples/ride-sharing/stream.yaml --fmt jsonl --sink file --out out/feed --fast
 make mixer-demo EXAMPLE=ride-sharing    # the live board; see dev/demo/README.md
 ```

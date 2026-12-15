@@ -18,7 +18,8 @@ Decision 5 (the Debezium skeleton):
   alternative, owners in the active order, named by a placeholder the
   loader refuses, `fields` bare or `fields: []`.
 - A kind with no rows -> its entry commented out under a note; a collection
-  with no rows -> commented one level deeper than the alternative block.
+  with no rows -> commented one level deeper than the alternative block; no
+  collection with rows -> one line in the block's place.
 - No records kind, or none with rows -> `StreamInitNothingToStream`.
 - An emit predating per-column temporal classes -> `TemporalClassUnavailableError`.
 - `slice_only` columns are never proposed; one notice each, one for an
@@ -742,10 +743,10 @@ _DOC_PASSENGERS_COLUMNS: list[dict[str, object]] = [
 
 
 def _build_documented_streaming_emit(
-    tmp_path: Path, *, scenario_description: str | None
+    tmp_path: Path, *, scenario_description: str | None, boarded: bool = True
 ) -> Path:
     """A documented `location` kind plus a documented `vehicle` kind owning
-    a documented `capacity__holders` collection."""
+    a documented `capacity__holders` collection, with one row when `boarded`."""
     extra: dict[str, object] = {}
     if scenario_description is not None:
         extra["scenario_description"] = scenario_description
@@ -764,7 +765,9 @@ def _build_documented_streaming_emit(
         memberships={
             ("vehicle", HOLDERS): (
                 _DOC_PASSENGERS_COLUMNS,
-                [("trunk", "veh1", 5, None, "1A", "location", "loc1")],
+                [("trunk", "veh1", 5, None, "1A", "location", "loc1")]
+                if boarded
+                else [],
             )
         },
         history=[("trunk", "location", "loc1", "name", 10, "Central Depot")],
@@ -829,6 +832,21 @@ def test_membership_alternative_annotates_reference_field(tmp_path: Path) -> Non
         "#       - seat\n"
         "#       - subject  # Kind of the passenger riding this vehicle.\n" in content
     )
+
+
+def test_every_collection_empty_offers_no_alternative_to_uncomment(
+    tmp_path: Path,
+) -> None:
+    """No collection has rows: one line says so and nothing invites uncommenting,
+    since a block holding no live stream would not load. The proposal streams."""
+    _build_documented_streaming_emit(tmp_path, scenario_description=None, boarded=False)
+    content = _generate(tmp_path)
+    assert content.endswith(
+        "\n\n# No membership-events alternative: no collection in this emit has rows.\n"
+    )
+    assert "# Alternative:" not in content
+    assert "# streams:" not in content
+    _assert_round_trip_streams_clean(tmp_path, content, tmp_path)
 
 
 def test_documented_proposal_streams_clean(tmp_path: Path) -> None:

@@ -1275,12 +1275,15 @@ def export_dimensional(
         SupplementValueInvalid: A supplement cell does not cast to its
             declared type.
         SupplementSourceIsOutput: A file supplement's resolved source is a
-            file this invocation writes.
+            file this invocation writes; the target rule refuses first a source
+            at the `.duckdb` path (ExportRuntimeError) or at a CSV companion
+            path (OutputTargetExists).
         ReadmeOverlayUnknownTable: `overlay` names a table the compiled plan
             does not produce.
         DateRefOutOfRange: A `date_ref` value lies outside the declared
             `date_dimension` range.
-        ExportRuntimeError: A writer fails, or the companion artifacts fail
+        ExportRuntimeError: `out` exists and is not a DuckDB file
+            (fmt='duckdb'), a writer fails, or the companion artifacts fail
             to write.
         TemporalClassUnavailableError: Non-conformant temporal pair.
     """

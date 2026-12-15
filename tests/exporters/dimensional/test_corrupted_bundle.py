@@ -77,6 +77,9 @@ _CLAIM_DRIFT = SchemaDrift(
 
 _HOLDERS = "membership__bed__capacity__holders"
 
+_UNITS_ENTRY = "- {name: capacity__units, from: prop__capacity__units}"
+"""A column entry `init` offers as a commented candidate."""
+
 # ---------------------------------------------------------------------------
 # Configs (each names a column one bundle lacks)
 # ---------------------------------------------------------------------------
@@ -254,8 +257,15 @@ def unmarked(
 def spanning_proposal(
     spanning_bundles: dict[str, Path], tmp_path_factory: pytest.TempPathFactory
 ) -> ExportConfig:
-    """The dimensional `init` proposal over the clean spanning fixture."""
-    return _proposal(spanning_bundles["clean"], tmp_path_factory.mktemp("proposal"))
+    """The dimensional `init` proposal over the clean spanning fixture, its
+    commented `capacity__units` candidates uncommented: `dim_courier` names a
+    column one of the drifts drops."""
+    text = _proposal_text(spanning_bundles["clean"])
+    assert _UNITS_ENTRY in text
+    return _load_proposal(
+        text.replace(f"# {_UNITS_ENTRY}", _UNITS_ENTRY),
+        tmp_path_factory.mktemp("proposal"),
+    )
 
 
 @pytest.fixture(scope="module")
@@ -282,8 +292,17 @@ def _proposal(emit_dir: Path, work: Path) -> ExportConfig:
     Returns:
         The loaded config.
     """
+    return _load_proposal(_proposal_text(emit_dir), work)
+
+
+def _proposal_text(emit_dir: Path) -> str:
+    """The dimensional `init` proposal's YAML over `emit_dir`."""
     with open_emit(emit_dir) as emit:
-        text = generate_init_config(emit, discard_notice_sink)
+        return generate_init_config(emit, discard_notice_sink)
+
+
+def _load_proposal(text: str, work: Path) -> ExportConfig:
+    """A proposal's YAML, written to `work` and loaded as an author would."""
     path = work / "proposal.yaml"
     path.write_text(text, encoding="utf-8")
     return load_export_config(path)
@@ -370,7 +389,9 @@ _SPANNING_VANISHED: dict[str, list[tuple[str, str, str, str]]] = {
     "order_fulfilment_run_dropped": [
         ("records__order", "prop__run__fulfilment", "fact_order", "run__fulfilment")
     ],
-    "courier_capacity_units_dropped": [],
+    "courier_capacity_units_dropped": [
+        ("records__courier", "prop__capacity__units", "dim_courier", "capacity__units")
+    ],
     "depot_booking_horizon_renamed": [],
     "courier_name_renamed": [("records__courier", "prop__name", "dim_courier", "name")],
 }
@@ -652,7 +673,10 @@ _SPANNING_TODAY: dict[str, tuple[str, str] | None] = {
         "ExportError",
         "column 'prop__run__fulfilment' not found on source of table 'fact_order'",
     ),
-    "courier_capacity_units_dropped": None,
+    "courier_capacity_units_dropped": (
+        "ExportError",
+        "column 'prop__capacity__units' not found on source of table 'dim_courier'",
+    ),
     "depot_booking_horizon_renamed": None,
     "courier_name_renamed": (
         "ExportError",

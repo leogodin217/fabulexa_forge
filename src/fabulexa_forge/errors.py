@@ -605,4 +605,6 @@ class SupplementValueInvalid(ExportError):
 
 class SupplementSourceIsOutput(ExportError):
     """A file supplement's resolved source path is a file this invocation
-    writes or lies under a directory it removes. Raised before any write."""
+    writes or lies under a directory it removes. Raised before any write. A full
+    export's target rule (`exporters.output_target`) refuses first, naming the
+    path, a source at the `.duckdb` path or at a CSV target's companion path."""

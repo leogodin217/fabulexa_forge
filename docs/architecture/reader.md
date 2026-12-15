@@ -32,7 +32,7 @@ open_emit(emit_dir)
 
 | Module | Owns |
 |---|---|
-| [`emit.py`](../../src/fabulexa_forge/reader/emit.py) | `open_emit`, the `Emit` handle (`query` row-tuples, `query_batches` batched on a per-answer cursor, `query_arrow` columnar, `close`, context manager), the read-only DuckDB open under the thread cap, memory limit and spill directory; `connect_configured`, any other DuckDB database opened under the same three settings; `run_database_error`, the one translation of a DuckDB failure (§ DuckDB resources) |
+| [`emit.py`](../../src/fabulexa_forge/reader/emit.py) | `open_emit`, the `Emit` handle (`query` row-tuples, `query_batches` batched on a per-answer cursor, `query_typed` columnar, `close`, context manager), the read-only DuckDB open under the thread cap, memory limit and spill directory; `connect_configured`, any other DuckDB database opened under the same three settings; `run_database_error`, the one translation of a DuckDB failure (§ DuckDB resources) |
 | [`sidecar.py`](../../src/fabulexa_forge/reader/sidecar.py) | `Sidecar` and its frozen descriptors `ColumnSpec` / `TableSpec` / `BranchEntry` / `RuntimeAnchor`; the three registry views — `Sidecar.types()` (`TypeEntry` / `OriginEntry` / `CapacitySpec` / `QueueSpec`), `Sidecar.lifecycles()` (`LifecycleEntry` / `StateEntry`), `Sidecar.engine_kinds()` (`EngineKindEntry`) — and `Sidecar.role_of()`, the one narrowing point for a kind's `Role`; the typed `PresentationKeys` view (`KeyClaim` / `KeySpace`) + `Sidecar.presentation_keys()`; the advisory row census (`BranchCensus` / `SeriesCensus`); the corruption marks (`CorruptionMark`, `Sidecar.forge_corruption`) and the orphan keys they record (`OrphanKey`, `Sidecar.orphan_keys`); the per-column temporal pair — the `history_tracked` flag + `history_tracked_available()`, the `TemporalClass` literal, and the `Sidecar.temporal_class()` accessor (the single narrowing point); the version gate + structural floor (`Sidecar.from_raw`), registries included |
 | [`records_columns.py`](../../src/fabulexa_forge/reader/records_columns.py) | The records-column taxonomy — `records_column_role`, `ref_index_sibling`, `REF_INDEX_PREFIX`, `REF_KIND_PREFIX`: the one classifier every records-column consumer reads through (§ The records-column taxonomy); the one presentation-type lookup and cast rule — `presentation_id_type`, `cast_to_declared_type`, `is_declared_type_name` (§ The records-column taxonomy). The structural-temporal surface — `StructuralInstant`, `structural_instant_columns`, `records_structural_column_is_mutable`: the one answer to which structural columns carry a sim-time instant and which may change after creation (§ The structural-temporal surface) |
 | [`slice_only.py`](../../src/fabulexa_forge/reader/slice_only.py) | `is_slice_only` — the declared-class predicate every mode's `slice_only` policy reads ([`slice-only.md`](slice-only.md)) |
@@ -559,11 +559,12 @@ concern — see [`conformance.md`](conformance.md) § The codec.
 
 `Emit` exposes three read-only surfaces over the emit's database. `Emit.query`
 returns materialized row tuples — what conformance and row-wise consumers need.
-`Emit.query_arrow` returns a `pyarrow.Table`, the sanctioned **columnar** surface:
-the column types are DuckDB's own, so a zero-row result still carries the typed schema
+`Emit.query_typed` returns a `CarriedTable` (a `pyarrow.Table` and each column's DuckDB
+type), the sanctioned **columnar** surface: the column types are DuckDB's own, so a
+zero-row result still carries the typed schema
 and a `CAST(NULL AS T)` column arrives as a typed all-NULL column rather than an
 untyped object column. The dimensional writers materialize each output table through
-`query_arrow` — registering a typed Arrow table on a fresh output DB sidesteps the
+`query_typed` — registering a typed Arrow table on a fresh output DB sidesteps the
 all-null-object-column `register` failure class.
 
 `Emit.query_batches(sql, parameters, batch_rows)` is the **batched** surface: the rows
@@ -597,7 +598,7 @@ like `duckdb`).
 The reader is the **sole faithful namer of base tables**: the compose-time builders in
 [`relations.py`](../../src/fabulexa_forge/reader/relations.py) return canonical
 `SELECT` strings over a single base table, which a consumer embeds as a subquery and
-materializes through `Emit.query` / `Emit.query_arrow`. Each is sidecar-driven, takes
+materializes through `Emit.query` / `Emit.query_typed`. Each is sidecar-driven, takes
 only the `Sidecar` (or `Emit`) and plain values — a `fork_path`, a kind, a property, a
 predicate mapping — never a mode's config type, and carries **no `ORDER BY`** (the
 consumer's representation step imposes order). They reshape nothing: the rows are the
@@ -959,7 +960,7 @@ answers a value the routing surface dropped.
 - **Columnar reads are a reader method, not a writer's raw connection.** The DuckDB
   writer's Arrow path needs typed Arrow tables from the input, and reader-first forbids
   a writer opening `run.duckdb` itself; `Emit` deliberately exposes no raw-connection
-  accessor. So columnar input reads are `Emit.query_arrow`, alongside the row-tuple
+  accessor. So columnar input reads are `Emit.query_typed`, alongside the row-tuple
   `query`, while output writing is writer-side. Keeping Arrow purely writer-side is
   impossible under reader-first — the writer would have no sanctioned way to read the
   input columnar.
@@ -1074,7 +1075,7 @@ What the reader deliberately does not own:
   ([`derivations.md`](derivations.md)), which the dimensional mode composes; decode
   helpers land with the consumer that needs decoded values.
 - **Output writers.** Reading the emit is the reader's: `Emit.query` (row tuples) and
-  `Emit.query_arrow` (columnar Arrow) are both reader surfaces, since reader-first
+  `Emit.query_typed` (columnar Arrow) are both reader surfaces, since reader-first
   forbids a writer opening `run.duckdb` itself. *Writing* output — CSV / DuckDB /
   Parquet files — is a writer concern; the reader produces no output artifact.
 - **Timestamp rebasing.** The reader exposes `RuntimeAnchor`; mapping `sim_time`
@@ -1112,7 +1113,7 @@ What the reader deliberately does not own:
 | [`source.md`](source.md) | The audited-set resolution — the first consumer of `Sidecar.temporal_class` |
 | [`derivations.md`](derivations.md) | The interpretive layer that composes the faithful-read builders — the home for reads that reconstruct versions or resolve references |
 | [`row-predicates.md`](row-predicates.md) | The predicate grammar and the rendering authority the builders' predicate conditions compile through |
-| [`dimensional.md`](dimensional.md) | The first reshaping consumer — uses `query_arrow`, the `history_tracked` flag, and the faithful-read builders |
+| [`dimensional.md`](dimensional.md) | The first reshaping consumer — uses `query_typed`, the `history_tracked` flag, and the faithful-read builders |
 | [`corrupters.md`](corrupters.md) | The base-emit-writing consumer — materializes every table via `query_arrow`, reads column metadata and reference targets from the `Sidecar`, reuses the single-branch guard, opens its working and output databases through `connect_configured`, and reads and extends the corruption marks |
 | [`declared-keys.md`](declared-keys.md) | The `declare_keys` capability — the consumer the strict `presentation_keys` accessor exists for |
 | [`documentation-channel.md`](documentation-channel.md) | The downstream documentation channel — the inheritance/provenance rules and render sites built on the documentation view |

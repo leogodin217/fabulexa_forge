@@ -76,6 +76,25 @@ def refuse_existing_files(files: Collection[Path]) -> None:
         )
 
 
+def refuse_blocked_directories(files: Collection[Path]) -> None:
+    """Refuse when a path that is not a directory stands where one is needed.
+
+    Reads the file system only; writes nothing.
+
+    Args:
+        files: The files the run will write.
+
+    Raises:
+        ExportRuntimeError: A file's parent exists and is not a directory. Names
+            the path.
+    """
+    for directory in sorted({file.parent for file in files}):
+        if os.path.lexists(directory) and not directory.is_dir():
+            raise ExportRuntimeError(
+                f"the output directory {directory} exists and is not a directory"
+            )
+
+
 def refuse_existing_tables(out: Path, table_names: Sequence[str]) -> None:
     """Refuse when a table this run would write is already in the `.duckdb` file.
 
@@ -129,7 +148,8 @@ def refuse_existing_outputs(
 ) -> None:
     """Refuse a full export's target by its format's rule.
 
-    csv: `refuse_existing_files(full_export_files(...))`. duckdb:
+    csv: `refuse_blocked_directories` (`out` is not a directory), then
+    `refuse_existing_files`, over `full_export_files(...)`. duckdb:
     `refuse_existing_tables(out, table_names)`.
 
     Args:
@@ -139,10 +159,12 @@ def refuse_existing_outputs(
         fmt: The output format.
 
     Raises:
-        OutputTargetExists, ExportRuntimeError: As the function its format selects.
+        OutputTargetExists, ExportRuntimeError: As the functions its format selects.
     """
     if fmt == "csv":
-        refuse_existing_files(full_export_files(out, table_names, mode, fmt))
+        files = full_export_files(out, table_names, mode, fmt)
+        refuse_blocked_directories(files)
+        refuse_existing_files(files)
     else:
         refuse_existing_tables(out, table_names)
 
@@ -154,20 +176,45 @@ def create_output_directories(files: Collection[Path]) -> None:
         files: The files the run will write.
 
     Raises:
-        ExportRuntimeError: A parent exists and is not a directory, or cannot be
-            created. Names the path.
+        ExportRuntimeError: A parent exists and is not a directory
+            (`refuse_blocked_directories`), or cannot be created. Names the path.
     """
+    refuse_blocked_directories(files)
     for directory in sorted({file.parent for file in files}):
         try:
             directory.mkdir(parents=True, exist_ok=True)
-        except FileExistsError as exc:
-            raise ExportRuntimeError(
-                f"the output directory {directory} exists and is not a directory"
-            ) from exc
         except OSError as exc:
             raise ExportRuntimeError(
                 f"cannot create the output directory {directory}: {exc.strerror}"
             ) from exc
+
+
+@contextmanager
+def undo_on_failure(
+    undo_steps: Sequence[tuple[str, Callable[[], None]]],
+) -> Iterator[None]:
+    """Run the undo steps when the body fails, and re-raise the body's error.
+
+    Only an `Exception` is a failure: an interrupt (`KeyboardInterrupt`) undoes
+    nothing. Every step runs, in order. A step that itself fails never hides the body's
+    error: a note added to that error names what may be left, where, and why.
+
+    Args:
+        undo_steps: Each step that removes or restores some of the run's output, after
+            the name, with its path, of what is left if the step fails.
+    """
+    try:
+        yield
+    except Exception as exc:
+        for leftover, undo in undo_steps:
+            try:
+                undo()
+            except Exception as failure:
+                exc.add_note(
+                    "the failed export could not be fully undone;"
+                    f" it may have left {leftover}: {failure}"
+                )
+        raise
 
 
 @contextmanager
@@ -181,7 +228,7 @@ def fresh_output_target(
 
     On entry: `refuse_existing_outputs(...)`, then `create_output_directories(...)`.
     If the body raises an `Exception`, undoes what the run wrote and re-raises the same
-    error:
+    error (`undo_on_failure`):
       csv: removes every one of the run's files that now exists (entry proved none did).
       duckdb: drops each of `table_names` that now exists in `out` (entry proved none
         did), then removes `out` if it was not there at entry and now holds no table;
@@ -207,27 +254,30 @@ def fresh_output_target(
     files = full_export_files(out, table_names, mode, fmt)
     create_output_directories(files)
 
-    undo_steps: list[Callable[[], None]]
+    undo_steps: list[tuple[str, Callable[[], None]]]
     if fmt == "csv":
-        undo_steps = [partial(file.unlink, missing_ok=True) for file in files]
+        undo_steps = [
+            (str(file), partial(file.unlink, missing_ok=True)) for file in files
+        ]
     else:
         undo_steps = [
-            partial(_drop_tables, out, table_names, created=not os.path.lexists(out)),
+            (
+                f"tables in {out} ({_name_first(sorted(table_names))})",
+                partial(
+                    _drop_tables, out, table_names, created=not os.path.lexists(out)
+                ),
+            ),
             *(
-                partial(_restore_file, path, _read_if_present(path))
+                (
+                    f"its own version of {path}",
+                    partial(_restore_file, path, _read_if_present(path)),
+                )
                 for path in companion_artifact_paths(out, mode, fmt)
             ),
         ]
 
-    try:
+    with undo_on_failure(undo_steps):
         yield
-    except Exception as exc:
-        for undo in undo_steps:
-            try:
-                undo()
-            except Exception as failure:
-                exc.add_note(f"undoing the failed export also failed: {failure}")
-        raise
 
 
 def _name_first(names: list[str]) -> str:

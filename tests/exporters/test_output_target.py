@@ -22,6 +22,7 @@ from fabulexa_forge.exporters.output_target import (
     create_output_directories,
     fresh_output_target,
     full_export_files,
+    refuse_blocked_directories,
     refuse_existing_files,
     refuse_existing_outputs,
     refuse_existing_tables,
@@ -238,6 +239,22 @@ def test_refuse_existing_outputs_before_the_compile(tmp_path: Path) -> None:
     refuse_existing_outputs(tmp_path / "wh.duckdb", (), "base", "duckdb")
 
 
+def test_refuse_blocked_directories_creates_nothing(tmp_path: Path) -> None:
+    """A missing or existing directory passes and nothing is made; a regular file
+    or a dangling link in a directory's place is refused by name."""
+    missing = tmp_path / "missing"
+    refuse_blocked_directories([missing / "a.csv", tmp_path / "b.csv"])
+    assert not missing.exists()
+
+    blocked = tmp_path / "blocked"
+    blocked.write_text("mine", encoding="utf-8")
+    link = tmp_path / "link"
+    link.symlink_to(tmp_path / "nowhere")
+    for directory in (blocked, link):
+        with pytest.raises(ExportRuntimeError, match=f"{directory} exists and is not"):
+            refuse_blocked_directories([directory / "a.csv"])
+
+
 def test_create_output_directories_creates_parents_and_accepts_existing(
     tmp_path: Path,
 ) -> None:
@@ -283,8 +300,47 @@ def test_fresh_output_target_notes_an_undo_that_fails(tmp_path: Path) -> None:
 
     assert raised.value is body_error
     assert len(body_error.__notes__) == 1
-    assert "t.csv" in body_error.__notes__[0]
+    assert f"may have left {tmp_path / 't.csv'}: " in body_error.__notes__[0]
     assert not (tmp_path / "u.csv").exists()
+
+
+def test_fresh_output_target_notes_a_duckdb_undo_that_fails(tmp_path: Path) -> None:
+    """Tables that cannot be dropped are noted with their file on the body's own
+    error, and the README and manifest are still put back."""
+    out = tmp_path / "wh.duckdb"
+    readme = tmp_path / "wh-base-readme.md"
+    readme.write_text("earlier", encoding="utf-8")
+    body_error = ExportRuntimeError("the body failed")
+    with pytest.raises(ExportRuntimeError) as raised:
+        with fresh_output_target(out, ["u", "t"], "base", "duckdb"):
+            # DROP TABLE refuses a view.
+            _write_duckdb(out, "CREATE VIEW t AS SELECT 1 AS id")
+            readme.write_text("this run's", encoding="utf-8")
+            (tmp_path / "wh-base-manifest.json").touch()
+            raise body_error
+
+    assert raised.value is body_error
+    assert len(body_error.__notes__) == 1
+    assert f"may have left tables in {out} (t, u): " in body_error.__notes__[0]
+    assert readme.read_text(encoding="utf-8") == "earlier"
+    assert {path.name for path in tmp_path.iterdir()} == {out.name, readme.name}
+
+
+@pytest.mark.parametrize("name", ["wh-base-readme.md", "wh-base-manifest.json"])
+def test_fresh_output_target_refuses_an_unreadable_companion(
+    tmp_path: Path, name: str
+) -> None:
+    """A README or manifest that cannot be read, so could not be put back, is
+    refused by name before the body runs; a directory there is unreadable to root
+    too."""
+    companion = tmp_path / name
+    companion.mkdir()
+
+    with pytest.raises(ExportRuntimeError, match="cannot read") as refusal:
+        with fresh_output_target(tmp_path / "wh.duckdb", ["t"], "base", "duckdb"):
+            pytest.fail("the body ran")
+    assert str(companion) in str(refusal.value)
+    assert list(tmp_path.iterdir()) == [companion]
 
 
 # ---------------------------------------------------------------------------
@@ -427,6 +483,25 @@ def test_failed_export_leaves_nothing_and_its_re_run_succeeds(
     assert _files(tmp_path / "out") == {"notes.txt": b"mine"}
 
     assert _export(spanning, tmp_path, mode, "one", out) == 0
+
+
+@pytest.mark.parametrize("stage", ["second table", "manifest"])
+def test_failed_export_keeps_the_authors_own_empty_duckdb(
+    tmp_path: Path, spanning: Path, stage: str
+) -> None:
+    """A `.duckdb` file with no table, there before the run, is still there after
+    a failed export, with no table in it; only a file the run created is removed."""
+    out = _target(tmp_path, "duckdb")
+    _write_duckdb(out)
+
+    with pytest.MonkeyPatch.context() as patch:
+        _fail_at(patch, stage)
+        assert _export(spanning, tmp_path, "dimensional", "one", out) == 1
+
+    assert list(_files(out.parent)) == [out.name]
+    assert canonical_tables(out) == {}
+
+    assert _export(spanning, tmp_path, "dimensional", "one", out) == 0
 
 
 @pytest.mark.parametrize("stage", ["second table", "manifest"])

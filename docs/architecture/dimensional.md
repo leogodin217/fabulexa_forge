@@ -38,7 +38,7 @@ emit (run.duckdb + base.json @ the supported `base_format_version`)
           FK   → labeled-edge pathfind { reference | membership | value }, closed over the destination's population
           col  → projection | dim FK | correlation key | derived | NULL-pad
                      │
-                     ▼  writers (CSV | DuckDB — both via Emit.query_arrow)
+                     ▼  writers (CSV | DuckDB — both via Emit.query_typed)
               dim_* + fact_*  (typed columns, SCD-2)
 ```
 
@@ -62,7 +62,7 @@ emit (run.duckdb + base.json @ the supported `base_format_version`)
 | [`exporters/dimensional/validation.py`](../../src/fabulexa_forge/exporters/dimensional/validation.py) | The business rules run against the sidecar before any SQL is emitted |
 | [`exporters/dimensional/windowing.py`](../../src/fabulexa_forge/exporters/dimensional/windowing.py) | The one horizon-variance reading `KeyColumnsStable` and the delivery classifier share |
 | [`exporters/dimensional/init.py`](../../src/fabulexa_forge/exporters/dimensional/init.py) | `generate_init_config` — the candidate-config proposer over the type, lifecycle and engine-kind registries |
-| [`writers/duckdb.py`](../../src/fabulexa_forge/writers/duckdb.py), [`writers/csv.py`](../../src/fabulexa_forge/writers/csv.py) | The two output adapters; both read input through `Emit.query_arrow` |
+| [`writers/duckdb.py`](../../src/fabulexa_forge/writers/duckdb.py), [`writers/csv.py`](../../src/fabulexa_forge/writers/csv.py) | The two output adapters; both read input through `Emit.query_typed` |
 | [`errors.py`](../../src/fabulexa_forge/errors.py) | The export-pipeline error hierarchy (`ExporterError` → `ConfigError` / `ExportError` / `ExportRuntimeError`) |
 
 ## Boundary
@@ -100,7 +100,7 @@ emit (run.duckdb + base.json @ the supported `base_format_version`)
   through `Emit`. The engine **names no base table in SQL it authors** — it composes
   the reader's faithful-read builders and the derivations layer's interpretive
   relations (§ Composition) and applies a representation step over them. The writers
-  materialize each `QuerySpec` through `Emit.query_arrow` — never a raw connection —
+  materialize each `QuerySpec` through `Emit.query_typed` — never a raw connection —
   and own only their *output* target.
 - **Forbidden imports.** No dependency on the bundle's producer; the vendored
   `contract/` is the only coupling.
@@ -1333,9 +1333,12 @@ comes from a type the scenario named.
 | role `fact` | `role: fact`, records grain, `key: [id]`, `id` from `record_id`, the proposed columns, then its active fact edges (below) |
 | type `T` running a lifecycle | a journey fact: `role: fact`, `grain: journey`, `kind: T`, `lifecycles` every lifecycle of `T` in registry order, `key: [<T>_id, lifecycle, run, entered_sim_time]`; columns `<T>_id` (an `fk` to `dim_<T>` via `reference` when `T` is a dimension, else `from: record_id`), `lifecycle`, `run`, `state`, `entered_sim_time` from `sim_time`, `entered_at` and `left_at` as `derived: timestamp` of `sim_time` and `lead_sim_time` |
 
-A dimension stub is type-2 exactly when a column it proposes is tracked. A type's
-lifecycle columns are not among a dimension stub's proposals and reference columns are
-offered as candidates, so a dimension whose only tracked columns are lifecycle or
+A dimension stub is type-2 exactly when a column it proposes is tracked: its
+`temporal_class` is `tracked`, so its value can change over the run. `history_tracked`
+alone does not decide it: a `constant` column may be history-tracked, and its one
+genesis row versions nothing. A type's lifecycle columns are not among a dimension
+stub's proposals, and its supply timelines and reference columns are offered as
+candidates, so a dimension whose only tracked columns are lifecycle, supply or
 reference columns is proposed `scd: type1`. The journey fact carries the lifecycles'
 states over time (§ The journey grain). A fact stub keeps its type's lifecycle columns: a
 fact is never type-2, so they cost one value per record.
@@ -1345,7 +1348,7 @@ columns in sidecar order, less `slice_only` columns (one `slice-only-column-omit
 notice each), reference columns (a `prop__` column carrying `references` or
 `references_kinds`), which become active fact edges or candidates, and — on a dimension stub — the type's
 lifecycle columns (those the sidecar marks `engine_written` `lifecycle_state`,
-`lifecycle_run` or `lifecycle_entered`). On a type with more than one origin entry,
+`lifecycle_run` or `lifecycle_entered`) and its supply timelines (below). On a type with more than one origin entry,
 `{name: origin, from: origin}` is proposed, its comment listing each origin id with its
 form and name.
 
@@ -1368,7 +1371,15 @@ engine-kind stubs gain no active edge. The `fk` renders the target's `record_ind
 election and the correlation stays `record_id`-space, as the dim and fact ids do
 ([`key-election.md`](key-election.md) § Boundaries), so the two agree.
 
-**Candidates.** On each records stub that is not type-2, one comment candidate per
+**Supply candidates.** A type's supply timelines are its `tracked` columns the sidecar
+marks `engine_written` `capacity` or `booking_supply`, the `capacity__queue` reference
+apart: the engine's bookkeeping of what is free, not attributes of the entity. On every
+dimension stub, type-1 or type-2, each is one comment candidate after the proposed
+columns, `{name: <p>, from: prop__<p>}`, with its versions-per-record ratio and the
+advice to keep its changes as a fact at grain `history_interval`. Uncommented, it
+exports on either stub.
+
+**Edge candidates.** On each records stub that is not type-2, one comment candidate per
 reference edge of the kind not proposed active, read through the same reference graph
 and membership locator the export uses:
 
@@ -1377,7 +1388,7 @@ and membership locator the export uses:
 | fixed reference `prop__<p>` to a dimension-role kind | `{name: <p>_id, fk: {to: <target's stub name>, via: reference, path: [prop__<p>]}}` |
 | fixed reference `prop__<p>` to a fact-role kind | `{name: <p>_id, correlation: prop__<p>}` |
 | any-kind reference `prop__<p>` | one `fk` candidate per dimension-role kind in `references_kinds`, named `<p>_<kind>_id`, with `path: [{column: prop__<p>, kind: <kind>}]`; and, when any listed kind is fact-role, `{name: <p>_id, correlation: prop__<p>}` followed by `{name: <p>_kind, from: ref_kind__<p>}` |
-| membership reference field `<f>` of a collection `<c>` the kind owns | one `fk via: membership` candidate per dimension-role kind in `member__<f>__kind`'s `references_kinds`, with `property: <c>` and `member_field: <f>` |
+| membership reference field `<f>` of a collection `<c>` the kind owns | one `fk via: membership` candidate per dimension-role kind in `member__<f>__kind`'s `references_kinds`, with `property: <c>` and `member_field: <f>`. On a collection of role bindings (`engine_written: roles`) its comment also says to add `where: {elem__role_name: <role>}`: without it a record bound to several roles repeats its row, and the sidecar declares no role names for `init` to fill in |
 
 A target's stub name is `dim_<T>` for a type and, for an engine kind `K`, the
 placeholder `<name of the K table>`, since that stub's name is the author's.
@@ -1387,20 +1398,23 @@ target kind alone.
 **Gate-clean by construction.** The active part of the proposal — every type stub and
 every journey fact, unedited — loads and exports without error on a conformant emit:
 every active column reads a declared column of its grain, no active column is a mode a
-type-2 table refuses (no candidate is active, no active fact edge sits on a type-2
+type-2 table refuses (no edge candidate is active, no active fact edge sits on a type-2
 stub, and no identity sibling is proposed), the journey fact's `fk` and every active
 fact edge's `fk` is a zero-hop `via: reference` edge to a stub `init` itself proposed,
 every active correlation is a raw `prop__` reference to a fact type, and every key column
 is horizon-invariant.
 
-**Every SCD-2 column proposal carries its versions-per-record evidence.** A tracked
+**Every tracked column on a type-2 stub, and every supply candidate, carries its
+versions-per-record evidence.** A tracked
 column with many versions per record is operational state wearing an attribute's
 name, and proposing it as an SCD-2 column materializes a dimension that many times
-its record count — a tracked allocation flag can run to hundreds of versions per
+its record count — a scenario's own stock counter can run to a hundred versions per
 record. `init` states the ratio in the column's comment,
-sourced from the sidecar's advisory `row_census` ([`reader.md`](reader.md)). It
-remains a comment: the proposal is unchanged, and moving the column to its own fact
-grain is the author's call, made against evidence instead of against a measurement
+sourced from the sidecar's advisory `row_census` ([`reader.md`](reader.md)). The
+ratio never decides the proposal: no threshold separates an attribute from a timeline,
+and the ratio grows with the length of the run. What the sidecar declares decides it
+(`temporal_class` and `engine_written`), and moving a scenario's own column to its own
+fact grain is the author's call, made against evidence instead of against a measurement
 they would otherwise take only after exporting and profiling.
 
 When the emit carries no census, or the census enumerates no rows for that series,
@@ -1422,7 +1436,7 @@ multi-origin type; the structural lifecycle columns (`created_sim_time`, `active
 `deactivated_at`, `last_mutation_sim_time`) are never proposed either — the SCD-2
 stub's `valid_from` / `valid_to` are `history`-derived. Engine-written `prop__`
 columns are payload, proposed like any other save a dimension stub's lifecycle
-columns. `slice_only` columns join the never-proposed set
+columns and supply timelines. `slice_only` columns join the never-proposed set
 ([`slice-only.md`](slice-only.md)); the skip is column-level — it never removes a kind
 from proposal. Any base column is reachable by explicit author projection: identity
 columns are neither proposed nor specially forbidden in author config — a base column
@@ -1463,7 +1477,7 @@ a non-zero exit.
    corrupter recorded in `base.json`, never a key the export invents.
 3. **Reader-first.** Every table and column fact flows from the `Sidecar`; the engine
    hard-codes no column list, opens `run.duckdb` only through `Emit`, and the writers
-   read input only through `Emit.query_arrow`.
+   read input only through `Emit.query_typed`.
 4. **Every declared table is emitted.** A grain that resolves to zero rows yields an
    empty *typed* table (DuckDB) or a header-only file (CSV), never a dropped table —
    so the declared star schema is always present downstream. Both writers obey this
@@ -1793,6 +1807,12 @@ always receives a validated `Literal["csv","duckdb"]`.
   cannot read). Keying fact stubs `from: record_index` instead was rejected: fact ids
   and correlations are `record_id`-space by contract, so it would break fact-to-fact
   joins.
+- **A dimension stub offers its supply timelines as candidates only.** A supply
+  timeline is the engine's running record of what an entity has free, written at every
+  claim and release. As an active column it would make the dimension type-2 with a
+  version per claim and release, none of them a change to the entity itself. Its
+  changes belong in a fact; the column stays one uncomment away for an author who wants
+  it on the dimension.
 - **`init` proposes one journey fact per type.** One table over all a type's lifecycles is
   the shape the published worlds use, and the one that answers a question across
   pathways.
@@ -1822,7 +1842,7 @@ always receives a validated `Literal["csv","duckdb"]`.
   (DuckDB) or header-only file (CSV), uniform across both writers. "Skip empties" would
   make the two writers' table sets diverge for the same config and would surprise an
   author whose `where` names a declared value the run did not produce; the
-  uniform rule falls out for free because a zero-row `Emit.query_arrow` result still
+  uniform rule falls out for free because a zero-row `Emit.query_typed` result still
   carries its typed schema.
 - **`lookup` projects an attribute *value*; `fk` projects a *key*.** A history- or
   membership-grain fact carries the changed or owner record's `record_id` but none of
@@ -1929,7 +1949,7 @@ What the dimensional exporter deliberately does not own:
 | [`anchor.md`](anchor.md) | The `EffectiveAnchor` resolution surface — origin/zone precedence, the `rebase` config + CLI flags, the anchor `derived: timestamp` renders through |
 | [`derivations.md`](derivations.md) | The interpretive layer this mode composes — versioned-intervals and reference-resolution; the source of the shared `require_single_branch` guard |
 | [`playback.md`](playback.md) | The seam whose tier-2 `state` compiles this mode over a truncated tape via `base_relations`; the presentation-name posture's companion |
-| [`reader.md`](reader.md) | The `Emit` / `Sidecar` surface this reads through — `query_arrow`, the `history_tracked` flag, the faithful-read builders, the per-type decode contract |
+| [`reader.md`](reader.md) | The `Emit` / `Sidecar` surface this reads through — `query_typed`, the `history_tracked` flag, the faithful-read builders, the per-type decode contract |
 | [`row-predicates.md`](row-predicates.md) | The predicate value grammar, the key each grain's `where` reads, and the one rendering authority |
 | [`state-selection.md`](state-selection.md) | What a `records` grain's `state` selects at a horizon, beside the source and streaming units it agrees with |
 | [`selection-spine.md`](selection-spine.md) | The value check every mode shares, and the parent lookup a `membership` grain's owner keys read through |

@@ -78,7 +78,8 @@ inherits nothing:
 | Dimensional `derived: value_map` column | source property's `description`; its declared value list is the **post-map domain** — the source options translated through the stamped map (glosses kept, unmapped options dropped — they render NULL), never the source's raw values, which the column does not contain |
 | the dimensional `journey` grain's `lifecycle`, `state` and `run` | a forge-authored structural description (the grain builds each column from several series, which no one sidecar column documents), and for `lifecycle` and `state` their declared values: the grain's lifecycles with their registry descriptions, and the lifecycles' states, each glossed only where every listed lifecycle declaring the name gives the same description |
 | an interval grain's interval-end column (the virtual `lead_sim_time` of `history_interval` and `journey`) | `sim_time`'s unit/origin with a **forge-authored end-of-validity description** — the contract documents only the one `sim_time` axis, and the start column's took-effect prose is false of the end bound |
-| Derived measure, elapsed, `seq`, SCD-2 `valid_from` / `valid_to`, event-log `changes` / `event_type`, re-derived identity key (base's `<kind>_key` / `<p>_key`, any horizon-re-derived `record_index` / `ref_index` surface) | none — mode-template prose owns their meaning |
+| Dimensional `fk`, `derived: ordinal`, `derived: elapsed`, `derived: scd_window` | a **forge-authored description** naming what the column is (the dimension an `fk` points at, an ordinal's partition and order, the delta's two events, the version bound), with a unit on two of them: `elapsed`'s declared `unit` (`as: interval` has none), and `ns` on a window bound delivered as raw sim time |
+| `seq`, event-log `changes` / `event_type`, re-derived identity key (base's `<kind>_key` / `<p>_key`, any horizon-re-derived `record_index` / `ref_index` surface) | none inherited — the event log's columns have the pinned set (§ The pinned event-log documentation), mode-template prose owns the rest |
 | Kind-name-as-value column (the source event log's `item_type` — README only) | per-value gloss list: each rendered label (post-`kind_labels`) glossed author-first by its events source's `description`, else by the source kind's `tables[].description`, when present |
 | Closed-domain property column | its declared value list rendered with per-value glosses where present (the list itself is `enum_domains` intent — sourced) |
 
@@ -149,17 +150,18 @@ first present answer wins, and each later tier is the inheritance rule above:
 | Tier | Source | Applies to |
 |---|---|---|
 | 1 | The author override | Any output column of the table |
-| 2 | Forge-pinned dictionary constants (the event-log column set; the interval-end description; the four export rewrites) | The marked event-log table's columns; carried columns the other constants address |
+| 2 | Forge-pinned dictionary constants (the event-log column set; the interval-end description; the four export rewrites) and the computed-column descriptions | The marked event-log table's columns; carried columns the other constants address; dimensional `fk`, `ordinal`, `elapsed` and `scd_window` columns |
 | 3 | The inherited source-column answer (sidecar prose / contract string) | Columns with single-source provenance |
 | 4 | Nothing | Everything else |
 
 The override replaces the **description only**. On a carried column, unit
 inheritance (including the unit-stops-where-the-rendering-changes rule),
 declared enum-value lists, and kind-value gloss lists resolve identically
-with or without the override; on
-a column with no provenance — a derived measure, an SCD-2 validity column, a
-re-derived key — the resolution yields a description-only doc where nothing
-renders otherwise. The override does not depend on anything inheriting: it
+with or without the override. A described computed column keeps its unit the
+same way: an `elapsed` column with an author description is still in its
+declared unit. On any other column with no provenance — a re-derived key,
+say — the resolution yields a description-only doc where nothing renders
+otherwise. The override does not depend on anything inheriting: it
 renders even when the emit's sidecar is undocumented.
 
 A bad `descriptions` key is the same addressing mistake as a bad `rename` /
@@ -285,16 +287,19 @@ author-described `date_ref` over `created_sim_time` would inherit `ns`.
 The inheritance rule is answered once, **at plan compile** — the one point
 where each mode knows every output column's source, and equally the one
 point it knows both the author's config addressing and the final output
-names. Each mode stamps its compiled `QuerySpec` with three per-output-column
+names. Each mode stamps its compiled `QuerySpec` with four per-output-column
 maps: one `ColumnProvenance` (source table, source column) per faithfully
 carried column, one ordered `KindValueEntry` list per kind-name-as-value
-column, and the author-description map — the mode's override surface
-translated to output-column keys while compiling. The kind-value list's
+column, the author-description map — the mode's override surface
+translated to output-column keys while compiling — and `computed_docs`, one
+forge-authored description and unit per dimensional `fk`, `ordinal`, `elapsed`
+and `scd_window` column (empty in the other modes; a column is never in both it
+and the provenance map). The kind-value list's
 order is the plan's own event-source compile order — the deterministic order
 the event log unions its sources — so the README's gloss list renders in the
 order the column's values are sourced, never an order chosen at render time.
 
-Beside the three maps, each spec carries two table-level facts stamped the
+Beside the four maps, each spec carries two table-level facts stamped the
 same way: the author table description (`author_table_description` — the
 mode's table-level override translated while compiling; dimensional and
 source stamp it from the table declaration, base from the matched rename
@@ -304,7 +309,7 @@ spec when the plan carries an events declaration, none otherwise. Absence
 (`None` / `False`) is the answer.
 
 Both report-assembly sites — the shared full-export write dispatch and the
-incremental driver's windowed report assembler — forward all three maps and
+incremental driver's windowed report assembler — forward all four maps and
 both table-level facts verbatim from the spec onto `TableReport`, which is how they reach the
 companion builders on the report those builders already receive; no builder
 entry-point signature carries a separate documentation parameter. The
@@ -329,8 +334,8 @@ gloss lists; the manifest mirrors the same resolution machine-readably, with
 JSON `null` encoding absence. The two surfaces render the same author-first
 resolution and can never disagree, because resolution lives in the one shared
 dictionary. An author-answered description carries `origin: "author"` and a
-pinned event-log answer `origin: "forge"`, both stamped only by the companion
-dictionary — the reader's documentation view
+pinned event-log or computed-column answer `origin: "forge"`, none of them the
+reader's: the reader's documentation view
 remains two-authority (contract / sidecar) and never sees export config. The
 manifest's embedded config carries the override fields like any other config
 content, so the provenance of authored prose is on record. Documentation is
@@ -375,8 +380,9 @@ uncommenting keeps the documentation.
    documentation resolves from exactly one source — the forge-pinned
    event-log set for the marked table, the forge-pinned calendar set for
    `dim_date` and for an undescribed `date_ref` column (source-column or
-   bound variant, by the report's `provenance` / `window_bounds`), the vendored contract strings for
-   structural columns, the sidecar for per-run columns and single-source
+   bound variant, by the report's `provenance` / `window_bounds`), the
+   plan-stamped computed-column description (`computed_docs`), the vendored
+   contract strings for structural columns, the sidecar for per-run columns and single-source
    tables. Never a blend, no
    fallback across authorities, no inference from names, types, or rows.
 2. **Absence is absence, end to end.** No rendered surface ever emits
@@ -386,7 +392,8 @@ uncommenting keeps the documentation.
    to the sidecar, the vendored contract, a forge-pinned dictionary
    constant (the event-log table + column set; the calendar table + column
    set and the two `date_ref` key descriptions; the interval-end
-   description; the four export rewrites of
+   description; the computed-column descriptions, which also name the
+   tables and columns the config declares; the four export rewrites of
    base-pointing contract strings), or the author's export config — the
    same standing `readme_overlay` has on its surface. The only transformations are
    instance-placeholder substitution and those enumerated constant sets
@@ -394,7 +401,7 @@ uncommenting keeps the documentation.
    declared value list renders sourced values only: the sidecar's options,
    or their author-declared `value_map` images.
 4. **Inheritance only under single-source provenance.** An output column
-   carries documentation iff exactly one source column faithfully fed it —
+   inherits documentation iff exactly one source column faithfully fed it —
    answered once at plan compile, carried on the report, never re-derived
    downstream.
 5. **Documentation is presentation.** No export's row membership, linkage,
@@ -429,15 +436,19 @@ uncommenting keeps the documentation.
   wrong meaning claim on real data. Stamping once also keeps the two
   report-assembly sites mechanical — they forward, never decide.
 - **Computed columns inherit nothing because their meaning is
-  mode-definitional.** An aggregate, an SCD-2 validity column, or the event
-  log's `changes` has no single source whose prose describes it; the mode's
-  README template owns that prose, which is forge-authored and stable.
+  mode-definitional.** A foreign key, an SCD-2 validity column, or the event
+  log's `changes` has no single source whose prose describes it. What forge
+  computed, forge can say: the four dimensional computed modes are described at
+  plan compile, where the target dimension, the partition and the unit are known,
+  and the event log by its pinned set. A README whose key and measure columns sat
+  blank beside described attributes would leave a reader to guess at exactly the
+  columns no source explains.
 - **The author tier outranks every forge answer because re-voicing is the
   author's call.** Producer-authored sidecar prose is not forge's to rewrite
   — the export-rewrite set covers only forge's own four base-pointing
   contract strings. When a rename moves a column into domain vocabulary,
   only the author knows the prose that describes it there; a computed column
-  is the same gap from the other side — its template prose is generic, and
+  is the same gap from the other side — its forge description is generic, and
   only the author can say what the derived value means in the table's own
   vocabulary.
 - **The override re-voices; it cannot silence.** There is no "render

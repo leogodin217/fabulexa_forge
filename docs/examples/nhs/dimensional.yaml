@@ -23,9 +23,7 @@
 #
 # Decision log
 # ------------
-# - The proposal: Type-2 dims for every type (each has a tracked column; for
-#   five catalogue types it is only a once-written `name`, for consultant and
-#   ward the capacity timeline), one journey fact over the patient's nine
+# - The proposal: one dim per type, one journey fact over the patient's nine
 #   lifecycles with an active patient_id, engine-kind stubs commented out. No
 #   type is fact-role, so the proposal has no active fact edge outside the
 #   journey: every care fact below comes from
@@ -36,7 +34,8 @@
 #   reads PAT_0000001 and a ward WARD_002. The three clinic books and the
 #   queues mint none and elect record_index. Every fact reaches a dim through
 #   `fk`; fact ids (event_id, booking_id) are the engine's record_id.
-# - dim_patient (records__patient 15,481 rows) stays Type 2: status (46,325
+# - dim_patient (records__patient 15,481 rows) is the one Type 2 dimension,
+#   because its attributes change during a patient's care: status (46,325
 #   history rows, 3.0x), hai_status (19,914, 1.3x), admission_count (18,345,
 #   1.2x), surgical_referred and cancer_referred (17,360 and 17,856, 1.1x and
 #   1.2x) are attributes a query asks "as of when". The routing pre-rolls

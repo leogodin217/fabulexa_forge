@@ -95,7 +95,7 @@ exporters     — modes compose a derivation + a representation step + a writer
 - **Output.** One complete `SELECT` string over base tables, producing a
   documented, ordered, canonical column list. The derivation performs no I/O and
   holds no connection; the calling mode materializes it through `Emit.query` /
-  `Emit.query_arrow`.
+  `Emit.query_typed`.
 - **Forbidden imports.** A derivation imports only the reader,
   [`errors.py`](../../src/fabulexa_forge/errors.py), and stdlib — never
   `exporters.*` and never `config`. Importing *from* this layer is open in the

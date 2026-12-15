@@ -311,6 +311,16 @@ def _dispatch_export(
     return 0
 
 
+def _print_export_error(exc: ReaderError | ExporterError) -> None:
+    """Print an export's error to stderr, then each of its notes on one line.
+
+    A note says what a failed export could not undo (`undo_on_failure`).
+    """
+    print(f"ERROR: {exc}", file=sys.stderr)
+    for note in getattr(exc, "__notes__", ()):
+        print(" ".join(note.splitlines()), file=sys.stderr)
+
+
 def cmd_export(
     emit_dir: Path,
     config_path: Path,
@@ -403,7 +413,7 @@ def cmd_export(
             )
 
     except (ReaderError, ExporterError) as exc:
-        print(f"ERROR: {exc}", file=sys.stderr)
+        _print_export_error(exc)
         return 1
 
     return exit_code

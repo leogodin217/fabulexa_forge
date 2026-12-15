@@ -48,6 +48,7 @@ from fabulexa_forge.config.models import (
     SupplementDecl,
     TableDecl,
 )
+from fabulexa_forge.errors import ExportRuntimeError
 
 # ---------------------------------------------------------------------------
 # Emit builder helpers
@@ -1694,14 +1695,23 @@ def test_cmd_export_creates_directories_and_refuses_a_second_run(
     assert _target_files(directory) == before
 
 
-@pytest.mark.parametrize(
-    ("mode", "compile_step"),
-    [
-        ("dimensional", "dimensional.engine.build_query_specs"),
-        ("source", "source.engine.build_source_plan"),
-        ("base", "base.engine.build_base_query_specs"),
-    ],
-)
+_COMPILE_STEPS = [
+    ("dimensional", "dimensional.engine.build_query_specs"),
+    ("source", "source.engine.build_source_plan"),
+    ("base", "base.engine.build_base_query_specs"),
+]
+
+
+def _forbid_compile(monkeypatch: pytest.MonkeyPatch, compile_step: str) -> None:
+    """Fail the test when the mode's compile is reached."""
+
+    def _no_compile(*_args: object, **_kwargs: object) -> None:
+        pytest.fail("the compile ran before the target was checked")
+
+    monkeypatch.setattr(f"fabulexa_forge.exporters.{compile_step}", _no_compile)
+
+
+@pytest.mark.parametrize(("mode", "compile_step"), _COMPILE_STEPS)
 def test_cmd_export_csv_re_run_is_refused_before_the_compile(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: str, compile_step: str
 ) -> None:
@@ -1710,11 +1720,27 @@ def test_cmd_export_csv_re_run_is_refused_before_the_compile(
     out = tmp_path / "out"
     assert cmd_export(emit_dir, config_path, out, "csv") == 0
 
-    def _no_compile(*_args: object, **_kwargs: object) -> None:
-        pytest.fail("the compile ran before the target was checked")
-
-    monkeypatch.setattr(f"fabulexa_forge.exporters.{compile_step}", _no_compile)
+    _forbid_compile(monkeypatch, compile_step)
     assert cmd_export(emit_dir, config_path, out, "csv") == 1
+
+
+@pytest.mark.parametrize(("mode", "compile_step"), _COMPILE_STEPS)
+def test_cmd_export_csv_onto_a_file_is_refused_before_the_compile(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    mode: str,
+    compile_step: str,
+) -> None:
+    """A regular file where the CSV directory goes is refused by name, unchanged."""
+    emit_dir, config_path, _table = _target_case(tmp_path, mode)
+    out = tmp_path / "out"
+    out.write_bytes(b"mine")
+
+    _forbid_compile(monkeypatch, compile_step)
+    assert cmd_export(emit_dir, config_path, out, "csv") == 1
+    assert f"{out} exists and is not a directory" in capsys.readouterr().err
+    assert out.read_bytes() == b"mine"
 
 
 @pytest.mark.parametrize(("mode", "fmt"), _TARGET_CASES)
@@ -1736,3 +1762,41 @@ def test_cmd_export_refuses_a_target_of_the_wrong_sort(
         assert out.read_text(encoding="utf-8") == "mine"
     else:
         assert list(out.iterdir()) == []
+
+
+@pytest.mark.parametrize("fmt", ["csv", "duckdb"])
+def test_cmd_export_prints_what_a_failed_undo_left(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    fmt: str,
+) -> None:
+    """An export that fails and cannot be undone exits 1: stderr holds the error,
+    then one line naming what was left and where."""
+    emit_dir, config_path, table = _target_case(tmp_path, "dimensional")
+    out = tmp_path / "out" if fmt == "csv" else tmp_path / "wh.duckdb"
+    table_file = out / f"{table}.csv"
+
+    def _fail_beyond_undo(*_args: object, **_kwargs: object) -> None:
+        """Put something the undo cannot remove in the table's place, and fail."""
+        if fmt == "csv":
+            table_file.unlink()
+            table_file.mkdir()
+        else:
+            with duckdb.connect(str(out)) as conn:
+                conn.execute(f"DROP TABLE {table}")
+                conn.execute(f"CREATE VIEW {table} AS SELECT 1 AS id")
+        raise ExportRuntimeError("simulated failure")
+
+    monkeypatch.setattr(
+        "fabulexa_forge.exporters.dimensional.engine.write_companion_artifacts",
+        _fail_beyond_undo,
+    )
+    assert cmd_export(emit_dir, config_path, out, fmt) == 1
+
+    captured = capsys.readouterr()
+    error, note = captured.err.splitlines()[-2:]
+    assert error == "ERROR: simulated failure"
+    left = str(table_file) if fmt == "csv" else f"tables in {out} ({table})"
+    assert f"may have left {left}: " in note
+    assert captured.out == ""

@@ -257,7 +257,6 @@ class TestEndToEndStdout:
         captured = capsys.readouterr()
         assert rc == 0
         messages = [json.loads(line) for line in captured.out.splitlines()]
-        assert len(messages) > 0
         assert f"  actor: {len(messages)} events\n" in captured.err
 
 

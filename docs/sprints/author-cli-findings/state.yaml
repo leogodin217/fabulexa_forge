@@ -29,6 +29,6 @@ phases:
     name: "what the README says of a computed column"
     demo: "docs/sprints/author-cli-findings/demos/phase_3_computed_columns.py"
   4:
-    status: pending
+    status: complete
     name: "cleanup and canonical docs"
     demo: "docs/sprints/author-cli-findings/demos/phase_4_cleanup.py"

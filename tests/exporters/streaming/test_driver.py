@@ -139,6 +139,18 @@ def _stream_to_files(emit_dir: Path, config: StreamConfig, out: Path) -> None:
         )
 
 
+def _refuse_head(*_args: object) -> None:
+    """Stands in for `open_stream_playback` where no head may open."""
+    pytest.fail("the head opened before the target was checked")
+
+
+def _forbid_head(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Fail the test if the stream opens its head."""
+    monkeypatch.setattr(
+        "fabulexa_forge.playback.stream.open_stream_playback", _refuse_head
+    )
+
+
 # ---------------------------------------------------------------------------
 # Precondition raises — three ExportRuntimeError guards in stream_export
 # ---------------------------------------------------------------------------
@@ -213,13 +225,7 @@ class TestStreamExportPreconditions:
         config = _make_config("item")
         out = tmp_path / "out"
         _stream_to_files(emit_dir, config, out)
-
-        def _no_head(*_args: object) -> None:
-            pytest.fail("the head opened before the target was checked")
-
-        monkeypatch.setattr(
-            "fabulexa_forge.playback.stream.open_stream_playback", _no_head
-        )
+        _forbid_head(monkeypatch)
         with pytest.raises(OutputTargetExists, match="item.jsonl"):
             _stream_to_files(emit_dir, config, out)
         assert [path.name for path in out.iterdir()] == ["item.jsonl"]
@@ -249,23 +255,18 @@ class TestStreamExportPreconditions:
             _stream_to_files(emit_dir, _make_config("no_such_kind"), out)
         assert not out.exists()
 
-    def test_file_sink_with_out_pointing_at_a_file_raises(self, tmp_path: Path) -> None:
-        """An `out` that exists but is a regular file raises, saying so."""
+    def test_file_sink_with_out_pointing_at_a_file_raises(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """An `out` that is a regular file is refused with no head opened, the file
+        unchanged."""
         emit_dir = _build_emit(tmp_path, "item", [], [])
-        config = _make_config("item")
         not_a_dir = tmp_path / "a-file"
-        not_a_dir.write_text("", encoding="utf-8")
-        with open_emit(emit_dir) as emit:
-            with pytest.raises(ExportRuntimeError, match="not a directory"):
-                stream_export(
-                    emit,
-                    config,
-                    fmt="jsonl",
-                    sink="file",
-                    out=not_a_dir,
-                    anchor=None,
-                    notice_sink=discard_notice_sink,
-                )
+        not_a_dir.write_text("mine", encoding="utf-8")
+        _forbid_head(monkeypatch)
+        with pytest.raises(ExportRuntimeError, match="a-file exists and is not a dir"):
+            _stream_to_files(emit_dir, _make_config("item"), not_a_dir)
+        assert not_a_dir.read_text(encoding="utf-8") == "mine"
 
 
 # ---------------------------------------------------------------------------

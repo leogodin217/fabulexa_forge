@@ -139,8 +139,9 @@ def refuse_existing_outputs(
 ) -> None:
     """Refuse a full export's target by its format's rule.
 
-    csv: `refuse_existing_files(full_export_files(...))`. duckdb:
-    `refuse_existing_tables(out, table_names)`.
+    csv: over `full_export_files(...)`, `refuse_blocked_directories` (a parent that
+    exists and is not a directory: `ExportRuntimeError` naming it), then
+    `refuse_existing_files`. duckdb: `refuse_existing_tables(out, table_names)`.
     """
 
 def create_output_directories(files: Collection[Path]) -> None:

@@ -112,7 +112,7 @@ format: jsonl {seq, op, ts, kind, key:{<elected>}, after}
   not a `SELECT` — and adds non-relation targets (stdout, a
   Kafka broker). They are therefore streaming-local, co-located with the engine, and are
   **not** members of the generic `writers/` family and do not use its `SELECT →
-  Emit.query_arrow → row-count` contract.
+  Emit.query_typed → row-count` contract.
 - **Forbidden imports.** No dependency on the bundle's producer; the vendored
   `contract/` is the only coupling. `confluent-kafka` is an optional install extra
   (`[kafka]`), imported lazily inside the kafka sink only — never at package import time,
@@ -974,6 +974,14 @@ a per-line flush and nothing else ([`streaming-pacing.md`](streaming-pacing.md))
 sink holds no tape, so its cost does not grow with the stream (a Debezium stream of the
 security-logs proposal is 6.2 GB of output).
 
+**The file sink's target.** The output directory is created when missing, parents
+included, once the head is open and the render resolved, so a refused stream creates
+nothing. A run never writes over an earlier one: when a `<topic>.jsonl` of the run's
+topic set is already there, an empty one included, or the output path is not a
+directory, the stream is refused before the head opens. The rule is per topic file, so
+two stream configs with different topics share a directory. A stream that fails or is
+interrupted keeps the events it delivered; delete its topic files to run it again.
+
 The `file` sink emits one `<topic>.jsonl` for every topic in the run's topic set even
 when that topic yields zero events — an empty file, mirroring the generic writers'
 zero-row-still-emits rule so the file set is exactly the declared topic set regardless
@@ -984,7 +992,10 @@ it carries one entry per topic — value `0` for a topic that produced nothing �
 empty topic (see § The Kafka sink). This declared-but-empty-topic guarantee (the empty
 files, the pre-created empty topics, and the zero counts) is performed by
 `stream_export` (the driver), layered over the writers' seen-only counts, so the CLI
-summary always lists every declared topic. Either case is a successful run (exit 0).
+summary (one count per topic) always lists every declared topic. The summary goes to
+stdout under the `file` and `kafka` sinks and to stderr under `stdout`, where stdout
+carries events and nothing else: every line of it parses as JSON. Either case is a
+successful run (exit 0).
 
 ### Membership-events content
 
@@ -1373,8 +1384,9 @@ field documentation — under the shared annotation contract
 ([`documentation-channel.md`](documentation-channel.md) § `init` annotations); comments
 are not grammar, so the self-gating posture is untouched.
 
-Every proposed active stream is **live**, and the commented-out mechanism is reserved
-for genuine alternatives — the membership-events block — never for advice. Active
+Every proposed active stream is **live**, and a stream is commented out for one of two
+reasons: it belongs to a genuine alternative (the membership-events block), or its
+source has no rows in the emit. Commenting out never carries advice. Active
 stream names are kind names, distinct by construction (a type name has no `__`; an
 engine kind is `engine__<name>`), so no two proposals collide and the emitted config
 parses and streams clean on a conformant emit. A membership stream's name is the
@@ -1383,13 +1395,15 @@ until it is named.
 
 | Emit condition | Proposal |
 |---|---|
-| ≥ 1 records kind | Live `content: state-changes` config; the membership alternative fully commented (below) |
-| Each type, in type-name order, then each engine kind, in name order | One live stream: `name: <kind>`, `kind: <kind>`, `properties` = the kind's `prop__` properties in sidecar order, bare, minus `slice_only`, block-listed with each property's documentation — `properties: []` when none remains. Engine-written columns are proposed like any property; `ref_index__*` / `ref_kind__*` / `origin` / `origin_number` are identity columns and never proposed, and `presentation_id` is not property-selectable. An any-kind property proposes the pair (§ Output names and `rename`) |
+| ≥ 1 records kind with rows | Live `content: state-changes` config; the membership alternative fully commented (below) |
+| Each type, in type-name order, then each engine kind, in name order, with rows | One live stream: `name: <kind>`, `kind: <kind>`, `properties` = the kind's `prop__` properties in sidecar order, bare, minus `slice_only`, block-listed with each property's documentation — `properties: []` when none remains. Engine-written columns are proposed like any property; `ref_index__*` / `ref_kind__*` / `origin` / `origin_number` are identity columns and never proposed, and `presentation_id` is not property-selectable. An any-kind property proposes the pair (§ Output names and `rename`) |
 | A kind none of whose proposed properties is history-tracked | Its stream proposed **live**, headed by a comment noting the feed is lifecycle-only (`c`/`d`); deleting it opts out |
-| A kind with no rows | Proposed live like any kind; it streams as a declared-but-empty topic |
+| A kind with no rows (its sidecar entry's `rows` is 0) | Its entry keeps its place with every line commented out, under a note that the emit has no rows for it: its topic would be empty. Uncommented, it is the entry a kind with rows gets, and streams as a declared-but-empty topic. The `keys` block still elects for it |
 | Key election | The `keys` block per the key-election `init` contract ([`key-election.md`](key-election.md) § `init` proposals): the shared election menu, spliced verbatim — a uniform `record_index` active election plus per-kind commented alternatives (`record_id` always, `presentation_id` where the registry claims the kind). The uniform proposal is gate-clean by construction, so the emitted config parses and streams clean with no repair pass |
 | Each collection, owners in the order above, each owner's collections in sidecar order | One entry in the fully-commented `content: membership-events` alternative: `name: <name this stream>`, `membership: {kind: <K>, property: <p>}`, `fields` = every element field (bare), or `fields: []`, with the table's and each field's documentation. Uncommented and named, the block loads |
-| No records kind | Error (`StreamInitNothingToStream`) — a candidate config that cannot stream is not proposed. A membership table cannot exist without its owner's records table (an interval requires an owner record within the slice — the contract's § Membership-category and § Records-category existence rules), so a recordless emit has nothing to stream and no membership-only branch exists |
+| A collection with no rows | Its entry in the alternative is commented one level deeper under the same note, so it stays commented when the block is uncommented |
+| No collection with rows | One comment line saying so, in the alternative's place: a block with no live stream would not load |
+| No records kind, or none with rows | Error (`StreamInitNothingToStream`) — a candidate config that cannot stream is not proposed. A membership table cannot exist without its owner's records table (an interval requires an owner record within the slice — the contract's § Membership-category and § Records-category existence rules), so a recordless emit has nothing to stream and no membership-only branch exists |
 | `slice_only` columns | Never proposed; one `slice-only-column-omitted` notice each through the caller-supplied `NoticeSink`, and one for an any-kind pair |
 | `debezium` block | Shown commented: `debezium:` with `source:` and its five keys (`connector`, `name`, `db`, `schema`, `version`) empty, headed by a comment that `--fmt debezium` requires it and that the source identity is the author's to name. The unedited proposal streams in JSONL; under `--fmt debezium` it is refused with the message naming `source` and its keys; the block uncommented but unfilled is refused at load, naming its empty keys; filled, it streams |
 | `rebase` / `clock` / `kafka` blocks | Never proposed — delivery and environment knobs, not emit-derived (no invented endpoints); one trailing comment names them and where they would go |
@@ -1644,6 +1658,7 @@ and dropped. The mixer discards its render pass's notices likewise.
 | `KafkaRequiresAnchor` | sink `kafka` has a resolved `EffectiveAnchor` — for **all** formats, `jsonl` included | `ExportError` — `"sink 'kafka' requires a resolved effective anchor …; the Kafka record timestamp must be epoch-milliseconds"` |
 | `KafkaBootstrapUnresolvable` | sink `kafka` resolves a non-blank bootstrap string from CLI / config / env | `KafkaBootstrapUnresolvable` — `"sink 'kafka' requires a bootstrap-servers address; set --bootstrap-servers, a kafka.bootstrap_servers config block, or FABEXPORT_KAFKA_BOOTSTRAP"` |
 | `KafkaClientUnavailable` | sink `kafka` can import `confluent-kafka` (the `[kafka]` extra) | `KafkaClientUnavailable` — names the fix (install the extra) |
+| File sink target | sink `file` finds no `<topic>.jsonl` of its topic set already in the output directory, and the output path is a directory or absent; checked before the head opens | `OutputTargetExists`, naming the files; `ExportRuntimeError`, naming the path |
 | Pre-existing topic partition mismatch | each topic in the run's topic set has exactly 1 partition | `KafkaDeliveryError` — checked at delivery time |
 
 **Ordering.** The election's own gates run first: the election resolves before any
@@ -1796,7 +1811,7 @@ engine and the writers also assert the sink/out pairing defensively
   the timestamp remains faithful to the absolute instant.
 - **The JSONL sink is streaming-local.** It consumes a lazily
   merged, `seq`-stamped event iterable rather than a single `SELECT`, and it adds stdout
-  as a target class — neither fits the generic writer's `SELECT → query_arrow →
+  as a target class — neither fits the generic writer's `SELECT → query_typed →
   row-count` contract, so JSONL serialization lives with the engine, not in `writers/`.
 - **The author declares the Debezium source identity.** The `source.connector` / `name`
   / `db` / `schema` / `version` identity maps to no base value; rather than invent a

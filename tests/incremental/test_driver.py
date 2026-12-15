@@ -974,6 +974,56 @@ def test_failed_duckdb_range_leaves_nothing_and_re_runs(
     assert out.exists()
 
 
+@pytest.mark.parametrize("write", ["write_text", "write_bytes"])
+def test_failed_csv_range_artifact_leaves_nothing_and_re_runs(
+    tmp_path: Path, write: str
+) -> None:
+    """A CSV range whose README (`write_text`) or manifest (`write_bytes`) write
+    fails removes its directory and nothing beside it, so the corrected re-run is
+    not refused."""
+    emit_dir = _build_emit(tmp_path)
+    config = _simple_config(with_incremental=False)
+    out = tmp_path / "ranges" / "drop"
+    sibling = out.parent / "earlier" / "dim_entity.csv"
+    sibling.parent.mkdir(parents=True)
+    sibling.write_text("mine", encoding="utf-8")
+    window = Window(index=None, start_ns=0, end_ns=100, label="r_ns0_ns100")
+
+    def _run() -> None:
+        with open_emit(emit_dir) as emit:
+            export_window(
+                emit,
+                config,
+                out,
+                "csv",
+                None,
+                window,
+                None,
+                notice_sink=discard_notice_sink,
+                overlay=None,
+                supplements=(),
+            )
+
+    data_was_in_place = False
+
+    def _boom(*_args: object, **_kwargs: object) -> None:
+        nonlocal data_was_in_place
+        data_was_in_place = (out / "dim_entity.csv").exists()
+        raise OSError("simulated failure")
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(Path, write, _boom)
+        with pytest.raises(ExportRuntimeError, match="simulated failure") as raised:
+            _run()
+    assert data_was_in_place
+    assert not hasattr(raised.value, "__notes__")
+    assert list(out.parent.iterdir()) == [sibling.parent]
+    assert sibling.read_text(encoding="utf-8") == "mine"
+
+    _run()
+    assert (out / "dim_entity.csv").exists()
+
+
 def test_duckdb_next_creates_a_missing_directory_and_continues(tmp_path: Path) -> None:
     """--next into a missing directory emits window 0, and the next call window 1."""
     emit_dir = _build_emit(tmp_path)
