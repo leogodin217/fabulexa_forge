@@ -141,8 +141,8 @@
 #     drop-off zone) than they start there, which drains supply from the
 #     other zones.
 #   fact_driver_zone, dim_driver, dim_zone: where the drivers go. 5,777 stays:
-#     2,073 log-ons (each at the driver's base zone), 2,610 trips that ended
-#     in another zone and 1,094 returns to base. Hours drivers spent in each
+#     2,073 log-ons (each at the driver's base zone), 2,606 trips that ended
+#     in another zone and 1,098 returns to base. Hours drivers spent in each
 #     zone against the hours of the drivers based there: Downtown 3,440.7
 #     against 2,664.3, Midtown 2,314.6 against 2,690.8, Riverside 1,699.4
 #     against 2,099.6. 1,820 of the 6,520 matches found the driver away from
