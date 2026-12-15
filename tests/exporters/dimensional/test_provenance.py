@@ -50,7 +50,10 @@ from fabulexa_forge.config.models import (
 from fabulexa_forge.exporters.base.engine import build_base_query_specs
 from fabulexa_forge.exporters.dimensional.engine import build_query_specs
 from fabulexa_forge.exporters.election import resolve_election
-from fabulexa_forge.exporters.query_spec import ColumnProvenance
+from fabulexa_forge.exporters.query_spec import (
+    ColumnProvenance,
+    ColumnReference,
+)
 from fabulexa_forge.exporters.source.engine import build_source_query_specs
 from fabulexa_forge.exporters.source.plan import build_source_plan
 from fabulexa_forge.reader.emit import open_emit
@@ -663,11 +666,14 @@ def test_date_ref_parse_shape_stamps_source_provenance(tmp_path: Path) -> None:
 # QuerySpec.references: fk -> resolved dim, date_ref -> dim_date
 # ---------------------------------------------------------------------------
 
+_TEAM_KEY = ColumnReference("dim_team", "team_id", None, False)
+_CALENDAR_KEY = ColumnReference("dim_date", "date_key", None, False)
+
 
 def test_references_stamps_fk_and_date_ref_in_declaration_order(tmp_path: Path) -> None:
-    """`QuerySpec.references` maps each `fk` column to its resolved dim's
-    declared name and each `date_ref` column to `dim_date`, in declaration
-    order."""
+    """`QuerySpec.references` points each `fk` column at its resolved dim's
+    key column and each `date_ref` column at `dim_date.date_key`, in
+    declaration order."""
     emit_dir = _build_provenance_emit(tmp_path)
     dim_team = TableDecl(
         name="dim_team",
@@ -694,15 +700,15 @@ def test_references_stamps_fk_and_date_ref_in_declaration_order(tmp_path: Path) 
         specs = _compile_specs(emit, _build_config(dim_team, fact), anchor=_ANCHOR)
 
     assert list(specs["fact_clinician"].references.items()) == [
-        ("team_key", "dim_team"),
-        ("joined_date_key", "dim_date"),
+        ("team_key", (_TEAM_KEY,)),
+        ("joined_date_key", (_CALENDAR_KEY,)),
     ]
 
 
 def test_references_stamps_bound_shape_date_ref_in_declaration_order(
     tmp_path: Path,
 ) -> None:
-    """`references` maps each bound-shape `date_ref` column to `dim_date`,
+    """`references` points each bound-shape `date_ref` column at `dim_date`,
     in declaration order, on a type2 dim compiled beside a fact carrying an
     `fk` -- the bound shape and `fk` cannot share one `scd: type2` table
     (Scd2ColumnModeSupported), so the `fk` lives on the sibling fact."""
@@ -751,11 +757,11 @@ def test_references_stamps_bound_shape_date_ref_in_declaration_order(
         )
 
     assert list(specs["dim_clinician_scd"].references.items()) == [
-        ("valid_from_key", "dim_date"),
-        ("valid_to_key", "dim_date"),
+        ("valid_from_key", (_CALENDAR_KEY,)),
+        ("valid_to_key", (_CALENDAR_KEY,)),
     ]
     assert list(specs["fact_clinician"].references.items()) == [
-        ("team_key", "dim_team")
+        ("team_key", (_TEAM_KEY,))
     ]
 
 
@@ -778,7 +784,7 @@ def test_window_bounds_stamps_bound_shape_date_ref_in_declaration_order(
 ) -> None:
     """`QuerySpec.window_bounds` maps each bound-shape `date_ref` column to
     its bound, in declaration order; every key is also a `references` key
-    mapped to `dim_date`."""
+    pointing at `dim_date`."""
     emit_dir = _build_provenance_emit(tmp_path)
     table_decl = TableDecl(
         name="dim_clinician_scd",
@@ -807,7 +813,7 @@ def test_window_bounds_stamps_bound_shape_date_ref_in_declaration_order(
         ("valid_to_key", "valid_to"),
     ]
     assert spec.window_bounds.keys() <= spec.references.keys()
-    assert all(spec.references[key] == "dim_date" for key in spec.window_bounds)
+    assert all(spec.references[key] == (_CALENDAR_KEY,) for key in spec.window_bounds)
 
 
 def test_table_with_no_bound_shape_date_ref_has_empty_window_bounds(
@@ -858,9 +864,9 @@ def test_source_mode_spec_has_empty_window_bounds(tmp_path: Path) -> None:
     assert all(spec.window_bounds == {} for spec in specs)
 
 
-def test_base_mode_spec_has_empty_references(tmp_path: Path) -> None:
-    """A non-dimensional (base) compiled QuerySpec's `references` stays
-    empty -- only the dimensional engine stamps `references`."""
+def test_base_mode_spec_stamps_id_and_number_references(tmp_path: Path) -> None:
+    """A base compile stamps a reference's id and number columns, each at the
+    target's own; a table that references nothing stays empty."""
     emit_dir = _build_provenance_emit(tmp_path)
     with open_emit(emit_dir) as emit:
         specs = build_base_query_specs(
@@ -871,18 +877,29 @@ def test_base_mode_spec_has_empty_references(tmp_path: Path) -> None:
             notice_sink=discard_notice_sink,
         )
 
-    assert all(spec.references == {} for spec in specs)
+    references = {spec.table_name: spec.references for spec in specs}
+    assert references == {
+        "team": {},
+        "clinician": {
+            "prop__team_id": (ColumnReference("team", "id", None, False),),
+            "team_id_key": (ColumnReference("team", "team_key", None, False),),
+        },
+        "engine__decision": {},
+    }
 
 
-def test_source_mode_spec_has_empty_references(tmp_path: Path) -> None:
-    """A non-dimensional (source) compiled QuerySpec's `references` stays
-    empty."""
+def test_source_mode_spec_stamps_references(tmp_path: Path) -> None:
+    """A source compile stamps a reference column at the target table's
+    identity column; a table that references nothing stays empty."""
     emit_dir = _build_provenance_emit(tmp_path)
     config = ExportConfig(
         title="Test export",
         mode="source",
         source=SourceConfig(
-            tables=(SourceTableDecl(name="clinician", kind="clinician"),)
+            tables=(
+                SourceTableDecl(name="clinician", kind="clinician"),
+                SourceTableDecl(name="team", kind="team"),
+            )
         ),
     )
     with open_emit(emit_dir) as emit:
@@ -892,4 +909,8 @@ def test_source_mode_spec_has_empty_references(tmp_path: Path) -> None:
         plan = build_source_plan(emit, config, anchor, election, discard_notice_sink)
         specs = build_source_query_specs(plan)
 
-    assert all(spec.references == {} for spec in specs)
+    references = {spec.table_name: spec.references for spec in specs}
+    assert references == {
+        "clinician": {"team_id": (ColumnReference("team", "id", None, False),)},
+        "team": {},
+    }

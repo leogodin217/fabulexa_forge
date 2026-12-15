@@ -278,6 +278,7 @@ def documented_actor_table_report(
         ),
         row_count=row_count,
         keys=None,
+        write_mode="create",
         provenance={
             "full_name": ColumnProvenance(source, "prop__full_name"),
             "status": ColumnProvenance(source, "prop__status"),
@@ -348,6 +349,7 @@ def event_log_table_report(
         ),
         row_count=row_count,
         keys=None,
+        write_mode="create",
         provenance={},
         kind_values={
             "item_type": (
@@ -399,6 +401,7 @@ def history_interval_table_report(
         ),
         row_count=row_count,
         keys=None,
+        write_mode="create",
         provenance={
             "entered_at": ColumnProvenance("history", "sim_time"),
             "exited_at": ColumnProvenance("history", "lead_sim_time"),
@@ -439,6 +442,7 @@ def value_mapped_table_report(
         columns=(("status", "VARCHAR"),),
         row_count=row_count,
         keys=None,
+        write_mode="create",
         provenance={
             "status": ColumnProvenance(
                 "records__actor", "prop__status", value_map=(("A", "active"),)
@@ -490,6 +494,7 @@ def structural_identity_table_report(
         ),
         row_count=row_count,
         keys=None,
+        write_mode="create",
         provenance={
             "event_id": ColumnProvenance("records__actor", "record_id"),
             "public_id": ColumnProvenance("records__actor", "presentation_id"),

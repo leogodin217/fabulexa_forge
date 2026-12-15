@@ -70,9 +70,7 @@ from __future__ import annotations
 from dataclasses import replace
 from typing import TYPE_CHECKING
 
-from fabulexa_forge.exporters.date_dimension import (
-    DATE_DIMENSION_TABLE_NAME,
-)
+from fabulexa_forge.exporters.date_dimension import is_calendar_key
 from fabulexa_forge.reader.documentation import ColumnDoc, EnumOption
 from fabulexa_forge.reader.records_columns import RECORDS_TABLE_PREFIX
 
@@ -358,7 +356,7 @@ def resolve_column_doc(
         "forge" (author entries cannot exist there; nothing inherits there
         today). On the generated calendar (`table.calendar is not None`), a
         column named in the pinned calendar set resolves the same way. On a
-        column whose `references` entry is `dim_date`: with an
+        column one of whose references is `dim_date`'s key: with an
         `author_descriptions` entry, the author's description at origin
         "author"; without one, at origin "forge", the pinned bound-shape
         prose naming `table.window_bounds[column_name]` when the column has
@@ -391,7 +389,7 @@ def resolve_column_doc(
         pinned_calendar = _DATE_DIMENSION_COLUMN_DESCRIPTIONS.get(column_name)
         if pinned_calendar is not None:
             return ColumnDoc(description=pinned_calendar, unit=None, origin="forge")
-    if table.references.get(column_name) == DATE_DIMENSION_TABLE_NAME:
+    if is_calendar_key(table.references.get(column_name, ())):
         date_ref_override = table.author_descriptions.get(column_name)
         if date_ref_override is not None:
             return ColumnDoc(description=date_ref_override, unit=None, origin="author")

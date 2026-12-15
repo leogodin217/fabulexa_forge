@@ -35,6 +35,7 @@ def _report(table_name: str = "patients") -> ExportReport:
                 columns=(("id", "BIGINT"),),
                 row_count=1,
                 keys=None,
+                write_mode="create",
                 provenance={},
                 kind_values={},
                 author_descriptions={},

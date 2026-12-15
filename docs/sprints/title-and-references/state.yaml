@@ -2,7 +2,7 @@ sprint: title-and-references
 parent_branch: title-and-references-work
 baseline_sha: 0967c27a5cb44fe643ea73f8782054cd88d01bc4
 started: 2026-12-15
-current_phase: 2
+current_phase: 3
 tier: standard
 # Phase 1 starts with spec § Step 0: merge main; run the codemod again after any later merge.
 estimate_minutes: 195   # merge 10, phases 40+70+50 (gate 25, cleanup 25), sprint end 25
@@ -38,7 +38,7 @@ phases:
           - "tests/exporters/source/test_init.py"
           - "tests/test_cli_init.py"
   2:
-    status: pending
+    status: complete
     name: "where each reference points"
     demo: "docs/sprints/title-and-references/demos/phase_2_references.py"
     steps:

@@ -66,7 +66,6 @@ from fabulexa_forge.exporters.companion import (
     write_companion_artifacts,
 )
 from fabulexa_forge.exporters.date_dimension import (
-    DATE_DIMENSION_TABLE_NAME,
     check_date_refs_in_range,
     compile_date_dimension_spec,
 )
@@ -82,6 +81,9 @@ from fabulexa_forge.exporters.dimensional.grains import (
 from fabulexa_forge.exporters.dimensional.populations import (
     dim_identity_relation_at_end_sql,
     resolve_fk_surface,
+)
+from fabulexa_forge.exporters.dimensional.references import (
+    resolve_dimensional_references,
 )
 from fabulexa_forge.exporters.dimensional.scd import build_scd2_unreadable_count_sql
 from fabulexa_forge.exporters.dimensional.validation import (
@@ -430,44 +432,15 @@ def _selected_table_decls(
     return [table_decl for table_decl in config.tables if table_decl.name in tables]
 
 
-def _table_references(
-    table_decl: "TableDecl",
-    config: DimensionalConfig,
-) -> "Mapping[str, str]":
-    """The table's output-column -> referenced-output-table map, declaration order.
-
-    One entry per `fk` column (`check_fk_target_is_dim(col, table_decl,
-    config).name` — the resolved dim's declared name) and per `date_ref`
-    column (`DATE_DIMENSION_TABLE_NAME`); no entry otherwise. Pure; every
-    fk target has already passed FkTargetIsDim in `resolve_table`.
-
-    Args:
-        table_decl: The output table declaration.
-        config: The dimensional config (fk resolution).
-
-    Returns:
-        Output column name -> referenced output table name; empty when the
-        table references nothing.
-    """
-    refs: dict[str, str] = {}
-    for col_decl in table_decl.columns:
-        if col_decl.fk is not None:
-            target_table_decl = check_fk_target_is_dim(col_decl, table_decl, config)
-            refs[col_decl.name] = target_table_decl.name
-        elif col_decl.date_ref is not None:
-            refs[col_decl.name] = DATE_DIMENSION_TABLE_NAME
-    return refs
-
-
 def _table_window_bounds(
     table_decl: "TableDecl",
 ) -> "Mapping[str, Literal['valid_from', 'valid_to']]":
     """The table's bound-shape `date_ref` column -> bound map, declaration order.
 
     One entry per column whose `date_ref.scd_window` is set, valued with
-    that bound; no entry otherwise. Pure. The sibling of `_table_references`
-    — stamped onto the same `QuerySpec` at the same site, so every key here
-    is a `references` key mapped to `dim_date` (§ Invariants 3).
+    that bound; no entry otherwise. Pure. Every key here is also a
+    `references` key pointing at `dim_date`
+    (`resolve_dimensional_references`).
 
     Args:
         table_decl: The output table declaration.
@@ -557,7 +530,7 @@ def _table_computed_docs(
 
     Args:
         table_decl: The output table declaration.
-        config: The dimensional config (fk resolution, as `_table_references`).
+        config: The dimensional config (fk resolution).
 
     Returns:
         Output column name -> ColumnDoc; empty when the table computes none.
@@ -669,7 +642,8 @@ def build_query_specs(
         kind-name-as-value output column. `author_descriptions` is stamped
         from the table's column entries (§ `_table_author_descriptions`),
         keyed by each entry's own output name. `references` is stamped from
-        `_table_references(table_decl, config)`; `window_bounds` from
+        `resolve_dimensional_references` once every table is resolved;
+        `window_bounds` from
         `_table_window_bounds(table_decl)`; `computed_docs` from
         `_table_computed_docs(table_decl, config)`. The windowed compile
         derives its specs from the full compile through
@@ -882,7 +856,8 @@ def _compile_tables(
     guarded, its spec stamped from the resolved declaration, and its fk
     columns' `reference-unrenderable` sites (`_unrenderable_fk_sites`) and
     its `history-value-uncastable` sites (`_uncastable_sites`) wrapped by
-    `base_relations` too. The caller reports the sites.
+    `base_relations` too. Every spec's references are stamped last, over the
+    whole compile (`_with_references`). The caller reports the sites.
 
     Args:
         emit: The open emit.
@@ -940,7 +915,6 @@ def _compile_tables(
             provenance=provenance,
             author_descriptions=_table_author_descriptions(table_decl),
             author_table_description=table_decl.description,
-            references=_table_references(table_decl, config),
             window_bounds=_table_window_bounds(table_decl),
             computed_docs=_table_computed_docs(table_decl, config),
         )
@@ -965,7 +939,39 @@ def _compile_tables(
                 wrap_site_counts(uncastable_sites, wrap),
             )
         )
-    return compiled
+    return _with_references(compiled, election)
+
+
+def _with_references(
+    compiled: "Sequence[_CompiledTable]", election: "Election"
+) -> "list[_CompiledTable]":
+    """One compile's tables, each spec's `references` stamped.
+
+    Runs over the whole compile: a dimension may be declared after a fact
+    that names it, and an fk's key column is the resolved dimension's. An fk
+    to a dimension the compile does not hold has no reference.
+
+    Args:
+        compiled: The compile's tables, declaration order.
+        election: The resolved election.
+
+    Returns:
+        The same tables, same order.
+    """
+    declarations = [table.resolution.table_decl for table in compiled]
+    dimensions = {decl.name: decl for decl in declarations if decl.role == "dim"}
+    return [
+        replace(
+            table,
+            spec=replace(
+                table.spec,
+                references=resolve_dimensional_references(
+                    table.resolution.table_decl, dimensions, election
+                ),
+            ),
+        )
+        for table in compiled
+    ]
 
 
 def _wrap_horizon_sql(

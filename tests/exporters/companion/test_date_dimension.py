@@ -4,6 +4,7 @@ forge-pinned `dim_date` / `date_ref` dictionary and README prose."""
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import date
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
@@ -32,9 +33,11 @@ from fabulexa_forge.exporters.date_dimension import (
 )
 from fabulexa_forge.exporters.query_spec import (
     ColumnProvenance,
+    ColumnReference,
     ExportReport,
     TableReport,
 )
+from fabulexa_forge.reader.documentation import ColumnDoc
 from fabulexa_forge.reader.emit import open_emit
 
 if TYPE_CHECKING:
@@ -45,6 +48,15 @@ if TYPE_CHECKING:
 _CALENDAR_FROM = date(1985, 1, 1)
 _CALENDAR_TO = date(2024, 12, 31)
 _DATE_REF_SOURCE_TABLE = "records__actor"
+_CALENDAR_KEY = ColumnReference(
+    table=DATE_DIMENSION_TABLE_NAME, column="date_key", when=None, partial=False
+)
+_CALENDAR_KEY_JSON = {
+    "table": "dim_date",
+    "column": "date_key",
+    "when": None,
+    "partial": False,
+}
 
 
 def _dim_date_table_report(*, row_count: int | None = 14610) -> TableReport:
@@ -55,6 +67,7 @@ def _dim_date_table_report(*, row_count: int | None = 14610) -> TableReport:
         columns=DATE_DIMENSION_COLUMNS,
         row_count=row_count,
         keys=None,
+        write_mode="create",
         provenance={},
         kind_values={},
         author_descriptions={},
@@ -83,6 +96,7 @@ def _fk_and_date_ref_table_report(
         ),
         row_count=1,
         keys=None,
+        write_mode="create",
         provenance={
             "full_name": ColumnProvenance(_DATE_REF_SOURCE_TABLE, "prop__full_name"),
             "event_date_key": ColumnProvenance(
@@ -97,8 +111,8 @@ def _fk_and_date_ref_table_report(
         supplement=None,
         calendar=None,
         references={
-            "event_date_key": DATE_DIMENSION_TABLE_NAME,
-            "doctor_fk": "dim_doctor",
+            "event_date_key": (_CALENDAR_KEY,),
+            "doctor_fk": (ColumnReference("dim_doctor", "doctor_id", None, False),),
         },
         window_bounds={},
         computed_docs={},
@@ -113,6 +127,7 @@ def _parse_shape_date_ref_table_report() -> TableReport:
         columns=(("birth_date_key", "INTEGER"),),
         row_count=1,
         keys=None,
+        write_mode="create",
         provenance={
             "birth_date_key": ColumnProvenance(_DATE_REF_SOURCE_TABLE, "prop__dob")
         },
@@ -122,7 +137,7 @@ def _parse_shape_date_ref_table_report() -> TableReport:
         event_log=False,
         supplement=None,
         calendar=None,
-        references={"birth_date_key": DATE_DIMENSION_TABLE_NAME},
+        references={"birth_date_key": (_CALENDAR_KEY,)},
         window_bounds={},
         computed_docs={},
     )
@@ -142,6 +157,7 @@ def _bound_shape_date_ref_table_report(
         columns=((column_name, "INTEGER"),),
         row_count=1,
         keys=None,
+        write_mode="create",
         provenance={},
         kind_values={},
         author_descriptions=author_descriptions or {},
@@ -149,7 +165,7 @@ def _bound_shape_date_ref_table_report(
         event_log=False,
         supplement=None,
         calendar=None,
-        references={column_name: DATE_DIMENSION_TABLE_NAME},
+        references={column_name: (_CALENDAR_KEY,)},
         window_bounds={column_name: bound},
         computed_docs={},
     )
@@ -330,6 +346,48 @@ def test_bound_shape_with_author_description_wins_over_pinned_prose(
     assert column_doc.unit is None
 
 
+def test_date_ref_column_keeps_its_description_beside_an_fk(tmp_path: Path) -> None:
+    """The calendar's pinned prose goes to the column whose reference names
+    `dim_date.date_key`, and to no other: an `fk` column, and one pointing at
+    an author's own table of that name, resolve as any column does."""
+    doc = _minimal_documentation(tmp_path)
+    fk_doc = ColumnDoc(description="Which one.", unit=None, origin="forge")
+    table = replace(
+        _fk_and_date_ref_table_report(),
+        columns=(
+            ("event_date_key", "INTEGER"),
+            ("doctor_fk", "VARCHAR"),
+            ("own_fk", "VARCHAR"),
+        ),
+        provenance={
+            "event_date_key": ColumnProvenance(
+                _DATE_REF_SOURCE_TABLE, "created_sim_time"
+            )
+        },
+        references={
+            "event_date_key": (_CALENDAR_KEY,),
+            "doctor_fk": (ColumnReference("dim_doctor", "doctor_id", None, False),),
+            "own_fk": (ColumnReference("dim_date", "id", None, False),),
+        },
+        computed_docs={"doctor_fk": fk_doc, "own_fk": fk_doc},
+    )
+
+    docs = {
+        name: resolve_column_doc(doc, table, name, type_text)
+        for name, type_text in table.columns
+    }
+
+    assert docs["event_date_key"] == ColumnDoc(
+        description=dictionary_module._DATE_REF_DESCRIPTION_TEMPLATE.format(
+            source="created_sim_time"
+        ),
+        unit=None,
+        origin="forge",
+    )
+    assert docs["doctor_fk"] == fk_doc
+    assert docs["own_fk"] == fk_doc
+
+
 # ---------------------------------------------------------------------------
 # Manifest: tables[].calendar / columns[].references
 # ---------------------------------------------------------------------------
@@ -350,7 +408,8 @@ def _build_document(emit_dir: Path, report: ExportReport) -> "dict[str, object]"
 
 def test_manifest_format_version_is_7(tmp_path: Path) -> None:
     """`manifest_format_version` reads 7: the calendar/references fields
-    landed in 5, `emit.forked_at` in 6, and the top-level `title` in 7."""
+    landed in 5, `emit.forked_at` in 6, and the top-level `title` and the
+    `references` lists in 7."""
     emit_dir = tmp_path / "emit"
     emit_dir.mkdir()
     write_minimal_emit(emit_dir)
@@ -389,8 +448,8 @@ def test_calendar_present_on_dim_date_and_null_elsewhere(tmp_path: Path) -> None
 def test_references_on_date_ref_and_fk_columns_null_elsewhere(
     tmp_path: Path,
 ) -> None:
-    """`columns[].references` names `dim_date` on a `date_ref` column, the
-    resolved dim on an `fk` column, and null on every other column -- the
+    """`columns[].references` lists `dim_date`'s key on a `date_ref` column,
+    the resolved dim's on an `fk` column, and is null on every other column -- the
     key present on all three."""
     emit_dir = tmp_path / "emit"
     emit_dir.mkdir()
@@ -404,8 +463,10 @@ def test_references_on_date_ref_and_fk_columns_null_elsewhere(
     assert isinstance(tables, list)
     columns = {column["name"]: column for column in tables[0]["columns"]}
     assert columns["full_name"]["references"] is None
-    assert columns["event_date_key"]["references"] == DATE_DIMENSION_TABLE_NAME
-    assert columns["doctor_fk"]["references"] == "dim_doctor"
+    assert columns["event_date_key"]["references"] == [_CALENDAR_KEY_JSON]
+    assert columns["doctor_fk"]["references"] == [
+        {"table": "dim_doctor", "column": "doctor_id", "when": None, "partial": False}
+    ]
 
 
 def test_dim_date_supplement_primary_key_unique_are_null(tmp_path: Path) -> None:
@@ -429,8 +490,8 @@ def test_dim_date_supplement_primary_key_unique_are_null(tmp_path: Path) -> None
 def test_bound_shape_column_entry_carries_references_and_pinned_description(
     tmp_path: Path,
 ) -> None:
-    """The bound-shape column's manifest entry carries `references:
-    "dim_date"` and the pinned bound-shape description -- the same key set
+    """The bound-shape column's manifest entry references
+    `dim_date.date_key` and carries the pinned bound-shape description -- the same key set
     as any instant-shape column entry (no shape-specific field)."""
     emit_dir = tmp_path / "emit"
     emit_dir.mkdir()
@@ -451,7 +512,7 @@ def test_bound_shape_column_entry_carries_references_and_pinned_description(
     by_name = {table["name"]: table for table in tables}
     instant_column = by_name["dim_patient"]["columns"][1]
     bound_column = by_name["dim_patient_scd"]["columns"][0]
-    assert bound_column["references"] == DATE_DIMENSION_TABLE_NAME
+    assert bound_column["references"] == [_CALENDAR_KEY_JSON]
     assert bound_column["description"] == (
         "Calendar key (`yyyymmdd`) into `dim_date`, derived from this"
         " version's `valid_to` bound"
