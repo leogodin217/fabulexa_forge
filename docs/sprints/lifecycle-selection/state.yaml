@@ -2,7 +2,7 @@ sprint: lifecycle-selection
 parent_branch: lifecycle-selection-work
 baseline_sha: 146a515751a50f7da4badc9141ae1c8e23bb82a5
 started: 2026-12-14
-current_phase: 6
+current_phase: 7
 estimate_minutes: 465   # phases 55+50+75+45+55+25, cleanup 70 (15%), sprint end 90
 capabilities:
   - config: [state on source tables, events sources, kind streams and the dimensional records grain; parse refusal elsewhere; journey grain and lifecycles]
@@ -115,7 +115,7 @@ phases:
           - "tests/exporters/dimensional/test_journey_grain.py"
           - "tests/exporters/dimensional/test_init.py"
   6:
-    status: pending
+    status: complete
     name: "nhs fact_pathway_state and the skill"
     demo: "docs/sprints/lifecycle-selection/demos/phase_6_nhs_pathway_state.py"
   7:

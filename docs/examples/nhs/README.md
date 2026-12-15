@@ -30,7 +30,7 @@ point the commands at any nhs emit.
 
 | Config | Shape | What it teaches |
 |---|---|---|
-| `dimensional.yaml` | The performance-pack star: `dim_patient` (Type 2, 55,298 versions), the catalogue dims, the three diary dims, `dim_specialty_queue`, `dim_date`; one milestone fact per clinical process (`fact_emergency_care`, `fact_admitted_care`, `fact_outpatient`, ...), nine journey facts (`fact_ed_attendance_state` and the rest, one per lifecycle), the catalogue bridges, `fact_booking`, and the capacity facts `fact_ward_stay`, `fact_consultant_allocation`, `fact_consultant_caseload` and `fact_specialty_queue_wait` | The A&E 4-hour standard, length of stay and bed occupancy, the DM01 diagnostic wait, the two-week-wait and 62-day cancer standards, referral-to-treatment, consultant utilisation, readmissions, Friends and Family Test rates, who waited for a bed or a consultant |
+| `dimensional.yaml` | The performance-pack star: `dim_patient` (Type 2, 55,298 versions), the catalogue dims, the three diary dims, `dim_specialty_queue`, `dim_date`; one milestone fact per clinical process (`fact_emergency_care`, `fact_admitted_care`, `fact_outpatient`, ...), one journey fact over the nine pathways (`fact_pathway_state`, 187,301 state intervals), the catalogue bridges, `fact_booking`, and the capacity facts `fact_ward_stay`, `fact_consultant_allocation`, `fact_consultant_caseload` and `fact_specialty_queue_wait` | The A&E 4-hour standard, length of stay and bed occupancy, the DM01 diagnostic wait, the two-week-wait and 62-day cancer standards, referral-to-treatment, consultant utilisation, readmissions, Friends and Family Test rates, who waited for a bed or a consultant |
 | `source.yaml` | The trust's app database: `patients`, `consultants`, `wards`, the catalogues and diaries, `specialty_queues`, `clinical_events`, `clinical_event_resources`, `appointments`, `consultant_assignments`, `ward_stays`, `specialty_queue_waits` and the `versions` audit log (249,068 rows) | A normalized schema: things at their current state, the bed board and consultant assignments as junctions with a start and an end, every tracked change in the audit log |
 | `base.yaml` | The answer key: one table per kind, every column, the same ids as `source.yaml` (`patients`, `clinical_events`, `appointments`, `specialty_queues`, ..., `engine__pairing`, `engine__waiter`) | Checking a student's answer row by row, including the pathway dice rolled at arrival that the warehouse and the app database leave out |
 | `stream.yaml` | The live feed: `nhs.patient`, `nhs.appointment`, `nhs.consultant`, `nhs.ward` (the bed board) and `nhs.clinical_event` | The app database going live as CDC, joinable against the source export by the same ids |
@@ -88,18 +88,19 @@ keyed twice; and the admission/discharge/transfer feed is down for about two
 days twice (21–23 June 2024 and 24–26 June 2025), losing all 86
 inpatient-spell state changes inside those windows. In the dimensional
 export that shows as `dim_patient` rows with an empty `ethnic_category`, 26
-booking ids twice in `fact_booking`, and `fact_inpatient_spell_state` 86 rows
-short. No operation touches the bed stays or the queue waits.
+booking ids twice in `fact_booking`, and `fact_pathway_state` short of
+inpatient_spell rows. No operation touches the bed stays or the queue waits.
 
 ## Traps
 
 - `dim_patient` is Type 2: 55,298 versions of 15,481 patients. Count
   patients by distinct `patient_id`.
-- Every journey fact but intake opens each patient with a NULL-state
-  interval, from arrival until that lifecycle first starts: filter
-  `state IS NOT NULL`.
+- `fact_pathway_state` holds all nine pathways: filter `pathway_type` to
+  read one. A patient who never entered a pathway has no rows for it.
 - One attendance, spell or referral is `patient_id` + `episode_number`, and
-  `episode_number` counts per lifecycle, not per patient.
+  `episode_number` counts per lifecycle, not per patient: in
+  `fact_pathway_state` an episode is `(patient_id, pathway_type,
+  episode_number)`.
 - `fact_booking` fills exactly one of its three diary keys per row.
 - `fact_ward_stay` names no clinical event: join it to `fact_admitted_care`
   on `patient_id` and `assigned_at = occurred_at` (2,864 stays, one

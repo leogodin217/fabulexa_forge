@@ -9,7 +9,7 @@ three years (2023-01-01 to the extract's end at 2025-12-31 00:00).
 
 This warehouse is the clinical substrate for the **NHS performance pack**
 teaching track. It carries every *ingredient* of a monthly trust performance
-pack (the clinical milestone streams, the per-pathway state journeys, the
+pack (the clinical milestone streams, the pathway state journeys, the
 reference catalogues and tariffs) and none of the computed **metrics**: there
 is no monthly A&E percentage, no readmission rate, no occupancy census, no
 income summary. Those are the reference query's job, and the spec below is
@@ -20,9 +20,10 @@ performance pack, and the maintenance exercises against it) live in
 [fabulexa_complex_queries](https://github.com/leogodin217/fabulexa_complex_queries),
 which also publishes an nhs warehouse as a ready-made DuckDB file so the
 track can be run without forge. **That vendored file is an older build
-(base format 12) and differs from this export**: its single all-pathway
-journey table is nine tables here, its one appointment-book dimension is
-three here, and its derived clock columns (minutes or hours from arrival,
+(base format 12) and differs from this export**: its all-pathway journey
+table `fact_pathway_state` keeps its name here but its `episode_id` is
+three columns (`patient_id`, `pathway_type`, `episode_number`), its one
+appointment-book dimension is three here, and its derived clock columns (minutes or hours from arrival,
 referral or order) are gone, since every clock below is computed from two
 instants. The mapping of its 31 table names onto this warehouse (kept or
 renamed, with reasons) is the table in `dimensional.yaml`'s header.
@@ -34,7 +35,8 @@ documented limitations are lifted here and become material:
 
 - **The true 4-hour standard.** The old data had no ED departure event, so
   time-to-assessment stood in as a proxy. Here the A&E journey
-  (`fact_ed_attendance_state`) carries both ends: 8,627 of the 8,629
+  (`fact_pathway_state` rows with `pathway_type = 'ed_attendance'`)
+  carries both ends: 8,627 of the 8,629
   attendances reach a departure state by the extract's end, so
   arrival-to-departure is directly computable.
 - **True bed occupancy.** The old track could only count assignments per bed
@@ -57,21 +59,44 @@ documented limitations are lifted here and become material:
 Monthly, and by specialty where attribution is defined (see the spec below).
 Every derivation names only tables and columns in this export. An
 "episode" of a milestone fact is one `(patient_id, episode_number)` pair:
-`episode_number` counts the runs of that one lifecycle for that patient.
+`episode_number` counts the runs of that one lifecycle for that patient. In
+`fact_pathway_state` an episode is `(patient_id, pathway_type,
+episode_number)`, and a milestone fact joins it on `(patient_id,
+episode_number)` plus the `pathway_type` its milestones belong to.
 
 **Access and performance targets**
 
 1. **A&E 4-hour standard** —
    [target: 78% by March 2026, 95% constitutional](https://www.england.nhs.uk/statistics/statistical-work-areas/ae-waiting-times-and-activity/).
-   Per ED attendance: the clock runs from the `arrived` row's
-   `fact_ed_attendance_state.entered_at` to the `entered_at` of the next
-   `discharged_home` or `admitted` row for the same patient: arrival to
+   Per ED attendance (`fact_pathway_state` with `pathway_type =
+   'ed_attendance'`): the clock runs from the `arrived` row's
+   `fact_pathway_state.entered_at` to the `entered_at` of the
+   `discharged_home` or `admitted` row of the same episode: arrival to
    *departure*, the real standard. The `ed_arrival` milestone's
    `fact_emergency_care.occurred_at` is the same arrival instant on all
    8,629 attendances. Over the whole extract 98.3% of attendances depart
    within four hours (median 113 minutes, longest 7.5 hours). The
    `ed_assessment` milestone is the old track's proxy, **not** the standard's
    endpoint.
+
+   ```sql
+   -- on the dimensional.yaml export
+   WITH attendance AS (
+       SELECT patient_id, episode_number,
+              min(entered_at) FILTER (WHERE state = 'arrived') AS arrived_at,
+              min(entered_at) FILTER (
+                  WHERE state IN ('discharged_home', 'admitted')) AS departed_at
+       FROM fact_pathway_state
+       WHERE pathway_type = 'ed_attendance'
+       GROUP BY patient_id, episode_number
+   )
+   SELECT count(*) AS attendances,
+          count(departed_at) AS departed,
+          round(100.0 * count(*) FILTER (
+              WHERE departed_at - arrived_at <= INTERVAL 4 HOUR)
+              / count(departed_at), 1) AS within_4h_pct
+   FROM attendance;
+   ```
 2. **Cancer 28-day Faster Diagnosis Standard** —
    [target: 75%, rising to 80% by March 2026](https://www.england.nhs.uk/statistics/statistical-work-areas/cancer-waiting-times/).
    Per cancer episode (`fact_cancer_pathway`): the `cancer_referral`
@@ -93,12 +118,13 @@ Every derivation names only tables and columns in this export. An
 4. **30-day emergency readmission rate** —
    [benchmark: 12–14%](https://digital.nhs.uk/data-and-information/publications/statistical/compendium-emergency-readmissions/current).
    A discharge is an `inpatient_discharged` row's `entered_at` in
-   `fact_inpatient_spell_state`; a readmission is the same patient's next
-   `admission` milestone in `fact_admitted_care` within 30 days (272 of
-   2,761 discharges). The care system also records its own loop:
-   `fact_post_discharge` checks resolve through the
-   `fact_post_discharge_followup_state` journey's `readmitting` state (286
-   rows). The two disagree by design (see the ambiguities).
+   `fact_pathway_state` (`pathway_type = 'inpatient_spell'`); a readmission
+   is the same patient's next `admission` milestone in `fact_admitted_care`
+   within 30 days (272 of 2,761 discharges). The care system also records
+   its own loop: `fact_post_discharge` checks resolve through the
+   post_discharge_followup journey's `readmitting` state in
+   `fact_pathway_state` (286 rows). The two disagree by design (see the
+   ambiguities).
 5. **In-hospital mortality** —
    [context for SHMI / HSMR](https://digital.nhs.uk/data-and-information/publications/statistical/shmi).
    A death is a `fact_patient_status` interval with status `deceased` (84),
@@ -110,8 +136,9 @@ Every derivation names only tables and columns in this export. An
    [discontinued Feb 2020](https://www.england.nhs.uk/statistics/statistical-work-areas/delayed-transfers-of-care/);
    successor: [Discharge Delays](https://www.england.nhs.uk/statistics/statistical-work-areas/discharge-delays/acute-discharge-situation-report/).
    Per spell: the gap from the `medically_fit` row's `entered_at` in
-   `fact_inpatient_spell_state` to the next `inpatient_discharged` (or
-   `deceased`) row's (median 2.3 days). `dtoc_assessment` milestones in
+   `fact_pathway_state` (`pathway_type = 'inpatient_spell'`) to the next
+   `inpatient_discharged` (or `deceased`) row's of the same episode (median
+   2.3 days). `dtoc_assessment` milestones in
    `fact_admitted_care` mark the formal assessments along the wait.
 7. **Friends and Family Test recommendation rate** —
    [national positive rate typically ~85–90%](https://www.england.nhs.uk/fft/friends-and-family-test-data/).
@@ -181,8 +208,8 @@ so set-diff verification against a known-good pack works row-for-row.
   `dim_date` (`dim_date.year`, `dim_date.month`). The calendar is exactly
   the extract's span, 2023-01-01 to 2025-12-31 (1,096 dates). The extract
   ends at midnight starting 31 December 2025, so that last date carries no
-  activity and December 2025 is one day short. A journey fact has no date
-  key: take its month from `entered_at`.
+  activity and December 2025 is one day short. A journey row's month is
+  its `fact_pathway_state.entered_date_key`.
 - **Specialty.** A patient-level event is attributed to the main specialty
   of the consultant holding the patient at the event's instant
   (`fact_consultant_allocation` interval join on `patient_id`,
@@ -210,8 +237,8 @@ variant query should be able to say which one it implements.
 
 - **Readmission source of truth** — the computed 30-day window over
   discharges and admissions, or the care system's own recorded loop
-  (`readmitting` in `fact_post_discharge_followup_state`). In this extract
-  they give 272 vs 286; 271 readmissions are in both. The recorded loop has
+  (`readmitting` on the post_discharge_followup rows of
+  `fact_pathway_state`). In this extract they give 272 vs 286; 271 readmissions are in both. The recorded loop has
   no 30-day cutoff: 15 of its 286 come more than 30 days after the
   discharge.
 - **FFT denominator** — all recorded outcomes, outcomes excluding
@@ -342,40 +369,45 @@ admission waits, 0 on the others.
 
 ### Known traps
 
-- **The old all-pathway journey table is nine tables.** Each lifecycle's
-  journey is its own fact: `fact_patient_intake_state`,
-  `fact_ed_attendance_state`, `fact_inpatient_spell_state`,
-  `fact_outpatient_pathway_state`, `fact_diagnostic_request_state`,
-  `fact_cancer_pathway_state`, `fact_surgical_pathway_state`,
-  `fact_post_discharge_followup_state` and `fact_fft_survey_state`. They
-  share one shape (`patient_id`, `pathway`, `state`, `entered_at`,
-  `left_at`), so their `UNION ALL` is the all-pathway table, and `pathway`
-  says which journey each row came from. A query that reads one journey
-  never needs the union.
-- **Every journey but intake opens with a `NULL` state.** Each patient's
-  first row in eight of the nine journeys has `state` NULL, running from
-  arrival until that lifecycle first starts: 15,481 such rows per journey,
-  one per patient, most of them still open at the extract's end (8,867 in
-  `fact_ed_attendance_state` alone, the patients who never came to A&E).
-  Counting rows, or averaging durations, without `WHERE state IS NOT NULL`
-  counts patients who never entered the pathway.
+- **One journey table over nine pathways.** `fact_pathway_state` holds
+  every pathway's state intervals (187,301 rows); `pathway_type` says which
+  lifecycle a row belongs to. A query that reads one journey filters it:
+  `WHERE pathway_type = 'ed_attendance'`. A patient who never entered a
+  pathway has no rows for it, so counting rows or averaging durations per
+  `pathway_type` counts only patients who entered. One row is one state
+  interval of one episode, so the key is unique:
+
+  ```sql
+  -- on the dimensional.yaml export
+  -- expect: no rows
+  SELECT patient_id, pathway_type, episode_number, entered_sim_time, count(*)
+  FROM fact_pathway_state
+  GROUP BY ALL
+  HAVING count(*) > 1;
+  ```
+- **A restart is a new row, even in the same state.** A row ends when the
+  state changes or when the pathway starts again: the next episode's first
+  row opens with `fact_pathway_state.episode_number` one higher, even when
+  its state value equals the one held. Group a journey by
+  `(patient_id, pathway_type, episode_number)`, never by `state` alone.
 - **A terminal state's interval is not a clinical duration.** A
-  `discharged_home` or `admitted` row in `fact_ed_attendance_state` stays
-  open (`fact_ed_attendance_state.left_at` NULL) until the patient's next
+  `discharged_home` or `admitted` row of the ed_attendance journey stays
+  open (`fact_pathway_state.exited_at` NULL) until the patient's next
   arrival, which for 4,597 of 6,049 home discharges never comes. Time spent
   "in" a departure state is the gap between visits, not care.
-- **Two different `pathway` columns.** `fact_ed_attendance_state.pathway`
-  (and every journey's) holds the journey's property name,
-  `state__ed_attendance`; `fact_waiting_list_deterioration.pathway` holds the
-  bare lifecycle name, `cancer_pathway`, `outpatient_pathway` or
-  `surgical_pathway`. Joining or filtering one against the other matches
-  nothing.
+- **Two `pathway` columns, one vocabulary.**
+  `fact_pathway_state.pathway_type` and
+  `fact_waiting_list_deterioration.pathway` both hold the bare lifecycle
+  name (`ed_attendance`, `cancer_pathway`, ...), so a deterioration joins
+  its journey on `(patient_id, episode_number)` and `pathway_type =
+  pathway`.
 - **`episode_number` is per lifecycle, not per patient journey.** It counts
   one lifecycle's runs for one patient, so the second A&E attendance and
   the second inpatient spell both carry 2 and are unrelated. Joining
   `fact_emergency_care` to `fact_admitted_care` on `(patient_id,
   episode_number)` links 2,578 pairs, 81 of them an admission *before* its
-  supposed A&E arrival. The journey facts carry no `episode_number` at all.
+  supposed A&E arrival. A join to `fact_pathway_state` on `(patient_id,
+  episode_number)` needs its `pathway_type` too.
 - **No episode references another episode.** An A&E attendance that
   converts and the spell it becomes share only the patient and the clock;
   so do a discharge and its follow-up. Linking them is a temporal join (the
@@ -426,7 +458,7 @@ admission waits, 0 on the others.
   3,371 = 1,885 planned (`pre_op_assessment`) + 1,486 performed
   (`surgery_performed`). Income over bridge rows without the milestone
   filter more than doubles (13,119,950 vs 5,775,740 in tariff).
-- **Interval facts fan out.** The nine journey facts,
+- **Interval facts fan out.** `fact_pathway_state`,
   `fact_ward_stay`, `fact_consultant_allocation`, `fact_consultant_caseload`,
   `fact_specialty_queue_wait`, `fact_patient_status` and `fact_hai_status`
   are interval tables: joining
@@ -450,7 +482,8 @@ admission waits, 0 on the others.
   the patient's `fft_outcome` history, which records a value only when it
   differs from the one before. A patient surveyed twice who gives the same
   answer twice appears once: the survey journey has 2,313 outcomes
-  (`responded` + `no_response` in `fact_fft_survey_state`) but the fact has
+  (`responded` + `no_response` on the fft_survey rows of
+  `fact_pathway_state`) but the fact has
   2,208, the 105 repeats spread over 97 patients. Every response row does
   match a survey outcome's instant.
 - **Three clinic books, three dimensions, one fk each.** A booking
