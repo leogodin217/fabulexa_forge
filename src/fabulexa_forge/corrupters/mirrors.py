@@ -32,6 +32,7 @@ from fabulexa_forge.corrupters.selection import (
     build_canonical_order_clause,
     build_predicate_clause,
 )
+from fabulexa_forge.reader.carriage import carry_query, typed_relation
 from fabulexa_forge.reader.conformance import to_csv_text
 from fabulexa_forge.reader.records_columns import REF_KIND_PREFIX
 
@@ -67,14 +68,12 @@ _relation_numbers = itertools.count()
 
 @contextmanager
 def _registered(conn: "duckdb.DuckDBPyConnection", table: pa.Table) -> "Iterator[str]":
-    """Register `table` on `conn` under a fresh, process-unique `m<n>` name,
-    yield the name, unregister on exit."""
+    """Make `table` readable on `conn` under a fresh, process-unique `m<n>`
+    name, each column in its own DuckDB type (`typed_relation`), yield the
+    name, remove it on exit."""
     name = f"m{next(_relation_numbers)}"
-    conn.register(name, table)
-    try:
+    with typed_relation(conn, name, table):
         yield name
-    finally:
-        conn.unregister(name)
 
 
 def _series_join(left: str, right: str) -> str:
@@ -486,7 +485,7 @@ def series_timelines(
             f" JOIN {units_relation} AS u ON {_series_join('h', 'u')})"
             f" ORDER BY {UNIT_COLUMN}, {canonical}, {_ROW_COLUMN}"
         )
-        result = conn.execute(sql).fetch_arrow_table()
+        result = carry_query(conn, sql, ()).data
     unit_numbers = result.column(UNIT_COLUMN).to_numpy()
     offsets = np.searchsorted(unit_numbers, np.arange(series.num_rows + 1))
     indices = result.column(_ROW_COLUMN).combine_chunks()

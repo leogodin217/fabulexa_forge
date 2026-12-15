@@ -685,7 +685,7 @@ def test_reference_single_hop(tmp_path: Path) -> None:
             tables=None,
         )
         fact_spec = next(s for s in specs if s.table_name == "fact_order")
-        rows = emit.query_arrow(fact_spec.sql, ()).to_pydict()
+        rows = emit.query_typed(fact_spec.sql, ()).data.to_pydict()
 
     # o001 → c001, o002 → c002
     assert set(rows["customer_id"]) == {"c001", "c002"}
@@ -720,7 +720,7 @@ def test_reference_multi_hop(tmp_path: Path) -> None:
             tables=None,
         )
         fact_spec = next(s for s in specs if s.table_name == "fact_decision")
-        rows = emit.query_arrow(fact_spec.sql, ()).to_pydict()
+        rows = emit.query_typed(fact_spec.sql, ()).data.to_pydict()
 
     # d001 → o001 → c001, d002 → o002 → c002, d003 → NULL (no order)
     customer_by_decision = dict(zip(rows["record_id"], rows["customer_id"]))
@@ -795,7 +795,7 @@ def test_reference_path_hint_disambiguates(tmp_path: Path) -> None:
             tables=None,
         )
         fact_spec = next(s for s in specs if s.table_name == "fact_decision")
-        rows = emit.query_arrow(fact_spec.sql, ()).to_pydict()
+        rows = emit.query_typed(fact_spec.sql, ()).data.to_pydict()
 
     assert rows["customer_id"] == ["c001"]
 
@@ -919,7 +919,7 @@ def test_membership_fk_inferred_table_and_field(tmp_path: Path) -> None:
             tables=None,
         )
         fact_spec = next(s for s in specs if s.table_name == "fact_decision")
-        rows = emit.query_arrow(fact_spec.sql, ()).to_pydict()
+        rows = emit.query_typed(fact_spec.sql, ()).data.to_pydict()
 
     # d001 has consultant binding → c001; d002 has nurse binding → NULL (no consultant)
     customer_by_decision = dict(zip(rows["record_id"], rows["customer_id"]))
@@ -961,7 +961,7 @@ def test_membership_fk_where_selects_role(tmp_path: Path) -> None:
             tables=None,
         )
         fact_spec = next(s for s in specs if s.table_name == "fact_decision")
-        rows = emit.query_arrow(fact_spec.sql, ()).to_pydict()
+        rows = emit.query_typed(fact_spec.sql, ()).data.to_pydict()
 
     customer_by_decision = dict(zip(rows["record_id"], rows["nurse_id"]))
     assert customer_by_decision["d001"] is None  # d001 has consultant, not nurse
@@ -1002,7 +1002,7 @@ def test_membership_fk_where_list_selects_multiple_roles(tmp_path: Path) -> None
         )
         fact_spec = next(s for s in specs if s.table_name == "fact_decision")
         assert "IN (" in fact_spec.sql
-        rows = emit.query_arrow(fact_spec.sql, ()).to_pydict()
+        rows = emit.query_typed(fact_spec.sql, ()).data.to_pydict()
 
     # d001 has consultant binding -> c001; d002 has nurse binding -> c002;
     # d003 has no binding at all -> NULL. Both listed roles resolve.
@@ -1046,7 +1046,7 @@ def test_membership_null_for_different_member_kind(tmp_path: Path) -> None:
             tables=None,
         )
         fact_spec = next(s for s in specs if s.table_name == "fact_decision")
-        rows = emit.query_arrow(fact_spec.sql, ()).to_pydict()
+        rows = emit.query_typed(fact_spec.sql, ()).data.to_pydict()
 
     # The order-kind membership does not produce a customer_id
     # d001 has a consultant row → c001; manager row → order kind → excluded
@@ -1084,7 +1084,7 @@ def test_membership_on_membership_grain(tmp_path: Path) -> None:
             tables=None,
         )
         fact_spec = next(s for s in specs if s.table_name == "fact_bindings")
-        rows = emit.query_arrow(fact_spec.sql, ()).to_pydict()
+        rows = emit.query_typed(fact_spec.sql, ()).data.to_pydict()
 
     # consultant binding: d001 → c001
     assert "c001" in rows["customer_id"]
@@ -1234,7 +1234,7 @@ def test_history_grain_fk_null_for_unresolvable_rows(tmp_path: Path) -> None:
             tables=None,
         )
         fact_spec = next(s for s in specs if s.table_name == "fact_order_states")
-        rows = emit.query_arrow(fact_spec.sql, ()).to_pydict()
+        rows = emit.query_typed(fact_spec.sql, ()).data.to_pydict()
 
     # history grain on order: joins records__order on record_id
     # then hops to customer via prop__customer
@@ -1279,7 +1279,7 @@ def test_membership_fk_where_bigint_elem_column_selects_correctly(
         fact_spec = next(s for s in specs if s.table_name == "fact_decision")
         # SQL must use CAST form for BIGINT elem__ where
         assert "CAST('1' AS BIGINT)" in fact_spec.sql
-        rows = emit.query_arrow(fact_spec.sql, ()).to_pydict()
+        rows = emit.query_typed(fact_spec.sql, ()).data.to_pydict()
 
     # d001 has priority=1 → c001; d002 has priority=2 → NULL
     customer_by_decision = dict(zip(rows["record_id"], rows["customer_id"]))
@@ -1362,7 +1362,7 @@ def test_reference_single_hop_surrogate(tmp_path: Path) -> None:
             tables=None,
         )
         fact_spec = next(s for s in specs if s.table_name == "fact_order")
-        rows = emit.query_arrow(fact_spec.sql, ()).to_pydict()
+        rows = emit.query_typed(fact_spec.sql, ()).data.to_pydict()
 
     # o001 → c001 → CUS_001, o002 → c002 → CUS_002
     assert set(rows["customer_id"]) == {"CUS_001", "CUS_002"}
@@ -1405,7 +1405,7 @@ def test_reference_multi_hop_surrogate(tmp_path: Path) -> None:
             tables=None,
         )
         fact_spec = next(s for s in specs if s.table_name == "fact_decision")
-        rows = emit.query_arrow(fact_spec.sql, ()).to_pydict()
+        rows = emit.query_typed(fact_spec.sql, ()).data.to_pydict()
 
     # d001 → o001 → c001 → CUS_001, d002 → o002 → c002 → CUS_002, d003 → NULL
     by_decision = dict(zip(rows["record_id"], rows["customer_id"]))
@@ -1452,7 +1452,7 @@ def test_membership_on_records_surrogate(tmp_path: Path) -> None:
             tables=None,
         )
         fact_spec = next(s for s in specs if s.table_name == "fact_decision")
-        rows = emit.query_arrow(fact_spec.sql, ()).to_pydict()
+        rows = emit.query_typed(fact_spec.sql, ()).data.to_pydict()
 
     # d001 → consultant → c001 → CUS_001; d002 nurse → NULL; d003 → NULL
     by_decision = dict(zip(rows["record_id"], rows["customer_id"]))
@@ -1499,7 +1499,7 @@ def test_membership_on_grain_surrogate(tmp_path: Path) -> None:
             tables=None,
         )
         fact_spec = next(s for s in specs if s.table_name == "fact_bindings")
-        rows = emit.query_arrow(fact_spec.sql, ()).to_pydict()
+        rows = emit.query_typed(fact_spec.sql, ()).data.to_pydict()
 
     # d001 → c001 → CUS_001, d002 → c002 → CUS_002
     assert set(rows["customer_id"]) == {"CUS_001", "CUS_002"}
@@ -1549,7 +1549,7 @@ def test_pit_membership_resolves_holder_covering_t(tmp_path: Path) -> None:
             tables=None,
         )
         fact_spec = next(s for s in specs if s.table_name == "fact_decision")
-        rows = emit.query_arrow(fact_spec.sql, ()).to_pydict()
+        rows = emit.query_typed(fact_spec.sql, ()).data.to_pydict()
 
     by_decision = dict(zip(rows["record_id"], rows["owner_id"]))
     # d001 at T=15: c001 held by ow01 (10..30) -> ow01
@@ -1588,7 +1588,7 @@ def test_pit_membership_outside_all_holds_is_null(tmp_path: Path) -> None:
             tables=None,
         )
         fact_spec = next(s for s in specs if s.table_name == "fact_decision")
-        rows = emit.query_arrow(fact_spec.sql, ()).to_pydict()
+        rows = emit.query_typed(fact_spec.sql, ()).data.to_pydict()
 
     by_decision = dict(zip(rows["record_id"], rows["owner_id"]))
     # d002 at T=35: c001's hold [10..30] closed before T=35, next hold [50..] not started
@@ -1625,7 +1625,7 @@ def test_pit_membership_presentation_id_projected(tmp_path: Path) -> None:
             tables=None,
         )
         fact_spec = next(s for s in specs if s.table_name == "fact_decision")
-        rows = emit.query_arrow(fact_spec.sql, ()).to_pydict()
+        rows = emit.query_typed(fact_spec.sql, ()).data.to_pydict()
 
     by_decision = dict(zip(rows["record_id"], rows["owner_id"]))
     # d001 at T=15 -> ow01 -> OWN_001
@@ -1664,7 +1664,7 @@ def test_pit_membership_no_grain_fanout(tmp_path: Path) -> None:
             tables=None,
         )
         fact_spec = next(s for s in specs if s.table_name == "fact_decision")
-        rows = emit.query_arrow(fact_spec.sql, ()).to_pydict()
+        rows = emit.query_typed(fact_spec.sql, ()).data.to_pydict()
 
     # 4 decisions in grain, must be exactly 4 output rows — correlated subquery prevents fan-out
     assert len(rows["record_id"]) == 4
@@ -1788,7 +1788,7 @@ def _resolve_pit_owner_with_where(emit_dir: Path, role: str | list[str]) -> obje
             tables=None,
         )
         fact_spec = next(s for s in specs if s.table_name == "fact_decision")
-        rows = emit.query_arrow(fact_spec.sql, ()).to_pydict()
+        rows = emit.query_typed(fact_spec.sql, ()).data.to_pydict()
     return dict(zip(rows["record_id"], rows["owner_id"]))["d001"]
 
 
@@ -1841,7 +1841,7 @@ def test_pit_membership_where_presentation_id_projects_surrogate(
             tables=None,
         )
         fact_spec = next(s for s in specs if s.table_name == "fact_decision")
-        rows = emit.query_arrow(fact_spec.sql, ()).to_pydict()
+        rows = emit.query_typed(fact_spec.sql, ()).data.to_pydict()
 
     # ow01's surrogate is OWN_001 (role='secondary').
     assert dict(zip(rows["record_id"], rows["owner_id"]))["d001"] == "OWN_001"
@@ -1894,7 +1894,7 @@ def test_pit_membership_where_member_key_admitted(tmp_path: Path) -> None:
             tables=None,
         )
         fact_spec = next(s for s in specs if s.table_name == "fact_decision")
-        rows = emit.query_arrow(fact_spec.sql, ()).to_pydict()
+        rows = emit.query_typed(fact_spec.sql, ()).data.to_pydict()
 
     # ow01's surrogate is OWN_001 (role='secondary', holding c001).
     assert dict(zip(rows["record_id"], rows["owner_id"]))["d001"] == "OWN_001"
@@ -1964,7 +1964,7 @@ def test_reference_fk_on_membership_grain_walks_from_owner(tmp_path: Path) -> No
             tables=None,
         )
         fact_spec = next(s for s in specs if s.table_name == "fact_binding")
-        rows = emit.query_arrow(fact_spec.sql, ()).to_pydict()
+        rows = emit.query_typed(fact_spec.sql, ()).data.to_pydict()
 
     # Three bindings, ordered (d001/consultant, d001/manager, d002/nurse).
     assert rows["record_id"] == ["d001", "d001", "d002"]
@@ -2024,7 +2024,7 @@ def test_two_reference_fks_on_one_table_do_not_collide(tmp_path: Path) -> None:
             tables=None,
         )
         fact_spec = next(s for s in specs if s.table_name == "fact_decision")
-        rows = emit.query_arrow(fact_spec.sql, ()).to_pydict()
+        rows = emit.query_typed(fact_spec.sql, ()).data.to_pydict()
 
     assert rows["record_id"] == ["d001"]
     assert rows["customer_id"] == ["c001"]
@@ -2075,7 +2075,7 @@ def test_two_reference_fks_on_membership_grain(tmp_path: Path) -> None:
             tables=None,
         )
         fact_spec = next(s for s in specs if s.table_name == "fact_binding")
-        rows = emit.query_arrow(fact_spec.sql, ()).to_pydict()
+        rows = emit.query_typed(fact_spec.sql, ()).data.to_pydict()
 
     assert rows["record_id"] == ["d001", "d001", "d002"]
     assert rows["patient_id"] == ["c001", "c001", "c002"]
@@ -2124,7 +2124,7 @@ def test_fk_target_dim_declared_after_fact_resolves(tmp_path: Path) -> None:
         )
 
         fact_spec = next(s for s in specs_fact_first if s.table_name == "fact_order")
-        rows = emit.query_arrow(fact_spec.sql, ()).to_pydict()
+        rows = emit.query_typed(fact_spec.sql, ()).data.to_pydict()
 
     # Same fact SQL regardless of where the dim sits in the declaration list
     dim_first_sql = next(s.sql for s in specs_dim_first if s.table_name == "fact_order")
@@ -2179,7 +2179,7 @@ def test_membership_fk_surrogate_with_bigint_where_on_records_grain(
         fact_spec = next(s for s in specs if s.table_name == "fact_decision")
         # BIGINT elem__ where must render as a CAST literal, not a quoted string
         assert "CAST('1' AS BIGINT)" in fact_spec.sql
-        rows = emit.query_arrow(fact_spec.sql, ()).to_pydict()
+        rows = emit.query_typed(fact_spec.sql, ()).data.to_pydict()
 
     # d001 (priority=1) → c001 → CUS_001; d002 (priority=2) → NULL
     by_decision = dict(zip(rows["record_id"], rows["customer_id"]))
@@ -2231,7 +2231,7 @@ def test_membership_grain_fk_surrogate_with_bigint_source_where(
         fact_spec = next(s for s in specs if s.table_name == "fact_bindings")
         # The grain where on a BIGINT elem__ column renders as a CAST literal
         assert "CAST('1' AS BIGINT)" in fact_spec.sql
-        rows = emit.query_arrow(fact_spec.sql, ()).to_pydict()
+        rows = emit.query_typed(fact_spec.sql, ()).data.to_pydict()
 
     # Only the priority=1 binding survives, resolved to its surrogate
     assert rows["record_id"] == ["d001"]
@@ -2281,7 +2281,7 @@ def test_two_membership_fks_on_one_table_do_not_collide(tmp_path: Path) -> None:
             tables=None,
         )
         fact_spec = next(s for s in specs if s.table_name == "fact_decision")
-        rows = emit.query_arrow(fact_spec.sql, ()).to_pydict()
+        rows = emit.query_typed(fact_spec.sql, ()).data.to_pydict()
 
     consultant = dict(zip(rows["record_id"], rows["consultant_id"]))
     nurse = dict(zip(rows["record_id"], rows["nurse_id"]))

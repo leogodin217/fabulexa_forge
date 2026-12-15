@@ -35,6 +35,7 @@ from fabulexa_forge.exporters.selection_spine import (
     TypedPredicate,
     check_predicate_value,
     declared_domain,
+    type_predicate,
 )
 from fabulexa_forge.reader.emit import open_emit
 
@@ -72,7 +73,8 @@ def check(emit_dir: Path, table: str, column: str, value: object) -> TypedPredic
         spec = emit.sidecar.table(table)
         sql_type = next(c.type for c in spec.columns if c.name == column)
         domain = declared_domain(emit.sidecar, spec, column)
-        return check_predicate_value(parsed, domain, sql_type, _LOCATION)
+        check_predicate_value(parsed, domain, sql_type, _LOCATION)
+        return type_predicate(parsed, sql_type, "UTC")
 
 
 def refusal(emit_dir: Path, table: str, column: str, value: object) -> str:

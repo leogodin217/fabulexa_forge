@@ -593,7 +593,7 @@ def _interval_working(emit_dir: Path, table: str = INTERVAL_TABLE) -> "pa.Table"
     """The emit's working membership `table` (the interval emit's by
     default), read through the reader."""
     with open_emit(emit_dir) as emit:
-        return emit.query_arrow(f"SELECT * FROM {quote_identifier(table)}", ())
+        return emit.query_typed(f"SELECT * FROM {quote_identifier(table)}", ()).data
 
 
 def _unit_owners(
@@ -1125,10 +1125,10 @@ def test_engine_end_to_end_preserves_rows_and_structural_conformance(
             t.rows for t in corrupted.sidecar.tables() if t.name == INTERVAL_TABLE
         )
         actual_rows = (
-            corrupted.query_arrow(
+            corrupted.query_typed(
                 f"SELECT COUNT(*) AS n FROM {quote_identifier(INTERVAL_TABLE)}", ()
             )
-            .column("n")[0]
+            .data.column("n")[0]
             .as_py()
         )
 
@@ -1163,11 +1163,11 @@ def _timings(emit_dir: Path, table: str) -> dict[_RowKeys, tuple[int, int | None
     """Each row of `table` in the emit at `emit_dir`, by its locator keys, as
     its `(joined_sim_time, left_sim_time)`."""
     with open_emit(emit_dir) as emit:
-        rows = emit.query_arrow(
+        rows = emit.query_typed(
             "SELECT fork_path, record_id, join_index, joined_sim_time, left_sim_time"
             f" FROM {quote_identifier(table)}",
             (),
-        ).to_pylist()
+        ).data.to_pylist()
     return {
         (
             ("fork_path", row["fork_path"]),

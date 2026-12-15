@@ -56,10 +56,9 @@ if TYPE_CHECKING:
     from collections.abc import Sequence
     from pathlib import Path
 
-    import pyarrow as pa
-
     from fabulexa_forge.notices import NoticeSink
     from fabulexa_forge.playback.shaped import ShapedPlayback
+    from fabulexa_forge.reader import CarriedTable
 
 
 # ---------------------------------------------------------------------------
@@ -409,22 +408,22 @@ def test_open_with_supplement_reads_no_base_table_data(
     tmp_path: "Path", monkeypatch: pytest.MonkeyPatch
 ) -> None:
     emit_dir = build_shaped_test_emit(tmp_path)
-    query_arrow_calls: list[int] = []
+    query_typed_calls: list[int] = []
     tape_opens: list[int] = []
-    original_query_arrow = Emit.query_arrow
+    original_query_typed = Emit.query_typed
     original_open_truncated_tape = shaped_module.open_truncated_tape
 
-    def _counting_query_arrow(
+    def _counting_query_typed(
         self: "Emit", sql: str, parameters: tuple[object, ...]
-    ) -> "pa.Table":
-        query_arrow_calls.append(1)
-        return original_query_arrow(self, sql, parameters)
+    ) -> "CarriedTable":
+        query_typed_calls.append(1)
+        return original_query_typed(self, sql, parameters)
 
     def _counting_open_truncated_tape(*args: object, **kwargs: object) -> object:
         tape_opens.append(1)
         return original_open_truncated_tape(*args, **kwargs)  # type: ignore[arg-type]
 
-    monkeypatch.setattr(Emit, "query_arrow", _counting_query_arrow)
+    monkeypatch.setattr(Emit, "query_typed", _counting_query_typed)
     monkeypatch.setattr(
         shaped_module, "open_truncated_tape", _counting_open_truncated_tape
     )
@@ -432,5 +431,5 @@ def test_open_with_supplement_reads_no_base_table_data(
     with open_emit(emit_dir) as emit:
         _open_head(emit, dimensional_shape_config(), _one_supplement())
 
-    assert query_arrow_calls == []
+    assert query_typed_calls == []
     assert tape_opens == []

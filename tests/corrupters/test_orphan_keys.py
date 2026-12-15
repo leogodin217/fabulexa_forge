@@ -110,9 +110,9 @@ def _marks(emit_dir: Path) -> list[dict[str, object]]:
 def _index_by_id(emit_dir: Path, kind: str) -> dict[str, int]:
     """`records__<kind>`'s record_id -> record_index."""
     with open_emit(emit_dir) as emit:
-        rows = emit.query_arrow(
+        rows = emit.query_typed(
             f'SELECT record_id, record_index FROM "records__{kind}"', ()
-        ).to_pylist()
+        ).data.to_pylist()
     return {row["record_id"]: row["record_index"] for row in rows}
 
 
@@ -120,8 +120,8 @@ def _record_ids(emit: Emit) -> dict[str, set[str]]:
     """Every records kind's record_ids."""
     return {
         spec.record_kind: set(
-            emit.query_arrow(f'SELECT record_id FROM "{spec.name}"', ())
-            .column("record_id")
+            emit.query_typed(f'SELECT record_id FROM "{spec.name}"', ())
+            .data.column("record_id")
             .to_pylist()
         )
         for spec in emit.sidecar.tables()
@@ -135,11 +135,11 @@ def _cells(
     """The non-NULL `id_column` cells of `table`, the kind each names
     (`kind_sql`) and their `index_column` value."""
     index_sql = "NULL" if index_column is None else f'"{index_column}"'
-    rows = emit.query_arrow(
+    rows = emit.query_typed(
         f'SELECT {kind_sql} AS kind, "{id_column}" AS record_id,'
         f' {index_sql} AS ref_index FROM "{table}" WHERE "{id_column}" IS NOT NULL',
         (),
-    ).to_pylist()
+    ).data.to_pylist()
     return [
         _ReferenceCell(
             f"{table}.{id_column}", row["kind"], row["record_id"], row["ref_index"]

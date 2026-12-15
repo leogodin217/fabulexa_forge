@@ -33,6 +33,7 @@ __all__ = [
     "COLUMN_ABSENT_FROM_CORRUPTED_BUNDLE",
     "CONTRIBUTES_NO_UPDATE",
     "ENTRY_DROPPED",
+    "HISTORY_VALUE_UNCASTABLE",
     "MATCHES_NO_ROW",
     "OMITTED_FROM_OUTPUT",
     "REFERENCE_UNRENDERABLE",
@@ -57,6 +58,10 @@ REFERENCE_UNRENDERABLE: Final = "reference-unrenderable"
 """The notice code for an output reference column rendering NULL because no
 key is knowable for an unresolved id and the column's type cannot hold the id
 (doc § Mechanism 1, The `reference-unrenderable` notice)."""
+
+HISTORY_VALUE_UNCASTABLE: Final = "history-value-uncastable"
+"""The notice code for an output column rendering NULL where a reconstructed
+`history` value is no value of the property's declared type."""
 
 OMITTED_FROM_OUTPUT: Final = "omitted from the output"
 """The result phrasing of an output column list's absent column."""

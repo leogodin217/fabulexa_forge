@@ -41,6 +41,7 @@ from fabulexa_forge.corrupters.selection import (
     resolve_target_tables,
 )
 from fabulexa_forge.corrupters.state import WorkingTable
+from fabulexa_forge.reader.carriage import carry_query
 
 if TYPE_CHECKING:
     import random
@@ -112,7 +113,7 @@ def _series_terminal_rows(
             " AND h.record_id = u.record_id AND h.property = u.property"
             f" WHERE h.{_RANK_COLUMN} = 1 ORDER BY u.{UNIT_COLUMN}"
         )
-        terminal_rows = state.connection.execute(sql).fetch_arrow_table()
+        terminal_rows = carry_query(state.connection, sql, ()).data
     return terminal_rows.cast(history_table.data.schema)
 
 

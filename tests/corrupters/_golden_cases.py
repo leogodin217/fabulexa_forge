@@ -1350,7 +1350,7 @@ def _emit_tables(emit: Emit) -> list[tuple[str, pyarrow.Table]]:
     return [
         (
             spec.name,
-            emit.query_arrow(f"SELECT * FROM {quote_identifier(spec.name)}", ()),
+            emit.query_typed(f"SELECT * FROM {quote_identifier(spec.name)}", ()).data,
         )
         for spec in emit.sidecar.tables()
     ]

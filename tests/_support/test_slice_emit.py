@@ -30,7 +30,7 @@ def _sliced_rows(
     pass `_REFERENCE_CHECKS` with nothing skipped."""
     with open_emit(slice_emit(src, dest, at_sim_time)) as emit:
         results = [r for r in validate(emit).results if r.check in _REFERENCE_CHECKS]
-        rows: list[dict[str, object]] = emit.query_arrow(query, ()).to_pylist()
+        rows: list[dict[str, object]] = emit.query_typed(query, ()).data.to_pylist()
     assert {r.check for r in results} == _REFERENCE_CHECKS
     assert [(r.check, r.messages, r.skips) for r in results] == [
         (r.check, (), ()) for r in results

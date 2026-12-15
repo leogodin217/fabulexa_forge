@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import datetime
 import decimal
+import re
 from typing import TYPE_CHECKING, Literal
 
 from fabulexa_forge._sql import _INTEGER_TYPES
@@ -43,33 +44,46 @@ CanonicalFamily = Literal[
 
 _FLOAT_TYPES = frozenset({"DOUBLE", "FLOAT"})
 
+# Compared as DuckDB's text of the value, so a column of one matches its text copy.
+_TEXT_TYPES = frozenset({"VARCHAR", "UUID", "JSON", "BIT", "TIME WITH TIME ZONE"})
+
+_TEMPORAL_FAMILIES = frozenset({"timestamp", "date", "time", "timestamptz"})
+
+_BELOW_MICROSECOND = re.compile(r"(?<=\.\d{6})\d+")
+
+_NESTED_TYPE_PREFIXES = ("STRUCT(", "MAP(", "UNION(")
+
 
 def family_of(duckdb_type: str) -> CanonicalFamily | None:
     """
     Classify a DuckDB type name into its canonical family.
 
     Implements the doc's family table: any integer type -> integer;
-    DOUBLE/FLOAT -> float; BOOLEAN -> boolean; VARCHAR -> text; TIMESTAMP at
-    any precision -> timestamp; DATE -> date; TIME at any precision -> time;
-    TIMESTAMPTZ at any precision -> timestamptz; INTERVAL -> interval;
-    BLOB -> blob; DECIMAL at any (precision, scale) -> decimal.
+    DOUBLE/FLOAT -> float; BOOLEAN -> boolean; VARCHAR, UUID, JSON, BIT, ENUM
+    and TIME WITH TIME ZONE -> text; TIMESTAMP at any precision -> timestamp;
+    DATE -> date; TIME at any precision -> time; TIMESTAMPTZ at any precision
+    -> timestamptz; INTERVAL -> interval; BLOB -> blob; DECIMAL at any
+    (precision, scale) -> decimal. A nested type (a list, array, STRUCT, MAP
+    or UNION) is outside every family, whatever it holds.
 
     Args:
         duckdb_type: A DuckDB type name as the catalog reports it.
 
     Returns:
         The canonical family, or None for a type outside every family (e.g.
-        UUID) — the caller decides whether that is an error, per the
+        UUID[]) — the caller decides whether that is an error, per the
         comparison-universe scope rule.
     """
     norm = duckdb_type.upper().strip()
+    if norm.endswith("]") or norm.startswith(_NESTED_TYPE_PREFIXES):
+        return None
     if norm in _INTEGER_TYPES:
         return "integer"
     if norm in _FLOAT_TYPES:
         return "float"
     if norm == "BOOLEAN":
         return "boolean"
-    if norm == "VARCHAR":
+    if norm in _TEXT_TYPES or norm.startswith("ENUM("):
         return "text"
     if norm.startswith("TIMESTAMPTZ") or "WITH TIME ZONE" in norm:
         return "timestamptz"
@@ -102,6 +116,10 @@ def encode_value(value: object, family: CanonicalFamily) -> str | None:
     for the four families it covers (integer, float, boolean, text) —
     asserted by test, never imported.
 
+    A temporal value Python's types do not reach (`infinity`, the time
+    24:00:00, a `TIMESTAMP_NS` between two microseconds) arrives as its
+    DuckDB text and encodes as that text, digits below the microsecond cut.
+
     Args:
         value: The materialized cell value. NULL arrives as None. Interval
             values arrive as the Arrow month/day/nanosecond triple so
@@ -115,6 +133,8 @@ def encode_value(value: object, family: CanonicalFamily) -> str | None:
     """
     if value is None:
         return None
+    if isinstance(value, str) and family in _TEMPORAL_FAMILIES:
+        return _BELOW_MICROSECOND.sub("", value)
     if family == "integer":
         assert isinstance(value, int)
         return str(value)

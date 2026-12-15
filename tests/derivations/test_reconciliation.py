@@ -38,6 +38,7 @@ from fabulexa_forge.derivations.versioned_intervals import (
 )
 from fabulexa_forge.errors import ExportError
 from fabulexa_forge.reader.emit import open_emit
+from fabulexa_forge.reader.errors import SidecarStructureError
 from fabulexa_forge.reader.records_columns import PROP_PREFIX
 
 from ._fold_emits import STATUS_SCORE, fold_type, record_row, write_fold_emit
@@ -302,22 +303,43 @@ def test_untracked_property_raises(bundles: dict[str, Path]) -> None:
         )
 
 
-def test_unrecognized_declared_type_raises(
-    bundles: dict[str, Path], tmp_path: Path
-) -> None:
-    """A tracked property whose sidecar-declared type is not a recognized SQL
-    type (`run__fulfilment` hand-declared BLOB) raises: no silent VARCHAR
-    fallback in the as-of cast."""
-    emit_dir = hand_edited(bundles["clean"], tmp_path / "blob_typed", ())
+def _redeclare_run_fulfilment(clean: Path, emit_dir: Path, sql_type: str) -> None:
+    """Copy `clean` to `emit_dir`, its sidecar declaring `order`'s tracked
+    `run__fulfilment` as `sql_type`."""
+    hand_edited(clean, emit_dir, ())
     sidecar_path = emit_dir / "base.json"
     sidecar = json.loads(sidecar_path.read_text(encoding="utf-8"))
     (order,) = [t for t in sidecar["tables"] if t["name"] == "records__order"]
     (column,) = [c for c in order["columns"] if c["name"] == "prop__run__fulfilment"]
-    column["type"] = "BLOB"
+    column["type"] = sql_type
     sidecar_path.write_text(json.dumps(sidecar), encoding="utf-8")
+
+
+def test_as_of_value_casts_to_any_declared_type(
+    bundles: dict[str, Path], tmp_path: Path
+) -> None:
+    """A tracked property declared BLOB is compared under that type: the as-of
+    value is TRY_CAST to it."""
+    emit_dir = tmp_path / "blob_typed"
+    _redeclare_run_fulfilment(bundles["clean"], emit_dir, "BLOB")
+    with open_emit(emit_dir) as emit:
+        sql = build_tape_end_disagreement_sql(
+            emit.sidecar, "trunk", "order", ["run__fulfilment"], SLICE_AT
+        )
+    assert "TRY_CAST(" in sql
+    assert " AS BLOB)" in sql
+
+
+def test_declared_type_that_is_no_type_name_raises(
+    bundles: dict[str, Path], tmp_path: Path
+) -> None:
+    """A tracked property whose declared type is not a type name raises
+    SidecarStructureError naming it: nothing is spliced."""
+    emit_dir = tmp_path / "injected"
+    _redeclare_run_fulfilment(bundles["clean"], emit_dir, "BIGINT) FROM x --")
     with (
         open_emit(emit_dir) as emit,
-        pytest.raises(ExportError, match="unrecognized SQL type 'BLOB'"),
+        pytest.raises(SidecarStructureError, match=r"'BIGINT\) FROM x --'"),
     ):
         build_tape_end_disagreement_sql(
             emit.sidecar, "trunk", "order", ["run__fulfilment"], SLICE_AT

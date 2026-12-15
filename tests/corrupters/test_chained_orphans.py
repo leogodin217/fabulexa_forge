@@ -28,9 +28,11 @@ def _phantoms(source: Path, out: Path) -> dict[str, int]:
     phantoms, record_id -> record_index."""
     sql = "SELECT record_id, record_index FROM records__parcel"
     with open_emit(source) as emit:
-        before = {row["record_id"] for row in emit.query_arrow(sql, ()).to_pylist()}
+        before = {
+            row["record_id"] for row in emit.query_typed(sql, ()).data.to_pylist()
+        }
     with open_emit(out) as emit:
-        rows = emit.query_arrow(sql, ()).to_pylist()
+        rows = emit.query_typed(sql, ()).data.to_pylist()
     return {
         row["record_id"]: row["record_index"]
         for row in rows

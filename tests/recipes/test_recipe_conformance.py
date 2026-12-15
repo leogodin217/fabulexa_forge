@@ -53,20 +53,20 @@ def test_claim_41_extended_bed_world_has_21_history_rows_and_3_team_holders(
     0 and 1."""
     with open_emit(recipe_emit_dir) as emit:
         report = validate(emit)
-        headcount = emit.query_arrow(
+        headcount = emit.query_typed(
             "SELECT record_id, sim_time, value FROM history"
             " WHERE kind = 'team' AND property = 'headcount'"
             " ORDER BY record_id, sim_time",
             (),
-        ).to_pylist()
-        history_rows = emit.query_arrow("SELECT COUNT(*) AS n FROM history", ())
-        holders = emit.query_arrow(
+        ).data.to_pylist()
+        history_rows = emit.query_typed("SELECT COUNT(*) AS n FROM history", ()).data
+        holders = emit.query_typed(
             "SELECT record_id, join_index, joined_sim_time, left_sim_time,"
             " member__subject__id"
             f" FROM {quote_identifier('membership__team__capacity__holders')}"
             " ORDER BY record_id, join_index",
             (),
-        ).to_pylist()
+        ).data.to_pylist()
 
     assert report.ok
     assert history_rows.column("n")[0].as_py() == 21
@@ -91,13 +91,13 @@ def test_pathway_world_history_holds_its_timeline_and_creation_rows(
     """The pathway world's `history` holds 32 rows, and a lifecycle a patient
     has not started opens at the patient's creation as state NULL, run 0."""
     with open_emit(recipe_emit_dirs["pathway"]) as emit:
-        history_rows = emit.query_arrow("SELECT COUNT(*) AS n FROM history", ())
-        bobs_stay = emit.query_arrow(
+        history_rows = emit.query_typed("SELECT COUNT(*) AS n FROM history", ()).data
+        bobs_stay = emit.query_typed(
             "SELECT property, sim_time, value FROM history"
             " WHERE record_id = 'p002' AND property LIKE '%inpatient_stay'"
             " ORDER BY property",
             (),
-        ).to_pylist()
+        ).data.to_pylist()
 
     assert history_rows.column("n")[0].as_py() == 32
     arrival = DAY + 12 * HOUR

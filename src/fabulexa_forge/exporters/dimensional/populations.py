@@ -19,8 +19,9 @@ the population and the fk `where` share the reading.
 Layer-direction invariant: imports `config.models` (`KeySurface`,
 `TableDecl`), the reader (`reader.relations`, `reader.records_columns`),
 `derivations.record_index` / `derivations.presentation_key` /
-`derivations.state_selection`, and `exporters.election`. Importable by
-`fk.py`, `validation.py`, and `engine.py` with no cycle.
+`derivations.state_selection`, `dimensional.columns`, and
+`exporters.election`. Importable by `fk.py`, `validation.py`, and `engine.py`
+with no cycle.
 """
 
 from __future__ import annotations
@@ -45,6 +46,7 @@ from fabulexa_forge.derivations.presentation_key import (
 from fabulexa_forge.derivations.record_index import build_record_index_at_end_sql
 from fabulexa_forge.derivations.state_selection import build_state_selected_at_sql
 from fabulexa_forge.errors import ExportError
+from fabulexa_forge.exporters.dimensional.columns import history_value_condition
 from fabulexa_forge.exporters.selection_spine import (
     build_selection_spine_sql,
     matching_no_row_sql,
@@ -351,12 +353,11 @@ def fk_destination_population_sql(
         population is the whole kind.
 
     Raises:
-        ExportError: A predicate column's type is not one the typed-literal
-            renderer recognizes (propagated), or a predicate key is absent on
-            an unmarked bundle.
+        ExportError: A predicate key is absent on an unmarked bundle.
         TableNotFoundError: A relation's table is absent (propagated).
-        SidecarStructureError: A predicate key is absent and the bundle's
-            forge_corruption member is malformed (propagated).
+        SidecarStructureError: A predicate column's type is not a type name,
+            or a predicate key is absent and the bundle's forge_corruption
+            member is malformed (propagated).
     """
     source = destination.source
     matches_no_row = False
@@ -419,7 +420,7 @@ def fk_destination_population_sql(
                 fork_path=fork_path,
                 kind=source.kind,
                 property_name=property_name,
-                value_filter=source.history_value(),
+                value_condition=history_value_condition(source, sidecar, '"value"'),
             )
     population_sql = (
         f'SELECT DISTINCT "record_id" FROM ({relation_sql}) AS "_population"'

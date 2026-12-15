@@ -17,7 +17,8 @@ position, every base read shadowed by the tape's relations — shaped
 
 Layer-direction invariant: imports the reader (TYPE_CHECKING only), the
 mode-neutral election module (`resolve_election`), the mode-neutral edge
-render module (`report_unrenderable_references`), the sibling source
+render module (`report_unrenderable_references`), the mode-neutral history
+notice module (`report_uncastable_history_values`), the sibling source
 plan/renders/events/elected_keys modules, config.models, anchor, and notices
 (TYPE_CHECKING only where runtime use is not needed), errors, and the
 mode-neutral query_spec module. Never imports exporters.dimensional.* or
@@ -27,6 +28,7 @@ exporters.streaming.*.
 from __future__ import annotations
 
 from dataclasses import replace
+from functools import partial
 from typing import TYPE_CHECKING, Literal
 
 if TYPE_CHECKING:
@@ -44,7 +46,10 @@ if TYPE_CHECKING:
 
 from fabulexa_forge.derivations import open_truncated_tape, require_single_branch
 from fabulexa_forge.errors import SourceAnchorRequired
-from fabulexa_forge.exporters.base_relations import shadow_base_relations
+from fabulexa_forge.exporters.base_relations import (
+    shadow_base_relations,
+    wrap_site_counts,
+)
 from fabulexa_forge.exporters.companion import (
     validate_overlay_tables,
     write_companion_artifacts,
@@ -54,6 +59,10 @@ from fabulexa_forge.exporters.edge_render import (
     report_unrenderable_references,
 )
 from fabulexa_forge.exporters.election import Election, resolve_election
+from fabulexa_forge.exporters.history_notice import (
+    UncastableSite,
+    report_uncastable_history_values,
+)
 from fabulexa_forge.exporters.horizon import WindowDelivery
 from fabulexa_forge.exporters.query_spec import (
     QuerySpec,
@@ -78,6 +87,7 @@ from fabulexa_forge.exporters.source.renders import (
     build_junction_render_sql,
     build_junction_unrenderable_sites,
     build_state_render_sql,
+    build_state_uncastable_sites,
     build_state_unrenderable_sites,
 )
 
@@ -256,6 +266,34 @@ def _source_unrenderable_sites(
     return sites
 
 
+def _source_uncastable_sites(
+    plan: SourcePlan, tables: "Collection[str] | None", at_sim_time: int
+) -> list[UncastableSite]:
+    """Every typed tracked column of the selected state tables, reconstructed
+    at a horizon below the tape's end (`build_state_uncastable_sites`).
+
+    A junction table renders no tracked property, and the event log shows the
+    `history` text itself, so neither has a site.
+
+    Args:
+        plan: The resolved source plan.
+        tables: The selected output table names, or None for every unit.
+        at_sim_time: The inclusive position the tape is truncated at (ns).
+
+    Returns:
+        The sites, unshadowed, tables in plan order, columns in output order.
+    """
+    return [
+        site
+        for unit in plan.tables
+        if isinstance(unit, SourceStateTablePlan)
+        and (tables is None or unit.name in tables)
+        for site in build_state_uncastable_sites(
+            plan.sidecar, plan.fork_path, unit, at_sim_time
+        )
+    ]
+
+
 def source_window_delivery(
     unit: "SourceStateTablePlan | SourceJunctionTablePlan | SourceEventLogPlan",
 ) -> WindowDelivery:
@@ -319,9 +357,13 @@ def build_source_horizon_specs(
     selected units' typed reference columns under the same shadow
     (`_source_unrenderable_sites`, the log's rows from `log_from_sim_time`)
     and delivers one `reference-unrenderable` notice per column rendering
-    NULL (`report_unrenderable_references`, per compile). Every returned
-    spec carries `write_mode='create'`; a caller that delivers windows sets
-    its own write modes.
+    NULL (`report_unrenderable_references`, per compile); then, below the
+    tape's end, counts the selected state tables' typed tracked columns under
+    the shadow too (`_source_uncastable_sites`) and delivers one
+    `history-value-uncastable` notice per column rendering an unreadable
+    value (`report_uncastable_history_values`). Every returned spec carries
+    `write_mode='create'`; a caller that delivers windows sets its own write
+    modes.
 
     Args:
         emit: The open physical emit.
@@ -338,7 +380,8 @@ def build_source_horizon_specs(
             (shaped `state`), a window's `start_ns` keeps the window's events
             (the windowed compile).
         notice_sink: Receiver for the plan notices, then the elected-key
-            notices, then the `reference-unrenderable` notices, each once.
+            notices, then the `reference-unrenderable` notices, then the
+            `history-value-uncastable` notices, each once.
         tables: The output table names to return (set semantics), or None
             for every unit. Each must be an output table of the plan (both
             callers validate first); an unknown name fails an `assert`.
@@ -352,8 +395,8 @@ def build_source_horizon_specs(
         TemporalClassUnavailableError: A consulted column's temporal pair is
             unavailable (non-conformant emit).
         SidecarStructureError: The marker's orphan keys are malformed.
-        RunDatabaseError: The elected-key check's or an unrenderable
-            count's aggregate fails (propagated).
+        RunDatabaseError: The elected-key check's, a notice count's or the
+            unreadable-value scan's query fails (propagated).
     """
     fork_path = require_single_branch(emit.sidecar)
     tape = open_truncated_tape(emit.sidecar, fork_path, at_sim_time)
@@ -392,22 +435,26 @@ def build_source_horizon_specs(
     ]
 
     check_source_elected_keys(emit, plan, tables, tape.base_relations, notice_sink)
+    shadow = partial(shadow_base_relations, base_relations=tape.base_relations)
     report_unrenderable_references(
         emit,
-        [
-            replace(
-                site,
-                count_parts=tuple(
-                    shadow_base_relations(part, tape.base_relations)
-                    for part in site.count_parts
-                ),
-            )
-            for site in _source_unrenderable_sites(
+        wrap_site_counts(
+            _source_unrenderable_sites(
                 plan, tables, log_from_sim_time, cell_sites=cell_sites
-            )
-        ],
+            ),
+            shadow,
+        ),
         notice_sink,
     )
+    if tape.tape_end is None:
+        report_uncastable_history_values(
+            emit,
+            fork_path,
+            wrap_site_counts(
+                _source_uncastable_sites(plan, tables, at_sim_time), shadow
+            ),
+            notice_sink,
+        )
     return specs
 
 
@@ -436,7 +483,8 @@ def build_windowed_source_query_specs(
         election: The resolved key-election view.
         window: The half-open window to compile.
         notice_sink: Receiver for the plan notices, then the elected-key
-            notices, each once.
+            notices, then the `reference-unrenderable` notices, then the
+            `history-value-uncastable` notices, each once.
         tables: The output table names to return, set semantics, or None
             for every unit. Every name must be an output table of the
             plan — the seam validates this before calling; an unknown name

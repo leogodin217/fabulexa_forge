@@ -371,7 +371,7 @@ def test_n_versions_from_n_change_points(tmp_path: Path) -> None:
     sql = specs[0].sql
 
     with open_emit(emit_dir) as emit:
-        result = emit.query_arrow(sql, ())
+        result = emit.query_typed(sql, ()).data
 
     assert result.num_rows == 3
 
@@ -403,7 +403,7 @@ def test_valid_from_to_windowing(tmp_path: Path) -> None:
             base_relations=None,
             tables=None,
         )
-        result = emit.query_arrow(specs[0].sql, ())
+        result = emit.query_typed(specs[0].sql, ()).data
 
     rows = result.to_pydict()
     # Sorted by record_id, version_start: a001 @ t=10, t=20, t=30
@@ -441,7 +441,7 @@ def test_tracked_column_takes_per_version_value(tmp_path: Path) -> None:
             base_relations=None,
             tables=None,
         )
-        result = emit.query_arrow(specs[0].sql, ())
+        result = emit.query_typed(specs[0].sql, ()).data
 
     rows = result.to_pydict()
     assert rows["status"] == ["admitted", "under_treatment", "discharged"]
@@ -474,7 +474,7 @@ def test_static_column_constant_across_versions(tmp_path: Path) -> None:
             base_relations=None,
             tables=None,
         )
-        result = emit.query_arrow(specs[0].sql, ())
+        result = emit.query_typed(specs[0].sql, ()).data
 
     rows = result.to_pydict()
     # prop__name is history_tracked: False → constant "Alice" across all 3 versions
@@ -512,7 +512,7 @@ def test_flag_authoritative_tracked_but_unchanged_single_version(
             base_relations=None,
             tables=None,
         )
-        result = emit.query_arrow(specs[0].sql, ())
+        result = emit.query_typed(specs[0].sql, ()).data
 
     rows = result.to_pydict()
     # One version (only one change point for tracked columns)
@@ -551,7 +551,7 @@ def test_projection_introduced_column_never_tracked(tmp_path: Path) -> None:
             base_relations=None,
             tables=None,
         )
-        result = emit.query_arrow(specs[0].sql, ())
+        result = emit.query_typed(specs[0].sql, ()).data
 
     rows = result.to_pydict()
     # id (from record_id) must be "a001" across all versions
@@ -845,7 +845,7 @@ def test_multiple_records_multiple_versions(tmp_path: Path) -> None:
             base_relations=None,
             tables=None,
         )
-        result = emit.query_arrow(specs[0].sql, ())
+        result = emit.query_typed(specs[0].sql, ()).data
 
     # 2 versions for a001 + 1 version for a002 = 3 rows total
     assert result.num_rows == 3
@@ -891,7 +891,7 @@ def test_scd_window_open_interval_valid_to_null_under_every_election(
             base_relations=None,
             tables=None,
         )
-        result = emit.query_arrow(specs[0].sql, ())
+        result = emit.query_typed(specs[0].sql, ()).data
 
     rows = result.to_pydict()
     assert rows["valid_to"] == [None]
@@ -931,7 +931,7 @@ def test_scd_window_date_grained_same_day_versions_collapse(tmp_path: Path) -> N
             base_relations=None,
             tables=None,
         )
-        result = emit.query_arrow(specs[0].sql, ())
+        result = emit.query_typed(specs[0].sql, ()).data
 
     rows = result.to_pydict()
     # Raw version order preserved: 3 distinct rows, not deduplicated by date.
@@ -993,7 +993,7 @@ def test_scd_window_bare_literal_unchanged_by_election_grammar(tmp_path: Path) -
             base_relations=None,
             tables=None,
         )
-        result = emit.query_arrow(specs[0].sql, ())
+        result = emit.query_typed(specs[0].sql, ()).data
 
     rows = result.to_pydict()
     assert rows["valid_from"] == [10, 20, 30]
@@ -1071,37 +1071,36 @@ def test_build_scd2_column_expr_flag_null_column() -> None:
 
 
 def test_build_scd2_column_expr_flag_bigint_wraps_cast() -> None:
-    """Tracked flag path wraps correlated subquery in CAST(... AS BIGINT)."""
+    """Tracked flag path reads the version's text as BIGINT, a text BIGINT
+    cannot hold as NULL."""
     col = ColumnDecl(name="admission_count", **{"from": "prop__admission_count"})
     expr = _flag_expr(
         col, frozenset({"admission_count"}), None, _scd2_column_expr_sidecar()
     )
-    # Must start with CAST( and contain AS BIGINT)
-    assert expr.startswith("CAST(")
-    assert "AS BIGINT)" in expr
-    assert 'AS "admission_count"' in expr
-    # Must project from the derivation, not a correlated subquery (flag path)
-    assert "EXISTS" not in expr
-    assert "CASE WHEN" not in expr
+    # Projected from the derivation, not a correlated subquery (flag path)
+    assert expr == (
+        'TRY_CAST("_versions"."prop__admission_count" AS BIGINT) AS "admission_count"'
+    )
 
 
 def test_build_scd2_column_expr_flag_varchar_no_regression() -> None:
-    """Tracked flag path with VARCHAR source includes CAST(... AS VARCHAR)."""
+    """Tracked flag path with VARCHAR source projects the version's text
+    itself."""
     col = ColumnDecl(name="status", **{"from": "prop__status"})
     expr = _flag_expr(col, frozenset({"status"}), None, _scd2_column_expr_sidecar())
-    assert expr.startswith("CAST(")
-    assert "AS VARCHAR)" in expr
-    assert 'AS "status"' in expr
+    assert expr == '"_versions"."prop__status" AS "status"'
 
 
 def test_build_scd2_column_expr_flag_boolean_wraps_cast() -> None:
-    """Tracked flag path wraps correlated subquery in CAST(... AS BOOLEAN)."""
+    """Tracked flag path reads the version's text as BOOLEAN, a text BOOLEAN
+    cannot hold as NULL."""
     col = ColumnDecl(name="referred", **{"from": "prop__surgical_referred"})
     expr = _flag_expr(
         col, frozenset({"surgical_referred"}), None, _scd2_column_expr_sidecar()
     )
-    assert expr.startswith("CAST(")
-    assert "AS BOOLEAN)" in expr
+    assert expr == (
+        'TRY_CAST("_versions"."prop__surgical_referred" AS BOOLEAN) AS "referred"'
+    )
 
 
 def test_build_scd2_column_expr_flag_static_unchanged() -> None:
@@ -1159,7 +1158,7 @@ def test_derived_date_parse_untracked_exports_date_constant_across_versions(
             base_relations=None,
             tables=None,
         )
-        result = emit.query_arrow(specs[0].sql, ())
+        result = emit.query_typed(specs[0].sql, ()).data
 
     rows = result.to_pydict()
     assert rows["birth_date"] == [date(1990, 5, 12), date(1990, 5, 12)]
@@ -1207,7 +1206,7 @@ def test_derived_date_parse_datetime_format_exports_timestamp_on_type2_dim(
             base_relations=None,
             tables=None,
         )
-        result = emit.query_arrow(specs[0].sql, ())
+        result = emit.query_typed(specs[0].sql, ()).data
 
     rows = result.to_pydict()
     assert rows["admitted_ts"][0] == datetime(2024, 6, 1, 8, 30, 0)
@@ -1265,7 +1264,7 @@ def test_derived_timestamp_elected_with_anchor_constant_across_versions(
             base_relations=None,
             tables=None,
         )
-        result = emit.query_arrow(specs[0].sql, ())
+        result = emit.query_typed(specs[0].sql, ()).data
 
     rows = result.to_pydict()
     assert rows["created_at"] == [date(2024, 6, 1), date(2024, 6, 1)]
@@ -1314,7 +1313,7 @@ def test_derived_timestamp_default_unelected_no_anchor_renders_raw_ns(
             base_relations=None,
             tables=None,
         )
-        result = emit.query_arrow(specs[0].sql, ())
+        result = emit.query_typed(specs[0].sql, ()).data
 
     rows = result.to_pydict()
     assert rows["created_raw"] == [3_600_000_000_000]
@@ -1360,7 +1359,7 @@ def test_derived_value_map_untracked_exports_typed_case_constant_across_versions
             base_relations=None,
             tables=None,
         )
-        result = emit.query_arrow(specs[0].sql, ())
+        result = emit.query_typed(specs[0].sql, ()).data
 
     rows = result.to_pydict()
     assert rows["region_code"] == [1, 1]
@@ -1480,7 +1479,7 @@ def test_scd2_bigint_column_execution_succeeds(tmp_path: Path) -> None:
             base_relations=None,
             tables=None,
         )
-        result = emit.query_arrow(specs[0].sql, ())
+        result = emit.query_typed(specs[0].sql, ()).data
 
     # Should produce rows without SQL type errors
     assert result.num_rows >= 1
@@ -1560,7 +1559,7 @@ def _queue_scd2_rows(spanning_dir: Path, table_decl: TableDecl) -> list[dict]:
             base_relations=None,
             tables=None,
         )
-        rows = emit.query_arrow(spec.sql, ()).to_pylist()
+        rows = emit.query_typed(spec.sql, ()).data.to_pylist()
     return sorted(rows, key=lambda row: (row["queue_id"], row["valid_from"]))
 
 
@@ -1572,9 +1571,9 @@ def test_tracked_any_kind_reference_reads_per_version_id(spanning_dir: Path) -> 
     records column."""
     rows = _queue_scd2_rows(spanning_dir, _queue_scd2_table_decl())
     with open_emit(spanning_dir) as emit:
-        records = emit.query_arrow(
+        records = emit.query_typed(
             "SELECT record_id, prop__head FROM records__engine__queue", ()
-        ).to_pylist()
+        ).data.to_pylist()
 
     assert [row["head"] for row in rows if row["queue_id"] == "q02"] == [
         None,
@@ -1653,9 +1652,9 @@ def test_constant_sibling_read_per_record_on_type2(spanning_dir: Path) -> None:
         ),
     )
     with open_emit(spanning_dir) as emit:
-        records = emit.query_arrow(
+        records = emit.query_typed(
             "SELECT record_id, ref_index__courier FROM records__engine__queue", ()
-        ).to_pylist()
+        ).data.to_pylist()
 
     by_record = {row["record_id"]: row["ref_index__courier"] for row in records}
     assert [row["queue_id"] for row in rows] == ["q01", "q02", "q02", "q02"]
@@ -1712,7 +1711,7 @@ def _host_versions(emit_dir: Path, table_decl: TableDecl) -> dict[str, list[dict
             base_relations=None,
             tables=None,
         )
-        rows = emit.query_arrow(spec.sql, ()).to_pylist()
+        rows = emit.query_typed(spec.sql, ()).data.to_pylist()
     by_host: dict[str, list[dict]] = {}
     for row in sorted(rows, key=lambda row: (row["host_id"], row["valid_from"])):
         by_host.setdefault(row["host_id"], []).append(row)
@@ -1952,7 +1951,7 @@ def _scd2_versions_at(
             base_relations=base_relations,
             tables=None,
         )
-        rows = compiled_emit.query_arrow(spec.sql, ()).to_pylist()
+        rows = compiled_emit.query_typed(spec.sql, ()).data.to_pylist()
     by_record: dict[str, list[dict]] = {}
     for row in sorted(rows, key=lambda row: (row[record_key], row["valid_from"])):
         by_record.setdefault(row[record_key], []).append(row)
@@ -2048,7 +2047,7 @@ def test_merge_composed_without_any_kind_reference(tmp_path: Path) -> None:
 
 def _sorted_rows(emit: Emit, sql: str) -> list[dict[str, object]]:
     """`sql`'s rows as dicts, sorted by their items' text."""
-    return sorted(emit.query_arrow(sql, ()).to_pylist(), key=lambda row: str(row))
+    return sorted(emit.query_typed(sql, ()).data.to_pylist(), key=lambda row: str(row))
 
 
 def test_merge_drops_nothing_on_a_clean_emit(spanning_dir: Path) -> None:

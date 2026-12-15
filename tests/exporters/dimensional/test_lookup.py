@@ -1224,7 +1224,7 @@ def test_mixed_fk_and_two_lookups_share_hop_chain_no_collision(
         assert f'"{_deriv_alias("customer_name")}"' in fact_spec.sql
         assert f'"{_deriv_alias("customer_tier")}"' in fact_spec.sql
 
-        rows = emit.query_arrow(fact_spec.sql, ()).to_pydict()
+        rows = emit.query_typed(fact_spec.sql, ()).data.to_pydict()
 
     # Fan-out-free: one output row per order
     assert rows["record_id"] == ["j001", "j002"]

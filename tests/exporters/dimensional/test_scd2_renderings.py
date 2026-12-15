@@ -163,7 +163,7 @@ def _export_all(
             base_relations=None,
             tables=None,
         )
-        return [emit.query_arrow(spec.sql, ()).to_pydict() for spec in specs]
+        return [emit.query_typed(spec.sql, ()).data.to_pydict() for spec in specs]
 
 
 def _export_rows(

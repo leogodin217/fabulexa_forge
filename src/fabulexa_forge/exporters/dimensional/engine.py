@@ -16,7 +16,9 @@ non-`record_id` (§ `_guard_fk_columns`), recomputing the same resolved
 surface `resolve_table` already gated (`resolve_fk_surface` is pure, so the
 two computations cannot disagree), before any writer runs. After each compile
 it counts every fk column's `reference-unrenderable` rows (§
-`_unrenderable_fk_sites`, the same recompute posture) and reports them.
+`_unrenderable_fk_sites`, the same recompute posture) and reports them, then
+does the same for every column rendering an unreadable `history` value NULL
+(`history-value-uncastable`, § `_uncastable_sites`).
 
 Each table compiles from its resolution (`validation.resolve_table`): on a
 bundle `corrupt` marked, the resolved declaration without the columns the
@@ -37,7 +39,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from fabulexa_forge.anchor import EffectiveAnchor
-    from fabulexa_forge.config.models import ExportConfig, TableDecl
+    from fabulexa_forge.config.models import ColumnDecl, ExportConfig, TableDecl
     from fabulexa_forge.derivations import TruncatedTape
     from fabulexa_forge.exporters.companion.overlay import ReadmeOverlay
     from fabulexa_forge.exporters.election import Election
@@ -52,9 +54,12 @@ from fabulexa_forge._sql import quote_identifier
 from fabulexa_forge.config.models import DimensionalConfig
 from fabulexa_forge.derivations import open_truncated_tape, require_single_branch
 from fabulexa_forge.derivations.guard import branch_slice_at
+from fabulexa_forge.derivations.properties import read_history_value
+from fabulexa_forge.derivations.unreadable_history import typed_tracked_columns
 from fabulexa_forge.exporters.base_relations import (
     apply_base_relations,
     shadow_base_relations,
+    wrap_site_counts,
 )
 from fabulexa_forge.exporters.companion import (
     companion_artifact_paths,
@@ -66,6 +71,7 @@ from fabulexa_forge.exporters.date_dimension import (
     check_date_refs_in_range,
     compile_date_dimension_spec,
 )
+from fabulexa_forge.exporters.dimensional.columns import resolve_carried_source_column
 from fabulexa_forge.exporters.dimensional.fk import (
     build_fk_expr,
     check_fk_target_is_dim,
@@ -78,6 +84,7 @@ from fabulexa_forge.exporters.dimensional.populations import (
     dim_identity_relation_at_end_sql,
     resolve_fk_surface,
 )
+from fabulexa_forge.exporters.dimensional.scd import build_scd2_unreadable_count_sql
 from fabulexa_forge.exporters.dimensional.validation import (
     TableResolution,
     resolve_table,
@@ -93,6 +100,11 @@ from fabulexa_forge.exporters.edge_render import (
 from fabulexa_forge.exporters.election import (
     check_elected_key_unique,
     resolve_election,
+)
+from fabulexa_forge.exporters.history_notice import (
+    UncastableSite,
+    report_uncastable_history_values,
+    unreadable_at_condition,
 )
 from fabulexa_forge.exporters.horizon import compose_window_delta_sql
 from fabulexa_forge.exporters.query_spec import QuerySpec, write_query_specs
@@ -234,6 +246,123 @@ def _unrenderable_fk_sites(
     return tuple(sites)
 
 
+def _history_backed_column(
+    table_decl: "TableDecl", col_decl: "ColumnDecl"
+) -> str | None:
+    """The records column whose `history` value an output column may render.
+
+    Args:
+        table_decl: The output table declaration.
+        col_decl: One of its columns.
+
+    Returns:
+        On the records grain, the column's own source: the one it carries
+        (`resolve_carried_source_column`) or an `elapsed` end bound. On a
+        history grain, its property's column for an `elapsed` whose end bound
+        is `value`; a carried `value` is the text itself. None otherwise.
+    """
+    source = table_decl.source
+    elapsed = None if col_decl.derived is None else col_decl.derived.elapsed
+    if source.grain == "records":
+        if elapsed is not None:
+            return elapsed.end_source
+        return resolve_carried_source_column(col_decl)
+    if source.grain not in ("history_point", "history_interval"):
+        return None
+    if elapsed is None or elapsed.end_source != "value":
+        return None
+    return f"prop__{source.property}"
+
+
+def _uncastable_sites(
+    resolution: TableResolution,
+    sidecar: "Sidecar",
+    anchor: "EffectiveAnchor | None",
+    fork_path: str,
+    config: DimensionalConfig,
+    election: "Election",
+    reconcile_at: int | None,
+    reconstructed_at: int | None,
+) -> tuple[UncastableSite, ...]:
+    """One `history-value-uncastable` site per column that renders a typed
+    tracked property read from `history`.
+
+    Each counts the table's output rows whose own value cannot be read: a
+    type-2 table's version rows (`build_scd2_unreadable_count_sql`); a
+    history grain's rows under an `elapsed` whose end bound is `value`; and,
+    when the records cells are themselves reconstructed
+    (`reconstructed_at`), a records table's rows by the record's value at
+    that instant. A table narrowed to no row gives none.
+
+    Args:
+        resolution: The table's resolution (its resolved declaration).
+        sidecar: The compile's sidecar.
+        anchor: The resolved EffectiveAnchor, or None.
+        fork_path: The sole branch.
+        config: The dimensional config.
+        election: The resolved election.
+        reconcile_at: As `_compile_tables`.
+        reconstructed_at: As `_compile_tables`.
+
+    Returns:
+        The sites, column order, each `count_parts` unwrapped.
+    """
+    if resolution.matches_no_row:
+        return ()
+    table_decl = resolution.table_decl
+    source = table_decl.source
+    typed = typed_tracked_columns(sidecar, source.kind)
+    sites: list[UncastableSite] = []
+    for col_decl in table_decl.columns:
+        src = _history_backed_column(table_decl, col_decl)
+        if src is None or src not in typed:
+            continue
+        prop = src[len("prop__") :]
+        sql_type = typed[src].type
+        if table_decl.scd == "type2":
+            count_parts: tuple[str, ...] = (
+                build_scd2_unreadable_count_sql(
+                    table_decl,
+                    resolution.source_table_name,
+                    sidecar,
+                    fork_path,
+                    src,
+                    sql_type,
+                    reconcile_at=reconcile_at,
+                ),
+            )
+        else:
+            if source.grain != "records":
+                unreadable = read_history_value('"_grain"."value"', sql_type).unreadable
+            elif reconstructed_at is not None:
+                unreadable = unreadable_at_condition(
+                    sidecar, fork_path, source.kind, prop, reconstructed_at, "_grain"
+                )
+            else:
+                continue
+            count_parts = build_grain_count_sql(
+                table_decl,
+                resolution.source_table_name,
+                sidecar,
+                anchor,
+                fork_path,
+                config,
+                election,
+                unreadable,
+            )
+        sites.append(
+            UncastableSite(
+                table=table_decl.name,
+                column=col_decl.name,
+                kind=source.kind,
+                property_name=prop,
+                sql_type=sql_type,
+                count_parts=count_parts,
+            )
+        )
+    return tuple(sites)
+
+
 @dataclass(frozen=True)
 class _CompiledTable:
     """One table's full-export compile.
@@ -243,11 +372,14 @@ class _CompiledTable:
         spec: Its QuerySpec.
         sites: Its fk columns' `reference-unrenderable` sites, each
             `count_parts` wrapped as `spec.parts` are.
+        uncastable_sites: Its `history-value-uncastable` sites, wrapped
+            likewise.
     """
 
     resolution: TableResolution
     spec: QuerySpec
     sites: tuple[UnrenderableSite, ...]
+    uncastable_sites: tuple[UncastableSite, ...]
 
 
 def _table_author_descriptions(table_decl: "TableDecl") -> "Mapping[str, str]":
@@ -408,7 +540,9 @@ def build_query_specs(
     `reference-unrenderable` notice per fk column whose rows render NULL by
     step 5 of the translated-site order (`report_unrenderable_references`
     over `_unrenderable_fk_sites`; sprint decision 16: each compile counts
-    its own rows).
+    its own rows), then one `history-value-uncastable` notice per column
+    rendering an unreadable `history` value NULL
+    (`report_uncastable_history_values` over `_uncastable_sites`).
 
     Args:
         emit: The open emit (trunk-only; sole branch).
@@ -488,6 +622,7 @@ def build_query_specs(
         base_relations,
         fork_path,
         branch_slice_at(sidecar, fork_path),
+        None,
         resolved_election,
         tables,
     )
@@ -537,9 +672,16 @@ def build_tape_query_specs(
         tape.base_relations,
         require_single_branch(tape.sidecar),
         tape.tape_end,
+        _reconstructed_at(tape),
         election,
         tables,
     )
+
+
+def _reconstructed_at(tape: "TruncatedTape") -> int | None:
+    """The instant the tape's records cells are reconstructed from `history`
+    at, or None where they are the emit's own (at or past `slice_at`)."""
+    return tape.at_sim_time if tape.tape_end is None else None
 
 
 def _assert_tables_declared(
@@ -561,11 +703,12 @@ def _build_full_query_specs(
     base_relations: "Mapping[str, str] | None",
     fork_path: str,
     reconcile_at: int | None,
+    reconstructed_at: int | None,
     election: "Election",
     tables: "Collection[str] | None",
 ) -> list[QuerySpec]:
-    """The full-export compile's specs, its `reference-unrenderable` notices
-    reported (`_compile_tables`, then `report_unrenderable_references`).
+    """The full-export compile's specs, its notices reported (`_compile_tables`,
+    then `_report_sites`).
 
     Args:
         emit: The open emit (or its truncated view).
@@ -576,6 +719,7 @@ def _build_full_query_specs(
         fork_path: The sole branch.
         reconcile_at: The tape's end SCD-2 closing versions reconcile at, or
             None for none.
+        reconstructed_at: As `_compile_tables`.
         election: The resolved election.
         tables: The declared names to compile, or None for every table.
 
@@ -590,13 +734,38 @@ def _build_full_query_specs(
         base_relations,
         fork_path,
         reconcile_at,
+        reconstructed_at,
         election,
         tables,
     )
+    _report_sites(emit, fork_path, compiled, notice_sink)
+    return [table.spec for table in compiled]
+
+
+def _report_sites(
+    emit: "Emit",
+    fork_path: str,
+    compiled: "Sequence[_CompiledTable]",
+    notice_sink: "NoticeSink",
+) -> None:
+    """Report one compile's sites: every `reference-unrenderable` notice, then
+    every `history-value-uncastable` one, each in table then column order.
+
+    Args:
+        emit: The open emit.
+        fork_path: The sole branch.
+        compiled: The compile's tables, declaration order.
+        notice_sink: Receiver for the notices.
+    """
     report_unrenderable_references(
         emit, [site for table in compiled for site in table.sites], notice_sink
     )
-    return [table.spec for table in compiled]
+    report_uncastable_history_values(
+        emit,
+        fork_path,
+        [site for table in compiled for site in table.uncastable_sites],
+        notice_sink,
+    )
 
 
 def _compile_tables(
@@ -607,6 +776,7 @@ def _compile_tables(
     base_relations: "Mapping[str, str] | None",
     fork_path: str,
     reconcile_at: int | None,
+    reconstructed_at: int | None,
     election: "Election",
     tables: "Collection[str] | None",
 ) -> "list[_CompiledTable]":
@@ -618,8 +788,9 @@ def _compile_tables(
     (`build_grain_sql`), narrowed by `matching_no_row_sql` when its predicate
     names an absent column, wrapped by `base_relations`, its fk relations
     guarded, its spec stamped from the resolved declaration, and its fk
-    columns' `reference-unrenderable` sites (`_unrenderable_fk_sites`)
-    wrapped by `base_relations` too. The caller reports the sites.
+    columns' `reference-unrenderable` sites (`_unrenderable_fk_sites`) and
+    its `history-value-uncastable` sites (`_uncastable_sites`) wrapped by
+    `base_relations` too. The caller reports the sites.
 
     Args:
         emit: The open emit.
@@ -630,6 +801,9 @@ def _compile_tables(
         fork_path: The sole branch.
         reconcile_at: The tape's end SCD-2 closing versions reconcile at
             (`build_grain_sql`), or None for none.
+        reconstructed_at: The inclusive instant the records cells the compile
+            reads are reconstructed from `history` at, or None when they are
+            the emit's own.
         election: The resolved election.
         tables: The declared names to compile, or None for every table.
 
@@ -637,6 +811,7 @@ def _compile_tables(
         One _CompiledTable per compiled table, declaration order.
     """
     sidecar = emit.sidecar
+    wrap = partial(apply_base_relations, base_relations=base_relations)
     compiled: list[_CompiledTable] = []
     for configured in _selected_table_decls(config, tables):
         resolution = resolve_table(
@@ -662,7 +837,7 @@ def _compile_tables(
         )
         if resolution.matches_no_row:
             parts = tuple(matching_no_row_sql(part) for part in parts)
-        parts = tuple(apply_base_relations(part, base_relations) for part in parts)
+        parts = tuple(map(wrap, parts))
         _guard_fk_columns(
             emit, sidecar, fork_path, table_decl, config, election, notice_sink
         )
@@ -676,19 +851,27 @@ def _compile_tables(
             references=_table_references(table_decl, config),
             window_bounds=_table_window_bounds(table_decl),
         )
-        sites = tuple(
-            replace(
-                site,
-                count_parts=tuple(
-                    apply_base_relations(part, base_relations)
-                    for part in site.count_parts
-                ),
-            )
-            for site in _unrenderable_fk_sites(
-                resolution, sidecar, anchor, fork_path, config, election
+        sites = _unrenderable_fk_sites(
+            resolution, sidecar, anchor, fork_path, config, election
+        )
+        uncastable_sites = _uncastable_sites(
+            resolution,
+            sidecar,
+            anchor,
+            fork_path,
+            config,
+            election,
+            reconcile_at,
+            reconstructed_at,
+        )
+        compiled.append(
+            _CompiledTable(
+                resolution,
+                spec,
+                wrap_site_counts(sites, wrap),
+                wrap_site_counts(uncastable_sites, wrap),
             )
         )
-        compiled.append(_CompiledTable(resolution, spec, sites))
     return compiled
 
 
@@ -783,6 +966,7 @@ def _compile_horizon(
         None,
         require_single_branch(tape.sidecar),
         tape.tape_end,
+        _reconstructed_at(tape),
         election,
         tables,
     )
@@ -793,10 +977,8 @@ def _compile_horizon(
         _CompiledTable(
             table.resolution,
             replace(table.spec, parts=tuple(map(wrap, table.spec.parts))),
-            tuple(
-                replace(site, count_parts=tuple(map(wrap, site.count_parts)))
-                for site in table.sites
-            ),
+            wrap_site_counts(table.sites, wrap),
+            wrap_site_counts(table.uncastable_sites, wrap),
         )
         for table in compiled
     ]
@@ -820,8 +1002,8 @@ def _build_windowed_query_specs(
     each query wrapped by `_wrap_horizon_sql`), and classifies the tables it
     compiled (`window_delivery_class` over each resolved declaration, so a
     marked bundle's omitted columns and tables are absent from the delta too)
-    after reporting its `reference-unrenderable` sites to `notice_sink` (the
-    start horizon's are never counted);
+    after reporting its sites to `notice_sink` (`_report_sites`; the start
+    horizon's are never counted);
     opens the start horizon (`window.start_ns - 1`) only when some compiled
     table's class is 'upsert' or 'append'. Pairs start specs with the end's by
     table name. No static rule runs here: `check_key_columns_stable` and
@@ -869,9 +1051,7 @@ def _build_windowed_query_specs(
         election,
         tables,
     )
-    report_unrenderable_references(
-        emit, [site for table in end_compiled for site in table.sites], notice_sink
-    )
+    _report_sites(emit, require_single_branch(sidecar), end_compiled, notice_sink)
     classes = [
         window_delivery_class(table.resolution.table_decl, config, sidecar)
         for table in end_compiled
@@ -986,7 +1166,7 @@ def export_dimensional(
     `dim_date`, then supplements — all three flow through the same write
     dispatch and companion write. Dispatches by `fmt` to the matching writer,
     handing it the open `emit` (the writer materializes each spec through
-    `Emit.query_arrow`), then writes the companion README + manifest and
+    `Emit.query_typed`), then writes the companion README + manifest and
     returns the report.
 
     Args:

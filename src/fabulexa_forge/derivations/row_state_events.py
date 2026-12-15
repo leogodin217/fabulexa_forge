@@ -567,7 +567,8 @@ def _reconcile_rows_sql(
         build_tape_end_disagreement_sql's SELECT of (record_id, row_ordinal).
 
     Raises:
-        ExportError: As build_tape_end_disagreement_sql.
+        ExportError, SidecarStructureError: As
+            build_tape_end_disagreement_sql.
     """
     # tape_end builds on this module's row numbering; importing it here, at the
     # one call, keeps the two modules' imports acyclic.

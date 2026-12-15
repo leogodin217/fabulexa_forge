@@ -15,6 +15,7 @@ from functools import partial
 from typing import TYPE_CHECKING
 
 from fabulexa_forge._sql import (
+    cast_to_declared_type,
     is_signed_integer_type,
     is_varchar_type,
     render_typed_literal,
@@ -42,10 +43,7 @@ from fabulexa_forge.corrupters.selection import (
     resolve_target_tables,
 )
 from fabulexa_forge.corrupters.validate import is_reference_column
-from fabulexa_forge.reader.records_columns import (
-    cast_to_declared_type,
-    presentation_id_type,
-)
+from fabulexa_forge.reader.records_columns import presentation_id_type
 from fabulexa_forge.reader.sidecar import OrphanKey
 
 if TYPE_CHECKING:

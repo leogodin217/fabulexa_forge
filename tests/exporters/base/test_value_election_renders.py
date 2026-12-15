@@ -100,7 +100,11 @@ def test_render_decimal_composes_authority_expr(tmp_path: Path) -> None:
         rows = {r["id"]: r for r in _rows(emit, sql)}
     expected = (
         render_decimal_expr(
-            '"_base"."prop__error_rate"', 6, 2, "prop__error_rate", spec.table_name
+            'CAST("_base"."prop__error_rate" AS DOUBLE)',
+            6,
+            2,
+            "prop__error_rate",
+            spec.table_name,
         )
         + ' AS "prop__error_rate"'
     )
@@ -170,7 +174,7 @@ def test_render_instant_renders_identically_to_structural_instant(
         rows = {r["id"]: r for r in _rows(emit, sql)}
     expected = render_anchor_temporal_expr(
         anchor,
-        '"_base"."prop__requested_offset_ns"',
+        'CAST("_base"."prop__requested_offset_ns" AS BIGINT)',
         "prop__requested_offset_ns",
         "timestamp",
     )
@@ -240,7 +244,7 @@ def test_reference_value_column_unaffected_by_render_entry(tmp_path: Path) -> No
             ),
         )
         sql = build_base_render_sql(emit.sidecar, fork_path, elected_spec, anchor, None)
-        table = emit.query_arrow(sql, ()).to_pydict()
+        table = emit.query_typed(sql, ()).data.to_pydict()
     assert "forge_json_precision(" not in sql
     id_out = elected_spec.column_renames["record_id"]
     lead_out = elected_spec.column_renames.get("ref_index__lead_id", "lead_id_key")

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from fabulexa_forge.reader.carriage import CarriedTable, carry_query
 from fabulexa_forge.reader.conformance import (
     CheckResult,
     ConformanceReport,
@@ -75,6 +76,7 @@ __all__ = [
     "BranchCensus",
     "BranchEntry",
     "CapacitySpec",
+    "CarriedTable",
     "CheckResult",
     "ColumnDoc",
     "ColumnNotFoundError",
@@ -120,6 +122,7 @@ __all__ = [
     "build_history_relation_sql",
     "build_membership_relation_sql",
     "build_records_relation_sql",
+    "carry_query",
     "connect_configured",
     "open_emit",
     "pin_session_timezone",

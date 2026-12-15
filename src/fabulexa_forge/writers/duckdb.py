@@ -22,7 +22,7 @@ if TYPE_CHECKING:
 
 from fabulexa_forge._sql import quote_identifier
 from fabulexa_forge.errors import ExportRuntimeError
-from fabulexa_forge.writers.relation import WrittenRelation, describe_arrow_columns
+from fabulexa_forge.writers.relation import WrittenRelation
 
 # Bookkeeping schema version written to _export_meta.
 _CURSOR_FORMAT_VERSION = 1
@@ -39,13 +39,13 @@ def write_duckdb(
 
     The first part creates the table, each later part is appended after it.
     A table named in `keys` is created with explicit column DDL (names/types
-    transcribed from its Arrow schema) plus the declared PRIMARY KEY /
+    those of its first part's query) plus the declared PRIMARY KEY /
     UNIQUE constraints, then loaded by insert; a table absent from `keys`
     keeps the CREATE TABLE AS path.
     An empty mapping reproduces today's behavior exactly.
 
     Args:
-        emit: The open (read-only) emit; queried via Emit.query_arrow.
+        emit: The open (read-only) emit; queried via Emit.query_typed.
         queries: Mapping of output table name -> its ordered SELECTs
             (`QuerySpec.parts`).
         output_path: Output .duckdb file path to create.
@@ -124,21 +124,47 @@ def _table_exists(conn: "duckdb_mod.DuckDBPyConnection", table_name: str) -> boo
     return bool(rows and rows[0] > 0)
 
 
+def _register_rows(
+    conn: "duckdb_mod.DuckDBPyConnection",
+    emit: "Emit",
+    sql: str,
+) -> tuple[str, WrittenRelation]:
+    """Run *sql* on *emit* and register its rows on *conn* as `_arrow_src`.
+
+    Every statement that reads the rows reads the returned SELECT, never
+    `_arrow_src` itself: it holds the text of a column Arrow cannot type.
+    The caller unregisters `_arrow_src`.
+
+    Returns:
+        The SELECT yielding the rows in the query's own types, and the
+        relation a write of every row materializes: the query's types under
+        the names DuckDB gives a table made of them (it renames a column
+        whose name differs from an earlier one's only in case).
+    """
+    carried = emit.query_typed(sql, ())
+    conn.register("_arrow_src", carried.data)
+    rows_select = carried.restoring_select("_arrow_src")
+    described = conn.execute(f"DESCRIBE SELECT * FROM ({rows_select})").fetchall()
+    columns = tuple(
+        (str(row[0]), column_type)
+        for row, (_, column_type) in zip(described, carried.types, strict=True)
+    )
+    return rows_select, WrittenRelation(
+        row_count=int(carried.data.num_rows), columns=columns
+    )
+
+
 def _create_table_from_arrow(
     conn: "duckdb_mod.DuckDBPyConnection",
     emit: "Emit",
     table_name: str,
     sql: str,
 ) -> WrittenRelation:
-    """Create *table_name* from the Arrow result of *sql* on *emit*."""
-    arrow_table = emit.query_arrow(sql, ())
-    conn.register("_arrow_src", arrow_table)
-    conn.execute(
-        f"CREATE TABLE {quote_identifier(table_name)} AS SELECT * FROM _arrow_src"
-    )
-    columns = describe_arrow_columns(conn, "_arrow_src")
+    """Create *table_name* from the carried result of *sql* on *emit*."""
+    rows_select, written = _register_rows(conn, emit, sql)
+    conn.execute(f"CREATE TABLE {quote_identifier(table_name)} AS {rows_select}")
     conn.unregister("_arrow_src")
-    return WrittenRelation(row_count=int(arrow_table.num_rows), columns=columns)
+    return written
 
 
 def _quoted_column_list(columns: tuple[str, ...]) -> str:
@@ -162,24 +188,21 @@ def _create_keyed_table_from_arrow(
 ) -> WrittenRelation:
     """Create *table_name* with explicit column DDL plus declared constraints.
 
-    Column names/types are transcribed from the Arrow result's DuckDB
-    schema; the row data is then loaded by insert.
+    Column names/types are the query's own; the row data is then loaded by
+    insert.
     """
-    arrow_table = emit.query_arrow(sql, ())
-    conn.register("_arrow_src", arrow_table)
+    rows_select, written = _register_rows(conn, emit, sql)
     try:
-        columns = describe_arrow_columns(conn, "_arrow_src")
         column_defs = [
-            f"{quote_identifier(name)} {column_type}" for name, column_type in columns
+            f"{quote_identifier(name)} {column_type}"
+            for name, column_type in written.columns
         ]
         ddl = ", ".join(column_defs + _key_constraint_clauses(keys))
         conn.execute(f"CREATE TABLE {quote_identifier(table_name)} ({ddl})")
-        conn.execute(
-            f"INSERT INTO {quote_identifier(table_name)} SELECT * FROM _arrow_src"
-        )
+        conn.execute(f"INSERT INTO {quote_identifier(table_name)} {rows_select}")
     finally:
         conn.unregister("_arrow_src")
-    return WrittenRelation(row_count=int(arrow_table.num_rows), columns=columns)
+    return written
 
 
 def _append_rows_from_arrow(
@@ -188,13 +211,11 @@ def _append_rows_from_arrow(
     table_name: str,
     sql: str,
 ) -> WrittenRelation:
-    """Append rows from the Arrow result of *sql* into existing *table_name*."""
-    arrow_table = emit.query_arrow(sql, ())
-    conn.register("_arrow_src", arrow_table)
-    conn.execute(f"INSERT INTO {quote_identifier(table_name)} SELECT * FROM _arrow_src")
-    columns = describe_arrow_columns(conn, "_arrow_src")
+    """Append rows from the carried result of *sql* into existing *table_name*."""
+    rows_select, written = _register_rows(conn, emit, sql)
+    conn.execute(f"INSERT INTO {quote_identifier(table_name)} {rows_select}")
     conn.unregister("_arrow_src")
-    return WrittenRelation(row_count=int(arrow_table.num_rows), columns=columns)
+    return written
 
 
 def _replace_table_from_arrow(
@@ -203,17 +224,15 @@ def _replace_table_from_arrow(
     table_name: str,
     sql: str,
 ) -> WrittenRelation:
-    """Replace *table_name* contents with the Arrow result of *sql* on *emit*.
+    """Replace *table_name* contents with the carried result of *sql* on *emit*.
 
     The table must already exist (created on the first window).
     """
-    arrow_table = emit.query_arrow(sql, ())
-    conn.register("_arrow_src", arrow_table)
+    rows_select, written = _register_rows(conn, emit, sql)
     conn.execute(f"DELETE FROM {quote_identifier(table_name)}")
-    conn.execute(f"INSERT INTO {quote_identifier(table_name)} SELECT * FROM _arrow_src")
-    columns = describe_arrow_columns(conn, "_arrow_src")
+    conn.execute(f"INSERT INTO {quote_identifier(table_name)} {rows_select}")
     conn.unregister("_arrow_src")
-    return WrittenRelation(row_count=int(arrow_table.num_rows), columns=columns)
+    return written
 
 
 def _upsert_rows_from_arrow(
@@ -223,7 +242,7 @@ def _upsert_rows_from_arrow(
     sql: str,
     key: tuple[str, ...],
 ) -> WrittenRelation:
-    """Reconcile existing *table_name* by *key* with the Arrow result of *sql*.
+    """Reconcile existing *table_name* by *key* with the carried result of *sql*.
 
     Deletes every existing row whose key columns equal a relation row's —
     column-wise `IS NOT DISTINCT FROM`, so a NULL key component matches a
@@ -231,20 +250,18 @@ def _upsert_rows_from_arrow(
     inserts the relation. The table must already exist (created on the
     first window). The returned row_count is the inserted relation's.
     """
-    arrow_table = emit.query_arrow(sql, ())
-    conn.register("_arrow_src", arrow_table)
+    rows_select, written = _register_rows(conn, emit, sql)
     match = " AND ".join(
         f"t.{quote_identifier(c)} IS NOT DISTINCT FROM s.{quote_identifier(c)}"
         for c in key
     )
     conn.execute(
         f"DELETE FROM {quote_identifier(table_name)} AS t"
-        f" USING _arrow_src AS s WHERE {match}"
+        f" USING ({rows_select}) AS s WHERE {match}"
     )
-    conn.execute(f"INSERT INTO {quote_identifier(table_name)} SELECT * FROM _arrow_src")
-    columns = describe_arrow_columns(conn, "_arrow_src")
+    conn.execute(f"INSERT INTO {quote_identifier(table_name)} {rows_select}")
     conn.unregister("_arrow_src")
-    return WrittenRelation(row_count=int(arrow_table.num_rows), columns=columns)
+    return written
 
 
 def _write_parts(
@@ -342,7 +359,7 @@ def write_duckdb_window(
     is therefore always non-NULL.
 
     Args:
-        emit: The open (read-only) emit, queried via Emit.query_arrow.
+        emit: The open (read-only) emit, queried via Emit.query_typed.
         specs: Windowed QuerySpecs from build_query_specs.
         output_path: The warehouse .duckdb file.
         window: The window being applied (logged with its label/bounds).

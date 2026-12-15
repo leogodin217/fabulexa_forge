@@ -324,7 +324,7 @@ def test_dimensional_fk_hop_shadowed_total(tmp_path: Path) -> None:
             tables=None,
         )
         fact_spec = next(s for s in specs if s.table_name == "fact_decision")
-        rows = emit.query_arrow(fact_spec.sql, ()).to_pydict()
+        rows = emit.query_typed(fact_spec.sql, ()).data.to_pydict()
 
     customer_by_decision = dict(zip(rows["record_id"], rows["customer_id"]))
     # Every decision still present (records__engine__decision unmapped, physical).
@@ -375,7 +375,7 @@ def test_dimensional_fk_record_id_terminal_reads_no_target(tmp_path: Path) -> No
             tables=None,
         )
         fact_spec = next(s for s in specs if s.table_name == "fact_order")
-        rows = emit.query_arrow(fact_spec.sql, ()).to_pydict()
+        rows = emit.query_typed(fact_spec.sql, ()).data.to_pydict()
 
     customer_by_order = dict(zip(rows["record_id"], rows["customer_id"]))
     assert customer_by_order == {"o001": "c001", "o002": "c002"}
@@ -411,7 +411,7 @@ def test_source_changelog_read_shadowed_total(tmp_path: Path) -> None:
         visit_physical = next(
             s for s in specs_physical if s.table_name == "visit_events"
         )
-        rows_physical = emit.query_arrow(visit_physical.sql, ()).to_pydict()
+        rows_physical = emit.query_typed(visit_physical.sql, ()).data.to_pydict()
 
         # v002's coincident status+priority change at 150ms coalesces into one
         # 'update' event; excluding those two history rows removes that event.
@@ -428,7 +428,9 @@ def test_source_changelog_read_shadowed_total(tmp_path: Path) -> None:
             s.table_name: shadow_base_relations(s.sql, base_relations)
             for s in build_source_query_specs(plan)
         }
-        rows_shadowed = emit.query_arrow(sql_shadowed["visit_events"], ()).to_pydict()
+        rows_shadowed = emit.query_typed(
+            sql_shadowed["visit_events"], ()
+        ).data.to_pydict()
 
     # Physical: v001 create; v002 create, update; v003 create, delete -> 5 rows.
     assert len(rows_physical["item_id"]) == 5

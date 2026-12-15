@@ -10,15 +10,18 @@ as-of rule's two builders — the single-horizon history as-of join and the
 tie-ranked window carry onto probe rows — the same-instant tie count and probe
 rank both folds expand ties with, the any-kind `<kind>:<id>` history-value split the
 point-in-time reconstructions share (and its inverse over a records cell), the
-declared-type try-cast of a `history` value, and the per-property fold columns
-(the any-kind id / kind pair) both folds select.
+one read of a `history` text as its property's declared type
+(`read_history_value`) with the election form a text place takes
+(`election_or_text`), and the per-property fold columns (the any-kind id / kind
+pair) both folds select.
 
-Layer-direction invariant: imports only the reader, fabulexa_forge.errors, and
-stdlib. Never imports exporters.* or config.
+Layer-direction invariant: imports only the reader, `fabulexa_forge._sql`,
+fabulexa_forge.errors, and stdlib. Never imports exporters.* or config.
 """
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -26,7 +29,7 @@ if TYPE_CHECKING:
 
     from fabulexa_forge.reader.sidecar import ColumnSpec, Sidecar
 
-from fabulexa_forge._sql import is_recognized_sql_type, sql_literal
+from fabulexa_forge._sql import cast_to_declared_type, is_varchar_type, sql_literal
 from fabulexa_forge.errors import ExportError
 from fabulexa_forge.reader.records_columns import PROP_PREFIX, REF_KIND_PREFIX
 
@@ -369,6 +372,61 @@ def split_any_kind_history_value(value_expr: str) -> tuple[str, str]:
     return kind_expr, id_expr
 
 
+@dataclass(frozen=True)
+class HistoryValue:
+    """A `history` text read as its property's declared type."""
+
+    expr: str
+    """The TRY_CAST, or the text itself under a VARCHAR type."""
+    unreadable: str
+    """A SQL predicate, never NULL: the text is non-NULL and the cast is NULL;
+    the literal FALSE under a VARCHAR type."""
+
+
+def read_history_value(text_expr: str, sql_type: str) -> HistoryValue:
+    """A reconstructed `history` value in its property's declared type.
+
+    The one place `history` text becomes a typed value: a text the type cannot
+    hold reads NULL instead of failing the query, and `unreadable` tells that
+    NULL from a NULL text.
+
+    Args:
+        text_expr: SQL of the reconstructed text (VARCHAR); an any-kind
+            reference's id part.
+        sql_type: The property column's declared type.
+
+    Returns:
+        The typed expression and its unreadable predicate.
+
+    Raises:
+        SidecarStructureError: `sql_type` is not a type name.
+    """
+    if is_varchar_type(sql_type):
+        return HistoryValue(expr=text_expr, unreadable="FALSE")
+    typed = cast_to_declared_type(text_expr, sql_type, try_cast=True)
+    return HistoryValue(
+        expr=typed, unreadable=f"({text_expr} IS NOT NULL AND {typed} IS NULL)"
+    )
+
+
+def election_or_text(text_expr: str, source_type: str, rendered_expr: str) -> str:
+    """An elected rendering inside a text place (the event log, a stream).
+
+    `rendered_expr` where `text_expr` reads as `source_type`, otherwise the
+    text itself. The log and the streams share it.
+
+    Args:
+        text_expr: The codec text (VARCHAR).
+        source_type: The election's fixed source type (DOUBLE, BIGINT).
+        rendered_expr: The election's VARCHAR rendering of the typed value.
+
+    Returns:
+        A VARCHAR SQL expression; NULL text gives NULL.
+    """
+    unreadable = read_history_value(text_expr, source_type).unreadable
+    return f"CASE WHEN {unreadable} THEN {text_expr} ELSE {rendered_expr} END"
+
+
 def records_cell_history_value_sql(col: "ColumnSpec", records_alias: str) -> str:
     """A tracked records cell in its `history` value form (codec VARCHAR).
 
@@ -388,34 +446,6 @@ def records_cell_history_value_sql(col: "ColumnSpec", records_alias: str) -> str
         return cell
     kind_cell = f'CAST("{records_alias}"."{col.references_kind_column}" AS VARCHAR)'
     return f"({kind_cell} || ':' || {cell})"
-
-
-def try_cast_to_declared_type(value_expr: str, sql_type: str) -> str:
-    """TRY_CAST a VARCHAR expression (a reconstructed history value, or a
-    literal NULL) to a column's sidecar-declared type.
-
-    The codec round-trip both the truncated presenter and the tape's-end
-    disagreement relation apply to a `history` value. Gates sql_type through
-    the shared type allow-list (`_sql.is_recognized_sql_type`, the gate
-    `render_typed_literal` applies) before splicing it into CAST syntax, so a
-    sidecar-declared type never carries SQL beyond the CAST position.
-
-    Args:
-        value_expr: The VARCHAR-typed SQL expression to cast.
-        sql_type: The column's sidecar-declared DuckDB type.
-
-    Returns:
-        A `TRY_CAST(<value_expr> AS <sql_type>)` expression: NULL, never an
-        error, when value_expr does not parse as sql_type.
-
-    Raises:
-        ExportError: sql_type is not a recognized DuckDB type.
-    """
-    if not is_recognized_sql_type(sql_type):
-        raise ExportError(
-            f"unrecognized SQL type '{sql_type}' — no silent VARCHAR fallback"
-        )
-    return f"TRY_CAST({value_expr} AS {sql_type})"
 
 
 def selected_property_columns(

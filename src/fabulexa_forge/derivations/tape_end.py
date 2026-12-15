@@ -23,8 +23,8 @@ if TYPE_CHECKING:
 
 from fabulexa_forge._sql import sql_literal
 from fabulexa_forge.derivations.properties import (
+    read_history_value,
     split_any_kind_history_value,
-    try_cast_to_declared_type,
 )
 from fabulexa_forge.derivations.row_state_events import (
     ROW_ORDINAL_COLUMN,
@@ -105,11 +105,11 @@ def _asof_values_sql(
 def _disagreement_predicate(col: "ColumnSpec", asof_expr: str) -> str:
     """The SQL condition true when one property's cell disagrees with its as-of.
 
-    The as-of value cast to the declared type is distinct from the cell, or
-    the as-of value is non-NULL and the cast fails (an uncastable value
-    counts as distinct). An any-kind pair compares (kind column, id cell)
-    with the `<kind>:<id>` value split at its first colon; a non-NULL value
-    with no colon splits to NULLs and is uncastable.
+    The as-of value read as the declared type (read_history_value) is
+    distinct from the cell, or the as-of value is unreadable (it counts as
+    distinct from a NULL cell too). An any-kind pair compares (kind column, id
+    cell) with the `<kind>:<id>` value split at its first colon; a non-NULL
+    value with no colon splits to NULLs and counts as distinct.
 
     Args:
         col: The tracked property's `prop__<p>` column spec.
@@ -119,7 +119,7 @@ def _disagreement_predicate(col: "ColumnSpec", asof_expr: str) -> str:
         A parenthesized boolean SQL condition over `"_rec"` and `asof_expr`.
 
     Raises:
-        ExportError: The column's declared type is not a recognized SQL type.
+        SidecarStructureError: The column's declared type is not a type name.
     """
     cell = f'"_rec"."{col.name}"'
     if col.references_kind_column is None:
@@ -128,12 +128,12 @@ def _disagreement_predicate(col: "ColumnSpec", asof_expr: str) -> str:
     else:
         kind_expr, id_expr = split_any_kind_history_value(asof_expr)
         kind_cell = f'CAST("_rec"."{col.references_kind_column}" AS VARCHAR)'
-        kind_clause = f"{kind_expr} IS DISTINCT FROM {kind_cell} OR "
-    typed = try_cast_to_declared_type(id_expr, col.type)
-    return (
-        f"({kind_clause}{typed} IS DISTINCT FROM {cell}"
-        f" OR ({asof_expr} IS NOT NULL AND {typed} IS NULL))"
-    )
+        kind_clause = (
+            f"{kind_expr} IS DISTINCT FROM {kind_cell}"
+            f" OR ({asof_expr} IS NOT NULL AND {id_expr} IS NULL) OR "
+        )
+    value = read_history_value(id_expr, col.type)
+    return f"({kind_clause}{value.expr} IS DISTINCT FROM {cell} OR {value.unreadable})"
 
 
 def build_tape_end_disagreement_sql(
@@ -153,8 +153,8 @@ def build_tape_end_disagreement_sql(
     property's as-of value at `slice_at` inclusive (the as-of rule's winner:
     the latest instant's least non-NULL value in VARCHAR order, NULL when every
     row there is NULL; NULL when the record has no row at or before
-    `slice_at`): `TRY_CAST(asof AS <declared type>) IS DISTINCT FROM cell`, or
-    `asof` non-NULL and the cast fails; an any-kind pair compares
+    `slice_at`): `asof` read as the declared type (`read_history_value`) `IS
+    DISTINCT FROM cell`, or `asof` unreadable; an any-kind pair compares
     `(ref_kind__<p>, prop__<p>)` with the split history value. `history` rows
     stamped after `slice_at` are not read. An empty `tracked_properties` yields
     no row. No ORDER BY.
@@ -183,8 +183,9 @@ def build_tape_end_disagreement_sql(
 
     Raises:
         ExportError: A name in `tracked_properties` is not a history-tracked
-            property of `kind`, or its declared type is not a recognized SQL
-            type.
+            property of `kind`.
+        SidecarStructureError: A compared column's declared type is not a
+            type name.
     """
     cols = _tracked_property_columns(sidecar, kind, tracked_properties)
     rows_sql = build_records_row_ordinal_sql(sidecar, fork_path, kind, {})
