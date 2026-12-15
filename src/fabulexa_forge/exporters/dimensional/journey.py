@@ -31,11 +31,8 @@ from fabulexa_forge._sql import render_predicate_condition
 from fabulexa_forge.derivations.journey import build_journey_sql
 from fabulexa_forge.errors import JourneyLifecycleUnknown
 from fabulexa_forge.exporters.query_spec import GrainChannelDoc
-from fabulexa_forge.exporters.selection_spine import (
-    DeclaredDomain,
-    check_predicate_value,
-    unknown_lifecycle_message,
-)
+from fabulexa_forge.exporters.selection_spine import unknown_lifecycle_message
+from fabulexa_forge.predicate_values import DeclaredDomain, check_predicate_value
 from fabulexa_forge.reader.documentation import EnumOption
 from fabulexa_forge.reader.records_columns import STATE_SQL_TYPE
 

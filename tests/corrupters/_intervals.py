@@ -13,6 +13,10 @@ one declaration set:
 - `worker`: the member type; every member a holder row names is a
   `records__worker` row created before its first join.
 
+`build_run_intervals` is the interval rule's emit: holders and waiters of
+members that each run a lifecycle, over a declaration set of its own (`ward`,
+`patient`, `engine__queue`) whose owners have records rows.
+
 Every interval is closed with `left_sim_time > joined_sim_time` or open
 (NULL), every timing value is at most `slice_at` = 100, and `join_index` is
 dense per owner in join order (contract § Join order).
@@ -20,12 +24,21 @@ dense per owner in join order (contract § Join order).
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from _support.emit_rows import member_columns, membership_row, structural_row
+from _support.emit_rows import (
+    history_row,
+    member_columns,
+    membership_row,
+    role_elements,
+    structural_row,
+)
 from _support.sidecar_builder import (
     EngineKindDecl,
+    LifecycleDecl,
     OriginDecl,
+    StateDecl,
     TypeDecl,
     prop_column,
     write_emit,
@@ -107,6 +120,12 @@ def _hold(
     )
 
 
+_BRANCHES: tuple[dict[str, object], ...] = (
+    {"fork_path": "trunk", "parent": None, "slice_at": SLICE_AT, "replication": ""},
+)
+"""The emits' sole trunk branch."""
+
+
 def _write_intervals(dest: Path, holds: Sequence[dict[str, object]]) -> None:
     """Write the crew/worker emit with `holds` as its holder intervals."""
     dest.mkdir(parents=True, exist_ok=True)
@@ -115,14 +134,7 @@ def _write_intervals(dest: Path, holds: Sequence[dict[str, object]]) -> None:
         types=(_CREW, _WORKER),
         engine_kinds=(_QUEUE,),
         rows={"records__worker": _worker_rows(), INTERVAL_TABLE: list(holds)},
-        branches=(
-            {
-                "fork_path": "trunk",
-                "parent": None,
-                "slice_at": SLICE_AT,
-                "replication": "",
-            },
-        ),
+        branches=_BRANCHES,
     )
 
 
@@ -204,4 +216,247 @@ def build_join_order_pair(dest: Path, row_1_joined: int) -> None:
             _hold("c001", "w001", "day", joined, left, 0),
             _hold("c001", "w001", "day", row_1_joined, None, 1),
         ],
+    )
+
+
+@dataclass(frozen=True)
+class RunCollection:
+    """One of `build_run_intervals`' two collections of the same intervals."""
+
+    table: str
+    claim: str
+    """The column naming the transition that took the hold or queued the wait."""
+    member_kind: str
+    member_id: str
+
+
+RUN_HOLDERS = RunCollection(
+    table="membership__ward__capacity__holders",
+    claim="elem__claim",
+    member_kind="member__patient__kind",
+    member_id="member__patient__id",
+)
+"""The wards' holders."""
+
+RUN_WAITERS = RunCollection(
+    table="membership__engine__queue__waiters",
+    claim="elem__on_acquired_rule",
+    member_kind="member__waiter__kind",
+    member_id="member__waiter__id",
+)
+"""The queues' waiters."""
+
+RUN_CLAIM = "care:waiting:admit"
+"""Every interval's claim: a transition of the patients' lifecycle."""
+
+_WARD = TypeDecl(
+    name="ward",
+    role="dimension",
+    origins=(OriginDecl("listed", "listed"),),
+    capacity="units",
+    queue={"discipline": "fifo", "on_full": "queue"},
+    element_columns={
+        "capacity__holders": (
+            {"name": RUN_HOLDERS.claim, "type": "VARCHAR"},
+            *member_columns("patient", ("patient",)),
+        )
+    },
+    temporal_overrides={"capacity__allocated": (False, "slice_only")},
+)
+
+_PATIENT = TypeDecl(
+    name="patient",
+    role="dimension",
+    origins=(OriginDecl("listed", "listed"),),
+    lifecycles=("care",),
+    element_columns={
+        "roles__bound": role_elements(),
+        "roles__output": role_elements(),
+    },
+    properties=(
+        prop_column(
+            "prop__acuity",
+            "BIGINT",
+            history_tracked=False,
+            temporal_class="constant",
+            min=1,
+            max=5,
+        ),
+    ),
+)
+
+_CARE = LifecycleDecl(
+    name="care",
+    initial_state="waiting",
+    states=(
+        StateDecl("waiting"),
+        StateDecl("discharged", terminal=True, deactivates_record=False),
+    ),
+)
+
+_WAIT_LINE = EngineKindDecl(
+    name="engine__queue",
+    role="dimension",
+    description="A wait line, with its waiters.",
+    columns=(),
+    element_columns={
+        "waiters": (
+            {"name": RUN_WAITERS.claim, "type": "VARCHAR"},
+            *member_columns("waiter", ("patient",)),
+        )
+    },
+)
+
+_PATIENT_SERIES: dict[
+    str, tuple[tuple[tuple[int, int], ...], tuple[tuple[int, str | None], ...]]
+] = {
+    "restart": (((0, 1), (50, 2)), ((0, "waiting"), (90, "discharged"))),
+    "over": (((0, 1),), ((0, "waiting"), (30, "discharged"))),
+    "never": (((0, 0), (70, 1)), ((0, None), (70, "waiting"))),
+    "ten": (
+        (*((number - 1, number) for number in range(1, 10)), (40, 10)),
+        ((0, "waiting"), (20, "discharged"), (40, "waiting"), (60, "discharged")),
+    ),
+    "dropped": (
+        ((0, 1), (40, 2)),
+        ((0, "waiting"), (20, "discharged"), (40, "waiting"), (80, "discharged")),
+    ),
+    "unread": (((0, 1),), ((0, "waiting"), (60, "discharged"))),
+    "ended": (((0, 1),), ((0, "waiting"),)),
+    "steady": (((0, 1),), ((0, "waiting"),)),
+}
+"""Each patient's `run__care` and `state__care` series, as (sim_time, value):
+`restart` ends run 1 and starts run 2 in one instant, so its state series is
+silent there; `ten` restarts each of its first eight runs so."""
+
+RUN_PATIENTS: tuple[str, ...] = tuple(_PATIENT_SERIES)
+"""Every patient, in `record_index` order."""
+
+_ENDED_AT = 55
+"""When the record of patient `ended` is deactivated, mid-run."""
+
+RUN_SPREAD: tuple[str, ...] = tuple(f"spread_{n:02d}" for n in range(24))
+"""Owners each holding `steady` over [35, 60), for a draw over many rows."""
+
+_RUN_INTERVALS: dict[str, tuple[tuple[str, int, int | None], ...]] = {
+    "restart_first": (("restart", 10, 40),),
+    "restart_second": (("restart", 55, 80),),
+    "over_held": (("over", 10, 30),),
+    "steady_after": (("steady", 35, 60),),
+    "steady_at": (("steady", 30, 60),),
+    "steady_long": (("steady", 20, 80),),
+    "steady_open": (("steady", 10, None),),
+    "ten_ninth": (("ten", 10, 15),),
+    "ten_tenth": (("ten", 45, 50),),
+    "dropped_second": (("dropped", 45, 70),),
+    "unread_held": (("unread", 10, 60),),
+    "ended_held": (("ended", 10, 50),),
+    "two_runs": (("restart", 10, 50), ("restart", 55, 80)),
+    "one_run": (("steady", 10, 20), ("steady", 30, 50)),
+    **{owner: (("steady", 35, 60),) for owner in RUN_SPREAD},
+}
+"""Each owner's intervals, as (patient, joined, left), in join order."""
+
+
+def _run_patient_row(index: int, patient: str) -> dict[str, object]:
+    """A patient's records row, its lifecycle columns read off its series."""
+    runs, states = _PATIENT_SERIES[patient]
+    entered = max(runs[-1][0], states[-1][0])
+    row = {
+        **structural_row(patient, index, 0, entered, "listed", None),
+        "prop__state__care": states[-1][1],
+        "prop__run__care": runs[-1][1],
+        "prop__entered__care": entered,
+        "prop__acuity": 3,
+    }
+    if patient == "ended":
+        row |= {
+            "active": False,
+            "deactivated_at": _ENDED_AT,
+            "last_mutation_sim_time": _ENDED_AT,
+        }
+    return row
+
+
+def _run_rows(collection: RunCollection) -> list[dict[str, object]]:
+    """Every interval of `_RUN_INTERVALS` as a row of `collection`."""
+    return [
+        membership_row(
+            owner,
+            joined,
+            left,
+            join_index,
+            {
+                collection.claim: RUN_CLAIM,
+                collection.member_kind: "patient",
+                collection.member_id: patient,
+            },
+        )
+        for owner, intervals in _RUN_INTERVALS.items()
+        for join_index, (patient, joined, left) in enumerate(intervals)
+    ]
+
+
+def _run_history() -> list[dict[str, object]]:
+    """The patients' lifecycle series and the wards' capacity genesis rows."""
+    rows = []
+    for patient, (runs, states) in _PATIENT_SERIES.items():
+        rows += [
+            history_row("patient", patient, "run__care", at, str(number))
+            for at, number in runs
+        ]
+        rows += [
+            history_row("patient", patient, "state__care", at, state)
+            for at, state in states
+        ]
+    for owner in _RUN_INTERVALS:
+        rows.append(history_row("ward", owner, "capacity__units", 0, "1"))
+        rows.append(history_row("ward", owner, "capacity__queue", 0, owner))
+    return rows
+
+
+def build_run_intervals(dest: Path) -> None:
+    """Build the interval rule's emit: patients running the lifecycle `care`,
+    held by wards and waiting in queues.
+
+    Every interval of `_RUN_INTERVALS` is written twice, once in each
+    `RunCollection`, under a ward and a queue of the owner's name. As written,
+    each ends no later than its patient's record and the run that took it, so
+    the emit passes `validate` and breaks no contract rule; one act on an
+    interval, a patient or a series makes a case of the rule.
+
+    Args:
+        dest: The emit directory; created when absent.
+    """
+    dest.mkdir(parents=True, exist_ok=True)
+    write_emit(
+        dest,
+        types=(_PATIENT, _WARD),
+        lifecycles=(_CARE,),
+        engine_kinds=(_WAIT_LINE,),
+        rows={
+            "records__patient": [
+                _run_patient_row(index, patient)
+                for index, patient in enumerate(RUN_PATIENTS)
+            ],
+            "records__ward": [
+                {
+                    **structural_row(owner, index, 0, 0, "listed", None),
+                    "prop__capacity__units": 1,
+                    "prop__capacity__allocated": 0,
+                    "prop__capacity__retiring": False,
+                    "prop__capacity__queue": owner,
+                    "ref_index__capacity__queue": index,
+                }
+                for index, owner in enumerate(_RUN_INTERVALS)
+            ],
+            "records__engine__queue": [
+                structural_row(owner, index, 0, 0, "engine", None)
+                for index, owner in enumerate(_RUN_INTERVALS)
+            ],
+            RUN_HOLDERS.table: _run_rows(RUN_HOLDERS),
+            RUN_WAITERS.table: _run_rows(RUN_WAITERS),
+            "history": _run_history(),
+        },
+        branches=_BRANCHES,
     )

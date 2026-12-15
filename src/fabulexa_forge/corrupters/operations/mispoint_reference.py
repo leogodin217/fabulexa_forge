@@ -30,6 +30,7 @@ from fabulexa_forge.corrupters._shapes import (
     row_category_for_table,
     with_ordinal_column,
 )
+from fabulexa_forge.corrupters.eligibility import is_reference_column
 from fabulexa_forge.corrupters.impact.drafts import AppliedOperation, DefectDraft
 from fabulexa_forge.corrupters.mirrors import (
     latest_rows_by_record,
@@ -57,7 +58,6 @@ from fabulexa_forge.corrupters.selection import (
     match_column_entries,
     resolve_target_tables,
 )
-from fabulexa_forge.corrupters.validate import is_reference_column
 from fabulexa_forge.derivations.guard import branch_slice_at
 from fabulexa_forge.errors import CorruptError
 
@@ -636,7 +636,7 @@ class MispointReferenceCorrupter:
         assert entries is not None
         table_names = resolve_target_tables(operation.target, sidecar)
         populations = resolve_pooled_populations(
-            state, table_names, fork_path, operation.target.where
+            state, table_names, fork_path, operation.target.where, sidecar
         )
         pool = PooledCells(
             tuple(populations),

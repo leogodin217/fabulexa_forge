@@ -371,7 +371,7 @@ def _write_anchor(
     tracked_anchor = None
     if is_tracked_reference(table, column):
         populations = resolve_pooled_populations(
-            state, ["records__patient"], _FORK_PATH, None
+            state, ["records__patient"], _FORK_PATH, None, _sidecar()
         )
         pool = PooledCells(tuple(populations), ((column.name,),))
         anchors = tracked_reference_anchors(state, pool, _FORK_PATH, _SLICE_AT)
@@ -1142,6 +1142,7 @@ def test_constrained_membership_mispoint_declares_point_in_time_class_and_none()
         tables={
             _MEMBERSHIP: membership,
             "records__doctor": _doctors_with_created([("d1", 0), ("d2", 10)]),
+            "history": working_table(_history_spec(), []),
         }
     )
     op = MispointReference(

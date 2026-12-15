@@ -25,6 +25,7 @@ from fabulexa_forge.corrupters._shapes import (
     require_history_columns,
     with_ordinal_column,
 )
+from fabulexa_forge.corrupters.eligibility import is_records_reference
 from fabulexa_forge.corrupters.manifest import (
     ROW_REF_KEYS,
     CellLocator,
@@ -40,7 +41,7 @@ from fabulexa_forge.corrupters.selection import (
     draw_weighted_sample,
 )
 from fabulexa_forge.corrupters.state import WorkingTable
-from fabulexa_forge.corrupters.validate import is_records_reference
+from fabulexa_forge.predicate_values import single_tracked_property
 from fabulexa_forge.reader.carriage import carry_query
 from fabulexa_forge.reader.conformance import to_csv_text
 from fabulexa_forge.reader.records_columns import ref_index_sibling
@@ -49,11 +50,16 @@ if TYPE_CHECKING:
     import random
     from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 
-    from fabulexa_forge.config.models import Amount, Distribution, Placement
+    from fabulexa_forge.config.models import (
+        Amount,
+        Distribution,
+        Placement,
+        PredicateValue,
+    )
     from fabulexa_forge.corrupters._shapes import SeriesKey
     from fabulexa_forge.corrupters.manifest import RowCategory
     from fabulexa_forge.corrupters.state import CorruptState
-    from fabulexa_forge.reader.sidecar import ColumnSpec, TableSpec
+    from fabulexa_forge.reader.sidecar import ColumnSpec, Sidecar, TableSpec
 
     _PooledUnit = tuple[int, int, *tuple[object, ...]]
     """A pooled unit's shape: `(table_index, row_pos)`, optionally followed by
@@ -102,31 +108,36 @@ def resolve_population_with_indices(
     state: "CorruptState",
     working_table: "WorkingTable",
     fork_path: str,
-    where: "Mapping[str, str] | None",
+    where: "Mapping[str, PredicateValue] | None",
+    history_value_type: str | None,
 ) -> tuple[pa.Table, pa.Int64Array]:
     """Resolve the current, filtered population in canonical content order,
     paired with each row's physical index into `working_table.data`.
 
     Registers the working table's *current* Arrow (tagged with a synthetic
     row-id column) on the run's working connection and evaluates the
-    fork_path + `where` predicate and the canonical ORDER BY there, exactly as
-    `selection.resolve_population` does — but also returns the physical row
-    index of each population row, so a handler can mutate the exact working
-    row it selected rather than a byte-identical tie.
+    fork_path + `where` predicate and the canonical ORDER BY there — so
+    selection composes with mutations already applied to `working_table`
+    (never re-reads the immutable source), and the row order is a pure function
+    of content. The physical row index of each population row lets a handler
+    mutate the exact working row it selected rather than a byte-identical tie.
 
     Args:
         state: The run's working set, whose connection runs the statement.
         working_table: The table to select over, as currently mutated.
         fork_path: The sole branch's fork_path from the single-branch guard.
-        where: The equality row filter, or None for all rows on fork_path.
+        where: The row filter, or None for all rows on fork_path.
+        history_value_type: As `build_predicate_clause` takes it.
 
     Returns:
-        The filtered, canonically-ordered population content (matching
-        `resolve_population`'s columns exactly), and the parallel Arrow array
+        The filtered, canonically-ordered population content (the working
+        table's own columns), and the parallel Arrow array
         of each row's 0-based physical index into `working_table.data`.
     """
     tagged = with_ordinal_column(working_table.data, _ROW_ID_COLUMN)
-    predicate_clause = build_predicate_clause(working_table, fork_path, where)
+    predicate_clause = build_predicate_clause(
+        working_table, fork_path, where, history_value_type
+    )
     order_clause = build_canonical_order_clause(working_table)
     with state.register_relation(tagged) as relation:
         sql = f"SELECT * FROM {relation} {predicate_clause} {order_clause}"
@@ -166,7 +177,8 @@ def resolve_pooled_populations(
     state: "CorruptState",
     table_names: "Sequence[str]",
     fork_path: str,
-    where: "Mapping[str, str] | None",
+    where: "Mapping[str, PredicateValue] | None",
+    sidecar: "Sidecar",
 ) -> list[TablePopulation]:
     """Resolve one filtered, canonically-ordered population per resolved table.
 
@@ -176,15 +188,18 @@ def resolve_pooled_populations(
             (lexicographic) order.
         fork_path: The sole branch's fork_path from the single-branch guard.
         where: The operation's target.where, or None for all rows.
+        sidecar: The source's sidecar, which types a `history` value
+            (`single_tracked_property`).
 
     A table missing one of `where`'s keys contributes zero units (§ The pooled
     population and unit enumeration): it is never queried (a `where` key
-    absent from a table's schema would fail the equality predicate, not
+    absent from a table's schema would fail the statement, not
     silently pass), so its population is the empty table of its own schema.
 
     Returns:
         One `TablePopulation` per `table_names` entry, in the same order.
     """
+    tracked = None if where is None else single_tracked_property(where, sidecar)
     populations: list[TablePopulation] = []
     for name in table_names:
         working_table = state.tables[name]
@@ -194,7 +209,11 @@ def resolve_pooled_populations(
             physical_indices = pa.array([], type=pa.int64())
         else:
             content, physical_indices = resolve_population_with_indices(
-                state, working_table, fork_path, where
+                state,
+                working_table,
+                fork_path,
+                where,
+                tracked.sql_type if name == "history" and tracked is not None else None,
             )
         populations.append(
             TablePopulation(name, working_table, content, physical_indices)

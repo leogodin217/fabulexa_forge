@@ -362,12 +362,7 @@ class TestErrors:
     """Error conditions."""
 
     def test_missing_records_table_raises_table_not_found(self, tmp_path: Path) -> None:
-        """TableNotFoundError when records__<kind> is absent from the sidecar.
-
-        Deliberately non-conformant: with no table holding a trunk row, the
-        declared `trunk` branch is absent from the data, breaking C8. The
-        missing records table is the test's subject.
-        """
+        """TableNotFoundError when records__<kind> is absent from the sidecar."""
         write_emit(
             tmp_path,
             types=[],  # records__item intentionally absent

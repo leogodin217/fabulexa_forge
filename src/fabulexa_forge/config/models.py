@@ -3151,12 +3151,13 @@ class Target(StrictBaseModel):
     """Sidecar table category; selects every table of that category."""
     record_kind: str | None = None
     """Record kind; selects every records/membership table of that kind."""
-    where: dict[str, str] | None = None
-    """Equality row filter; exact column names, each present in >= 1
-    resolved table; literals typed per each resolved table's current column
-    type (an unrepresentable literal fails in the shared DuckDB cast at
-    apply time). A table lacking a key contributes zero rows. None selects
-    every row on the sole fork_path."""
+    where: dict[str, PredicateValue] | None = None
+    """Row filter, as every export mode's `where`: column -> a value, a list
+    that may name null, or {not_in: ...}; entries AND-join. Keys are exact
+    column names, each present in >= 1 resolved table; a table lacking a key
+    contributes zero rows. Every element is checked at load against the
+    column's type and declared domain. None selects every row on the sole
+    fork_path."""
     columns: list[str] | None = None
     """The columns the operation touches — exact names or fnmatch patterns
     over the operation's eligible columns. Required for cell/reference

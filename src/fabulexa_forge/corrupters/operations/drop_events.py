@@ -51,7 +51,7 @@ class DropEventsCorrupter:
         assert isinstance(operation, DropEvents)
         table_names = resolve_target_tables(operation.target, sidecar)
         populations = resolve_pooled_populations(
-            state, table_names, fork_path, operation.target.where
+            state, table_names, fork_path, operation.target.where, sidecar
         )
         pool = PooledRows(tuple(populations), tuple(True for _ in populations))
         drawn = draw_pooled_rows(

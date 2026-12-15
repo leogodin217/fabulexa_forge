@@ -127,7 +127,7 @@ out/
   (§ The marked bundle). A corrupt run never clobbers an existing emit: it refuses if
   `out_dir` already holds a `run.duckdb` or `base.json`. The manifest is always written;
   there is no flag to suppress it.
-- **Reader-first; one faithful read.** The engine's sole read is `Emit.query_arrow`,
+- **Reader-first; one faithful read.** The engine's sole read is `Emit.query_typed`,
   materializing every source table once, verbatim, into `CorruptState`. Every later read
   is over that working set, never the source — the reader's relation builders emit SQL
   over the immutable `run.duckdb` and are blind to in-flight mutations, so they are
@@ -703,7 +703,7 @@ and `mutate_cells` ever reach `history` — near-duplicate `jitter` is confined 
 ### The working set, the working connection, and scale
 
 The working set is one Arrow table per sidecar table, materialized once through
-`Emit.query_arrow`. All DuckDB work of a run goes through one **working connection**: an
+`Emit.query_typed`. All DuckDB work of a run goes through one **working connection**: an
 in-memory DuckDB instance the `CorruptState` opens on construction through the reader's
 `connect_configured(":memory:")`, under the emit connection's thread cap, memory limit and
 spill directory, spilling into its own subdirectory. Working tables register on it under
@@ -739,14 +739,14 @@ nhs), at the default thread cap and the 3 GiB memory-limit default, THP `madvise
 
 | Run | Wall | Peak RSS |
 |---|---|---|
-| security-logs, 21 operations covering all twelve kinds at about 1 % (53,118 defects) | 51.9 s | 2.814 GiB |
+| security-logs, 21 operations covering all twelve kinds at about 1 % (53,025 defects) | 43.4 s | 3.29 GiB |
 | security-logs, `drop_events` at `rate: 0.01` on `history` | 8.45 s | 2.24 GiB |
 | security-logs, engine-written columns renamed and dropped, an author column dropped | 7.6 s | 2.054 GiB |
 | nhs, an earlier operation set at about 1 % (2,013 defects), not the shipped `corrupt.yaml` | 8.2 s | 1.80 GiB |
-| nhs, the shipped [`docs/examples/nhs/corrupt.yaml`](../examples/nhs/corrupt.yaml) (1,349 defects, emit `4a284c048`) | 7.1 s | 1.621 GiB |
+| nhs, the shipped [`docs/examples/nhs/corrupt.yaml`](../examples/nhs/corrupt.yaml) (2,499 defects, emit `4a284c048`) | 8.9 s | 1.78 GiB |
 
 Every run of that check (corrupt, `validate`, `init`, export, stream over the corrupted
-outputs) peaks under 4 GiB, the highest at 2.933 GiB. The synthetic guard is a ratio test:
+outputs) peaks under 4 GiB, the highest at 3.33 GiB. The synthetic guard is a ratio test:
 on a 50,000-row `history`, `drop_events` at `count: 1000` takes less than four times the
 wall time of `count: 10` ([`tests/corrupters/test_scale.py`](../../tests/corrupters/test_scale.py)).
 
@@ -1983,8 +1983,9 @@ serializer omits every `None` member (`exclude_none`); `orphan_key` and its
    the output is contained in the union of declared check codes, for every conformant
    source. The self-check enforces it on every run: `corrupt` writes no `defects.json` and
    exits 1 otherwise (§ The self-check and the agreement harness).
-6. `Emit.query_arrow` is a faithful, verbatim passthrough — the corrupter's one faithful
-   read, and the guarantee every later working-set selection rests on.
+6. `Emit.query_typed` is a faithful, verbatim read — a column of a type Arrow cannot return
+   holds its DuckDB text, its field naming the type — the corrupter's one faithful read,
+   and the guarantee every later working-set selection rests on.
 7. Arrow write-back preserves each untouched column's source DuckDB type — the load-bearing
    step behind C4 and break locality's "same values" for typed columns.
 8. A conformant emit has exactly one branch — the single-branch guard's precondition.
@@ -2662,7 +2663,7 @@ What the corrupter family deliberately does not own:
 |---|---|
 | [`../../CLAUDE.md`](../../CLAUDE.md) | Principles (#1 domain-agnostic, #3 the corrupter exception, #7 no invented defaults, #8 no scaffolding, #9 the base contract is not ours to extend), the boundary, vocabulary |
 | [`../../contract/base-format.md`](../../contract/base-format.md) | The base format the writer regenerates and the operations break; base row identity columns and the duplicate-tick / multiplicity legality the locator scheme accounts for |
-| [`reader.md`](reader.md) | `Emit.query_arrow` (the one faithful materialization), the typed `Sidecar` the selector reads metadata from, the `to_csv_text` codec `RowRef` renders through, and the row-order / binary-determinism caveat |
+| [`reader.md`](reader.md) | `Emit.query_typed` (the one faithful materialization), the typed `Sidecar` the selector reads metadata from, the `to_csv_text` codec `RowRef` renders through, and the row-order / binary-determinism caveat |
 | [`conformance.md`](conformance.md) | The C1–C13, C15–C20 checks the oracles mirror and the self-check runs, C18's run cast, and the conformance-is-narrower-than-QA boundary the `contract-only` and `none` sentinels build on |
 | [`notices.md`](notices.md) | The `column-absent-from-corrupted-bundle`, `elected-key-duplicate` and `window-key-duplicate` notices a mode emits on a marked bundle, and `reference-unrenderable` |
 | [`dimensional.md`](dimensional.md), [`source.md`](source.md), [`streaming.md`](streaming.md), [`base.md`](base.md), [`incremental.md`](incremental.md) | Each mode's sites, results and strict sites over a marked bundle |
@@ -2670,7 +2671,7 @@ What the corrupter family deliberately does not own:
 | [`defect-visibility.md`](defect-visibility.md) | Where each declared defect is visible in each export mode — the grader's table — and the real-emit check of it |
 | [`key-election.md`](key-election.md) | How every mode renders a reference to an orphaned id: the cell, then the translated order ending in the recorded orphan key |
 | [`../migrations/corrupted-bundle-exports.md`](../migrations/corrupted-bundle-exports.md) | What a consumer of `defects.json` version 3 and of corrupted-bundle exports reads |
-| [`../recipes/README.md`](../recipes/README.md) § Corrupters | The 27 corrupt recipes on the bed world, each with its lesson |
+| [`../recipes/README.md`](../recipes/README.md) § Corrupters | The 28 corrupt recipes on the bed world, each with its lesson |
 | [`config-docstrings.md`](config-docstrings.md) | The three-channel docstring convention the corrupter config models adopt |
 | [`../CAPABILITIES.md`](../CAPABILITIES.md) | Stage 4 corrupter inventory and status |
 | [`README.md`](README.md) | Design index, package layout, staged roadmap |

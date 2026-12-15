@@ -582,7 +582,7 @@ def test_mispoint_reference_where_extends_unchanged(sc: Sidecar) -> None:
     """WhereColumnsExist extends unchanged over mispoint_reference."""
     config = _config(
         _mispoint_reference_target(
-            {"table": "records__patient", "where": {"prop__patient_type": "x"}},
+            {"table": "records__patient", "where": {"prop__patient_type": "adult"}},
             ["prop__doctor_id"],
         )
     )

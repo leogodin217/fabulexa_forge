@@ -655,8 +655,8 @@ def test_mutate_cells_then_duplicate_rows_copies_carry_mutated_values(
 
 
 def test_mutate_cells_zero_unit_population_is_a_no_op(tmp_path: Path) -> None:
-    """An empty cell population (a `where` filter matching no rows) is a
-    no-op: units selected and affected are both 0, and no error is raised."""
+    """An empty cell population (a `where` over declared values no row holds)
+    is a no-op: units selected and affected are both 0, and no error is raised."""
     emit_dir = _history_series_emit(tmp_path)
     out_dir = tmp_path / "out"
     config = CorruptConfig(
@@ -666,7 +666,7 @@ def test_mutate_cells_zero_unit_population_is_a_no_op(tmp_path: Path) -> None:
                 kind="mutate_cells",
                 target=Target(
                     table="history",
-                    where={"property": "does_not_exist"},
+                    where={"property": "status", "value": "discharged"},
                     columns=["value"],
                 ),
                 amount=Amount(count=1),
@@ -916,7 +916,7 @@ def test_mispoint_reference_then_mispoint_reference_excludes_prior_donor(
 
 
 # ---------------------------------------------------------------------------
-# delete_rows: the total-erasure guard, no-op partial erasure, tombstone isolation
+# delete_rows: total erasure, no-op partial erasure, tombstone isolation
 # ---------------------------------------------------------------------------
 
 
@@ -951,16 +951,26 @@ def _total_erasure_config(seed: int = 1) -> CorruptConfig:
     )
 
 
-def test_total_erasure_guard_raises_and_writes_nothing(tmp_path: Path) -> None:
+def test_total_erasure_writes_an_empty_bundle(tmp_path: Path) -> None:
+    """Erasing every row is an ordinary run: every table is written with no
+    row, C8 holds, and the report counts one defect per source row."""
     emit_dir = _history_series_emit(tmp_path)
     out_dir = tmp_path / "out"
     config = _total_erasure_config()
 
     with open_emit(emit_dir) as emit:
-        with pytest.raises(CorruptValidationError, match="erased every row"):
-            corrupt_emit(emit, config, out_dir)
+        source_rows = {spec.name: spec.rows for spec in emit.sidecar.tables()}
+        report = corrupt_emit(emit, config, out_dir)
 
-    assert not out_dir.exists() or not any(out_dir.iterdir())
+    assert (out_dir / "defects.json").exists()
+    with open_emit(out_dir) as corrupted:
+        rows = {spec.name: spec.rows for spec in corrupted.sidecar.tables()}
+        c8 = conformance.run_check(corrupted, "C8")
+    assert rows == dict.fromkeys(source_rows, 0)
+    assert c8.passed, c8.messages
+    assert sum(len(outcome.defects) for outcome in report.outcomes) == sum(
+        source_rows.values()
+    )
 
 
 def test_emptying_one_table_is_a_noop_for_a_later_operation(tmp_path: Path) -> None:

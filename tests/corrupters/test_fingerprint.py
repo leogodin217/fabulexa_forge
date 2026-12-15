@@ -50,6 +50,14 @@ def test_fingerprint_is_64_char_lowercase_hex() -> None:
     assert _HEX64_RE.match(fp)
 
 
+def test_fingerprint_of_a_single_value_where_is_pinned() -> None:
+    """A config whose `where` holds single values alone has this fingerprint;
+    one that moves changes every such config's recorded one."""
+    assert fingerprint_config(_config_from_yaml(_BASE_YAML)) == (
+        "385447ba5887c3023ccc4212ea48454dea3bb966d4347e02fae0594a4077700c"
+    )
+
+
 def test_fingerprint_stable_across_yaml_reformat() -> None:
     """Reformatting the YAML (whitespace, quoting, `where` key order) leaves
     the fingerprint unchanged."""

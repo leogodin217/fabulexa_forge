@@ -742,7 +742,7 @@ def test_written_cell_act_holds_the_temporal_value_it_replaced(
     state = CorruptState(tables={GADGET: WorkingTable(spec=spec, data=data)})
     try:
         (population,) = resolve_pooled_populations(
-            state, [GADGET], "trunk", {"record_id": "g2"}
+            state, [GADGET], "trunk", {"record_id": "g2"}, emit.sidecar
         )
     finally:
         state.close()

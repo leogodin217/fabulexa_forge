@@ -1410,16 +1410,16 @@ def _c8_branch_start_messages(branches: list["BranchEntry"]) -> list[str]:
 
 
 def _check_c8(emit: "Emit") -> CheckResult:
-    """C8: Exactly one branch; each branch's start is consistent; distinct
-    fork_path across all tables equals that branch.
+    """C8: exactly one branch; each branch's start is consistent; every
+    fork_path in the data is a sidecar branch's.
 
     Clauses, each reported on its own message:
       - `branches` has exactly one entry;
       - for every entry: `forked_at` is None exactly when `parent` is None;
       - for every entry: `forked_at` is None or `forked_at <= slice_at`
         (equality conforms: an emit sliced at its fork instant);
-      - every fork_path in the data is a sidecar branch's, and every sidecar
-        branch's fork_path is in the data.
+      - every fork_path in the data is a sidecar branch's (a branch with no
+        row in any table conforms).
     The two forked_at clauses read only the sidecar and run whatever the
     cardinality.
 
@@ -1456,17 +1456,9 @@ def _check_c8(emit: "Emit") -> CheckResult:
             data_fork_paths.add(str(row[0]))
 
     sidecar_fork_paths = {b.fork_path for b in branches}
-
-    extra_in_data = sorted(data_fork_paths - sidecar_fork_paths)
-    missing_in_data = sorted(sidecar_fork_paths - data_fork_paths)
-
-    for fp in extra_in_data:
+    for fp in sorted(data_fork_paths - sidecar_fork_paths):
         messages.append(
             f"C8: fork_path {fp!r} found in data but not in sidecar branches"
-        )
-    for fp in missing_in_data:
-        messages.append(
-            f"C8: fork_path {fp!r} declared in sidecar branches but absent from data"
         )
 
     return CheckResult(

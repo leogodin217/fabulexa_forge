@@ -16,38 +16,42 @@ from typing import TYPE_CHECKING, Any
 from _support.capacity_origin_worlds import write_gated_world, write_rate_per_world
 
 from fabulexa_forge.config.models import Amount, MispointReference, Target
-from fabulexa_forge.corrupters.impact.contract_rules import contract_rule_drafts
+from fabulexa_forge.corrupters.impact.contract_rules import contract_rules_broken
+from fabulexa_forge.corrupters.impact.drafts import ContractRule
 from fabulexa_forge.reader.emit import open_emit
 
 from ._claims import corrupt_and_validate, null_every
 from .impact._working import Working, draft
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
     from pathlib import Path
 
 _SERVER = "records__server"
 
 
-def _contract_rule_part(emit_dir: Path, column: str) -> frozenset[int]:
-    """`contract_rule_drafts` for one draft nulling s01's `column`, the
-    draft a candidate."""
+def _rules_broken_by_null(
+    emit_dir: Path, column: str
+) -> Mapping[int, tuple[ContractRule, ...]]:
+    """`contract_rules_broken` for one draft nulling s01's `column`."""
     with open_emit(emit_dir) as emit:
         working = Working(emit)
         try:
             act = working.write(_SERVER, {"record_id": "s01"}, column, None)
-            return contract_rule_drafts(working.scope(draft(act)), frozenset({0}))
+            return contract_rules_broken(working.scope(draft(act)))
         finally:
             working.close()
 
 
 def _declaration(defect: dict[str, Any]) -> dict[str, Any]:
     """A defect's declaration apart from the column it names: its class,
-    rule, impact and row (the defect id hashes the column, so it goes too)."""
+    rule, impact, contract rules and row (the defect id hashes the column, so it goes too)."""
     location = {k: v for k, v in defect["location"].items() if k != "column"}
     return {
         "class": defect["class"],
         "rule": defect["rule"],
         "impact": defect["impact"],
+        "contract_rules": defect.get("contract_rules"),
         "location": location,
     }
 
@@ -63,13 +67,13 @@ def _null_declarations(tmp_path: Path, column: str) -> list[dict[str, Any]]:
 def test_null_open_breaks_the_contract_rule_null_retiring_breaks(
     tmp_path: Path,
 ) -> None:
-    """Nulling s01's open cell is returned by the contract-rule oracle
-    exactly as nulling its retiring cell is."""
+    """Nulling s01's open cell breaks the never-NULL engine column rule, and
+    no other, exactly as nulling its retiring cell does."""
     write_gated_world(tmp_path)
 
-    assert _contract_rule_part(tmp_path, "prop__capacity__open") == _contract_rule_part(
-        tmp_path, "prop__capacity__retiring"
-    )
+    broken = {0: (ContractRule.ENGINE_COLUMN_HOLDS_TYPE,)}
+    assert _rules_broken_by_null(tmp_path, "prop__capacity__open") == broken
+    assert _rules_broken_by_null(tmp_path, "prop__capacity__retiring") == broken
 
 
 def test_null_open_declares_as_null_allocated(tmp_path: Path) -> None:

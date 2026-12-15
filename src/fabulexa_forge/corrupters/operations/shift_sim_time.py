@@ -102,7 +102,7 @@ def _filter_predecessor_population(
         The rows of `population` with a strict predecessor tick, in its order.
     """
     series = '"kind", "record_id", "property"'
-    predicate = build_predicate_clause(history_table, fork_path, None)
+    predicate = build_predicate_clause(history_table, fork_path, None, None)
     tagged = with_ordinal_column(population.content, _POSITION_COLUMN)
     with (
         state.register_relation(tagged) as rows,
@@ -289,7 +289,7 @@ class ShiftSimTimeCorrupter:
         assert isinstance(operation, ShiftSimTime)
         table_names = resolve_target_tables(operation.target, sidecar)
         populations = resolve_pooled_populations(
-            state, table_names, fork_path, operation.target.where
+            state, table_names, fork_path, operation.target.where, sidecar
         )
         history_population = populations[0]
         history_table = history_population.working_table

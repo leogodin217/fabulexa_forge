@@ -70,18 +70,18 @@ def records_render_order_by_sql(
     return f" ORDER BY {', '.join([created_sim_time, record_id, *columns])}"
 
 
-# Integer families recognized by DuckDB
+# Integer families recognized by DuckDB, each with its width in bits
 _INTEGER_TYPES = {
-    "TINYINT",
-    "SMALLINT",
-    "INTEGER",
-    "BIGINT",
-    "HUGEINT",
-    "UTINYINT",
-    "USMALLINT",
-    "UINTEGER",
-    "UBIGINT",
-    "UHUGEINT",
+    "TINYINT": 8,
+    "SMALLINT": 16,
+    "INTEGER": 32,
+    "BIGINT": 64,
+    "HUGEINT": 128,
+    "UTINYINT": 8,
+    "USMALLINT": 16,
+    "UINTEGER": 32,
+    "UBIGINT": 64,
+    "UHUGEINT": 128,
 }
 
 # The signed integer families: the ones that can hold a negative value
@@ -353,8 +353,9 @@ def render_expression_predicate(expr: str, value: PredicateValue, sql_type: str)
     return f"({in_list} OR {is_null})"
 
 
-# DuckDB's VARCHAR->BOOLEAN literal grammar (case-insensitive), mirrored here so
-# `cast_predicate_element` needs no connection to decide a BOOLEAN's castability.
+# DuckDB's VARCHAR->BOOLEAN literal grammar (case-insensitive, no space around),
+# mirrored here so `cast_predicate_element` needs no connection to decide a
+# BOOLEAN's castability.
 _BOOLEAN_TRUE_LITERALS = frozenset({"true", "t", "yes", "y", "1"})
 _BOOLEAN_FALSE_LITERALS = frozenset({"false", "f", "no", "n", "0"})
 
@@ -363,6 +364,11 @@ _BOOLEAN_FALSE_LITERALS = frozenset({"false", "f", "no", "n", "0"})
 _DECIMAL_TYPE_RE = re.compile(
     r"(?:DECIMAL|NUMERIC)(?:\(\s*\d+\s*(?:,\s*\d+\s*)?\))?", re.ASCII
 )
+
+
+# A character Python's number parsers read and DuckDB's refuse: a digit or a
+# space outside ASCII, or one of the four ASCII separators Python strips.
+_PYTHON_ONLY_NUMBER_RE = re.compile(r"[^\x00-\x1b\x20-\x7f]")
 
 
 def is_numeric_type(sql_type: str) -> bool:
@@ -392,9 +398,15 @@ def cast_predicate_element(element: str, sql_type: str, zone: str) -> object:
 
     Returned values are hashable, and `==` / `hash` realize typed-value
     identity under `sql_type` — two spellings of one value ('5' / '05'
-    under BIGINT, '2024-1-5' / '2024-01-05' under DATE) are one value.
-    VARCHAR, the integer, float and DECIMAL families and BOOLEAN are evaluated
-    in Python; any other type by DuckDB (`_duckdb_cast_text`). Reads no rows.
+    under BIGINT, '2024-1-5' / '2024-01-05' under DATE) are one value; only
+    two DECIMAL elements that differ past the scale stay two.
+    VARCHAR, the integer and float families and BOOLEAN are evaluated in
+    Python, an integer held to its type's bounds. DuckDB decides whether a
+    DECIMAL holds an element, after rounding it to the scale; the value
+    returned is the element as written, not rounded. Any other type is
+    evaluated by DuckDB (`_duckdb_cast_text`). An integer is written as one:
+    a fraction or an exponent is refused, though DuckDB would round it. Reads
+    no rows.
 
     Args:
         element: The raw config string element.
@@ -403,8 +415,8 @@ def cast_predicate_element(element: str, sql_type: str, zone: str) -> object:
             offset in.
 
     Returns:
-        The typed value; the cast result's DuckDB text for a type DuckDB
-        evaluates.
+        The typed value, a DECIMAL's unrounded; the cast result's DuckDB text
+        for a type DuckDB evaluates.
 
     Raises:
         ValueError: `sql_type` cannot hold `element` (the caller wraps this
@@ -412,24 +424,36 @@ def cast_predicate_element(element: str, sql_type: str, zone: str) -> object:
         SidecarStructureError: `sql_type` is not a type name.
     """
     if is_varchar_type(sql_type):
+        if "\x00" in element:
+            # DuckDB reads no SQL text past a NUL, so no literal holds one.
+            raise ValueError(f"{element!r} does not cast to {sql_type}")
         return element
 
     upper = sql_type.upper()
 
     if upper in _INTEGER_TYPES:
         try:
-            return int(element)
+            number = int(element)
         except ValueError as exc:
             raise ValueError(f"{element!r} does not cast to {sql_type}") from exc
+        minimum, maximum = _integer_bounds(upper)
+        if (
+            not minimum <= number <= maximum
+            or _PYTHON_ONLY_NUMBER_RE.search(element) is not None
+        ):
+            raise ValueError(f"{element!r} does not cast to {sql_type}")
+        return number
 
     if upper in _FLOAT_TYPES:
+        if _PYTHON_ONLY_NUMBER_RE.search(element) is not None:
+            raise ValueError(f"{element!r} does not cast to {sql_type}")
         try:
             return float(element)
         except ValueError as exc:
             raise ValueError(f"{element!r} does not cast to {sql_type}") from exc
 
     if upper == "BOOLEAN":
-        lowered = element.strip().lower()
+        lowered = element.lower()
         if lowered in _BOOLEAN_TRUE_LITERALS:
             return True
         if lowered in _BOOLEAN_FALSE_LITERALS:
@@ -437,12 +461,28 @@ def cast_predicate_element(element: str, sql_type: str, zone: str) -> object:
         raise ValueError(f"{element!r} does not cast to {sql_type}")
 
     if _DECIMAL_TYPE_RE.fullmatch(upper) is not None:
+        _duckdb_cast_text(element, sql_type, zone)
         try:
             return Decimal(element)
         except InvalidOperation as exc:
             raise ValueError(f"{element!r} does not cast to {sql_type}") from exc
 
     return _duckdb_cast_text(element, sql_type, zone)
+
+
+def _integer_bounds(integer_type: str) -> tuple[int, int]:
+    """The least and the greatest value of an integer family.
+
+    Args:
+        integer_type: A member of `_INTEGER_TYPES`, upper case.
+
+    Returns:
+        (minimum, maximum), both held by the type.
+    """
+    bits = _INTEGER_TYPES[integer_type]
+    if integer_type in _SIGNED_INTEGER_TYPES:
+        return -(2 ** (bits - 1)), 2 ** (bits - 1) - 1
+    return 0, 2**bits - 1
 
 
 def _duckdb_cast_text(element: str, sql_type: str, zone: str) -> str:

@@ -2,9 +2,10 @@
 
 The five-way table-selector resolution (`resolve_target_tables`), the
 `target.columns` exact-or-pattern matcher (`match_column_entries`), canonical
-content order, `target.where` evaluation (typed equality via DuckDB over the
-registered *working* Arrow, reusing `render_typed_literal`'s coercion oracle),
-and the seeded, without-replacement unit sampler `draw_sample`. See
+content order, `target.where` evaluation (the predicate grammar of every export
+mode's `where`, rendered by the same function and run by DuckDB over the
+registered *working* Arrow), and the seeded, without-replacement unit sampler
+`draw_sample`. See
 `docs/architecture/corrupters.md` § Table-selector resolution, § Column entries: exact
 names and patterns, and § Selection is faithful; sampling is deterministic.
 """
@@ -16,10 +17,14 @@ import heapq
 import math
 from typing import TYPE_CHECKING, cast
 
-from fabulexa_forge._sql import render_typed_literal
+from fabulexa_forge._sql import (
+    render_expression_predicate,
+    render_predicate_condition,
+    render_typed_literal,
+)
 from fabulexa_forge.config.models import ClusteredTemporal, Correlated, EntityScoped
+from fabulexa_forge.derivations.properties import read_history_value
 from fabulexa_forge.errors import CorruptValidationError
-from fabulexa_forge.reader.carriage import carry_query
 
 if TYPE_CHECKING:
     import random
@@ -27,7 +32,7 @@ if TYPE_CHECKING:
 
     import pyarrow
 
-    from fabulexa_forge.config.models import Amount, Target
+    from fabulexa_forge.config.models import Amount, PredicateValue, Target
     from fabulexa_forge.corrupters.state import CorruptState, WorkingTable
     from fabulexa_forge.reader.sidecar import Sidecar
 
@@ -150,65 +155,48 @@ def build_canonical_order_clause(working_table: "WorkingTable") -> str:
 def build_predicate_clause(
     working_table: "WorkingTable",
     fork_path: str,
-    where: Mapping[str, str] | None,
+    where: "Mapping[str, PredicateValue] | None",
+    history_value_type: str | None,
 ) -> str:
     """Build the WHERE clause narrowing a table to the sole fork_path and `where`.
 
     Every base table carries a `fork_path` column, so the fork_path equality is
-    unconditional; each `target.where` `{column: value}` pair becomes
-    `<column> = <render_typed_literal(value, column_type)>`, typed per the
-    working table's *current* column type, conjoined with AND — reusing the one
-    typed-literal coercion oracle the exporters already use, so DuckDB performs
-    the cast and typed equality exactly as it does everywhere else.
+    unconditional; each `target.where` entry is rendered by
+    `render_predicate_condition`, typed per the working table's *current*
+    column type, and the conditions are conjoined with AND. A `history` value
+    of one known property is read in that property's type first
+    (`read_history_value`), as an export's history grain reads it: a text the
+    type cannot hold is NULL.
 
     Args:
         working_table: The table to filter, as currently mutated.
         fork_path: The sole branch's fork_path from the single-branch guard.
-        where: The equality row filter, or None for no additional filter.
+        where: The row filter, or None for no additional filter.
+        history_value_type: Over `history`, the declared type of the one
+            property the rows are of (`single_tracked_property`); None compares
+            `value` as text. None for every other table.
 
     Returns:
         A SQL WHERE-clause fragment (including the WHERE keyword).
+
+    Raises:
+        SidecarStructureError: A column's type is not a type name.
     """
     column_types = {col.name: col.type for col in working_table.spec.columns}
     predicates = [
         f'"fork_path" = {render_typed_literal(fork_path, column_types["fork_path"])}'
     ]
-    if where:
-        predicates.extend(
-            f'"{column}" = {render_typed_literal(value, column_types[column])}'
-            for column, value in where.items()
-        )
+    for column, value in (where or {}).items():
+        if column == "value" and history_value_type is not None:
+            typed = read_history_value('"value"', history_value_type).expr
+            predicates.append(
+                render_expression_predicate(typed, value, history_value_type)
+            )
+        else:
+            predicates.append(
+                render_predicate_condition(column, value, column_types[column], None)
+            )
     return "WHERE " + " AND ".join(predicates)
-
-
-def resolve_population(
-    state: "CorruptState",
-    working_table: "WorkingTable",
-    fork_path: str,
-    where: Mapping[str, str] | None,
-) -> "pyarrow.Table":
-    """Resolve the current, filtered population in canonical content order.
-
-    Registers the working table's *current* Arrow on the run's working
-    connection and evaluates the fork_path + `where` predicate and the canonical
-    ORDER BY there — so selection composes with mutations already applied to
-    `working_table` (never re-reads the immutable source), and the row order is
-    a pure function of content.
-
-    Args:
-        state: The run's working set, whose connection runs the statement.
-        working_table: The table to select over, as currently mutated.
-        fork_path: The sole branch's fork_path from the single-branch guard.
-        where: The equality row filter, or None for all rows on fork_path.
-
-    Returns:
-        The filtered, canonically-ordered population as a pyarrow.Table.
-    """
-    predicate_clause = build_predicate_clause(working_table, fork_path, where)
-    order_clause = build_canonical_order_clause(working_table)
-    with state.register_relation(working_table.data) as relation:
-        sql = f"SELECT * FROM {relation} {predicate_clause} {order_clause}"
-        return carry_query(state.connection, sql, ()).data
 
 
 def _amount_k(amount: "Amount", n: int) -> int:

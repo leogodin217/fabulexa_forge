@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING
 
 from fabulexa_forge.config.models import NullCells
 from fabulexa_forge.corrupters._shapes import row_category_for_table
+from fabulexa_forge.corrupters.eligibility import is_nullable_column
 from fabulexa_forge.corrupters.impact.drafts import AppliedOperation, DefectDraft
 from fabulexa_forge.corrupters.operations._acts import (
     write_back_cells,
@@ -34,7 +35,6 @@ from fabulexa_forge.corrupters.selection import (
     match_column_entries,
     resolve_target_tables,
 )
-from fabulexa_forge.corrupters.validate import is_nullable_column
 
 if TYPE_CHECKING:
     import random
@@ -61,7 +61,7 @@ class NullCellsCorrupter:
         assert entries is not None
         table_names = resolve_target_tables(operation.target, sidecar)
         populations = resolve_pooled_populations(
-            state, table_names, fork_path, operation.target.where
+            state, table_names, fork_path, operation.target.where, sidecar
         )
         pool = PooledCells(
             tuple(populations),

@@ -24,9 +24,8 @@ rule; `Election` TYPE_CHECKING only), `fabulexa_forge.errors`,
 the mode-neutral `reserved_names` / `slice_only` / `query_spec`
 (`TableKeys`, `KindValueEntry`, `build_carried_provenance`; `ColumnProvenance`
 TYPE_CHECKING only) / `populations` (`check_kind_declared`) /
-`selection_spine` (`WhereEntry`, `check_predicate_value`,
-`declared_domain`, `predicates_disjoint` — the shared `where`-resolution
-primitives and value check streaming and dimensional share;
+`selection_spine` (`WhereEntry`, `resolve_where_entry`,
+`predicates_disjoint` — the shared `where`-resolution primitives;
 `check_state_selection` / `refuse_state_column_where_key`, the shared `state`
 checks) modules, the sibling
 `source.columns` (`_PROP_PREFIX`) and `source.events`

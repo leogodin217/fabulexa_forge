@@ -138,28 +138,6 @@ def _materialize_state(emit: "Emit") -> CorruptState:
     return state
 
 
-def _check_not_totally_erased(state: CorruptState) -> None:
-    """Refuse a working set left with zero rows across every table.
-
-    A working set with no row anywhere carries no row bearing the branch's
-    fork_path, so C8's data/sidecar set-equality would fail -- the one
-    apply-time guard total erasure (row-set operations composed with
-    family-C erasure) requires (design doc § Validation Rules).
-
-    Args:
-        state: The working set after the last operation.
-
-    Raises:
-        CorruptValidationError: Every table's row count is 0.
-    """
-    if all(table.data.num_rows == 0 for table in state.tables.values()):
-        raise CorruptValidationError(
-            "corrupt run erased every row across every table; the output"
-            " would carry no row bearing the branch's fork_path (C8 would"
-            " fail)"
-        )
-
-
 def _resolve_rule(operation: "CorruptOperation", index: int) -> str:
     """The `rule` label for one operation: its `name`, or the fallback.
 
@@ -298,9 +276,7 @@ def corrupt_emit(
             touched).
         CorruptValidationError: The source emit fails a C1-C20 check, a business
             rule fails (checked against the per-operation evolved schema), a
-            retype cast is impossible, out_dir already holds an emit, or the
-            working set is left with zero rows across every table after the
-            last operation (the total-erasure guard).
+            retype cast is impossible, or out_dir already holds an emit.
         RunDatabaseError: Reading a source table via Emit.query_typed fails (the
             reader failure domain), or a DuckDB statement of the operations or
             the base-emit write runs out of memory (carrying the reader's
@@ -349,7 +325,6 @@ def corrupt_emit(
             )
             resolved.append((applied, defects))
 
-        _check_not_totally_erased(state)
         orphans = state.run_orphan_keys()
         write_base_emit(
             state,

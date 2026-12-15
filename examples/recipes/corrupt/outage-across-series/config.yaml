@@ -1,0 +1,40 @@
+# Recipe: outage-across-series
+# ============================================================
+# Teaches: One feed goes down and every series it carries stops at once.
+#   `property: [status, headcount, shift]` makes one population of three
+#   tracked properties, with one draw: `count: 10` is 10 events in all, not 10
+#   per property, and a cap here, since the window (2024-01-03) holds 7. All 7
+#   are lost, and each defect names its own property.
+#   Two other forms a `where` entry takes:
+#   `left_sim_time: [null]` on a membership table selects the open intervals;
+#   `property: {not_in: [status]}` selects every property but that one.
+#
+# validate: C6 (the history round-trip: t001's latest `headcount` and `status`
+#   in history are not the record's) and C13 (each tracked property has a
+#   history row at its record's creation: p002 and t002 were created inside
+#   the window) fail.
+#
+# defects.json: dropped_event x7. By property: status x4 (p001 impact `none`,
+#   its series moved on later; t001 C6; p002 and t002 C13), headcount x2 (t001
+#   C6; t002 C13), shift x1 (t002 C13).
+#
+# In an export: Run `fabulexa-forge init --mode source` on the corrupted
+#   bundle, then `fabulexa-forge export --fmt csv` with the proposal unedited.
+#   versions.csv has 8 rows, not 10: the 2024-01-03 updates of Alice (patient
+#   0) and Alpha (team 0) are gone. Bravo's create (team 1) has no
+#   `headcount`, `status` or `shift`, and Bob's (patient 1) no `status`, while
+#   team.csv and patient.csv still show the values.
+
+seed: 4
+operations:
+  - kind: drop_events
+    name: drop_three_series_outage
+    target:
+      table: history
+      where: { property: [status, headcount, shift] }
+    amount: { count: 10 }
+    placement:
+      kind: clustered_temporal
+      column: sim_time
+      clusters: 1
+      width: 1

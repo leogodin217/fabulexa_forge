@@ -17,7 +17,7 @@ from pydantic import ConfigDict, Field, field_validator, model_validator
 from typing_extensions import Self
 
 from fabulexa_forge.config.models import StrictBaseModel
-from fabulexa_forge.corrupters.impact.drafts import CheckCode, Sentinel
+from fabulexa_forge.corrupters.impact.drafts import CheckCode, ContractRule, Sentinel
 
 # ---------------------------------------------------------------------------
 # Value types
@@ -43,7 +43,7 @@ category: `history` tags the fixed-category `history` table's five-column tick
 identity, while `records` and `membership` tag those categories' identity
 prefixes."""
 
-DEFECT_MANIFEST_VERSION = 3
+DEFECT_MANIFEST_VERSION = 4
 """The manifest's own schema version (independent of base_format_version), a
 code constant stamped by build_defect_manifest -- never a caller input."""
 
@@ -207,8 +207,14 @@ class DefectRecord(StrictBaseModel):
             `model_json_schema(by_alias=True)` key on `class`.
         rule: The config operation's label that requested this injection (its
             `name`, or the "{kind}#{index}" fallback).
-        impact: The complete set of guarantees this defect breaks; one or
-            more ImpactCode, non-empty.
+        impact: The conformance checks this defect breaks, or one sentinel
+            when it breaks none; non-empty.
+        contract_rules: The contract rules this defect breaks that no
+            conformance check reads, in ContractRule order, without repeats:
+            present whenever impact is `contract-only`, and beside check codes
+            when it breaks both; None, and then omitted from the written JSON,
+            when it breaks none. Not part of defect_id, canonical order or
+            counts.
         location: The base coordinate where the defect was injected.
         orphan_key: The keys the id this defect orphans kept: set on every
             records `deleted_row` whose record_id names no row of the kind
@@ -221,6 +227,7 @@ class DefectRecord(StrictBaseModel):
     defect_class: str = Field(alias="class")
     rule: str
     impact: tuple[ImpactCode, ...]
+    contract_rules: tuple[ContractRule, ...] | None = None
     location: Locator
     orphan_key: OrphanKeyModel | None = None
 
@@ -241,6 +248,25 @@ class DefectRecord(StrictBaseModel):
             raise ValueError(
                 f"defect_class {self.defect_class!r} is not a non-empty "
                 "lower_snake_case identifier"
+            )
+        return self
+
+    @model_validator(mode="after")
+    def check_contract_rules(self) -> Self:
+        """contract_rules, when present, is non-empty, in ContractRule order
+        and without repeats; it is present when impact is `contract-only` and
+        absent when impact is `none`."""
+        rules = self.contract_rules
+        if rules is None:
+            if self.impact == ("contract-only",):
+                raise ValueError("impact 'contract-only' requires contract_rules")
+            return self
+        if self.impact == ("none",):
+            raise ValueError("impact 'none' cannot carry contract_rules")
+        if not rules or rules != tuple(rule for rule in ContractRule if rule in rules):
+            raise ValueError(
+                "contract_rules must be non-empty, in ContractRule order and "
+                f"without repeats; got {[rule.value for rule in rules]}"
             )
         return self
 
