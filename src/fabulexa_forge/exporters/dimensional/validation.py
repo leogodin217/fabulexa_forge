@@ -59,6 +59,7 @@ if TYPE_CHECKING:
     from fabulexa_forge.notices import Notice, NoticeSink
     from fabulexa_forge.reader.sidecar import Sidecar, TableSpec
 
+from fabulexa_forge._sql import is_numeric_type
 from fabulexa_forge.config.models import (
     ScdWindowSpec,
     scd_window_bound,
@@ -729,23 +730,52 @@ def check_elapsed_columns_exist(
             )
 
 
-#: How the name of every DuckDB date or time type starts.
-_CALENDAR_TYPE_PREFIXES = ("DATE", "TIME", "INTERVAL")
+def _elapsed_bound_type(
+    column: str,
+    value_type: str | None,
+    property_name: "PredicateValue | None",
+    table: "TableSpec",
+    sidecar: "Sidecar",
+    grain_kind: str,
+) -> str | None:
+    """The declared type of one elapsed bound.
+
+    Args:
+        column: The bound's column.
+        value_type: Its type over `history.value` (`elapsed_value_types`).
+        property_name: The property its `history` rows are of, when one.
+        table: The grain's source table.
+        sidecar: The open emit's sidecar.
+        grain_kind: The table's grain kind.
+
+    Returns:
+        The type; the column's own over rows of no one property. None for a
+        property the kind's records table lacks: a corrupted bundle dropped or
+        renamed its column, and its `history` rows have no declared type.
+    """
+    if value_type is None:
+        return next(c.type for c in table.columns if c.name == column)
+    records = sidecar.columns(f"{RECORDS_TABLE_PREFIX}{grain_kind}")
+    if all(c.name != f"{PROP_PREFIX}{property_name}" for c in records):
+        return None
+    return value_type
 
 
-def check_elapsed_bounds_are_sim_time(
+def check_elapsed_bounds_are_numeric(
     col_decl: "ColumnDecl",
     table_decl: "TableDecl",
     source_table_name: str,
     sidecar: "Sidecar",
 ) -> None:
-    """Enforce ElapsedBoundIsSimTime: no elapsed bound is a date or a time.
+    """Enforce ElapsedBoundIsSimTime: each elapsed bound is a sim time or
+    another number.
 
-    A bound is a sim time, in nanoseconds. A `DATE` names a day, not an
-    instant: placing it on that clock would invent a time of day and a zone.
-    Over `history`, `value` has the type of the property its rows are of
-    (`elapsed_value_types`), the one the bound is read in. Runs after
-    `check_elapsed_columns_exist`.
+    A bound is nanoseconds of sim time, so its declared type is numeric
+    (`is_numeric_type`). Every other type is refused: a `DATE` names a day,
+    and placing it on that clock would invent a time of day and a zone. Over
+    `history`, `value` has the type of the one property its rows are of, the
+    one the bound is read in (`elapsed_value_types`); rows of no one property
+    hold text. Runs after `check_elapsed_columns_exist`.
 
     Args:
         col_decl: The column declaration potentially containing an elapsed spec.
@@ -754,32 +784,38 @@ def check_elapsed_bounds_are_sim_time(
         sidecar: The open emit's sidecar.
 
     Raises:
-        ExportError: `start_source` or `end_source` is declared a date or time
-            type; the message names the bound's config path and the type.
+        ExportError: `start_source` or `end_source` is declared another type;
+            the message names the bound's config path and the type.
     """
     if col_decl.derived is None or col_decl.derived.elapsed is None:
         return
     el = col_decl.derived.elapsed
-    col_types = {c.name: c.type for c in sidecar.columns(source_table_name)}
-    start_type = col_types[el.start_source]
-    end_type = col_types[el.end_source]
-    if source_table_name == "history":
-        start_value_type, end_value_type = elapsed_value_types(
-            el, table_decl.source, sidecar
-        )
-        start_type = start_value_type or start_type
-        end_type = end_value_type or end_type
-    for field, column, sql_type in (
-        ("start_source", el.start_source, start_type),
-        ("end_source", el.end_source, end_type),
+    source = table_decl.source
+    start_value_type, end_value_type = (
+        elapsed_value_types(el, source, sidecar)
+        if source_table_name == "history"
+        else (None, None)
+    )
+    table = sidecar.table(source_table_name)
+    for field, column, value_type, property_name in (
+        (
+            "start_source",
+            el.start_source,
+            start_value_type,
+            el.other_where.get("property"),
+        ),
+        ("end_source", el.end_source, end_value_type, source.property),
     ):
-        if sql_type.upper().startswith(_CALENDAR_TYPE_PREFIXES):
+        sql_type = _elapsed_bound_type(
+            column, value_type, property_name, table, sidecar, source.kind
+        )
+        if sql_type is not None and not is_numeric_type(sql_type):
             raise ExportError(
                 f"dimensional.tables[{table_decl.name}].columns[{col_decl.name}]"
                 f".derived.elapsed.{field}: '{column}' is {sql_type} here, and an"
-                " elapsed is measured between two sim times (nanoseconds);"
-                f" deliver the {sql_type} as a column of its own and take the"
-                " difference in the exported data"
+                " elapsed is measured between two sim times (nanoseconds); name a"
+                " sim time or a numeric column, or deliver this one as a column of"
+                " its own and compute with it in the exported data"
             )
 
 
@@ -2276,7 +2312,7 @@ def _validate_declaration(
         check_slice_only_column_reads(
             col_decl, table_decl, source, source_table_name, sidecar
         )
-        check_elapsed_bounds_are_sim_time(
+        check_elapsed_bounds_are_numeric(
             col_decl, table_decl, source_table_name, sidecar
         )
 

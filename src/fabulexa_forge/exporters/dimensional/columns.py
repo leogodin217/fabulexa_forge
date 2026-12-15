@@ -520,12 +520,13 @@ def build_elapsed_expr(
     numeric rendering at µs.
 
     Each bound is cast to BIGINT. Over a history grain's `value` the text is
-    read in its property's declared type first (`_one_property_type`): the
+    read in its property's declared type first (`elapsed_value_types`): the
     grain's property at the end bound, the one `other_where` names at the
     start and in a condition over `value`. Rows of no one property have no
-    declared type: a bound is then read as BIGINT, the condition compares the
-    text. An unreadable end renders NULL; an unreadable start is skipped by
-    the MIN; an unreadable value is NULL in the condition.
+    declared type: a bound over them is refused at load
+    (`check_elapsed_bounds_are_numeric`), the condition compares the text. An
+    unreadable end renders NULL; an unreadable start is skipped by the MIN;
+    an unreadable value is NULL in the condition.
 
     Args:
         col_decl: A ColumnDecl with derived.elapsed set.
@@ -581,14 +582,11 @@ def build_elapsed_expr(
         )
     where_sql = " AND ".join(where_parts)
 
-    start_type: str | None = None
-    end_type: str | None = None
-    if source_table_name == "history":
-        start_value_type, end_value_type = elapsed_value_types(el, source, sidecar)
-        if el.start_source == "value":
-            start_type = start_value_type or "BIGINT"
-        if el.end_source == "value":
-            end_type = end_value_type or "BIGINT"
+    start_type, end_type = (
+        elapsed_value_types(el, source, sidecar)
+        if source_table_name == "history"
+        else (None, None)
+    )
     start_sql = _elapsed_instant_sql(f'"{el.start_source}"', start_type)
     end_sql = _elapsed_instant_sql(f'"{grain_alias}"."{el.end_source}"', end_type)
     join_clause = (

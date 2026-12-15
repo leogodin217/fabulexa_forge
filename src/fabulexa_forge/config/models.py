@@ -723,10 +723,10 @@ class ElapsedSpec(StrictBaseModel):
     matching interval start per correlation key is the one correlated."""
     start_source: str
     """The sim_time column on the counterpart row marking the interval start;
-    a date or time column is refused at load."""
+    a column of a type that is not numeric is refused at load."""
     end_source: str
-    """The sim_time column on this row marking the interval end; a date or
-    time column is refused at load."""
+    """The sim_time column on this row marking the interval end; a
+    column of a type that is not numeric is refused at load."""
     unit: Literal["minutes", "seconds", "hours"] | None = None
     """Numeric rendering: the delta divided to this unit (DOUBLE). Exclusive
     with `as_`; exactly one of the two is required (exactly_one_rendering)."""

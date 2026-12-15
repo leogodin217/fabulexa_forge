@@ -11,11 +11,12 @@ Covers:
   (h) as: interval — a µs-precision INTERVAL equal to the numeric rendering
       at µs, sign-preserving (temporal-elections sprint Phase 4)
   (i) other_where over history's `value` → compared as the property's type
-  (j) a date or time bound → refused at load with its config path
+  (j) a bound of no numeric type → refused at load with its config path
 """
 
 from __future__ import annotations
 
+import re
 from datetime import timedelta
 from pathlib import Path
 
@@ -27,19 +28,22 @@ from _support.spanning import constant_property
 from _support.typed_world import CHANGED_AT, GADGET_IDS, write_typed_emit
 from pydantic import ValidationError
 
+from exporters._corrupted_bundles import write_drifted_bundle
 from fabulexa_forge.config.models import (
     ColumnDecl,
     DerivedSpec,
     ElapsedSpec,
+    SchemaDrift,
     SourceDecl,
     TableDecl,
+    Target,
 )
 from fabulexa_forge.errors import ExportError, PredicateValueUncastable
 from fabulexa_forge.exporters.dimensional.columns import (
     build_elapsed_expr,
 )
 from fabulexa_forge.exporters.dimensional.validation import (
-    check_elapsed_bounds_are_sim_time,
+    check_elapsed_bounds_are_numeric,
     check_elapsed_columns_exist,
 )
 from fabulexa_forge.reader.emit import open_emit
@@ -679,7 +683,7 @@ def test_other_where_value_the_property_cannot_hold_is_refused(
 
 
 # ---------------------------------------------------------------------------
-# A date or time bound
+# A bound of no numeric type
 # ---------------------------------------------------------------------------
 
 
@@ -719,45 +723,91 @@ _DUE_INTERVALS: dict[str, object] = {"grain": "history_interval", "property": "d
 _RECORDS: dict[str, object] = {"grain": "records"}
 
 
+_ACTIVE: dict[str, object] = {"active": "true"}
+_QTY_AND_PRICE: dict[str, object] = {"property": ["qty", "price"]}
+
+
 @pytest.mark.parametrize(
-    ("source", "start_source", "end_source", "refused"),
+    ("source", "other_where", "start_source", "end_source", "refused"),
     [
         pytest.param(
-            _QTY_POINTS, "value", "sim_time", "start_source: 'value'", id="start"
+            _QTY_POINTS,
+            {"property": "due"},
+            "value",
+            "sim_time",
+            "start_source: 'value' is DATE",
+            id="date-start",
         ),
-        pytest.param(_DUE_POINTS, "sim_time", "value", "end_source: 'value'", id="end"),
         pytest.param(
-            _DUE_INTERVALS, "sim_time", "value", "end_source: 'value'", id="interval"
+            _DUE_POINTS,
+            {"property": "qty"},
+            "sim_time",
+            "value",
+            "end_source: 'value' is DATE",
+            id="date-end",
+        ),
+        pytest.param(
+            _DUE_INTERVALS,
+            {"property": "qty"},
+            "sim_time",
+            "value",
+            "end_source: 'value' is DATE",
+            id="date-interval-end",
         ),
         pytest.param(
             _RECORDS,
+            _ACTIVE,
             "prop__due",
             "last_mutation_sim_time",
-            "start_source: 'prop__due'",
-            id="records-start",
+            "start_source: 'prop__due' is DATE",
+            id="date-records-start",
         ),
         pytest.param(
             _RECORDS,
+            _ACTIVE,
             "last_mutation_sim_time",
             "prop__made",
-            "end_source: 'prop__made'",
-            id="records-end",
+            "end_source: 'prop__made' is DATE",
+            id="date-records-end",
+        ),
+        pytest.param(
+            _QTY_POINTS,
+            {"property": "tag"},
+            "value",
+            "sim_time",
+            "start_source: 'value' is UUID",
+            id="uuid",
+        ),
+        pytest.param(
+            _QTY_POINTS,
+            {"property": "ok"},
+            "value",
+            "sim_time",
+            "start_source: 'value' is BOOLEAN",
+            id="boolean",
+        ),
+        pytest.param(
+            _QTY_POINTS,
+            _QTY_AND_PRICE,
+            "value",
+            "sim_time",
+            "start_source: 'value' is VARCHAR",
+            id="no-one-property-is-text",
         ),
     ],
 )
-def test_date_bound_is_refused_with_its_config_path(
+def test_bound_of_no_numeric_type_is_refused_with_its_config_path(
     typed_bundle: Path,
     source: dict[str, object],
+    other_where: dict[str, object],
     start_source: str,
     end_source: str,
     refused: str,
 ) -> None:
-    """A `DATE` is no sim time: refused at load, not a conversion error. At
-    the start `value` is of the property `other_where` names (`due`, over a
-    `qty` grain), at the end of the grain's."""
-    other_where = {"property": "due"} if "property" in source else {"active": "true"}
+    """Refused at load, not a conversion error. At the start `value` is of
+    the property `other_where` names, at the end of the grain's."""
     path = r"dimensional\.tables\[fact\]\.columns\[took\]\.derived\.elapsed\."
-    with pytest.raises(ExportError, match=f"^{path}{refused} is DATE here"):
+    with pytest.raises(ExportError, match=f"^{path}{refused} here.*name a sim time"):
         export_dimensional_tables(
             typed_bundle, _elapsed_fact(source, other_where, start_source, end_source)
         )
@@ -784,26 +834,15 @@ def test_absent_bound_is_reported_as_absent(typed_bundle: Path) -> None:
         export_dimensional_tables(typed_bundle, config)
 
 
-@pytest.mark.parametrize(
-    "sql_type",
-    [
-        "DATE",
-        "TIME",
-        "TIMESTAMP",
-        "TIMESTAMP WITH TIME ZONE",
-        "TIMESTAMP_NS",
-        "INTERVAL",
-    ],
-)
-def test_every_date_or_time_type_is_refused(tmp_path: Path, sql_type: str) -> None:
-    """The rule covers every DuckDB date or time type."""
+def _check_bound_of_type(dest: Path, sql_type: str) -> None:
+    """Run the load check over an `elapsed` starting at a `sql_type` column."""
     kind = EngineKindDecl(
         name=_KIND,
         role="fact",
         description="A decision taken on a visit",
         columns=(constant_property("begun", sql_type),),
     )
-    write_emit(tmp_path, types=(), engine_kinds=(kind,), rows={_TABLE: []})
+    write_emit(dest, types=(), engine_kinds=(kind,), rows={_TABLE: []})
     col = ColumnDecl(
         name="took",
         derived=DerivedSpec(
@@ -816,10 +855,47 @@ def test_every_date_or_time_type_is_refused(tmp_path: Path, sql_type: str) -> No
             )
         ),
     )
-    with (
-        open_emit(tmp_path) as emit,
-        pytest.raises(ExportError, match=f"'prop__begun' is {sql_type} here"),
-    ):
-        check_elapsed_bounds_are_sim_time(
+    with open_emit(dest) as emit:
+        check_elapsed_bounds_are_numeric(
             col, _make_table_decl_with(col), _TABLE, emit.sidecar
         )
+
+
+@pytest.mark.parametrize(
+    "sql_type",
+    ["BIGINT", "bigint", "HUGEINT", "UINTEGER", "DOUBLE", "FLOAT", "DECIMAL(10,2)"],
+)
+def test_numeric_bound_is_accepted(tmp_path: Path, sql_type: str) -> None:
+    """Every numeric family is a bound, in any case of its name."""
+    _check_bound_of_type(tmp_path, sql_type)
+
+
+@pytest.mark.parametrize(
+    "sql_type",
+    ["date", "TIME", "TIMESTAMP WITH TIME ZONE", "INTERVAL", "VARCHAR", "BIGINT[]"],
+)
+def test_bound_of_any_other_type_is_refused(tmp_path: Path, sql_type: str) -> None:
+    """The rule lists what it accepts, so a type nobody listed is refused."""
+    with pytest.raises(
+        ExportError, match=re.escape(f"'prop__begun' is {sql_type} here")
+    ):
+        _check_bound_of_type(tmp_path, sql_type)
+
+
+def test_bound_over_a_dropped_property_reads_its_history(tmp_path: Path) -> None:
+    """A corrupt run dropped `qty`'s records column: its `history` rows have no
+    declared type to refuse, and export as the bundle carries them."""
+    (tmp_path / "clean").mkdir()
+    clean = write_typed_emit(
+        tmp_path / "clean", presentation_id_type=None, history_texts={}
+    )
+    drop_qty = SchemaDrift(
+        kind="schema_drift", target=Target(table="records__gadget"), drop=["prop__qty"]
+    )
+    marked = write_drifted_bundle(clean, drop_qty, tmp_path / "marked")
+    config = _elapsed_fact(_DUE_POINTS, {"property": "qty"}, "value", "sim_time")
+
+    rows = export_dimensional_tables(marked, config).rows["fact"]
+
+    assert rows == export_dimensional_tables(clean, config).rows["fact"]
+    assert all(row["took"] is not None for row in rows)
