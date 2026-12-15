@@ -423,7 +423,7 @@ def cmd_init(
     membership table, the events stub, the keys proposal); 'streaming' calls
     `exporters.streaming.init.generate_stream_init_config` (design doc §
     `init --mode streaming` inference contract — one live declared stream per
-    records kind, the membership-events alternative fully commented, the keys
+    records kind with rows, the membership-events alternative fully commented, the keys
     proposal self-gated through streaming's own gates). All three are pure
     functions of (emit, code version); output goes to `out_path` or stdout
     exactly as today.

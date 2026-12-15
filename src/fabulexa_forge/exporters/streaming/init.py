@@ -4,7 +4,9 @@
 (design doc § `init --mode streaming`, Decisions 17-19): one active
 kind-shaped stream per records kind, named by its kind — types in type-name
 order, then engine kinds in name order — a lifecycle-only kind's stream
-proposed active under an advisory comment (deleting it opts out). Names are
+proposed active under an advisory comment (deleting it opts out). A kind with
+no rows in the emit (`TableSpec.rows`) keeps its place with every line commented
+out under a note: its topic would be empty. Names are
 sidecar identity verbatim; `init` infers no intent and never sanitizes. Kind
 names are distinct by construction, so no two proposals can share a name.
 
@@ -13,10 +15,11 @@ fully-commented `content: membership-events` alternative block, located
 through `Sidecar.membership_tables` (owners in the active order above). No
 name is composed from a kind and a property: each entry is named
 `<name this stream>`, a placeholder the topic-name rule refuses, so an
-uncommented entry will not load until the author names it. An empty
-`properties` or `fields` list is written `[]`.
+uncommented entry will not load until the author names it. A collection with no
+rows is commented one level deeper, so uncommenting the block leaves it
+commented. An empty `properties` or `fields` list is written `[]`.
 `StreamInitNothingToStream` refuses outright when the emit carries no
-records kind.
+records kind, or none with rows.
 
 The `keys:` proposal shares the key-election `init` contract's cross-mode
 menu (`exporters.keys_init.propose_key_election` / `render_keys_block`) with
@@ -45,6 +48,7 @@ from typing import TYPE_CHECKING, Callable, Sequence
 from fabulexa_forge.errors import StreamInitNothingToStream
 from fabulexa_forge.exporters.init_annotations import (
     column_doc_text,
+    comment_out,
     membership_field_doc_text,
     scenario_comment_lines,
     table_description,
@@ -62,6 +66,17 @@ if TYPE_CHECKING:
 #: The membership alternative's placeholder stream name: a YAML string the
 #: topic-name rule refuses, so an uncommented entry will not load until named.
 _MEMBERSHIP_NAME_PLACEHOLDER = "<name this stream>"
+
+#: The indentation of a `streams:` entry.
+_STREAM_INDENT = "    "
+
+#: The prefix of an entry inside the commented membership block.
+_MEMBERSHIP_INDENT = "#   "
+
+#: The note heading an entry whose source table has no rows.
+_NO_ROWS_NOTE = (
+    "# NOTE: no rows in this emit; commented out -- uncomment to keep the topic"
+)
 
 #: The commented `debezium:` skeleton (streaming.md § `init --mode streaming`):
 #: uncommented unedited, each empty `source` key loads as null and is refused.
@@ -275,18 +290,37 @@ def _write_doc_list(
         w(f"{indent}  - {value}{suffix}")
 
 
-def _write_kind_unit(
-    w: Callable[[str], None], unit: _KindStreamUnit, sidecar: "Sidecar"
-) -> None:
-    """Write one kind-shaped stream entry to the active `streams:` list.
+def _withhold_if_empty(table: "TableSpec", indent: str, lines: list[str]) -> list[str]:
+    """One stream entry's lines, commented out when its source has no rows.
 
     Args:
-        w: Line-writing callable.
+        table: The entry's source table.
+        indent: The prefix every line of the entry shares.
+        lines: The entry's lines.
+
+    Returns:
+        `lines` as given, or the no-rows note followed by every line
+        commented out.
+    """
+    if table.rows > 0:
+        return lines
+    return [f"{indent}{_NO_ROWS_NOTE}", *comment_out(lines, indent)]
+
+
+def _kind_entry(unit: _KindStreamUnit, sidecar: "Sidecar") -> list[str]:
+    """One kind-shaped stream entry of the `streams:` list.
+
+    Args:
         unit: The proposed unit.
         sidecar: The open emit's sidecar.
+
+    Returns:
+        The entry's lines, commented out when the kind has no rows.
     """
-    table_name = f"records__{unit.kind}"
-    description = table_description(sidecar, table_name)
+    table = sidecar.table(f"records__{unit.kind}")
+    lines: list[str] = []
+    w = lines.append
+    description = table_description(sidecar, table.name)
     if description is not None:
         w(f"    # {description}")
     if unit.lifecycle_only:
@@ -301,10 +335,42 @@ def _write_kind_unit(
         "      ",
         "properties",
         [
-            (prop, column_doc_text(sidecar, table_name, f"{PROP_PREFIX}{prop}"))
+            (prop, column_doc_text(sidecar, table.name, f"{PROP_PREFIX}{prop}"))
             for prop in unit.properties
         ],
     )
+    return _withhold_if_empty(table, _STREAM_INDENT, lines)
+
+
+def _membership_entry(unit: _MembershipStreamUnit, sidecar: "Sidecar") -> list[str]:
+    """One membership-shaped stream entry of the commented alternative block.
+
+    Args:
+        unit: The proposed unit.
+        sidecar: The open emit's sidecar.
+
+    Returns:
+        The entry's lines, each carrying the block's own `#`; commented one
+        level deeper when the collection has no rows.
+    """
+    table = unit.table
+    lines: list[str] = []
+    w = lines.append
+    description = table_description(sidecar, table.name)
+    if description is not None:
+        w(f"#   # {description}")
+    w(f"#   - name: {_MEMBERSHIP_NAME_PLACEHOLDER}")
+    w(f"#     membership: {{kind: {table.record_kind}, property: {table.property}}}")
+    _write_doc_list(
+        w,
+        "#     ",
+        "fields",
+        [
+            (field, membership_field_doc_text(sidecar, table.name, field))
+            for field in unit.fields
+        ],
+    )
+    return _withhold_if_empty(table, _MEMBERSHIP_INDENT, lines)
 
 
 def _write_membership_alternative(
@@ -320,9 +386,9 @@ def _write_membership_alternative(
     Every line already carries the block's own leading `#`; a standalone
     annotation line (the source-table description) needs a second, inner
     `#` so it still reads as a comment once the block's outer `#` is
-    stripped by hand. A trailing per-field doc comment needs only one `#`,
-    since it rides on what would already be a real content line once
-    uncommented.
+    stripped by hand, and so does every line of an entry whose collection has
+    no rows. A trailing per-field doc comment needs only one `#`, since it
+    rides on what would already be a real content line once uncommented.
 
     Args:
         w: Line-writing callable.
@@ -344,24 +410,8 @@ def _write_membership_alternative(
     w("#")
     w("# streams:")
     for unit in units:
-        table = unit.table
-        description = table_description(sidecar, table.name)
-        if description is not None:
-            w(f"#   # {description}")
-        w(f"#   - name: {_MEMBERSHIP_NAME_PLACEHOLDER}")
-        w(
-            f"#     membership: {{kind: {table.record_kind},"
-            f" property: {table.property}}}"
-        )
-        _write_doc_list(
-            w,
-            "#     ",
-            "fields",
-            [
-                (field, membership_field_doc_text(sidecar, table.name, field))
-                for field in unit.fields
-            ],
-        )
+        for line in _membership_entry(unit, sidecar):
+            w(line)
 
 
 # ---------------------------------------------------------------------------
@@ -373,7 +423,7 @@ def _build_candidate_yaml(emit: "Emit", notice_sink: "NoticeSink") -> str:
     """Build a commented candidate `StreamConfig` YAML from the sidecar.
 
     Args:
-        emit: The open emit. Its sidecar must carry >= 1 records kind
+        emit: The open emit. Its sidecar must carry >= 1 records kind with rows
             (checked by `generate_stream_init_config` before this is called).
         notice_sink: Receiver for slice-only-column-omitted notices.
 
@@ -401,7 +451,7 @@ def _build_candidate_yaml(emit: "Emit", notice_sink: "NoticeSink") -> str:
     w("")
     w("streams:")
     for kind in kinds:
-        _write_kind_unit(w, _kind_unit(sidecar, kind, notice_sink), sidecar)
+        lines.extend(_kind_entry(_kind_unit(sidecar, kind, notice_sink), sidecar))
     w("")
     lines.extend(render_keys_block(propose_key_election(sidecar)))
     w(
@@ -426,13 +476,15 @@ def _build_candidate_yaml(emit: "Emit", notice_sink: "NoticeSink") -> str:
 def generate_stream_init_config(emit: "Emit", notice_sink: "NoticeSink") -> str:
     """Generate a commented candidate StreamConfig YAML from an emit's registries.
 
-    A pure function of `(emit, code version)`. Every records kind is one
-    active kind stream named by its kind: types in type-name order
+    A pure function of `(emit, code version)`. Every records kind with rows is
+    one active kind stream named by its kind: types in type-name order
     (`Sidecar.types()`), then engine kinds in name order
     (`Sidecar.engine_kinds()`), each with its records table's description as
     a comment and every non-`slice_only` property block-listed with its
     documentation, or `properties: []`; a kind with no tracked property
-    among those proposed carries the lifecycle-only advisory comment. Then
+    among those proposed carries the lifecycle-only advisory comment. A kind
+    with no rows keeps its place, every line commented out under a note;
+    uncommented, it is the entry a kind with rows gets. Then
     the `keys` menu, proposed through the cross-mode
     `exporters.keys_init.propose_key_election` / `render_keys_block`
     contract. Then the trailing comment naming the never-proposed blocks,
@@ -443,8 +495,10 @@ def generate_stream_init_config(emit: "Emit", notice_sink: "NoticeSink") -> str:
     in the order `Sidecar.membership_tables(owner)` returns them, each entry
     `name: <name this stream>`, `membership: {kind, property}`, and every
     element field of the located entry block-listed with its documentation,
-    or `fields: []`. No name is composed from a kind and a property; kind
-    names are distinct by construction, so no two proposals share a name.
+    or `fields: []`; a collection with no rows is commented one level deeper,
+    so it stays commented when the block is uncommented. No name is composed
+    from a kind and a property; kind names are distinct by construction, so no
+    two proposals share a name.
     The active part, unedited, parses into a valid StreamConfig and streams
     clean in JSONL on a conformant emit.
 
@@ -467,15 +521,23 @@ def generate_stream_init_config(emit: "Emit", notice_sink: "NoticeSink") -> str:
         The candidate config YAML.
 
     Raises:
-        StreamInitNothingToStream: The emit carries no records kind — a
-            candidate config that cannot stream is not proposed.
+        StreamInitNothingToStream: The emit carries no records kind, or no
+            records kind has rows — a candidate config that cannot stream is
+            not proposed.
         ReaderError: Sidecar access failures surface unchanged — including
             TemporalClassUnavailableError on an emit predating per-column
             temporal classes.
     """
-    if not emit.sidecar.record_kinds():
+    sidecar = emit.sidecar
+    kinds = sidecar.record_kinds()
+    if not kinds:
         raise StreamInitNothingToStream(
             "this emit carries no records kind; a candidate streaming config"
             " that cannot stream is not proposed"
+        )
+    if all(sidecar.table(f"records__{kind}").rows == 0 for kind in kinds):
+        raise StreamInitNothingToStream(
+            f"this emit's records kinds have no rows ({', '.join(kinds)}); a"
+            " candidate streaming config with only empty topics is not proposed"
         )
     return _build_candidate_yaml(emit, notice_sink)

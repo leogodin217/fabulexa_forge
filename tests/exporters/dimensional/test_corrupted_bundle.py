@@ -370,9 +370,7 @@ _SPANNING_VANISHED: dict[str, list[tuple[str, str, str, str]]] = {
     "order_fulfilment_run_dropped": [
         ("records__order", "prop__run__fulfilment", "fact_order", "run__fulfilment")
     ],
-    "courier_capacity_units_dropped": [
-        ("records__courier", "prop__capacity__units", "dim_courier", "capacity__units")
-    ],
+    "courier_capacity_units_dropped": [],
     "depot_booking_horizon_renamed": [],
     "courier_name_renamed": [("records__courier", "prop__name", "dim_courier", "name")],
 }
@@ -654,10 +652,7 @@ _SPANNING_TODAY: dict[str, tuple[str, str] | None] = {
         "ExportError",
         "column 'prop__run__fulfilment' not found on source of table 'fact_order'",
     ),
-    "courier_capacity_units_dropped": (
-        "ExportError",
-        "column 'prop__capacity__units' not found on source of table 'dim_courier'",
-    ),
+    "courier_capacity_units_dropped": None,
     "depot_booking_horizon_renamed": None,
     "courier_name_renamed": (
         "ExportError",

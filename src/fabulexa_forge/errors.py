@@ -82,8 +82,9 @@ class RebaseInvalidRuntimeAnchor(RebaseError):
 class StreamInitNothingToStream(ExporterError):
     """`init --mode streaming` was run against an emit with nothing to propose.
 
-    Raised when the emit carries no records kind (and therefore no membership
-    table — an interval requires an owner record within the slice). A
+    Raised when the emit carries no records kind, or no records kind has rows
+    (and therefore no membership interval either — an interval requires an
+    owner record within the slice). A
     candidate config that cannot stream is not proposed.
 
     A direct child of `ExporterError`: `init` runs no engine and reads no

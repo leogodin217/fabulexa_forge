@@ -400,6 +400,12 @@ write fresh paths.
   existing topic files are refused, before the head opens.
 - From the Phase 1 review: under duckdb a supplement whose source is the `.duckdb` path meets the target rule's refusal
   before `SupplementSourceIsOutput`. Still refused, naming the path: no change; check that docstrings and docs say so.
+- From the Phase 2 review: streaming `init` on an emit whose every collection is empty: the uncommented membership block
+  has a null `streams:` and does not load. The block must be commented as a whole one level deeper (or say there is
+  nothing to uncomment), so that what its comments invite the author to uncomment always loads. With a test.
+- From the Phase 2 review: `tests/exporters/dimensional/test_corrupted_bundle.py`'s `courier_capacity_units_dropped` case
+  no longer exercises anything (the proposal does not name the column). Make it exercise the dropped column again, through a
+  config that names it, or remove it if another case already does.
 
 Canonical docs, in this phase's commit (there is no design doc to fold):
 - `companion-artifacts.md`: § Writing rules ("Overwritten unconditionally" holds for `--next` and for a second config into one `.duckdb`, not for CSV; a failed export puts back what was there), Invariant 4, the computed-column rule.
@@ -448,6 +454,7 @@ In the repo: the two clean-identity goldens.
 
 - Navigation is cclsp-first (`.claude/worker-protocol.md`); never grep a symbol in `.py`.
 - Never write a bare base-format version literal; compare against `SUPPORTED_BASE_FORMAT_VERSION`.
+  A fixture id such as `v1` trips the same check: run `tests/test_version_literal_hygiene.py` on every change.
 - Read pytest's own summary line and exit code before any commit. Single scripts run under `timeout 300`.
 - Suites run shuffled; never `-p no:randomly`.
 - Agents run only the tests for the files they touched (`uv run pytest <files> -q`), plus pre-commit on the files they touched; never a whole suite, a union of suites, or `make check`. The phase gate runs that, once per phase (owner, 2026-12-15).

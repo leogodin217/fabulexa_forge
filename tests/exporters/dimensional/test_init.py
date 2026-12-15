@@ -8,12 +8,15 @@ with two lifecycles (`triage`, then `billing`), a fact type `ticket_journey`
 whose `fact_ticket_journey` collides with `ticket`'s journey fact, and a
 fact-role engine kind `engine__slot` with no tracked column owning a `slots`
 collection whose reference field `occupant` lists the dimension-role `region`
-and the fact-role `ticket`. Every emit is built through
+and the fact-role `ticket`; the supply emit (`write_supply_emit`), whose
+dimensions the engine's own supply columns version; and the roles emit
+(`write_roles_emit`). Every emit is built through
 `_support.sidecar_builder.write_emit`.
 """
 
 from __future__ import annotations
 
+import dataclasses
 import re
 import textwrap
 from dataclasses import dataclass
@@ -25,6 +28,7 @@ import yaml
 from _support.emit_rows import (
     history_row,
     member_columns,
+    membership_row,
     role_elements,
     structural_row,
 )
@@ -37,6 +41,7 @@ from _support.sidecar_builder import (
     StateDecl,
     TypeDecl,
     any_kind_reference_columns,
+    prop_column,
     reference_columns,
     write_emit,
 )
@@ -141,6 +146,244 @@ def write_local_emit(
         ),
         rows={} if rows is None else rows,
         defect=defect,
+    )
+
+
+_S = 1_000_000_000
+"""One second of sim time: the supply emit's instants are whole seconds, so
+every type-2 window has a real length."""
+
+_FIFO_QUEUE: dict[str, object] = {"discipline": "fifo", "on_full": "queue"}
+
+_SUPPLY_QUEUE = EngineKindDecl(
+    name="engine__queue",
+    role="dimension",
+    description="A capacity row's request queue",
+    columns=(),
+)
+
+
+def _units_type(
+    name: str,
+    role: Literal["dimension", "fact"],
+    properties: tuple[dict[str, object], ...],
+    holder: str,
+) -> TypeDecl:
+    """A listed unit-capacity type whose holders are of kind `holder`."""
+    return TypeDecl(
+        name=name,
+        role=role,
+        origins=(OriginDecl("listed", "listed"),),
+        properties=properties,
+        capacity="units",
+        queue=_FIFO_QUEUE,
+        element_columns={"capacity__holders": member_columns("holder", (holder,))},
+    )
+
+
+def _units_cells(allocated: int, queue: tuple[str, int]) -> dict[str, object]:
+    """A one-unit row's capacity cells; `queue` is (record_id, record_index)."""
+    return {
+        "prop__capacity__units": 1,
+        "prop__capacity__allocated": allocated,
+        "prop__capacity__retiring": False,
+        "prop__capacity__queue": queue[0],
+        "ref_index__capacity__queue": queue[1],
+    }
+
+
+_SUPPLY_HISTORY = [
+    history_row("bay", "b1", "capacity__units", 0, "1"),
+    history_row("bay", "b1", "capacity__queue", 0, "q01"),
+    history_row("bay", "b1", "capacity__allocated", 0, "0"),
+    history_row("bay", "b1", "capacity__allocated", 10 * _S, "1"),
+    history_row("bay", "b1", "capacity__allocated", 30 * _S, "0"),
+    history_row("nurse", "n1", "capacity__units", 0, "1"),
+    history_row("nurse", "n1", "capacity__queue", 0, "q02"),
+    history_row("nurse", "n1", "capacity__allocated", 0, "0"),
+    history_row("nurse", "n1", "grade", 0, "junior"),
+    history_row("nurse", "n1", "grade", 20 * _S, "senior"),
+    history_row("nurse", "n1", "capacity__allocated", 40 * _S, "1"),
+    history_row("room", "m1", "booking__next_opening", 0, "0"),
+    history_row("room", "m1", "booking__next_opening", 50 * _S, str(60 * _S)),
+    history_row("site", "s1", "code", 0, "A"),
+]
+"""The supply emit's tracked series."""
+
+
+def _series_census() -> dict[str, dict[str, dict[str, int]]]:
+    """`history_series` over `_SUPPLY_HISTORY`, each series of one record."""
+    series: dict[str, dict[str, dict[str, int]]] = {}
+    for row in _SUPPLY_HISTORY:
+        kind = series.setdefault(str(row["kind"]), {})
+        counts = kind.setdefault(str(row["property"]), {"records": 1, "rows": 0})
+        counts["rows"] += 1
+    return series
+
+
+def write_supply_emit(dest: Path) -> None:
+    """Four dimension types of one record each, and a fact type `visit`:
+
+    - `bay`: tracked only through its unit capacity; visit visit1 holds it from 10
+      to 30, so `capacity__allocated` carries three versions.
+    - `room`: booking capacity, tracked only through `booking__next_opening`.
+    - `nurse`: unit capacity and the author-tracked `grade`, `junior` then
+      `senior` at 20; visit1 holds n1 from 40.
+    - `site`: `code`, history-tracked and of class `constant`.
+
+    The sidecar carries a `row_census` and a `runtime` anchor."""
+    listed = (OriginDecl("listed", "listed"),)
+    write_emit(
+        dest,
+        types=(
+            _units_type(
+                "bay", "dimension", (constant_property("name", "VARCHAR"),), "visit"
+            ),
+            _units_type(
+                "nurse",
+                "dimension",
+                (
+                    prop_column(
+                        "prop__grade",
+                        "VARCHAR",
+                        history_tracked=True,
+                        temporal_class="tracked",
+                    ),
+                ),
+                "visit",
+            ),
+            TypeDecl(
+                name="room",
+                role="dimension",
+                origins=listed,
+                capacity="booking",
+                element_columns={
+                    "booking__free_list": ({"name": "elem__at", "type": "BIGINT"},),
+                    "booking__supply_modulations": (
+                        {"name": "elem__at", "type": "BIGINT"},
+                    ),
+                },
+            ),
+            TypeDecl(
+                name="site",
+                role="dimension",
+                origins=listed,
+                properties=(
+                    prop_column(
+                        "prop__code",
+                        "VARCHAR",
+                        history_tracked=True,
+                        temporal_class="constant",
+                    ),
+                ),
+            ),
+            TypeDecl(name="visit", role="fact", origins=listed),
+        ),
+        engine_kinds=(_SUPPLY_QUEUE,),
+        rows={
+            "history": _SUPPLY_HISTORY,
+            "records__bay": [
+                {
+                    **structural_row("b1", 0, 0, 30 * _S, "listed", None),
+                    **_units_cells(0, ("q01", 0)),
+                    "prop__name": "North",
+                }
+            ],
+            "records__nurse": [
+                {
+                    **structural_row("n1", 0, 0, 40 * _S, "listed", None),
+                    **_units_cells(1, ("q02", 1)),
+                    "prop__grade": "senior",
+                }
+            ],
+            "records__room": [
+                {
+                    **structural_row("m1", 0, 0, 50 * _S, "listed", None),
+                    "prop__booking__slot_interval": 30 * _S,
+                    "prop__booking__horizon": 240 * _S,
+                    "prop__booking__min_lead": None,
+                    "prop__booking__discipline": "fifo",
+                    "prop__booking__window": None,
+                    "prop__booking__next_opening": 60 * _S,
+                    "prop__booking__retiring": False,
+                }
+            ],
+            "records__site": [
+                {
+                    **structural_row("s1", 0, 0, 0, "listed", None),
+                    "prop__code": "A",
+                }
+            ],
+            "records__visit": [structural_row("visit1", 0, 0, 0, "listed", None)],
+            "records__engine__queue": [
+                structural_row("q01", 0, 0, 0, "engine", None),
+                structural_row("q02", 1, 0, 0, "engine", None),
+            ],
+            "membership__bay__capacity__holders": [
+                membership_row(
+                    "b1",
+                    10 * _S,
+                    30 * _S,
+                    0,
+                    {"member__holder__kind": "visit", "member__holder__id": "visit1"},
+                )
+            ],
+            "membership__nurse__capacity__holders": [
+                membership_row(
+                    "n1",
+                    40 * _S,
+                    None,
+                    0,
+                    {"member__holder__kind": "visit", "member__holder__id": "visit1"},
+                )
+            ],
+        },
+        branches=(
+            {
+                "fork_path": "trunk",
+                "parent": None,
+                "slice_at": 100 * _S,
+                "replication": "",
+            },
+        ),
+        extra={
+            "runtime": {
+                "timezone": "UTC",
+                "start_datetime": "2024-01-01T00:00:00+00:00",
+            },
+            "row_census": {
+                "trunk": {"table_rows": {}, "history_series": _series_census()}
+            },
+        },
+    )
+
+
+def write_roles_emit(dest: Path) -> None:
+    """A rowless emit whose fact type `ticket` (lifecycle `triage`, unit
+    capacity) owns a role collection `roles__bound` and a capacity collection
+    `capacity__holders`, each naming the dimension type `region`."""
+    ticket = dataclasses.replace(
+        _units_type("ticket", "fact", (), "region"),
+        lifecycles=("triage",),
+        element_columns={
+            "roles__bound": (
+                *member_columns("bound", ("region",)),
+                {"name": "elem__role_name", "type": "VARCHAR"},
+                *role_elements(),
+            ),
+            "roles__output": role_elements(),
+            "capacity__holders": member_columns("holder", ("region",)),
+        },
+    )
+    region = TypeDecl(
+        name="region", role="dimension", origins=(OriginDecl("listed", "listed"),)
+    )
+    write_emit(
+        dest,
+        types=(ticket, region),
+        lifecycles=(_ticket_lifecycle("triage"),),
+        engine_kinds=(_SUPPLY_QUEUE,),
+        rows={},
     )
 
 
@@ -261,6 +504,20 @@ def local_text(tmp_path_factory: pytest.TempPathFactory) -> str:
     return propose(dest)
 
 
+@pytest.fixture(scope="module")
+def supply_dir(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """The supply emit, built once per module."""
+    dest = tmp_path_factory.mktemp("supply")
+    write_supply_emit(dest)
+    return dest
+
+
+@pytest.fixture(scope="module")
+def supply_text(supply_dir: Path) -> str:
+    """`init`'s proposal over the supply emit."""
+    return propose(supply_dir)
+
+
 # ---------------------------------------------------------------------------
 # Claim 52: order
 # ---------------------------------------------------------------------------
@@ -316,24 +573,89 @@ def test_journey_fact_spans_the_types_lifecycles_in_registry_order(
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("name", ["dim_courier", "dim_depot"])
-def test_dimension_with_a_tracked_column_is_type2(
-    spanning_text: str, name: str
-) -> None:
+def test_dimension_with_a_tracked_column_is_type2(supply_text: str) -> None:
     """Claim 53 as amended: a dimension one of whose proposed columns is
-    tracked (a capacity / booking column of `courier`, `depot`) is a type-2 dim
-    keyed on `[id, valid_from]`, with its window columns."""
-    table = stub_named(spanning_text, name).table
+    tracked (`nurse`'s author property `grade`) is a type-2 dim keyed on
+    `[id, valid_from]`, with its window columns; its supply columns are not
+    proposed."""
+    table = stub_named(supply_text, "dim_nurse").table
     assert (table["role"], table["scd"], table["key"]) == (
         "dim",
         "type2",
         ["id", "valid_from"],
     )
-    assert columns_of(table)[0] == {"name": "id", "from": "record_index"}
-    assert columns_of(table)[-2:] == [
+    assert columns_of(table) == [
+        {"name": "id", "from": "record_index"},
+        {"name": "grade", "from": "prop__grade"},
         {"name": "valid_from", "derived": {"scd_window": "valid_from"}},
         {"name": "valid_to", "derived": {"scd_window": "valid_to"}},
     ]
+
+
+def _supply_line(name: str, versions: str) -> str:
+    """The commented candidate line of one supply timeline."""
+    return (
+        f"        # - {{name: {name}, from: prop__{name}}}  # candidate: the engine's"
+        f" supply timeline, {versions}; keep its changes as a fact at grain"
+        " history_interval"
+    )
+
+
+@pytest.mark.parametrize(
+    ("name", "columns", "supply"),
+    [
+        (
+            "dim_bay",
+            ["id", "name"],
+            [
+                _supply_line("capacity__units", "1.0 versions/record"),
+                _supply_line("capacity__allocated", "3.0 versions/record"),
+            ],
+        ),
+        (
+            "dim_room",
+            ["id"],
+            [_supply_line("booking__next_opening", "2.0 versions/record")],
+        ),
+    ],
+)
+def test_dimension_tracked_only_through_supply_is_type1_with_candidates(
+    supply_text: str, name: str, columns: list[str], supply: list[str]
+) -> None:
+    """C7: a dimension tracked only through its capacity columns, or only
+    through `booking__next_opening`, is a type-1 dim that offers each supply
+    column as a commented candidate with its versions per record."""
+    stub = stub_named(supply_text, name)
+    assert (stub.table["scd"], stub.table["key"]) == ("type1", ["id"])
+    assert column_names(stub.table) == columns
+    assert [line for line in stub.lines if "supply timeline" in line] == supply
+
+
+def test_supply_candidate_says_unknown_without_a_census(spanning_text: str) -> None:
+    """C7: on an emit with no `row_census` a supply candidate says the ratio is
+    unknown."""
+    stub = stub_named(spanning_text, "dim_depot")
+    assert stub.table["scd"] == "type1"
+    unknown = "versions/record unknown (no row_census in this emit)"
+    assert _supply_line("booking__next_opening", unknown) in stub.lines
+
+
+def test_constant_history_tracked_column_alone_is_type1(supply_text: str) -> None:
+    """C7: `site`'s `code` is history-tracked but of class `constant`, so it
+    versions nothing: the dim is type-1 and still proposes it, with no
+    per-version comment."""
+    stub = stub_named(supply_text, "dim_site")
+    assert (stub.table["scd"], stub.table["key"]) == ("type1", ["id"])
+    assert column_names(stub.table) == ["id", "code"]
+    assert "        - {name: code, from: prop__code}" in stub.lines
+
+
+def test_fact_stub_still_proposes_its_supply_columns(tmp_path: Path) -> None:
+    """A fact-role type's supply columns stay active columns, not candidates."""
+    write_roles_emit(tmp_path)
+    stub = stub_named(propose(tmp_path), "fact_ticket")
+    assert {"capacity__units", "capacity__allocated"} <= set(column_names(stub.table))
+    assert not any("supply timeline" in line for line in stub.lines)
 
 
 def test_dimension_tracked_only_through_a_lifecycle_is_type1(
@@ -940,16 +1262,49 @@ def test_candidate_into_an_engine_kind_names_its_table_by_placeholder(
     ]
 
 
-@pytest.mark.parametrize("kind", ["courier", "depot"])
-def test_type2_stub_carries_no_edge_candidate(spanning_text: str, kind: str) -> None:
-    """Claim 62: a type-2 stub carries no candidate, though `courier` has the
-    `capacity__queue` reference and `capacity__holders` collection."""
-    stub = stub_of_kind(spanning_text, kind)
+def test_type2_stub_carries_no_edge_candidate(supply_text: str) -> None:
+    """Claim 62: a type-2 stub's only candidates are its supply columns, though
+    `nurse` has the `capacity__queue` reference, which a type-1 stub (`bay`)
+    offers as an edge."""
+    stub = stub_of_kind(supply_text, "nurse")
     assert stub.table["scd"] == "type2"
-    assert candidates(stub.lines) == []
+    assert candidates(stub.lines) == [
+        {"name": "capacity__units", "from": "prop__capacity__units"},
+        {"name": "capacity__allocated", "from": "prop__capacity__allocated"},
+    ]
+    assert "capacity__queue_id" in [
+        c["name"] for c in candidates(stub_of_kind(supply_text, "bay").lines)
+    ]
 
 
-@pytest.mark.parametrize("text_fixture", ["spanning_text", "local_text"])
+def test_role_collection_candidate_names_the_where_its_edge_needs(
+    tmp_path: Path,
+) -> None:
+    """A role collection's candidate parses and its note says which `where` to
+    add; the same stub's capacity collection candidate carries no such note."""
+    write_roles_emit(tmp_path)
+    stub = stub_named(propose(tmp_path), "fact_ticket")
+    (role, capacity) = (line for line in stub.lines if "via: membership" in line)
+    assert parse_candidate(role) == {
+        "name": "bound_region_id",
+        "fk": {
+            "to": "dim_region",
+            "via": "membership",
+            "property": "roles__bound",
+            "member_field": "bound",
+        },
+    }
+    assert role.endswith(
+        "  # candidate: member of 'roles__bound' of dimension-role 'region'; add"
+        " where: {elem__role_name: <role>} to the fk, or a record bound to several"
+        " repeats its row"
+    )
+    assert capacity.endswith(
+        "  # candidate: member of 'capacity__holders' of dimension-role 'region'"
+    )
+
+
+@pytest.mark.parametrize("text_fixture", ["spanning_text", "local_text", "supply_text"])
 def test_every_candidate_parses_and_carries_no_target_key(
     request: pytest.FixtureRequest, text_fixture: str
 ) -> None:
@@ -1089,6 +1444,54 @@ def test_unedited_proposal_exports_gate_clean(
     assert counts == {"fact_customer_journey": 3, "fact_order_journey": 6}
     assert empty == []
     assert repeated == dict.fromkeys(repeated, 0)
+
+
+def _uncomment_supply(text: str) -> str:
+    """The proposal with every supply candidate uncommented."""
+    return "".join(
+        uncomment(line) if "supply timeline" in line else line
+        for line in text.splitlines(keepends=True)
+    )
+
+
+def test_supply_proposal_exports_unedited(
+    supply_dir: Path, supply_text: str, tmp_path: Path
+) -> None:
+    """C8: the supply emit's unedited proposal exports; only `nurse`, whose
+    `grade` changes once, holds more than one row."""
+    out = export_proposal(supply_dir, supply_text, tmp_path)
+    with duckdb.connect(str(out), read_only=True) as conn:
+        counts = {
+            str(t["name"]): _row_count(conn, str(t["name"]))
+            for t in active_tables(supply_text)
+        }
+    assert counts == {
+        "dim_bay": 1,
+        "dim_nurse": 2,
+        "dim_room": 1,
+        "dim_site": 1,
+        "fact_visit": 1,
+    }
+
+
+def test_uncommented_supply_candidates_export_on_both_scd_types(
+    supply_dir: Path, supply_text: str, tmp_path: Path
+) -> None:
+    """C7: the supply candidates, uncommented, export: the type-1 `bay` and
+    `room` carry their last values, and the type-2 `nurse` gains a version where
+    `capacity__allocated` changes."""
+    out = export_proposal(supply_dir, _uncomment_supply(supply_text), tmp_path)
+    with duckdb.connect(str(out), read_only=True) as conn:
+        bay = conn.execute(
+            "SELECT capacity__units, capacity__allocated FROM dim_bay"
+        ).fetchall()
+        room = conn.execute("SELECT booking__next_opening FROM dim_room").fetchall()
+        nurse = conn.execute(
+            "SELECT grade, capacity__allocated FROM dim_nurse ORDER BY valid_from"
+        ).fetchall()
+    assert bay == [(1, 0)]
+    assert room == [(60 * _S,)]
+    assert nurse == [("junior", 0), ("senior", 0), ("senior", 1)]
 
 
 def _ticket_row(
