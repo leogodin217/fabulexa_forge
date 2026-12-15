@@ -551,8 +551,9 @@ def cmd_stream(
         cli_bootstrap_servers: --bootstrap-servers value, or None.
 
     Returns:
-        0 on a delivered stream; 1 on any handled usage/reader/config/export/delivery
-        error.
+        0 on a delivered stream (per-topic counts printed to stderr under the
+        stdout sink, so stdout carries only events, and to stdout under file and
+        kafka); 1 on any handled usage/reader/config/export/delivery error.
     """
     import os
     from typing import Literal, cast
@@ -661,8 +662,10 @@ def cmd_stream(
         print(f"ERROR: {exc}", file=sys.stderr)
         return 1
 
+    # Under the stdout sink, stdout is the event stream and nothing else.
+    counts_to = sys.stderr if sink == "stdout" else sys.stdout
     for topic, count in outcome.events_per_topic.items():
-        print(f"  {topic}: {count} events")
+        print(f"  {topic}: {count} events", file=counts_to)
     return 0
 
 

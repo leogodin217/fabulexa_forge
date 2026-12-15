@@ -46,6 +46,11 @@ class MultiPartQuery(ExportRuntimeError):
     parts (`QuerySpec.parts`). Message names the table and its part count."""
 
 
+class OutputTargetExists(ExportRuntimeError):
+    """An export or a file stream would write over a file or a table that already
+    exists. Names them."""
+
+
 class RebaseError(ExporterError):
     """Base class for anchor-resolution failures (a config/usage error class)."""
 

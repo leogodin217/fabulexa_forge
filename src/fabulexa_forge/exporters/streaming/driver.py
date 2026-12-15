@@ -10,7 +10,8 @@ dispatches to a sink. The line-based sinks (stdout/file) share one
 callable-driven writer, `write_line_stream`; the Kafka sink is driven by the
 render's own `render_bytes` / `render_key_bytes` / `timestamp_ms` callables.
 Layer-direction invariant: imports playback, engine (`build_topic_set` only),
-notices (`record_notice`), config, anchor, errors — never CLI. The playback
+output_target (the file sink's target rule), notices (`record_notice`), config,
+anchor, errors — never CLI. The playback
 imports are deferred inside
 `stream_export` (not module-level): `playback/__init__.py`'s own import of
 `stream.py` / `stream_render.py` reaches back into `exporters.streaming.engine`,
@@ -31,6 +32,10 @@ from fabulexa_forge.errors import (
     ExportError,
     ExportRuntimeError,
     KafkaBootstrapUnresolvable,
+)
+from fabulexa_forge.exporters.output_target import (
+    create_output_directories,
+    refuse_existing_files,
 )
 from fabulexa_forge.exporters.streaming.engine import build_topic_set
 from fabulexa_forge.exporters.streaming.types import StreamOutcome
@@ -86,8 +91,8 @@ def stream_export(
         fmt: 'jsonl' or 'debezium'.
         sink: 'stdout', 'file', or 'kafka'.
         out: The output directory for the file sink; None for stdout and kafka.
-            Must already exist — the driver refuses a missing directory rather
-            than creating one.
+            Created, parents included, when missing; refused when it already
+            holds one of the run's topic files.
         anchor: The resolved effective anchor, or None.
         notice_sink: The caller-supplied notice receiver for the head's open
             (required — a caller wanting silence passes a discarding sink).
@@ -102,8 +107,10 @@ def stream_export(
         ExportError: fmt='debezium' with no resolved anchor or no debezium block;
             sink='kafka' with no resolved anchor (KafkaRequiresAnchor); a single-branch,
             config-resolvability, or business-rule failure from the eager pass.
+        OutputTargetExists: sink='file' and `out` already holds a
+            `<topic>.jsonl` of the run's topic set; raised before the head opens.
         ExportRuntimeError: an unsupported fmt, a sink/out mismatch, or
-            sink='file' with an `out` that is not an existing directory.
+            sink='file' with an `out` that is not a directory or cannot be created.
         KafkaDeliveryError: sink='kafka' and a connection, topic-creation, produce, or
             flush failure (a child of ExportRuntimeError).
         KafkaClientUnavailable: sink='kafka' and confluent-kafka is not installed.
@@ -122,27 +129,19 @@ def stream_export(
         raise ExportRuntimeError(
             "sink='stdout' requires out=None (no output directory)"
         )
-    # The file sink writes one <topic>.jsonl per topic into `out`; it does not
-    # create the directory (matching `export`, which refuses a missing output
-    # path rather than minting one). Checked up front so a missing directory
-    # fails before any topic file is written, never mid-run.
-    if sink == "file" and out is not None and not out.is_dir():
-        detail = (
-            "path exists but is not a directory"
-            if out.exists()
-            else "no such directory"
-        )
-        raise ExportRuntimeError(
-            f"sink='file' requires an existing output directory — {detail}: {out}"
-        )
+
+    topic_set = build_topic_set(config)
+    topic_files = (
+        tuple(out / f"{topic}.jsonl" for topic in topic_set) if out is not None else ()
+    )
+    if sink == "file":
+        refuse_existing_files(topic_files)
 
     # Business rule: KafkaRequiresAnchor — checked before the head opens or the
     # render resolves, so a kafka run with no anchor fails before any topic is
     # created.
     if sink == "kafka" and anchor is None:
         raise ExportError(_KAFKA_REQUIRES_ANCHOR_MSG)
-
-    topic_set = build_topic_set(config)
 
     from fabulexa_forge.playback.stream import open_stream_playback
     from fabulexa_forge.playback.stream_render import resolve_stream_render
@@ -184,6 +183,8 @@ def stream_export(
             paced=paced,
         )
 
+    if sink == "file":
+        create_output_directories(topic_files)
     outcome = write_line_stream(
         events, render.render_bytes, sink, out, topic_set=topic_set, paced=paced
     )

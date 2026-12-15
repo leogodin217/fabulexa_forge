@@ -394,6 +394,12 @@ write fresh paths.
 
 - `ColumnDecl.derived` says "one of the five derivation kinds"; there are eight.
 - `merge_gate.py` makes the stream directory by hand; forge now does.
+- From the Phase 1 review: `output_target.py`'s undo removes `out` only when this run created it, and no test covers an
+  author's own empty `.duckdb` file surviving a failed export; add one.
+- From the Phase 1 review: `stream --out` naming a regular file is refused only after the head opens; refuse it where
+  existing topic files are refused, before the head opens.
+- From the Phase 1 review: under duckdb a supplement whose source is the `.duckdb` path meets the target rule's refusal
+  before `SupplementSourceIsOutput`. Still refused, naming the path: no change; check that docstrings and docs say so.
 
 Canonical docs, in this phase's commit (there is no design doc to fold):
 - `companion-artifacts.md`: § Writing rules ("Overwritten unconditionally" holds for `--next` and for a second config into one `.duckdb`, not for CSV; a failed export puts back what was there), Invariant 4, the computed-column rule.

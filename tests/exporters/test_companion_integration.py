@@ -517,19 +517,11 @@ def test_overlay_unknown_table_raises_and_leaves_target_empty(tmp_path: Path) ->
 @pytest.mark.parametrize("fmt", ["csv", "duckdb"])
 def test_rerun_is_byte_identical_for_both_artifacts(tmp_path: Path, fmt: str) -> None:
     emit_dir = build_test_emit(_emit_subdir(tmp_path))
-    out = tmp_path / ("out" if fmt == "csv" else "wh.duckdb")
-    if fmt == "csv":
-        out.mkdir()
-
     fmt_lit = cast("Literal['csv', 'duckdb']", fmt)
 
-    def _run() -> tuple[bytes, bytes]:
-        if fmt == "duckdb":
-            # A full-export duckdb write creates its tables fresh; re-running
-            # into the same existing warehouse file is not this write path's
-            # contract (that is the incremental writer's job) -- a fresh
-            # target each run mirrors how a full export is actually invoked.
-            out.unlink(missing_ok=True)
+    def _run(run_dir: Path) -> tuple[bytes, bytes]:
+        # A full export refuses a target an earlier run wrote: each run gets its own.
+        out = run_dir / ("out" if fmt == "csv" else "wh.duckdb")
         with open_emit(emit_dir) as emit:
             export_dimensional(
                 emit,
@@ -545,12 +537,12 @@ def test_rerun_is_byte_identical_for_both_artifacts(tmp_path: Path, fmt: str) ->
             readme_path = out / "dimensional-readme.md"
             manifest_path = out / "dimensional-manifest.json"
         else:
-            readme_path = tmp_path / "wh-dimensional-readme.md"
-            manifest_path = tmp_path / "wh-dimensional-manifest.json"
+            readme_path = run_dir / "wh-dimensional-readme.md"
+            manifest_path = run_dir / "wh-dimensional-manifest.json"
         return readme_path.read_bytes(), manifest_path.read_bytes()
 
-    first_readme, first_manifest = _run()
-    second_readme, second_manifest = _run()
+    first_readme, first_manifest = _run(tmp_path / "first")
+    second_readme, second_manifest = _run(tmp_path / "second")
 
     assert first_readme == second_readme
     assert first_manifest == second_manifest

@@ -929,6 +929,74 @@ def test_range_duckdb_fresh_creates_standalone_artifact(tmp_path: Path) -> None:
     assert win is not None and int(win[0]) == 0
 
 
+@pytest.mark.parametrize(
+    "failing",
+    [
+        "fabulexa_forge.writers.duckdb._create_from_parts",
+        "fabulexa_forge.incremental.driver.write_companion_artifacts",
+    ],
+)
+def test_failed_duckdb_range_leaves_nothing_and_re_runs(
+    tmp_path: Path, failing: str
+) -> None:
+    """A range failing in the writer or at the artifacts leaves no `.duckdb`, so
+    the corrected re-run is not refused."""
+    emit_dir = _build_emit(tmp_path)
+    config = _simple_config(with_incremental=False)
+    out = tmp_path / "ranges" / "range.duckdb"
+    window = Window(index=None, start_ns=0, end_ns=100, label="r_ns0_ns100")
+
+    def _run() -> None:
+        with open_emit(emit_dir) as emit:
+            export_window(
+                emit,
+                config,
+                out,
+                "duckdb",
+                None,
+                window,
+                None,
+                notice_sink=discard_notice_sink,
+                overlay=None,
+                supplements=(),
+            )
+
+    def _boom(*_args: object) -> None:
+        raise ExportRuntimeError("simulated failure")
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(failing, _boom)
+        with pytest.raises(ExportRuntimeError, match="simulated failure"):
+            _run()
+    assert list(out.parent.iterdir()) == []
+
+    _run()
+    assert out.exists()
+
+
+def test_duckdb_next_creates_a_missing_directory_and_continues(tmp_path: Path) -> None:
+    """--next into a missing directory emits window 0, and the next call window 1."""
+    emit_dir = _build_emit(tmp_path)
+    config = _simple_config()
+    out = tmp_path / "not" / "there" / "wh.duckdb"
+
+    for index in (0, 1):
+        with open_emit(emit_dir) as emit:
+            outcome = export_incremental_next(
+                emit,
+                config,
+                out,
+                "duckdb",
+                None,
+                notice_sink=discard_notice_sink,
+                overlay=None,
+                supplements=(),
+            )
+        assert outcome.status == "emitted"
+        assert outcome.window is not None
+        assert outcome.window.index == index
+
+
 def test_range_csv_fresh_creates_standalone_artifact(tmp_path: Path) -> None:
     """export_window (index=None, csv) writes standalone artifact, no cursor file."""
     emit_dir = _build_emit(tmp_path)

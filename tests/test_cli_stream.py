@@ -2,7 +2,7 @@
 
 Covers:
 - main(["stream", ...]) routes to cmd_stream
-- End-to-end stdout: exit 0, JSONL on stdout, per-topic counts
+- End-to-end stdout: exit 0, JSON lines only on stdout, per-topic counts on stderr
 - End-to-end file: exit 0, <kind>.jsonl files written
 - sink/out pairing errors: --sink file without --out → exit 1; --sink stdout with --out → exit 1
 - --fmt other than 'jsonl' → exit 1
@@ -221,35 +221,44 @@ class TestEndToEndStdout:
         )
         captured = capsys.readouterr()
         assert rc == 0
-        # All stdout lines before the summary line are JSONL
-        jsonl_lines = [ln for ln in captured.out.splitlines() if ln.startswith("{")]
+        jsonl_lines = captured.out.splitlines()
         assert len(jsonl_lines) > 0
         for line in jsonl_lines:
             obj = json.loads(line)
             assert "seq" in obj
             assert "op" in obj
 
-    def test_stdout_per_topic_counts_printed(
-        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    @pytest.mark.parametrize("speed", [None, 1e9], ids=["unpaced", "paced"])
+    @pytest.mark.parametrize("fmt", ["jsonl", "debezium"])
+    def test_stdout_is_json_lines_only_and_counts_go_to_stderr(
+        self,
+        tmp_path: Path,
+        capsys: pytest.CaptureFixture[str],
+        fmt: str,
+        speed: float | None,
     ) -> None:
-        """Per-topic event counts are printed to stdout on success."""
+        """Every stdout line parses as JSON; the per-topic count is on stderr."""
+        from datetime import datetime
+
         emit_dir = _build_spanning_emit(tmp_path / "emit")
         config_path = tmp_path / "stream.yaml"
-        _write_stream_config(config_path, ["actor"])
+        _write_debezium_stream_config(config_path, ["actor"])
 
         rc = cmd_stream(
             emit_dir=emit_dir,
             config_path=config_path,
-            fmt="jsonl",
+            fmt=fmt,
             sink="stdout",
             out=None,
-            cli_base_date=None,
-            cli_timezone=None,
+            cli_base_date=datetime(2026, 1, 1),
+            cli_timezone="UTC",
+            cli_speed=speed,
         )
         captured = capsys.readouterr()
         assert rc == 0
-        assert "actor" in captured.out
-        assert "events" in captured.out
+        messages = [json.loads(line) for line in captured.out.splitlines()]
+        assert len(messages) > 0
+        assert f"  actor: {len(messages)} events\n" in captured.err
 
 
 # ---------------------------------------------------------------------------
@@ -279,10 +288,42 @@ class TestEndToEndFile:
             cli_base_date=None,
             cli_timezone=None,
         )
-        capsys.readouterr()
+        captured = capsys.readouterr()
         assert rc == 0
         assert (out_dir / "actor.jsonl").exists()
         assert (out_dir / "task.jsonl").exists()
+        assert "  actor: " in captured.out
+        assert "  task: " in captured.out
+        assert "events" not in captured.err
+
+    def test_file_sink_creates_the_directory_and_refuses_a_second_run(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        """A missing --out is created; the same command again exits 1 naming the
+        topic file, its bytes unchanged."""
+        emit_dir = _build_spanning_emit(tmp_path / "emit")
+        config_path = tmp_path / "stream.yaml"
+        out_dir = tmp_path / "not" / "there"
+        _write_stream_config(config_path, ["actor"])
+
+        def _stream() -> int:
+            return cmd_stream(
+                emit_dir=emit_dir,
+                config_path=config_path,
+                fmt="jsonl",
+                sink="file",
+                out=out_dir,
+                cli_base_date=None,
+                cli_timezone=None,
+            )
+
+        assert _stream() == 0
+        delivered = (out_dir / "actor.jsonl").read_bytes()
+        capsys.readouterr()
+
+        assert _stream() == 1
+        assert str(out_dir / "actor.jsonl") in capsys.readouterr().err
+        assert (out_dir / "actor.jsonl").read_bytes() == delivered
 
     def test_file_jsonl_content_is_valid(
         self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
@@ -555,7 +596,7 @@ class TestAnchorFlow:
             cli_timezone=None,
         )
         captured = capsys.readouterr()
-        jsonl_lines = [ln for ln in captured.out.splitlines() if ln.startswith("{")]
+        jsonl_lines = captured.out.splitlines()
         assert len(jsonl_lines) > 0
         obj = json.loads(jsonl_lines[0])
         assert isinstance(obj["ts"], int)
@@ -580,7 +621,7 @@ class TestAnchorFlow:
             cli_timezone="UTC",
         )
         captured = capsys.readouterr()
-        jsonl_lines = [ln for ln in captured.out.splitlines() if ln.startswith("{")]
+        jsonl_lines = captured.out.splitlines()
         assert len(jsonl_lines) > 0
         obj = json.loads(jsonl_lines[0])
         ts = obj["ts"]
@@ -617,7 +658,7 @@ class TestDebeziumCli:
         )
         captured = capsys.readouterr()
         assert rc == 0
-        msg_lines = [ln for ln in captured.out.splitlines() if ln.startswith("{")]
+        msg_lines = captured.out.splitlines()
         assert len(msg_lines) > 0
         for line in msg_lines:
             msg = json.loads(line)
@@ -1166,6 +1207,7 @@ class TestKafkaSinkEndToEndFake:
         assert rc == 0
         assert "actor" in captured.out
         assert "events" in captured.out
+        assert "events" not in captured.err
 
     def test_kafka_client_unavailable_returns_1(
         self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
@@ -1406,7 +1448,7 @@ class TestMembershipDebeziumCli:
         )
         captured = capsys.readouterr()
         assert rc == 0
-        msg_lines = [ln for ln in captured.out.splitlines() if ln.startswith("{")]
+        msg_lines = captured.out.splitlines()
         assert len(msg_lines) == 3
         for line in msg_lines:
             msg = json.loads(line)

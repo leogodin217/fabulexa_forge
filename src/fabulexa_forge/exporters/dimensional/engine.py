@@ -62,7 +62,6 @@ from fabulexa_forge.exporters.base_relations import (
     wrap_site_counts,
 )
 from fabulexa_forge.exporters.companion import (
-    companion_artifact_paths,
     validate_overlay_tables,
     write_companion_artifacts,
 )
@@ -107,6 +106,11 @@ from fabulexa_forge.exporters.history_notice import (
     unreadable_at_condition,
 )
 from fabulexa_forge.exporters.horizon import compose_window_delta_sql
+from fabulexa_forge.exporters.output_target import (
+    fresh_output_target,
+    full_export_files,
+    refuse_existing_outputs,
+)
 from fabulexa_forge.exporters.query_spec import QuerySpec, write_query_specs
 from fabulexa_forge.exporters.selection_spine import matching_no_row_sql
 from fabulexa_forge.exporters.supplements import (
@@ -114,7 +118,6 @@ from fabulexa_forge.exporters.supplements import (
     compile_supplement_specs,
 )
 from fabulexa_forge.notices import record_notice
-from fabulexa_forge.writers.csv import csv_output_paths
 
 __all__ = ["QuerySpec", "build_query_specs", "export_dimensional"]
 
@@ -1108,31 +1111,6 @@ def _build_windowed_query_specs(
     return specs
 
 
-def _dimensional_output_paths(
-    out: "Path",
-    table_names: list[str],
-    config: "ExportConfig",
-    fmt: Literal["csv", "duckdb"],
-) -> "set[Path]":
-    """Every file a full dimensional export writes, for the source-is-output gate.
-
-    Args:
-        out: The output target — directory (csv) or `.duckdb` file path.
-        table_names: Every output table's name, plan + calendar + supplement
-            order.
-        config: The validated export config.
-        fmt: The resolved output format.
-
-    Returns:
-        Under CSV: one `<out>/<table>.csv` per name plus the companion pair.
-        Under DuckDB: `out` itself plus the companion pair.
-    """
-    readme_path, manifest_path = companion_artifact_paths(out, config.mode, fmt)
-    if fmt == "csv":
-        return {*csv_output_paths(out, table_names, None), readme_path, manifest_path}
-    return {out, readme_path, manifest_path}
-
-
 def export_dimensional(
     emit: "Emit",
     config: "ExportConfig",
@@ -1167,16 +1145,19 @@ def export_dimensional(
     dispatch and companion write. Dispatches by `fmt` to the matching writer,
     handing it the open `emit` (the writer materializes each spec through
     `Emit.query_typed`), then writes the companion README + manifest and
-    returns the report.
+    returns the report. The target follows the one rule of
+    `exporters.output_target`: checked before the compile and again with every
+    table name, written whole or not at all.
 
     Args:
         emit: The open emit.
         config: The validated export config (mode='dimensional').
         out: The output target — interpreted by `fmt`: a **directory** that
             receives one `<table>.csv` per declared table (`fmt='csv'`), or the
-            **`.duckdb` file path** to create (`fmt='duckdb'`). The two writers'
-            output shapes (one file per table vs. one file holding every table)
-            are the reason `out` is a directory for CSV and a file for DuckDB.
+            **`.duckdb` file path** to create or add to (`fmt='duckdb'`). The
+            two writers' output shapes (one file per table vs. one file holding
+            every table) are the reason `out` is a directory for CSV and a file
+            for DuckDB.
         fmt: Output format. The CLI constrains the raw `--fmt` string to
             `{'csv','duckdb'}` before this is reached (see `cmd_export`).
         anchor: The resolved EffectiveAnchor, or None for raw sim_time integers.
@@ -1195,6 +1176,8 @@ def export_dimensional(
         obey this rule identically.
 
     Raises:
+        OutputTargetExists: Under csv a file, under duckdb a table, that this
+            export writes already exists.
         ExportError: Branch guard or a business rule fails; a supplement
             name collides with a reserved bookkeeping table name.
         TemporalRenderRequiresAnchor: A supplement TIMESTAMPTZ column with
@@ -1212,6 +1195,7 @@ def export_dimensional(
         TemporalClassUnavailableError: Non-conformant temporal pair.
     """
     assert config.dimensional is not None
+    refuse_existing_outputs(out, (), config.mode, fmt)
     election = resolve_election(emit.sidecar, config.keys)
     specs = build_query_specs(
         emit,
@@ -1237,14 +1221,15 @@ def export_dimensional(
         + [spec.table_name for spec in supplement_specs]
     )
     check_supplement_sources_not_outputs(
-        supplements, _dimensional_output_paths(out, all_names, config, fmt), ()
+        supplements, full_export_files(out, all_names, config.mode, fmt), ()
     )
     if overlay is not None:
         validate_overlay_tables(overlay, all_names)
     if config.date_dimension is not None:
         check_date_refs_in_range(emit, specs, config.date_dimension)
-    report = write_query_specs(
-        emit, [*specs, *calendar_specs, *supplement_specs], out, fmt
-    )
-    write_companion_artifacts(emit, config, fmt, anchor, report, overlay, out, None)
+    with fresh_output_target(out, all_names, config.mode, fmt):
+        report = write_query_specs(
+            emit, [*specs, *calendar_specs, *supplement_specs], out, fmt
+        )
+        write_companion_artifacts(emit, config, fmt, anchor, report, overlay, out, None)
     return report

@@ -274,12 +274,7 @@ class TestKafkaCliMarkedBundle:
         }
 
         assert cmd_stream(sink="stdout", **stream_args) == 0
-        # stdout: the JSONL events, then the per-topic counts.
-        expected = [
-            json.loads(line)
-            for line in capsys.readouterr().out.splitlines()
-            if line.startswith("{")
-        ]
+        expected = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
 
         rc = cmd_stream(sink="kafka", **stream_args)
         err = capsys.readouterr().err
