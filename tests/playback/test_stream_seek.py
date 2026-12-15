@@ -629,7 +629,7 @@ def test_snapshot_reads_through_query_batches_after_the_count_closes(
     config = scenario_config(scenario)
     counting, count_queries, snapshot_queries = _snapshot_queries(plant_emit, config)
 
-    assert counting.sql_of("query_arrow") == []
+    assert counting.sql_of("query_typed") == []
     assert all(sql.startswith(_REPEAT_CHECK) for sql in counting.sql_of("query"))
     first_snapshot_batch = next(
         i

@@ -1,9 +1,9 @@
 """Emit I/O layer for fabulexa_forge.reader.
 
 Provides open_emit (file-location, JSON-parse, Sidecar.from_raw delegation,
-read-only DuckDB open), the Emit handle (query, query_arrow, query_batches,
-close, context manager), and connect_configured (any other DuckDB database
-under the emit connection's resource settings).
+read-only DuckDB open), the Emit handle (query, query_arrow, query_typed,
+query_batches, close, context manager), and connect_configured (any other
+DuckDB database under the emit connection's resource settings).
 """
 
 from __future__ import annotations
@@ -29,6 +29,7 @@ if TYPE_CHECKING:
 
 from fabulexa_forge._sql import register_render_functions
 from fabulexa_forge.errors import ExportRuntimeError
+from fabulexa_forge.reader.carriage import CarriedTable, carry_query
 from fabulexa_forge.reader.errors import (
     EmitNotFoundError,
     RunDatabaseError,
@@ -555,6 +556,33 @@ class Emit:
             raise run_database_error("query_arrow failed", exc) from exc
         return cast("_pyarrow.Table", table)
 
+    def query_typed(
+        self,
+        sql: str,
+        parameters: tuple[object, ...],
+    ) -> CarriedTable:
+        """Execute a read-only SELECT and return its result with each column's
+        DuckDB type (`carry_query` on the emit's connection).
+
+        Args:
+            sql: A read-only SELECT against run.duckdb.
+            parameters: Positional bind parameters; the empty tuple when none.
+
+        Returns:
+            The result, typed at zero rows. A column of a type Arrow cannot
+            return holds its DuckDB text, its field naming the type.
+
+        Raises:
+            RunDatabaseError: The statement fails, DuckDB refuses to describe
+                it, or a column's type cannot be carried (`survives_arrow`).
+                DuckDB's out-of-memory error carries one appended sentence
+                naming FABULEXA_FORGE_DUCKDB_MEMORY_LIMIT.
+        """
+        try:
+            return carry_query(self._conn, sql, parameters)
+        except Exception as exc:
+            raise run_database_error("query_typed failed", exc) from exc
+
     def query_batches(
         self,
         sql: str,
@@ -564,10 +592,11 @@ class Emit:
         """Execute a read-only SELECT and yield its rows in batches, on its own cursor.
 
         The batched read surface over the emit's DuckDB, beside the row-tuple
-        `query` and the columnar `query_arrow`. Lazy: nothing executes until the
-        first batch is pulled. The statement then runs on a cursor opened for this
-        call alone on the emit's database, so several batched answers read
-        concurrently and the emit's own connection stays free for `query`. Rows
+        `query` and the columnar `query_arrow` and `query_typed`. Lazy:
+        nothing executes until the first batch is pulled. The statement then
+        runs on a cursor opened for this call alone on the emit's database, so
+        several batched answers read concurrently and the emit's own
+        connection stays free for `query`. Rows
         and values are exactly what `query` returns for the same statement, in the
         statement's result order, at most `batch_rows` per batch; the last batch
         may be shorter and no batch is empty. The cursor opens at the first pull
@@ -650,11 +679,11 @@ def pin_session_timezone(emit: Emit, anchor: "EffectiveAnchor") -> None:
 
     Called once by the anchor-resolving driver (the export driver in
     cli.py; tier-2 shaped playback's open) after anchor resolution, before
-    any relation materializes. Connection-scoped: covers `query` and
-    `query_arrow`, and `query_batches` copies it onto each cursor. A pure
-    function of the resolved anchor — same anchor -> same session state ->
-    byte-identical zone-bearing text forms on any machine. Never called by a mode or a
-    writer. With no resolved anchor there is no call.
+    any relation materializes. Connection-scoped: covers `query`,
+    `query_arrow` and `query_typed`, and `query_batches` copies it onto each
+    cursor. A pure function of the resolved anchor — same anchor -> same
+    session state -> byte-identical zone-bearing text forms on any machine.
+    Never called by a mode or a writer. With no resolved anchor there is no call.
 
     Args:
         emit: The open emit whose materialization session is pinned.

@@ -2,7 +2,7 @@ sprint: declared-types
 parent_branch: declared-types-work
 baseline_sha: 4e0b5821e76f3c107cdb838c4101c2be02098597
 started: 2026-12-15
-current_phase: 4
+current_phase: 5
 estimate_minutes: 355   # phases 40+40+40+45+50, F1 40 (control's ruling), cleanup 50, sprint end 50
 capabilities:
   - reader: [structural type-name check, the one cast function, query_typed and typed carriage]
@@ -71,7 +71,7 @@ phases:
           - "tests/derivations/test_unreadable_history.py"
           - "tests/exporters/test_history_value_notice.py"
   4:
-    status: pending
+    status: complete
     name: "typed carriage in the writers, the seam and compare"
     demo: "docs/sprints/declared-types/demos/phase_4_carriage.py"
     steps:

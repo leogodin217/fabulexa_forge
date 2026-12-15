@@ -42,6 +42,7 @@ from fabulexa_forge.compare.report import (
     TableComparison,
     table_is_equal,
 )
+from fabulexa_forge.reader.carriage import carry_query, is_text_carried
 
 _SCHEMA_KIND_ORDER = (
     "table-missing",
@@ -318,16 +319,19 @@ def _materialize_encoded_rows(
     """Materialize one DuckDB-sourced table's compared columns as canonically
     encoded row tuples.
 
+    A column of a type Arrow cannot carry is encoded as its DuckDB text.
+
     An empty compared-column set degenerates to a row-count check: every row
     encodes as the empty tuple.
     """
     if not columns:
         return [() for _ in range(_row_count(conn, table_ref))]
     column_list = ", ".join(quote_identifier(name) for name, _ in columns)
-    arrow_table = conn.execute(
-        f"SELECT {column_list} FROM {table_ref}"
-    ).fetch_arrow_table()
-    families = [family for _, family in columns]
+    arrow_table = carry_query(conn, f"SELECT {column_list} FROM {table_ref}", ()).data
+    families: list[CanonicalFamily] = [
+        "text" if is_text_carried(field) else family
+        for field, (_, family) in zip(arrow_table.schema, columns)
+    ]
     arrow_columns = [arrow_table.column(i) for i in range(len(columns))]
     rows: list[tuple[str | None, ...]] = []
     for i in range(arrow_table.num_rows):

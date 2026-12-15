@@ -1166,7 +1166,7 @@ def export_dimensional(
     `dim_date`, then supplements — all three flow through the same write
     dispatch and companion write. Dispatches by `fmt` to the matching writer,
     handing it the open `emit` (the writer materializes each spec through
-    `Emit.query_arrow`), then writes the companion README + manifest and
+    `Emit.query_typed`), then writes the companion README + manifest and
     returns the report.
 
     Args:

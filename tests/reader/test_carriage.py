@@ -1,0 +1,293 @@
+"""Tests for typed carriage (`reader/carriage.py`): which types Arrow loses,
+how their columns are carried, and the SELECT that restores them."""
+
+from __future__ import annotations
+
+from typing import TYPE_CHECKING, cast
+
+import duckdb
+import pytest
+from _support.typed_rows import (
+    ALL_VERSIONS,
+    TYPED_COLUMNS,
+    UUID_COLUMN,
+    typed_schema,
+    typed_select,
+    typed_texts,
+)
+
+from fabulexa_forge.reader import (
+    DUCKDB_TYPE_KEY,
+    CarriedTable,
+    carry_query,
+    is_text_carried,
+    open_emit,
+    survives_arrow,
+)
+from fabulexa_forge.reader.errors import RunDatabaseError, SidecarStructureError
+
+from ._emit_helpers import write_minimal_emit
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
+    from pathlib import Path
+
+    import pyarrow as pa
+
+_PLAIN_SQL = (
+    "SELECT 1::BIGINT AS id, 'a' AS name, 1.5::DOUBLE AS price,"
+    " DATE '2024-01-01' AS due, 1.25::DECIMAL(5,2) AS cost"
+)
+"""A SELECT whose every type Arrow returns as itself."""
+
+
+class _SpyConnection:
+    """A DuckDB connection recording each statement it runs."""
+
+    def __init__(self, inner: duckdb.DuckDBPyConnection) -> None:
+        self.inner = inner
+        self.statements: list[str] = []
+
+    def execute(self, sql: str, parameters: list[object]) -> duckdb.DuckDBPyConnection:
+        self.statements.append(sql)
+        return self.inner.execute(sql, parameters)
+
+
+@pytest.fixture
+def conn() -> Iterator[duckdb.DuckDBPyConnection]:
+    with duckdb.connect(":memory:") as connection:
+        yield connection
+
+
+def _entries(table: pa.Table) -> dict[str, str]:
+    """Each field's `duckdb_type` entry, for the fields that have one."""
+    return {
+        field.name: field.metadata[DUCKDB_TYPE_KEY.encode()].decode()
+        for field in table.schema
+        if is_text_carried(field)
+    }
+
+
+def _restore(
+    conn: duckdb.DuckDBPyConnection, carried: CarriedTable
+) -> tuple[list[tuple[str, str]], list[tuple[object, ...]]]:
+    """The restored relation's (name, type) pairs and its rows."""
+    conn.register("carried", carried.data)
+    restoring = carried.restoring_select("carried")
+    described = conn.execute(f"DESCRIBE {restoring}").fetchall()
+    return [(row[0], row[1]) for row in described], conn.execute(restoring).fetchall()
+
+
+# ---------------------------------------------------------------------------
+# survives_arrow
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "sql_type",
+    [
+        "BIGINT",
+        "VARCHAR",
+        "DOUBLE",
+        "DECIMAL(38,0)",
+        "TIMESTAMP WITH TIME ZONE",
+        "INTERVAL",
+        "BLOB",
+        "DECIMAL(5,2)[]",
+        "INTEGER[3]",
+        "UNION(n BIGINT, s VARCHAR)",
+        "STRUCT(u UNION(n BIGINT, s VARCHAR))",
+    ],
+)
+def test_type_arrow_returns_survives(sql_type: str) -> None:
+    assert survives_arrow(sql_type) is True
+
+
+@pytest.mark.parametrize("sql_type", [column.sql_type for column in TYPED_COLUMNS])
+def test_type_arrow_changes_does_not_survive(sql_type: str) -> None:
+    assert survives_arrow(sql_type) is False
+
+
+@pytest.mark.parametrize(
+    "sql_type",
+    [
+        "UHUGEINT",
+        "VARINT",
+        "UHUGEINT[]",
+        "UHUGEINT[][]",
+        "UHUGEINT[3]",
+        "STRUCT(n BIGINT, u UHUGEINT)",
+        "MAP(VARCHAR, UHUGEINT)",
+        "MAP(UHUGEINT, VARCHAR)",
+    ],
+)
+def test_type_arrow_holds_as_duckdb_bytes_does_not_survive(sql_type: str) -> None:
+    """DuckDB reads such a column back as its own type, but no other reader
+    can read its values, so it is carried as text."""
+    assert survives_arrow(sql_type) is False
+
+
+@pytest.mark.parametrize(
+    "sql_type",
+    [
+        "UNION(n HUGEINT, s VARCHAR)",
+        "UNION(n UHUGEINT, s VARCHAR)",
+        "UNION(n HUGEINT, s VARCHAR)[]",
+        "STRUCT(u UNION(n HUGEINT, s VARCHAR))",
+        "STRUCT(u UNION(n BIGINT, s VARCHAR), h HUGEINT)",
+        "MAP(VARCHAR, UNION(n HUGEINT, s VARCHAR))",
+    ],
+)
+def test_lost_type_holding_a_union_is_refused(sql_type: str) -> None:
+    with pytest.raises(SidecarStructureError) as caught:
+        survives_arrow(sql_type)
+    message = str(caught.value)
+    assert repr(sql_type) in message
+    assert "UNION, whose text does not say which member a value is" in message
+
+
+@pytest.mark.parametrize("sql_type", ["NOSUCHTYPE", "BIGINT) AS x, (SELECT 1"])
+def test_string_that_names_no_type_is_refused(sql_type: str) -> None:
+    with pytest.raises(SidecarStructureError, match="is not a DuckDB type name"):
+        survives_arrow(sql_type)
+
+
+def test_each_type_is_asked_once() -> None:
+    survives_arrow.cache_clear()
+    for _ in range(3):
+        survives_arrow("UUID")
+        survives_arrow("BIGINT")
+    assert survives_arrow.cache_info().misses == 2
+
+
+# ---------------------------------------------------------------------------
+# carry_query and restoring_select
+# ---------------------------------------------------------------------------
+
+
+def test_plain_query_runs_its_own_text_with_no_entry(
+    conn: duckdb.DuckDBPyConnection,
+) -> None:
+    spy = _SpyConnection(conn)
+    carried = carry_query(cast("duckdb.DuckDBPyConnection", spy), _PLAIN_SQL, ())
+    assert spy.statements == [f"DESCRIBE {_PLAIN_SQL}", _PLAIN_SQL]
+    assert [field.metadata for field in carried.data.schema] == [None] * 5
+    assert carried.data.schema.equals(
+        conn.execute(_PLAIN_SQL).fetch_arrow_table().schema, check_metadata=True
+    )
+    assert carried.restoring_select("carried") == "SELECT * FROM carried"
+
+
+def test_lost_columns_are_text_naming_their_type(
+    conn: duckdb.DuckDBPyConnection,
+) -> None:
+    carried = carry_query(conn, typed_select(TYPED_COLUMNS, ALL_VERSIONS), ())
+    assert carried.types == typed_schema(TYPED_COLUMNS)
+    assert _entries(carried.data) == {c.name: c.sql_type for c in TYPED_COLUMNS}
+    for column in TYPED_COLUMNS:
+        assert str(carried.data.schema.field(column.name).type) == "string"
+        assert carried.data.column(column.name).to_pylist() == list(column.texts)
+
+
+def test_restoring_select_returns_types_and_values(
+    conn: duckdb.DuckDBPyConnection,
+) -> None:
+    sql = typed_select(TYPED_COLUMNS, ALL_VERSIONS)
+    types, rows = _restore(conn, carry_query(conn, sql, ()))
+    assert tuple(types) == typed_schema(TYPED_COLUMNS)
+    assert rows == conn.execute(sql).fetchall()
+
+
+def test_empty_result_keeps_its_types(conn: duckdb.DuckDBPyConnection) -> None:
+    carried = carry_query(conn, typed_select(TYPED_COLUMNS, {}), ())
+    assert carried.data.num_rows == 0
+    assert _entries(carried.data) == {c.name: c.sql_type for c in TYPED_COLUMNS}
+    types, rows = _restore(conn, carried)
+    assert tuple(types) == typed_schema(TYPED_COLUMNS)
+    assert rows == []
+
+
+def test_union_of_surviving_members_keeps_each_value_s_member(
+    conn: duckdb.DuckDBPyConnection,
+) -> None:
+    """Beside a text-carried column too, the union itself is not text."""
+    union = "UNION(n BIGINT, s VARCHAR)"
+    carried = carry_query(
+        conn,
+        f"SELECT CAST(x AS {union}) AS u, CAST(NULL AS UUID) AS lost"
+        f" FROM (SELECT union_value(n := 5::BIGINT)::{union} AS x"
+        f" UNION ALL SELECT union_value(s := '5')::{union})",
+        (),
+    )
+    assert _entries(carried.data) == {"lost": "UUID"}
+    conn.register("carried", carried.data)
+    tags = conn.execute(
+        f"SELECT union_tag(u)::VARCHAR FROM ({carried.restoring_select('carried')})"
+    ).fetchall()
+    assert tags == [("n",), ("s",)]
+
+
+def test_columns_of_equal_names_stay_distinct(
+    conn: duckdb.DuckDBPyConnection,
+) -> None:
+    first, second, *_ = UUID_COLUMN.texts
+    sql = f"SELECT '{first}'::UUID AS id, '{second}'::UUID AS \"ID\", 7 AS id"
+    carried = carry_query(conn, sql, ())
+    assert carried.types == (("id", "UUID"), ("ID", "UUID"), ("id", "INTEGER"))
+    assert carried.data.schema.names == ["id", "ID", "id"]
+    assert [column.to_pylist() for column in carried.data.columns] == [
+        [first],
+        [second],
+        [7],
+    ]
+
+
+def test_parameters_and_a_closing_comment(conn: duckdb.DuckDBPyConnection) -> None:
+    text = UUID_COLUMN.texts[0]
+    carried = carry_query(conn, "SELECT CAST(? AS UUID) AS id -- the key", (text,))
+    assert carried.data.column("id").to_pylist() == [text]
+
+
+def test_many_ordered_rows_keep_their_order(conn: duckdb.DuckDBPyConnection) -> None:
+    count = 200_000
+    sql = (
+        "SELECT (i * 7919) % 200000 AS n, CAST((i * 7919) % 200000 AS HUGEINT) AS big"
+        f" FROM range({count}) AS r(i) ORDER BY n DESC"
+    )
+    carried = carry_query(conn, sql, ())
+    assert _entries(carried.data) == {"big": "HUGEINT"}
+    assert carried.data.column("n").to_pylist() == list(range(count - 1, -1, -1))
+
+
+# ---------------------------------------------------------------------------
+# Emit.query_typed
+# ---------------------------------------------------------------------------
+
+
+def test_query_typed_carries_the_emit_s_query(tmp_path: Path) -> None:
+    with open_emit(write_minimal_emit(tmp_path)) as emit:
+        carried = emit.query_typed(typed_select(TYPED_COLUMNS, ALL_VERSIONS), ())
+    assert carried.types == typed_schema(TYPED_COLUMNS)
+    rows = zip(*(column.to_pylist() for column in carried.data.columns), strict=True)
+    assert [(str(k), *rest) for k, *rest in rows] == typed_texts(
+        TYPED_COLUMNS, ALL_VERSIONS
+    )
+
+
+@pytest.mark.parametrize(
+    "sql",
+    ["CREATE TABLE x (a INTEGER)", "SELECT no_such_column", "SELECT error('late')"],
+)
+def test_query_typed_failure_is_a_run_database_error(tmp_path: Path, sql: str) -> None:
+    with open_emit(write_minimal_emit(tmp_path)) as emit:
+        with pytest.raises(RunDatabaseError, match="query_typed failed"):
+            emit.query_typed(sql, ())
+
+
+def test_query_typed_names_a_type_it_cannot_carry(tmp_path: Path) -> None:
+    union = "UNION(n HUGEINT, s VARCHAR)"
+    with open_emit(write_minimal_emit(tmp_path)) as emit:
+        with pytest.raises(RunDatabaseError) as caught:
+            emit.query_typed(f"SELECT CAST(NULL AS {union}) AS u", ())
+    assert union in str(caught.value)
+    assert "which member a value is" in str(caught.value)

@@ -221,15 +221,16 @@ def _query_state_table(
         order: The ORDER BY terms.
 
     Returns:
-        The materialized table.
+        The materialized table; a column of a type Arrow cannot carry holds
+        its DuckDB text, its field naming the type (`CarriedTable.data`).
     """
     where, parameters = scope_restriction(instance_ids, None, None)
     names = ", ".join(f'"{name}"' for name in columns)
-    return emit.query_arrow(
+    return emit.query_typed(
         f'SELECT {names} FROM ({state_at}) AS "_state"{where} '
         f"ORDER BY {', '.join(order)}",
         parameters,
-    )
+    ).data
 
 
 def _build_record_state_table(

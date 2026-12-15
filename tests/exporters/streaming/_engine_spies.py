@@ -19,8 +19,8 @@ if TYPE_CHECKING:
     from collections.abc import Generator, Iterator
 
     import duckdb
-    import pyarrow
 
+    from fabulexa_forge.reader import CarriedTable
     from fabulexa_forge.reader.emit import Emit
 
 Row = tuple[object, ...]
@@ -58,9 +58,9 @@ class CountingEmit:
         self.statements.append(("query", sql))
         return self.inner.query(sql, parameters)
 
-    def query_arrow(self, sql: str, parameters: tuple[object, ...]) -> pyarrow.Table:
-        self.statements.append(("query_arrow", sql))
-        return self.inner.query_arrow(sql, parameters)
+    def query_typed(self, sql: str, parameters: tuple[object, ...]) -> CarriedTable:
+        self.statements.append(("query_typed", sql))
+        return self.inner.query_typed(sql, parameters)
 
     def query_batches(
         self, sql: str, parameters: tuple[object, ...], batch_rows: int

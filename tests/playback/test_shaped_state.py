@@ -63,6 +63,7 @@ if TYPE_CHECKING:
 
     from fabulexa_forge.anchor import EffectiveAnchor
     from fabulexa_forge.notices import NoticeSink
+    from fabulexa_forge.reader import CarriedTable
 
 
 def _tables_by_name(tables: tuple[ShapedTable, ...]) -> dict[str, ShapedTable]:
@@ -857,21 +858,21 @@ _WIDE_ANCHOR = resolve_effective_anchor(None, None, datetime(2026, 1, 1), "UTC")
 _PEAK_RATIO_LIMIT = 7.5
 
 
-def _capturing_query_arrow(
+def _capturing_query_typed(
     self: "Emit",
     captured: list[str],
-    original: "Callable[[Emit, str, tuple[object, ...]], pa.Table]",
+    original: "Callable[[Emit, str, tuple[object, ...]], CarriedTable]",
     sql: str,
     parameters: tuple[object, ...],
-) -> "pa.Table":
-    """`Emit.query_arrow`, recording each SQL it runs in `captured`."""
+) -> "CarriedTable":
+    """`Emit.query_typed`, recording each SQL it runs in `captured`."""
     captured.append(sql)
     return original(self, sql, parameters)
 
 
 def _state_log_sql(emit_dir: "Path", monkeypatch: pytest.MonkeyPatch) -> str:
     """The SQL a source head's `state(_WIDE_STATE_AT)` executes for the log,
-    captured from the head's `Emit.query_arrow`."""
+    captured from the head's `Emit.query_typed`."""
     captured: list[str] = []
     with open_emit(emit_dir) as emit:
         head = open_shaped_playback(
@@ -880,8 +881,8 @@ def _state_log_sql(emit_dir: "Path", monkeypatch: pytest.MonkeyPatch) -> str:
         with monkeypatch.context() as patch:
             patch.setattr(
                 Emit,
-                "query_arrow",
-                partialmethod(_capturing_query_arrow, captured, Emit.query_arrow),
+                "query_typed",
+                partialmethod(_capturing_query_typed, captured, Emit.query_typed),
             )
             (table,) = head.state(_WIDE_STATE_AT)
     assert table.name == _WIDE_LOG

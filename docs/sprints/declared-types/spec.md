@@ -821,6 +821,17 @@ Traps found at planning:
     every one); an unreadable start is skipped by the earliest-start rule and is not counted. Options lost: no notice (a NULL the
     reader cannot explain); counting the start (it renders no NULL of its own).
 
+15. **What text can and cannot carry.** Found in Phase 4. (a) `UHUGEINT` and `VARINT` return from Arrow as their own type but only as
+    bytes DuckDB alone reads (an opaque extension), so a CSV held raw bytes and `compare` asserted: they are carried as text. The test
+    is the Arrow type DuckDB returns, nested fields included, not a list of types. (b) A `UNION` with a member type Arrow loses is
+    refused by name: the text does not say which member a value is, and `UNION(n HUGEINT, s VARCHAR)` came back as the other member
+    with no error. Options lost: leave it (a silent change of value); carry such a column as Arrow does, its member type changed (what
+    main did; the manifest would name a type the bundle does not declare); a tag column beside it (machinery for a type the contract's
+    mapping does not use). *Would change:* a producer that declares one. (c) `compare` puts every nested type outside its families;
+    `DECIMAL(5,2)[]` was read as a decimal by its prefix.
+    Accepted limit: a `TIMESTAMPTZ` before about 1900 nested beside a lost type (`STRUCT(u UUID, t TIMESTAMPTZ)`) can shift by seconds,
+    because DuckDB's text of a local-mean-time offset drops them.
+
 ## What Doesn't Change
 
 - Clean output of every published world, manifests and notices included; every golden in the repo.

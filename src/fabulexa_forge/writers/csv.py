@@ -22,7 +22,7 @@ if TYPE_CHECKING:
     from fabulexa_forge.reader.emit import Emit
 
 from fabulexa_forge.errors import ExportRuntimeError
-from fabulexa_forge.writers.relation import WrittenRelation, describe_arrow_table
+from fabulexa_forge.writers.relation import WrittenRelation
 
 _ROWS_PER_CHUNK = 65_536
 """Rows converted to Python values at a time, bounding the converted lists'
@@ -38,7 +38,7 @@ def write_csv(
     """Materialize a table's ordered parts and write them as one CSV file
     with a header row.
 
-    Each part runs on its own (`emit.query_arrow(part, ())`) and its typed
+    Each part runs on its own (`emit.query_typed(part, ())`) and its typed
     Arrow rows are rendered to `output_dir / f"{table_name}.csv"` after the
     previous part's, so one part's result is held at a time. A zero-row
     result writes a **header-only file** (the first part's Arrow schema
@@ -46,15 +46,15 @@ def write_csv(
     rule — the declared table is always present.
 
     Args:
-        emit: The open (read-only) emit; queried via Emit.query_arrow.
+        emit: The open (read-only) emit; queried via Emit.query_typed.
         table_name: Output filename stem (table_name.csv).
         parts: The table's ordered SELECTs (`QuerySpec.parts`).
         output_dir: Directory for the CSV.
 
     Returns:
         The written relation: row count summed over the parts (0 for a
-        header-only file) and the first part's (column, type-text) pairs,
-        transcribed via `describe_arrow_table`.
+        header-only file) and the first part's (column, type-text) pairs
+        (`CarriedTable.types`).
 
     Raises:
         ExportRuntimeError: Query execution or file write fails.
@@ -66,18 +66,18 @@ def write_csv(
     try:
         with out_path.open("w", encoding="utf-8") as out:
             for index, part in enumerate(parts):
-                arrow_table = emit.query_arrow(part, ())
+                carried = emit.query_typed(part, ())
                 buf = io.StringIO()
                 writer = csv.writer(buf)
                 if index == 0:
-                    columns = describe_arrow_table(arrow_table)
-                    writer.writerow(arrow_table.schema.names)
-                for batch in arrow_table.to_batches(max_chunksize=_ROWS_PER_CHUNK):
+                    columns = carried.types
+                    writer.writerow(carried.data.schema.names)
+                for batch in carried.data.to_batches(max_chunksize=_ROWS_PER_CHUNK):
                     writer.writerows(
                         zip(*(_format_column(column) for column in batch.columns))
                     )
                 out.write(buf.getvalue())
-                row_count += cast(int, arrow_table.num_rows)
+                row_count += cast(int, carried.data.num_rows)
     except Exception as exc:
         raise ExportRuntimeError(
             f"failed to write CSV for table '{table_name}' to {out_path}: {exc}"
@@ -195,9 +195,10 @@ def _format_column(column: "pa.Array") -> "list[object]":
 
     DATE / TIME / TIMESTAMPTZ / INTERVAL / DECIMAL format by the pinned
     per-type text forms (§ Serialization); every other type is its
-    `.as_py()` representation. The column converts once (`to_pylist`, each
-    element its `.as_py()`) and its formatter is chosen once by the column's
-    type, not per cell.
+    `.as_py()` representation, the DuckDB text of a type Arrow cannot
+    carry. The column converts once (`to_pylist`, each element its
+    `.as_py()`) and its formatter is chosen once by the column's type, not
+    per cell.
 
     Args:
         column: One column of an Arrow record batch.

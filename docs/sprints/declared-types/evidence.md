@@ -44,6 +44,19 @@ absence hit an assert). A gate started before the fix was stopped and re-run on 
 33 mutants, 32 killed. The survivor is equivalent: a type-2 closing version reads the typed cell, so it is never unreadable.
 Measured by the source step on a synthetic emit: the scan takes about 17 ms over 1.19 million `history` rows.
 
+## Phase 4: typed carriage in the writers, the seam and `compare`
+
+Gate: union 10,648 passed, 7m29s, shuffled; hygiene pair and the splice scan 27 passed. Review: 2 rounds counting the fix (1 fix cycle,
+one word of a docstring, changed during the gate; `test_grains.py` re-ran green).
+
+| Claim | Deciding tests | Mutants -> assertion |
+|---|---|---|
+| 10 | `tests/writers/test_typed_columns.py` (create, keyed DDL, append, replace, upsert, 200,000 ordered rows, CSV, manifest), `tests/reader/test_carriage.py`, `tests/playback/test_typed_seam.py` | `SELECT *` in the create, types read from the registered Arrow -> `VARCHAR != UUID`; parts read untyped -> `{}` != the entries; no opaque check, or the top level only -> `True is False`, `b'\xff...'`; no `UNION` refusal, or the top level only -> DID NOT RAISE |
+| `compare` | `tests/compare/test_typed_columns.py`, `test_canonical.py` | `family_of` without the types -> `None == 'text'`; without the nested guard -> `'decimal' is None` |
+
+29 mutants, 24 killed. Equivalent, confirmed by the review over nine types and a NULL key: the upsert's delete matching on the text, and
+the four inserts reading the text (DuckDB casts the text to the column's type either way).
+
 ## Findings
 
 | Finding | Size | Decision |
@@ -63,6 +76,10 @@ Measured by the source step on a synthetic emit: the scan takes about 17 ms over
 | F13 a records-grain `elapsed` whose START is an unreadable reconstructed cell renders NULL and is not counted | small | as the spec's site table says (end bound only); Phase 7 decides: count it or record it |
 | F14 a helper with one caller, `_history_backed_column` (`dimensional/columns.py`) | small | Phase 7, with F9 |
 | F15 the corrupter memory-peak test counts the whole process | small | Phase 7 |
+| F16 `UHUGEINT` and `VARINT` reached a CSV as raw bytes; a lost `UNION` changed member silently | small | fixed in Phase 4 (decision 15) |
+| F17 a `TIMESTAMP_NS` with a nanosecond part: pyarrow refuses the Python value, so a CSV may fail (pre-existing) | small | Phase 7: probe, then fix or record |
+| F18 `compare` of a DuckDB file with itself (one path) says the actual side is neither a DuckDB file nor a CSV directory (`compare/inputs.py`, pre-existing) | small | Phase 7 |
+| F19 a `TIMESTAMPTZ` before about 1900 nested beside a lost type can shift by seconds | small | recorded, will not fix (decision 15) |
 
 **F15.** `tests/corrupters/test_scale.py::test_operation_peak_does_not_scale_with_population[insert_rows]` failed one phase 3 gate:
 3,779 KiB at 200,000 rows against 23 KiB at 20,000 (bound 1.5). Not this sprint's: no corrupter file changes in the phase, and
