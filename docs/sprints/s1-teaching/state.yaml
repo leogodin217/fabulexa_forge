@@ -1,0 +1,43 @@
+sprint: s1-teaching
+parent_branch: s1-teaching-work
+baseline_sha: d58b98315f240ce62dc62fd431141863fe61d6ef
+started: 2026-12-15
+current_phase: 1
+estimate_minutes: 92   # phases 15+30+12, cleanup 15 (16%), sprint end 20
+capabilities:
+  - recipes: [state split in three modes, journey grain, fk via value, pathway world, index]
+  - companion: [the dimensional readme's type-2 key text]
+  - skill: [export-config recipe pointers]
+gates:
+  # One union gate for every phase (S1 sprint 2's set as sprint 3 ran it, tests/recipes included),
+  # 4.3-5.2 min, shuffled (NEVER -p no:randomly, not even for a mutant run), through the shared
+  # gate. READ EVERY GATE BEFORE ANY COMMIT: pytest's own exit code and summary line. Nothing is
+  # committed on red. Pre-commit runs in the implementer and reviewer. No local make check: CI on
+  # the sprint's PR is the integration check. Heavy runs only at sprint end, per spec § Sprint end.
+  tests:
+    - "~/.claude/handoffs/control2/gate uv run pytest -n 6 -q tests/test_sql.py tests/test_notices.py tests/test_cli_corrupted_bundle.py tests/test_cli_init.py tests/test_cli_mixer.py tests/test_cli_export.py tests/test_cli_stream.py tests/_support tests/config tests/reader tests/derivations tests/exporters tests/playback tests/incremental tests/recipes tests/writers tests/integration/test_clean_identity.py tests/qa/test_merge_gate.py tests/qa/test_trace_domain.py"
+    - "uv run pytest -q tests/test_version_literal_hygiene.py tests/test_retired_format13_names.py"
+phases:
+  1:
+    status: pending
+    name: "the readme text"
+    demo: "docs/sprints/s1-teaching/demos/phase_1_type2_key.py"
+  2:
+    status: pending
+    name: "the pathway world and the five recipes"
+    demo: "docs/sprints/s1-teaching/demos/phase_2_pathway_recipes.py"
+    steps:
+      - kind: source
+        summary: "build_pathway_emit, the world routing in the harness, gates and horizon acceptance, both-world conformance, the Makefile and pre-commit mypy paths, the demo"
+      - kind: author
+        summary: "The five recipes with their mutants, their index rows, the index's pathway-world section, build command and world key"
+        files:
+          - "docs/recipes/README.md"
+  3:
+    status: pending
+    name: "the text S1 made false, and the skill"
+    demo: "docs/sprints/s1-teaching/demos/phase_3_corrected_text.py"
+  4:
+    status: pending
+    name: "Cleanup"
+    demo: "docs/sprints/s1-teaching/demos/phase_4_index.py"
