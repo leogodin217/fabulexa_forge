@@ -2,7 +2,7 @@ sprint: declared-types
 parent_branch: declared-types-work
 baseline_sha: 4e0b5821e76f3c107cdb838c4101c2be02098597
 started: 2026-12-15
-current_phase: 1
+current_phase: 2
 estimate_minutes: 355   # phases 40+40+40+45+50, F1 40 (control's ruling), cleanup 50, sprint end 50
 capabilities:
   - reader: [structural type-name check, the one cast function, query_typed and typed carriage]
@@ -25,7 +25,7 @@ gates:
     - "uv run pytest -q tests/test_declared_type_splices.py tests/test_version_literal_hygiene.py tests/test_retired_format13_names.py"
 phases:
   1:
-    status: pending
+    status: complete
     name: "the name check, the one cast, literals"
     demo: "docs/sprints/declared-types/demos/phase_1_type_names.py"
     steps:

@@ -30,9 +30,8 @@ from derivations._fixtures import (
 )
 
 from fabulexa_forge import SUPPORTED_BASE_FORMAT_VERSION
-from fabulexa_forge.errors import ExportError
 from fabulexa_forge.reader.emit import open_emit
-from fabulexa_forge.reader.errors import TableNotFoundError
+from fabulexa_forge.reader.errors import SidecarStructureError, TableNotFoundError
 from fabulexa_forge.reader.relations import (
     build_history_relation_sql,
     build_membership_relation_sql,
@@ -227,10 +226,9 @@ def test_records_relation_records_filter_list_renders_in() -> None:
     assert "\"prop__entity_type\" IN ('consultant', 'nurse')" in sql
 
 
-def test_records_relation_unrecognized_column_type_raises() -> None:
-    """A predicate column whose sidecar type is unrecognized raises ExportError
-    — no silent VARCHAR fallback."""
-    sidecar = _make_sidecar(
+def _sidecar_with_typed_property(sql_type: str) -> Sidecar:
+    """One `entity` records table whose `prop__payload` declares `sql_type`."""
+    return _make_sidecar(
         [
             {
                 "name": "records__entity",
@@ -240,14 +238,28 @@ def test_records_relation_unrecognized_column_type_raises() -> None:
                     identity_column("fork_path", "VARCHAR"),
                     identity_column("record_id", "VARCHAR"),
                     identity_column("record_index", "BIGINT"),
-                    {"name": "prop__blob", "type": "BLOB"},
+                    {"name": "prop__payload", "type": sql_type},
                 ],
                 "rows": 0,
             }
         ]
     )
-    with pytest.raises(ExportError, match="unrecognized SQL type"):
-        build_records_relation_sql(sidecar, "trunk", "entity", {"prop__blob": "x"})
+
+
+def test_records_relation_predicate_casts_to_any_declared_type() -> None:
+    """A predicate over a BLOB column casts its literal to the declared type."""
+    sql = build_records_relation_sql(
+        _sidecar_with_typed_property("BLOB"), "trunk", "entity", {"prop__payload": "x"}
+    )
+    assert "\"prop__payload\" = CAST('x' AS BLOB)" in sql
+
+
+def test_records_relation_column_type_that_is_no_type_name_raises() -> None:
+    """A predicate column whose sidecar type is not a type name raises
+    SidecarStructureError naming it, before any SQL runs."""
+    sidecar = _sidecar_with_typed_property("BIGINT) FROM x --")
+    with pytest.raises(SidecarStructureError, match=r"'BIGINT\) FROM x --'"):
+        build_records_relation_sql(sidecar, "trunk", "entity", {"prop__payload": "1"})
 
 
 def test_records_relation_empty_filter_selects_all() -> None:
@@ -434,10 +446,9 @@ def test_membership_relation_list_where_predicate_renders_in() -> None:
     assert "\"elem__role_name\" IN ('surgeon', 'anesthetist')" in sql
 
 
-def test_membership_relation_unrecognized_column_type_raises() -> None:
-    """A where_predicate column whose sidecar type is unrecognized raises
-    ExportError — no silent VARCHAR fallback."""
-    sidecar = _make_sidecar(
+def _sidecar_with_typed_element(sql_type: str) -> Sidecar:
+    """One membership table whose `elem__weight` declares `sql_type`."""
+    return _make_sidecar(
         [
             {
                 "name": "membership__journey__team_members",
@@ -447,15 +458,34 @@ def test_membership_relation_unrecognized_column_type_raises() -> None:
                 "columns": [
                     identity_column("fork_path", "VARCHAR"),
                     identity_column("record_id", "VARCHAR"),
-                    {"name": "elem__weight", "type": "BLOB"},
+                    {"name": "elem__weight", "type": sql_type},
                 ],
                 "rows": 0,
             }
         ]
     )
-    with pytest.raises(ExportError, match="unrecognized SQL type"):
+
+
+def test_membership_relation_predicate_casts_to_any_declared_type() -> None:
+    """A where_predicate over a BLOB column casts its literal to the declared
+    type."""
+    sql = build_membership_relation_sql(
+        _sidecar_with_typed_element("BLOB"),
+        "trunk",
+        "journey",
+        "team_members",
+        {"elem__weight": "x"},
+    )
+    assert "\"elem__weight\" = CAST('x' AS BLOB)" in sql
+
+
+def test_membership_relation_column_type_that_is_no_type_name_raises() -> None:
+    """A where_predicate column whose sidecar type is not a type name raises
+    SidecarStructureError naming it, before any SQL runs."""
+    sidecar = _sidecar_with_typed_element("BIGINT; SELECT 1")
+    with pytest.raises(SidecarStructureError, match="'BIGINT; SELECT 1'"):
         build_membership_relation_sql(
-            sidecar, "trunk", "journey", "team_members", {"elem__weight": "x"}
+            sidecar, "trunk", "journey", "team_members", {"elem__weight": "1"}
         )
 
 

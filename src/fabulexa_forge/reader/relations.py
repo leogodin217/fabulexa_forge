@@ -21,6 +21,7 @@ if TYPE_CHECKING:
     from fabulexa_forge.reader.sidecar import ColumnSpec, OrphanKey, Sidecar
 
 from fabulexa_forge._sql import (
+    cast_to_declared_type,
     quote_identifier,
     render_predicate_condition,
     sql_literal,
@@ -28,7 +29,6 @@ from fabulexa_forge._sql import (
 from fabulexa_forge.reader.errors import ColumnNotFoundError
 from fabulexa_forge.reader.records_columns import (
     RECORDS_TABLE_PREFIX,
-    cast_to_declared_type,
     presentation_id_type,
 )
 
@@ -71,9 +71,8 @@ def build_records_relation_sql(
         TableNotFoundError: records__<kind> is not in the sidecar.
         ColumnNotFoundError: a predicate column is not a column of
             records__<kind>.
-        ExportError: a predicate column's sidecar type is not one the shared
-            typed-literal renderer recognizes (§ Consolidating the literal
-            renderers).
+        SidecarStructureError: a predicate column's sidecar type is not a
+            type name.
     """
     table_name = f"records__{kind}"
     cols = sidecar.columns(table_name)  # raises TableNotFoundError if absent
@@ -113,8 +112,8 @@ def predicate_conditions(
 
     Raises:
         ColumnNotFoundError: a predicate column is not in `columns`.
-        ExportError: a predicate column's sidecar type is not one the shared
-            typed-literal renderer recognizes.
+        SidecarStructureError: a predicate column's sidecar type is not a
+            type name.
     """
     col_types = {c.name: c.type for c in columns}
     conditions: list[str] = []
@@ -205,9 +204,8 @@ def build_membership_relation_sql(
             property_name), with the locator's message.
         ColumnNotFoundError: a predicate column is not a column of the
             membership table.
-        ExportError: a predicate column's sidecar type is not one the shared
-            typed-literal renderer recognizes (§ Consolidating the literal
-            renderers).
+        SidecarStructureError: a predicate column's sidecar type is not a
+            type name.
     """
     table = sidecar.membership_table(owner_kind, property_name)
     table_name = table.name

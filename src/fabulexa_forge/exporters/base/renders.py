@@ -36,7 +36,7 @@ state-at derivation and `branch_slice_at`), the mode-neutral edge
 render module (`build_edge_render`, `EdgeRender`, `UnrenderableSite`),
 fabulexa_forge.anchor (`render_anchor_temporal_expr` — every
 lifecycle instant renders through it, in the spec's resolved `render`
-election), fabulexa_forge._sql (`render_date_parse_expr` /
+election), fabulexa_forge._sql (`cast_to_declared_type`; `render_date_parse_expr` /
 `render_decimal_expr` / `render_json_precision_expr` — the three typed-
 election authorities `_render_elected_column` dispatches to, the one
 dispatch every render composes), config.models (the `RenderElection` typed-
@@ -60,6 +60,7 @@ if TYPE_CHECKING:
     from fabulexa_forge.reader.sidecar import Sidecar
 
 from fabulexa_forge._sql import (
+    cast_to_declared_type,
     records_render_order_by_sql,
     render_date_parse_expr,
     render_decimal_expr,
@@ -552,7 +553,8 @@ def build_base_render_sql(
             target's `records__<target_kind>` is absent (propagated from state-at,
             the record-index resident, or the presentation-key resident).
         SidecarStructureError: The marker's orphan keys are malformed, or a
-            target's `presentation_id` type is not a DuckDB type name.
+            projected column's declared type or a target's `presentation_id`
+            type is not a DuckDB type name.
     """
     state_at_sql = _state_at_relation_sql(sidecar, fork_path, spec, horizon_ns)
     col_types = _column_types(sidecar, f"{_RECORDS_PREFIX}{spec.kind}")
@@ -571,10 +573,10 @@ def build_base_render_sql(
         if identity in _VERBATIM_COLUMNS:
             select_parts.append(f'{qualified} AS "{out}"')
         elif identity in ORIGIN_COLUMNS:
-            select_parts.append(
-                f'CAST("{_ORIGIN_ALIAS}"."{identity}" AS {col_types[identity]})'
-                f' AS "{out}"'
+            origin_cell = cast_to_declared_type(
+                f'"{_ORIGIN_ALIAS}"."{identity}"', col_types[identity], try_cast=False
             )
+            select_parts.append(f'{origin_cell} AS "{out}"')
         elif identity in _WALLCLOCK_COLUMNS:
             instant_render = render_map.get(identity, "timestamp")
             assert isinstance(instant_render, str), (
@@ -606,18 +608,19 @@ def build_base_render_sql(
             # prop__<p> payload column with no declared render entry: the
             # state-at derivation's value is codec VARCHAR; CAST back to the
             # sidecar type.
-            select_parts.append(
-                f'CAST({qualified} AS {col_types[identity]}) AS "{out}"'
-            )
+            cell = cast_to_declared_type(qualified, col_types[identity], try_cast=False)
+            select_parts.append(f'{cell} AS "{out}"')
 
         if render is not None:
             rk = render.rk
             if rk.kind_column is not None:
                 kind_out = spec.column_renames.get(rk.kind_column, rk.kind_column)
-                select_parts.append(
-                    f'CAST("_base"."{rk.kind_column}"'
-                    f' AS {col_types[rk.kind_column]}) AS "{kind_out}"'
+                kind_cell = cast_to_declared_type(
+                    f'"_base"."{rk.kind_column}"',
+                    col_types[rk.kind_column],
+                    try_cast=False,
                 )
+                select_parts.append(f'{kind_cell} AS "{kind_out}"')
             key_identity = f"{REF_INDEX_PREFIX}{rk.property_name}"
             key_out = spec.column_renames.get(key_identity, key_identity)
             select_parts.append(f'{render.key.expr} AS "{key_out}"')

@@ -351,12 +351,11 @@ def fk_destination_population_sql(
         population is the whole kind.
 
     Raises:
-        ExportError: A predicate column's type is not one the typed-literal
-            renderer recognizes (propagated), or a predicate key is absent on
-            an unmarked bundle.
+        ExportError: A predicate key is absent on an unmarked bundle.
         TableNotFoundError: A relation's table is absent (propagated).
-        SidecarStructureError: A predicate key is absent and the bundle's
-            forge_corruption member is malformed (propagated).
+        SidecarStructureError: A predicate column's type is not a type name,
+            or a predicate key is absent and the bundle's forge_corruption
+            member is malformed (propagated).
     """
     source = destination.source
     matches_no_row = False

@@ -21,11 +21,8 @@ if TYPE_CHECKING:
 
     from fabulexa_forge.reader.sidecar import ColumnSpec, Sidecar
 
-from fabulexa_forge._sql import sql_literal
-from fabulexa_forge.derivations.properties import (
-    split_any_kind_history_value,
-    try_cast_to_declared_type,
-)
+from fabulexa_forge._sql import cast_to_declared_type, sql_literal
+from fabulexa_forge.derivations.properties import split_any_kind_history_value
 from fabulexa_forge.derivations.row_state_events import (
     ROW_ORDINAL_COLUMN,
     build_records_row_ordinal_sql,
@@ -119,7 +116,7 @@ def _disagreement_predicate(col: "ColumnSpec", asof_expr: str) -> str:
         A parenthesized boolean SQL condition over `"_rec"` and `asof_expr`.
 
     Raises:
-        ExportError: The column's declared type is not a recognized SQL type.
+        SidecarStructureError: The column's declared type is not a type name.
     """
     cell = f'"_rec"."{col.name}"'
     if col.references_kind_column is None:
@@ -129,7 +126,7 @@ def _disagreement_predicate(col: "ColumnSpec", asof_expr: str) -> str:
         kind_expr, id_expr = split_any_kind_history_value(asof_expr)
         kind_cell = f'CAST("_rec"."{col.references_kind_column}" AS VARCHAR)'
         kind_clause = f"{kind_expr} IS DISTINCT FROM {kind_cell} OR "
-    typed = try_cast_to_declared_type(id_expr, col.type)
+    typed = cast_to_declared_type(id_expr, col.type, try_cast=True)
     return (
         f"({kind_clause}{typed} IS DISTINCT FROM {cell}"
         f" OR ({asof_expr} IS NOT NULL AND {typed} IS NULL))"
@@ -183,8 +180,9 @@ def build_tape_end_disagreement_sql(
 
     Raises:
         ExportError: A name in `tracked_properties` is not a history-tracked
-            property of `kind`, or its declared type is not a recognized SQL
-            type.
+            property of `kind`.
+        SidecarStructureError: A compared column's declared type is not a
+            type name.
     """
     cols = _tracked_property_columns(sidecar, kind, tracked_properties)
     rows_sql = build_records_row_ordinal_sql(sidecar, fork_path, kind, {})

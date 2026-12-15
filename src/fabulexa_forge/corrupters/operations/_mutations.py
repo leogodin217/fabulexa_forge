@@ -14,7 +14,7 @@ from __future__ import annotations
 import re
 from typing import TYPE_CHECKING
 
-from fabulexa_forge._sql import render_typed_literal
+from fabulexa_forge._sql import cast_to_declared_type, render_typed_literal
 from fabulexa_forge.config.models import (
     MutationCase,
     MutationFormatDirt,
@@ -71,16 +71,16 @@ def cast_sentinel(
 
     Raises:
         CorruptValidationError: `value` does not cast into `target_type`.
+        SidecarStructureError: `target_type` is not a type name.
         duckdb.OutOfMemoryException: The cast runs out of memory; propagated
             unwrapped so `corrupt_emit` attaches the reader's sentence naming
             FABULEXA_FORGE_DUCKDB_MEMORY_LIMIT.
     """
     import duckdb
 
+    sentinel = cast_to_declared_type("?", target_type, try_cast=False)
     try:
-        result = state.connection.execute(
-            f"SELECT CAST(? AS {target_type})", [value]
-        ).fetchone()
+        result = state.connection.execute(f"SELECT {sentinel}", [value]).fetchone()
     except duckdb.OutOfMemoryException:
         raise
     except duckdb.Error as exc:

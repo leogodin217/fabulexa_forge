@@ -32,7 +32,6 @@ from fabulexa_forge.config.models import (
     TimestampSpec,
     ValueMapSpec,
 )
-from fabulexa_forge.errors import ExportError
 from fabulexa_forge.exporters.dimensional.columns import (
     _value_map_duckdb_type,
     build_column_expr,
@@ -47,6 +46,7 @@ from fabulexa_forge.exporters.dimensional.columns import (
     build_value_map_expr,
     resolve_source_column_type,
 )
+from fabulexa_forge.reader.errors import SidecarStructureError
 
 
 def _anchor() -> EffectiveAnchor:
@@ -754,16 +754,16 @@ def test_render_typed_literal_decimal_cast_form() -> None:
     )
 
 
-def test_render_typed_literal_unknown_type_raises_export_error() -> None:
-    """Unknown SQL type raises ExportError (no silent VARCHAR fallback)."""
-    with pytest.raises(ExportError, match="unrecognized SQL type"):
-        render_typed_literal("val", "TIMESTAMP")
+@pytest.mark.parametrize("sql_type", ["TIMESTAMP", "JSON"])
+def test_render_typed_literal_any_declared_type_cast_form(sql_type: str) -> None:
+    """A type outside the scalar families uses CAST form too."""
+    assert render_typed_literal("val", sql_type) == f"CAST('val' AS {sql_type})"
 
 
-def test_render_typed_literal_unknown_type_json_raises() -> None:
-    """JSON type raises ExportError."""
-    with pytest.raises(ExportError, match="unrecognized SQL type"):
-        render_typed_literal("val", "JSON")
+def test_render_typed_literal_non_type_name_raises() -> None:
+    """A string that is no type name raises SidecarStructureError naming it."""
+    with pytest.raises(SidecarStructureError, match="'JSON; SELECT 1'"):
+        render_typed_literal("val", "JSON; SELECT 1")
 
 
 def test_render_typed_literal_empty_string_varchar() -> None:

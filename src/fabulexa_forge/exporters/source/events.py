@@ -65,6 +65,7 @@ if TYPE_CHECKING:
 
 from fabulexa_forge._sql import (
     INSTANT_DENOTED_TYPE,
+    cast_to_declared_type,
     date_parse_denoted_type,
     pinned_temporal_text_sql,
     render_date_parse_expr,
@@ -544,12 +545,15 @@ def _item_id_join_and_expr(
         A 2-tuple: the LEFT JOIN clause (leading space), and the
         `item_id` value expression (CAST to `item_id_type` when it is not
         `'VARCHAR'`).
+
+    Raises:
+        SidecarStructureError: `item_id_type` is not a type name.
     """
     rel_sql = build_identity_translation_sql(sidecar, fork_path, kind, item_surface)
     join = f' LEFT JOIN ({rel_sql}) AS "_item" ON {id_expr} = "_item"."record_id"'
     value_expr = '"_item"."elected_value"'
     if item_id_type != "VARCHAR":
-        value_expr = f"CAST({value_expr} AS {item_id_type})"
+        value_expr = cast_to_declared_type(value_expr, item_id_type, try_cast=False)
     return join, value_expr
 
 

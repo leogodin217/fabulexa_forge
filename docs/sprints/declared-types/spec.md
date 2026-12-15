@@ -678,6 +678,11 @@ base's `32.54` is rewritten.
 **Delivers:** the small findings of the touched code and the phase reviews, time-boxed at 50 min (16%);
 a test with a mutant killed for each behaviour change, clean output byte-identical, no escalation kind.
 What does not fit is filed as medium.
+**F3 (control's ruling, 2026-12-15):** a dimensional history grain's `where: {value: …}` compares the typed value
+through `read_history_value`, as every other `where` does, where it compared the history text. Test: a `DATE` spelled
+`2024-1-5`, an upper-case `UUID` and a `BIGINT` `05` each select their rows; an unreadable value reads NULL in the
+condition. Mutant: the text comparison. Predicted: no published row moves (nhs filters a `VARCHAR` property).
+A `value_map` output holding a quote is escaped (`dimensional/columns.py`, pre-existing, found by Phase 1's authors).
 Known at planning: `is_recognized_sql_type`'s docstring calls it "the one type-name gate"; after Phase 1
 it is the gate for author-written names only (F2). Module docstrings that name the moved functions.
 **Demo:** each fixed finding's behaviour, one block per finding.
@@ -851,6 +856,9 @@ Traps found at planning:
   the codec text and the others read the `DOUBLE`, which the authority's docstring requires. No published
   config elects a decimal in base. Fixing it changes what a base export delivers. Control ruled:
   fixed in this sprint, Phase 6.
+- **F3 (medium, found in Phase 1's review): a history grain's `where` compares text.** `2024-1-5` on a `DATE`
+  property passes the load check and selects nothing; `05` on a `BIGINT` does so on main. Control ruled: compare the
+  typed value, Phase 7.
 - **F2 (small): `is_recognized_sql_type`'s docstring** after Phase 1. Phase 7.
 
 ## Visible to authors and consumers

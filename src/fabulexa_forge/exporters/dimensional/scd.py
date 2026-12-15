@@ -35,6 +35,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Literal
 
+from fabulexa_forge._sql import cast_to_declared_type
 from fabulexa_forge.anchor import render_anchor_temporal_expr
 from fabulexa_forge.config.models import scd_window_bound, scd_window_render
 from fabulexa_forge.derivations.properties import split_any_kind_history_value
@@ -202,11 +203,16 @@ def build_one_version_sql(
     Returns:
         A SELECT of `record_id`, `version_start`, `version_end`,
         `tie_ordinal` and `row_ordinal`.
+
+    Raises:
+        SidecarStructureError: `created_sim_time`'s declared type is not a type
+            name.
     """
     created_type = sidecar.column(source_table_name, "created_sim_time").type
+    open_end = cast_to_declared_type("NULL", created_type, try_cast=False)
     return (
         f'SELECT "record_id", "created_sim_time" AS "version_start",'
-        f' CAST(NULL AS {created_type}) AS "version_end",'
+        f' {open_end} AS "version_end",'
         f' CAST(1 AS BIGINT) AS "{TIE_ORDINAL_COLUMN}", "{ROW_ORDINAL_COLUMN}"'
         f' FROM ({rows_sql}) AS "_genesis"'
     )
@@ -291,6 +297,7 @@ def build_scd2_column_expr_flag(
         ExportError: source_table_name is not found in the sidecar
             (resolve_source_column_type, on paths that read a declared
             type).
+        SidecarStructureError: A declared type a path reads is not a type name.
     """
     if col_decl.derived is not None and col_decl.derived.scd_window is not None:
         bound = scd_window_bound(col_decl.derived.scd_window)
@@ -327,7 +334,9 @@ def build_scd2_column_expr_flag(
         versioned_expr = presented_tracked_value_expr(
             sidecar, source_table_name, src, f'"{version_alias}"."{src}"'
         )
-        source_expr = f"CAST({versioned_expr} AS {source_col_type})"
+        source_expr = cast_to_declared_type(
+            versioned_expr, source_col_type, try_cast=False
+        )
     else:
         source_expr = f'"{records_alias}"."{src}"'
         source_col_type = (

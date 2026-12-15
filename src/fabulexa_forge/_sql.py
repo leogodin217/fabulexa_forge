@@ -15,8 +15,6 @@ if TYPE_CHECKING:
 
     from fabulexa_forge.config.models import PredicateValue
 
-from fabulexa_forge.errors import ExportError
-
 
 def quote_identifier(name: str) -> str:
     """Wrap a SQL identifier in double quotes, doubling any internal quotes.
@@ -150,11 +148,12 @@ _PARAMETERIZED_TYPE_RE = re.compile(
 def is_recognized_sql_type(sql_type: str) -> bool:
     """Whether `sql_type` is on the recognized DuckDB type allow-list.
 
-    The one type-name gate shared by `render_typed_literal` and every config
-    surface that accepts an author-supplied type string (e.g.
-    `SchemaDrift.retype_to`) — a type name that fails here must never be
-    spliced into SQL. Parameterized forms are matched by an anchored grammar
-    (digits-only arguments, nothing after the closing paren), never by prefix.
+    The type-name gate of every config surface that accepts an author-supplied
+    type string (e.g. `SchemaDrift.retype_to`) — an authored type name that
+    fails here must never be spliced into SQL. A producer-declared type is
+    gated by `is_declared_type_name` instead. Parameterized forms are matched
+    by an anchored grammar (digits-only arguments, nothing after the closing
+    paren), never by prefix.
 
     Args:
         sql_type: The DuckDB SQL type name (e.g. 'VARCHAR', 'BIGINT').
@@ -174,36 +173,110 @@ def is_recognized_sql_type(sql_type: str) -> bool:
     )
 
 
-def render_typed_literal(value: str, sql_type: str) -> str:
-    """Render a scalar value as a SQL literal typed to sql_type.
+_TYPE_NAME_START_RE = re.compile(r"[A-Za-z_]")
 
-    VARCHAR (bare or VARCHAR(n)) → single-quoted with '' escaping.
-    Integer family (TINYINT/SMALLINT/INTEGER/BIGINT/HUGEINT + unsigned variants)
-    / DOUBLE/FLOAT/REAL / DECIMAL(p,s) / BOOLEAN → CAST('<escaped>' AS <type>).
-    Unknown types → raise ExportError.
+# One token of a type name: a space, a word, an unsigned integer, a double-quoted
+# name or a single-quoted string (a doubled quote inside is an escape), a comma or
+# a bracket. A quote after a word character is no token: DuckDB reads a prefixed
+# string (E'...') by other rules, so it ends elsewhere than this pattern says.
+_TYPE_NAME_TOKEN_RE = re.compile(
+    r"""\ |[A-Za-z_]\w*|\d+|(?<!\w)"(?:[^"]|"")*"|(?<!\w)'(?:[^']|'')*'|[,()\[\]]""",
+    re.ASCII,
+)
+
+_CLOSING_BRACKETS = {"(": ")", "[": "]"}
+
+
+def is_declared_type_name(sql_type: str) -> bool:
+    """Whether a producer-declared type string can be spliced into a cast.
+
+    Structural, not an allow-list: the contract lets a producer declare any
+    DuckDB type (C2), nested ones included. A string that passes splits into
+    the same tokens here and in DuckDB, so it cannot close the cast it is
+    spliced into; DuckDB reads it as a type or refuses it. A type a config
+    author writes is gated by `is_recognized_sql_type` instead.
+
+    Args:
+        sql_type: The type string from the sidecar or from DuckDB's catalog.
+
+    Returns:
+        True when the string is a word followed by words, unsigned integers,
+        double-quoted names, single-quoted strings, commas and balanced round
+        and square brackets only, with no comma outside brackets and no quote
+        directly after a word character (DuckDB's prefixed strings, `E'...'`,
+        end elsewhere than a plain string).
+    """
+    if _TYPE_NAME_START_RE.match(sql_type) is None:
+        return False
+    awaited: list[str] = []
+    position = 0
+    while position < len(sql_type):
+        match = _TYPE_NAME_TOKEN_RE.match(sql_type, position)
+        if match is None:
+            return False
+        token = match.group()
+        if token in _CLOSING_BRACKETS:
+            awaited.append(_CLOSING_BRACKETS[token])
+        elif token in (")", "]"):
+            if not awaited or awaited.pop() != token:
+                return False
+        elif token == "," and not awaited:
+            return False
+        position = match.end()
+    return not awaited
+
+
+def cast_to_declared_type(expr: str, sql_type: str, *, try_cast: bool) -> str:
+    """`CAST(expr AS sql_type)` (or `TRY_CAST`) for a producer-declared type.
+
+    The one cast every SQL that splices such a type goes through. Types a
+    config author writes keep `is_recognized_sql_type`.
+
+    Args:
+        expr: A SQL expression or literal, already rendered.
+        sql_type: The column's declared type.
+        try_cast: True renders TRY_CAST, False CAST.
+
+    Returns:
+        The cast expression.
+
+    Raises:
+        SidecarStructureError: `sql_type` fails `is_declared_type_name`; the
+            message names the type.
+    """
+    if not is_declared_type_name(sql_type):
+        # The reader package imports this module, so its errors load here.
+        from fabulexa_forge.reader.errors import SidecarStructureError
+
+        raise SidecarStructureError(
+            f"declared column type {sql_type!r} is not a DuckDB type name;"
+            " it cannot be spliced into a cast"
+        )
+    function = "TRY_CAST" if try_cast else "CAST"
+    return f"{function}({expr} AS {sql_type})"
+
+
+def render_typed_literal(value: str, sql_type: str) -> str:
+    """Render a scalar value as a SQL literal of a declared type.
+
+    VARCHAR (bare or VARCHAR(n)) renders the single-quoted text with ''
+    escaping; every other type renders that text through
+    `cast_to_declared_type` (`CAST('<escaped>' AS <type>)`).
 
     Args:
         value: The raw string value to render.
-        sql_type: The DuckDB SQL type name (e.g. 'VARCHAR', 'BIGINT', 'BOOLEAN').
+        sql_type: The column's declared type (e.g. 'VARCHAR', 'BIGINT', 'UUID').
 
     Returns:
         A SQL literal fragment (not a full expression).
 
     Raises:
-        ExportError: sql_type is not a recognized DuckDB type.
+        SidecarStructureError: `sql_type` is not a type name.
     """
-    if not is_recognized_sql_type(sql_type):
-        raise ExportError(
-            f"render_typed_literal: unrecognized SQL type '{sql_type}'"
-            " — no silent VARCHAR fallback"
-        )
-
-    escaped = value.replace("'", "''")
-
+    literal = sql_literal(value)
     if is_varchar_type(sql_type):
-        return f"'{escaped}'"
-
-    return f"CAST('{escaped}' AS {sql_type})"
+        return literal
+    return cast_to_declared_type(literal, sql_type, try_cast=False)
 
 
 def render_predicate_condition(
@@ -240,7 +313,7 @@ def render_predicate_condition(
         One SQL condition, safe to AND-join with sibling conditions.
 
     Raises:
-        ExportError: `sql_type` is not a recognized DuckDB type. Raised by
+        SidecarStructureError: `sql_type` is not a type name. Raised by
             `render_typed_literal`, which never falls back to VARCHAR.
     """
     quoted_column = quote_identifier(column)
@@ -279,39 +352,41 @@ def _render_predicate_form(qualified: str, value: PredicateValue, sql_type: str)
 
 
 # DuckDB's VARCHAR->BOOLEAN literal grammar (case-insensitive), mirrored here so
-# `cast_predicate_element` never needs a live connection to decide castability.
+# `cast_predicate_element` needs no connection to decide a BOOLEAN's castability.
 _BOOLEAN_TRUE_LITERALS = frozenset({"true", "t", "yes", "y", "1"})
 _BOOLEAN_FALSE_LITERALS = frozenset({"false", "f", "no", "n", "0"})
 
 
+# The DECIMAL family, bare or parameterized, upper-cased.
+_DECIMAL_TYPE_RE = re.compile(
+    r"(?:DECIMAL|NUMERIC)(?:\(\s*\d+\s*(?:,\s*\d+\s*)?\))?", re.ASCII
+)
+
+
 def cast_predicate_element(element: str, sql_type: str) -> object:
     """The plan-time constant evaluation of the CAST `render_typed_literal`
-    compiles: one predicate element's typed value under a column's declared
-    DuckDB type.
+    compiles: one predicate element's typed value under its column's declared
+    type.
 
     Returned values are hashable, and `==` / `hash` realize typed-value
     identity under `sql_type` — two spellings of one value ('5' / '05'
-    under BIGINT) are one value. Reads no rows.
+    under BIGINT, '2024-1-5' / '2024-01-05' under DATE) are one value.
+    VARCHAR, the integer, float and DECIMAL families and BOOLEAN are evaluated
+    in Python; any other type by DuckDB (`_duckdb_cast_text`). Reads no rows.
 
     Args:
         element: The raw config string element.
         sql_type: The column's DuckDB type from the sidecar.
 
     Returns:
-        The typed value.
+        The typed value; the cast result's DuckDB text for a type DuckDB
+        evaluates.
 
     Raises:
-        ValueError: `sql_type` cannot cast `element` (the caller wraps this
+        ValueError: `sql_type` cannot hold `element` (the caller wraps this
             into `PredicateValueUncastable` with the config location).
-        ExportError: `sql_type` is not a recognized DuckDB type — never a
-            silent VARCHAR fallback (per `render_typed_literal`).
+        SidecarStructureError: `sql_type` is not a type name.
     """
-    if not is_recognized_sql_type(sql_type):
-        raise ExportError(
-            f"cast_predicate_element: unrecognized SQL type {sql_type!r}"
-            " — no silent VARCHAR fallback"
-        )
-
     if is_varchar_type(sql_type):
         return element
 
@@ -337,11 +412,43 @@ def cast_predicate_element(element: str, sql_type: str) -> object:
             return False
         raise ValueError(f"{element!r} does not cast to {sql_type}")
 
-    # The remaining recognized family: DECIMAL(p[,s]) / NUMERIC(p[,s]).
-    try:
-        return Decimal(element)
-    except InvalidOperation as exc:
-        raise ValueError(f"{element!r} does not cast to {sql_type}") from exc
+    if _DECIMAL_TYPE_RE.fullmatch(upper) is not None:
+        try:
+            return Decimal(element)
+        except InvalidOperation as exc:
+            raise ValueError(f"{element!r} does not cast to {sql_type}") from exc
+
+    return _duckdb_cast_text(element, sql_type)
+
+
+def _duckdb_cast_text(element: str, sql_type: str) -> str:
+    """`element` cast to `sql_type` by an in-memory DuckDB, as DuckDB text.
+
+    The session zone is fixed to UTC, so the text of a zoned type is the same
+    on every machine.
+
+    Args:
+        element: The raw config string element.
+        sql_type: The column's declared type.
+
+    Returns:
+        The cast value's `CAST(... AS VARCHAR)` text.
+
+    Raises:
+        ValueError: DuckDB refuses the cast.
+        SidecarStructureError: `sql_type` is not a type name.
+    """
+    import duckdb
+
+    literal = render_typed_literal(element, sql_type)
+    with duckdb.connect(":memory:") as conn:
+        conn.execute("SET TimeZone = 'UTC'")
+        try:
+            row = conn.execute(f"SELECT CAST({literal} AS VARCHAR)").fetchone()
+        except duckdb.Error as exc:
+            raise ValueError(f"{element!r} does not cast to {sql_type}") from exc
+    assert row is not None
+    return cast(str, row[0])
 
 
 # ---------------------------------------------------------------------------

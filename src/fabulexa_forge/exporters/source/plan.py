@@ -1752,7 +1752,8 @@ def _resolve_where_selection(
             PredicateSelectsNothing: A value fails `check_predicate_value`.
         TemporalClassUnavailableError: A consulted column's class is
             unavailable (C13, reader-owned).
-        ExportError: A consulted column's declared type is unrecognized.
+        SidecarStructureError: A consulted column's declared type is not a
+            type name.
     """
     records_table = sidecar.table(f"{RECORDS_TABLE_PREFIX}{subject_kind}")
     col_types = _column_types(sidecar, records_table.name)

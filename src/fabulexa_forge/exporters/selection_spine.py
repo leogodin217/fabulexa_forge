@@ -229,7 +229,7 @@ def resolve_where_entry(
     Raises:
         PredicateValueUncastable, PredicateValueOutsideDomain,
             PredicateSelectsNothing: The value fails `check_predicate_value`.
-        ExportError: The column's declared type is unrecognized.
+        SidecarStructureError: The column's declared type is not a type name.
     """
     sql_type = next(col.type for col in table.columns if col.name == key)
     typed = check_predicate_value(
@@ -578,7 +578,7 @@ def check_predicate_value(
             close match at its default cutoff).
         PredicateSelectsNothing: a not_in whose inner value covers every value
             of a closed domain and null.
-        ExportError: `sql_type` is not a recognized DuckDB type.
+        SidecarStructureError: `sql_type` is not a type name.
     """
     if isinstance(value, str | list):
         complement, positive = False, value

@@ -829,8 +829,8 @@ def build_membership_edge_sql(
 
     Raises:
         ExportError: `member__<f>__id` or a predicate column is absent from the
-            entry, or a predicate column's type is not one the typed-literal
-            renderer recognizes.
+            entry.
+        SidecarStructureError: A predicate column's type is not a type name.
     """
     mem_table = membership.name
     id_col = f"{_MEMBER_PREFIX}{member_field}{_MEMBER_ID_SUFFIX}"

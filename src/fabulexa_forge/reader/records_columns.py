@@ -16,18 +16,13 @@ not presentation — and loud on anything outside their closed domains (design
 doc § The structural-temporal surface).
 
 Also owns the `records__<kind>` table-name prefix (`RECORDS_TABLE_PREFIX`) a
-records-category table name carries, and the presentation-key type surface:
-the one `presentation_id` type lookup (`presentation_id_type`) and the one cast
-rule for a sidecar-declared type (`cast_to_declared_type`, gated by
-`is_declared_type_name`).
+records-category table name carries, and the one `presentation_id` type lookup
+(`presentation_id_type`).
 """
 
 from __future__ import annotations
 
-import re
 from typing import TYPE_CHECKING, Final, Literal, Mapping
-
-from fabulexa_forge.reader.errors import SidecarStructureError
 
 if TYPE_CHECKING:
     from fabulexa_forge.reader.sidecar import TableSpec
@@ -333,57 +328,3 @@ def presentation_id_type(table: "TableSpec") -> str | None:
     return next(
         (col.type for col in table.columns if col.name in _PRESENTATION_NAMES), None
     )
-
-
-#: A DuckDB type name by shape: space-separated words, then at most one
-#: parenthesized list of one or two unsigned integers; anchored at both ends.
-_DECLARED_TYPE_NAME_RE: Final[re.Pattern[str]] = re.compile(
-    r"\w+(?: \w+)*(?:\(\s*\d+\s*(?:,\s*\d+\s*)?\))?", re.ASCII
-)
-
-
-def is_declared_type_name(sql_type: str) -> bool:
-    """Whether a sidecar-declared column type is a DuckDB type name by shape.
-
-    An anchored grammar: one or more words of letters, digits and underscores
-    separated by single spaces, optionally followed by one parenthesized list
-    of one or two unsigned integers (e.g. 'BIGINT', 'UBIGINT', 'UUID', 'DATE',
-    'TIMESTAMP WITH TIME ZONE', 'VARCHAR(12)', 'DECIMAL(18, 3)'), nothing
-    after it. Not an allow-list: the contract lets a producer declare any
-    DuckDB type (C2), so the gate keeps only what cannot be a type name.
-
-    Args:
-        sql_type: The declared type string.
-
-    Returns:
-        True when the string has the shape, False otherwise.
-    """
-    return _DECLARED_TYPE_NAME_RE.fullmatch(sql_type) is not None
-
-
-def cast_to_declared_type(expr: str, sql_type: str, *, try_cast: bool) -> str:
-    """`CAST(expr AS sql_type)` (or `TRY_CAST`) for a sidecar-declared type.
-
-    The one cast rule for presentation keys (vault O2.3, sprint decision 4):
-    every SQL that casts to a `presentation_id` type — `delete_rows`' least
-    keys, `dangle_reference`'s mint, the orphan-key relation — splices the
-    type through this function.
-
-    Args:
-        expr: A SQL expression or literal, already rendered.
-        sql_type: The column's declared type.
-        try_cast: True renders TRY_CAST, False CAST.
-
-    Returns:
-        The cast expression.
-
-    Raises:
-        SidecarStructureError: `sql_type` fails `is_declared_type_name`.
-    """
-    if not is_declared_type_name(sql_type):
-        raise SidecarStructureError(
-            f"declared column type {sql_type!r} is not a DuckDB type name;"
-            " it cannot be spliced into a cast"
-        )
-    function = "TRY_CAST" if try_cast else "CAST"
-    return f"{function}({expr} AS {sql_type})"

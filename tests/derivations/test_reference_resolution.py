@@ -31,8 +31,8 @@ Covers:
     one row per repeated (owner, join_index), the least member id among the
     copies passing `where`; one member in two rows is still two rows;
     absent member field → ExportError; a where_predicate column whose sidecar
-    type passes a naive prefix test but fails the shared anchored grammar →
-    ExportError. A missing membership table is `find_membership_table`'s case.
+    type starts like a DECIMAL but is not a type name →
+    SidecarStructureError. A missing membership table is `find_membership_table`'s case.
   - column_target_kinds: a fixed reference's one kind, an any-kind
     reference's `references_kinds` (empty included), a member id column's
     `member__<f>__kind` list, None for any other column, from the sidecar
@@ -86,7 +86,7 @@ from fabulexa_forge.derivations.row_state_events import (
 )
 from fabulexa_forge.errors import ExportError
 from fabulexa_forge.reader.emit import open_emit
-from fabulexa_forge.reader.errors import TableNotFoundError
+from fabulexa_forge.reader.errors import SidecarStructureError, TableNotFoundError
 from fabulexa_forge.reader.sidecar import Sidecar
 
 if TYPE_CHECKING:
@@ -1106,10 +1106,9 @@ def test_build_membership_edge_sql_list_where_predicate_renders_in(
 
 
 def test_build_membership_edge_sql_prefix_passing_type_refused() -> None:
-    """A where_predicate column whose sidecar type passes a naive `DECIMAL(`
-    prefix test but fails the shared anchored grammar is refused — the
-    consolidation onto the authority closes the prefix-match hole the deleted
-    fork carried. Building the SQL raises before any query executes, so this
+    """A where_predicate column whose sidecar type starts with `DECIMAL(` but
+    closes its bracket and appends SQL is not a type name and is refused.
+    Building the SQL raises before any query executes, so this
     is a bare Sidecar (no emit/DuckDB DDL, which the malicious type string
     would break anyway)."""
     mem_cols: list[dict[str, object]] = [
@@ -1142,7 +1141,7 @@ def test_build_membership_edge_sql_prefix_passing_type_refused() -> None:
             "engine_kinds": {},
         }
     )
-    with pytest.raises(ExportError, match="unrecognized SQL type"):
+    with pytest.raises(SidecarStructureError, match="read_csv.* is not a DuckDB type"):
         build_membership_edge_sql(
             fork_path="trunk",
             membership=sidecar.table("membership__team__members"),

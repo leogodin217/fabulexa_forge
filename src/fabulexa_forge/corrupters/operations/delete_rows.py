@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING
 
 import pyarrow as pa
 
-from fabulexa_forge._sql import is_integer_type
+from fabulexa_forge._sql import cast_to_declared_type, is_integer_type
 from fabulexa_forge.config.models import DeleteRows
 from fabulexa_forge.corrupters._shapes import row_category_for_table
 from fabulexa_forge.corrupters.impact.drafts import (
@@ -32,10 +32,7 @@ from fabulexa_forge.corrupters.operations._units import (
 )
 from fabulexa_forge.corrupters.selection import resolve_target_tables
 from fabulexa_forge.corrupters.state import WorkingTable
-from fabulexa_forge.reader.records_columns import (
-    cast_to_declared_type,
-    presentation_id_type,
-)
+from fabulexa_forge.reader.records_columns import presentation_id_type
 from fabulexa_forge.reader.sidecar import OrphanKey
 
 if TYPE_CHECKING:
