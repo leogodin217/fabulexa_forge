@@ -16,11 +16,13 @@ The rewrite, per table category (contract § Base tables):
 - records: rows with `created_sim_time <= T`; a deactivation beyond T is
   undone (`active = TRUE`, `deactivated_at = NULL`); every `history_tracked`
   property takes its latest history value at or before T, cast to the
-  column's sidecar type; `last_mutation_sim_time` becomes the recorded trail
+  column's sidecar type, and a tracked reference's `ref_index__` (and an
+  any-kind one's `ref_kind__`) follows it to the record it named at T;
+  `last_mutation_sim_time` becomes the recorded trail
   (`greatest(created_sim_time, latest tracked history <= T, deactivated_at
   when <= T)`); identity, `record_index`, constant and `slice_only` columns
-  are verbatim. The contract's no-forward-references guarantee means no
-  reference pair needs re-deriving: a record created by T references only
+  are verbatim. The contract's no-forward-references guarantee means every
+  reference still resolves: a record created by T references, at T, only
   records created by T.
 
 The sidecar is the source emit's, already written by `write_emit` (the one
@@ -58,12 +60,17 @@ def slice_emit(src: "Path", dest: "Path", at_sim_time: int) -> "Path":
     shutil.copy(src / "run.duckdb", dest / "run.duckdb")
     sidecar = json.loads((src / "base.json").read_text())
     tables: list[dict[str, object]] = sidecar["tables"]
+    records_tables = {
+        str(table["record_kind"]): str(table["name"])
+        for table in tables
+        if table["category"] == "records"
+    }
     (branch,) = sidecar["branches"]
 
     conn = duckdb.connect(str(dest / "run.duckdb"))
     try:
         for table in tables:
-            _slice_table(conn, table, at_sim_time)
+            _slice_table(conn, table, records_tables, at_sim_time)
         for table in tables:
             name = str(table["name"])
             row = conn.execute(f'SELECT count(*) FROM "{name}"').fetchone()
@@ -82,7 +89,10 @@ def slice_emit(src: "Path", dest: "Path", at_sim_time: int) -> "Path":
 
 
 def _slice_table(
-    conn: duckdb.DuckDBPyConnection, table: dict[str, object], t: int
+    conn: duckdb.DuckDBPyConnection,
+    table: dict[str, object],
+    records_tables: dict[str, str],
+    t: int,
 ) -> None:
     name = str(table["name"])
     category = table["category"]
@@ -114,6 +124,10 @@ def _slice_table(
             f"    AND h.property = '{prop}' AND h.sim_time <= {t}"
             f"  ORDER BY h.sim_time DESC LIMIT 1)"
         )
+        if "references_kind_column" in column:
+            _split_any_kind_value(conn, name, column)
+        if "references" in column or "references_kind_column" in column:
+            _repoint_ref_index(conn, name, column, records_tables)
     conn.execute(
         f'UPDATE "{name}" AS r SET last_mutation_sim_time = greatest('
         f"  r.created_sim_time,"
@@ -122,3 +136,41 @@ def _slice_table(
         f"              AND h.sim_time <= {t}), r.created_sim_time),"
         f"  coalesce(r.deactivated_at, r.created_sim_time))"
     )
+
+
+def _split_any_kind_value(
+    conn: duckdb.DuckDBPyConnection, name: str, column: dict[str, object]
+) -> None:
+    """Split the `<kind>:<id>` text `history` holds for an any-kind reference
+    into its `ref_kind__` column and the id its `prop__` column holds."""
+    col = column["name"]
+    conn.execute(
+        f'UPDATE "{name}" SET'
+        f' "{column["references_kind_column"]}" = split_part("{col}", \':\', 1),'
+        f' "{col}" = substr("{col}", strpos("{col}", \':\') + 1)'
+    )
+
+
+def _repoint_ref_index(
+    conn: duckdb.DuckDBPyConnection,
+    name: str,
+    column: dict[str, object],
+    records_tables: dict[str, str],
+) -> None:
+    """Set a reference's `ref_index__` to the `record_index` of the record its
+    `prop__` column names, NULL where that is NULL."""
+    col = str(column["name"])
+    index_col = f"ref_index__{col.removeprefix('prop__')}"
+    conn.execute(f'UPDATE "{name}" SET "{index_col}" = NULL')
+    if "references" in column:
+        targets = {str(column["references"]): ""}
+    else:
+        kinds: list[str] = column["references_kinds"]  # type: ignore[assignment]
+        kind_col = column["references_kind_column"]
+        targets = {kind: f" AND r.\"{kind_col}\" = '{kind}'" for kind in kinds}
+    for kind, kind_matches in targets.items():
+        conn.execute(
+            f'UPDATE "{name}" AS r SET "{index_col}" = target.record_index'
+            f' FROM "{records_tables[kind]}" AS target'
+            f' WHERE target.record_id = r."{col}"{kind_matches}'
+        )

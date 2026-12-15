@@ -38,6 +38,6 @@ phases:
     name: "the text S1 made false, and the skill"
     demo: "docs/sprints/s1-teaching/demos/phase_3_corrected_text.py"
   4:
-    status: pending
+    status: complete
     name: "Cleanup"
     demo: "docs/sprints/s1-teaching/demos/phase_4_index.py"
