@@ -128,7 +128,9 @@ curve) and a supply signal (its free drivers through the same curve), each
 1.0 when neutral. `fact_zone_demand_pressure` and `fact_zone_supply_pressure`
 hold one row per interval a value held. Local surge is the one read against
 the other: where demand pressure outruns supply pressure, the zone surges.
-Both values are text (the history's), so cast them:
+Both values are text (the history's), so cast them. An interval still open at
+the end of the run has no `exited_at`; the queries here count it up to that
+instant, 2026-02-08:
 
 ```sql
 -- on the dimensional.yaml export
