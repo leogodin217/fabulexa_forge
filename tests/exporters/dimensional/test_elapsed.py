@@ -863,7 +863,7 @@ def _check_bound_of_type(dest: Path, sql_type: str) -> None:
 
 @pytest.mark.parametrize(
     "sql_type",
-    ["BIGINT", "bigint", "HUGEINT", "UINTEGER", "DOUBLE", "FLOAT", "DECIMAL(10,2)"],
+    ["BIGINT", "bigint", "HUGEINT", "UINTEGER", "DOUBLE", "REAL", "DECIMAL(10,2)"],
 )
 def test_numeric_bound_is_accepted(tmp_path: Path, sql_type: str) -> None:
     """Every numeric family is a bound, in any case of its name."""
@@ -882,20 +882,42 @@ def test_bound_of_any_other_type_is_refused(tmp_path: Path, sql_type: str) -> No
         _check_bound_of_type(tmp_path, sql_type)
 
 
-def test_bound_over_a_dropped_property_reads_its_history(tmp_path: Path) -> None:
-    """A corrupt run dropped `qty`'s records column: its `history` rows have no
-    declared type to refuse, and export as the bundle carries them."""
+@pytest.mark.parametrize(
+    ("dropped", "source", "start_source", "end_source"),
+    [
+        pytest.param("qty", _DUE_POINTS, "value", "sim_time", id="number-start"),
+        pytest.param("qty", _QTY_POINTS, "sim_time", "value", id="number-end"),
+        pytest.param("due", _QTY_POINTS, "value", "sim_time", id="date-start"),
+        pytest.param("due", _DUE_POINTS, "sim_time", "value", id="date-end"),
+    ],
+)
+def test_bound_over_a_dropped_property_reads_its_history(
+    tmp_path: Path,
+    dropped: str,
+    source: dict[str, object],
+    start_source: str,
+    end_source: str,
+) -> None:
+    """A corrupt run dropped the property's records column, so its `history`
+    has no declared type to refuse: numbers measure as on the clean bundle, a
+    text that is no number is NULL."""
     (tmp_path / "clean").mkdir()
     clean = write_typed_emit(
         tmp_path / "clean", presentation_id_type=None, history_texts={}
     )
-    drop_qty = SchemaDrift(
-        kind="schema_drift", target=Target(table="records__gadget"), drop=["prop__qty"]
+    drop = SchemaDrift(
+        kind="schema_drift",
+        target=Target(table="records__gadget"),
+        drop=[f"prop__{dropped}"],
     )
-    marked = write_drifted_bundle(clean, drop_qty, tmp_path / "marked")
-    config = _elapsed_fact(_DUE_POINTS, {"property": "qty"}, "value", "sim_time")
+    marked = write_drifted_bundle(clean, drop, tmp_path / "marked")
+    config = _elapsed_fact(source, {"property": dropped}, start_source, end_source)
 
     rows = export_dimensional_tables(marked, config).rows["fact"]
 
-    assert rows == export_dimensional_tables(clean, config).rows["fact"]
-    assert all(row["took"] is not None for row in rows)
+    assert len(rows) == 2 * len(GADGET_IDS)
+    if dropped == "due":
+        assert {row["took"] for row in rows} == {None}
+    else:
+        assert all(row["took"] is not None for row in rows)
+        assert rows == export_dimensional_tables(clean, config).rows["fact"]

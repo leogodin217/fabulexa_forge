@@ -730,37 +730,6 @@ def check_elapsed_columns_exist(
             )
 
 
-def _elapsed_bound_type(
-    column: str,
-    value_type: str | None,
-    property_name: "PredicateValue | None",
-    table: "TableSpec",
-    sidecar: "Sidecar",
-    grain_kind: str,
-) -> str | None:
-    """The declared type of one elapsed bound.
-
-    Args:
-        column: The bound's column.
-        value_type: Its type over `history.value` (`elapsed_value_types`).
-        property_name: The property its `history` rows are of, when one.
-        table: The grain's source table.
-        sidecar: The open emit's sidecar.
-        grain_kind: The table's grain kind.
-
-    Returns:
-        The type; the column's own over rows of no one property. None for a
-        property the kind's records table lacks: a corrupted bundle dropped or
-        renamed its column, and its `history` rows have no declared type.
-    """
-    if value_type is None:
-        return next(c.type for c in table.columns if c.name == column)
-    records = sidecar.columns(f"{RECORDS_TABLE_PREFIX}{grain_kind}")
-    if all(c.name != f"{PROP_PREFIX}{property_name}" for c in records):
-        return None
-    return value_type
-
-
 def check_elapsed_bounds_are_numeric(
     col_decl: "ColumnDecl",
     table_decl: "TableDecl",
@@ -775,7 +744,7 @@ def check_elapsed_bounds_are_numeric(
     and placing it on that clock would invent a time of day and a zone. Over
     `history`, `value` has the type of the one property its rows are of, the
     one the bound is read in (`elapsed_value_types`); rows of no one property
-    hold text. Runs after `check_elapsed_columns_exist`.
+    of the grain's kind hold text. Runs after `check_elapsed_columns_exist`.
 
     Args:
         col_decl: The column declaration potentially containing an elapsed spec.
@@ -790,26 +759,18 @@ def check_elapsed_bounds_are_numeric(
     if col_decl.derived is None or col_decl.derived.elapsed is None:
         return
     el = col_decl.derived.elapsed
-    source = table_decl.source
     start_value_type, end_value_type = (
-        elapsed_value_types(el, source, sidecar)
+        elapsed_value_types(el, table_decl.source, sidecar)
         if source_table_name == "history"
         else (None, None)
     )
-    table = sidecar.table(source_table_name)
-    for field, column, value_type, property_name in (
-        (
-            "start_source",
-            el.start_source,
-            start_value_type,
-            el.other_where.get("property"),
-        ),
-        ("end_source", el.end_source, end_value_type, source.property),
+    col_types = {c.name: c.type for c in sidecar.columns(source_table_name)}
+    for field, column, value_type in (
+        ("start_source", el.start_source, start_value_type),
+        ("end_source", el.end_source, end_value_type),
     ):
-        sql_type = _elapsed_bound_type(
-            column, value_type, property_name, table, sidecar, source.kind
-        )
-        if sql_type is not None and not is_numeric_type(sql_type):
+        sql_type = value_type or col_types[column]
+        if not is_numeric_type(sql_type):
             raise ExportError(
                 f"dimensional.tables[{table_decl.name}].columns[{col_decl.name}]"
                 f".derived.elapsed.{field}: '{column}' is {sql_type} here, and an"

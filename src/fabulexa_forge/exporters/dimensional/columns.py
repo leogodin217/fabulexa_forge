@@ -452,7 +452,7 @@ def other_where_value_type(
 def elapsed_value_types(
     elapsed: "ElapsedSpec", source: "SourceDecl", sidecar: "Sidecar"
 ) -> tuple[str | None, str | None]:
-    """The declared types of an `elapsed`'s two bounds over `history.value`.
+    """The types an `elapsed`'s two bounds over `history.value` are read in.
 
     The one lookup the bounds' reads and their load check share. Called for a
     grain whose source table is `history`.
@@ -463,24 +463,32 @@ def elapsed_value_types(
         sidecar: The open emit's sidecar.
 
     Returns:
-        (start, end): the type of the property `other_where` names at the
-        start, of the grain's at the end; None for a bound that is not
-        `value`, or whose rows are of no one property.
+        (start, end): the declared type of the property `other_where` names at
+        the start, of the grain's at the end; BIGINT, what a bound is, where
+        the kind's records table lacks the property's column (a corrupt run
+        dropped or renamed it); None for a bound that is not `value`, or whose
+        rows are of no one property of the grain's kind.
 
     Raises:
         ExportError: The kind's records table is not in the sidecar.
     """
-    start = (
-        other_where_value_type(elapsed.other_where, source.kind, sidecar)
-        if elapsed.start_source == "value"
-        else None
-    )
-    end = (
-        _one_property_type(sidecar, source.kind, source.kind, source.property)
-        if elapsed.end_source == "value"
-        else None
-    )
-    return start, end
+    other_kind = elapsed.other_where.get("kind", source.kind)
+    start_property = elapsed.other_where.get("property")
+    types: list[str | None] = []
+    for column, kind, property_name in (
+        (elapsed.start_source, other_kind, start_property),
+        (elapsed.end_source, source.kind, source.property),
+    ):
+        value_type = None
+        if column == "value":
+            value_type = _one_property_type(sidecar, source.kind, kind, property_name)
+        if value_type is not None and all(
+            spec.name != f"prop__{property_name}"
+            for spec in sidecar.columns(f"records__{source.kind}")
+        ):
+            value_type = "BIGINT"
+        types.append(value_type)
+    return types[0], types[1]
 
 
 def _elapsed_instant_sql(qualified: str, history_type: str | None) -> str:
