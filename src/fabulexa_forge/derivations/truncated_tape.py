@@ -40,6 +40,7 @@ from fabulexa_forge._sql import cast_to_declared_type, sql_literal
 from fabulexa_forge.derivations.guard import branch_slice_at
 from fabulexa_forge.derivations.properties import (
     build_history_asof_join,
+    read_history_value,
     split_any_kind_history_value,
 )
 from fabulexa_forge.derivations.recorded_trail import build_recorded_trail_at_sql
@@ -353,14 +354,14 @@ def build_truncated_records_sql(
     last two set once at creation, so a kept row holds at T its value at the
     slice); active / deactivated_at horizon-rendered; presentation_id
     verbatim; each prop__<p> of temporal_class constant verbatim, of class
-    tracked reconstructed as of T and TRY_CAST back to the column's
-    sidecar-declared type (the codec round-trip; NULL where a corrupted
-    history value does not parse as the declared type — a cast never errors,
-    the totality invariant). An any-kind reference's ref_kind__<p> is
+    tracked reconstructed as of T and read as the column's
+    sidecar-declared type (read_history_value: the codec round-trip; NULL
+    where a corrupted history value does not parse as the declared type — the
+    read never errors, the totality invariant). An any-kind reference's ref_kind__<p> is
     verbatim beside a constant or slice_only sibling; beside a tracked one
     the as-of `<kind>:<id>` history value is split at its first colon
     (split_any_kind_history_value) into ref_kind__<p> (the kind) and
-    prop__<p> (the id, TRY_CAST) — all three NULL for a NULL value or one
+    prop__<p> (the id, read likewise) — all three NULL for a NULL value or one
     with no colon. Each ref_index__<name> is re-derived from the
     reconstructed reference by the translated-site order in the
     `record_index` surface (design doc § The truncated presenter) over its
@@ -470,9 +471,9 @@ def build_truncated_records_sql(
                 if col.references_kind_column is not None:
                     kind_expr, history_expr = split_any_kind_history_value(history_expr)
                     prop_kind_exprs[prop] = kind_expr
-                cast_expr = cast_to_declared_type(history_expr, col.type, try_cast=True)
-                select_parts.append(f'{cast_expr} AS "{name}"')
-                prop_value_exprs[prop] = cast_expr
+                value_expr = read_history_value(history_expr, col.type).expr
+                select_parts.append(f'{value_expr} AS "{name}"')
+                prop_value_exprs[prop] = value_expr
             else:  # constant, or any column of the identity presentation
                 value_expr = f'"_rec"."{name}"'
                 select_parts.append(value_expr)

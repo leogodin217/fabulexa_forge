@@ -38,7 +38,10 @@ from typing import TYPE_CHECKING, Literal
 from fabulexa_forge._sql import cast_to_declared_type
 from fabulexa_forge.anchor import render_anchor_temporal_expr
 from fabulexa_forge.config.models import scd_window_bound, scd_window_render
-from fabulexa_forge.derivations.properties import split_any_kind_history_value
+from fabulexa_forge.derivations.properties import (
+    read_history_value,
+    split_any_kind_history_value,
+)
 from fabulexa_forge.derivations.row_state_events import (
     ROW_ORDINAL_COLUMN,
     TIE_ORDINAL_COLUMN,
@@ -258,8 +261,9 @@ def build_scd2_column_expr_flag(
       (build_timestamp_expr / build_date_parse_expr / build_value_map_expr /
       build_decimal_expr / build_json_precision_expr), handed a source
       expression per the source class: tracked ->
-      CAST("<version_alias>"."prop__<p>" AS <sidecar declared type>) — the
-      derivation serves tracked values as codec VARCHAR; the cast is the
+      `"<version_alias>"."prop__<p>"` read as the sidecar declared type
+      (read_history_value; a text the type cannot hold is NULL) — the
+      derivation serves tracked values as codec VARCHAR; the read is the
       same representation step the tracked `from` path performs; a tracked
       any-kind reference (one carrying `references_kind_column`) first takes
       the id part of split_any_kind_history_value over the versioned
@@ -334,9 +338,7 @@ def build_scd2_column_expr_flag(
         versioned_expr = presented_tracked_value_expr(
             sidecar, source_table_name, src, f'"{version_alias}"."{src}"'
         )
-        source_expr = cast_to_declared_type(
-            versioned_expr, source_col_type, try_cast=False
-        )
+        source_expr = read_history_value(versioned_expr, source_col_type).expr
     else:
         source_expr = f'"{records_alias}"."{src}"'
         source_col_type = (

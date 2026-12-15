@@ -14,9 +14,10 @@ Two types on a trunk sliced at day 20, zone UTC, starting 2024-01-01:
   lifecycle `sale` (`listed` initial, `sold` terminal), in which g0 and g1 are
   sold at the change and g2 and g3 stay listed.
 
-`write_typed_emit` can write chosen `history` values as other text while the
-records cells keep the world's values: the bundle of a run that damaged them.
-With none chosen the emit is conformant.
+`write_typed_emit` can write chosen `history` values as other text, or add a
+`history` row at another instant, while the records cells keep the world's
+values: the bundle of a run that damaged them. With none chosen the emit is
+conformant.
 """
 
 from __future__ import annotations
@@ -252,20 +253,23 @@ def write_typed_emit(
         dest: The emit directory.
         presentation_id_type: The owners' `presentation_id` type, a key of
             `PRESENTATION_IDS`; None writes no such column.
-        history_texts: (gadget id, bare property, sim_time) -> the text that
-            replaces that `history` value; the records cells are unchanged.
-            Empty writes the conformant world.
+        history_texts: (gadget id, bare property, sim_time) -> the text of
+            that `history` value: it replaces the world's at an instant where
+            the property has one, and is a row of its own at any other. The
+            records cells are unchanged. Empty writes the conformant world.
 
     Returns:
         `dest`.
 
     Raises:
-        ValueError: A `history_texts` key names no `history` row of the world.
+        ValueError: A `history_texts` key names no `history` series of the
+            world.
     """
     history = _gadget_history()
-    unknown = sorted(history_texts.keys() - history.keys())
+    series = {(record_id, prop) for record_id, prop, _ in history}
+    unknown = sorted(key for key in history_texts if key[:2] not in series)
     if unknown:
-        raise ValueError(f"history_texts names no history row: {unknown[0]!r}")
+        raise ValueError(f"history_texts names no history series: {unknown[0]!r}")
     history.update(history_texts)
 
     extra: dict[str, object] = {

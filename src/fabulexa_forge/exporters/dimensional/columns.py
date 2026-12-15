@@ -40,6 +40,7 @@ from fabulexa_forge.config.models import (
     scd_window_render,
     timestamp_render,
 )
+from fabulexa_forge.derivations.properties import read_history_value
 from fabulexa_forge.errors import ExportError
 from fabulexa_forge.exporters.election import resolve_election
 from fabulexa_forge.exporters.query_spec import ColumnProvenance
@@ -334,6 +335,25 @@ _ELAPSED_DIVISORS: dict[str, int] = {
 }
 
 
+def _elapsed_instant_sql(source_table_name: str, column: str, qualified: str) -> str:
+    """One bound of an `elapsed` delta as BIGINT ns.
+
+    `history.value` is text, read by `read_history_value`, so a value that is
+    no BIGINT is NULL; every other column is cast.
+
+    Args:
+        source_table_name: The resolved DuckDB source table name.
+        column: The bound's column name on that table.
+        qualified: SQL of the column.
+
+    Returns:
+        A BIGINT SQL expression.
+    """
+    if source_table_name == "history" and column == "value":
+        return read_history_value(qualified, "BIGINT").expr
+    return f"CAST({qualified} AS BIGINT)"
+
+
 def build_elapsed_expr(
     col_decl: "ColumnDecl",
     source_table_name: str,
@@ -394,10 +414,16 @@ def build_elapsed_expr(
         )
     where_sql = " AND ".join(where_parts)
 
+    start_sql = _elapsed_instant_sql(
+        source_table_name, el.start_source, f'"{el.start_source}"'
+    )
+    end_sql = _elapsed_instant_sql(
+        source_table_name, el.end_source, f'"{grain_alias}"."{el.end_source}"'
+    )
     join_clause = (
         f"LEFT JOIN ("
         f'SELECT "{el.correlate_on}" AS corr,'
-        f' MIN(CAST("{el.start_source}" AS BIGINT)) AS start_ns'
+        f" MIN({start_sql}) AS start_ns"
         f' FROM "{source_table_name}"'
         f" WHERE {where_sql}"
         f' GROUP BY "{el.correlate_on}"'
@@ -405,10 +431,7 @@ def build_elapsed_expr(
         f' ON "{subquery_alias}".corr = "{grain_alias}"."{el.correlate_on}"'
     )
 
-    delta_ns = (
-        f'(CAST("{grain_alias}"."{el.end_source}" AS BIGINT)'
-        f' - "{subquery_alias}".start_ns)'
-    )
+    delta_ns = f'({end_sql} - "{subquery_alias}".start_ns)'
     if el.as_ == "interval":
         select_expr = f'to_microseconds({delta_ns} // 1000) AS "{col_name}"'
     else:

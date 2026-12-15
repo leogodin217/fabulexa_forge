@@ -18,6 +18,20 @@ After the gate only that docstring changed; `tests/exporters/dimensional` re-ran
 Decisions: a bare `DECIMAL` element stays evaluated in Python; the in-memory cast session is fixed to UTC so a zoned type's text is
 the same on every machine; a type DuckDB does not know makes a predicate element uncastable.
 
+## Phase 2: one read of a history value
+
+Gate: union 10,457 passed, 6m50s, shuffled; hygiene pair and the splice scan 27 passed. Review: approved in round 1.
+
+| Claim | Deciding tests | Mutants -> assertion |
+|---|---|---|
+| 5 | `tests/exporters/test_unreadable_history_values.py`: six types by every place; tier-1 events and snapshot; the journey run; both `elapsed` bounds | a strict CAST in base, type-2, the truncated tape, the journey, each elapsed bound -> exit `1 == 0` |
+| 6 | same module: elections in the log, a stream, base, type-2 and a drip; a readable overflow still fails; base's 32.535 is 32.54. `tests/derivations/test_history_value.py` | `election_or_text` always renders, log or stream rendered only -> value mismatch; base election not NULLed -> exit 1; reads the typed value -> 32.53 vs 32.54; overflow to NULL -> `0 == 1` |
+| 8 | same module: the NULL version, then the closing one; two texts are two versions | type-2 merge on typed values; no closing version -> version list mismatch |
+| 9 | same module: source, base and dimensional drips drain to the one-shot | (Claim 5's mutants) |
+
+Also pinned: an any-kind value with no colon is a tape-end disagreement (mutant: clause dropped -> `[] == ['q02']`). One equivalent
+mutant survives: a strict inner read in a stream's decimal, never evaluated on unreadable text.
+
 ## Findings
 
 | Finding | Size | Decision |
@@ -30,3 +44,5 @@ the same on every machine; a type DuckDB does not know makes a predicate element
 | F6 planning references in docstrings (`_sql.py:129`, `source/events.py:495`, pre-existing) | small | Phase 7 |
 | F7 an unused parameter in `test_declared_types.py:418` and its selectors | small | Phase 7 |
 | F8 source's events overlap gate reads a zoned element without an offset in UTC, the selection in the anchor's zone: two such spellings can be refused as overlapping, or accepted, wrongly | small | Phase 7: probe, then fix or record |
+| F9 `_history_identities` (`base/renders.py`) is a helper used once | small | Phase 7 |
+| F10 `elapsed` over a history grain's `value` crashed on an unreadable value (site the doc omits) | small | fixed in Phase 2; declared-type read and notice site in Phase 3 (decision 14) |

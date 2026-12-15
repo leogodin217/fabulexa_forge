@@ -9,7 +9,9 @@ state-at relation with base's own presentation: `created_sim_time` /
 `deactivated_at` render wallclock through the shared anchor renderer (raw
 sim-time ns when `anchor` is None, since `render_anchor_temporal_expr`
 already handles that case); `presentation_id` and `prop__<p>` columns CAST
-back from the state-at codec VARCHAR to their sidecar-declared type, except a
+back from the state-at codec VARCHAR to their sidecar-declared type — a tracked
+`prop__<p>` at a horizon is `history` text, read by `read_history_value`, so a
+text the type cannot hold is NULL there — except a
 `prop__<p>` column named in `spec.render`, which reads its elected typed
 rendering (§ `_render_elected_column` — `date_parse` / `instant` / `decimal`
 / `json_precision`) instead; `record_id` / `active` pass through verbatim
@@ -32,7 +34,8 @@ compile-indirection (`base_relations`) wrapping.
 
 Layer-direction invariant: imports the reader (the structural-temporal
 surface at runtime; `Sidecar` TYPE_CHECKING only), the derivations layer (the
-state-at derivation and `branch_slice_at`), the mode-neutral edge
+state-at derivation, `partition_properties` / `read_history_value` and
+`branch_slice_at`), the mode-neutral edge
 render module (`build_edge_render`, `EdgeRender`, `UnrenderableSite`),
 fabulexa_forge.anchor (`render_anchor_temporal_expr` — every
 lifecycle instant renders through it, in the spec's resolved `render`
@@ -75,6 +78,10 @@ from fabulexa_forge.config.models import (
     JsonPrecisionElection,
 )
 from fabulexa_forge.derivations.guard import branch_slice_at
+from fabulexa_forge.derivations.properties import (
+    partition_properties,
+    read_history_value,
+)
 from fabulexa_forge.derivations.state_at import (
     STATE_AT_COLUMNS,
     build_state_at_end_sql,
@@ -124,6 +131,31 @@ def _column_types(sidecar: "Sidecar", table_name: str) -> dict[str, str]:
         {column name -> DuckDB type}, in no particular order.
     """
     return {col.name: col.type for col in sidecar.columns(table_name)}
+
+
+def _history_identities(
+    sidecar: "Sidecar",
+    fork_path: str,
+    spec: "BaseTableSpec",
+    horizon_ns: int | None,
+) -> frozenset[str]:
+    """The `prop__<p>` columns whose state-at value is reconstructed `history`
+    text: the kind's tracked properties at a horizon, none at the tape's end
+    (§ `_render_horizon`), where every column reads the row's own cell.
+
+    Args:
+        sidecar: The open emit's sidecar.
+        fork_path: The sole branch, from `require_single_branch`.
+        spec: The resolved per-kind flat-output shape.
+        horizon_ns: The render's horizon selection.
+
+    Returns:
+        The column names.
+    """
+    if _render_horizon(sidecar, fork_path, horizon_ns) is None:
+        return frozenset()
+    tracked, _ = partition_properties(sidecar, spec.kind, spec.properties)
+    return frozenset(f"{_PROP_PREFIX}{prop}" for prop in tracked)
 
 
 def _state_at_column_order(
@@ -503,9 +535,11 @@ def build_base_render_sql(
     None (so base needs no conditional of its own — a None anchor with an
     explicit election is a caller bug, already refused at plan time by
     `TemporalRenderRequiresAnchor`); `prop__<p>` and `presentation_id` cast
-    back from the state-at codec VARCHAR to their sidecar types (as source's
-    snapshot render does), except a `prop__<p>` column named in
-    `spec.render`, which reads its elected typed rendering
+    back from the state-at codec VARCHAR to their sidecar types, a tracked
+    `prop__<p>` at a horizon through `read_history_value` (NULL where the type
+    cannot hold the `history` text), except a `prop__<p>` column named in
+    `spec.render`, which reads its elected typed rendering of the codec text
+    (of NULL where that text is unreadable)
     (§ `_render_elected_column` — `date_parse` / `instant` / `decimal` /
     `json_precision`) instead, and a `prop__<p>` reference column, which
     renders, per row, the elected surface of the declared target the row
@@ -558,6 +592,7 @@ def build_base_render_sql(
     """
     state_at_sql = _state_at_relation_sql(sidecar, fork_path, spec, horizon_ns)
     col_types = _column_types(sidecar, f"{_RECORDS_PREFIX}{spec.kind}")
+    history_identities = _history_identities(sidecar, fork_path, spec, horizon_ns)
     identities = _state_at_column_order(sidecar, spec)
     renders = _reference_renders(sidecar, fork_path, spec, horizon_ns)
     render_map: dict[str, "RenderElection"] = dict(spec.render)
@@ -592,9 +627,17 @@ def build_base_render_sql(
             if render.value is not None:
                 select_parts.append(f'{render.value.expr} AS "{out}"')
         elif identity in render_map:
+            # The election reads the codec text, not the typed value: DECIMAL
+            # rounds differently from text and from DOUBLE.
+            text = qualified
+            if identity in history_identities:
+                unreadable = read_history_value(
+                    qualified, col_types[identity]
+                ).unreadable
+                text = f"CASE WHEN NOT {unreadable} THEN {qualified} END"
             select_parts.append(
                 _render_elected_column(
-                    qualified,
+                    text,
                     out,
                     identity,
                     render_map[identity],
@@ -602,12 +645,15 @@ def build_base_render_sql(
                     spec.table_name,
                 )
             )
+        elif identity in history_identities:
+            value = read_history_value(qualified, col_types[identity])
+            select_parts.append(f'{value.expr} AS "{out}"')
         else:
             # presentation_id (standalone, or the elected self value in the id
             # slot — the row's own cell either way) or a non-reference
-            # prop__<p> payload column with no declared render entry: the
-            # state-at derivation's value is codec VARCHAR; CAST back to the
-            # sidecar type.
+            # prop__<p> payload column read from its records cell, with no
+            # declared render entry: the state-at derivation's value is codec
+            # VARCHAR; CAST back to the sidecar type.
             cell = cast_to_declared_type(qualified, col_types[identity], try_cast=False)
             select_parts.append(f'{cell} AS "{out}"')
 

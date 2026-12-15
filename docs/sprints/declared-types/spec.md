@@ -266,6 +266,7 @@ Each mode builds its sites beside its `UnrenderableSite`s and reports them direc
 | base | the render has a horizon at or below `slice_at` | spine rows whose `record_id` is in `build_unreadable_ids_sql` at the horizon |
 | source state table, dimensional records table (type 1) | the compile runs over a tape that ends before the emit's own end (`TruncatedTape.tape_end` is None) | the table's rows, its selection applied, by the same semi-join at the tape's instant |
 | type-2 table | always | version rows on which the version's own `unreadable` holds |
+| history-grain fact | an `elapsed` column's end bound is `value` (sprint decision 14) | the fact's rows whose own value is unreadable in the property's declared type |
 
 The column is every output column whose own source is the property: `from`, and each value rendering
 over it (`decimal`, `value_map`, `timestamp`, an instant `date_ref`, an `elapsed` end), once per column.
@@ -811,6 +812,14 @@ Traps found at planning:
 12. **`query_arrow` is deleted.** Options: keep it beside `query_typed` (no test moves, but a public read
     that silently loses types stays, with no caller in `src/`); delete it. Chosen: the second. The migration
     is one uniform rewrite over test code.
+
+14. **A history grain's `elapsed` bound over `value` is a read site and a notice site.** Found in Phase 2: the bound was cast
+    strictly from `history.value`, so an unreadable value crashed the fact. It is read through `read_history_value` in the
+    property's **declared** type, then cast to BIGINT as every other bound is: over a `VARCHAR` property a text that is no number
+    stays the config error it was, and the scan counts by the same type the read uses.
+    The end bound renders NULL in a typed column, so its rows are counted like any other such NULL (the success criterion counts
+    every one); an unreadable start is skipped by the earliest-start rule and is not counted. Options lost: no notice (a NULL the
+    reader cannot explain); counting the start (it renders no NULL of its own).
 
 ## What Doesn't Change
 

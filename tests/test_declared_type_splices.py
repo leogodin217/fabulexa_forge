@@ -59,11 +59,6 @@ _NOT_PRODUCER_TYPED: dict[Splice, str] = {
         "duckdb_type",
     ): "inferred from the author's `value_map` outputs",
     (
-        "exporters/source/events.py",
-        "_render_elected_changes_value_sql",
-        "_ELECTION_SOURCE_TYPE[type(election)]",
-    ): "the source type an author's election requires",
-    (
         "exporters/supplements.py",
         "_supplement_relation_sql",
         "ctype",

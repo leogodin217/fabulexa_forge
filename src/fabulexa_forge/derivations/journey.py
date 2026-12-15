@@ -22,6 +22,7 @@ if TYPE_CHECKING:
     from fabulexa_forge.reader.sidecar import Sidecar
 
 from fabulexa_forge._sql import sql_literal
+from fabulexa_forge.derivations.properties import read_history_value
 from fabulexa_forge.derivations.versioned_intervals import (
     build_versioned_intervals_sql,
 )
@@ -53,8 +54,9 @@ def _journey_arm_sql(
 ) -> str:
     """One lifecycle's arm of the journey relation.
 
-    The versioned intervals over `state__<L>` and `run__<L>`, the run cast
-    to BIGINT and narrowed to run >= 1, labelled with the lifecycle's name.
+    The versioned intervals over `state__<L>` and `run__<L>`, the run read
+    as BIGINT (read_history_value) and narrowed to run >= 1, labelled with the
+    lifecycle's name. An interval whose run cannot be read is no row.
 
     Args:
         sidecar: The emit's sidecar.
@@ -67,7 +69,9 @@ def _journey_arm_sql(
         A SELECT of JOURNEY_COLUMNS. No ORDER BY.
     """
     state_column = f'"{PROP_PREFIX}{lifecycle_state_property(lifecycle)}"'
-    run = f'CAST("{PROP_PREFIX}{lifecycle_run_property(lifecycle)}" AS BIGINT)'
+    run = read_history_value(
+        f'"{PROP_PREFIX}{lifecycle_run_property(lifecycle)}"', "BIGINT"
+    ).expr
     intervals_sql = build_versioned_intervals_sql(
         sidecar=sidecar,
         fork_path=fork_path,
@@ -100,10 +104,10 @@ def build_journey_sql(
     per lifecycle.
 
     Per lifecycle, build_versioned_intervals_sql over `state__<L>` and
-    `run__<L>` (run cast to BIGINT), narrowed to run >= 1 and labelled with
-    the lifecycle's name; the relation is the arms' concatenation. A run
-    change opens a row even when the state value repeats; a lifecycle a
-    record never started yields no row; the tie rule and the tape's-end
+    `run__<L>` (run read as BIGINT), narrowed to run >= 1 and labelled with
+    the lifecycle's name, an interval whose run cannot be read left out; the relation is
+    the arms' concatenation. A run change opens a row even when the state value repeats;
+    a lifecycle a record never started yields no row; the tie rule and the tape's-end
     closing rule are the versioned-intervals derivation's (derivations.md).
 
     Args:

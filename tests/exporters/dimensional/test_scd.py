@@ -1071,37 +1071,36 @@ def test_build_scd2_column_expr_flag_null_column() -> None:
 
 
 def test_build_scd2_column_expr_flag_bigint_wraps_cast() -> None:
-    """Tracked flag path wraps correlated subquery in CAST(... AS BIGINT)."""
+    """Tracked flag path reads the version's text as BIGINT, a text BIGINT
+    cannot hold as NULL."""
     col = ColumnDecl(name="admission_count", **{"from": "prop__admission_count"})
     expr = _flag_expr(
         col, frozenset({"admission_count"}), None, _scd2_column_expr_sidecar()
     )
-    # Must start with CAST( and contain AS BIGINT)
-    assert expr.startswith("CAST(")
-    assert "AS BIGINT)" in expr
-    assert 'AS "admission_count"' in expr
-    # Must project from the derivation, not a correlated subquery (flag path)
-    assert "EXISTS" not in expr
-    assert "CASE WHEN" not in expr
+    # Projected from the derivation, not a correlated subquery (flag path)
+    assert expr == (
+        'TRY_CAST("_versions"."prop__admission_count" AS BIGINT) AS "admission_count"'
+    )
 
 
 def test_build_scd2_column_expr_flag_varchar_no_regression() -> None:
-    """Tracked flag path with VARCHAR source includes CAST(... AS VARCHAR)."""
+    """Tracked flag path with VARCHAR source projects the version's text
+    itself."""
     col = ColumnDecl(name="status", **{"from": "prop__status"})
     expr = _flag_expr(col, frozenset({"status"}), None, _scd2_column_expr_sidecar())
-    assert expr.startswith("CAST(")
-    assert "AS VARCHAR)" in expr
-    assert 'AS "status"' in expr
+    assert expr == '"_versions"."prop__status" AS "status"'
 
 
 def test_build_scd2_column_expr_flag_boolean_wraps_cast() -> None:
-    """Tracked flag path wraps correlated subquery in CAST(... AS BOOLEAN)."""
+    """Tracked flag path reads the version's text as BOOLEAN, a text BOOLEAN
+    cannot hold as NULL."""
     col = ColumnDecl(name="referred", **{"from": "prop__surgical_referred"})
     expr = _flag_expr(
         col, frozenset({"surgical_referred"}), None, _scd2_column_expr_sidecar()
     )
-    assert expr.startswith("CAST(")
-    assert "AS BOOLEAN)" in expr
+    assert expr == (
+        'TRY_CAST("_versions"."prop__surgical_referred" AS BOOLEAN) AS "referred"'
+    )
 
 
 def test_build_scd2_column_expr_flag_static_unchanged() -> None:
