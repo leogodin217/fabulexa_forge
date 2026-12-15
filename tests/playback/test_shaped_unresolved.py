@@ -70,6 +70,7 @@ def _unrenderable(sink: RecordingNoticeSink) -> list[str]:
 
 _SOURCE_SHAPE = ExportConfig.model_validate(
     {
+        "title": "Test export",
         "mode": "source",
         "source": {
             "tables": [

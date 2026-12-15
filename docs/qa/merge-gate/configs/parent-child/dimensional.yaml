@@ -6,6 +6,7 @@
 # Classification (role, scd) is AUTHOR-AUTHORITATIVE — confirm or flip each.
 # Engine-kind stubs are commented out: name each one you keep.
 
+title: Data warehouse
 mode: dimensional
 
 keys:

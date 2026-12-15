@@ -80,7 +80,9 @@ def test_config_without_fks_exits_nothing_declared(tmp_path: Path) -> None:
     """A base config declares no `fk:`: exit 4, nothing declared, never 0 (a
     pass with nothing behind it)."""
     bundle = write_spanning_bundle(tmp_path / "bundle")
-    config, dataset = export_to_duckdb(bundle, "mode: base\n", tmp_path)
+    config, dataset = export_to_duckdb(
+        bundle, "title: Test export\nmode: base\n", tmp_path
+    )
 
     code, report = run_gate("refs_resolve.py", config, dataset)
 

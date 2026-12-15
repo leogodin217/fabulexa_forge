@@ -156,6 +156,7 @@ class TestAgreementGate:
         legal: the log renders the agreed, elected text."""
         election = DecimalElection(decimal=(6, 3))
         config = ExportConfig(
+            title="Test export",
             mode="source",
             source=SourceConfig(
                 tables=(
@@ -176,6 +177,7 @@ class TestAgreementGate:
         a log rendering it, is refused — the message names both tables and
         uses the "conflicting elections" shape."""
         config = ExportConfig(
+            title="Test export",
             mode="source",
             source=SourceConfig(
                 tables=(
@@ -198,6 +200,7 @@ class TestAgreementGate:
         """An electing table beside a silent sibling table, with a log
         rendering the property, is refused — the "declares none" shape."""
         config = ExportConfig(
+            title="Test export",
             mode="source",
             source=SourceConfig(
                 tables=(
@@ -221,6 +224,7 @@ class TestAgreementGate:
         `events` block at all, is legal — no log rendering to disagree
         about."""
         config = ExportConfig(
+            title="Test export",
             mode="source",
             source=SourceConfig(
                 tables=(
@@ -239,6 +243,7 @@ class TestAgreementGate:
         (`ignore`) removes it from the gate's scope: the same disagreeing
         pair of table declarations becomes legal."""
         config = ExportConfig(
+            title="Test export",
             mode="source",
             source=SourceConfig(
                 tables=(
@@ -258,6 +263,7 @@ class TestAgreementGate:
         """A kind the log audits with no declared table at all renders raw
         codec text — the log-only declaration surface is deferred."""
         config = ExportConfig(
+            title="Test export",
             mode="source",
             source=SourceConfig(events=_safe_events()),
         )
@@ -277,6 +283,7 @@ class TestElectedRendering:
     def test_decimal_create_and_update_carry_elected_text(self, tmp_path: Path) -> None:
         table = _amount_table("widget_a", DecimalElection(decimal=(6, 3)))
         config = ExportConfig(
+            title="Test export",
             mode="source",
             source=SourceConfig(tables=(table,), events=_safe_events()),
         )
@@ -295,6 +302,7 @@ class TestElectedRendering:
             render={"prop__payload": JsonPrecisionElection(json_precision={"pct": 2})},
         )
         config = ExportConfig(
+            title="Test export",
             mode="source",
             source=SourceConfig(tables=(table,), events=_safe_events()),
         )
@@ -314,6 +322,7 @@ class TestElectedRendering:
             render={"prop__opened_at": DateParseElection(date_parse="%Y-%m-%d")},
         )
         config = ExportConfig(
+            title="Test export",
             mode="source",
             source=SourceConfig(tables=(table,), events=_safe_events()),
         )
@@ -354,6 +363,7 @@ class TestElectedRendering:
             render={"prop__offset_ns": InstantElection(instant=render)},
         )
         config = ExportConfig(
+            title="Test export",
             mode="source",
             source=SourceConfig(tables=(table,), events=_safe_events()),
         )
@@ -369,6 +379,7 @@ class TestElectedRendering:
         entry carry byte-identical text for the same value."""
         table = _amount_table("widget_a", DecimalElection(decimal=(6, 3)))
         config = ExportConfig(
+            title="Test export",
             mode="source",
             source=SourceConfig(tables=(table,), events=_safe_events()),
         )
@@ -407,6 +418,7 @@ class TestInvariance:
         equal-looking `[old, new]` pair, never suppressed."""
         table = _amount_table("widget_a", DecimalElection(decimal=(6, 3)))
         config = ExportConfig(
+            title="Test export",
             mode="source",
             source=SourceConfig(tables=(table,), events=_safe_events()),
         )
@@ -419,6 +431,7 @@ class TestInvariance:
         """The event set and dense `id` numbering are election-invariant: a
         presentation election never suppresses or renumbers a row."""
         elected_config = ExportConfig(
+            title="Test export",
             mode="source",
             source=SourceConfig(
                 tables=(_amount_table("widget_a", DecimalElection(decimal=(6, 3))),),
@@ -426,7 +439,9 @@ class TestInvariance:
             ),
         )
         raw_config = ExportConfig(
-            mode="source", source=SourceConfig(events=_safe_events())
+            title="Test export",
+            mode="source",
+            source=SourceConfig(events=_safe_events()),
         )
         emit_dir = build_value_election_events_emit(tmp_path)
         elected_rows = _rows_over(emit_dir, elected_config)
@@ -453,7 +468,9 @@ class TestInvariance:
             sources=(SourceEventSourceDecl(membership=tags_ref),),
         )
         config = ExportConfig(
-            mode="source", source=SourceConfig(tables=(table,), events=events)
+            title="Test export",
+            mode="source",
+            source=SourceConfig(tables=(table,), events=events),
         )
         rows = _rows_for(tmp_path, config)
         create = row_for(rows, "w001", "create")
@@ -483,7 +500,9 @@ class TestGuardsFireAtLogSite:
             name="widget_events", sources=(SourceEventSourceDecl(kind="widget"),)
         )
         config = ExportConfig(
-            mode="source", source=SourceConfig(tables=(table,), events=events)
+            title="Test export",
+            mode="source",
+            source=SourceConfig(tables=(table,), events=events),
         )
         with pytest.raises(RunDatabaseError) as excinfo:
             _rows_for(tmp_path, config)
@@ -510,7 +529,9 @@ class TestGuardsFireAtLogSite:
             name="widget_events", sources=(SourceEventSourceDecl(kind="widget"),)
         )
         config = ExportConfig(
-            mode="source", source=SourceConfig(tables=(table,), events=events)
+            title="Test export",
+            mode="source",
+            source=SourceConfig(tables=(table,), events=events),
         )
         with pytest.raises(RunDatabaseError):
             _rows_for(tmp_path, config)

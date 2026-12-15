@@ -828,7 +828,7 @@ def test_base_mode_spec_has_empty_window_bounds(tmp_path: Path) -> None:
     with open_emit(emit_dir) as emit:
         specs = build_base_query_specs(
             emit,
-            ExportConfig(mode="base"),
+            ExportConfig(title="Test export", mode="base"),
             None,
             None,
             notice_sink=discard_notice_sink,
@@ -842,6 +842,7 @@ def test_source_mode_spec_has_empty_window_bounds(tmp_path: Path) -> None:
     empty."""
     emit_dir = _build_provenance_emit(tmp_path)
     config = ExportConfig(
+        title="Test export",
         mode="source",
         source=SourceConfig(
             tables=(SourceTableDecl(name="clinician", kind="clinician"),)
@@ -864,7 +865,7 @@ def test_base_mode_spec_has_empty_references(tmp_path: Path) -> None:
     with open_emit(emit_dir) as emit:
         specs = build_base_query_specs(
             emit,
-            ExportConfig(mode="base"),
+            ExportConfig(title="Test export", mode="base"),
             None,
             None,
             notice_sink=discard_notice_sink,
@@ -878,6 +879,7 @@ def test_source_mode_spec_has_empty_references(tmp_path: Path) -> None:
     empty."""
     emit_dir = _build_provenance_emit(tmp_path)
     config = ExportConfig(
+        title="Test export",
         mode="source",
         source=SourceConfig(
             tables=(SourceTableDecl(name="clinician", kind="clinician"),)

@@ -219,6 +219,7 @@ streams:
 none."""
 
 SPLIT_SOURCE = """
+title: Test export
 mode: source
 source:
   tables:

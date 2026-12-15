@@ -5,7 +5,7 @@ A world is a directory of the examples root holding a committed export, stream
 or corrupt config and a bundle. Its rows follow one rule (the tree is the
 matrix, so the two cannot drift): `validate` of the input emit; for
 dimensional, source, base and stream the curated config if present, else the
-unedited `init` proposal (a bare `mode: base` config for base); the curated
+unedited `init` proposal (a bare titled `mode: base` config for base); the curated
 `corrupt.yaml` if present; `corrupt-every-op` (`tools/every_operation.py`'s
 config); and `corrupted-source` (the world's source config on the every-op
 output).
@@ -127,7 +127,7 @@ INIT_MODES: Final[dict[str, str]] = {
     "source": "source",
     "stream": "streaming",
 }
-BARE_BASE_CONFIG: Final[str] = "mode: base\n"
+BARE_BASE_CONFIG: Final[str] = "title: Every record\nmode: base\n"
 #: The rows an anchorless emit runs with the matrix's anchor.
 ANCHORED_ROWS: Final[frozenset[str]] = frozenset(
     {"source", "stream", "corrupted-source"}

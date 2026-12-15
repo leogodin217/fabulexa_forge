@@ -167,7 +167,11 @@ def _records_fact(kind: str, fk: dict[str, object]) -> dict[str, object]:
 def _config(*tables: dict[str, object]) -> ExportConfig:
     """A dimensional export config of `tables`."""
     return ExportConfig.model_validate(
-        {"mode": "dimensional", "dimensional": {"tables": list(tables)}}
+        {
+            "title": "Test export",
+            "mode": "dimensional",
+            "dimensional": {"tables": list(tables)},
+        }
     )
 
 

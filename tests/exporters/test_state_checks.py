@@ -228,6 +228,7 @@ def _export_one_unit(
     """
     if mode == "source":
         config = {
+            "title": "Test export",
             "mode": "source",
             "source": {"tables": [{"name": "t", "kind": "order", **selection}]},
         }
@@ -235,6 +236,7 @@ def _export_one_unit(
         return
     if mode == "events":
         config = {
+            "title": "Test export",
             "mode": "source",
             "source": {
                 "events": {"name": "t", "sources": [{"kind": "order", **selection}]}
@@ -250,6 +252,7 @@ def _export_one_unit(
         collect_events(emit_dir, stream_config, discard_notice_sink)
         return
     config = {
+        "title": "Test export",
         "mode": "dimensional",
         "dimensional": {
             "tables": [

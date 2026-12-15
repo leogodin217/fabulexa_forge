@@ -22,6 +22,7 @@
 #   created_sim_time is DATE (not TIMESTAMP) and prop__dob is DATE
 #   (not VARCHAR text).
 
+title: "Riverside Hospital: every record"
 mode: base
 
 base:

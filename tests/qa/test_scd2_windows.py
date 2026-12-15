@@ -333,7 +333,9 @@ def test_config_without_type2_tables_exits_nothing_declared(
 ) -> None:
     """A base config and its export declare no Type-2 table: exit 4, nothing
     declared, never 0 (a pass with nothing behind it)."""
-    config, dataset = export_recipe_config(bundle, "mode: base\n", tmp_path / "base")
+    config, dataset = export_recipe_config(
+        bundle, "title: Test export\nmode: base\n", tmp_path / "base"
+    )
     code, report = run_gate(_GATE, config, dataset)
     assert code == 4, report
     assert report["scd2_tables_declared"] == []

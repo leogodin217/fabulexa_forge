@@ -172,7 +172,7 @@ def test_undeclared_kind_cell_null_key_keeps_id(
     notice of count 1 (design doc § Mechanism 1, When step 5 can still
     occur, its third case)."""
     emit_dir = build_any_kind_reference_emit(tmp_path, defect=UNDECLARED_KIND_CELL)
-    config: dict[str, object] = {"mode": "base"}
+    config: dict[str, object] = {"title": "Test export", "mode": "base"}
     if elections is not None:
         config["keys"] = elections
 

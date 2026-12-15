@@ -68,7 +68,9 @@ def _plan(
 ) -> "Iterator[tuple[Emit, SourcePlan]]":
     """Open `emit_dir` and build a SourcePlan over `tables`, resolving the
     anchor and election the way the engine does."""
-    config = ExportConfig(mode="source", source=SourceConfig(tables=tables))
+    config = ExportConfig(
+        title="Test export", mode="source", source=SourceConfig(tables=tables)
+    )
     with open_emit(emit_dir) as emit:
         anchor = resolve_effective_anchor(emit.sidecar.runtime(), None, None, None)
         assert anchor is not None

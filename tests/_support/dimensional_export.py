@@ -151,6 +151,7 @@ def dimensional_config(
 ) -> dict[str, object]:
     """A `mode: dimensional` export config electing `keys` over `tables`."""
     return {
+        "title": "Test export",
         "mode": "dimensional",
         "keys": dict(keys),
         "dimensional": {"tables": [dict(table) for table in tables]},

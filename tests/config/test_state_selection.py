@@ -36,7 +36,7 @@ def _parse(population: str, state_text: str) -> ExportConfig:
         The parsed config.
     """
     text = (
-        "mode: source\n"
+        "title: Test export\nmode: source\n"
         "source:\n"
         "  tables:\n"
         "    - name: wards\n"
@@ -92,7 +92,11 @@ def test_state_on_kind_table_loads(state_text: str, expected: object) -> None:
 def test_state_absent_is_none() -> None:
     """A table without `state` parses with `state` None."""
     config = ExportConfig.model_validate(
-        {"mode": "source", "source": {"tables": [{"name": "t", "kind": "patient"}]}}
+        {
+            "title": "Test export",
+            "mode": "source",
+            "source": {"tables": [{"name": "t", "kind": "patient"}]},
+        }
     )
 
     assert config.source is not None

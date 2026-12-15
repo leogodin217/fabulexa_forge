@@ -67,6 +67,7 @@ _DRIP_WINDOWS = ((0, 40), (40, 80), (80, 120))
 only the last reaches the tape's end."""
 
 _RENAME_AND_RENDER = """
+title: Test export
 mode: base
 base:
   rename:
@@ -82,6 +83,7 @@ base:
 entries name `{column}` of `records__{kind}`."""
 
 _RENAME_ONLY = """
+title: Test export
 mode: base
 base:
   rename:
@@ -130,7 +132,7 @@ def loyalty_default_export(
     """The default base export (`mode: base`, no entries) of the loyalty-rename
     bundle, CSV."""
     out = tmp_path_factory.mktemp("loyalty_default")
-    _export(loyalty_bundle, ExportConfig(mode="base"), out)
+    _export(loyalty_bundle, ExportConfig(title="Test export", mode="base"), out)
     return out
 
 
@@ -393,7 +395,7 @@ def test_loyalty_rename_before_the_tapes_end_leaves_the_renamed_column_null(
         loyalty_bundle, "SELECT max(created_sim_time) FROM records__customer"
     )
     config = ExportConfig.model_validate(
-        {"mode": "base", "base": {"slice_at": last_created}}
+        {"title": "Test export", "mode": "base", "base": {"slice_at": last_created}}
     )
     _export(loyalty_bundle, config, tmp_path)
 
@@ -419,7 +421,9 @@ def test_unmarked_loyalty_rename_carries_the_renamed_column_cells(
         )
     )
 
-    _export(unmarked[_LOYALTY], ExportConfig(mode="base"), tmp_path)
+    _export(
+        unmarked[_LOYALTY], ExportConfig(title="Test export", mode="base"), tmp_path
+    )
 
     assert set(bundle_cells.values()) != {None}
     assert _renamed_cells(tmp_path) == bundle_cells
@@ -434,7 +438,7 @@ def test_loyalty_rename_slice_at_the_tapes_end_reads_the_records_cell(
         "slice_at"
     ]
     config = ExportConfig.model_validate(
-        {"mode": "base", "base": {"slice_at": slice_at}}
+        {"title": "Test export", "mode": "base", "base": {"slice_at": slice_at}}
     )
     _export(loyalty_bundle, config, tmp_path)
 
@@ -447,7 +451,7 @@ def test_loyalty_rename_drip_final_window_matches_the_one_shot(
     """A base drip over three consecutive windows leaves the renamed column
     empty until the window reaching the tape's end, whose cells equal the
     one-shot's."""
-    config = ExportConfig(mode="base")
+    config = ExportConfig(title="Test export", mode="base")
     cells: list[dict[str, str]] = []
     with open_emit(loyalty_bundle) as emit:
         anchor = resolve_effective_anchor(emit.sidecar.runtime(), None, None, None)

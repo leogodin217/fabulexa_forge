@@ -22,6 +22,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 _SCD2_CONFIG = """
+title: Test export
 mode: dimensional
 dimensional:
   tables:

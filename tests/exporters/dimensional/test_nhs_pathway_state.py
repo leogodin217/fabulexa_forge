@@ -52,6 +52,7 @@ def pathway_rows(tmp_path_factory: pytest.TempPathFactory) -> list[dict[str, obj
     emit_dir.mkdir()
     write_nhs_pathway_world(emit_dir)
     config = {
+        "title": "Test export",
         "mode": "dimensional",
         "date_dimension": {"from": "2024-01-01", "to": "2024-01-31"},
         "dimensional": {

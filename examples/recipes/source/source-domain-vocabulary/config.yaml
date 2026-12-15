@@ -39,6 +39,7 @@
 #     (item_type "bed_queue.waiters", the subject_kind values labeled
 #     "person").
 
+title: "Riverside Hospital: app database"
 mode: source
 
 source:

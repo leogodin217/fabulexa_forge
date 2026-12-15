@@ -8,7 +8,8 @@ source-table description on table/dim/fact/stream stubs, and property
 never alter grammar — each documentation function returns comment *text*,
 never an indented line; callers place and prefix it to match their own site's
 YAML shape (a standalone line, a trailing suffix, or nested inside an already
-fully commented alternative block). `comment_out` is the one way an engine
+fully commented alternative block). `propose_title` writes the one active key
+the file-writing engines share. `comment_out` is the one way an engine
 writes an entry it withholds. Absence is silence
 throughout: an undocumented item yields `None` (or `[]` for the scenario
 block), never a placeholder.
@@ -17,6 +18,8 @@ block), never a placeholder.
 from __future__ import annotations
 
 from typing import TYPE_CHECKING
+
+import yaml
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
@@ -42,6 +45,43 @@ def comment_out(lines: "Sequence[str]", indent: str) -> list[str]:
     return [f"{indent}# {line.removeprefix(indent)}" for line in lines]
 
 
+def _scenario_name(sidecar: "Sidecar") -> str | None:
+    """The emit's `scenario_name` as one line, whitespace runs collapsed.
+
+    Args:
+        sidecar: The open emit's sidecar.
+
+    Returns:
+        The collapsed name, or None when it is undeclared or blank.
+    """
+    name = sidecar.documentation().scenario_name()
+    return None if name is None else " ".join(name.split()) or None
+
+
+def propose_title(sidecar: "Sidecar", noun: str) -> list[str]:
+    """`init`'s title lines: the comment, then the active key.
+
+    Args:
+        sidecar: The emit's sidecar, for its `scenario_name`.
+        noun: What the mode writes ("data warehouse", "application
+            database").
+
+    Returns:
+        Two YAML lines. The value is quoted and its whitespace runs are
+        collapsed, so any declared name gives a title that loads; a blank
+        name counts as absent.
+    """
+    name = _scenario_name(sidecar)
+    title = noun.capitalize() if name is None else f"{name}: {noun}"
+    quoted = yaml.safe_dump(
+        title, default_style='"', allow_unicode=True, width=float("inf")
+    ).rstrip("\n")
+    return [
+        "# The README's first line: name the dataset for the people who will open it.",
+        f"title: {quoted}",
+    ]
+
+
 def scenario_comment_lines(sidecar: "Sidecar") -> list[str]:
     """The scenario comment block for the top of a generated config.
 
@@ -50,13 +90,12 @@ def scenario_comment_lines(sidecar: "Sidecar") -> list[str]:
 
     Returns:
         `#`-prefixed comment lines: a `# Scenario:` heading carrying
-        `scenario_name` (when declared), then the `scenario_description`
-        lines indented beneath it (when declared); `[]` when the emit
-        declares neither.
+        `scenario_name` on one line (when declared and not blank), then the
+        `scenario_description` lines indented beneath it (when declared);
+        `[]` when the emit declares neither.
     """
-    doc = sidecar.documentation()
-    name = doc.scenario_name()
-    description = doc.scenario_description()
+    name = _scenario_name(sidecar)
+    description = sidecar.documentation().scenario_description()
     if name is None and description is None:
         return []
     lines = [f"# Scenario: {name}" if name is not None else "# Scenario:"]

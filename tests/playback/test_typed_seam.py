@@ -46,6 +46,7 @@ if TYPE_CHECKING:
     from fabulexa_forge.reader import Emit
 
 _SOURCE_YAML = """
+title: Test export
 mode: source
 source:
   tables:
@@ -54,6 +55,7 @@ source:
 """
 
 _DIMENSIONAL_YAML = """
+title: Test export
 mode: dimensional
 dimensional:
   tables:
@@ -210,6 +212,7 @@ def test_world_of_plain_types_has_no_entry(
             for m in selection.memberships
         ]
         shape = ExportConfig(
+            title="Test export",
             mode="source",
             source=SourceConfig(
                 tables=tuple(

@@ -156,6 +156,7 @@ def _write_order_emit(
 
 _CONFIG = ExportConfig.model_validate(
     {
+        "title": "Test export",
         "mode": "dimensional",
         "dimensional": {
             "tables": [

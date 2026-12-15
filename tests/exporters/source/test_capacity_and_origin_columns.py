@@ -26,6 +26,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 _VERSIONS_CONFIG = """
+title: Test export
 mode: source
 source:
   events:
@@ -35,6 +36,7 @@ source:
 """
 
 _SHARED_CONFIG = """
+title: Test export
 mode: source
 source:
   tables:

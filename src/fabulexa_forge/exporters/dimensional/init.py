@@ -24,6 +24,7 @@ from fabulexa_forge.exporters.init_annotations import (
     column_doc_text,
     comment_out,
     origin_comment,
+    propose_title,
     scenario_comment_lines,
     table_description,
 )
@@ -813,6 +814,7 @@ def generate_init_config(emit: Emit, notice_sink: NoticeSink) -> str:
         "# Classification (role, scd) is AUTHOR-AUTHORITATIVE — confirm or flip each.",
         "# Engine-kind stubs are commented out: name each one you keep.",
         "",
+        *propose_title(sidecar, "data warehouse"),
         "mode: dimensional",
         "",
         *render_keys_block(propose_key_election(sidecar)),

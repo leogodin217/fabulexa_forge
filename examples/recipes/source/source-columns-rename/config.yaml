@@ -21,6 +21,7 @@
 #   doctor — 1 row, exactly 2 columns: doctor_id (was id), doctor_name
 #            (was name) — no created_at / active / deactivated_at / updated_at.
 
+title: "Riverside Hospital: app database"
 mode: source
 
 source:

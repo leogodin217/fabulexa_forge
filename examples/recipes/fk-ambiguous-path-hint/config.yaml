@@ -25,6 +25,7 @@
 #   dim_patient — 2 rows; primary_staff_fk follows the prop__primary_staff_id edge
 #     p001 → s001, p002 → s002
 
+title: "Riverside Hospital: data warehouse"
 mode: dimensional
 
 dimensional:

@@ -31,7 +31,7 @@ def _parse(entry_text: str) -> ExportConfig:
         The parsed config.
     """
     text = (
-        "mode: source\n"
+        "title: Test export\nmode: source\n"
         "source:\n"
         "  tables:\n"
         "    - name: wards\n"

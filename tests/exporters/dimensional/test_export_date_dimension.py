@@ -129,6 +129,7 @@ def _config(
     supplements: list[SupplementDecl] | None = None,
 ) -> ExportConfig:
     return ExportConfig(
+        title="Test export",
         mode="dimensional",
         dimensional=DimensionalConfig(tables=[table]),
         date_dimension=DateDimensionConfig.model_validate({"from": from_, "to": to}),

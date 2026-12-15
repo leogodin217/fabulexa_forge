@@ -100,6 +100,7 @@ def _absent_where_selection_config() -> "ExportConfig":
     """`_selection_config()` with dim_gadget's `where` also naming
     `ABSENT_WHERE`'s column, for the dimensional horizon-economy cases."""
     return ExportConfig(
+        title="Test export",
         mode="dimensional",
         dimensional=with_absent_where(_selection_config(), "dim_gadget"),
     )
@@ -144,6 +145,7 @@ def _sensor_config() -> "ExportConfig":
     marked sensor emit), plus its event log, for the source horizon-economy
     cases."""
     return ExportConfig(
+        title="Test export",
         mode="source",
         source=SourceConfig(
             tables=(_NOTICING_SENSOR_STATE_TABLE,), events=_SENSOR_EVENTS
@@ -451,7 +453,9 @@ def test_atomicity_selecting_dup_with_clean_refuses_naming_dup(
     tmp_path: "Path",
 ) -> None:
     emit_dir = build_seeded_selection_emit(tmp_path)
-    config = ExportConfig(mode="dimensional", dimensional=_duplicate_key_config())
+    config = ExportConfig(
+        title="Test export", mode="dimensional", dimensional=_duplicate_key_config()
+    )
     with open_emit(emit_dir) as emit:
         head = _open_dimensional(emit, config)
         with pytest.raises(ExportError, match="fact_dupkey"):
@@ -460,7 +464,9 @@ def test_atomicity_selecting_dup_with_clean_refuses_naming_dup(
 
 def test_atomicity_clean_selection_alone_succeeds(tmp_path: "Path") -> None:
     emit_dir = build_seeded_selection_emit(tmp_path)
-    config = ExportConfig(mode="dimensional", dimensional=_duplicate_key_config())
+    config = ExportConfig(
+        title="Test export", mode="dimensional", dimensional=_duplicate_key_config()
+    )
     with open_emit(emit_dir) as emit:
         head = _open_dimensional(emit, config)
         tables = head.window(0, 100, tables={"dim_gadget"})
@@ -469,7 +475,9 @@ def test_atomicity_clean_selection_alone_succeeds(tmp_path: "Path") -> None:
 
 def test_atomicity_dup_selection_alone_refuses(tmp_path: "Path") -> None:
     emit_dir = build_seeded_selection_emit(tmp_path)
-    config = ExportConfig(mode="dimensional", dimensional=_duplicate_key_config())
+    config = ExportConfig(
+        title="Test export", mode="dimensional", dimensional=_duplicate_key_config()
+    )
     with open_emit(emit_dir) as emit:
         head = _open_dimensional(emit, config)
         with pytest.raises(ExportError, match="fact_dupkey"):

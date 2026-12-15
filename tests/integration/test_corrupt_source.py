@@ -76,6 +76,7 @@ def test_corrupt_then_source_export_surfaces_declared_defect(tmp_path: Path) -> 
     record_id = dict(defect["location"]["row"]["keys"])["record_id"]
 
     config = ExportConfig(
+        title="Test export",
         mode="source",
         source=SourceConfig(tables=(SourceTableDecl(name="doctor", kind="doctor"),)),
     )

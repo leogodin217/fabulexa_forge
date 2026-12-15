@@ -8,7 +8,11 @@ from datetime import date
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
-from exporters.companion._fixtures import write_documented_emit, write_minimal_emit
+from exporters.companion._fixtures import (
+    titled_config,
+    write_documented_emit,
+    write_minimal_emit,
+)
 from fabulexa_forge.config.models import ExportConfig
 from fabulexa_forge.exporters.companion import dictionary as dictionary_module
 from fabulexa_forge.exporters.companion.dictionary import (
@@ -336,7 +340,7 @@ def _build_document(emit_dir: Path, report: ExportReport) -> "dict[str, object]"
         return build_manifest_document(
             emit=emit,
             overlay=None,
-            config=ExportConfig(mode="base"),
+            config=ExportConfig(title="Test export", mode="base"),
             fmt="duckdb",
             anchor=None,
             report=report,
@@ -344,9 +348,9 @@ def _build_document(emit_dir: Path, report: ExportReport) -> "dict[str, object]"
         )
 
 
-def test_manifest_format_version_is_6(tmp_path: Path) -> None:
-    """`manifest_format_version` reads 6: the calendar/references fields
-    landed in 5, and `emit.forked_at` bumped it to 6."""
+def test_manifest_format_version_is_7(tmp_path: Path) -> None:
+    """`manifest_format_version` reads 7: the calendar/references fields
+    landed in 5, `emit.forked_at` in 6, and the top-level `title` in 7."""
     emit_dir = tmp_path / "emit"
     emit_dir.mkdir()
     write_minimal_emit(emit_dir)
@@ -355,7 +359,7 @@ def test_manifest_format_version_is_6(tmp_path: Path) -> None:
         emit_dir, ExportReport(tables=(_dim_date_table_report(),))
     )
 
-    assert document["manifest_format_version"] == 6
+    assert document["manifest_format_version"] == 7
 
 
 def test_calendar_present_on_dim_date_and_null_elsewhere(tmp_path: Path) -> None:
@@ -493,7 +497,7 @@ def test_readme_renders_dim_date_section_with_pinned_columns(
 
     with open_emit(emit_dir) as emit:
         text = render_readme(
-            "dimensional",
+            titled_config("dimensional"),
             emit,
             ExportReport(tables=(_dim_date_table_report(),)),
             None,
@@ -516,7 +520,7 @@ def test_readme_date_ref_column_lines_carry_no_unit(tmp_path: Path) -> None:
 
     with open_emit(emit_dir) as emit:
         text = render_readme(
-            "dimensional",
+            titled_config("dimensional"),
             emit,
             ExportReport(
                 tables=(
@@ -548,7 +552,7 @@ def test_readme_bound_shape_column_line_renders_pinned_bound_prose(
 
     with open_emit(emit_dir) as emit:
         text = render_readme(
-            "dimensional",
+            titled_config("dimensional"),
             emit,
             ExportReport(
                 tables=(_bound_shape_date_ref_table_report(bound="valid_to"),)

@@ -290,6 +290,7 @@ def fk_hop_shape_config() -> ExportConfig:
     ref_index__target_id column and a lookup of `target.name` through
     `prop__target_id`."""
     return ExportConfig(
+        title="Test export",
         mode="dimensional",
         dimensional=DimensionalConfig(
             tables=[
@@ -326,6 +327,7 @@ def dimensional_shape_config() -> ExportConfig:
     channel invariant on a membership grain).
     """
     return ExportConfig(
+        title="Test export",
         mode="dimensional",
         dimensional=DimensionalConfig(
             tables=[
@@ -379,6 +381,7 @@ def source_shape_config() -> ExportConfig:
     log append.
     """
     return ExportConfig(
+        title="Test export",
         mode="source",
         source=SourceConfig(
             tables=(
@@ -406,6 +409,7 @@ def source_last_mutation_named_shape_config() -> ExportConfig:
     plan build (`last_mutation_sim_time` is not reconstructible at a past
     horizon)."""
     return ExportConfig(
+        title="Test export",
         mode="source",
         source=SourceConfig(
             tables=(
@@ -425,6 +429,7 @@ def windowable_dimensional_shape_config() -> ExportConfig:
     append), fact_widget_status (history_point fact, append), and
     dim_widget_status (SCD-2, append)."""
     return ExportConfig(
+        title="Test export",
         mode="dimensional",
         dimensional=DimensionalConfig(
             tables=[
@@ -611,6 +616,7 @@ def state_dimensional_shape_config() -> ExportConfig:
     fact projecting the tracked status current-as-of-T plus the (now
     self-consistent) recorded trail."""
     return ExportConfig(
+        title="Test export",
         mode="dimensional",
         dimensional=DimensionalConfig(
             tables=[
@@ -705,6 +711,7 @@ def state_junction_shape_config() -> ExportConfig:
     never mixed into state_dimensional_shape_config()); projects left_at for
     the leave-after-T masking assertion."""
     return ExportConfig(
+        title="Test export",
         mode="dimensional",
         dimensional=DimensionalConfig(
             tables=[
@@ -732,6 +739,7 @@ def state_source_shape_config() -> ExportConfig:
     (widget_parts). Every `state` table's `state()` and windowed
     reconstruction are `snapshot`-delivered by construction."""
     return ExportConfig(
+        title="Test export",
         mode="source",
         source=SourceConfig(
             tables=(
@@ -755,6 +763,7 @@ def state_source_events_shape_config() -> ExportConfig:
     lag, so the tape-prefix property is exercised for both kinds in one
     log."""
     return ExportConfig(
+        title="Test export",
         mode="source",
         source=SourceConfig(
             events=SourceEventsDecl(

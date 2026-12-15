@@ -30,6 +30,7 @@
 #                 (both reference d001). No `path` needed: exactly one edge
 #                 patient → doctor exists.
 
+title: "Riverside Hospital: data warehouse"
 mode: dimensional
 
 dimensional:

@@ -189,7 +189,7 @@ def base_config(slice_at: int | None) -> Config:
     }
     if slice_at is not None:
         base["slice_at"] = slice_at
-    return {"mode": "base", "base": base}
+    return {"title": "Test export", "mode": "base", "base": base}
 
 
 BASE_COLUMNS = {
@@ -202,6 +202,7 @@ BASE_COLUMNS = {
 def source_config(tables: Sequence[Config]) -> Config:
     """Source state tables over the gadget, and the event log."""
     return {
+        "title": "Test export",
         "mode": "source",
         "source": {
             "tables": [{"kind": "gadget", **table} for table in tables],
@@ -296,6 +297,7 @@ def records_table(
 def dimensional_config(tables: Sequence[Config]) -> Config:
     """A dimensional export of `tables` with a generated calendar."""
     return {
+        "title": "Test export",
         "mode": "dimensional",
         "date_dimension": {"from": "2024-01-01", "to": "2024-12-31"},
         "dimensional": {"tables": list(tables)},
@@ -747,7 +749,11 @@ def test_join_fan_out_counts_every_row(tmp_path: Path) -> None:
         "columns": [{"name": "staff_key", "from": "record_id"}],
     }
     team = team_table("held", "type1", [holder])
-    config: Config = {"mode": "dimensional", "dimensional": {"tables": [staff, team]}}
+    config: Config = {
+        "title": "Test export",
+        "mode": "dimensional",
+        "dimensional": {"tables": [staff, team]},
+    }
 
     rows, notices = shaped_state(tmp_path, config, 3 * DAY - 1, "held")
 
@@ -776,13 +782,18 @@ def test_selection_over_an_absent_column_draws_none(tmp_path: Path, mode: str) -
     where = {"prop__team_type": "surgical"}
     if mode == "source":
         config: Config = {
+            "title": "Test export",
             "mode": "source",
             "source": {"tables": [{"name": "t", "kind": "team", "where": where}]},
         }
     else:
         table = team_table("t", mode, [])
         table["source"] = {"grain": "records", "kind": "team", "where": where}
-        config = {"mode": "dimensional", "dimensional": {"tables": [table]}}
+        config = {
+            "title": "Test export",
+            "mode": "dimensional",
+            "dimensional": {"tables": [table]},
+        }
 
     rows, notices = shaped_state(bundle, config, 3 * DAY - 1, "t")
 
@@ -799,6 +810,7 @@ def test_text_reaches_stderr(
     build_recipe_emit(bundle)
     unreadable_headcounts(bundle)
     config: Config = {
+        "title": "Test export",
         "mode": "dimensional",
         "dimensional": {"tables": [team_table("dim_team", "type2", [])]},
     }

@@ -31,6 +31,7 @@
 #   dim_ward_patient           — 1 row (p001 / Alice)
 #   dim_never_admitted_patient — 1 row (p002 / Bob)
 
+title: "Riverside Hospital: data warehouse"
 mode: dimensional
 
 dimensional:

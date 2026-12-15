@@ -95,6 +95,7 @@ def build_spanning_emit(dest: Path, defect: Defect | None = None) -> Path:
 def write_minimal_config(config_path: Path) -> None:
     """Write a minimal valid export config YAML."""
     config = ExportConfig(
+        title="Test export",
         mode="dimensional",
         dimensional=DimensionalConfig(
             tables=[
@@ -127,7 +128,7 @@ def test_cmd_export_bad_fmt_nonzero(
     # The emit dir does not exist — fmt is checked first, so this still fails on fmt
     missing_emit = tmp_path / "no_such_emit"
     config_path = tmp_path / "config.yaml"
-    config_path.write_text("mode: dimensional\n", encoding="utf-8")
+    config_path.write_text("title: Test export\nmode: dimensional\n", encoding="utf-8")
     out = tmp_path / "out"
 
     exit_code = cmd_export(missing_emit, config_path, out, "parquet")
@@ -142,7 +143,7 @@ def test_cmd_export_bad_fmt_missing_emit_still_fails_on_fmt(
     """A missing emit dir with a bad fmt still fails on fmt first (not on missing dir)."""
     missing_emit = tmp_path / "does_not_exist"
     config_path = tmp_path / "config.yaml"
-    config_path.write_text("mode: dimensional\n", encoding="utf-8")
+    config_path.write_text("title: Test export\nmode: dimensional\n", encoding="utf-8")
     out = tmp_path / "out"
 
     exit_code = cmd_export(missing_emit, config_path, out, "json")
@@ -249,7 +250,7 @@ def test_cmd_export_reader_error_surfaces(
     """cmd_export surfaces a ReaderError (bad emit) to stderr with a non-zero exit."""
     missing_emit = tmp_path / "no_emit"
     config_path = tmp_path / "config.yaml"
-    config_path.write_text("mode: dimensional\n", encoding="utf-8")
+    config_path.write_text("title: Test export\nmode: dimensional\n", encoding="utf-8")
     out = tmp_path / "out"
 
     exit_code = cmd_export(missing_emit, config_path, out, "csv")
@@ -318,6 +319,7 @@ def write_timestamp_config(
         rebase_block: Optional rebase dict to include; omitted when None.
     """
     config_dict: dict[str, object] = {
+        "title": "Test export",
         "mode": "dimensional",
         "dimensional": {
             "tables": [
@@ -519,7 +521,7 @@ def test_cmd_export_empty_rebase_block_config_error(
     config_path = tmp_path / "config.yaml"
     # Write a YAML config with an empty rebase block
     config_path.write_text(
-        "mode: dimensional\n"
+        "title: Test export\nmode: dimensional\n"
         "rebase: {}\n"
         "dimensional:\n"
         "  tables:\n"
@@ -620,6 +622,7 @@ def write_incremental_config(
         sim_period_ns: Window size in nanoseconds.
     """
     config_dict: dict[str, object] = {
+        "title": "Test export",
         "mode": "dimensional",
         "incremental": {"sim_period_ns": sim_period_ns},
         "dimensional": {
@@ -648,6 +651,7 @@ def write_no_incremental_config(config_path: Path) -> None:
         config_path: Path to write the YAML config to.
     """
     config_dict: dict[str, object] = {
+        "title": "Test export",
         "mode": "dimensional",
         "dimensional": {
             "tables": [
@@ -677,7 +681,7 @@ def test_next_with_from_to_is_usage_error(
     """--next combined with --from/--to returns exit 1, usage error on stderr."""
     missing_emit = tmp_path / "no_emit"
     config_path = tmp_path / "config.yaml"
-    config_path.write_text("mode: dimensional\n", encoding="utf-8")
+    config_path.write_text("title: Test export\nmode: dimensional\n", encoding="utf-8")
     out = tmp_path / "out"
 
     exit_code = cmd_export(
@@ -700,7 +704,7 @@ def test_from_without_to_is_usage_error(
     """--from without --to returns exit 1."""
     missing_emit = tmp_path / "no_emit"
     config_path = tmp_path / "config.yaml"
-    config_path.write_text("mode: dimensional\n", encoding="utf-8")
+    config_path.write_text("title: Test export\nmode: dimensional\n", encoding="utf-8")
     out = tmp_path / "out"
 
     exit_code = cmd_export(
@@ -717,7 +721,7 @@ def test_to_without_from_is_usage_error(
     """--to without --from returns exit 1."""
     missing_emit = tmp_path / "no_emit"
     config_path = tmp_path / "config.yaml"
-    config_path.write_text("mode: dimensional\n", encoding="utf-8")
+    config_path.write_text("title: Test export\nmode: dimensional\n", encoding="utf-8")
     out = tmp_path / "out"
 
     exit_code = cmd_export(
@@ -923,6 +927,7 @@ def write_calendar_incremental_config(config_path: Path) -> None:
         config_path: Path to write the YAML config to.
     """
     config_dict: dict[str, object] = {
+        "title": "Test export",
         "mode": "dimensional",
         "incremental": {"period": "day"},
         "dimensional": {
@@ -1070,7 +1075,7 @@ def test_fmt_jsonl_rejected_before_emit(
     """--fmt jsonl -> usage error, exit 1, before the emit opens."""
     missing_emit = tmp_path / "no_emit"
     config_path = tmp_path / "config.yaml"
-    config_path.write_text("mode: dimensional\n", encoding="utf-8")
+    config_path.write_text("title: Test export\nmode: dimensional\n", encoding="utf-8")
     out = tmp_path / "out"
 
     exit_code = cmd_export(missing_emit, config_path, out, "jsonl")
@@ -1087,7 +1092,8 @@ def test_mode_cdc_config_rejected(
     emit_dir = build_spanning_emit(tmp_path / "emit")
     config_path = tmp_path / "config.yaml"
     config_path.write_text(
-        "mode: cdc\ncdc:\n  table: change_events\n", encoding="utf-8"
+        "title: Test export\nmode: cdc\ncdc:\n  table: change_events\n",
+        encoding="utf-8",
     )
     out = tmp_path / "out"
 
@@ -1095,6 +1101,7 @@ def test_mode_cdc_config_rejected(
     captured = capsys.readouterr()
     assert exit_code == 1
     assert "ERROR" in captured.err
+    assert "input_value='cdc'" in captured.err
 
 
 # ---------------------------------------------------------------------------
@@ -1110,7 +1117,7 @@ def write_source_config(config_path: Path) -> None:
         config_path: Path to write the YAML config to.
     """
     config_path.write_text(
-        "mode: source\nsource:\n  tables:\n  - name: location\n    kind: location\n",
+        "title: Test export\nmode: source\nsource:\n  tables:\n  - name: location\n    kind: location\n",
         encoding="utf-8",
     )
 
@@ -1160,7 +1167,7 @@ def write_source_incremental_config(config_path: Path, kind: str = "location") -
         kind: The records kind to declare the sole `state` table over.
     """
     config_path.write_text(
-        "mode: source\nincremental:\n  period: day\nsource:\n"
+        "title: Test export\nmode: source\nincremental:\n  period: day\nsource:\n"
         f"  tables:\n  - name: {kind}\n    kind: {kind}\n",
         encoding="utf-8",
     )
@@ -1212,7 +1219,7 @@ def write_base_config(config_path: Path) -> None:
     Args:
         config_path: Path to write the YAML config to.
     """
-    config_path.write_text("mode: base\n", encoding="utf-8")
+    config_path.write_text("title: Test export\nmode: base\n", encoding="utf-8")
 
 
 def test_cmd_export_base_mode_duckdb_success(
@@ -1364,6 +1371,7 @@ def write_config_with_supplements(config_path: Path) -> None:
         config_path: Path to write the YAML config to.
     """
     config = ExportConfig(
+        title="Test export",
         mode="dimensional",
         dimensional=DimensionalConfig(
             tables=[
@@ -1488,7 +1496,7 @@ def test_cmd_export_supplements_under_source_mode_exits_1_at_load(
     missing_emit = tmp_path / "no_such_emit"
     config_path = tmp_path / "config.yaml"
     config_path.write_text(
-        "mode: source\n"
+        "title: Test export\nmode: source\n"
         "source:\n  tables:\n  - name: location\n    kind: location\n"
         "supplements:\n  - name: region_code\n    file: region_code.csv\n"
         "    columns: {code: VARCHAR}\n",
@@ -1522,6 +1530,7 @@ def write_incremental_config_with_supplements(
         sim_period_ns: Window size in nanoseconds.
     """
     config_dict: dict[str, object] = {
+        "title": "Test export",
         "mode": "dimensional",
         "incremental": {"sim_period_ns": sim_period_ns},
         "dimensional": {

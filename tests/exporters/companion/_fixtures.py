@@ -39,6 +39,7 @@ from _support.sidecar_builder import (
     write_emit,
 )
 
+from fabulexa_forge.config.models import ExportConfig
 from fabulexa_forge.exporters.query_spec import (
     ColumnProvenance,
     KindValueEntry,
@@ -48,6 +49,35 @@ from fabulexa_forge.exporters.query_spec import (
 if TYPE_CHECKING:
     from pathlib import Path
     from typing import Mapping
+
+
+_MODE_SECTIONS: dict[str, dict[str, object]] = {
+    "dimensional": {
+        "dimensional": {
+            "tables": [
+                {
+                    "name": "dim_actor",
+                    "role": "dim",
+                    "scd": "type1",
+                    "source": {"grain": "records", "kind": "actor"},
+                    "key": ["actor_id"],
+                    "columns": [{"name": "actor_id", "from": "record_id"}],
+                }
+            ]
+        }
+    },
+    "source": {"source": {"tables": [{"name": "actor_state", "kind": "actor"}]}},
+    "base": {},
+}
+"""Each mode's smallest section that loads; `base` needs none."""
+
+
+def titled_config(mode: str) -> ExportConfig:
+    """A loadable `mode` config titled `Test export`, for tests whose renderer
+    reads only its title and mode."""
+    return ExportConfig.model_validate(
+        {"title": "Test export", "mode": mode, **_MODE_SECTIONS[mode]}
+    )
 
 
 def write_minimal_emit(

@@ -17,4 +17,5 @@
 # `status` (pending@1*DAY, active@2*DAY, discharged@3*DAY); at the tape's
 # end the reconstruction takes the LATEST one: discharged.
 
+title: "Riverside Hospital: every record"
 mode: base

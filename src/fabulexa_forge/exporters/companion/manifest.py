@@ -7,8 +7,9 @@ config, resolved anchor, and one invocation's
 renders through. Format version 2 adds the machine-readable documentation
 mirror -- top-level `scenario_description`, per-table `description`,
 per-column `description` / `unit` / `enum_options` -- format version 4
-adds top-level `scenario_name` beside it, and format version 5 adds
-`tables[].calendar` and `columns[].references`, all resolved through
+adds top-level `scenario_name` beside it, format version 5 adds
+`tables[].calendar` and `columns[].references`, and format version 7 adds the
+config's `title` at the top level, the documentation all resolved through
 `emit.sidecar.documentation()` via the report's carried provenance
 (`companion/dictionary.py`), the same resolution the README renders.
 Absent -> JSON `null` (the manifest's stable-field-set posture). One field
@@ -44,7 +45,7 @@ if TYPE_CHECKING:
     from fabulexa_forge.reader.documentation import Documentation
     from fabulexa_forge.reader.emit import Emit
 
-_MANIFEST_FORMAT_VERSION = 6
+_MANIFEST_FORMAT_VERSION = 7
 """The manifest's own format version -- mode-definitional, like the event
 log's dense first id: every manifest of this design renders it identically."""
 
@@ -249,6 +250,8 @@ def build_manifest_document(
 ) -> dict[str, object]:
     """Assemble the manifest's top-level JSON document.
 
+    The top-level `title` is the config's, always present.
+
     Args:
         emit: The open emit (sidecar identity, base.json bytes for hashing).
         config: The validated export config.
@@ -268,6 +271,7 @@ def build_manifest_document(
     scenario_description, authored = resolve_scenario_description(doc, overlay)
     document: dict[str, object] = {
         "manifest_format_version": _MANIFEST_FORMAT_VERSION,
+        "title": config.title,
         "mode": config.mode,
         "format": fmt,
         "forge_version": __version__,

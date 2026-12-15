@@ -78,7 +78,12 @@ def _plan(
 ) -> "Iterator[tuple[Emit, SourcePlan]]":
     """Open `emit_dir` and build a SourcePlan over `tables` with `keys`
     elected, resolving the anchor and election the way the engine does."""
-    config = ExportConfig(mode="source", source=SourceConfig(tables=tables), keys=keys)
+    config = ExportConfig(
+        title="Test export",
+        mode="source",
+        source=SourceConfig(tables=tables),
+        keys=keys,
+    )
     with open_emit(emit_dir) as emit:
         anchor = resolve_effective_anchor(emit.sidecar.runtime(), None, None, None)
         assert anchor is not None
@@ -360,7 +365,12 @@ def _holders_config(where: "dict[str, object] | None") -> dict[str, object]:
     }
     if where is not None:
         table["where"] = where
-    return {"mode": "source", "source": {"tables": [table]}, "keys": _HOLDER_KEYS}
+    return {
+        "title": "Test export",
+        "mode": "source",
+        "source": {"tables": [table]},
+        "keys": _HOLDER_KEYS,
+    }
 
 
 def test_junction_where_matching_no_row_has_no_unrenderable_site(

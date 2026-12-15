@@ -84,7 +84,7 @@ def export_order(bundle: Path, out: Path, render: str) -> dict[str, str]:
             anchor = resolve_effective_anchor(emit.sidecar.runtime(), None, None, None)
             export_window(
                 emit,
-                ExportConfig(mode="base"),
+                ExportConfig(title="Test export", mode="base"),
                 out,
                 "csv",
                 anchor,
@@ -96,7 +96,7 @@ def export_order(bundle: Path, out: Path, render: str) -> dict[str, str]:
             )
         else:
             out.mkdir()
-            raw: dict[str, object] = {"mode": "base"}
+            raw: dict[str, object] = {"title": "Test export", "mode": "base"}
             if render != "tape_end":
                 raw["base"] = {"slice_at": int(render.removeprefix("slice_at_"))}
             export_base(

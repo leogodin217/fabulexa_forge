@@ -53,6 +53,7 @@ def _log_rows(emit_dir: Path, source: SourceEventSourceDecl) -> list[dict[str, o
     """Plan a log-only config auditing `source` and render its rows, `id`
     order."""
     config = ExportConfig(
+        title="Test export",
         mode="source",
         source=SourceConfig(events=SourceEventsDecl(name="log", sources=(source,))),
     )

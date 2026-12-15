@@ -208,7 +208,9 @@ def test_reserved_presentation_name_refused_at_open(tmp_path: "Path") -> None:
         ],
     )
     config = ExportConfig(
-        mode="dimensional", dimensional=DimensionalConfig(tables=[table_decl])
+        title="Test export",
+        mode="dimensional",
+        dimensional=DimensionalConfig(tables=[table_decl]),
     )
     with open_emit(emit_dir) as emit:
         with pytest.raises(ExportError, match="last_mutation_sim_time"):
@@ -233,7 +235,9 @@ def test_unstable_key_refused_at_open(tmp_path: "Path") -> None:
         ],
     )
     config = ExportConfig(
-        mode="dimensional", dimensional=DimensionalConfig(tables=[table_decl])
+        title="Test export",
+        mode="dimensional",
+        dimensional=DimensionalConfig(tables=[table_decl]),
     )
     with open_emit(emit_dir) as emit:
         with pytest.raises(ExportError, match="tracked property 'status'"):
@@ -254,7 +258,9 @@ def test_reserved_table_name_refused_at_open(tmp_path: "Path") -> None:
         columns=[_from_col("id", "record_id")],
     )
     config = ExportConfig(
-        mode="dimensional", dimensional=DimensionalConfig(tables=[table_decl])
+        title="Test export",
+        mode="dimensional",
+        dimensional=DimensionalConfig(tables=[table_decl]),
     )
     with open_emit(emit_dir) as emit:
         with pytest.raises(ExportError, match="reserved under incremental export"):
@@ -276,7 +282,9 @@ def test_invalid_dimensional_config_export_error_passes_through(
         columns=[_from_col("id", "record_id")],
     )
     config = ExportConfig(
-        mode="dimensional", dimensional=DimensionalConfig(tables=[table_decl])
+        title="Test export",
+        mode="dimensional",
+        dimensional=DimensionalConfig(tables=[table_decl]),
     )
     with open_emit(emit_dir) as emit:
         with pytest.raises(ExportError):
@@ -317,6 +325,7 @@ def test_rebase_and_incremental_blocks_not_read(tmp_path: "Path") -> None:
     emit_dir = build_shaped_test_emit(tmp_path)
     plain = dimensional_shape_config()
     with_extras = ExportConfig(
+        title="Test export",
         mode="dimensional",
         dimensional=plain.dimensional,
         rebase=RebaseConfig(timezone="UTC"),

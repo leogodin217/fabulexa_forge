@@ -112,7 +112,7 @@ def _export_csv(bundle: Path, out: Path) -> None:
         assert emit.sidecar.forge_corruption
         export_base(
             emit,
-            ExportConfig(mode="base"),
+            ExportConfig(title="Test export", mode="base"),
             out,
             "csv",
             None,

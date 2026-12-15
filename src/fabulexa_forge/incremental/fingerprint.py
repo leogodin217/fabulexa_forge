@@ -28,6 +28,7 @@ if TYPE_CHECKING:
 #: must not raise a fingerprint mismatch. Nested dict form per Pydantic's
 #: `model_dump(exclude=)`.
 _FINGERPRINT_EXCLUDE: "dict[str, Any]" = {
+    "title": True,
     "readme_overlay": True,
     "dimensional": {
         "tables": {
@@ -79,10 +80,10 @@ def compute_fingerprint(
     """SHA-256 hex over the canonical JSON of every drip-identity input.
 
     Canonical JSON: UTF-8 bytes, keys sorted, compact (',', ':') separators,
-    no NaN/Infinity — over the parsed config (model dump, `readme_overlay`
-    and every column- and table-level description-override surface excluded
-    — presentation-only fields an author may add, change, or remove mid-drip
-    without it counting as a drip-identity change), the resolved anchor
+    no NaN/Infinity — over the parsed config (model dump, `title`,
+    `readme_overlay` and every column- and table-level description-override
+    surface excluded — presentation-only fields an author may add, change, or
+    remove mid-drip without it counting as a drip-identity change), the resolved anchor
     (start_instant ISO + IANA key, or null), the base.json digest, the sole
     branch's fork_path, the fmt, the package version, and `supplements`: a
     map from supplement name to `{"columns": [[name, canonical_type], ...],

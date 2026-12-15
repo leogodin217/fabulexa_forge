@@ -69,7 +69,7 @@ def _open_at(
 ) -> list[tuple[object, ...]]:
     """(id, prop__capacity__open) of every server, as of `slice_at` or at
     the tape's end when None."""
-    config = "mode: base\n"
+    config = "title: Test export\nmode: base\n"
     if slice_at is not None:
         config += f"base:\n  slice_at: {slice_at}\n"
     db = _export(gated, workdir, name, config)
@@ -96,7 +96,7 @@ def test_gated_open_reaches_output_at_every_horizon(
 
 def test_gated_open_column_is_boolean(gated: Path, tmp_path: Path) -> None:
     """The open column keeps its sidecar BOOLEAN type in the output."""
-    db = _export(gated, tmp_path, "base", "mode: base\n")
+    db = _export(gated, tmp_path, "base", "title: Test export\nmode: base\n")
 
     assert _rows(
         db,
@@ -109,7 +109,7 @@ def test_engine_queue_keeps_both_shared_columns(tmp_path: Path) -> None:
     """`engine__queue` carries `prop__shared__zone` and `prop__shared__skill`
     with q01's values."""
     shared = _world(tmp_path / "shared", write_shared_queue_world)
-    db = _export(shared, tmp_path, "base", "mode: base\n")
+    db = _export(shared, tmp_path, "base", "title: Test export\nmode: base\n")
 
     assert _rows(
         db, 'SELECT id, prop__shared__zone, prop__shared__skill FROM "engine__queue"'
@@ -120,7 +120,7 @@ def test_trip_carries_rider_link_and_origin_number(tmp_path: Path) -> None:
     """Every trip keeps its `rate_per` origin, its `prop__rider` link and
     its `origin_number`, which restarts per rider."""
     rate_per = _world(tmp_path / "rate_per", write_rate_per_world)
-    db = _export(rate_per, tmp_path, "base", "mode: base\n")
+    db = _export(rate_per, tmp_path, "base", "title: Test export\nmode: base\n")
 
     assert _rows(
         db, "SELECT id, origin, prop__rider, origin_number FROM trip ORDER BY id"

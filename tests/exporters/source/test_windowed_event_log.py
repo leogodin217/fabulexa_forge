@@ -79,6 +79,7 @@ def _config(serves: list[str]) -> ExportConfig:
     """The drip's source config, its state table narrowed to `serves`."""
     return ExportConfig.model_validate(
         {
+            "title": "Test export",
             "mode": "source",
             "source": {
                 "tables": [
@@ -471,6 +472,7 @@ _WIDE_KIND = "host"
 _WIDE_LOG = "host_log"
 _WIDE_CONFIG = ExportConfig.model_validate(
     {
+        "title": "Test export",
         "mode": "source",
         "source": {"events": {"name": _WIDE_LOG, "sources": [{"kind": _WIDE_KIND}]}},
     }

@@ -55,15 +55,17 @@ def _config_text(mode: str, prefix: str) -> str:
             "    columns: [{name: id, from: record_id}]\n"
             for kind in ("customer", "courier")
         )
-        return f"mode: dimensional\ndimensional:\n  tables:\n{tables}"
+        return (
+            f"title: Test export\nmode: dimensional\ndimensional:\n  tables:\n{tables}"
+        )
     if mode == "source":
         return (
-            "mode: source\nsource:\n  tables:\n"
+            "title: Test export\nmode: source\nsource:\n  tables:\n"
             f"  - {{name: {prefix}_customer, kind: customer}}\n"
             f"  - {{name: {prefix}_courier, kind: courier}}\n"
         )
     return (
-        "mode: base\nbase:\n"
+        "title: Test export\nmode: base\nbase:\n"
         "  exclude: [depot, engine__decision, engine__pairing, engine__queue,"
         " order, parcel]\n"
         "  rename:\n"

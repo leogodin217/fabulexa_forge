@@ -67,6 +67,7 @@ def _dimensional_config(*, readme_overlay: str | None = None) -> ExportConfig:
     """A one-table `dim_entity` dimensional config over `build_test_emit`'s
     `entity` kind."""
     return ExportConfig(
+        title="Test export",
         mode="dimensional",
         readme_overlay=readme_overlay,
         dimensional=DimensionalConfig(
@@ -89,6 +90,7 @@ def _type2_key_config() -> ExportConfig:
     changes keyed into it, over the bed world."""
     return ExportConfig.model_validate(
         {
+            "title": "Test export",
             "mode": "dimensional",
             "dimensional": {
                 "tables": [
@@ -143,6 +145,7 @@ def _source_config(
 ) -> ExportConfig:
     """A one-table `location` source config over `build_source_test_emit`."""
     return ExportConfig(
+        title="Test export",
         mode="source",
         readme_overlay=readme_overlay,
         source=SourceConfig(
@@ -155,6 +158,7 @@ def _source_config(
 def _source_keys_config(*, declare_keys: bool) -> ExportConfig:
     """A one-table `visit` source config over `build_source_keys_emit`."""
     return ExportConfig(
+        title="Test export",
         mode="source",
         source=SourceConfig(
             tables=(SourceTableDecl(name="visit", kind="visit"),),
@@ -272,7 +276,7 @@ def test_base_csv_writes_dataset_and_both_artifacts(tmp_path: Path) -> None:
     with open_emit(emit_dir) as emit:
         report = export_base(
             emit,
-            ExportConfig(mode="base"),
+            ExportConfig(title="Test export", mode="base"),
             out_dir,
             "csv",
             None,
@@ -543,7 +547,9 @@ def test_base_declare_keys_duckdb_manifest_carries_keys(tmp_path: Path) -> None:
     keys per table."""
     emit_dir = build_base_keys_emit(_emit_subdir(tmp_path))
     db_path = tmp_path / "wh.duckdb"
-    config = ExportConfig(mode="base", base=BaseConfig(declare_keys=True))
+    config = ExportConfig(
+        title="Test export", mode="base", base=BaseConfig(declare_keys=True)
+    )
 
     with open_emit(emit_dir) as emit:
         report = export_base(

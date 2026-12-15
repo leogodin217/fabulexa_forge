@@ -495,7 +495,7 @@ def test_only_rerun_merges_into_the_existing_report(
     shutil.copytree(clean_run.report.parent / "examples", tmp_path / "examples")
     shutil.copytree(clean_run.report, tmp_path / "report")
     (tmp_path / "examples" / WORLD / "base.yaml").write_text(
-        "mode: base\nnot_a_config_key: true\n", encoding="utf-8"
+        "title: Test export\nmode: base\nnot_a_config_key: true\n", encoding="utf-8"
     )
 
     run = run_runner(
@@ -817,7 +817,7 @@ def _unlabeled_source_row(tmp_path: Path, labels: str) -> tuple[object, Path]:
     link.mkdir(parents=True)
     (link / "labels.yaml").write_text(labels, encoding="utf-8")
     config = tmp_path / "source.yaml"
-    config.write_text("mode: source\n", encoding="utf-8")
+    config.write_text("title: Test export\nmode: source\n", encoding="utf-8")
     row = merge_gate.MatrixRow(WORLD, "source", "init", config, ())
     with duckdb.connect(str(merge_gate.row_output(work, row))) as con:
         con.execute("CREATE TABLE t AS SELECT 'clean' AS v")

@@ -45,6 +45,7 @@
 #     13 create  ed_patient       p002   back on day 3
 #     14 destroy past_ed_patient  p002
 
+title: "Riverside Hospital: app database"
 mode: source
 
 source:

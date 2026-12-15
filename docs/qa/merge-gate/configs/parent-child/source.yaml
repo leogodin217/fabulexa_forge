@@ -5,6 +5,7 @@
 # This is a starting point. Review every table / junction / events proposal.
 # Table, junction, and events declarations are AUTHOR-AUTHORITATIVE — confirm, split, or rename each.
 
+title: Application database
 mode: source
 
 keys:

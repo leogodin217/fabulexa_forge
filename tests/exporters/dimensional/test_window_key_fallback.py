@@ -72,6 +72,7 @@ _MAX_WINDOWS = 30
 _CONFIG = ExportConfig.model_validate(
     yaml.safe_load(
         f"""
+title: Test export
 mode: dimensional
 incremental: {{sim_period_ns: {_PERIOD_NS}}}
 dimensional:
@@ -115,6 +116,7 @@ operations:
 _TIE_CONFIG = ExportConfig.model_validate(
     yaml.safe_load(
         f"""
+title: Test export
 mode: dimensional
 incremental: {{sim_period_ns: {_PERIOD_NS}}}
 dimensional:

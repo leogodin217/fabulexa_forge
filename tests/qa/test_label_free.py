@@ -161,7 +161,7 @@ def source_config(decision_columns: str, host_columns: str | None = None) -> str
         else f"    - {{name: hosts, kind: host, columns: [{host_columns}]}}\n"
     )
     return (
-        "mode: source\n"
+        "title: Test export\nmode: source\n"
         "source:\n"
         "  tables:\n"
         "    - name: security_events\n"
@@ -386,7 +386,7 @@ def audit_config(selection: str) -> str:
     """A source config: `hosts`, and a `versions` audit of host narrowed by
     `selection` (an events-source line, or empty for every property)."""
     return (
-        "mode: source\n"
+        "title: Test export\nmode: source\n"
         "source:\n"
         "  tables:\n"
         "    - {name: hosts, kind: host, columns: [prop__name]}\n"

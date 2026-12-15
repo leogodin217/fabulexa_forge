@@ -16,6 +16,7 @@
 #                 p001 has 3 status versions (pending→active→discharged)
 #                 p002 has 1 status version  (pending, open)
 
+title: "Riverside Hospital: data warehouse"
 mode: dimensional
 
 dimensional:

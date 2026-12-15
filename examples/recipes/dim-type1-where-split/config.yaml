@@ -22,6 +22,7 @@
 #   dim_nurse     — 1 row (s001 / Nora Vega)
 #   dim_physician — 1 row (s002 / Owen Reed)
 
+title: "Riverside Hospital: data warehouse"
 mode: dimensional
 
 dimensional:

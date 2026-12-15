@@ -2,10 +2,11 @@
 
 The engine's proposal (stub order, journey facts, active fact edges and
 candidates by target role, collisions) is decided in
-`tests/exporters/dimensional/test_init.py`; these cases keep the CLI's subjects: file and stdout output, `main` dispatch,
-`--mode`, stderr notices, the scenario / table / column annotations, census
-evidence on a tracked column, the `presentation_keys` advisory and the `keys`
-block, loadability, and determinism through the CLI.
+`tests/exporters/dimensional/test_init.py`; these cases keep the CLI's subjects:
+file and stdout output, `main` dispatch, `--mode`, stderr notices, the proposed
+title, the scenario / table / column annotations, census evidence on a tracked
+column, the `presentation_keys` advisory and the `keys` block, loadability, and
+determinism through the CLI.
 
 Every dimensional case builds its emit through
 `_support.sidecar_builder.write_emit` from type declarations, with no rows:
@@ -466,6 +467,77 @@ def test_scenario_comment_name_only(tmp_path: Path) -> None:
     content = _init_text(emit_dir, tmp_path)
     after_heading = content.split("# Scenario: Warehouse Equipment\n", 1)[1]
     assert not after_heading.startswith("#   ")
+
+
+@pytest.mark.parametrize(
+    ("scenario_name", "heading"),
+    [
+        ("Warehouse\r\n  mode: base\u2028Equipment", " Warehouse mode: base Equipment"),
+        (" \n ", ""),
+    ],
+    ids=["line_breaks", "blank"],
+)
+def test_scenario_comment_heading_is_always_one_line(
+    tmp_path: Path, scenario_name: str, heading: str
+) -> None:
+    """A name's line breaks collapse to spaces, so none of it escapes the
+    comment; a blank name counts as undeclared."""
+    emit_dir = build_documented_dim_emit(
+        tmp_path / "emit",
+        scenario_description="A warehouse equipment scenario.",
+        scenario_name=scenario_name,
+    )
+    content = _init_text(emit_dir, tmp_path)
+    assert content.startswith(
+        f"# Scenario:{heading}\n#   A warehouse equipment scenario.\n"
+    )
+
+
+_LONG_NAME = "Entrepôt " * 30 + "nord"
+"""Longer than any line a YAML writer folds at, and not ASCII."""
+
+
+@pytest.mark.parametrize(
+    ("scenario_name", "shown_name"),
+    [
+        ("Warehouse Equipment", "Warehouse Equipment"),
+        (None, None),
+        (" \n ", None),
+        (
+            "# Bay: \"north\"\nand 'south'",
+            "# Bay: \"north\" and 'south'",
+        ),
+        (_LONG_NAME, _LONG_NAME),
+    ],
+    ids=["declared", "undeclared", "blank", "yaml_syntax", "long"],
+)
+@pytest.mark.parametrize(
+    ("mode", "noun"),
+    [("dimensional", "data warehouse"), ("source", "application database")],
+)
+def test_proposed_title_names_the_scenario_and_exports_unedited(
+    tmp_path: Path,
+    mode: str,
+    noun: str,
+    scenario_name: str | None,
+    shown_name: str | None,
+) -> None:
+    """The unedited proposal loads under the title made from the emit's
+    `scenario_name`, whatever that holds, and exports a README opening with
+    it."""
+    emit_dir = build_documented_dim_emit(
+        tmp_path / "emit", scenario_description=None, scenario_name=scenario_name
+    )
+    config_path, out = tmp_path / "candidate.yaml", tmp_path / "out"
+    out.mkdir()
+    assert main(["init", str(emit_dir), str(config_path), "--mode", mode]) == 0
+
+    title = noun.capitalize() if shown_name is None else f"{shown_name}: {noun}"
+    assert load_export_config(config_path).title == title
+    argv = ["export", str(emit_dir), str(config_path), str(out), "--fmt", "csv"]
+    assert main([*argv, "--base-date", "2024-01-01", "--timezone", "UTC"]) == 0
+    readme = (out / f"{mode}-readme.md").read_text(encoding="utf-8")
+    assert readme.splitlines()[0] == f"# {title}"
 
 
 def test_scenario_comment_absent_when_not_declared(tmp_path: Path) -> None:

@@ -58,8 +58,10 @@ def spanning(tmp_path_factory: pytest.TempPathFactory) -> Path:
 def _base_config(slice_at: int | None) -> ExportConfig:
     """`mode: base`, sliced at `slice_at` when not None."""
     if slice_at is None:
-        return ExportConfig(mode="base")
-    return ExportConfig(mode="base", base=BaseConfig(slice_at=slice_at))
+        return ExportConfig(title="Test export", mode="base")
+    return ExportConfig(
+        title="Test export", mode="base", base=BaseConfig(slice_at=slice_at)
+    )
 
 
 def _export_duckdb(emit_dir: Path, out: Path, slice_at: int | None) -> Path:

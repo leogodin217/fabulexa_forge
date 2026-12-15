@@ -12,7 +12,9 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import Literal
 
+import pytest
 from _support.computed_columns import (
     COMPUTED_DOCS,
     computed_columns_config,
@@ -35,9 +37,14 @@ from fabulexa_forge.config.models import (
     SourceDecl,
     TableDecl,
 )
+from fabulexa_forge.errors import IncrementalFingerprintMismatch
 from fabulexa_forge.exporters.companion.overlay import ReadmeOverlay
 from fabulexa_forge.exporters.dimensional.engine import export_dimensional
-from fabulexa_forge.incremental.driver import export_incremental_next, export_window
+from fabulexa_forge.incremental.driver import (
+    IncrementalOutcome,
+    export_incremental_next,
+    export_window,
+)
 from fabulexa_forge.incremental.windows import Window
 from fabulexa_forge.reader.emit import open_emit
 
@@ -49,7 +56,11 @@ from fabulexa_forge.reader.emit import open_emit
 def _base_config(sim_period_ns: int) -> ExportConfig:
     """A mode='base' config with a sim-time-regime incremental block."""
     return ExportConfig.model_validate(
-        {"mode": "base", "incremental": {"sim_period_ns": sim_period_ns}}
+        {
+            "title": "Test export",
+            "mode": "base",
+            "incremental": {"sim_period_ns": sim_period_ns},
+        }
     )
 
 
@@ -58,6 +69,7 @@ def _type1_dim_config(sim_period_ns: int) -> ExportConfig:
     block, over `_build_gap_window_emit`'s `entity` kind."""
     return ExportConfig.model_validate(
         {
+            "title": "Test export",
             "mode": "dimensional",
             "incremental": {"sim_period_ns": sim_period_ns},
             "dimensional": {
@@ -83,6 +95,7 @@ def _scd2_config(sim_period_ns: int) -> ExportConfig:
     """A one-table SCD-2 (with valid_to) dimensional config over
     `_build_scd2_emit`'s `actor` kind."""
     return ExportConfig(
+        title="Test export",
         mode="dimensional",
         incremental=IncrementalConfig(sim_period_ns=sim_period_ns),
         dimensional=DimensionalConfig(
@@ -309,6 +322,66 @@ def test_second_next_rewrites_artifacts_whole_state(tmp_path: Path) -> None:
 
 
 # ---------------------------------------------------------------------------
+# A title changed mid-drip: presentation only, carried by the next window
+# ---------------------------------------------------------------------------
+
+
+def _next_titled(
+    emit_dir: Path, out: Path, fmt: Literal["csv", "duckdb"], title: str, table: str
+) -> IncrementalOutcome:
+    """One `--next` of the type-1 dim config under `title`, its table named
+    `table`."""
+    config = _type1_dim_config(sim_period_ns=100).model_copy(update={"title": title})
+    assert config.dimensional is not None
+    config.dimensional.tables[0].name = table
+    with open_emit(emit_dir) as emit:
+        return export_incremental_next(
+            emit,
+            config,
+            out,
+            fmt,
+            None,
+            discard_notice_sink,
+            overlay=None,
+            supplements=(),
+        )
+
+
+@pytest.mark.parametrize(
+    ("fmt", "out_name", "companion_stem"),
+    [("csv", "drops", "drops/dimensional"), ("duckdb", "wh.duckdb", "wh-dimensional")],
+)
+def test_title_changed_between_windows_is_carried_and_never_a_mismatch(
+    tmp_path: Path,
+    fmt: Literal["csv", "duckdb"],
+    out_name: str,
+    companion_stem: str,
+) -> None:
+    """The second window runs under the new title and both companions carry
+    it; a changed table name beside a new title is still a mismatch, and
+    leaves the companions as they were."""
+    emit_dir = _build_gap_window_emit(tmp_path)
+    out = tmp_path / out_name
+
+    def companion_titles() -> tuple[str, object]:
+        readme = (tmp_path / f"{companion_stem}-readme.md").read_text(encoding="utf-8")
+        manifest = _read_json(tmp_path / f"{companion_stem}-manifest.json")
+        return readme.splitlines()[0], manifest["title"]
+
+    first = _next_titled(emit_dir, out, fmt, "First name", "dim_entity")
+    assert first.status == "emitted"
+    assert companion_titles() == ("# First name", "First name")
+
+    second = _next_titled(emit_dir, out, fmt, "Second name", "dim_entity")
+    assert second.status == "emitted"
+    assert companion_titles() == ("# Second name", "Second name")
+
+    with pytest.raises(IncrementalFingerprintMismatch):
+        _next_titled(emit_dir, out, fmt, "Third name", "dim_renamed")
+    assert companion_titles() == ("# Second name", "Second name")
+
+
+# ---------------------------------------------------------------------------
 # Empty window: artifacts rewritten like any emitting window
 # ---------------------------------------------------------------------------
 
@@ -406,7 +479,7 @@ def test_drained_leaves_both_artifacts_untouched(tmp_path: Path) -> None:
 
 def test_range_writes_null_next_window_index(tmp_path: Path) -> None:
     emit_dir = build_base_test_emit(tmp_path)
-    config = ExportConfig(mode="base")
+    config = ExportConfig(title="Test export", mode="base")
     out = tmp_path / "range_out"
     window = Window(index=None, start_ns=0, end_ns=DAY_NS, label="r_ns0_dayNS")
 

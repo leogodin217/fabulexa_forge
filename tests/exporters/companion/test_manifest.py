@@ -9,6 +9,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
+import pytest
+import yaml
 from _support.branches import SURGE_BRANCH
 
 from exporters.companion._fixtures import (
@@ -19,11 +21,13 @@ from exporters.companion._fixtures import (
     SCENARIO_NAME,
     documented_actor_table_report,
     event_log_table_report,
+    titled_config,
     write_documented_emit,
     write_minimal_emit,
 )
 from fabulexa_forge import __version__
 from fabulexa_forge.anchor import EffectiveAnchor
+from fabulexa_forge.cli import main
 from fabulexa_forge.config.models import ExportConfig
 from fabulexa_forge.exporters.companion.artifacts import WindowedArtifactState
 from fabulexa_forge.exporters.companion.manifest import (
@@ -109,7 +113,9 @@ def _build_document(
         return build_manifest_document(
             emit=emit,
             overlay=None,
-            config=ExportConfig(mode="base", readme_overlay=readme_overlay),
+            config=ExportConfig(
+                title="Test export", mode="base", readme_overlay=readme_overlay
+            ),
             fmt="csv",
             anchor=anchor,
             report=_two_table_report(row_count=row_count),
@@ -124,7 +130,7 @@ def _build_document(
 
 def test_full_export_field_set(tmp_path: Path) -> None:
     """A full export's manifest carries the complete field set: version,
-    mode, format, forge_version, emit identity, anchor, config (incl.
+    title, mode, format, forge_version, emit identity, anchor, config (incl.
     readme_overlay), null incremental, tables in report order."""
     emit_dir = tmp_path / "emit"
     emit_dir.mkdir()
@@ -132,7 +138,8 @@ def test_full_export_field_set(tmp_path: Path) -> None:
 
     document = _build_document(emit_dir, anchor=_ANCHOR, windowed=None)
 
-    assert document["manifest_format_version"] == 6
+    assert document["manifest_format_version"] == 7
+    assert document["title"] == "Test export"
     assert document["mode"] == "base"
     assert document["format"] == "csv"
     assert document["forge_version"] == __version__
@@ -179,6 +186,42 @@ def test_full_export_field_set(tmp_path: Path) -> None:
             "references": None,
         }
     ]
+
+
+@pytest.mark.parametrize("documented", [True, False], ids=["scenario_name", "no_name"])
+@pytest.mark.parametrize(
+    ("fmt", "out_name", "prefix"), [("csv", "", ""), ("duckdb", "wh.duckdb", "wh-")]
+)
+@pytest.mark.parametrize("mode", ["dimensional", "source", "base"])
+def test_exported_readme_and_manifest_carry_the_title(
+    tmp_path: Path, mode: str, fmt: str, out_name: str, prefix: str, documented: bool
+) -> None:
+    """An export of each mode and format opens its README with the config's
+    title and states the same one in its manifest, version 7, whether or not
+    the emit declares a scenario_name."""
+    emit_dir, out_dir = tmp_path / "emit", tmp_path / "out"
+    emit_dir.mkdir()
+    out_dir.mkdir()
+    write_documented_emit(emit_dir, documented=documented)
+    title = 'Cité hospital: the "north" ward'
+    config = titled_config(mode).model_dump(
+        mode="json", by_alias=True, exclude_none=True
+    )
+    config_path = tmp_path / "config.yaml"
+    config_path.write_text(yaml.safe_dump(config | {"title": title}), encoding="utf-8")
+    argv = ["export", str(emit_dir), str(config_path), str(out_dir / out_name)]
+    anchor = ["--base-date", "2024-01-01", "--timezone", "UTC"]
+
+    assert main([*argv, "--fmt", fmt, *anchor]) == 0
+
+    readme = (out_dir / f"{prefix}{mode}-readme.md").read_text(encoding="utf-8")
+    manifest = json.loads(
+        (out_dir / f"{prefix}{mode}-manifest.json").read_text(encoding="utf-8")
+    )
+    assert readme.splitlines()[0] == f"# {title}"
+    assert manifest["title"] == title
+    assert manifest["manifest_format_version"] == 7
+    assert manifest["scenario_name"] == (SCENARIO_NAME if documented else None)
 
 
 def test_readme_overlay_is_embedded_when_present(tmp_path: Path) -> None:
@@ -340,7 +383,7 @@ def _build_documented_document(
         return build_manifest_document(
             emit=emit,
             overlay=None,
-            config=ExportConfig(mode="base"),
+            config=ExportConfig(title="Test export", mode="base"),
             fmt="csv",
             anchor=None,
             report=ExportReport(
@@ -451,7 +494,7 @@ def test_override_on_carried_column_renders_author_prose(tmp_path: Path) -> None
         document = build_manifest_document(
             emit=emit,
             overlay=None,
-            config=ExportConfig(mode="base"),
+            config=ExportConfig(title="Test export", mode="base"),
             fmt="csv",
             anchor=None,
             report=ExportReport(
@@ -482,7 +525,7 @@ def test_override_on_computed_column_with_no_provenance_renders_description_only
         document = build_manifest_document(
             emit=emit,
             overlay=None,
-            config=ExportConfig(mode="base"),
+            config=ExportConfig(title="Test export", mode="base"),
             fmt="csv",
             anchor=None,
             report=ExportReport(
@@ -552,7 +595,7 @@ def test_table_spanning_multiple_source_tables_forwards_no_description(
         document = build_manifest_document(
             emit=emit,
             overlay=None,
-            config=ExportConfig(mode="base"),
+            config=ExportConfig(title="Test export", mode="base"),
             fmt="csv",
             anchor=None,
             report=report,
@@ -575,7 +618,7 @@ def test_author_table_description_overrides_sidecar_forward(tmp_path: Path) -> N
         document = build_manifest_document(
             emit=emit,
             overlay=None,
-            config=ExportConfig(mode="base"),
+            config=ExportConfig(title="Test export", mode="base"),
             fmt="csv",
             anchor=None,
             report=ExportReport(
@@ -607,7 +650,7 @@ def test_event_log_table_and_columns_carry_pinned_descriptions(
         document = build_manifest_document(
             emit=emit,
             overlay=None,
-            config=ExportConfig(mode="base"),
+            config=ExportConfig(title="Test export", mode="base"),
             fmt="csv",
             anchor=None,
             report=ExportReport(tables=(event_log_table_report(),)),
@@ -667,14 +710,14 @@ def test_readme_and_manifest_render_same_authored_prose(tmp_path: Path) -> None:
         document = build_manifest_document(
             emit=emit,
             overlay=None,
-            config=ExportConfig(mode="base"),
+            config=ExportConfig(title="Test export", mode="base"),
             fmt="csv",
             anchor=None,
             report=report,
             windowed=None,
         )
         readme_text = render_readme(
-            mode="source",
+            config=titled_config("source"),
             emit=emit,
             report=report,
             overlay=None,
@@ -771,6 +814,7 @@ def test_byte_form_sorts_top_level_keys(tmp_path: Path) -> None:
         "scenario_description",
         "scenario_name",
         "tables",
+        "title",
     ]
     positions = [_top_level_key_index(text, key) for key in ordered_keys]
     assert positions == sorted(positions)

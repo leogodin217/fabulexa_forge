@@ -309,9 +309,10 @@ def _assert_type2_versions(dataset: Path) -> None:
     assert any(row is not None and row[0] > 1 for row in most), most
 
 
-_BASE_CONFIG = "mode: base\n"
+_BASE_CONFIG = "title: Test export\nmode: base\n"
 
 _SOURCE_SPLIT_CONFIG = """
+title: Test export
 mode: source
 keys:
   customer: record_index

@@ -29,6 +29,7 @@
 #   customer — 2 rows; identical data to table-column-rename, with the
 #              table and two columns re-described in the companions
 
+title: "Riverside Hospital: data warehouse"
 mode: dimensional
 
 dimensional:
