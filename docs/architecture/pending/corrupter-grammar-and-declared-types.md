@@ -188,7 +188,7 @@ derived from the record the id named before:
 
 | Key | Value |
 |---|---|
-| `record_index` | the first acceptable of: the target's index with two adjacent digits exchanged, each position from the unit's seeded start; its last digit struck again once, twice, three times (17 → 71, or 177 when 71 is a live index; 0 takes 10, 100, 1000); the smallest acceptable integer above the kind's greatest live index. The last always exists, so every orphan has an index |
+| `record_index` | the first acceptable of: the target's index with two adjacent digits exchanged, each position from the unit's seeded start; its last digit struck again once, twice, three times (17 → 71, or 177 when 71 is a live index; 0 takes 10, 100, 1000); the smallest acceptable integer above the kind's greatest live index (from 0 when no record is live). The last always exists, so every orphan has an index |
 | `presentation_id`, text type | the same `mutation` applied to the target's key when that gives an acceptable value (`PAT_000018` → `pat_000018` under `case: lower`), else the `typo` candidates, which never run out |
 | `presentation_id`, integer type | the index rule over the target's key, keeping a candidate only if the column's type holds it |
 | `presentation_id`, any other type | the key's text with one exchange of two adjacent characters, then with two, keeping the first that DuckDB reads as the column's type. A `UUID` with two hex digits exchanged is still a `UUID`, so a UUID-keyed export shows a UUID that joins nothing |
@@ -232,9 +232,12 @@ earlier operation: a records reference C17, with C6 when tracked; a member id C1
 `(origin, origin_number)` under different parents land on one orphan id.
 
 **Later operations.** A phantom's id avoids every recorded orphan of its kind, this run's included, and a
-phantom's index skips any index an orphan of the kind holds, so inserting rows never repairs a typo. A
-dangle's mint avoids the ids and keys of the run's mistyped orphans as it avoids earlier runs' (a slipped
-negative key could otherwise equal a sentinel's); the run's dangles toward one kind still share one sentinel.
+phantom's index is the next above the kind's highest so far that no orphan of the kind holds, so inserting rows
+never repairs a typo. This replaces today's chained-run rule, which starts above the largest recorded orphan
+index: a deleted record's index gives the same result either way, but one slipped key of 119,999 would send every
+later phantom past it. A dangle's mint avoids the ids and keys of every orphan this run made by changing text (§ 2's
+included) as it avoids earlier runs' (a slipped negative key, or a history value set to `__dangling__0`, could
+otherwise meet a sentinel's); the run's dangles toward one kind still share one sentinel.
 `null_cells`, `mispoint_reference` and `dangle_reference` may hit a mistyped cell later and heal or replace the defect; the
 earlier declaration stands, as everywhere.
 
@@ -249,8 +252,14 @@ reference and the new value names no record of its kind after the operation, the
 | a fixed reference | names none | orphan of the target kind |
 | an any-kind reference, `<kind>:<id>` | kind part is one the column can name, id part names none | orphan of that kind |
 | an any-kind reference | kind part is none the column can name (`oredr:o03`) | no kind, so no key: a text column shows the id part, any other column NULL with `reference-unrenderable` |
-| an any-kind reference | no colon (`n/a`, a truncated `ord`) | read as an id with no kind: a text column shows the whole value, any other column NULL with `reference-unrenderable`. Today both halves read as NULL, so the defect shows as an unexplained blank |
+| an any-kind reference whose column declares one kind | no colon (`n/a`, a truncated `ord`) | an id of that kind, the whole text: an orphan of it, as a fixed reference's value would be |
+| an any-kind reference whose column declares several kinds | no colon | read as an id with no kind: a text column shows the whole value, any other column NULL with `reference-unrenderable` |
 | not a reference | any | as today |
+
+Today a value with no colon reads as NULL in both halves, so the defect shows as an unexplained blank. The split of
+`<kind>:<id>` is the one place that changes; its kind half is then the sole declared kind, or NULL over several.
+A `via: value` foreign key reads only ids of its own dimension's kind, so a value with no such kind is NULL there
+without a notice, as a value naming another kind is today.
 
 **Its key.** The rule is total, so no history value can stop a corrupt run:
 
@@ -283,15 +292,21 @@ interval outlives: a closed interval ends after it, or an open one exists althou
 | the run | the end of the lifecycle run that took the hold or queued the wait |
 
 The claim column (`elem__claim` on a holder, `elem__on_acquired_rule` on a waiter) holds a transition id
-`<lifecycle>:<state>:<transition>`, which names the lifecycle L. The run ends at the earlier of two `history`
-rows of the holder, both after `joined_sim_time` and at or before `slice_at`:
+`<lifecycle>:<state>:<transition>`, which names the lifecycle L. The **run** is the one the holder was in when the
+interval began: its latest `run__<L>` row of `history` at or before `joined_sim_time`, when that value is 1 or
+more. Run values are text in `history` and are compared as integers. The run ends at the earlier of two rows of the
+holder, at or before `slice_at`:
 
-- the first `state__<L>` row whose value is a terminal state of L;
-- the first `run__<L>` row whose value is greater than the run number as of `joined_sim_time`.
+- the first `state__<L>` row, at or after the run's own row, whose value is a terminal state of L;
+- the first later `run__<L>` row whose value is greater.
 
 The second is needed because the contract keeps one net value per instant: a lifecycle that finishes and starts
-again at one instant shows no terminal state, only the increment. When the claim names no lifecycle of the
-holder's type, or neither row exists, the run clause is not evaluated.
+again at one instant shows no terminal state, only the increment. The search starts at the run's row, not at
+`joined_sim_time`, because a hold pointed at a patient whose pathway was already over has outlived that run from
+its first instant. A clean bundle never shows this: a member that joins and leaves within one instant has no row.
+When the claim names no lifecycle of the holder's type, the holder was in no run of L at `joined_sim_time` (value 0,
+no row, or a value that is not an integer), or neither end exists, the run clause is not evaluated. So a hold
+pointed at a patient who had not started the pathway breaks no run: there is none to outlive.
 
 A defect takes part in the rule when it writes the row's timing, member or claim cells (in a copy, only the
 cells the operation transformed, as for every row-local rule), writes the holder's `deactivated_at` or adds its
@@ -303,7 +318,7 @@ records row, or adds, removes or rewrites a row of those two series. So the rule
 | `distort_intervals` `overlap` | the pair's two intervals belong to different runs of one member: the first now ends inside the second run |
 | `distort_intervals` `gap`, `left_before_join` | never: both end the interval no later than before |
 | `null_cells` on `left_sim_time` | the interval's holder or run has ended |
-| `mispoint_reference` on the member id | the new holder was deactivated, or its run of that lifecycle ended, before the interval ends |
+| `mispoint_reference` on the member id | the new holder was deactivated before the interval ends, or its latest run of that lifecycle as the interval began ended before the interval does, even before it began |
 | `shift_sim_time`, `mutate_cells` on the state or run series | the run's end now lies before the interval's |
 
 **The names.** Each rule has one name, forge's own, stated as the rule that should hold:
@@ -331,8 +346,11 @@ table's order. A defect that breaks none has no such member. `impact` is compute
 | none | none | `["none"]` | absent |
 
 So one existing declaration can change: a defect whose only broken rule is the ninth was `none` and is now
-`contract-only`. No shipped recipe, golden or packaged config holds such a defect (no member of theirs has
-ended).
+`contract-only`. No shipped recipe, golden or packaged config holds such a defect: the recipe world runs no
+lifecycle, the security-logs, retail and ride-sharing-marketplace worlds have no hold or wait, and nhs's outage only
+removes state rows, which can end no run sooner.
+The merge gate's every-operation configs shift and drop rows of all of `history`, so in a world with holds (nhs) some
+of their defects may change this way.
 
 A grader reads `impact` first, for whether `validate` catches the defect, then `contract_rules` for what else a
 careful reader of the contract could cite. Two guarantees let it grade on the member: `contract_rules` is
@@ -519,10 +537,13 @@ streaming with the notice for the column its config names. This design adds the 
 ### Invariants
 
 1. **Every orphan has a key.** On a bundle `corrupt` made, each id in a reference cell, a member pair or a
-   reference's history value that names no record has a recorded orphan key for its kind, unless its kind cell or
-   kind text names none the column can name.
-2. **One key per orphan, across chained runs too; none names a live row, then or after any later operation.**
-   After every run each `ref_index__` cell that names an orphan equals its recorded `record_index`.
+   reference's history value that names no record has a recorded orphan key for its kind, unless it names no kind
+   the column can name.
+2. **One key per orphan, across chained runs too.** No orphan's id or index names a live row, then or after any
+   later operation. Its presentation key names none when it is recorded; a later value operation on the live
+   `presentation_id` column can write that key there, which is that operation's own declared defect, as it is for a
+   dangle's key today. After every run each `ref_index__` cell that names an orphan equals its recorded
+   `record_index`.
 3. **A mistyped id never resolves** at the end of its operation, under any key style.
 4. **Every broken rule is named.** A defect's `impact` and `contract_rules` together list every check and every
    listed contract rule it breaks when its operation ends.
@@ -831,7 +852,13 @@ def contract_rules_broken(scope: ResolutionScope) -> Mapping[int, tuple[Contract
     only the run clause); any lifecycle's terminal entry (wrong for a holder that runs several).
     **Review round 1, DISAGREEMENT in part:** the run ended only at a terminal state in `history`, which the
     contract says is absent when a lifecycle finishes and restarts in one instant; the run number's increment
-    now ends it too. Both clauses were run over clean nhs: 15,895 intervals, none breaks either.
+    now ends it too.
+    **Review round 2, DISAGREEMENT in part:** both ends were looked for only after `joined_sim_time`, so an interval
+    whose run was already over when it began broke nothing. That is the usual mis-pointed hold: with every nhs interval
+    re-pointed at another record, that wording finds 12 breaks and this one 2,422. It also took a holder's
+    first start for the end of a run it was never in. *Lost:* reading the state as of `joined_sim_time` (a dropped
+    restart row would make the previous run's terminal state look like this run's end); declaring a hold by a holder
+    in no run (no run is outlived; the rule's name would not be true of it). Clean nhs: 15,895 intervals, none breaks it.
 11. **An unreadable value is NULL with a notice in a typed column, and itself in text.** This is what the
     reference rule already does, so a reader learns one rule. *Lost:* widening the column to text (a clean and a
     corrupted export would differ in schema); refusing (exports nothing); silence (today's drips: a NULL nobody
@@ -842,6 +869,9 @@ def contract_rules_broken(scope: ResolutionScope) -> Mapping[int, tuple[Contract
     refuse `INTEGER[]` and `STRUCT(…)`, which base exports today, so applying it everywhere would remove an
     ability. *Lost:* asking DuckDB to parse the name (that is itself the splice). **Review round 1:** the check
     as first written admitted a string that ran SQL of its own, through an `E'…'` string; the quote rule closes it.
+    *Would change it:* a DuckDB release that evaluates an expression inside a type. The check admits
+    `DECIMAL(nextval('s'))`, and today's parser refuses it because a type's arguments must be constants; claim 1's
+    test holds DuckDB to that.
 13. **Types Arrow loses travel as text.** *Lost:* DuckDB's lossless Arrow setting. It was tried: it turns every
     `BOOLEAN` into an extension type the operations cannot write back to, so `duplicate_rows` and `insert_rows`
     fail on the ordinary spanning fixture, and it still loses `ENUM`. *Would change it:* moving the working set into DuckDB.
@@ -875,10 +905,13 @@ def contract_rules_broken(scope: ResolutionScope) -> Mapping[int, tuple[Contract
 23. **An any-kind history value without a colon is an id with no kind** (review round 1). *Lost:* today's reading, NULL
     for both halves, which hides the defect in text columns, against the rule that an unresolved reference
     renders as its raw id. Conformant values always have a colon, so no clean output moves.
+    **Review round 2, DISAGREEMENT in part:** with one declared kind the value takes that kind. The shared edge
+    rendering already reads a missing kind half as the column's sole declared target, so "no kind, so no key" was not
+    true there: the text `o03` would show the live order's key in base while a stream showed `o03`.
 
 ## Evidence
 
-All behaviour above was spiked on synthetic fixture emits built with forge's own builder. Five probes ran on
+All behaviour above was spiked on synthetic fixture emits built with forge's own builder. Six probes ran on
 real emits (composite `4a284c048`) under the exclusive gate, each after the same command on a synthetic one; THP
 was `always [madvise] never` for all.
 
@@ -888,7 +921,10 @@ was `always [madvise] never` for all.
 | What does a typo on a reference's history value do today? | No orphan key; NULL and `reference-unrenderable` in integer columns |
 | Where does an unreadable value crash? | Base at a horizon, for each of the five typed properties tried, and a type-2 table over the `BIGINT` one (the fixture's other properties stop earlier, at the `DATE` refusal). Never base at the tape's end or a history-grain fact. A source window renders NULL with no notice |
 | Does text carriage hold through `corrupt`? | Ten runs over typed columns (null, three sentinels, resample, duplicate, delete, insert, dangle, history typo): every declared type kept. On the spanning fixture `base.json` and `defects.json` are byte-identical with and without it |
-| Is the interval rule silent on clean data? | nhs: 12,979 + 2,864 holders and 52 waiters, 0 broken by either end of the run; peak 125 MB. On a synthetic back-to-back restart the run number's increment finds the break a terminal state alone misses. No pair in nhs is eligible for `overlap`, so `distort_intervals` breaks the rule there for no row; opening or mis-pointing an interval does |
+| Is the interval rule silent on clean data? | nhs: 12,979 + 2,864 holders and 52 waiters, 0 broken by either end of the run. On a synthetic back-to-back restart the run number's increment finds the break a terminal state alone misses. No pair in nhs is eligible for `overlap`, so `distort_intervals` breaks the rule there for no row; opening or mis-pointing an interval does |
+| Does it see a run that was over before the interval began? | With every nhs interval re-pointed at another record of its kind: 2,422 broken (2,221, 197 and 4), where ends looked for only after the join find 12; 0 on the rows as written; peak 144 MB |
+| Can a string past the name check run SQL? | 79,251 admitted strings of a 120,000-string fuzz in four cast positions, and 52 aimed ones (calls, subqueries, comments, `$$`, clauses inside a type): each was a type or a refusal, and nothing inside one was evaluated |
+| Do orphan indexes stay distinct across chained runs? | In a model of 300 worlds, four runs of eight operations each: no index shared, none live |
 | What does finding unreadable values cost? | security-logs: 12 ms in one scan of 903,617 rows; peak 87 MB |
 | Is an empty bundle exportable? | With C8 as the contract states it and no guard: `validate` passes, and source, dimensional, base and streaming exit 0, on both fixtures |
 | Which fixture shows the C3 break? | The conformance fixture (C3). The bed world declares `none` |
@@ -942,7 +978,7 @@ colon. nhs's packaged corrupted bundle moves in full: its outage config changes 
 Declared types (sprint A)
 
 1. The name check admits every type string DuckDB prints for the types in § 4 and refuses each injection string
-   listed there, the `E'…'` one included.
+   listed there, the `E'…'` one included. DuckDB refuses a call or a subquery inside an admitted type.
 2. No SQL splices a producer-declared type except through the one cast function.
 3. On a clean emit with tracked `DATE` and `UUID` properties, streaming, a source window, a drip and a type-2
    table export at exit 0 with the right values and no reconciliation event or closing version.
@@ -984,11 +1020,12 @@ Corrupter grammar (sprint B)
 23. A config that uses only single values keeps its fingerprint, its selected units and its `defect_id`s, and every
     shipped recipe and packaged config passes the load checks.
 24. `contract_rules` is present exactly on defects that break a listed rule, beside codes too, as an independent
-    test-side checker finds; `impact` is unchanged for every shipped configuration, and can change only from
+    test-side checker finds; `impact` is unchanged for every shipped recipe and packaged config, and can change only from
     `none` to `contract-only`, where the interval rule is the only one broken.
 25. `interval-within-holder` is declared for an `overlap` across two runs, for an opened interval whose run or
-    holder ended, for a run that ended and restarted in one instant, and for a mis-pointed member; not for `gap`,
-    `left_before_join` or an exact copy, nor on a clean emit.
+    holder ended, for a run that ended and restarted in one instant, and for a mis-pointed member, one whose run was
+    over before the interval began included; not for a member in no run as it began, `gap`, `left_before_join` or an
+    exact copy, nor on a clean emit.
 26. `defects.json` is version 4 and its published schema matches its models; corrupting security-logs with every
     operation stays within 120 s.
 
@@ -1011,8 +1048,10 @@ Typo'd references (sprint C)
 35. A mutated reference history value that names no record carries `orphan_key` and renders that key in integer and
     presentation columns at every horizon; one that names a live record carries none. One that lands on an id
     already recorded, by this run or an earlier one, carries that key and the bundle opens. An any-kind value with
-    no colon or an unknown kind never fails the run, and a text column shows it.
-36. A phantom inserted later takes neither a recorded orphan's id nor its index.
+    no colon is an orphan of the column's one declared kind; over several kinds, or with an unknown kind, it has no
+    key, never fails the run, and a text column shows it.
+36. A phantom inserted later, in a chained run too, takes neither a recorded orphan's id nor its index, and its index
+    is the next free one.
 37. Two runs of one config are byte-identical, notices included.
 38. On nhs and security-logs the kit finds every declared defect in every mode or under a named scope limit, and
     nothing on the clean bundles; no peak passes 4 GiB, THP recorded.
