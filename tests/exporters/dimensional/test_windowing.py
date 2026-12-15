@@ -92,7 +92,7 @@ def _derived(name: str, **spec: object) -> ColumnDecl:
 
 def _spanning_dims() -> list[TableDecl]:
     """The spanning config's dims: `dim_customer`, `dim_gold_customer`
-    (`prop__state__loyalty: gold`), `dim_staff_courier` (`origin: listed`),
+    (`state: {loyalty: gold}`), `dim_staff_courier` (`origin: listed`),
     `dim_agency_courier` and `dim_order`."""
     dimensional = spanning_dimensional_config().dimensional
     assert dimensional is not None
@@ -166,8 +166,8 @@ def test_type1_dim_is_snapshot(sidecar: Sidecar) -> None:
 
 
 def test_mutable_where_is_snapshot(sidecar: Sidecar) -> None:
-    """A records `where` on a tracked property can shrink the row set."""
-    table = _records_fact(where={"prop__state__fulfilment": "delivered"})
+    """A records `state` selector on a tracked lifecycle can shrink the row set."""
+    table = _records_fact(state={"fulfilment": "delivered"})
     assert _classify(table, sidecar) == "snapshot"
 
 
@@ -559,7 +559,7 @@ def test_snapshot_table_unstable_key_refused(sidecar: Sidecar) -> None:
     table = _records_fact(
         _from("state", "prop__state__fulfilment"),
         key=["state"],
-        where={"prop__state__fulfilment": "delivered"},
+        state={"fulfilment": "delivered"},
     )
     with pytest.raises(
         ExportError, match=r"key column 'state'.*tracked property 'state__fulfilment'"
@@ -916,7 +916,7 @@ def test_duplicate_key_at_horizon_refused(emit: Emit) -> None:
         resolve_upsert_delivery(
             emit,
             table,
-            _literal("('a'), ('a'), ('b')", "id"),
+            (_literal("('a'), ('a'), ('b')", "id"),),
             _KEY_WINDOW,
             discard_notice_sink,
         )
@@ -928,7 +928,7 @@ def test_null_keys_count_as_equal(emit: Emit) -> None:
         resolve_upsert_delivery(
             emit,
             table,
-            _literal("(NULL), (NULL)", "id"),
+            (_literal("(NULL), (NULL)", "id"),),
             _KEY_WINDOW,
             discard_notice_sink,
         )
@@ -938,7 +938,7 @@ def test_unique_key_passes(emit: Emit) -> None:
     """A unique key keeps 'upsert' delivery and draws no notice."""
     sink = RecordingNoticeSink()
     delivery = resolve_upsert_delivery(
-        emit, _records_fact(), _literal("('a'), ('b')", "id"), _KEY_WINDOW, sink
+        emit, _records_fact(), (_literal("('a'), ('b')", "id"),), _KEY_WINDOW, sink
     )
     assert delivery == "upsert"
     assert sink.notices == []

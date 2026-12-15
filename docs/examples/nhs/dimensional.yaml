@@ -25,9 +25,10 @@
 # ------------
 # - The proposal: Type-2 dims for every type (each has a tracked column; for
 #   five catalogue types it is only a once-written `name`, for consultant and
-#   ward the capacity timeline), nine journey facts with an active patient_id,
-#   engine-kind stubs commented out. No type is fact-role, so the proposal has
-#   no active fact edge outside the journeys: every care fact below comes from
+#   ward the capacity timeline), one journey fact over the patient's nine
+#   lifecycles with an active patient_id, engine-kind stubs commented out. No
+#   type is fact-role, so the proposal has no active fact edge outside the
+#   journey: every care fact below comes from
 #   engine__decision and its bindings, or from a capacity collection, and is
 #   wired here.
 # - keys: the seven types that mint a presentation_id (patient, consultant,
@@ -79,7 +80,7 @@
 #   episode_number (the lifecycle's run: patient_id + episode_number is one
 #   attendance, spell or referral), milestone, occurred_at, occurred_date_key.
 #   prop__context is dropped: on every row it holds only {"stage": ...}, the
-#   lifecycle state the journey facts already carry.
+#   lifecycle state fact_pathway_state already carries.
 # - Catalogue bridges: engine__decision.bindings (21,342 rows over four roles:
 #   admitted_meds 5,844, dx_test 10,641, surgery_procedure 3,371,
 #   surgery_theatre 1,486), one membership table per elem__role_name, keyed
@@ -143,52 +144,55 @@
 # | fact_consultant_caseload        | kept    | 25,808 | consultant.capacity__allocated intervals |
 # | fact_hai_status                 | kept    | 19,914 | patient.hai_status intervals |
 # | fact_patient_status             | kept    | 46,325 | patient.status intervals |
-# | fact_pathway_state              | renamed | 311,149 | history_interval reads one property, so one table per lifecycle: the nine fact_<lifecycle>_state below |
+# | fact_pathway_state              | kept    | 187,301 | the journey grain over the nine lifecycles; episode_id becomes (patient_id, pathway_type, episode_number) |
 #
-# Kept 29, renamed 2, dropped 0. New, with no old name: dim_specialty_queue
+# Kept 30, renamed 1, dropped 0. New, with no old name: dim_specialty_queue
 # (11) and fact_specialty_queue_wait (52), the queues and the waits.
 #
-# fact_pathway_state's nine replacements (rows; rows with a state): their
-# UNION ALL is the old table, and `pathway` (state__<lifecycle>) says which
-# lifecycle each row is. Each patient's first interval has state NULL, from
-# arrival until that lifecycle first starts (dimensional.md § History point vs
-# interval): a query over a lifecycle's states reads WHERE state IS NOT NULL.
-#   fact_patient_intake_state           34,992 / 34,992
-#   fact_ed_attendance_state            58,621 / 43,140
-#   fact_inpatient_spell_state          31,512 / 16,031
-#   fact_outpatient_pathway_state       40,743 / 25,262
-#   fact_diagnostic_request_state       42,727 / 27,246
-#   fact_cancer_pathway_state           32,974 / 17,493
-#   fact_surgical_pathway_state         25,555 / 10,074
-#   fact_post_discharge_followup_state  23,893 /  8,412
-#   fact_fft_survey_state               20,132 /  4,651
+# fact_pathway_state (journey grain): one row per interval a patient holds one
+# (state, run) of one lifecycle, run >= 1, so every row has a state: a patient
+# who never starts a lifecycle has no rows for it. pathway_type names the
+# lifecycle, episode_number its run. Rows per pathway_type:
+#   patient_intake           34,992
+#   ed_attendance            43,140
+#   inpatient_spell          16,031
+#   outpatient_pathway       25,262
+#   diagnostic_request       27,246
+#   cancer_pathway           17,493
+#   surgical_pathway         10,074
+#   post_discharge_followup   8,412
+#   fft_survey                4,651
+#   total                   187,301
+# The key is [patient_id, pathway_type, episode_number, entered_sim_time]: the
+# raw instant, not entered_at, which a rendered wall clock can repeat.
 #
 # What each fact teaches the performance-pack track
 # -------------------------------------------------
-#   fact_emergency_care, fact_ed_attendance_state: the A&E 4-hour standard
-#     (arrival to discharged_home or admitted, per patient_id + episode_number)
-#   fact_admitted_care, fact_inpatient_spell_state, fact_ward_stay, dim_ward:
-#     length of stay, bed occupancy against total_beds, delayed transfers of
-#     care, ICU escalation
+#   fact_emergency_care, fact_pathway_state (ed_attendance): the A&E 4-hour
+#     standard (arrival to discharged_home or admitted, per patient_id +
+#     episode_number)
+#   fact_admitted_care, fact_pathway_state (inpatient_spell), fact_ward_stay,
+#     dim_ward: length of stay, bed occupancy against total_beds, delayed
+#     transfers of care, ICU escalation
 #   fact_specialty_queue_wait, dim_specialty_queue: who waited for a bed or a
 #     consultant, for how long, and in which winters
 #   fact_outpatient, fact_booking, dim_outpatient_clinic: referral-to-appointment
 #     waits and DNA rates
 #   fact_diagnostics, fact_diagnostic_test, dim_diagnostic_test: the DM01
 #     six-week diagnostic wait, by modality
-#   fact_cancer_pathway, fact_cancer_pathway_state, dim_cancer_clinic: the
-#     two-week-wait and 62-day cancer standards
+#   fact_cancer_pathway, fact_pathway_state (cancer_pathway),
+#     dim_cancer_clinic: the two-week-wait and 62-day cancer standards
 #   fact_surgical_pathway, fact_procedure, fact_theatre_session,
 #     dim_operating_list: referral-to-treatment for surgery, theatre use, tariff
 #   fact_consultant_allocation, fact_consultant_caseload: consultant
 #     utilisation against case_capacity
-#   fact_post_discharge, fact_post_discharge_followup_state: emergency
-#     readmissions
+#   fact_post_discharge, fact_pathway_state (post_discharge_followup):
+#     emergency readmissions
 #   fact_fft, fact_fft_response: Friends and Family Test response and
 #     recommend rates
 #   fact_waiting_list_deterioration, fact_hai_status, fact_patient_status:
 #     harm while waiting, infection control, the patient's care-status trail
-#   fact_patient_intake, fact_patient_intake_state: arrivals by route
+#   fact_patient_intake, fact_pathway_state (patient_intake): arrivals by route
 
 mode: dimensional
 
@@ -772,165 +776,26 @@ dimensional:
         - {name: recorded_at, derived: {timestamp: {source: sim_time}}}
         - {name: recorded_date_key, date_ref: {source: sim_time}}
 
-    # ---- pathway journeys: fact_pathway_state, one table per lifecycle ------
-    - name: fact_patient_intake_state
+    # ---- pathway journeys ------------------------------------------------------
+    - name: fact_pathway_state
       role: fact
-      description: "The patient_intake journey: one row per state interval of one patient."
-      source: {grain: history_interval, kind: patient, property: state__patient_intake}
-      key: [patient_id, entered_at]
+      description: "One row per interval a patient held one state of one pathway episode: (patient_id, pathway_type, episode_number) is the episode, and a care fact joins it on patient_id and episode_number plus the pathway its decision types imply."
+      source:
+        grain: journey
+        kind: patient
+        lifecycles: [patient_intake, ed_attendance, inpatient_spell, outpatient_pathway,
+                     diagnostic_request, cancer_pathway, surgical_pathway,
+                     post_discharge_followup, fft_survey]
+      key: [patient_id, pathway_type, episode_number, entered_sim_time]
       columns:
         - {name: patient_id, fk: {to: dim_patient, via: reference}}
-        - name: pathway
-          from: property
-          description: "The grain's property, state__patient_intake: the same on every row, so the nine journey facts' UNION ALL says which pathway each row is."
-        - name: state
-          from: value
-          description: "The patient_intake state held over this interval; NULL on each patient's first interval, from arrival until the lifecycle first starts."
+        - {name: pathway_type, from: lifecycle}
+        - {name: episode_number, from: run}
+        - {name: state, from: state}
+        - {name: entered_sim_time, from: sim_time}
         - {name: entered_at, derived: {timestamp: {source: sim_time}}}
-        - name: left_at
+        - {name: entered_date_key, date_ref: {source: sim_time}}
+        - name: exited_at
           derived: {timestamp: {source: lead_sim_time}}
-          description: "When the patient left the state; NULL on the interval still open at the horizon."
-
-    - name: fact_ed_attendance_state
-      role: fact
-      description: "The ed_attendance journey: one row per state interval of one patient."
-      source: {grain: history_interval, kind: patient, property: state__ed_attendance}
-      key: [patient_id, entered_at]
-      columns:
-        - {name: patient_id, fk: {to: dim_patient, via: reference}}
-        - name: pathway
-          from: property
-          description: "The grain's property, state__ed_attendance: the same on every row, so the nine journey facts' UNION ALL says which pathway each row is."
-        - name: state
-          from: value
-          description: "The ed_attendance state held over this interval; NULL on each patient's first interval, from arrival until the lifecycle first starts."
-        - {name: entered_at, derived: {timestamp: {source: sim_time}}}
-        - name: left_at
-          derived: {timestamp: {source: lead_sim_time}}
-          description: "When the patient left the state; NULL on the interval still open at the horizon."
-
-    - name: fact_inpatient_spell_state
-      role: fact
-      description: "The inpatient_spell journey: one row per state interval of one patient."
-      source: {grain: history_interval, kind: patient, property: state__inpatient_spell}
-      key: [patient_id, entered_at]
-      columns:
-        - {name: patient_id, fk: {to: dim_patient, via: reference}}
-        - name: pathway
-          from: property
-          description: "The grain's property, state__inpatient_spell: the same on every row, so the nine journey facts' UNION ALL says which pathway each row is."
-        - name: state
-          from: value
-          description: "The inpatient_spell state held over this interval; NULL on each patient's first interval, from arrival until the lifecycle first starts."
-        - {name: entered_at, derived: {timestamp: {source: sim_time}}}
-        - name: left_at
-          derived: {timestamp: {source: lead_sim_time}}
-          description: "When the patient left the state; NULL on the interval still open at the horizon."
-
-    - name: fact_outpatient_pathway_state
-      role: fact
-      description: "The outpatient_pathway journey: one row per state interval of one patient."
-      source: {grain: history_interval, kind: patient, property: state__outpatient_pathway}
-      key: [patient_id, entered_at]
-      columns:
-        - {name: patient_id, fk: {to: dim_patient, via: reference}}
-        - name: pathway
-          from: property
-          description: "The grain's property, state__outpatient_pathway: the same on every row, so the nine journey facts' UNION ALL says which pathway each row is."
-        - name: state
-          from: value
-          description: "The outpatient_pathway state held over this interval; NULL on each patient's first interval, from arrival until the lifecycle first starts."
-        - {name: entered_at, derived: {timestamp: {source: sim_time}}}
-        - name: left_at
-          derived: {timestamp: {source: lead_sim_time}}
-          description: "When the patient left the state; NULL on the interval still open at the horizon."
-
-    - name: fact_diagnostic_request_state
-      role: fact
-      description: "The diagnostic_request journey: one row per state interval of one patient."
-      source: {grain: history_interval, kind: patient, property: state__diagnostic_request}
-      key: [patient_id, entered_at]
-      columns:
-        - {name: patient_id, fk: {to: dim_patient, via: reference}}
-        - name: pathway
-          from: property
-          description: "The grain's property, state__diagnostic_request: the same on every row, so the nine journey facts' UNION ALL says which pathway each row is."
-        - name: state
-          from: value
-          description: "The diagnostic_request state held over this interval; NULL on each patient's first interval, from arrival until the lifecycle first starts."
-        - {name: entered_at, derived: {timestamp: {source: sim_time}}}
-        - name: left_at
-          derived: {timestamp: {source: lead_sim_time}}
-          description: "When the patient left the state; NULL on the interval still open at the horizon."
-
-    - name: fact_cancer_pathway_state
-      role: fact
-      description: "The cancer_pathway journey: one row per state interval of one patient."
-      source: {grain: history_interval, kind: patient, property: state__cancer_pathway}
-      key: [patient_id, entered_at]
-      columns:
-        - {name: patient_id, fk: {to: dim_patient, via: reference}}
-        - name: pathway
-          from: property
-          description: "The grain's property, state__cancer_pathway: the same on every row, so the nine journey facts' UNION ALL says which pathway each row is."
-        - name: state
-          from: value
-          description: "The cancer_pathway state held over this interval; NULL on each patient's first interval, from arrival until the lifecycle first starts."
-        - {name: entered_at, derived: {timestamp: {source: sim_time}}}
-        - name: left_at
-          derived: {timestamp: {source: lead_sim_time}}
-          description: "When the patient left the state; NULL on the interval still open at the horizon."
-
-    - name: fact_surgical_pathway_state
-      role: fact
-      description: "The surgical_pathway journey: one row per state interval of one patient."
-      source: {grain: history_interval, kind: patient, property: state__surgical_pathway}
-      key: [patient_id, entered_at]
-      columns:
-        - {name: patient_id, fk: {to: dim_patient, via: reference}}
-        - name: pathway
-          from: property
-          description: "The grain's property, state__surgical_pathway: the same on every row, so the nine journey facts' UNION ALL says which pathway each row is."
-        - name: state
-          from: value
-          description: "The surgical_pathway state held over this interval; NULL on each patient's first interval, from arrival until the lifecycle first starts."
-        - {name: entered_at, derived: {timestamp: {source: sim_time}}}
-        - name: left_at
-          derived: {timestamp: {source: lead_sim_time}}
-          description: "When the patient left the state; NULL on the interval still open at the horizon."
-
-    - name: fact_post_discharge_followup_state
-      role: fact
-      description: "The post_discharge_followup journey: one row per state interval of one patient."
-      source: {grain: history_interval, kind: patient, property: state__post_discharge_followup}
-      key: [patient_id, entered_at]
-      columns:
-        - {name: patient_id, fk: {to: dim_patient, via: reference}}
-        - name: pathway
-          from: property
-          description: "The grain's property, state__post_discharge_followup: the same on every row, so the nine journey facts' UNION ALL says which pathway each row is."
-        - name: state
-          from: value
-          description: "The post_discharge_followup state held over this interval; NULL on each patient's first interval, from arrival until the lifecycle first starts."
-        - {name: entered_at, derived: {timestamp: {source: sim_time}}}
-        - name: left_at
-          derived: {timestamp: {source: lead_sim_time}}
-          description: "When the patient left the state; NULL on the interval still open at the horizon."
-
-    - name: fact_fft_survey_state
-      role: fact
-      description: "The fft_survey journey: one row per state interval of one patient."
-      source: {grain: history_interval, kind: patient, property: state__fft_survey}
-      key: [patient_id, entered_at]
-      columns:
-        - {name: patient_id, fk: {to: dim_patient, via: reference}}
-        - name: pathway
-          from: property
-          description: "The grain's property, state__fft_survey: the same on every row, so the nine journey facts' UNION ALL says which pathway each row is."
-        - name: state
-          from: value
-          description: "The fft_survey state held over this interval; NULL on each patient's first interval, from arrival until the lifecycle first starts."
-        - {name: entered_at, derived: {timestamp: {source: sim_time}}}
-        - name: left_at
-          derived: {timestamp: {source: lead_sim_time}}
-          description: "When the patient left the state; NULL on the interval still open at the horizon."
+          description: "When the patient left the state, or the episode restarted; NULL on the interval still open at the horizon."
+        - {name: exited_date_key, date_ref: {source: lead_sim_time}}

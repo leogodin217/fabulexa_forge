@@ -41,6 +41,11 @@ class ExportRuntimeError(ExporterError):
     """Writers: query materialization or output file write fails."""
 
 
+class MultiPartQuery(ExportRuntimeError):
+    """A consumer that runs one query met a table compiled to several ordered
+    parts (`QuerySpec.parts`). Message names the table and its part count."""
+
+
 class RebaseError(ExporterError):
     """Base class for anchor-resolution failures (a config/usage error class)."""
 
@@ -322,6 +327,34 @@ class PredicateSelectsNothing(ExportError):
     """A not_in over a closed domain excludes every value and NULL."""
 
 
+class StateLifecycleUnknown(ExportError):
+    """A `state` key is not a lifecycle of the unit's subject kind, or the kind
+    is an engine kind (doc § 3). Message names the location, the key, the
+    kind's lifecycles in registry order (or "runs no lifecycle") and the
+    closest match when one is close (difflib, default cutoff)."""
+
+
+class StateColumnAsWhereKey(ExportError):
+    """A `where` key is `prop__state__<L>` (doc § 2, Claim 10), on any unit of
+    any mode. Message: "{location}: select the state of lifecycle '{L}'
+    with `state: {{{L}: …}}`". Raised before the mode's creation-constant gate, so
+    source and streaming name this error, not their not-constant error."""
+
+
+class JourneyLifecycleUnknown(ExportError):
+    """A journey `lifecycles` entry is not in `types[kind].lifecycles`, or
+    `kind` is not a declared type. Message names the location, the entry,
+    the kind's lifecycles and the closest match."""
+
+
+class FkIntoJourneyTable(ExportError):
+    """An `fk` names a `grain: journey` dimension. A journey's rows are a
+    record's lifecycle intervals, compiled one part per lifecycle, and an
+    fk names a record: its population would plan every lifecycle's
+    intervals inside the referring table's one query. Message names the fk
+    column, the journey table and its kind."""
+
+
 class MembershipOwnerWhereNotConstant(ExportError):
     """A dimensional membership grain's `where` key names a records column of
     the owner kind whose gating column's `temporal_class` is not `constant`
@@ -502,7 +535,10 @@ class StreamWhereColumnUnresolved(ExportError):
     `"stream '{name}': where key '{key}' is not a records column of kind
     '{kind}' that row selection can read"`; for an element / member key the
     membership table lacks: `"stream '{name}': where key '{key}' is not a
-    column of membership table '{table}' that row selection can read"`."""
+    column of membership table '{table}' that row selection can read"`; for a
+    `state` entry whose state column an unmarked bundle lacks: `"stream
+    '{name}': state key '{lifecycle}' reads column '{column}', which is not a
+    records column of kind '{kind}'"`."""
 
 
 class StreamChangeScopeUnresolvable(ExportError):

@@ -119,7 +119,7 @@ copying a recipe and, when you change a block, reading that model class via ccls
 |---|---|---|
 | `docs/recipes/README.md` | **The recipe index: the primary copy-adapt source.** One narrow recipe per capability, every one run by a test against the recipe fixture (the bed world: patients wait in a bed queue and hold beds; the index's § The recipe world lists every row). Dimensional: SCD-2 / Type-1 dims, the discriminator split, facts from records / history / history interval / membership, FK via reference or membership with the `path` hint, `lookup`, derived columns, `exclude`, `rebase`, renames, descriptions, supplements, the generated calendar. Source: state tables, junctions, the event log, `columns` / `ignore` / `rename`, `kind_labels`, render elections. Base: the bare dump, `exclude`, `rename`, `slice_at`, render. Streaming: state-changes, membership-events, `where`, `only` / `ignore`, `rename`, `kind_labels`, debezium, pacing. | `tools/mdnav docs/recipes/README.md`, pick the recipe whose capability matches, copy its `config.yaml`. |
 | `src/fabulexa_forge/config/models.py` | **Every config type: fields, types, required / optional, cross-field rules.** Its field types and validators are authoritative; its docstring prose is checked against a running recipe (Code Is Truth). | Locate the class with cclsp `find_workspace_symbols` / `find_definition` (`TableDecl`, `SourceDecl`, `ColumnDecl`, `FkClause`, `DerivedSpec`, `LookupClause`, `ExcludeDecl`, `SourceConfig`, `SourceTableDecl`, `SourceEventSourceDecl`, `BaseConfig`, `RenameEntry`, `StreamConfig`, `KindStream`, `MembershipStream`, `MembershipRef`), then read that class's body from the returned line with an offset and a limit: field types, attribute docstrings (field meaning) and `@model_validator` docstrings (the rules). `get_hover` returns only the class docstring. A first-call timeout means the index is warming: retry. **Never read the whole file to find one field.** |
-| `uv run fabulexa-forge init <emit_dir> [<out>] [--mode dimensional\|source\|streaming]` | A commented **candidate config** read from the sidecar. A starting point to edit, never a finished config: its names are type and engine nouns, its keys are bare `id`, its engine-kind tables are commented out (`--mode source` proposes them active), and its foreign keys through a collection are commented-out candidates (`bound_<type>_id`) with no `where` on the role they bind. Dimensional `init` proposes a fact type's constant fixed references to other types active (an `fk` into the dim, a `correlation` to a fact), so the unedited facts join their dims; any-kind, tracked, engine-kind and membership edges stay commented candidates. It also proposes what § Decision rules rejects: a Type-2 dim for any type with a tracked column (a capacity counter at hundreds of versions per record included; so is a column whose census series is 1.0x, written once at creation and `temporal_class: constant`, which starts no version: make that dim Type-1), and a lifecycle fact named `fact_<type>_<lifecycle>` keyed `from: record_id`. Judge each against the census. | Run it against the real emit, then rename, re-key, split and wire FKs from your mapping table (§ Workflow step 2). `mode: base` has no `init`: a bare `mode: base` is already complete. |
+| `uv run fabulexa-forge init <emit_dir> [<out>] [--mode dimensional\|source\|streaming]` | A commented **candidate config** read from the sidecar. A starting point to edit, never a finished config: its names are type and engine nouns, its keys are bare `id`, its engine-kind tables are commented out (`--mode source` proposes them active), and its foreign keys through a collection are commented-out candidates (`bound_<type>_id`) with no `where` on the role they bind. Dimensional `init` proposes a fact type's constant fixed references to other types active (an `fk` into the dim, a `correlation` to a fact), so the unedited facts join their dims; any-kind, tracked, engine-kind and membership edges stay commented candidates. It also proposes what § Decision rules rejects: a Type-2 dim for any type with a tracked column (a capacity counter at hundreds of versions per record included; so is a column whose census series is 1.0x, written once at creation and `temporal_class: constant`, which starts no version: make that dim Type-1), and one journey fact per type that runs a lifecycle, `fact_<type>_journey` (`grain: journey` over all the type's lifecycles in registry order, keyed `[<type>_id, lifecycle, run, entered_sim_time]`). Judge each against the census. | Run it against the real emit, then rename, re-key, split and wire FKs from your mapping table (§ Workflow step 2). `mode: base` has no `init`: a bare `mode: base` is already complete. |
 | `uv run fabulexa-forge export` / `uv run fabulexa-forge stream` | The **mechanical** gate: the YAML load plus the full reshape against an emit. It judges grammar, never meaning. | Run until exit 0, then profile (§ Workflow step 5). There is no config-only `validate` verb for export configs. |
 | `docs/examples/<world>/` | Curated full-world configs with a header decision log. | Optional: § Decision logs carries a worked header of its own. Read as a model of *reasoning*, never copy their claims. A curated config that names a column or kind this emit's sidecar lacks was written for another emit or format: it teaches nothing about this one. |
 
@@ -538,11 +538,22 @@ by the shape of a name.
 
 - **A lifecycle's timeline is a fact.** A type that runs a lifecycle carries
   `prop__state__<L>` and `prop__run__<L>`, both tracked. Its value to an analyst is
-  the sequence of states and how long each lasted: a `history_interval` fact over
-  `state__<L>` (or over the author's own status property only when it mirrors the
-  states), plus `engine__decision` rows and `roles__bound` intervals for what each step
-  decided and bound. Judge it from the census: `history_series[<type>][state__<L>]`
-  rows over records is the versions-per-record ratio. A status property mirrors the
+  the sequence of states and how long each lasted, per episode: a `journey` fact
+  (`source: {grain: journey, kind: <T>, lifecycles: [...]}`), one row per interval a
+  record holds one (state, run) of one listed lifecycle with run >= 1, so one table
+  carries every lifecycle the type runs and `lifecycle` says which (or a
+  `history_interval` fact over the author's own status property only when it mirrors
+  the states), plus `engine__decision` rows and `roles__bound` intervals for what each
+  step decided and bound. A run change opens a row even when the state repeats; a
+  lifecycle a record never started has no row (a `history_interval` over
+  `state__<L>` keeps that NULL-state run-0 span, for an author who wants it). Its
+  projectable columns are `record_id`, `lifecycle`, `state`, `run`, `sim_time` and
+  `lead_sim_time`; its `where` keys are `lifecycle`, `state` and `run`. Key it
+  `[<T>_id, lifecycle, run, entered_sim_time]` (`entered_sim_time` is `from:
+  sim_time`): the raw instant is unique, a rendered `entered_at` can repeat. A
+  decision joins the journey rows of its episode on (record, lifecycle, run)
+  (`prop__subject`, `prop__lifecycle`, `prop__run`). Judge it from the census:
+  `history_series[<type>][state__<L>]` rows over records is the versions-per-record ratio. A status property mirrors the
   states only when its census line has the same rows as `state__<L>`'s and step 1's
   history comparison shows the same values with the same counts; its description is
   not evidence. A status that never records one state (a `matching` the engine
@@ -552,8 +563,8 @@ by the shape of a name.
   history's values (step 1's comparison script) before a header or an overlay names
   a state as where something happens. A type whose only tracked
   values are its lifecycle is a fact even when its `role` says `dimension`; a thin
-  Type-1 dim for its constant attributes is optional. The pattern is
-  `examples/recipes/fact-from-history-interval/config.yaml`:
+  Type-1 dim for its constant attributes is optional. The published journey is nhs's
+  `fact_pathway_state` (`docs/examples/nhs/dimensional.yaml`):
 
   ```yaml
   mode: dimensional
@@ -567,21 +578,27 @@ by the shape of a name.
         columns:
           - {name: patient_id, from: record_id}
           - {name: patient_name, from: prop__name}
-      - name: fact_patient_status           # the timeline is the fact: one row per interval
+      - name: fact_pathway_state            # the timeline is the fact: one row per interval
         role: fact
-        source: {grain: history_interval, kind: patient, property: status}
-        key: [patient_id, status_from]
+        source: {grain: journey, kind: patient, lifecycles: [ed_attendance, inpatient_spell]}
+        key: [patient_id, pathway_type, episode_number, entered_sim_time]
         columns:
           - name: patient_id                # the FK carries its target key's name
             fk: {to: dim_patient, via: reference}
-          - {name: status, from: value}
-          - {name: status_from, from: sim_time}
-          - {name: status_to, from: lead_sim_time}
+          - {name: pathway_type, from: lifecycle}
+          - {name: episode_number, from: run}
+          - {name: state, from: state}
+          - {name: entered_sim_time, from: sim_time}
+          - {name: entered_at, derived: {timestamp: {source: sim_time}}}
+          - {name: exited_at, derived: {timestamp: {source: lead_sim_time}}}
   ```
 
-  Name a `history_interval` or `history_point` fact's time columns in the domain
-  (`status_from` / `status_to` here, `admitted_at` on a stay): no output column name
-  carries `sim_time`, `lead_sim_time` or `joined_sim_time`.
+  A status property's timeline is the same shape over `history_interval`
+  (`examples/recipes/fact-from-history-interval/config.yaml`). Name an interval or
+  point fact's time columns in the domain (`entered_at` / `exited_at` here,
+  `admitted_at` on a stay): no output column name carries `lead_sim_time` or
+  `joined_sim_time`, and `sim_time` only as the raw-instant key column
+  (`entered_sim_time`).
 
   A history fact's rows are *changes* of value, never writes: the producer drops a
   write that repeats the current value. A `history_point` fact over an answer, an
@@ -770,12 +787,20 @@ every count from step 1's reports run on the recipe fixture (which has no
 ## Per mode
 
 **Dimensional.** Each table declares `name`, `role` (`dim` / `fact`), `scd` (dims
-only), `source` (`grain`: `records`, `history_point`, `history_interval` or
-`membership`, with `kind` and, for the last three, `property`), `key` and `columns`.
+only), `source` (`grain`: `records`, `history_point`, `history_interval`,
+`membership` or `journey`, with `kind`; `property` on `history_point`,
+`history_interval` and `membership`; `lifecycles` on `journey`), `key` and `columns`.
 `where` is the row predicate on every grain: records columns on `records`, element
-columns on `membership`, and exactly the key `value` (`where: {value: …}`) on
+columns on `membership`, exactly the key `value` (`where: {value: …}`) on
 `history_point` and `history_interval` — on `history_interval` it keeps the intervals
-holding that value, each spanning to the series' next change. `filter` and `value`
+holding that value, each spanning to the series' next change — and `lifecycle`,
+`state` and `run` on `journey` (narrowed after the intervals form). A lifecycle state
+is never a `where` key (`prop__state__<L>` is refused with `StateColumnAsWhereKey`):
+select by state with `state: {<L>: [<states>]}` (or `{not_in: [...]}`; `null` admits
+a record that never started L) on the `records` grain, which holds the records
+selected at the horizon; a fk into a state-selected dim is NULL for an unselected
+target. `state` keys and values are checked against the lifecycle registry, and
+`state` on any other grain is refused. `filter` and `value`
 are retired and refused with the new spelling. `exclude: {kinds: [...], tables: [...]}` is a
 guard that fails the export if any table reads a named kind or table. **It does not
 refuse a name the emit lacks**: a misspelt or stale name guards nothing, silently.
@@ -896,6 +921,11 @@ or `junction` tables (`membership: {kind, property}`); `source.events` is the on
 
 - `name` is author-verbatim and it is the naming surface: nothing defaults it, so
   `name: engine__queue` is a choice, and the wrong one.
+- A state table splits one kind by lifecycle state with `state: {<L>: [...]}`
+  (records selected at the horizon); the matching `events.sources` entry with the
+  same `state` logs a `create` when a record enters the selection and a `destroy`
+  when it leaves, so each split table has its own log. `state` is refused on a
+  junction (select with `where` over its element fields).
 - `columns` and `ignore` say two different things, and a table takes at most one.
   `columns: [...]` is the whole projection, in the records table's column order
   whatever order you list (the identity first): use it for a narrow table.
@@ -1017,8 +1047,12 @@ records as `c` / `u` / `d` after-images (`properties` is the payload, `only` /
 `ignore` the change scope, `where` the record selection on constant columns); a
 `MembershipStream` streams one collection's intervals as `join` / `leave`
 (`membership: {kind, property}`, `fields` the element fields, `where` on the owner's
-constant columns). There is no population selector beyond `where`: one stream per
-discriminator value is one `where` per stream. Engine kinds stay active in streaming
+constant columns). A `KindStream` also takes `state: {<L>: [...]}`, the lifecycle
+selector: the topic emits a `c` when a record enters the selection and a `d` when it
+leaves, so the topic materialized to T equals the source state table with the same
+`state` at T. One stream per discriminator value is one `where` per stream, one
+stream per state split one `state` per stream; a `MembershipStream` takes no
+`state`. Engine kinds stay active in streaming
 `init`; their names leave the wire through `kind_labels` / `kind_label`
 (`examples/recipes/streaming/kind-vocabulary/config.yaml`):
 

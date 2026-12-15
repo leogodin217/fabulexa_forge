@@ -60,11 +60,11 @@ if TYPE_CHECKING:
     from fabulexa_forge.reader.sidecar import Sidecar
 
 from fabulexa_forge._sql import (
-    _sql_literal,
     records_render_order_by_sql,
     render_date_parse_expr,
     render_decimal_expr,
     render_json_precision_expr,
+    sql_literal,
 )
 from fabulexa_forge.anchor import render_anchor_temporal_expr
 from fabulexa_forge.config.models import (
@@ -192,7 +192,7 @@ def _origin_relation_sql(fork_path: str, kind: str) -> str:
     return (
         'SELECT DISTINCT "record_id", "origin", "origin_number"'
         f' FROM "{_RECORDS_PREFIX}{kind}"'
-        f' WHERE "fork_path" = {_sql_literal(fork_path)}'
+        f' WHERE "fork_path" = {sql_literal(fork_path)}'
     )
 
 
@@ -424,9 +424,9 @@ def build_base_unrenderable_sites(
                     surfaces=surfaces,
                     target_kinds=rk.target_kinds,
                     column_type=edge.column_type,
-                    count_sql=(
+                    count_parts=(
                         f'SELECT COUNT(*) FROM ({spine_sql}) AS "_base"'
-                        f" {' '.join(edge.joins)} WHERE {edge.unrenderable}"
+                        f" {' '.join(edge.joins)} WHERE {edge.unrenderable}",
                     ),
                 )
             )

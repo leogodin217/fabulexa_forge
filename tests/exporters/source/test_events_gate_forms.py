@@ -8,6 +8,11 @@ and the pre-grammar pairs (scalars and lists without null, whose verdicts the
 rule must not change) build a source plan over the predicate fixture emit
 (`_support.predicate_emit`): a disjoint pair loads, an overlapping one raises
 `SourceEventSourceOverlap`.
+
+Two records sources of one kind are also disjoint through a common `state`
+lifecycle whose two entries are disjoint by the same rule (Claim 20), over
+the ward world (`_support.ward_world.write_ward_emit`:
+`patient` runs `visit`, arrived / treated / discharged).
 """
 
 from __future__ import annotations
@@ -17,6 +22,7 @@ from typing import TYPE_CHECKING
 import pytest
 from _support.notices import discard_notice_sink
 from _support.predicate_emit import PATIENT, write_predicate_emit
+from _support.ward_world import WARD_KIND, write_ward_emit
 
 from fabulexa_forge.anchor import resolve_effective_anchor
 from fabulexa_forge.config.models import ExportConfig
@@ -45,18 +51,25 @@ def plan_events(emit_dir: Path, column: str, a: object, b: object) -> None:
         a: The first source's value.
         b: The second source's value.
     """
+    plan_sources(
+        emit_dir,
+        {"kind": PATIENT, "item_type": "a", "where": {column: a}},
+        {"kind": PATIENT, "item_type": "b", "where": {column: b}},
+    )
+
+
+def plan_sources(emit_dir: Path, *sources: object) -> None:
+    """Build the source plan of one event log over `sources`, as an author
+    writes them.
+
+    Args:
+        emit_dir: The fixture emit.
+        sources: The sources' declarations, in declaration order.
+    """
     config = ExportConfig.model_validate(
         {
             "mode": "source",
-            "source": {
-                "events": {
-                    "name": "log",
-                    "sources": [
-                        {"kind": PATIENT, "item_type": "a", "where": {column: a}},
-                        {"kind": PATIENT, "item_type": "b", "where": {column: b}},
-                    ],
-                }
-            },
+            "source": {"events": {"name": "log", "sources": list(sources)}},
         }
     )
     with open_emit(emit_dir) as emit:
@@ -134,3 +147,109 @@ def test_pre_grammar_pairs_keep_their_verdict(
     else:
         with pytest.raises(SourceEventSourceOverlap):
             plan_events(emit_dir, column, a, b)
+
+
+# ---------------------------------------------------------------------------
+# `state` entries on a common lifecycle (Claim 20)
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture(scope="module")
+def ward_emit(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """The ward world, written once per module."""
+    return write_ward_emit(tmp_path_factory.mktemp("ward"))
+
+
+_ORIGIN = "arrives:walk_in"
+"""The ward world's one origin id: every patient's `origin`."""
+
+
+def _ward_source(item_type: str, **selection: object) -> dict[str, object]:
+    """A records events source over the ward kind with `selection` (`state`
+    / `where`) as an author writes it."""
+    return {"kind": WARD_KIND, "item_type": item_type, **selection}
+
+
+_STATE_PAIRS = [
+    pytest.param(
+        {"state": {"visit": ["arrived"]}},
+        {"state": {"visit": {"not_in": ["arrived"]}}},
+        True,
+        id="value-and-its-complement",
+    ),
+    pytest.param(
+        {"state": {"visit": ["arrived"]}},
+        {"state": {"visit": ["treated", "discharged"]}},
+        True,
+        id="positives-sharing-none",
+    ),
+    pytest.param(
+        {"state": {"visit": {"not_in": ["arrived"]}}},
+        {"state": {"visit": {"not_in": ["treated"]}}},
+        False,
+        id="two-not_ins",
+    ),
+    pytest.param(
+        {"state": {"visit": ["arrived", None]}},
+        {"state": {"visit": ["treated", None]}},
+        False,
+        id="lists-sharing-null",
+    ),
+    pytest.param(
+        {"state": {"visit": ["arrived"]}},
+        {"state": {"billing": ["open"]}},
+        False,
+        id="no-common-lifecycle",
+    ),
+    pytest.param(
+        {"state": {"visit": ["arrived"], "billing": ["open"]}},
+        {"state": {"visit": {"not_in": ["arrived"]}, "billing": ["open"]}},
+        True,
+        id="one-common-lifecycle-disjoint",
+    ),
+    pytest.param(
+        {"where": {"origin": _ORIGIN}, "state": {"visit": ["arrived"]}},
+        {"where": {"origin": {"not_in": [_ORIGIN]}}, "state": {"visit": ["arrived"]}},
+        True,
+        id="disjoint-where-overlapping-state",
+    ),
+]
+"""(a's selection, b's selection, disjoint) over the ward kind."""
+
+
+@pytest.mark.parametrize(("a", "b", "disjoint"), _STATE_PAIRS)
+def test_state_entries_decide_the_gate(
+    ward_emit: Path,
+    a: dict[str, object],
+    b: dict[str, object],
+    disjoint: bool,
+) -> None:
+    """Two records sources of one kind pass when a common `where` column or
+    a common `state` lifecycle carries disjoint entries, and are refused,
+    naming both sources and both readings, otherwise — in either order."""
+    for first, second in ((a, b), (b, a)):
+        sources = (_ward_source("a", **first), _ward_source("b", **second))
+        if disjoint:
+            plan_sources(ward_emit, *sources)
+        else:
+            with pytest.raises(SourceEventSourceOverlap) as excinfo:
+                plan_sources(ward_emit, *sources)
+            assert str(excinfo.value) == (
+                "events: sources #1 and #2 overlap on population"
+                f" '{WARD_KIND}'; selections"
+                " do not establish disjointness: no common `where` column and no"
+                " common `state` lifecycle carries disjoint entries"
+            )
+
+
+def test_overlap_refusal_names_the_overlapping_pair(ward_emit: Path) -> None:
+    """Of three sources where only #1 and #3 overlap, the refusal names
+    those two by declaration number."""
+    sources = (
+        _ward_source("a", state={"visit": ["arrived"]}),
+        _ward_source("b", state={"visit": ["treated"]}),
+        _ward_source("c", state={"visit": ["arrived", "discharged"]}),
+    )
+
+    with pytest.raises(SourceEventSourceOverlap, match=r"^events: sources #1 and #3 "):
+        plan_sources(ward_emit, *sources)

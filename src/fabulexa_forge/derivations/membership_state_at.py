@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from fabulexa_forge.reader.sidecar import Sidecar
 
-from fabulexa_forge._sql import _sql_literal
+from fabulexa_forge._sql import sql_literal
 from fabulexa_forge.derivations.membership_events import (
     JOIN_INDEX_COLUMN,
     resolve_membership_columns,
@@ -93,7 +93,7 @@ def build_membership_state_at_sql(
     )
     # payload_cols[0] == "record_id"; remainder are field columns
 
-    fp_lit = _sql_literal(fork_path)
+    fp_lit = sql_literal(fork_path)
 
     select_parts = [
         *(f'"{col}"' for col in MEMBERSHIP_STATE_AT_COLUMNS),

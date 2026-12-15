@@ -29,7 +29,7 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from fabulexa_forge.reader.sidecar import ColumnSpec, Sidecar
 
-from fabulexa_forge._sql import _sql_literal
+from fabulexa_forge._sql import sql_literal
 from fabulexa_forge.derivations.guard import branch_slice_at
 from fabulexa_forge.derivations.properties import (
     build_history_asof_join,
@@ -248,7 +248,7 @@ def build_state_at_sql(
     )
     identity_columns = resolve_record_identity(kind, cols, record_identity)
 
-    fp_lit = _sql_literal(fork_path)
+    fp_lit = sql_literal(fork_path)
 
     select_parts: list[str] = [
         '"_rec"."record_id"',
@@ -367,7 +367,7 @@ def build_state_at_end_sql(
     )
     identity_columns = resolve_record_identity(kind, cols, record_identity)
 
-    fp_lit = _sql_literal(fork_path)
+    fp_lit = sql_literal(fork_path)
 
     select_parts: list[str] = [
         '"_rec"."record_id"',

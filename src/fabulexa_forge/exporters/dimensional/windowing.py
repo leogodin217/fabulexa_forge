@@ -18,15 +18,23 @@ two horizon compiles into one delivered window:
 A value channel is *horizon-invariant* when its value on a row cannot differ
 between two horizons at both of which the row exists. The reading per column
 form is `_channel_variance`; the classifier and the key gate read the same
-function so the two cannot drift.
+function so the two cannot drift. A records grain's selection — its `where`
+keys and each `state` entry's `prop__state__<L>` column
+(`_selection_columns`) — reads through `_source_variance` too, so a `state`
+selector is horizon-variant exactly as a tracked `where` key is (doc § 5).
 """
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Literal, cast
 
 if TYPE_CHECKING:
-    from fabulexa_forge.config.models import ColumnDecl, DimensionalConfig, TableDecl
+    from fabulexa_forge.config.models import (
+        ColumnDecl,
+        DimensionalConfig,
+        SourceDecl,
+        TableDecl,
+    )
     from fabulexa_forge.incremental.windows import Window
     from fabulexa_forge.notices import NoticeSink
     from fabulexa_forge.reader.emit import Emit
@@ -47,10 +55,12 @@ from fabulexa_forge.exporters.dimensional.populations import (
 )
 from fabulexa_forge.exporters.dimensional.validation import check_source_table_exists
 from fabulexa_forge.exporters.horizon import WindowDelivery
+from fabulexa_forge.exporters.query_spec import query_parts_arrow
 from fabulexa_forge.notices import WINDOW_KEY_DUPLICATE, Notice
 from fabulexa_forge.reader.errors import TableNotFoundError
 from fabulexa_forge.reader.records_columns import (
     PROP_PREFIX,
+    lifecycle_state_column,
     records_structural_column_is_mutable,
     ref_sibling_property,
 )
@@ -63,6 +73,7 @@ _GRAIN_TIME_KEY: dict[str, str] = {
     "history_point": "sim_time",
     "history_interval": "sim_time",
     "membership": "joined_sim_time",
+    "journey": "sim_time",
 }
 
 #: Grain-surface columns whose value the truncated tape may change between
@@ -99,8 +110,11 @@ def _source_variance(
     `ref_kind__` identity sibling changes only with its `prop__` sibling and
     is invariant iff that sibling is `temporal_class: constant` — a type-2
     read does not excuse it, since history carries no per-version identity.
-    Interval ends vary; everything else on a history or membership surface
-    (`join_index` included) is verbatim under truncation.
+    Interval ends vary; everything else on a history, journey or membership
+    surface (`join_index`, a journey row's `lifecycle`, `state` and `run`
+    included) is verbatim under truncation, so a journey `key` over any of
+    its columns but `lead_sim_time` is stable and the grain delivers as
+    `history_interval` does (doc § 8).
     """
     if name in _VARYING_SURFACE_COLUMNS:
         return f"is the interval end {name}"
@@ -134,6 +148,23 @@ def _source_variance(
         except ValueError:
             return f"reads producer column '{name}' of unknown constancy"
     return None
+
+
+def _selection_columns(source: "SourceDecl") -> list[str]:
+    """The records columns a records grain's row selection reads: its `where`
+    keys, then each `state` entry's `prop__state__<L>` column, declaration
+    order.
+
+    Args:
+        source: A records grain source binding.
+
+    Returns:
+        The column names; empty when the grain has neither.
+    """
+    return [
+        *(source.where or {}),
+        *(lifecycle_state_column(lifecycle) for lifecycle in source.state or {}),
+    ]
 
 
 def _channel_variance(
@@ -256,11 +287,11 @@ def _fk_population_variance(
 
     An fk closes over its destination's population
     (`fk_destination_population_sql`). The whole kind (None) never changes a
-    resolved target's admission; nor does a records `where` every one of
-    whose keys is horizon-invariant by `_source_variance` (membership fixed
-    at creation). Any other narrowed population — a `where` on a changing
-    column, a history or membership grain — may admit the target at a later
-    horizon.
+    resolved target's admission; nor does a records selection every one of
+    whose columns (`_selection_columns`) is horizon-invariant by
+    `_source_variance` (membership fixed at creation). Any other narrowed
+    population — a `where` on a changing column, a `state` selector, a
+    history or membership grain — may admit the target at a later horizon.
     """
     destination = check_fk_target_is_dim(col_decl, table_decl, config)
     population_sql = fk_destination_population_sql(
@@ -270,11 +301,10 @@ def _fk_population_variance(
         return None
     source = destination.source
     if source.grain == "records":
-        assert source.where is not None, "a narrowed records population has a where"
         destination_table_name = check_source_table_exists(destination, sidecar)
         if all(
-            _source_variance(key, "records", sidecar, destination_table_name) is None
-            for key in source.where
+            _source_variance(name, "records", sidecar, destination_table_name) is None
+            for name in _selection_columns(source)
         ):
             return None
     return "the target may enter the destination's population later"
@@ -313,15 +343,16 @@ def _reference_fk_variance(
     return None
 
 
-def _where_reads_mutable_column(
+def _selection_reads_mutable_column(
     table_decl: "TableDecl", sidecar: "Sidecar", source_table_name: str
 ) -> bool:
-    """Whether the table's records `where` reads a column that can change."""
-    if table_decl.source.grain != "records" or not table_decl.source.where:
+    """Whether the table's records selection (`where` keys, `state` columns)
+    reads a column that can change."""
+    if table_decl.source.grain != "records":
         return False
     return any(
         _source_variance(name, "records", sidecar, source_table_name) is not None
-        for name in table_decl.source.where
+        for name in _selection_columns(table_decl.source)
     )
 
 
@@ -332,8 +363,9 @@ def window_delivery_class(
 ) -> WindowDelivery:
     """The table's static delivery class — a pure function of declaration + sidecar.
 
-    Type-1 dims and tables whose records `where` reads a mutable column are
-    'snapshot' (their row set can shrink); a table every one of whose value
+    Type-1 dims and tables whose records selection reads a mutable column —
+    a tracked `where` key, a `state` selector — are 'snapshot' (their row set
+    can shrink); a table every one of whose value
     channels is horizon-invariant is 'append'; everything else is 'upsert'.
     Never raises on a declaration the always-on rules admit.
 
@@ -348,7 +380,7 @@ def window_delivery_class(
     source_table_name = check_source_table_exists(table_decl, sidecar)
     if table_decl.role == "dim" and table_decl.scd == "type1":
         return "snapshot"
-    if _where_reads_mutable_column(table_decl, sidecar, source_table_name):
+    if _selection_reads_mutable_column(table_decl, sidecar, source_table_name):
         return "snapshot"
     if all(
         _channel_variance(col, table_decl, config, sidecar, source_table_name) is None
@@ -409,19 +441,59 @@ def check_key_columns_stable(
             )
 
 
+def _duplicate_key_count(
+    emit: "Emit", key: tuple[str, ...], parts: tuple[str, ...]
+) -> int:
+    """The key values occurring more than once over a relation's parts,
+    NULL equal to NULL.
+
+    One part: one SQL count. Several: each part's per-key row counts run on
+    their own and are summed per key in Arrow (whose grouping puts NULL with
+    NULL), so a key repeated across two parts counts as a repeat while no
+    query plans two parts at once.
+
+    Args:
+        emit: The open emit.
+        key: The key columns.
+        parts: The relation's parts.
+
+    Returns:
+        The number of repeated key values.
+    """
+    key_sql = ", ".join(quote_identifier(c) for c in key)
+    if len(parts) == 1:
+        (row,) = emit.query(
+            f"SELECT count(*) FROM (SELECT {key_sql} FROM ({parts[0]}) AS _end"
+            f" GROUP BY {key_sql} HAVING count(*) > 1) AS _dups",
+            (),
+        )
+        return cast(int, row[0])
+    names = [f"k{index}" for index in range(len(key))]
+    counts = query_parts_arrow(
+        emit,
+        tuple(
+            f"SELECT {key_sql}, count(*) FROM ({part}) AS _end GROUP BY {key_sql}"
+            for part in parts
+        ),
+    ).rename_columns([*names, "n"])
+    totals = counts.group_by(names).aggregate([("n", "sum")])
+    return sum(1 for count in totals.column("n_sum").to_pylist() if count > 1)
+
+
 def resolve_upsert_delivery(
     emit: "Emit",
     table_decl: "TableDecl",
-    end_sql: str,
+    end_parts: tuple[str, ...],
     window: "Window",
     notice_sink: "NoticeSink",
 ) -> Literal["upsert", "snapshot"]:
     """WindowKeyDuplicate, with the marked-bundle fallback (doc Decision 20).
 
     Counts the key values occurring more than once in the end-horizon
-    relation under distinct semantics (NULL equals NULL), agreeing with the
-    writer's IS NOT DISTINCT FROM delete. Executed at compile, before any
-    write. None: 'upsert'. Some, on an unmarked bundle
+    relation — across all its parts, each run on its own
+    (`_duplicate_key_count`) — under distinct semantics (NULL equals NULL),
+    agreeing with the writer's IS NOT DISTINCT FROM delete. Executed at
+    compile, before any write. None: 'upsert'. Some, on an unmarked bundle
     (`emit.sidecar.forge_corruption` empty): raises the refusal — a repeated
     key on a clean emit is a config error. Some, on a marked bundle: delivers
     one `window-key-duplicate` notice naming the window (its half-open
@@ -432,7 +504,7 @@ def resolve_upsert_delivery(
     Args:
         emit: The open physical emit.
         table_decl: The output table declaration (its key).
-        end_sql: The end-horizon compiled, wrapped query.
+        end_parts: The end-horizon compiled, wrapped parts.
         window: The window being compiled.
         notice_sink: The compile's notice sink.
 
@@ -442,14 +514,7 @@ def resolve_upsert_delivery(
     Raises:
         ExportError: The key repeats and the bundle is unmarked.
     """
-    key = ", ".join(quote_identifier(c) for c in table_decl.key)
-    (row,) = emit.query(
-        f"SELECT count(*) FROM (SELECT {key} FROM ({end_sql}) AS _end"
-        f" GROUP BY {key} HAVING count(*) > 1) AS _dups",
-        (),
-    )
-    duplicates = row[0]
-    assert isinstance(duplicates, int)
+    duplicates = _duplicate_key_count(emit, tuple(table_decl.key), end_parts)
     if duplicates == 0:
         return "upsert"
     if not emit.sidecar.forge_corruption:

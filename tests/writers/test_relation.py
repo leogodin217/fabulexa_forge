@@ -69,7 +69,7 @@ def test_describe_arrow_table_matches_keyed_creation_path(tmp_path: Path) -> Non
     with open_emit(emit_dir) as emit:
         arrow_table = emit.query_arrow(sql, ())
         via_csv_path = describe_arrow_table(arrow_table)
-        written = write_duckdb(emit, {"dim_entity": sql}, out_path, keys)
+        written = write_duckdb(emit, {"dim_entity": (sql,)}, out_path, keys)
 
     assert via_csv_path == written["dim_entity"].columns
     assert via_csv_path == (("fork_path", "VARCHAR"), ("record_id", "VARCHAR"))

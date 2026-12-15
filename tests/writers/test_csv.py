@@ -25,7 +25,7 @@ def test_write_csv_writes_header_and_rows(tmp_path: Path) -> None:
 
     with open_emit(emit_dir) as emit:
         sql = 'SELECT fork_path, record_id FROM "records__entity" ORDER BY record_id'
-        written = write_csv(emit, "dim_entity", sql, out_dir)
+        written = write_csv(emit, "dim_entity", (sql,), out_dir)
 
     assert written.row_count == 2
     csv_path = out_dir / "dim_entity.csv"
@@ -44,7 +44,7 @@ def test_write_csv_zero_row_yields_header_only(tmp_path: Path) -> None:
 
     with open_emit(emit_dir) as emit:
         sql = 'SELECT record_id FROM "records__entity" WHERE 1=0'
-        written = write_csv(emit, "empty_table", sql, out_dir)
+        written = write_csv(emit, "empty_table", (sql,), out_dir)
 
     assert written.row_count == 0
     csv_path = out_dir / "empty_table.csv"
@@ -62,7 +62,7 @@ def test_write_csv_returns_row_count(tmp_path: Path) -> None:
 
     with open_emit(emit_dir) as emit:
         sql = 'SELECT record_id FROM "history" ORDER BY record_id'
-        written = write_csv(emit, "history_table", sql, out_dir)
+        written = write_csv(emit, "history_table", (sql,), out_dir)
 
     # 7 = the fixture's five creation seeds for j001 (state, run, capacity units,
     # allocated, queue at 5) plus its two state writes (in_progress 15, completed 25).
@@ -77,7 +77,7 @@ def test_write_csv_filename_is_table_name_dot_csv(tmp_path: Path) -> None:
 
     with open_emit(emit_dir) as emit:
         sql = 'SELECT record_id FROM "records__entity" ORDER BY record_id'
-        write_csv(emit, "my_custom_table", sql, out_dir)
+        write_csv(emit, "my_custom_table", (sql,), out_dir)
 
     assert (out_dir / "my_custom_table.csv").exists()
 
@@ -90,7 +90,7 @@ def test_write_csv_failure_raises_export_runtime_error(tmp_path: Path) -> None:
     with open_emit(emit_dir) as emit:
         sql = 'SELECT record_id FROM "records__entity"'
         with pytest.raises(ExportRuntimeError):
-            write_csv(emit, "t", sql, bad_dir)
+            write_csv(emit, "t", (sql,), bad_dir)
 
 
 def test_write_csv_null_value_renders_empty_field(tmp_path: Path) -> None:
@@ -105,7 +105,7 @@ def test_write_csv_null_value_renders_empty_field(tmp_path: Path) -> None:
             "SELECT record_id, CAST(NULL AS VARCHAR) AS null_col"
             ' FROM "records__entity" ORDER BY record_id'
         )
-        written = write_csv(emit, "null_table", sql, out_dir)
+        written = write_csv(emit, "null_table", (sql,), out_dir)
 
     assert written.row_count == 2
     csv_path = out_dir / "null_table.csv"
@@ -125,7 +125,7 @@ def test_write_csv_query_failure_raises_export_runtime_error(tmp_path: Path) -> 
     with open_emit(emit_dir) as emit:
         sql = 'SELECT nonexistent_column FROM "records__entity"'
         with pytest.raises(ExportRuntimeError):
-            write_csv(emit, "t", sql, out_dir)
+            write_csv(emit, "t", (sql,), out_dir)
 
 
 # ---------------------------------------------------------------------------
@@ -144,7 +144,7 @@ def test_write_csv_date_form(tmp_path: Path) -> None:
     out_dir.mkdir()
 
     with open_emit(emit_dir) as emit:
-        write_csv(emit, "t", "SELECT DATE '2024-01-15' AS d", out_dir)
+        write_csv(emit, "t", ("SELECT DATE '2024-01-15' AS d",), out_dir)
 
     assert _rows(out_dir / "t.csv") == [["d"], ["2024-01-15"]]
 
@@ -156,7 +156,7 @@ def test_write_csv_time_form(tmp_path: Path) -> None:
     out_dir.mkdir()
 
     with open_emit(emit_dir) as emit:
-        write_csv(emit, "t", "SELECT TIME '13:45:30.123456' AS t", out_dir)
+        write_csv(emit, "t", ("SELECT TIME '13:45:30.123456' AS t",), out_dir)
 
     assert _rows(out_dir / "t.csv") == [["t"], ["13:45:30.123456"]]
 
@@ -182,7 +182,7 @@ def test_write_csv_timestamptz_form(tmp_path: Path) -> None:
         write_csv(
             emit,
             "t",
-            "SELECT TIMESTAMPTZ '2024-01-15 13:45:30.123456-05:00' AS tz",
+            ("SELECT TIMESTAMPTZ '2024-01-15 13:45:30.123456-05:00' AS tz",),
             out_dir,
         )
 
@@ -198,7 +198,7 @@ def test_write_csv_interval_form_positive_over_24h(tmp_path: Path) -> None:
 
     with open_emit(emit_dir) as emit:
         sql = "SELECT INTERVAL '90000123456 microseconds' AS iv"
-        write_csv(emit, "t", sql, out_dir)
+        write_csv(emit, "t", (sql,), out_dir)
 
     assert _rows(out_dir / "t.csv") == [["iv"], ["25:00:00.123456"]]
 
@@ -211,7 +211,7 @@ def test_write_csv_interval_form_negative(tmp_path: Path) -> None:
 
     with open_emit(emit_dir) as emit:
         sql = "SELECT -INTERVAL '90000123456 microseconds' AS iv"
-        write_csv(emit, "t", sql, out_dir)
+        write_csv(emit, "t", (sql,), out_dir)
 
     assert _rows(out_dir / "t.csv") == [["iv"], ["-25:00:00.123456"]]
 
@@ -228,7 +228,7 @@ def test_write_csv_new_types_null_renders_empty_field(tmp_path: Path) -> None:
             "SELECT CAST(NULL AS DATE) AS d, CAST(NULL AS TIME) AS t,"
             " CAST(NULL AS TIMESTAMPTZ) AS tz, CAST(NULL AS INTERVAL) AS iv"
         )
-        write_csv(emit, "t", sql, out_dir)
+        write_csv(emit, "t", (sql,), out_dir)
 
     assert _rows(out_dir / "t.csv") == [["d", "t", "tz", "iv"], ["", "", "", ""]]
 
@@ -241,7 +241,7 @@ def test_write_csv_timestamp_form_unchanged(tmp_path: Path) -> None:
 
     with open_emit(emit_dir) as emit:
         sql = "SELECT TIMESTAMP '2024-01-15 13:45:30.123456' AS ts"
-        write_csv(emit, "t", sql, out_dir)
+        write_csv(emit, "t", (sql,), out_dir)
 
     assert _rows(out_dir / "t.csv") == [["ts"], ["2024-01-15 13:45:30.123456"]]
 
@@ -254,7 +254,7 @@ def test_write_csv_double_form_unchanged(tmp_path: Path) -> None:
 
     with open_emit(emit_dir) as emit:
         sql = "SELECT CAST(3.14 AS DOUBLE) AS d"
-        write_csv(emit, "t", sql, out_dir)
+        write_csv(emit, "t", (sql,), out_dir)
 
     assert _rows(out_dir / "t.csv") == [["d"], ["3.14"]]
 
@@ -272,7 +272,7 @@ def test_write_csv_decimal_form(tmp_path: Path) -> None:
 
     with open_emit(emit_dir) as emit:
         sql = "SELECT CAST(1234.5 AS DECIMAL(7,2)) AS amount"
-        write_csv(emit, "t", sql, out_dir)
+        write_csv(emit, "t", (sql,), out_dir)
 
     assert _rows(out_dir / "t.csv") == [["amount"], ["1234.50"]]
 
@@ -286,7 +286,7 @@ def test_write_csv_decimal_scale_zero_renders_bare_integer(tmp_path: Path) -> No
 
     with open_emit(emit_dir) as emit:
         sql = "SELECT CAST(-17 AS DECIMAL(4,0)) AS amount"
-        write_csv(emit, "t", sql, out_dir)
+        write_csv(emit, "t", (sql,), out_dir)
 
     assert _rows(out_dir / "t.csv") == [["amount"], ["-17"]]
 
@@ -300,7 +300,7 @@ def test_write_csv_decimal_large_value_no_exponent(tmp_path: Path) -> None:
 
     with open_emit(emit_dir) as emit:
         sql = "SELECT CAST(123456789012.3400 AS DECIMAL(18,4)) AS amount"
-        write_csv(emit, "t", sql, out_dir)
+        write_csv(emit, "t", (sql,), out_dir)
 
     rows = _rows(out_dir / "t.csv")
     assert rows == [["amount"], ["123456789012.3400"]]
@@ -316,7 +316,7 @@ def test_write_csv_decimal_null_renders_empty_field(tmp_path: Path) -> None:
 
     with open_emit(emit_dir) as emit:
         sql = "SELECT CAST(NULL AS DECIMAL(7,2)) AS amount"
-        write_csv(emit, "t", sql, out_dir)
+        write_csv(emit, "t", (sql,), out_dir)
 
     assert _rows(out_dir / "t.csv") == [["amount"], [""]]
 
@@ -354,8 +354,33 @@ def test_csv_output_paths_matches_write_csv_actual_file(tmp_path: Path) -> None:
 
     with open_emit(emit_dir) as emit:
         sql = 'SELECT record_id FROM "records__entity" ORDER BY record_id'
-        write_csv(emit, "dim_entity", sql, out_dir)
+        write_csv(emit, "dim_entity", (sql,), out_dir)
 
     (expected_path,) = csv_output_paths(out_dir, ["dim_entity"], None)
     assert expected_path.exists()
     assert expected_path == out_dir / "dim_entity.csv"
+
+
+def test_write_csv_concatenates_parts_in_order(tmp_path: Path) -> None:
+    """A multi-part table (a journey's one part per lifecycle) writes one
+    header, then each part's rows after the last's, in part order — not
+    re-sorted — and reports the rows summed; an empty part adds none."""
+    emit_dir = build_test_emit(tmp_path)
+    out_dir = tmp_path / "out"
+    out_dir.mkdir()
+    select = 'SELECT record_id FROM "records__entity" WHERE record_id = '
+
+    with open_emit(emit_dir) as emit:
+        written = write_csv(
+            emit,
+            "t",
+            (f"{select}'e002'", f"{select}'none'", f"{select}'e001'"),
+            out_dir,
+        )
+
+    assert written.row_count == 2
+    assert written.columns == (("record_id", "VARCHAR"),)
+    rows = list(
+        csv.reader((out_dir / "t.csv").read_text(encoding="utf-8").splitlines())
+    )
+    assert rows == [["record_id"], ["e002"], ["e001"]]

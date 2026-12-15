@@ -32,7 +32,7 @@ if TYPE_CHECKING:
     import duckdb as _duckdb
     import pyarrow as _pyarrow
 
-from fabulexa_forge._sql import _sql_literal, quote_identifier
+from fabulexa_forge._sql import quote_identifier, sql_literal
 from fabulexa_forge.compare.canonical import CanonicalFamily, encode_value
 from fabulexa_forge.compare.errors import CompareInputError
 
@@ -107,7 +107,7 @@ def attach_expected(conn: "_duckdb.DuckDBPyConnection", path: "Path") -> None:
         CompareInputError: `path` does not open as a DuckDB database file.
     """
     try:
-        conn.execute(f"ATTACH {_sql_literal(str(path))} AS expected_db (READ_ONLY)")
+        conn.execute(f"ATTACH {sql_literal(str(path))} AS expected_db (READ_ONLY)")
     except Exception as exc:
         raise CompareInputError(f"expected side must be a DuckDB file: {path}") from exc
 
@@ -136,7 +136,7 @@ def resolve_actual(conn: "_duckdb.DuckDBPyConnection", path: "Path") -> ActualSi
             )
         return CsvSide(tables={f.stem: _register_csv_table(conn, f) for f in csv_files})
     try:
-        conn.execute(f"ATTACH {_sql_literal(str(path))} AS actual_db (READ_ONLY)")
+        conn.execute(f"ATTACH {sql_literal(str(path))} AS actual_db (READ_ONLY)")
     except Exception as exc:
         raise CompareInputError(
             f"actual side is neither a DuckDB file nor a CSV directory: {path}"

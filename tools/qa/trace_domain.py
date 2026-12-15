@@ -16,6 +16,14 @@ table, and each output column -> its source column:
     `history` for the history grains (see `grain_source`). Columns with
     `derived:` or `fk:` are skipped -- not direct traces; so is the virtual
     `lead_sim_time`, which exists in no bundle table.
+  - dimensional `journey` grain: the relation is derived per lifecycle L
+    from the tracked `state__<L>` / `run__<L>` properties (the contract's
+    lifecycle columns), so each journey column has its own domain:
+    `lifecycle` -> every listed L whose `state__<L>` the kind's `history`
+    holds; `state` / `run` -> the listed lifecycles' `prop__state__<L>` /
+    `prop__run__<L>` records cells unioned with their `history.value`s;
+    `sim_time` -> those properties' `history.sim_time`s; any other `from:`
+    (`record_id`, `fork_path`) -> the same-named `records__<kind>` column.
   - base/source auto modes: the mechanical map `id` -> `record_id`,
     and `X` -> `prop__X` (base mode keeps the `prop__` prefix in the output
     column name; source mode strips it). The kind list is every
@@ -97,6 +105,8 @@ def grain_source(src: dict) -> tuple[str, str | None]:
       records                        -> records__<kind>
       membership                     -> membership__<kind>__<property>
       history_point/history_interval -> history (filtered to kind[, property])
+
+    A journey grain's columns each have their own domain (`journey_domain`).
     """
     grain = src.get("grain", "records")
     kind = src["kind"]
@@ -105,6 +115,63 @@ def grain_source(src: dict) -> tuple[str, str | None]:
     if grain in ("history_point", "history_interval"):
         return "history", src.get("property")
     return f"records__{kind}", None
+
+
+#: The journey columns derived from a lifecycle's tracked properties, each
+#: mapped to the contract's property-name prefix (`state__<L>`, `run__<L>`).
+_JOURNEY_PROPERTY_PREFIXES = {"state": "state__", "run": "run__"}
+
+
+def _sql_in(values: list[str]) -> str:
+    """A SQL `IN` list of string literals."""
+    return ", ".join(f"'{v}'" for v in values)
+
+
+def journey_domain(
+    kind: str, lifecycles: list[str], source_col: str
+) -> tuple[str, str]:
+    """(source table, domain SQL) of one journey-grain column.
+
+    The journey relation is the versioned intervals of each listed
+    lifecycle's `state__<L>` / `run__<L>` properties: its `lifecycle` labels
+    a property's lifecycle, its `state` / `run` carry the properties' values
+    (records cells, or `history.value` for a past interval), and its
+    `sim_time` is a change point in their `history`. `record_id` and
+    `fork_path` are the record's own columns.
+    """
+    records = f'src."records__{kind}"'
+    in_kind = f"from src.history where kind = '{kind}'"
+    prefix = _JOURNEY_PROPERTY_PREFIXES.get(source_col)
+    if prefix is not None:
+        props = [f"{prefix}{lc}" for lc in lifecycles]
+        parts = [
+            f'select distinct cast("prop__{p}" as varchar) from {records}'
+            for p in props
+        ]
+        parts.append(
+            f"select distinct value {in_kind} and property in ({_sql_in(props)})"
+        )
+        return "history", " union ".join(parts)
+    state_prefix = _JOURNEY_PROPERTY_PREFIXES["state"]
+    states = [f"{state_prefix}{lc}" for lc in lifecycles]
+    if source_col == "lifecycle":
+        return "history", (
+            f"select distinct substr(property, {len(state_prefix) + 1}) {in_kind}"
+            f" and property in ({_sql_in(states)})"
+        )
+    if source_col == "sim_time":
+        props = [
+            f"{prefix}{lc}"
+            for prefix in _JOURNEY_PROPERTY_PREFIXES.values()
+            for lc in lifecycles
+        ]
+        return "history", (
+            f"select distinct cast(sim_time as varchar) {in_kind}"
+            f" and property in ({_sql_in(props)})"
+        )
+    return f"records__{kind}", (
+        f'select distinct cast("{source_col}" as varchar) from {records}'
+    )
 
 
 def dimensional_column_maps(cfg: dict) -> list[tuple[str, dict, dict[str, str]]]:
@@ -423,6 +490,11 @@ def check_column(
     `value` stays verbatim.
     """
     kind = source["kind"]
+    if source.get("grain") == "journey":
+        src_table, domain_sql = journey_domain(kind, source["lifecycles"], source_col)
+        return _fabrication_result(
+            con, output_table, kind, out_col, src_table, source_col, domain_sql
+        )
     src_table, hist_prop = grain_source(source)
     instant = (source.get("instant_anchors") or {}).get(source_col)
 
@@ -479,7 +551,21 @@ def check_column(
                 f" and property = '{prop_name}' and contains(value, ':')"
             )
     domain_sql = " union ".join(domain_parts)
+    return _fabrication_result(
+        con, output_table, kind, out_col, src_table, source_col, domain_sql
+    )
 
+
+def _fabrication_result(
+    con: duckdb.DuckDBPyConnection,
+    output_table: str,
+    kind: str,
+    out_col: str,
+    src_table: str,
+    source_col: str,
+    domain_sql: str,
+) -> dict:
+    """One column's result: its distinct output values outside `domain_sql`."""
     fabricated = con.execute(
         f"""
         select distinct cast("{out_col}" as varchar) as v

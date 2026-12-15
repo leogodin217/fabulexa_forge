@@ -96,6 +96,7 @@ def fold_texts(sidecar: Sidecar, *, ordered: bool) -> dict[str, str]:
             with_row_ordinal=False,
             record_identity=(),
             reconcile=None,
+            selection=None,
         )
         texts[f"state_at__{kind}.sql"] = build_state_at_sql(
             sidecar,

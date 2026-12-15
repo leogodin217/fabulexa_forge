@@ -241,7 +241,7 @@ def build_base_query_specs(
         specs.append(
             QuerySpec(
                 table_name=table_spec.table_name,
-                sql=sql,
+                parts=(sql,),
                 write_mode=write_mode,
                 keys=(
                     resolve_base_table_keys(sidecar, table_spec)

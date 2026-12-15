@@ -88,9 +88,12 @@ def export_dimensional_tables(
             tables=None,
         )
         for spec in specs:
-            columns = [str(row[0]) for row in emit.query(f"DESCRIBE {spec.sql}", ())]
+            described = emit.query(f"DESCRIBE {spec.parts[0]}", ())
+            columns = [str(row[0]) for row in described]
             rows[spec.table_name] = [
-                dict(zip(columns, row, strict=True)) for row in emit.query(spec.sql, ())
+                dict(zip(columns, row, strict=True))
+                for part in spec.parts
+                for row in emit.query(part, ())
             ]
     return DimensionalTables(
         rows=rows,

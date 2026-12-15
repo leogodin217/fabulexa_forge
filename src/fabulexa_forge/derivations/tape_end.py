@@ -21,7 +21,7 @@ if TYPE_CHECKING:
 
     from fabulexa_forge.reader.sidecar import ColumnSpec, Sidecar
 
-from fabulexa_forge._sql import _sql_literal
+from fabulexa_forge._sql import sql_literal
 from fabulexa_forge.derivations.properties import (
     split_any_kind_history_value,
     try_cast_to_declared_type,
@@ -85,17 +85,17 @@ def _asof_values_sql(
     """
     winners = ", ".join(
         "struct_extract(min(CASE WHEN"
-        f' "property" = {_sql_literal(prop)} THEN struct_pack('
+        f' "property" = {sql_literal(prop)} THEN struct_pack('
         't := -"sim_time", n := "value" IS NULL,'
         " v := CAST(\"value\" AS VARCHAR)) END), 'v')"
         f' AS "_v{index}"'
         for index, prop in enumerate(tracked_properties)
     )
-    prop_list = ", ".join(_sql_literal(prop) for prop in tracked_properties)
+    prop_list = ", ".join(sql_literal(prop) for prop in tracked_properties)
     return (
         f'SELECT "record_id", {winners} FROM "history"'
-        f' WHERE "fork_path" = {_sql_literal(fork_path)}'
-        f' AND "kind" = {_sql_literal(kind)}'
+        f' WHERE "fork_path" = {sql_literal(fork_path)}'
+        f' AND "kind" = {sql_literal(kind)}'
         f' AND "property" IN ({prop_list})'
         f' AND "sim_time" <= {slice_at}'
         ' GROUP BY "record_id"'

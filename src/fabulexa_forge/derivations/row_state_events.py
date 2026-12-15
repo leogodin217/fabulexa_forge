@@ -14,7 +14,9 @@ relation (a records grain and the per-row reference path key on it). Beside
 it, the copy rank
 that orders a repeated record_id's rows (build_copy_rank_sql), the fold joined
 to it (build_copy_ranked_row_state_events_sql) and the one-row repeat check
-that decides when a head needs it (build_record_id_repeat_sql).
+that decides when a head needs it (build_record_id_repeat_sql). Under a
+`state` selection the fold classifies each event against the record's
+selection (doc § 6): enter 'c', exit 'd', events outside dropped.
 
 Layer-direction invariant: imports only the reader, fabulexa_forge.errors,
 sibling derivations residents, and stdlib. Never imports exporters.*, nor
@@ -32,7 +34,7 @@ if TYPE_CHECKING:
     from fabulexa_forge.config.models import PredicateValue
     from fabulexa_forge.reader.sidecar import ColumnSpec, Sidecar
 
-from fabulexa_forge._sql import _sql_literal
+from fabulexa_forge._sql import sql_literal
 from fabulexa_forge.derivations.properties import (
     TIE_PROBE_RANK_COLUMN,
     _validate_selected_properties,
@@ -45,8 +47,17 @@ from fabulexa_forge.derivations.properties import (
     selected_property_columns,
     tie_probe_rank_sql,
 )
+from fabulexa_forge.derivations.state_selection import (
+    selected_state_properties,
+    state_selected_condition_sql,
+)
 from fabulexa_forge.errors import ExportError
-from fabulexa_forge.reader.records_columns import PROP_PREFIX
+from fabulexa_forge.reader.records_columns import (
+    PROP_PREFIX,
+    STATE_SQL_TYPE,
+    lifecycle_state_column,
+    lifecycle_state_property,
+)
 from fabulexa_forge.reader.relations import predicate_conditions
 
 TIE_ORDINAL_COLUMN: Final[str] = "tie_ordinal"
@@ -54,7 +65,8 @@ TIE_ORDINAL_COLUMN: Final[str] = "tie_ordinal"
 1..k, 1 on every row of an emit without same-instant ties."""
 
 #: 'op' is a SQL CASE recode of event_class (0→'c', 1→'u', 2→'d', and 3→'r'
-#: under a closing reconciliation).
+#: under a closing reconciliation); under a `state` selection, the event's
+#: classification (an enter 'c' or an exit 'd' keeps its source event_class).
 #: 'presentation_id' and prop__<p> columns follow when applicable.
 ROW_STATE_EVENT_COLUMNS: tuple[str, ...] = (
     "record_id",
@@ -275,7 +287,7 @@ def _build_rows_cte(
         SQL for the _rows CTE body: carried_columns, then ROW_ORDINAL_COLUMN.
     """
     records_table = f"records__{kind}"
-    fp_lit = _sql_literal(fork_path)
+    fp_lit = sql_literal(fork_path)
     carried = ", ".join(f'"{col}"' for col in carried_columns)
     repeated = (
         f'SELECT "record_id" FROM "{records_table}"'
@@ -570,6 +582,142 @@ def _reconcile_rows_sql(
     )
 
 
+def _with_extra(names: list[str], extra: list[str]) -> list[str]:
+    """`names`, then each of `extra` not already among them, in order.
+
+    Args:
+        names: The leading names.
+        extra: Names to append when absent.
+
+    Returns:
+        A new list.
+    """
+    return [*names, *(name for name in extra if name not in names)]
+
+
+#: The classified fold's op column under a `state` selection.
+_SELECTED_OP_COLUMN: Final[str] = "_op"
+
+
+def _selection_states_sql(
+    selection: "Mapping[str, PredicateValue]",
+    carried_columns: "Mapping[str, str]",
+    *,
+    reconcile: bool,
+    has_scope: bool,
+) -> str:
+    """Each "_carry" event row with its selected lifecycles' states and scope flag.
+
+    A lifecycle's state is the carry's value at the event (its sub-event's
+    tie-order row), or, on an 'r' event, the records cell (the 'r'
+    after-image's state). "_in_scope" is TRUE on a 'u' sub-event j at an
+    instant where the change scope's tracked properties have k_scope >= j
+    rows ("_scope", build_tie_counts_sql over the change scope): the 'u' the
+    unselected fold would emit there.
+
+    Args:
+        selection: Lifecycle -> checked `state` value.
+        carried_columns: Lifecycle -> its "_carry" column ("_v<i>").
+        reconcile: Whether the fold closes with an 'r' (the cells are read).
+        has_scope: Whether the enclosing WITH holds "_scope" (the change
+            scope tracks some property).
+
+    Returns:
+        A SELECT of "_carry".*, one "state__<L>" per entry, "_in_scope".
+    """
+    columns: list[str] = []
+    for lifecycle in selection:
+        state = f'"_carry"."{carried_columns[lifecycle]}"'
+        if reconcile:
+            cell = (
+                f'CAST("_cell"."{lifecycle_state_column(lifecycle)}"'
+                f" AS {STATE_SQL_TYPE})"
+            )
+            state = (
+                f'CASE WHEN "_carry"."event_class" = {EVENT_CLASS_RECONCILE}'
+                f" THEN {cell} ELSE {state} END"
+            )
+        columns.append(f'{state} AS "{lifecycle_state_property(lifecycle)}"')
+    joins = ""
+    if reconcile:
+        joins += (
+            ' LEFT JOIN "_rows" AS "_cell"'
+            ' ON "_cell"."record_id" = "_carry"."record_id"'
+            f' AND "_cell"."{ROW_ORDINAL_COLUMN}" = "_carry"."{ROW_ORDINAL_COLUMN}"'
+        )
+    if has_scope:
+        joins += (
+            ' LEFT JOIN "_scope" AS "_s" ON "_s"."record_id" = "_carry"."record_id"'
+            ' AND "_s"."sim_time" = "_carry"."event_sim_time"'
+        )
+        in_scope = (
+            f'("_carry"."event_class" = {EVENT_CLASS_UPDATE}'
+            f' AND "_carry"."{TIE_ORDINAL_COLUMN}" <= "_s"."tie_count") IS TRUE'
+        )
+    else:
+        in_scope = "FALSE"
+    columns.append(f'{in_scope} AS "_in_scope"')
+    return f'SELECT "_carry".*, {", ".join(columns)} FROM "_carry"{joins}'
+
+
+def _build_selected_fold_cte(
+    selection: "Mapping[str, PredicateValue]",
+    carried_columns: "Mapping[str, str]",
+    *,
+    reconcile: bool,
+    has_scope: bool,
+) -> str:
+    """Build the classified _fold CTE over "_carry" (doc § 6's table).
+
+    Each event is selected-after when its states satisfy the selection (a
+    'd' never is: the row is gone); selected-before is the previous event's
+    selected-after on the same records row, in (event_sim_time, event_class,
+    tie_ordinal) order (FALSE before creation). The op: selected after and
+    not before, 'c' (an enter, the creation's own 'c' included); before and
+    not after, 'd' (an exit, or a deactivation while selected); both, 'r' on
+    an 'r' and 'u' on an in-scope 'u'; otherwise no row. Sub-event order is
+    the fold's, so a tie leaving and re-entering renders 'd' then 'c' and an
+    enter at a deactivation instant renders 'c' then the 'd'.
+
+    Args:
+        selection: Lifecycle -> checked `state` value.
+        carried_columns: Lifecycle -> its "_carry" column.
+        reconcile: As _selection_states_sql.
+        has_scope: As _selection_states_sql.
+
+    Returns:
+        SQL for the _fold CTE body: "_carry"'s columns, the states, the
+        flags and _SELECTED_OP_COLUMN, on the classified rows only.
+    """
+    states = _selection_states_sql(
+        selection, carried_columns, reconcile=reconcile, has_scope=has_scope
+    )
+    condition = state_selected_condition_sql(selection, '"_st"')
+    selected = (
+        f'CASE WHEN "_st"."event_class" = {EVENT_CLASS_DELETE} THEN FALSE'
+        f" ELSE {condition} END"
+    )
+    flagged = f'SELECT "_st".*, {selected} AS "_selected" FROM ({states}) AS "_st"'
+    previous = (
+        'COALESCE(lag("_selected") OVER (PARTITION BY "record_id",'
+        f' "{ROW_ORDINAL_COLUMN}" ORDER BY "event_sim_time", "event_class",'
+        f' "{TIE_ORDINAL_COLUMN}"), FALSE)'
+    )
+    op = (
+        "CASE"
+        """ WHEN "_selected" AND NOT "_was_selected" THEN 'c'"""
+        """ WHEN "_was_selected" AND NOT "_selected" THEN 'd'"""
+        f""" WHEN "_selected" AND "event_class" = {EVENT_CLASS_RECONCILE} THEN 'r'"""
+        """ WHEN "_selected" AND "_in_scope" THEN 'u'"""
+        " END"
+    )
+    return (
+        f'SELECT * FROM (SELECT *, {op} AS "{_SELECTED_OP_COLUMN}"'
+        f' FROM (SELECT *, {previous} AS "_was_selected" FROM ({flagged})))'
+        f' WHERE "{_SELECTED_OP_COLUMN}" IS NOT NULL'
+    )
+
+
 def build_row_state_events_sql(
     sidecar: "Sidecar",
     fork_path: str,
@@ -581,6 +729,7 @@ def build_row_state_events_sql(
     with_row_ordinal: bool,
     record_identity: tuple[str, ...],
     reconcile: TapeEndReconciliation | None,
+    selection: "Mapping[str, PredicateValue] | None",
 ) -> str:
     """Build the canonical row-state-events SELECT for one kind.
 
@@ -671,6 +820,27 @@ def build_row_state_events_sql(
     'r' after-images differ never tie. `None` composes none and is
     byte-identical to the fold before this parameter.
 
+    With `selection` None the fold and its SQL text are exactly today's
+    (tests/derivations/test_fold_sql_golden.py). With a selection, each
+    records row's events are classified against its selection (doc § 6's
+    table; the spans build_state_selection_intervals_sql reports, read per
+    sub-event): an event inside a span keeps its op; a span opening after
+    creation adds a 'c' at its start carrying the after-image there; a
+    span closing before deactivation adds a 'd' at its end; a deactivation
+    inside a span keeps its 'd'; events outside every span are dropped.
+    Enter and exit fire whatever `change_scope` says; a 'u' inside a span
+    follows the change scope as today. The selected lifecycles'
+    `state__<L>` series are read whatever `properties` and `change_scope`
+    say and projected only when in `properties`; they join the change
+    scope's instants for the sub-event count, and a 'u' sub-event beyond
+    the change scope's own count is not emitted. Within one instant the
+    sub-event order holds, and inside one sub-event an enter precedes a
+    deactivation's 'd' (Claim 29). A closing 'r' is classified against its
+    after-image: selected before and after 'r', entering 'c', leaving 'd',
+    neither nothing (Claim 21). An enter or exit keeps its source
+    event_class (the fold's order key); `op` carries the classification,
+    and every after-image column is NULL on a 'd'.
+
     See § After-image reconstruction, § Op classification, § Event generation per
     record, § Ordering and `seq`.
 
@@ -705,6 +875,8 @@ def build_row_state_events_sql(
         reconcile: The closing reconciliation, or None (the source event log:
             an audit log records writes, not out-of-band state). Required:
             every caller states it.
+        selection: Lifecycle -> checked `state` value, or None for no
+            selection. Required keyword: every caller states it.
 
     Returns:
         A complete SELECT producing fold_row_column_names' columns
@@ -724,6 +896,8 @@ def build_row_state_events_sql(
             StreamPropertyResolvable catches it first. record_identity names a
             column outside RECORD_IDENTITY_COLUMNS, or one records__<kind> does
             not declare. Under `reconcile`, as build_tape_end_disagreement_sql.
+        ColumnNotFoundError: Under `selection`, a `prop__state__<L>` column
+            is absent.
     """
     table_name = f"records__{kind}"
     cols = sidecar.columns(table_name)  # raises TableNotFoundError if absent
@@ -733,6 +907,11 @@ def build_row_state_events_sql(
     change_tracked_props, _ = partition_properties(sidecar, kind, change_scope)
     after_image_tracked_props, _ = partition_properties(sidecar, kind, properties)
     has_pid = has_presentation_id(sidecar, kind)
+    state_props = (
+        [] if selection is None else selected_state_properties(sidecar, kind, selection)
+    )
+    instant_props = _with_extra(change_tracked_props, state_props)
+    carry_props = _with_extra(after_image_tracked_props, state_props)
 
     # The window pass carries each after-image history-tracked property (properties
     # ∩ the full tracked set — independent of change_scope's tracked subset, which
@@ -769,19 +948,29 @@ def build_row_state_events_sql(
             if col.references_kind_column is not None:
                 rec_columns.append(col.references_kind_column)
 
+    # An 'r' is classified against its records cells' states
+    state_cells = (
+        [lifecycle_state_column(lifecycle) for lifecycle in selection]
+        if selection is not None and reconcile is not None
+        else []
+    )
     rows_cte_sql = _build_rows_cte(
         fork_path,
         kind,
         [col.name for col in cols],
-        ["record_id", "created_sim_time", "deactivated_at", *rec_columns],
+        [
+            "record_id",
+            "created_sim_time",
+            "deactivated_at",
+            *_with_extra(rec_columns, state_cells),
+        ],
     )
     instants_cte_sql = (
-        f' "_instants" AS'
-        f" ({build_tie_counts_sql(fork_path, kind, change_tracked_props)}),"
-        if change_tracked_props
+        f' "_instants" AS ({build_tie_counts_sql(fork_path, kind, instant_props)}),'
+        if instant_props
         else ""
     )
-    events_cte_sql = _build_events_cte(bool(change_tracked_props), reconcile)
+    events_cte_sql = _build_events_cte(bool(instant_props), reconcile)
     recon_cte_sql = (
         ""
         if reconcile is None
@@ -790,26 +979,51 @@ def build_row_state_events_sql(
             f" ({_reconcile_rows_sql(sidecar, fork_path, kind, reconcile)}),"
         )
     )
-    fold_cte_sql = _build_fold_cte(fork_path, kind, after_image_tracked_props)
+    carry_cte_sql = _build_fold_cte(fork_path, kind, carry_props)
+    if selection is None:
+        fold_ctes_sql = f' "_fold" AS ({carry_cte_sql})'
+        op_sql = (
+            'CASE "_fold"."event_class"'
+            f" WHEN {EVENT_CLASS_CREATE} THEN 'c'"
+            f" WHEN {EVENT_CLASS_UPDATE} THEN 'u'"
+            f" WHEN {EVENT_CLASS_DELETE} THEN 'd'"
+            f"{_RECONCILE_OP_ARM if reconcile is not None else ''}"
+            " END"
+        )
+        is_delete_sql = f'"_fold"."event_class" = {EVENT_CLASS_DELETE}'
+    else:
+        scope_cte_sql = (
+            f' "_scope" AS'
+            f" ({build_tie_counts_sql(fork_path, kind, change_tracked_props)}),"
+            if change_tracked_props
+            else ""
+        )
+        selected_fold_sql = _build_selected_fold_cte(
+            selection,
+            {
+                lifecycle: f"_v{carry_props.index(prop)}"
+                for lifecycle, prop in zip(selection, state_props, strict=True)
+            },
+            reconcile=reconcile is not None,
+            has_scope=bool(change_tracked_props),
+        )
+        fold_ctes_sql = (
+            f'{scope_cte_sql} "_carry" AS ({carry_cte_sql}),'
+            f' "_fold" AS ({selected_fold_sql})'
+        )
+        op_sql = f'"_fold"."{_SELECTED_OP_COLUMN}"'
+        is_delete_sql = f"{op_sql} = 'd'"
 
     # Fixed prefix: record_id, event_sim_time, event_class, op, tie_ordinal
     select_parts: list[str] = [
         '"_fold"."record_id"',
         '"_fold"."event_sim_time"',
         '"_fold"."event_class"',
-        (
-            'CASE "_fold"."event_class"'
-            f" WHEN {EVENT_CLASS_CREATE} THEN 'c'"
-            f" WHEN {EVENT_CLASS_UPDATE} THEN 'u'"
-            f" WHEN {EVENT_CLASS_DELETE} THEN 'd'"
-            f"{_RECONCILE_OP_ARM if reconcile is not None else ''}"
-            ' END AS "op"'
-        ),
+        f'{op_sql} AS "op"',
         f'"_fold"."{TIE_ORDINAL_COLUMN}"',
     ]
     select_parts.extend(
-        f'CASE WHEN "_fold"."event_class" = {EVENT_CLASS_DELETE}'
-        f' THEN NULL ELSE {expr} END AS "{name}"'
+        f'CASE WHEN {is_delete_sql} THEN NULL ELSE {expr} END AS "{name}"'
         for expr, name in after_image_exprs
     )
     if with_row_ordinal:
@@ -831,7 +1045,7 @@ def build_row_state_events_sql(
     statement = (
         f'WITH "_rows" AS ({rows_cte_sql}),{instants_cte_sql}{recon_cte_sql}'
         f' "_events" AS ({events_cte_sql}),'
-        f' "_fold" AS ({fold_cte_sql})'
+        f"{fold_ctes_sql}"
         f" SELECT {select_sql}"
         f' FROM "_fold"'
         f"{join_clause}"
@@ -866,7 +1080,7 @@ def build_record_id_repeat_sql(fork_path: str, kind: str) -> str:
     """
     return (
         f'SELECT count(*) - count(DISTINCT "record_id") FROM "records__{kind}"'
-        f' WHERE "fork_path" = {_sql_literal(fork_path)}'
+        f' WHERE "fork_path" = {sql_literal(fork_path)}'
     )
 
 
@@ -987,6 +1201,7 @@ def build_copy_ranked_row_state_events_sql(
     record_identity: tuple[str, ...],
     *,
     reconcile: TapeEndReconciliation | None,
+    selection: "Mapping[str, PredicateValue] | None",
 ) -> str:
     """The row-state-events fold with each row's row_ordinal and copy rank.
 
@@ -1017,6 +1232,8 @@ def build_copy_ranked_row_state_events_sql(
         record_identity: Identity columns the fold carries and the rank reads
             (build_row_state_events_sql, build_copy_rank_sql).
         reconcile: Passed through to the fold (build_row_state_events_sql).
+        selection: Passed through to the fold; the copy rank is the records
+            row's and does not read it.
 
     Returns:
         A SELECT of fold_row_column_names(sidecar, kind, properties,
@@ -1037,6 +1254,7 @@ def build_copy_ranked_row_state_events_sql(
         with_row_ordinal=True,
         record_identity=record_identity,
         reconcile=reconcile,
+        selection=selection,
     )
     copy_rank = build_copy_rank_sql(
         sidecar, fork_path, kind, properties, record_identity

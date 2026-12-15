@@ -50,6 +50,58 @@ _REF_SIBLING_PREFIXES: Final[tuple[str, ...]] = (REF_INDEX_PREFIX, REF_KIND_PREF
 #: Prefix marking a records-table scalar-property (payload) column.
 PROP_PREFIX: Final[str] = "prop__"
 
+#: Prefix of a lifecycle's state property: lifecycle `L`'s state is the
+#: property `state__<L>`, its records column `prop__state__<L>`.
+_LIFECYCLE_STATE_PREFIX: Final[str] = "state__"
+
+#: Prefix of a lifecycle's run property: lifecycle `L`'s run is the property
+#: `run__<L>`.
+_LIFECYCLE_RUN_PREFIX: Final[str] = "run__"
+
+#: The type a lifecycle state is compared as (doc § 3): a `state` value's
+#: elements are checked against it and its condition renders over the state
+#: cast to it.
+STATE_SQL_TYPE: Final[str] = "VARCHAR"
+
+
+def lifecycle_state_property(lifecycle: str) -> str:
+    """The property naming lifecycle `L`'s state: `state__<L>` (its `history`
+    property and `enum_domains` key).
+
+    Args:
+        lifecycle: The lifecycle name.
+
+    Returns:
+        `state__<L>`.
+    """
+    return _LIFECYCLE_STATE_PREFIX + lifecycle
+
+
+def lifecycle_run_property(lifecycle: str) -> str:
+    """The property naming lifecycle `L`'s run: `run__<L>` (its `history`
+    property; its records column is `prop__run__<L>`).
+
+    Args:
+        lifecycle: The lifecycle name.
+
+    Returns:
+        `run__<L>`.
+    """
+    return _LIFECYCLE_RUN_PREFIX + lifecycle
+
+
+def lifecycle_state_column(lifecycle: str) -> str:
+    """The records column holding lifecycle `L`'s state: `prop__state__<L>`.
+
+    Args:
+        lifecycle: The lifecycle name.
+
+    Returns:
+        `prop__state__<L>`.
+    """
+    return PROP_PREFIX + lifecycle_state_property(lifecycle)
+
+
 #: Bare identity column names (`ref_index__<name>` and `ref_kind__<name>` are
 #: matched by prefix, not enumerated here).
 _IDENTITY_NAMES: Final[frozenset[str]] = frozenset(

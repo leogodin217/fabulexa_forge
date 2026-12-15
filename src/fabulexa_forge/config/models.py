@@ -20,6 +20,7 @@ from pydantic import (
     Discriminator,
     Field,
     Tag,
+    ValidationInfo,
     field_validator,
     model_validator,
 )
@@ -372,6 +373,13 @@ and a nested not_in are refused at the entry's path.
 The well-formedness rule rides the type, not the models: every field declared
 `PredicateValue` carries it — including as the value type of a
 `dict[str, PredicateValue]`, where it applies per entry."""
+
+StateSelection: TypeAlias = dict[str, PredicateValue]
+"""Lifecycle name -> the states admitted (doc § 3). Entries AND-join. Checked
+against the subject kind's lifecycles and each lifecycle's states at plan time
+(check_state_selection); a mapping value is a PredicateValue, so a bare null,
+an empty list, a repeated element and a nested not_in are refused at parse at
+the entry's path, as on every predicate."""
 
 
 class PathHop(StrictBaseModel):
@@ -921,19 +929,70 @@ class ColumnDecl(StrictBaseModel):
         return self
 
 
+#: The journey grain's `where` keys: its own row's selectable columns (doc § 8).
+JOURNEY_WHERE_KEYS: frozenset[str] = frozenset({"lifecycle", "state", "run"})
+
+
 class SourceDecl(StrictBaseModel):
     """The grain source binding for one dimensional output table."""
 
-    grain: Literal["records", "history_point", "history_interval", "membership"]
+    grain: Literal[
+        "records", "history_point", "history_interval", "membership", "journey"
+    ]
     """The base-layer grain that drives this table's row set."""
     kind: str
     """The base-layer kind whose table is the primary source."""
     property: str | None = None
-    """The property name scoping the history or membership grain."""
+    """The property name scoping the history or membership grain; refused on
+    records and journey."""
+    lifecycles: list[str] | None = None
+    """Journey grain only, required there: the non-empty, duplicate-free list of
+    lifecycles the journey spans (doc § 8). Refused at parse on any other grain;
+    `grain: journey` refuses `property` and a missing or empty `lifecycles`. The
+    journey grain's `where` keys are `lifecycle`, `state` and `run` (any other
+    key refused at parse, as on the history grains)."""
     where: dict[str, PredicateValue] | None = None
     """Row predicate over the grain's own row (doc § 2): records columns on
     records; `value` (the only key) on history_point and history_interval;
-    element and member columns on membership."""
+    element and member columns on membership; `lifecycle`, `state` and `run`
+    on journey."""
+    state: StateSelection | None = None
+    """Records grain only: the lifecycle selector, read at the horizon (doc § 5).
+    On any other grain a set `state` is refused at parse, naming the grain's
+    own predicate surface (`where` over `elem__` fields on membership;
+    `where: {value: …}` on a history grain; `where: {state: …}` on journey)."""
+
+    @field_validator("state")
+    @classmethod
+    def state_on_records_grain(
+        cls, value: StateSelection | None, info: ValidationInfo
+    ) -> StateSelection | None:
+        """`state` at its own path: refused on every grain but `records`,
+        naming that grain's own predicate surface; when present, non-empty
+        with non-empty keys.
+
+        Args:
+            value: The parsed `state`, or None when absent.
+            info: The validation context; `grain` precedes `state`.
+
+        Returns:
+            The value unchanged.
+
+        Raises:
+            ValueError: `state` is set on a non-records grain, or is
+                present-but-empty, or has an empty key.
+        """
+        grain = info.data.get("grain")
+        if value is not None and grain is not None and grain != "records":
+            if grain == "membership":
+                raise ValueError(_STATE_ON_MEMBERSHIP)
+            where_key = "state" if grain == "journey" else "value"
+            raise ValueError(
+                f"`state` selects records; on grain '{grain}' select with"
+                f" `where: {{{where_key}: …}}`"
+            )
+        _require_where_map_valid(value, "SourceDecl.state")
+        return value
 
     @model_validator(mode="before")
     @classmethod
@@ -955,15 +1014,27 @@ class SourceDecl(StrictBaseModel):
     @model_validator(mode="after")
     def source_fields_match_grain(self) -> Self:
         """`property` required on history/membership grains and forbidden on
-        records; on a history grain `where` has exactly the key `value`.
+        records and journey; `lifecycles` required (non-empty, no name twice)
+        on journey and forbidden elsewhere; on a history grain `where` has
+        exactly the key `value`, on journey only the keys `lifecycle`, `state`
+        and `run`.
 
         Raises:
-            ValueError: a history grain's `where` names a key other than
-                `value`, or `property` is missing / present against the grain.
+            ValueError: `property` or `lifecycles` is missing / present
+                against the grain, `lifecycles` is empty or repeats a name, or
+                a history or journey grain's `where` names a key its row lacks.
         """
-        if self.grain == "records":
+        if self.grain == "journey":
+            self._check_journey_fields()
+        elif self.lifecycles is not None:
+            raise ValueError(
+                f"source with grain='{self.grain}' does not take 'lifecycles'"
+            )
+        if self.grain in ("records", "journey"):
             if self.property is not None:
-                raise ValueError("source with grain='records' does not take 'property'")
+                raise ValueError(
+                    f"source with grain='{self.grain}' does not take 'property'"
+                )
         elif self.property is None:
             raise ValueError(f"source with grain='{self.grain}' requires 'property'")
         if (
@@ -976,6 +1047,30 @@ class SourceDecl(StrictBaseModel):
                 f" 'value'; got {sorted(self.where)}"
             )
         return self
+
+    def _check_journey_fields(self) -> None:
+        """The journey grain's own parse rules (doc § 8).
+
+        Raises:
+            ValueError: `lifecycles` is missing, empty or repeats a name, or
+                `where` names a key other than `lifecycle`, `state`, `run`.
+        """
+        if not self.lifecycles:
+            raise ValueError(
+                "source with grain='journey' requires a non-empty 'lifecycles'"
+            )
+        repeated = sorted(
+            {name for name in self.lifecycles if self.lifecycles.count(name) > 1}
+        )
+        if repeated:
+            raise ValueError(
+                f"source with grain='journey': 'lifecycles' repeats {repeated}"
+            )
+        if self.where is not None and not set(self.where) <= JOURNEY_WHERE_KEYS:
+            raise ValueError(
+                "'where' on grain='journey' takes only the keys"
+                f" {sorted(JOURNEY_WHERE_KEYS)}; got {sorted(self.where)}"
+            )
 
     def history_value(self) -> PredicateValue | None:
         """The `where: {value: …}` predicate of a history grain, or None when
@@ -1315,6 +1410,34 @@ def _require_where_map_valid(
             raise ValueError(f"{field_name} keys must be non-empty")
 
 
+_STATE_ON_MEMBERSHIP = (
+    "`state` selects records; on a membership unit select with `where` over"
+    " element fields"
+)
+"""The refusal of a `state` on a membership unit (doc § Validation Rules)."""
+
+
+def _require_records_state(
+    value: "StateSelection | None", info: ValidationInfo, field_name: str
+) -> None:
+    """A source unit's `state`: refused on the `membership` form; when
+    present, non-empty with non-empty keys.
+
+    Args:
+        value: The parsed `state`, or None when absent.
+        info: The validation context; the unit's `membership` precedes
+            `state`.
+        field_name: The field's dotted name, for the error message.
+
+    Raises:
+        ValueError: `state` is set on a `membership` unit, or is
+            present-but-empty, or has an empty key.
+    """
+    if value is not None and info.data.get("membership") is not None:
+        raise ValueError(_STATE_ON_MEMBERSHIP)
+    _require_where_map_valid(value, field_name)
+
+
 def _require_dict_entries_nonempty(
     value: dict[str, str] | None, field_name: str
 ) -> None:
@@ -1426,6 +1549,12 @@ class SourceTableDecl(StrictBaseModel):
     `membership`): a `constant` `prop__<p>`, `origin`, `origin_number`, or a
     `ref_kind__<p>` beside a `constant` sibling (gated at plan time). Absent
     = every row of the selected population."""
+    state: StateSelection | None = None
+    """The lifecycle selector of a state table (`kind` form only): the table
+    holds the records selected at its horizon (doc § 5). On the `membership`
+    form a set `state` is refused at parse: "`state` selects records; on a
+    membership unit select with `where` over element fields" (doc § Validation
+    Rules)."""
     render: "dict[str, RenderElection] | None" = None
     """Per-column rendering election, keyed by source identity (e.g.
     `created_sim_time`, `prop__error_rate`). A bare temporal literal elects a
@@ -1443,6 +1572,28 @@ class SourceTableDecl(StrictBaseModel):
     """Author-supplied rendered description for this output table. Replaces
     the forwarded source-table description in the companion README and
     manifest. Absent -> forwarding as before."""
+
+    @field_validator("state")
+    @classmethod
+    def state_on_kind_form(
+        cls, value: StateSelection | None, info: ValidationInfo
+    ) -> StateSelection | None:
+        """`state` at its own path: refused on the `membership` form; when
+        present, non-empty with non-empty keys.
+
+        Args:
+            value: The parsed `state`, or None when absent.
+            info: The validation context; `membership` precedes `state`.
+
+        Returns:
+            The value unchanged.
+
+        Raises:
+            ValueError: `state` is set on a `membership` table, or is
+                present-but-empty, or has an empty key.
+        """
+        _require_records_state(value, info, "SourceTableDecl.state")
+        return value
 
     @model_validator(mode="after")
     def table_shape(self) -> Self:
@@ -1508,6 +1659,11 @@ class SourceEventSourceDecl(StrictBaseModel):
     beside a `constant` sibling (gated at plan time); entries AND-joined.
     Selects whose events feed this source, orthogonal to `only` /
     `ignore`."""
+    state: StateSelection | None = None
+    """The lifecycle selector of a records events source (`kind` form only):
+    the source logs a record's events while it is selected, `create` on
+    entering and `destroy` on leaving (doc § 6). On the `membership` form a
+    set `state` is refused at parse, as on SourceTableDecl."""
     description: str | None = None
     """Author-supplied gloss for this source's item-type label in the
     companion README's `item_type` value list. Replaces the gloss the emit's
@@ -1540,6 +1696,28 @@ class SourceEventSourceDecl(StrictBaseModel):
         _require_where_map_valid(self.where, "SourceEventSourceDecl.where")
         _require_nonblank_str(self.description, "SourceEventSourceDecl.description")
         return self
+
+    @field_validator("state")
+    @classmethod
+    def state_on_kind_form(
+        cls, value: StateSelection | None, info: ValidationInfo
+    ) -> StateSelection | None:
+        """`state` at its own path: refused on the `membership` form; when
+        present, non-empty with non-empty keys.
+
+        Args:
+            value: The parsed `state`, or None when absent.
+            info: The validation context; `membership` precedes `state`.
+
+        Returns:
+            The value unchanged.
+
+        Raises:
+            ValueError: `state` is set on a `membership` events source, or is
+                present-but-empty, or has an empty key.
+        """
+        _require_records_state(value, info, "SourceEventSourceDecl.state")
+        return value
 
 
 class SourceEventsDecl(StrictBaseModel):
@@ -2506,6 +2684,11 @@ class KindStream(StrictBaseModel):
     `origin_number`, or `ref_kind__<p>`; any other key (bare property name,
     `record_id`, ...) is refused. Literals typed by the sidecar; entries
     AND-joined. Recipe: streaming/stream-where. Absent = every row."""
+    state: StateSelection | None = None
+    """The lifecycle selector: the stream carries a record's events while it is
+    selected, a 'c' when it enters and a 'd' when it leaves (doc § 6).
+    MembershipStream takes no `state` (an unknown field there, refused).
+    Non-empty with non-empty keys when present. Absent = every record."""
     only: list[str] | None = None
     """Change-scope subset by bare property name; mutually exclusive with
     `ignore`. Governs u-event membership only — projection is `properties`.
@@ -2530,10 +2713,11 @@ class KindStream(StrictBaseModel):
         and duplicate-free; identity non-empty and duplicate-free when present (whether
         it contains the elected surface, and whether the kind can source
         each member, are business rules); render present-but-empty or
-        empty-keyed rejected; where present-but-empty or empty-keyed
-        rejected; only/ignore mutually exclusive, each distinct and
-        non-empty when present; rename present-but-empty, empty-keyed/valued,
-        or colliding-target rejected; kind_label non-empty when present.
+        empty-keyed rejected; where and state present-but-empty or
+        empty-keyed rejected; only/ignore mutually exclusive, each distinct
+        and non-empty when present; rename present-but-empty,
+        empty-keyed/valued, or colliding-target rejected; kind_label
+        non-empty when present.
 
         Raises:
             ValueError: Any of the above.
@@ -2545,6 +2729,7 @@ class KindStream(StrictBaseModel):
         _require_distinct_nonempty(self.identity, f"stream {self.name!r}: identity")
         _require_render_map_valid(self.render, f"stream {self.name!r}: render")
         _require_where_map_valid(self.where, f"stream {self.name!r}: where")
+        _require_where_map_valid(self.state, f"stream {self.name!r}: state")
         _require_distinct_nonempty(self.only, f"stream {self.name!r}: only")
         _require_distinct_nonempty(self.ignore, f"stream {self.name!r}: ignore")
         if self.only is not None and self.ignore is not None:

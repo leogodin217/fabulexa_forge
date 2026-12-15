@@ -6,7 +6,7 @@ fixture whose every FK value must be a key of its destination (the FK-validity
 gate, `test_spanning_fk_closure.py`; carried into the QA-gate run). Its `keys`
 block elects `record_index` for `customer` and `courier` (`order` keeps
 `record_id`). Dims: `dim_customer` (every customer), `dim_gold_customer`
-(`prop__state__loyalty: gold` — k01 only), `dim_staff_courier`
+(`state: {loyalty: gold}` — k01 only), `dim_staff_courier`
 (`origin: listed` — r01), `dim_agency_courier` (`origin: "arrives:agency"` —
 r02) and `dim_order`. Facts: `fact_order` with a `via: reference` FK into each
 customer and courier dim (`path: [prop__customer]` into the customer dims —
@@ -44,7 +44,7 @@ dimensional:
       source:
         grain: records
         kind: customer
-        where: {prop__state__loyalty: gold}
+        state: {loyalty: gold}
       key: [customer_key]
       columns:
         - {name: customer_key, from: record_index}

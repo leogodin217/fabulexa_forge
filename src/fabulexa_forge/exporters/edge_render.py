@@ -34,7 +34,7 @@ if TYPE_CHECKING:
     from fabulexa_forge.reader.emit import Emit
     from fabulexa_forge.reader.sidecar import Sidecar
 
-from fabulexa_forge._sql import _sql_literal, is_varchar_type
+from fabulexa_forge._sql import is_varchar_type, sql_literal
 from fabulexa_forge.derivations.translated_order import build_translation_relations
 from fabulexa_forge.errors import ExportError
 from fabulexa_forge.exporters.election import (
@@ -124,7 +124,7 @@ def _row_kind_expr(target_kinds: tuple[str, ...], kind_expr: str | None) -> str 
     """
     if not target_kinds:
         return None
-    sole = _sql_literal(target_kinds[0]) if len(target_kinds) == 1 else None
+    sole = sql_literal(target_kinds[0]) if len(target_kinds) == 1 else None
     if kind_expr is None:
         return sole
     if sole is None:
@@ -336,7 +336,7 @@ def build_edge_render(
             kind,
             surfaces[kind],
             id_expr,
-            None if fixed_kind else f"{row_kind} = {_sql_literal(kind)}",
+            None if fixed_kind else f"{row_kind} = {sql_literal(kind)}",
             index_cell_expr,
             horizon_ns,
             column_type,
@@ -379,7 +379,7 @@ def _kind_case(
         `CASE <row_kind> WHEN '<K>' THEN <value> ... ELSE <otherwise> END`.
     """
     branches = " ".join(
-        f"WHEN {_sql_literal(kind)} THEN {value}"
+        f"WHEN {sql_literal(kind)} THEN {value}"
         for kind, value in zip(target_kinds, values, strict=True)
     )
     return f"CASE {row_kind} {branches} ELSE {otherwise} END"
@@ -395,8 +395,10 @@ class UnrenderableSite:
         surfaces: The column's target surfaces, as passed to the render.
         target_kinds: The column's declared targets.
         column_type: The column's type.
-        count_sql: A SELECT returning one BIGINT: the output rows whose
-            `EdgeRender.unrenderable` predicate holds.
+        count_parts: One SELECT returning one BIGINT per part of the table
+            (`QuerySpec.parts`): the part's output rows whose
+            `EdgeRender.unrenderable` predicate holds. The site's count is
+            their sum, each run on its own.
     """
 
     table: str
@@ -404,7 +406,7 @@ class UnrenderableSite:
     surfaces: "Mapping[str, KeySurface]"
     target_kinds: tuple[str, ...]
     column_type: str
-    count_sql: str
+    count_parts: tuple[str, ...]
 
 
 def _unrenderable_message(site: UnrenderableSite, count: int) -> str:
@@ -438,8 +440,9 @@ def report_unrenderable_references(
 ) -> None:
     """Deliver one `reference-unrenderable` notice per site with a NULL rendering.
 
-    Runs each site's count after the compile and before any data is written,
-    in the order given (tables in declared order, columns in output order).
+    Runs each site's count after the compile and before any data is written
+    (one query per count part, summed), in the order given (tables in
+    declared order, columns in output order).
     A zero count delivers nothing. The message is the doc's § Notices text,
     with the count, the surface(s), the target kind(s), the column type and
     the remedy. Never changes output or exit status; fires on any bundle,
@@ -454,7 +457,7 @@ def report_unrenderable_references(
         RunDatabaseError: A count fails in DuckDB.
     """
     for site in sites:
-        count = cast(int, emit.query(site.count_sql, ())[0][0])
+        count = sum(cast(int, emit.query(part, ())[0][0]) for part in site.count_parts)
         if count:
             notice_sink(
                 Notice(

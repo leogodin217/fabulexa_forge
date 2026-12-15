@@ -2,7 +2,7 @@
 
 Reads the sidecar's `types`, `lifecycles`, `engine_kinds` and origin
 registries and emits a commented candidate config the author edits: one stub
-per type followed by its journey facts, then one commented stub per engine
+per type followed by its journey fact, then one commented stub per engine
 kind whose name the author supplies. A fact type's constant fixed references to
 other types are proposed active; every other reference edge is offered as a
 comment candidate. Both follow the target's declared role, read through the same
@@ -177,7 +177,7 @@ def _proposed_columns(
     `slice-only-column-omitted` notice each, naming kind and column), reference
     columns (offered as candidates instead) and, on a dimension-role kind, every
     column whose `engine_written` is in `_LIFECYCLE_ENGINE_WRITTEN` (the journey
-    facts carry the lifecycle). The slice-only check comes first, so a
+    fact carries the lifecycles). The slice-only check comes first, so a
     `slice_only` lifecycle column still gives its notice. Called once per stub:
     its notices are emitted once.
 
@@ -480,17 +480,17 @@ def _records_stub(
     return lines
 
 
-def _journey_fact_stub(sidecar: Sidecar, type_name: str, lifecycle: str) -> list[str]:
-    """The journey fact of a type over one of its lifecycles, uncommented.
+def _journey_fact_stub(sidecar: Sidecar, type_entry: TypeEntry) -> list[str]:
+    """The journey fact of a type over all its lifecycles, uncommented.
 
     Args:
         sidecar: The open emit's sidecar.
-        type_name: The type `T` running the lifecycle.
-        lifecycle: The lifecycle name `L`.
+        type_entry: The registry entry of the type `T`; it runs a lifecycle.
 
     Returns:
-        The stub's lines, from `- name: fact_<T>_<L>` on.
+        The stub's lines, from `- name: fact_<T>_journey` on.
     """
+    type_name = type_entry.name
     record_column = f"{type_name}_id"
     if sidecar.role_of(type_name) == "dimension":
         record_entry = (
@@ -499,16 +499,19 @@ def _journey_fact_stub(sidecar: Sidecar, type_name: str, lifecycle: str) -> list
     else:
         record_entry = f"{{name: {record_column}, from: {_FACT_ID_SURFACE}}}"
     return [
-        f"{_TABLE_INDENT}- name: {_journey_fact_name(type_name, lifecycle)}",
-        "      role: fact  # proposal: journey fact (one row per state interval)",
+        f"{_TABLE_INDENT}- name: {_journey_fact_name(type_name)}",
+        "      role: fact  # proposal: journey fact (one row per (lifecycle, state,"
+        " run) interval)",
         "      source:",
-        "        grain: history_interval",
+        "        grain: journey",
         f"        kind: {type_name}",
-        f"        property: state__{lifecycle}",
-        f"      key: [{record_column}, entered_sim_time]",
+        f"        lifecycles: [{', '.join(type_entry.lifecycles)}]",
+        f"      key: [{record_column}, lifecycle, run, entered_sim_time]",
         "      columns:",
         _column_line(record_entry),
-        _column_line("{name: state, from: value}"),
+        _column_line("{name: lifecycle, from: lifecycle}"),
+        _column_line("{name: run, from: run}"),
+        _column_line("{name: state, from: state}"),
         _column_line("{name: entered_sim_time, from: sim_time}"),
         _column_line("{name: entered_at, derived: {timestamp: {source: sim_time}}}"),
         _column_line("{name: left_at, derived: {timestamp: {source: lead_sim_time}}}"),
@@ -521,9 +524,9 @@ def _type_stub_name(sidecar: Sidecar, type_name: str) -> str:
     return f"{prefix}_{type_name}"
 
 
-def _journey_fact_name(type_name: str, lifecycle: str) -> str:
-    """A journey fact's proposed name: `fact_<T>_<L>`."""
-    return f"fact_{type_name}_{lifecycle}"
+def _journey_fact_name(type_name: str) -> str:
+    """A journey fact's proposed name: `fact_<T>_journey`."""
+    return f"fact_{type_name}_journey"
 
 
 def _comment_out(lines: Sequence[str]) -> list[str]:
@@ -573,7 +576,7 @@ def _type_section(
     proposed_names: set[str],
     notice_sink: NoticeSink,
 ) -> list[str]:
-    """One type's stub followed by its journey facts, in lifecycle order.
+    """One type's stub followed by its journey fact when it runs a lifecycle.
 
     Args:
         sidecar: The open emit's sidecar.
@@ -611,12 +614,13 @@ def _type_section(
         name, f"{_TABLE_INDENT}# --- {label}: {kind} ---", body, proposed_names
     )
     lines.append("")
-    for lifecycle in type_entry.lifecycles:
-        fact_name = _journey_fact_name(kind, lifecycle)
+    if type_entry.lifecycles:
+        lifecycles = ", ".join(type_entry.lifecycles)
+        header = f"# --- journey fact: {kind} over lifecycles {lifecycles} ---"
         lines += _place_stub(
-            fact_name,
-            f"{_TABLE_INDENT}# --- journey fact: {kind} over lifecycle {lifecycle} ---",
-            _journey_fact_stub(sidecar, kind, lifecycle),
+            _journey_fact_name(kind),
+            f"{_TABLE_INDENT}{header}",
+            _journey_fact_stub(sidecar, type_entry),
             proposed_names,
         )
         lines.append("")
@@ -664,14 +668,14 @@ def generate_init_config(emit: Emit, notice_sink: NoticeSink) -> str:
     block (`keys_init.propose_key_election` / `render_keys_block`), then
     `dimensional: tables:` holding, in order:
 
-    1. One stub per type (`Sidecar.types()`) in name order, each followed by
-       one journey fact per lifecycle in `TypeEntry.lifecycles` order.
+    1. One stub per type (`Sidecar.types()`) in name order, each type that
+       runs a lifecycle followed by its one journey fact.
     2. One stub per engine kind (`Sidecar.engine_kinds()`) in name order,
        every line commented out, its `name` left for the author, with
        `EngineKindEntry.description` in a comment beside it.
 
     Names: type `T` -> `dim_<T>` (role `dimension`) or `fact_<T>` (role
-    `fact`), from `Sidecar.role_of`; journey fact -> `fact_<T>_<L>`. A
+    `fact`), from `Sidecar.role_of`; journey fact -> `fact_<T>_journey`. A
     proposed name equal to an earlier stub's makes the later stub written
     commented out with a note naming the collision.
 
@@ -685,7 +689,7 @@ def generate_init_config(emit: Emit, notice_sink: NoticeSink) -> str:
     `slice-only-column-omitted` notice each), reference columns and, on a
     dimension stub, its type's lifecycle columns (`engine_written`
     `lifecycle_state` / `lifecycle_run` / `lifecycle_entered`: the journey
-    facts carry them); each as `{name: <p>, from: prop__<p>}` (a presentation
+    fact carries them); each as `{name: <p>, from: prop__<p>}` (a presentation
     column keeps its name).
     Identity columns are never proposed except `id` and, on a type with more
     than one origin entry, `{name: origin, from: origin}` whose comment lists
@@ -693,11 +697,13 @@ def generate_init_config(emit: Emit, notice_sink: NoticeSink) -> str:
     carries its versions-per-record evidence; a documented column carries its
     description (unit appended).
 
-    Journey fact of type `T` over lifecycle `L`: `role: fact`, source
-    `{grain: history_interval, kind: T, property: state__<L>}`, `key:
-    [<T>_id, entered_sim_time]`; columns `<T>_id` (an `fk` to `dim_<T>` via
-    `reference` when `T` is a dimension, else `from: record_id`), `state`,
-    `entered_sim_time`, `entered_at` and `left_at`.
+    Journey fact of type `T` (doc § 8, Decision 15): `role: fact`, source
+    `{grain: journey, kind: T, lifecycles: [...]}` over every lifecycle of
+    `TypeEntry.lifecycles`, registry order, `key: [<T>_id, lifecycle, run,
+    entered_sim_time]`; columns `<T>_id` (an `fk` to `dim_<T>` via
+    `reference` when `T` is a dimension, else `from: record_id`),
+    `lifecycle`, `run`, `state`, `entered_sim_time` (`from: sim_time`),
+    `entered_at` and `left_at`.
 
     Active fact edges (`_active_fact_edges`), on a fact type's records stub
     after its proposed columns: each fixed reference of `temporal_class:

@@ -8,9 +8,12 @@ from __future__ import annotations
 from datetime import date
 from pathlib import Path
 
+import duckdb
+import pytest
 from _support.duckdb_introspect import constraint_types
 
 from exporters._emit_fixtures import build_test_emit
+from fabulexa_forge.errors import MultiPartQuery
 from fabulexa_forge.exporters.date_dimension import CalendarSource
 from fabulexa_forge.exporters.query_spec import (
     ColumnProvenance,
@@ -34,13 +37,13 @@ def test_write_query_specs_duckdb_arm_lands_keyed_constraints(tmp_path: Path) ->
     specs = [
         QuerySpec(
             table_name="dim_entity",
-            sql='SELECT record_id FROM "records__entity" ORDER BY record_id',
+            parts=('SELECT record_id FROM "records__entity" ORDER BY record_id',),
             write_mode="create",
             keys=TableKeys(primary_key=("record_id",), unique=()),
         ),
         QuerySpec(
             table_name="dim_history",
-            sql='SELECT record_id FROM "history" ORDER BY record_id',
+            parts=('SELECT record_id FROM "history" ORDER BY record_id',),
             write_mode="create",
         ),
     ]
@@ -66,7 +69,7 @@ def test_write_query_specs_csv_arm_ignores_keys(tmp_path: Path) -> None:
     specs = [
         QuerySpec(
             table_name="dim_entity",
-            sql='SELECT record_id FROM "records__entity" ORDER BY record_id',
+            parts=('SELECT record_id FROM "records__entity" ORDER BY record_id',),
             write_mode="create",
             keys=TableKeys(primary_key=("record_id",), unique=()),
         ),
@@ -104,7 +107,7 @@ def test_write_query_specs_duckdb_arm_forwards_provenance_verbatim(
     author_descriptions = {"id": "The entity's stable identifier."}
     spec = QuerySpec(
         table_name="dim_entity",
-        sql='SELECT record_id FROM "records__entity" ORDER BY record_id',
+        parts=('SELECT record_id FROM "records__entity" ORDER BY record_id',),
         write_mode="create",
         provenance=provenance,
         kind_values=kind_values,
@@ -145,7 +148,7 @@ def test_write_query_specs_csv_arm_forwards_provenance_verbatim(
     author_descriptions = {"id": "The entity's stable identifier."}
     spec = QuerySpec(
         table_name="dim_entity",
-        sql='SELECT record_id FROM "records__entity" ORDER BY record_id',
+        parts=('SELECT record_id FROM "records__entity" ORDER BY record_id',),
         write_mode="create",
         provenance=provenance,
         kind_values=kind_values,
@@ -172,7 +175,7 @@ def test_write_query_specs_duckdb_arm_forwards_table_description_verbatim(
 
     spec = QuerySpec(
         table_name="dim_entity",
-        sql='SELECT record_id FROM "records__entity" ORDER BY record_id',
+        parts=('SELECT record_id FROM "records__entity" ORDER BY record_id',),
         write_mode="create",
         author_table_description="The entity dimension.",
         event_log=True,
@@ -198,7 +201,7 @@ def test_write_query_specs_csv_arm_forwards_table_description_verbatim(
 
     spec = QuerySpec(
         table_name="dim_entity",
-        sql='SELECT record_id FROM "records__entity" ORDER BY record_id',
+        parts=('SELECT record_id FROM "records__entity" ORDER BY record_id',),
         write_mode="create",
         author_table_description="The entity dimension.",
         event_log=True,
@@ -222,7 +225,7 @@ def test_write_query_specs_duckdb_arm_forwards_calendar_and_references_verbatim(
 
     spec = QuerySpec(
         table_name="dim_date",
-        sql='SELECT record_id FROM "records__entity" ORDER BY record_id',
+        parts=('SELECT record_id FROM "records__entity" ORDER BY record_id',),
         write_mode="create",
         calendar=_CALENDAR,
         references=_REFERENCES,
@@ -247,7 +250,7 @@ def test_write_query_specs_csv_arm_forwards_calendar_and_references_verbatim(
 
     spec = QuerySpec(
         table_name="dim_date",
-        sql='SELECT record_id FROM "records__entity" ORDER BY record_id',
+        parts=('SELECT record_id FROM "records__entity" ORDER BY record_id',),
         write_mode="create",
         calendar=_CALENDAR,
         references=_REFERENCES,
@@ -270,7 +273,7 @@ def test_write_query_specs_forwards_empty_maps_by_default(tmp_path: Path) -> Non
 
     spec = QuerySpec(
         table_name="dim_entity",
-        sql='SELECT record_id FROM "records__entity" ORDER BY record_id',
+        parts=('SELECT record_id FROM "records__entity" ORDER BY record_id',),
         write_mode="create",
     )
 
@@ -301,7 +304,7 @@ def test_write_query_specs_duckdb_arm_forwards_window_bounds_verbatim(
 
     spec = QuerySpec(
         table_name="dim_entity",
-        sql='SELECT record_id FROM "records__entity" ORDER BY record_id',
+        parts=('SELECT record_id FROM "records__entity" ORDER BY record_id',),
         write_mode="create",
         window_bounds=_WINDOW_BOUNDS,
     )
@@ -323,7 +326,7 @@ def test_write_query_specs_csv_arm_forwards_window_bounds_verbatim(
 
     spec = QuerySpec(
         table_name="dim_entity",
-        sql='SELECT record_id FROM "records__entity" ORDER BY record_id',
+        parts=('SELECT record_id FROM "records__entity" ORDER BY record_id',),
         write_mode="create",
         window_bounds=_WINDOW_BOUNDS,
     )
@@ -332,3 +335,50 @@ def test_write_query_specs_csv_arm_forwards_window_bounds_verbatim(
         report = write_query_specs(emit, [spec], out_dir, "csv")
 
     assert report.tables[0].window_bounds == _WINDOW_BOUNDS
+
+
+_TWO_PARTS = (
+    "SELECT record_id FROM \"records__entity\" WHERE record_id = 'e002'",
+    "SELECT record_id FROM \"records__entity\" WHERE record_id = 'e001'",
+)
+
+
+def test_write_query_specs_writes_a_multi_part_spec_in_part_order(
+    tmp_path: Path,
+) -> None:
+    """Both arms write a multi-part spec's parts in order into one table and
+    report the parts' row count summed."""
+    emit_dir = build_test_emit(tmp_path)
+    spec = QuerySpec(table_name="t", parts=_TWO_PARTS, write_mode="create")
+    csv_dir = tmp_path / "csv"
+    csv_dir.mkdir()
+
+    with open_emit(emit_dir) as emit:
+        to_csv = write_query_specs(emit, [spec], csv_dir, "csv")
+        to_duckdb = write_query_specs(emit, [spec], tmp_path / "out.duckdb", "duckdb")
+
+    assert [t.row_count for t in (*to_csv.tables, *to_duckdb.tables)] == [2, 2]
+    assert (csv_dir / "t.csv").read_text(encoding="utf-8").split() == [
+        "record_id",
+        "e002",
+        "e001",
+    ]
+    with duckdb.connect(str(tmp_path / "out.duckdb"), read_only=True) as conn:
+        assert conn.execute('SELECT record_id FROM "t"').fetchall() == [
+            ("e002",),
+            ("e001",),
+        ]
+
+
+def test_sql_refuses_a_multi_part_spec() -> None:
+    """`QuerySpec.sql`, the one-part view, refuses a multi-part spec with
+    MultiPartQuery naming the table and its part count."""
+    spec = QuerySpec(table_name="fact_journey", parts=_TWO_PARTS, write_mode="create")
+
+    with pytest.raises(MultiPartQuery) as excinfo:
+        _ = spec.sql
+
+    assert str(excinfo.value) == (
+        "table 'fact_journey' compiles to 2 ordered parts; this consumer runs"
+        " one query and cannot deliver it"
+    )

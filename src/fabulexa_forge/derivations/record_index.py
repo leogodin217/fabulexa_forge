@@ -24,7 +24,7 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from fabulexa_forge.reader.sidecar import Sidecar
 
-from fabulexa_forge._sql import _sql_literal
+from fabulexa_forge._sql import sql_literal
 
 #: The canonical column list of the record-index relation, in emission order.
 RECORD_INDEX_COLUMNS: tuple[str, ...] = ("record_id", "record_index")
@@ -67,7 +67,7 @@ def build_record_index_at_sql(
     table_name = f"records__{kind}"
     sidecar.columns(table_name)  # raises TableNotFoundError if absent
 
-    fp_lit = _sql_literal(fork_path)
+    fp_lit = sql_literal(fork_path)
 
     return (
         'SELECT DISTINCT "record_id", "record_index"'
@@ -106,7 +106,7 @@ def build_record_index_at_end_sql(
     table_name = f"records__{kind}"
     sidecar.columns(table_name)  # raises TableNotFoundError if absent
 
-    fp_lit = _sql_literal(fork_path)
+    fp_lit = sql_literal(fork_path)
 
     return (
         'SELECT DISTINCT "record_id", "record_index"'

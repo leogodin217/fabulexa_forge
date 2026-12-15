@@ -42,7 +42,15 @@ from fabulexa_forge.exporters.dimensional.fk import (
     find_membership_table,
     membership_edge_order_keys,
 )
-from fabulexa_forge.exporters.dimensional.populations import owner_selected_sql
+from fabulexa_forge.exporters.dimensional.journey import (
+    journey_channel_docs,
+    journey_lifecycles,
+    journey_relation_parts,
+)
+from fabulexa_forge.exporters.dimensional.populations import (
+    owner_selected_sql,
+    state_selected_sql,
+)
 from fabulexa_forge.exporters.dimensional.scd import build_scd2_sql
 from fabulexa_forge.exporters.selection_spine import split_membership_where
 from fabulexa_forge.reader.relations import (
@@ -159,6 +167,10 @@ def _records_query(
     grain_sql = build_records_row_ordinal_sql(
         sidecar, fork_path, source.kind, records_filter
     )
+    if source.state:
+        grain_sql = state_selected_sql(
+            sidecar, fork_path, source.kind, source.state, grain_sql
+        )
     order_by = ", ".join(
         [
             '"_grain"."record_id"',
@@ -195,7 +207,9 @@ def build_records_sql(
     membership's join order. Total on any bundle (copies that tie are
     identical).
 
-    Applies the optional `source.where` predicate.
+    Applies the optional `source.where` predicate, and the optional
+    `source.state` selector at the compile's horizon (`state_selected_sql`:
+    the records it selects, every row of each).
     When config and sidecar are provided, resolves fk columns via JOIN.
 
     Args:
@@ -522,6 +536,59 @@ def _history_interval_query(
     )
 
 
+#: The journey grain's ORDER BY within one lifecycle's part (doc § 8):
+#: `record_id`, `run`, the raw entered `sim_time`; then `lead_sim_time` ASC
+#: NULLS LAST and `state` ASC NULLS FIRST, so a corrupted bundle's
+#: same-instant tie reads its zero-length interval before the one that runs
+#: on (doc § 11) and rows that tie on every key are identical.
+_JOURNEY_ORDER_BY = ", ".join(
+    (
+        '"_grain"."record_id"',
+        '"_grain"."run"',
+        '"_grain"."sim_time"',
+        '"_grain"."lead_sim_time" ASC NULLS LAST',
+        '"_grain"."state" ASC NULLS FIRST',
+    )
+)
+
+
+def _journey_queries(
+    table_decl: "TableDecl",
+    anchor: "EffectiveAnchor | None",
+    fork_path: str,
+    config: "DimensionalConfig | None",
+    sidecar: "Sidecar",
+    election: "Election | None",
+) -> tuple[_GrainQuery, ...]:
+    """The journey grain's query parts, one per lifecycle in registry order.
+
+    Each is one lifecycle's journey relation narrowed by `where` after its
+    intervals are formed (`journey_relation_parts`), aliased "_grain";
+    foreign keys anchor on the record (`record_id`, kind `source.kind`), as
+    on the history grains. Each part is ordered by `_JOURNEY_ORDER_BY`, so
+    the table — the parts concatenated — is ordered by the lifecycle's
+    registry position (independent of the config's list order), then
+    `record_id`, `run`, `sim_time`, total on any bundle.
+    """
+    source = table_decl.source
+    lifecycles = journey_lifecycles(sidecar, table_decl)
+    col_exprs, join_clauses = _collect_column_exprs_and_joins(
+        table_decl=table_decl,
+        anchor=anchor,
+        source_grain=source.grain,
+        anchor_kind=source.kind,
+        config=config,
+        sidecar=sidecar,
+        source_table_name="history",
+        election=election,
+    )
+    joins = _join_sql(join_clauses)
+    return tuple(
+        _GrainQuery(col_exprs, f'FROM ({part}) AS "_grain"{joins}', _JOURNEY_ORDER_BY)
+        for part in journey_relation_parts(sidecar, fork_path, table_decl, lifecycles)
+    )
+
+
 def build_membership_sql(
     table_decl: "TableDecl",
     sidecar: "Sidecar",
@@ -621,10 +688,12 @@ def build_grain_sql(
     election: "Election | None" = None,
     *,
     reconcile_at: int | None,
-) -> tuple[str, "Mapping[str, ColumnProvenance]"]:
+) -> tuple[tuple[str, ...], "Mapping[str, ColumnProvenance]"]:
     """Dispatch a table declaration to the appropriate grain SQL builder.
 
-    Returns the full-export SQL and the per-output-column provenance map —
+    Returns the full-export ordered parts (`QuerySpec.parts`: one SELECT,
+    or one per lifecycle on the journey grain) and the per-output-column
+    provenance map —
     one entry per faithfully carried column (projection, rename, cast-back,
     temporal/value rendering election, `lookup`), keyed by output column
     name. Computed columns (derived measures, elapsed, ordinal, SCD-2
@@ -650,10 +719,15 @@ def build_grain_sql(
             grain ignores it (a `history_interval` fact never reconciles).
 
     Returns:
-        (sql, provenance)
+        (parts, provenance)
     """
+    channels = (
+        journey_channel_docs(sidecar, journey_lifecycles(sidecar, table_decl))
+        if table_decl.source.grain == "journey"
+        else {}
+    )
     provenance = build_table_provenance(
-        table_decl, source_table_name, table_decl.source.kind
+        table_decl, source_table_name, table_decl.source.kind, channels
     )
     if table_decl.scd == "type2":
         sql = build_scd2_sql(
@@ -684,6 +758,13 @@ def build_grain_sql(
             sql = build_history_interval_sql(
                 table_decl, anchor, fork_path, config, sidecar, election=election
             )
+        elif grain == "journey":
+            return tuple(
+                query.sql(None)
+                for query in _journey_queries(
+                    table_decl, anchor, fork_path, config, sidecar, election
+                )
+            ), provenance
         else:
             sql = build_membership_sql(
                 table_decl,
@@ -693,7 +774,7 @@ def build_grain_sql(
                 config,
                 election=election,
             )
-    return sql, provenance
+    return (sql,), provenance
 
 
 def build_grain_count_sql(
@@ -705,12 +786,14 @@ def build_grain_count_sql(
     config: "DimensionalConfig",
     election: "Election",
     predicate: str,
-) -> str:
-    """Count a non-type-2 table's output rows on which `predicate` holds.
+) -> tuple[str, ...]:
+    """Count a non-type-2 table's output rows on which `predicate` holds,
+    one count per part of the table.
 
-    The table's own FROM and every column's JOIN clause (`build_grain_sql`'s
-    query for the grain, without its select list and order), so the count
-    sees exactly the output rows, an edge's fan-out included.
+    Each part's own FROM and every column's JOIN clause (`build_grain_sql`'s
+    query for the grain, without its select list and order), so the counts
+    sum to exactly the output rows, an edge's fan-out included, and no count
+    plans two parts at once.
 
     Args:
         table_decl: The output table declaration (`scd` not type2).
@@ -723,24 +806,43 @@ def build_grain_count_sql(
         predicate: A boolean SQL over the table's FROM and joins.
 
     Returns:
-        A SELECT returning one BIGINT.
+        One SELECT returning one BIGINT per part, part order.
     """
     assert table_decl.scd != "type2", "a type-2 table compiles no fk column"
     grain = table_decl.source.grain
+    queries: tuple[_GrainQuery, ...]
     if grain == "records":
-        query = _records_query(
-            table_decl, source_table_name, anchor, fork_path, config, sidecar, election
+        queries = (
+            _records_query(
+                table_decl,
+                source_table_name,
+                anchor,
+                fork_path,
+                config,
+                sidecar,
+                election,
+            ),
         )
     elif grain == "history_point":
-        query = _history_point_query(
-            table_decl, anchor, fork_path, config, sidecar, election
+        queries = (
+            _history_point_query(
+                table_decl, anchor, fork_path, config, sidecar, election
+            ),
         )
     elif grain == "history_interval":
-        query = _history_interval_query(
+        queries = (
+            _history_interval_query(
+                table_decl, anchor, fork_path, config, sidecar, election
+            ),
+        )
+    elif grain == "journey":
+        queries = _journey_queries(
             table_decl, anchor, fork_path, config, sidecar, election
         )
     else:
-        query = _membership_query(
-            table_decl, sidecar, anchor, fork_path, config, election
+        queries = (
+            _membership_query(table_decl, sidecar, anchor, fork_path, config, election),
         )
-    return f"SELECT COUNT(*) {query.from_sql} WHERE {predicate}"
+    return tuple(
+        f"SELECT COUNT(*) {query.from_sql} WHERE {predicate}" for query in queries
+    )

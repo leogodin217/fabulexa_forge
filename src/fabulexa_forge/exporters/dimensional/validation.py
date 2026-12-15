@@ -1,7 +1,11 @@
 """Business-rule validation for the dimensional exporter.
 
 Enforces all business rules at build_query_specs time:
-SourceTableExists, KeyColumnsDeclared, ProjectionColumnExists,
+SourceTableExists, KeyColumnsDeclared, SourceSelection (a lifecycle's
+state column refused as a `where` key, StateColumnAsWhereKey; the records
+grain's `state` checked against the lifecycle registry,
+`check_state_selection`; a journey grain's `lifecycles` resolved against
+it, JourneyLifecycleUnknown), ProjectionColumnExists,
 OrdinalRefsSiblings, TimestampSourceAvailable, PredicateValueDeclared,
 ExcludedKindNotSourced, ExcludedTableNotSourced, FkTargetIsDim,
 ReferencePathResolvable, MembershipEdgeResolvable, Scd2NeedsHistory,
@@ -25,7 +29,8 @@ On a bundle `corrupt` marked (`Sidecar.forge_corruption` non-empty), a column
 the config names but the bundle lacks is not refused: `resolve_table` reports
 it with one `column_absent_notice` per (bundle table, column, config site) and
 resolves it (Decision 25) — the output column is omitted (and any column
-derived from it), a predicate over it matches no row, a type-2 table it left
+derived from it), a predicate over it (a `where` key, or a `state` entry's
+`prop__state__<L>` column, doc § 11) matches no row, a type-2 table it left
 with no versioning column keeps one version per record, and a table whose key
 it takes is omitted with every fk into it. Each site finds its absent names
 from the sidecar alone and reads the marker only when one is absent; on an
@@ -58,6 +63,7 @@ from fabulexa_forge.config.models import (
     ScdWindowSpec,
     scd_window_bound,
 )
+from fabulexa_forge.derivations.journey import JOURNEY_COLUMNS
 from fabulexa_forge.errors import (
     DateParseSourceColumn,
     DecimalSourceIsDouble,
@@ -78,6 +84,10 @@ from fabulexa_forge.exporters.dimensional.fk import (
     fk_where_absent_columns,
     fk_where_membership,
 )
+from fabulexa_forge.exporters.dimensional.journey import (
+    check_journey_where_values,
+    journey_lifecycles,
+)
 from fabulexa_forge.exporters.dimensional.lookup import (
     check_lookup_temporal_safety,
     lookup_terminal,
@@ -95,9 +105,11 @@ from fabulexa_forge.exporters.reserved_names import (
 )
 from fabulexa_forge.exporters.selection_spine import (
     check_predicate_value,
+    check_state_selection,
     declared_domain,
     history_value_domain,
     is_where_key,
+    refuse_state_column_where_key,
     split_membership_where,
     where_gate_column,
 )
@@ -114,6 +126,7 @@ from fabulexa_forge.reader.errors import TableNotFoundError
 from fabulexa_forge.reader.records_columns import (
     PROP_PREFIX,
     RECORDS_TABLE_PREFIX,
+    lifecycle_state_column,
     ref_sibling_property,
     structural_instant_columns,
 )
@@ -157,27 +170,33 @@ _MEMBERSHIP_BASE_COLS: frozenset[str] = frozenset(
     }
 )
 
-#: The one virtual column added by history_interval.
+#: The one virtual column the interval grains (history_interval, journey) add.
 _LEAD_SIM_TIME = "lead_sim_time"
 
+#: The grains whose rows are intervals of `history` series, each carrying the
+#: virtual `lead_sim_time`.
+_INTERVAL_GRAINS: frozenset[str] = frozenset({"history_interval", "journey"})
+
 #: Each grain's sidecar table category, for resolving timestamp sources
-#: through the reader's structural-temporal surface. history_interval shares
-#: history_point's category (both read the `history` table); its virtual
-#: `lead_sim_time` column is dimensional's own, layered in separately below.
+#: through the reader's structural-temporal surface. history_interval and
+#: journey share history_point's category (each reads the `history` table);
+#: their virtual `lead_sim_time` column is dimensional's own, layered in
+#: separately below.
 _GRAIN_CATEGORY: dict[str, str] = {
     "records": "records",
     "history_point": "fixed",
     "history_interval": "fixed",
     "membership": "membership",
+    "journey": "fixed",
 }
 
 #: Timestamp sources available per grain: each grain's category's structural
 #: instant columns, resolved through the reader (`structural_instant_columns`),
-#: plus the virtual `lead_sim_time` for history_interval only.
+#: plus the virtual `lead_sim_time` for the interval grains only.
 _TIMESTAMP_SOURCES_BY_GRAIN: dict[str, frozenset[str]] = {
     grain: (
         frozenset(structural_instant_columns(category)) | {_LEAD_SIM_TIME}
-        if grain == "history_interval"
+        if grain in _INTERVAL_GRAINS
         else frozenset(structural_instant_columns(category))
     )
     for grain, category in _GRAIN_CATEGORY.items()
@@ -191,7 +210,8 @@ def _resolve_source_table_name(source: "SourceDecl") -> str:
     (`find_membership_table`, in `check_source_table_exists`).
 
     Args:
-        source: A records, history_point or history_interval grain source.
+        source: A records, history_point, history_interval or journey grain
+            source (a journey reads `history`).
 
     Returns:
         The DuckDB table name this source maps to.
@@ -209,7 +229,8 @@ def _grain_projectable_surface(
     """Return the set of column names projectable from a grain's source.
 
     Includes sidecar-declared columns for the grain's DuckDB table plus the
-    virtual lead_sim_time for history_interval.
+    virtual lead_sim_time for history_interval. The journey grain's surface
+    is its relation's columns alone (`JOURNEY_COLUMNS`, doc § 8).
 
     Args:
         source: The grain source binding.
@@ -219,6 +240,8 @@ def _grain_projectable_surface(
     Returns:
         All column names available for from/correlation projection.
     """
+    if source.grain == "journey":
+        return frozenset(JOURNEY_COLUMNS)
     try:
         sidecar_cols = {col.name for col in sidecar.columns(table_name)}
     except TableNotFoundError as exc:
@@ -749,7 +772,8 @@ def check_source_where_values(
     kind's records table (doc § 2). A history grain's `value`
     checks against the property's own records column: its type for
     castability, `history_value_domain` for the domain (doc § 1 — the
-    condition still renders against `history.value` as VARCHAR).
+    condition still renders against `history.value` as VARCHAR). A journey
+    grain's keys check per `check_journey_where_values`.
 
     Args:
         table_decl: The output table declaration.
@@ -779,6 +803,11 @@ def check_source_where_values(
             sidecar.table(f"{RECORDS_TABLE_PREFIX}{source.kind}"),
             where_path,
             sidecar,
+        )
+        return
+    if source.grain == "journey":
+        check_journey_where_values(
+            sidecar, table_decl, journey_lifecycles(sidecar, table_decl), source.where
         )
         return
     assert source.property is not None, "a history grain carries its property"
@@ -846,18 +875,66 @@ def check_other_where_values(
         sidecar: The open emit's sidecar.
 
     Raises:
+        StateColumnAsWhereKey: A key is `prop__state__<L>` of a lifecycle the
+            grain's kind runs (read only through `state`).
         PredicateValueUncastable, PredicateValueOutsideDomain,
             PredicateSelectsNothing: A value fails `check_predicate_value`.
     """
     if col_decl.derived is None or col_decl.derived.elapsed is None:
         return
-    _check_predicate_map(
-        col_decl.derived.elapsed.other_where,
-        sidecar.table(source_table_name),
+    other_where = col_decl.derived.elapsed.other_where
+    where_path = (
         f"dimensional.tables[{table_decl.name}].columns[{col_decl.name}]"
-        ".derived.elapsed.other_where",
-        sidecar,
+        ".derived.elapsed.other_where"
     )
+    for key in other_where:
+        refuse_state_column_where_key(
+            sidecar, table_decl.source.kind, key, f"{where_path}.{key}"
+        )
+    _check_predicate_map(
+        other_where, sidecar.table(source_table_name), where_path, sidecar
+    )
+
+
+def check_source_selection(table_decl: "TableDecl", sidecar: "Sidecar") -> None:
+    """Enforce SourceSelection over the grain source, before the absent-key
+    rule and every other predicate rule.
+
+    A `where` key naming a lifecycle's state column is refused (doc § 2,
+    Claim 10) — every key of a records or history grain, the owner keys of a
+    membership grain (`split_membership_where`) — before the membership
+    owner-key gate, so the author is pointed at `state`. A records grain's
+    `state` is checked against the kind's lifecycles and each lifecycle's
+    states (`check_state_selection`), on every bundle, so an unknown
+    lifecycle is refused rather than read as an absent column. A journey
+    grain's `lifecycles` resolve against the kind's lifecycles
+    (`journey_lifecycles`).
+
+    Args:
+        table_decl: The output table declaration.
+        sidecar: The open emit's sidecar.
+
+    Raises:
+        JourneyLifecycleUnknown: A journey `lifecycles` entry is not a
+            lifecycle of the kind, or the kind is not a declared type.
+        StateColumnAsWhereKey: A `where` key is `prop__state__<L>` of a
+            lifecycle the kind runs.
+        StateLifecycleUnknown, PredicateValueOutsideDomain,
+            PredicateSelectsNothing: The `state` fails
+            `check_state_selection`.
+    """
+    source = table_decl.source
+    location = f"dimensional.tables[{table_decl.name}].source"
+    where = source.where or {}
+    keys = split_membership_where(where)[1] if source.grain == "membership" else where
+    for key in keys:
+        refuse_state_column_where_key(
+            sidecar, source.kind, key, f"{location}.where.{key}"
+        )
+    if source.state is not None:
+        check_state_selection(sidecar, source.kind, source.state, location)
+    if source.grain == "journey":
+        journey_lifecycles(sidecar, table_decl)
 
 
 def check_membership_where_keys(
@@ -1520,10 +1597,10 @@ def _grain_bundle_table(source: "SourceDecl", sidecar: "Sidecar") -> "TableSpec 
     """The bundle table whose columns a grain's column sites name, or None.
 
     A records grain reads `records__<kind>`, a membership grain its collection's
-    table. A history grain reads the fixed `history` table, whose sites stay
-    strict on every bundle (no corruption removes a history column), so it has
-    none; nor has a source whose table does not resolve (SourceTableExists
-    refuses it). Never raises.
+    table. A history or journey grain reads the fixed `history` table,
+    whose sites stay strict on every bundle (no corruption removes a history
+    column), so it has none; nor has a source whose table does not resolve
+    (SourceTableExists refuses it). Never raises.
 
     Args:
         source: The grain source binding.
@@ -1671,7 +1748,9 @@ def _predicate_absences(
 ) -> tuple[AbsentColumn, ...]:
     """The grain predicate's absent keys, each against the table it reads.
 
-    A records grain's keys read its records table. A membership grain's
+    A records grain's keys read its records table, as does each of its
+    `state` entries' `prop__state__<L>` column (site `state`, after the
+    `where` keys; doc § 11). A membership grain's
     element / member keys read its membership table; its owner keys
     (`is_where_key`) the owner kind's records table (doc § 2) — any other
     owner-side key is no column site (the owner-key gate refuses it on every
@@ -1683,15 +1762,26 @@ def _predicate_absences(
         sidecar: The open emit's sidecar.
 
     Returns:
-        The absent keys, the grain table's first, each in `where` order.
+        The absent keys, the grain table's first, each in `where` order, then
+        the absent state columns in `state` order.
     """
     source = table_decl.source
     site = _table_site(table_decl.name, "where")
     where = source.where or {}
     if source.grain != "membership":
-        return tuple(
-            AbsentColumn(grain_table.name, key, site)
-            for key in absent_columns(where, grain_table.columns)
+        state_site = _table_site(table_decl.name, "state")
+        state_columns = [
+            lifecycle_state_column(lifecycle) for lifecycle in source.state or {}
+        ]
+        return (
+            *(
+                AbsentColumn(grain_table.name, key, site)
+                for key in absent_columns(where, grain_table.columns)
+            ),
+            *(
+                AbsentColumn(grain_table.name, column, state_site)
+                for column in absent_columns(state_columns, grain_table.columns)
+            ),
         )
     membership_where, owner_where = split_membership_where(where)
     absences = [
@@ -1773,9 +1863,10 @@ def _resolved_declaration(table_decl: "TableDecl", plan: _AbsencePlan) -> "Table
     """The declaration a marked bundle's compile carries.
 
     Every omitted column removed, and each absent predicate key dropped from
-    the grain predicate (the predicate then matches no row: the compile
-    narrows the table by `matching_no_row_sql`). An fk `where`'s absent key
-    stays: the fk builder resolves it at its own site.
+    the grain predicate — a `where` key, or a `state` entry whose column is
+    absent (the predicate then matches no row: the compile narrows the table
+    by `matching_no_row_sql`). An fk `where`'s absent key stays: the fk
+    builder resolves it at its own site.
 
     Args:
         table_decl: The configured declaration.
@@ -1789,6 +1880,13 @@ def _resolved_declaration(table_decl: "TableDecl", plan: _AbsencePlan) -> "Table
     if source.where and absent_keys:
         present = {k: v for k, v in source.where.items() if k not in absent_keys}
         source = source.model_copy(update={"where": present})
+    if source.state and absent_keys:
+        selected = {
+            lifecycle: value
+            for lifecycle, value in source.state.items()
+            if lifecycle_state_column(lifecycle) not in absent_keys
+        }
+        source = source.model_copy(update={"state": selected})
     columns = [c for c in table_decl.columns if c.name not in plan.omissions]
     return table_decl.model_copy(update={"source": source, "columns": columns})
 
@@ -1936,8 +2034,9 @@ def resolve_table(
     """Run every business rule for one declaration, resolving a marked bundle's
     absent columns.
 
-    Runs SourceTableExists, ExcludedKindNotSourced, ExcludedTableNotSourced
-    and KeyColumnsDeclared, then reads the declaration's absent names from
+    Runs SourceTableExists, ExcludedKindNotSourced, ExcludedTableNotSourced,
+    KeyColumnsDeclared and SourceSelection, then reads the declaration's
+    absent names from
     the sidecar (`_absence_plan`). None, or an unmarked bundle
     (`Sidecar.forge_corruption` empty, read only when some name is absent):
     every remaining rule runs over the declaration as before, and an absent
@@ -1961,6 +2060,9 @@ def resolve_table(
 
     Raises:
         ExportError: Any business rule fails.
+        StateColumnAsWhereKey, StateLifecycleUnknown,
+            JourneyLifecycleUnknown: SourceSelection fails
+            (`check_source_selection`).
         TemporalRenderRequiresAnchor: An explicitly-elected instant rendering
             has no resolved anchor.
         DateParseSourceColumn: A date_parse source is not a declared VARCHAR
@@ -1984,6 +2086,7 @@ def resolve_table(
     source_table_name = check_source_table_exists(table_decl, sidecar)
     check_excluded_table_not_sourced(table_decl, source_table_name, config)
     check_key_columns_declared(table_decl)
+    check_source_selection(table_decl, sidecar)
 
     plan = _absence_plan(table_decl, config, sidecar, frozenset())
     if plan.is_empty() or not sidecar.forge_corruption:

@@ -43,9 +43,14 @@ Public surface:
     build_tape_end_disagreement_sql — records rows whose cells disagree at slice_at
     least_key_relation_sql    — one row per record_id carrying its least key
     build_translation_relations — the translated-site order's steps 1-3
+    build_state_selected_at_sql — the record ids a `state` selector selects at a horizon
+    build_state_selection_intervals_sql — each records row's `state` selection spans
+    JOURNEY_COLUMNS           — canonical journey-relation column names
+    build_journey_sql         — a kind's (state, run) intervals, a SELECT per lifecycle
 """
 
 from fabulexa_forge.derivations.guard import require_single_branch
+from fabulexa_forge.derivations.journey import JOURNEY_COLUMNS, build_journey_sql
 from fabulexa_forge.derivations.membership_events import (
     EVENT_CLASS_JOIN,
     EVENT_CLASS_LEAVE,
@@ -83,6 +88,7 @@ from fabulexa_forge.derivations.row_state_events import (
     build_records_row_ordinal_sql,
     build_row_state_events_sql,
 )
+from fabulexa_forge.derivations.state_selection import build_state_selected_at_sql
 from fabulexa_forge.derivations.tape_end import build_tape_end_disagreement_sql
 from fabulexa_forge.derivations.translated_order import (
     build_translation_relations,
@@ -133,4 +139,7 @@ __all__ = [
     "build_tape_end_disagreement_sql",
     "least_key_relation_sql",
     "build_translation_relations",
+    "build_state_selected_at_sql",
+    "JOURNEY_COLUMNS",
+    "build_journey_sql",
 ]

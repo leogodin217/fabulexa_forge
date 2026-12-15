@@ -40,10 +40,10 @@ from typing import TYPE_CHECKING, Iterator, Literal, Sequence, cast
 
 from fabulexa_forge._sql import (
     INSTANT_DENOTED_TYPE,
-    _sql_literal,
     pinned_temporal_text_sql,
     render_decimal_expr,
     render_json_precision_expr,
+    sql_literal,
 )
 from fabulexa_forge.anchor import anchor_temporal_expr, render_ts
 from fabulexa_forge.config.models import (
@@ -81,6 +81,7 @@ from fabulexa_forge.derivations.row_state_events import (
     fold_row_column_names as record_fold_row_column_names,
 )
 from fabulexa_forge.derivations.state_at import STATE_AT_COLUMNS, build_state_at_sql
+from fabulexa_forge.derivations.state_selection import build_state_selected_at_sql
 from fabulexa_forge.derivations.translated_order import least_key_relation_sql
 from fabulexa_forge.errors import (
     DecimalSourceIsDouble,
@@ -144,6 +145,7 @@ if TYPE_CHECKING:
     from fabulexa_forge.anchor import EffectiveAnchor
     from fabulexa_forge.config.models import (
         KeySurface,
+        PredicateValue,
         StreamConfig,
         StreamRenderElection,
     )
@@ -1125,7 +1127,7 @@ def _records_cells_sql(
     )
     return (
         f'SELECT "record_id", {cells} FROM "{RECORDS_TABLE_PREFIX}{kind}"'
-        f' WHERE "fork_path" = {_sql_literal(fork_path)}'
+        f' WHERE "fork_path" = {sql_literal(fork_path)}'
     )
 
 
@@ -1511,8 +1513,10 @@ class StreamResolution:
     selection_by_stream: "Mapping[str, StreamSelection | None]"
     """Every stream's resolved selection (its selection-spine SELECT —
     record_id over the subject kind, owner kind for a membership stream —
-    and a membership stream's kept membership rows), composed by the engine
-    as semi-joins; None when the stream declares no `where`."""
+    and a membership stream's kept membership rows, composed by the engine
+    as semi-joins; a kind stream's checked `state`, which its fold
+    classifies against); None when the stream declares neither `where` nor
+    `state`."""
 
 
 def resolve_streams(
@@ -1889,7 +1893,9 @@ def _build_stream_fold(
     records row (`_stream_reconciliation`); a membership-shaped stream's is
     the membership-events fold over its declared fields. The selection is
     the stream's spine as a `record_id IN (spine)` semi-join
-    (§ Row selection). Reads no emit rows.
+    (§ Row selection); a kind stream's `state` is the fold's own selection
+    (`_stream_state`), so the fold emits its enter 'c' and exit 'd'
+    (lifecycle-selection doc § 6). Reads no emit rows.
 
     Args:
         sidecar: The open emit's sidecar view.
@@ -1900,7 +1906,8 @@ def _build_stream_fold(
         The stream's fold (ordered=False), its column names, its selection
         predicates and its order key.
     """
-    predicates = _selection_predicates(resolution.selection_by_stream[stream.name])
+    selection = resolution.selection_by_stream[stream.name]
+    predicates = _selection_predicates(selection)
     fork_path = resolution.fork_path
     if isinstance(stream, MembershipStream):
         owner_kind = stream.membership.kind
@@ -1932,6 +1939,7 @@ def _build_stream_fold(
             with_row_ordinal=False,
             record_identity=(),
             reconcile=_stream_reconciliation(sidecar, fork_path),
+            selection=_stream_state(selection),
         ),
         record_fold_row_column_names(sidecar, stream.kind, properties, ()),
         predicates,
@@ -1955,6 +1963,24 @@ def _stream_reconciliation(sidecar: "Sidecar", fork_path: str) -> TapeEndReconci
     return TapeEndReconciliation(
         branch_slice_at(sidecar, fork_path), live_rows_only=True
     )
+
+
+def _stream_state(
+    selection: "StreamSelection | None",
+) -> "dict[str, PredicateValue] | None":
+    """A kind stream's checked `state` as its fold's selection.
+
+    Args:
+        selection: The stream's resolved selection, or None.
+
+    Returns:
+        Lifecycle -> value, `state` declaration order; None when the stream
+        selects no state (absent, or emptied by a marked bundle's absent
+        column, whose spine already matches no row).
+    """
+    if selection is None or not selection.state:
+        return None
+    return dict(selection.state)
 
 
 def _kind_change_scope(sidecar: "Sidecar", stream: KindStream) -> frozenset[str]:
@@ -2040,14 +2066,16 @@ def _compose_snapshot_query(
     stream_name: str,
     anchor: "EffectiveAnchor | None",
     selection: "StreamSelection | None",
+    state_selected_sql: str | None,
     tail: _OrderTail,
 ) -> str:
     """Compose one kind stream's seek-snapshot query (stream-playback.md § Seek).
 
     The state-at fold at horizon T + 1 (the caller builds it with
     ordered=False), wrapped by the stream's render elections exactly as the
-    live fold's are, filtered to the rows active at T and to `record_id IN
-    (spine)`, ordered by `_SNAPSHOT_ORDER_KEY` (record_id) and `tail` —
+    live fold's are, filtered to the rows active at T, to `record_id IN
+    (spine)` and, under a `state` selector, to `record_id IN` the records
+    selected at T, ordered by `_SNAPSHOT_ORDER_KEY` (record_id) and `tail` —
     so the 'r' image renders as a 'c'/'u' image does and the snapshot is
     sorted exactly once.
 
@@ -2059,6 +2087,8 @@ def _compose_snapshot_query(
         stream_name: The declaring stream's name, for guard attribution.
         anchor: The resolved effective anchor, or None.
         selection: The stream's resolved selection, or None.
+        state_selected_sql: The records the stream's `state` selects at T
+            (`build_state_selected_at_sql`), or None when it selects none.
         tail: What follows the order key (`_stream_order_by_sql`): the
             after-image tail when the kind's records table repeats a
             record_id, else None.
@@ -2066,7 +2096,13 @@ def _compose_snapshot_query(
     Returns:
         The snapshot's single SELECT for this stream.
     """
-    active = f'"{_STREAM_FOLD_ALIAS}"."{col_names[_IDX_STATE_ACTIVE]}"'
+    alias = f'"{_STREAM_FOLD_ALIAS}"'
+    active = f'{alias}."{col_names[_IDX_STATE_ACTIVE]}"'
+    state_selected = (
+        ()
+        if state_selected_sql is None
+        else (f'{alias}."record_id" IN ({state_selected_sql})',)
+    )
     return _compose_fold_query(
         state_sql,
         col_names,
@@ -2074,7 +2110,7 @@ def _compose_snapshot_query(
         "prop__",
         stream_name,
         anchor,
-        (active, *_selection_predicates(selection)),
+        (active, *_selection_predicates(selection), *state_selected),
         _stream_order_by_sql(col_names, _SNAPSHOT_ORDER_KEY, tail),
     )
 
@@ -2276,6 +2312,7 @@ def _kind_stream_fold(
             change_scope=_kind_change_scope(sidecar, stream),
             record_identity=record_identity,
             reconcile=_stream_reconciliation(sidecar, fork_path),
+            selection=_stream_state(resolution.selection_by_stream[stream.name]),
         ),
         col_names=record_fold_row_column_names(
             sidecar, kind, properties, record_identity
@@ -2760,6 +2797,39 @@ def streams_with_events(
     )
 
 
+def _snapshot_state_selected_sql(
+    sidecar: "Sidecar",
+    fork_path: str,
+    kind: str,
+    state: "Mapping[str, PredicateValue] | None",
+    at_sim_time: int,
+) -> str | None:
+    """The records a kind stream's `state` selects at the seek position T.
+
+    Read where the snapshot's state-at fold reads (`build_state_at_sql` at
+    T + 1): the `history` as-of winner at T, or the records cells once T
+    reaches the sole branch's slice_at, where the live fold's closing 'r'
+    classifies against the cells — so snapshot plus later events equals the
+    unseeked stream (Claim 19).
+
+    Args:
+        sidecar: The open emit's sidecar.
+        fork_path: The sole branch.
+        kind: The stream's kind.
+        state: The stream's checked `state` (`_stream_state`), or None.
+        at_sim_time: The seek position T (ns), inclusive.
+
+    Returns:
+        `build_state_selected_at_sql`'s SELECT, or None when `state` is.
+    """
+    if state is None:
+        return None
+    horizon = (
+        None if at_sim_time >= branch_slice_at(sidecar, fork_path) else at_sim_time
+    )
+    return build_state_selected_at_sql(sidecar, fork_path, kind, state, horizon=horizon)
+
+
 def _iter_kind_snapshot_events(
     emit: "Emit",
     config: "StreamConfig",
@@ -2777,7 +2847,9 @@ def _iter_kind_snapshot_events(
     fold (`build_state_at_sql`, ordered=False) at the exclusive horizon
     T + 1 — which renders T's own creation, history, and deactivation
     points inclusive — wrapped by the stream's render elections, filtered
-    in SQL to the rows active at T and to the selection spine, ordered by
+    in SQL to the rows active at T, to the selection spine and, under a
+    `state` selector, to the records selected at T
+    (`_snapshot_state_selected_sql`), ordered by
     record_id (the after-image tail only when the kind's one-row repeat
     check, `build_record_id_repeat_sql`, is positive), read
     through Emit.query_batches. The fold carries `record_index` when the
@@ -2846,13 +2918,17 @@ def _iter_kind_snapshot_events(
             record_identity=record_identity,
         )
         repeat = emit.query(build_record_id_repeat_sql(fork_path, kind), ())
+        selection = resolution.selection_by_stream[stream.name]
         sql = _compose_snapshot_query(
             state_sql,
             col_names,
             stream.render,
             stream.name,
             anchor,
-            resolution.selection_by_stream[stream.name],
+            selection,
+            _snapshot_state_selected_sql(
+                sidecar, fork_path, kind, _stream_state(selection), at_sim_time
+            ),
             "after_image" if cast(int, repeat[0][0]) > 0 else None,
         )
 
@@ -2929,7 +3005,8 @@ def iter_resolved_snapshot_events(
     codec and render elections exactly as a 'c'/'u' image (stream-playback.md § Seek).
     Change scope does not narrow the 'r' set or image. Per stream, in
     stream-name order, one state-at query at horizon T + 1, filtered in SQL
-    to the rows active at T and to the selection spine, ordered by record_id
+    to the rows active at T, to the selection spine and, under a `state`
+    selector, to the records selected at T, ordered by record_id
     (then, only when the kind's records table repeats a record_id, each
     after-image column as VARCHAR NULLS FIRST), read through
     Emit.query_batches; the `seq` count's cursors are released before the

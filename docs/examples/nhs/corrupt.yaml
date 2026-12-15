@@ -41,8 +41,8 @@
 #
 # In the dimensional export above: `dim_patient` rows with an empty
 # `ethnic_category`; `fact_booking` (one row per booking, its status at the
-# horizon) holds 26 booking_ids twice; `fact_inpatient_spell_state` is 86
-# rows short of the clean export's. No operation touches a capacity
+# horizon) holds 26 booking_ids twice; `fact_pathway_state` is 38 rows
+# short of the clean export's, all of them `inpatient_spell` rows. No operation touches a capacity
 # collection: the bed stays and the queue waits are the clean emit's.
 
 seed: 12

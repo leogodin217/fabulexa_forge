@@ -211,9 +211,13 @@ class StreamPlayback:
         record live at T per covering stream, ordered
         (stream_name, record_id), each carrying seq = N and the record's
         published state at T — then every event of events(T + 1, end).
-        membership-events content: the initial phase is empty (an
-        append-only fact log has no per-key state to seed); the answer is
-        events(T + 1, end). end = T + 1 yields the snapshot phase alone.
+        A stream with a `state` selector seeds exactly the records selected
+        at T, each with its image at T, and its live phase continues with
+        the classified events after T, so snapshot plus later events equals
+        the unseeked stream (Claim 19). membership-events content: the
+        initial phase is empty (an append-only fact log has no per-key state
+        to seed); the answer is events(T + 1, end). end = T + 1 yields the
+        snapshot phase alone.
 
         Args:
             at_sim_time: The seek position T (ns), inclusive.

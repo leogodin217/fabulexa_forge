@@ -48,7 +48,10 @@ for `(kind, property)`; every other carried column has none. A
 value-mapped carry declares the *post-map* domain — the source options
 translated through the stamped `ColumnProvenance.value_map`, glosses kept,
 unmapped options dropped (they render NULL) — never the source property's
-raw values, which the column does not contain.
+raw values, which the column does not contain. A grain channel's carry
+(`ColumnProvenance.channel`, the journey grain's `lifecycle`, `state` and
+`run`) resolves its description and declared values from the channel the
+dimensional plan stamped, never from a sidecar column.
 
 **Kind-name-as-value columns.** Resolved straight from `TableReport.kind_values`
 -- author-first: a label's entry carrying an author description (an event
@@ -292,6 +295,8 @@ def _resolve_source_doc(
         provenance: The carried column's provenance entry.
 
     Returns:
+        A grain channel's carry (`provenance.channel`) resolves to the
+        channel's forge-resolved description, no unit, origin "forge";
         history_interval's virtual `lead_sim_time` resolves through
         `sim_time`'s entry for unit/origin but carries the forge-authored
         end-of-interval description — the start column's took-effect prose
@@ -299,6 +304,10 @@ def _resolve_source_doc(
         straight through `Documentation.column_doc`. None when the source
         carries neither description nor unit.
     """
+    if provenance.channel is not None:
+        return ColumnDoc(
+            description=provenance.channel.description, unit=None, origin="forge"
+        )
     if (
         provenance.source_table == _HISTORY_TABLE
         and provenance.source_column == _LEAD_SIM_TIME_COLUMN
@@ -440,29 +449,33 @@ def resolve_column_enum_options(
         column_name: The output column name (post-rename).
 
     Returns:
-        The source property's declared options, in sidecar order; empty
-        when the column carries no provenance, its source table's sidecar
-        entry is not records-category (the kind is the entry's
-        `record_kind`), or the source `(kind, property)` declares
-        no closed domain. A value-mapped carry (`provenance.value_map` set)
-        declares the values the column actually renders: each source option
-        is translated through the map, keeping its gloss; a source option
-        the map omits is dropped — it renders NULL, outside the declared
-        domain.
+        The source property's declared options, in sidecar order (a grain
+        channel's carry: the channel's declared values,
+        `provenance.channel.enum_options`); empty when the column carries no
+        provenance, its source table's sidecar entry is not records-category
+        (the kind is the entry's `record_kind`), or the source
+        `(kind, property)` declares no closed domain. A value-mapped carry
+        (`provenance.value_map` set) declares the values the column actually
+        renders: each source option is translated through the map, keeping
+        its gloss; a source option the map omits is dropped — it renders
+        NULL, outside the declared domain.
     """
     provenance = table.provenance.get(column_name)
     if provenance is None:
         return ()
-    entry = doc.table_entry(provenance.source_table)
-    if entry.category != "records":
-        return ()
-    kind = entry.record_kind
-    assert kind is not None, "records table must declare record_kind"
-    prop = provenance.source_column.removeprefix(_PROP_COLUMN_PREFIX)
-    try:
-        options = doc.enum_options(kind, prop)
-    except KeyError:
-        return ()
+    if provenance.channel is not None:
+        options = provenance.channel.enum_options
+    else:
+        entry = doc.table_entry(provenance.source_table)
+        if entry.category != "records":
+            return ()
+        kind = entry.record_kind
+        assert kind is not None, "records table must declare record_kind"
+        prop = provenance.source_column.removeprefix(_PROP_COLUMN_PREFIX)
+        try:
+            options = doc.enum_options(kind, prop)
+        except KeyError:
+            return ()
     if provenance.value_map is None:
         return options
     mapped = dict(provenance.value_map)

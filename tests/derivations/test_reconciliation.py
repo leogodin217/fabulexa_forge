@@ -186,6 +186,7 @@ def fold_rows(
             with_row_ordinal=True,
             record_identity=record_identity,
             reconcile=reconcile,
+            selection=None,
         )
         names = [
             *fold_row_column_names(emit.sidecar, kind, properties, record_identity),
@@ -388,6 +389,7 @@ def test_reconcile_none_is_the_captured_fold(bundles: dict[str, Path]) -> None:
             with_row_ordinal=False,
             record_identity=(),
             reconcile=None,
+            selection=None,
         )
     golden = FOLD_SQL_GOLDEN_DIR / "spanning" / "row_state_events__order.sql"
     assert f"{sql}\n" == golden.read_text(encoding="utf-8")

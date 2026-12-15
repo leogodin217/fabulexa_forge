@@ -50,8 +50,8 @@ _STAFF = {"origin": "listed"}
 _AGENCY = {"origin": "arrives:agency"}
 """The `where` admitting courier r02 only."""
 
-_GOLD = {"prop__state__loyalty": "gold"}
-"""The `where` admitting customer k01 only."""
+_GOLD = {"loyalty": "gold"}
+"""The `state` admitting customer k01 only."""
 
 _VIA_CUSTOMER = ["prop__customer"]
 """The order -> customer path hint (the unhinted path is ambiguous)."""
@@ -209,12 +209,12 @@ def test_origin_where_closes_fk_over_its_population(spanning_dir: Path) -> None:
     assert _by_id(rows, "agency") == {"o01": None, "o02": None, "o03": "r02"}
 
 
-def test_property_where_closes_fk_over_its_population(spanning_dir: Path) -> None:
-    """Claim 15: an FK into a dim filtered on `prop__state__loyalty: gold` keys
+def test_state_selection_closes_fk_over_its_population(spanning_dir: Path) -> None:
+    """Claim 15: an FK into a dim selected by `state: {loyalty: gold}` keys
     k01 (gold) and is NULL for k02 (member)."""
     rows = _fact_rows(
         spanning_dir,
-        _dim("dim_gold", "customer", where=_GOLD),
+        _dim("dim_gold", "customer", state=_GOLD),
         _fact("order", _fk("gold", "dim_gold", path=_VIA_CUSTOMER)),
     )
 
@@ -401,7 +401,7 @@ def test_membership_fk_on_records_grain_closes(spanning_dir: Path) -> None:
     rows = _fact_rows(
         spanning_dir,
         _dim("dim_customer", "customer"),
-        _dim("dim_gold", "customer", where=_GOLD),
+        _dim("dim_gold", "customer", state=_GOLD),
         _fact(
             "engine__queue",
             _fk("all", "dim_customer", "membership", property="waiters"),
@@ -419,7 +419,7 @@ def test_membership_fk_on_membership_grain_closes(spanning_dir: Path) -> None:
     rows = _fact_rows(
         spanning_dir,
         _dim("dim_customer", "customer"),
-        _dim("dim_gold", "customer", where=_GOLD),
+        _dim("dim_gold", "customer", state=_GOLD),
         _waiters_fact(
             _fk("all", "dim_customer", "membership", member_field="waiter"),
             _fk("gold", "dim_gold", "membership", member_field="waiter"),

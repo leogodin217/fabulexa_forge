@@ -1,6 +1,7 @@
 """CSV writer for the dimensional exporter.
 
-Materializes QuerySpec SQL to a CSV file in a directory via the Arrow path.
+Materializes a QuerySpec's ordered parts to a CSV file in a directory via the
+Arrow path.
 """
 
 from __future__ import annotations
@@ -31,48 +32,58 @@ memory (a DuckDB Arrow batch can hold about a million rows)."""
 def write_csv(
     emit: "Emit",
     table_name: str,
-    query: str,
+    parts: tuple[str, ...],
     output_dir: Path,
 ) -> WrittenRelation:
-    """Materialize one query and write it as a CSV file with a header row.
+    """Materialize a table's ordered parts and write them as one CSV file
+    with a header row.
 
-    `emit.query_arrow(query, ())` yields a typed Arrow table rendered to
-    `output_dir / f"{table_name}.csv"`. A zero-row result writes a **header-only
-    file** (the Arrow schema supplies the header), mirroring the DuckDB writer's
-    empty-typed-table rule — the declared table is always present.
+    Each part runs on its own (`emit.query_arrow(part, ())`) and its typed
+    Arrow rows are rendered to `output_dir / f"{table_name}.csv"` after the
+    previous part's, so one part's result is held at a time. A zero-row
+    result writes a **header-only file** (the first part's Arrow schema
+    supplies the header), mirroring the DuckDB writer's empty-typed-table
+    rule — the declared table is always present.
 
     Args:
         emit: The open (read-only) emit; queried via Emit.query_arrow.
         table_name: Output filename stem (table_name.csv).
-        query: SELECT SQL.
+        parts: The table's ordered SELECTs (`QuerySpec.parts`).
         output_dir: Directory for the CSV.
 
     Returns:
-        The written relation: row count (0 for a header-only file) and its
-        (column, type-text) pairs, transcribed via `describe_arrow_table`.
+        The written relation: row count summed over the parts (0 for a
+        header-only file) and the first part's (column, type-text) pairs,
+        transcribed via `describe_arrow_table`.
 
     Raises:
         ExportRuntimeError: Query execution or file write fails.
     """
     (out_path,) = csv_output_paths(output_dir, (table_name,), None)
 
+    row_count = 0
+    columns: tuple[tuple[str, str], ...] = ()
     try:
-        arrow_table = emit.query_arrow(query, ())
-        buf = io.StringIO()
-        writer = csv.writer(buf)
-        writer.writerow(arrow_table.schema.names)
-        for batch in arrow_table.to_batches(max_chunksize=_ROWS_PER_CHUNK):
-            writer.writerows(zip(*(_format_column(column) for column in batch.columns)))
-        out_path.write_text(buf.getvalue(), encoding="utf-8")
+        with out_path.open("w", encoding="utf-8") as out:
+            for index, part in enumerate(parts):
+                arrow_table = emit.query_arrow(part, ())
+                buf = io.StringIO()
+                writer = csv.writer(buf)
+                if index == 0:
+                    columns = describe_arrow_table(arrow_table)
+                    writer.writerow(arrow_table.schema.names)
+                for batch in arrow_table.to_batches(max_chunksize=_ROWS_PER_CHUNK):
+                    writer.writerows(
+                        zip(*(_format_column(column) for column in batch.columns))
+                    )
+                out.write(buf.getvalue())
+                row_count += cast(int, arrow_table.num_rows)
     except Exception as exc:
         raise ExportRuntimeError(
             f"failed to write CSV for table '{table_name}' to {out_path}: {exc}"
         ) from exc
 
-    return WrittenRelation(
-        row_count=cast(int, arrow_table.num_rows),
-        columns=describe_arrow_table(arrow_table),
-    )
+    return WrittenRelation(row_count=row_count, columns=columns)
 
 
 def csv_output_paths(

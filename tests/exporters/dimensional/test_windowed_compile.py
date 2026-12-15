@@ -223,10 +223,12 @@ def _pre_change_specs(emit: Emit, window: Window) -> list[QuerySpec]:
         specs.append(
             replace(
                 end_spec,
-                sql=compose_window_delta_sql(
-                    end_spec.sql,
-                    start_spec.sql,
-                    [col.name for col in table_decl.columns],
+                parts=(
+                    compose_window_delta_sql(
+                        end_spec.sql,
+                        start_spec.sql,
+                        [col.name for col in table_decl.columns],
+                    ),
                 ),
                 write_mode=delivery,
                 upsert_key=tuple(table_decl.key) if delivery == "upsert" else None,
@@ -371,8 +373,8 @@ def wide_emit_dir(tmp_path_factory: pytest.TempPathFactory) -> Path:
     return dest
 
 
-def _fact_sql(emit_dir: Path, window: Window | None) -> str:
-    """The wide fact's compiled spec: windowed, or the one-shot when None."""
+def _fact_parts(emit_dir: Path, window: Window | None) -> tuple[str, ...]:
+    """The wide fact's compiled parts: windowed, or the one-shot when None."""
     with open_emit(emit_dir) as emit:
         specs = build_query_specs(
             emit,
@@ -385,7 +387,7 @@ def _fact_sql(emit_dir: Path, window: Window | None) -> str:
             tables=[_WIDE_FACT],
         )
     (spec,) = specs
-    return spec.sql
+    return spec.parts
 
 
 def test_windowed_fact_peak_stays_near_its_one_shot(
@@ -402,9 +404,9 @@ def test_windowed_fact_peak_stays_near_its_one_shot(
     held across three runs.
     """
     windowed, _ = measure_query_peak(
-        wide_emit_dir, _fact_sql(wide_emit_dir, _WIDE_WINDOW), tmp_path / "w.json"
+        wide_emit_dir, _fact_parts(wide_emit_dir, _WIDE_WINDOW), tmp_path / "w.json"
     )
     one_shot, _ = measure_query_peak(
-        wide_emit_dir, _fact_sql(wide_emit_dir, None), tmp_path / "o.json"
+        wide_emit_dir, _fact_parts(wide_emit_dir, None), tmp_path / "o.json"
     )
     assert windowed / one_shot <= _PEAK_RATIO_LIMIT, (windowed, one_shot)

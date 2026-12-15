@@ -189,6 +189,17 @@ lacking its column."""
 
 _CONFIG_IDS = ["state_and_only", "wheres", "only", "ignore", "render"]
 
+_STATE_COLUMN_PREFIX = "prop__state__"
+"""A lifecycle's state column: a `where` key naming one is refused with
+`StateColumnAsWhereKey` before the absent-key rule (Claim 10)."""
+
+_WHERE_DRIFTS = [
+    name
+    for name, (_, column) in _SPANNING_VANISHED.items()
+    if not column.startswith(_STATE_COLUMN_PREFIX)
+]
+_STATE_WHERE_DRIFTS = [name for name in _SPANNING_VANISHED if name not in _WHERE_DRIFTS]
+
 # ---------------------------------------------------------------------------
 # Fixtures
 # ---------------------------------------------------------------------------
@@ -264,6 +275,21 @@ def _export(bundle: Path, config: ExportConfig, out: Path) -> list[Notice]:
         for notice in sink.notices
         if notice.code == COLUMN_ABSENT_FROM_CORRUPTED_BUNDLE
     ]
+
+
+def _expected_error(template: str, kind: str, column: str) -> tuple[str, str]:
+    """The (exception class name, message) `template` raises over a bundle
+    lacking `column`: today's error, except a `where` on a lifecycle's state
+    column, refused by name with `StateColumnAsWhereKey` (Claim 10)."""
+    if template is _WHERES and column.startswith(_STATE_COLUMN_PREFIX):
+        lifecycle = column.removeprefix(_STATE_COLUMN_PREFIX)
+        return (
+            "StateColumnAsWhereKey",
+            f"source.tables[{kind}_state].where.{column}: select the state of"
+            f" lifecycle '{lifecycle}' with `state: {{{lifecycle}: …}}`",
+        )
+    error_class, message = _TODAYS_ERRORS[template]
+    return error_class, _fill(message, kind, column)
 
 
 def _raised(bundle: Path, config: ExportConfig, out: Path) -> tuple[str, str]:
@@ -348,7 +374,7 @@ def test_source_proposal_on_marked_bundle_exports_without_notice(
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("name", list(SPANNING_DRIFTS))
+@pytest.mark.parametrize("name", _WHERE_DRIFTS)
 def test_where_on_vanished_column_matches_no_row(
     name: str, spanning_bundles: dict[str, Path], tmp_path: Path
 ) -> None:
@@ -364,6 +390,19 @@ def test_where_on_vanished_column_matches_no_row(
     ]
     assert _rows(tmp_path / f"{kind}_state.csv") == []
     assert _rows(tmp_path / "log.csv") == []
+
+
+@pytest.mark.parametrize("name", _STATE_WHERE_DRIFTS)
+def test_where_on_vanished_state_column_is_refused(
+    name: str, spanning_bundles: dict[str, Path], tmp_path: Path
+) -> None:
+    """A `where` on a lifecycle's state column is refused by name on the
+    marked bundle too, before the absent-key rule (Claim 10)."""
+    kind, column = _SPANNING_VANISHED[name]
+
+    raised = _raised(spanning_bundles[name], _config(_WHERES, kind, column), tmp_path)
+
+    assert raised == _expected_error(_WHERES, kind, column)
 
 
 @pytest.mark.parametrize(("template", "field"), [(_ONLY, "only"), (_IGNORE, "ignore")])
@@ -419,13 +458,13 @@ def test_unmarked_copy_raises_todays_error(
     name: str, template: str, unmarked: dict[str, Path], tmp_path: Path
 ) -> None:
     """Every config above, on the bundle with its marker removed, raises
-    today's error class and message exactly."""
+    today's error class and message exactly (a `where` on a state column:
+    `StateColumnAsWhereKey`)."""
     kind, column = _SPANNING_VANISHED.get(name, _BED_VANISHED)
-    error_class, message = _TODAYS_ERRORS[template]
 
     raised = _raised(unmarked[name], _config(template, kind, column), tmp_path)
 
-    assert raised == (error_class, _fill(message, kind, column))
+    assert raised == _expected_error(template, kind, column)
 
 
 @pytest.mark.parametrize("template", list(_TODAYS_ERRORS), ids=_CONFIG_IDS)

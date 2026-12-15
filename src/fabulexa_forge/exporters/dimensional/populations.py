@@ -7,15 +7,19 @@ A population is a kind, so the edge's surface is the kind's one elected surface 
 the edge overrides it. One resolution, three consumers: FK rendering (`columns.py` /
 `fk.py`), the dimensional edge gates (`validation.py`), and the guard (`engine.py`).
 `fk_destination_population_sql` is the set an FK into a dim closes over: the
-distinct `record_id`s of the destination's own grain relation.
+distinct `record_id`s of the destination's own grain relation, narrowed by its
+`state` selector at the compile's horizon (`state_selected_sql`, which the
+records grain's own compile narrows through too).
 
-On a bundle `corrupt` marked, a predicate key the bundle table lacks makes the
+On a bundle `corrupt` marked, a predicate key the bundle table lacks — a
+`where` key, or a `state` entry's `prop__state__<L>` column — makes the
 predicate match no row (`absent_columns`, `matching_no_row_sql`): validation,
 the population and the fk `where` share the reading.
 
 Layer-direction invariant: imports `config.models` (`KeySurface`,
-`TableDecl`), the reader (`reader.relations`), `derivations.record_index` /
-`derivations.presentation_key`, and `exporters.election`. Importable by
+`TableDecl`), the reader (`reader.relations`, `reader.records_columns`),
+`derivations.record_index` / `derivations.presentation_key` /
+`derivations.state_selection`, and `exporters.election`. Importable by
 `fk.py`, `validation.py`, and `engine.py` with no cycle.
 """
 
@@ -26,7 +30,12 @@ from typing import TYPE_CHECKING, Literal
 if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping
 
-    from fabulexa_forge.config.models import KeySurface, PredicateValue, TableDecl
+    from fabulexa_forge.config.models import (
+        KeySurface,
+        PredicateValue,
+        StateSelection,
+        TableDecl,
+    )
     from fabulexa_forge.exporters.election import Election
     from fabulexa_forge.reader.sidecar import ColumnSpec, Sidecar, TableSpec
 
@@ -34,6 +43,7 @@ from fabulexa_forge.derivations.presentation_key import (
     build_presentation_key_at_end_sql,
 )
 from fabulexa_forge.derivations.record_index import build_record_index_at_end_sql
+from fabulexa_forge.derivations.state_selection import build_state_selected_at_sql
 from fabulexa_forge.errors import ExportError
 from fabulexa_forge.exporters.selection_spine import (
     build_selection_spine_sql,
@@ -41,6 +51,7 @@ from fabulexa_forge.exporters.selection_spine import (
     resolve_where_entry,
     split_membership_where,
 )
+from fabulexa_forge.reader.records_columns import lifecycle_state_column
 from fabulexa_forge.reader.relations import (
     build_history_relation_sql,
     build_membership_relation_sql,
@@ -70,7 +81,8 @@ def absent_columns(
 
 def absent_predicate_key_message(site: str, column: str, table: str) -> str:
     """The error an unmarked bundle raises for a grain predicate key (a
-    records or membership `where` key) its table lacks.
+    records or membership `where` key, a records `state` entry's column) its
+    table lacks.
 
     Args:
         site: The table site label (`output table '<t>' (<field>)`).
@@ -88,6 +100,7 @@ def _population_predicate(
     destination: "TableDecl",
     predicate: "Mapping[str, PredicateValue]",
     table: "TableSpec",
+    field: str,
 ) -> "tuple[dict[str, PredicateValue], bool]":
     """A destination predicate as the population renders it.
 
@@ -99,8 +112,10 @@ def _population_predicate(
     Args:
         sidecar: The open emit's sidecar.
         destination: The fk's destination dim declaration.
-        predicate: The destination's `where`.
+        predicate: Column -> value: the destination's `where`, or its `state`
+            keyed by each entry's column.
         table: The bundle table the predicate reads.
+        field: The config field the predicate is (`where` / `state`).
 
     Returns:
         (the predicate to render, whether it matches no row).
@@ -114,10 +129,79 @@ def _population_predicate(
     if not sidecar.forge_corruption:
         raise ExportError(
             absent_predicate_key_message(
-                f"output table '{destination.name}' (where)", absent[0], table.name
+                f"output table '{destination.name}' ({field})", absent[0], table.name
             )
         )
     return {k: v for k, v in predicate.items() if k not in absent}, True
+
+
+def _population_state(
+    sidecar: "Sidecar",
+    destination: "TableDecl",
+    state: "StateSelection",
+    table: "TableSpec",
+) -> "tuple[dict[str, PredicateValue], bool]":
+    """A destination's `state` as the population renders it: each entry read
+    through its `prop__state__<L>` column by `_population_predicate`, so an
+    absent column follows the one absent-key rule (doc § 11).
+
+    Args:
+        sidecar: The open emit's sidecar.
+        destination: The fk's destination dim declaration (records grain).
+        state: The destination's `state`.
+        table: The destination kind's records table.
+
+    Returns:
+        (the entries over present columns, lifecycle-keyed; whether the
+        selector matches no row).
+
+    Raises:
+        ExportError: A state column is absent and the bundle is unmarked.
+    """
+    lifecycles = {lifecycle_state_column(lifecycle): lifecycle for lifecycle in state}
+    kept, matches_no_row = _population_predicate(
+        sidecar,
+        destination,
+        {column: state[lifecycle] for column, lifecycle in lifecycles.items()},
+        table,
+        "state",
+    )
+    return {lifecycles[column]: value for column, value in kept.items()}, matches_no_row
+
+
+def state_selected_sql(
+    sidecar: "Sidecar",
+    fork_path: str,
+    kind: str,
+    state: "Mapping[str, PredicateValue]",
+    relation_sql: str,
+) -> str:
+    """A records-keyed relation narrowed to the records `state` selects at
+    the compile's horizon: its `record_id` semi-joined against
+    `build_state_selected_at_sql` over the records cells (doc § 5). The
+    cells are the tape's end at a one-shot export and the as-of values under
+    a truncated-tape compile's shadow, so one compile serves every horizon.
+    Selects records, never rows or versions: every row of a selected record
+    is kept. Never multiplies a row. The records grain's compile (type 1 and
+    type 2) and its fk destination population both narrow through it.
+
+    Args:
+        sidecar: The open emit's sidecar.
+        fork_path: The sole branch fork_path.
+        kind: The records kind.
+        state: Lifecycle -> checked `state` value, every column present.
+        relation_sql: A SELECT carrying `record_id`.
+
+    Returns:
+        The narrowed SELECT, the relation's columns.
+    """
+    selected_sql = build_state_selected_at_sql(
+        sidecar, fork_path, kind, state, horizon=None
+    )
+    return (
+        f'SELECT * FROM ({relation_sql}) AS "_state_selected"'
+        f' WHERE "_state_selected"."record_id" IN ({selected_sql})'
+    )
 
 
 def resolve_fk_surface(
@@ -236,17 +320,21 @@ def fk_destination_population_sql(
 
     The distinct `record_id`s of the destination's grain relation, composed
     through the reader relations the destination's own compile uses
-    (`build_records_relation_sql` with its `where`; `build_history_relation_sql`
+    (`build_records_relation_sql` with its `where`, narrowed by its `state`
+    through `state_selected_sql`, so a target the selector does not select
+    at the horizon has no FK; `build_history_relation_sql`
     with `property` and `where: {value}` on either history grain — an interval
     holds a value iff a history row of the record does;
     `build_membership_relation_sql` with `property` and its element / member
     `where` entries, its owner entries through `owner_selected_sql` as the
-    grain's own compile applies them), reading base
-    tables by name so a truncated-tape compile's shadow wrap substitutes into
-    it. A history or membership destination's `property`
+    grain's own compile applies them), reading base tables by name so a
+    truncated-tape compile's shadow wrap substitutes into it. A journey
+    destination never reaches here (`check_fk_target_is_dim` refuses it,
+    FkIntoJourneyTable). A history or membership destination's `property`
     is parse-required (asserted, as the grain builders do). On a marked bundle,
-    a `where` key the bundle table lacks makes the population
-    empty (its predicate matches no row), so every fk into the dim is NULL;
+    a `where` key or a `state` entry's column the bundle table lacks makes
+    the population empty (its predicate matches no row), so every fk into the
+    dim is NULL;
     the dim's own resolution reports the key. On an unmarked bundle that key
     is refused.
 
@@ -259,8 +347,8 @@ def fk_destination_population_sql(
     Returns:
         `SELECT DISTINCT "record_id" FROM (...)` (narrowed by
         `matching_no_row_sql` when its predicate matches no row), or None for
-        an unfiltered records grain (any `scd`), whose population is the whole
-        kind.
+        a records grain with neither `where` nor `state` (any `scd`), whose
+        population is the whole kind.
 
     Raises:
         ExportError: A predicate column's type is not one the typed-literal
@@ -273,20 +361,26 @@ def fk_destination_population_sql(
     source = destination.source
     matches_no_row = False
     if source.grain == "records":
-        if not source.where:
+        if not source.where and not source.state:
             return None
-        records_filter, matches_no_row = _population_predicate(
-            sidecar,
-            destination,
-            source.where,
-            sidecar.table(f"records__{source.kind}"),
+        records_table = sidecar.table(f"records__{source.kind}")
+        records_filter, where_absent = _population_predicate(
+            sidecar, destination, source.where or {}, records_table, "where"
         )
+        state, state_absent = _population_state(
+            sidecar, destination, source.state or {}, records_table
+        )
+        matches_no_row = where_absent or state_absent
         relation_sql = build_records_relation_sql(
             sidecar=sidecar,
             fork_path=fork_path,
             kind=source.kind,
             records_filter=records_filter,
         )
+        if state:
+            relation_sql = state_selected_sql(
+                sidecar, fork_path, source.kind, state, relation_sql
+            )
     else:
         property_name = source.property
         assert property_name is not None, (
@@ -299,12 +393,14 @@ def fk_destination_population_sql(
                 destination,
                 membership_where,
                 sidecar.membership_table(source.kind, property_name),
+                "where",
             )
             owner_predicate, owner_absent = _population_predicate(
                 sidecar,
                 destination,
                 owner_where,
                 sidecar.table(f"records__{source.kind}"),
+                "where",
             )
             matches_no_row = membership_absent or owner_absent
             relation_sql = build_membership_relation_sql(

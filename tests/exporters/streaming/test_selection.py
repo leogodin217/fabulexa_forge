@@ -863,7 +863,7 @@ class TestSpanningKeyRefusals:
         ("kind", "key", "temporal_class"),
         [
             ("engine__queue", "ref_kind__head", "tracked"),
-            ("customer", "prop__state__loyalty", "tracked"),
+            ("customer", "prop__run__loyalty", "tracked"),
             ("customer", "prop__entered__loyalty", "slice_only"),
         ],
     )
@@ -871,8 +871,9 @@ class TestSpanningKeyRefusals:
         self, spanning: Path, kind: str, key: str, temporal_class: str
     ) -> None:
         """Claim 25: `ref_kind__head` (gated by its tracked sibling
-        `prop__head`), a tracked `prop__<p>` and the slice_only
-        `prop__entered__loyalty` raise StreamWhereNotConstant."""
+        `prop__head`), a tracked `prop__<p>` (`prop__run__loyalty`; a
+        lifecycle's state column is refused by name first, Claim 10) and the
+        slice_only `prop__entered__loyalty` raise StreamWhereNotConstant."""
         with pytest.raises(
             StreamWhereNotConstant,
             match=_not_constant_message("selected", key, temporal_class),

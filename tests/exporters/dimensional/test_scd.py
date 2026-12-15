@@ -1862,7 +1862,7 @@ def test_consecutive_versions_differ_in_projected_tracked_value(
 
 def test_projected_tracked_props_reads_carried_tracked_sources(tmp_path: Path) -> None:
     """projected_tracked_props returns {os_version} for a table carrying
-    `prop__os_version`, ignoring a `where` key on tracked `state__posture`,
+    `prop__os_version`, ignoring a `state` selector on tracked `posture`,
     a bound-shape `date_ref` and a `null` column."""
     emit_dir = _lifecycle_emit(tmp_path, 1, 2, 1)
     decl = _host_scd2_table_decl(
@@ -1875,7 +1875,7 @@ def test_projected_tracked_props_reads_carried_tracked_sources(tmp_path: Path) -
     filtered = decl.model_copy(
         update={
             "source": SourceDecl(
-                grain="records", kind="host", where={"prop__state__posture": "clean"}
+                grain="records", kind="host", state={"posture": "clean"}
             )
         }
     )
