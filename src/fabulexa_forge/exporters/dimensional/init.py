@@ -697,7 +697,7 @@ def generate_init_config(emit: Emit, notice_sink: NoticeSink) -> str:
     carries its versions-per-record evidence; a documented column carries its
     description (unit appended).
 
-    Journey fact of type `T` (doc § 8, Decision 15): `role: fact`, source
+    Journey fact of type `T` (dimensional.md): `role: fact`, source
     `{grain: journey, kind: T, lifecycles: [...]}` over every lifecycle of
     `TypeEntry.lifecycles`, registry order, `key: [<T>_id, lifecycle, run,
     entered_sim_time]`; columns `<T>_id` (an `fk` to `dim_<T>` via

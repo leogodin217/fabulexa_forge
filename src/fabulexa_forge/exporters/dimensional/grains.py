@@ -394,7 +394,7 @@ def _build_history_interval_grain_inner(
     A `value_predicate` keeps the intervals whose value it selects, applied
     over the derivation's output: the intervals are formed over the whole
     series first, so a kept interval ends at the series' next change whatever
-    that value is (doc Decision 24).
+    that value is (dimensional.md).
 
     Args:
         derivation_sql: The versioned-intervals derivation SELECT.
@@ -455,7 +455,7 @@ def build_history_interval_sql(
     `reconcile_at=None`, so no closing interval reaches it. A `where: {value}`
     keeps the intervals whose value it selects AFTER the derivation formed them
     over the whole series, so a kept interval ends at the series' next change
-    whatever that value is (doc Decision 24).
+    whatever that value is (dimensional.md).
 
     When config and sidecar are provided, resolves fk columns via JOIN.
 
@@ -536,11 +536,11 @@ def _history_interval_query(
     )
 
 
-#: The journey grain's ORDER BY within one lifecycle's part (doc § 8):
+#: The journey grain's ORDER BY within one lifecycle's part (dimensional.md):
 #: `record_id`, `run`, the raw entered `sim_time`; then `lead_sim_time` ASC
 #: NULLS LAST and `state` ASC NULLS FIRST, so a corrupted bundle's
 #: same-instant tie reads its zero-length interval before the one that runs
-#: on (doc § 11) and rows that tie on every key are identical.
+#: on (derivations.md) and rows that tie on every key are identical.
 _JOURNEY_ORDER_BY = ", ".join(
     (
         '"_grain"."record_id"',
@@ -606,7 +606,7 @@ def build_membership_sql(
     then `join_index`, then every remaining column (`_membership_order_by`),
     so the order is total on any bundle.
 
-    Applies an optional `where` (doc § 2): its element / member entries narrow
+    Applies an optional `where` (row-predicates.md): its element / member entries narrow
     the membership rows through the reader relation's predicate; its owner
     entries (creation-constant records columns of the owner kind, gated at
     load) semi-join the rows' owner `record_id` against the selection spine.

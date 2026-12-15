@@ -1057,7 +1057,7 @@ def _resolve_where_columns(
 
     Every key must be an element or member column on the table
     (`is_membership_row_key`: `elem__<f>`, `member__<f>__kind`,
-    `member__<f>__id`, doc § 2). On a marked bundle such a key the table
+    `member__<f>__id`, row-predicates.md). On a marked bundle such a key the table
     lacks (`fk_where_absent_columns`) is dropped and the predicate matches no
     row; the marker is read only for such a key.
 

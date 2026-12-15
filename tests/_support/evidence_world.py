@@ -1,6 +1,5 @@
 """The Evidence world and its state splits, shared by the selection-aware
-fold tests, the state-split stream tests and stream seek (lifecycle-selection
-doc § 6, § 11).
+fold tests, the state-split stream tests and stream seek (state-selection.md).
 
 The Evidence world (`write_evidence_emit`, written through `write_emit`) is
 the design doc's spike fixture: one fact type, `patient`, running one

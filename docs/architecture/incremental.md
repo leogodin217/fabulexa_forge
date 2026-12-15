@@ -35,7 +35,7 @@ emit (run.duckdb + base.json @ the supported `base_format_version`)
    ▼  window → range export           ▼  window → range export
        build_query_specs(…, window) → one QuerySpec per table (dimensional):
          the full-export compile over the truncated tape at end − 1 and start − 1
-           snapshot (type-1 dim, mutable filter) → state(end − 1) whole   → replace
+           snapshot (type-1 dim, mutable selection) → state(end − 1) whole   → replace
            upsert   (a value channel can change)  → state(end−1) ∖ state(start−1) → delete-by-key, insert
            append   (every channel invariant)     → the same delta         → insert
                      │
@@ -106,7 +106,7 @@ window compiles the end horizon, and the start horizon too when a compiled
 table is delta-bearing, each a full-export compile over the same config and
 sidecar; the end horizon's plan notices reach the sink, and the start
 horizon's (the same set, asserted a subset) are dropped, so a plan notice
-reaches the sink once per window — `predicate-value-outside-domain` and, on a
+reaches the sink once per window — on a
 marked bundle, `column-absent-from-corrupted-bundle` and `elected-key-duplicate`.
 The end horizon's compile also counts its `reference-unrenderable` sites
 ([`key-election.md`](key-election.md)), and a window that falls back to a
@@ -158,7 +158,7 @@ table is delivered by a **class** derived statically from its declaration
 
 | Class | Window k delivers | DuckDB write | CSV drop `<name>.csv` | Which tables |
 |---|---|---|---|---|
-| `snapshot` | `state(h)` whole | replace the table | the whole relation, every window | type-1 dims; any table whose records `filter` reads a mutable column (its row set can shrink) |
+| `snapshot` | `state(h)` whole | replace the table | the whole relation, every window | type-1 dims; any table whose records selection reads a value that can change — a tracked `where` key, or a `state` selector — since its row set can shrink |
 | `upsert` | `state(h) EXCEPT ALL state(h')` — the multiset of rows present at `h` and not at `h'`, reconciled by the declared `key`; a changed row and a new row are both in it, undistinguished | delete every target row whose key equals a delta row's key, then insert the delta | the delta | every other table |
 | `append` | the same delta, which for this class contains only new keys | insert the delta | the delta | an `upsert` table every one of whose value channels is horizon-invariant |
 
@@ -200,14 +200,15 @@ read by the classifier and the key gate alike so the two cannot drift):
 
 | Column form | Horizon-invariant iff |
 |---|---|
-| `from:` / `correlation:` / `value_map.from` / `decimal.from` / `date_parse.from` / `json_precision.from` / `derived: timestamp` `source` / `date_ref` `source` / `from` | The source column is constant: an identity column, `created_sim_time`, `sim_time`, `joined_sim_time`, `value` / `property` on a history grain, an element field, a `temporal_class: constant` property whatever its `history_tracked` flag (the contract's never-changes-after-creation guarantee — a genesis-tracked presentation mint qualifies; `history_tracked` is the SCD class, not the constancy answer, and the sidecar `immutable` flag is never consulted), a `history_tracked: false` property — or, on an `scd: type2` dim, any property (a version row carries its version's value). An identity sibling (`ref_kind__<name>`, `ref_index__<name>`) changes only with its `prop__<name>` and is invariant iff that sibling is `temporal_class: constant` — a type-2 read does not excuse it, since history carries no per-version identity (a `slice_only` sibling is refused before this reading). `origin`, `origin_number`, `record_index` and a membership grain's `join_index` are set once and invariant. Not: `active`, `deactivated_at`, `last_mutation_sim_time` (the recorded trail advances), a tracked non-constant property on a non-versioned table, a property declaring neither temporal attribute (unknown constancy — refused, not admitted), `lead_sim_time`, `left_sim_time` |
+| `from:` / `correlation:` / `value_map.from` / `decimal.from` / `date_parse.from` / `json_precision.from` / `derived: timestamp` `source` / `date_ref` `source` / `from` | The source column is constant: an identity column, `created_sim_time`, `sim_time`, `joined_sim_time`, `value` / `property` on a history grain, an element field, every column of a `journey` row but `lead_sim_time`, a `temporal_class: constant` property whatever its `history_tracked` flag (the contract's never-changes-after-creation guarantee — a genesis-tracked presentation mint qualifies; `history_tracked` is the SCD class, not the constancy answer, and the sidecar `immutable` flag is never consulted), a `history_tracked: false` property — or, on an `scd: type2` dim, any property (a version row carries its version's value). An identity sibling (`ref_kind__<name>`, `ref_index__<name>`) changes only with its `prop__<name>` and is invariant iff that sibling is `temporal_class: constant` — a type-2 read does not excuse it, since history carries no per-version identity (a `slice_only` sibling is refused before this reading). `origin`, `origin_number`, `record_index` and a membership grain's `join_index` are set once and invariant. Not: `active`, `deactivated_at`, `last_mutation_sim_time` (the recorded trail advances), a tracked non-constant property on a non-versioned table, a property declaring neither temporal attribute (unknown constancy — refused, not admitted), `lead_sim_time`, `left_sim_time` |
 | `derived: scd_window: valid_from` / `date_ref: {scd_window: valid_from}` | Always (a version's start is its identity) |
 | `derived: scd_window: valid_to` / `date_ref: {scd_window: valid_to}` | Never (the successor closes it). The bound-shape `date_ref` answers from its own branch of the reading, evaluated before any source-column lookup — the reading's fall-through for a column with no source is "invariant", so the branch is load-bearing |
 | `derived: elapsed` | Never (the counterpart row may land later) |
-| `derived: ordinal` | `order_by` resolves to the grain's raw time key under a window-monotone rendering (`created_sim_time` on a records grain, `sim_time` on a history grain, `joined_sim_time` on a membership grain; not a `time` election — the election-aware ordinal amendment, [`dimensional.md`](dimensional.md) § Derived columns) **and** `partition_by` is horizon-invariant. Later rows then never renumber earlier ones |
+| `derived: ordinal` | `order_by` resolves to the grain's raw time key under a window-monotone rendering (`created_sim_time` on a records grain, `sim_time` on a history or journey grain, `joined_sim_time` on a membership grain; not a `time` election — the election-aware ordinal amendment, [`dimensional.md`](dimensional.md) § Derived columns) **and** `partition_by` is horizon-invariant. Later rows then never renumber earlier ones |
 | `fk via: reference` | Every hop column on the resolved path is `temporal_class: constant` or `history_tracked: false` (the terminal `record_id` is identity; an any-kind hop's `ref_kind__` column is read through its `prop__` column's class) — and the destination population admits it (last row) |
+| `fk via: value` | The first hop reads the history row's own value, which never changes on a row, so an edge with no further hop needs only the destination population to admit it (last row); every further hop is read as a `via: reference` hop is |
 | `fk via: membership` | On a membership grain without `as_of` — the FK is the row's own `member__<f>__id` — and the destination population admits it (last row). Never on a records grain (the binding may join later) and never for the point-in-time `as_of` form (its instant may be an interval end) |
-| any `fk`: its destination population ([`dimensional.md`](dimensional.md) § Foreign keys) | Invariant when the destination is an unfiltered `records` grain (the population is the whole kind), or a `records` grain whose every `filter` key is horizon-invariant by this same column reading (membership in the population is fixed at creation: `origin` qualifies, `active` or a tracked property does not). Any other narrowed destination varies: the target may enter the destination's population later |
+| any `fk`: its destination population ([`dimensional.md`](dimensional.md) § Foreign keys) | Invariant when the destination is a `records` grain with neither `where` nor `state` (the population is the whole kind), or a `records` grain with no `state` whose every `where` key is horizon-invariant by this same column reading (membership in the population is fixed at creation: `origin` qualifies, `active` or a tracked property does not). Any other narrowed destination varies: the target may enter the destination's population later |
 | `lookup` | Always (`LookupColumnSafety` admits only `temporal_class: constant` reads) |
 | `null` | Always |
 
@@ -277,8 +278,8 @@ the corrupter's recorded orphan key — so an orphan renders its recorded key an
 reference to a record created after the horizon its own key in every window, and an
 append-delivered fact row carries the key the one-shot export carries. A target that
 is a record at the emit's end but not at the window's horizon takes the destination's
-population closure as the one-shot evaluates it, so a `filter`-excluded target renders
-`NULL` in every window ([`dimensional.md`](dimensional.md) § Foreign keys). A drip of a
+population closure as the one-shot evaluates it, so a target the dimension's selection
+excludes there renders `NULL` in that window too ([`dimensional.md`](dimensional.md) § Foreign keys). A drip of a
 corrupted bundle drains to its one-shot export in source, base and dimensional.
 
 **The two-horizon compile.** Each horizon compile is the shipped full-export
@@ -293,7 +294,10 @@ under the full export's column list in declared order and **ordered by every
 projected column** — a total order over distinct rows that needs no internal
 column (byte-identical duplicates, which the contract allows and the multiset
 difference preserves, are the only ties and are indistinguishable). A
-`snapshot` table's spec is the end-horizon query alone. The delta relation is
+`snapshot` table's spec is the end-horizon query alone. A `journey` table's difference is
+taken part by part, one lifecycle at a time: its parts are the same lifecycles at both
+horizons, so no row of one part meets another's, and its key's uniqueness is counted
+across all of them. The delta relation is
 schema-identical to the one-shot table. Within each horizon's wrap, a truncated
 records presenter (one as-of rank over `history` per tracked property) that the
 compiled query reads at more than one site is bound `AS MATERIALIZED` — derived once
@@ -566,13 +570,14 @@ truncated tape's honesty and the bridging theorem
 ([`playback.md`](playback.md) § Shaped state); **start-horizon guard verdicts
 implied by end-horizon verdicts** (§ Horizon windowing — horizon economy), which is
 what lets a delta-free compile open one horizon; and **row-set monotonicity under
-truncation** — for every table not filtered on a mutable column, the keys present
+truncation** — for every table whose selection reads no mutable value, the keys present
 at an earlier horizon are present at every later one: `history` is append-only, the
 records spine (`created_sim_time ≤ T`), the membership intervals (`joined_sim_time
 ≤ T`), and the SCD-2 version set (change instants ≤ T) are prefix-monotone in T, every
-other row-selecting predicate (`source.where`, `source.value`, `fk.where`,
+other row-selecting predicate (a history, journey or membership grain's `where`, `fk.where`,
 `elapsed.other_where`) reads columns verbatim under truncation, and a membership-FK
-fan-out only adds rows. Only a records `filter` can read a mutable column, which is
+fan-out only adds rows. Only a records grain's `where` or `state` can read a value that
+changes, which is
 exactly the `snapshot` condition — this is what makes delete-by-key-then-insert
 reproduce `state(h)`. The dependency is on the vendored contract
 ([`base-format.md`](../../contract/base-format.md)), which this driver reads but does

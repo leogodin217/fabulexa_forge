@@ -18,7 +18,9 @@ T) is how shaped `state` is realized. The seam is loom's only dependency on
 forge; what loom meets on the current surface is collected in
 [`migrations/loom-base-format-15.md`](../migrations/loom-base-format-15.md), and what
 the move to base format 19 adds beside it in
-[`migrations/loom-base-format-19.md`](../migrations/loom-base-format-19.md).
+[`migrations/loom-base-format-19.md`](../migrations/loom-base-format-19.md), and what
+a seek, a shaped ask and nhs's journey table show under lifecycle selection in
+[`migrations/lifecycle-selection.md`](../migrations/lifecycle-selection.md).
 
 **Source:** [`playback/`](../../src/fabulexa_forge/playback/),
 [`tests/playback/`](../../tests/playback/). Public API:
@@ -152,7 +154,7 @@ The atom is the kind — a declared type or an engine kind, each with its one
 `(owner_kind, property_name)` pair. A kind is table identity — no corrupter can
 re-home a row — so an atom's population is exactly its table's rows on the
 sole branch, dirt included. Splitting one kind into several outputs is an
-author filter on its columns in a shape above the seam, never an atom of its
+author's selection (`where`, `state`) in a shape above the seam, never an atom of its
 own. Engine kinds (`engine__queue`, `engine__decision`) and their collections
 (`engine__queue.waiters`, `engine__pairing.pairs`) are ordinary atoms.
 

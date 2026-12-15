@@ -710,7 +710,7 @@ def build_junction_render_sql(
     semi-joined against `build_selection_spine_sql(table.owner_kind, …)` (doc § The
     parent lookup) — no owner attribute projects, only membership; its element and
     member entries narrow the membership rows themselves (`membership_row_conditions`,
-    doc § 2); under `table.where_matches_no_row`
+    row-predicates.md); under `table.where_matches_no_row`
     the render yields no row. A windowed export runs this same
     render over the truncated tape at each horizon, where an interval open at the
     horizon presents a NULL `left_sim_time`. Total ORDER BY `(record_id, join_index)`,

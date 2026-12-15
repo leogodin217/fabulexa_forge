@@ -66,6 +66,7 @@ def kind_fold(emit: Emit, kind: str, *, ordered: bool) -> str:
         with_row_ordinal=False,
         record_identity=(),
         reconcile=None,
+        selection=None,
     )
 
 

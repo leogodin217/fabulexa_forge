@@ -338,7 +338,7 @@ one `null` (`IN`, with `OR IS NULL` when `null` is listed; `[null]` alone is
 
 
 class NotIn(StrictBaseModel):
-    """The complement of a positive predicate value (doc § 1)."""
+    """The complement of a positive predicate value (row-predicates.md)."""
 
     not_in: PositiveValue
     """The positive value X whose rows are excluded: `{not_in: X}` selects
@@ -375,7 +375,7 @@ The well-formedness rule rides the type, not the models: every field declared
 `dict[str, PredicateValue]`, where it applies per entry."""
 
 StateSelection: TypeAlias = dict[str, PredicateValue]
-"""Lifecycle name -> the states admitted (doc § 3). Entries AND-join. Checked
+"""Lifecycle name -> the states admitted (state-selection.md). Entries AND-join. Checked
 against the subject kind's lifecycles and each lifecycle's states at plan time
 (check_state_selection); a mapping value is a PredicateValue, so a bare null,
 an empty list, a repeated element and a nested not_in are refused at parse at
@@ -932,7 +932,7 @@ class ColumnDecl(StrictBaseModel):
         return self
 
 
-#: The journey grain's `where` keys: its own row's selectable columns (doc § 8).
+#: The journey grain's `where` keys: its own row's selectable columns (dimensional.md).
 JOURNEY_WHERE_KEYS: frozenset[str] = frozenset({"lifecycle", "state", "run"})
 
 
@@ -950,19 +950,19 @@ class SourceDecl(StrictBaseModel):
     records and journey."""
     lifecycles: list[str] | None = None
     """Journey grain only, required there: the non-empty, duplicate-free list of
-    lifecycles the journey spans (doc § 8). Refused at parse on any other grain;
+    lifecycles the journey spans (dimensional.md). Refused at parse on any other grain;
     `grain: journey` refuses `property` and a missing or empty `lifecycles`. The
     journey grain's `where` keys are `lifecycle`, `state` and `run` (any other
     key refused at parse, as on the history grains)."""
     where: dict[str, PredicateValue] | None = None
-    """Row predicate over the grain's own row (doc § 2): records columns on
+    """Row predicate over the grain's own row (row-predicates.md): records columns on
     records; `value` (the only key) on history_point and history_interval;
     element and member columns on membership; `lifecycle`, `state` and `run`
     on journey."""
     state: StateSelection | None = None
-    """Records grain only: the lifecycle selector, read at the horizon (doc § 5).
-    On any other grain a set `state` is refused at parse, naming the grain's
-    own predicate surface (`where` over `elem__` fields on membership;
+    """Records grain only: the lifecycle selector, read at the horizon
+    (state-selection.md). On any other grain a set `state` is refused at parse, naming
+    the grain's own predicate surface (`where` over `elem__` fields on membership;
     `where: {value: …}` on a history grain; `where: {state: …}` on journey)."""
 
     @field_validator("state")
@@ -1052,7 +1052,7 @@ class SourceDecl(StrictBaseModel):
         return self
 
     def _check_journey_fields(self) -> None:
-        """The journey grain's own parse rules (doc § 8).
+        """The journey grain's own parse rules (dimensional.md).
 
         Raises:
             ValueError: `lifecycles` is missing, empty or repeats a name, or
@@ -1554,7 +1554,7 @@ class SourceTableDecl(StrictBaseModel):
     = every row of the selected population."""
     state: StateSelection | None = None
     """The lifecycle selector of a state table (`kind` form only): the table
-    holds the records selected at its horizon (doc § 5). On the `membership`
+    holds the records selected at its horizon (state-selection.md). On the `membership`
     form a set `state` is refused at parse: "`state` selects records; on a
     membership unit select with `where` over element fields" (doc § Validation
     Rules)."""
@@ -1665,7 +1665,7 @@ class SourceEventSourceDecl(StrictBaseModel):
     state: StateSelection | None = None
     """The lifecycle selector of a records events source (`kind` form only):
     the source logs a record's events while it is selected, `create` on
-    entering and `destroy` on leaving (doc § 6). On the `membership` form a
+    entering and `destroy` on leaving (state-selection.md). On the `membership` form a
     set `state` is refused at parse, as on SourceTableDecl."""
     description: str | None = None
     """Author-supplied gloss for this source's item-type label in the
@@ -2689,7 +2689,7 @@ class KindStream(StrictBaseModel):
     AND-joined. Recipe: streaming/stream-where. Absent = every row."""
     state: StateSelection | None = None
     """The lifecycle selector: the stream carries a record's events while it is
-    selected, a 'c' when it enters and a 'd' when it leaves (doc § 6).
+    selected, a 'c' when it enters and a 'd' when it leaves (state-selection.md).
     MembershipStream takes no `state` (an unknown field there, refused).
     Non-empty with non-empty keys when present. Absent = every record."""
     only: list[str] | None = None

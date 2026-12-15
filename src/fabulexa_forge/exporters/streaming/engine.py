@@ -1895,7 +1895,7 @@ def _build_stream_fold(
     the stream's spine as a `record_id IN (spine)` semi-join
     (§ Row selection); a kind stream's `state` is the fold's own selection
     (`_stream_state`), so the fold emits its enter 'c' and exit 'd'
-    (lifecycle-selection doc § 6). Reads no emit rows.
+    (state-selection.md). Reads no emit rows.
 
     Args:
         sidecar: The open emit's sidecar view.
@@ -2810,7 +2810,7 @@ def _snapshot_state_selected_sql(
     T + 1): the `history` as-of winner at T, or the records cells once T
     reaches the sole branch's slice_at, where the live fold's closing 'r'
     classifies against the cells — so snapshot plus later events equals the
-    unseeked stream (Claim 19).
+    unseeked stream.
 
     Args:
         sidecar: The open emit's sidecar.

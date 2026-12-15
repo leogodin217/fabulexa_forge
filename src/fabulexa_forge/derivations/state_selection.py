@@ -1,7 +1,7 @@
 """State-selection derivation: the records a `state` selector selects.
 
 A record is selected at an instant when, for every entry `L: X` of the
-selector, X admits its state in lifecycle L as of that instant (doc § 3): at
+selector, X admits its state in lifecycle L as of that instant (state-selection.md): at
 the tape's end the records cell `prop__state__<L>`, before it the as-of winner
 of its `state__<L>` series in `history` (NULL when none: never started). The
 admission test is the rendering authority's condition over that state as
@@ -149,7 +149,7 @@ def build_state_selected_at_sql(
     horizon: int | None,
 ) -> str:
     """The record ids selected at one horizon: the table renders' semi-join
-    (doc § 5).
+    (state-selection.md).
 
     A record is selected when, for every entry L: X, X admits its state in L,
     compiled by render_predicate_condition over that state as VARCHAR. With

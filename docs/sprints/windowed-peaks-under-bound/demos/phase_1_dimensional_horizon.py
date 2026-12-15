@@ -166,7 +166,7 @@ def pre_change_specs(
         sql = compose_window_delta_sql(
             end.sql, start.sql, [col.name for col in decl.columns]
         )
-        specs.append(replace(end, sql=sql, write_mode=delivery))
+        specs.append(replace(end, parts=(sql,), write_mode=delivery))
     return specs
 
 
@@ -219,13 +219,13 @@ def main() -> int:
                 rows.append((window.label, got, same))
     # measure_query_peak opens its own one-thread connection: the emit is closed.
     one_shot = {
-        name: measure_query_peak(emit_dir, sql, profile)[0]
+        name: measure_query_peak(emit_dir, (sql,), profile)[0]
         for name, sql in one_shot_sql.items()
     }
     print("\nDay drip of the recipe emit: peak buffer memory, one thread (MiB)")
     print(f"  {'window':<18} {'table':<20} {'mode':<8} {'window':>8} {'one-shot':>9}")
     for label, spec, same in rows:
-        peak, _ = measure_query_peak(emit_dir, spec.sql, profile)
+        peak, _ = measure_query_peak(emit_dir, spec.parts, profile)
         print(
             f"  {label:<18} {spec.table_name:<20} {spec.write_mode:<8}"
             f" {peak / MIB:>8.1f} {one_shot[spec.table_name] / MIB:>9.1f}"

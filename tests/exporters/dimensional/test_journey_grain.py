@@ -1,4 +1,4 @@
-"""The dimensional `journey` grain (doc § 8; Claims 24 and 33): its parse
+"""The dimensional `journey` grain (dimensional.md; Claims 24 and 33): its parse
 refusals, the `lifecycles` resolution, its `where`, declared values, key
 stability, delivery class, foreign-key anchor and the episode join.
 
@@ -104,7 +104,7 @@ _PROJECTED = (
     "left_sim_time",
 )
 
-#: The natural key over the projected columns (doc § 8).
+#: The natural key over the projected columns (dimensional.md).
 _NATURAL_KEY = ["patient_id", "lifecycle", "run", "entered_sim_time"]
 
 #: The `lifecycle` channel's declared values: registry order, each glossed

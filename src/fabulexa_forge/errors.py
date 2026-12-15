@@ -293,7 +293,7 @@ class SourceWhereColumnUnresolved(ExportError):
     element field or `member__` column, a bare property name, and an unknown
     column all land here. On a membership unit an `elem__<f>` /
     `member__<f>__kind` / `member__<f>__id` key resolves against the
-    membership table instead (doc § 2), and one that table lacks lands here
+    membership table instead (row-predicates.md), and one that table lacks lands here
     too; a structural membership column (`fork_path`, `record_id`,
     `join_index`, `joined_sim_time`, `left_sim_time`) stays refused. Message
     per source.md § Validation Rules: `"{owner}: where key '{key}' is not a
@@ -329,13 +329,13 @@ class PredicateSelectsNothing(ExportError):
 
 class StateLifecycleUnknown(ExportError):
     """A `state` key is not a lifecycle of the unit's subject kind, or the kind
-    is an engine kind (doc § 3). Message names the location, the key, the
+    is an engine kind (state-selection.md). Message names the location, the key, the
     kind's lifecycles in registry order (or "runs no lifecycle") and the
     closest match when one is close (difflib, default cutoff)."""
 
 
 class StateColumnAsWhereKey(ExportError):
-    """A `where` key is `prop__state__<L>` (doc § 2, Claim 10), on any unit of
+    """A `where` key is `prop__state__<L>` (row-predicates.md), on any unit of
     any mode. Message: "{location}: select the state of lifecycle '{L}'
     with `state: {{{L}: …}}`". Raised before the mode's creation-constant gate, so
     source and streaming name this error, not their not-constant error."""
@@ -365,7 +365,7 @@ class FkValueNotReference(ExportError):
 class MembershipOwnerWhereNotConstant(ExportError):
     """A dimensional membership grain's `where` key names a records column of
     the owner kind whose gating column's `temporal_class` is not `constant`
-    (doc § 2): the owner side is read through the selection spine at the
+    (row-predicates.md): the owner side is read through the selection spine at the
     tape's end, so only a creation-constant column selects the same rows at
     every horizon."""
 
@@ -537,7 +537,7 @@ class StreamWhereColumnUnresolved(ExportError):
     """A `where` key names no records column of the subject kind that row
     selection can read — structural columns and unknown columns land here,
     as does an `elem__<f>` / `member__<f>__kind` / `member__<f>__id` key a
-    membership stream's table lacks (one it carries resolves, doc § 2).
+    membership stream's table lacks (one it carries resolves, row-predicates.md).
     Message:
     `"stream '{name}': where key '{key}' is not a records column of kind
     '{kind}' that row selection can read"`; for an element / member key the

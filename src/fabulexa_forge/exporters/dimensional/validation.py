@@ -30,7 +30,7 @@ the config names but the bundle lacks is not refused: `resolve_table` reports
 it with one `column_absent_notice` per (bundle table, column, config site) and
 resolves it (Decision 25) — the output column is omitted (and any column
 derived from it), a predicate over it (a `where` key, or a `state` entry's
-`prop__state__<L>` column, doc § 11) matches no row, a type-2 table it left
+`prop__state__<L>` column, selection-spine.md) matches no row, a type-2 table it left
 with no versioning column keeps one version per record, and a table whose key
 it takes is omitted with every fk into it. Each site finds its absent names
 from the sidecar alone and reads the marker only when one is absent; on an
@@ -230,7 +230,7 @@ def _grain_projectable_surface(
 
     Includes sidecar-declared columns for the grain's DuckDB table plus the
     virtual lead_sim_time for history_interval. The journey grain's surface
-    is its relation's columns alone (`JOURNEY_COLUMNS`, doc § 8).
+    is its relation's columns alone (`JOURNEY_COLUMNS`, dimensional.md).
 
     Args:
         source: The grain source binding.
@@ -769,9 +769,9 @@ def check_source_where_values(
     A records grain checks each key against the grain table's column (its
     type, its `declared_domain`); a membership grain its element / member
     keys against the membership table and its owner keys against the owner
-    kind's records table (doc § 2). A history grain's `value`
+    kind's records table (row-predicates.md). A history grain's `value`
     checks against the property's own records column: its type for
-    castability, `history_value_domain` for the domain (doc § 1 — the
+    castability, `history_value_domain` for the domain (row-predicates.md — the
     condition still renders against `history.value` as VARCHAR). A journey
     grain's keys check per `check_journey_where_values`.
 
@@ -900,8 +900,8 @@ def check_source_selection(table_decl: "TableDecl", sidecar: "Sidecar") -> None:
     """Enforce SourceSelection over the grain source, before the absent-key
     rule and every other predicate rule.
 
-    A `where` key naming a lifecycle's state column is refused (doc § 2,
-    Claim 10) — every key of a records or history grain, the owner keys of a
+    A `where` key naming a lifecycle's state column is refused
+    (row-predicates.md) — every key of a records or history grain, the owner keys of a
     membership grain (`split_membership_where`) — before the membership
     owner-key gate, so the author is pointed at `state`. A records grain's
     `state` is checked against the kind's lifecycles and each lifecycle's
@@ -940,7 +940,7 @@ def check_source_selection(table_decl: "TableDecl", sidecar: "Sidecar") -> None:
 def check_membership_where_keys(
     source: "SourceDecl", table_decl: "TableDecl", sidecar: "Sidecar"
 ) -> None:
-    """Enforce the membership grain's owner-key gate (doc § 2): a `where` key
+    """Enforce the membership grain's owner-key gate (row-predicates.md): a `where` key
     that is not an element / member column (`split_membership_where`) reads
     the owner's records row through the selection spine, so it must be a
     column row selection can read (`is_where_key`) whose gating column
@@ -1750,9 +1750,9 @@ def _predicate_absences(
 
     A records grain's keys read its records table, as does each of its
     `state` entries' `prop__state__<L>` column (site `state`, after the
-    `where` keys; doc § 11). A membership grain's
+    `where` keys; selection-spine.md). A membership grain's
     element / member keys read its membership table; its owner keys
-    (`is_where_key`) the owner kind's records table (doc § 2) — any other
+    (`is_where_key`) the owner kind's records table (row-predicates.md) — any other
     owner-side key is no column site (the owner-key gate refuses it on every
     bundle), so it is never absent here. Never raises.
 

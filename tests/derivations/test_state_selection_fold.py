@@ -1,4 +1,4 @@
-"""Tests for the selection-aware fold (doc § 6, § 11): the selection intervals
+"""Tests for the selection-aware fold (state-selection.md): the selection intervals
 (`_support.selection_intervals`'s oracle) and the fold's `selection` keyword
 (`build_row_state_events_sql`), Claims 16, 21, 29 and 30.
 
@@ -248,7 +248,7 @@ def test_moves_materialize_to_live_selection(
     form: str, bundles: dict[str, Path]
 ) -> None:
     """Materializing the selected fold to each instant yields exactly the
-    records selected and live there (doc § 6: an exit at a deactivation
+    records selected and live there (state-selection.md: an exit at a deactivation
     while selected, an enter only where the selection turns on)."""
     selection = SIX_FORMS[form]
     events = fold_events(
@@ -265,7 +265,7 @@ def test_moves_materialize_to_live_selection(
         assert materialize(events, at) == expected, at
 
 
-# --- Claim 16: doc § 6's table row by row -------------------------------------
+# --- Claim 16: state-selection.md's event table row by row ------------------
 
 _TABLE_ROWS: dict[str, list[tuple[str, int, str]]] = {
     # e1 created unselected: nothing; enters at 20; leaves at its deactivation
@@ -324,13 +324,13 @@ _TABLE_ROWS: dict[str, list[tuple[str, int, str]]] = {
     ],
 }
 """Form -> the selected fold's (record_id, sim_time, op) under every tracked
-property's change scope (doc § 6's table)."""
+property's change scope (state-selection.md's event table)."""
 
 
 @pytest.mark.parametrize("form", list(_TABLE_ROWS))
 def test_doc_table_rows(form: str, bundles: dict[str, Path]) -> None:
-    """Each record's events follow doc § 6's table: created selected 'c',
-    enter 'c', exit 'd', a 'u' between admitted states, a deactivation while
+    """Each record's events follow state-selection.md's event table: created selected
+    'c', enter 'c', exit 'd', a 'u' between admitted states, a deactivation while
     selected 'd', an enter at a deactivation 'c' then 'd', nothing outside."""
     events = fold_events(
         bundles["clean"],
@@ -345,7 +345,7 @@ def test_doc_table_rows(form: str, bundles: dict[str, Path]) -> None:
 def test_enter_then_deactivate_is_c_then_d(bundles: dict[str, Path]) -> None:
     """An enter at a deactivation instant renders 'c' carrying the
     after-image at that instant, then the deactivation's 'd' with a NULL
-    image, consecutive in fold order (Claim 16, doc § 6)."""
+    image, consecutive in fold order (Claim 16, state-selection.md)."""
     events = fold_events(
         bundles["clean"],
         SIX_FORMS["terminal"],
@@ -397,7 +397,7 @@ def test_enter_exit_whatever_scope_and_projection(
     form: str, scope: str, projection: str, bundles: dict[str, Path]
 ) -> None:
     """Enter and exit fire under every change scope and projection: the
-    moves equal those under the full scope (Claim 16, doc § 6)."""
+    moves equal those under the full scope (Claim 16, state-selection.md)."""
     events = fold_events(
         bundles["clean"],
         SIX_FORMS[form],
@@ -484,7 +484,7 @@ _TIE_FORMS: dict[str, dict[str, PredicateValue]] = {
 def test_tie_renders_in_sub_event_order(form: str, bundles: dict[str, Path]) -> None:
     """A tie leaving and re-entering renders 'd' then 'c', one entering and
     leaving 'c' then 'd'; the last event at the instant agrees with the
-    as-of selection there (Claim 29, doc § 6, § 11)."""
+    as-of selection there (Claim 29, state-selection.md)."""
     selection = _TIE_FORMS[form]
     events = fold_events(
         bundles["tie"],
@@ -509,7 +509,7 @@ def test_reconciliation_classified_by_its_after_image(
     """At the tape's end, an 'r' renders 'r' selected before and after (e2's
     bed cell), 'c' entering (e4's cell treating), 'd' leaving (e3's cell
     waiting) and nothing outside both (e5's cell left), where the
-    unselected fold reconciles all four (Claim 21, doc § 11)."""
+    unselected fold reconciles all four (Claim 21, state-selection.md)."""
     selected = fold_events(
         bundles["tape_end"],
         SIX_FORMS["treating"],
@@ -559,7 +559,7 @@ def test_outside_state_held_by_not_in_only(bundles: dict[str, Path]) -> None:
     """e3 (history and cell `lost` from 80) and e4 (cell `lost` at the tape's
     end) are held by `{not_in: [waiting]}` and by no positive split: in the
     reconciled intervals, at the tape's end, and in the fold's moves
-    (Claim 30, doc § 1, § 11)."""
+    (Claim 30, row-predicates.md)."""
     outside = bundles["outside"]
     not_in = SIX_FORMS["not_waiting"]
     held = selection_spans(outside, not_in, SLICE_AT)

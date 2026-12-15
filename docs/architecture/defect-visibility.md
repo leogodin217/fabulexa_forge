@@ -107,7 +107,7 @@ from the author's config, not from a rendering choice:
 | A tape's-end snapshot has no time axis | A `history` defect whose damage lies before `slice_at` shows in base and source state at an earlier horizon (`slice_at: T`, an incremental window, playback `state(T)`) and in every event or version output |
 | An audit log records writes, not table state | A records-cell defect on a tracked column (`null_cells` / `mutate_cells` / `dangle_reference` on a tracked reference) shows in source's state table, not in its event log; the log's replay disagreeing with the state table *is* the lesson |
 | A stream carries no state after a record's delete | A records-cell defect on a tracked column of a deactivated record (its `d` delivered, its after-image gone) shows in no streaming output; it shows in tier-1 playback's `r`, source state and base |
-| The author's config does not export the damaged data | A config with no table over the damaged kind or property (a source config with no state table for the kind, a dimensional config with no table over the property, a `columns:` list that leaves the column out) shows nothing for it. A dimensional `history_point` fact's `value:` filter is such a choice: a `history` value the filter drops shows in no row of that fact, and a tie the filter thins below two kept rows shows as one row ([`dimensional.md`](dimensional.md) § History point vs interval facts) |
+| The author's config does not export the damaged data | A config with no table over the damaged kind or property (a source config with no state table for the kind, a dimensional config with no table over the property, a `columns:` list that leaves the column out) shows nothing for it. A dimensional history fact's `where: {value: …}` is such a choice: a `history` value it drops shows in no row of that fact, and a tie it thins below two kept rows shows as one row ([`dimensional.md`](dimensional.md) § History point vs interval facts) |
 
 ### The four rules
 
@@ -182,7 +182,7 @@ a `history_interval` fact. The fold rule is
 
 **4. One output row per bundle row of its grain.** No join multiplies a row: every
 edge, lookup and identity relation an output joins is one row per `record_id`, and a
-membership edge one row per membership row key `(owner, join_index)`. A duplicated
+membership edge one row per `(owner, member)`. A duplicated
 anchor adds exactly its copy, a duplicated target adds nothing to the rows that
 reference it (and is a duplicate member of its own dimension), and a duplicated
 membership row adds nothing. Copies agree only on `record_id` and `record_index`: a
@@ -199,13 +199,16 @@ one-shot export.
 
 Each cell names where the defect is visible under § Visibility, defined. "(scope)"
 marks a § Visibility scope limit. Cells assume the export declares the damaged table
-or column.
+or column. Under a `state` selector a defect in the selected lifecycle's state shows as
+rows moving: a record enters or leaves the unit where the bundle says it did, and a state
+outside the lifecycle's own lands only in a `not_in` split
+([`state-selection.md`](state-selection.md) § Over a corrupted bundle).
 
 | Operation (class) | Source | Dimensional | Base | Streaming | Playback |
 |---|---|---|---|---|---|
 | `null_cells` / `mutate_cells`, records, untracked column | state row | records-grain row, type-1 dim | every horizon | every `c`/`u` after-image | events, snapshot |
 | `null_cells` / `mutate_cells`, records, tracked column | state row at the tape's end (log: scope) | records-grain row; SCD-2 closing version | tape's end | closing `r` (a deactivated record: scope) | closing `r`; `snapshot(T ≥ slice_at)` |
-| `null_cells` / `mutate_cells`, `history.value` | log entry at that event; state at a horizon after it, until the series' next row | SCD-2 version; history facts | horizons after it, until the series' next row (never the tape's end, which reads cells) | `u` after-image; closing `r` restoring the cell when it was the latest | events; `snapshot` before `slice_at` |
+| `null_cells` / `mutate_cells`, `history.value` | log entry at that event; state at a horizon after it, until the series' next row | SCD-2 version; history and journey facts | horizons after it, until the series' next row (never the tape's end, which reads cells) | `u` after-image; closing `r` restoring the cell when it was the latest | events; `snapshot` before `slice_at` |
 | `null_cells` / `mutate_cells`, membership `elem__` | junction row; log join/leave entry | membership-grain row | (scope) | membership event | membership event and snapshot |
 | `duplicate_rows`, records (`duplicate_row`, `near_duplicate_row`, `conflicting_duplicate_row`) | two state rows; each copy's log rows | two grain rows; duplicate dimension member | two rows | each copy's events | each copy's events and snapshot rows |
 | `duplicate_rows`, `history` | empty `update` (`changes = {}`) at that instant | `history_interval`: zero-length row (SCD-2: merges away) | (scope: snapshot) | second `u` at that instant | second `u` |
@@ -326,7 +329,7 @@ a synthetic run of the same commands. It shows:
 `instant: timestamp` render as the anchored timestamp text, a source event log's
 `item_type` by forge's rule (`item_type`, else the `kind_labels` label, else the
 kind), an any-kind `history` value in its raw `kind:id` form, a column under its
-config rename, and a `history_point` fact through its `value:` filter. Its known
+config rename, and a `history_point` fact through its `where: {value: …}`. Its known
 limits are listed with the kit itself, in the real-emit kit's `COMMANDS.md`
 § Known limits (the kit lives outside the repo, beside the design's handoff).
 
@@ -388,13 +391,14 @@ not re-run.
 - **Membership tables reconcile nothing.** A membership table is a single statement
   with no `history` twin.
 - **Dimensional's destination-population closure** for a resolved target holds on
-  every bundle: a target a dimension's `filter` excludes renders NULL. Only a target
+  every bundle: a target a dimension's `where` or `state` leaves out renders NULL. Only a target
   that is no record of the destination kind renders its raw value.
 - **No `FOREIGN KEY` constraint** is declared by any writer, so a warehouse carrying
   a corrupted bundle's dangling keys loads.
-- **The clean `via: membership` fan-out** (an owner holding one member in several
-  membership rows on a conformant emit) is the author's to narrow with `where`; it is
-  not a defect and the check does not count it.
+- **The `via: membership` fan-out over distinct members** (an owner whose passing rows
+  name several members, on a conformant emit) is the author's to narrow with `where`; it
+  is not a defect and the check does not count it. One member held in several rows never
+  repeats the fact row ([`dimensional.md`](dimensional.md) § Foreign keys).
 
 ## Related
 

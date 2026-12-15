@@ -53,7 +53,7 @@ class TableKeys:
 class GrainChannelDoc:
     """A grain channel's forge-resolved documentation: a column a grain
     builds from several source series, which no one sidecar column documents
-    (the journey grain's `lifecycle`, `state` and `run`, doc § 8).
+    (the journey grain's `lifecycle`, `state` and `run`, dimensional.md).
 
     `description` is the channel's structural description in the consumer's
     voice; `enum_options` its declared values, empty when it declares none.

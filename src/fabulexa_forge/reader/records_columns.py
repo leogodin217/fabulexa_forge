@@ -58,7 +58,7 @@ _LIFECYCLE_STATE_PREFIX: Final[str] = "state__"
 #: `run__<L>`.
 _LIFECYCLE_RUN_PREFIX: Final[str] = "run__"
 
-#: The type a lifecycle state is compared as (doc § 3): a `state` value's
+#: The type a lifecycle state is compared as (state-selection.md): a `state` value's
 #: elements are checked against it and its condition renders over the state
 #: cast to it.
 STATE_SQL_TYPE: Final[str] = "VARCHAR"

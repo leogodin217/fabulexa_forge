@@ -21,7 +21,7 @@ form is `_channel_variance`; the classifier and the key gate read the same
 function so the two cannot drift. A records grain's selection — its `where`
 keys and each `state` entry's `prop__state__<L>` column
 (`_selection_columns`) — reads through `_source_variance` too, so a `state`
-selector is horizon-variant exactly as a tracked `where` key is (doc § 5).
+selector is horizon-variant exactly as a tracked `where` key is (state-selection.md).
 """
 
 from __future__ import annotations
@@ -120,7 +120,7 @@ def _source_variance(
     surface (`join_index`, a journey row's `lifecycle`, `state` and `run`
     included) is verbatim under truncation, so a journey `key` over any of
     its columns but `lead_sim_time` is stable and the grain delivers as
-    `history_interval` does (doc § 8).
+    `history_interval` does (dimensional.md).
     """
     if name in _VARYING_SURFACE_COLUMNS:
         return f"is the interval end {name}"

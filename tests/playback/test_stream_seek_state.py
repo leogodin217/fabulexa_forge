@@ -1,5 +1,5 @@
 """Stream playback's `seek(T)` under a `state` selector (lifecycle-selection
-doc § 6, Claim 19): the snapshot half holds exactly the records each split
+state-selection.md, Claim 19): the snapshot half holds exactly the records each split
 selects at T, each with its image at T, and snapshot plus the events after T
 equals the unseeked stream.
 

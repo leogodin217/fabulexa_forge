@@ -306,8 +306,8 @@ The reader exposes each as a typed, frozen view, in name order:
 A **kind** is a key of `types` or of `engine_kinds`, and each kind has exactly one
 records table, `records__<kind>`, and one membership table per collection. A kind
 is the unit every downstream surface addresses: a population, a stream's subject, a
-playback atom. Splitting one kind's rows across several outputs is an author filter
-on its columns, never a partition the reader declares.
+playback atom. Splitting one kind's rows across several outputs is an author's selection
+(`where` on its columns, `state` on its lifecycles), never a partition the reader declares.
 
 **Role is read, never inferred.** `role_of` is the one narrowing point for a
 declared role, as `temporal_class` is for a class:
@@ -606,14 +606,14 @@ base-table rows that match.
 | Builder | Relation | Filtered to |
 |---|---|---|
 | `build_records_relation_sql` | `records__<kind>`, full sidecar column list | `fork_path` + `records_filter`, a predicate over the kind's columns |
-| `build_history_relation_sql` | `history` (the six fixed columns) | `fork_path`, `kind`, `property`, and — when given — `value`, compared as a raw `VARCHAR` literal against `history.value`, never type-coerced, since `history.value` is always `VARCHAR` per contract |
-| `build_membership_relation_sql` | the entry `Sidecar.membership_table(owner_kind, property)` returns — its name read from the entry, never composed — full column list | `fork_path` + a `where` predicate over `elem__` columns |
+| `build_history_relation_sql` | `history` (the six fixed columns) | `fork_path`, `kind`, `property`, and — when given — a predicate over `value`, rendered against `history.value` as `VARCHAR`, never type-coerced, since `history.value` is always `VARCHAR` per contract |
+| `build_membership_relation_sql` | the entry `Sidecar.membership_table(owner_kind, property)` returns — its name read from the entry, never composed — full column list | `fork_path` + a `where` predicate over `elem__` and `member__<f>__kind` / `__id` columns |
 
-Each predicate value is a scalar or a non-empty list of alternatives, compiled to
-`=` or `IN` by the one rendering authority
+Each predicate value is compiled by the one rendering authority
 ([`row-predicates.md`](row-predicates.md)). The builders own the half the
 authority cannot: resolving each predicate column's DuckDB type from the sidecar,
-so literals are typed against the column they compare to. A column whose declared
+so literals are typed against the column they compare to; a predicate column the table
+lacks is a `ColumnNotFoundError`. A column whose declared
 type the shared typed-literal renderer does not recognize — a `BLOB`, a
 producer-custom array or struct — is refused with an `ExportError` naming the
 type on the records and membership builders, rather than compared as a `VARCHAR`
@@ -1044,8 +1044,8 @@ answers a value the routing surface dropped.
   list, one role, and one set of origins. A partition inside a kind — reading a
   `prop__<type>_type` column as a discriminator, say — would be a second type
   system forge invented over author data; a `<type>_type` column is an ordinary
-  author property. Splitting one kind across several outputs is an author filter
-  on its columns, which every mode's predicate grammar already expresses.
+  author property. Splitting one kind across several outputs is an author's
+  selection, which every mode's `where` and `state` already express.
 - **Registries are exposed, not summarised.** A consumer needing a type's origins,
   its lifecycle states, or an engine kind's collections reads the declared entry,
   because each is a contract fact a mode would otherwise reconstruct from column
@@ -1111,7 +1111,7 @@ What the reader deliberately does not own:
 | [`bundle.md`](bundle.md) | Consumer-side orientation to the format — the column temporal classes and the genesis guarantee the temporal accessors surface |
 | [`source.md`](source.md) | The audited-set resolution — the first consumer of `Sidecar.temporal_class` |
 | [`derivations.md`](derivations.md) | The interpretive layer that composes the faithful-read builders — the home for reads that reconstruct versions or resolve references |
-| [`row-predicates.md`](row-predicates.md) | The scalar-or-list predicate grammar and the rendering authority the builders' predicate conditions compile through |
+| [`row-predicates.md`](row-predicates.md) | The predicate grammar and the rendering authority the builders' predicate conditions compile through |
 | [`dimensional.md`](dimensional.md) | The first reshaping consumer — uses `query_arrow`, the `history_tracked` flag, and the faithful-read builders |
 | [`corrupters.md`](corrupters.md) | The base-emit-writing consumer — materializes every table via `query_arrow`, reads column metadata and reference targets from the `Sidecar`, reuses the single-branch guard, opens its working and output databases through `connect_configured`, and reads and extends the corruption marks |
 | [`declared-keys.md`](declared-keys.md) | The `declare_keys` capability — the consumer the strict `presentation_keys` accessor exists for |

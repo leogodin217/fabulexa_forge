@@ -1,4 +1,4 @@
-"""Kind streams split by `state` (lifecycle-selection doc § 6, § 11): Claims
+"""Kind streams split by `state` (state-selection.md): Claims
 16 end to end, 17 and 34 (streams), and `state` refused on a membership
 stream at parse.
 
@@ -165,7 +165,7 @@ def test_state_stream_emits_enter_and_exit(
     deactivation while selected, `c` then `d` on entering and deactivating
     at one instant, nothing outside; enter and exit fire whatever
     `only` / `ignore` and the projection say, a `u` inside follows the change
-    scope (Claim 16, doc § 6's table)."""
+    scope (Claim 16, state-selection.md's event table)."""
     events = _stream_events(
         bundles["clean"], _TREATING.format(properties=properties, scope=scope)
     )
@@ -332,7 +332,7 @@ def test_dropped_state_column_on_an_unmarked_bundle_is_refused(
     loyalty_bundles: dict[str, Path], tmp_path: Path
 ) -> None:
     """Without the marker the absent state column is refused, as an absent
-    `where` key is (doc § 11)."""
+    `where` key is (selection-spine.md)."""
     with pytest.raises(
         StreamWhereColumnUnresolved,
         match="^stream 'gold': state key 'loyalty' reads column"
@@ -349,7 +349,7 @@ def test_dropped_state_column_on_an_unmarked_bundle_is_refused(
 
 def test_state_on_a_membership_stream_is_refused_at_parse() -> None:
     """A membership stream takes no `state`: an unknown field, refused when
-    the config parses (doc § 3)."""
+    the config parses (state-selection.md)."""
     text = """
 content: membership-events
 streams:

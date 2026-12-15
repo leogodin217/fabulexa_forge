@@ -4,13 +4,13 @@ owner/record parent lookup source's row selection composes, promoted here (the
 sets and membership owner scoping through the same device rather than growing
 a sibling (design doc § The selection-spine device). Also the home of the one
 predicate value check every mode shares (`check_predicate_value` over a
-column's `declared_domain`, doc § 4) and the events-source gate's form rule
-(`predicates_disjoint`, doc § 6), and of the one `state` check
-(`check_state_selection` over `lifecycle_state_domain`, doc § 3) and the
+column's `declared_domain`, selection-spine.md) and the events-source gate's form rule
+(`predicates_disjoint`, selection-spine.md), and of the one `state` check
+(`check_state_selection` over `lifecycle_state_domain`, state-selection.md) and the
 refusal of a lifecycle's state column as a `where` key
-(`refuse_state_column_where_key`, doc § 2). `matching_no_row_sql` is the compiled form
-of a predicate a marked bundle's absent column empties, in every mode.
-On a membership unit a `where` entry reads one of two sides (doc § 2): the
+(`refuse_state_column_where_key`, row-predicates.md). `matching_no_row_sql` is the
+compiled form of a predicate a marked bundle's absent column empties, in every mode.
+On a membership unit a `where` entry reads one of two sides (row-predicates.md): the
 owner's records row, through the spine's parent lookup, or the membership row
 itself (`elem__<f>`, `member__<f>__kind`, `member__<f>__id`), rendered by
 `membership_row_conditions` — the one place source junctions, membership
@@ -81,7 +81,7 @@ _JOIN_INDEX_COLUMN = "join_index"
 #: collection's membership table.
 _ELEM_LIFECYCLE_COLUMN = "elem__lifecycle"
 _ROLES_ENGINE_WRITTEN = "roles"
-#: How many declared values an outside-domain refusal lists (doc § 4).
+#: How many declared values an outside-domain refusal lists (selection-spine.md).
 _LISTED_DOMAIN_VALUES = 40
 
 
@@ -136,7 +136,7 @@ class WhereEntry:
     """The config value, verbatim — what the rendering authority compiles."""
     typed: TypedPredicate
     """The value's typed form (`check_predicate_value`) — the disjointness
-    gate's input (doc § 6)."""
+    gate's input (selection-spine.md)."""
 
 
 def is_where_key(key: str) -> bool:
@@ -166,7 +166,7 @@ def is_where_key(key: str) -> bool:
 
 def is_membership_row_key(key: str) -> bool:
     """Whether a membership unit's `where` key reads the membership row
-    itself, by name alone (doc § 2): `elem__<f>`, `member__<f>__kind` or
+    itself, by name alone (row-predicates.md): `elem__<f>`, `member__<f>__kind` or
     `member__<f>__id`. Every other key reads the owner side; a structural
     membership column (`fork_path`, `record_id`, `join_index`,
     `joined_sim_time`, `left_sim_time`) is not one, so each mode's owner gate
@@ -187,7 +187,7 @@ def is_membership_row_key(key: str) -> bool:
 def split_membership_where(
     where: Mapping[str, PredicateValue],
 ) -> tuple[dict[str, PredicateValue], dict[str, PredicateValue]]:
-    """A membership unit's `where` by the side each key reads (doc § 2).
+    """A membership unit's `where` by the side each key reads (row-predicates.md).
 
     Args:
         where: The unit's `where` mapping.
@@ -281,8 +281,8 @@ def _kind_lifecycles(sidecar: Sidecar, kind: str) -> tuple[str, ...]:
 def refuse_state_column_where_key(
     sidecar: Sidecar, kind: str, key: str, location: str
 ) -> None:
-    """Refuse a `where` key naming a lifecycle's state column (doc § 2,
-    Claim 10): `prop__state__<L>` for a lifecycle L the subject kind runs is
+    """Refuse a `where` key naming a lifecycle's state column
+    (row-predicates.md): `prop__state__<L>` for a lifecycle L the subject kind runs is
     read only through `state`. Every mode's key gate calls it before its
     creation-constant gate.
 
@@ -375,7 +375,7 @@ def check_state_selection(
     Each entry's lifecycle is resolved through lifecycle_state_domain and its
     value checked by check_predicate_value over the states as VARCHAR, so
     elements inside not_in are checked, null is never refused, and a not_in
-    covering every state and null is PredicateSelectsNothing (Claim 9).
+    covering every state and null is PredicateSelectsNothing.
 
     Args:
         sidecar: The emit's sidecar.
@@ -532,7 +532,7 @@ def matching_no_row_sql(relation_sql: str) -> str:
 
 
 def predicates_disjoint(a: TypedPredicate, b: TypedPredicate) -> bool:
-    """No row satisfies both (doc § 6 form rule): two positives share no
+    """No row satisfies both (selection-spine.md form rule): two positives share no
     element; a positive and a not_in: every element of the positive is in the
     not_in's; two not_ins: never.
 
@@ -573,7 +573,7 @@ def check_predicate_value(
     Raises:
         PredicateValueUncastable: an element does not cast to `sql_type`.
         PredicateValueOutsideDomain: an element is outside the values or
-            bounds; message per doc § 4 (location, element, what the domain
+            bounds; message per selection-spine.md (location, element, what the domain
             is, its first 40 values with the remainder counted, the difflib
             close match at its default cutoff).
         PredicateSelectsNothing: a not_in whose inner value covers every value

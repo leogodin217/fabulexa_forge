@@ -1,4 +1,4 @@
-"""Dimensional `where` keys on the membership grain and `fk.where` (doc § 2,
+"""Dimensional `where` keys on the membership grain and `fk.where` (row-predicates.md,
 Claim 12): the grain's `elem__<f>` / `member__<f>__kind` / `member__<f>__id`
 keys read the membership row; its owner keys read the owner's records row
 through the selection spine and must be creation-constant

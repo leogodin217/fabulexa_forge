@@ -1,175 +1,238 @@
 # Selection Spine
 
-The mode-neutral row-selection device the source and streaming exporters both
-narrow rows through. A declared unit selects rows by value (`where`), and
-that selection is not readable from the rows themselves when the unit's grain
-is a membership interval, whose columns carry no owner attributes. The spine
-answers it from one place: a
-`record_id`-producing SELECT over a kind's records spine, composed as a
-semi-join by the caller. It is the single seam for both directions of that
-read — a records-backed unit narrowing its own rows, and a membership unit
-reaching its **owner** through the parent lookup. The module also holds the
-one declared-domain resolver every mode's predicate-value notice reads —
-dimensional's `filter` check included (§ The outside-domain notice).
+The mode-neutral row-selection device. A declared unit selects rows by value (`where`)
+and by lifecycle state (`state`), and this module holds what every mode does the same way
+with those selections: the **value check** each predicate value meets at load against the
+emit's own declarations, the **form rule** that decides whether two selections can admit
+one row, and the **spine** itself, a `record_id`-producing SELECT over a kind's records
+that a unit narrows through. The spine serves both directions of one read: a
+records-backed unit narrowing its own rows, and a membership unit reaching its **owner**
+through the parent lookup, since a membership row carries no owner attribute.
 
 **Source:** [`exporters/selection_spine.py`](../../src/fabulexa_forge/exporters/selection_spine.py).
-Tests: [`tests/exporters/source/test_where_plan.py`](../../tests/exporters/source/test_where_plan.py)
-and [`tests/exporters/streaming/test_selection.py`](../../tests/exporters/streaming/test_selection.py).
+Tests: [`tests/exporters/test_predicate_checks.py`](../../tests/exporters/test_predicate_checks.py)
+and [`tests/exporters/test_predicate_modes.py`](../../tests/exporters/test_predicate_modes.py)
+(the value check),
+[`tests/exporters/test_state_checks.py`](../../tests/exporters/test_state_checks.py)
+(the `state` check),
+[`tests/exporters/source/test_events_gate_forms.py`](../../tests/exporters/source/test_events_gate_forms.py)
+(the form rule),
+[`tests/exporters/source/test_where_plan.py`](../../tests/exporters/source/test_where_plan.py)
+and [`tests/exporters/streaming/test_selection.py`](../../tests/exporters/streaming/test_selection.py)
+(the spine in its two first consumers).
 
 ## Boundary
 
-- **In:** a `Sidecar`, the sole `fork_path`, the subject kind, and the
-  caller's resolved predicate entries
-  (`WhereEntry` — the key as written, its base-table column (`prop__<p>`, or for
-  source also `origin`, `origin_number` or `ref_kind__<p>`), the
-  column's sidecar-declared DuckDB type, the config value verbatim, and the
-  per-element plan-time cast results).
-- **Out:** one `SELECT "record_id" …` string, or `None` when no entry
-  restricts. The caller composes it; the spine executes nothing and opens no
-  connection.
-- **The gates are the caller's.** The spine receives entries already
-  gate-passed and already type-cast. Which columns are addressable, how a key
-  is spelled, and what each refusal is named belong to the mode — the spine
-  neither resolves a key nor raises a config error.
-- **Forbidden imports.** It imports the reader, the shared SQL utilities, and
-  the notice channel — never `exporters.source.*` or
-  `exporters.streaming.*`. Both modes import this module; neither reaches the
-  other through it.
+- **In:** a `Sidecar`, the sole `fork_path`, the subject kind (the kind whose records row
+  a selection reads: the unit's kind, or a membership unit's owner kind), and the
+  caller's predicate entries. A resolved entry (`WhereEntry`) carries the key as written,
+  the side it reads (`owner` or `membership`), its column, the column's sidecar-declared
+  DuckDB type, the config value verbatim and the value's typed form.
+- **Out:** SQL text — one `SELECT "record_id" …`, or `None` when no owner entry
+  restricts; one condition per membership-side entry; a membership events unit's kept
+  row keys — and, from the checks, typed forms or a refusal. The module executes nothing
+  and opens no connection.
+- **Key gates are the caller's; value checks are shared.** Which columns are addressable
+  differs by mode, so each mode gates its own keys and names its own refusals. What a
+  value may be does not, so one function checks it and one error name reports it in
+  every mode. Two refusals about keys are shared because they read the lifecycle
+  registry alone: a state column as a `where` key, and an unknown lifecycle.
+- **Forbidden imports.** It imports the reader, the shared SQL utilities and `errors` —
+  never `exporters.source.*`, `exporters.streaming.*` or `exporters.dimensional.*`. The
+  modes import this module; none reaches another through it.
 
 ## Semantics
 
+### The value check
+
+`check_predicate_value` is the one check of every predicate value in every mode:
+`where`, `state`, `fk.where` and `other_where`. It runs at load, before any SQL, reads
+the sidecar's declarations and never the rows, and reads the same declarations on a
+corrupted bundle as on a clean one (`corrupt` forwards the registries verbatim). It casts
+every non-null element to the column's declared type, checks it against the column's
+**declared domain**, and returns the value's typed form.
+
+| Column | Declared domain | Declaration read |
+|---|---|---|
+| `prop__<p>` with an `enum_domains` entry | its values | `enum_domains[kind][p]` |
+| numeric `prop__<p>` with `min` and / or `max`, no enum entry | the closed range | the column's `min` / `max` |
+| `origin` | the type's origin ids, in position order; the single value `engine` on an engine kind | `types[kind].origins` |
+| `ref_kind__<p>` | the kinds `<p>` can reference; an empty list is a declared, empty domain | the sibling column's `references_kinds` |
+| `member__<f>__kind` | the kinds the field can reference | the column's `references_kinds` |
+| `elem__lifecycle` of a roles collection (`roles__bound`, `roles__output`) | the owner type's lifecycles | `types[T].lifecycles` |
+| a lifecycle L in `state` | L's states | `lifecycles[L].states` |
+| a history grain's `value` | the history property's own domain (its enum entry, or its range) | as `prop__<p>` |
+| a journey grain's `lifecycle` / `state` | the grain's `lifecycles`; the union of their states | the config, itself checked against the registry |
+| any other column (`origin_number`, `member__<f>__id`, another `elem__<f>`, a journey's `run`, a payload with neither declaration) | none: the cast alone | — |
+
+| Outcome | Result |
+|---|---|
+| An element the type cannot cast | `PredicateValueUncastable` |
+| An element outside the domain, inside a `not_in` too | `PredicateValueOutsideDomain` |
+| A `not_in` whose inner value covers every value of a closed domain and `null` | `PredicateSelectsNothing`: the unit would be empty by declaration |
+| `null`, on any column | Accepted. `[null]` over a column declared `nullable: false` selects nothing on a conformant emit and finds injected NULLs on a corrupted one |
+| A declared value no row holds | Accepted; the unit is simply empty. One config serves a family of emits |
+
+A refusal names the config path the author wrote (`source.tables[<name>].where.<key>`,
+`source.events.sources[<i>].state.<L>`, `streams[<name>].where.<key>`,
+`dimensional.tables[<name>].source.where.<key>`), the element, what the domain is, its
+declared values and the close match. The values are listed in declared order, at most 40,
+with the remainder counted; the close match is `difflib`'s best at its default cutoff, so
+one input always gives one message:
+
+```
+source.tables[ed_patients].state.ed_attendance:
+  'arived' is not a state of lifecycle 'ed_attendance' (type patient).
+  Declared values: arrived, triaged, assessed, diagnosed, discharged_home, admitted.
+  Did you mean 'arrived'?
+```
+
+**The `state` check.** `check_state_selection` resolves each `state` key against the
+subject kind's lifecycles and checks its value over the lifecycle's states as `VARCHAR`.
+A key the kind does not run, or any key on an engine kind, is `StateLifecycleUnknown`,
+naming the kind's lifecycles (or that it runs none) and the close match.
+`refuse_state_column_where_key` refuses `prop__state__<L>` as a `where` key
+(`StateColumnAsWhereKey`); every mode calls it before its creation-constant gate and its
+absent-column rule, so the author is pointed at `state` first.
+
+### The form rule: when two entries are disjoint
+
+Source's event log must never audit one item twice at one instant, so it asks whether two
+selections can admit the same record ([`source.md`](source.md) § The event log).
+`predicates_disjoint` answers for two entries on one column, or one lifecycle, from their
+typed forms: the typed elements (`null` a member when listed) and whether the entry is a
+`not_in`.
+
+| Entry A | Entry B | Disjoint exactly when |
+|---|---|---|
+| positive | positive | they share no element, `null` included: `[a, null]` and `[b, null]` overlap |
+| positive | `{not_in: Y}` | every element of A is an element of Y |
+| `{not_in: X}` | `{not_in: Y}` | never |
+
+Elements compare as typed values, never as written strings: `'5'` and `'05'` on a
+`BIGINT` are one value. The rule consults no domain and no row, so it is exact on an open
+domain and a closed one, and on every bundle: two `not_in`s both admit a value outside
+both lists, which a corrupted bundle can hold even over a closed domain. Rows are never
+selected through a typed form; every render compiles the config value itself through the
+rendering authority ([`row-predicates.md`](row-predicates.md)).
+
 ### The spine relation
 
-`build_selection_spine_sql` composes the kind's records relation and filters
-it by the conjunction of the caller's entries — one `render_predicate_condition`
-per entry, AND-joined. When the caller passes no entry the result is `None` —
-the caller's signal that every row is in scope, and the reason an unnarrowed
-export composes no join at all rather than a tautological one.
+`build_selection_spine_sql` composes the kind's records relation and filters it by the
+conjunction of the caller's owner-side entries — one `render_predicate_condition` per
+entry, AND-joined. With no owner-side entry the result is `None`, the caller's signal
+that every row is in scope, and the reason an unnarrowed export composes no join at all
+rather than a tautological one.
 
-The relation is **fan-out-free**: `record_id` is unique on the records spine,
-so a semi-join against it can only remove rows, never multiply them. This is
-what lets a membership unit narrow by owner without changing its own
-cardinality.
+The relation is **fan-out-free**: a semi-join against it can only remove rows, never
+multiply them. This is what lets a membership unit narrow by owner without changing its
+own cardinality.
 
-The relation is **horizon-free**: it reads current spine values only. That is
-sound because of what the callers' gates admit — every `where` column is
-gated to `temporal_class: constant`, whose value is identical at every horizon. So the
-satisfying set is one set for the whole tape: the same rows under a full
-export, under every incremental window, and at every event time. The gates
-make the as-of-which-instant question unposable rather than answering it; the
-spine is where that guarantee is cashed.
+The relation is **horizon-free**: it reads current records cells only. That is sound
+because the gates of its callers admit only creation-constant columns on this side, whose
+value is identical at every horizon. So the satisfying set is one set for the whole tape:
+the same rows under a full export, under every incremental window, and at every event
+time. A selection over a lifecycle's state is not horizon-free and does not pass through
+the spine; [`state-selection.md`](state-selection.md) says how it is read.
 
 ### The parent lookup
 
-A membership unit's rows carry no owner attributes — an owner property is not
-a column of the membership table at all. Its selection therefore evaluates
-against the owner: the caller passes the **owner** kind, and the spine's
-`record_id` column is the owner id the membership rows' owner column joins to.
-It is the identical relation a records-backed narrowing composes, read from
-the membership side; there is no second code path and no membership-specific
-shape.
+A membership unit's rows carry no owner attributes. Its owner-side entries evaluate
+against the owner: the caller passes the **owner** kind, and the spine's `record_id`
+column is the owner id the membership rows' owner column joins to. It is the identical
+relation a records-backed narrowing composes, read from the membership side. Source
+junctions and membership events sources, membership streams and the dimensional
+`membership` grain (its foreign-key population included) all read owners this way.
 
-The lookup is for selection only. No owner attribute is projected into the
-unit's columns, and the membership surface — interval columns, element fields,
-member pairs — is untouched by it.
+The lookup is for selection only. No owner attribute is projected into the unit's
+columns, and the membership surface — interval columns, element fields, member pairs — is
+untouched by it.
 
-### The outside-domain notice
+### The membership row's own columns
 
-`check_where_values_declared` emits one `predicate-value-outside-domain`
-[notice](notices.md) per `where` element that falls outside its column's
-declared domain; a column with no declared domain is unchecked, and an
-out-of-domain element is never an error. The declared domain is
-`declared_domain(sidecar, kind, column)`, the one resolver dimensional, source
-and streaming share, read from the registries alone:
+A membership unit's element and member entries (`elem__<f>`, `member__<f>__kind`,
+`member__<f>__id`) read the membership row itself. A table narrows its rows by
+`membership_row_conditions`. A membership events unit narrows its events by the row key
+`(record_id, join_index)` of the rows those conditions keep
+(`build_membership_row_selection_sql`), and a join and its leave share that key, so the
+pair is kept or dropped together. Owner-side and membership-side entries AND-join.
 
-| Column of `records__<kind>` | Declared domain |
-|---|---|
-| `prop__<p>` | `enum_domains[kind][p]`, when present |
-| `origin` | the type's origin ids in position order; `("engine",)` for an engine kind |
-| `ref_kind__<p>` | the sibling `prop__<p>`'s `references_kinds` — an empty list is a declared, empty domain |
-| any other column | none — unchecked |
+### A column a corrupted bundle lacks
 
-The check reads the declaration, never the rows: a declared value no row holds draws nothing, so one config
-legitimately serves a family of emits, and the zero-match outcome is legal —
-declared intent drives existence.
-
-The two-case structure is fixed here, in `notice_values_outside_domain`, the one
-device every mode's domain check shares — the dimensional mode's
-`check_predicate_values_declared` included: whether *every* element of an entry
-is outside the domain is computed once and passed to the caller, because that
-distinction changes what the author must be told (the whole unit will be empty,
-versus this one element contributes nothing). The **wording** is the caller's,
-passed in as a `message` callable — source renders its unit's nouns, streaming
-renders its stream's, dimensional its table's — over the one structure. Notice
-order follows the caller's iteration order, which is what keeps the sequence
-deterministic.
+On a marked bundle, a `where` key or a `state` entry whose column a `schema_drift` dropped
+makes the unit match no row, with one `column-absent-from-corrupted-bundle`
+[notice](notices.md), in every mode. `matching_no_row_sql` is the compiled form: the
+unit's columns, no row. On an unmarked bundle the mode refuses the name.
 
 ## Invariants
 
-1. **Fan-out-free.** The spine yields at most one row per `record_id`, so a
-   semi-join through it never multiplies the composing unit's rows.
-2. **Horizon-free.** The relation reads current spine values only, and the
-   callers' gates admit only creation-constant columns — so the satisfying set
-   is identical at every horizon and in every window.
-3. **No no-op composition.** When no entry restricts, the result is `None`
-   and the caller composes no join; an unnarrowed export is byte-identical to
-   one that never had the feature.
-4. **One rendering authority.** Every value condition is rendered by
-   `render_predicate_condition` ([`row-predicates.md`](row-predicates.md));
-   the spine renders no `=` or `IN` of its own.
-5. **Mode-neutral.** The module names no mode: no `Source*` or `Stream*` error
-   is raised here, and no mode's column-addressing convention is encoded.
+1. **One value check.** Every predicate value of every mode is checked by
+   `check_predicate_value` against declarations read from the sidecar alone, and a
+   refusal has one name in every mode.
+2. **`null` is in every domain.**
+3. **The form rule reads forms alone.** Its verdict never depends on a domain or a row.
+4. **Fan-out-free.** The spine never multiplies the composing unit's rows.
+5. **Horizon-free.** The spine reads current records cells only, and its callers' gates
+   admit only creation-constant columns, so the satisfying set is identical at every
+   horizon and in every window.
+6. **No no-op composition.** When no entry restricts, the caller composes no join.
+7. **One rendering authority.** The module renders no condition of its own over a config
+   predicate.
+8. **Mode-neutral.** No `Source*`, `Stream*` or dimensional error is raised here.
 
 ## Rationale
 
-- **One relation, not one per mode.** Both modes need the identical
-  fan-out-free, horizon-free owner lookup resting on the identical gate
-  guarantees, so the relation lives in a mode-neutral home both import (the
-  `exporters/election.py` precedent) rather than once per mode. A per-mode
-  sibling would be a second place for the horizon argument to drift, and the
-  argument is the whole reason the lookup is safe.
-- **The spine takes entries, not config.** Resolving a key to a column, gating
-  its temporal class, and naming the refusal are per-mode concerns — source
-  and streaming spell keys differently and name their errors differently. A
-  shared resolver parameterized over key form, label, and error class would
-  entangle exactly what the two modes must be free to differ on, so the split
-  is at the resolved entry: the modes own the gates, the spine owns the
-  relation. Each mode's gate walk stays its own, and the duplication that
-  remains is the deliberate price of independent error vocabularies.
-- **The notice's wording is the caller's, its structure is not.** The
-  two-case distinction is a property of the predicate, identical everywhere;
-  the nouns naming what will be empty are a property of the mode's output
-  unit. Sharing the structure keeps the two modes' notices in step; passing
-  the wording keeps each one legible in its own vocabulary.
-- **`None` rather than a tautology.** Returning a `WHERE TRUE` spine would
-  make every export pay a join to express "no selection", and would make the
-  no-selection path indistinguishable from the selected one in the rendered
-  SQL. The absent-selection signal is explicit.
+- **An out-of-domain value is refused, not reported.** The domain is fixed for the run
+  and a value outside it can appear in no clean row, so the value is a typo or a stale
+  name, and a notice beside an empty table at exit 0 is how a typo ships. All modes
+  refuse alike, so one config value means one thing. A declared value that no row holds is
+  different: the run may simply not have produced it.
+- **Elements inside `not_in` are checked too.** A typo in an exclusion excludes nothing
+  and ships every row, which is worse than an empty table.
+- **The check reads declarations, never rows.** One config serves a family of emits, and
+  a check over rows would refuse it on the member that did not produce a value.
+- **The form rule, not a domain expansion.** Most `where` columns have open domains,
+  where no expansion exists, and on a closed domain the form rule gives the expansion's
+  answer. One rule decides every entry.
+- **One relation, not one per mode.** Every mode needs the identical fan-out-free,
+  horizon-free owner lookup resting on the identical gate guarantees. A per-mode sibling
+  would be a second place for the horizon argument to drift, and the argument is the
+  whole reason the lookup is safe.
+- **Key gates stay per mode.** Source and streaming gate on creation-constancy over every
+  records key, dimensional's `records` grain does not, and each names its errors in its
+  author's vocabulary. The small duplication of the gate walk is the price of that.
+- **`None` rather than a tautology.** Returning a `WHERE TRUE` spine would make every
+  export pay a join to express "no selection".
+
+## Forward constraints
+
+- **A role name has no declared domain.** The contract lists no role names for a roles
+  collection, so `where: {elem__role_name: drivr}` passes the value check and selects no
+  row at exit 0, the one silent typo this check leaves open on the split it is most
+  written for. Reading the names from rows is not an option (§ Rationale), and forge
+  invents no list. Retirement trigger: the contract declares each roles collection's role
+  names (vault finding
+  `the-contract-does-not-list-a-roles-collection-s-role-names-so-a-consumer-cannot-check-a-role-name-predicate`,
+  composite's); the domain table then gains one row and nothing else changes.
 
 ## Boundaries
 
-- **It resolves nothing.** Key resolution, the constant-column gate, and the
-  plan-time literal casts all run in the
-  calling mode before the spine is reached. The spine trusts its entries.
-- **It executes nothing.** It returns SQL text; the caller runs it and decides
-  what to do with the result — source composes it as a semi-join inside a
-  render, streaming materializes the id set and drops fold rows outside it.
-- **It carries no horizon parameter.** The horizon-invariance is established
-  by the callers' gates, not by an argument. A future predicate surface over a
-  non-constant column could not compose this relation as-is; it would owe its
-  own answer to the as-of-which-instant question.
-- **It is not the predicate grammar.** The scalar-or-list value shape, its
-  well-formedness rule, and its literal typing belong to
-  [`row-predicates.md`](row-predicates.md). This doc owns the *relation* the
-  compiled conditions are evaluated against.
+- **It executes nothing.** It returns SQL text; the caller composes it.
+- **The spine carries no horizon parameter.** Its horizon-invariance is established by
+  the callers' gates. A selection over a value that changes owes its own answer to the
+  as-of-which-instant question, as `state` does.
+- **It is not the predicate grammar.** The value forms, their well-formedness and their
+  rendering belong to [`row-predicates.md`](row-predicates.md).
 
 ## Related
 
 | Document | Why |
 |---|---|
-| [`row-predicates.md`](row-predicates.md) | The predicate grammar and the one rendering authority whose conditions the spine composes |
-| [`source.md`](source.md) | The first consumer — the constant-column gate, per-unit key forms, and the membership owner lookup (§ Row selection) |
-| [`streaming.md`](streaming.md) | The second consumer — per-stream `where` resolved into a satisfying record set, owner-scoped for a membership stream (§ Row selection) |
-| [`notices.md`](notices.md) | The channel the per-element outside-domain notice flows through |
-| [`reader.md`](reader.md) | The records relation the spine is built over |
+| [`row-predicates.md`](row-predicates.md) | The value grammar, the keys of each unit, and the one rendering authority |
+| [`state-selection.md`](state-selection.md) | What `state` selects, at a horizon and over events |
+| [`source.md`](source.md) | The creation-constant gate, the owner lookup, and the events-source disjointness gate that reads the form rule |
+| [`streaming.md`](streaming.md) | The same gate per stream, owner-scoped for a membership stream |
+| [`dimensional.md`](dimensional.md) | The per-grain value checks, and the `membership` grain's owner keys |
+| [`notices.md`](notices.md) | The absent-column notice |
+| [`reader.md`](reader.md) | The records and membership relations the module composes |
 | [`slice-only.md`](slice-only.md) | The unknowable-past policy the callers' constant gate subsumes |

@@ -1,14 +1,14 @@
 """The journey derivation: a record's (state, run) intervals over its lifecycles.
 
 One row per interval during which a record of one kind holds one (state, run)
-pair of one lifecycle with run >= 1 (doc § 8). Per lifecycle L the
+pair of one lifecycle with run >= 1 (dimensional.md). Per lifecycle L the
 versioned-intervals derivation runs over the two tracked properties
 `state__<L>` and `run__<L>`, so a run change opens an interval even when the
 state value repeats; the run-0 span (never started) is narrowed away; each arm
 is labelled with L. The relation is the arms' concatenation, kept as one
 SELECT per lifecycle so a consumer runs them one at a time: one query over
 every arm holds every lifecycle's interval operators at once. Ties and the
-tape's-end closing rule are the versioned-intervals derivation's (doc § 11).
+tape's-end closing rule are the versioned-intervals derivation's (derivations.md).
 
 Layer-direction invariant: imports only the reader, `fabulexa_forge._sql`,
 sibling derivations residents, and stdlib. Never imports exporters.* or config.
@@ -96,7 +96,7 @@ def build_journey_sql(
     reconcile_at: int | None,
 ) -> tuple[str, ...]:
     """The journey relation: one row per (record, lifecycle, constant
-    (state, run)) interval with run >= 1 (doc § 8, Claim 22), as one SELECT
+    (state, run)) interval with run >= 1 (dimensional.md), as one SELECT
     per lifecycle.
 
     Per lifecycle, build_versioned_intervals_sql over `state__<L>` and
@@ -104,7 +104,7 @@ def build_journey_sql(
     the lifecycle's name; the relation is the arms' concatenation. A run
     change opens a row even when the state value repeats; a lifecycle a
     record never started yields no row; the tie rule and the tape's-end
-    closing rule are the versioned-intervals derivation's (doc § 11).
+    closing rule are the versioned-intervals derivation's (derivations.md).
 
     Args:
         sidecar: The emit's sidecar.

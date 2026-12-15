@@ -6,9 +6,9 @@
 [`tests/writers/`](../../tests/writers/). Public API: `write_csv`,
 `write_duckdb`.
 
-The output adapters. A writer takes one `SELECT`, materializes it through
-`Emit.query_arrow` — never a raw connection — and serializes the typed Arrow result
-to one output target. Writers are generic: they carry no mode or schema knowledge
+The output adapters. A writer takes a table's ordered parts — one `SELECT` for almost
+every table — materializes each through `Emit.query_arrow`, never a raw connection, and
+serializes the typed Arrow results in order to one output target. Writers are generic: they carry no mode or schema knowledge
 and own only their output. CSV and DuckDB serve every mode that materializes a
 `SELECT` (dimensional, source, base); most of their serialization contract —
 column typing, newline handling, the windowed DuckDB append path — is documented
@@ -23,7 +23,7 @@ owned here, since they serve every mode with an elected rendering
 ## Boundary
 
 - **Inputs.** The open (read-only) `Emit`, the output table / file-stem name, the
-  `SELECT` SQL, and the output location (a directory, or a `.duckdb` file path for
+  table's ordered `SELECT`s (`QuerySpec.parts`), and the output location (a directory, or a `.duckdb` file path for
   the DuckDB writer).
 - **Output.** One `<name>.csv` file or one typed table in a `.duckdb` file. Each
   writer returns the row count written; a zero-row result still emits the file /
@@ -39,12 +39,25 @@ owned here, since they serve every mode with an elected rendering
 
 ## Semantics
 
-A writer materializes its `SELECT` through `Emit.query_arrow`, serializes the typed
-Arrow result to one target, and returns the row count written; a zero-row relation
-still emits the file or table. Writers hold no schema or mode knowledge. The
+A writer materializes each part through `Emit.query_arrow`, serializes the typed
+Arrow result to one target, and returns the row count written, summed over the parts; a
+zero-row relation still emits the file or table. Writers hold no schema or mode knowledge. The
 non-temporal CSV and DuckDB serialization contracts — column typing, newline
 handling, and the windowed DuckDB append path used by incremental export — are
 documented with their first consumer in [`dimensional.md`](dimensional.md).
+
+### Ordered parts
+
+A table's rows are the concatenation of its parts' rows, in part order, and each part
+carries its own total `ORDER BY`. A writer runs the parts one at a time and holds one
+part's result at a time. The first part supplies the header or the table's columns;
+every later one is appended. On the windowed DuckDB path `replace` writes the first part
+as the whole table and appends the rest, `append` appends each, and `upsert` reconciles
+each by key in turn, which is sound because the compile admits an upsert only where the
+key is unique across every part. Every table is one part except the dimensional `journey`
+grain's, one per lifecycle ([`dimensional.md`](dimensional.md) § Determinism and
+ordering); the split exists so that DuckDB never plans two lifecycles' interval operators
+in one query.
 
 ### Pinned text forms
 

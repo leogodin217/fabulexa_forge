@@ -214,7 +214,7 @@ class StreamPlayback:
         A stream with a `state` selector seeds exactly the records selected
         at T, each with its image at T, and its live phase continues with
         the classified events after T, so snapshot plus later events equals
-        the unseeked stream (Claim 19). membership-events content: the
+        the unseeked stream. membership-events content: the
         initial phase is empty (an append-only fact log has no per-key state
         to seed); the answer is events(T + 1, end). end = T + 1 yields the
         snapshot phase alone.

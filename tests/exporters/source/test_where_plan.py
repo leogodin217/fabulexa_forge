@@ -2,8 +2,8 @@
 constant-column gate over source column names (`_resolve_where_selection`),
 castability (`PredicateValueUncastable`), events-source disjointness, and
 the declared-domain check (`PredicateValueOutsideDomain`) —
-`exporters/source/plan.py`; `lifecycle-selection-and-predicates.md`
-§ 2 (keys), § 4 (the domain check), Claims 5, 7, 8 and 36.
+`exporters/source/plan.py`; `row-predicates.md` (the keys),
+`selection-spine.md` (the value check and the form rule).
 
 Every fixture is a declared-type emit written through `write_emit`: the
 gate-matrix and domain-check cases reuse `_source_emits.py`'s builders and
@@ -215,7 +215,7 @@ def test_where_bare_name_missing_prefix_unresolved(tmp_path: Path) -> None:
 # ---------------------------------------------------------------------------
 # Bespoke emit: an owner ('clinician') with a tracked and a constant payload
 # property, owning its `MEMBERS_PROPERTY` collection with one element field —
-# the owner `where` gate matrix (lifecycle-selection-and-predicates.md § 2 Keys).
+# the owner `where` gate matrix (row-predicates.md § Keys).
 # ---------------------------------------------------------------------------
 
 
@@ -262,7 +262,7 @@ def _clinician_junction(
 def test_junction_where_element_only_field_admitted(tmp_path: Path) -> None:
     """An `elem__` key naming only an element field (no owner column)
     resolves against the membership table itself, on the membership side."""
-    # Flipped (doc § 2): a membership unit's `elem__<f>` key reads the
+    # Flipped (row-predicates.md): a membership unit's `elem__<f>` key reads the
     # membership row, admitted ungated; it was refused as no owner column.
     tables = _clinician_junction(where={"elem__shift_note": "urgent"})
     plan = _open_plan(_write_clinician_emit(tmp_path), _config(tables))
@@ -652,8 +652,8 @@ def test_disjointness_membership_common_where_column_disjoint_legal(
 
 
 # ---------------------------------------------------------------------------
-# Source column keys over the spanning fixture (lifecycle-selection-and-predicates.md
-# § 2 Keys; Claim 36 for the events-source gate)
+# Source column keys over the spanning fixture (row-predicates.md
+# § Keys; selection-spine.md § The form rule for the events-source gate)
 # ---------------------------------------------------------------------------
 
 
@@ -719,7 +719,7 @@ def test_where_ref_kind_beside_tracked_sibling_refused_naming_both(
     "decl",
     [
         SourceTableDecl(name="t", kind="customer", where={"segment": "retail"}),
-        # Flipped (doc § 2): an `elem__` field is now admitted on a
+        # Flipped (row-predicates.md): an `elem__` field is now admitted on a
         # membership unit; a structural membership column stays refused.
         SourceTableDecl(
             name="t",
@@ -789,8 +789,8 @@ def test_events_sources_sharing_origin_overlap_refused(tmp_path: Path) -> None:
 
 
 # ---------------------------------------------------------------------------
-# Declared-domain checks over source column keys (lifecycle-selection-and-predicates.md
-# § 4; Claims 5 and 8)
+# Declared-domain checks over source column keys (selection-spine.md
+# § The value check)
 # ---------------------------------------------------------------------------
 
 

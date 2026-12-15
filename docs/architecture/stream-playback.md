@@ -132,7 +132,8 @@ that record and stream, and:
 Each covering stream's phase is one query, in stream-name order: the state-at
 relation at horizon `T + 1`, built unordered, wrapped by the stream's render
 elections exactly as the live fold is, filtered in SQL to the rows active at
-T and to the stream's selection semi-join, ordered by `record_id`, and read
+T, to the stream's selection semi-joins and, under a `state`, to the records selected at
+T, ordered by `record_id`, and read
 in batches. DuckDB compares `VARCHAR` bytewise and UTF-8 byte order is
 code-point order, so this is the order of the record id strings. For a kind
 whose records table repeats a `record_id` (a corrupted emit), the order
@@ -158,6 +159,8 @@ ignored is still live and still snapshots with its state at T.
 | Coincident `u` and `d` at exactly T | The `d` ≤ T retires the record — absent from the phase |
 | No record live at T | Empty phase, then the live stream |
 | Row outside the stream's `where` scope | Absent, as everywhere |
+| Stream with a `state`: record whose state is admitted at T | In the `r` phase with its image at T; the live phase continues with its classified events, an exit's `d` included |
+| Stream with a `state`: record not admitted at T, whatever it held before | Absent; it arrives via its enter `c` when it next enters |
 
 **`membership-events` content — no snapshot phase.** A membership event's
 payload is streaming's own ([`streaming.md`](streaming.md) § Membership-events
@@ -184,7 +187,10 @@ There is no separate snapshot verb; the bounded live phase subsumes it.
 folding the `state-changes` stream as an upsert log keyed by the elected key
 (insert on `c`/`r`, upsert on `u`, retire on `d`): the folded state after
 `seek(T, end)` equals the folded state after `events(None, end)`, for every
-T and every `end` (the full play when `end` is `None`). Byte equality holds
+T and every `end` (the full play when `end` is `None`), on a stream with a `state`
+included: the selection at T is read where the state fold reads, from `history` before
+`slice_at` and from the records cells at or past it, as the closing `r` classifies
+([`state-selection.md`](state-selection.md)). Byte equality holds
 over `[T + 1, end)`; the prefix is state-equivalent, not byte-equivalent,
 by design. A head bounded past `slice_at` includes the closing `r` events,
 and a consumer folds a closing `r` as it folds a seek's (an upsert). The
@@ -293,7 +299,7 @@ The single-branch guard applies. Seam contract violations — negative bounds,
 position — raise `PlaybackError`.
 
 Open is **sidecar-only**, like tier 1's open: the eager pass resolves each
-stream's `where` to its selection SQL and reads no row, so every rule
+stream's `where` to its selection SQL, checks its `state`, and reads no row, so every rule
 violation and every notice still arrives at open, and no statement runs
 against `run.duckdb`. A database error in a selection's read surfaces at
 the first pull of an answer instead. Opening replays nothing: no answer

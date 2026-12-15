@@ -1,6 +1,6 @@
 """The role-split fixture emit: one trip-binding collection whose rows carry
 a role (`elem__role_name` driver / rider) and a member (`member__party`, over
-`person`), the doc's § 2 membership-unit keys in every mode.
+`person`), the membership-unit keys of row-predicates.md in every mode.
 
 Shared by the cross-mode role split (`tests/exporters/test_role_split.py`,
 Claim 12) and each mode's membership-key tests

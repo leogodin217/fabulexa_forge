@@ -1,5 +1,5 @@
-"""Tests for derivations.journey.build_journey_sql: doc § 8's condition table
-row by row, Claim 22, and doc § 11's tie rule.
+"""Tests for derivations.journey.build_journey_sql: dimensional.md's table
+row by row, Claim 22, and derivations.md's tie rule.
 
 The Pathway world (`write_pathway_emit`, written through `write_emit`): one
 fact type, `patient`, running two lifecycles in registry order — `ed`

@@ -1,4 +1,4 @@
-"""The events-source disjointness gate's form rule (Claim 36, design doc § 6).
+"""The events-source disjointness gate's form rule (Claim 36, selection-spine.md).
 
 Two events sources over one item space must not both audit one record at one
 instant; their entries on a common `where` column are disjoint exactly when
