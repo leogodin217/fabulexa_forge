@@ -143,7 +143,7 @@ def _population_state(
 ) -> "tuple[dict[str, PredicateValue], bool]":
     """A destination's `state` as the population renders it: each entry read
     through its `prop__state__<L>` column by `_population_predicate`, so an
-    absent column follows the one absent-key rule (doc § 11).
+    absent column follows the one absent-key rule (selection-spine.md).
 
     Args:
         sidecar: The open emit's sidecar.
@@ -178,7 +178,7 @@ def state_selected_sql(
 ) -> str:
     """A records-keyed relation narrowed to the records `state` selects at
     the compile's horizon: its `record_id` semi-joined against
-    `build_state_selected_at_sql` over the records cells (doc § 5). The
+    `build_state_selected_at_sql` over the records cells (state-selection.md). The
     cells are the tape's end at a one-shot export and the as-of values under
     a truncated-tape compile's shadow, so one compile serves every horizon.
     Selects records, never rows or versions: every row of a selected record
@@ -280,7 +280,7 @@ def owner_selected_sql(
 ) -> str:
     """A membership grain's rows narrowed to the owners its owner `where`
     entries select: the rows' `record_id` semi-joined against the selection
-    spine over the owner kind (the parent lookup, doc § 2). Never multiplies
+    spine over the owner kind (the parent lookup, row-predicates.md). Never multiplies
     a row. The membership grain's compile and its fk destination
     population (`fk_destination_population_sql`) both narrow through it.
 

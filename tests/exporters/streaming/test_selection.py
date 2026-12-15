@@ -5,8 +5,8 @@ mode-neutral selection spine (`exporters.selection_spine`,
 Each `where` key is a base column name of the subject kind's records table
 (the owner kind's on a membership stream): `prop__<p>`, `origin`,
 `origin_number` or `ref_kind__<p>` (the doc, Decision 13); on a membership
-stream an `elem__<f>` key reads the membership row itself (doc § 2). The gate matrix,
-kind- and membership-stream behaviour, the declared-but-empty topic and the
+stream an `elem__<f>` key reads the membership row itself (row-predicates.md). The gate
+matrix, kind- and membership-stream behaviour, the declared-but-empty topic and the
 out-of-domain refusal wording run on one shared `engine__gizmo` emit owning an
 `assignment` membership table; claims 24-26 (the key forms, their refusals
 and their domain refusals) run on the spanning fixture (`_support.spanning`). Every
@@ -372,7 +372,7 @@ class TestGateMatrix:
         ):
             _iter_events(emit_dir, config)
 
-    # Flipped (doc § 2): the `elem__shift` case moved to
+    # Flipped (row-predicates.md): the `elem__shift` case moved to
     # test_membership_element_field_admitted; a structural membership column
     # takes its place among the refusals.
     @pytest.mark.parametrize("key", ["shift", "joined_sim_time"])
@@ -395,7 +395,7 @@ class TestGateMatrix:
     def test_membership_element_field_admitted(self, tmp_path: Path) -> None:
         """An `elem__` key reads the membership row itself: `elem__shift:
         morning` keeps r1's assignment only."""
-        # Flipped (doc § 2): a membership stream's `elem__<f>` key is
+        # Flipped (row-predicates.md): a membership stream's `elem__<f>` key is
         # admitted, ungated; it was refused as no owner records column.
         emit_dir = _build_default_gizmo_emit(tmp_path)
         config = _membership_events_config(
@@ -601,7 +601,7 @@ class TestZeroMatchSelection:
 
 class TestOutOfDomainRefusals:
     """An out-of-domain `where` element raises PredicateValueOutsideDomain at
-    load, with the doc § 4 wording, whether it is the value's only element or
+    load, with selection-spine.md wording, whether it is the value's only element or
     one of several."""
 
     @pytest.mark.parametrize(
@@ -827,7 +827,7 @@ class TestSpanningKeyRefusals:
                 discard_notice_sink,
             )
 
-    # Flipped (doc § 2): the `elem__claim` case moved to
+    # Flipped (row-predicates.md): the `elem__claim` case moved to
     # test_element_column_key_admitted_on_membership_stream; a structural
     # membership column takes its place among the refusals.
     @pytest.mark.parametrize("key", ["claim", "holder", "join_index"])

@@ -5,13 +5,15 @@
 (`versioned_intervals.py`, `reference_resolution.py`, `row_state_events.py`,
 `membership_events.py`, `state_at.py`, `membership_state_at.py`,
 `record_index.py`, `presentation_key.py`, `recorded_trail.py`, `truncated_tape.py`,
+`state_selection.py`, `journey.py`,
 `properties.py` — the as-of builders, `tape_end.py` — the tape's-end disagreement
 relation, `translated_order.py` — the translated-site order's relations, `guard.py`),
 [`tests/derivations/`](../../tests/derivations/).
 Public API (`derivations/__init__.py` `__all__`): `require_single_branch`,
 `VERSIONED_INTERVAL_COLUMNS`, `build_versioned_intervals_sql`,
 `REFERENCE_RESOLUTION_COLUMNS`, `build_reference_path_sql`,
-`build_membership_edge_sql`, `ROW_STATE_EVENT_COLUMNS`, `EVENT_CLASS_CREATE` /
+`build_membership_edge_sql`, `build_state_selected_at_sql`, `JOURNEY_COLUMNS`,
+`build_journey_sql`, `ROW_STATE_EVENT_COLUMNS`, `EVENT_CLASS_CREATE` /
 `EVENT_CLASS_UPDATE` / `EVENT_CLASS_DELETE` / `EVENT_CLASS_RECONCILE`,
 `TapeEndReconciliation`, `build_row_state_events_sql`, `RECORD_IDENTITY_COLUMNS`,
 `COPY_RANK_COLUMN`, `build_copy_rank_sql`, `build_copy_ranked_row_state_events_sql`,
@@ -33,7 +35,7 @@ reference resolution, point-in-time replay), so each mode composes a derivation
 rather than re-deriving the answer. Every derivation is a pure SQL fold whose
 output values each trace to reader-visible base values; the mode materializes the
 SQL through the reader's query surfaces, wraps it in a representation step, and
-dispatches to a writer. The layer holds nine residents: `history` →
+dispatches to a writer. The layer holds eleven residents: `history` →
 versioned-intervals, the reference-resolution pair (reference-path and
 membership-edge), `history` → row-state-events (the per-record `c`/`u`/`d`
 change-event stream the streaming exporter replays and the source exporter's
@@ -50,7 +52,11 @@ presentation-key (record-index's exact sibling — the `record_id` →
 identities through, same entry-point split), and `history` + `records__<kind>` →
 recorded-trail (the `record_id` → last recorded content change join relation behind
 source's `updated_at` and the truncated records presenter's
-`last_mutation_sim_time`, same entry-point split). Alongside the folds it carries the
+`last_mutation_sim_time`, same entry-point split), `history` + `records__<kind>` →
+state-selection (the records a lifecycle `state` selector selects at a horizon, and the
+admission test the row-state-events fold classifies its events by), and `history` →
+journey (a type's (state, run) intervals over several lifecycles, composing
+versioned-intervals). Alongside the folds it carries the
 **truncated-tape surface** —
 three relation presenters and a sidecar view that render the emit sliced at T
 for a mode to compile over. The playback seam composes state-at,
@@ -70,6 +76,8 @@ derivations   — interpretive shared folds (this layer)
   │              records → record-index            (record_id → record_index, for a mode to LEFT JOIN)
   │              records → presentation-key        (record_id → presentation_id, its exact sibling)
   │              history + records → recorded-trail (record_id → last recorded content change)
+  │              history + records → state-selection (the record ids a lifecycle state selects)
+  │              history → journey             (one row per (record, lifecycle, state, run) interval)
   │              truncated-tape presenters        (base tables rendered sliced at T, for a mode to compile over)
   │   owns:      the temporal-honesty contract and the single-branch guard
   ▼
@@ -344,14 +352,15 @@ row-state-events (every event, one set per row — § The row-state-events deriv
 each repeat the record, and under `reconcile_at` each copy carries its record's
 versions and its own closing version — the injected duplicate, carried.
 
-One fold serves two consumers:
+One fold serves three consumers:
 
 | Consumer | Tracked properties passed | Version boundaries | `reconcile_at` |
 |---|---|---|---|
 | the dimensional `history_interval` grain | exactly one — the grain's property | that property's change points | `None`: an interval fact records the series' writes and never reconciles |
+| the journey derivation (§ The journey derivation) | two per lifecycle: `state__<L>` and `run__<L>` | the deduplicated union of the two series' change points | `None` |
 | the dimensional SCD-2 wide reconstruction | the tracked properties the type-2 table projects — one or more, never the kind's whole tracked set ([`dimensional.md`](dimensional.md) § SCD-2 wide reconstruction) | the deduplicated union of those properties' change points | the tape's end |
 
-The two cases are one fold because `sim_time` strictly increases within a
+The cases are one fold because `sim_time` strictly increases within a
 `(fork_path, kind, record_id, property)` series, so for a single property "every
 history row" and "distinct change point" coincide — no per-property `DISTINCT` is
 needed, and the cross-property union deduplicated on `sim_time` reproduces both
@@ -371,7 +380,7 @@ is non-empty; the empty set is not a valid call. A record with no history row fo
 tracked property contributes no boundary and is absent from the relation — no
 creation-time version is synthesized; only a closing version (`reconcile_at`) can give
 it one. The restriction, `records_filter` (the
-dimensional `source.filter`; an empty mapping restricts nothing), is a semi-join on
+dimensional `source.where`; an empty mapping restricts nothing), is a semi-join on
 the reader's records relation, which owns the predicate rendering
 ([`row-predicates.md`](row-predicates.md)); this fold passes the predicate through
 untouched and renders no condition of its own. Behavioral cases are exercised in
@@ -380,7 +389,7 @@ untouched and renders no condition of its own. Behavioral cases are exercised in
 ### The row-state-events derivation
 
 `build_row_state_events_sql(sidecar, fork_path, kind, properties, change_scope, *,
-ordered, with_row_ordinal, record_identity, reconcile)` produces one event row per records row, instant and tie ordinal at which
+ordered, with_row_ordinal, record_identity, reconcile, selection)` produces one event row per records row, instant and tie ordinal at which
 a record of `kind` changes state — on a conformant emit, where each record has one
 row, one per `(record_id, sim_time)` — the per-record `c`/`u`/`d` change-event stream
 the streaming exporter replays
@@ -419,7 +428,8 @@ Four event sources, one per `event_class`:
 | `records__<kind>.deactivated_at` | 2 | `d` | `D` | once per records row whose `deactivated_at IS NOT NULL` |
 | the records cells at the tape's end | 3 | `r` | `slice_at` | `reconcile` given and the row's cells disagree with its `history` (§ Reconciliation events below) |
 
-`op` is a deterministic, invertible 1-to-1 recoding of `event_class`, projected in SQL
+Without a `state` selection (§ The classified fold, below) `op` is a deterministic,
+invertible 1-to-1 recoding of `event_class`, projected in SQL
 by the fold as `CASE event_class WHEN 0 THEN 'c' WHEN 1 THEN 'u' WHEN 2 THEN 'd' WHEN 3
 THEN 'r' END` —
 both columns ride on the fold output with distinct jobs: `event_class` is the ordering
@@ -535,6 +545,37 @@ fold's order — unlike a seek's snapshot `r`, which sits outside `seq`
 disagreement relation is empty and the fold with `reconcile` given is the fold without
 it, row for row. Cases are exercised in
 [`tests/derivations/test_reconciliation.py`](../../tests/derivations/test_reconciliation.py).
+
+**The classified fold.** `selection` is a required keyword: a unit's checked `state`
+mapping (lifecycle → admitted states) or `None`. With `None` the fold is the one above,
+SQL text included. With a selection, each event is classified by whether its records row
+is **selected** before and after it ([`state-selection.md`](state-selection.md) owns the
+reading and the event table):
+
+- *Selected after* an event: the selected lifecycles' states at that event's own
+  sub-event satisfy the selection. At an `r` the states are the records cells, and a `d`
+  is never selected after, since the row is gone. *Selected before* is the previous
+  event's *after* on the same records row, in `(event_sim_time, event_class,
+  tie_ordinal)` order, and false before the creation.
+- The op follows: after and not before, `c`; before and not after, `d`; both, `r` on a
+  closing reconciliation and `u` on an in-scope change; anything else is no row. One lag
+  over the fold's own events decides it, per sub-event, so a tie that leaves and
+  re-enters renders `d` then `c`, and an enter at a deactivation instant renders `c` then
+  `d`.
+- The selected lifecycles' `state__<L>` series join the instants the fold visits and the
+  sub-event count there, whatever `properties` and `change_scope` say, and are projected
+  only when in `properties`. A `u` the change scope alone would not have fired is not
+  emitted.
+- An enter or exit **keeps its source `event_class`**: a deactivation is the `d` at class
+  2, and a `d` at any other class is an exit. `event_class` stays the order key and `op`
+  carries the classification; source's event log tells an exit from a soft delete by
+  exactly this.
+
+The spans over which a records row is selected are built independently of the fold by a
+test oracle
+([`tests/_support/selection_intervals.py`](../../tests/_support/selection_intervals.py)),
+and [`tests/derivations/test_state_selection_fold.py`](../../tests/derivations/test_state_selection_fold.py)
+checks the fold against it.
 
 **The spine unit is a records row.** The contract gives each record one records row, so
 on a conformant emit row and record coincide; a corrupted bundle can repeat a
@@ -912,7 +953,7 @@ that a mode `LEFT JOIN`s on its key:
 | Function | Resolves | `resolved` is |
 |---|---|---|
 | `build_reference_path_sql(sidecar, fork_path, anchor_kind, hops, terminal_projection, *, per_anchor_row)` | an ordered chain of hops from an anchor kind to a terminal record; each hop joins the target kind, read one row per `record_id`, on `record_id` and, for an any-kind hop, on the previous row's kind column equalling the hop's target kind | the terminal `record_id` (FK use) or a terminal `prop__<property>` (lookup use) |
-| `build_membership_edge_sql(fork_path, membership, member_field, member_kind, where_predicate)` | a located membership table entry (the mode locates it by `record_kind` and `property`, never by name), narrowed by a `where` over `elem__` columns and by member kind | the bound `member__<field>__id`, beside the row's `join_index` |
+| `build_membership_edge_sql(fork_path, membership, member_field, member_kind, where_predicate)` | a located membership table entry (the mode locates it by `record_kind` and `property`, never by name), narrowed by a `where` over element and member columns and by member kind | the bound `member__<field>__id`, beside the member's least `join_index` |
 
 **reference-path is one row per anchor records row on a records grain, else one per
 anchor `record_id`, on any bundle.** With `per_anchor_row` (a records grain over the
@@ -953,19 +994,24 @@ point-in-time FK with `member_path: []`. `build_record_ids_sql(fork_path, kind)`
 shared "is the id a record of the kind" relation (the kind's distinct `record_id`s, read
 unqualified) behind `resolved_exists`.
 
-**membership-edge is one row per membership row key `(owner, join_index)`.** It
-projects `(record_id, join_index, resolved)`. A repeated `join_index` exists only on a
-corrupted bundle (C20); the edge keeps one row for the key, the least member id in
-`VARCHAR` order among the copies that pass `where` (a later corrupt operation can
-rewrite one copy's member id), so a row copied by `duplicate_rows` adds none. An owner
-bound to several members, or to one member in several rows (a rejoin after a leave,
-identical elements held at once), yields several rows: the edge fans the anchor out on
-join, and the author's `where` predicate is what narrows an owner to a single member.
-A list-valued `where` sits between a scalar and an absent predicate on that spectrum:
-it admits every binding matching any element, so it can fan out where a scalar does
-not. A records grain orders that fan-out by each edge's `join_index`. An anchor whose
-path does not start resolvable, or a member-kind mismatch, projects `NULL` — never
-fabricated.
+**membership-edge is one row per `(owner, member)`.** It projects `(record_id,
+join_index, resolved)`, unique on `(record_id, resolved)`. The owner's rows that pass
+`where` and name one member collapse to one, carrying that member's least `join_index`,
+so an owner holding one member in several rows (a rejoin after a leave, identical
+elements held at once) adds no row. Distinct members yield one row each, so the edge
+still fans the anchor out over them, and the author's `where` is what narrows an owner to
+a single member; a records grain orders that fan-out by each edge's `join_index`, the
+first-join order. A repeated `join_index` exists only on a corrupted bundle (C20): its
+copies first reduce to one row, the least member id in `VARCHAR` order among those that
+pass `where` (a later corrupt operation can rewrite one copy's member id), so a row
+copied by `duplicate_rows` adds none. An anchor whose path does not start resolvable, or
+a member-kind mismatch, projects `NULL` — never fabricated.
+
+**A history value's chain.** `resolve_value_path` resolves the hops of a dimensional
+`via: value` edge: the grain property's own hop, whose reference is read from the history
+value, then the reference hops from the kind it lands on. The search starts at that kind,
+so a reference to the grain's own kind is one hop. A hint names the whole chain and its
+first entry must be the property's column.
 
 The edge's `where` entries compile through the one predicate-rendering authority
 ([`row-predicates.md`](row-predicates.md)) against each element column's sidecar
@@ -994,6 +1040,37 @@ entry lacks, a path hint entry the sidecar does not admit) raises `ExportError`.
 rules (`ReferencePathResolvable`, `MembershipEdgeResolvable`, `LookupColumnSafety` in
 [`dimensional.md`](dimensional.md)), so the "is this resolvable?" check and the
 executed resolution give one answer.
+
+### The state-selection derivation
+
+`build_state_selected_at_sql(sidecar, fork_path, kind, selection, *, horizon)` returns the
+distinct `record_id`s of the kind that a `state` selector selects at one horizon: the
+semi-join every table render narrows through. With `horizon=None` each entry's state is
+the records cell `prop__state__<L>`; otherwise it is the tie-order as-of winner of
+`state__<L>` in `history` at or before the horizon, inclusive, `NULL` when the lifecycle
+had not started. The admission test is the predicate value rendered by
+`render_predicate_condition` over that state as `VARCHAR`, and the classified fold reads
+the same test (`state_selected_condition_sql`), so no form of the grammar has a second
+meaning here. It reads `history` and the kind's records relation by unqualified name, so
+under a truncated tape it gives the selection at that tape, and it is fan-out-free. A
+duplicated record is returned when any of its copies is admitted. An absent state column
+is a `ColumnNotFoundError`; the caller applies the absent-column rule first. What the
+selection means is [`state-selection.md`](state-selection.md)'s.
+
+### The journey derivation
+
+`build_journey_sql(sidecar, fork_path, kind, lifecycles, *, reconcile_at)` returns a
+type's journey relation as one SELECT per lifecycle, in the order given: the
+versioned-intervals derivation over the pair `state__<L>` and `run__<L>`, narrowed to
+`run >= 1` and labelled with the lifecycle's name. Reading the pair makes a run change a
+boundary even where the state's name repeats, and the narrowing drops the span before a
+lifecycle's first start. Columns are `JOURNEY_COLUMNS`: `fork_path`, `record_id`,
+`lifecycle`, `state`, `run` (`BIGINT`), `sim_time`, `lead_sim_time`. The relation is the
+SELECTs' concatenation, and no single query states it, because one query over every
+lifecycle holds every lifecycle's interval operators at once
+([`dimensional.md`](dimensional.md) § Determinism and ordering). Ties follow the
+versioned-intervals rule. No SELECT carries an `ORDER BY`; the dimensional `journey` grain
+is the one consumer and orders each.
 
 ### The record-index derivation
 
@@ -1299,7 +1376,7 @@ referential integrity; the layer consumes the guarantee and never re-verifies it
    closing version appears.
 10. **Copies never multiply a row.** Every relation a reshape joins is one row per
     `record_id` (a hop target, an identity relation), per anchor records row (a
-    records-grain reference path), or per `(owner, join_index)` (the membership edge);
+    records-grain reference path), or per `(owner, member)` (the membership edge);
     where copies disagree, the least value is read.
 
 ## Validation Rules
@@ -1409,14 +1486,17 @@ filter on; it raises `ExportError` on zero or more than one branch.
   `record_id` and take the least of disagreeing copies. Making copies unique by
   `copy_rank` in every join would add a sort per join for an order the row ordinal
   already gives.
-- **The membership edge keys on `(owner, join_index)`, not distinct
-  `(owner, member)`.** A conformant emit can hold one member in several rows of an
-  owner (a rejoin, identical elements held at once); collapsing them would change
-  clean output and settle the author's `where` question for them. `join_index` never
-  repeats on a conformant emit (C20), so the key drops exactly the copies
-  `duplicate_rows` adds. Keying on `(owner, join_index, member)` would multiply the
-  grain row exactly when copies disagree; the least member id is deterministic where
-  "any copy" is not.
+- **The membership edge keys on `(owner, member)`.** What the edge resolves is the
+  member, and `join_index` identifies a membership row: a second row for a member the
+  owner already holds would repeat the anchor with nothing new in it, on a clean emit
+  with a rejoin. Distinct members are distinct answers and each stays a row. Repeated
+  `join_index` copies reduce before the collapse, to the least member id, which is
+  deterministic where "any copy" is not; reducing after it would let two disagreeing
+  copies of one row stand as two members.
+- **The fold classifies its own events.** Joining the events against precomputed
+  selection spans would lose the order inside a tied instant, where a record can leave
+  and re-enter, and an enter must precede a deactivation there. A lag over the fold's own
+  sub-events reads the same answer in the order the events are emitted.
 - **Tape's-end authority: a snapshot past `slice_at` reads each row's own records
   cells, tracked columns included; an earlier snapshot reads `history`.** Reading
   `history` everywhere would leave a records-cell defect on a tracked column (a
@@ -1506,16 +1586,18 @@ filter on; it raises `ExportError` on zero or more than one branch.
 
 ## Boundaries
 
-- **Nine residents plus the truncated-tape surface.** The residents are `history` →
+- **Eleven residents plus the truncated-tape surface.** The residents are `history` →
   versioned-intervals, the reference-resolution pair (reference-path and
   membership-edge), `history` → row-state-events, `membership__<K>__<p>` →
   membership-events, `history` + `records__<kind>` → state-at,
   `membership__<K>__<p>` → membership-state-at, `records__<kind>` →
   record-index and its sibling presentation-key, and `history` + `records__<kind>` →
-  recorded-trail; the truncated-tape surface adds
+  recorded-trail, `history` + `records__<kind>` → state-selection, and `history` →
+  journey; the truncated-tape surface adds
   three base-table presenters and a sidecar view. The dimensional exporter's
   interval reconstruction and its reference / membership FK and `lookup`
-  resolution compose the first two residents; the streaming exporter composes
+  resolution compose the first two residents, and its `journey` grain the journey
+  resident; every unit with a `state` selector composes state-selection; the streaming exporter composes
   row-state-events (for `state-changes`) and membership-events (for
   `membership-events`); the source exporter composes row-state-events and
   membership-events (its event log), recorded-trail (its `updated_at`) and,
@@ -1614,7 +1696,8 @@ filter on; it raises `ExportError` on zero or more than one branch.
 | [`base.md`](base.md) | The mode that composes state-at for its values and the record-index resident for its integer key columns. |
 | [`key-election.md`](key-election.md) | The cross-mode surface that composes the record-index and presentation-key relations to render elected identities and edges, and defines the translated order the presenter and the edge render share. |
 | [`defect-visibility.md`](defect-visibility.md) | The cross-mode promise these rules serve: every declared defect of a corrupted bundle visible in each export mode. |
-| [`row-predicates.md`](row-predicates.md) | The predicate grammar and rendering authority the membership edge narrows through and the versioned-intervals fold passes along. |
+| [`row-predicates.md`](row-predicates.md) | The predicate grammar and rendering authority the membership edge and the state selection narrow through and the versioned-intervals fold passes along. |
+| [`state-selection.md`](state-selection.md) | What the state-selection relation and the classified fold mean, at a horizon and over events. |
 | [`playback.md`](playback.md) | The seam that composes state-at, membership-state-at, and the truncated-tape surface for its point-in-time and shaped-`state` answers. |
 | [`../../contract/base-format.md`](../../contract/base-format.md) | The vendored input contract — `history`, `records__*`, branch enumeration. |
 | [`README.md`](README.md) | Design index, package layout, staged roadmap. |

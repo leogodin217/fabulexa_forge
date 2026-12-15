@@ -5,7 +5,7 @@ log narrowed to the window — and every window still delivers the same rows.
 
 1. On the recipe emit (bounded at the end of day 4), drips the embedded source
    config (an event log over a records source and a membership source, beside
-   a `where`-narrowed state table) by day with `export --next`'s driver.
+   a state table) by day with `export --next`'s driver.
 2. Per window, prints the delivered log rows beside two independent answers and
    asserts all three equal: the sliced one-shot difference (the one-shot log of
    the emit sliced at the end cutoff minus at the start cutoff) and the
@@ -15,7 +15,8 @@ log narrowed to the window — and every window still delivers the same rows.
    `compose_window_delta_sql`).
 3. Per window, prints the windowed log spec's DuckDB peak buffer memory (one
    thread) beside the one-shot log spec's, and the plan notices the window
-   emitted, asserting exactly one.
+   emitted, asserting exactly one (the marked bundle
+   lacks the queue column the config names).
 4. Prints the real-emit re-measure table from `remeasure/REPORT.md` in the
    sprint handoff dir (its markdown table lines, verbatim), or one line saying
    the re-measure has not run.
@@ -39,6 +40,7 @@ import yaml
 
 sys.path.insert(0, str(Path.cwd() / "tests"))
 
+from _support.corrupted_marker import mark_bundle  # noqa: E402
 from _support.notices import RecordingNoticeSink, discard_notice_sink  # noqa: E402
 from _support.query_peak import measure_query_peak  # noqa: E402
 from _support.slice_emit import slice_emit  # noqa: E402
@@ -83,7 +85,7 @@ source:
   tables:
     - name: queues
       kind: engine__queue
-      where: {prop__serves: [team, ward]}
+      columns: [prop__serves, prop__shift]
   events:
     name: audit_log
     sources:
@@ -214,6 +216,7 @@ def main() -> int:
     recipe.mkdir()
     build_recipe_emit(recipe)
     emit_dir = slice_emit(recipe, work / "bounded", TAPE_END)
+    mark_bundle(emit_dir)
     warehouse = work / "warehouse.duckdb"
     profile = work / "profile.json"
 
@@ -223,7 +226,7 @@ def main() -> int:
         two_horizon = [two_horizon_rows(emit, config, w) for w in windows]
         windowed_sql = [windowed_log_sql(emit, config, w) for w in windows]
         one_shot_sql = one_shot_log_sql(emit, config)
-    one_shot_peak, _ = measure_query_peak(emit_dir, one_shot_sql, profile)
+    one_shot_peak, _ = measure_query_peak(emit_dir, (one_shot_sql,), profile)
     cutoffs = {w.start_ns - 1 for w in windows} | {w.end_ns - 1 for w in windows}
     log_at = {c: one_shot_log_at(emit_dir, config, c, work) for c in cutoffs}
 
@@ -242,7 +245,7 @@ def main() -> int:
         delivered_so_far = len(rows)
         at_end, at_start = log_at[window.end_ns - 1], log_at[window.start_ns - 1]
         sliced = at_end[len(at_start) :]
-        peak, _ = measure_query_peak(emit_dir, sql, profile)
+        peak, _ = measure_query_peak(emit_dir, (sql,), profile)
         ok = (
             at_end[: len(at_start)] == at_start
             and delivered == sliced == expected

@@ -8,8 +8,8 @@ on `engine__decision`, and `{prop__name: Ada}` on a
 `courier.capacity__holders` membership stream (its table located through
 `Sidecar.membership_table`, never by a composed name), printing each one's
 selected events. Then a bare `segment` key, `subject_kind` and `record_id`
-each print their refusal, and `{ref_kind__subject: patient}` prints its
-out-of-domain notice.
+each print their refusal, and so does `{ref_kind__subject: patient}`, a kind
+the reference does not declare.
 
 Sprint: stream-presentation
 Phase: 2
@@ -30,7 +30,10 @@ from _support.notices import RecordingNoticeSink  # noqa: E402
 from _support.spanning import write_spanning  # noqa: E402
 
 from fabulexa_forge.config.loader import load_stream_config  # noqa: E402
-from fabulexa_forge.errors import StreamWhereColumnUnresolved  # noqa: E402
+from fabulexa_forge.errors import (  # noqa: E402
+    PredicateValueOutsideDomain,
+    StreamWhereColumnUnresolved,
+)
 from fabulexa_forge.exporters.streaming.engine import iter_stream_events  # noqa: E402
 from fabulexa_forge.reader.emit import open_emit  # noqa: E402
 
@@ -81,7 +84,7 @@ REFUSED_CONFIGS = {
     ),
 }
 
-NOTICE_CONFIG = """
+OUTSIDE_DOMAIN_CONFIG = """
 content: state-changes
 streams:
   - name: patient_decisions
@@ -120,7 +123,7 @@ def _selected_keys(lines: list[str]) -> set[str]:
 
 
 def main() -> int:
-    """Stream the selecting configs, the refusals and the notice."""
+    """Stream the selecting configs, then the refusals."""
     ok = True
     with tempfile.TemporaryDirectory() as tmp_name:
         tmp = Path(tmp_name)
@@ -155,21 +158,23 @@ def main() -> int:
                 print(f"--- FAIL: {label} was not refused")
                 ok = False
 
-        sink = RecordingNoticeSink()
-        lines = _stream(emit_dir, tmp, NOTICE_CONFIG, sink)
-        for notice in sink.notices:
-            print(f"--- notice [{notice.code}]: {notice.message}")
-        codes = [n.code for n in sink.notices]
-        if codes != ["predicate-value-outside-domain"] or lines["patient_decisions"]:
-            print("  FAIL: expected one outside-domain notice and an empty topic")
+        try:
+            _stream(emit_dir, tmp, OUTSIDE_DOMAIN_CONFIG, RecordingNoticeSink())
+        except PredicateValueOutsideDomain as exc:
+            print(f"--- refused (outside domain): {exc}")
+            if "'patient' is not a kind engine__decision.subject can" not in str(exc):
+                print("  FAIL: expected the undeclared kind named")
+                ok = False
+        else:
+            print("--- FAIL: an undeclared reference kind was not refused")
             ok = False
 
     if not ok:
-        print("FAILURE: a selection, refusal or notice differed")
+        print("FAILURE: a selection or refusal differed")
         return 1
     print(
         "SUCCESS: base-column where keys select on kind and membership streams;"
-        " bare, structural and identity keys refuse; the membership table is"
+        " bare, structural and identity keys and undeclared values refuse; the table is"
         " located through the reader"
     )
     return 0

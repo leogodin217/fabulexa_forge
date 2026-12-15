@@ -1,5 +1,5 @@
 """An fk into a membership-grain dim whose `where` carries an owner key
-(doc § 2): the destination population (`fk_destination_population_sql`)
+(row-predicates.md): the destination population (`fk_destination_population_sql`)
 applies the owner entries the way the grain's own compile does — semi-joined
 through the selection spine over the owner kind — and its element entries on
 the membership row, so the fk keys exactly the dim's own owners.

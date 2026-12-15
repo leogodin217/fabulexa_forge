@@ -1,5 +1,5 @@
-"""The predicate fixture emit: one declaration of every column § 4 of the
-lifecycle-selection-and-predicates design gives a declared domain, plus a
+"""The predicate fixture emit: one declaration of every column
+selection-spine.md § The value check gives a declared domain, plus a
 corrupted copy holding a value outside one.
 
 Shared by the predicate value-check, every-mode and events-gate tests

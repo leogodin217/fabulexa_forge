@@ -1874,7 +1874,7 @@ def _pit_where_decision_config(where: dict[str, PredicateValue]) -> DimensionalC
 def test_pit_membership_where_member_key_admitted(tmp_path: Path) -> None:
     """PIT `where` admits `member__<f>__kind` / `__id` keys beside `elem__`:
     they narrow the membership interval like an element key."""
-    # Flipped (doc § 2): `fk.where` gains the `member__<f>__...` spellings;
+    # Flipped (row-predicates.md): `fk.where` gains the `member__<f>__...` spellings;
     # `member__holder__id` was refused as a non-elem__ column.
     emit_dir = build_pit_membership_where_emit(tmp_path)
     with open_emit(emit_dir) as emit:

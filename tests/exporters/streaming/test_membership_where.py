@@ -1,4 +1,4 @@
-"""Streaming `where` keys on membership streams (doc § 2, Claim 12): an
+"""Streaming `where` keys on membership streams (row-predicates.md, Claim 12): an
 `elem__<f>`, `member__<f>__kind` or `member__<f>__id` key reads the
 membership row itself, ungated, and keeps a binding's join and leave
 together; owner keys keep the creation-constant gate and AND-join with them;

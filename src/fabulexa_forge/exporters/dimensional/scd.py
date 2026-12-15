@@ -458,7 +458,7 @@ def build_scd2_sql(
     derivation's version rows and the records rows to the filtered records.
     Honors table_decl.source.state: the versions are narrowed to the records
     the selector selects at the compile's horizon (`state_selected_sql`), so
-    every version of a selected record renders (doc § 5).
+    every version of a selected record renders (state-selection.md).
 
     Args:
         table_decl: The output table declaration (scd: type2, grain: records).

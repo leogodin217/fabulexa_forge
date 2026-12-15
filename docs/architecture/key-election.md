@@ -171,8 +171,8 @@ value is one of two sites:
 
 | Site | What is rendered | Where it occurs |
 |---|---|---|
-| **cell site** | a records reference's value at the tape's end, read from its own records row | a source state table at the tape's end (or a horizon past `slice_at`); base at the tape's end; a dimensional FK or lookup hop resolved from a records row in the one-shot export or a drip window whose end passes `slice_at`; the after-image of a streaming or tier-1 closing `r` |
-| **translated site** | an id that is not its own records row's tape's-end cell | a value reconstructed from `history` (any event after-image, any horizon before `slice_at`, any SCD-2 version, a point-in-time `as_of` FK); a records-row hop in a drip window before `slice_at`; a membership member id; a junction owner id; an event-log `changes` value; a membership source's `item_id`; a dimensional membership FK |
+| **cell site** | a records reference's value at the tape's end, read from its own records row | a source state table at the tape's end (or a horizon past `slice_at`); base at the tape's end; a dimensional FK or lookup hop resolved from a records row (the last hop of a `via: value` chain included) in the one-shot export or a drip window whose end passes `slice_at`; the after-image of a streaming or tier-1 closing `r` |
+| **translated site** | an id that is not its own records row's tape's-end cell | a value reconstructed from `history` (any event after-image, any horizon before `slice_at`, any SCD-2 version, a point-in-time `as_of` FK, a `via: value` FK with no further hop); a records-row hop in a drip window before `slice_at`; a membership member id; a junction owner id; an event-log `changes` value; a membership source's `item_id`; a dimensional membership FK |
 
 For a non-`NULL` id in the surface *S* the kind the row names elects (a `NULL` id
 renders `NULL` everywhere):
@@ -463,10 +463,10 @@ maximally-informative shape: the raw id beside its index.
 column renders exactly **one** surface, and its identity relation is the
 destination dim's source kind's (`source.kind`) — the whole kind's relation. The
 edge's resolved `record_id` is first narrowed to the destination dim's population
-(the record ids its grain relation holds, so a target outside a `filter` renders
+(the record ids its grain relation holds, so a target the dimension's `where` or `state` leaves out renders
 `NULL`); the identity relation then renders the surviving ids, so every surface
 closes the same way and the uniqueness guard checks the whole kind.
-`via: reference` and `via: membership` edges alike
+`via: reference`, `via: membership` and `via: value` edges alike
 ([`dimensional.md`](dimensional.md) § Foreign keys).
 
 An `fk` edge without `target_key` inherits the destination dim's source kind's

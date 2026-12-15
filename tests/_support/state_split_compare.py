@@ -4,8 +4,7 @@ Materializing a state-split kind-stream topic up to T (upsert on `c` / `u` /
 `r`, delete on `d`) must yield exactly the live records (`active`) of the same
 split's source state table at horizon T, read through shaped playback
 `state(T)`, each record's materialized after-image equal to its table row
-over the columns both carry (doc § 6, "Materialization agrees with the table
-render"). The
+over the columns both carry (state-selection.md § The two renders agree). The
 fixture tests (`tests/exporters/streaming/test_state_split_streams.py`) and the
 sprint-end real-emit checker both call `state_split_mismatches`, so the real
 run checks the code the fixtures proved.

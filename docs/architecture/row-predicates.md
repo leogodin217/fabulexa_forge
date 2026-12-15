@@ -1,277 +1,288 @@
 # Config Row Predicates
 
-Nine surfaces across three export modes select rows with a predicate. Five belong
-to the dimensional grammar: `source.filter` (records-grain rows), `source.where`
-(membership-grain rows), `source.value` (history-point rows), `fk.where` (the
-membership interval a foreign key resolves through), and
-`derived.elapsed.other_where` (the counterpart row of an elapsed correlation).
-Two belong to the source grammar: `tables[].where` and `events.sources[].where`,
-each gated to the declaring unit's `constant`-class payload properties
-([`source.md`](source.md) § Row selection). Two belong to the streaming grammar:
-`streams[].where` on each of the two stream shapes, under the same constant-class
-gate over the stream's subject kind ([`streaming.md`](streaming.md) § Row
-selection). All nine share one grammar — **a
-predicate value is either a scalar or a non-empty list; a scalar compiles to `=`,
-a list compiles to `IN`; predicates over distinct columns are AND-joined** — and
-one rendering authority. This doc owns that grammar: its well-formedness rule,
-its literal typing, the single compile path every surface routes through, and the
-operator set it deliberately stops at.
+Every declared output unit of the dimensional, source and streaming modes selects its
+rows with one grammar. A **unit** is one output a config declares: a source `tables`
+entry, a source `events.sources` entry, a streaming `streams` entry, or a dimensional
+`tables` entry. A unit's `where` maps column names to **predicate values**, and a unit
+over records also takes `state`, which maps a lifecycle's name to a predicate value over
+its states ([`state-selection.md`](state-selection.md)). A predicate value is a value, a
+list of values that may name `null`, or the complement `{not_in: …}`; entries over
+distinct keys are AND-joined. This doc owns that grammar: the value forms and their
+meaning, which side of a unit each `where` key reads, the literal typing, the one
+compile path every surface routes through, and the operator set the grammar stops at.
+The checks a value meets at load (castability, the declared domain) belong to
+[`selection-spine.md`](selection-spine.md).
 
 **Source:** [`render_predicate_condition`](../../src/fabulexa_forge/_sql.py) (the
 rendering authority) and
-[`PredicateValue`](../../src/fabulexa_forge/config/models.py) (the value type
-carrying the well-formedness rule). Tests:
+[`PredicateValue`](../../src/fabulexa_forge/config/models.py) (the value type carrying
+the well-formedness rule). Tests:
 [`tests/test_sql.py`](../../tests/test_sql.py) for rendering,
-[`tests/config/test_models.py`](../../tests/config/test_models.py) for the parse
-rule, and the per-surface suites under
-[`tests/exporters/dimensional/`](../../tests/exporters/dimensional/),
-[`tests/exporters/source/test_where_plan.py`](../../tests/exporters/source/test_where_plan.py),
-and [`tests/exporters/streaming/test_selection.py`](../../tests/exporters/streaming/test_selection.py).
+[`tests/config/test_predicate_value.py`](../../tests/config/test_predicate_value.py)
+for the parse rule,
+[`tests/exporters/test_predicate_modes.py`](../../tests/exporters/test_predicate_modes.py)
+for the one meaning in every mode, and
+[`tests/exporters/dimensional/test_where_per_grain.py`](../../tests/exporters/dimensional/test_where_per_grain.py)
+and [`tests/exporters/test_role_split.py`](../../tests/exporters/test_role_split.py)
+for the keys.
 
 ## Boundary
 
-- **In:** one predicate entry — a column name, its value (scalar or list), and
-  the column's DuckDB type as the sidecar declares it. Plain values only: the
-  authority takes no config object and no `Sidecar`, so the derivations layer can
-  compose it without importing the exporters.
-- **Out:** one unparenthesized SQL condition, suitable for AND-joining with its
-  siblings.
-- **Refusals:** `ExportError` when the column's type is not one the shared
-  typed-literal renderer recognizes. Malformed values never reach the authority —
-  emptiness and duplication are parse-time failures.
-- Resolving a predicate column's type belongs to the relation builder that knows
-  the table; the authority receives the type as an argument and never reads a
-  sidecar.
+- **In:** one predicate entry — a column name, its value, and the column's DuckDB type
+  as the sidecar declares it. Plain values only: the authority takes no config object
+  and no `Sidecar`, so the derivations layer can compose it without importing the
+  exporters.
+- **Out:** one SQL condition, safe to AND-join with its siblings.
+- **Refusals:** `ExportError` when the column's type is not one the shared typed-literal
+  renderer recognizes. Malformed values never reach the authority: they are parse-time
+  failures.
+- Resolving a predicate column's type belongs to the relation builder that knows the
+  table; the authority receives the type as an argument and never reads a sidecar.
 
 ## Semantics
 
+### The predicate surfaces
+
+| Surface | Mode | Key reads |
+|---|---|---|
+| `tables[].source.where` | dimensional | the grain's own row (§ Keys) |
+| `tables[].source.state` | dimensional, `records` grain | a lifecycle's state ([`state-selection.md`](state-selection.md)) |
+| `fk.where` | dimensional | the membership row a `via: membership` edge resolves through |
+| `derived.elapsed.other_where` | dimensional | the counterpart row of an elapsed correlation |
+| `tables[].where`, `events.sources[].where` | source | the unit's records row, or its membership row and owner |
+| `tables[].state`, `events.sources[].state` | source, over records | a lifecycle's state |
+| `streams[].where` | streaming, both stream shapes | as source |
+| `streams[].state` | streaming, kind streams | a lifecycle's state |
+
+### The predicate value
+
+| Value as written | Selects the rows whose column value | Rendered condition |
+|---|---|---|
+| `v` (a scalar) | equals `v` | `"c" = lit(v)` |
+| `[a, b]` | equals one of the elements | `"c" IN (lit(a), lit(b))` |
+| `[null]` | is NULL | `"c" IS NULL` |
+| `[a, null]` | equals `a` or is NULL | `("c" IN (lit(a)) OR "c" IS NULL)` |
+| `{not_in: X}`, X any form above | is not selected by X, NULL rows included unless X lists `null` | `(<X's condition>) IS NOT TRUE` |
+| `null` alone, or a key with no value | refused at parse time | — |
+
+**`not_in` is the exact complement.** For every column and every positive value X, each
+row is selected by exactly one of X and `{not_in: X}`, so two units split that way cover
+every row once, NULL rows included. SQL's `NOT IN` drops NULL rows silently; this
+grammar keeps them, and an author who wants them out names `null` in the exclusion:
+`{not_in: [discharged, null]}`. The complement is of the rows, not of a declared domain:
+on a corrupted bundle, a value a defect put outside the column's declared domain is
+selected by `{not_in: X}`, so the defective row lands in exactly one unit of the split,
+where it shows.
+
+**NULL is a member of the set, written `null` inside a list.** A bare `null` is what YAML
+makes of a key written with no value and of a value commented out
+(`prop__staff_type:  # nurse`), so it is refused, with the message "write `[null]` to
+select NULL". A half-edited predicate therefore never selects the NULL rows unnoticed.
+
+**Elements are text.** A scalar or list element is written as a YAML string, whatever the
+column's type: a number is quoted (`origin_number: '3'`), and the cast to the column's
+type is forge's (§ Literal typing).
+
+**Composition.** Entries over distinct keys AND-join, in the config's key order, and
+`where` and `state` on one unit AND-join with each other. A mapping key appears once and
+its value carries the alternatives.
+
+### Keys: which side a `where` key reads
+
+A key is a column name, and its spelling says which side of the unit it reads:
+
+| Unit | Key | Reads | Admitted |
+|---|---|---|---|
+| over records: a source state table or records events source, a kind stream, the dimensional `records` grain | `prop__<p>`, `origin`, `origin_number`, `ref_kind__<p>` | the subject's records row | source and streaming: creation-constant columns only. Dimensional: any records column but a `slice_only` one |
+| over a membership table: a source junction or membership events source, a membership stream, the dimensional `membership` grain | `prop__<p>`, `origin`, `origin_number`, `ref_kind__<p>` | the **owner's** records row, through the parent lookup ([`selection-spine.md`](selection-spine.md)) | creation-constant columns only, in every mode |
+| the same | `elem__<f>`, `member__<f>__kind`, `member__<f>__id` | the membership row itself | always: an element or member value is fixed for the row's life, so it reads the same at every horizon and every event |
+| dimensional `history_point`, `history_interval` | `value` (the only key) | the history row's value; the value held over the interval | always |
+| dimensional `journey` | `lifecycle`, `state`, `run` | the journey row's own columns | always |
+
+A **creation-constant** column is one fixed when the record is created: a
+`temporal_class: constant` property, `origin`, `origin_number`, or the kind column beside
+a `constant` any-kind reference.
+
+| Key | Result |
+|---|---|
+| `prop__state__<L>`, the state column of a lifecycle the subject kind runs, on any unit and in `other_where` | `StateColumnAsWhereKey`, naming the `state: {L: …}` to write. A lifecycle's state is read only through `state`, so it is always checked against the lifecycle registry and always has one reading over time |
+| A structural membership column (`fork_path`, `record_id`, `join_index`, `joined_sim_time`, `left_sim_time`), a bare property name, an unknown name; and, behind a creation-constant gate, an identity or lifecycle-mechanism column of the records row | The mode's unresolved-key error |
+| A records-side key that is not creation-constant, where the gate asks for one | The mode's own error: `SourceWhereNotConstant`, `StreamWhereNotConstant`, `MembershipOwnerWhereNotConstant` (dimensional) |
+
+On the interval grains (`history_interval`, `journey`) the intervals are formed over the
+whole series first and narrowed after. A kept interval therefore ends at the series' next
+change, whatever that change is, and `where: {value: v}` is the time spent in `v`.
+
+`fk.where` takes the membership row's columns only, since its edge already starts at the
+owner. `other_where` takes the grain table's columns and must name at least one.
+
 ### Rendering
 
-| Predicate value | Condition |
-|---|---|
-| Scalar `v` | `"col" = <literal(v)>` |
-| List `[a]` | `"col" IN (<literal(a)>)` |
-| List `[a, b, c]` | `"col" IN (<literal(a)>, <literal(b)>, <literal(c)>)` |
-| Entries over several columns | AND-joined in the config's key order |
+Every condition compiled from a config predicate value, `state` entries included, is
+rendered by `render_predicate_condition`. No surface renders `=`, `IN`, `IS NULL` or a
+complement over a config predicate itself, and there is no second implementation of the
+forms to drift. The choice reads only the value's **form**, never a list's length and
+never the column: a one-element list renders `IN`. Element order is preserved in the
+rendered list; two configs differing only in element order render different SQL text and
+identical output. The predicate column is quoted through the shared identifier helper,
+so a name carrying a quote cannot break out of the identifier position.
 
-The rule depends on the value's **form**, not its length: a one-element list
-renders `IN`, so the branch in the one place the rule is defined never consults a
-list's cardinality. Discrimination is `isinstance(value, str)` — never
-`Sequence`, which a `str` itself satisfies.
-
-Element order is preserved verbatim in the rendered `IN` list. Two configs
-differing only in element order render different SQL text but select identical row
-sets under identical `ORDER BY` clauses, so their output is identical.
-Determinism is a property of the output, and it holds.
-
-The predicate column is quoted through the shared identifier helper, so a column
-name carrying a quote cannot break out of the identifier position.
+The invariant is scoped to *config* predicates. Engine-internal scoping conditions
+(`fork_path`, `kind`, `property`) keep their own raw-literal rendering, and semi-join
+`IN (SELECT …)` constructs are not config row predicates.
 
 ### Literal typing
 
-Each element is typed independently: cast to the predicate column's DuckDB type as
-the sidecar declares it, through the one shared typed-literal renderer. A list is
-exactly the scalar rule applied element-wise.
+Each non-null element is cast independently to the predicate column's DuckDB type as the
+sidecar declares it, through the one shared typed-literal renderer. Every mode evaluates
+the same cast at load and refuses an element the type cannot hold
+(`PredicateValueUncastable`, [`selection-spine.md`](selection-spine.md) § The value
+check), so no rendered `CAST` fails in the middle of an export.
 
-The history-point `value` predicate is not an exception — it is the rule invoked
-with `sql_type: VARCHAR`. `history.value` is `VARCHAR` by contract, and for
-`VARCHAR` the shared renderer emits the single-quoted escaped literal directly,
-which is the untyped comparison that surface needs. Raw-literal behavior is a
-*caller's* type choice, not a mode of the authority: there is no bypass, no `raw`
-flag, and no second function.
-
-Typing is a render-time concern for the dimensional surfaces and additionally a
-plan-time one for source's: source constant-evaluates each element's cast at plan
-time on every `where`-bearing unit, so a literal the declared type cannot cast is
-refused before any write rather than raising from the rendered `CAST` mid-export
-([`source.md`](source.md) § Row selection). It is the same cast, evaluated
-early — not a second typing rule.
+A lifecycle's states, and a journey's `lifecycle` and `state`, are `VARCHAR`; a journey's
+`run` is `BIGINT`. The history grains' `value` is the one key whose check type and render
+type differ. `history.value` is `VARCHAR` by contract, so the condition renders against
+it as `VARCHAR`, the untyped comparison that column needs; castability and the domain
+read the history property's own declaration, since `value` holds that property's values.
+Raw-literal behavior is a *caller's* type choice, not a mode of the authority: there is
+no bypass, no `raw` flag and no second function.
 
 An unrecognized type is refused, naming the type, rather than falling back to a
-`VARCHAR` literal — a comparison that would quietly match nothing. So a predicate
-on a `BLOB` column, or on a producer-custom array or struct column, is an
-`ExportError`. Parameterized types are admitted by an **anchored** grammar
-(digits-only arguments, nothing after the closing paren), never by prefix, so a
-sidecar-supplied type string cannot close the `CAST` and append SQL.
-
-### One rendering authority
-
-Every condition compiled from a config predicate value is rendered by
-`render_predicate_condition`, in the reader's faithful-read builders, the
-derivations layer's membership edge, the dimensional exporter's foreign-key and
-elapsed compilation, the source exporter's state, junction, and event-log
-narrowing, and the shared selection spine both source and streaming resolve their
-row scope through ([`selection-spine.md`](selection-spine.md)) alike. No surface
-renders `=` or `IN` over a config predicate itself,
-and there is no second implementation of the scalar/list rule to drift.
-
-The invariant is scoped to *config* predicates. Engine-internal scoping conditions
-(`fork_path`, `kind`, `property`) keep their own raw-literal rendering;
-semi-join `IN (SELECT …)` constructs are not config row predicates and are
-outside it.
+`VARCHAR` literal, which would quietly match nothing. So a predicate on a `BLOB` column,
+or on a producer-custom array or struct column, is an `ExportError`. Parameterized types
+are admitted by an **anchored** grammar (digits-only arguments, nothing after the closing
+paren), never by prefix, so a sidecar-supplied type string cannot close the `CAST` and
+append SQL.
 
 ### The unknowable-past gate
 
-The `slice_only` refusal ([`slice-only.md`](slice-only.md)) is evaluated per
-predicate **column**. Of the seven surfaces, the records `filter` keys and the
-derived-elapsed `other_where` keys fall inside its population; membership element
-predicates and the history-point `value` are outside it by construction, because
-`elem__` and `history` columns carry no `temporal_class`. Since the check reads a
-column's class and never its value, the predicate value's form is irrelevant to
-it.
+The `slice_only` refusal ([`slice-only.md`](slice-only.md)) reads a predicate column's
+class, never its value, so the value's form is irrelevant to it. Dimensional's
+`records`-grain keys and `other_where` keys fall inside its population. A creation-constant
+gate is stricter and subsumes it: such a key must be `constant`, so `slice_only` and
+`tracked` keys alike are refused with a message naming the class. Element and member
+columns, and `history.value`, carry no `temporal_class` and are outside the population.
 
-The source and streaming surfaces are inside the population and are refused by a
-stricter rule that subsumes it: a `where` key must name a `constant`-class
-property, so `slice_only` and `tracked` keys alike are refused with a message
-naming the class — `SourceWhereNotConstant` in source
-([`source.md`](source.md) § Row selection), `StreamWhereNotConstant` in streaming
-([`streaming.md`](streaming.md) § Row selection). The stricter gate is
-what makes row membership horizon-invariant under a mode that reconstructs state
-at a horizon, and time-invariant under a mode that replays every instant of the
-tape; the dimensional records grain, current state by construction, needs
-only the `slice_only` refusal.
-
-### Fan-out
-
-The membership-edge relation is not fan-out-free: with no narrowing predicate, an
-owner bound to several members yields several rows. A `where` is the author's
-instrument for narrowing, and a list-valued `where` sits between a scalar and an
-absent predicate on that spectrum — it can admit more intervals per owner than a
-scalar does. Cardinality is the author's responsibility; the engine neither
-deduplicates nor refuses (§ Rationale).
+The creation-constant gate is what makes a unit's rows the same at every horizon under a
+mode that reconstructs state at one, and the same at every instant under a mode that
+replays the tape. `state` is the one selector that reads a changing value, with a reading
+over time of its own ([`state-selection.md`](state-selection.md)).
 
 ## Invariants
 
-1. **One rendering authority.** Every condition compiled from a config predicate
-   value — dimensional's `filter`, `where`, `value`, `fk.where`, `other_where`,
-   source's `tables[].where` / `events.sources[].where`, and streaming's
-   `streams[].where` on both stream shapes — is rendered by
-   `render_predicate_condition`. No other module renders `=` or `IN` over a config
-   predicate.
-2. **One well-formedness rule, carried by the type.** The non-empty and
-   no-duplicates rule is attached to `PredicateValue`, not to the models that use
-   it, so every field declared with that type carries it — including as the value
-   type of a `dict[str, PredicateValue]`, where it applies per entry — and a
-   future predicate field inherits it without wiring.
-3. **A predicate value is never empty.** An empty list is rejected at parse time,
-   so no surface renders a degenerate `IN ()`. The grammar's one *required*
-   predicate mapping (`other_where`) is likewise never empty, so no surface renders
-   a conditionless correlation.
-4. **Typing is sidecar-resolved and total.** Every element is cast to the
-   predicate column's declared DuckDB type; a type the shared renderer does not
-   recognize is refused, never inferred.
-5. **Rendering is form-determined.** The `=` / `IN` choice reads only whether the
-   value is a `str` or a `list` — never its length, and never the column.
+1. **One rendering authority.** Every condition compiled from a config predicate value,
+   on every surface of every mode, is rendered by `render_predicate_condition`.
+2. **The complement is exact.** For every column and positive value X, each row is
+   selected by exactly one of X and `{not_in: X}`, a NULL row by `{not_in: X}` exactly
+   when X does not list `null`.
+3. **One well-formedness rule, carried by the type.** The parse rules are attached to
+   `PredicateValue`, not to the models that use it, so every field declared with that
+   type carries them, as the value type of a mapping included, where they apply per entry.
+4. **A predicate value is never empty and never a bare `null`**, so no surface renders a
+   degenerate `IN ()` and no surface reads a missing value as a NULL test.
+5. **Typing is sidecar-resolved and total.** Every element is cast to the predicate
+   column's declared type; a type the shared renderer does not recognize is refused.
+6. **Rendering is form-determined.** The condition's shape reads only the value's form.
 
 ## Validation Rules
 
 Parse-time, carried by `PredicateValue`
-([`config/models.py`](../../src/fabulexa_forge/config/models.py)):
+([`config/models.py`](../../src/fabulexa_forge/config/models.py)), reported at the
+offending entry's path:
 
 | Condition | Result |
 |---|---|
-| Value is a scalar | Accepted |
-| Value is a list of one or more distinct elements | Accepted |
-| Value is an empty list | `ValueError` — an empty predicate selects nothing; omit the entry or the table |
-| Value is a list with a repeated element | `ValueError`, naming the repeated element |
+| A bare `null` (a key with no value included), inside `not_in` too | `ValueError`: "write `[null]` to select NULL" |
+| An empty list, `{not_in: []}` | `ValueError` — an empty predicate selects nothing; omit the entry or the table |
+| A repeated element, two `null`s included | `ValueError`, naming the repeated element |
+| `{not_in: {not_in: …}}`, or a `not_in` mapping with another key | `ValueError` |
 | `other_where` is an empty mapping | `ValueError` — the required predicate mapping must name at least one entry |
+| Dimensional `source.filter` or `source.value` | `ValueError` naming the spelling to write: `where: {…}`, `where: {value: …}` |
+| A history grain's `where` with a key other than `value`; a journey grain's with one outside `lifecycle`, `state`, `run` | `ValueError` |
 
-Because the rule rides the type rather than a model validator, a failure is
-reported at the offending field's path — for a mapping, at the offending entry —
-rather than at model level.
-
-The grain gate is separate and orthogonal: `filter` is records-only, `where`
-membership-only, `value` history-point-only, and the membership-only foreign-key
-fields are forbidden on a reference foreign key
-([`dimensional.md`](dimensional.md) § Validation Rules). The value's form plays no
-part in it.
-
-The business rules that read predicates belong to the modes and are stated there:
-dimensional's `slice_only` refusal and per-element outside-domain notice
-([`dimensional.md`](dimensional.md)); source's constant-class, castability, and
-selection-aware disjointness gates plus its reuse of the per-element
-outside-domain notice ([`source.md`](source.md) § Validation Rules); and
-streaming's constant-class, resolvability, and castability gates over the same shared notice
-([`streaming.md`](streaming.md) § Validation Rules). The rules that evaluate per
-element are the notices and the source and streaming
-castability checks; the rules that validate predicate *columns*
-(`ProjectionColumnExists`, `MembershipEdgeResolvable`, the elapsed-column check,
-source's key resolution) are indifferent to the value's form.
+Load-time, against the sidecar: the value check every mode shares
+(`PredicateValueUncastable`, `PredicateValueOutsideDomain`, `PredicateSelectsNothing`)
+and the state-column refusal are [`selection-spine.md`](selection-spine.md)'s; which
+columns a key may name is each mode's ([`dimensional.md`](dimensional.md),
+[`source.md`](source.md), [`streaming.md`](streaming.md) § Validation Rules).
 
 ## Rationale
 
-- **One grammar across every surface, not one widened surface.** They are one
-  concept — a conjunction of equality predicates — over one literal-typing
-  helper. "Predicates take a value or a list" has no exception an author must look
-  up, where "`filter` takes a list but `where` does not" must be consulted every
-  time. Uniformity also concentrates the scalar/list decision in one contract
-  instead of leaving each site able to drift, and it is why a mode adding a
-  predicate surface adds a *gate* on which columns are addressable, never a
-  second value grammar.
-- **Equality and set membership only.** No range, negation, or null-test predicate
-  has a case in hand, and adding one would be scaffolding (Principle #8). Should
-  negation arrive, `not_in` is the name — it matches the producer's own deferred
-  condition-operator vocabulary, and cross-repo consistency outweighs a locally
-  prettier spelling.
-- **Duplicates are rejected, not deduplicated.** A repeated element in a
-  hand-written list is a typo or a copy-paste error, and naming it is more useful
-  than absorbing it. Silent dedupe would also make two configs that render
-  different SQL indistinguishable in their diagnostics.
-- **Fan-out is the author's problem.** Deduplicating under a list-valued predicate
-  would discard rows that faithfully trace to base-layer values (Principle #3);
-  refusing would make a legitimate query unexpressible. The engine renders what was
-  asked for.
+- **One word and one grammar in every mode.** A student who has narrowed a source table
+  can narrow a stream or a fact. A key's spelling already says which side it reads (a
+  role is an element field's value, a side is a column prefix), so a nested selection
+  block with explicit axes would re-spell what the key says and add a level to learn. A
+  mode adding a predicate surface adds a *gate* on which columns are addressable, never
+  a second value grammar.
+- **The complement includes NULL because a split needs it to.** Under SQL's `NOT IN` a
+  split by X and by its complement loses the rows whose column is NULL, and nothing
+  says so. An author excludes NULL by naming it. A student who carries the rule to SQL
+  meets the difference, so the docs state it wherever `not_in` appears.
+- **`[null]`, not a bare `null`.** YAML gives one value to a deliberate null and to an
+  unfinished line, so a bare `null` cannot tell the two apart, and the unfinished one
+  would ship an empty unit at exit 0. An explicit atom (`{is_null: true}`) would open a
+  second sub-grammar for one value. `[null]` cannot be written by accident and keeps
+  one idea: a predicate value is a set of values, and NULL is a member you name.
+- **`not_in` is the one negation.** It matches the operator the producer's own scenario
+  conditions use, which the same authors write.
+- **Conjunction, equality and set membership only.** No range predicate and no
+  disjunction across columns has a case in hand (Principle #8).
+- **Duplicates are rejected, not deduplicated.** A repeated element in a hand-written
+  list is a typo or a copy-paste error, and naming it is more useful than absorbing it.
+- **Element and member columns need no gate.** The gate exists because a records column
+  can change; a membership row's element and member values cannot. They are also the only
+  way to split one collection by role.
 - **The authority takes a type, not a sidecar.** Keeping type resolution with the
-  relation builder that knows the table is what lets the derivations layer compose
-  the authority while staying pure and anti-weld
+  relation builder that knows the table is what lets the derivations layer compose the
+  authority while staying pure and anti-weld
   ([`derivations.md`](derivations.md) § The layer contract).
+
+## Forward constraints
+
+- **A wider corrupter selector takes this grammar.** The corrupter's `where` matches one
+  exact value, so one outage over nine lifecycles is nine operations (vault finding
+  `the-corrupter-s-where-filter-matches-exact-values-only-so-one-outage-over-nine-journeys-needs-nine-operations`).
+  A design that widens it reuses `PredicateValue`, the rendering authority and
+  `check_predicate_value`, which takes a declared domain the caller builds: a corrupter
+  key such as `kind` or `property` has a registry list for a domain, not a column's
+  declaration. It decides two things of its own: how a list or a `not_in` becomes the
+  concrete targets `defects.json` names, and whether a pattern over property names
+  belongs in its grammar. Retirement trigger: that design lands.
 
 ## Boundaries
 
-- **Composition is a conjunction over distinct columns.** No disjunction across
-  columns, no nesting, no repeated entry for one column — a mapping key appears
-  once, and its value carries the alternatives.
-- **The base mode carries no row predicate.** Its contract is "every records
-  kind, one flat table", and row filtering there is a separate, undecided
-  feature. The horizon question a predicate poses under a state-at
-  reconstruction — as-of-the-horizon value or current records value, which select
-  different row sets — is answered in source by the constant-column gate, which
-  makes the question unposable rather than picking a side. Whoever designs base's
-  field inherits this grammar, the rendering authority, that gate as the
-  precedent, and the two reader builders base already composes with an empty
-  predicate.
-- **The corrupter's row selector is a separate grammar.** It names rows to
-  *damage*, and an operation's declared impact is computed from what it matched, so
-  its shape is a question about corrupter blast radius rather than about predicate
-  expressiveness ([`corrupters.md`](corrupters.md)).
+- **The base mode carries no row predicate.** Its contract is "every records kind, one
+  flat table".
+- **The corrupter's row selector is a separate grammar.** It names rows to *damage* by
+  exact match, and an operation's declared impact is computed from what it matched
+  ([`corrupters.md`](corrupters.md)).
+- **No generic tracked key in source and streaming.** A tracked column's value at the
+  horizon, at an event and at the tape's end select different rows. Only a lifecycle's
+  state has a declared reading over time, through `state`; a tracked author enum does not
+  split a stream.
 - **A membership-grain `fk.where` is refused.** When a table's own grain is
-  `membership`, a plain `via: membership` foreign key reads the member id off the
-  grain row itself; there is no separate edge relation to narrow, so the clause
-  has no meaning in either value form. `TableDecl` rejects the combination at
-  parse time and points the author at `source.where` — the surface that narrows a
-  membership grain's rows. The point-in-time form (`as_of`) correlates its own
-  membership subquery and keeps `where`.
-- **`init` proposes no predicate value.** A property that would split a kind's
-  rows is not mechanically distinguishable from any other constant enum
-  property, so proposing a `filter` or `where` from observed values would be
-  invention ([`source.md`](source.md) § `init --mode source` inference
-  contract).
-- **The writers and the mixer read none of these fields.** A predicate is resolved
-  and compiled before either sees a row. Tier-2
-  shaped playback compiles a declared `ExportConfig` through the dimensional
-  compile surface, so a predicate transits it verbatim — a consumer of this
-  grammar, not a surface of it ([`playback.md`](playback.md)).
+  `membership`, a plain `via: membership` foreign key reads the member id off the grain
+  row itself; there is no separate edge to narrow, and `source.where` narrows the grain's
+  rows. The point-in-time form (`as_of`) correlates its own membership subquery and keeps
+  `where`.
+- **`init` proposes no predicate value.** A property that would split a kind's rows is
+  not mechanically distinguishable from any other enum property, so a proposed value
+  would be an invention.
+- **Playback has no predicate surface of its own.** Tier 1 selects atoms, whole tables.
+  Tier-2 shaped playback and stream playback bind a declared config, so its predicates
+  transit verbatim ([`playback.md`](playback.md),
+  [`stream-playback.md`](stream-playback.md)).
 
 ## Related
 
 | Document | Why |
 |---|---|
-| [`dimensional.md`](dimensional.md) | The five dimensional surfaces' grain semantics, and the business rules that read predicates |
-| [`source.md`](source.md) | The two source surfaces — the constant-column gate, the parent lookup, and the selection-aware event-source disjointness rule |
-| [`streaming.md`](streaming.md) | The two streaming surfaces — the same constant-column gate over a stream's subject kind, and the satisfying-record-set row scoping it feeds |
-| [`selection-spine.md`](selection-spine.md) | The mode-neutral relation source and streaming compile these conditions against |
+| [`selection-spine.md`](selection-spine.md) | The value check, the declared domains, the form rule for disjoint entries, and the relation owner keys are read through |
+| [`state-selection.md`](state-selection.md) | The `state` selector: its reading at a horizon and over events |
+| [`dimensional.md`](dimensional.md) | The dimensional grains the keys read, and the rules over them |
+| [`source.md`](source.md) | The creation-constant gate, and the events-source disjointness rule |
+| [`streaming.md`](streaming.md) | The same gate over a stream's subject kind |
 | [`reader.md`](reader.md) | The faithful-read builders that resolve each predicate column's type and compose the authority |
-| [`derivations.md`](derivations.md) | The membership edge and versioned-intervals relations on the predicate's path |
+| [`derivations.md`](derivations.md) | The membership edge, the state selection and the versioned intervals on the predicate's path |
 | [`slice-only.md`](slice-only.md) | The per-column unknowable-past refusal over predicate keys |
-| [`notices.md`](notices.md) | The channel the per-element outside-domain notice flows through |
 | [`config-docstrings.md`](config-docstrings.md) | The docstring convention `PredicateValue` and the predicate-bearing models follow |

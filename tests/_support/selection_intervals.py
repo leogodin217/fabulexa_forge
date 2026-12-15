@@ -1,5 +1,5 @@
 """The selection-intervals oracle: per records row, the maximal spans during
-which a `state` selector selects it (lifecycle-selection doc § 3, § 6).
+which a `state` selector selects it (state-selection.md).
 
 The selection-aware fold classifies its events per sub-event, never from
 intervals, so the spans are a test oracle only: the fold tests check the
@@ -95,14 +95,14 @@ def build_state_selection_intervals_sql(
     reconcile_at: int | None,
 ) -> str:
     """Per records row of `kind`, the maximal spans during which it is selected
-    (doc § 3, § 6).
+    (state-selection.md).
 
     A record is selected at t when every entry admits its tie-order as-of state
     at t (NULL = never started), compiled through render_predicate_condition
     over that state as VARCHAR, so not_in is the exact complement and a state
     a defect put outside L's states is held by a not_in and by no positive
     value (Claim 30). With `reconcile_at` set, the records cells override
-    `history` at that instant (the tape's-end reconciliation, doc § 11) and no
+    `history` at that instant (the tape's-end reconciliation, state-selection.md) and no
     later history row is read. Reads `history` and `records__<kind>` only.
 
     The selection is evaluated at the row's created_sim_time and at each later

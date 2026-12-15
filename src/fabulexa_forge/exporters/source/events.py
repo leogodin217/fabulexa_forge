@@ -194,14 +194,14 @@ class SourceEventSourcePlan:
     where: "tuple[WhereEntry, ...]" = ()
     """The source's resolved record predicate (doc § Source: row selection;
     the parent lookup for a membership source's owner entries, the
-    membership row itself for its element / member entries, doc § 2),
+    membership row itself for its element / member entries, row-predicates.md),
     `where` declaration order; empty when `where` is absent — config absence is already
     detected at the decl. Narrows the fold's records/intervals
     (`_build_records_arm_sql` / `_build_membership_arm_sql`) and feeds the
     plan-time selection-aware overlap gate's typed-value comparison."""
     where_matches_no_row: bool = False
     """True when a marked bundle lacks a `where` key or a `state` entry's
-    `prop__state__<L>` column (Decision 25, doc § 11): the key is dropped
+    `prop__state__<L>` column (Decision 25, selection-spine.md): the key is dropped
     with its notice, the source logs no event, and the overlap gate counts
     it disjoint from every source."""
     state: "tuple[tuple[str, PredicateValue], ...]" = ()
@@ -212,7 +212,7 @@ class SourceEventSourcePlan:
     § 6)."""
     state_typed: "tuple[tuple[str, TypedPredicate], ...]" = ()
     """The same entries' typed forms, same order — the overlap gate's input
-    beside `where`'s (doc § 6)."""
+    beside `where`'s (selection-spine.md)."""
     render: "tuple[tuple[str, RenderElection], ...]" = ()
     """The source's resolved log-site render entries (doc § Event-log and
     after-image reach): bare audited name -> the `(kind, property)`
@@ -458,7 +458,7 @@ def _build_create_changes_expr(groups: "tuple[_ChangesGroup, ...]") -> str:
 
 
 def _build_destroy_changes_expr(groups: "tuple[_ChangesGroup, ...]") -> str:
-    """The exit `destroy` `changes` expression (doc § 6): every group but
+    """The exit `destroy` `changes` expression (state-selection.md): every group but
     those whose every raw old value is NULL, each rendering `[value, null]`
     (the exit's after-image is NULL). Decided on raw values, as a create's.
 
@@ -565,7 +565,7 @@ def _narrow_fold_by_spine_sql(
     records arm's own `where`, or the membership arm's owner `where` (the
     parent lookup) — and, on the membership arm, to the membership rows its
     element / member entries keep (`build_membership_row_selection_sql`, a
-    row-key semi-join narrowing the join/leave events, doc § 2). Unchanged
+    row-key semi-join narrowing the join/leave events, row-predicates.md). Unchanged
     when neither applies a restriction; no row under
     `source.where_matches_no_row`. Shared by both arms.
 
@@ -793,7 +793,7 @@ def _build_records_arm_sql(
     lifecycle is soft-delete, so the log renders it as the UPDATE the
     application actually wrote (doc § The event log — the deactivation
     changeset), never a `destroy` beside a persisting row. Under a `state`
-    selection (doc § 6) an enter is the fold's `c` and renders `create`
+    selection (state-selection.md) an enter is the fold's `c` and renders `create`
     (`[null, value]` for every audited non-NULL value: the previous row of
     the copy is none or an exit, whose after-image is NULL); an exit is a
     `d` at any other event class and renders `destroy` with `[value, null]`
@@ -975,7 +975,7 @@ def _build_records_arm_sql(
     )
 
     # An exit: a selection's 'd' at an event class other than the
-    # deactivation's (doc § 6)
+    # deactivation's (state-selection.md)
     is_exit = (
         """"_lagged"."op" = 'd'"""
         f' AND "_lagged"."event_class" <> {EVENT_CLASS_DELETE}'
@@ -1397,7 +1397,7 @@ def build_event_log_sql(
     deactivation `d` renders as the soft-delete UPDATE (doc § The event log
     — the deactivation changeset), `destroy` being reserved for an item the
     source shape actually drops: under `state`, a record leaving the
-    selection (`[value, null]` per audited non-NULL value, doc § 6).
+    selection (`[value, null]` per audited non-NULL value, state-selection.md).
     Per membership source: composes `build_membership_events_sql(sidecar,
     fork_path, owner_kind, property, bare field names)` (join -> create,
     leave -> destroy — the association itself ends); an audited

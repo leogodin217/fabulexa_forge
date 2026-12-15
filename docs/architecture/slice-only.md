@@ -48,7 +48,7 @@ Engine-written `prop__` columns (lifecycle, capacity, booking, parent links)
 are ordinary members of the population: a lifecycle's `prop__entered__<L>` is
 untracked, `slice_only` by default, and refused or omitted like any other
 `slice_only` column. A column without the temporal pair is never consulted by
-the sweep. Membership element predicates and history-grain scoping reads are
+the sweep. Membership element and member predicates and history-grain scoping reads are
 outside the population by construction — membership and `history` columns carry
 no class.
 
@@ -56,7 +56,7 @@ no class.
 
 | Read kind | Definition | Policy |
 |---|---|---|
-| **Value-read** | An output value, join resolution, row membership, or row order derives from the column's value: projection, `lookup` terminal or hop, fk hop, filter key, value-map source, derived-column source or correlation key, after-image column | Refused (author-named) or omitted (auto-projected) |
+| **Value-read** | An output value, join resolution, row membership, or row order derives from the column's value: projection, `lookup` terminal or hop, fk hop, `where` key, value-map source, derived-column source or correlation key, after-image column | Refused (author-named) or omitted (auto-projected) |
 | **Metadata read** | The engine reads the column's *class* from the sidecar (the sweep itself, source's audited-set resolution, `init`'s skip) | Always permitted — no value is touched |
 
 ### Enforcement per surface
@@ -66,7 +66,7 @@ own the rule detail:
 
 | Mode | Enforcement | Rules (owning doc) |
 |---|---|---|
-| dimensional | Refuse every config-referenced value-read, including a read of a `ref_kind__<name>` / `ref_index__<name>` identity column whose sibling `prop__<name>` is `slice_only` (the identity column changes only with its sibling, so its value is a slice value too); `lookup` regated to `constant`; `init` skips proposals with a notice | `SliceOnlyColumnRefused`, `LookupColumnSafety` — [`dimensional.md`](dimensional.md) |
+| dimensional | Refuse every config-referenced value-read, including a read of a `ref_kind__<name>` / `ref_index__<name>` identity column whose sibling `prop__<name>` is `slice_only` (the identity column changes only with its sibling, so its value is a slice value too); `lookup` regated to `constant`; `init` skips proposals with a notice | `SliceOnlyColumnRefused`, `LookupColumnSafety`, and `MembershipOwnerWhereNotConstant` over a membership grain's owner keys — [`dimensional.md`](dimensional.md) |
 | source | Omit from every auto-projected surface (the state render's classified projection, the event log's audited set), one notice per unit × column; a declaration entry (`columns` / `rename` / `only` / `ignore`, or a `render` election key — [`value-rendering-elections.md`](value-rendering-elections.md)) naming a `slice_only` column errors. A row-selection `where` key is refused by the mode's stricter constant-class gate, which admits only `temporal_class: constant` and so covers `slice_only` and `tracked` alike | `SourceSliceOnlyRead`, `SourceWhereNotConstant` — [`source.md`](source.md) |
 | base | Omit every `slice_only` `prop__` column from the flat table, one `slice-only-column-omitted` notice per kind × column; a `rename` — or a `render` election key ([`value-rendering-elections.md`](value-rendering-elections.md)) — naming an omitted column errors | `BaseRenameSliceOnly` — [`base.md`](base.md) |
 | streaming | Refuse-only: the after-image is wholly author-named, so a stream's `properties` entry naming a `slice_only` property is refused in the eager pass; no notices. Event membership is unaffected by class: `slice_only` implies `history_tracked: false`, so such a column has no change points to fire | `StreamPropertySliceOnly` — [`streaming.md`](streaming.md) |
@@ -129,7 +129,7 @@ property set and key their row sets on tracked-property change instants only.
 - Source's declared-table **layout** is outside the policy: which tables exist
   and which render each takes never consult a `slice_only` column — the policy
   touches projections, audited sets, and row membership, never layout. A source
-  row-selection key is inside it, as any filter key is, and is refused.
+  row-selection key is inside it, as any `where` key is, and is refused.
 - Structural lifecycle columns (`updated_at` sourcing, `last_mutation_sim_time`)
   carry no class and are outside the population; their presentation is owned
   elsewhere. `last_mutation_sim_time` is a reserved output column name under the

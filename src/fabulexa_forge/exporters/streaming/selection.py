@@ -9,10 +9,10 @@ sharing the walk would entangle them.
 
 A membership stream's owner keys resolve through the spine's owner-kind
 parent lookup; its `elem__<f>` / `member__<f>__kind` / `member__<f>__id`
-keys read the membership row itself, ungated (doc § 2, Decision 18). An
+keys read the membership row itself, ungated (row-predicates.md). An
 owner key naming a lifecycle's state column is refused
 (`refuse_state_column_where_key`); a kind stream's `state` is checked by
-`check_state_selection` and read by the fold itself (doc § 6), not as a
+`check_state_selection` and read by the fold itself (state-selection.md), not as a
 semi-join.
 Resolution reads the sidecar only: it returns a `StreamSelection` — the
 spine's SQL, the kept membership rows' SQL and the checked `state` entries —
@@ -85,7 +85,7 @@ class StreamSelection:
     state: "tuple[tuple[str, PredicateValue], ...]"
     """A kind stream's checked lifecycle selector (`check_state_selection`),
     (lifecycle, value) pairs in `state` declaration order, which the fold
-    classifies its events against (doc § 6); empty when `state` is absent
+    classifies its events against (state-selection.md); empty when `state` is absent
     or a marked bundle's absent state column already empties the stream."""
 
 
@@ -223,7 +223,7 @@ def resolve_stream_selection(
 
     On a membership stream an `elem__<f>` / `member__<f>__kind` /
     `member__<f>__id` key names a column of the membership table, ungated
-    (doc § 2); its entries select the stream's membership rows
+    (row-predicates.md); its entries select the stream's membership rows
     (`build_membership_row_selection_sql`). Every other key is a base column
     name of the subject kind (the owner kind on a membership stream) that
     `is_where_key` admits and that the subject kind's records table carries:

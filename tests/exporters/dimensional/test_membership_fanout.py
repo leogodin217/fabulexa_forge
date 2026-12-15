@@ -3,7 +3,7 @@
 A `via: membership` FK on a records grain LEFT JOINs the membership edge
 (`build_membership_edge_sql`); an owner holding one member in several
 membership rows (a rejoin) yields that member once, carrying its least
-`join_index`, while distinct members still fan the grain row out (doc § 9,
+`join_index`, while distinct members still fan the grain row out (dimensional.md,
 Decision 16; Claim 26). The fixture and config: `_support/fanout_emit.py`.
 """
 

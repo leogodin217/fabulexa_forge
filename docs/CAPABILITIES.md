@@ -177,22 +177,27 @@ Each mode reads the same emit and writes a different target shape.
   merge, point-in-time / feature-store reconstruction.*
 - ✓ **dimensional** *(Stage 2)* — star schema over the contract's declared record
   types. `records__<kind>` → `dim_*` (SCD-2 wide via `LEAD`, or Type-1; one type
-  splits into several dims by a `source.filter` on any column, `origin` and lifecycle
-  state included); `history` point/interval and membership-binding grains → `fact_*`
-  (a `history_interval` over a lifecycle's state is its journey, keeping the
-  `NULL`-state creation interval of a lifecycle not started at creation); typed
+  splits into several dims by a `where` on any column, `origin` included, or by a `state`
+  on its lifecycle); `history` point/interval, membership-binding and **journey** grains →
+  `fact_*`; typed
   `prop__` columns read directly (no JSON expansion). FK labeled-edge pathfind over
-  reference + membership edges, **any-kind references included** — an `engine__decision`
+  reference, membership and history-value edges, **any-kind references included** — an `engine__decision`
   fact reaches the dimension of the record it decided about, a `{column, kind}` path
   hop naming which declared target an any-kind hop takes. **FK closure over the
   destination**: every FK resolves over the population of the dimension it names, so
-  an FK into a filtered dimension is `NULL` where its target lies outside the filter —
-  no dangling key, full, windowed and shaped playback alike. Membership tables are
+  an FK into a narrowed dimension is `NULL` where its target lies outside the selection —
+  no dangling key, full, windowed and shaped playback alike. A `via: membership` FK
+  yields one fact row per member its owner held, however many times it held it. Membership tables are
   located by sidecar entry and membership rows keyed and ordered by `join_index`; a
   membership edge's member kind is checked against the declared `references_kinds`.
-  A filter or `history_point` value outside its column's declared domain (`enum_domains`,
-  a type's origin ids, an any-kind column's `references_kinds`) draws a
-  `predicate-value-outside-domain` notice. **SCD-2 version boundaries over projected
+  **Journeys:** `grain: journey` lists several lifecycles of one type and yields one row
+  per interval a record holds one state of one run, with the lifecycle and the run as
+  columns, so a fact spans every pathway and joins the decisions of the same episode.
+  Published: nhs's `fact_pathway_state`, nine pathways in 187,301 rows; the export peaks
+  at 0.41 GiB in 6.9 s (THP `madvise`). **Past references join:** `fk: {via: value}` on a
+  history grain follows the reference a row's own value names, so a driver's zone over
+  time joins `dim_zone`. Published: ride-sharing-marketplace's `fact_driver_zone`, 5,777
+  stays. **SCD-2 version boundaries over projected
   tracked columns**: a type-2 table versions only at the change instants of the tracked
   columns it outputs (a lifecycle it does not project starts no version), never repeats
   a version, and a type-2 table projecting no tracked column is refused. The
@@ -230,23 +235,22 @@ Each mode reads the same emit and writes a different target shape.
   carries `"join_index": [null, "<n>"]` / `["<n>", null]` first in `changes`
   (addressable by `only` / `ignore` / `rename`), and `id` numbers same-instant joins
   of one owner in the engine's join order. Row selection narrows a declared unit by
-  `where` — a scalar-or-list predicate keyed on source column names and gated to
-  creation-constant columns (`constant` properties, `origin` / `origin_number`, a
-  constant reference's kind column), so its row set is identical at every horizon; a
-  value outside the column's declared domain (`enum_domains`, origin ids,
-  `references_kinds`) draws a notice. A kind splits by `origin` into separate tables
-  and audit streams. It is legal
-  on state tables, junction tables, and event-log sources; on a membership unit
-  it reads the *owner* through a fan-out-free identity join, so a kind split by a
-  constant property splits into separate tables with separate audit streams, its
-  junctions alongside. Predicate literals are cast against the sidecar's
-  declared type at plan time, and two event sources auditing one item space are
-  legal only where a common predicated column's typed value sets are disjoint.
+  `where`, keyed on source column names: creation-constant columns of the kind
+  (`constant` properties, `origin` / `origin_number`, a constant reference's kind
+  column), so its row set is identical at every horizon, and on a membership unit the
+  membership row's own element and member columns beside its **owner's**, read through a
+  fan-out-free identity join. So a kind splits by `origin` or a constant property into
+  separate tables with separate audit streams, and a collection splits by role into its
+  own junctions. `state` splits a kind by where its records are in a lifecycle: the
+  patients in the emergency department now, with a log that shows each arriving as a
+  `create` and leaving as a `destroy`. Every value is checked at plan time against the
+  column's type and declared domain, and two event sources auditing one item space are
+  legal only where their selections on a common column or lifecycle are disjoint.
   `init` proposes from the registries: an active state table per type, named for it,
   then per engine kind, named for the kind without its `engine__` namespace
   (`decision`, `queue`), collections commented with the name left to the author,
   the `versions` event log over each kind with a tracked column (an engine kind's
-  under that short name as `item_type`), and never a `where`; an engine kind
+  under that short name as `item_type`), and never a `where` or a `state`; an engine kind
   whose short name collides with a type's is proposed commented, and a reference
   whose every target kind is then commented out is written as a commented
   `ignore:` on the referencing table and its `versions` source, so the unedited
@@ -321,13 +325,17 @@ Each mode reads the same emit and writes a different target shape.
   resolved key applies to the message key, the after-image entry, the Debezium `d`
   before-image, and the value schema at once. One naming authority feeds the rendered
   rows and the Debezium value schema, so they cannot disagree. **Row selection:** `where` — the same
-  scalar-or-list predicate keyed by base column names (`prop__<p>`, `origin`,
+  predicate grammar, keyed by base column names (`prop__<p>`, `origin`,
   `origin_number`, `ref_kind__<p>`, the spelling source and dimensional use) and gated
   to creation-constant columns, so a stream's event set is identical at every instant
-  of the tape — on both stream shapes,
-  read through the shared fan-out-free parent lookup (the owner's, on a membership
-  stream); a selection matching nothing yields a declared-but-empty topic, and an
-  out-of-domain predicate value draws a notice rather than an error. **Change scope:**
+  of the tape — on both stream shapes, read through the shared fan-out-free parent
+  lookup (the owner's, on a membership stream) beside the membership row's own element
+  and member columns; a selection matching nothing yields a declared-but-empty topic. A
+  kind stream also takes `state`: a record is a `c` on the topic when it enters the
+  admitted states and a `d` when it leaves, so a move between two split topics is a
+  delete on one and an insert on the other, and the topic materialized to any instant
+  equals the same split's source table there (843,512 events of a security-logs split at
+  0.97 GiB peak, THP `madvise`). **Change scope:**
   `only` / `ignore` narrow which properties' changes fire a `u`, independently of what the
   stream projects — so a notification-shaped feed and a lifecycle-only feed are both
   expressible. `init` proposes none of the three: each is author intent with no
@@ -376,8 +384,7 @@ Each mode reads the same emit and writes a different target shape.
   proposes **from the registries**: one stub per type in name order (`dim_<T>` or
   `fact_<T>` by its role from `Sidecar.role_of`; a dimension stub proposes no lifecycle
   columns and is type-2 only when a column it proposes is tracked), each followed by one
-  active journey fact per lifecycle (`fact_<T>_<L>`, a `history_interval` over its
-  state); then one commented-out stub per engine kind, its name left to the author
+  active journey fact over all its lifecycles when it runs any (`fact_<T>_journey`); then one commented-out stub per engine kind, its name left to the author
   beside the kind's description, so no active table is named for the base layer's
   vocabulary. `origin` is proposed on a multi-origin type. A fact stub's constant
   fixed references to other types are proposed **active**, following the target's
@@ -400,28 +407,40 @@ Each mode reads the same emit and writes a different target shape.
   proposal is the one shared election menu — a uniform `record_index` active line
   with each kind's resolvable alternatives as comments, rendered by a single
   renderer and gate-clean by construction.
-- ✓ **List-valued row predicates** *(dimensional, source, streaming)* — every predicate
-  value in
-  the dimensional grammar (`source.filter`, `source.where`, `source.value`, a membership
-  `fk.where`, `derived.elapsed.other_where`), in source's two selection surfaces
-  (`tables[].where`, `events.sources[].where`), and in streaming's two
-  (`streams[].where` on either stream shape) is a scalar or a non-empty list of
-  alternatives, compiling to `=` or `IN` through one rendering authority. A list is
-  what groups several values of a constant column into one named table — the domain's own
-  shape (an NHS "Emergency Care" dataset spanning several decision types) instead of
-  one table per value or one undifferentiated table. Equality and set membership
-  only; entries over distinct columns are AND-joined. Each mode adds its own gate on which columns are
-  addressable — never a second value grammar. See
-  [`architecture/row-predicates.md`](architecture/row-predicates.md).
+- ✓ **One selection grammar** *(dimensional, source, streaming)* — every declared unit
+  selects rows with `where`, keyed on its own columns, and a unit over records with
+  `state`, keyed on a lifecycle. A predicate value is a value, a list (which may name
+  `null`: `[null]` selects NULL rows), or `{not_in: …}`, the exact complement: a split by
+  X and by `{not_in: X}` places every row once, NULL rows included, unlike SQL's
+  `NOT IN`. A list groups several values into one named table — the domain's own shape
+  (an NHS "Emergency Care" dataset spanning several decision types) instead of one table
+  per value. Every value is checked at load against the column's declared domain
+  (`enum_domains`, a numeric range, origin ids, a reference's kinds, a lifecycle's
+  states), and one outside it is refused in every mode with the declared values and the
+  close match. *Gap:* the contract declares no role names, so a typo'd
+  `elem__role_name` value selects nothing at exit 0. Each mode adds its own gate on which
+  columns are addressable — never a second value grammar. See
+  [`architecture/row-predicates.md`](architecture/row-predicates.md),
+  [`architecture/selection-spine.md`](architecture/selection-spine.md).
   *Teaches: authoring warehouse subject areas that don't line up 1:1 with source
   event types.*
+- ✓ **Split by lifecycle state** *(dimensional records grain, source, streaming)* —
+  `state: {<lifecycle>: <states>}` cuts one record type into the tables or topics an
+  operational system keeps (active and archived orders, a ward's current patients). A
+  table holds the records in the admitted states at its horizon; a stream or audit log
+  shows them entering and leaving; both agree at every horizon. No published config or
+  recipe uses `state` yet; the config examples are in
+  [`architecture/state-selection.md`](architecture/state-selection.md), and consumers'
+  view of these changes is
+  [`migrations/lifecycle-selection.md`](migrations/lifecycle-selection.md).
+  *Teaches: operational table design, moved rows in a change feed.*
 - ✓ **Incremental drip-feed** — window-at-a-time export, wired for the
   dimensional, source, and base modes: `--next` reads a cursor and emits the next window
   (or `--from`/`--to` runs a stateless range), one calendar period
   (`day`/`week`/`month`, anchor-resolved) or sim-time interval per window.
   Dimensional: horizon windowing — every window is the unchanged full export
   compiled over the tape truncated at the window's cutoff, delivered per table
-  by a static class: `snapshot` (type-1 dims, mutable-filter tables — replaced
+  by a static class: `snapshot` (type-1 dims, tables selecting on a changing value — replaced
   whole), `upsert` (the keyed delta against the previous cutoff — open
   intervals close, spells extend, length-of-stay fills in), or `append` (a
   delta that never revises an earlier row). Any config that exports one-shot

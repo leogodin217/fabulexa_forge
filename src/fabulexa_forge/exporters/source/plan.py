@@ -269,13 +269,13 @@ class SourceStateTablePlan:
     passes it explicitly."""
     where_matches_no_row: bool = False
     """True when a marked bundle lacks a `where` key or a `state` entry's
-    `prop__state__<L>` column (Decision 25, doc § 11): the entry is dropped
+    `prop__state__<L>` column (Decision 25, selection-spine.md): the entry is dropped
     with its notice and the render yields no row. False on an unmarked
     bundle, whose gate refuses such a key."""
     state: "tuple[tuple[str, PredicateValue], ...]" = ()
     """The table's checked lifecycle selector (`check_state_selection`),
     (lifecycle, value) pairs in `state` declaration order: the render holds
-    the records selected at its horizon (doc § 5). Empty when `state` is
+    the records selected at its horizon (state-selection.md). Empty when `state` is
     absent. Defaults to empty so a unit built for pure type discrimination
     (never compiled) needs no change; `_build_state_table_plan` always
     passes it explicitly."""
@@ -352,7 +352,7 @@ class SourceJunctionTablePlan:
     where: "tuple[WhereEntry, ...]" = ()
     """The unit's resolved row predicate, `where` declaration order: owner
     entries read through the parent lookup (doc § The parent lookup),
-    element / member entries the membership row itself (doc § 2); empty
+    element / member entries the membership row itself (row-predicates.md); empty
     when `where` is absent. Defaults to empty so a unit built for pure type
     discrimination (never compiled) needs no change;
     `_build_junction_table_plan` always passes it explicitly."""
@@ -1690,7 +1690,7 @@ def _gate_where_key(
 
 
 def _gate_membership_where_key(membership: "TableSpec", key: str, label: str) -> None:
-    """The membership-side gate over one `where` key (doc § 2, Decision 18):
+    """The membership-side gate over one `where` key (row-predicates.md):
     an `elem__<f>` / `member__<f>__kind` / `member__<f>__id` key resolves when
     the membership table carries it; no class gate (a membership row's
     element and member values are fixed for the row's life).
@@ -1721,7 +1721,7 @@ def _resolve_where_selection(
     """The constant-column gate (doc § Source: row selection): resolve every
     `where` key as a source column name of the subject kind (`_gate_where_key`)
     — or, on a membership unit, an element / member key as a column of the
-    membership table (`_gate_membership_where_key`, doc § 2) — and check
+    membership table (`_gate_membership_where_key`, row-predicates.md) — and check
     every value (`resolve_where_entry`: castability, the column's declared
     domain on its located table). Declaration entry order.
 
@@ -1868,7 +1868,7 @@ def _resolve_unit_state(
     """One records unit's `state` (a state table or a records events
     source): checked against the lifecycle registry
     (`check_state_selection`), then the absent-key rule applied to each
-    entry's `prop__state__<L>` column (doc § 11), as `_resolve_unit_where`
+    entry's `prop__state__<L>` column (selection-spine.md), as `_resolve_unit_where`
     applies it to a `where` key.
 
     On a marked bundle, an entry whose column the records table lacks is
@@ -2088,7 +2088,7 @@ def _build_junction_table_plan(
 
     `decl.where` keys name records columns of the owner kind (the parent
     lookup, doc § Source: row selection) or element / member columns of the
-    membership table (doc § 2).
+    membership table (row-predicates.md).
 
     Args:
         sidecar: The open emit's sidecar.
@@ -2781,7 +2781,7 @@ def _disjoint_on_common_key(
     b: "Iterable[tuple[str, TypedPredicate]]",
 ) -> bool:
     """Whether two sources' entries share a key whose two typed forms are
-    disjoint by the form rule (`predicates_disjoint`, doc § 6 — existential
+    disjoint by the form rule (`predicates_disjoint`, selection-spine.md — existential
     over common keys: entries the sources do not share never defeat a
     disjointness another common key establishes).
 
@@ -2815,7 +2815,7 @@ def _events_sources_disjoint(
     a: SourceEventSourcePlan, b: SourceEventSourcePlan
 ) -> bool:
     """Whether a declared selection disjoins two sources of one item space
-    (doc § 6): a common `where` column, or (records sources) a common
+    (selection-spine.md): a common `where` column, or (records sources) a common
     `state` lifecycle, whose two entries are disjoint.
 
     Args:

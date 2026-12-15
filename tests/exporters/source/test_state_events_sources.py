@@ -2,8 +2,8 @@
 a records events source logs a record's events while its lifecycle selector
 selects it — `create` with `[null, value]` on entering, `destroy` with
 `[value, null]` on leaving, the soft-delete `update` on a deactivation while
-selected (doc § 6's table) — its `id`s are the same in every drip window
-(prefix stability), and a marked bundle that lost the state column empties
+selected (state-selection.md's event table) — its `id`s are the same in every drip
+window (prefix stability), and a marked bundle that lost the state column empties
 the source with the absent-column notice. `state` on a membership events
 source is refused at parse.
 

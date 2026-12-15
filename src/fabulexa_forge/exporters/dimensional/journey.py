@@ -1,4 +1,4 @@
-"""The dimensional journey grain's surface (doc § 8).
+"""The dimensional journey grain's surface (dimensional.md).
 
 `grain: journey` reads the journey relation (`derivations.journey`): one row
 per (record, lifecycle, state, run) interval with run >= 1 over the
@@ -14,7 +14,7 @@ the relation, each read by the dimensional rule or builder that needs it:
   by `where` after its intervals are formed;
 - `journey_channel_docs` — the `lifecycle`, `state` and `run` channels'
   structural descriptions and declared values (dictionary, manifest
-  `enum_options`; Claim 33).
+  `enum_options`).
 """
 
 from __future__ import annotations
@@ -46,7 +46,7 @@ _WHERE_SQL_TYPES: dict[str, str] = {
     "run": "BIGINT",
 }
 
-#: The channels' structural descriptions, in the consumer's voice (doc § 8's
+#: The channels' structural descriptions, in the consumer's voice (dimensional.md's
 #: Value column).
 _CHANNEL_DESCRIPTIONS: dict[str, str] = {
     "lifecycle": "Name of the lifecycle this interval belongs to.",
@@ -156,7 +156,7 @@ def check_journey_where_values(
     lifecycles: tuple[str, ...],
     where: Mapping[str, "PredicateValue"],
 ) -> None:
-    """The journey `where`'s value checks (doc § 4): `lifecycle` over the
+    """The journey `where`'s value checks (selection-spine.md): `lifecycle` over the
     grain's lifecycles, `state` over the union of their states, `run`
     castability to BIGINT only.
 
@@ -195,7 +195,7 @@ def journey_relation_parts(
     """The journey grain's relation, one SELECT per lifecycle: each of
     `build_journey_sql`'s arms narrowed by `where` after the intervals are
     formed, so a kept interval ends at the series' next change whatever
-    that change is (doc Decision 24). The grain is the `history` series' own
+    that change is (dimensional.md). The grain is the `history` series' own
     intervals, as `history_interval`'s: no tape's-end closing version
     reaches it.
 

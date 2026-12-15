@@ -16,7 +16,7 @@ that orders a repeated record_id's rows (build_copy_rank_sql), the fold joined
 to it (build_copy_ranked_row_state_events_sql) and the one-row repeat check
 that decides when a head needs it (build_record_id_repeat_sql). Under a
 `state` selection the fold classifies each event against the record's
-selection (doc § 6): enter 'c', exit 'd', events outside dropped.
+selection (state-selection.md): enter 'c', exit 'd', events outside dropped.
 
 Layer-direction invariant: imports only the reader, fabulexa_forge.errors,
 sibling derivations residents, and stdlib. Never imports exporters.*, nor
@@ -667,7 +667,7 @@ def _build_selected_fold_cte(
     reconcile: bool,
     has_scope: bool,
 ) -> str:
-    """Build the classified _fold CTE over "_carry" (doc § 6's table).
+    """Build the classified _fold CTE over "_carry" (state-selection.md's event table).
 
     Each event is selected-after when its states satisfy the selection (a
     'd' never is: the row is gone); selected-before is the previous event's
@@ -822,7 +822,7 @@ def build_row_state_events_sql(
 
     With `selection` None the fold and its SQL text are exactly today's
     (tests/derivations/test_fold_sql_golden.py). With a selection, each
-    records row's events are classified against its selection (doc § 6's
+    records row's events are classified against its selection (state-selection.md's
     table; the spans build_state_selection_intervals_sql reports, read per
     sub-event): an event inside a span keeps its op; a span opening after
     creation adds a 'c' at its start carrying the after-image there; a
@@ -835,9 +835,9 @@ def build_row_state_events_sql(
     scope's instants for the sub-event count, and a 'u' sub-event beyond
     the change scope's own count is not emitted. Within one instant the
     sub-event order holds, and inside one sub-event an enter precedes a
-    deactivation's 'd' (Claim 29). A closing 'r' is classified against its
+    deactivation's 'd'. A closing 'r' is classified against its
     after-image: selected before and after 'r', entering 'c', leaving 'd',
-    neither nothing (Claim 21). An enter or exit keeps its source
+    neither nothing. An enter or exit keeps its source
     event_class (the fold's order key); `op` carries the classification,
     and every after-image column is NULL on a 'd'.
 

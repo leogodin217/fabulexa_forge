@@ -2,7 +2,7 @@
 units over the binding collection split by `elem__role_name` (driver /
 rider) hold disjoint rows whose union is the unsplit unit — source
 junctions, source membership events sources, membership streams
-(materialized at the tape's end) and dimensional membership tables (doc § 2:
+(materialized at the tape's end) and dimensional membership tables (row-predicates.md:
 an element key reads the membership row itself).
 
 The fixture is `_support/role_split.py`'s emit: seven bindings, three

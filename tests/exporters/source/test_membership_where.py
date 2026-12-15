@@ -1,4 +1,4 @@
-"""Source `where` keys on membership units (doc § 2, Claim 12): a junction's
+"""Source `where` keys on membership units (row-predicates.md, Claim 12): a junction's
 or a membership events source's `elem__<f>`, `member__<f>__kind` and
 `member__<f>__id` keys read the membership row itself, ungated; owner keys
 keep the creation-constant gate and AND-join with them; a structural
