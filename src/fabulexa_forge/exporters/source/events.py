@@ -49,12 +49,17 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
 
     from fabulexa_forge.anchor import EffectiveAnchor, TemporalRender
-    from fabulexa_forge.config.models import KeySurface, RenderElection
+    from fabulexa_forge.config.models import (
+        KeySurface,
+        PredicateValue,
+        RenderElection,
+    )
     from fabulexa_forge.exporters.query_spec import (
         ColumnProvenance,
         KindValueEntry,
         TableKeys,
     )
+    from fabulexa_forge.exporters.selection_spine import TypedPredicate
     from fabulexa_forge.exporters.source.plan import SourceEdgeSurface
     from fabulexa_forge.reader.sidecar import Sidecar
 
@@ -79,6 +84,7 @@ from fabulexa_forge.derivations.membership_events import (
     build_membership_events_sql,
 )
 from fabulexa_forge.derivations.row_state_events import (
+    EVENT_CLASS_DELETE,
     ROW_ORDINAL_COLUMN,
     TIE_ORDINAL_COLUMN,
     build_row_state_events_sql,
@@ -194,9 +200,19 @@ class SourceEventSourcePlan:
     (`_build_records_arm_sql` / `_build_membership_arm_sql`) and feeds the
     plan-time selection-aware overlap gate's typed-value comparison."""
     where_matches_no_row: bool = False
-    """True when a marked bundle lacks a `where` key (Decision 25): the
-    key is dropped from `where` with its notice, the source logs no event,
-    and the overlap gate counts it disjoint from every source."""
+    """True when a marked bundle lacks a `where` key or a `state` entry's
+    `prop__state__<L>` column (Decision 25, doc § 11): the key is dropped
+    with its notice, the source logs no event, and the overlap gate counts
+    it disjoint from every source."""
+    state: "tuple[tuple[str, PredicateValue], ...]" = ()
+    """A records source's checked `state` entries over present columns,
+    `state` declaration order; empty when `state` is absent. The fold's
+    selection (`_build_records_arm_sql`): the source logs a record's events
+    while it is selected, `create` on entering, `destroy` on leaving (doc
+    § 6)."""
+    state_typed: "tuple[tuple[str, TypedPredicate], ...]" = ()
+    """The same entries' typed forms, same order — the overlap gate's input
+    beside `where`'s (doc § 6)."""
     render: "tuple[tuple[str, RenderElection], ...]" = ()
     """The source's resolved log-site render entries (doc § Event-log and
     after-image reach): bare audited name -> the `(kind, property)`
@@ -391,6 +407,11 @@ def _new_null_condition(_old_expr: str, new_expr: str) -> str:
     return f"({new_expr}) IS NULL"
 
 
+def _old_null_condition(old_expr: str, _new_expr: str) -> str:
+    """A destroy's omission test for one raw half: the old value is NULL."""
+    return f"({old_expr}) IS NULL"
+
+
 def _null_pair_condition(old_expr: str, new_expr: str) -> str:
     """A membership join's or leave's omission test for one raw half: the
     row's own value is NULL (`[null, null]` on either op)."""
@@ -434,6 +455,20 @@ def _build_create_changes_expr(groups: "tuple[_ChangesGroup, ...]") -> str:
         A VARCHAR-typed SQL expression.
     """
     return _build_filtered_changes_expr(groups, _new_null_condition)
+
+
+def _build_destroy_changes_expr(groups: "tuple[_ChangesGroup, ...]") -> str:
+    """The exit `destroy` `changes` expression (doc § 6): every group but
+    those whose every raw old value is NULL, each rendering `[value, null]`
+    (the exit's after-image is NULL). Decided on raw values, as a create's.
+
+    Args:
+        groups: The audited groups, output order.
+
+    Returns:
+        A VARCHAR-typed SQL expression.
+    """
+    return _build_filtered_changes_expr(groups, _old_null_condition)
 
 
 # ---------------------------------------------------------------------------
@@ -750,13 +785,22 @@ def _build_records_arm_sql(
 ) -> str:
     """One records source's UNION-ALL arm of the event-log render.
 
-    Composes `build_row_state_events_sql`, narrowed per row to the selection
-    spine (`source.where` — doc § Row selection) via
-    `_narrow_fold_by_spine_sql`; recodes op c -> create and u/d -> update —
-    a `d` is the record's deactivation, and the state render's lifecycle is
-    soft-delete, so the log renders it as the UPDATE the application
-    actually wrote (doc § The event log — the deactivation changeset), never
-    a `destroy` beside a persisting row. Old values are a per-copy LAG over
+    Composes `build_row_state_events_sql` with `source.state` as its
+    selection (None when absent), narrowed per row to the selection spine
+    (`source.where` — doc § Row selection) via `_narrow_fold_by_spine_sql`;
+    recodes op c -> create and u -> update. A `d` at the fold's deactivation
+    event class is the record's deactivation, and the state render's
+    lifecycle is soft-delete, so the log renders it as the UPDATE the
+    application actually wrote (doc § The event log — the deactivation
+    changeset), never a `destroy` beside a persisting row. Under a `state`
+    selection (doc § 6) an enter is the fold's `c` and renders `create`
+    (`[null, value]` for every audited non-NULL value: the previous row of
+    the copy is none or an exit, whose after-image is NULL); an exit is a
+    `d` at any other event class and renders `destroy` with `[value, null]`
+    for every audited value non-NULL before it (`_build_destroy_changes_expr`
+    over the lagged before-image; the exit's after-image is NULL). An enter
+    at a deactivation instant renders `create` then the deactivation
+    `update`, the fold's sub-event order. Old values are a per-copy LAG over
     the fold's own audited after-images (rendered first where a change edge
     applies, through `_change_edge_render` — an any-kind property's edge
     keyed per row on the fold's own `ref_kind__<p>` — with the raw
@@ -820,7 +864,7 @@ def _build_records_arm_sql(
         with_row_ordinal=True,
         record_identity=(),
         reconcile=None,
-        selection=None,
+        selection=dict(source.state) if source.state else None,
     )
 
     narrowed_sql = _narrow_fold_by_spine_sql(sidecar, fork_path, kind, source, fold_sql)
@@ -904,6 +948,7 @@ def _build_records_arm_sql(
     )
     create_expr = _build_create_changes_expr(groups)
     diff_expr = _build_diff_changes_expr(groups)
+    destroy_expr = _build_destroy_changes_expr(groups)
 
     # The deactivation changeset (doc § The event log — the deactivation
     # changeset): the soft-delete pair, nothing else. `deactivated_at`'s new
@@ -929,15 +974,21 @@ def _build_records_arm_sql(
         )
     )
 
+    # An exit: a selection's 'd' at an event class other than the
+    # deactivation's (doc § 6)
+    is_exit = (
+        """"_lagged"."op" = 'd'"""
+        f' AND "_lagged"."event_class" <> {EVENT_CLASS_DELETE}'
+    )
     changes_expr = (
-        f'CASE "_lagged"."op"'
-        f" WHEN 'u' THEN {diff_expr}"
-        f" WHEN 'd' THEN {deactivation_expr}"
+        f"CASE WHEN {is_exit} THEN {destroy_expr}"
+        f""" WHEN "_lagged"."op" = 'u' THEN {diff_expr}"""
+        f""" WHEN "_lagged"."op" = 'd' THEN {deactivation_expr}"""
         f" ELSE {create_expr} END"
     )
     event_expr = (
-        "CASE \"_lagged\".\"op\" WHEN 'c' THEN 'create' WHEN 'u' THEN 'update'"
-        " WHEN 'd' THEN 'update' END"
+        f"CASE WHEN {is_exit} THEN 'destroy'"
+        """ WHEN "_lagged"."op" = 'c' THEN 'create' ELSE 'update' END"""
     )
 
     events_select = (
@@ -1340,11 +1391,13 @@ def build_event_log_sql(
     """The polymorphic event-log render: one audit table, event grain.
 
     Per records source: composes `build_row_state_events_sql(sidecar,
-    fork_path, kind, frozenset(bare names of audited_properties))`, narrowed
-    per row to the source's `where` selection; recodes op c -> create and
-    u/d -> update — a `d` is the record's deactivation, rendered as the
-    soft-delete UPDATE (doc § The event log — the deactivation changeset),
-    `destroy` being reserved for an item the source shape actually drops.
+    fork_path, kind, frozenset(bare names of audited_properties))` with the
+    source's `state` as its selection, narrowed per row to the source's
+    `where` selection; recodes op c -> create and u -> update — a
+    deactivation `d` renders as the soft-delete UPDATE (doc § The event log
+    — the deactivation changeset), `destroy` being reserved for an item the
+    source shape actually drops: under `state`, a record leaving the
+    selection (`[value, null]` per audited non-NULL value, doc § 6).
     Per membership source: composes `build_membership_events_sql(sidecar,
     fork_path, owner_kind, property, bare field names)` (join -> create,
     leave -> destroy — the association itself ends); an audited

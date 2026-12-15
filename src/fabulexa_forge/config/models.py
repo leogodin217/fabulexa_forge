@@ -971,10 +971,7 @@ class SourceDecl(StrictBaseModel):
         grain = info.data.get("grain")
         if value is not None and grain is not None and grain != "records":
             if grain == "membership":
-                raise ValueError(
-                    "`state` selects records; on a membership unit select with"
-                    " `where` over element fields"
-                )
+                raise ValueError(_STATE_ON_MEMBERSHIP)
             raise ValueError(
                 f"`state` selects records; on grain '{grain}' select with"
                 " `where: {value: …}`"
@@ -1362,6 +1359,34 @@ def _require_where_map_valid(
             raise ValueError(f"{field_name} keys must be non-empty")
 
 
+_STATE_ON_MEMBERSHIP = (
+    "`state` selects records; on a membership unit select with `where` over"
+    " element fields"
+)
+"""The refusal of a `state` on a membership unit (doc § Validation Rules)."""
+
+
+def _require_records_state(
+    value: "StateSelection | None", info: ValidationInfo, field_name: str
+) -> None:
+    """A source unit's `state`: refused on the `membership` form; when
+    present, non-empty with non-empty keys.
+
+    Args:
+        value: The parsed `state`, or None when absent.
+        info: The validation context; the unit's `membership` precedes
+            `state`.
+        field_name: The field's dotted name, for the error message.
+
+    Raises:
+        ValueError: `state` is set on a `membership` unit, or is
+            present-but-empty, or has an empty key.
+    """
+    if value is not None and info.data.get("membership") is not None:
+        raise ValueError(_STATE_ON_MEMBERSHIP)
+    _require_where_map_valid(value, field_name)
+
+
 def _require_dict_entries_nonempty(
     value: dict[str, str] | None, field_name: str
 ) -> None:
@@ -1516,12 +1541,7 @@ class SourceTableDecl(StrictBaseModel):
             ValueError: `state` is set on a `membership` table, or is
                 present-but-empty, or has an empty key.
         """
-        if value is not None and info.data.get("membership") is not None:
-            raise ValueError(
-                "`state` selects records; on a membership unit select with"
-                " `where` over element fields"
-            )
-        _require_where_map_valid(value, "SourceTableDecl.state")
+        _require_records_state(value, info, "SourceTableDecl.state")
         return value
 
     @model_validator(mode="after")
@@ -1588,6 +1608,11 @@ class SourceEventSourceDecl(StrictBaseModel):
     beside a `constant` sibling (gated at plan time); entries AND-joined.
     Selects whose events feed this source, orthogonal to `only` /
     `ignore`."""
+    state: StateSelection | None = None
+    """The lifecycle selector of a records events source (`kind` form only):
+    the source logs a record's events while it is selected, `create` on
+    entering and `destroy` on leaving (doc § 6). On the `membership` form a
+    set `state` is refused at parse, as on SourceTableDecl."""
     description: str | None = None
     """Author-supplied gloss for this source's item-type label in the
     companion README's `item_type` value list. Replaces the gloss the emit's
@@ -1620,6 +1645,28 @@ class SourceEventSourceDecl(StrictBaseModel):
         _require_where_map_valid(self.where, "SourceEventSourceDecl.where")
         _require_nonblank_str(self.description, "SourceEventSourceDecl.description")
         return self
+
+    @field_validator("state")
+    @classmethod
+    def state_on_kind_form(
+        cls, value: StateSelection | None, info: ValidationInfo
+    ) -> StateSelection | None:
+        """`state` at its own path: refused on the `membership` form; when
+        present, non-empty with non-empty keys.
+
+        Args:
+            value: The parsed `state`, or None when absent.
+            info: The validation context; `membership` precedes `state`.
+
+        Returns:
+            The value unchanged.
+
+        Raises:
+            ValueError: `state` is set on a `membership` events source, or is
+                present-but-empty, or has an empty key.
+        """
+        _require_records_state(value, info, "SourceEventSourceDecl.state")
+        return value
 
 
 class SourceEventsDecl(StrictBaseModel):

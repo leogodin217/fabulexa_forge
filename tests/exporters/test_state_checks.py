@@ -6,10 +6,10 @@ elements inside `not_in` included, null never refused, a `not_in` excluding
 every state and null refused.
 
 The cross-mode cases run each condition through each mode's load path — a
-source state table, a dimensional records table and a kind stream over the
-same kind — so every mode raises one error per condition, at its own config
-path, and a lifecycle's state column as a `where` key is refused with
-StateColumnAsWhereKey in each (Claim 10).
+source state table, a source records events source, a dimensional records
+table and a kind stream over the same kind — so every mode raises one error
+per condition, at its own config path, and a lifecycle's state column as a
+`where` key is refused with StateColumnAsWhereKey in each (Claim 10).
 
 Every case reads the spanning fixture's sidecar (`_support.spanning`):
 `customer` runs `loyalty` (member, gold, lapsed), `order` runs `fulfilment`
@@ -205,6 +205,7 @@ def test_entry_refusal_names_its_own_lifecycle(emit_dir: Path) -> None:
 
 _TABLE_PATHS = {
     "source": "source.tables[t]",
+    "events": "source.events.sources[0]",
     "dimensional": "dimensional.tables[t].source",
     "streaming": "streams[t]",
 }
@@ -215,11 +216,12 @@ def _export_one_unit(
     mode: str, selection: dict[str, object], tmp_path: Path, emit_dir: Path
 ) -> None:
     """Export one unit `t` over `order` in `mode`, its source keys extended
-    by `selection` (`state` / `where`) — a source state table, a type-1
-    dimensional records dim, or a kind stream.
+    by `selection` (`state` / `where`) — a source state table, a source
+    records events source, a type-1 dimensional records dim, or a kind
+    stream.
 
     Args:
-        mode: `source`, `dimensional` or `streaming`.
+        mode: `source`, `events`, `dimensional` or `streaming`.
         selection: The unit's `state` / `where` as an author writes them.
         tmp_path: A scratch directory for the source export's output.
         emit_dir: The spanning fixture.
@@ -228,6 +230,15 @@ def _export_one_unit(
         config = {
             "mode": "source",
             "source": {"tables": [{"name": "t", "kind": "order", **selection}]},
+        }
+        export_source_tables(emit_dir, config, tmp_path / "o.duckdb")
+        return
+    if mode == "events":
+        config = {
+            "mode": "source",
+            "source": {
+                "events": {"name": "t", "sources": [{"kind": "order", **selection}]}
+            },
         }
         export_source_tables(emit_dir, config, tmp_path / "o.duckdb")
         return
@@ -256,7 +267,7 @@ def _export_one_unit(
     export_dimensional_tables(emit_dir, config)
 
 
-@pytest.mark.parametrize("mode", ["source", "dimensional", "streaming"])
+@pytest.mark.parametrize("mode", ["source", "events", "dimensional", "streaming"])
 @pytest.mark.parametrize(
     ("selection", "error", "suffix"),
     [
@@ -296,8 +307,9 @@ def test_each_mode_refuses_each_condition_at_load(
     tmp_path: Path,
     emit_dir: Path,
 ) -> None:
-    """Each condition raises its one error in source, dimensional and
-    streaming, at load, naming the mode's own path to the unit."""
+    """Each condition raises its one error in source (state table and
+    events source), dimensional and streaming, at load, naming the mode's
+    own path to the unit."""
     with pytest.raises(error) as excinfo:
         _export_one_unit(mode, selection, tmp_path, emit_dir)
 

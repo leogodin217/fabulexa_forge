@@ -89,8 +89,8 @@
   "drip-source": {
     "exit": 0,
     "files": {
-      ".fabulexa-forge-cursor.json": "b71e594492c0bf9a9c623f99a47fcdaad36af7d3a8288919d9fede4673f047cc",
-      "source-manifest.json": "d468048b555e5a94e26b1ffc660dde24af3df5b1693d9b46b8f098fc61cd22b2",
+      ".fabulexa-forge-cursor.json": "7fe1b1695358da5f77205df8fd484872716cdfab058d55d1dae457a6da8b1b79",
+      "source-manifest.json": "88137181b7617e1e76368f4cae0bfa0ea96db241c192f0ba4d3fc7633f2dfd8d",
       "source-readme.md": "9a0dcd8c80b20192972f0443e99ad35eadd9b6c69497935c3ba5fe809a66b77a",
       "w00000_2024-01-01/courier.csv": "49b18ab7f679af956383b4cdd3cc728c2f9012bcab8da2d5109d827a15438fa3",
       "w00000_2024-01-01/customer.csv": "a2869f6aa9e0ed9ee29e6b333c306c187eca12067e9cd275c229a1a7cceda019",
@@ -197,7 +197,7 @@
       "pairing.csv": "65bc922a5847554ffa7f8ba8490d5a1349af60be449fd8395d047df27a0d054d",
       "parcel.csv": "6ebe3680b3414bbb4c09af34d722d723a4324978544ede5bd6e36f4bc2577b76",
       "queue.csv": "273320928dc615db68d6d39c7defd60ecc804e9cee910409f0dcddd2ee9b424f",
-      "source-manifest.json": "b59d63cc22340483e6a13dac6d5053715b0c6441ddf41a1b3f223c05e9d2134b",
+      "source-manifest.json": "6f56b89cda1cd7e636d4a4eacfbbb924aa9f382d8655eb4e0484d4e8fde43dbb",
       "source-readme.md": "0f382ee98112e0164d8b47b289372a04cc9a96c7e2839582e723303d77a65081",
       "versions.csv": "c82eba10f45b34fe11039ecb7bb7ac982850ede68bdec9bf172f612feb1c517d"
     },

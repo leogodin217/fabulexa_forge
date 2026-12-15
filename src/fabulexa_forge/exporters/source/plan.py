@@ -48,7 +48,7 @@ from dataclasses import field as _field
 from typing import TYPE_CHECKING, TypeVar
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Mapping
+    from collections.abc import Callable, Iterable, Mapping
 
     from fabulexa_forge.anchor import EffectiveAnchor, TemporalRender
     from fabulexa_forge.config.models import (
@@ -63,6 +63,7 @@ if TYPE_CHECKING:
     )
     from fabulexa_forge.exporters.election import Election
     from fabulexa_forge.exporters.query_spec import ColumnProvenance
+    from fabulexa_forge.exporters.selection_spine import TypedPredicate
     from fabulexa_forge.notices import NoticeSink
     from fabulexa_forge.reader.emit import Emit
     from fabulexa_forge.reader.sidecar import Sidecar, TableSpec
@@ -1859,28 +1860,35 @@ def _resolve_unit_state(
     label: str,
     location: str,
     notice_sink: "NoticeSink",
-) -> tuple[tuple[tuple[str, PredicateValue], ...], bool]:
-    """One state table's `state`: checked against the lifecycle registry
+) -> tuple[
+    tuple[tuple[str, PredicateValue], ...],
+    tuple[tuple[str, TypedPredicate], ...],
+    bool,
+]:
+    """One records unit's `state` (a state table or a records events
+    source): checked against the lifecycle registry
     (`check_state_selection`), then the absent-key rule applied to each
     entry's `prop__state__<L>` column (doc § 11), as `_resolve_unit_where`
     applies it to a `where` key.
 
     On a marked bundle, an entry whose column the records table lacks is
-    dropped with one `column_absent_notice` and the table matches no row; on
+    dropped with one `column_absent_notice` and the unit matches no row; on
     an unmarked bundle it is refused as an absent `where` key is.
 
     Args:
         sidecar: The open emit's sidecar.
         state: The declaration's `state` mapping, or None when absent.
-        kind: The table's kind.
-        label: The declaring unit's message label (`table '<name>'`).
-        location: The unit's config path (`source.tables[<name>]`).
+        kind: The unit's kind.
+        label: The declaring unit's message label (`table '<name>'`,
+            `events source #<n>`).
+        location: The unit's config path (`source.tables[<name>]`,
+            `source.events.sources[<i>]`).
         notice_sink: Receiver for the absent-column notices.
 
     Returns:
         (the checked entries over present columns, `state` declaration order;
-        whether the selector matches no row). `((), False)` when `state` is
-        None.
+        their typed forms, the events gate's input, same order; whether the
+        selector matches no row). `((), (), False)` when `state` is None.
 
     Raises:
         StateLifecycleUnknown, PredicateValueOutsideDomain,
@@ -1889,8 +1897,8 @@ def _resolve_unit_state(
             an unmarked bundle.
     """
     if state is None:
-        return (), False
-    check_state_selection(sidecar, kind, state, location)
+        return (), (), False
+    typed = check_state_selection(sidecar, kind, state, location)
     records_table = f"{RECORDS_TABLE_PREFIX}{kind}"
     present = _column_types(sidecar, records_table)
     columns = {lifecycle: lifecycle_state_column(lifecycle) for lifecycle in state}
@@ -1903,12 +1911,12 @@ def _resolve_unit_state(
                 f"{label}: state key '{lifecycle}' reads column '{column}',"
                 f" which is not a records column of kind '{kind}'"
             )
-    entries = tuple(
-        (lifecycle, value)
-        for lifecycle, value in state.items()
-        if columns[lifecycle] not in dropped
+    kept = tuple(lifecycle for lifecycle in state if columns[lifecycle] not in dropped)
+    return (
+        tuple((lifecycle, state[lifecycle]) for lifecycle in kept),
+        tuple((lifecycle, typed[lifecycle]) for lifecycle in kept),
+        bool(dropped),
     )
-    return entries, bool(dropped)
 
 
 # ---------------------------------------------------------------------------
@@ -2042,7 +2050,7 @@ def _build_state_table_plan(
         f"source.tables[{decl.name}].where",
         notice_sink,
     )
-    state, state_matches_no_row = _resolve_unit_state(
+    state, _typed, state_matches_no_row = _resolve_unit_state(
         sidecar,
         decl.state,
         kind,
@@ -2587,7 +2595,7 @@ def _build_event_source_plan(
     election: Election,
     decl: "SourceEventSourceDecl",
     owner: str,
-    where_path: str,
+    location: str,
     notice_sink: "NoticeSink",
     kind_labels: "tuple[tuple[str, str], ...]",
 ) -> SourceEventSourcePlan:
@@ -2604,8 +2612,8 @@ def _build_event_source_plan(
         election: The resolved election.
         decl: The events source declaration.
         owner: The declaring source's message label (`events source #<n>`).
-        where_path: The source's `where` config path
-            (`source.events.sources[<i>].where`).
+        location: The source's config path (`source.events.sources[<i>]`);
+            its `where` and `state` refusals name paths under it.
         notice_sink: Receiver for slice-only-column-omitted / (marked
             bundle) column-absent notices.
         kind_labels: The resolved `source.kind_labels` map (§
@@ -2629,8 +2637,12 @@ def _build_event_source_plan(
             SourceWhereNotConstant, PredicateValueUncastable,
             PredicateValueOutsideDomain, PredicateSelectsNothing: `where`
             resolution fails (the constant-column gate).
+        StateLifecycleUnknown, PredicateValueOutsideDomain,
+            PredicateSelectsNothing, SourceWhereColumnUnresolved: a records
+            source's `state` resolution fails (`_resolve_unit_state`).
     """
     kind_labels_map = dict(kind_labels)
+    where_path = f"{location}.where"
     if decl.kind is not None:
         kind = decl.kind
         check_kind_declared(sidecar, owner, kind)
@@ -2675,6 +2687,9 @@ def _build_event_source_plan(
         where, where_matches_no_row = _resolve_unit_where(
             sidecar, decl.where, kind, None, owner, where_path, notice_sink
         )
+        state, state_typed, state_matches_no_row = _resolve_unit_state(
+            sidecar, decl.state, kind, owner, location, notice_sink
+        )
         return SourceEventSourcePlan(
             item_type=item_type,
             kind=kind,
@@ -2684,7 +2699,9 @@ def _build_event_source_plan(
             item_surface=election.surface_for(kind),
             change_edges=change_edges,
             where=where,
-            where_matches_no_row=where_matches_no_row,
+            where_matches_no_row=where_matches_no_row or state_matches_no_row,
+            state=state,
+            state_typed=state_typed,
         )
 
     assert decl.membership is not None, "an events source carries kind or membership"
@@ -2759,37 +2776,67 @@ def _events_share_item_space(
     return a.property == b.property and a.kind == b.kind
 
 
-def _common_disjoint_where_column(
+def _disjoint_on_common_key(
+    a: "Iterable[tuple[str, TypedPredicate]]",
+    b: "Iterable[tuple[str, TypedPredicate]]",
+) -> bool:
+    """Whether two sources' entries share a key whose two typed forms are
+    disjoint by the form rule (`predicates_disjoint`, doc § 6 — existential
+    over common keys: entries the sources do not share never defeat a
+    disjointness another common key establishes).
+
+    Args:
+        a: One source's (key, typed form) entries.
+        b: The other source's entries over the same key space.
+
+    Returns:
+        True iff at least one shared key carries disjoint entries.
+    """
+    b_by_key = dict(b)
+    return any(
+        key in b_by_key and predicates_disjoint(typed, b_by_key[key])
+        for key, typed in a
+    )
+
+
+def _where_typed(source: SourceEventSourcePlan) -> list[tuple[str, TypedPredicate]]:
+    """A source's `where` entries keyed by their `source_column`.
+
+    Args:
+        source: One resolved events source.
+
+    Returns:
+        (source column, typed form) per entry, `where` order.
+    """
+    return [(entry.source_column, entry.typed) for entry in source.where]
+
+
+def _events_sources_disjoint(
     a: SourceEventSourcePlan, b: SourceEventSourcePlan
 ) -> bool:
-    """Whether `a` and `b` both declare a `where` entry on a common column
-    whose entries are disjoint by the form rule (`predicates_disjoint`, doc
-    § 6 — existential over common columns, entries the sources do not share
-    never defeat a disjointness another common column establishes).
+    """Whether a declared selection disjoins two sources of one item space
+    (doc § 6): a common `where` column, or (records sources) a common
+    `state` lifecycle, whose two entries are disjoint.
 
     Args:
         a: One resolved events source.
         b: Another resolved events source.
 
     Returns:
-        True iff at least one shared `source_column` carries disjoint
-        entries.
+        True iff either reading establishes disjointness.
     """
-    b_by_column = {entry.source_column: entry for entry in b.where}
-    for a_entry in a.where:
-        b_entry = b_by_column.get(a_entry.source_column)
-        if b_entry is not None and predicates_disjoint(a_entry.typed, b_entry.typed):
-            return True
-    return False
+    return _disjoint_on_common_key(
+        _where_typed(a), _where_typed(b)
+    ) or _disjoint_on_common_key(a.state_typed, b.state_typed)
 
 
 def _check_events_source_overlap(sources: tuple[SourceEventSourcePlan, ...]) -> None:
     """Enforce selection-aware disjointness across `events.sources` (doc §
     Event-source disjointness): two sources auditing one item space
     (`_events_share_item_space`) are legal only via a common `where` column
-    whose typed value sets are disjoint (`_common_disjoint_where_column`). A
-    source whose `where` matches no row (`where_matches_no_row`) logs nothing,
-    so it overlaps no source.
+    or a common `state` lifecycle whose entries are disjoint by the form rule
+    (`_events_sources_disjoint`). A source whose `where` or `state` matches
+    no row (`where_matches_no_row`) logs nothing, so it overlaps no source.
 
     Args:
         sources: The resolved events sources, declaration order.
@@ -2804,11 +2851,12 @@ def _check_events_source_overlap(sources: tuple[SourceEventSourcePlan, ...]) -> 
                 continue
             if a.where_matches_no_row or b.where_matches_no_row:
                 continue
-            if _common_disjoint_where_column(a, b):
+            if _events_sources_disjoint(a, b):
                 continue
             raise SourceEventSourceOverlap(
                 f"events: sources overlap on population '{a.kind}'; selections"
-                " do not establish disjointness"
+                " do not establish disjointness: no common `where` column and"
+                " no common `state` lifecycle carries disjoint entries"
             )
 
 
@@ -3275,7 +3323,7 @@ def _build_event_log_plan(
             election,
             source_decl,
             f"events source #{index}",
-            f"source.events.sources[{index - 1}].where",
+            f"source.events.sources[{index - 1}]",
             notice_sink,
             kind_labels,
         )

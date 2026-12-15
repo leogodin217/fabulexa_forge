@@ -2,7 +2,7 @@ sprint: lifecycle-selection
 parent_branch: lifecycle-selection-work
 baseline_sha: 146a515751a50f7da4badc9141ae1c8e23bb82a5
 started: 2026-12-14
-current_phase: 4
+current_phase: 5
 estimate_minutes: 465   # phases 55+50+75+45+55+25, cleanup 70 (15%), sprint end 90
 capabilities:
   - config: [state on source tables, events sources, kind streams and the dimensional records grain; parse refusal elsewhere; journey grain and lifecycles]
@@ -95,7 +95,7 @@ phases:
           - "tests/exporters/test_state_checks.py"
     # Planned session boundary after this phase's commit (sprint decision 8).
   4:
-    status: pending
+    status: complete
     name: "source events sources and the gate"
     demo: "docs/sprints/lifecycle-selection/demos/phase_4_events_sources.py"
   5:

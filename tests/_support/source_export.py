@@ -46,11 +46,13 @@ class SourceTables:
         rows: Output table -> each row as {column -> value}, delivery order.
         unrenderable: The compile's `reference-unrenderable` notices, in
             delivery order.
+        notices: Every notice the compile delivered, in delivery order.
     """
 
     types: dict[str, dict[str, str]]
     rows: dict[str, list[dict[str, object]]]
     unrenderable: list[Notice]
+    notices: list[Notice]
 
 
 def _anchor(emit: Emit) -> EffectiveAnchor:
@@ -81,9 +83,11 @@ def _tables(
     rows: dict[str, list[dict[str, object]]],
     notices: list[Notice],
 ) -> SourceTables:
-    """The read-back tables with the `reference-unrenderable` notices."""
+    """The read-back tables with the compile's notices."""
     unrenderable = [n for n in notices if n.code == REFERENCE_UNRENDERABLE]
-    return SourceTables(types=types, rows=rows, unrenderable=unrenderable)
+    return SourceTables(
+        types=types, rows=rows, unrenderable=unrenderable, notices=notices
+    )
 
 
 def export_source_tables(
