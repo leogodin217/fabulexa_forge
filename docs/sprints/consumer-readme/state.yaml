@@ -2,7 +2,7 @@ sprint: consumer-readme
 parent_branch: consumer-readme-work
 baseline_sha: 5a724f43d68fab2cca78c1d09ad8ced69c2f07cd
 started: 2026-12-15
-current_phase: 1
+current_phase: 2
 tier: standard
 # Before Phase 1: spec § Step 0 (merge main if it moved). This sprint lands before S6 (spec § Files shared).
 estimate_minutes: 230   # step 0 5, phases 45+75+60, cleanup 25, sprint end 20
@@ -19,7 +19,7 @@ gates:
     - "PYTEST_ADDOPTS=--maxfail=3 ~/.claude/handoffs/control2/gate make check"
 phases:
   1:
-    status: pending
+    status: complete
     name: "the words"
     demo: "docs/sprints/consumer-readme/demos/phase_1_words.py"
     steps:

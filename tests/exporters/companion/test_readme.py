@@ -13,7 +13,7 @@ from _support.branches import SURGE_BRANCH
 
 from exporters.companion._fixtures import (
     ACTOR_TABLE_DESCRIPTION,
-    EVENT_LOG_ITEM_TYPE_DESCRIPTION,
+    EVENT_LOG_COLUMN_DESCRIPTIONS,
     EVENT_LOG_TABLE_DESCRIPTION,
     SCENARIO_NAME,
     documented_actor_table_report,
@@ -378,15 +378,13 @@ def test_documented_column_line_shapes(tmp_path: Path) -> None:
     assert _column_line(text, "team_id") == "- `team_id` (VARCHAR)"
 
 
-def test_structural_column_renders_contract_string_with_unit(tmp_path: Path) -> None:
-    """A carried structural column renders the pinned contract string, unit
+def test_structural_column_renders_its_description_with_unit(tmp_path: Path) -> None:
+    """A carried structural column renders its reworded description, unit
     kept where the rendering still counts as raw nanoseconds (an integer
     type)."""
     text = _render_documented(tmp_path, overlay=None)
     assert _column_line(text, "created_sim_time") == (
-        "- `created_sim_time` (BIGINT): Simulation time the record was "
-        "created. Set once; never changed by later writes or deactivation. "
-        "[ns]"
+        "- `created_sim_time` (BIGINT): When the record began. It never changes. [ns]"
     )
 
 
@@ -395,8 +393,7 @@ def test_temporal_rendering_drops_ns_unit_keeps_description(tmp_path: Path) -> N
     instant rendering) drops the 'ns' unit but keeps the description."""
     text = _render_documented(tmp_path, overlay=None)
     assert _column_line(text, "created_at") == (
-        "- `created_at` (TIMESTAMPTZ): Simulation time the record was "
-        "created. Set once; never changed by later writes or deactivation."
+        "- `created_at` (TIMESTAMPTZ): When the record began. It never changes."
     )
 
 
@@ -475,42 +472,39 @@ def test_history_interval_end_column_gets_end_of_validity_description(
     tmp_path: Path,
 ) -> None:
     """The [start, end) pair carried from history's sim_time /
-    lead_sim_time documents each bound in its own words: the start keeps
-    the contract's took-effect string, the end gets the forge-authored
-    stopped-holding description -- never the start's prose duplicated."""
+    lead_sim_time documents each bound in its own words: the start says
+    when the value took effect, the end when it stopped holding -- never the start's prose duplicated."""
     text = _render_report(tmp_path, history_interval_table_report())
 
     assert _column_line(text, "entered_at") == (
-        "- `entered_at` (TIMESTAMP): Simulation time the change took effect; "
-        "the value holds until the series' next row."
+        "- `entered_at` (TIMESTAMP): When the value took effect. It holds until "
+        "the next change."
     )
     assert _column_line(text, "exited_at") == (
-        "- `exited_at` (TIMESTAMP): Simulation time the value stopped holding "
-        "— the instant the series' next change took effect; NULL while the "
-        "value is still current at the slice boundary."
+        "- `exited_at` (TIMESTAMP): When the value stopped holding: the moment "
+        "of the next change; NULL while it still holds."
     )
 
 
-def test_structural_identity_strings_rewritten_for_export(tmp_path: Path) -> None:
-    """The four pinned identity strings whose prose points at base-layer
-    structure (a records__<kind> join target, the record_index column, the
-    membership table-name segment, the sidecar) render with that pointer
-    clause rewritten out; each string's factual core survives."""
+def test_structural_identity_columns_answer_by_family(tmp_path: Path) -> None:
+    """Each identity column takes its own family's description: a records,
+    a membership and a history `record_id` read differently, and none names a
+    table or column the export does not hold."""
     text = _render_report(tmp_path, structural_identity_table_report())
     section = text[text.index("### actor_identity") :]
 
     assert _column_line(section, "event_id") == (
-        "- `event_id` (VARCHAR): Opaque identifier of the record within its "
-        "branch and kind. Not ordered by creation."
+        "- `event_id` (VARCHAR): Identifies the record. It carries no other "
+        "meaning, and its order says nothing."
     )
     assert _column_line(section, "public_id") == (
-        "- `public_id` (VARCHAR): Presentation surrogate identity minted for this kind."
+        "- `public_id` (VARCHAR): The record's own reference code."
     )
     assert _column_line(section, "owner_id") == (
-        "- `owner_id` (VARCHAR): Id of the record that owns the collection."
+        "- `owner_id` (VARCHAR): The record the link belongs to."
     )
     assert _column_line(section, "changed_id") == (
-        "- `changed_id` (VARCHAR): Id of the record whose property changed. Opaque."
+        "- `changed_id` (VARCHAR): The record that changed."
     )
     assert "record_index" not in section
     assert "records__" not in section
@@ -545,18 +539,18 @@ def _engine_queue_waiters_junction_report() -> TableReport:
     )
 
 
-def test_membership_record_id_rewrite_applies_to_engine_owned_junction_column(
+def test_membership_record_id_description_applies_to_engine_owned_junction_column(
     tmp_path: Path,
 ) -> None:
     """A junction column carried from an engine-kind owner's membership
-    `record_id` takes the membership-family rewrite: the family is read from
+    `record_id` takes the membership family's description: the family is read from
     the sidecar entry's category, so the `engine__queue` owner's multi-`__`
     table name answers exactly as a user-kind owner's does."""
     text = _render_report(tmp_path, _engine_queue_waiters_junction_report())
     section = text[text.index("### queue_waiter_bridge") :]
 
     assert _column_line(section, "queue_id") == (
-        "- `queue_id` (VARCHAR): Id of the record that owns the collection."
+        "- `queue_id` (VARCHAR): The record the link belongs to."
     )
     assert "record_kind" not in section
 
@@ -564,7 +558,7 @@ def test_membership_record_id_rewrite_applies_to_engine_owned_junction_column(
 def test_fixed_table_other_than_history_answers_no_structural_family() -> None:
     """A fixed-category sidecar entry not named `history` answers under no
     pinned-block family: only `history` claims the fixed family, so no
-    structural rewrite can apply to a column carried from any other fixed
+    structural description can apply to a column carried from any other fixed
     table."""
     fixed_columns = [{"name": "fork_path", "type": "VARCHAR"}]
     sidecar = Sidecar.from_raw(
@@ -596,20 +590,6 @@ def test_fixed_table_other_than_history_answers_no_structural_family() -> None:
 
     assert dictionary_module._structural_family(doc, "history") == "history"
     assert dictionary_module._structural_family(doc, "audit") is None
-
-
-def test_structural_string_without_rewrite_stays_contract_verbatim(
-    tmp_path: Path,
-) -> None:
-    """A pinned string outside the rewrite set (created_sim_time) still
-    renders contract-verbatim -- the rewrite is an enumerated exception, not
-    a general paraphrase pass."""
-    text = _render_documented(tmp_path, overlay=None)
-    assert _column_line(text, "created_sim_time") == (
-        "- `created_sim_time` (BIGINT): Simulation time the record was "
-        "created. Set once; never changed by later writes or deactivation. "
-        "[ns]"
-    )
 
 
 def test_value_mapped_column_declares_post_map_values(tmp_path: Path) -> None:
@@ -687,32 +667,10 @@ def test_event_log_section_renders_pinned_table_and_column_descriptions(
     section = text[text.index("### audit_log") :]
     assert EVENT_LOG_TABLE_DESCRIPTION in section
 
-    assert _column_line(section, "id") == (
-        "- `id` (BIGINT): Sequence number of this log row: dense, ascending"
-        " in event order, starting at 1."
-    )
-    assert _column_line(section, "item_type") == (
-        f"- `item_type` (VARCHAR): {EVENT_LOG_ITEM_TYPE_DESCRIPTION}"
-    )
-    assert _column_line(section, "item_id") == (
-        "- `item_id` (VARCHAR): Identifier of the changed item, scoped by"
-        " item_type: one item keeps one identifier across its rows."
-    )
-    assert _column_line(section, "event") == (
-        "- `event` (VARCHAR): What happened to the item: 'create', 'update',"
-        " or 'destroy'. A record's deactivation is an 'update' writing the"
-        " soft-delete pair (active, deactivated_at); 'destroy' marks a"
-        " membership leaving its collection."
-    )
-    assert _column_line(section, "occurred_at") == (
-        "- `occurred_at` (TIMESTAMPTZ): When the change took effect. Changes"
-        " are logged in order, so this never decreases as id ascends."
-    )
-    assert _column_line(section, "changes") == (
-        "- `changes` (JSON): JSON object of the fields this change touched,"
-        " each mapped to an [old, new] value pair — old is null on a"
-        " creation, new is null on a membership leave."
-    )
+    for name, type_text in event_log_table_report().columns:
+        assert _column_line(section, name) == (
+            f"- `{name}` ({type_text}): {EVENT_LOG_COLUMN_DESCRIPTIONS[name]}"
+        )
 
     glosses = section[section.index("Declared values:") :]
     item_type_block = glosses[glosses.index("- `item_type`:") :]
@@ -742,8 +700,7 @@ def test_event_log_pinned_prose_renders_against_undocumented_emit(
     section = text[text.index("### audit_log") :]
     assert EVENT_LOG_TABLE_DESCRIPTION in section
     assert _column_line(section, "id") == (
-        "- `id` (BIGINT): Sequence number of this log row: dense, ascending"
-        " in event order, starting at 1."
+        f"- `id` (BIGINT): {EVENT_LOG_COLUMN_DESCRIPTIONS['id']}"
     )
 
 
@@ -866,11 +823,11 @@ def test_override_plus_temporal_rendering_still_drops_ns_unit(
     )
 
 
-def test_override_on_structural_column_wins_over_contract_rewrite(
+def test_override_on_structural_column_wins_over_its_description(
     tmp_path: Path,
 ) -> None:
-    """An override on a projected structural column wins outright -- the
-    contract string and its export rewrite are never consulted."""
+    """An override on a projected structural column wins outright -- its
+    structural description is never rendered."""
     report = structural_identity_table_report(
         author_descriptions={"event_id": "Custom identity note."}
     )
@@ -925,8 +882,8 @@ def test_override_on_history_interval_end_column_replaces_forge_authored_constan
         == "- `exited_at` (TIMESTAMP): Custom exit description."
     )
     assert _column_line(text, "entered_at") == (
-        "- `entered_at` (TIMESTAMP): Simulation time the change took effect; "
-        "the value holds until the series' next row."
+        "- `entered_at` (TIMESTAMP): When the value took effect. It holds until "
+        "the next change."
     )
 
 

@@ -260,8 +260,8 @@ class QuerySpec:
     report-assembly sites. `computed_docs` maps an output column the plan
     computes, which no source column documents, to forge's description of
     it; disjoint from `provenance`. Stamped at dimensional plan compile
-    (`_table_computed_docs`), empty for every other mode, and forwarded to
-    `TableReport` the same way.
+    (`_table_computed_docs`) and base plan build (`_number_docs`), empty for
+    every other mode, and forwarded to `TableReport` the same way.
     """
 
     table_name: str

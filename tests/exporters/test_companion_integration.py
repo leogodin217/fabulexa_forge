@@ -18,10 +18,8 @@ import duckdb
 import pytest
 from _support.computed_columns import (
     COMPUTED_DOCS,
+    agreed_column_docs,
     computed_columns_config,
-    manifest_column_docs,
-    readme_column_docs,
-    readme_text,
 )
 from _support.notices import discard_notice_sink
 from _support.spanning import write_spanning
@@ -401,11 +399,7 @@ def _export_computed_columns(
             overlay=None,
             supplements=(),
         )
-    docs = manifest_column_docs(out_dir / "dimensional-manifest.json")
-    assert readme_column_docs(out_dir / "dimensional-readme.md") == {
-        key: readme_text(*doc) for key, doc in docs.items()
-    }
-    return docs
+    return agreed_column_docs(out_dir, "dimensional")
 
 
 def test_computed_columns_carry_the_same_description_in_readme_and_manifest(
@@ -418,8 +412,7 @@ def test_computed_columns_carry_the_same_description_in_readme_and_manifest(
 
     assert {key: docs[key] for key in COMPUTED_DOCS} == COMPUTED_DOCS
     assert docs[("fact_order_state", "changed")] == (
-        "Simulation time the change took effect; the value holds until the"
-        " series' next row.",
+        "When the value took effect. It holds until the next change.",
         "ns",
     )
     assert docs[("fact_order_state", "note")] == (None, None)
@@ -484,12 +477,11 @@ def test_date_ref_columns_keep_their_calendar_key_description(tmp_path: Path) ->
     )
 
     assert docs[("dim_customer", "from_key")] == (
-        "Calendar key (`yyyymmdd`) into `dim_date`, derived from this version's"
-        " `valid_from` bound",
+        "The day this version began, as `yyyymmdd`.",
         None,
     )
     assert docs[("fact_order_state", "changed_key")] == (
-        "Calendar key (`yyyymmdd`) into `dim_date`, derived from `sim_time`",
+        "The day of `changed`, as `yyyymmdd`.",
         None,
     )
 

@@ -5,14 +5,17 @@ sprint spec § Phase 4: every projected payload and structural (state-at)
 column stamps, rename included; the re-derived edge keys (`<kind>_key` /
 `<p>_key`) get no entry at any horizon, since `build_base_plan` is itself
 horizon-agnostic (the horizon is a render-time concern); and a `BaseTableSpec`
-built directly, bypassing its builder, defaults `provenance` to empty.
+built directly, bypassing its builder, defaults `provenance` to empty. The
+number columns are described instead, in README and manifest alike.
 """
 
 from __future__ import annotations
 
 from pathlib import Path
 
+from _support.computed_columns import exported_column_docs
 from _support.notices import discard_notice_sink
+from _support.spanning import write_spanning
 
 from fabulexa_forge.config.models import BaseConfig, RenameEntry
 from fabulexa_forge.exporters.base.plan import BaseTableSpec, build_base_plan
@@ -154,6 +157,104 @@ def test_edge_key_columns_absent_under_a_slice_at_horizon(tmp_path: Path) -> Non
     assert "actor_key" not in sliced.provenance
     assert "lead_id_key" not in sliced.provenance
     assert "backup_id_key" not in sliced.provenance
+
+
+# ---------------------------------------------------------------------------
+# The number columns' descriptions, in an export's README and manifest
+# ---------------------------------------------------------------------------
+
+_OWN_NUMBER = "Numbers the records from 0, in the order they began."
+_REFERENCE_NUMBER = "The number of the record it points to; NULL when there is none."
+
+
+def test_number_columns_are_described_after_a_rename_and_an_election(
+    tmp_path: Path,
+) -> None:
+    """A table's own number and each reference's carry forge's text under a
+    renamed output name, and where a kind elects its number as its key."""
+    emit_dir = tmp_path / "emit"
+    emit_dir.mkdir()
+    write_spanning(emit_dir, None)
+    config = {
+        "title": "Test export",
+        "mode": "base",
+        "keys": {"customer": "record_index"},
+        "base": {
+            "rename": [
+                {
+                    "table": "records__order",
+                    "name": "orders",
+                    "columns": {
+                        "record_index": "order_no",
+                        "ref_index__customer": "customer_no",
+                    },
+                }
+            ]
+        },
+    }
+
+    docs = exported_column_docs(emit_dir, config, tmp_path / "out")
+
+    assert ("customer", "id") not in docs
+    assert docs["customer", "customer_key"] == (_OWN_NUMBER, None)
+    assert docs["orders", "order_no"] == (_OWN_NUMBER, None)
+    assert docs["orders", "customer_no"] == (_REFERENCE_NUMBER, None)
+    assert docs["orders", "courier_key"] == (_REFERENCE_NUMBER, None)
+    assert docs["engine__decision", "subject_key"] == (_REFERENCE_NUMBER, None)
+
+
+def test_author_description_wins_on_a_number_column(tmp_path: Path) -> None:
+    """The author's text replaces forge's on a table's own number and on a
+    reference's; the other reference keeps forge's."""
+    emit_dir = tmp_path / "emit"
+    emit_dir.mkdir()
+    write_spanning(emit_dir, None)
+    config = {
+        "title": "Test export",
+        "mode": "base",
+        "base": {
+            "rename": [
+                {
+                    "table": "records__order",
+                    "descriptions": {
+                        "record_index": "The order's number.",
+                        "ref_index__customer": "Who ordered.",
+                    },
+                }
+            ]
+        },
+    }
+
+    docs = exported_column_docs(emit_dir, config, tmp_path / "out")
+
+    assert docs["order", "order_key"] == ("The order's number.", None)
+    assert docs["order", "customer_key"] == ("Who ordered.", None)
+    assert docs["order", "courier_key"] == (_REFERENCE_NUMBER, None)
+
+
+def test_bare_export_describes_all_but_the_emits_undocumented_columns(
+    tmp_path: Path,
+) -> None:
+    """With no `base` section, the columns without a description are exactly
+    the delivered properties the emit itself does not describe."""
+    emit_dir = tmp_path / "emit"
+    emit_dir.mkdir()
+    write_spanning(emit_dir, None)
+
+    docs = exported_column_docs(
+        emit_dir, {"title": "Test export", "mode": "base"}, tmp_path / "out"
+    )
+
+    with open_emit(emit_dir) as emit:
+        documentation = emit.sidecar.documentation()
+        undocumented = {
+            (kind, column)
+            for kind, column in docs
+            if column.startswith("prop__")
+            and documentation.column_doc(f"records__{kind}", column) is None
+        }
+    assert undocumented
+    assert {key for key, doc in docs.items() if doc[0] is None} == undocumented
 
 
 # ---------------------------------------------------------------------------

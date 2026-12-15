@@ -534,6 +534,8 @@ Every other case and file is unchanged. Anything else that moves is a defect.
 9. **This sprint lands before S6** (§ Files shared). Considered: S6 first, since it edits fewer strings. It would word its sentence into a page that is
    about to be replaced, and its goldens would move twice.
 10. **Contracts come from the doc; no separate design pass.** They were reviewed there.
+11. **History `value` reads "The value that took effect."**, without the doc's ", as text" (its § 3 is corrected to match). A `value_map` to
+    numbers, for one, delivers the column as BIGINT, so the clause was false there; the README prints the type beside the name anyway.
 
 ## What Doesn't Change
 

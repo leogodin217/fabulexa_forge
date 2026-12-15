@@ -376,7 +376,7 @@ deliver, not only the four handled today.
 | any family's `fork_path` | The same on every row: this dataset holds one run. |
 | history `record_id` / `kind` / `property` | The record that changed. / The type of the record that changed. / The name of the value that changed. |
 | history `sim_time` | When the value took effect. It holds until the next change. |
-| history `value` | The value that took effect, as text. |
+| history `value` | The value that took effect. |
 | an interval grain's end | When the value stopped holding: the moment of the next change; NULL while it still holds. |
 | membership `record_id` | The record the link belongs to. |
 | membership `joined_sim_time` / `left_sim_time` | When the link began. / When the link ended; NULL while it still holds. |

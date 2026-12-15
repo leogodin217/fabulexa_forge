@@ -207,7 +207,7 @@ def build_base_query_specs(
 
     Returns:
         One QuerySpec per surviving kind, in deterministic sidecar order.
-        Every spec's `provenance`, `author_descriptions`, and
+        Every spec's `provenance`, `computed_docs`, `author_descriptions`, and
         `author_table_description` are copied verbatim from its
         `BaseTableSpec` (stamped at plan build), its `references` resolved
         over the whole plan (`resolve_base_references`); `kind_values` stays
@@ -273,6 +273,7 @@ def build_base_query_specs(
                     else None
                 ),
                 provenance=table_spec.provenance,
+                computed_docs=table_spec.computed_docs,
                 author_descriptions=table_spec.author_descriptions,
                 author_table_description=table_spec.description,
                 references=references[table_spec.table_name],

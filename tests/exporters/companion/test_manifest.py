@@ -15,7 +15,7 @@ from _support.branches import SURGE_BRANCH
 
 from exporters.companion._fixtures import (
     ACTOR_TABLE_DESCRIPTION,
-    EVENT_LOG_ITEM_TYPE_DESCRIPTION,
+    EVENT_LOG_COLUMN_DESCRIPTIONS,
     EVENT_LOG_TABLE_DESCRIPTION,
     SCENARIO_DESCRIPTION,
     SCENARIO_NAME,
@@ -666,34 +666,11 @@ def test_event_log_table_and_columns_carry_pinned_descriptions(
     assert tables[0]["description"] == EVENT_LOG_TABLE_DESCRIPTION
 
     columns = _documented_columns(document)
-    assert columns["item_type"]["description"] == EVENT_LOG_ITEM_TYPE_DESCRIPTION
-    assert columns["item_type"]["unit"] is None
     assert columns["item_type"]["enum_options"] is None
-    assert columns["id"]["description"] == (
-        "Sequence number of this log row: dense, ascending in event order,"
-        " starting at 1."
-    )
-    assert columns["item_id"]["description"] == (
-        "Identifier of the changed item, scoped by item_type: one item"
-        " keeps one identifier across its rows."
-    )
-    assert columns["event"]["description"] == (
-        "What happened to the item: 'create', 'update', or 'destroy'. A"
-        " record's deactivation is an 'update' writing the soft-delete pair"
-        " (active, deactivated_at); 'destroy' marks a membership leaving its"
-        " collection."
-    )
-    assert columns["occurred_at"]["description"] == (
-        "When the change took effect. Changes are logged in order, so this"
-        " never decreases as id ascends."
-    )
-    assert columns["changes"]["description"] == (
-        "JSON object of the fields this change touched, each mapped to an"
-        " [old, new] value pair — old is null on a creation, new is null on"
-        " a membership leave."
-    )
-    for name in ("id", "item_id", "event", "occurred_at", "changes"):
-        assert columns[name]["unit"] is None
+    assert {
+        name: column["description"] for name, column in columns.items()
+    } == EVENT_LOG_COLUMN_DESCRIPTIONS
+    assert {column["unit"] for column in columns.values()} == {None}
 
 
 def test_readme_and_manifest_render_same_authored_prose(tmp_path: Path) -> None:

@@ -310,14 +310,26 @@ def documented_actor_table_report(
 
 #: The event log's forge-pinned prose, mirrored here for test assertions
 #: (the resolution module's constants are private to that module).
-EVENT_LOG_TABLE_DESCRIPTION = (
-    "The change log: one row per change to an audited item — a creation, an"
-    " update (a record's deactivation included), or a membership's removal"
-    " — in event order."
-)
-EVENT_LOG_ITEM_TYPE_DESCRIPTION = (
-    "The type of the changed item. The values listed below name each audited item type."
-)
+EVENT_LOG_TABLE_DESCRIPTION = "One row per change, in the order the changes happened."
+EVENT_LOG_COLUMN_DESCRIPTIONS = {
+    "id": "Numbers the changes from 1, in the order they happened.",
+    "item_type": "What type of thing changed.",
+    "item_id": (
+        "Which one changed; for a link, the record it belongs to. An id is unique"
+        " only within its item_type."
+    ),
+    "event": (
+        "`create` when it began or joined, `update` when a value changed,"
+        " `destroy` when it left. A record that ends is an `update` of `active`"
+        " and `deactivated_at`."
+    ),
+    "occurred_at": (
+        "When the change took effect. It never goes backwards as `id` rises."
+    ),
+    "changes": (
+        "The fields that changed, as JSON: each name with its `[old, new]` values."
+    ),
+}
 
 
 def event_log_table_report(
@@ -466,14 +478,13 @@ def structural_identity_table_report(
     row_count: int | None = 1,
     author_descriptions: Mapping[str, str] | None = None,
 ) -> TableReport:
-    """One output table carrying every pinned identity surface whose contract
-    string points at base-layer structure -- the export-rewrite fixture:
+    """One output table carrying the identity columns of the three
+    structural families:
 
-    - `event_id` <- `records__actor.record_id` (the "use record_index" advice)
-    - `public_id` <- `records__actor.presentation_id` (the sidecar clause)
-    - `owner_id` <- `membership__actor__capacity__holders.record_id` (the
-      table-name segment claim)
-    - `changed_id` <- `history.record_id` (the records__<kind> join advice)
+    - `event_id` <- `records__actor.record_id`
+    - `public_id` <- `records__actor.presentation_id`
+    - `owner_id` <- `membership__actor__capacity__holders.record_id`
+    - `changed_id` <- `history.record_id`
 
     Args:
         table_name: The output table's name.

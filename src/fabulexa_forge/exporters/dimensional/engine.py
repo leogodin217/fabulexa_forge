@@ -456,7 +456,7 @@ def _table_window_bounds(
     return bounds
 
 
-_ELAPSED_DESCRIPTION = "Elapsed time from the correlated event to this one."
+_ELAPSED_DESCRIPTION = "Time from the matching event to this one."
 """A `derived: elapsed` column's description."""
 
 _SCD_WINDOW_DESCRIPTIONS: "Mapping[Literal['valid_from', 'valid_to'], str]" = {

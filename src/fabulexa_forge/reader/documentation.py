@@ -196,7 +196,7 @@ def _pinned_family_for_category(category: str) -> str | None:
     return None
 
 
-def _structural_lookup_key(family: str, column_name: str) -> tuple[str, str | None]:
+def structural_lookup_key(family: str, column_name: str) -> tuple[str, str | None]:
     """The pinned block's lookup key for a column, and its `<name>` binding.
 
     A `ref_index__<name>` or `ref_kind__<name>` records column keys on its
@@ -258,7 +258,7 @@ def _resolve_structural_doc(table: "TableSpec", column_name: str) -> ColumnDoc |
     if family is None:
         return None
     pinned = _STRUCTURAL_COLUMN_DOCS[family]
-    lookup_key, name_binding = _structural_lookup_key(family, column_name)
+    lookup_key, name_binding = structural_lookup_key(family, column_name)
     entry = pinned.get(lookup_key)
     if entry is None:
         return None
