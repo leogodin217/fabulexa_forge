@@ -17,7 +17,10 @@ Decision 5 (the Debezium skeleton):
 - Each collection -> one commented entry in the membership-events
   alternative, owners in the active order, named by a placeholder the
   loader refuses, `fields` bare or `fields: []`.
-- No records kind -> `StreamInitNothingToStream`.
+- A kind with no rows -> its entry commented out under a note; a collection
+  with no rows -> commented one level deeper than the alternative block; no
+  collection with rows -> one line in the block's place.
+- No records kind, or none with rows -> `StreamInitNothingToStream`.
 - An emit predating per-column temporal classes -> `TemporalClassUnavailableError`.
 - `slice_only` columns are never proposed; one notice each, one for an
   any-kind pair.
@@ -121,6 +124,37 @@ def _uncomment_membership_alternative(content: str) -> str:
 
 #: The membership alternative's placeholder stream name.
 _PLACEHOLDER = "<name this stream>"
+
+
+#: The note heading an entry whose source has no rows.
+_NO_ROWS_NOTE = (
+    "# NOTE: no rows in this emit; commented out -- uncomment to keep the topic"
+)
+
+
+def _uncomment_withheld(text: str, indent: str) -> str:
+    """Uncomment every entry `init` withheld for having no rows.
+
+    Args:
+        text: A proposal, or its uncommented membership alternative.
+        indent: The indentation of a `streams:` entry in `text`.
+
+    Returns:
+        `text` with each withheld entry's lines stripped of one `# `.
+    """
+    comment = f"{indent}# "
+    lines: list[str] = []
+    withheld = named = False
+    for line in text.splitlines():
+        if line == f"{indent}{_NO_ROWS_NOTE}":
+            withheld, named = True, False
+            lines.append(line)
+            continue
+        # After its `- name:` line an entry's lines are indented two further.
+        withheld = withheld and line.startswith(f"{comment}  " if named else comment)
+        named = named or (withheld and line.startswith(f"{comment}- name:"))
+        lines.append(indent + line.removeprefix(comment) if withheld else line)
+    return "\n".join(lines) + "\n"
 
 
 def _name_membership_entries(text: str) -> str:
@@ -324,6 +358,23 @@ _SPANNING_COLLECTIONS = [
 ]
 
 
+#: The (owner, collection) pairs of the spanning fixture that hold rows.
+_SPANNING_COLLECTIONS_WITH_ROWS = {
+    ("courier", "capacity__holders"),
+    ("depot", "booking__free_list"),
+    (QUEUE_KIND, WAITERS),
+}
+
+
+def _membership_entries(text: str) -> list[tuple[str, str, str, list[str]]]:
+    """(name, owner, collection, fields) of each stream an uncommented
+    membership alternative declares."""
+    return [
+        (s["name"], s["membership"]["kind"], s["membership"]["property"], s["fields"])
+        for s in yaml.safe_load(text)["streams"]
+    ]
+
+
 def test_membership_table_proposes_commented_stream_with_bare_fields(
     tmp_path: Path,
 ) -> None:
@@ -331,14 +382,19 @@ def test_membership_table_proposes_commented_stream_with_bare_fields(
     owners in the active order and each owner's collections in
     `Sidecar.membership_tables` order, every entry named by the placeholder
     with `membership: {kind, property}` and every element field bare; no
-    line names `<K>_<p>`."""
+    line names `<K>_<p>`. The collections with no rows stay commented when the
+    block is uncommented."""
     _write_spanning_fixture(tmp_path)
     content = _generate(tmp_path)
-    alternative = yaml.safe_load(_uncomment_membership_alternative(content))
-    assert [
-        (s["name"], s["membership"]["kind"], s["membership"]["property"], s["fields"])
-        for s in alternative["streams"]
-    ] == [(_PLACEHOLDER, *collection) for collection in _SPANNING_COLLECTIONS]
+    alternative = _uncomment_membership_alternative(content)
+    assert _membership_entries(alternative) == [
+        (_PLACEHOLDER, *collection)
+        for collection in _SPANNING_COLLECTIONS
+        if collection[:2] in _SPANNING_COLLECTIONS_WITH_ROWS
+    ]
+    assert _membership_entries(_uncomment_withheld(alternative, "  ")) == [
+        (_PLACEHOLDER, *collection) for collection in _SPANNING_COLLECTIONS
+    ]
     for kind, prop, _ in _SPANNING_COLLECTIONS:
         assert f"{kind}_{prop}" not in content
 
@@ -358,7 +414,91 @@ def test_no_records_kind_raises_nothing_to_stream(tmp_path: Path) -> None:
     """No records kind -> `StreamInitNothingToStream`; a recordless emit has
     nothing to stream."""
     _build_no_records_kind_emit(tmp_path)
-    with pytest.raises(StreamInitNothingToStream):
+    with pytest.raises(StreamInitNothingToStream, match="no records kind"):
+        _generate(tmp_path)
+
+
+# ---------------------------------------------------------------------------
+# Kinds with no rows
+# ---------------------------------------------------------------------------
+
+_VACANT_COLUMNS: list[dict[str, object]] = [
+    *_IDENTITY_PREFIX,
+    prop_column(
+        "prop__status",
+        "VARCHAR",
+        history_tracked=True,
+        temporal_class="tracked",
+        description="Opening state.",
+    ),
+]
+
+
+def _build_vacant_kinds_emit(tmp_path: Path, *, populated: bool) -> Path:
+    """A `room` type (one row when `populated`, else none), a documented `annex`
+    type and the engine kind `engine__queue`, both with no rows."""
+    rows = [("trunk", "r1", 10, True, None, 10, 0, "open")] if populated else []
+    history = [("trunk", "room", "r1", "status", 10, "open")] if populated else []
+    return write_positional_emit(
+        tmp_path,
+        records={
+            "annex": (_VACANT_COLUMNS, []),
+            QUEUE_KIND: (_IDENTITY_PREFIX, []),
+            "room": (_VACANT_COLUMNS, rows),
+        },
+        history=history,
+        kind_descriptions={"annex": "Overflow rooms."},
+        slice_at=100,
+    )
+
+
+def test_kind_with_no_rows_is_commented_out_under_a_note(tmp_path: Path) -> None:
+    """C6: an empty type and an empty engine kind keep their place, every line
+    commented out under the note; the kind with rows is live and the `keys:`
+    block still elects for all three."""
+    content = _generate(_build_vacant_kinds_emit(tmp_path, populated=True))
+    assert (
+        "streams:\n"
+        f"    {_NO_ROWS_NOTE}\n"
+        "    # # Overflow rooms.\n"
+        "    # - name: annex\n"
+        "    #   kind: annex\n"
+        "    #   properties:\n"
+        "    #     - status  # Opening state.\n"
+        "    - name: room\n"
+        "      kind: room\n"
+        "      properties:\n"
+        "        - status  # Opening state.\n"
+        f"    {_NO_ROWS_NOTE}\n" in content
+    )
+    assert f"    # - name: {QUEUE_KIND}\n    #   kind: {QUEUE_KIND}\n" in content
+    parsed = yaml.safe_load(content)
+    assert [s["name"] for s in parsed["streams"]] == ["room"]
+    assert set(parsed["keys"]) == {"annex", "room", QUEUE_KIND}
+    _assert_round_trip_streams_clean(tmp_path, content, tmp_path)
+
+
+def test_uncommented_empty_kind_streams_an_empty_topic(tmp_path: Path) -> None:
+    """C6: with the withheld entries uncommented the config loads, and the file
+    sink writes each empty kind an empty topic file."""
+    emit_dir = tmp_path / "emit"
+    emit_dir.mkdir()
+    content = _generate(_build_vacant_kinds_emit(emit_dir, populated=True))
+    config = tmp_path / "stream.yaml"
+    config.write_text(_uncomment_withheld(content, "    "), encoding="utf-8")
+    out = tmp_path / "topics"
+    argv = ["stream", str(emit_dir), str(config), "--fmt", "jsonl", "--fast"]
+    assert main([*argv, "--sink", "file", "--out", str(out)]) == 0
+    sizes = {path.name: path.stat().st_size for path in out.glob("*.jsonl")}
+    assert sizes.keys() == {"annex.jsonl", "room.jsonl", f"{QUEUE_KIND}.jsonl"}
+    assert [name for name, size in sizes.items() if size > 0] == ["room.jsonl"]
+
+
+def test_every_kind_empty_raises_naming_no_rows(tmp_path: Path) -> None:
+    """C6: kinds without a single row -> `StreamInitNothingToStream`, whose
+    message says the kinds have no rows."""
+    _build_vacant_kinds_emit(tmp_path, populated=False)
+    with pytest.raises(StreamInitNothingToStream, match="records kinds have no rows"):
         _generate(tmp_path)
 
 
@@ -603,10 +743,10 @@ _DOC_PASSENGERS_COLUMNS: list[dict[str, object]] = [
 
 
 def _build_documented_streaming_emit(
-    tmp_path: Path, *, scenario_description: str | None
+    tmp_path: Path, *, scenario_description: str | None, boarded: bool = True
 ) -> Path:
     """A documented `location` kind plus a documented `vehicle` kind owning
-    a documented `capacity__holders` collection."""
+    a documented `capacity__holders` collection, with one row when `boarded`."""
     extra: dict[str, object] = {}
     if scenario_description is not None:
         extra["scenario_description"] = scenario_description
@@ -625,7 +765,9 @@ def _build_documented_streaming_emit(
         memberships={
             ("vehicle", HOLDERS): (
                 _DOC_PASSENGERS_COLUMNS,
-                [("trunk", "veh1", 5, None, "1A", "location", "loc1")],
+                [("trunk", "veh1", 5, None, "1A", "location", "loc1")]
+                if boarded
+                else [],
             )
         },
         history=[("trunk", "location", "loc1", "name", 10, "Central Depot")],
@@ -692,26 +834,48 @@ def test_membership_alternative_annotates_reference_field(tmp_path: Path) -> Non
     )
 
 
+def test_every_collection_empty_offers_no_alternative_to_uncomment(
+    tmp_path: Path,
+) -> None:
+    """No collection has rows: one line says so and nothing invites uncommenting,
+    since a block holding no live stream would not load. The proposal streams."""
+    _build_documented_streaming_emit(tmp_path, scenario_description=None, boarded=False)
+    content = _generate(tmp_path)
+    assert content.endswith(
+        "\n\n# No membership-events alternative: no collection in this emit has rows.\n"
+    )
+    assert "# Alternative:" not in content
+    assert "# streams:" not in content
+    _assert_round_trip_streams_clean(tmp_path, content, tmp_path)
+
+
 def test_documented_proposal_streams_clean(tmp_path: Path) -> None:
     """Claim 31: a collection with no element fields (the adapter's
     `engine__queue` `waiters`) is proposed `fields: []` and its fieldless
-    owner `properties: []`; the unedited proposal and the alternative
-    uncommented and named both load and stream clean."""
+    owner `properties: []`, both withheld for having no rows; the proposal and
+    the alternative uncommented and named load and stream clean, unedited and
+    with the withheld entries uncommented."""
     _build_documented_streaming_emit(
         tmp_path, scenario_description="A city fleet simulation."
     )
     content = _generate(tmp_path)
     assert (
-        f"    - name: {QUEUE_KIND}\n      kind: {QUEUE_KIND}\n      properties: []\n"
-        in content
+        f"    # - name: {QUEUE_KIND}\n"
+        f"    #   kind: {QUEUE_KIND}\n"
+        "    #   properties: []\n" in content
     )
     assert (
-        f"#     membership: {{kind: {QUEUE_KIND}, property: {WAITERS}}}\n"
-        "#     fields: []\n" in content
+        f"#   #   membership: {{kind: {QUEUE_KIND}, property: {WAITERS}}}\n"
+        "#   #   fields: []\n" in content
     )
-    _assert_round_trip_streams_clean(tmp_path, content, tmp_path)
-    named = _name_membership_entries(_uncomment_membership_alternative(content))
-    _assert_round_trip_streams_clean(tmp_path, named, tmp_path)
+    alternative = _name_membership_entries(_uncomment_membership_alternative(content))
+    for config in (
+        content,
+        _uncomment_withheld(content, "    "),
+        alternative,
+        _uncomment_withheld(alternative, "  "),
+    ):
+        _assert_round_trip_streams_clean(tmp_path, config, tmp_path)
 
 
 @pytest.mark.parametrize("build", _WORLDS)
@@ -745,17 +909,11 @@ def test_membership_alternative_uncommented_wholesale_streams_clean(
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """Claim 31: the spanning fixture's propertyless `engine__pairing` is
-    proposed `properties: []`; uncommenting the membership alternative and
-    naming each placeholder yields a config that loads and streams through
-    the CLI with exit 0."""
+    """Claim 31: uncommenting the spanning proposal's membership alternative
+    and naming each placeholder yields a config that loads and streams through
+    the CLI with exit 0, its empty collections still commented."""
     proposal = _init_through_cli(_write_spanning_fixture, tmp_path)
     content = proposal.read_text()
-    assert (
-        "    - name: engine__pairing\n"
-        "      kind: engine__pairing\n"
-        "      properties: []\n" in content
-    )
     named = _write_named_alternative(content, tmp_path)
     capsys.readouterr()
     assert _stream_through_cli(tmp_path, named, "jsonl") == 0
@@ -763,7 +921,8 @@ def test_membership_alternative_uncommented_wholesale_streams_clean(
 
 
 #: The spanning fixture's records kinds in claim 32's order: types in
-#: type-name order, then engine kinds in name order.
+#: type-name order, then engine kinds in name order. `engine__pairing` has no
+#: rows.
 _SPANNING_KINDS = [
     "courier",
     "customer",
@@ -777,20 +936,25 @@ _SPANNING_KINDS = [
 
 
 def test_active_streams_are_the_records_kinds_in_order(tmp_path: Path) -> None:
-    """Claim 32: the active streams are exactly the records kinds, each
-    `name` equal to its `kind`, types in type-name order then engine kinds in
-    name order; no active stream is commented out."""
+    """Claim 32: the streams are exactly the records kinds, each `name` equal
+    to its `kind`, types in type-name order then engine kinds in name order;
+    only the kind with no rows is commented out."""
     _write_spanning_fixture(tmp_path)
     content = _generate(tmp_path)
     with open_emit(tmp_path) as emit:
         record_kinds = set(emit.sidecar.record_kinds())
     streams = yaml.safe_load(content)["streams"]
     assert [(s["name"], s["kind"]) for s in streams] == [
+        (kind, kind) for kind in _SPANNING_KINDS if kind != "engine__pairing"
+    ]
+    every = yaml.safe_load(_uncomment_withheld(content, "    "))["streams"]
+    assert [(s["name"], s["kind"]) for s in every] == [
         (kind, kind) for kind in _SPANNING_KINDS
     ]
     assert set(_SPANNING_KINDS) == record_kinds
     active = content[: content.index("\nkeys:\n")]
-    assert not re.search(r"^\s*#\s*- name:", active, re.MULTILINE)
+    commented = re.findall(r"^\s*#\s*- name: (\S+)", active, re.MULTILINE)
+    assert commented == ["engine__pairing"]
 
 
 def test_unnamed_membership_entry_refused_at_load(tmp_path: Path) -> None:

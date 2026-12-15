@@ -40,15 +40,14 @@ drops and why, with counts from the emit.
 
 ## Running them
 
-From the repo root; output paths are yours. A `.duckdb` target must not exist
-yet, a stream's output directory must, and a corrupt output directory must
-not hold an emit.
+From the repo root; output paths are yours. A run creates the directories it
+needs and never writes over an earlier one: remove the files or tables the
+refusal names, or write to a new path. A corrupt output directory must not hold an emit.
 
 ```bash
 uv run fabulexa-forge export docs/examples/retail/bundle docs/examples/retail/dimensional.yaml out/warehouse.duckdb --fmt duckdb
 uv run fabulexa-forge export docs/examples/retail/bundle docs/examples/retail/source.yaml      out/shopdb.duckdb    --fmt duckdb
 uv run fabulexa-forge export docs/examples/retail/bundle docs/examples/retail/base.yaml        out/answers.duckdb   --fmt duckdb
-mkdir -p out/feed
 uv run fabulexa-forge stream docs/examples/retail/bundle docs/examples/retail/stream.yaml --fmt jsonl --sink file --out out/feed --fast
 make mixer-demo EXAMPLE=retail    # the live board; see dev/demo/README.md
 ```

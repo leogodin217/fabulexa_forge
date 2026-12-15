@@ -47,9 +47,9 @@
 # - keys: rider, zone and driver elect presentation_id, the 1-based number the
 #   world mints for each (Driver-1 is driver_id 1). Every fact reaches them
 #   through `fk`.
-# - dim_rider, dim_zone, dim_driver are Type 1. init proposed dim_driver Type 2
-#   because capacity__allocated is tracked; that column is the fleet's busy
-#   timeline (about 180 versions per driver), not an attribute, so it is
+# - dim_rider, dim_zone, dim_driver are Type 1. The driver's
+#   capacity__allocated is tracked, but it is the fleet's busy timeline (about
+#   180 versions per driver), not an attribute, so it is
 #   fact_driver_busy. capacity__units (1 on every driver) ships as
 #   trip_capacity; capacity__retiring (false on every driver) and
 #   capacity__queue (the shared queue's reference) do not.

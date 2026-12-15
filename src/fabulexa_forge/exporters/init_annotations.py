@@ -5,10 +5,11 @@ their emitted YAML with comments drawn from the emit's documentation view
 (design doc § `init` annotations): a scenario block at the top, a
 source-table description on table/dim/fact/stream stubs, and property
 `description` (unit appended) on proposed property/column entries. Comments
-never alter grammar — every function here returns comment *text*, never a
-`#`-prefixed or indented line; callers place and prefix it to match their
-own site's YAML shape (a standalone line, a trailing suffix, or nested
-inside an already fully commented alternative block). Absence is silence
+never alter grammar — each documentation function returns comment *text*,
+never an indented line; callers place and prefix it to match their own site's
+YAML shape (a standalone line, a trailing suffix, or nested inside an already
+fully commented alternative block). `comment_out` is the one way an engine
+writes an entry it withholds. Absence is silence
 throughout: an undocumented item yields `None` (or `[]` for the scenario
 block), never a placeholder.
 """
@@ -18,10 +19,27 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Mapping, Sequence
 
     from fabulexa_forge.reader.documentation import ColumnDoc
     from fabulexa_forge.reader.sidecar import OriginEntry, Sidecar
+
+
+def comment_out(lines: "Sequence[str]", indent: str) -> list[str]:
+    """Comment out every line of a proposed entry, uncommentable in place.
+
+    Each line, starting with `indent`, becomes `<indent># <rest>`; removing
+    the `# ` restores it.
+
+    Args:
+        lines: The entry's lines.
+        indent: The prefix every line shares: spaces, or a commented block's
+            own `#` and spaces.
+
+    Returns:
+        The commented lines.
+    """
+    return [f"{indent}# {line.removeprefix(indent)}" for line in lines]
 
 
 def scenario_comment_lines(sidecar: "Sidecar") -> list[str]:

@@ -87,7 +87,7 @@ directory holding `run.duckdb` + `base.json` — except `compare` and `datasets`
 
 | Verb | What it does |
 |---|---|
-| `validate` | Run C1–C15 conformance checks against an emit. |
+| `validate` | Run the C1–C13 and C15–C20 conformance checks against an emit. |
 | `export`   | Reshape an emit per an export config (`mode: dimensional` / `source` / `base`) to CSV or DuckDB. |
 | `init`     | Propose a candidate config (dimensional, source, or streaming) from the sidecar. |
 | `stream`   | Replay the base layer as a CDC event stream to stdout, files, or Kafka. |
@@ -133,7 +133,12 @@ fabulexa-forge export <emit_dir> <config.yaml> <out> --fmt csv|duckdb \
 ```
 
 The export mode comes from the config's `mode:` key. `<out>` is an output directory
-for `--fmt csv` or a `.duckdb` file path for `--fmt duckdb`.
+for `--fmt csv` or a `.duckdb` file path for `--fmt duckdb`. Missing directories are
+created, and a full export never writes over an earlier one: it refuses, by name, a
+file (CSV) or a table (DuckDB) that is already there, so configs whose tables have
+different names can share one `.duckdb` file. Two configs of one mode in one file also
+share one README and manifest, which describe only the later run's tables; give each
+config its own file if each needs its pair.
 
 | Option | Meaning |
 |---|---|
@@ -171,6 +176,9 @@ fabulexa-forge stream <emit_dir> <stream.yaml> --fmt jsonl|debezium --sink stdou
 | `--fast` | Deliver unpaced (as fast as possible). Not combinable with `--speed` / `--idle-cap`. |
 
 With none of the pacing flags and no `clock` block in the config, delivery is unpaced.
+`--sink file` creates a missing `--out` directory and refuses one that already holds a
+topic file the run would write. The per-topic event counts print to stdout, except
+under `--sink stdout`, where they go to stderr so that stdout holds only events.
 
 ### `mixer`
 

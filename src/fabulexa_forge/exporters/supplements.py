@@ -575,7 +575,9 @@ def check_supplement_sources_not_outputs(
 
     Both tests run over the resolved source path (`Path.resolve()` on both
     sides): equality with any output path; containment under any removed
-    directory at any depth.
+    directory at any depth. A full export's target rule
+    (`exporters.output_target`) has already refused, naming the path, a source
+    at the `.duckdb` path or at a CSV target's README or manifest path.
 
     Args:
         supplements: The resolved supplements (inline ones have no path

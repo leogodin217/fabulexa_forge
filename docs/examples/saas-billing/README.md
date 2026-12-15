@@ -39,8 +39,8 @@ names the complex-query track uses onto this export.
 
 ## Running it
 
-From the repo root; the output path is yours and a `.duckdb` target must not
-exist yet. The config reads `custom_tier.csv` from its own directory.
+From the repo root; the output path is yours, and an export never writes
+over an earlier one. The config reads `custom_tier.csv` from its own directory.
 
 ```bash
 uv run fabulexa-forge export docs/examples/saas-billing/bundle docs/examples/saas-billing/dimensional.yaml out/billing.duckdb --fmt duckdb

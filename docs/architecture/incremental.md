@@ -460,6 +460,10 @@ A cursor that is unreadable, structurally invalid, or **lost** is
   the label derived from the *current* config, even that crash state refuses a
   mid-crash config change.
 
+`--next` creates what is missing: the CSV output directory, or a `.duckdb` file's
+parent directory, parents included. What an existing target may hold is the cursor's
+question alone (the fresh/lost boundary above).
+
 There is no reset verb: all state lives in the output target, so deleting the warehouse
 file or output directory is the reset. A leftover `.tmp_*` staging directory is
 discarded at the next staging.
@@ -526,7 +530,9 @@ range never appends into an incremental warehouse; re-driving one past window of
 is `--from`/`--to` to a fresh target. A range artifact carries no `_export_meta` /
 `_export_windows`, so pointing `--next` at a range-produced target fails as
 `IncrementalCursorInvalid` rather than silently extending it. A CSV range is staged at
-a sibling `<out parent>/.tmp_<label>` and atomically renamed to `out`.
+a sibling `<out parent>/.tmp_<label>` and atomically renamed to `out`. Either format
+creates a missing parent directory. A range that fails leaves no `.duckdb` file or CSV
+directory and no companion artifact of its own, so the corrected re-run is not refused.
 
 ## Invariants
 

@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from datetime import date
 from pathlib import Path
+from typing import Literal
 
 import duckdb
 import pytest
@@ -22,6 +23,7 @@ from fabulexa_forge.exporters.query_spec import (
     TableKeys,
     write_query_specs,
 )
+from fabulexa_forge.reader.documentation import ColumnDoc
 from fabulexa_forge.reader.emit import open_emit
 
 _CALENDAR = CalendarSource(from_=date(2024, 1, 1), to=date(2024, 1, 31))
@@ -289,6 +291,31 @@ def test_write_query_specs_forwards_empty_maps_by_default(tmp_path: Path) -> Non
     assert table.calendar is None
     assert table.references == {}
     assert table.window_bounds == {}
+    assert table.computed_docs == {}
+
+
+@pytest.mark.parametrize(("fmt", "out"), [("csv", "csv_out"), ("duckdb", "o.duckdb")])
+def test_write_query_specs_forwards_computed_docs_verbatim(
+    tmp_path: Path, fmt: Literal["csv", "duckdb"], out: str
+) -> None:
+    """`write_query_specs` forwards a spec's `computed_docs` onto the matching
+    `TableReport` unchanged, under either arm."""
+    emit_dir = build_test_emit(tmp_path)
+    (tmp_path / "csv_out").mkdir()
+    computed_docs = {
+        "wait": ColumnDoc(description="A wait.", unit="seconds", origin="forge")
+    }
+    spec = QuerySpec(
+        table_name="dim_entity",
+        parts=('SELECT record_id FROM "records__entity" ORDER BY record_id',),
+        write_mode="create",
+        computed_docs=computed_docs,
+    )
+
+    with open_emit(emit_dir) as emit:
+        report = write_query_specs(emit, [spec], tmp_path / out, fmt)
+
+    assert report.tables[0].computed_docs == computed_docs
 
 
 _WINDOW_BOUNDS = {"valid_from_key": "valid_from", "valid_to_key": "valid_to"}

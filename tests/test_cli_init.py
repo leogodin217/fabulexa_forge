@@ -829,13 +829,30 @@ def build_no_records_kind_emit(tmp_path: Path) -> Path:
 def test_mode_streaming_dispatches_to_streaming_engine(tmp_path: Path) -> None:
     """`init --mode streaming` proposes a `content: state-changes` candidate
     config."""
-    emit_dir = build_bare_dim_scd2_emit(tmp_path / "emit")
+    emit_dir = tmp_path / "emit"
+    emit_dir.mkdir()
+    build_source_test_emit(emit_dir)
     out_path = tmp_path / "candidate.yaml"
     exit_code = main(["init", str(emit_dir), str(out_path), "--mode", "streaming"])
     assert exit_code == 0
     content = out_path.read_text(encoding="utf-8")
     assert "content: state-changes" in content
     assert "mode: dimensional" not in content
+
+
+def test_mode_streaming_every_kind_empty_returns_1(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """An emit whose kinds all have no rows -> exit 1 with an ERROR: line
+    saying so; nothing is written to the output file or to stdout."""
+    emit_dir = build_bare_dim_emit(tmp_path / "emit")
+    out_path = tmp_path / "candidate.yaml"
+    assert main(["init", str(emit_dir), str(out_path), "--mode", "streaming"]) == 1
+    assert main(["init", str(emit_dir), "--mode", "streaming"]) == 1
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert captured.err.count("ERROR: this emit's records kinds have no rows") == 2
+    assert not out_path.exists()
 
 
 def test_mode_streaming_no_records_kind_returns_1(

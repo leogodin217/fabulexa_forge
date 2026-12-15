@@ -110,11 +110,32 @@ read by the writer and by the supplement source-is-output gate
 | Incremental `--next` finds the run drained | Nothing written — data, cursor, and artifacts all untouched |
 | Explicit `--from`/`--to` range | A windowed invocation: artifacts written after the range's data; its `next_window_index` is null (a range is stateless — no cursor exists) |
 | Empty window | Artifacts rewritten like any emitting window — "ran, empty" stays distinguishable |
-| Target already holds this prefix's artifacts | Overwritten unconditionally, like the data files themselves — no notice, no prompt |
-| Artifact write fails after data is committed | The invocation errors (`ExportRuntimeError`); data and cursor are already sound, and the next *emitting* invocation rewrites both artifacts |
+| `--next` target already holds this prefix's artifacts | Rewritten, with no notice and no prompt |
+| Full export to a CSV directory already holding this prefix's artifacts, or one of its `<table>.csv` files | Refused before anything is written (`OutputTargetExists`, naming the files): the pair counts as files of the run |
+| Full export to a `.duckdb` file already holding a table it would write | Refused before anything is written (`OutputTargetExists`, naming the tables). The artifacts beside the file never refuse a run |
+| Full export to a `.duckdb` file whose tables all have other names | Its tables are added and the prefix's artifacts rewritten |
+| Artifact write fails in a full export or a range | The invocation errors (`ExportRuntimeError`) and is undone whole: its data files or tables (a CSV range's whole directory) are removed, and artifacts that were there before are put back as they were |
+| Artifact write fails under `--next` | The invocation errors (`ExportRuntimeError`); the data and the cursor are already sound. The next *emitting* `--next` rewrites both artifacts |
 | Export errors before writing data | No artifacts written — companion artifacts document delivered output only |
 
 There is no regenerate verb; deleting the two artifact files is always safe.
+
+**Two configs of one mode in one `.duckdb` file share one artifact pair.** The
+prefix is the file's stem and the mode, so the later run's README and manifest
+replace the earlier run's and describe only the later run's own tables. Give each
+config its own file when each needs its pair. Configs of different modes keep
+separate pairs in one file.
+
+The target rule is
+[`output_target.py`](../../src/fabulexa_forge/exporters/output_target.py)'s, one for
+every full export: missing directories are created, parents included; what is already
+there is never written over; a run that fails leaves no file or table of its own and
+everything else as it was (created directories stay, and an interrupt undoes nothing).
+Where that undo itself fails, `export` prints, after the error, one line for each thing
+it could not undo: the file, or the tables and their `.duckdb` file, that may be left.
+A CSV export is refused before the compile where the artifacts are still there, or where
+the output directory's path is a file; otherwise the check runs once the table names are
+known.
 
 ### The overlay grammar
 
@@ -162,8 +183,9 @@ overlay note (when present), then the resolved table description (when
 present — author override, forge-pinned event-log prose, or the forwarded
 `tables[].description`; [`documentation-channel.md`](documentation-channel.md)
 § The table-description resolution), then its derived column inventory (names, types, key markings, and
-per-column description and unit where the documentation channel's inheritance
-rule yields them), then declared-value gloss lists for closed-domain and
+per-column description and unit where the documentation channel yields them: the
+inheritance rule for a carried column, forge's own description for a dimensional
+`fk`, `ordinal`, `elapsed` or `scd_window` column), then declared-value gloss lists for closed-domain and
 kind-name-as-value columns, then row count (full exports only); then the
 resolved anchor facts (start instant and IANA zone — plus the elected grain
 when one is declared — or their absence); then
@@ -178,7 +200,8 @@ nothing — no placeholder, no TODO.
 
 Exact prose is authored in the templates, not specified here — but each mode's
 template must cover how to read its shape: the dimensional template the star
-layout and the SCD-2 validity columns, the source template the state/junction
+layout, the SCD-2 validity columns and how to read a fact over membership
+intervals, the source template the state/junction
 tables and the polymorphic event log's `changes`, the base template the
 state-at horizon and the record-index key columns. Templates ship inside the
 package (one per mode,
@@ -217,7 +240,7 @@ Normative rules the code conforms to:
   `unit`, and `enum_options` (the ordered `[{value, description}]` list where
   the column's source property carries a declared domain) — all resolved
   through the reader's documentation view under the channel's inheritance
-  rule ([`documentation-channel.md`](documentation-channel.md)), never
+  rule, or from the description forge gives a computed column ([`documentation-channel.md`](documentation-channel.md)), never
   re-derived from SQL, config, or the materialized schema. Absent → JSON
   `null`, the manifest's stable-field-set posture, matching `primary_key`:
   `null` encodes absence faithfully, never a default.
@@ -290,12 +313,12 @@ Normative rules the code conforms to:
    fabricated.
 3. **Artifacts are inert.** Dataset bytes, table sets, notices, and exit codes
    are identical with and without companion artifacts; artifacts are written
-   only after data delivery, and the one outcome they add — the
-   artifact-write-failure error — can only occur after data and cursor are
-   already sound.
-4. **Generated output is never an input.** The README and manifest are
-   overwritten unconditionally on every invocation; durable hand-written prose
-   lives only in the overlay and the templates.
+   only after data delivery, and the one outcome they add is the
+   artifact-write-failure error (§ Writing rules: what it leaves behind).
+4. **Generated output is never an input.** No invocation reads an earlier README
+   or manifest to render its own; each is rendered whole, and an edit made by hand
+   is lost when `--next` or a second config into one `.duckdb` file rewrites the
+   pair. Durable hand-written prose lives only in the overlay and the templates.
 
 Invariants relied on: plan iteration order is deterministic (the notice
 channel already depends on it); the writers' Arrow materialization is the

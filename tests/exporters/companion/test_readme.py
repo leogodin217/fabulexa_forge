@@ -98,6 +98,7 @@ def _two_table_report(*, row_count: int | None) -> ExportReport:
                 calendar=None,
                 references={},
                 window_bounds={},
+                computed_docs={},
             ),
             TableReport(
                 name="visits",
@@ -113,6 +114,7 @@ def _two_table_report(*, row_count: int | None) -> ExportReport:
                 calendar=None,
                 references={},
                 window_bounds={},
+                computed_docs={},
             ),
         )
     )
@@ -538,6 +540,7 @@ def _engine_queue_waiters_junction_report() -> TableReport:
         calendar=None,
         references={},
         window_bounds={},
+        computed_docs={},
     )
 
 
@@ -762,6 +765,7 @@ def test_event_log_marker_wins_over_single_source_provenance_forward(
         calendar=None,
         references={},
         window_bounds={},
+        computed_docs={},
     )
     text = _render_report(tmp_path, report)
     section = text[text.index("### audit_log") :]
@@ -788,6 +792,7 @@ def test_column_outside_pinned_set_resolves_normally_on_marked_report(
         calendar=None,
         references={},
         window_bounds={},
+        computed_docs={},
     )
     text = _render_report(tmp_path, report)
     section = text[text.index("### audit_log") :]
@@ -814,6 +819,7 @@ def test_unmarked_report_never_consults_pinned_event_log_set(tmp_path: Path) -> 
         calendar=None,
         references={},
         window_bounds={},
+        computed_docs={},
     )
     text = _render_report(tmp_path, report)
     assert (
@@ -891,6 +897,7 @@ def test_override_on_computed_column_with_no_provenance_renders_description_only
         calendar=None,
         references={},
         window_bounds={},
+        computed_docs={},
     )
     text = _render_report(tmp_path, report)
     assert (
@@ -1050,3 +1057,17 @@ def test_dimensional_template_says_a_type2_key_names_the_entity(
         " validity-interval join above for its attributes as of the fact." in text
     )
     assert "surrogate key" not in text
+
+
+def test_dimensional_template_reads_currently_as_of_the_interval(
+    tmp_path: Path,
+) -> None:
+    """The dimensional README says a fact over memberships holds ended
+    intervals, and how to read "currently" in a forwarded description."""
+    text = " ".join(_render_template_only(tmp_path, "dimensional").split())
+
+    assert (
+        "**Facts over holds, waits and other memberships** carry one row per"
+        " interval, ended ones included." in text
+    )
+    assert "read it as of that row's own interval" in text

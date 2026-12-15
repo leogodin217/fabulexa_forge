@@ -16,7 +16,15 @@ from typing import TYPE_CHECKING, Literal, cast
 
 import duckdb
 import pytest
+from _support.computed_columns import (
+    COMPUTED_DOCS,
+    computed_columns_config,
+    manifest_column_docs,
+    readme_column_docs,
+    readme_text,
+)
 from _support.notices import discard_notice_sink
+from _support.spanning import write_spanning
 from recipes._recipe_fixture import build_recipe_emit
 
 from exporters._emit_fixtures import build_test_emit
@@ -44,6 +52,8 @@ from fabulexa_forge.exporters.source.engine import export_source
 from fabulexa_forge.reader.emit import open_emit
 
 if TYPE_CHECKING:
+    from _support.computed_columns import ColumnKey
+
     from fabulexa_forge.anchor import EffectiveAnchor
     from fabulexa_forge.exporters.query_spec import ExportReport
     from fabulexa_forge.reader.emit import Emit
@@ -363,6 +373,124 @@ def test_type2_key_joins_one_version_per_fact_under_each_readme_condition(
 
 
 # ---------------------------------------------------------------------------
+# What the README and manifest say of a computed column
+# ---------------------------------------------------------------------------
+
+
+def _export_computed_columns(
+    tmp_path: Path, config: ExportConfig, *, anchored: bool
+) -> "dict[ColumnKey, tuple[str | None, str | None]]":
+    """Export the computed-columns config over the spanning fixture as CSV and
+    return the manifest's column docs, having checked the README states the
+    same text for every column."""
+    emit_dir = _emit_subdir(tmp_path)
+    write_spanning(emit_dir, None)
+    out_dir = tmp_path / "out"
+    with open_emit(emit_dir) as emit:
+        export_dimensional(
+            emit,
+            config,
+            out_dir,
+            "csv",
+            _resolve_anchor(emit) if anchored else None,
+            discard_notice_sink,
+            overlay=None,
+            supplements=(),
+        )
+    docs = manifest_column_docs(out_dir / "dimensional-manifest.json")
+    assert readme_column_docs(out_dir / "dimensional-readme.md") == {
+        key: readme_text(*doc) for key, doc in docs.items()
+    }
+    return docs
+
+
+def test_computed_columns_carry_the_same_description_in_readme_and_manifest(
+    tmp_path: Path,
+) -> None:
+    """Every fk, ordinal, elapsed and scd_window column is described; an
+    elapsed's unit is its `unit`, none as an interval, and a raw bound's `ns`.
+    A carried column keeps its source's text and a `null:` column has none."""
+    docs = _export_computed_columns(tmp_path, computed_columns_config(), anchored=False)
+
+    assert {key: docs[key] for key in COMPUTED_DOCS} == COMPUTED_DOCS
+    assert docs[("fact_order_state", "changed")] == (
+        "Simulation time the change took effect; the value holds until the"
+        " series' next row.",
+        "ns",
+    )
+    assert docs[("fact_order_state", "note")] == (None, None)
+
+
+def test_rendered_window_bounds_carry_no_unit(tmp_path: Path) -> None:
+    """A bound rendered as a timestamp or as a date keeps its description and
+    drops the raw instant's `ns`."""
+    config = computed_columns_config()
+    assert config.dimensional is not None
+    config.dimensional.tables[0].columns.append(
+        ColumnDecl.model_validate(
+            {
+                "name": "valid_to_day",
+                "derived": {"scd_window": {"bound": "valid_to", "as": "date"}},
+            }
+        )
+    )
+
+    docs = _export_computed_columns(tmp_path, config, anchored=True)
+
+    valid_to = COMPUTED_DOCS[("dim_customer", "valid_to")][0]
+    assert docs[("dim_customer", "valid_from")] == (
+        COMPUTED_DOCS[("dim_customer", "valid_from")][0],
+        None,
+    )
+    assert docs[("dim_customer", "valid_to")] == (valid_to, None)
+    assert docs[("dim_customer", "valid_to_day")] == (valid_to, None)
+
+
+def test_author_description_wins_on_a_computed_column_and_the_unit_stays(
+    tmp_path: Path,
+) -> None:
+    """The author's text replaces forge's on every computed mode; the unit of
+    an elapsed and of a raw bound rides along."""
+    authored = {key: f"The author's words on {key[1]}." for key in COMPUTED_DOCS}
+
+    docs = _export_computed_columns(
+        tmp_path, computed_columns_config(descriptions=authored), anchored=False
+    )
+
+    assert {key: docs[key] for key in COMPUTED_DOCS} == {
+        key: (authored[key], unit) for key, (_, unit) in COMPUTED_DOCS.items()
+    }
+
+
+def test_date_ref_columns_keep_their_calendar_key_description(tmp_path: Path) -> None:
+    """A `date_ref` beside computed columns, of an instant and of a version's
+    bound, still reads as a calendar key and is no computed column."""
+    data = computed_columns_config().model_dump(by_alias=True, exclude_none=True)
+    data["date_dimension"] = {"from": "2024-01-01", "to": "2024-01-02"}
+    tables = data["dimensional"]["tables"]
+    tables[0]["columns"].append(
+        {"name": "from_key", "date_ref": {"scd_window": "valid_from"}}
+    )
+    tables[2]["columns"].append(
+        {"name": "changed_key", "date_ref": {"source": "sim_time"}}
+    )
+
+    docs = _export_computed_columns(
+        tmp_path, ExportConfig.model_validate(data), anchored=True
+    )
+
+    assert docs[("dim_customer", "from_key")] == (
+        "Calendar key (`yyyymmdd`) into `dim_date`, derived from this version's"
+        " `valid_from` bound",
+        None,
+    )
+    assert docs[("fact_order_state", "changed_key")] == (
+        "Calendar key (`yyyymmdd`) into `dim_date`, derived from `sim_time`",
+        None,
+    )
+
+
+# ---------------------------------------------------------------------------
 # Manifest fidelity: dimensional null keys, declared-keys base/source
 # ---------------------------------------------------------------------------
 
@@ -517,19 +645,11 @@ def test_overlay_unknown_table_raises_and_leaves_target_empty(tmp_path: Path) ->
 @pytest.mark.parametrize("fmt", ["csv", "duckdb"])
 def test_rerun_is_byte_identical_for_both_artifacts(tmp_path: Path, fmt: str) -> None:
     emit_dir = build_test_emit(_emit_subdir(tmp_path))
-    out = tmp_path / ("out" if fmt == "csv" else "wh.duckdb")
-    if fmt == "csv":
-        out.mkdir()
-
     fmt_lit = cast("Literal['csv', 'duckdb']", fmt)
 
-    def _run() -> tuple[bytes, bytes]:
-        if fmt == "duckdb":
-            # A full-export duckdb write creates its tables fresh; re-running
-            # into the same existing warehouse file is not this write path's
-            # contract (that is the incremental writer's job) -- a fresh
-            # target each run mirrors how a full export is actually invoked.
-            out.unlink(missing_ok=True)
+    def _run(run_dir: Path) -> tuple[bytes, bytes]:
+        # A full export refuses a target an earlier run wrote: each run gets its own.
+        out = run_dir / ("out" if fmt == "csv" else "wh.duckdb")
         with open_emit(emit_dir) as emit:
             export_dimensional(
                 emit,
@@ -545,12 +665,12 @@ def test_rerun_is_byte_identical_for_both_artifacts(tmp_path: Path, fmt: str) ->
             readme_path = out / "dimensional-readme.md"
             manifest_path = out / "dimensional-manifest.json"
         else:
-            readme_path = tmp_path / "wh-dimensional-readme.md"
-            manifest_path = tmp_path / "wh-dimensional-manifest.json"
+            readme_path = run_dir / "wh-dimensional-readme.md"
+            manifest_path = run_dir / "wh-dimensional-manifest.json"
         return readme_path.read_bytes(), manifest_path.read_bytes()
 
-    first_readme, first_manifest = _run()
-    second_readme, second_manifest = _run()
+    first_readme, first_manifest = _run(tmp_path / "first")
+    second_readme, second_manifest = _run(tmp_path / "second")
 
     assert first_readme == second_readme
     assert first_manifest == second_manifest

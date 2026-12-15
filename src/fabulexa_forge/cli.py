@@ -311,6 +311,16 @@ def _dispatch_export(
     return 0
 
 
+def _print_export_error(exc: ReaderError | ExporterError) -> None:
+    """Print an export's error to stderr, then each of its notes on one line.
+
+    A note says what a failed export could not undo (`undo_on_failure`).
+    """
+    print(f"ERROR: {exc}", file=sys.stderr)
+    for note in getattr(exc, "__notes__", ()):
+        print(" ".join(note.splitlines()), file=sys.stderr)
+
+
 def cmd_export(
     emit_dir: Path,
     config_path: Path,
@@ -403,7 +413,7 @@ def cmd_export(
             )
 
     except (ReaderError, ExporterError) as exc:
-        print(f"ERROR: {exc}", file=sys.stderr)
+        _print_export_error(exc)
         return 1
 
     return exit_code
@@ -423,7 +433,7 @@ def cmd_init(
     membership table, the events stub, the keys proposal); 'streaming' calls
     `exporters.streaming.init.generate_stream_init_config` (design doc §
     `init --mode streaming` inference contract — one live declared stream per
-    records kind, the membership-events alternative fully commented, the keys
+    records kind with rows, the membership-events alternative fully commented, the keys
     proposal self-gated through streaming's own gates). All three are pure
     functions of (emit, code version); output goes to `out_path` or stdout
     exactly as today.
@@ -551,8 +561,9 @@ def cmd_stream(
         cli_bootstrap_servers: --bootstrap-servers value, or None.
 
     Returns:
-        0 on a delivered stream; 1 on any handled usage/reader/config/export/delivery
-        error.
+        0 on a delivered stream (per-topic counts printed to stderr under the
+        stdout sink, so stdout carries only events, and to stdout under file and
+        kafka); 1 on any handled usage/reader/config/export/delivery error.
     """
     import os
     from typing import Literal, cast
@@ -661,8 +672,10 @@ def cmd_stream(
         print(f"ERROR: {exc}", file=sys.stderr)
         return 1
 
+    # Under the stdout sink, stdout is the event stream and nothing else.
+    counts_to = sys.stderr if sink == "stdout" else sys.stdout
     for topic, count in outcome.events_per_topic.items():
-        print(f"  {topic}: {count} events")
+        print(f"  {topic}: {count} events", file=counts_to)
     return 0
 
 

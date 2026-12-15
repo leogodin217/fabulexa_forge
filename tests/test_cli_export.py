@@ -48,6 +48,7 @@ from fabulexa_forge.config.models import (
     SupplementDecl,
     TableDecl,
 )
+from fabulexa_forge.errors import ExportRuntimeError
 
 # ---------------------------------------------------------------------------
 # Emit builder helpers
@@ -1636,3 +1637,166 @@ def test_cmd_export_next_csv_mid_drip_supplement_edit_exits_1_fingerprint(
     assert second == 1
     assert "ERROR" in captured.err
     assert "fingerprint" in captured.err.lower()
+
+
+# ---------------------------------------------------------------------------
+# Output target: directories created, an earlier run never written over
+# ---------------------------------------------------------------------------
+
+_TARGET_CASES = [
+    (mode, fmt)
+    for mode in ("dimensional", "source", "base")
+    for fmt in ("csv", "duckdb")
+]
+
+
+def _target_case(tmp_path: Path, mode: str) -> tuple[Path, Path, str]:
+    """One mode's (emit directory, config path, output table name)."""
+    emit_dir, config_path = tmp_path / "emit", tmp_path / "config.yaml"
+    if mode == "dimensional":
+        build_spanning_emit(emit_dir)
+        write_minimal_config(config_path)
+        return emit_dir, config_path, "dim_customer"
+    emit_dir.mkdir()
+    if mode == "source":
+        build_source_test_emit(emit_dir)
+        write_source_config(config_path)
+        return emit_dir, config_path, "location"
+    build_base_test_emit(emit_dir)
+    write_base_config(config_path)
+    return emit_dir, config_path, "patient"
+
+
+def _target_files(directory: Path) -> dict[str, bytes]:
+    """Every entry of `directory` with its bytes."""
+    return {path.name: path.read_bytes() for path in directory.iterdir()}
+
+
+@pytest.mark.parametrize(("mode", "fmt"), _TARGET_CASES)
+def test_cmd_export_creates_directories_and_refuses_a_second_run(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], mode: str, fmt: str
+) -> None:
+    """A missing nested directory is created; the same command again exits 1
+    naming the file (csv) or the table (duckdb), every byte unchanged."""
+    emit_dir, config_path, table = _target_case(tmp_path, mode)
+    directory = tmp_path / "not" / "there"
+    out = directory if fmt == "csv" else directory / "wh.duckdb"
+
+    assert cmd_export(emit_dir, config_path, out, fmt) == 0
+    before = _target_files(directory)
+    capsys.readouterr()
+
+    assert cmd_export(emit_dir, config_path, out, fmt) == 1
+    captured = capsys.readouterr()
+    in_the_way = str(out / f"{mode}-readme.md") if fmt == "csv" else table
+    assert in_the_way in captured.err
+    assert str(out) in captured.err
+    assert captured.out == ""
+    assert _target_files(directory) == before
+
+
+_COMPILE_STEPS = [
+    ("dimensional", "dimensional.engine.build_query_specs"),
+    ("source", "source.engine.build_source_plan"),
+    ("base", "base.engine.build_base_query_specs"),
+]
+
+
+def _forbid_compile(monkeypatch: pytest.MonkeyPatch, compile_step: str) -> None:
+    """Fail the test when the mode's compile is reached."""
+
+    def _no_compile(*_args: object, **_kwargs: object) -> None:
+        pytest.fail("the compile ran before the target was checked")
+
+    monkeypatch.setattr(f"fabulexa_forge.exporters.{compile_step}", _no_compile)
+
+
+@pytest.mark.parametrize(("mode", "compile_step"), _COMPILE_STEPS)
+def test_cmd_export_csv_re_run_is_refused_before_the_compile(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: str, compile_step: str
+) -> None:
+    """The README and manifest of the earlier run are enough to refuse."""
+    emit_dir, config_path, _table = _target_case(tmp_path, mode)
+    out = tmp_path / "out"
+    assert cmd_export(emit_dir, config_path, out, "csv") == 0
+
+    _forbid_compile(monkeypatch, compile_step)
+    assert cmd_export(emit_dir, config_path, out, "csv") == 1
+
+
+@pytest.mark.parametrize(("mode", "compile_step"), _COMPILE_STEPS)
+def test_cmd_export_csv_onto_a_file_is_refused_before_the_compile(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    mode: str,
+    compile_step: str,
+) -> None:
+    """A regular file where the CSV directory goes is refused by name, unchanged."""
+    emit_dir, config_path, _table = _target_case(tmp_path, mode)
+    out = tmp_path / "out"
+    out.write_bytes(b"mine")
+
+    _forbid_compile(monkeypatch, compile_step)
+    assert cmd_export(emit_dir, config_path, out, "csv") == 1
+    assert f"{out} exists and is not a directory" in capsys.readouterr().err
+    assert out.read_bytes() == b"mine"
+
+
+@pytest.mark.parametrize(("mode", "fmt"), _TARGET_CASES)
+def test_cmd_export_refuses_a_target_of_the_wrong_sort(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], mode: str, fmt: str
+) -> None:
+    """`out` is a regular file under csv, or a directory under duckdb: exit 1
+    naming it, and it stays as it was."""
+    emit_dir, config_path, _table = _target_case(tmp_path, mode)
+    out = tmp_path / "target"
+    if fmt == "csv":
+        out.write_text("mine", encoding="utf-8")
+    else:
+        out.mkdir()
+
+    assert cmd_export(emit_dir, config_path, out, fmt) == 1
+    assert str(out) in capsys.readouterr().err
+    if fmt == "csv":
+        assert out.read_text(encoding="utf-8") == "mine"
+    else:
+        assert list(out.iterdir()) == []
+
+
+@pytest.mark.parametrize("fmt", ["csv", "duckdb"])
+def test_cmd_export_prints_what_a_failed_undo_left(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    fmt: str,
+) -> None:
+    """An export that fails and cannot be undone exits 1: stderr holds the error,
+    then one line naming what was left and where."""
+    emit_dir, config_path, table = _target_case(tmp_path, "dimensional")
+    out = tmp_path / "out" if fmt == "csv" else tmp_path / "wh.duckdb"
+    table_file = out / f"{table}.csv"
+
+    def _fail_beyond_undo(*_args: object, **_kwargs: object) -> None:
+        """Put something the undo cannot remove in the table's place, and fail."""
+        if fmt == "csv":
+            table_file.unlink()
+            table_file.mkdir()
+        else:
+            with duckdb.connect(str(out)) as conn:
+                conn.execute(f"DROP TABLE {table}")
+                conn.execute(f"CREATE VIEW {table} AS SELECT 1 AS id")
+        raise ExportRuntimeError("simulated failure")
+
+    monkeypatch.setattr(
+        "fabulexa_forge.exporters.dimensional.engine.write_companion_artifacts",
+        _fail_beyond_undo,
+    )
+    assert cmd_export(emit_dir, config_path, out, fmt) == 1
+
+    captured = capsys.readouterr()
+    error, note = captured.err.splitlines()[-2:]
+    assert error == "ERROR: simulated failure"
+    left = str(table_file) if fmt == "csv" else f"tables in {out} ({table})"
+    assert f"may have left {left}: " in note
+    assert captured.out == ""

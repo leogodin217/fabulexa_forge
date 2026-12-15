@@ -69,6 +69,10 @@ from fabulexa_forge.exporters.history_notice import (
     UncastableSite,
     report_uncastable_history_values,
 )
+from fabulexa_forge.exporters.output_target import (
+    fresh_output_target,
+    refuse_existing_outputs,
+)
 from fabulexa_forge.exporters.query_spec import (
     QuerySpec,
     declare_keys_active,
@@ -298,13 +302,16 @@ def export_base(
     any data is written — CSV carries no constraint surface, so the
     DuckDB-only declaration is dropped for this invocation. Writes the
     companion README + manifest after data delivery and returns the report.
+    The target follows the one rule of `exporters.output_target`: checked
+    before the compile and again with every table name, written whole or not
+    at all.
 
     Args:
         emit: The open emit.
         config: The validated export config (mode='base').
         out: Output target — a directory receiving one <table>.csv per output
             table (fmt='csv'), or the .duckdb file path to create
-            (fmt='duckdb').
+            or add to (fmt='duckdb').
         fmt: Output format; the CLI constrains the raw string before this
             point.
         anchor: The resolved effective anchor, or None. Base does NOT require
@@ -318,6 +325,8 @@ def export_base(
         (0-row tables are still emitted, never dropped).
 
     Raises:
+        OutputTargetExists: Under csv a file, under duckdb a table, that this
+            export writes already exists.
         ExportError: The single-branch guard or a base business rule fails.
         ReadmeOverlayUnknownTable: `overlay` names a table the compiled plan
             does not produce.
@@ -327,11 +336,14 @@ def export_base(
             sidecar's `presentation_keys` block is present and incoherent.
         TableNotFoundError: A declared `records__<kind>` table is absent.
     """
+    refuse_existing_outputs(out, (), config.mode, fmt)
     specs = build_base_query_specs(emit, config, anchor, None, notice_sink)
+    table_names = [spec.table_name for spec in specs]
     if overlay is not None:
-        validate_overlay_tables(overlay, [spec.table_name for spec in specs])
+        validate_overlay_tables(overlay, table_names)
     if declare_keys_active(config) and fmt == "csv":
         notice_sink(keys_not_declarable_csv_notice())
-    report = write_query_specs(emit, specs, out, fmt)
-    write_companion_artifacts(emit, config, fmt, anchor, report, overlay, out, None)
+    with fresh_output_target(out, table_names, config.mode, fmt):
+        report = write_query_specs(emit, specs, out, fmt)
+        write_companion_artifacts(emit, config, fmt, anchor, report, overlay, out, None)
     return report

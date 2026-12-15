@@ -44,6 +44,7 @@ def _report(table_name: str = "patients") -> ExportReport:
                 calendar=None,
                 references={},
                 window_bounds={},
+                computed_docs={},
             ),
         )
     )

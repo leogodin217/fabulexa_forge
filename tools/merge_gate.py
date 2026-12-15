@@ -756,7 +756,6 @@ def run_command(row: MatrixRow, work: Path) -> tuple[list[str], Path]:
         return [cli, "validate", str(bundle)], bundle
     assert row.config is not None
     if row.row == "stream":
-        out.mkdir(parents=True, exist_ok=True)
         command = [cli, "stream", str(bundle), str(row.config), "--fmt", "jsonl"]
         command += ["--sink", "file", "--fast", "--out", str(out)]
     elif row.row in EXPORT_ROWS:

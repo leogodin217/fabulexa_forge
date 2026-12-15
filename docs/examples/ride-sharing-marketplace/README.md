@@ -42,14 +42,14 @@ why, with counts from the emit.
 
 ## Running them
 
-From the repo root; output paths are yours. A `.duckdb` target must not exist
-yet, and a stream's output directory must.
+From the repo root; output paths are yours. A run creates the directories it
+needs and never writes over an earlier one: remove the files or tables the
+refusal names, or write to a new path.
 
 ```bash
 uv run fabulexa-forge export docs/examples/ride-sharing-marketplace/bundle docs/examples/ride-sharing-marketplace/dimensional.yaml out/warehouse.duckdb --fmt duckdb
 uv run fabulexa-forge export docs/examples/ride-sharing-marketplace/bundle docs/examples/ride-sharing-marketplace/source.yaml      out/appdb.duckdb     --fmt duckdb
 uv run fabulexa-forge export docs/examples/ride-sharing-marketplace/bundle docs/examples/ride-sharing-marketplace/base.yaml        out/answers.duckdb   --fmt duckdb
-mkdir -p out/feed
 uv run fabulexa-forge stream docs/examples/ride-sharing-marketplace/bundle docs/examples/ride-sharing-marketplace/stream.yaml --fmt jsonl --sink file --out out/feed --fast
 make mixer-demo EXAMPLE=ride-sharing-marketplace    # the live board; see dev/demo/README.md
 uv run fabulexa-forge corrupt docs/examples/ride-sharing-marketplace/bundle --config docs/examples/ride-sharing-marketplace/corrupt.yaml --out out/corrupt

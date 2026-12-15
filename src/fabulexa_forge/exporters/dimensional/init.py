@@ -22,6 +22,7 @@ from fabulexa_forge.exporters.dimensional.fk import (
 )
 from fabulexa_forge.exporters.init_annotations import (
     column_doc_text,
+    comment_out,
     origin_comment,
     scenario_comment_lines,
     table_description,
@@ -70,6 +71,14 @@ _COLUMN_INDENT = "        "
 _LIFECYCLE_ENGINE_WRITTEN: frozenset[str] = frozenset(
     {"lifecycle_state", "lifecycle_run", "lifecycle_entered"}
 )
+
+#: The contract's `engine_written` values of a type's supply columns
+#: (`prop__capacity__*`, `prop__booking__*`); a dimension stub writes the tracked
+#: ones as commented candidates (`_is_supply_timeline`).
+_SUPPLY_ENGINE_WRITTEN: frozenset[str] = frozenset({"capacity", "booking_supply"})
+
+#: The contract's `engine_written` value of a collection of role bindings.
+_ROLES_ENGINE_WRITTEN = "roles"
 
 
 def _versions_per_record(sidecar: Sidecar, kind: str, prop: str) -> str:
@@ -146,9 +155,11 @@ def _presentation_id_advisory_comment(
 def _is_type2(sidecar: Sidecar, kind: str, proposed: Sequence[ColumnSpec]) -> bool:
     """Whether a kind's records stub is proposed `scd: type2`.
 
-    A dimension-role kind one of whose proposed columns is `history_tracked`;
-    never a fact-role kind. A dimension tracked only through lifecycle or
-    reference columns is type-1.
+    A dimension-role kind one of whose proposed columns has `temporal_class:
+    tracked`; never a fact-role kind. A dimension tracked only through
+    lifecycle, supply or reference columns is type-1, and so is one whose
+    history-tracked columns are all `constant`: each holds one genesis row and
+    versions nothing.
 
     Args:
         sidecar: The open emit's sidecar.
@@ -160,12 +171,31 @@ def _is_type2(sidecar: Sidecar, kind: str, proposed: Sequence[ColumnSpec]) -> bo
     """
     if sidecar.role_of(kind) != "dimension":
         return False
-    return any(col.history_tracked is True for col in proposed)
+    return any(_is_tracked(col) for col in proposed)
+
+
+def _is_tracked(column: ColumnSpec) -> bool:
+    """Whether a column's value can change over the run (`temporal_class: tracked`)."""
+    return column.temporal_class == "tracked"
 
 
 def _is_reference_column(column: ColumnSpec) -> bool:
     """Whether a records column is a fixed or any-kind reference column."""
     return column.references is not None or column.references_kinds is not None
+
+
+def _is_supply_timeline(column: ColumnSpec) -> bool:
+    """Whether a records column is the engine's own supply timeline.
+
+    A tracked capacity or booking value (`_SUPPLY_ENGINE_WRITTEN`): the engine's
+    bookkeeping of what is free, not an attribute of the entity. The
+    `capacity__queue` reference is an edge, so it is not one.
+    """
+    return (
+        column.engine_written in _SUPPLY_ENGINE_WRITTEN
+        and _is_tracked(column)
+        and not _is_reference_column(column)
+    )
 
 
 def _proposed_columns(
@@ -177,7 +207,8 @@ def _proposed_columns(
     `slice-only-column-omitted` notice each, naming kind and column), reference
     columns (offered as candidates instead) and, on a dimension-role kind, every
     column whose `engine_written` is in `_LIFECYCLE_ENGINE_WRITTEN` (the journey
-    fact carries the lifecycles). The slice-only check comes first, so a
+    fact carries the lifecycles) and every supply timeline (`_supply_candidates`
+    offers it). The slice-only check comes first, so a
     `slice_only` lifecycle column still gives its notice. Called once per stub:
     its notices are emitted once.
 
@@ -207,7 +238,9 @@ def _proposed_columns(
             continue
         if _is_reference_column(col):
             continue
-        if is_dimension and col.engine_written in _LIFECYCLE_ENGINE_WRITTEN:
+        if is_dimension and (
+            col.engine_written in _LIFECYCLE_ENGINE_WRITTEN or _is_supply_timeline(col)
+        ):
             continue
         proposed.append(col)
     return proposed
@@ -237,6 +270,36 @@ def _column_line(entry: str) -> str:
 def _candidate_line(entry: str, note: str) -> str:
     """One commented candidate column entry, uncommentable into the stub."""
     return f"{_COLUMN_INDENT}# - {entry}  # candidate: {note}"
+
+
+def _supply_candidates(sidecar: Sidecar, kind: str) -> list[str]:
+    """Commented candidates for a dimension-role kind's supply timelines.
+
+    One per `_is_supply_timeline` column, in sidecar column order, carrying its
+    versions-per-record evidence. Uncommented, each is a column its stub takes,
+    type-1 or type-2.
+
+    Args:
+        sidecar: The open emit's sidecar.
+        kind: The dimension-role kind.
+
+    Returns:
+        Commented column-entry lines.
+    """
+    lines: list[str] = []
+    for col in sidecar.columns(f"{RECORDS_TABLE_PREFIX}{kind}"):
+        if not _is_supply_timeline(col):
+            continue
+        short = col.name.removeprefix(PROP_PREFIX)
+        lines.append(
+            _candidate_line(
+                f"{{name: {short}, from: {col.name}}}",
+                "the engine's supply timeline,"
+                f" {_versions_per_record(sidecar, kind, short)}; keep its changes"
+                " as a fact at grain history_interval",
+            )
+        )
+    return lines
 
 
 def _reference_candidates(sidecar: Sidecar, hops: Sequence[ReferenceHop]) -> list[str]:
@@ -368,7 +431,9 @@ def _membership_candidates(
     """Commented `fk via: membership` candidates for a kind's collections.
 
     One candidate per dimension-role kind in a reference field's
-    `member__<f>__kind` `references_kinds`; `elem__` columns get none.
+    `member__<f>__kind` `references_kinds`; `elem__` columns get none. A role
+    collection's note adds the `where` its edge needs: the sidecar declares no
+    role names, and without one the edge repeats a record bound to several.
 
     Args:
         sidecar: The open emit's sidecar.
@@ -383,6 +448,12 @@ def _membership_candidates(
         membership = find_membership_table(
             sidecar, kind, collection, f"{kind}.{collection}"
         )
+        role_note = (
+            "; add where: {elem__role_name: <role>} to the fk, or a record bound"
+            " to several repeats its row"
+            if membership.engine_written == _ROLES_ENGINE_WRITTEN
+            else ""
+        )
         for field in reference_fields(membership):
             member_kinds = sidecar.column(
                 membership.name, f"member__{field}__kind"
@@ -395,7 +466,8 @@ def _membership_candidates(
                         f"{{name: {field}_{target}_id, fk: {{to:"
                         f" {_target_stub_name(sidecar, target)}, via: membership,"
                         f" property: {collection}, member_field: {field}}}}}",
-                        f"member of '{collection}' of dimension-role '{target}'",
+                        f"member of '{collection}' of dimension-role '{target}'"
+                        f"{role_note}",
                     )
                 )
     return lines
@@ -412,7 +484,8 @@ def _records_stub(
 ) -> list[str]:
     """The records-grain stub of one type or engine kind, uncommented.
 
-    `scd` is decided by `_is_type2` over the proposed columns. On a fact-role
+    `scd` is decided by `_is_type2` over the proposed columns. A dimension's
+    supply candidates (`_supply_candidates`) follow them. On a fact-role
     type, the active edge lines (`_active_fact_edges`) follow the proposed
     columns and `_reference_candidates` receives only the remaining hops.
 
@@ -434,9 +507,9 @@ def _records_stub(
     if sidecar.role_of(kind) == "dimension":
         lines.append("      role: dim  # proposal: dimension kind")
         lines.append(
-            "      scd: type2  # proposal: a proposed column is history_tracked"
+            "      scd: type2  # proposal: a proposed column is tracked"
             if type2
-            else "      scd: type1  # proposal: no proposed column is history_tracked"
+            else "      scd: type1  # proposal: no proposed column is tracked"
         )
         id_surface = _DIM_ID_SURFACE
     else:
@@ -459,13 +532,15 @@ def _records_stub(
         short = col.name.removeprefix(PROP_PREFIX)
         tracked_fragment = (
             f"tracked -> per-version; {_versions_per_record(sidecar, kind, short)}"
-            if type2 and col.history_tracked is True
+            if type2 and _is_tracked(col)
             else None
         )
         suffix = _column_entry_suffix(
             [tracked_fragment, column_doc_text(sidecar, table_name, col.name)]
         )
         lines.append(_column_line(f"{{name: {short}, from: {col.name}}}{suffix}"))
+    if sidecar.role_of(kind) == "dimension":
+        lines += _supply_candidates(sidecar, kind)
     if type2:
         lines.append(
             _column_line("{name: valid_from, derived: {scd_window: valid_from}}")
@@ -529,21 +604,6 @@ def _journey_fact_name(type_name: str) -> str:
     return f"fact_{type_name}_journey"
 
 
-def _comment_out(lines: Sequence[str]) -> list[str]:
-    """Comment out every line of a stub, keeping it uncommentable in place.
-
-    Each line, indented at least `_TABLE_INDENT`, becomes
-    `<_TABLE_INDENT># <rest>`; removing the `# ` restores it.
-
-    Args:
-        lines: A stub's lines, from `- name:` on.
-
-    Returns:
-        The commented lines.
-    """
-    return [f"{_TABLE_INDENT}# {line.removeprefix(_TABLE_INDENT)}" for line in lines]
-
-
 def _place_stub(
     name: str, header: str, body: list[str], proposed_names: set[str]
 ) -> list[str]:
@@ -563,7 +623,7 @@ def _place_stub(
             header,
             f"{_TABLE_INDENT}# NOTE: proposed name '{name}' collides with an earlier"
             " stub's; this stub is commented out — rename it to keep it",
-            *_comment_out(body),
+            *comment_out(body, _TABLE_INDENT),
         ]
     proposed_names.add(name)
     return [header, *body]
@@ -595,7 +655,7 @@ def _type_section(
     if sidecar.role_of(kind) == "fact":
         label = "fact"
     elif _is_type2(sidecar, kind, proposed):
-        label = "type-2 dim (a proposed column is history_tracked)"
+        label = "type-2 dim (a proposed column is tracked)"
     else:
         label = "type-1 dim"
     description = table_description(sidecar, f"{RECORDS_TABLE_PREFIX}{kind}")
@@ -656,7 +716,7 @@ def _engine_kind_section(
     )
     return [
         f"{_TABLE_INDENT}# --- engine kind {kind}: uncomment and name it to keep it",
-        *_comment_out(body),
+        *comment_out(body, _TABLE_INDENT),
         "",
     ]
 
@@ -679,18 +739,21 @@ def generate_init_config(emit: Emit, notice_sink: NoticeSink) -> str:
     proposed name equal to an earlier stub's makes the later stub written
     commented out with a note naming the collision.
 
-    Records stubs: a dimension one of whose proposed columns is
-    history-tracked is `scd: type2`, `key: [id, valid_from]`, with
+    Records stubs: a dimension one of whose proposed columns has
+    `temporal_class: tracked` is `scd: type2`, `key: [id, valid_from]`, with
     `valid_from` / `valid_to`; one with none is `scd: type1`, `key: [id]` (a
-    dimension tracked only through lifecycle or reference columns is type-1);
+    dimension tracked only through lifecycle, supply or reference columns is
+    type-1, and so is one whose history-tracked columns are all `constant`);
     both take `id` from `record_index`. A fact is `key: [id]`, `id` from
     `record_id`. Proposed columns, in sidecar order: the payload and
     presentation columns, less `slice_only` columns (one
     `slice-only-column-omitted` notice each), reference columns and, on a
     dimension stub, its type's lifecycle columns (`engine_written`
     `lifecycle_state` / `lifecycle_run` / `lifecycle_entered`: the journey
-    fact carries them); each as `{name: <p>, from: prop__<p>}` (a presentation
-    column keeps its name).
+    fact carries them) and its tracked supply columns (`engine_written`
+    `capacity` / `booking_supply`: commented candidates with their
+    versions-per-record evidence, on type-1 and type-2 stubs alike); each
+    as `{name: <p>, from: prop__<p>}` (a presentation column keeps its name).
     Identity columns are never proposed except `id` and, on a type with more
     than one origin entry, `{name: origin, from: origin}` whose comment lists
     each origin id with its form and name. A type-2 stub's tracked column
@@ -712,14 +775,14 @@ def generate_init_config(emit: Emit, notice_sink: NoticeSink) -> str:
     correlation: prop__<p>}` (fact-role `T`), so the unedited proposal's facts
     join its dimensions.
 
-    Candidates (comments, never active), on every records stub that is not
+    Edge candidates (comments, never active), on every records stub that is not
     type-2, from `build_reference_graph` hops of the kind not proposed active
     and the kind's collections: `fk` candidates to dimension-role targets,
     `correlation` candidates to fact-role targets (any-kind, tracked and
     engine-kind edges of a fact type stay here), and `fk via: membership`
-    candidates per
-    dimension-role kind of a reference field (`find_membership_table`,
-    `reference_fields`). A target's stub name is `dim_<T>` for a type and
+    candidates per dimension-role kind of a reference field
+    (`find_membership_table`, `reference_fields`), a role collection's naming
+    the `where` its edge needs. A target's stub name is `dim_<T>` for a type and
     `<name of the K table>` for an engine kind `K`. No candidate carries
     `target_key`.
 

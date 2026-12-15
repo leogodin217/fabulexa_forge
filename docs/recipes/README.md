@@ -143,7 +143,6 @@ duckdb /tmp/source_dump.duckdb -c "SELECT * FROM patient ORDER BY created_at, id
 **Streaming** — `fabulexa-forge stream <emit_dir> <config_path> --fmt jsonl --sink <stdout|file>`:
 
 ```bash
-mkdir -p /tmp/stream-out
 fabulexa-forge stream \
   /tmp/recipe-emit \
   examples/recipes/streaming/state-changes/config.yaml \
