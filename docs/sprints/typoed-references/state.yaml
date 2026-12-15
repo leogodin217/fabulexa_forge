@@ -1,0 +1,76 @@
+sprint: typoed-references
+parent_branch: typoed-references-work
+baseline_sha: 18c62e16dbfdf7491441996ee1334c079d1ce317
+started: 2026-12-15
+current_phase: 1
+tier: standard
+# Before Phase 1: spec § Step 0 (merge main; S7 sprint A makes `title` required in every export config).
+estimate_minutes: 405   # merge 10, phases 50+80+90+70+55 (20 placement, 35 cleanup), sprint end 50; about 240 expected at sprint B's pace
+capabilities:
+  - corrupters: [mistype_reference, slipped orphan keys, orphan keys on reference history values, phantoms and dangles avoid every orphan, placement value checked at load]
+  - zones: [a zoned value in the anchor's zone in streams, tier-1 playback, the source event log and history facts]
+  - derivations: [an any-kind history value without a colon is an id]
+  - examples: [security-logs corrupt.yaml gains mistype_reference, recipe mistyped-reference]
+  - qa: [every-operation tool at thirteen operations with two where forms, real-emit kit patch]
+gates:
+  # Every phase, plus pre-commit (implementer and reviewer). Agents never run it. After a fix: `uv run pytest --lf -q`,
+  # then this once. Read pytest's own summary line before any commit. A third fix cycle in a phase stops and reports.
+  # Sprint end (one review, two real runs under gate --exclusive): spec § Sprint end.
+  tests:
+    - "PYTEST_ADDOPTS=--maxfail=3 ~/.claude/handoffs/control2/gate make check"
+phases:
+  1:
+    status: pending
+    name: "one zone for a zoned value"
+    demo: "docs/sprints/typoed-references/demos/phase_1_zones.py"
+  2:
+    status: pending
+    name: "mistype_reference and its key"
+    demo: "docs/sprints/typoed-references/demos/phase_2_mistype.py"
+    steps:
+      - kind: source
+        summary: "MistypeReference, orphan_slips.py, the operation and its registration, orphan routes and the index rule in state.py, dangle and phantom avoidance, validation and the hint, the manifest's docstrings and regenerated schema; the cases the registry-total tests need; the demo"
+      - kind: author
+        summary: "Claims 27-32, 36, 37, the property test over chained runs, the parse and load refusals and the new golden cases, per spec Phase 2 Tests"
+        files:
+          - "tests/corrupters/test_orphan_slips.py"
+          - "tests/corrupters/operations/test_mistype_reference.py"
+          - "tests/corrupters/test_chained_orphans.py"
+          - "tests/corrupters/operations/test_insert_rows.py"
+          - "tests/corrupters/_golden_cases.py"
+          - "tests/corrupters/test_scale.py"
+          - "tests/corrupters/test_typed_columns.py"
+          - "tests/corrupters/test_validate_config.py"
+          - "tests/config/test_corrupt_config.py"
+  3:
+    status: pending
+    name: "every orphan shows its key"
+    demo: "docs/sprints/typoed-references/demos/phase_3_every_mode.py"
+    # Planned handoff after this phase's commit.
+    steps:
+      - kind: source
+        summary: "split_any_kind_history_value with the sole kind and its six callers, _history_references.py, mutate_cells and _attach_orphan_keys, the three derivations tests and the two SQL goldens; the demo"
+      - kind: author
+        summary: "Claim 35: one case per row of the doc's two history-value tables, and their rendering at every horizon"
+        files:
+          - "tests/corrupters/test_history_orphans.py"
+      - kind: author
+        summary: "Claims 33, 34, 37: every mode, key style and reference shape; the drips; tier-1 playback and the closing event"
+        files:
+          - "tests/exporters/test_mistyped_references.py"
+          - "tests/incremental/test_mistyped_drip.py"
+          - "tests/playback/test_mistyped_playback.py"
+  4:
+    status: pending
+    name: "published configs, the tool and the kit"
+    demo: "docs/sprints/typoed-references/demos/phase_4_recipe.py"
+    steps:
+      - kind: source
+        summary: "security-logs corrupt.yaml and its header, the recipe and its index row, tools/every_operation.py at thirteen operations with two where forms, its tests; the demo"
+      - kind: author
+        summary: "the real-emit kit: a scratch copy on top of S7's kits.patch, its checks, self-test inputs and mutants, delivered as ~/.claude/handoffs/s4c/kit.patch (nothing in the repo)"
+        files: []
+  5:
+    status: pending
+    name: "the placement value, and cleanup"
+    demo: "docs/sprints/typoed-references/demos/phase_5_placement.py"
