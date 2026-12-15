@@ -1,0 +1,77 @@
+# Recipe: source-state-split
+# ============================================================
+# Demonstrates one type kept in two operational tables by where each record
+# is in a lifecycle, the way an application keeps its current cases apart
+# from its past ones, with one audit log over both.
+#
+# The split is a list of states and its `not_in`:
+#   state: {ed_visit: [waiting, in_treatment]}            current
+#   state: {ed_visit: {not_in: [waiting, in_treatment]}}  everyone else
+# `not_in` is the exact complement, records that never started the
+# lifecycle included, so every patient is in exactly one of the two tables.
+#
+# In the log, a patient who moves is a row deleted from one table and
+# inserted in the other: a `destroy` under one item_type and a `create`
+# under the other, at the same instant. That holds whatever `only` lists;
+# `only` narrows which changes are an `update`, and what `changes` shows.
+#
+# Each events source repeats the `state` of the table it audits. Two
+# sources over one kind must be provably disjoint, here on ed_visit: drop
+# `state` from either one and the export stops with an error before it
+# writes any output.
+#
+# Fixture world (pathway emit):
+#   records__patient — ed_visit:
+#     p001 Alice  waiting, in_treatment, then admitted
+#     p002 Bob    waiting, in_treatment, sent_home, then back: waiting, run 2
+#     p003 Cara   waiting, in_treatment, then admitted
+#
+# Output:
+#   ed_patients      — 1 row  (p002 waiting, run 2)
+#   past_ed_patients — 2 rows (p001 and p003, both admitted, run 1)
+#   versions         — 14 rows, by id:
+#      1 create  ed_patient       p001
+#      2 create  ed_patient       p003
+#      3 update  ed_patient       p001   in_treatment
+#      4 create  ed_patient       p002
+#      5 destroy ed_patient       p001   admitted: leaves one table ...
+#      6 update  ed_patient       p003   in_treatment
+#      7 create  past_ed_patient  p001   ... and enters the other
+#      8 update  ed_patient       p002   in_treatment
+#      9 destroy ed_patient       p003   admitted
+#     10 create  past_ed_patient  p003
+#     11 destroy ed_patient       p002   sent home
+#     12 create  past_ed_patient  p002
+#     13 create  ed_patient       p002   back on day 3
+#     14 destroy past_ed_patient  p002
+
+mode: source
+
+source:
+  tables:
+    - name: ed_patients
+      kind: patient
+      columns: [prop__name, prop__state__ed_visit, prop__run__ed_visit]
+      state:
+        ed_visit: [waiting, in_treatment]
+
+    - name: past_ed_patients
+      kind: patient
+      columns: [prop__name, prop__state__ed_visit, prop__run__ed_visit]
+      state:
+        ed_visit: {not_in: [waiting, in_treatment]}   # the same list, negated
+
+  events:
+    name: versions
+    sources:
+      - kind: patient
+        item_type: ed_patient
+        only: [name, state__ed_visit]
+        state:
+          ed_visit: [waiting, in_treatment]
+
+      - kind: patient
+        item_type: past_ed_patient
+        only: [name, state__ed_visit]
+        state:
+          ed_visit: {not_in: [waiting, in_treatment]}

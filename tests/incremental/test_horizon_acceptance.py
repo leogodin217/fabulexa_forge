@@ -1,7 +1,7 @@
 """Acceptance: every recipe drips, honestly, to its one-shot export.
 
 Two properties, checked over the dimensional, source, and base recipe corpora
-against the recipe emit with a day cadence:
+against each recipe's world with a day cadence:
 
 1. Reconciliation — drip to drained into a DuckDB warehouse; the author-named
    tables equal the one-shot export of the same emit (`compare_datasets`).
@@ -27,8 +27,14 @@ import duckdb
 import pytest
 from _support.notices import discard_notice_sink
 from _support.slice_emit import slice_emit
-from recipes._harness import RecipeFolder, discover_recipes
-from recipes._recipe_fixture import DAY, build_recipe_emit
+from recipes._harness import (
+    WORLD_BUILDERS,
+    RecipeFolder,
+    RecipeWorld,
+    discover_recipes,
+    load_expectation,
+)
+from recipes._recipe_fixture import DAY
 
 from fabulexa_forge.anchor import resolve_effective_anchor
 from fabulexa_forge.compare.engine import compare_datasets
@@ -65,7 +71,7 @@ _EXPORTERS = {
     "base": export_base,
 }
 
-#: The recipe emit's data spans days 1..3; a slice at the end of day 4 bounds
+#: Every recipe world's data spans days 1..3; a slice at the end of day 4 bounds
 #: every instant, so a drip over it drains after four day-windows.
 _TAPE_END = 4 * DAY - 1
 _WINDOWS = 4
@@ -137,13 +143,27 @@ def _author_tables(db: Path) -> list[str]:
 
 
 @pytest.fixture(scope="module")
-def bounded_emit_dir(tmp_path_factory: pytest.TempPathFactory) -> Path:
-    """The recipe emit with `slice_at` bounding its data (the drip's drain point)."""
-    recipe_emit = tmp_path_factory.mktemp("recipe_emit")
-    build_recipe_emit(recipe_emit)
-    return slice_emit(
-        recipe_emit, tmp_path_factory.mktemp("bounded") / "emit", _TAPE_END
-    )
+def bounded_emit_dirs(
+    tmp_path_factory: pytest.TempPathFactory,
+) -> dict[RecipeWorld, Path]:
+    """Each recipe world's emit with `slice_at` bounding its data (the drip's
+    drain point)."""
+    bounded: dict[RecipeWorld, Path] = {}
+    for world, build in WORLD_BUILDERS.items():
+        emit_dir = tmp_path_factory.mktemp(f"{world}_emit")
+        build(emit_dir)
+        bounded[world] = slice_emit(
+            emit_dir, tmp_path_factory.mktemp("bounded") / "emit", _TAPE_END
+        )
+    return bounded
+
+
+@pytest.fixture
+def bounded_emit_dir(
+    recipe: RecipeFolder, bounded_emit_dirs: dict[RecipeWorld, Path]
+) -> Path:
+    """The bounded emit of the world the test's recipe runs on."""
+    return bounded_emit_dirs[load_expectation(recipe.expect_path).world]
 
 
 @pytest.mark.parametrize("recipe", _RECIPES, ids=lambda r: r.name)

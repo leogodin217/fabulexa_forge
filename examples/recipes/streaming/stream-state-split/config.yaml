@@ -1,0 +1,60 @@
+# Recipe: streaming / stream-state-split
+# ============================================================
+# Give each department its own topic: a patient is on a topic while they are
+# in that department's states, via `state:`.
+#
+# What a consumer sees:
+#   - Entering the states is a `c`, leaving them a `d`, whatever `only`
+#     says. Between two states the topic admits, a change is a `u`, if
+#     `only` lists the property.
+#   - A `d` here means the patient moved on, not that the record was
+#     deleted. When Alice is admitted she leaves ed_patients and appears on
+#     ward_patients at the same instant.
+#   - One key can have several `c` and `d`. Bob is on ed_patients twice, so
+#     a consumer must accept a `c` for a key it has already deleted.
+#   - Apply a topic to the end (write on `c` and `u`, remove on `d`) and you
+#     hold the patients in that department now: Bob waiting, Alice on w002.
+#
+# Contrast with stream-where, where a record is on a topic for its whole
+# life or not at all.
+#
+# Fixture world (pathway emit):
+#   ed_visit       — p001 Alice and p003 Cara are treated, then admitted;
+#                    p002 Bob is sent home and comes back on day 3
+#   inpatient_stay — p001 goes to ward w001, then w002; p003 goes to w001,
+#                    then home
+#
+# Output (two topics under one global seq):
+#   ed_patients.jsonl — 10 events
+#     seq  1  c p001  waiting
+#     seq  2  c p003  waiting
+#     seq  3  u p001  in_treatment
+#     seq  4  c p002  waiting
+#     seq  5  d p001                 admitted
+#     seq  6  u p003  in_treatment
+#     seq  8  u p002  in_treatment
+#     seq  9  d p003                 admitted
+#     seq 11  d p002                 sent home
+#     seq 14  c p002  waiting        back for a second visit
+#   ward_patients.jsonl — 4 events
+#     seq  7  c p001  w001
+#     seq 10  c p003  w001
+#     seq 12  u p001  w002           moved ward
+#     seq 13  d p003                 went home
+
+content: state-changes
+
+streams:
+  - name: ed_patients
+    kind: patient
+    properties: [name, state__ed_visit]
+    only: [state__ed_visit]
+    state:
+      ed_visit: [waiting, in_treatment]
+
+  - name: ward_patients
+    kind: patient
+    properties: [name, ward]
+    only: [ward]
+    state:
+      inpatient_stay: on_ward

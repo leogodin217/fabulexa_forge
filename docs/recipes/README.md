@@ -29,8 +29,9 @@ sub-directory rather than living flat alongside the dimensional recipes:
   recipe declares the *defects* it must produce, not an output shape — see
   authoring guidance in [`.claude/skills/corrupt-config/SKILL.md`](../../.claude/skills/corrupt-config/SKILL.md).
 
-All four families share the same `config.yaml` + `expect.yaml` folder shape, and all
-run against one fixture emit, the bed world (§ The recipe world).
+All four families share the same `config.yaml` + `expect.yaml` folder shape. A recipe
+runs against one of two small fixture emits: the bed world (§ The recipe world), or the
+pathway world (§ The pathway world) when its `expect.yaml` says `world: pathway`.
 
 ---
 
@@ -89,14 +90,26 @@ container, so all four corpora nest under one tree.
 ## Running a recipe
 
 First build the recipe fixture emit (one-time, into a directory that does not exist
-yet; `PYTHONPATH=tests` resolves the fixture's test-support imports); the dimensional,
-source, base and streaming families all run against it:
+yet; `PYTHONPATH=tests` resolves the fixture's test-support imports). Every recipe runs
+against it unless its `expect.yaml` says `world: pathway`:
 
 ```bash
 PYTHONPATH=tests uv run python - <<'EOF'
 from pathlib import Path
 from tests.recipes._recipe_fixture import build_recipe_emit
 build_recipe_emit(Path("/tmp/recipe-emit"))
+EOF
+```
+
+The recipes marked `world: pathway` need the second emit (§ The pathway world). Build it
+the same way, and pass `/tmp/pathway-emit` wherever a command below says
+`/tmp/recipe-emit`:
+
+```bash
+PYTHONPATH=tests uv run python - <<'EOF'
+from pathlib import Path
+from tests.recipes._pathway_fixture import build_pathway_emit
+build_pathway_emit(Path("/tmp/pathway-emit"))
 EOF
 ```
 
@@ -167,8 +180,9 @@ checks should union to the same impact codes the manifest declares (minus the
 
 ## The recipe world (fixture contents)
 
-Dimensional, source, base and streaming recipes run against the same small
-deterministic emit ([`tests/recipes/_recipe_fixture.py`](../../tests/recipes/_recipe_fixture.py)).
+Recipes run against this small deterministic emit
+([`tests/recipes/_recipe_fixture.py`](../../tests/recipes/_recipe_fixture.py)), the bed
+world, unless their `expect.yaml` names the other one (§ The pathway world).
 Its world is a ward's beds: a bed is unit-capacity supply, and a patient waits for a
 bed in the queue that serves the beds, then holds one. A unit-capacity type carries
 two engine-written collections — its **holders** (`capacity__holders`, service
@@ -235,6 +249,39 @@ shows in a source export of the corrupted bundle).
 
 ---
 
+## The pathway world
+
+The recipes that need a lifecycle or a reference that changes over time run against a
+second small emit ([`tests/recipes/_pathway_fixture.py`](../../tests/recipes/_pathway_fixture.py)),
+chosen by `world: pathway` in `expect.yaml`. Its world is patients moving through an
+emergency department and onto wards. A patient runs two lifecycles:
+
+- `ed_visit`: `waiting`, `in_treatment`, then `admitted` or `sent_home` (both terminal)
+- `inpatient_stay`: `on_ward`, then `went_home` (terminal)
+
+```
+               p001 Alice                   p002 Bob               p003 Cara
+day 1, 00:00   arrives, waiting                                    arrives, waiting
+day 1, 06:00   in_treatment
+day 1, 12:00   admitted; on_ward, w001      arrives, waiting       in_treatment
+day 1, 18:00                                in_treatment           admitted; on_ward, w001
+day 2, 00:00                                sent_home
+day 2, 12:00   moves to ward w002
+day 2, 18:00                                                       went_home, on no ward
+day 3, 00:00   (still on w002)              back: waiting, run 2
+```
+
+| Table | Rows | Notes |
+|---|---|---|
+| `records__ward` | 2 | `w001` Cardiology, `w002` Surgery, both created at 0; `prop__name` constant |
+| `records__patient` | 3 | `p001` Alice, `p002` Bob, `p003` Cara, none ever deactivated; `prop__name` constant; `prop__ward` → ward, history-tracked, NULL while on no ward; per lifecycle, `prop__state__<lifecycle>` and `prop__run__<lifecycle>` (both history-tracked), and `prop__entered__<lifecycle>`, which is `slice_only` |
+| `history` | 32 | the changes in the timeline, plus each patient's creation rows. A lifecycle not yet started is state NULL, run 0: Bob's `inpatient_stay` stays that way to the end |
+
+The calendar is the bed world's: the same `runtime` anchor, the trunk sliced at 3×DAY,
+and day 1 is 2024-01-02. There are no pins, no unit capacity and no engine kind.
+
+---
+
 ## The expect.yaml schema
 
 **Dimensional and source** (`tests/recipes/test_recipes.py` and
@@ -242,6 +289,7 @@ shows in a source export of the corrupted bundle).
 `export_source` also writes a DuckDB file of named tables):
 
 ```yaml
+world: pathway                     # optional; bed (default) or pathway: the emit to run on
 tables:
   <output_table_name>:
     columns: [col_a, col_b, ...]   # exact set (order-insensitive); always required
@@ -259,6 +307,7 @@ under test, since omission is the grammar's exclusion mechanism.
 **Streaming** (`tests/recipes/test_stream_recipes.py`):
 
 ```yaml
+world: pathway                       # optional; bed (default) or pathway: the emit to run on
 format: jsonl                        # optional; jsonl (default) or debezium
 streams:
   <topic>:                         # one entry per emitted <topic>.jsonl stream
@@ -285,6 +334,9 @@ envelope — `before.<col>` (the key-only delete before-image), `source.<col>` (
 `source.table`, `source.lsn`), and `ts_ms`. The jsonl-only `record_id` (key) predicate does
 not apply; use `after.record_id` instead. The Kafka sink needs a live broker and so is
 covered by integration tests, not the recipe corpus.
+
+`world` is for the tests, not the export: it names the emit the gates run the recipe on.
+A corrupter recipe takes no `world`; all of them run on the bed world.
 
 **Corrupters** (`tests/recipes/test_corrupt_recipes.py`), asserted against `defects.json`:
 
@@ -328,13 +380,16 @@ a check, no operation whose defect the reader's skip-guards silently swallow).
 | [`dim-scd2-date-window`](../../examples/recipes/dim-scd2-date-window/config.yaml) | `scd_window`'s object form electing a date-grained validity window (`{bound, as: date}`) instead of the default TIMESTAMP bounds; the open version's `valid_to: null` still holds under the election |
 | [`dim-type1-from-records`](../../examples/recipes/dim-type1-from-records/config.yaml) | Type-1 (current-snapshot) dimension from a records source with no history tracking; one row per record, no version history |
 | [`dim-type1-where-split`](../../examples/recipes/dim-type1-where-split/config.yaml) | Split one type into Type-1 dimensions, one per value of a discriminator property, via a records-grain `where` (`prop__staff_type: nurse` / `physician`); a population the scenario declares as its own type already has its own table and needs no `where` |
+| [`dim-type1-state-split`](../../examples/recipes/dim-type1-state-split/config.yaml) | Split one type into Type-1 dimensions by where each record is in a lifecycle, via the records grain's `state` (`inpatient_stay: on_ward`); `[null]` selects the records that never started the lifecycle. A table holds a record *while* it is in the states listed, so a patient who has gone home is in neither table; a lifecycle moves, so the export refuses its state column as a `where` key, before it writes any output |
 
 **Facts**
 
 | Recipe | What it teaches |
 |---|---|
+| [`fact-from-records`](../../examples/recipes/fact-from-records/config.yaml) | Fact table from a `records` grain — one row per record, carrying its own instants: creation, deactivation and last change, each rendered as a TIMESTAMP via `derived: timestamp`; a record never deactivated (an admission still open) keeps a `NULL` `discharged_at` |
 | [`fact-from-history`](../../examples/recipes/fact-from-history/config.yaml) | Fact table from a `history_point` grain — one row per status-change event in the `history` table |
 | [`fact-from-history-interval`](../../examples/recipes/fact-from-history-interval/config.yaml) | Fact table from a `history_interval` grain — one row per state-occupancy interval; the virtual `lead_sim_time` interval end is `NULL` on a series' last (open) interval |
+| [`fact-from-journey`](../../examples/recipes/fact-from-journey/config.yaml) | Fact table from a `journey` grain: one row per stretch a record spent in one state, with every listed lifecycle in one table. Starting a lifecycle again is a new `run` (a second visit is episode 2), a lifecycle never started has no row, and a terminal state stays open until the next run; the key uses the raw `sim_time` |
 | [`fact-from-membership`](../../examples/recipes/fact-from-membership/config.yaml) | Fact table from a `membership` grain — one row per interval of the beds' engine-written holders (`bed.capacity__holders`: `fact_bed_stay`), keyed on the contract's membership row key `(owner, join_index)`; projects the owner, the member, the interval's two instants and an `elem__` field |
 
 **Foreign keys & lookups**
@@ -342,7 +397,8 @@ a check, no operation whose defect the reader's skip-guards silently swallow).
 | Recipe | What it teaches |
 |---|---|
 | [`dim-with-fk-reference`](../../examples/recipes/dim-with-fk-reference/config.yaml) | FK reference resolution: denormalize a related record's identity onto a dimension row via the labeled `references` edge (`via: reference`) |
-| [`fact-fk-via-membership`](../../examples/recipes/fact-fk-via-membership/config.yaml) | FK resolved through a membership edge (`via: membership`) — denormalize the linked member onto the owner row (`dim_bed.stay_patient_fk`); the edge resolves every binding the owner ever had, so a bed held several times fans out unless a `where` narrows the bindings — it answers who stayed, not who holds a bed now |
+| [`fact-fk-via-membership`](../../examples/recipes/fact-fk-via-membership/config.yaml) | FK resolved through a membership edge (`via: membership`) — denormalize the linked member onto the owner row (`dim_bed.stay_patient_fk`); one row per owner and *distinct* member over every binding the owner ever had, so a patient who returns to a bed does not repeat its row, while two patients who held it give two rows unless a `where` narrows the bindings — it answers who stayed, not who holds a bed now |
+| [`fact-fk-via-value`](../../examples/recipes/fact-fk-via-value/config.yaml) | FK taken from a history row's own value (`via: value`): on a `history_interval` of a tracked reference, each ward stay keeps the ward it was in, where `via: reference` would give every row the patient's ward at the tape's end; `where: {value: {not_in: [null]}}` drops the time on no ward |
 | [`fk-ambiguous-path-hint`](../../examples/recipes/fk-ambiguous-path-hint/config.yaml) | `path` hint that disambiguates a reference FK when multiple edges reach the same target kind |
 | [`fact-identity-via-thin-dim`](../../examples/recipes/fact-identity-via-thin-dim/config.yaml) | A `keys:` election renders only through fk edges and dim key columns — a plain `from:` on a member/reference column stays the raw record_id — so a fact population's elected identity reaches other facts through a thin records-grain dim every fact FKs into; the wait fact over `engine__queue.waiters` keys on the row key `[queue_id, join_index]`, valid when a patient re-queues |
 | [`lookup-reference-property`](../../examples/recipes/lookup-reference-property/config.yaml) | `lookup` column: denormalize a related record's type-1 attribute *value* inline (the FK recipe carries the id; this carries the value) |
@@ -389,8 +445,10 @@ a check, no operation whose defect the reader's skip-guards silently swallow).
 | [`source/source-state-tables`](../../examples/recipes/source/source-state-tables/config.yaml) | A `tables` entry with a `kind` address declares the `state` render: one current row per record, unconditionally — a history-tracked kind exports its current values (one row per record, never one per change; CDC-shaped output is streaming's charter) |
 | [`source/source-junction-from-membership`](../../examples/recipes/source/source-junction-from-membership/config.yaml) | A `tables` entry with a `membership` address declares the `junction` render: a faithful read of the interval rows (`<K>_id`, `joined_at`/`left_at`, `join_index`, element/member columns prefix-stripped); an open interval's `left_at` is faithfully null; `rename` gives the engine kind's columns domain names (`bed_waits.queue_id`), beside the two end tables the junction links |
 | [`source/source-event-log`](../../examples/recipes/source/source-event-log/config.yaml) | The `events` block declares the single polymorphic audit log: `id`/`item_type`/`item_id`/`event`/`occurred_at`/`changes`, one `create`/`update`/`destroy` row per audited change with a JSON `[old, new]` changeset — a record's deactivation is an `update` writing the soft-delete pair (`active`/`deactivated_at`), `destroy` marking only a membership leave; `id` is the log's own order, dense and `ORDER BY`-able (a payload update and a deactivation at one instant order payload-update first, which `occurred_at` alone cannot express); `item_id` never NULL |
+| [`source/source-state-split`](../../examples/recipes/source/source-state-split/config.yaml) | One type in two operational tables by lifecycle state: `state: {ed_visit: [...]}` and the `not_in` of the same list, its exact complement, so every patient is in exactly one. In the log a patient who moves is a `destroy` under one `item_type` and a `create` under the other at the same instant; two sources over one kind must be provably disjoint, or the export stops before it writes any output |
 | [`source/source-log-only`](../../examples/recipes/source/source-log-only/config.yaml) | A `source:` section declaring only `events` (no `tables`) is a legal, complete config — the audit-stream-only extract; a membership events source audits a junction's fields (`item_type` = `<K>.<property>`, `item_id` = the owner), member references expanding to `<f>_kind`/`<f>_id` entry pairs |
 | [`source/source-columns-rename`](../../examples/recipes/source/source-columns-rename/config.yaml) | Per-table `columns` / `rename` narrow and relabel a table's projection — both keyed on source column names (`prop__<p>`, `created_sim_time`), never derived output names; the identity column always projects and is renamed by its elected surface's contract name |
+| [`source/source-domain-vocabulary`](../../examples/recipes/source/source-domain-vocabulary/config.yaml) | `source.kind_labels` gives a kind a domain name wherever the name renders as a *value*: a junction's `subject_kind` cells, the member-kind entries inside the log's `changes`, and a membership events source's default `item_type` (`bed_queue.waiters`). Identity values and table names never change, and a source's own `item_type` (`encounter`) replaces the default |
 | [`source/source-ignore`](../../examples/recipes/source/source-ignore/config.yaml) | Per-table `ignore` drops a few source columns from a state table's default projection, default order kept — here `prop__capacity__queue`, a reference into a kind the config ships no table for, exactly what `init --mode source` writes; absent selection projects the default set, `columns` enumerates a narrow table, `ignore` and `columns` exclude each other, and every `ignore` name is checked against the emit |
 | [`source/source-render-election`](../../examples/recipes/source/source-render-election/config.yaml) | A declared table's unified `render` map elects a structural instant's rendering (`created_sim_time: date`) and, in the same map, declares a payload VARCHAR column a date string (a `date_parse` typed election) — both re-render the projected column in place, keyed on source identity |
 | [`source/source-descriptions`](../../examples/recipes/source/source-descriptions/config.yaml) | A declared table's `description` and `descriptions` map (keyed by source identity, like `rename`) replace the forwarded/inherited prose in the companion README and manifest; `events` takes no description surface — the log's table and columns render forge-pinned prose. Documentation-inert (the dataset is byte-identical) |
@@ -431,7 +489,8 @@ flat table by default. These recipes exercise `base:`'s escape hatches
 
 | Recipe | What it teaches |
 |---|---|
-| [`streaming/stream-where`](../../examples/recipes/streaming/stream-where/config.yaml) | `where` gates which records a state-changes stream carries. Keys are base column names of the subject kind — `prop__<p>` of a `constant`-class property here (`prop__name`), or `origin`, `origin_number`, or a constant any-kind reference's `ref_kind__<p>` — the spelling source and dimensional use; a `tracked` key is refused at load time, because a property with different values at different instants has no single answer to "does this record satisfy the predicate?". Exclusion is whole-record (a dropped record's `c` never appears) and `seq` numbers only survivors |
+| [`streaming/stream-where`](../../examples/recipes/streaming/stream-where/config.yaml) | `where` gates which records a state-changes stream carries. Keys are base column names of the subject kind — `prop__<p>` of a `constant`-class property here (`prop__name`), or `origin`, `origin_number`, or a constant any-kind reference's `ref_kind__<p>` — the spelling source and dimensional use; a `tracked` key is refused when the config is checked against the emit, before any output is written, because a property with different values at different instants has no single answer to "does this record satisfy the predicate?". Exclusion is whole-record (a dropped record's `c` never appears) and `seq` numbers only survivors |
+| [`streaming/stream-state-split`](../../examples/recipes/streaming/stream-state-split/config.yaml) | `state` puts a record on a topic only while it is in the states listed: entering is a `c`, leaving a `d`, whatever `only` says. One key can have several `c` and `d` (a patient who comes back), and a `d` here means the patient moved on, not that the record was deleted; applied to the end, a topic holds the patients in that department now |
 | [`streaming/change-scope`](../../examples/recipes/streaming/change-scope/config.yaml) | `only` / `ignore` (mutually exclusive) narrow which property changes spawn a `u` — the *change scope*, independent of `properties`, the *payload projection*. A projected-but-out-of-scope property still rides every surviving after-image at its as-of value, so its later changes never surface at all; genesis values fold into `c` either way, so scope only ever affects post-creation transitions |
 | [`streaming/stream-rename`](../../examples/recipes/streaming/stream-rename/config.yaml) | Per-stream `rename` maps a bare source property name to a different after-image output key. Keys are source identities, never output keys; the fold's internal column vocabulary never reaches the wire. Presentation-only — same event set, same order, only the keys change |
 | [`streaming/kind-vocabulary`](../../examples/recipes/streaming/kind-vocabulary/config.yaml) | An engine kind's name need never reach the wire. `kind_labels` relabels a kind wherever its name renders as a *value* — the envelope `kind` and the member-kind cell (`subject_kind`) — and a per-stream `kind_label` overrides the envelope of its own stream alone (precedence: `kind_label` > `kind_labels[kind]` > verbatim). Two streams over the bed queue's waiters show both: `bed_waits` carries `bed_queue`, `admissions_desk` carries `admissions`, and both carry `subject_kind: inpatient`. Identity values, topic names, and op codes never move |
@@ -443,7 +502,7 @@ flat table by default. These recipes exercise `base:`'s escape hatches
 | [`streaming/membership-events`](../../examples/recipes/streaming/membership-events/config.yaml) | The waiting line as an append-only join/leave log: `content: membership-events` streams a collection — here the waiters of the queue that serves the ward's beds (`engine__queue.waiters`) — from its membership intervals, not from history. Each interval unpivots to a `join` (always) and a `leave` (only when the member left — an open interval emits a `join` only); both carry a full after-image, and the owner queue's identity is the message key. `fields` names bare element fields: a reference `subject` expands to the member pair `subject_kind` / `subject_id`, a scalar `priority` ships as `priority`. At the instant `p002` joins, `p001`'s leave follows the join |
 | [`streaming/membership-identity-only`](../../examples/recipes/streaming/membership-identity-only/config.yaml) | `fields: []` carries owner identity only — the pure presence signal: which bed was taken or freed, and when (`bed.capacity__holders` as `bed_occupancy`). The membership analog of a state-changes `properties: []` declaration |
 | [`streaming/multi-membership-streams`](../../examples/recipes/streaming/multi-membership-streams/config.yaml) | One patient's journey across two topics under one global `seq`: `bed_waits` (the queue's waiters) and `bed_stays` (the beds' holders), each under its own author-chosen `name`. Merging the topics by `seq` recovers the true order — wait, then stay; at one instant every join precedes every leave, and two streams' joins order by stream name |
-| [`streaming/membership-owner-where`](../../examples/recipes/streaming/membership-owner-where/config.yaml) | `where` on a membership stream reads the **owner** kind's creation-constant columns through the parent lookup — here a bed's `prop__ward` — and element fields are never predicate keys. An interval goes whole to the topic whose predicate its owner satisfies: `north_ward_beds` carries `b001`'s stay, and `south_ward_beds` is a declared-but-empty topic, since no south bed is ever held |
+| [`streaming/membership-owner-where`](../../examples/recipes/streaming/membership-owner-where/config.yaml) | `where` on a membership stream reads the **owner** kind's creation-constant columns — here a bed's `prop__ward` — and the interval's own fields (`elem__claim`, `member__subject__kind`, `member__subject__id`); this recipe shows the owner side. An interval goes whole to the topic whose predicate it satisfies: `north_ward_beds` carries `b001`'s stay, and `south_ward_beds` is a declared-but-empty topic, since no south bed is ever held |
 
 **Debezium format (`--fmt debezium`)**
 
@@ -455,10 +514,9 @@ flat table by default. These recipes exercise `base:`'s escape hatches
 
 ### Corrupters
 
-These run against the bed world (§ The recipe world), like every other family. Each
-recipe's `config.yaml` header gives the full lesson: what `validate` reports, what
-`defects.json` declares, and where the defect shows in an export. Authoring guidance:
-[`corrupt-config` skill](../../.claude/skills/corrupt-config/SKILL.md).
+These all run against the bed world (§ The recipe world). Each recipe's `config.yaml`
+header gives the full lesson: what `validate` reports, what `defects.json` declares, and
+where the defect shows in an export. Authoring guidance: [`corrupt-config` skill](../../.claude/skills/corrupt-config/SKILL.md).
 
 **Cell-level defects (`null_cells`, references, placement, selectors)**
 

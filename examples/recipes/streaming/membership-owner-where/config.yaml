@@ -2,17 +2,19 @@
 # ============================================================
 # Split a membership stream by a predicate on the OWNER record.
 #
-# `where` on a membership stream reads the owner kind's records row -- here the
-# bed's -- never the interval's own element fields. Its keys are base columns of
-# the owner's records table (`prop__ward`), and, as on any `where`, a property
-# key must be constant-class: fixed for the record's whole life, so "does this
-# owner satisfy the predicate?" has one answer. A history-tracked owner
-# property is refused at load time (Principle #7 -- no silently-picked as-of
-# instant).
+# `where` on a membership stream can read two things:
+#   - the OWNER's record, here the bed's (`prop__ward`) -- what this recipe shows
+#   - the interval's own fields: an element field (`elem__claim`) or its member
+#     (`member__subject__kind`, `member__subject__id`)
+#
+# An owner property must be constant-class: fixed for the record's whole life,
+# so "does this owner satisfy the predicate?" has one answer. A history-tracked
+# one is refused when the config is checked against the emit, before any output
+# is written. An interval's own fields never change, so any of them can be a key.
 #
 # The gate is per interval and whole: an interval goes to the topic whose
-# predicate its owner satisfies, its join AND its leave together. Entries are
-# AND-joined.
+# predicate it satisfies, its join AND its leave together. Entries are
+# AND-joined, and owner columns and interval fields can be mixed.
 #
 # A declared topic can be empty: no south-ward bed is ever held, so
 # `south_ward_beds` is still declared and still delivered -- an empty file, no
@@ -35,8 +37,8 @@ content: membership-events
 streams:
   - name: north_ward_beds
     membership: {kind: bed, property: capacity__holders}
-    fields: [subject, claim]        # element fields -- payload only, never predicate keys
-    where: {prop__ward: north}      # an OWNER (bed) column; constant-class only
+    fields: [subject, claim]        # the payload, by bare field name
+    where: {prop__ward: north}      # an OWNER (bed) column; `elem__claim` would work too
   - name: south_ward_beds
     membership: {kind: bed, property: capacity__holders}
     fields: [subject, claim]

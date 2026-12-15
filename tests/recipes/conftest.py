@@ -2,20 +2,35 @@
 
 from __future__ import annotations
 
-from pathlib import Path
+from typing import TYPE_CHECKING
 
 import pytest
 
-from ._recipe_fixture import build_recipe_emit
+from ._harness import WORLD_BUILDERS
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+    from ._harness import RecipeWorld
 
 
 @pytest.fixture(scope="session")
-def recipe_emit_dir(tmp_path_factory: pytest.TempPathFactory) -> Path:
-    """Session-scoped emit directory built once for all recipe tests.
+def recipe_emit_dirs(
+    tmp_path_factory: pytest.TempPathFactory,
+) -> dict[RecipeWorld, Path]:
+    """Every recipe world's emit directory, each built once for all recipe tests.
 
     Returns:
-        Path to the emit directory containing run.duckdb and base.json.
+        World -> the emit directory containing its run.duckdb and base.json.
     """
-    dest = tmp_path_factory.mktemp("recipe_emit")
-    build_recipe_emit(dest)
-    return dest
+    dirs: dict[RecipeWorld, Path] = {}
+    for world, build in WORLD_BUILDERS.items():
+        dirs[world] = tmp_path_factory.mktemp(f"{world}_emit")
+        build(dirs[world])
+    return dirs
+
+
+@pytest.fixture(scope="session")
+def recipe_emit_dir(recipe_emit_dirs: dict[RecipeWorld, Path]) -> Path:
+    """The bed world's emit directory."""
+    return recipe_emit_dirs["bed"]

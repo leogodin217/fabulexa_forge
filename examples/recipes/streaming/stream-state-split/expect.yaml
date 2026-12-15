@@ -1,0 +1,78 @@
+world: pathway
+
+streams:
+  ed_patients:
+    event_count: 10
+    contains_events:
+      - seq: 1
+        op: c
+        record_id: p001
+        after.name: Alice
+        after.state__ed_visit: waiting
+      - seq: 2
+        op: c
+        record_id: p003
+        after.name: Cara
+        after.state__ed_visit: waiting
+      - seq: 3
+        op: u
+        record_id: p001
+        after.name: Alice
+        after.state__ed_visit: in_treatment
+      - seq: 4
+        op: c
+        record_id: p002
+        after.name: Bob
+        after.state__ed_visit: waiting
+      # Alice is admitted: off this topic here, onto ward_patients at seq 7
+      - seq: 5
+        op: d
+        record_id: p001
+        after: null
+      - seq: 6
+        op: u
+        record_id: p003
+        after.name: Cara
+        after.state__ed_visit: in_treatment
+      - seq: 8
+        op: u
+        record_id: p002
+        after.name: Bob
+        after.state__ed_visit: in_treatment
+      - seq: 9
+        op: d
+        record_id: p003
+        after: null
+      - seq: 11
+        op: d
+        record_id: p002
+        after: null
+      # Bob's second visit: a new `c` for a key deleted at seq 11
+      - seq: 14
+        op: c
+        record_id: p002
+        after.name: Bob
+        after.state__ed_visit: waiting
+
+  ward_patients:
+    event_count: 4
+    contains_events:
+      - seq: 7
+        op: c
+        record_id: p001
+        after.name: Alice
+        after.ward: w001
+      - seq: 10
+        op: c
+        record_id: p003
+        after.name: Cara
+        after.ward: w001
+      - seq: 12
+        op: u
+        record_id: p001
+        after.name: Alice
+        after.ward: w002
+      - seq: 13
+        op: d
+        record_id: p003
+        after: null

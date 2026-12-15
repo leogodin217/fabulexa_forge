@@ -1,0 +1,117 @@
+world: pathway
+
+tables:
+  ed_patients:
+    columns: [id, name, state__ed_visit, run__ed_visit]
+    row_count: 1
+    contains_rows:
+      - id: p002
+        name: Bob
+        state__ed_visit: waiting
+        run__ed_visit: 2
+
+  past_ed_patients:
+    columns: [id, name, state__ed_visit, run__ed_visit]
+    row_count: 2
+    contains_rows:
+      - id: p001
+        name: Alice
+        state__ed_visit: admitted
+        run__ed_visit: 1
+      - id: p003
+        name: Cara
+        state__ed_visit: admitted
+        run__ed_visit: 1
+
+  versions:
+    columns: [id, item_type, item_id, event, occurred_at, changes]
+    row_count: 14
+    contains_rows:
+      - id: 1
+        item_type: ed_patient
+        item_id: p001
+        event: create
+        occurred_at: "2024-01-02 00:00:00"
+        changes: '{"state__ed_visit":[null,"waiting"],"name":[null,"Alice"]}'
+      - id: 2
+        item_type: ed_patient
+        item_id: p003
+        event: create
+        occurred_at: "2024-01-02 00:00:00"
+        changes: '{"state__ed_visit":[null,"waiting"],"name":[null,"Cara"]}'
+      - id: 3
+        item_type: ed_patient
+        item_id: p001
+        event: update
+        occurred_at: "2024-01-02 06:00:00"
+        changes: '{"state__ed_visit":["waiting","in_treatment"]}'
+      - id: 4
+        item_type: ed_patient
+        item_id: p002
+        event: create
+        occurred_at: "2024-01-02 12:00:00"
+        changes: '{"state__ed_visit":[null,"waiting"],"name":[null,"Bob"]}'
+      # Alice is admitted: this destroy and the create at id 7 share one instant
+      - id: 5
+        item_type: ed_patient
+        item_id: p001
+        event: destroy
+        occurred_at: "2024-01-02 12:00:00"
+        changes: '{"state__ed_visit":["in_treatment",null],"name":["Alice",null]}'
+      - id: 6
+        item_type: ed_patient
+        item_id: p003
+        event: update
+        occurred_at: "2024-01-02 12:00:00"
+        changes: '{"state__ed_visit":["waiting","in_treatment"]}'
+      - id: 7
+        item_type: past_ed_patient
+        item_id: p001
+        event: create
+        occurred_at: "2024-01-02 12:00:00"
+        changes: '{"state__ed_visit":[null,"admitted"],"name":[null,"Alice"]}'
+      - id: 8
+        item_type: ed_patient
+        item_id: p002
+        event: update
+        occurred_at: "2024-01-02 18:00:00"
+        changes: '{"state__ed_visit":["waiting","in_treatment"]}'
+      # Cara is admitted: ids 9 and 10
+      - id: 9
+        item_type: ed_patient
+        item_id: p003
+        event: destroy
+        occurred_at: "2024-01-02 18:00:00"
+        changes: '{"state__ed_visit":["in_treatment",null],"name":["Cara",null]}'
+      - id: 10
+        item_type: past_ed_patient
+        item_id: p003
+        event: create
+        occurred_at: "2024-01-02 18:00:00"
+        changes: '{"state__ed_visit":[null,"admitted"],"name":[null,"Cara"]}'
+      # Bob is sent home: ids 11 and 12
+      - id: 11
+        item_type: ed_patient
+        item_id: p002
+        event: destroy
+        occurred_at: "2024-01-03 00:00:00"
+        changes: '{"state__ed_visit":["in_treatment",null],"name":["Bob",null]}'
+      - id: 12
+        item_type: past_ed_patient
+        item_id: p002
+        event: create
+        occurred_at: "2024-01-03 00:00:00"
+        changes: '{"state__ed_visit":[null,"sent_home"],"name":[null,"Bob"]}'
+      # Bob comes back: a second create for him, and the other table loses him
+      - id: 13
+        item_type: ed_patient
+        item_id: p002
+        event: create
+        occurred_at: "2024-01-04 00:00:00"
+        changes: '{"state__ed_visit":[null,"waiting"],"name":[null,"Bob"]}'
+      - id: 14
+        item_type: past_ed_patient
+        item_id: p002
+        event: destroy
+        occurred_at: "2024-01-04 00:00:00"
+        changes: '{"state__ed_visit":["sent_home",null],"name":["Bob",null]}'

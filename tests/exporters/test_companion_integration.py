@@ -14,8 +14,10 @@ import json
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal, cast
 
+import duckdb
 import pytest
 from _support.notices import discard_notice_sink
+from recipes._recipe_fixture import build_recipe_emit
 
 from exporters._emit_fixtures import build_test_emit
 from exporters.base._base_emits import build_base_keys_emit, build_base_test_emit
@@ -69,6 +71,60 @@ def _dimensional_config(*, readme_overlay: str | None = None) -> ExportConfig:
                 )
             ]
         ),
+    )
+
+
+def _type2_key_config() -> ExportConfig:
+    """`dim_patient`, type 2 on `status`, and a fact over the same property's
+    changes keyed into it, over the bed world."""
+    return ExportConfig.model_validate(
+        {
+            "mode": "dimensional",
+            "dimensional": {
+                "tables": [
+                    {
+                        "name": "dim_patient",
+                        "role": "dim",
+                        "scd": "type2",
+                        "source": {"grain": "records", "kind": "patient"},
+                        "key": ["patient_id", "valid_from"],
+                        "columns": [
+                            {"name": "patient_id", "from": "record_id"},
+                            {"name": "status", "from": "prop__status"},
+                            {
+                                "name": "valid_from",
+                                "derived": {"scd_window": "valid_from"},
+                            },
+                            {
+                                "name": "valid_to",
+                                "derived": {"scd_window": "valid_to"},
+                            },
+                        ],
+                    },
+                    {
+                        "name": "fact_status_change",
+                        "role": "fact",
+                        "source": {
+                            "grain": "history_point",
+                            "kind": "patient",
+                            "property": "status",
+                        },
+                        "key": ["patient_id", "changed_at"],
+                        "columns": [
+                            {
+                                "name": "patient_id",
+                                "fk": {"to": "dim_patient", "via": "reference"},
+                            },
+                            {
+                                "name": "changed_at",
+                                "derived": {"timestamp": {"source": "sim_time"}},
+                            },
+                            {"name": "status", "from": "value"},
+                        ],
+                    },
+                ]
+            },
+        }
     )
 
 
@@ -245,6 +301,65 @@ def test_dimensional_duckdb_writes_db_stem_siblings(tmp_path: Path) -> None:
     assert db_path.exists()
     assert (tmp_path / "warehouse-dimensional-readme.md").exists()
     assert (tmp_path / "warehouse-dimensional-manifest.json").exists()
+
+
+# ---------------------------------------------------------------------------
+# The joins the dimensional README gives for a key into a type-2 dimension
+# ---------------------------------------------------------------------------
+
+
+def test_type2_key_joins_one_version_per_fact_under_each_readme_condition(
+    tmp_path: Path,
+) -> None:
+    """The key alone meets every version of the fact's patient; each condition
+    the README gives picks one: the current version, or the version holding
+    the fact's own status.
+
+    Mutant: the interval's upper bound dropped."""
+    emit_dir = _emit_subdir(tmp_path)
+    build_recipe_emit(emit_dir)
+    db_path = tmp_path / "wh.duckdb"
+    with open_emit(emit_dir) as emit:
+        report = export_dimensional(
+            emit,
+            _type2_key_config(),
+            db_path,
+            "duckdb",
+            _resolve_anchor(emit),
+            discard_notice_sink,
+            overlay=None,
+            supplements=(),
+        )
+    on_key = (
+        "SELECT f.patient_id, f.status, d.status FROM fact_status_change AS f"
+        " JOIN dim_patient AS d ON d.patient_id = f.patient_id"
+    )
+
+    with duckdb.connect(str(db_path), read_only=True) as conn:
+        key_alone = conn.execute(on_key).fetchall()
+        current = conn.execute(f"{on_key} AND d.valid_to IS NULL").fetchall()
+        as_of_fact = conn.execute(
+            f"{on_key} AND d.valid_from <= f.changed_at"
+            " AND (f.changed_at < d.valid_to OR d.valid_to IS NULL)"
+        ).fetchall()
+
+    assert {t.name: t.row_count for t in report.tables} == {
+        "dim_patient": 4,
+        "fact_status_change": 4,
+    }
+    assert len(key_alone) == 10
+    assert sorted(current) == [
+        ("p001", "active", "discharged"),
+        ("p001", "discharged", "discharged"),
+        ("p001", "pending", "discharged"),
+        ("p002", "pending", "pending"),
+    ]
+    assert sorted(as_of_fact) == [
+        ("p001", "active", "active"),
+        ("p001", "discharged", "discharged"),
+        ("p001", "pending", "pending"),
+        ("p002", "pending", "pending"),
+    ]
 
 
 # ---------------------------------------------------------------------------

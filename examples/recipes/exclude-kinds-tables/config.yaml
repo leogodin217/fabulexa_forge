@@ -7,8 +7,8 @@
 # tables (you simply don't declare them). What it does is FAIL the export
 # loudly if any declared table tries to source an excluded kind or sidecar
 # table. It encodes author intent ("this warehouse is patients-only") so a
-# later edit that accidentally pulls in doctor/staff/history is caught at
-# load time instead of silently widening the dataset.
+# later edit that accidentally pulls in doctor/staff/history stops the
+# export before any output instead of silently widening the dataset.
 #
 # The exclude block (under `dimensional:`):
 #   kinds:  base-layer kind names no declared table may source

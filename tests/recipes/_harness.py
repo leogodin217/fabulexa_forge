@@ -2,6 +2,7 @@
 
 Provides:
   - RecipeFolder     — discovered recipe folder metadata
+  - RecipeWorld / WORLD_BUILDERS — the worlds a recipe can run on, and their builders
   - RecipeExpectation / TableExpectation — dimensional expectation schema (Pydantic)
   - StreamRecipeExpectation / StreamExpectation — streaming (JSONL) expectation schema
   - CorruptRecipeExpectation — corrupter (defects.json) expectation schema
@@ -22,7 +23,7 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Literal, get_args
+from typing import TYPE_CHECKING, Any, Literal, get_args
 
 import duckdb
 import yaml
@@ -31,6 +32,24 @@ from pydantic import BaseModel, ValidationError
 from fabulexa_forge.corrupters.impact.drafts import Sentinel
 from fabulexa_forge.reader.conformance import validate
 from fabulexa_forge.reader.emit import open_emit
+
+from ._pathway_fixture import build_pathway_emit
+from ._recipe_fixture import build_recipe_emit
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+# ---------------------------------------------------------------------------
+# Recipe worlds
+# ---------------------------------------------------------------------------
+
+RecipeWorld = Literal["bed", "pathway"]
+
+WORLD_BUILDERS: dict[RecipeWorld, Callable[[Path], None]] = {
+    "bed": build_recipe_emit,
+    "pathway": build_pathway_emit,
+}
+"""Each recipe world's emit builder."""
 
 # ---------------------------------------------------------------------------
 # Test-only exceptions
@@ -110,6 +129,9 @@ class TableExpectation(BaseModel):
 
 class RecipeExpectation(BaseModel):
     """Top-level structure of an expect.yaml file."""
+
+    world: RecipeWorld = "bed"
+    """The recipe world the config runs against."""
 
     tables: dict[str, TableExpectation]
     """Mapping of output-table name -> expectations for that table."""
@@ -323,6 +345,9 @@ class StreamExpectation(BaseModel):
 
 class StreamRecipeExpectation(BaseModel):
     """Top-level structure of a streaming recipe's expect.yaml."""
+
+    world: RecipeWorld = "bed"
+    """The recipe world the config runs against."""
 
     format: Literal["jsonl", "debezium"] = "jsonl"
     """Which renderer the recipe runs through. Defaults to ``jsonl`` (the run is

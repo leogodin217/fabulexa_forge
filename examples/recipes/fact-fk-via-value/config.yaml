@@ -1,0 +1,73 @@
+# Recipe: fact-fk-via-value
+# ============================================================
+# Demonstrates an fk column taken from a history row's OWN VALUE
+# (via: value): each row keeps the reference as it was at that time.
+#
+# When the property behind a history grain is a reference, each row's value
+# is the record it pointed to then. Alice moves from one ward to another,
+# so her two stays must carry two different wards.
+#
+# Contrast with `via: reference` (see dim-with-fk-reference), which reads
+# the patient's record and finds only the ward held at the tape's end. On
+# this table it would put w002 on both of Alice's stays, and NULL on
+# Cara's, since she has left.
+#
+# A patient on no ward has the value NULL. The `where` drops that time,
+# and it does so after the intervals are formed, so the stays keep their
+# true start and end.
+#
+# Into a Type-2 dimension the key still names the entity, not one of its
+# versions: pick the version by also joining on its validity window.
+#
+# Fixture world (pathway emit):
+#   records__ward — w001 Cardiology, w002 Surgery
+#   history       — patient.ward:
+#     p001 Alice: none at 24h, w001 at 36h, w002 at 60h
+#     p002 Bob:   none at 36h, and never on a ward
+#     p003 Cara:  none at 24h, w001 at 42h, none again at 66h
+#   (hours from the world's start, where 24h is day 1, 00:00)
+#
+# Output:
+#   dim_ward       — 2 rows (w001, w002)
+#   fact_ward_stay — 3 rows:
+#     p001 w001  36h to 60h
+#     p001 w002  60h, still there (NULL end)
+#     p003 w001  42h to 66h
+
+mode: dimensional
+
+dimensional:
+  tables:
+    - name: dim_ward
+      role: dim
+      scd: type1
+      source:
+        grain: records
+        kind: ward
+      key: [ward_id]
+      columns:
+        - name: ward_id
+          from: record_id
+        - name: ward_name
+          from: prop__name
+
+    - name: fact_ward_stay
+      role: fact
+      source:
+        grain: history_interval
+        kind: patient
+        property: ward            # a reference to a ward, tracked over time
+        where:
+          value: {not_in: [null]} # drop the time on no ward
+      key: [patient_id, entered_sim_time]
+      columns:
+        - name: patient_id
+          from: record_id
+        - name: ward_id
+          fk:
+            to: dim_ward
+            via: value            # the ward held during this row's interval
+        - name: entered_sim_time
+          from: sim_time
+        - name: left_sim_time
+          from: lead_sim_time     # NULL = still on this ward
