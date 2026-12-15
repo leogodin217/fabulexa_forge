@@ -46,6 +46,11 @@ class MultiPartQuery(ExportRuntimeError):
     parts (`QuerySpec.parts`). Message names the table and its part count."""
 
 
+class OutputTargetExists(ExportRuntimeError):
+    """An export or a file stream would write over a file or a table that already
+    exists. Names them."""
+
+
 class RebaseError(ExporterError):
     """Base class for anchor-resolution failures (a config/usage error class)."""
 
@@ -77,8 +82,9 @@ class RebaseInvalidRuntimeAnchor(RebaseError):
 class StreamInitNothingToStream(ExporterError):
     """`init --mode streaming` was run against an emit with nothing to propose.
 
-    Raised when the emit carries no records kind (and therefore no membership
-    table — an interval requires an owner record within the slice). A
+    Raised when the emit carries no records kind, or no records kind has rows
+    (and therefore no membership interval either — an interval requires an
+    owner record within the slice). A
     candidate config that cannot stream is not proposed.
 
     A direct child of `ExporterError`: `init` runs no engine and reads no
@@ -599,4 +605,6 @@ class SupplementValueInvalid(ExportError):
 
 class SupplementSourceIsOutput(ExportError):
     """A file supplement's resolved source path is a file this invocation
-    writes or lies under a directory it removes. Raised before any write."""
+    writes or lies under a directory it removes. Raised before any write. A full
+    export's target rule (`exporters.output_target`) refuses first, naming the
+    path, a source at the `.duckdb` path or at a CSV target's companion path."""

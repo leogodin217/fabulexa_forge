@@ -64,6 +64,10 @@ from fabulexa_forge.exporters.history_notice import (
     report_uncastable_history_values,
 )
 from fabulexa_forge.exporters.horizon import WindowDelivery
+from fabulexa_forge.exporters.output_target import (
+    fresh_output_target,
+    refuse_existing_outputs,
+)
 from fabulexa_forge.exporters.query_spec import (
     QuerySpec,
     declare_keys_active,
@@ -539,14 +543,16 @@ def export_source(
     once, before any data is written — CSV carries no constraint surface, so the
     DuckDB-only declaration is dropped for this invocation.
     Writes the companion README + manifest after data delivery and returns
-    the report.
+    the report. The target follows the one rule of `exporters.output_target`:
+    checked before the compile and again with every table name, written whole
+    or not at all.
 
     Args:
         emit: The open emit.
         config: The validated export config (mode='source').
         out: The output target — a directory receiving one <table>.csv per
             output table (fmt='csv'), or the .duckdb file path to create
-            (fmt='duckdb').
+            or add to (fmt='duckdb').
         fmt: Output format; the CLI constrains the raw string before this
             point.
         anchor: The resolved effective anchor. Source requires one; None
@@ -561,6 +567,8 @@ def export_source(
         (0-row tables are still emitted, never dropped).
 
     Raises:
+        OutputTargetExists: Under csv a file, under duckdb a table, that this
+            export writes already exists.
         SourceAnchorRequired: anchor is None.
         ExportError: The single-branch guard or a source business rule fails
             (§ build_source_plan).
@@ -576,19 +584,22 @@ def export_source(
             unavailable (non-conformant emit).
         SidecarStructureError: The marker's orphan keys are malformed.
     """
+    refuse_existing_outputs(out, (), config.mode, fmt)
     resolved_anchor = require_source_anchor(anchor)
     sidecar = emit.sidecar
     election = resolve_election(sidecar, config.keys)
     plan = build_source_plan(emit, config, resolved_anchor, election, notice_sink)
     specs = list(build_source_query_specs(plan))
+    table_names = [spec.table_name for spec in specs]
     if overlay is not None:
-        validate_overlay_tables(overlay, [spec.table_name for spec in specs])
+        validate_overlay_tables(overlay, table_names)
     check_source_elected_keys(emit, plan, None, None, notice_sink)
     report_unrenderable_references(
         emit, _source_unrenderable_sites(plan, None, 0, cell_sites=True), notice_sink
     )
     if declare_keys_active(config) and fmt == "csv":
         notice_sink(keys_not_declarable_csv_notice())
-    report = write_query_specs(emit, specs, out, fmt)
-    write_companion_artifacts(emit, config, fmt, anchor, report, overlay, out, None)
+    with fresh_output_target(out, table_names, config.mode, fmt):
+        report = write_query_specs(emit, specs, out, fmt)
+        write_companion_artifacts(emit, config, fmt, anchor, report, overlay, out, None)
     return report

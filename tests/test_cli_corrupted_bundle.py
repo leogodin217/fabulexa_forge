@@ -111,6 +111,9 @@ streams:
 column; the stream's second stream draws a second, distinct notice from its
 `where`."""
 
+_TOPICS = ["couriers", "absent_couriers"]
+"""The stream config's topics, in the order their counts print."""
+
 _VERBS = list(_CONFIGS)
 
 _EXPECTED_NOTICES: dict[str, list[tuple[str, str, str]]] = {
@@ -228,12 +231,16 @@ def test_marked_bundle_exits_zero_with_each_notice_once(
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """Exit 0; stderr is notices only; the column-absent lines are exactly the
-    pinned ones, in order, each printed once."""
+    """Exit 0; stderr is notices only (and a stdout stream's per-topic counts);
+    the column-absent lines are exactly the pinned ones, in order, each printed
+    once."""
     rc = _run_cli(verb, bundle_name, bundles[bundle_name], tmp_path)
     lines = capsys.readouterr().err.splitlines()
 
     assert rc == 0, lines
+    if verb == "stream":
+        lines, counts = lines[: -len(_TOPICS)], lines[-len(_TOPICS) :]
+        assert [line.split(":")[0].strip() for line in counts] == _TOPICS
     assert all(line.startswith("notice: ") for line in lines), lines
     expected = _expected_lines(verb, bundle_name)
     assert [line for line in lines if _ABSENT_CLAUSE in line] == expected
@@ -249,18 +256,19 @@ def test_stream_prints_each_eager_pass_notice_once(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     """Decision 10: `stream` runs its eager pass for the head and again for the
-    render, yet stderr carries each of its two distinct notices once, and
-    nothing else; no after-image carries the vanished property."""
+    render, yet stderr carries each of its two distinct notices once, then
+    the per-topic counts; no after-image carries the vanished property."""
     rc = _run_cli("stream", bundle_name, bundles[bundle_name], tmp_path)
     captured = capsys.readouterr()
 
     assert rc == 0, captured.err
-    assert captured.err.splitlines() == _expected_lines("stream", bundle_name)
-    # stdout: the JSONL events, then the per-topic counts ("  <topic>: N events").
-    events = [
-        json.loads(line) for line in captured.out.splitlines() if line.startswith("{")
-    ]
+    events = [json.loads(line) for line in captured.out.splitlines()]
     assert events
+    assert captured.err.splitlines() == [
+        *_expected_lines("stream", bundle_name),
+        f"  couriers: {len(events)} events",
+        "  absent_couriers: 0 events",
+    ]
     _, bare = _VANISHED[bundle_name]
     assert all(bare not in event["after"] for event in events)
 

@@ -53,6 +53,7 @@ def _report() -> ExportReport:
                 calendar=None,
                 references={},
                 window_bounds={},
+                computed_docs={},
             ),
         )
     )

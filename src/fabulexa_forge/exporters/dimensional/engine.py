@@ -51,7 +51,7 @@ if TYPE_CHECKING:
     from fabulexa_forge.reader.sidecar import Sidecar
 
 from fabulexa_forge._sql import quote_identifier
-from fabulexa_forge.config.models import DimensionalConfig
+from fabulexa_forge.config.models import DimensionalConfig, scd_window_bound
 from fabulexa_forge.derivations import open_truncated_tape, require_single_branch
 from fabulexa_forge.derivations.guard import branch_slice_at
 from fabulexa_forge.derivations.properties import read_history_value
@@ -62,7 +62,6 @@ from fabulexa_forge.exporters.base_relations import (
     wrap_site_counts,
 )
 from fabulexa_forge.exporters.companion import (
-    companion_artifact_paths,
     validate_overlay_tables,
     write_companion_artifacts,
 )
@@ -107,6 +106,11 @@ from fabulexa_forge.exporters.history_notice import (
     unreadable_at_condition,
 )
 from fabulexa_forge.exporters.horizon import compose_window_delta_sql
+from fabulexa_forge.exporters.output_target import (
+    fresh_output_target,
+    full_export_files,
+    refuse_existing_outputs,
+)
 from fabulexa_forge.exporters.query_spec import QuerySpec, write_query_specs
 from fabulexa_forge.exporters.selection_spine import matching_no_row_sql
 from fabulexa_forge.exporters.supplements import (
@@ -114,7 +118,7 @@ from fabulexa_forge.exporters.supplements import (
     compile_supplement_specs,
 )
 from fabulexa_forge.notices import record_notice
-from fabulexa_forge.writers.csv import csv_output_paths
+from fabulexa_forge.reader.documentation import ColumnDoc
 
 __all__ = ["QuerySpec", "build_query_specs", "export_dimensional"]
 
@@ -479,6 +483,93 @@ def _table_window_bounds(
     return bounds
 
 
+_ELAPSED_DESCRIPTION = "Elapsed time from the correlated event to this one."
+"""A `derived: elapsed` column's description."""
+
+_SCD_WINDOW_DESCRIPTIONS: "Mapping[Literal['valid_from', 'valid_to'], str]" = {
+    "valid_from": "When this version took effect.",
+    "valid_to": "When this version stopped being current; NULL while it is.",
+}
+"""A `derived: scd_window` column's description, by the bound it carries."""
+
+
+def _computed_column_doc(
+    col_decl: "ColumnDecl", table_decl: "TableDecl", config: DimensionalConfig
+) -> ColumnDoc | None:
+    """Forge's description of one computed column, or None for any other mode.
+
+    A window bound's unit is the raw instant's `ns`; the companion dictionary
+    drops it where the column is rendered as anything but an integer.
+
+    Args:
+        col_decl: The output column declaration.
+        table_decl: The table declaring it.
+        config: The dimensional config (fk resolution).
+
+    Returns:
+        The description and unit, origin "forge", of an `fk`,
+        `derived: ordinal`, `derived: elapsed` or `derived: scd_window`
+        column; None for every other mode.
+    """
+    if col_decl.fk is not None:
+        dim = check_fk_target_is_dim(col_decl, table_decl, config).name
+        return ColumnDoc(
+            description=(
+                f"Which `{dim}` this row belongs to; NULL when there is none in"
+                " that table."
+            ),
+            unit=None,
+            origin="forge",
+        )
+    derived = col_decl.derived
+    if derived is None:
+        return None
+    if derived.ordinal is not None:
+        return ColumnDoc(
+            description=(
+                f"Position of the row within its `{derived.ordinal.partition_by}`,"
+                f" from 1, in `{derived.ordinal.order_by}` order."
+            ),
+            unit=None,
+            origin="forge",
+        )
+    if derived.elapsed is not None:
+        return ColumnDoc(
+            description=_ELAPSED_DESCRIPTION,
+            unit=derived.elapsed.unit,
+            origin="forge",
+        )
+    bound = scd_window_bound(derived.scd_window)
+    if bound is None:
+        return None
+    return ColumnDoc(
+        description=_SCD_WINDOW_DESCRIPTIONS[bound], unit="ns", origin="forge"
+    )
+
+
+def _table_computed_docs(
+    table_decl: "TableDecl", config: DimensionalConfig
+) -> "Mapping[str, ColumnDoc]":
+    """The table's computed column -> forge-authored doc map, declaration order.
+
+    One entry per `fk`, `derived: ordinal`, `derived: elapsed` and
+    `derived: scd_window` column, origin "forge"; no entry for any other mode.
+
+    Args:
+        table_decl: The output table declaration.
+        config: The dimensional config (fk resolution, as `_table_references`).
+
+    Returns:
+        Output column name -> ColumnDoc; empty when the table computes none.
+    """
+    docs: dict[str, ColumnDoc] = {}
+    for col_decl in table_decl.columns:
+        column_doc = _computed_column_doc(col_decl, table_decl, config)
+        if column_doc is not None:
+            docs[col_decl.name] = column_doc
+    return docs
+
+
 def build_query_specs(
     emit: "Emit",
     config: DimensionalConfig,
@@ -579,9 +670,10 @@ def build_query_specs(
         from the table's column entries (§ `_table_author_descriptions`),
         keyed by each entry's own output name. `references` is stamped from
         `_table_references(table_decl, config)`; `window_bounds` from
-        `_table_window_bounds(table_decl)`. The windowed compile derives its
-        specs from the full compile through `dataclasses.replace` and so
-        carries `window_bounds` unchanged.
+        `_table_window_bounds(table_decl)`; `computed_docs` from
+        `_table_computed_docs(table_decl, config)`. The windowed compile
+        derives its specs from the full compile through
+        `dataclasses.replace` and so carries all three unchanged.
 
     Raises:
         ExportError: An always-on business rule fails (including
@@ -850,6 +942,7 @@ def _compile_tables(
             author_table_description=table_decl.description,
             references=_table_references(table_decl, config),
             window_bounds=_table_window_bounds(table_decl),
+            computed_docs=_table_computed_docs(table_decl, config),
         )
         sites = _unrenderable_fk_sites(
             resolution, sidecar, anchor, fork_path, config, election
@@ -1108,31 +1201,6 @@ def _build_windowed_query_specs(
     return specs
 
 
-def _dimensional_output_paths(
-    out: "Path",
-    table_names: list[str],
-    config: "ExportConfig",
-    fmt: Literal["csv", "duckdb"],
-) -> "set[Path]":
-    """Every file a full dimensional export writes, for the source-is-output gate.
-
-    Args:
-        out: The output target — directory (csv) or `.duckdb` file path.
-        table_names: Every output table's name, plan + calendar + supplement
-            order.
-        config: The validated export config.
-        fmt: The resolved output format.
-
-    Returns:
-        Under CSV: one `<out>/<table>.csv` per name plus the companion pair.
-        Under DuckDB: `out` itself plus the companion pair.
-    """
-    readme_path, manifest_path = companion_artifact_paths(out, config.mode, fmt)
-    if fmt == "csv":
-        return {*csv_output_paths(out, table_names, None), readme_path, manifest_path}
-    return {out, readme_path, manifest_path}
-
-
 def export_dimensional(
     emit: "Emit",
     config: "ExportConfig",
@@ -1167,16 +1235,19 @@ def export_dimensional(
     dispatch and companion write. Dispatches by `fmt` to the matching writer,
     handing it the open `emit` (the writer materializes each spec through
     `Emit.query_typed`), then writes the companion README + manifest and
-    returns the report.
+    returns the report. The target follows the one rule of
+    `exporters.output_target`: checked before the compile and again with every
+    table name, written whole or not at all.
 
     Args:
         emit: The open emit.
         config: The validated export config (mode='dimensional').
         out: The output target — interpreted by `fmt`: a **directory** that
             receives one `<table>.csv` per declared table (`fmt='csv'`), or the
-            **`.duckdb` file path** to create (`fmt='duckdb'`). The two writers'
-            output shapes (one file per table vs. one file holding every table)
-            are the reason `out` is a directory for CSV and a file for DuckDB.
+            **`.duckdb` file path** to create or add to (`fmt='duckdb'`). The
+            two writers' output shapes (one file per table vs. one file holding
+            every table) are the reason `out` is a directory for CSV and a file
+            for DuckDB.
         fmt: Output format. The CLI constrains the raw `--fmt` string to
             `{'csv','duckdb'}` before this is reached (see `cmd_export`).
         anchor: The resolved EffectiveAnchor, or None for raw sim_time integers.
@@ -1195,6 +1266,8 @@ def export_dimensional(
         obey this rule identically.
 
     Raises:
+        OutputTargetExists: Under csv a file, under duckdb a table, that this
+            export writes already exists.
         ExportError: Branch guard or a business rule fails; a supplement
             name collides with a reserved bookkeeping table name.
         TemporalRenderRequiresAnchor: A supplement TIMESTAMPTZ column with
@@ -1202,16 +1275,20 @@ def export_dimensional(
         SupplementValueInvalid: A supplement cell does not cast to its
             declared type.
         SupplementSourceIsOutput: A file supplement's resolved source is a
-            file this invocation writes.
+            file this invocation writes; the target rule refuses first a source
+            at the `.duckdb` path (ExportRuntimeError) or at a CSV companion
+            path (OutputTargetExists).
         ReadmeOverlayUnknownTable: `overlay` names a table the compiled plan
             does not produce.
         DateRefOutOfRange: A `date_ref` value lies outside the declared
             `date_dimension` range.
-        ExportRuntimeError: A writer fails, or the companion artifacts fail
+        ExportRuntimeError: `out` exists and is not a DuckDB file
+            (fmt='duckdb'), a writer fails, or the companion artifacts fail
             to write.
         TemporalClassUnavailableError: Non-conformant temporal pair.
     """
     assert config.dimensional is not None
+    refuse_existing_outputs(out, (), config.mode, fmt)
     election = resolve_election(emit.sidecar, config.keys)
     specs = build_query_specs(
         emit,
@@ -1237,14 +1314,15 @@ def export_dimensional(
         + [spec.table_name for spec in supplement_specs]
     )
     check_supplement_sources_not_outputs(
-        supplements, _dimensional_output_paths(out, all_names, config, fmt), ()
+        supplements, full_export_files(out, all_names, config.mode, fmt), ()
     )
     if overlay is not None:
         validate_overlay_tables(overlay, all_names)
     if config.date_dimension is not None:
         check_date_refs_in_range(emit, specs, config.date_dimension)
-    report = write_query_specs(
-        emit, [*specs, *calendar_specs, *supplement_specs], out, fmt
-    )
-    write_companion_artifacts(emit, config, fmt, anchor, report, overlay, out, None)
+    with fresh_output_target(out, all_names, config.mode, fmt):
+        report = write_query_specs(
+            emit, [*specs, *calendar_specs, *supplement_specs], out, fmt
+        )
+        write_companion_artifacts(emit, config, fmt, anchor, report, overlay, out, None)
     return report

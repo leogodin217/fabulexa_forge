@@ -29,9 +29,8 @@ drips, the playback library for tiers 1 and 2):
 - `playback-events`, `playback-snapshot-50`, `playback-snapshot-end`: tier 1
   over every kind and collection;
 - `shaped-source`, `shaped-dimensional`: tier 2 at the window [0, 50) over
-  the source proposal and the dimensional drip's shape. (The dimensional
-  proposal's SCD-2 keys carry `valid_from` timestamps, which collapse the
-  fixture's nanosecond instants to one value, so its windowed upsert refuses.)
+  the source proposal and the dimensional drip's shape, which reaches the
+  grains the dimensional proposal leaves out.
 
 Regenerate (fails by design; review the diff):
 

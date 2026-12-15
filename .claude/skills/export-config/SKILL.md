@@ -119,7 +119,7 @@ copying a recipe and, when you change a block, reading that model class via ccls
 |---|---|---|
 | `docs/recipes/README.md` | **The recipe index: the primary copy-adapt source.** One narrow recipe per capability, every one run by a test against one of two fixture worlds: the bed world (patients wait in a bed queue and hold beds; the index's § The recipe world lists every row) or, for lifecycles and a reference that moves, the pathway world (patients move through an emergency department and onto wards; § The pathway world). Dimensional: SCD-2 / Type-1 dims, the discriminator split, the lifecycle-state split (`dim-type1-state-split`), facts from records / history / history interval / journey (`fact-from-journey`) / membership, FK via reference, membership or the row's own value (`fact-fk-via-value`) with the `path` hint, `lookup`, derived columns, `exclude`, `rebase`, renames, descriptions, supplements, the generated calendar. Source: state tables, the lifecycle-state split and its log (`source/source-state-split`), junctions, the event log, `columns` / `ignore` / `rename`, `kind_labels`, render elections. Base: the bare dump, `exclude`, `rename`, `slice_at`, render. Streaming: state-changes, membership-events, `where`, `state` (`streaming/stream-state-split`), `only` / `ignore`, `rename`, `kind_labels`, debezium, pacing. | `tools/mdnav docs/recipes/README.md`, pick the recipe whose capability matches, copy its `config.yaml`. |
 | `src/fabulexa_forge/config/models.py` | **Every config type: fields, types, required / optional, cross-field rules.** Its field types and validators are authoritative; its docstring prose is checked against a running recipe (Code Is Truth). | Locate the class with cclsp `find_workspace_symbols` / `find_definition` (`TableDecl`, `SourceDecl`, `ColumnDecl`, `FkClause`, `DerivedSpec`, `LookupClause`, `ExcludeDecl`, `SourceConfig`, `SourceTableDecl`, `SourceEventSourceDecl`, `BaseConfig`, `RenameEntry`, `StreamConfig`, `KindStream`, `MembershipStream`, `MembershipRef`), then read that class's body from the returned line with an offset and a limit: field types, attribute docstrings (field meaning) and `@model_validator` docstrings (the rules). `get_hover` returns only the class docstring. A first-call timeout means the index is warming: retry. **Never read the whole file to find one field.** |
-| `uv run fabulexa-forge init <emit_dir> [<out>] [--mode dimensional\|source\|streaming]` | A commented **candidate config** read from the sidecar. A starting point to edit, never a finished config: its names are type and engine nouns, its keys are bare `id`, its engine-kind tables are commented out (`--mode source` proposes them active), and its foreign keys through a collection are commented-out candidates (`bound_<type>_id`) with no `where` on the role they bind. Dimensional `init` proposes a fact type's constant fixed references to other types active (an `fk` into the dim, a `correlation` to a fact), so the unedited facts join their dims; any-kind, tracked, engine-kind and membership edges stay commented candidates. It also proposes what § Decision rules rejects: a Type-2 dim for any type with a tracked column (a capacity counter at hundreds of versions per record included; so is a column whose census series is 1.0x, written once at creation and `temporal_class: constant`, which starts no version: make that dim Type-1), and one journey fact per type that runs a lifecycle, `fact_<type>_journey` (`grain: journey` over all the type's lifecycles in registry order, keyed `[<type>_id, lifecycle, run, entered_sim_time]`). Judge each against the census. | Run it against the real emit, then rename, re-key, split and wire FKs from your mapping table (§ Workflow step 2). `mode: base` has no `init`: a bare `mode: base` is already complete. |
+| `uv run fabulexa-forge init <emit_dir> [<out>] [--mode dimensional\|source\|streaming]` | A commented **candidate config** read from the sidecar. A starting point to edit, never a finished config: its names are type and engine nouns, its keys are bare `id`, its engine-kind tables are commented out (`--mode source` proposes them active), and its foreign keys through a collection are commented-out candidates (`bound_<type>_id`) whose note says to add the role `where`; the role name is yours to look up. Dimensional `init` proposes a fact type's constant fixed references to other types active (an `fk` into the dim, a `correlation` to a fact), so the unedited facts join their dims; any-kind, tracked, engine-kind and membership edges stay commented candidates. It proposes a Type-2 dim only for a type with a proposed column of `temporal_class: tracked`: a column written once at creation (`constant`) makes no dim Type-2, and the engine's capacity and booking timelines are commented-out candidates with their versions per record. It still proposes what § Decision rules rejects: a Type-2 dim over a scenario's own counter at many versions per record. It also proposes one journey fact per type that runs a lifecycle, `fact_<type>_journey` (`grain: journey` over all the type's lifecycles in registry order, keyed `[<type>_id, lifecycle, run, entered_sim_time]`). Judge each against the census. | Run it against the real emit, then rename, re-key, split and wire FKs from your mapping table (§ Workflow step 2). `mode: base` has no `init`: a bare `mode: base` is already complete. |
 | `uv run fabulexa-forge export` / `uv run fabulexa-forge stream` | The **mechanical** gate: the YAML load plus the full reshape against an emit. It judges grammar, never meaning. | Run until exit 0, then profile (§ Workflow step 5). There is no config-only `validate` verb for export configs. |
 | `docs/examples/<world>/` | Curated full-world configs with a header decision log. | Optional: § Decision logs carries a worked header of its own. Read as a model of *reasoning*, never copy their claims. A curated config that names a column or kind this emit's sidecar lacks was written for another emit or format: it teaches nothing about this one. |
 
@@ -351,7 +351,7 @@ keys (§ Per mode, Dimensional).
 
    ```bash
    uv run fabulexa-forge export <fixture> my-config.yaml <out>.duckdb --fmt duckdb
-   mkdir -p <out-stream> && uv run fabulexa-forge stream <fixture> my-stream.yaml \
+   uv run fabulexa-forge stream <fixture> my-stream.yaml \
        --fmt jsonl --sink file --out <out-stream>
    ```
 
@@ -410,11 +410,18 @@ keys (§ Per mode, Dimensional).
    EOF
    ```
 
-   **A `.duckdb` target must not exist yet**: an export onto an earlier run's file
-   fails (`Table with name ... already exists`). Before each re-run delete
-   `<out>.duckdb`, or write a fresh path. Beside a `.duckdb` target the export also
+   **A run never writes over an earlier one.** A re-run is refused (`output already
+   exists` / `already holds tables this export writes`), naming the files or tables;
+   missing directories are created. Before each re-run remove the files or tables the
+   refusal names (the next refusal may name more), or write to a new path; never the
+   whole directory or `.duckdb` file, which another config may share. A full export that
+   fails leaves nothing of its own, so a corrected config re-runs onto the same path; a
+   failed stream keeps its topic files. Beside a `.duckdb` target the export also
    writes `<out>-<mode>-readme.md` and `<out>-<mode>-manifest.json` (a `csv` target
-   is a directory holding `<mode>-readme.md` and `<mode>-manifest.json`).
+   is a directory holding `<mode>-readme.md` and `<mode>-manifest.json`). Configs whose
+   table names differ can share one `.duckdb` file, but two of one mode share that
+   pair, and it describes only the later run's tables: give each its own file when
+   each needs its README.
 
    A non-zero exit names what failed: a validation error for a bad, unknown or
    missing field or a violated cross-field rule, or an export error for a name the
@@ -1137,8 +1144,8 @@ stream per state split one `state` per stream; a `MembershipStream` takes no
   renders as the sidecar has it: `record_index` counts from 0, a
   `presentation_id` counter from its `key_space.start`; say which in the header,
   since a consumer reads the first id. `init --mode streaming` proposes one stream per kind with
-  every property, engine kinds and empty kinds included: delete what the feed
-  does not need.
+  every property, engine kinds included, and comments out a kind with no rows:
+  delete what the feed does not need.
 - **A `u` event is a fact even when its payload is not.** A kind stream emits a
   `u` for every change in its change scope (all audited properties, unless `only`
   / `ignore` narrows it), whatever `properties` projects. Streaming a kind for its

@@ -7,7 +7,9 @@ No IO opens occur here other than via the writer and cursor modules.
 from __future__ import annotations
 
 import shutil
+from contextlib import nullcontext
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
@@ -39,6 +41,11 @@ from fabulexa_forge.exporters.companion.artifacts import WindowedArtifactState
 from fabulexa_forge.exporters.date_dimension import (
     check_date_refs_in_range,
     compile_date_dimension_spec,
+)
+from fabulexa_forge.exporters.output_target import (
+    create_output_directories,
+    fresh_output_target,
+    undo_on_failure,
 )
 from fabulexa_forge.exporters.query_spec import (
     ExportReport,
@@ -243,8 +250,8 @@ def _build_windowed_report(
     full exports: DuckDB carries the spec's declared keys, CSV always None.
     `provenance`, `kind_values`, `author_descriptions`,
     `author_table_description`, `event_log`, `supplement`, `calendar`,
-    `references`, and `window_bounds` are forwarded from each spec
-    verbatim — windowed and full stamping are identical for the same table.
+    `references`, `window_bounds`, and `computed_docs` are forwarded from
+    each spec verbatim — windowed and full stamping are identical for the same table.
 
     Args:
         specs: The compiled windowed QuerySpecs, in plan iteration order.
@@ -272,6 +279,7 @@ def _build_windowed_report(
                     calendar=spec.calendar,
                     references=spec.references,
                     window_bounds=spec.window_bounds,
+                    computed_docs=spec.computed_docs,
                 )
                 for spec in specs
             )
@@ -395,8 +403,11 @@ def export_window(
     .duckdb / a single drop directory at out (a CSV range stages at the
     sibling <out parent>/.tmp_<label> and renames to out), refused if out
     already exists — with no cursor touched and no bookkeeping tables
-    written. Under --next, fingerprint is the drip fingerprint the writer
-    stores on warehouse creation.
+    written. A range that fails leaves nothing behind (duckdb:
+    `fresh_output_target`; csv: the staging directory, or after the rename
+    `out` itself, is removed). Under --next, fingerprint is the drip
+    fingerprint the writer stores on warehouse creation, and a missing parent
+    directory is created.
 
     One invocation compiles exactly once — an explicit --from/--to range is
     a single range-window — so every plan notice reaches notice_sink once,
@@ -521,16 +532,32 @@ def export_window(
         notice_sink(keys_not_declarable_csv_notice())
 
     if fmt == "duckdb":
-        written_relations = write_duckdb_window(
-            emit, all_specs, out, window, fingerprint
-        )
-        windowed_export = _build_windowed_report(
-            all_specs, written_relations, include_keys=True
-        )
-        if is_range:
-            _write_windowed_artifacts(
-                emit, config, fmt, anchor, windowed_export.report, overlay, out, window
+        # A range is written whole or not at all; under --next the cursor
+        # decides what the target may already hold.
+        if not is_range:
+            create_output_directories((out,))
+        with (
+            fresh_output_target(out, all_names, config.mode, fmt)
+            if is_range
+            else nullcontext()
+        ):
+            written_relations = write_duckdb_window(
+                emit, all_specs, out, window, fingerprint
             )
+            windowed_export = _build_windowed_report(
+                all_specs, written_relations, include_keys=True
+            )
+            if is_range:
+                _write_windowed_artifacts(
+                    emit,
+                    config,
+                    fmt,
+                    anchor,
+                    windowed_export.report,
+                    overlay,
+                    out,
+                    window,
+                )
         return windowed_export
 
     # CSV path
@@ -555,10 +582,16 @@ def export_window(
                 f"failed to rename staging dir {staging_dir} to {out}: {exc}"
             ) from exc
 
-        windowed_export = _build_windowed_report(all_specs, written, include_keys=False)
-        _write_windowed_artifacts(
-            emit, config, fmt, anchor, windowed_export.report, overlay, out, window
-        )
+        # `out` is this run's own: an existing one was refused at entry.
+        with undo_on_failure(
+            [(f"files in the directory {out}", partial(shutil.rmtree, out))]
+        ):
+            windowed_export = _build_windowed_report(
+                all_specs, written, include_keys=False
+            )
+            _write_windowed_artifacts(
+                emit, config, fmt, anchor, windowed_export.report, overlay, out, window
+            )
         return windowed_export
 
     # --next CSV: stage into out/.tmp_<label>; the caller commits the cursor

@@ -60,6 +60,7 @@ def _dim_date_table_report(*, row_count: int | None = 14610) -> TableReport:
         calendar=CalendarSource(from_=_CALENDAR_FROM, to=_CALENDAR_TO),
         references={},
         window_bounds={},
+        computed_docs={},
     )
 
 
@@ -96,6 +97,7 @@ def _fk_and_date_ref_table_report(
             "doctor_fk": "dim_doctor",
         },
         window_bounds={},
+        computed_docs={},
     )
 
 
@@ -118,6 +120,7 @@ def _parse_shape_date_ref_table_report() -> TableReport:
         calendar=None,
         references={"birth_date_key": DATE_DIMENSION_TABLE_NAME},
         window_bounds={},
+        computed_docs={},
     )
 
 
@@ -144,6 +147,7 @@ def _bound_shape_date_ref_table_report(
         calendar=None,
         references={column_name: DATE_DIMENSION_TABLE_NAME},
         window_bounds={column_name: bound},
+        computed_docs={},
     )
 
 

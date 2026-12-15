@@ -13,9 +13,17 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+from _support.computed_columns import (
+    COMPUTED_DOCS,
+    computed_columns_config,
+    manifest_column_docs,
+    readme_column_docs,
+    readme_text,
+)
 from _support.emit_rows import history_row, structural_row
 from _support.notices import discard_notice_sink
 from _support.sidecar_builder import OriginDecl, TypeDecl, prop_column, write_emit
+from _support.spanning import write_spanning
 
 from exporters.base._base_emits import DAY_NS, build_base_test_emit
 from fabulexa_forge.config.models import (
@@ -28,6 +36,7 @@ from fabulexa_forge.config.models import (
     TableDecl,
 )
 from fabulexa_forge.exporters.companion.overlay import ReadmeOverlay
+from fabulexa_forge.exporters.dimensional.engine import export_dimensional
 from fabulexa_forge.incremental.driver import export_incremental_next, export_window
 from fabulexa_forge.incremental.windows import Window
 from fabulexa_forge.reader.emit import open_emit
@@ -423,6 +432,64 @@ def test_range_writes_null_next_window_index(tmp_path: Path) -> None:
         "next_window_index": None,
     }
     _assert_row_counts_are_none(manifest)
+
+
+# ---------------------------------------------------------------------------
+# Computed columns: a window's descriptions are the full export's
+# ---------------------------------------------------------------------------
+
+
+def test_windowed_exports_describe_computed_columns_as_the_full_export(
+    tmp_path: Path,
+) -> None:
+    """A `--next` window and a range state every computed column's description
+    and unit, in README and manifest, as the full export does."""
+    emit_dir = tmp_path / "emit"
+    emit_dir.mkdir()
+    write_spanning(emit_dir, None)
+    full, drip, ranged = tmp_path / "full", tmp_path / "drip", tmp_path / "ranged"
+
+    with open_emit(emit_dir) as emit:
+        export_dimensional(
+            emit,
+            computed_columns_config(),
+            full,
+            "csv",
+            None,
+            discard_notice_sink,
+            overlay=None,
+            supplements=(),
+        )
+        export_incremental_next(
+            emit,
+            computed_columns_config(sim_period_ns=40),
+            drip,
+            "csv",
+            None,
+            discard_notice_sink,
+            overlay=None,
+            supplements=(),
+        )
+        export_window(
+            emit,
+            computed_columns_config(),
+            ranged,
+            "csv",
+            None,
+            Window(index=None, start_ns=0, end_ns=50, label="r_ns0_ns50"),
+            None,
+            discard_notice_sink,
+            overlay=None,
+            supplements=(),
+        )
+
+    expected = manifest_column_docs(full / "dimensional-manifest.json")
+    assert {key: expected[key] for key in COMPUTED_DOCS} == COMPUTED_DOCS
+    for out in (drip, ranged):
+        assert manifest_column_docs(out / "dimensional-manifest.json") == expected
+        assert readme_column_docs(out / "dimensional-readme.md") == {
+            key: readme_text(*doc) for key, doc in expected.items()
+        }
 
 
 # ---------------------------------------------------------------------------

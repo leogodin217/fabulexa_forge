@@ -860,7 +860,7 @@ class ColumnDecl(StrictBaseModel):
     correlation: str | None = None
     """A base-layer column whose value links rows across tables (correlation key)."""
     derived: DerivedSpec | None = None
-    """A computed column produced by one of the five derivation kinds."""
+    """A computed column produced by one of the eight derivation kinds."""
     null: Literal[True] | None = None
     """Emits a NULL column — a placeholder the author intends to fill externally."""
     lookup: LookupClause | None = None

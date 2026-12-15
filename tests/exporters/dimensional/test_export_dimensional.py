@@ -400,19 +400,23 @@ def test_export_dimensional_idempotent_duckdb_row_counts(tmp_path: Path) -> None
 
 
 def test_export_dimensional_writer_failure_raises_export_runtime_error(
-    tmp_path: Path,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A writer failure surfaces as ExportRuntimeError."""
     emit_dir = _build_export_emit(tmp_path / "emit")
-    bad_path = tmp_path / "no_parent" / "sub" / "out.duckdb"
+    out = tmp_path / "out.duckdb"
     config = _make_export_config()
 
+    def _boom(*_args: object) -> None:
+        raise RuntimeError("simulated failure")
+
+    monkeypatch.setattr("fabulexa_forge.writers.duckdb._create_from_parts", _boom)
     with open_emit(emit_dir) as emit:
-        with pytest.raises(ExportRuntimeError):
+        with pytest.raises(ExportRuntimeError, match="simulated failure"):
             export_dimensional(
                 emit,
                 config,
-                bad_path,
+                out,
                 "duckdb",
                 None,
                 discard_notice_sink,

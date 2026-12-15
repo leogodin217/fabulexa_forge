@@ -45,7 +45,7 @@ build_source_plan → per-table plans + the event-log plan (all gates run here)
         tables[].membership  ──▶ junction render  (one row per membership interval)
         events               ──▶ event-log render (one polymorphic audit table)
    ▼
-writers (CSV | DuckDB — both via Emit.query_arrow)
+writers (CSV | DuckDB — both via Emit.query_typed)
 ```
 
 ---
@@ -1006,7 +1006,7 @@ composition).
 `--fmt csv` writes one `<table>.csv` per output table into the output directory;
 `--fmt duckdb` writes one typed table per output table into a single `.duckdb`
 file. Both via the shared writer dispatch (`exporters/query_spec.py`),
-materializing through `Emit.query_arrow`; see [`writers.md`](writers.md). A
+materializing through `Emit.query_typed`; see [`writers.md`](writers.md). A
 zero-row table is still emitted (header-only CSV / empty typed table). The
 return contract matches every other mode: a mapping of every output table name
 to its row count.

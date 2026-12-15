@@ -7,7 +7,7 @@
 `write_duckdb`.
 
 The output adapters. A writer takes a table's ordered parts — one `SELECT` for almost
-every table — materializes each through `Emit.query_arrow`, never a raw connection, and
+every table — materializes each through `Emit.query_typed`, never a raw connection, and
 serializes the typed Arrow results in order to one output target. Writers are generic: they carry no mode or schema knowledge
 and own only their output. CSV and DuckDB serve every mode that materializes a
 `SELECT` (dimensional, source, base); most of their serialization contract —
@@ -28,7 +28,7 @@ owned here, since they serve every mode with an elected rendering
 - **Output.** One `<name>.csv` file or one typed table in a `.duckdb` file. Each
   writer returns the row count written; a zero-row result still emits the file /
   table.
-- **Materialization.** Every writer runs its query through `Emit.query_arrow`; none
+- **Materialization.** Every writer runs its query through `Emit.query_typed`; none
   opens `run.duckdb` directly.
 - **Planned paths, callable.** `csv_output_paths(out, table_names, window_label)`
   names every data file a CSV write lands — `<out>/<table>.csv`, or
@@ -39,7 +39,7 @@ owned here, since they serve every mode with an elected rendering
 
 ## Semantics
 
-A writer materializes each part through `Emit.query_arrow`, serializes the typed
+A writer materializes each part through `Emit.query_typed`, serializes the typed
 Arrow result to one target, and returns the row count written, summed over the parts; a
 zero-row relation still emits the file or table. Writers hold no schema or mode knowledge. The
 non-temporal CSV and DuckDB serialization contracts — column typing, newline
@@ -146,6 +146,6 @@ the caller's decision, never the writer's ([`declared-keys.md`](declared-keys.md
 | [`value-rendering-elections.md`](value-rendering-elections.md) | The `decimal` election whose `DECIMAL(p, s)` CSV text form this doc owns, and the event-log site that pins its in-JSON temporal text to these forms. |
 | [`declared-keys.md`](declared-keys.md) | The `declare_keys` capability that feeds the DuckDB keyed creation path. |
 | [`supplements.md`](supplements.md) | The supplement type vocabulary bounded by the pinned text forms; the source-is-output gate that reads `csv_output_paths`. |
-| [`reader.md`](reader.md) | `Emit.query_arrow` — the one materialization path every writer uses — and the session-zone pin that makes temporal serialization machine-independent. |
+| [`reader.md`](reader.md) | `Emit.query_typed` — the one materialization path every writer uses — and the session-zone pin that makes temporal serialization machine-independent. |
 | [`README.md`](README.md) | Design index, package layout, staged roadmap. |
 | [`../../CLAUDE.md`](../../CLAUDE.md) | Principles, the isolation boundary, vocabulary. |

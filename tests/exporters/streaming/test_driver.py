@@ -31,6 +31,7 @@ from fabulexa_forge.config.models import (
 from fabulexa_forge.errors import (
     ExportError,
     ExportRuntimeError,
+    OutputTargetExists,
 )
 from fabulexa_forge.exporters.streaming.driver import stream_export
 from fabulexa_forge.exporters.streaming.pacer import ResolvedClock
@@ -124,6 +125,32 @@ def _make_anchor() -> EffectiveAnchor:
     return make_anchor()
 
 
+def _stream_to_files(emit_dir: Path, config: StreamConfig, out: Path) -> None:
+    """Stream `config` as unpaced JSONL to the file sink at `out`."""
+    with open_emit(emit_dir) as emit:
+        stream_export(
+            emit,
+            config,
+            fmt="jsonl",
+            sink="file",
+            out=out,
+            anchor=None,
+            notice_sink=discard_notice_sink,
+        )
+
+
+def _refuse_head(*_args: object) -> None:
+    """Stands in for `open_stream_playback` where no head may open."""
+    pytest.fail("the head opened before the target was checked")
+
+
+def _forbid_head(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Fail the test if the stream opens its head."""
+    monkeypatch.setattr(
+        "fabulexa_forge.playback.stream.open_stream_playback", _refuse_head
+    )
+
+
 # ---------------------------------------------------------------------------
 # Precondition raises — three ExportRuntimeError guards in stream_export
 # ---------------------------------------------------------------------------
@@ -182,48 +209,64 @@ class TestStreamExportPreconditions:
                     notice_sink=discard_notice_sink,
                 )
 
-    def test_file_sink_with_missing_out_dir_raises_naming_it(
+    def test_file_sink_creates_a_missing_out_dir(self, tmp_path: Path) -> None:
+        """A missing out directory is created, its parents included."""
+        emit_dir = _build_emit(tmp_path, "item", [], [])
+        out = tmp_path / "not" / "there"
+        _stream_to_files(emit_dir, _make_config("item"), out)
+        assert (out / "item.jsonl").read_bytes() == b""
+
+    def test_existing_topic_file_is_refused_before_the_head_opens(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A second run is refused naming the topic's file, an empty topic's
+        included, with no head opened and the file unchanged."""
+        emit_dir = _build_emit(tmp_path, "item", [], [])
+        config = _make_config("item")
+        out = tmp_path / "out"
+        _stream_to_files(emit_dir, config, out)
+        _forbid_head(monkeypatch)
+        with pytest.raises(OutputTargetExists, match="item.jsonl"):
+            _stream_to_files(emit_dir, config, out)
+        assert [path.name for path in out.iterdir()] == ["item.jsonl"]
+        assert (out / "item.jsonl").read_bytes() == b""
+
+    def test_two_configs_with_different_topics_share_a_directory(
         self, tmp_path: Path
     ) -> None:
-        """A missing out directory raises ExportRuntimeError naming the path.
-
-        The driver refuses rather than creating the directory (matching `export`),
-        and refuses up front so nothing is written before the failure.
-        """
+        """The rule is per topic file, not per directory."""
         emit_dir = _build_emit(tmp_path, "item", [], [])
-        config = _make_config("item")
-        missing = tmp_path / "not-there"
-        with open_emit(emit_dir) as emit:
-            with pytest.raises(ExportRuntimeError, match="no such directory") as exc:
-                stream_export(
-                    emit,
-                    config,
-                    fmt="jsonl",
-                    sink="file",
-                    out=missing,
-                    anchor=None,
-                    notice_sink=discard_notice_sink,
-                )
-        assert str(missing) in str(exc.value)
-        assert not missing.exists(), "the driver must not create the output directory"
+        out = tmp_path / "out"
+        for topic in ("first", "second"):
+            config = StreamConfig(
+                content="state-changes",
+                streams=[KindStream(name=topic, kind="item", properties=[])],
+            )
+            _stream_to_files(emit_dir, config, out)
+        assert {path.name for path in out.iterdir()} == {"first.jsonl", "second.jsonl"}
 
-    def test_file_sink_with_out_pointing_at_a_file_raises(self, tmp_path: Path) -> None:
-        """An `out` that exists but is a regular file raises, saying so."""
+    def test_stream_refused_by_a_business_rule_creates_no_directory(
+        self, tmp_path: Path
+    ) -> None:
+        """The directory is created only once the stream is known to run."""
         emit_dir = _build_emit(tmp_path, "item", [], [])
-        config = _make_config("item")
+        out = tmp_path / "out"
+        with pytest.raises(ExportError):
+            _stream_to_files(emit_dir, _make_config("no_such_kind"), out)
+        assert not out.exists()
+
+    def test_file_sink_with_out_pointing_at_a_file_raises(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """An `out` that is a regular file is refused with no head opened, the file
+        unchanged."""
+        emit_dir = _build_emit(tmp_path, "item", [], [])
         not_a_dir = tmp_path / "a-file"
-        not_a_dir.write_text("", encoding="utf-8")
-        with open_emit(emit_dir) as emit:
-            with pytest.raises(ExportRuntimeError, match="not a directory"):
-                stream_export(
-                    emit,
-                    config,
-                    fmt="jsonl",
-                    sink="file",
-                    out=not_a_dir,
-                    anchor=None,
-                    notice_sink=discard_notice_sink,
-                )
+        not_a_dir.write_text("mine", encoding="utf-8")
+        _forbid_head(monkeypatch)
+        with pytest.raises(ExportRuntimeError, match="a-file exists and is not a dir"):
+            _stream_to_files(emit_dir, _make_config("item"), not_a_dir)
+        assert not_a_dir.read_text(encoding="utf-8") == "mine"
 
 
 # ---------------------------------------------------------------------------

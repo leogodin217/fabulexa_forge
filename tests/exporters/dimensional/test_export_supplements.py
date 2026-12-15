@@ -3,8 +3,8 @@
 Covers: CSV + DuckDB full export table order and TableReport.supplement
 stamping, written-value round-trip (NULL / DATE / DECIMAL), CSV idempotency,
 manifest supplement provenance + embedded config, the README's supplement
-section and overlay slot, SupplementSourceIsOutput under CSV / DuckDB /
-manifest-path collisions, a SupplementValueInvalid refusal leaving the output
+section and overlay slot, a source at the CSV / DuckDB / manifest output
+path refused, a SupplementValueInvalid refusal leaving the output
 empty, and a no-supplements export unaffected.
 """
 
@@ -30,6 +30,7 @@ from fabulexa_forge.config.models import (
     TableDecl,
 )
 from fabulexa_forge.errors import (
+    ExportRuntimeError,
     ReadmeOverlayUnknownTable,
     SupplementSourceIsOutput,
     SupplementValueInvalid,
@@ -460,7 +461,7 @@ def test_overlay_table_slot_naming_unknown_table_refused(
 
 
 # ---------------------------------------------------------------------------
-# SupplementSourceIsOutput: CSV / DuckDB / manifest-path collisions
+# A supplement source at an output path: CSV / DuckDB / manifest
 # ---------------------------------------------------------------------------
 
 
@@ -494,7 +495,8 @@ def test_source_is_output_csv_own_output_file(
 
 
 def test_source_is_output_duckdb_out_path(spanning_dir: Path, tmp_path: Path) -> None:
-    """A file supplement whose source sits at the DuckDB `out` path is refused."""
+    """A file supplement whose source sits at the DuckDB `out` path is refused: no
+    supplement source is a DuckDB file, so the target rule stops it first."""
     db_dir = tmp_path / "db_dir"
     db_dir.mkdir()
     out_path = db_dir / "warehouse.duckdb"
@@ -503,7 +505,7 @@ def test_source_is_output_duckdb_out_path(spanning_dir: Path, tmp_path: Path) ->
     supplements = load_supplements(config, db_dir)
 
     with open_emit(spanning_dir) as emit:
-        with pytest.raises(SupplementSourceIsOutput):
+        with pytest.raises(ExportRuntimeError, match="as a DuckDB file"):
             export_dimensional(
                 emit,
                 config,
@@ -524,30 +526,30 @@ def test_source_is_output_duckdb_out_path(spanning_dir: Path, tmp_path: Path) ->
 
 
 def test_source_is_output_manifest_path(spanning_dir: Path, tmp_path: Path) -> None:
-    """A file supplement whose source sits at the manifest's own path is refused."""
-    out_dir = tmp_path / "out"
-    out_dir.mkdir()
+    """A file supplement whose source sits at the manifest's own path is refused
+    under DuckDB too, where an existing manifest is otherwise rewritten."""
+    out_path = tmp_path / "warehouse.duckdb"
     _readme_path, manifest_path = companion_artifact_paths(
-        out_dir, "dimensional", "csv"
+        out_path, "dimensional", "duckdb"
     )
     manifest_path.write_text(_REGION_CODE_CSV, encoding="utf-8")
     config = _make_config([_region_code_decl(file=manifest_path.name)])
-    supplements = load_supplements(config, out_dir)
+    supplements = load_supplements(config, tmp_path)
 
     with open_emit(spanning_dir) as emit:
         with pytest.raises(SupplementSourceIsOutput):
             export_dimensional(
                 emit,
                 config,
-                out_dir,
-                "csv",
+                out_path,
+                "duckdb",
                 None,
                 discard_notice_sink,
                 None,
                 supplements,
             )
 
-    assert not (out_dir / "dim_courier.csv").exists()
+    assert not out_path.exists()
     assert manifest_path.read_text(encoding="utf-8") == _REGION_CODE_CSV
 
 

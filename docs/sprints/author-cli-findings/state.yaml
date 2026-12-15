@@ -1,0 +1,34 @@
+sprint: author-cli-findings
+parent_branch: author-cli-findings-work
+baseline_sha: 4e0b5821e76f3c107cdb838c4101c2be02098597
+started: 2026-12-15
+current_phase: 4
+tier: standard
+# Phase 1 starts with spec § Step 0: merge main once control says S4 sprint A (declared-types) has landed.
+estimate_minutes: 285   # merge 15, phases 75+60+60, cleanup 40, sprint end 35
+capabilities:
+  - cli: [one output-target rule for export and stream, stdout stream is pure JSON lines]
+  - init: [no empty topic, Type-2 from temporal_class and engine_written, role candidates]
+  - companion: [computed columns described in README and manifest]
+gates:
+  # Every phase, plus pre-commit (implementer and reviewer). After a fix: `uv run pytest --lf -q`, then
+  # this once. Read pytest's own summary line before any commit. Sprint end: spec § Sprint end.
+  tests:
+    - "PYTEST_ADDOPTS=--maxfail=3 ~/.claude/handoffs/control2/gate make check"
+phases:
+  1:
+    status: complete
+    name: "where a run writes"
+    demo: "docs/sprints/author-cli-findings/demos/phase_1_output_target.py"
+  2:
+    status: complete
+    name: "what init proposes"
+    demo: "docs/sprints/author-cli-findings/demos/phase_2_init_proposals.py"
+  3:
+    status: complete
+    name: "what the README says of a computed column"
+    demo: "docs/sprints/author-cli-findings/demos/phase_3_computed_columns.py"
+  4:
+    status: complete
+    name: "cleanup and canonical docs"
+    demo: "docs/sprints/author-cli-findings/demos/phase_4_cleanup.py"

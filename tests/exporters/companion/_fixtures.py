@@ -273,6 +273,7 @@ def documented_actor_table_report(
         calendar=None,
         references={},
         window_bounds={},
+        computed_docs={},
     )
 
 
@@ -335,6 +336,7 @@ def event_log_table_report(
         calendar=None,
         references={},
         window_bounds={},
+        computed_docs={},
     )
 
 
@@ -379,6 +381,7 @@ def history_interval_table_report(
         calendar=None,
         references={},
         window_bounds={},
+        computed_docs={},
     )
 
 
@@ -419,6 +422,7 @@ def value_mapped_table_report(
         calendar=None,
         references={},
         window_bounds={},
+        computed_docs={},
     )
 
 
@@ -472,4 +476,5 @@ def structural_identity_table_report(
         calendar=None,
         references={},
         window_bounds={},
+        computed_docs={},
     )

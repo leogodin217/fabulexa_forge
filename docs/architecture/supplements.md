@@ -191,7 +191,7 @@ declared table's own rows are. What the author typed is what the warehouse holds
 | Two supplements share a name, or a supplement's name equals a declared dimensional table's `name` | Refused at parse (`supplements_names_unique`, naming both). A dimensional output table's name is its author-declared `name`, so both lists are on the config and the collision is decidable before any emit opens |
 | `name` is a bookkeeping name (`_export_meta`, `_export_windows`) | Refused at plan compile (gate 1 above) |
 | CSV filename under `fmt: csv` | `<name>.csv` in the output directory (or the window drop), like any table; SQL-identifier names cannot collide with the companion artifact filenames |
-| The resolved source file is a path the invocation writes, or lies under a directory it removes | `SupplementSourceIsOutput` before any write, naming the supplement and the path |
+| The resolved source file is a path the invocation writes, or lies under a directory it removes | `SupplementSourceIsOutput` before any write, naming the supplement and the path; on a full export the target rule refuses some of these first, naming the path (below) |
 
 The last row exists because the natural config — `name: custom_rate_tier`,
 `file: custom_rate_tier.csv`, the config's directory as the CSV output directory —
@@ -206,6 +206,13 @@ invocation removes wholesale (under `--next` CSV the window drop `<out>/<label>`
 and the staging directory `<out>/.tmp_<label>`; under a CSV range the sibling
 staging directory `<out parent>/.tmp_<label>`). A full export and every DuckDB
 invocation remove nothing, so their containment set is empty.
+
+On a full export the target rule
+([`companion-artifacts.md`](companion-artifacts.md) § Writing rules) looks at the
+target before the compile, so it meets two of these cases first: a source at the
+`.duckdb` path itself, which is not a DuckDB file (`ExportRuntimeError`), and a source
+at a CSV target's README or manifest path (`OutputTargetExists`). Each refusal names
+the path, and the source file is untouched.
 
 Neither set is enumerated by the caller. Each site that lands a file or removes
 a directory exposes its planned paths through one pure naming function — the CSV
@@ -285,7 +292,7 @@ Load-time and plan-time rules:
 | No supplement name is a bookkeeping table name | Plan compile | `ExportError` (the shared predicate, the supplement message) |
 | A `TIMESTAMPTZ` column has a resolved anchor | Plan compile | `TemporalRenderRequiresAnchor` |
 | Every non-`NULL` cell `TRY_CAST`s to its declared type | Plan compile, before any write | `SupplementValueInvalid` |
-| No file supplement's resolved path is an output file or lies under a removed directory | Before any write | `SupplementSourceIsOutput` |
+| No file supplement's resolved path is an output file or lies under a removed directory | Before any write | `SupplementSourceIsOutput`, or the target rule's refusal where it comes first (§ Output naming and the source-is-output gate) |
 | Only a supplement's data-affecting fields move the incremental fingerprint | Test-guarded — [`tests/incremental/test_supplements.py`](../../tests/incremental/test_supplements.py) | `IncrementalFingerprintMismatch` on a changed file byte, inline row, column name, column order, or type; never on a changed description or a moved / renamed file with identical bytes |
 | Every packed export config's file supplements exist under the dataset directory and do not escape it | Pack build | `PackBuildError` naming the config and the path |
 
