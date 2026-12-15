@@ -27,7 +27,7 @@ from typing import TYPE_CHECKING, Literal
 
 import duckdb
 import pytest
-from _support.corrupt_runs import dangle_order_reference, run_corrupt
+from _support.corrupt_runs import dangle_order_reference, hand_edited, run_corrupt
 from _support.dimensional_export import (
     ORDER_CUSTOMER_FK,
     dimensional_config,
@@ -583,6 +583,74 @@ def test_journey_rows_follow_the_registry_order(
     rows = _journey_rows(journey_dir, _journey_table(lifecycles=lifecycles))
 
     assert rows == EXPECTED_JOURNEY
+
+
+def test_journey_rows_order_by_run_before_sim_time(
+    journey_dir: Path, tmp_path: Path
+) -> None:
+    """Within a record and lifecycle, `run` orders before the entered
+    `sim_time`. A run only grows along a clean tape, so the two agree on any
+    clean bundle; a hand-edited `run__ed` (p1's run 1 at 0 rewritten to 3)
+    makes p1's run-2 row, entered at 50, sort before its run-3 rows entered
+    at 0, 10 and 20. (The journey world is not C18-conformant, so `corrupt`
+    refuses it; the edit is by hand.)
+
+    Mutant: `run` and `sim_time` swapped in `_JOURNEY_ORDER_BY`, delivering
+    p1's run-3 rows first."""
+    bundle = hand_edited(
+        journey_dir,
+        tmp_path / "run-rewritten",
+        [
+            "UPDATE history SET value = '3' WHERE record_id = 'p1'"
+            " AND property = 'run__ed' AND sim_time = 0"
+        ],
+    )
+
+    rows = _journey_rows(bundle, _journey_table(lifecycles=("ed",)))
+
+    assert rows[:4] == [
+        ("p1", "ed", 2, "waiting", 50, None),
+        ("p1", "ed", 3, "waiting", 0, 10),
+        ("p1", "ed", 3, "triaged", 10, 20),
+        ("p1", "ed", 3, "discharged", 20, 50),
+    ]
+
+
+def test_journey_tie_follows_the_tie_breakers(
+    journey_dir: Path, tmp_path: Path
+) -> None:
+    """A corrupted same-instant tie repeats (lifecycle, record, run,
+    sim_time); `lead_sim_time` ASC NULLS LAST then `state` break it, every
+    run. p1's `ed` gets three values at 10 by hand (`discharged` collided
+    onto 10, an extra `admitted` row copied from `triaged`): two zero-length
+    intervals, ordered by state (`discharged` before `triaged`), then the
+    one that runs on to 50 (`admitted`, last by `lead_sim_time` though first
+    by state).
+
+    Mutants: the `lead_sim_time` tie-breaker dropped (`admitted` first); the
+    `state` tie-breaker dropped, or both (`triaged` before `discharged`, the
+    derivation's own order)."""
+    bundle = hand_edited(
+        journey_dir,
+        tmp_path / "tie",
+        [
+            "UPDATE history SET sim_time = 10 WHERE record_id = 'p1'"
+            " AND property = 'state__ed' AND value = 'discharged'",
+            "INSERT INTO history SELECT * REPLACE ('admitted' AS value)"
+            " FROM history WHERE record_id = 'p1' AND property = 'state__ed'"
+            " AND value = 'triaged'",
+        ],
+    )
+
+    rows = _journey_rows(bundle, _journey_table(lifecycles=("ed",)))
+
+    assert rows[:5] == [
+        ("p1", "ed", 1, "waiting", 0, 10),
+        ("p1", "ed", 1, "discharged", 10, 10),
+        ("p1", "ed", 1, "triaged", 10, 10),
+        ("p1", "ed", 1, "admitted", 10, 50),
+        ("p1", "ed", 2, "waiting", 50, None),
+    ]
 
 
 # ---------------------------------------------------------------------------

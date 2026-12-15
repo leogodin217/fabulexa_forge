@@ -477,7 +477,7 @@ def _duplicate_key_count(
         ),
     ).rename_columns([*names, "n"])
     totals = counts.group_by(names).aggregate([("n", "sum")])
-    return sum(1 for rows in totals.column("n_sum").to_pylist() if rows > 1)
+    return sum(1 for count in totals.column("n_sum").to_pylist() if count > 1)
 
 
 def resolve_upsert_delivery(
