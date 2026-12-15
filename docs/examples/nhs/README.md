@@ -88,8 +88,8 @@ keyed twice; and the admission/discharge/transfer feed is down for about two
 days twice (21–23 June 2024 and 24–26 June 2025), losing all 86
 inpatient-spell state changes inside those windows. In the dimensional
 export that shows as `dim_patient` rows with an empty `ethnic_category`, 26
-booking ids twice in `fact_booking`, and `fact_pathway_state` short of
-inpatient_spell rows. No operation touches the bed stays or the queue waits.
+booking ids twice in `fact_booking`, and `fact_pathway_state` 38 rows short
+(all inpatient_spell). No operation touches the bed stays or the queue waits.
 
 ## Traps
 
