@@ -137,8 +137,11 @@ def title_for(path: str, mode: str, text: str) -> str:
 
 
 def yaml_scalar(title: str) -> str:
-    """`title` as a YAML value, quoted when it holds a colon."""
-    return f'"{title}"' if ":" in title else title
+    """`title` as a YAML value, quoted and escaped when it holds a colon."""
+    if ":" not in title:
+        return title
+    escaped = title.replace("\\", "\\\\").replace('"', '\\"')
+    return f'"{escaped}"'
 
 
 def document_around(text: str, position: int) -> str:

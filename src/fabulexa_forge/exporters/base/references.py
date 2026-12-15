@@ -3,8 +3,8 @@
 A pure reading of the finished plan; no emit, no SQL. The engine stamps the
 answer onto every `QuerySpec`.
 
-Layer-direction invariant: imports the sibling plan module and the
-mode-neutral query_spec module only.
+Layer-direction invariant: imports the sibling plan module, the mode-neutral
+query_spec module and the reader's records-column names only.
 """
 
 from __future__ import annotations
@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING
 
 from fabulexa_forge.exporters.base.plan import REF_INDEX_PREFIX
 from fabulexa_forge.exporters.query_spec import ColumnReference, ReferenceCondition
+from fabulexa_forge.reader.records_columns import PROP_PREFIX
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -23,8 +24,6 @@ if TYPE_CHECKING:
         BaseTableSpec,
         ReferenceKey,
     )
-
-_PROP_PREFIX = "prop__"
 
 
 def _output_name(spec: "BaseTableSpec", identity: str) -> str:
@@ -87,7 +86,7 @@ def _table_references(
         }
         if reference.value_column_shipped:
             columns = {
-                f"{_PROP_PREFIX}{reference.property_name}": reference.value_surfaces,
+                f"{PROP_PREFIX}{reference.property_name}": reference.value_surfaces,
                 **columns,
             }
         for identity, surfaces in columns.items():

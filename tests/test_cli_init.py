@@ -9,7 +9,9 @@ column, the `presentation_keys` advisory and the `keys` block, loadability, and
 determinism through the CLI.
 
 Every dimensional case builds its emit through
-`_support.sidecar_builder.write_emit` from type declarations, with no rows:
+`_support.sidecar_builder.write_emit` from type declarations, with no rows but
+the documented emit's one record, since `--mode streaming` refuses an emit with
+none:
 a dimension type `location` (one constant column, so `scd: type1`), a
 dimension type `sensor` (a constant `label` and a tracked `status`, so
 `scd: type2`), a fact type `event` with a constant fixed reference to
@@ -23,7 +25,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 import yaml
-from _support.emit_rows import member_columns
+from _support.emit_rows import history_row, member_columns, structural_row
 from _support.notices import discard_notice_sink
 from _support.sidecar_builder import (
     EngineKindDecl,
@@ -93,11 +95,15 @@ def _write(
     types: Sequence[TypeDecl],
     *,
     engine_kinds: Sequence[EngineKindDecl] = (),
+    rows: Mapping[str, Sequence[Mapping[str, object]]] | None = None,
     extra: Mapping[str, object] | None = None,
 ) -> Path:
-    """Write a rowless emit of the declarations to `dest`; return `dest`."""
+    """Write an emit of the declarations to `dest`, rowless unless `rows` is
+    given; return `dest`."""
     dest.mkdir(parents=True, exist_ok=True)
-    write_emit(dest, types=types, engine_kinds=engine_kinds, rows={}, extra=extra)
+    write_emit(
+        dest, types=types, engine_kinds=engine_kinds, rows=rows or {}, extra=extra
+    )
     return dest
 
 
@@ -402,7 +408,7 @@ def build_documented_dim_emit(
 ) -> Path:
     """A documented dimension type ('equipment'): a documented constant column
     and a documented tracked column (so the stub is type-2), plus the scenario
-    prose given."""
+    prose given; one record."""
     equipment = TypeDecl(
         name="equipment",
         role="dimension",
@@ -430,7 +436,17 @@ def build_documented_dim_emit(
         "scenario_name": scenario_name,
     }
     extra = {key: value for key, value in scenario.items() if value is not None}
-    return _write(dest, (equipment,), extra=extra)
+    rows = {
+        "records__equipment": [
+            {
+                **structural_row("e01", 0, 0, 0, "listed", None),
+                "prop__label": "FL-1",
+                "prop__status": "idle",
+            }
+        ],
+        "history": [history_row("equipment", "e01", "status", 0, "idle")],
+    }
+    return _write(dest, (equipment,), rows=rows, extra=extra)
 
 
 def test_scenario_comment_present_when_declared(tmp_path: Path) -> None:
@@ -477,8 +493,9 @@ def test_scenario_comment_name_only(tmp_path: Path) -> None:
     ],
     ids=["line_breaks", "blank"],
 )
+@pytest.mark.parametrize("mode", ["dimensional", "streaming"])
 def test_scenario_comment_heading_is_always_one_line(
-    tmp_path: Path, scenario_name: str, heading: str
+    tmp_path: Path, mode: str, scenario_name: str, heading: str
 ) -> None:
     """A name's line breaks collapse to spaces, so none of it escapes the
     comment; a blank name counts as undeclared."""
@@ -487,7 +504,9 @@ def test_scenario_comment_heading_is_always_one_line(
         scenario_description="A warehouse equipment scenario.",
         scenario_name=scenario_name,
     )
-    content = _init_text(emit_dir, tmp_path)
+    out_path = tmp_path / "candidate.yaml"
+    assert main(["init", str(emit_dir), str(out_path), "--mode", mode]) == 0
+    content = out_path.read_text(encoding="utf-8")
     assert content.startswith(
         f"# Scenario:{heading}\n#   A warehouse equipment scenario.\n"
     )

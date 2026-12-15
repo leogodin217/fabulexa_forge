@@ -45,6 +45,11 @@ _BUSINESS = {
     "kind": "customer",
     "where": {"prop__segment": "business"},
 }
+_LISTED_SEGMENTS = {
+    "name": "listed_segments",
+    "kind": "customer",
+    "where": {"prop__segment": ["retail", "business"]},
+}
 _GOLD = {"name": "gold", "kind": "customer", "state": {"loyalty": "gold"}}
 _RETAIL_GOLD = {**_RETAIL, "name": "retail_gold", "state": {"loyalty": "gold"}}
 _COURIERS = {"name": "couriers", "kind": "courier"}
@@ -282,6 +287,37 @@ _LOG_CASES: dict[
         ],
         (_when("listed_retail", "item_type", "customer"),),
     ),
+    "same_where_list": (
+        [_CUSTOMERS, _LISTED_SEGMENTS],
+        [{"kind": "customer", "where": {"prop__segment": ["retail", "business"]}}],
+        (_when("listed_segments", "item_type", "customer"),),
+    ),
+    "same_where_list_with_null": (
+        [_CUSTOMERS, {**_RETAIL, "where": {"prop__segment": ["retail", None]}}],
+        [{"kind": "customer", "where": {"prop__segment": ["retail", None]}}],
+        (_when("retail", "item_type", "customer"),),
+    ),
+    "same_where_not_in_with_null": (
+        [
+            _CUSTOMERS,
+            {**_RETAIL, "where": {"prop__segment": {"not_in": ["business", None]}}},
+        ],
+        [
+            {
+                "kind": "customer",
+                "where": {"prop__segment": {"not_in": ["business", None]}},
+            }
+        ],
+        (_when("retail", "item_type", "customer"),),
+    ),
+    "same_where_list_other_order": (
+        [_RETAIL, _LISTED_SEGMENTS],
+        [{"kind": "customer", "where": {"prop__segment": ["business", "retail"]}}],
+        (
+            _when("retail", "item_type", "customer", partial=True),
+            _when("listed_segments", "item_type", "customer", partial=True),
+        ),
+    ),
     "two_tables_alike": (
         [_RETAIL, _CUSTOMERS, {**_RETAIL, "name": "retail_again"}],
         [{"kind": "customer", "where": {"prop__segment": "retail"}}],
@@ -347,8 +383,9 @@ def test_log_item_type_names_the_tables_that_hold_its_items(
     case: str, spanning: Path
 ) -> None:
     """An item type one records source logs names only the tables that select
-    alike, `partial` under `state` only; any other names every table of the
-    kind (a membership source's owner), each once."""
+    alike, `partial` under `state` only; a `where` list in another order is
+    not alike. Any other names every table of the kind (a membership source's
+    owner), each once."""
     tables, log_sources, expected = _LOG_CASES[case]
 
     assert _references(spanning, tables, log_sources)["log"] == {"item_id": expected}

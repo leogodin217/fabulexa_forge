@@ -65,6 +65,7 @@ from fabulexa_forge.exporters.base.engine import export_base
 from fabulexa_forge.exporters.companion.artifacts import companion_artifact_paths
 from fabulexa_forge.exporters.dimensional.engine import export_dimensional
 from fabulexa_forge.exporters.dimensional.init import generate_init_config
+from fabulexa_forge.exporters.query_spec import ColumnReference
 from fabulexa_forge.exporters.source.engine import export_source
 from fabulexa_forge.exporters.source.init import generate_source_init_config
 from fabulexa_forge.exporters.supplements import load_supplements
@@ -675,3 +676,53 @@ def test_only_a_range_marks_the_keys_into_a_dimension_with_history(
     expected = _RANGE_ENTRIES if form == "range" else _FULL_ENTRIES
     with open_emit(deliveries.emit_dir("spanning")) as emit:
         assert _stated(emit, mode, tmp_path / "out.duckdb", form) == expected[mode]
+
+
+@pytest.mark.parametrize(
+    ("closing_columns", "write_mode"),
+    [
+        ([], "append"),
+        ([{"name": "valid_to", "derived": {"scd_window": "valid_to"}}], "upsert"),
+    ],
+    ids=["append", "upsert"],
+)
+def test_a_range_marks_the_key_into_a_dimension_it_appends_or_upserts(
+    deliveries: Deliveries,
+    closing_columns: list[dict[str, object]],
+    write_mode: str,
+    tmp_path: Path,
+) -> None:
+    """A type-2 dimension whose columns never change on a delivered row is
+    appended; one with `valid_to`, which a later version closes, is upserted.
+    The `fk` into either is `partial`."""
+    document = yaml.safe_load(_RANGE_DIMENSIONAL)
+    dimension = next(
+        table
+        for table in document["dimensional"]["tables"]
+        if table["name"] == "dim_customer"
+    )
+    dimension["columns"] += closing_columns
+    # k01's two versions start 40 ns apart, at one printed `valid_from`; an
+    # upsert needs a key that tells them apart.
+    dimension["key"] = ["customer_id", "loyalty", "valid_from"]
+    config = ExportConfig.model_validate(document)
+    with open_emit(deliveries.emit_dir("spanning")) as emit:
+        anchor = resolve_effective_anchor(emit.sidecar.runtime(), None, None, None)
+        export = export_window(
+            emit,
+            config,
+            tmp_path / "out.duckdb",
+            "duckdb",
+            anchor,
+            parse_range("2024-01-01", "2024-01-02", anchor),
+            None,
+            discard_notice_sink,
+            None,
+            (),
+        )
+
+    tables = {table.name: table for table in export.report.tables}
+    assert tables["dim_customer"].write_mode == write_mode
+    assert tables["fact_order"].references["customer_key"] == (
+        ColumnReference("dim_customer", "customer_id", None, True),
+    )
