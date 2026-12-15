@@ -160,7 +160,9 @@ def _run_elapsed(
     return its rows."""
     _write_decisions(dest, rows)
     with open_emit(dest) as emit:
-        expr, joins = build_elapsed_expr(col, _TABLE, emit.sidecar)
+        expr, joins = build_elapsed_expr(
+            col, _TABLE, emit.sidecar, "_grain", _make_table_decl_with(col)
+        )
         join_sql = " ".join(joins)
         sql = (
             f"SELECT {expr}"
@@ -255,7 +257,9 @@ def test_build_elapsed_expr_list_other_where_renders_in(tmp_path: Path) -> None:
     """List-valued other_where renders an IN condition in the counterpart JOIN."""
     col = _make_col_with_other_where({"prop__decision_type": ["ed_arrival", "triage"]})
     sidecar = _make_sidecar(tmp_path)
-    _, joins = build_elapsed_expr(col, _TABLE, sidecar)
+    _, joins = build_elapsed_expr(
+        col, _TABLE, sidecar, "_grain", _make_table_decl_with(col)
+    )
     assert "IN ('ed_arrival', 'triage')" in joins[0]
 
 
@@ -406,7 +410,9 @@ def test_build_elapsed_expr_as_interval_uses_to_microseconds(tmp_path: Path) -> 
     """as: interval renders via to_microseconds, not a unit divisor."""
     col = _make_col_interval()
     sidecar = _make_sidecar(tmp_path)
-    expr, _ = build_elapsed_expr(col, _TABLE, sidecar)
+    expr, _ = build_elapsed_expr(
+        col, _TABLE, sidecar, "_grain", _make_table_decl_with(col)
+    )
     assert "to_microseconds" in expr
     assert '"wait_interval"' in expr
 
@@ -420,7 +426,9 @@ def test_build_elapsed_expr_join_clause_shape(tmp_path: Path) -> None:
     """build_elapsed_expr produces a subquery JOIN aliased _el_<colname>."""
     col = _make_col("minutes")
     sidecar = _make_sidecar(tmp_path)
-    _, joins = build_elapsed_expr(col, _TABLE, sidecar)
+    _, joins = build_elapsed_expr(
+        col, _TABLE, sidecar, "_grain", _make_table_decl_with(col)
+    )
     assert len(joins) == 1
     j = joins[0]
     assert "_el_wait_minutes" in j
@@ -434,7 +442,9 @@ def test_build_elapsed_expr_select_expr_shape(tmp_path: Path) -> None:
     """build_elapsed_expr SELECT fragment contains the divisor and alias."""
     col = _make_col("minutes")
     sidecar = _make_sidecar(tmp_path)
-    expr, _ = build_elapsed_expr(col, _TABLE, sidecar)
+    expr, _ = build_elapsed_expr(
+        col, _TABLE, sidecar, "_grain", _make_table_decl_with(col)
+    )
     assert "60000000000" in expr
     assert '"wait_minutes"' in expr
     assert "CAST" in expr
@@ -444,7 +454,9 @@ def test_build_elapsed_expr_hours_divisor(tmp_path: Path) -> None:
     """hours unit uses 3_600_000_000_000 divisor."""
     col = _make_col("hours")
     sidecar = _make_sidecar(tmp_path)
-    expr, _ = build_elapsed_expr(col, _TABLE, sidecar)
+    expr, _ = build_elapsed_expr(
+        col, _TABLE, sidecar, "_grain", _make_table_decl_with(col)
+    )
     assert "3600000000000" in expr
 
 
@@ -452,7 +464,9 @@ def test_build_elapsed_expr_seconds_divisor(tmp_path: Path) -> None:
     """seconds unit uses 1_000_000_000 divisor."""
     col = _make_col("seconds")
     sidecar = _make_sidecar(tmp_path)
-    expr, _ = build_elapsed_expr(col, _TABLE, sidecar)
+    expr, _ = build_elapsed_expr(
+        col, _TABLE, sidecar, "_grain", _make_table_decl_with(col)
+    )
     assert "1000000000" in expr
 
 

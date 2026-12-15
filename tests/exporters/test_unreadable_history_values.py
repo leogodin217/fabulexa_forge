@@ -19,6 +19,7 @@ over one gadget's value at the change while its records cell stays right:
 from __future__ import annotations
 
 import json
+import re
 from collections import defaultdict
 from dataclasses import dataclass
 from functools import partial
@@ -605,7 +606,8 @@ def test_elapsed_over_an_unreadable_bound_is_null(
     tmp_path: Path, start_source: str, end_source: str, seconds: Values
 ) -> None:
     """An `elapsed` whose bound names `value` is NULL where no text of the
-    bound reads as BIGINT; a start takes the earliest that does."""
+    bound reads as the property's declared type; a start takes the earliest
+    that does."""
     bundle = write_bundle(tmp_path, _ELAPSED_QTY)
     elapsed = {
         "correlate_on": "record_id",
@@ -623,6 +625,39 @@ def test_elapsed_over_an_unreadable_bound_is_null(
 
     values = read_table("fact", "seconds", "at", out, "qty")
     assert {gadget: values[gadget] for gadget in seconds} == seconds
+
+
+@pytest.mark.parametrize(
+    ("start_source", "end_source"),
+    [
+        pytest.param("sim_time", "value", id="end"),
+        pytest.param("value", "sim_time", id="start"),
+    ],
+)
+def test_elapsed_over_a_text_property_that_is_no_number_fails(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    start_source: str,
+    end_source: str,
+) -> None:
+    """A VARCHAR property's `history` reads as itself, so a bound over one
+    holding states is the author's mistake: refused, not NULL."""
+    bundle = write_bundle(tmp_path, {})
+    elapsed = {
+        "correlate_on": "record_id",
+        "other_where": {"property": "state__sale"},
+        "start_source": start_source,
+        "end_source": end_source,
+        "unit": "seconds",
+    }
+    column: dict[str, object] = {"name": "seconds", "derived": {"elapsed": elapsed}}
+    fact = history_fact("history_point", "state__sale", [column])
+    config: Config = {"mode": "dimensional", "dimensional": {"tables": [fact]}}
+
+    assert run_export(bundle, json.dumps(config), tmp_path / "out") == 1
+
+    err = capsys.readouterr().err
+    assert re.search(r"Could not convert string '(listed|sold)' to INT64", err)
 
 
 # ---------------------------------------------------------------------------

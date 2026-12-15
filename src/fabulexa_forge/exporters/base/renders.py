@@ -28,15 +28,18 @@ end), translated sites at a horizon (the target's
 least key at the horizon, then at the tape's end, the recorded orphan key,
 the id in a VARCHAR column, else NULL); `build_base_unrenderable_sites`
 gives the columns whose rendering can reach NULL, for the
-`reference-unrenderable` count. Every column is projected under
+`reference-unrenderable` count, and `build_base_uncastable_sites` the typed
+tracked columns a horizon reconstructs, for the `history-value-uncastable`
+count. Every column is projected under
 `spec.column_renames`. Base never uses the
 compile-indirection (`base_relations`) wrapping.
 
 Layer-direction invariant: imports the reader (the structural-temporal
 surface at runtime; `Sidecar` TYPE_CHECKING only), the derivations layer (the
-state-at derivation, `partition_properties` / `read_history_value` and
-`branch_slice_at`), the mode-neutral edge
-render module (`build_edge_render`, `EdgeRender`, `UnrenderableSite`),
+state-at derivation, `partition_properties` / `read_history_value`,
+`typed_tracked_columns` and `branch_slice_at`), the mode-neutral edge
+render module (`build_edge_render`, `EdgeRender`, `UnrenderableSite`) and
+history notice module (`UncastableSite`, `unreadable_at_condition`),
 fabulexa_forge.anchor (`render_anchor_temporal_expr` — every
 lifecycle instant renders through it, in the spec's resolved `render`
 election), fabulexa_forge._sql (`cast_to_declared_type`; `render_date_parse_expr` /
@@ -87,6 +90,7 @@ from fabulexa_forge.derivations.state_at import (
     build_state_at_end_sql,
     build_state_at_sql,
 )
+from fabulexa_forge.derivations.unreadable_history import typed_tracked_columns
 from fabulexa_forge.exporters.base.plan import (
     ORIGIN_COLUMNS,
     REF_INDEX_PREFIX,
@@ -96,6 +100,10 @@ from fabulexa_forge.exporters.edge_render import (
     EdgeRender,
     UnrenderableSite,
     build_edge_render,
+)
+from fabulexa_forge.exporters.history_notice import (
+    UncastableSite,
+    unreadable_at_condition,
 )
 from fabulexa_forge.reader.records_columns import structural_instant_columns
 
@@ -463,6 +471,62 @@ def build_base_unrenderable_sites(
                     ),
                 )
             )
+    return tuple(sites)
+
+
+def build_base_uncastable_sites(
+    sidecar: "Sidecar",
+    fork_path: str,
+    spec: "BaseTableSpec",
+    horizon_ns: int | None,
+) -> tuple[UncastableSite, ...]:
+    """The table's columns that render a reconstructed, typed tracked property.
+
+    One site per non-VARCHAR tracked `prop__<p>` column at a horizon, elected
+    rendering or not, counting the spine rows whose record's `history` value
+    there cannot be read; none at the tape's end (§ `_render_horizon`), where
+    the column reads the row's own cell. A reference column renders its id
+    text through the shared edge render and is no site.
+
+    Args:
+        sidecar: The open emit's sidecar.
+        fork_path: The sole branch, from `require_single_branch`.
+        spec: The resolved per-kind flat-output shape.
+        horizon_ns: The render's horizon selection.
+
+    Returns:
+        The sites, in output column order.
+
+    Raises:
+        SidecarStructureError: A column's declared type is not a type name.
+    """
+    horizon_ns = _render_horizon(sidecar, fork_path, horizon_ns)
+    if horizon_ns is None:
+        return ()
+    typed = typed_tracked_columns(sidecar, spec.kind)
+    references = {rk.property_name for rk in spec.reference_keys}
+    spine_sql = _state_at_relation_sql(sidecar, fork_path, spec, horizon_ns)
+    sites: list[UncastableSite] = []
+    for identity in _state_at_column_order(sidecar, spec):
+        col = typed.get(identity)
+        prop = identity[len(_PROP_PREFIX) :]
+        if col is None or prop in references:
+            continue
+        unreadable = unreadable_at_condition(
+            sidecar, fork_path, spec.kind, prop, horizon_ns - 1, "_base"
+        )
+        sites.append(
+            UncastableSite(
+                table=spec.table_name,
+                column=spec.column_renames.get(identity, identity),
+                kind=spec.kind,
+                property_name=prop,
+                sql_type=col.type,
+                count_parts=(
+                    f'SELECT COUNT(*) FROM ({spine_sql}) AS "_base" WHERE {unreadable}',
+                ),
+            )
+        )
     return tuple(sites)
 
 

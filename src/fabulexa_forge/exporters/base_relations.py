@@ -11,12 +11,18 @@ identical wrap with no cross-mode import.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from dataclasses import replace
+from typing import TYPE_CHECKING, TypeVar
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Callable, Iterable, Mapping
 
-__all__ = ["apply_base_relations", "shadow_base_relations"]
+    from fabulexa_forge.exporters.edge_render import UnrenderableSite
+    from fabulexa_forge.exporters.history_notice import UncastableSite
+
+__all__ = ["apply_base_relations", "shadow_base_relations", "wrap_site_counts"]
+
+_SiteT = TypeVar("_SiteT", "UnrenderableSite", "UncastableSite")
 
 
 def shadow_base_relations(
@@ -82,3 +88,20 @@ def apply_base_relations(sql: str, base_relations: "Mapping[str, str] | None") -
     if base_relations is None:
         return sql
     return shadow_base_relations(sql, base_relations)
+
+
+def wrap_site_counts(
+    sites: "Iterable[_SiteT]", wrap: "Callable[[str], str]"
+) -> "tuple[_SiteT, ...]":
+    """Notice sites with every count bound as the compiled queries are.
+
+    Args:
+        sites: The compile's notice sites of one code.
+        wrap: The compile indirection its queries run under.
+
+    Returns:
+        The sites in order, each `count_parts` entry passed through `wrap`.
+    """
+    return tuple(
+        replace(site, count_parts=tuple(map(wrap, site.count_parts))) for site in sites
+    )

@@ -32,6 +32,18 @@ Gate: union 10,457 passed, 6m50s, shuffled; hygiene pair and the splice scan 27 
 Also pinned: an any-kind value with no colon is a tape-end disagreement (mutant: clause dropped -> `[] == ['q02']`). One equivalent
 mutant survives: a strict inner read in a stream's decimal, never evaluated on unreadable text.
 
+## Phase 3: the notice
+
+Gate: union 10,538 passed, 7m16s, shuffled (seed 1058751804), after a red gate on the same code (1 failed, 10,537 passed, 6m47s: F15); hygiene pair and the splice scan 27 passed. Review: 2 rounds (1 fix cycle: a defaulted parameter whose
+absence hit an assert). A gate started before the fix was stopped and re-run on the fixed tree.
+
+| Claim | Deciding tests | Mutants -> assertion |
+|---|---|---|
+| 7 | `tests/exporters/test_history_value_notice.py`: the count equals the delivered table's NULLs less the NULL and absent ones (base, source and type-1 at a horizon and in drips, type-2, tier-2 `state`, a fact's `elapsed` end); selections; duplicated records; a join's fan-out; the end horizon once; none at the tape's end or on a clean world; order; one scan; the text on stderr. `tests/derivations/test_unreadable_history.py` | `where`/`state` ignored -> an extra notice; sites sorted by name, or reported before the references -> order differs; fan-out ignored, distinct records counted -> 2 != 3; start horizon reported too -> doubled; a scan per site -> 12 != 1; a scan without sites -> 1 != 0; NULL counted as unreadable -> an extra notice |
+
+33 mutants, 32 killed. The survivor is equivalent: a type-2 closing version reads the typed cell, so it is never unreadable.
+Measured by the source step on a synthetic emit: the scan takes about 17 ms over 1.19 million `history` rows.
+
 ## Findings
 
 | Finding | Size | Decision |
@@ -46,3 +58,17 @@ mutant survives: a strict inner read in a stream's decimal, never evaluated on u
 | F8 source's events overlap gate reads a zoned element without an offset in UTC, the selection in the anchor's zone: two such spellings can be refused as overlapping, or accepted, wrongly | small | Phase 7: probe, then fix or record |
 | F9 `_history_identities` (`base/renders.py`) is a helper used once | small | Phase 7 |
 | F10 `elapsed` over a history grain's `value` crashed on an unreadable value (site the doc omits) | small | fixed in Phase 2; declared-type read and notice site in Phase 3 (decision 14) |
+| F11 `build_windowed_source_query_specs`' docstring names only two of the notices its sink gets | small | Phase 7 |
+| F12 `test_elapsed.py:478` `_make_table_decl_with` is annotated `object`; three `type: ignore` hide it | small | Phase 7 |
+| F13 a records-grain `elapsed` whose START is an unreadable reconstructed cell renders NULL and is not counted | small | as the spec's site table says (end bound only); Phase 7 decides: count it or record it |
+| F14 a helper with one caller, `_history_backed_column` (`dimensional/columns.py`) | small | Phase 7, with F9 |
+| F15 the corrupter memory-peak test counts the whole process | small | Phase 7 |
+
+**F15.** `tests/corrupters/test_scale.py::test_operation_peak_does_not_scale_with_population[insert_rows]` failed one phase 3 gate:
+3,779 KiB at 200,000 rows against 23 KiB at 20,000 (bound 1.5). Not this sprint's: no corrupter file changes in the phase, and
+measured three times at both sizes `insert_rows` peaks at 22.5-23.6 KiB on phase 3's source and 22.7-24.9 KiB on phase 2's, the other
+ten operations level as well. It passed alone, in its file shuffled (seed 602055384), and in the parallel set. The test traces every
+Python allocation of its pytest worker while one `apply` runs, so anything else in that process lands in the figure. What allocated the
+3.7 MiB is NOT known: the playback, mixer, stream CLI, writer and incremental suites leave no thread alive; the rest were not checked.
+Fix: measure each operation in a process of its own, as the cost test in that file already does, and name the largest allocations when
+the bound is broken. The bound stays.

@@ -19,6 +19,7 @@ if TYPE_CHECKING:
         ColumnDecl,
         DateRefSpec,
         DimensionalConfig,
+        PredicateValue,
         TableDecl,
     )
     from fabulexa_forge.exporters.election import Election
@@ -335,22 +336,52 @@ _ELAPSED_DIVISORS: dict[str, int] = {
 }
 
 
-def _elapsed_instant_sql(source_table_name: str, column: str, qualified: str) -> str:
-    """One bound of an `elapsed` delta as BIGINT ns.
-
-    `history.value` is text, read by `read_history_value`, so a value that is
-    no BIGINT is NULL; every other column is cast.
+def _history_bound_type(
+    sidecar: "Sidecar",
+    grain_kind: str,
+    kind: "PredicateValue | None",
+    property_name: "PredicateValue | None",
+) -> str:
+    """The type an `elapsed` bound over `history.value` is read in.
 
     Args:
-        source_table_name: The resolved DuckDB source table name.
-        column: The bound's column name on that table.
-        qualified: SQL of the column.
+        sidecar: The open emit's sidecar.
+        grain_kind: The table's grain kind.
+        kind: The kind the bound's rows are of, as the config selects it.
+        property_name: The property the bound's rows are of, likewise.
+
+    Returns:
+        The property's declared type where the rows are of one property of
+        the grain's kind; otherwise BIGINT, the bound's own type (rows of
+        several properties share no declared one).
+
+    Raises:
+        ExportError: The kind's records table is not in the sidecar.
+    """
+    if kind != grain_kind or not isinstance(property_name, str):
+        return "BIGINT"
+    return resolve_source_column_type(
+        sidecar,
+        f"records__{grain_kind}",
+        f"prop__{property_name}",
+        "elapsed bound 'value'",
+    )
+
+
+def _elapsed_instant_sql(qualified: str, history_type: str | None) -> str:
+    """One bound of an `elapsed` delta as BIGINT ns.
+
+    Args:
+        qualified: SQL of the bound's column.
+        history_type: For `history.value`, the type its text is read in
+            first (`read_history_value`: a text the type cannot hold is
+            NULL); None for every other column.
 
     Returns:
         A BIGINT SQL expression.
     """
-    if source_table_name == "history" and column == "value":
-        return read_history_value(qualified, "BIGINT").expr
+    if history_type is not None:
+        qualified = read_history_value(qualified, history_type).expr
     return f"CAST({qualified} AS BIGINT)"
 
 
@@ -358,7 +389,8 @@ def build_elapsed_expr(
     col_decl: "ColumnDecl",
     source_table_name: str,
     sidecar: "Sidecar",
-    grain_alias: str = "_grain",
+    grain_alias: str,
+    table_decl: "TableDecl",
 ) -> tuple[str, list[str]]:
     """Build a SQL expression for a `derived: elapsed` column (cross-row time delta).
 
@@ -372,11 +404,19 @@ def build_elapsed_expr(
     µs-precision INTERVAL (`as: interval`) — sign-preserving, equal to the
     numeric rendering at µs.
 
+    Each bound is cast to BIGINT. Over a history grain's `value` the text is
+    read in its property's declared type first (`_history_bound_type`): the
+    grain's property at the end bound, the one `other_where` names at the
+    start. An unreadable end renders NULL; an unreadable start is skipped by
+    the MIN.
+
     Args:
         col_decl: A ColumnDecl with derived.elapsed set.
         source_table_name: The resolved DuckDB source table name.
         sidecar: The open emit's sidecar (for other_where column type lookup).
-        grain_alias: SQL alias for the grain table (default: "_grain").
+        grain_alias: SQL alias for the grain table.
+        table_decl: The output table declaration; its source types a bound
+            over a history grain's `value`.
 
     Returns:
         (select_expr, [join_clause]) — the SELECT expression and a single JOIN clause.
@@ -414,12 +454,23 @@ def build_elapsed_expr(
         )
     where_sql = " AND ".join(where_parts)
 
-    start_sql = _elapsed_instant_sql(
-        source_table_name, el.start_source, f'"{el.start_source}"'
-    )
-    end_sql = _elapsed_instant_sql(
-        source_table_name, el.end_source, f'"{grain_alias}"."{el.end_source}"'
-    )
+    start_type: str | None = None
+    end_type: str | None = None
+    if source_table_name == "history" and "value" in (el.start_source, el.end_source):
+        source = table_decl.source
+        if el.start_source == "value":
+            start_type = _history_bound_type(
+                sidecar,
+                source.kind,
+                el.other_where.get("kind", source.kind),
+                el.other_where.get("property"),
+            )
+        if el.end_source == "value":
+            end_type = _history_bound_type(
+                sidecar, source.kind, source.kind, source.property
+            )
+    start_sql = _elapsed_instant_sql(f'"{el.start_source}"', start_type)
+    end_sql = _elapsed_instant_sql(f'"{grain_alias}"."{el.end_source}"', end_type)
     join_clause = (
         f"LEFT JOIN ("
         f'SELECT "{el.correlate_on}" AS corr,'
@@ -728,7 +779,10 @@ def build_column_expr(
             assert source_table_name is not None, (
                 "source_table_name required for elapsed column"
             )
-            return build_elapsed_expr(col_decl, source_table_name, sidecar, grain_alias)
+            assert table_decl is not None, "table_decl required for elapsed column"
+            return build_elapsed_expr(
+                col_decl, source_table_name, sidecar, grain_alias, table_decl
+            )
         if derived.date_parse is not None:
             assert table_decl is not None, "table_decl required for date_parse column"
             source_expr = f'"{grain_alias}"."{derived.date_parse.from_}"'

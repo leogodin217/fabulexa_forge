@@ -40,6 +40,8 @@ relations the query binds, then at the emit's own tape's end, then the
 recorded orphan key, then the id in a VARCHAR column, else NULL). Each
 column whose rendering can reach NULL that way is an `UnrenderableSite`
 (`build_state_unrenderable_sites` / `build_junction_unrenderable_sites`).
+Each typed tracked column a horizon compile reconstructs is an
+`UncastableSite` (`build_state_uncastable_sites`).
 A table with every surface at its default `record_id` composes
 byte-identical SQL — no join, no CASE. A projected
 `last_mutation_sim_time` joins the recorded trail
@@ -47,8 +49,9 @@ byte-identical SQL — no join, no CASE. A projected
 
 Layer-direction invariant: imports the reader, the derivations layer only
 via `build_recorded_trail_end_sql` / `RECORDED_TRAIL_COLUMNS` (the
-`updated_at` trail) and `build_state_selected_at_sql` (a state table's
-`state` selection), fabulexa_forge.anchor, fabulexa_forge._sql
+`updated_at` trail), `build_state_selected_at_sql` (a state table's
+`state` selection) and `typed_tracked_columns`, fabulexa_forge.anchor,
+fabulexa_forge._sql
 (`render_predicate_condition` composes a `where` entry's condition;
 `render_date_parse_expr` / `render_decimal_expr` /
 `render_json_precision_expr` are the three typed-election authorities
@@ -56,8 +59,9 @@ via `build_recorded_trail_end_sql` / `RECORDED_TRAIL_COLUMNS` (the
 composes), the mode-neutral
 `exporters.selection_spine` (`build_selection_spine_sql` — the promoted
 row-selection device), the mode-neutral `exporters.edge_render`
-(`build_edge_render`, `EdgeRender`, `UnrenderableSite`), the reader's
-`REF_INDEX_PREFIX`, source.columns (`_PROP_PREFIX`, and the one labeling
+(`build_edge_render`, `EdgeRender`, `UnrenderableSite`) and
+`exporters.history_notice` (`UncastableSite`, `unreadable_at_condition`),
+the reader's `REF_INDEX_PREFIX`, source.columns (`_PROP_PREFIX`, and the one labeling
 authority `build_kind_label_expr` the junction render's
 `member__<f>__kind` and the state render's `ref_kind__<p>` columns render
 through) and source.plan modules (the
@@ -105,10 +109,15 @@ from fabulexa_forge.derivations.recorded_trail import (
     build_recorded_trail_end_sql,
 )
 from fabulexa_forge.derivations.state_selection import build_state_selected_at_sql
+from fabulexa_forge.derivations.unreadable_history import typed_tracked_columns
 from fabulexa_forge.exporters.edge_render import (
     EdgeRender,
     UnrenderableSite,
     build_edge_render,
+)
+from fabulexa_forge.exporters.history_notice import (
+    UncastableSite,
+    unreadable_at_condition,
 )
 from fabulexa_forge.exporters.selection_spine import (
     build_selection_spine_sql,
@@ -502,6 +511,59 @@ def build_state_unrenderable_sites(
     return _unrenderable_sites(
         table.name, table.columns, table.edge_surfaces, renders, from_sql, conditions
     )
+
+
+def build_state_uncastable_sites(
+    sidecar: "Sidecar",
+    fork_path: str,
+    table: "SourceStateTablePlan",
+    at_sim_time: int,
+) -> tuple[UncastableSite, ...]:
+    """The state table's columns that render a typed tracked property
+    reconstructed at `at_sim_time`.
+
+    Called by the horizon compile below the tape's end only: at or past it,
+    and at the one-shot export, the render reads the records cells.
+
+    Args:
+        sidecar: The plan's sidecar.
+        fork_path: The sole branch.
+        table: The resolved state-table unit.
+        at_sim_time: The inclusive position the tape is truncated at (ns).
+
+    Returns:
+        The sites, output column order, each counting the table's rows (its
+        `where` and `state` applied) whose record's value cannot be read;
+        none under `table.where_matches_no_row` (the table has no row).
+
+    Raises:
+        SidecarStructureError: A column's declared type is not a type name.
+    """
+    if table.where_matches_no_row:
+        return ()
+    typed = typed_tracked_columns(sidecar, table.kind)
+    from_sql, conditions = _state_from_and_conditions(sidecar, fork_path, table)
+    sites: list[UncastableSite] = []
+    for src, out in table.columns:
+        col = typed.get(src)
+        if col is None:
+            continue
+        prop = src[len(_PROP_PREFIX) :]
+        unreadable = unreadable_at_condition(
+            sidecar, fork_path, table.kind, prop, at_sim_time, _STATE_ALIAS
+        )
+        where = " AND ".join([*conditions, unreadable])
+        sites.append(
+            UncastableSite(
+                table=table.name,
+                column=out,
+                kind=table.kind,
+                property_name=prop,
+                sql_type=col.type,
+                count_parts=(f"SELECT COUNT(*) FROM {from_sql} WHERE {where}",),
+            )
+        )
+    return tuple(sites)
 
 
 def build_state_render_sql(

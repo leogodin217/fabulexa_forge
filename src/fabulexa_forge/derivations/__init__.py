@@ -2,7 +2,8 @@
 
 Every derivation is a function of the sidecar plus plain parameters, returning
 one complete SELECT over base tables. No I/O, no connection handling; the mode
-materializes it through the reader's query surfaces.
+materializes it through the reader's query surfaces. The one exception is
+`unreadable_properties`, which runs its own scan through the emit it is given.
 
 Layer-direction invariant: this package imports only the reader,
 fabulexa_forge.errors, and stdlib. Modes import derivations; derivations never
@@ -43,6 +44,9 @@ Public surface:
     build_tape_end_disagreement_sql — records rows whose cells disagree at slice_at
     least_key_relation_sql    — one row per record_id carrying its least key
     build_translation_relations — the translated-site order's steps 1-3
+    typed_tracked_columns     — a kind's tracked columns of a non-VARCHAR type
+    unreadable_properties     — the properties whose history holds an unreadable value
+    build_unreadable_ids_sql  — the records reconstructing one at an instant
     build_state_selected_at_sql — the record ids a `state` selector selects at a horizon
     build_state_selection_intervals_sql — each records row's `state` selection spans
     JOURNEY_COLUMNS           — canonical journey-relation column names
@@ -98,6 +102,11 @@ from fabulexa_forge.derivations.truncated_tape import (
     TruncatedTape,
     open_truncated_tape,
 )
+from fabulexa_forge.derivations.unreadable_history import (
+    build_unreadable_ids_sql,
+    typed_tracked_columns,
+    unreadable_properties,
+)
 from fabulexa_forge.derivations.versioned_intervals import (
     VERSIONED_INTERVAL_COLUMNS,
     build_versioned_intervals_sql,
@@ -139,6 +148,9 @@ __all__ = [
     "build_tape_end_disagreement_sql",
     "least_key_relation_sql",
     "build_translation_relations",
+    "typed_tracked_columns",
+    "unreadable_properties",
+    "build_unreadable_ids_sql",
     "build_state_selected_at_sql",
     "JOURNEY_COLUMNS",
     "build_journey_sql",
