@@ -49,9 +49,9 @@ dimensional; companion README and manifest (dimensional).
 
 ## Breaking Changes
 
-- A full export refuses a target that already holds a file it would write. Today CSV overwrites in
-  silence and DuckDB fails partway. Two configs written into one `.duckdb` file, which works today
-  when their table names differ, is refused too.
+- A full export refuses a target that already holds what it would write: a file under CSV (today:
+  overwritten in silence), a table under DuckDB (today: fails partway). Two configs whose table names
+  differ still write into one `.duckdb` file (control's ruling, 2026-12-15).
 - `stream --sink file` refuses a directory that already holds one of its topic files (today:
   overwritten), and creates a missing one (today: refused).
 - The per-topic counts of `--sink stdout` move to stderr.
@@ -60,8 +60,9 @@ dimensional; companion README and manifest (dimensional).
 ## Success Criteria
 
 - [ ] C1. A full export and a file stream create every missing directory, parents included.
-- [ ] C2. Each refuses when a file it would write exists, naming the file; nothing on disk changes. A re-run is refused before the compile.
-- [ ] C3. A full export that fails leaves none of its files behind, so the corrected re-run works.
+- [ ] C2. Each refuses when a file it would write exists, naming the file; a `.duckdb` export refuses only when a table it would write exists there, naming the table. Nothing on disk changes. A CSV re-run is refused before the compile, a `.duckdb` one before any write.
+- [ ] C2b. Two configs into one `.duckdb` both succeed; a re-run of either is refused, naming its tables.
+- [ ] C3. A full export that fails leaves nothing of its own behind, and everything that was there before is as it was, so the corrected re-run works.
 - [ ] C4. `--next` still continues a drip, and creates a missing parent directory for a `.duckdb` target.
 - [ ] C5. Every stdout line of `--sink stdout` parses as JSON; the counts are on stderr. File and kafka sinks keep them on stdout.
 - [ ] C6. Streaming `init` proposes a live topic only for a kind with rows; the rest are written commented out.
@@ -75,8 +76,9 @@ dimensional; companion README and manifest (dimensional).
 ### Phase 1: `src/fabulexa_forge/exporters/output_target.py` (new)
 
 The rule, in one sentence for authors: **a run creates the directories it needs and refuses to write
-over a file that is already there.** It is about files, not directories, so exports of different
-modes, or two stream configs, still share a directory.
+over what is already there: a file, or a table inside a `.duckdb` file.** It is about files and tables,
+not directories, so exports of different modes, or two stream configs, still share a directory, and two
+configs still share a `.duckdb` file.
 
 ```python
 def full_export_files(
@@ -99,18 +101,46 @@ def full_export_files(
         Then the README and the manifest (`companion_artifact_paths`).
     """
 
-def refuse_existing_outputs(files: Collection[Path]) -> None:
-    """Refuse a target that already holds a file this run would write.
+def refuse_existing_files(files: Collection[Path]) -> None:
+    """Refuse when a file this run would write is already there.
 
     Reads the file system only; writes nothing.
-
-    Args:
-        files: The files the run would write.
 
     Raises:
         OutputTargetExists: At least one of `files` exists (as a file, a directory or
             a link). Names up to five, sorted, and counts the rest, and says to remove
             them or write to a new path.
+    """
+
+def refuse_existing_tables(out: Path, table_names: Sequence[str]) -> None:
+    """Refuse when a table this run would write is already in the `.duckdb` file.
+
+    Opens `out` read-only, and only when it exists; writes nothing. Names compare
+    without regard to case, and a view counts, as DuckDB's catalog does. The README and
+    manifest beside the file do not count: the run rewrites them.
+
+    Args:
+        out: The `.duckdb` file path.
+        table_names: The output tables. Empty before the compile: only `out` itself
+            is then checked.
+
+    Raises:
+        OutputTargetExists: `out` is a directory (names it), or holds at least one of
+            `table_names`: names the file and up to five tables, sorted, counts the
+            rest, and says to remove them or write to a new path.
+        ExportRuntimeError: `out` exists and cannot be opened as a DuckDB file.
+    """
+
+def refuse_existing_outputs(
+    out: Path,
+    table_names: Sequence[str],
+    mode: str,
+    fmt: Literal["csv", "duckdb"],
+) -> None:
+    """Refuse a full export's target by its format's rule.
+
+    csv: `refuse_existing_files(full_export_files(...))`. duckdb:
+    `refuse_existing_tables(out, table_names)`.
     """
 
 def create_output_directories(files: Collection[Path]) -> None:
@@ -125,34 +155,43 @@ def create_output_directories(files: Collection[Path]) -> None:
     """
 
 @contextmanager
-def fresh_output_target(files: Collection[Path]) -> Iterator[None]:
+def fresh_output_target(
+    out: Path,
+    table_names: Sequence[str],
+    mode: str,
+    fmt: Literal["csv", "duckdb"],
+) -> Iterator[None]:
     """Write a full export whole or not at all.
 
-    On entry: `refuse_existing_outputs(files)`, then `create_output_directories(files)`.
-    If the body raises an `Exception`, removes every one of `files` that now exists (all
-    were written by this run) and re-raises the same error. Directories stay. An
-    interrupt (`KeyboardInterrupt`) removes nothing.
-
-    Args:
-        files: Every file the body writes.
+    On entry: `refuse_existing_outputs(...)`, then `create_output_directories(...)`.
+    If the body raises an `Exception`, undoes what the run wrote and re-raises the same
+    error:
+      csv: removes every one of the run's files that now exists (entry proved none did).
+      duckdb: drops each of `table_names` that now exists in `out` (entry proved none
+        did), then removes `out` if it was not there at entry and now holds no table;
+        puts the README and the manifest back as they were at entry (their earlier
+        bytes, or absent).
+    Directories stay. An interrupt (`KeyboardInterrupt`) undoes nothing. An undo that
+    itself fails never hides the body's error: the body's error is raised, with the undo
+    failure added as a note.
 
     Raises:
-        OutputTargetExists, ExportRuntimeError: As the two functions above.
+        OutputTargetExists, ExportRuntimeError: As the functions above.
     """
 ```
 
 `errors.py`: `class OutputTargetExists(ExportRuntimeError)`, "An export or a file stream would write
-over a file that already exists. Names the files."
+over a file or a table that already exists. Names them."
 
 Call sites:
 
 | Site | Behaviour |
 |---|---|
-| `export_dimensional`, `export_source`, `export_base` | First statement after the mode asserts: `refuse_existing_outputs(full_export_files(out, (), …))`, so a re-run is refused before the compile. Then, with every table name, `fresh_output_target(...)` around `write_query_specs` **and** `write_companion_artifacts`. Every other pre-write check keeps its place before it. |
-| `export_window`, range, duckdb | `IncrementalRangeTargetExists` stays first and unchanged. Then `fresh_output_target((out, readme, manifest))` around the write and the artifacts: a rolled-back range no longer leaves an empty `.duckdb` that blocks its own re-run. |
+| `export_dimensional`, `export_source`, `export_base` | First statement after the mode asserts: `refuse_existing_outputs(out, (), mode, fmt)`: under csv a re-run is refused before the compile by its README and manifest; under duckdb a directory or a file that is not DuckDB is. Then, with every table name, `fresh_output_target(out, names, mode, fmt)` around `write_query_specs` **and** `write_companion_artifacts`. Every other pre-write check keeps its place before it. |
+| `export_window`, range, duckdb | `IncrementalRangeTargetExists` stays first and unchanged. Then `fresh_output_target(out, names, mode, fmt)` around the write and the artifacts: a rolled-back range no longer leaves an empty `.duckdb` that blocks its own re-run. |
 | `export_window`, range, csv | Unchanged: it stages beside `out`, renames, and already creates parents. |
 | `export_window`, `--next` | Never refuses: the cursor decides. Under duckdb, `create_output_directories((out,))` before the write. |
-| `stream_export`, file sink | Replaces the missing-directory refusal. Where that check stands today: `refuse_existing_outputs` over `out/<topic>.jsonl` for every topic of `build_topic_set(config)`. Just before `write_line_stream`: `create_output_directories`. A failed stream keeps what it delivered (decision 4). |
+| `stream_export`, file sink | Replaces the missing-directory refusal. Where that check stands today: `refuse_existing_files` over `out/<topic>.jsonl` for every topic of `build_topic_set(config)`. Just before `write_line_stream`: `create_output_directories`. A failed stream keeps what it delivered (decision 4). |
 
 `cmd_stream`: the per-topic counts print to `sys.stderr` when `sink == "stdout"`, else to stdout. Same text.
 
@@ -211,7 +250,7 @@ def _table_computed_docs(
 
 | Column | Description | Unit |
 |---|---|---|
-| `fk` | ``Foreign key into `<dim>`: join on its key.`` | none |
+| `fk` | ``Which `<dim>` this row belongs to; NULL when there is none in that table.`` (S7's wording, forge PR #112) | none |
 | `ordinal` | ``Position of the row within its `<partition_by>`, from 1, in `<order_by>` order.`` | none |
 | `elapsed` | `Elapsed time from the correlated event to this one.` | the `unit`; none under `as: interval` |
 | `scd_window` `valid_from` | `When this version took effect.` | `ns`, dropped by the existing rule unless the column is an integer |
@@ -253,7 +292,6 @@ sprint A's phases (19 to 61 min from commit to commit).
 | Modify | `src/fabulexa_forge/exporters/base/engine.py` |
 | Modify | `src/fabulexa_forge/exporters/streaming/driver.py` |
 | Modify | `src/fabulexa_forge/incremental/driver.py` |
-| Modify | `tools/run_all_exports.sh` |
 | Create | `tests/exporters/test_output_target.py` |
 | Modify | `tests/exporters/streaming/test_driver.py` |
 | Modify | `tests/incremental/test_driver.py` |
@@ -261,12 +299,17 @@ sprint A's phases (19 to 61 min from commit to commit).
 | Modify | `tests/test_cli_export.py` |
 | Create | `docs/sprints/author-cli-findings/demos/phase_1_output_target.py` |
 
-`run_all_exports.sh` deletes only the `.duckdb` before a re-run; it must delete that mode's README and
-manifest too, or its second run is refused. `merge_gate.py`, `determinism.sh` and the pack builder write fresh paths.
+`run_all_exports.sh` needs no change: it deletes the `.duckdb` (or the CSV directory) before a re-run, and
+under duckdb the README and manifest do not block. `merge_gate.py`, `determinism.sh` and the pack builder
+write fresh paths.
 
 **Tests:**
 - Each mode × {csv, duckdb}: a missing nested directory is created (C1).
-- Each mode × {csv, duckdb}: a second run exits 1 naming a file; every byte on disk is unchanged; the compile is never reached (C2).
+- Each mode × {csv, duckdb}: a second run exits 1 naming a file (csv) or a table (duckdb); every byte on disk is unchanged (C2). Under csv the compile is never reached.
+- DuckDB, two configs into one file, of one mode and of two modes: both succeed, and every table of both is there with its rows. A re-run of either is refused naming its tables, bytes unchanged (C2b).
+- DuckDB: a table name that differs only in case is refused; a view of the name is refused; a README and manifest with no `.duckdb` beside them do not block.
+- DuckDB: the second of two configs fails in the writer, and when writing the manifest: the first's tables and rows, and its README and manifest (same mode, so the same paths), are as they were; none of the second's tables is left; its corrected re-run succeeds (C3).
+- DuckDB: `out` is an existing file that is not DuckDB: refused naming it, bytes unchanged.
 - CSV: a lone `<table>.csv` with no README beside it is refused after the compile, before any write.
 - CSV: two modes into one directory both succeed.
 - `out` is a regular file (csv), or a directory (duckdb): refused, naming it.
@@ -353,7 +396,7 @@ manifest too, or its second run is refused. `merge_gate.py`, `determinism.sh` an
 - `merge_gate.py` makes the stream directory by hand; forge now does.
 
 Canonical docs, in this phase's commit (there is no design doc to fold):
-- `companion-artifacts.md`: § Writing rules ("Overwritten unconditionally" holds for `--next` only; a failed full export leaves nothing), Invariant 4, the computed-column rule.
+- `companion-artifacts.md`: § Writing rules ("Overwritten unconditionally" holds for `--next` and for a second config into one `.duckdb`, not for CSV; a failed export puts back what was there), Invariant 4, the computed-column rule.
 - `dimensional.md` § `init` inference contract: the Type-2 rule, supply candidates, the role note, and the passage that says the ratio leaves the proposal unchanged.
 - `streaming.md`: the "kind with no rows" row, the passage that reserves commenting-out for alternatives, the file sink's target, the stdout sink's counts.
 - `incremental.md` (directories; which proposals are Type 2), `documentation-channel.md` (computed columns), `architecture/README.md` (the new module), `CAPABILITIES.md`.
@@ -401,6 +444,7 @@ In the repo: the two clean-identity goldens.
 - Never write a bare base-format version literal; compare against `SUPPORTED_BASE_FORMAT_VERSION`.
 - Read pytest's own summary line and exit code before any commit. Single scripts run under `timeout 300`.
 - Suites run shuffled; never `-p no:randomly`.
+- Agents run only the tests for the files they touched (`uv run pytest <files> -q`), plus pre-commit on the files they touched; never a whole suite, a union of suites, or `make check`. The phase gate runs that, once per phase (owner, 2026-12-15).
 - Stop your own gated run with plain `kill <pid>`, never `kill -9` and never by pattern. `rm` only a literal path or `"${VAR:?}"` set in the same command, never chained after another command.
 - No real emits in this sprint. Never `flock` the gate's lock files.
 - A phase review lists each file of the diff it read and cites each claim's deciding test by file and line; without that list it is re-run. Mutants only where the reviewer suspects a weak test, on a copy or restored and proven by `cmp`.
@@ -408,19 +452,22 @@ In the repo: the two clean-identity goldens.
 
 ## Sprint decisions
 
-1. **The rule is per file, not per directory.** Refusing a non-empty directory (finding 2's proposal)
+1. **The rule is per file, and per table inside a `.duckdb` file, not per directory.** (Amended by control's ruling
+   of 2026-12-15, kind 2: the plan refused any existing `.duckdb`, which removed the ability to write two configs into one.)
+   Under duckdb the README and manifest are rewritten, not refused, as today: two configs of one mode share that pair. Refusing a non-empty directory (finding 2's proposal)
    would stop a source and a dimensional export, or the two stream configs S11 documents, from sharing
    one. Refusing only an existing `.duckdb` would leave CSV's silent overwrite, the worse case: a
-   renamed table's old file stays beside the new ones. The README and manifest count as files of the run,
+   renamed table's old file stays beside the new ones. Under csv the README and manifest count as files of the run,
    which is what catches a CSV re-run whose tables were all renamed. Would change it: a mode that
    writes files it cannot name in advance.
-2. **Checked twice.** Once before the compile on the files already known, once with every table name.
-   One late check would make a DuckDB author wait out a compile to learn the target exists.
+2. **Checked twice.** Once before the compile on what is already known, once with every table name.
+   Table names are final only after the compile (a marked bundle omits tables), so a `.duckdb` re-run is refused there,
+   before any write. Guessing them from the config could refuse a table the run would not write.
 3. **No `--force`.** Deleting the files is one command, and the refusal names them. A flag would be a
    second way to lose an earlier run. Would change it: a consumer that must re-run in place.
 4. **A failed export removes its files; a failed stream keeps them.** Without the removal, the new rule would
    refuse the author's corrected re-run because of forge's own leftovers. It is safe because entry proved none
-   of them existed. A stream's delivered events are real deliveries, and a paced one is often stopped by hand.
+   of them existed; under duckdb the unit is the table, and an earlier config's tables, README and manifest stay as they were. A stream's delivered events are real deliveries, and a paced one is often stopped by hand.
 5. **`tables[].rows` decides "empty", not the census.** They are equal by contract, and the census is
    optional, so it would need a rule for its absence.
 6. **Type 2 follows `temporal_class` and `engine_written`, not a versions-per-record threshold.** A
@@ -459,13 +506,13 @@ In the repo: the two clean-identity goldens.
 | `exporters/{streaming,dimensional}/init.py` | empty kinds; Type-2 choice, supply and role candidates |
 | `exporters/query_spec.py`, `companion/dictionary.py`, `companion/templates/dimensional.md` | computed-column docs, the membership paragraph |
 | `config/models.py` | one docstring |
-| `tools/run_all_exports.sh`, `tools/merge_gate.py` | delete the companions too; no hand-made directory |
+| `tools/merge_gate.py` | no hand-made directory |
 
 ## Findings at planning
 
 | Finding | Size | Proposed |
 |---|---|---|
-| `run_all_exports.sh` leaves a mode's README and manifest, so its re-run would be refused | small | Phase 1 |
+| `run_all_exports.sh` leaves a mode's README and manifest | small | no change needed: under duckdb they do not block a re-run |
 | "one of the five derivation kinds" | small | cleanup |
 | `merge_gate.py`'s hand-made stream directory | small | cleanup |
 | composite describes a holders or waiters table as records "currently" holding or waiting, though ended intervals are in it | small | composite, next text change |
