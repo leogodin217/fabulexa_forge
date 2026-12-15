@@ -19,6 +19,7 @@ if TYPE_CHECKING:
         ColumnDecl,
         DateRefSpec,
         DimensionalConfig,
+        ElapsedSpec,
         PredicateValue,
         SourceDecl,
         TableDecl,
@@ -448,6 +449,48 @@ def other_where_value_type(
     )
 
 
+def elapsed_value_types(
+    elapsed: "ElapsedSpec", source: "SourceDecl", sidecar: "Sidecar"
+) -> tuple[str | None, str | None]:
+    """The types an `elapsed`'s two bounds over `history.value` are read in.
+
+    The one lookup the bounds' reads and their load check share. Called for a
+    grain whose source table is `history`.
+
+    Args:
+        elapsed: The column's `elapsed` spec.
+        source: The table's grain source.
+        sidecar: The open emit's sidecar.
+
+    Returns:
+        (start, end): the declared type of the property `other_where` names at
+        the start, of the grain's at the end; BIGINT, what a bound is, where
+        the kind's records table lacks the property's column (a corrupt run
+        dropped or renamed it); None for a bound that is not `value`, or whose
+        rows are of no one property of the grain's kind.
+
+    Raises:
+        ExportError: The kind's records table is not in the sidecar.
+    """
+    other_kind = elapsed.other_where.get("kind", source.kind)
+    start_property = elapsed.other_where.get("property")
+    types: list[str | None] = []
+    for column, kind, property_name in (
+        (elapsed.start_source, other_kind, start_property),
+        (elapsed.end_source, source.kind, source.property),
+    ):
+        value_type = None
+        if column == "value":
+            value_type = _one_property_type(sidecar, source.kind, kind, property_name)
+        if value_type is not None and all(
+            spec.name != f"prop__{property_name}"
+            for spec in sidecar.columns(f"records__{source.kind}")
+        ):
+            value_type = "BIGINT"
+        types.append(value_type)
+    return types[0], types[1]
+
+
 def _elapsed_instant_sql(qualified: str, history_type: str | None) -> str:
     """One bound of an `elapsed` delta as BIGINT ns.
 
@@ -485,12 +528,13 @@ def build_elapsed_expr(
     numeric rendering at µs.
 
     Each bound is cast to BIGINT. Over a history grain's `value` the text is
-    read in its property's declared type first (`_one_property_type`): the
+    read in its property's declared type first (`elapsed_value_types`): the
     grain's property at the end bound, the one `other_where` names at the
     start and in a condition over `value`. Rows of no one property have no
-    declared type: a bound is then read as BIGINT, the condition compares the
-    text. An unreadable end renders NULL; an unreadable start is skipped by
-    the MIN; an unreadable value is NULL in the condition.
+    declared type: a bound over them is refused at load
+    (`check_elapsed_bounds_are_numeric`), the condition compares the text. An
+    unreadable end renders NULL; an unreadable start is skipped by the MIN;
+    an unreadable value is NULL in the condition.
 
     Args:
         col_decl: A ColumnDecl with derived.elapsed set.
@@ -546,16 +590,11 @@ def build_elapsed_expr(
         )
     where_sql = " AND ".join(where_parts)
 
-    start_type: str | None = None
-    end_type: str | None = None
-    if source_table_name == "history":
-        if el.start_source == "value":
-            start_type = value_type or "BIGINT"
-        if el.end_source == "value":
-            end_type = (
-                _one_property_type(sidecar, source.kind, source.kind, source.property)
-                or "BIGINT"
-            )
+    start_type, end_type = (
+        elapsed_value_types(el, source, sidecar)
+        if source_table_name == "history"
+        else (None, None)
+    )
     start_sql = _elapsed_instant_sql(f'"{el.start_source}"', start_type)
     end_sql = _elapsed_instant_sql(f'"{grain_alias}"."{el.end_source}"', end_type)
     join_clause = (
