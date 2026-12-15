@@ -3,7 +3,9 @@
 Materializing a state-split kind-stream topic up to T (upsert on `c` / `u` /
 `r`, delete on `d`) must yield exactly the live records (`active`) of the same
 split's source state table at horizon T, read through shaped playback
-`state(T)` (doc § 6, "Materialization agrees with the table render"). The
+`state(T)`, each record's materialized after-image equal to its table row
+over the columns both carry (doc § 6, "Materialization agrees with the table
+render"). The
 fixture tests (`tests/exporters/streaming/test_state_split_streams.py`) and the
 sprint-end real-emit checker both call `state_split_mismatches`, so the real
 run checks the code the fixtures proved.
@@ -52,6 +54,9 @@ class SplitMismatch:
     not, sorted."""
     source_only: tuple[str, ...]
     """Record ids the table's live rows hold and the topic does not, sorted."""
+    image_differs: tuple[str, ...]
+    """Record ids both hold whose materialized after-image and table row
+    differ on a column both carry, sorted."""
 
 
 def materialize_topic(
@@ -79,11 +84,33 @@ def materialize_topic(
     return rows
 
 
+def source_live_rows(
+    playback: ShapedPlayback, at_sim_time: int, tables: Collection[str]
+) -> dict[str, Materialized]:
+    """Each source state table's live rows at horizon T: the rows of shaped
+    playback `state(T)` whose `active` is true.
+
+    Args:
+        playback: A shaped head over a source-mode config without `keys`.
+        at_sim_time: The horizon T (ns), inclusive.
+        tables: The state tables to read.
+
+    Returns:
+        Table name -> its live rows, keyed by `id`.
+    """
+    return {
+        shaped.name: {
+            str(row["id"]): row for row in shaped.table.to_pylist() if row["active"]
+        }
+        for shaped in playback.state(at_sim_time, tables=tables)
+    }
+
+
 def source_live_ids(
     playback: ShapedPlayback, at_sim_time: int, tables: Collection[str]
 ) -> dict[str, set[str]]:
-    """Each source state table's live record ids at horizon T: the rows of
-    shaped playback `state(T)` whose `active` is true.
+    """Each source state table's live record ids at horizon T
+    (`source_live_rows`' keys).
 
     Args:
         playback: A shaped head over a source-mode config without `keys`.
@@ -93,11 +120,10 @@ def source_live_ids(
     Returns:
         Table name -> its live `id`s.
     """
-    live: dict[str, set[str]] = {}
-    for shaped in playback.state(at_sim_time, tables=tables):
-        rows = shaped.table.select(["id", "active"]).to_pylist()
-        live[shaped.name] = {str(row["id"]) for row in rows if row["active"]}
-    return live
+    return {
+        table: set(rows)
+        for table, rows in source_live_rows(playback, at_sim_time, tables).items()
+    }
 
 
 def event_horizons(events: Iterable[StreamEvent], slice_at: int) -> tuple[int, ...]:
@@ -122,7 +148,10 @@ def state_split_mismatches(
     horizons: Iterable[int],
 ) -> list[SplitMismatch]:
     """Compare each split topic, materialized to T, with its source state
-    table's live rows at T, at every horizon (Claim 17).
+    table's live rows at T, at every horizon (Claim 17): the same record ids,
+    and each one's after-image equal to its row on every column both the
+    topic and the table carry (the topic's columns are every key its
+    after-images carry, so an image lacking one reads it as None).
 
     Args:
         emit: The open emit or bundle both sides read.
@@ -140,19 +169,35 @@ def state_split_mismatches(
     playback = open_shaped_playback(
         emit, source_config, anchor, discard_notice_sink, supplements=()
     )
+    topic_columns = {
+        topic: {key for e in events if e.topic == topic for key in e.after or {}}
+        for topic in splits
+    }
     mismatches: list[SplitMismatch] = []
     for at_sim_time in horizons:
-        source = source_live_ids(playback, at_sim_time, splits.values())
+        source = source_live_rows(playback, at_sim_time, splits.values())
         for topic, table in splits.items():
-            stream_ids = set(materialize_topic(events, topic, at_sim_time))
-            if stream_ids != source[table]:
+            stream = materialize_topic(events, topic, at_sim_time)
+            rows = source[table]
+            image_differs = tuple(
+                sorted(
+                    record_id
+                    for record_id in stream.keys() & rows.keys()
+                    if any(
+                        stream[record_id].get(column) != rows[record_id][column]
+                        for column in topic_columns[topic] & rows[record_id].keys()
+                    )
+                )
+            )
+            if stream.keys() != rows.keys() or image_differs:
                 mismatches.append(
                     SplitMismatch(
                         topic,
                         table,
                         at_sim_time,
-                        tuple(sorted(stream_ids - source[table])),
-                        tuple(sorted(source[table] - stream_ids)),
+                        tuple(sorted(stream.keys() - rows.keys())),
+                        tuple(sorted(rows.keys() - stream.keys())),
+                        image_differs,
                     )
                 )
     return mismatches

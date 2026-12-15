@@ -41,13 +41,12 @@ import yaml
 _REPO_ROOT = Path(__file__).resolve().parents[4]
 sys.path.insert(0, str(_REPO_ROOT / "tests"))
 
-from _support.emit_rows import history_row, structural_row  # noqa: E402
-from _support.sidecar_builder import (  # noqa: E402
-    LifecycleDecl,
-    OriginDecl,
-    StateDecl,
-    TypeDecl,
-    write_emit,
+from _support.nhs_pathway_world import (  # noqa: E402
+    EXPECTED_PATHWAY_ROWS,
+    HOUR_NS,
+    NHS_LIFECYCLES,
+    RUN_STATES,
+    write_nhs_pathway_world,
 )
 
 from fabulexa_forge.cli import main as forge_main  # noqa: E402
@@ -56,180 +55,6 @@ from fabulexa_forge.config.loader import load_export_config  # noqa: E402
 _NHS = _REPO_ROOT / "docs" / "examples" / "nhs"
 _TABLE = "fact_pathway_state"
 _KEY = ["patient_id", "pathway_type", "episode_number", "entered_sim_time"]
-
-#: nhs's nine lifecycles, in the registry order the config lists them.
-_LIFECYCLES: tuple[str, ...] = (
-    "patient_intake",
-    "ed_attendance",
-    "inpatient_spell",
-    "outpatient_pathway",
-    "diagnostic_request",
-    "cancer_pathway",
-    "surgical_pathway",
-    "post_discharge_followup",
-    "fft_survey",
-)
-
-#: (initial, other non-terminal..., terminal...) per lifecycle the fixture runs;
-#: the six it never runs declare `waiting` and a terminal `closed`.
-_STATES: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
-    "patient_intake": (("routed",), ("complete",)),
-    "ed_attendance": (("arrived", "triaged"), ("admitted", "discharged_home")),
-    "inpatient_spell": (
-        ("admitted_to_ward", "medically_fit"),
-        ("inpatient_discharged",),
-    ),
-}
-
-#: One hour of simulated time, in nanoseconds.
-_H = 3_600_000_000_000
-
-#: (patient, lifecycle, hour, state, run) per lifecycle change; a run's start
-#: writes its state and its run. Every lifecycle starts at run 0 (state NULL)
-#: at the patient's creation, written separately below.
-_CHANGES: tuple[tuple[str, str, int, str, int | None], ...] = (
-    ("p1", "patient_intake", 0, "routed", 1),
-    ("p1", "patient_intake", 1, "complete", None),
-    ("p1", "ed_attendance", 1, "arrived", 1),
-    ("p1", "ed_attendance", 2, "triaged", None),
-    ("p1", "ed_attendance", 6, "admitted", None),
-    ("p1", "inpatient_spell", 6, "admitted_to_ward", 1),
-    ("p1", "inpatient_spell", 30, "medically_fit", None),
-    ("p1", "inpatient_spell", 50, "inpatient_discharged", None),
-    ("p1", "ed_attendance", 100, "arrived", 2),
-    ("p1", "ed_attendance", 101, "triaged", None),
-    ("p1", "ed_attendance", 103, "discharged_home", None),
-    ("p2", "patient_intake", 10, "routed", 1),
-    ("p2", "patient_intake", 11, "complete", None),
-    ("p2", "ed_attendance", 11, "arrived", 1),
-    ("p2", "ed_attendance", 13, "discharged_home", None),
-)
-
-#: Each patient's (record_index, created hour).
-_PATIENTS: dict[str, tuple[int, int]] = {"p1": (0, 0), "p2": (1, 10)}
-
-_Row = tuple[object, ...]
-
-#: (patient_id, pathway_type, episode_number, state, entered hour, exited hour).
-EXPECTED: list[_Row] = [
-    ("p1", "patient_intake", 1, "routed", 0, 1),
-    ("p1", "patient_intake", 1, "complete", 1, None),
-    ("p1", "ed_attendance", 1, "arrived", 1, 2),
-    ("p1", "ed_attendance", 1, "triaged", 2, 6),
-    ("p1", "ed_attendance", 1, "admitted", 6, 100),
-    ("p1", "ed_attendance", 2, "arrived", 100, 101),
-    ("p1", "ed_attendance", 2, "triaged", 101, 103),
-    ("p1", "ed_attendance", 2, "discharged_home", 103, None),
-    ("p1", "inpatient_spell", 1, "admitted_to_ward", 6, 30),
-    ("p1", "inpatient_spell", 1, "medically_fit", 30, 50),
-    ("p1", "inpatient_spell", 1, "inpatient_discharged", 50, None),
-    ("p2", "patient_intake", 1, "routed", 10, 11),
-    ("p2", "patient_intake", 1, "complete", 11, None),
-    ("p2", "ed_attendance", 1, "arrived", 11, 13),
-    ("p2", "ed_attendance", 1, "discharged_home", 13, None),
-]
-
-
-def _lifecycle_decl(name: str) -> LifecycleDecl:
-    """One lifecycle: its fixture states, the last group terminal."""
-    running, terminal = _STATES.get(name, (("waiting",), ("closed",)))
-    return LifecycleDecl(
-        name=name,
-        initial_state=running[0],
-        description=f"The {name} pathway.",
-        states=(
-            *(StateDecl(state) for state in running),
-            *(
-                StateDecl(state, terminal=True, deactivates_record=False)
-                for state in terminal
-            ),
-        ),
-    )
-
-
-def _final(patient: str, lifecycle: str) -> tuple[str | None, int, int | None]:
-    """A lifecycle's (state, run, entered) on the patient's records row."""
-    changes = [c for c in _CHANGES if c[0] == patient and c[1] == lifecycle]
-    if not changes:
-        return None, 0, None
-    started = [c for c in changes if c[4] is not None]
-    return changes[-1][3], started[-1][4] or 0, started[-1][2] * _H
-
-
-def _patient_row(patient: str) -> dict[str, object]:
-    """A patient's records row at the horizon."""
-    index, created = _PATIENTS[patient]
-    last = max(c[2] for c in _CHANGES if c[0] == patient)
-    row = structural_row(patient, index, created * _H, last * _H, "listed", None)
-    for lifecycle in _LIFECYCLES:
-        state, run, entered = _final(patient, lifecycle)
-        row[f"prop__state__{lifecycle}"] = state
-        row[f"prop__run__{lifecycle}"] = run
-        row[f"prop__entered__{lifecycle}"] = entered
-    return row
-
-
-def _history() -> list[dict[str, object]]:
-    """Every patient's run-0 creation rows, then each lifecycle change."""
-    rows = []
-    for patient, (_, created) in _PATIENTS.items():
-        for lifecycle in _LIFECYCLES:
-            at = created * _H
-            rows.append(
-                history_row("patient", patient, f"state__{lifecycle}", at, None)
-            )
-            rows.append(history_row("patient", patient, f"run__{lifecycle}", at, "0"))
-    for patient, lifecycle, hour, state, run in _CHANGES:
-        at = hour * _H
-        rows.append(history_row("patient", patient, f"state__{lifecycle}", at, state))
-        if run is not None:
-            rows.append(
-                history_row("patient", patient, f"run__{lifecycle}", at, str(run))
-            )
-    # One net value per (record, property, instant): a run-1 start at creation
-    # replaces the run-0 row written at the same instant.
-    net: dict[tuple[object, ...], dict[str, object]] = {}
-    for row in rows:
-        net[(row["record_id"], row["property"], row["sim_time"])] = row
-    return list(net.values())
-
-
-def write_fixture(dest: Path) -> None:
-    """A patient type declaring nhs's nine lifecycles and running three."""
-    write_emit(
-        dest,
-        types=(
-            TypeDecl(
-                name="patient",
-                role="dimension",
-                origins=(OriginDecl("listed", "listed"),),
-                lifecycles=_LIFECYCLES,
-                element_columns={
-                    name: ({"name": "elem__value", "type": "VARCHAR"},)
-                    for name in ("roles__bound", "roles__output")
-                },
-            ),
-        ),
-        lifecycles=tuple(_lifecycle_decl(name) for name in _LIFECYCLES),
-        rows={
-            "records__patient": [_patient_row(p) for p in _PATIENTS],
-            "history": _history(),
-        },
-        branches=(
-            {
-                "fork_path": "trunk",
-                "parent": None,
-                "slice_at": 200 * _H,
-                "replication": "",
-            },
-        ),
-        extra={
-            "runtime": {
-                "timezone": "UTC",
-                "start_datetime": "2024-01-01T00:00:00+00:00",
-            }
-        },
-    )
 
 
 def _fixture_config(table: dict[str, object]) -> str:
@@ -282,14 +107,14 @@ def main() -> int:
     config = load_export_config(_NHS / "dimensional.yaml")
     assert config.dimensional is not None
     tables = {t.name: t for t in config.dimensional.tables}
-    retired = [f"fact_{name}_state" for name in _LIFECYCLES]
+    retired = [f"fact_{name}_state" for name in NHS_LIFECYCLES]
     journey = tables[_TABLE]
     print(f"  retired tables declared: {[n for n in retired if n in tables]}")
     print(f"  {_TABLE}: grain={journey.source.grain} key={journey.key}")
     print(f"  lifecycles: {journey.source.lifecycles}")
     ok = not any(name in tables for name in retired)
     ok &= journey.source.grain == "journey"
-    ok &= journey.source.lifecycles == list(_LIFECYCLES)
+    ok &= journey.source.lifecycles == list(NHS_LIFECYCLES)
     ok &= journey.key == _KEY
 
     raw = yaml.safe_load((_NHS / "dimensional.yaml").read_text(encoding="utf-8"))
@@ -299,7 +124,7 @@ def main() -> int:
         root = Path(tmp)
         emit_dir = root / "emit"
         emit_dir.mkdir()
-        write_fixture(emit_dir)
+        write_nhs_pathway_world(emit_dir)
         config_path = root / "dimensional.yaml"
         config_path.write_text(_fixture_config(declared), encoding="utf-8")
         out = root / "nhs.duckdb"
@@ -314,15 +139,16 @@ def main() -> int:
             print("== 2. the journey rows on the fixture ==")
             rows = conn.execute(
                 "SELECT patient_id, pathway_type, episode_number, state,"
-                f" entered_sim_time // {_H},"
-                f" (epoch_ns(exited_at) - epoch_ns(TIMESTAMPTZ '2024-01-01')) // {_H}"
+                f" entered_sim_time // {HOUR_NS},"
+                " (epoch_ns(exited_at) - epoch_ns(TIMESTAMPTZ '2024-01-01'))"
+                f" // {HOUR_NS}"
                 f" FROM {_TABLE}"
             ).fetchall()
             for row in rows:
                 print(f"  {row}")
-            ok &= rows == EXPECTED
+            ok &= rows == EXPECTED_PATHWAY_ROWS
             ok &= all(isinstance(r[2], int) and r[2] >= 1 for r in rows)
-            ok &= {r[1] for r in rows} == set(_STATES)
+            ok &= {r[1] for r in rows} == set(RUN_STATES)
 
             print("== 3. the key is unique; the mutants repeat ==")
             clean = _duplicates(conn, _KEY)

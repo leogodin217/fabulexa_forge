@@ -88,10 +88,7 @@ from fabulexa_forge.derivations.row_state_events import (
     build_records_row_ordinal_sql,
     build_row_state_events_sql,
 )
-from fabulexa_forge.derivations.state_selection import (
-    build_state_selected_at_sql,
-    build_state_selection_intervals_sql,
-)
+from fabulexa_forge.derivations.state_selection import build_state_selected_at_sql
 from fabulexa_forge.derivations.tape_end import build_tape_end_disagreement_sql
 from fabulexa_forge.derivations.translated_order import (
     build_translation_relations,
@@ -143,7 +140,6 @@ __all__ = [
     "least_key_relation_sql",
     "build_translation_relations",
     "build_state_selected_at_sql",
-    "build_state_selection_intervals_sql",
     "JOURNEY_COLUMNS",
     "build_journey_sql",
 ]

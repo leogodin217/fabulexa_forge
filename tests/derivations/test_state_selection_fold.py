@@ -1,5 +1,5 @@
 """Tests for the selection-aware fold (doc § 6, § 11): the selection intervals
-(`build_state_selection_intervals_sql`) and the fold's `selection` keyword
+(`_support.selection_intervals`'s oracle) and the fold's `selection` keyword
 (`build_row_state_events_sql`), Claims 16, 21, 29 and 30.
 
 The Evidence world is `_support.evidence_world`'s (its docstring tells each
@@ -32,6 +32,7 @@ from _support.evidence_world import (
     STATE_COLUMN,
     write_evidence_emit,
 )
+from _support.selection_intervals import selection_spans, spanned_at
 
 from fabulexa_forge.config.models import NotIn
 from fabulexa_forge.derivations.row_state_events import (
@@ -39,10 +40,7 @@ from fabulexa_forge.derivations.row_state_events import (
     build_row_state_events_sql,
     fold_row_column_names,
 )
-from fabulexa_forge.derivations.state_selection import (
-    build_state_selected_at_sql,
-    build_state_selection_intervals_sql,
-)
+from fabulexa_forge.derivations.state_selection import build_state_selected_at_sql
 from fabulexa_forge.reader.emit import open_emit
 
 if TYPE_CHECKING:
@@ -201,29 +199,6 @@ def selected_at(
             emit.sidecar, FORK, KIND, selection, horizon=horizon
         )
         return sorted(str(row[0]) for row in emit.query(sql, ()))
-
-
-def selection_spans(
-    emit_dir: Path, selection: Mapping[str, PredicateValue], reconcile_at: int | None
-) -> list[tuple[str, int, int | None]]:
-    """Each (record_id, selected_from, selected_to) span, sorted."""
-    with open_emit(emit_dir) as emit:
-        sql = build_state_selection_intervals_sql(
-            emit.sidecar, FORK, KIND, selection, reconcile_at=reconcile_at
-        )
-        return sorted(
-            (str(row[0]), int(row[2]), None if row[3] is None else int(row[3]))
-            for row in emit.query(sql, ())
-        )
-
-
-def spanned_at(spans: list[tuple[str, int, int | None]], at: int) -> list[str]:
-    """The record ids with a span holding instant `at`, sorted."""
-    return sorted(
-        record_id
-        for record_id, start, end in spans
-        if start <= at and (end is None or at < end)
-    )
 
 
 def live_at(at: int) -> set[str]:

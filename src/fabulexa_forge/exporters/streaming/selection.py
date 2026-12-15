@@ -266,11 +266,13 @@ def resolve_stream_selection(
             '{name}': where key '{key}' is not a records column of kind
             '{kind}' that row selection can read"; for the membership-table
             case: "stream '{name}': where key '{key}' is not a column of
-            membership table '{table}' that row selection can read".
+            membership table '{table}' that row selection can read"; or a
+            `state` entry's column the subject kind's records table lacks (on
+            an unmarked bundle): "stream '{name}': state key '{L}' reads column
+            '{column}', which is not a records column of kind '{kind}'".
         StreamWhereNotConstant: The gating column's class is tracked or
             slice_only. Message: "stream '{name}': where key '{key}' is not
-            creation-constant ({class})"; also an absent `state` column on an
-            unmarked bundle.
+            creation-constant ({class})".
         PredicateValueUncastable, PredicateValueOutsideDomain,
             PredicateSelectsNothing: A value fails the shared value check.
     """

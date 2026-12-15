@@ -26,7 +26,13 @@ from typing import TYPE_CHECKING
 
 import duckdb
 import pytest
-from _support.dimensional_export import export_dimensional_tables, records_dim
+from _support.corrupt_runs import dangle_order_reference, run_corrupt
+from _support.dimensional_export import (
+    ORDER_CUSTOMER_FK,
+    dimensional_config,
+    export_dimensional_tables,
+    records_dim,
+)
 from _support.emit_rows import history_row, structural_row
 from _support.notices import discard_notice_sink
 from _support.sidecar_builder import (
@@ -39,6 +45,7 @@ from _support.sidecar_builder import (
     reference_columns,
     write_emit,
 )
+from _support.spanning import write_spanning_presentation_typed
 from pydantic import ValidationError
 
 from fabulexa_forge.config.models import ExportConfig
@@ -733,6 +740,96 @@ def test_fk_via_reference_anchors_on_the_record(journey_dir: Path) -> None:
         ("p1", 0),
         ("p2", 1),
     ]
+
+
+def test_fk_into_a_journey_dim_closes_over_its_records(journey_dir: Path) -> None:
+    """An fk into a journey-grain dim closes over the records with a journey
+    row: a dim over `[ward]` holds p2 only, so x1 and x2 (p1's decisions)
+    render NULL and x3 renders p2.
+
+    Mutant: the journey arm of `fk_destination_population_sql` returned None
+    (the whole kind), rendering p1 for x1 and x2."""
+    ward_stay = {
+        "name": "dim_ward_stay",
+        "role": "dim",
+        "source": {"grain": "journey", "kind": "patient", "lifecycles": ["ward"]},
+        "key": ["patient_key", "run", "entered"],
+        "columns": [
+            {"name": "patient_key", "from": "record_id"},
+            {"name": "run", "from": "run"},
+            {"name": "entered", "from": "sim_time"},
+        ],
+    }
+    decision = {
+        "name": "fact_decision",
+        "role": "fact",
+        "source": {"grain": "records", "kind": "engine__decision"},
+        "key": ["decision_id"],
+        "columns": [
+            {"name": "decision_id", "from": "record_id"},
+            {
+                "name": "patient_key",
+                "fk": {
+                    "to": "dim_ward_stay",
+                    "via": "reference",
+                    "path": ["prop__subject"],
+                },
+            },
+        ],
+    }
+    config = _config(ward_stay, decision, keys={"patient": "record_id"})
+
+    rows = export_dimensional_tables(journey_dir, config).rows["fact_decision"]
+
+    assert [(row["decision_id"], row["patient_key"]) for row in rows] == [
+        ("x1", None),
+        ("x2", None),
+        ("x3", "p2"),
+    ]
+
+
+def test_journey_notice_counts_journey_rows(tmp_path: Path) -> None:
+    """A journey fact's `reference-unrenderable` notice counts journey rows:
+    on the UBIGINT spanning variant with o01's customer dangled (seed 5),
+    o01's three `fulfilment` journey rows render no presentation key, and
+    the one notice counts three references, not o01's one record.
+
+    Mutant: the journey arm of `build_grain_count_sql` counted over
+    `_records_query` (one per record)."""
+    source = tmp_path / "source"
+    source.mkdir()
+    write_spanning_presentation_typed(source, "UBIGINT")
+    bundle = run_corrupt(
+        source, [dangle_order_reference("prop__customer")], tmp_path / "out", 5
+    )
+    fulfilment = {
+        "name": "fact_fulfilment",
+        "role": "fact",
+        "source": {"grain": "journey", "kind": "order", "lifecycles": ["fulfilment"]},
+        "key": ["id", "at"],
+        "columns": [
+            {"name": "id", "from": "record_id"},
+            {"name": "at", "from": "sim_time"},
+            {"name": "customer_key", "fk": ORDER_CUSTOMER_FK},
+        ],
+    }
+    config = dimensional_config(
+        {"customer": "presentation_id"},
+        [records_dim("dim_customer", "customer", "presentation_id"), fulfilment],
+    )
+
+    tables = export_dimensional_tables(bundle, config)
+
+    o01 = [
+        row["customer_key"]
+        for row in tables.rows["fact_fulfilment"]
+        if row["id"] == "o01"
+    ]
+    assert o01 == [None, None, None]
+    assert [n.message.split(":", 1)[0] for n in tables.unrenderable] == [
+        "table 'fact_fulfilment' column 'customer_key'"
+    ]
+    assert " 3 reference(s) " in tables.unrenderable[0].message
 
 
 # ---------------------------------------------------------------------------

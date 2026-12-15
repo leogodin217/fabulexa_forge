@@ -807,7 +807,7 @@ def check_source_where_values(
         return
     if source.grain == "journey":
         check_journey_where_values(
-            sidecar, table_decl, journey_lifecycles(sidecar, table_decl)
+            sidecar, table_decl, journey_lifecycles(sidecar, table_decl), source.where
         )
         return
     assert source.property is not None, "a history grain carries its property"

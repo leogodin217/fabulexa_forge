@@ -24,7 +24,7 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
-    from fabulexa_forge.config.models import TableDecl
+    from fabulexa_forge.config.models import PredicateValue, TableDecl
     from fabulexa_forge.reader.sidecar import Sidecar
 
 from fabulexa_forge._sql import render_predicate_condition
@@ -151,7 +151,10 @@ def journey_channel_docs(
 
 
 def check_journey_where_values(
-    sidecar: "Sidecar", table_decl: "TableDecl", lifecycles: tuple[str, ...]
+    sidecar: "Sidecar",
+    table_decl: "TableDecl",
+    lifecycles: tuple[str, ...],
+    where: Mapping[str, "PredicateValue"],
 ) -> None:
     """The journey `where`'s value checks (doc § 4): `lifecycle` over the
     grain's lifecycles, `state` over the union of their states, `run`
@@ -161,14 +164,12 @@ def check_journey_where_values(
         sidecar: The emit's sidecar.
         table_decl: A `grain: journey` table declaration.
         lifecycles: The grain's lifecycles, registry order.
+        where: The table's `source.where`.
 
     Raises:
         PredicateValueUncastable, PredicateValueOutsideDomain,
             PredicateSelectsNothing: A value fails `check_predicate_value`.
     """
-    where = table_decl.source.where
-    if where is None:
-        return
     listed = ", ".join(lifecycles)
     states = tuple(o.value for o in journey_state_options(sidecar, lifecycles))
     domains: dict[str, DeclaredDomain | None] = {
