@@ -428,10 +428,11 @@ Each mode reads the same emit and writes a different target shape.
   `state: {<lifecycle>: <states>}` cuts one record type into the tables or topics an
   operational system keeps (active and archived orders, a ward's current patients). A
   table holds the records in the admitted states at its horizon; a stream or audit log
-  shows them entering and leaving; both agree at every horizon. No published config or
-  recipe uses `state` yet; the config examples are in
-  [`architecture/state-selection.md`](architecture/state-selection.md), and consumers'
-  view of these changes is
+  shows them entering and leaving; both agree at every horizon. Recipes: `dim-type1-state-split`,
+  `source/source-state-split`, `streaming/stream-state-split`
+  ([`recipes/README.md`](recipes/README.md)); no published config uses `state` yet. The
+  rules are in [`architecture/state-selection.md`](architecture/state-selection.md), and
+  consumers' view of these changes is
   [`migrations/lifecycle-selection.md`](migrations/lifecycle-selection.md).
   *Teaches: operational table design, moved rows in a change feed.*
 - ✓ **Incremental drip-feed** — window-at-a-time export, wired for the

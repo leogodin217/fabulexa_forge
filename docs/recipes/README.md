@@ -29,8 +29,9 @@ sub-directory rather than living flat alongside the dimensional recipes:
   recipe declares the *defects* it must produce, not an output shape — see
   authoring guidance in [`.claude/skills/corrupt-config/SKILL.md`](../../.claude/skills/corrupt-config/SKILL.md).
 
-All four families share the same `config.yaml` + `expect.yaml` folder shape, and all
-run against one fixture emit, the bed world (§ The recipe world).
+All four families share the same `config.yaml` + `expect.yaml` folder shape. A recipe
+runs against one of two small fixture emits: the bed world (§ The recipe world), or the
+pathway world (§ The pathway world) when its `expect.yaml` says `world: pathway`.
 
 ---
 
@@ -513,10 +514,9 @@ flat table by default. These recipes exercise `base:`'s escape hatches
 
 ### Corrupters
 
-These run against the bed world (§ The recipe world), like every other family. Each
-recipe's `config.yaml` header gives the full lesson: what `validate` reports, what
-`defects.json` declares, and where the defect shows in an export. Authoring guidance:
-[`corrupt-config` skill](../../.claude/skills/corrupt-config/SKILL.md).
+These all run against the bed world (§ The recipe world). Each recipe's `config.yaml`
+header gives the full lesson: what `validate` reports, what `defects.json` declares, and
+where the defect shows in an export. Authoring guidance: [`corrupt-config` skill](../../.claude/skills/corrupt-config/SKILL.md).
 
 **Cell-level defects (`null_cells`, references, placement, selectors)**
 

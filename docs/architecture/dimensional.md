@@ -1119,8 +1119,10 @@ The published journey table is nhs's `fact_pathway_state`, nine pathways in 187,
 ([`docs/examples/nhs/dimensional.yaml`](../examples/nhs/dimensional.yaml)); the published
 `via: value` edge is ride-sharing-marketplace's `fact_driver_zone`
 ([`docs/examples/ride-sharing-marketplace/dimensional.yaml`](../examples/ride-sharing-marketplace/dimensional.yaml)).
-No recipe covers either, or a `state` selector, since the recipes' bed world runs no
-lifecycle.
+The recipes [`fact-from-journey`](../../examples/recipes/fact-from-journey/config.yaml)
+and [`fact-fk-via-value`](../../examples/recipes/fact-fk-via-value/config.yaml) show the
+two, and [`dim-type1-state-split`](../../examples/recipes/dim-type1-state-split/config.yaml)
+a `state` selector, all on the recipes' pathway world.
 
 ### Output naming
 
