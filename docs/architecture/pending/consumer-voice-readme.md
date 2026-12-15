@@ -280,8 +280,8 @@ sentence and closed by the note on values. `<t>` is the first table of that shap
 > show only the latest values; to see an earlier one, read the log's rows for that item up to the time you want,
 > in `id` order.
 
-> *base* — There is one table for each type of record, with every value recorded for it and nothing summed up. Use
-> it to look one record up, or to check an answer worked out from another version of this data.
+> *base* — Each type of record has its own table, holding the values recorded for it, with nothing summed up. Use
+> them to look one record up, or to check an answer worked out from another version of this data.
 >
 > Every row shows the values as they stood at the end of the period above. A record that had ended by then is
 > still here; one that had not begun yet is not.
@@ -351,8 +351,8 @@ deliver, not only the four handled today.
 | the table | One row per change, in the order the changes happened. |
 | `id` | Numbers the changes from 1, in the order they happened. |
 | `item_type` | What type of thing changed. |
-| `item_id` | Which one changed. An id is unique only within its item_type. |
-| `event` | `create` when the item began, `update` when a value changed, `destroy` when it left. A record that ends is an `update` of `active` and `deactivated_at`. |
+| `item_id` | Which one changed; for a link, the record it belongs to. An id is unique only within its item_type. |
+| `event` | `create` when it began or joined, `update` when a value changed, `destroy` when it left. A record that ends is an `update` of `active` and `deactivated_at`. |
 | `occurred_at` | When the change took effect. It never goes backwards as `id` rises. |
 | `changes` | The fields that changed, as JSON: each name with its `[old, new]` values. |
 
@@ -805,8 +805,8 @@ Spiked on `4e0b582` with a prototype outside the repo.
 **References (the riskiest decision).** The resolver ran over the plans of 55 exports of three synthetic fixture
 emits: the generated source and dimensional proposals and a bare base of each, and every export recipe. Each entry
 was then proven on the exported rows. None was wrong. Four further source configs on the spanning fixture covered
-junctions, kind labels, a record type split by state, mixed key styles and an any-kind reference without its kind
-column, and gave decision 8's second half.
+junctions, kind labels, a record type split by state, mixed key styles, memberships in the change log, and an
+any-kind reference without its kind column, which gave decision 8's second half.
 
 **README.** The prototype rendered the README of all 17 published configs over the real emits, plan only, under the
 exclusive gate (209 MB peak, under 1 s per world). Every reference resolved to a target column. Five of nhs's
