@@ -2586,6 +2586,11 @@ class KindStream(StrictBaseModel):
     `origin_number`, or `ref_kind__<p>`; any other key (bare property name,
     `record_id`, ...) is refused. Literals typed by the sidecar; entries
     AND-joined. Recipe: streaming/stream-where. Absent = every row."""
+    state: StateSelection | None = None
+    """The lifecycle selector: the stream carries a record's events while it is
+    selected, a 'c' when it enters and a 'd' when it leaves (doc § 6).
+    MembershipStream takes no `state` (an unknown field there, refused).
+    Non-empty with non-empty keys when present. Absent = every record."""
     only: list[str] | None = None
     """Change-scope subset by bare property name; mutually exclusive with
     `ignore`. Governs u-event membership only — projection is `properties`.
@@ -2610,10 +2615,11 @@ class KindStream(StrictBaseModel):
         and duplicate-free; identity non-empty and duplicate-free when present (whether
         it contains the elected surface, and whether the kind can source
         each member, are business rules); render present-but-empty or
-        empty-keyed rejected; where present-but-empty or empty-keyed
-        rejected; only/ignore mutually exclusive, each distinct and
-        non-empty when present; rename present-but-empty, empty-keyed/valued,
-        or colliding-target rejected; kind_label non-empty when present.
+        empty-keyed rejected; where and state present-but-empty or
+        empty-keyed rejected; only/ignore mutually exclusive, each distinct
+        and non-empty when present; rename present-but-empty,
+        empty-keyed/valued, or colliding-target rejected; kind_label
+        non-empty when present.
 
         Raises:
             ValueError: Any of the above.
@@ -2625,6 +2631,7 @@ class KindStream(StrictBaseModel):
         _require_distinct_nonempty(self.identity, f"stream {self.name!r}: identity")
         _require_render_map_valid(self.render, f"stream {self.name!r}: render")
         _require_where_map_valid(self.where, f"stream {self.name!r}: where")
+        _require_where_map_valid(self.state, f"stream {self.name!r}: state")
         _require_distinct_nonempty(self.only, f"stream {self.name!r}: only")
         _require_distinct_nonempty(self.ignore, f"stream {self.name!r}: ignore")
         if self.only is not None and self.ignore is not None:

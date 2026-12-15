@@ -1,5 +1,5 @@
-"""Row selection: `where` (both stream shapes), over the promoted
-mode-neutral selection spine
+"""Row selection: `where` (both stream shapes) and a kind stream's `state`,
+over the promoted mode-neutral selection spine
 (`exporters.selection_spine`). Streaming never imports `exporters.source` —
 its own `_resolve_stream_where` gate walk mirrors source's
 `_resolve_where_selection` over the one shared key rule (`is_where_key`,
@@ -9,13 +9,18 @@ sharing the walk would entangle them.
 
 A membership stream's owner keys resolve through the spine's owner-kind
 parent lookup; its `elem__<f>` / `member__<f>__kind` / `member__<f>__id`
-keys read the membership row itself, ungated (doc § 2, Decision 18).
+keys read the membership row itself, ungated (doc § 2, Decision 18). An
+owner key naming a lifecycle's state column is refused
+(`refuse_state_column_where_key`); a kind stream's `state` is checked by
+`check_state_selection` and read by the fold itself (doc § 6), not as a
+semi-join.
 Resolution reads the sidecar only: it returns a `StreamSelection` — the
-spine's SQL and the kept membership rows' SQL — which the engine composes
-into each stream's query as semi-joins. On a bundle `corrupt` marked, a key
-the table it reads lacks is dropped with one `column_absent_notice` and the
-selection matches no row (Decision 25); the stream's topic stays declared,
-with no events.
+spine's SQL, the kept membership rows' SQL and the checked `state` entries —
+which the engine composes into each stream's query. On a bundle `corrupt`
+marked, a `where` key or a `state` entry's `prop__state__<L>` the table it
+reads lacks is dropped with one `column_absent_notice` and the selection
+matches no row (Decision 25); the stream's topic stays declared, with no
+events.
 
 Layer-direction invariant: imports the reader's sidecar (TYPE_CHECKING
 only), config.models (`MembershipStream` at runtime for the shape
@@ -23,7 +28,9 @@ only), config.models (`MembershipStream` at runtime for the shape
 the mode-neutral `exporters.selection_spine` (`WhereEntry`,
 `build_selection_spine_sql`, `build_membership_row_selection_sql`,
 `resolve_where_entry`, `split_membership_where`, `is_membership_row_key`,
-`is_where_key`, `where_gate_column`, `matching_no_row_sql`), `errors`, and
+`is_where_key`, `where_gate_column`, `matching_no_row_sql`,
+`check_state_selection`, `refuse_state_column_where_key`), the reader's
+`lifecycle_state_column`, `errors`, and
 `notices` (`BundleTableSites`, `MATCHES_NO_ROW`; `NoticeSink`
 TYPE_CHECKING only). Never imports `exporters.source.*`.
 """
@@ -36,7 +43,7 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
-    from fabulexa_forge.config.models import KindStream, PredicateValue
+    from fabulexa_forge.config.models import KindStream, PredicateValue, StateSelection
     from fabulexa_forge.notices import NoticeSink
     from fabulexa_forge.reader.sidecar import Sidecar, TableSpec
 
@@ -49,14 +56,17 @@ from fabulexa_forge.exporters.selection_spine import (
     WhereEntry,
     build_membership_row_selection_sql,
     build_selection_spine_sql,
+    check_state_selection,
     is_membership_row_key,
     is_where_key,
     matching_no_row_sql,
+    refuse_state_column_where_key,
     resolve_where_entry,
     split_membership_where,
     where_gate_column,
 )
 from fabulexa_forge.notices import MATCHES_NO_ROW, BundleTableSites
+from fabulexa_forge.reader.records_columns import lifecycle_state_column
 
 
 @dataclass(frozen=True)
@@ -72,6 +82,11 @@ class StreamSelection:
     """A membership stream's kept membership rows
     (`build_membership_row_selection_sql`), the row-key semi-join's input;
     None when no element / member entry restricts."""
+    state: "tuple[tuple[str, PredicateValue], ...]"
+    """A kind stream's checked lifecycle selector (`check_state_selection`),
+    (lifecycle, value) pairs in `state` declaration order, which the fold
+    classifies its events against (doc § 6); empty when `state` is absent
+    or a marked bundle's absent state column already empties the stream."""
 
 
 def _resolve_stream_where(
@@ -151,13 +166,60 @@ def _resolve_stream_where(
     return tuple(entries)
 
 
+def _resolve_stream_state(
+    sidecar: "Sidecar",
+    state: "StateSelection",
+    kind: str,
+    sites: BundleTableSites,
+    stream_name: str,
+) -> tuple[tuple[tuple[str, PredicateValue], ...], bool]:
+    """A kind stream's `state`: checked against the lifecycle registry
+    (`check_state_selection`, located `streams[<name>].state.<L>`), then the
+    absent-key rule applied to each entry's `prop__state__<L>` column (doc
+    § 11), as `where` keys take it. Mirrors source's `_resolve_unit_state`
+    under this mode's error class and wording (module docstring).
+
+    Args:
+        sidecar: The open emit's sidecar.
+        state: The stream's `state` mapping.
+        kind: The stream's kind.
+        sites: The kind's records-table absent-column sites.
+        stream_name: The declaring stream's name, for messages.
+
+    Returns:
+        (the checked entries over present columns, `state` declaration order;
+        whether an entry's column was dropped).
+
+    Raises:
+        StateLifecycleUnknown, PredicateValueOutsideDomain,
+            PredicateSelectsNothing: Propagated from `check_state_selection`.
+        StreamWhereColumnUnresolved: An entry's state column is absent from
+            an unmarked bundle.
+    """
+    check_state_selection(sidecar, kind, state, f"streams[{stream_name}]")
+    columns = {lifecycle: lifecycle_state_column(lifecycle) for lifecycle in state}
+    dropped = sites.drop(columns.values(), "state", MATCHES_NO_ROW)
+    for lifecycle, column in columns.items():
+        if column not in sites.present and column not in dropped:
+            raise StreamWhereColumnUnresolved(
+                f"stream '{stream_name}': state key '{lifecycle}' reads column"
+                f" '{column}', which is not a records column of kind '{kind}'"
+            )
+    entries = tuple(
+        (lifecycle, value)
+        for lifecycle, value in state.items()
+        if columns[lifecycle] not in dropped
+    )
+    return entries, bool(dropped)
+
+
 def resolve_stream_selection(
     sidecar: "Sidecar",
     fork_path: str,
     stream: "KindStream | MembershipStream",
     notice_sink: "NoticeSink",
 ) -> StreamSelection | None:
-    """Resolve one stream's `where` to its selection SQL.
+    """Resolve one stream's `where` and `state` to its selection.
 
     On a membership stream an `elem__<f>` / `member__<f>__kind` /
     `member__<f>__id` key names a column of the membership table, ungated
@@ -175,7 +237,10 @@ def resolve_stream_selection(
     reads lacks draws one `column_absent_notice`
     (`MATCHES_NO_ROW`, site `stream '{name}' (where)`) first, the remaining
     keys resolve as above, and the selection matches no row; the marker is
-    read only when some key is absent. Reads the sidecar only.
+    read only when some key is absent. An owner key naming a lifecycle's
+    state column (`prop__state__<L>`) is refused before every other key
+    rule. A kind stream's `state` is checked (`check_state_selection`) and
+    its state columns take the same absent-key rule. Reads the sidecar only.
 
     Args:
         sidecar: The open emit's sidecar.
@@ -186,9 +251,12 @@ def resolve_stream_selection(
     Returns:
         The stream's selection (its spine replaced by a `record_id` SELECT
         that yields no row when a marked bundle lacks a key); None when the
-        stream declares no `where`.
+        stream declares neither `where` nor `state`.
 
     Raises:
+        StateColumnAsWhereKey: An owner key is `prop__state__<L>` of a
+            lifecycle the subject kind runs.
+        StateLifecycleUnknown: A `state` key is not a lifecycle of the kind.
         StreamWhereColumnUnresolved: A key is not a column of the subject
             kind's records table (on an unmarked bundle), or `is_where_key`
             refuses it (a bare property
@@ -201,33 +269,38 @@ def resolve_stream_selection(
             membership table '{table}' that row selection can read".
         StreamWhereNotConstant: The gating column's class is tracked or
             slice_only. Message: "stream '{name}': where key '{key}' is not
-            creation-constant ({class})".
+            creation-constant ({class})"; also an absent `state` column on an
+            unmarked bundle.
         PredicateValueUncastable, PredicateValueOutsideDomain,
             PredicateSelectsNothing: A value fails the shared value check.
     """
-    if not stream.where:
-        return None
+    where = stream.where or {}
     if isinstance(stream, MembershipStream):
+        state = None
         subject_kind = stream.membership.kind
         membership: TableSpec | None = sidecar.membership_table(
             subject_kind, stream.membership.property
         )
     else:
+        state = stream.state
         subject_kind = stream.kind
         membership = None
+    if not where and state is None:
+        return None
     membership_where, owner_where = (
-        split_membership_where(stream.where)
-        if membership is not None
-        else ({}, stream.where)
+        split_membership_where(where) if membership is not None else ({}, where)
     )
+    for key in owner_where:
+        refuse_state_column_where_key(
+            sidecar, subject_kind, key, f"streams[{stream.name}].where.{key}"
+        )
 
     label = f"stream '{stream.name}'"
     records_table = sidecar.table(f"records__{subject_kind}")
     table_name = records_table.name
     col_types = {c.name: c.type for c in records_table.columns}
-    dropped = BundleTableSites(sidecar, notice_sink, label, table_name, col_types).drop(
-        owner_where, "where", MATCHES_NO_ROW
-    )
+    owner_sites = BundleTableSites(sidecar, notice_sink, label, table_name, col_types)
+    dropped = owner_sites.drop(owner_where, "where", MATCHES_NO_ROW)
     if membership is not None:
         dropped |= BundleTableSites(
             sidecar,
@@ -238,15 +311,21 @@ def resolve_stream_selection(
         ).drop(membership_where, "where", MATCHES_NO_ROW)
     entries = _resolve_stream_where(
         sidecar,
-        {key: value for key, value in stream.where.items() if key not in dropped},
+        {key: value for key, value in where.items() if key not in dropped},
         subject_kind,
         records_table,
         membership,
         stream.name,
     )
-    if dropped:
+    state_entries: tuple[tuple[str, PredicateValue], ...] = ()
+    state_dropped = False
+    if state is not None:
+        state_entries, state_dropped = _resolve_stream_state(
+            sidecar, state, subject_kind, owner_sites, stream.name
+        )
+    if dropped or state_dropped:
         return StreamSelection(
-            matching_no_row_sql(f'SELECT "record_id" FROM "{table_name}"'), None
+            matching_no_row_sql(f'SELECT "record_id" FROM "{table_name}"'), None, ()
         )
     return StreamSelection(
         build_selection_spine_sql(sidecar, fork_path, subject_kind, entries),
@@ -255,4 +334,5 @@ def resolve_stream_selection(
         )
         if isinstance(stream, MembershipStream)
         else None,
+        state_entries,
     )

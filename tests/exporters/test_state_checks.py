@@ -6,10 +6,10 @@ elements inside `not_in` included, null never refused, a `not_in` excluding
 every state and null refused.
 
 The cross-mode cases run each condition through each mode's load path — a
-source state table and a dimensional records table over the same kind — so
-every mode raises one error per condition, at its own config path, and a
-lifecycle's state column as a `where` key is refused with
-StateColumnAsWhereKey in both (Claim 10).
+source state table, a dimensional records table and a kind stream over the
+same kind — so every mode raises one error per condition, at its own config
+path, and a lifecycle's state column as a `where` key is refused with
+StateColumnAsWhereKey in each (Claim 10).
 
 Every case reads the spanning fixture's sidecar (`_support.spanning`):
 `customer` runs `loyalty` (member, gold, lapsed), `order` runs `fulfilment`
@@ -22,11 +22,13 @@ from typing import TYPE_CHECKING
 
 import pytest
 from _support.dimensional_export import export_dimensional_tables
+from _support.notices import discard_notice_sink
 from _support.source_export import export_source_tables
 from _support.spanning import write_spanning
 from pydantic import TypeAdapter
 
-from fabulexa_forge.config.models import StateSelection
+from exporters.streaming._helpers import collect_events
+from fabulexa_forge.config.models import StateSelection, StreamConfig
 from fabulexa_forge.errors import (
     PredicateSelectsNothing,
     PredicateValueOutsideDomain,
@@ -198,12 +200,13 @@ def test_entry_refusal_names_its_own_lifecycle(emit_dir: Path) -> None:
 
 
 # ---------------------------------------------------------------------------
-# One error per condition in source and dimensional (the load paths)
+# One error per condition in source, dimensional and streaming (the load paths)
 # ---------------------------------------------------------------------------
 
 _TABLE_PATHS = {
     "source": "source.tables[t]",
     "dimensional": "dimensional.tables[t].source",
+    "streaming": "streams[t]",
 }
 """Each mode's config path of its one unit `t`."""
 
@@ -212,11 +215,11 @@ def _export_one_unit(
     mode: str, selection: dict[str, object], tmp_path: Path, emit_dir: Path
 ) -> None:
     """Export one unit `t` over `order` in `mode`, its source keys extended
-    by `selection` (`state` / `where`) — a source state table, or a type-1
-    dimensional records dim.
+    by `selection` (`state` / `where`) — a source state table, a type-1
+    dimensional records dim, or a kind stream.
 
     Args:
-        mode: `source` or `dimensional`.
+        mode: `source`, `dimensional` or `streaming`.
         selection: The unit's `state` / `where` as an author writes them.
         tmp_path: A scratch directory for the source export's output.
         emit_dir: The spanning fixture.
@@ -227,6 +230,13 @@ def _export_one_unit(
             "source": {"tables": [{"name": "t", "kind": "order", **selection}]},
         }
         export_source_tables(emit_dir, config, tmp_path / "o.duckdb")
+        return
+    if mode == "streaming":
+        stream = {"name": "t", "kind": "order", "properties": ["customer"]}
+        stream_config = StreamConfig.model_validate(
+            {"content": "state-changes", "streams": [{**stream, **selection}]}
+        )
+        collect_events(emit_dir, stream_config, discard_notice_sink)
         return
     config = {
         "mode": "dimensional",
@@ -246,7 +256,7 @@ def _export_one_unit(
     export_dimensional_tables(emit_dir, config)
 
 
-@pytest.mark.parametrize("mode", ["source", "dimensional"])
+@pytest.mark.parametrize("mode", ["source", "dimensional", "streaming"])
 @pytest.mark.parametrize(
     ("selection", "error", "suffix"),
     [
@@ -286,8 +296,8 @@ def test_each_mode_refuses_each_condition_at_load(
     tmp_path: Path,
     emit_dir: Path,
 ) -> None:
-    """Each condition raises its one error in source and in dimensional, at
-    load, naming the mode's own path to the unit."""
+    """Each condition raises its one error in source, dimensional and
+    streaming, at load, naming the mode's own path to the unit."""
     with pytest.raises(error) as excinfo:
         _export_one_unit(mode, selection, tmp_path, emit_dir)
 

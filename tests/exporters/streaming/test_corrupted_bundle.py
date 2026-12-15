@@ -77,6 +77,20 @@ _UPDATING_DRIFTS = [
 events: `customer` emits only creations, so an `only` / `ignore` test on it
 could not fail."""
 
+_STATE_PROPERTY_PREFIX = "state__"
+"""A lifecycle's state property: a `where` key naming its column is refused
+with `StateColumnAsWhereKey` before the absent-key rule (Claim 10)."""
+
+_WHERE_DRIFTS = [
+    name
+    for name, (_, bare, _) in _SPANNING_VANISHED.items()
+    if not bare.startswith(_STATE_PROPERTY_PREFIX)
+]
+"""The drifted spanning bundles whose vanished column a `where` may name."""
+
+_STATE_WHERE_DRIFTS = [name for name in _SPANNING_VANISHED if name not in _WHERE_DRIFTS]
+"""The drifted spanning bundles whose vanished column is a lifecycle's state."""
+
 _BED_VANISHED = ("patient", "name")
 """The bed world's `patient_name_dropped` bundle: (kind, vanished property)."""
 
@@ -317,6 +331,21 @@ def _raised(bundle: Path, config: StreamConfig, out: Path) -> tuple[str, str]:
     return type(excinfo.value).__name__, str(excinfo.value)
 
 
+def _expected_error(template: str, kind: str, bare: str) -> tuple[str, str]:
+    """The (exception class name, message) `template` raises over a bundle
+    lacking `prop__<bare>`: today's error, except a `where` on a lifecycle's
+    state column, refused by name with `StateColumnAsWhereKey` (Claim 10)."""
+    if template is _WHERE and bare.startswith(_STATE_PROPERTY_PREFIX):
+        lifecycle = bare.removeprefix(_STATE_PROPERTY_PREFIX)
+        return (
+            "StateColumnAsWhereKey",
+            f"streams[{_STREAM}].where.prop__{bare}: select lifecycle"
+            f" '{lifecycle}''s state with `state: {{{lifecycle}: …}}`",
+        )
+    error_class, message = _TODAYS_ERRORS[template]
+    return error_class, message.format(stream=_STREAM, kind=kind, bare=bare)
+
+
 def _events(out: Path, topic: str) -> list[dict[str, object]]:
     """A topic file's events."""
     lines = (out / f"{topic}.jsonl").read_text(encoding="utf-8").splitlines()
@@ -376,7 +405,7 @@ def test_proposal_on_marked_bundle_omits_the_vanished_property(
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("name", list(SPANNING_DRIFTS))
+@pytest.mark.parametrize("name", _WHERE_DRIFTS)
 def test_where_on_vanished_column_streams_no_event(
     name: str,
     spanning_bundles: dict[str, Path],
@@ -394,6 +423,23 @@ def test_where_on_vanished_column_streams_no_event(
         _absent(kind, f"prop__{bare}", _STREAM, "where", _NO_ROW)
     ]
     assert _events(tmp_path, _STREAM) == []
+
+
+@pytest.mark.parametrize("name", _STATE_WHERE_DRIFTS)
+def test_where_on_vanished_state_column_is_refused(
+    name: str,
+    spanning_bundles: dict[str, Path],
+    proposal: StreamConfig,
+    tmp_path: Path,
+) -> None:
+    """A `where` on a lifecycle's state column is refused by name on the
+    marked bundle too, before the absent-key rule (Claim 10)."""
+    kind, bare, _ = _SPANNING_VANISHED[name]
+    config = _config(_WHERE, kind, bare, _kept_properties(proposal, kind, bare))
+
+    raised = _raised(spanning_bundles[name], config, tmp_path)
+
+    assert raised == _expected_error(_WHERE, kind, bare)
 
 
 @pytest.mark.parametrize("name", _UPDATING_DRIFTS)
@@ -520,21 +566,18 @@ def test_hand_config_on_unmarked_copy_raises_todays_error(
     tmp_path: Path,
 ) -> None:
     """Every hand config above, on the bundle with its marker removed, raises
-    today's error class and message exactly."""
+    today's error class and message exactly (a `where` on a state column:
+    `StateColumnAsWhereKey`)."""
     if name in _SPANNING_VANISHED:
         kind, bare, _ = _SPANNING_VANISHED[name]
         kept = _kept_properties(proposal, kind, bare)
     else:
         kind, bare = _BED_VANISHED
         kept = list(_BED_KEPT)
-    error_class, message = _TODAYS_ERRORS[template]
 
     raised = _raised(unmarked[name], _config(template, kind, bare, kept), tmp_path)
 
-    assert raised == (
-        error_class,
-        message.format(stream=_STREAM, kind=kind, bare=bare),
-    )
+    assert raised == _expected_error(template, kind, bare)
 
 
 # ---------------------------------------------------------------------------
