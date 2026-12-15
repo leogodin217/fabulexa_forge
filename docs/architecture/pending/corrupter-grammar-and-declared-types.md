@@ -106,7 +106,7 @@ operations:
 ```
 
 The typo'd id is an orphan like any other, so the rendering rules above carry it into every mode with no
-change to any exporter. What is new is its **key**: the target's own key with the same kind of slip, not a
+new rule in any exporter. What is new is its **key**: the target's own key with the same kind of slip, not a
 sentinel. Types get one rule with three parts: a name check, a direction (text to type may fail, type to
 type may not), and a carriage that never loses a type between two DuckDB databases.
 
@@ -123,7 +123,7 @@ type may not), and a carriage that never loses a type between two DuckDB databas
 - **Exporters (dimensional, base, source) and playback.** Every cast of a `history` value goes through
   that place. A new notice, `history-value-uncastable`, counts what could not be read.
 - **Streaming.** Streams of a kind with a tracked `DATE`, `UUID` or other unlisted type run instead of
-  refusing. Every field is text, so nothing else changes.
+  refusing. A `decimal` or `instant` election over an unreadable value renders the text instead of failing.
 - **Writers.** A DuckDB export column has the type the compiled query gives it.
 - **Playback seam.** A returned Arrow column whose type Arrow cannot hold names that type in its field metadata.
 - **Selection spine.** The shared predicate value check gains a consumer, the corrupter, and accepts
@@ -131,8 +131,10 @@ type may not), and a carriage that never loses a type between two DuckDB databas
 
 ## What Doesn't Change
 
-- **Clean output of every published world**, byte for byte. Their columns are `VARCHAR`, `BIGINT`,
-  `DOUBLE` and `BOOLEAN` only (read from all nine sidecars), types every path below handles as today.
+- **Clean output of every published world**, byte for byte, manifests included. Their columns are `VARCHAR`,
+  `BIGINT`, `DOUBLE` and `BOOLEAN` only (read from all nine sidecars), types every path below handles as today,
+  and no query their example configs compile gives a column a type Arrow loses (§ Evidence). No export config
+  model changes, so no manifest's echo of its config moves.
 - The rendering of references: cell sites, the translated order, the uniqueness guard, `init`.
 - `dangle_reference` and `mispoint_reference`: their populations, sentinels, donors and classes.
 - The twelve existing operations' draws. A config that does not use the new forms keeps its
@@ -170,8 +172,9 @@ defines:
 
 A candidate is **acceptable** when it differs from the id and is absent from the kind's **held ids**: the
 live records, the ids this run deleted, the pinned ids, and every orphan an earlier run recorded or this run
-minted by another route (a dangle's sentinel). Meeting an orphan an earlier `mistype_reference` unit made is
-fine: both cells then name the same orphan and share its key. A typo therefore never resolves by accident.
+made by another route (a dangle's sentinel, a history value of § 2). Meeting an orphan an earlier
+`mistype_reference` unit of this run made is fine: both cells then name the same orphan and share its key. A typo
+therefore never resolves by accident.
 `case` and `whitespace` have one candidate each; when it is not acceptable (an all-digit id has no case) the
 unit is a no-mutation unit: nothing written, no defect, not counted, its draw still spent.
 
@@ -185,15 +188,21 @@ derived from the record the id named before:
 
 | Key | Value |
 |---|---|
-| `record_index` | the target's index with two adjacent digits exchanged, else with its last digit struck again until the number is acceptable (17 → 71, or 177 when 71 is a live index); 0 takes 10, 100, … |
-| `presentation_id`, text type | the same `mutation` applied to the target's key when that gives an acceptable value (`PAT_000018` → `pat_000018` under `case: lower`), else the `typo` candidates |
-| `presentation_id`, any other type | the `typo` candidates of the key's text, keeping the first that DuckDB reads as the column's type. A `UUID` with two hex digits exchanged is still a `UUID`, so a UUID-keyed export shows a UUID that joins nothing |
+| `record_index` | the first acceptable of: the target's index with two adjacent digits exchanged, each position from the unit's seeded start; its last digit struck again once, twice, three times (17 → 71, or 177 when 71 is a live index; 0 takes 10, 100, 1000); the smallest acceptable integer above the kind's greatest live index. The last always exists, so every orphan has an index |
+| `presentation_id`, text type | the same `mutation` applied to the target's key when that gives an acceptable value (`PAT_000018` → `pat_000018` under `case: lower`), else the `typo` candidates, which never run out |
+| `presentation_id`, integer type | the index rule over the target's key, keeping a candidate only if the column's type holds it |
+| `presentation_id`, any other type | the key's text with one exchange of two adjacent characters, then with two, keeping the first that DuckDB reads as the column's type. A `UUID` with two hex digits exchanged is still a `UUID`, so a UUID-keyed export shows a UUID that joins nothing |
 | `presentation_id`, when no candidate is acceptable, or the target's is NULL | none recorded |
 
-Acceptable here means: absent from the kind's live values, and from every key recorded for another orphan of
-the kind, this run's and earlier runs', **compared as typed values**. Upper-casing a UUID gives the same
-UUID, so it is not acceptable. One orphan `(kind, id)` has one key for the whole run, whichever unit made it
-first in canonical unit order.
+The last resort matters for a popular target. Each misspelling of one long id is an orphan of its own: an id of
+64 characters has about 60. security-logs holds 438,499 decisions over 121 hosts with such ids, so one operation
+at 1 % makes thousands of orphans from 121 indexes. Exchanges and struck digits alone give a target at most
+16 to 18 numbers before they pass `BIGINT`.
+
+Acceptable here means: absent from the kind's live values, from the keys of every record this run deleted, and
+from every key recorded for another orphan of the kind, this run's and earlier runs', **compared as typed
+values**. Upper-casing a UUID gives the same UUID, so it is not acceptable. One orphan `(kind, id)` has one key
+for the whole run, whichever unit made it first in canonical unit order.
 
 **Where a student sees it**, with target `patient` `PAT_000018`, index 17, 120 patients:
 
@@ -209,66 +218,93 @@ first in canonical unit order.
 |---|---|
 | source | state and junction tables: the key style's value. Event log: a member id's join and leave entries; a records reference does not show there, because the log records writes and `history` was not touched |
 | dimensional | the foreign key column: a dangling key, found by the standard orphan check. A type-2 table over a tracked reference gains a closing version carrying it |
-| base | `prop__<p>` the key style's value, `<p>_key` the recorded index, at the tape's end; at an earlier horizon a tracked reference shows its clean trail |
-| streaming | every after-image of an untracked reference; a closing `r` event for a tracked one; a member field on join and leave |
-| playback | the raw id, as tier 1 shows every reference |
+| base | `prop__<p>` the key style's value, `<p>_key` the recorded index: at every horizon for an untracked reference; at the tape's end for a tracked one, which shows its clean trail earlier |
+| streaming | every after-image of an untracked reference; a closing `r` event for a tracked one, unless the record was deleted before the tape's end (a stream sends nothing after a delete); a member field on join and leave |
+| playback | tier 1: the raw id, in events, in the snapshot and in the closing `r`. Shaped playback: as the mode it plays |
+| a drip, in any mode | each window as the mode at that horizon. A tracked reference turns from its clean trail to the mistyped key in the window whose end passes `slice_at`, so the drip drains to the one-shot export |
 
-These are the rows `dangle_reference` already has; no mode gains a rule.
+These are the rows `dangle_reference` already has; no mode gains a rule. The prototype was run through source
+and dimensional drips, a tier-1 play and a stream under all three key styles (§ Evidence).
 
 **What it declares.** The impact oracles decide, as for every operation. On a conformant source with no
 earlier operation: a records reference C17, with C6 when tracked; a member id C10; a decision's or waiter's
-`subject` C17 and C18.
+`subject` C17 and C18; a parent link C17, and C19 as well in the rare case that two children with one
+`(origin, origin_number)` under different parents land on one orphan id.
 
-**Later operations.** A phantom's id avoids every recorded orphan of its kind, and a phantom's index skips
-any index an orphan of the kind holds, so inserting rows never repairs a typo. `null_cells`,
-`mispoint_reference` and `dangle_reference` may hit a mistyped cell later and heal or replace the defect; the
+**Later operations.** A phantom's id avoids every recorded orphan of its kind, this run's included, and a
+phantom's index skips any index an orphan of the kind holds, so inserting rows never repairs a typo. A
+dangle's mint avoids the ids and keys of the run's mistyped orphans as it avoids earlier runs' (a slipped
+negative key could otherwise equal a sentinel's); the run's dangles toward one kind still share one sentinel.
+`null_cells`, `mispoint_reference` and `dangle_reference` may hit a mistyped cell later and heal or replace the defect; the
 earlier declaration stands, as everywhere.
 
 ### 2. A reference's history value that stops resolving
 
 `mutate_cells` on `history.value` keeps working on reference properties. When the row's property is a
-reference and the new value names no record of its kind, the run now records an orphan key for it and the
-defect carries `orphan_key`:
+reference and the new value names no record of its kind after the operation, the defect carries `orphan_key`:
 
 | Row's property | New value | Result |
 |---|---|---|
 | a fixed reference | names a live record (`resample`, or a typo that lands on one) | no orphan; as today |
-| a fixed reference | names none | orphan of the target kind; keys slipped from the record the old value named, or from that orphan's recorded keys when the old value was already an orphan |
-| an any-kind reference, `<kind>:<id>` | kind part is one the column can name, id part names none | as above, for that kind |
-| an any-kind reference | kind part is no such kind (`oredr:o03`) | no kind, so no key: a text column shows the value, any other column NULL with `reference-unrenderable` |
+| a fixed reference | names none | orphan of the target kind |
+| an any-kind reference, `<kind>:<id>` | kind part is one the column can name, id part names none | orphan of that kind |
+| an any-kind reference | kind part is none the column can name (`oredr:o03`) | no kind, so no key: a text column shows the id part, any other column NULL with `reference-unrenderable` |
+| an any-kind reference | no colon (`n/a`, a truncated `ord`) | read as an id with no kind: a text column shows the whole value, any other column NULL with `reference-unrenderable`. Today both halves read as NULL, so the defect shows as an unexplained blank |
 | not a reference | any | as today |
 
+**Its key.** The rule is total, so no history value can stop a corrupt run:
+
+| The new id | Key |
+|---|---|
+| already has a recorded key: an orphan of this run or an earlier one, or a record this run deleted | that key. Nothing new is recorded, so no pair ever has two keys |
+| is new, and the old value named a record of the orphan's kind, or an orphan of it | slipped from that key by § 1's table |
+| is new, and the old value named neither (an earlier defect had already broken its kind part) | the index rule's last resort; no presentation key |
+
+`typo`, `case` and `whitespace` slip a text presentation key the same way as the id; every other mutation kind
+(`sentinel`, `truncate`, `mojibake`, `format_dirt`, `resample`) uses the `typo` candidates. Positions are
+scanned from the unit's own draw, or from the first position for a kind that draws none, so no operation
+gains a draw.
+
 The class, locator and impact of these defects do not change. With this rule every orphan a corrupt run makes,
-by any operation, has a recorded key, except where the kind itself is unreadable.
+by any operation, has a recorded key, except where the kind itself is unreadable. An `ids_of_kind_in` element
+(a waiter's `elem__eligible`) is payload, not a reference: no export translates it, and it records no orphan.
 
 ### 3. Contract rules by name
 
 **The ninth rule.** It applies to each row of a type's `capacity__holders` table and of `engine__queue`'s
 `waiters` table whose member pair names a live record of a declared type, the **holder**. Its interval ends
-at `left_sim_time`, or is still open when that is NULL. The rule is broken when either holds:
+at `left_sim_time`, or is open when that is NULL. The rule is broken when either clause gives an **end** the
+interval outlives: a closed interval ends after it, or an open one exists although the end is at or before
+`slice_at`.
 
-| Clause | Broken when |
+| Clause | The end |
 |---|---|
-| the record | the holder has a `deactivated_at` and the interval is open or ends after it |
-| the run | the interval is open or ends after the **terminal entry of its run** |
+| the record | the holder's `deactivated_at`, when it has one |
+| the run | the end of the lifecycle run that took the hold or queued the wait |
 
-The run is the one the contract identifies: the claim column (`elem__claim` on a holder,
-`elem__on_acquired_rule` on a waiter) holds a transition id `<lifecycle>:<state>:<transition>`; the run's
-terminal entry is the first row of the holder's `state__<lifecycle>` series after `joined_sim_time` whose
-value is a terminal state of that lifecycle. When the claim names no lifecycle of the holder's type, or no
-terminal entry exists, the run clause is not evaluated.
+The claim column (`elem__claim` on a holder, `elem__on_acquired_rule` on a waiter) holds a transition id
+`<lifecycle>:<state>:<transition>`, which names the lifecycle L. The run ends at the earlier of two `history`
+rows of the holder, both after `joined_sim_time` and at or before `slice_at`:
 
-A defect takes part in the rule when it writes the row's timing, member or claim cells, adds or removes the
-row, writes or removes the holder's records row, or adds, removes or rewrites a row of that state series. So
-the rule covers more than `distort_intervals`:
+- the first `state__<L>` row whose value is a terminal state of L;
+- the first `run__<L>` row whose value is greater than the run number as of `joined_sim_time`.
+
+The second is needed because the contract keeps one net value per instant: a lifecycle that finishes and starts
+again at one instant shows no terminal state, only the increment. When the claim names no lifecycle of the
+holder's type, or neither row exists, the run clause is not evaluated.
+
+A defect takes part in the rule when it writes the row's timing, member or claim cells (in a copy, only the
+cells the operation transformed, as for every row-local rule), writes the holder's `deactivated_at` or adds its
+records row, or adds, removes or rewrites a row of those two series. So the rule covers more than
+`distort_intervals`:
 
 | Operation | Breaks it when |
 |---|---|
 | `distort_intervals` `overlap` | the pair's two intervals belong to different runs of one member: the first now ends inside the second run |
 | `distort_intervals` `gap`, `left_before_join` | never: both end the interval no later than before |
 | `null_cells` on `left_sim_time` | the interval's holder or run has ended |
-| `mispoint_reference` on the member id | the new holder was deactivated before the interval ends |
-| `shift_sim_time`, `mutate_cells` on the state series | a terminal entry now lies before the interval's end |
+| `mispoint_reference` on the member id | the new holder was deactivated, or its run of that lifecycle ended, before the interval ends |
+| `shift_sim_time`, `mutate_cells` on the state or run series | the run's end now lies before the interval's |
 
 **The names.** Each rule has one name, forge's own, stated as the rule that should hold:
 
@@ -294,10 +330,15 @@ table's order. A defect that breaks none has no such member. `impact` is compute
 | none | some | `["contract-only"]` | the names |
 | none | none | `["none"]` | absent |
 
+So one existing declaration can change: a defect whose only broken rule is the ninth was `none` and is now
+`contract-only`. No shipped recipe, golden or packaged config holds such a defect (no member of theirs has
+ended).
+
 A grader reads `impact` first, for whether `validate` catches the defect, then `contract_rules` for what else a
-careful reader of the contract could cite. When composite gives the interval guarantee a check number, the
-defect declares that code in `impact`, `interval-within-holder` leaves the list, and the manifest version
-moves again.
+careful reader of the contract could cite. Two guarantees let it grade on the member: `contract_rules` is
+present whenever `impact` is `contract-only`, and a defect without it breaks none of the nine rules. When
+composite gives the interval guarantee a check number, the defect declares that code in `impact`,
+`interval-within-holder` leaves the list, and the manifest version moves again.
 
 ### 4. Declared types: one rule
 
@@ -307,10 +348,13 @@ moves again.
 
 **The name check.** `is_declared_type_name` admits a string when it is made only of words, unsigned integers,
 double-quoted identifiers, single-quoted strings, commas, round and square brackets and spaces; starts with a
-word; has balanced brackets; and has no comma outside brackets. This admits `UUID`, `DECIMAL(18,3)`,
-`TIMESTAMP WITH TIME ZONE`, `INTEGER[]`, `STRUCT(a INTEGER, "b c" VARCHAR[])` and `ENUM('a', 'it''s')`. It
-refuses `BIGINT) FROM x --`, `BIGINT; …` and comments. A string that passes cannot close the cast's bracket,
-so whatever it says, DuckDB's parser reads it as a type or refuses it. A refusal is `SidecarStructureError`
+word; has balanced brackets; has no comma outside brackets; and has no quote directly after a word character.
+This admits `UUID`, `DECIMAL(18,3)`, `TIMESTAMP WITH TIME ZONE`, `INTEGER[]`,
+`STRUCT(a INTEGER, "b c" VARCHAR[])` and `ENUM('a', 'it''s')`. It refuses `BIGINT) FROM x --`, `BIGINT; …` and comments. The quote rule closes the one way past the others:
+DuckDB reads `E'\''` as an escape string, whose end is not where a plain string's is, so
+`ENUM(E'\' , ')) AS x , 42 AS leaked --')` is balanced to a checker and runs as two columns in DuckDB. With it,
+the check and DuckDB split a string into the same tokens, a string that passes cannot close the cast's bracket,
+and whatever it says, DuckDB's parser reads it as a type or refuses it. A refusal is `SidecarStructureError`
 naming the type. There are two checks in forge, one per author of the name: this one for the producer's types,
 the existing allow-list for types a config author writes.
 
@@ -320,13 +364,15 @@ read with `TRY_CAST`:
 | The place holds | An unreadable value renders | Counted |
 |---|---|---|
 | a typed column: base at a horizon, a source state table in a window, a type-2 version, the truncated tape behind drips and shaped playback | NULL | `history-value-uncastable` |
-| text: the event log's `changes`, a streamed field, a history-grain fact's `value`, tier-1 playback, an election rendered inside any of these | the text itself | no |
+| text: the event log's `changes`, a streamed field, a history-grain fact's `value`, tier-1 playback, a `decimal` or `instant` election inside the log or a stream | the text itself | no |
 | a value rendering over a typed column (`decimal`, `value_map`, `timestamp`) | as the rendering treats NULL | once, for the column |
 
 "Unreadable" means `TRY_CAST` gives NULL for a non-NULL text. A value DuckDB reads leniently (`' 7'` as 7) is
-readable and renders as DuckDB reads it. Type-2 version boundaries are taken from the text, as today, so two
-different unreadable values give two versions, each NULL. At the tape's end snapshots read the records cells,
-so the NULL is replaced there, and a type-2 table shows the closing version that restores the cell.
+readable and renders as DuckDB reads it. So a padded or re-cased history value of a numeric, date or boolean
+property (`' 7'`, `TRUE`) looks clean in a typed column and shows only where the place holds text: a named
+scope limit of `whitespace_pad` and `case_drift`. Type-2 version boundaries are taken from the text, as today,
+so two different unreadable values give two versions, each NULL. At the tape's end snapshots read the records
+cells, so the NULL is replaced there, and a type-2 table shows the closing version that restores the cell.
 
 **The notice.** One per output column that renders at least one such NULL, in table then column order, with
 the `reference-unrenderable` notices and at the same moment, on any bundle:
@@ -336,14 +382,23 @@ table 'dim_team' column 'headcount': 2 reconstructed value(s) of team.headcount 
 so they render NULL. The event log, a stream and a history-grain fact carry the text
 ```
 
-The count is taken over the relation that reconstructs the property (the state at the horizon, or the
-versions), before the table's own row selection. It runs only for a kind and property whose `history` holds an
-unreadable value: one scan of `history` per compile finds them. That scan took 12 ms over security-logs'
-903,617 rows (14 typed tracked properties, THP `always [madvise] never`), so a clean export pays only that.
+The count is of the rows the table renders: it is taken over the compiled table's own `FROM`, joins and row
+selection, as `reference-unrenderable`'s is, so it equals the NULLs a reader can find. A drip window and a
+tier-2 ask count their end horizon. The count runs only for a kind and property whose `history` holds an
+unreadable value: one scan of `history` per compile finds them, and none runs for a compile that reconstructs
+no typed property (base and a source state table at the tape's end read the cells). That
+scan took 12 ms over security-logs' 903,617 rows (14 typed tracked properties, THP `always [madvise] never`), so
+a clean export pays only that.
+
+**What a student can tell.** In the typed column alone, a value the corruption made unreadable and a value that
+was lost (a dropped creation row) or never existed are all NULL. They differ wherever `history` is shown as
+text: the log, the stream or the fact has an entry with the bad text at that instant, or has no entry. The answer
+key settles it: the unreadable value's `history` row has a `mutate_cells` defect, the lost one a `dropped_event`.
+The notice goes to whoever ran the export, not into the data.
 
 **Type to type.** A column leaves DuckDB through Arrow and enters another DuckDB in three places: the export
-writers, the corrupter, and a playback consumer that loads the Arrow tables the seam hands it. Arrow has no equal for some types: `UUID`, `JSON` and `ENUM` come back as
-`VARCHAR`, `HUGEINT` as `DECIMAL(38,0)`, and `BIT` and `TIME WITH TIME ZONE` come back with different
+writers, the corrupter, and a playback consumer that loads the Arrow tables the seam hands it. Arrow has no equal
+for some types: `UUID`, `JSON` and `ENUM` come back as `VARCHAR`, `HUGEINT` as `DECIMAL(38,0)`, and `BIT` and `TIME WITH TIME ZONE` come back with different
 *values*. The carriage rule:
 
 | A column's type | Carried as | Written as |
@@ -363,11 +418,15 @@ unchanged.
 | a CSV export column of such a type | its DuckDB text |
 | an Arrow table the playback seam returns (tier-1 snapshots, shaped `state` and `window`) | a text-carried column is a string field whose metadata entry `duckdb_type` names its type. A consumer that loads it into DuckDB casts it to match forge's own export; one that ignores the entry reads text, as it reads a `UUID` today. Every other field is as today, with no entry |
 | `corrupt`'s output, every column | its working declared type: the source's, or what a `schema_drift` retyped it to |
-| an operation over a text-carried column | compares, orders and casts it as its declared type. A `sentinel` is cast to the type, then carried as text. Type gates read the declared type, so `typo` stays ineligible on a `UUID` |
+| an operation over a text-carried column | compares, orders and casts it as its declared type: the statement reads the registered table through a projection that casts each text-carried column to its working type, and casts it back to text on the way out, so selection, canonical order, donor pools, placement, oracles and the writer share one view of the column. A `sentinel` is cast to the type, then carried as text. Type gates read the declared type, so `typo` stays ineligible on a `UUID` |
 
 **Author literals on typed columns.** A predicate element or a `value_map` key over a producer-typed column is
 cast to that type through the same function. So `where` on a `DATE` or `UUID` column works in every mode; an
-element the type cannot hold is still refused at load.
+element the type cannot hold is still refused at load. For the types forge evaluates itself today (text,
+integers, floats, decimals, booleans) the load check is unchanged. For any other type it runs the one cast on an
+in-memory DuckDB, and the typed form is the cast value's DuckDB text, so two spellings of one value (`2024-1-5`
+and `2024-01-05`, an upper-case `UUID`) are one value to the rule that decides whether two selections overlap.
+No row is read.
 
 ### 5. The corrupter's `where`
 
@@ -391,13 +450,14 @@ is an ordinary key here, and there is no `state` entry: the corrupter selects ro
 stand, with no horizon to read a state at.
 
 **Checks at load**, before any row is read. Each element is cast to the column's current type and checked
-against its declared domain:
+against its declared domain. `history`'s domains come from the source's sidecar, whatever an earlier
+`schema_drift` did to a records column, because drift never touches `history`:
 
 | Table | Key | Domain |
 |---|---|---|
 | `history` | `kind` | the bundle's kinds |
 | `history` | `property` | the history-tracked properties of the kinds the `kind` entry selects, or of every kind when there is none |
-| `history` | `value` | the property's own, when `kind` and `property` select exactly one property; else none |
+| `history` | `value` | when `kind` and `property` select exactly one property, that property's: the element is cast to its declared type and checked against its values or bounds, as a history-grain fact's `value` is. Otherwise none. The condition compares text |
 | records, membership | any | what the export modes check: enum values, `min` / `max`, origins, reference kinds, a lifecycle's states for `prop__state__<L>`; none for other columns |
 
 | Condition | Result |
@@ -406,8 +466,9 @@ against its declared domain:
 | an element is outside the domain in every resolved table that has the key | refused, listing the declared values and the closest |
 | an element is inside it in one table and outside in another | accepted: it selects nothing in the other |
 | a `not_in` that covers a closed domain and `null` in every such table | refused: it selects nothing |
-| a column an earlier operation of the same config can write arbitrary values into (`mutate_cells`, or `duplicate_rows` with `jitter` or `mutation`, matching that column) | cast only: the value an earlier operation wrote can still be selected |
-| a column an earlier `schema_drift` renamed or retyped | checked as it stands after the drift; a renamed column has no enum domain |
+| a table's column an earlier operation of the same config can write arbitrary values into (`mutate_cells`, or `duplicate_rows` with `jitter` or `mutation`, whose `columns` match it) | cast to the column's current type only (`history.value` is text, so anything casts): the value an earlier operation wrote can still be selected. A later rename carries this with the column |
+| `history.value`, or a column with `min` / `max`, when the source is marked | the same: an earlier run may have written the value, and the source still passed C1–C20. Enum values of records columns still bind, because C16 holds them |
+| a column an earlier `schema_drift` renamed or retyped | checked as it stands after the drift: its new type, its own `min` / `max`, and the enum domain, if any, declared for its new name, which is how C16 reads it |
 | a declared value no row holds | accepted; an empty population is a no-op, as today |
 
 A refusal is `CorruptValidationError`, its location written as
@@ -435,7 +496,9 @@ fourth of its own, that the branch must have a row.
 `corrupt` therefore no longer needs its guard. Deleting every record, every membership row and every event is
 now an ordinary run: exit 0, a bundle of empty tables, one defect per removed row with the impact its oracle
 finds. On the bed world and on the conformance fixture that bundle passed `validate`, and source, dimensional,
-base and streaming each exported it at exit 0. It is what a truncated load looks like. A source emit with no
+base and streaming each exported it at exit 0. On the bed world so did CSV exports, three drip windows of each
+export mode, a whole-tape tier-1 play (no event, empty snapshots), shaped playback's `state`, and `init`: every
+table is present with its columns and no row. It is what a truncated load looks like. A source emit with no
 rows is also a legal input to `corrupt`; every operation that samples is then a no-op.
 
 ### 7. The C3 break, in every mode
@@ -455,10 +518,11 @@ streaming with the notice for the column its config names. This design adds the 
 
 ### Invariants
 
-1. **Every orphan has a key.** On a bundle `corrupt` made, each id that names no record has a recorded orphan
-   key for its kind, unless its kind cell or kind text names no declared kind.
-2. **One key per orphan; none names a live row at the end of the operation that made it.** After every run each
-   `ref_index__` cell that names an orphan equals its recorded `record_index`.
+1. **Every orphan has a key.** On a bundle `corrupt` made, each id in a reference cell, a member pair or a
+   reference's history value that names no record has a recorded orphan key for its kind, unless its kind cell or
+   kind text names none the column can name.
+2. **One key per orphan, across chained runs too; none names a live row, then or after any later operation.**
+   After every run each `ref_index__` cell that names an orphan equals its recorded `record_index`.
 3. **A mistyped id never resolves** at the end of its operation, under any key style.
 4. **Every broken rule is named.** A defect's `impact` and `contract_rules` together list every check and every
    listed contract rule it breaks when its operation ends.
@@ -526,7 +590,8 @@ class DefectRecord(StrictBaseModel):
 ```
 
 `DEFECT_MANIFEST_VERSION` is 4. `orphan_key`'s contract widens from two classes to one sentence: it is
-present on every defect that orphans an id.
+present on every defect that orphans an id, and equals the `orphan_keys` entry for its `(kind, record_id)`: this
+run's, or, for a history value that lands on an id an earlier run orphaned, that run's.
 
 ### Functions
 
@@ -540,8 +605,19 @@ def is_declared_type_name(sql_type: str) -> bool:
 
     Returns:
         True when the string is a word followed by words, integers, quoted names, quoted strings,
-        commas and balanced brackets only, with no comma outside brackets.
+        commas and balanced brackets only, with no comma outside brackets and no quote directly after
+        a word character (DuckDB's prefixed strings, `E'…'`, end elsewhere than a plain string).
     """
+
+
+@dataclass(frozen=True)
+class HistoryValue:
+    """A `history` text read as its property's declared type."""
+
+    expr: str
+    """The TRY_CAST, or the text itself under a VARCHAR type."""
+    unreadable: str
+    """A SQL predicate: the text is non-NULL and the cast is NULL; the literal FALSE under VARCHAR."""
 
 
 def read_history_value(text_expr: str, sql_type: str) -> HistoryValue:
@@ -556,8 +632,7 @@ def read_history_value(text_expr: str, sql_type: str) -> HistoryValue:
         sql_type: The property column's declared type.
 
     Returns:
-        HistoryValue(expr, unreadable): the TRY_CAST, and a predicate true where the text is non-NULL and
-        the cast is NULL (the literal FALSE under a VARCHAR type).
+        The typed expression and its unreadable predicate.
 
     Raises:
         SidecarStructureError: `sql_type` fails is_declared_type_name.
@@ -582,6 +657,30 @@ def unreadable_properties(emit: Emit, fork_path: str) -> frozenset[tuple[str, st
     """
 
 
+@dataclass(frozen=True)
+class CarriedTable:
+    """A query's result that lost no column type on its way out of DuckDB."""
+
+    data: pyarrow.Table
+    """The rows in result order; a column Arrow cannot type holds its DuckDB text."""
+    types: tuple[tuple[str, str], ...]
+    """Each column's (name, DuckDB type), in column order."""
+
+    def restoring_select(self, relation: str) -> str:
+        """The SELECT that yields every column in its original type.
+
+        Args:
+            relation: The name `data` is registered under.
+
+        Returns:
+            `SELECT * FROM <relation>` when no column is text-carried, else the same columns in order with
+            each text-carried one cast to its type through the one cast function.
+
+        Raises:
+            SidecarStructureError: A text-carried column's type fails is_declared_type_name.
+        """
+
+
 class Emit:
     def query_typed(self, sql: str, parameters: tuple[object, ...]) -> CarriedTable:
         """
@@ -592,14 +691,25 @@ class Emit:
             parameters: Positional bind parameters.
 
         Returns:
-            CarriedTable(data, types): the Arrow table in result order, columns Arrow cannot type carried as
-            DuckDB text, and each column's (name, DuckDB type) in order. `restoring_select(relation)` on it
-            gives the SELECT that yields the original types from `data` registered under that name.
+            The result with its types. A query with no column Arrow loses runs exactly as `query_arrow`
+            runs it.
 
         Raises:
-            RunDatabaseError: The statement fails.
-            SidecarStructureError: A text-carried column's type fails is_declared_type_name.
+            RunDatabaseError: The statement fails, or DuckDB refuses to describe it.
         """
+
+
+@dataclass(frozen=True)
+class MistypedId:
+    """One id an operation made by changing a reference's text, and what its key is slipped from."""
+
+    record_id: str
+    """The new id; it names no live record of the kind."""
+    replaced: str | None
+    """The id the changed text named before, when that text named the same kind; None otherwise."""
+    mutation: MutationSpec
+    seed: float
+    """The unit's draw in [0, 1); 0.0 for a mutation kind that spends none."""
 
 
 def slip_orphan_key(
@@ -609,20 +719,49 @@ def slip_orphan_key(
     earlier: Mapping[tuple[str, str], OrphanKey],
 ) -> tuple[OrphanKey, ...]:
     """
-    Record the key of each id an operation made unresolvable by changing its text (§ 1, § 2).
+    The key of each id an operation made unresolvable by changing its text (§ 1, § 2).
+
+    Total: every entry gets a key. A `(kind, id)` this run or an earlier one already recorded, or that names a
+    record this run deleted, keeps that key and records nothing.
 
     Args:
         state: The working set at the operation's start; `state.minted_orphans` gains each new key.
         kind: The target kind.
-        orphans: Per orphan, in canonical unit order: its new id, the id it replaced, the mutation and the
-            unit's seed.
+        orphans: The operation's orphans toward `kind`, in canonical unit order.
         earlier: The source sidecar's recorded orphan keys.
 
     Returns:
-        One OrphanKey per entry, in order; entries naming one id share one key.
+        One OrphanKey per entry, in order; entries naming one id share one key. `presentation_id` is None
+        when the kind has none, no candidate is acceptable, or there is no key to slip.
 
     Raises:
-        CorruptError: A replaced id names neither a live record nor a recorded orphan (an engine fault).
+        SidecarStructureError: The kind's `presentation_id` type fails is_declared_type_name.
+    """
+
+
+def check_where_values(
+    specs: Sequence[TableSpec],
+    where: Mapping[str, PredicateValue],
+    sidecar: Sidecar,
+    written: frozenset[tuple[str, str]],
+    location: str,
+) -> None:
+    """
+    Check every `where` entry of one operation at load (§ 5). Reads no row.
+
+    Args:
+        specs: The resolved tables as the config's earlier operations leave them.
+        where: The operation's entries; each key is a column of at least one of `specs`.
+        sidecar: The source's sidecar: registries, domains, marks, and `history`'s tracked properties.
+        written: The (table, current column) pairs an earlier operation of the config may have written
+            arbitrary values into, renames followed.
+        location: `operations[<i>].target.where`.
+
+    Raises:
+        CorruptValidationError: The first failing entry in config order, with the shared value check's text: an
+            element that does not cast in some table with the key, one outside the domain in every such table,
+            or a `not_in` that selects nothing in every such table.
+        SidecarStructureError: A key column's declared type fails is_declared_type_name.
     """
 
 
@@ -674,6 +813,10 @@ def contract_rules_broken(scope: ResolutionScope) -> Mapping[int, tuple[Contract
    index (the integer join still finds the right record, so the defect is invisible in integer-keyed modes);
    a typo that may land on a live index (the edge would name two different records). *Would change it:* a wish
    for typos that resolve wrongly, which is what `mispoint_reference` is for.
+   **Review round 1, DISAGREEMENT in part:** the index had only exchanges and struck digits, which run out
+   (16 keys for an id with 59 misspellings), so a run on security-logs' decisions could not finish. It now ends
+   in the next free integer above the live ones. *Lost:* one misspelling per target (less like real keying, and
+   chained runs still run out); no index recorded (`ref_index__` must hold something, and C7 forbids NULL).
 5. **Only resolving references are mistyped.** Misspelling a sentinel teaches nothing and has no key to slip.
 6. **`mutate_cells` keeps reaching reference history values and records their orphans.** *Lost:* refusing those
    rows (removes an ability); leaving them (a declared defect shows as an unexplained NULL).
@@ -685,15 +828,20 @@ def contract_rules_broken(scope: ResolutionScope) -> Mapping[int, tuple[Contract
 9. **Rules are evaluated for every defect, not only those no check catches.** An interval defect that also
    trips a check would otherwise leave the guarantee undeclared.
 10. **The interval rule reads the run from the claim column.** *Lost:* the record clause alone (`overlap` breaks
-    only the run clause); any lifecycle's terminal entry (wrong for a holder that runs several). The clause was
-    run over clean nhs: 15,895 intervals, none breaks it.
+    only the run clause); any lifecycle's terminal entry (wrong for a holder that runs several).
+    **Review round 1, DISAGREEMENT in part:** the run ended only at a terminal state in `history`, which the
+    contract says is absent when a lifecycle finishes and restarts in one instant; the run number's increment
+    now ends it too. Both clauses were run over clean nhs: 15,895 intervals, none breaks either.
 11. **An unreadable value is NULL with a notice in a typed column, and itself in text.** This is what the
     reference rule already does, so a reader learns one rule. *Lost:* widening the column to text (a clean and a
     corrupted export would differ in schema); refusing (exports nothing); silence (today's drips: a NULL nobody
-    can explain).
+    can explain). **Review round 1, DISAGREEMENT in part:** the notice counted the reconstruction before the
+    table's row selection, so it could report NULLs the table does not hold. It counts rendered rows, as
+    `reference-unrenderable` does.
 12. **The name check is structural, not a list of types and not the present word pattern.** The word pattern would
     refuse `INTEGER[]` and `STRUCT(…)`, which base exports today, so applying it everywhere would remove an
-    ability. *Lost:* asking DuckDB to parse the name (that is itself the splice).
+    ability. *Lost:* asking DuckDB to parse the name (that is itself the splice). **Review round 1:** the check
+    as first written admitted a string that ran SQL of its own, through an `E'…'` string; the quote rule closes it.
 13. **Types Arrow loses travel as text.** *Lost:* DuckDB's lossless Arrow setting. It was tried: it turns every
     `BOOLEAN` into an extension type the operations cannot write back to, so `duplicate_rows` and `insert_rows`
     fail on the ordinary spanning fixture, and it still loses `ENUM`. *Would change it:* moving the working set into DuckDB.
@@ -707,7 +855,11 @@ def contract_rules_broken(scope: ResolutionScope) -> Mapping[int, tuple[Contract
 17. **Keys stay on the resolved table's own row.** Reading a membership table's owner would silently widen
     `record_kind` configs that work today.
 18. **Domains bind until an operation of the same config writes the column.** *Lost:* always (an author could not
-    select what the previous operation wrote); never (typos stay silent no-ops).
+    select what the previous operation wrote); never (typos stay silent no-ops). The rule reads the config and the
+    sidecar, never a row, so one config is accepted or refused the same way every time. The surprise it leaves is
+    that adding an earlier `mutate_cells` stops a later misspelling on that column from being caught; the run
+    then reports 0 units for it. **Review round 1:** a marked source counts as such an operation for the two
+    domains its conformance does not hold, since selecting an earlier run's value works today.
 19. **The erasure guard goes, with no softer replacement.** Its only reason was the extra C8 clause. *Lost:* keeping
     it as a warning: an author who asks for `rate: 1.0` everywhere has said what they want.
 20. **The playback seam names a lost type in field metadata.** Its consumer loads the Arrow itself and compares the
@@ -716,12 +868,19 @@ def contract_rules_broken(scope: ResolutionScope) -> Mapping[int, tuple[Contract
     declares a `UUID`).
 21. **nhs's packaged corrupt config moves its outage to all nine journeys.** That outage is the lesson the grammar
     was asked for. Its counts are re-measured when it changes.
+22. **A history value's orphan key is total** (review round 1). An id that already has a key keeps it, and one with
+    nothing to slip from takes the next free index. *Lost:* failing as an engine fault (a second `mutate_cells`
+    over a value whose kind part the first one broke reaches it, and so would a source `history` that names no
+    record, which no check reads); recording a second key for one id (the reader refuses such a bundle).
+23. **An any-kind history value without a colon is an id with no kind** (review round 1). *Lost:* today's reading, NULL
+    for both halves, which hides the defect in text columns, against the rule that an unresolved reference
+    renders as its raw id. Conformant values always have a colon, so no clean output moves.
 
 ## Evidence
 
-All behaviour above was spiked on synthetic fixture emits built with forge's own builder. Two read-only probes
-ran once each on real emits (composite `4a284c048`) under the exclusive gate, after the same command on a
-synthetic one; THP was `always [madvise] never` for both.
+All behaviour above was spiked on synthetic fixture emits built with forge's own builder. Five probes ran on
+real emits (composite `4a284c048`) under the exclusive gate, each after the same command on a synthetic one; THP
+was `always [madvise] never` for all.
 
 | Question | Result |
 |---|---|
@@ -729,13 +888,18 @@ synthetic one; THP was `always [madvise] never` for both.
 | What does a typo on a reference's history value do today? | No orphan key; NULL and `reference-unrenderable` in integer columns |
 | Where does an unreadable value crash? | Base at a horizon, for each of the five typed properties tried, and a type-2 table over the `BIGINT` one (the fixture's other properties stop earlier, at the `DATE` refusal). Never base at the tape's end or a history-grain fact. A source window renders NULL with no notice |
 | Does text carriage hold through `corrupt`? | Ten runs over typed columns (null, three sentinels, resample, duplicate, delete, insert, dangle, history typo): every declared type kept. On the spanning fixture `base.json` and `defects.json` are byte-identical with and without it |
-| Is the interval rule silent on clean data? | nhs: 12,979 + 2,864 holders and 52 waiters, 0 broken; peak 120 MB. No pair in nhs is eligible for `overlap`, so `distort_intervals` breaks the rule there for no row; opening or mis-pointing an interval does |
+| Is the interval rule silent on clean data? | nhs: 12,979 + 2,864 holders and 52 waiters, 0 broken by either end of the run; peak 125 MB. On a synthetic back-to-back restart the run number's increment finds the break a terminal state alone misses. No pair in nhs is eligible for `overlap`, so `distort_intervals` breaks the rule there for no row; opening or mis-pointing an interval does |
 | What does finding unreadable values cost? | security-logs: 12 ms in one scan of 903,617 rows; peak 87 MB |
 | Is an empty bundle exportable? | With C8 as the contract states it and no guard: `validate` passes, and source, dimensional, base and streaming exit 0, on both fixtures |
 | Which fixture shows the C3 break? | The conformance fixture (C3). The bed world declares `none` |
+| Does a clean published export hold a type Arrow loses? | No. Every query the 17 example configs of seven worlds compile was described on the real emits: `VARCHAR`, `BIGINT`, `INTEGER`, `DOUBLE`, `BOOLEAN`, `DATE`, `TIMESTAMP` and one `DECIMAL(6,4)`. The recipe, dimensional and source suites add `TIME`, `INTERVAL`, `UBIGINT` and zoned timestamps, all kept by Arrow |
+| Do drips, a tier-1 play and a stream show a mistyped id? | Yes, with no exporter change. Under three presentation key types and three key styles, source and dimensional drips drained to their one-shot exports; the tier-1 play closed with an `r` carrying the raw id; the stream's closing `r` carried the key style's value |
+| Does the empty bundle survive playback and drips? | Yes: § 6. Corrupting it again with nine sampling operations is nine no-ops |
+| What does evaluating every rule for every defect cost? | security-logs' packaged config (53,025 defects): 1.6 s in the rules instead of 1.1 s, of 37 s; peak 3.22 GiB against 3.36 GiB without it, so no cost above noise. 93 defects gain a rule beside a code; every `impact` is unchanged |
+| Does the index rule run out? | Without the last resort, 16 of 59 misspellings of a 64-character id get a key. With it, all 7,241 orphans over 121 targets did, each distinct |
+| Do thousands of orphan keys slow an export? | A join against 5,000 inlined keys took 0.04 s, 50,000 took 0.36 s at 155 MB |
 
-Not yet run: tier-1 playback and drips over the mistyped id, streaming's closing `r` for it, and any full suite.
-The sprints below own them.
+Not run before the sprints: any full suite, and the mistyped id on a real emit (sprint C's kit run).
 
 **What the real-emit kit must learn.** It checks every declared defect in every mode on nhs and security-logs:
 
@@ -754,8 +918,8 @@ gate. Each sprint ends with a cleanup phase of 15–20 %.
 
 | Sprint | Phases | Claims | Estimate | Heavy runs at its end |
 |---|---|---|---|---|
-| **A. Declared types** | name check and literals; `history` reads and the notice, all sites; typed carriage in writers; carriage in `corrupt`; cleanup | 1–14 | 4.5 h | the published-world compare (22 runs, about 3 min): it claims clean output unchanged, peaks included; one `corrupt` of security-logs |
-| **B. Corrupter grammar** | C8, the guard and the C3 tests; `where`; contract rules and manifest version 4; nhs example and a recipe; cleanup | 15–26 | 4 h | security-logs every-operation `corrupt` against its 120 s bound, since the rule oracle now reads every defect; nhs packaged `corrupt` for the new outage counts |
+| **A. Declared types** | name check and literals; `history` reads and the notice, all sites; typed carriage in writers; carriage in `corrupt`; cleanup | 1–14 | 4.5 h | the published-world compare (22 runs, about 3 min): it claims clean output unchanged, peaks included; one `corrupt` of security-logs, whose peak is 3.2–3.4 GiB today, so carriage must add nothing there |
+| **B. Corrupter grammar** | C8, the guard and the C3 tests; `where`; contract rules and manifest version 4; nhs example and a recipe; cleanup | 15–26 | 4 h | security-logs every-operation `corrupt` against its 120 s bound (the rules cost 0.5 s more when measured); nhs packaged `corrupt` for the new outage counts |
 | **C. Typo'd references** | the operation and its key; reference history values and phantom avoidance; every mode's rendering tests; recipe, every-operation tool and kit; cleanup | 27–38 | 5 h | the real-emit kit on nhs and security-logs, every-operation and packaged runs, clean half and determinism (about 45 gated steps per world) |
 
 Order: A first, because C's slipped keys rely on its carriage for typed presentation keys. B and C both touch
@@ -763,27 +927,34 @@ the manifest; B moves the version with the full version-4 contract, so C adds cl
 the corrupt engine, in separate places (how it reads the source, and the guard it drops), so run them one after
 the other.
 
-**Predicted moves.** Clean exports and the seam's tables: none on a published world. Corrupted bundles: `defects.json` in every corrupted golden moves by
-version, and by `contract_rules` where § 3 gives one; `base.json` and `run.duckdb` of existing configs do not
-move unless the config mutates a reference's history value (its `orphan_keys`). Exports of such a bundle change
-NULL to the recorded key.
+**What proves each claim.** Every claim is a fixture test with a mutant killed, except these, which only a real
+emit can show: 13 (sprint A's compare), the nhs half of 20 and the time bound in 26 (sprint B's two runs), and
+38 (sprint C's kit).
+
+**Predicted moves.** Clean exports, their manifests and the seam's tables: none on a published world.
+Corrupted bundles: `defects.json` in every corrupted golden moves by version, and by `contract_rules` where § 3 gives one; no shipped defect's `impact` moves. `base.json` and
+`run.duckdb` of existing configs do not move unless the config mutates a reference's history value (its
+`orphan_keys`). Exports of such a bundle change NULL to the recorded key, or to the raw text for a value with no
+colon. nhs's packaged corrupted bundle moves in full: its outage config changes (Decision 21).
 
 ## Claims
 
 Declared types (sprint A)
 
 1. The name check admits every type string DuckDB prints for the types in § 4 and refuses each injection string
-   listed there.
+   listed there, the `E'…'` one included.
 2. No SQL splices a producer-declared type except through the one cast function.
 3. On a clean emit with tracked `DATE` and `UUID` properties, streaming, a source window, a drip and a type-2
    table export at exit 0 with the right values and no reconciliation event or closing version.
 4. A `where` on a `DATE` and on a `UUID` column selects the right rows in every mode; an element the type cannot
-   hold is refused at load.
+   hold is refused at load, and two spellings of one value count as one in source's overlap check.
 5. An unreadable `history` value never fails an export, in any mode, for each of `BIGINT`, `DOUBLE`, `DATE`,
    `UUID`, `BOOLEAN` and `HUGEINT`.
 6. It renders NULL in base at a horizon, a source window, a type-2 version and a drip window, and its own text in
-   the event log, a stream, a history-grain fact and tier-1 playback.
-7. `history-value-uncastable` fires once per such column with the right count, in table then column order, and
+   the event log, a stream, a history-grain fact and tier-1 playback, under a `decimal` or `instant` election in
+   the log and a stream too.
+7. `history-value-uncastable` fires once per such column, its count equal to the NULLs the delivered table holds
+   for that reason (a table whose selection leaves the rows out draws none), in table then column order, and
    never on a conformant emit.
 8. A type-2 table over such a property shows the NULL version and the closing version that restores the cell.
 9. A drip over such a bundle drains to its one-shot export.
@@ -799,38 +970,48 @@ Declared types (sprint A)
 Corrupter grammar (sprint B)
 
 15. A zero-row emit passes every check; a row with an undeclared `fork_path` and a second branch still fail C8.
-16. A run that erases every row exits 0, declares one defect per removed row, and its bundle exports in every mode.
+16. A run that erases every row exits 0, declares one defect per removed row, and its bundle exports in every mode,
+    drips, plays on both playback tiers, and corrupts again with no defect.
 17. Renaming and dropping `prop__serves` on the conformance fixture declares C3 and exports at exit 0 in source,
     dimensional, base, streaming, tier-1 playback and a drip, with the absent-column notice where a config names it.
 18. The same configs refuse on an unmarked copy of that bundle.
 19. Each predicate form selects in `corrupt` exactly the rows it selects in an export over the same column.
-20. One operation listing several properties draws once over their union, and each defect names its own row.
+20. One operation listing several properties draws once over their union, and each defect names its own row; nhs's
+    packaged outage is one operation over its nine journeys, its header's counts re-measured.
 21. A misspelt `kind`, `property`, enum value or state is refused at load with the closest declared value.
-22. A value an earlier operation of the config wrote can be selected; an out-of-domain value on an untouched column
-    cannot.
-23. A config that uses only single values keeps its fingerprint, its selected units and its `defect_id`s.
+22. A value an earlier operation of the config wrote can be selected, through a later rename too, and so can a
+    history value an earlier run wrote; an out-of-domain value on an untouched column of an unmarked source cannot.
+23. A config that uses only single values keeps its fingerprint, its selected units and its `defect_id`s, and every
+    shipped recipe and packaged config passes the load checks.
 24. `contract_rules` is present exactly on defects that break a listed rule, beside codes too, as an independent
-    test-side checker finds; `impact` is unchanged for every existing configuration.
+    test-side checker finds; `impact` is unchanged for every shipped configuration, and can change only from
+    `none` to `contract-only`, where the interval rule is the only one broken.
 25. `interval-within-holder` is declared for an `overlap` across two runs, for an opened interval whose run or
-    holder ended and for a mis-pointed member; not for `gap` or `left_before_join`, nor on a clean emit.
+    holder ended, for a run that ended and restarted in one instant, and for a mis-pointed member; not for `gap`,
+    `left_before_join` or an exact copy, nor on a clean emit.
 26. `defects.json` is version 4 and its published schema matches its models; corrupting security-logs with every
     operation stays within 120 s.
 
 Typo'd references (sprint C)
 
-27. Every mistyped id differs from the original and names no record, deleted id, pin or other orphan.
-28. `ref_index__<p>` equals the recorded index, which is no live index; `ref_kind__<p>` and `history` are untouched.
+27. Every mistyped id differs from the original and names no record, deleted id, pin or orphan made another way, in
+    a chained run too.
+28. `ref_index__<p>` equals the recorded index, which is no live or deleted record's index; `ref_kind__<p>` and
+    `history` are untouched. Every misspelling of one 64-character id, drawn many times, gets its own index.
 29. `case` and `whitespace` keep the id recognisable: it equals the original once both are case-folded, or trimmed.
 30. A text presentation key takes the same mutation; an integer, `UUID` or `DATE` key is a legal value of its type
     that no record holds; where none exists, none is recorded.
-31. Two cells that reach one orphan id share one key, in `base.json` and `defects.json` alike.
+31. Two cells that reach one orphan id share one key, in `base.json` and `defects.json` alike; no two orphans of a
+    kind share a key, and a dangle in the same run takes none of them.
 32. A records reference declares C17, with C6 when tracked; a member id declares C10.
 33. Under each key style each mode renders what § 1's tables say, cell sites and translated sites agreeing on the
     key.
 34. A tracked mistyped reference closes with an `r` event in streams and tier-1 playback and a closing version in a
-    type-2 table.
+    type-2 table; source, base and dimensional drips over it drain to their one-shot exports.
 35. A mutated reference history value that names no record carries `orphan_key` and renders that key in integer and
-    presentation columns at every horizon; one that names a live record carries none.
+    presentation columns at every horizon; one that names a live record carries none. One that lands on an id
+    already recorded, by this run or an earlier one, carries that key and the bundle opens. An any-kind value with
+    no colon or an unknown kind never fails the run, and a text column shows it.
 36. A phantom inserted later takes neither a recorded orphan's id nor its index.
 37. Two runs of one config are byte-identical, notices included.
 38. On nhs and security-logs the kit finds every declared defect in every mode or under a named scope limit, and
