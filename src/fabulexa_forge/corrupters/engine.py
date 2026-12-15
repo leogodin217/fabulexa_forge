@@ -111,9 +111,7 @@ def _materialize_state(emit: "Emit") -> CorruptState:
     The corrupter's one faithful read: `Emit.query_typed` over each sidecar
     table, in the sidecar's own (DuckDB-catalog) order. `CorruptState.tables`
     is a dict, whose insertion order therefore *is* source table order --
-    `write_base_emit` reuses that order directly. The record_index high-water
-    marks are then floored over the source's recorded orphan keys, before any
-    operation, so no phantom takes an earlier run's orphan's index.
+    `write_base_emit` reuses that order directly.
 
     Args:
         emit: The open source emit.
@@ -124,8 +122,6 @@ def _materialize_state(emit: "Emit") -> CorruptState:
     Raises:
         RunDatabaseError: Reading a source table fails, or a column's type
             cannot be carried (`survives_arrow`).
-        SidecarStructureError: The source's forge_corruption member is
-            malformed or records conflicting orphan keys.
     """
     tables: dict[str, WorkingTable] = {}
     for table_spec in emit.sidecar.tables():
@@ -133,9 +129,7 @@ def _materialize_state(emit: "Emit") -> CorruptState:
             f"SELECT * FROM {quote_identifier(table_spec.name)}", ()
         )
         tables[table_spec.name] = WorkingTable(spec=table_spec, data=carried.data)
-    state = CorruptState(tables=tables)
-    state.floor_record_index_marks(emit.sidecar.orphan_keys)
-    return state
+    return CorruptState(tables=tables)
 
 
 def _resolve_rule(operation: "CorruptOperation", index: int) -> str:

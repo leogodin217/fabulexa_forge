@@ -28,6 +28,7 @@ from fabulexa_forge.config.models import (
     FreezeSeries,
     InsertRows,
     MispointReference,
+    MistypeReference,
     MutateCells,
     NullCells,
     SchemaDrift,
@@ -281,8 +282,8 @@ def _unmatched_entry_error(
         When `entry` matches a reference column (`is_reference_column`) of a
         resolved table: the error naming the first such '<table>.<column>' and
         saying a value operation never rewrites a reference id, with
-        dangle_reference / mispoint_reference / null_cells as what to use.
-        Otherwise the class's existing text, unchanged.
+        dangle_reference / mispoint_reference / mistype_reference /
+        null_cells as what to use. Otherwise the class's existing text, unchanged.
     """
     for spec in resolved_specs:
         references = [col.name for col in spec.columns if is_reference_column(col)]
@@ -291,8 +292,8 @@ def _unmatched_entry_error(
             return CorruptValidationError(
                 f"{operation_label}: columns entry {entry!r} names reference"
                 f" column '{spec.name}.{matched[0]}'; a value operation never"
-                " rewrites a reference id (dangle_reference or"
-                " mispoint_reference breaks a reference, null_cells removes one)"
+                " rewrites a reference id (dangle_reference, mispoint_reference or"
+                " mistype_reference breaks a reference, null_cells removes one)"
             )
     return CorruptValidationError(
         f"{unmatched_label}: columns entry {entry!r} matches no {eligible_label}"
@@ -333,7 +334,8 @@ def _check_phantom_resample_columns(
 
 
 def _eligible_columns_for_operation(
-    operation: "NullCells | DuplicateRows | DangleReference | MispointReference",
+    operation: "NullCells | DuplicateRows | DangleReference | MispointReference"
+    " | MistypeReference",
     spec: "TableSpec",
 ) -> list[str]:
     """The operation's eligible working columns of `spec` — the match domain
@@ -345,20 +347,22 @@ def _eligible_columns_for_operation(
 
     Returns:
         NullableColumns for `null_cells`, ReferenceColumns for
-        `dangle_reference` / `mispoint_reference`, JitterColumnsNumeric for
-        jitter-mode `duplicate_rows` (mutation mode routes through
-        `_check_conflict_mutable_columns` instead, never reaching here).
+        `dangle_reference` / `mispoint_reference` / `mistype_reference`,
+        JitterColumnsNumeric for jitter-mode `duplicate_rows` (mutation mode
+        routes through `_check_conflict_mutable_columns` instead, never
+        reaching here).
     """
     if isinstance(operation, NullCells):
         return [col.name for col in spec.columns if is_nullable_column(col.name)]
-    if isinstance(operation, DangleReference | MispointReference):
+    if isinstance(operation, DangleReference | MispointReference | MistypeReference):
         return [col.name for col in spec.columns if is_reference_column(col)]
     assert operation.jitter is not None
     return jitter_eligible_columns(spec)
 
 
 def _check_column_entries_match(
-    operation: "NullCells | DuplicateRows | DangleReference | MispointReference",
+    operation: "NullCells | DuplicateRows | DangleReference | MispointReference"
+    " | MistypeReference",
     resolved_specs: "Sequence[TableSpec]",
     op_index: int,
 ) -> None:

@@ -3805,6 +3805,34 @@ class MutateCells(StrictBaseModel):
         return self
 
 
+ReferenceMutationSpec: TypeAlias = Annotated[
+    MutationTypo | MutationCase | MutationWhitespace, Field(discriminator="kind")
+]
+"""The mutation kinds a reference id takes: those that leave a recognisable id."""
+
+
+class MistypeReference(StrictBaseModel):
+    """Referential dirt: rewrite sampled reference ids to almost-right ids that name no record."""  # noqa: E501
+
+    kind: Literal["mistype_reference"]
+    name: str | None = None
+    """Author label; becomes each emitted defect's `rule`.
+    Defaults to "mistype_reference#<index>"."""
+    target: Target
+    amount: Amount
+    placement: Placement | None = None
+    """Present ⇒ weighted draw; absent ⇒ the shipped uniform draw."""
+    mutation: ReferenceMutationSpec
+    """How the id is misspelt."""
+
+    @model_validator(mode="after")
+    def requires_columns(self) -> Self:
+        """target.columns is present (the reference id columns to misspell)."""
+        if self.target.columns is None:
+            raise ValueError("mistype_reference requires target.columns")
+        return self
+
+
 CorruptOperation = Annotated[
     NullCells
     | DuplicateRows
@@ -3813,6 +3841,7 @@ CorruptOperation = Annotated[
     | SchemaDrift
     | DangleReference
     | MispointReference
+    | MistypeReference
     | DropEvents
     | FreezeSeries
     | ShiftSimTime

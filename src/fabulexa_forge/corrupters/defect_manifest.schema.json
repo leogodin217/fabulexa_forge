@@ -228,7 +228,7 @@
     },
     "OrphanKeyModel": {
       "additionalProperties": false,
-      "description": "A defect's orphan key, as defects.json carries it: the keys the id it\norphans kept, equal to the run's `forge_corruption` `orphan_keys` entry for\n`(kind, record_id)` (`docs/architecture/defect-visibility.md` \u00a7 What\n`defects.json` promises a grader).",
+      "description": "A defect's orphan key, as defects.json carries it: the keys of the id it\norphans, equal to the run's `forge_corruption` `orphan_keys` entry for\n`(kind, record_id)` (`docs/architecture/defect-visibility.md` \u00a7 What\n`defects.json` promises a grader).",
       "properties": {
         "kind": {
           "title": "Kind",

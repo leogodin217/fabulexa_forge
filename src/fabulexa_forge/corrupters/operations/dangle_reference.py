@@ -6,11 +6,14 @@ target-kind resolution, and sentinel-value rule this handler implements. Each
 dangled cell is one defect whose draft carries a `CellAct` per cell it wrote
 (the id and its co-written `ref_index__` sibling; an any-kind reference's
 `ref_kind__` is kept, so the edge names a real kind and an absent id) and names
-the (kind, sentinel) it orphans; the engine resolves its impact.
+the (kind, sentinel) it orphans; the engine resolves its impact. The edge write
+and its drafts (`write_orphaned_edges`) and the pool of reference cells
+(`reference_cells`) serve `mistype_reference` too.
 """
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from functools import partial
 from typing import TYPE_CHECKING
 
@@ -38,6 +41,7 @@ from fabulexa_forge.corrupters.operations._units import (
     resolve_pooled_populations,
     row_dict,
 )
+from fabulexa_forge.corrupters.orphan_slips import recorded_keys
 from fabulexa_forge.corrupters.selection import (
     derive_row_weights,
     match_column_entries,
@@ -48,14 +52,120 @@ from fabulexa_forge.reader.sidecar import OrphanKey
 
 if TYPE_CHECKING:
     import random
-    from collections.abc import Iterator, Mapping
+    from collections.abc import Iterator, Mapping, Sequence
+
+    import pyarrow
 
     from fabulexa_forge.config.models import CorruptOperation
+    from fabulexa_forge.corrupters.operations._units import TablePopulation
     from fabulexa_forge.corrupters.state import CorruptState, WorkingTable
     from fabulexa_forge.reader.sidecar import Sidecar
 
 DANGLING_ID_PREFIX = "__dangling__"
 """Fixed sentinel prefix a dangled reference id is rewritten to."""
+
+
+def reference_cells(
+    populations: "Sequence[TablePopulation]", entries: "Sequence[str]"
+) -> PooledCells:
+    """Every cell of the reference columns `entries` match.
+
+    Args:
+        populations: The operation's resolved-table populations, canonical
+            table order.
+        entries: The operation's `target.columns` entries.
+
+    Returns:
+        The cell units, canonical table -> row -> column order.
+    """
+    return PooledCells(
+        tuple(populations),
+        tuple(
+            tuple(
+                match_column_entries(
+                    entries,
+                    [
+                        col.name
+                        for col in population.working_table.spec.columns
+                        if is_reference_column(col)
+                    ],
+                )
+            )
+            for population in populations
+        ),
+    )
+
+
+@dataclass(frozen=True)
+class OrphanedCell:
+    """One reference cell an operation rewrites to an orphan's id."""
+
+    table_idx: int
+    row_pos: int
+    column: str
+    orphan: OrphanKey
+
+
+def write_orphaned_edges(
+    state: "CorruptState",
+    populations: "Sequence[TablePopulation]",
+    cells: "Sequence[OrphanedCell]",
+    defect_class: str,
+    rule: str,
+) -> tuple[tuple[DefectDraft, ...], "dict[str, pyarrow.Table]"]:
+    """Write each cell's orphan into its edge, and draft one defect per cell.
+
+    An edge is the id and, for a records reference, its `ref_index__` sibling,
+    which takes the orphan's index; a `ref_kind__` sibling is kept.
+
+    Args:
+        state: The working set, mutated in place.
+        populations: The operation's resolved-table populations, canonical
+            table order.
+        cells: The cells to rewrite, canonical unit order.
+        defect_class: Each draft's class.
+        rule: Each draft's rule label.
+
+    Returns:
+        The drafts in `cells` order, and `{table name: operation-start Arrow
+        table}` for each table written.
+    """
+    written_by_table: list[dict[tuple[int, str], object]] = [{} for _ in populations]
+    edges: list[tuple[str, ...]] = []
+    for cell in cells:
+        spec = populations[cell.table_idx].working_table.spec
+        col_spec = next(col for col in spec.columns if col.name == cell.column)
+        sibling = records_reference_sibling(cell.column, col_spec)
+        written = written_by_table[cell.table_idx]
+        written[(cell.row_pos, cell.column)] = cell.orphan.record_id
+        if sibling is not None:
+            written[(cell.row_pos, sibling)] = cell.orphan.record_index
+        edges.append((cell.column,) if sibling is None else (cell.column, sibling))
+
+    before = write_back_cells(state, populations, written_by_table)
+
+    drafts: list[DefectDraft] = []
+    for cell, columns in zip(cells, edges, strict=True):
+        population = populations[cell.table_idx]
+        table_spec = population.working_table.spec
+        drafts.append(
+            DefectDraft(
+                defect_class=defect_class,
+                rule=rule,
+                location=cell_locator(
+                    population.table_name,
+                    row_category_for_table(table_spec),
+                    table_spec,
+                    row_dict(population.content, cell.row_pos),
+                    cell.column,
+                ),
+                acts=written_cell_acts(
+                    population, written_by_table[cell.table_idx], cell.row_pos, columns
+                ),
+                orphaned=(cell.orphan.kind, cell.orphan.record_id),
+            )
+        )
+    return tuple(drafts), before
 
 
 def _eligible_cells(
@@ -172,13 +282,12 @@ def _mint_orphan_key(
     sprint decision 2).
 
     n is the smallest non-negative integer such that `__dangling__<n>` is
-    absent from the working `records__<kind>` record_id column, from the ids
-    this run deleted from it, and from every `record_id` of `kind` an earlier
-    run recorded as an orphan; and its presentation mint
-    (`_presentation_mint`), when there is one, is absent from the working
-    `presentation_id` column, from every `presentation_id` in
-    `state.deleted_records[kind]`, and from every `presentation_id` of `kind`
-    an earlier run recorded.
+    absent from the working `records__<kind>` record_id column, its
+    presentation mint (`_presentation_mint`), when there is one, is absent from
+    the working `presentation_id` column, and neither of them, nor the index
+    -(n+1), is one recorded for `kind`: for a record this run deleted, for an
+    earlier run's orphan, or for an orphan this run made by another route than
+    a dangle's.
 
     Args:
         state: The working set at the operation's start.
@@ -192,14 +301,16 @@ def _mint_orphan_key(
     """
     target = state.tables[f"records__{kind}"]
     recorded = [
-        *state.deleted_records.get(kind, {}).values(),
-        *(key for (key_kind, _), key in earlier.items() if key_kind == kind),
+        key
+        for record_id, key in recorded_keys(state, kind, earlier).items()
+        if state.orphan_routes.get((kind, record_id)) != "dangled"
     ]
     id_type = next(col.type for col in target.spec.columns if col.name == "record_id")
     id_prefix = render_typed_literal(DANGLING_ID_PREFIX, id_type)
     held_ids = _held_values(
         state, target, "record_id", f'starts_with("record_id", {id_prefix})'
     ) | {key.record_id for key in recorded}
+    held_indexes = {key.record_index for key in recorded}
     presentation = presentation_id_type(target.spec)
     held_keys = _held_presentation_mints(state, target, presentation) | {
         key.presentation_id for key in recorded if key.presentation_id is not None
@@ -208,7 +319,11 @@ def _mint_orphan_key(
     while True:
         sentinel = f"{DANGLING_ID_PREFIX}{n}"
         minted = _presentation_mint(state, presentation, n)
-        if sentinel not in held_ids and (minted is None or minted not in held_keys):
+        if (
+            sentinel not in held_ids
+            and -(n + 1) not in held_indexes
+            and (minted is None or minted not in held_keys)
+        ):
             return OrphanKey(kind, sentinel, -(n + 1), minted)
         n += 1
 
@@ -233,22 +348,7 @@ class DangleReferenceCorrupter:
         populations = resolve_pooled_populations(
             state, table_names, fork_path, operation.target.where, sidecar
         )
-        pool = PooledCells(
-            tuple(populations),
-            tuple(
-                tuple(
-                    match_column_entries(
-                        entries,
-                        [
-                            col.name
-                            for col in population.working_table.spec.columns
-                            if is_reference_column(col)
-                        ],
-                    )
-                )
-                for population in populations
-            ),
-        )
+        pool = reference_cells(populations, entries)
         row_weights = (
             derive_row_weights(
                 state, operation.placement, placement_populations(populations), rng
@@ -259,71 +359,31 @@ class DangleReferenceCorrupter:
         drawn = draw_eligible_units(
             partial(_eligible_cells, state, pool), row_weights, operation.amount, rng
         )
-        units_selected = len(drawn)
 
         orphan_by_kind: dict[str, OrphanKey] = {}
         earlier = sidecar.orphan_keys
         for kind in sorted({target_kind for _t, _r, _c, target_kind in drawn}):
             orphan = _mint_orphan_key(state, kind, earlier)
             state.minted_orphans.setdefault((kind, orphan.record_id), orphan)
+            state.orphan_routes[(kind, orphan.record_id)] = "dangled"
             orphan_by_kind[kind] = orphan
 
-        written_by_table: list[dict[tuple[int, str], object]] = [
-            {} for _ in populations
-        ]
-        dangled: list[tuple[int, int, tuple[str, ...], OrphanKey]] = []
-        for table_idx, row_pos, column, target_kind in drawn:
-            population = populations[table_idx]
-            written = written_by_table[table_idx]
-            orphan = orphan_by_kind[target_kind]
-
-            written[(row_pos, column)] = orphan.record_id
-            col_spec = next(
-                col
-                for col in population.working_table.spec.columns
-                if col.name == column
-            )
-            sibling = records_reference_sibling(column, col_spec)
-            if sibling is not None:
-                written[(row_pos, sibling)] = orphan.record_index
-            dangled.append(
-                (
-                    table_idx,
-                    row_pos,
-                    (column,) if sibling is None else (column, sibling),
-                    orphan,
-                )
-            )
-
-        before = write_back_cells(state, populations, written_by_table)
-
-        drafts: list[DefectDraft] = []
-        for table_idx, row_pos, columns, orphan in dangled:
-            population = populations[table_idx]
-            table_spec = population.working_table.spec
-            drafts.append(
-                DefectDraft(
-                    defect_class="dangling_reference",
-                    rule=rule,
-                    location=cell_locator(
-                        population.table_name,
-                        row_category_for_table(table_spec),
-                        table_spec,
-                        row_dict(population.content, row_pos),
-                        columns[0],
-                    ),
-                    acts=written_cell_acts(
-                        population, written_by_table[table_idx], row_pos, columns
-                    ),
-                    orphaned=(orphan.kind, orphan.record_id),
-                )
-            )
+        drafts, before = write_orphaned_edges(
+            state,
+            populations,
+            [
+                OrphanedCell(table_idx, row_pos, column, orphan_by_kind[target_kind])
+                for table_idx, row_pos, column, target_kind in drawn
+            ],
+            "dangling_reference",
+            rule,
+        )
 
         return AppliedOperation(
             kind="dangle_reference",
             tables=tuple(table_names),
-            units_selected=units_selected,
+            units_selected=len(drawn),
             units_affected=len(drafts),
-            drafts=tuple(drafts),
+            drafts=drafts,
             before=before,
         )

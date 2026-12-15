@@ -101,6 +101,12 @@ _SAMPLING_OPERATIONS: list[dict[str, object]] = [
         "amount": _ALL,
     },
     {
+        "kind": "mistype_reference",
+        "target": {"table": _WAITERS_TABLE, "columns": ["member__*__id"]},
+        "amount": _ALL,
+        "mutation": {"kind": "typo"},
+    },
+    {
         "kind": "distort_intervals",
         "target": _MEMBERSHIP,
         "amount": _ALL,
