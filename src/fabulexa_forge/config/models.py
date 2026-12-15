@@ -942,6 +942,45 @@ class SourceDecl(StrictBaseModel):
     """Row predicate over the grain's own row (doc § 2): records columns on
     records; `value` (the only key) on history_point and history_interval;
     element and member columns on membership."""
+    state: StateSelection | None = None
+    """Records grain only: the lifecycle selector, read at the horizon (doc § 5).
+    On any other grain a set `state` is refused at parse, naming the grain's
+    own predicate surface (`where` over `elem__` fields on membership;
+    `where: {value: …}` on a history grain)."""
+
+    @field_validator("state")
+    @classmethod
+    def state_on_records_grain(
+        cls, value: StateSelection | None, info: ValidationInfo
+    ) -> StateSelection | None:
+        """`state` at its own path: refused on every grain but `records`,
+        naming that grain's own predicate surface; when present, non-empty
+        with non-empty keys.
+
+        Args:
+            value: The parsed `state`, or None when absent.
+            info: The validation context; `grain` precedes `state`.
+
+        Returns:
+            The value unchanged.
+
+        Raises:
+            ValueError: `state` is set on a non-records grain, or is
+                present-but-empty, or has an empty key.
+        """
+        grain = info.data.get("grain")
+        if value is not None and grain is not None and grain != "records":
+            if grain == "membership":
+                raise ValueError(
+                    "`state` selects records; on a membership unit select with"
+                    " `where` over element fields"
+                )
+            raise ValueError(
+                f"`state` selects records; on grain '{grain}' select with"
+                " `where: {value: …}`"
+            )
+        _require_where_map_valid(value, "SourceDecl.state")
+        return value
 
     @model_validator(mode="before")
     @classmethod

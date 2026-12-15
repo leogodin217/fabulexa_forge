@@ -64,8 +64,8 @@
   "drip-dimensional": {
     "exit": 0,
     "files": {
-      ".fabulexa-forge-cursor.json": "63f48bac7ac4fb2e08c5ace392074b4d7a6650413be3ded2b5264e3b8b9723ab",
-      "dimensional-manifest.json": "1d25ad75c0ed80da05712bfe93f4690964e87e64dca9ee944b88f5f32466c137",
+      ".fabulexa-forge-cursor.json": "4502028eed8745d8554c028d99e4fee4e2261a4f4739972895c3f8acea596b90",
+      "dimensional-manifest.json": "c8547a3343f1b939aac85892ddf838a377fe1c7698e94750593279a51361b01f",
       "dimensional-readme.md": "def8701a7ef243b17f3beaf7c7cc762e8d3948323a23322e84827a4dd2c88181",
       "w00000_ns0/dim_order.csv": "6622653740e96d7c9db83726dd3d9b7234803907394932cc0ffdb810318568ed",
       "w00000_ns0/fact_allocation.csv": "d30b47e3905a782031195f681d4aae1225942d3d6290b81c17056ef74e41bd64",
@@ -163,7 +163,7 @@
       "dim_courier.csv": "2df3bacfcc95c1893112907c4c05145b0eb45f512e5d57c4d012f57389793eda",
       "dim_customer.csv": "0b84b7fd528f24017588093a33ab200762a3e7ecb17e0c6597545d009bafe072",
       "dim_depot.csv": "57848b9cd1302095cb0e3dda3edb49a11eb0187e5e976652b3be2bf23a243109",
-      "dimensional-manifest.json": "e7cfc77b24a365f75d5958e1c990902f3d59f924d5f3214b10af053df65cb490",
+      "dimensional-manifest.json": "00275315753714fd755465fa15699a3c291e4aaa0aa3d5a5bd2fae79b0cbc8db",
       "dimensional-readme.md": "0d4d303383647df0ef147138e10e845ce5a3c901d6c7edd7f1dafa3695a54579",
       "fact_customer_loyalty.csv": "0071dbbf66da95055aa1275046f6158cc24448967a9255054caf7b039639a5a8",
       "fact_order.csv": "ba05425ae0a6091d3e84538f73459c0734e473d2b1a46acfcb0d7aad10d67535",
@@ -176,7 +176,7 @@
     "exit": 0,
     "files": {
       "dim_order.csv": "89edc0754369715ff14699e26b044337fbae1ec02931997fdc2f8f48cc54749e",
-      "dimensional-manifest.json": "d325b34cfff5d6e9ba991212ea01d1243c666e30bc4bdbdd3de8747e069712a6",
+      "dimensional-manifest.json": "674f78f1f635cf8cd3ad5261368598113aaa79ea2310b3b002601b76efeaa39e",
       "dimensional-readme.md": "2d835e0b8cc0497db5508ec8d2631e7536d919dfbec0696d0aaef081362f20f1",
       "fact_allocation.csv": "925b600fcf647d618f9ab6807f4e39e18fd8d82d5ff94cb2bde9e066a14e1709",
       "fact_courier_holder.csv": "f2814ea1ead3e5f95e5bc2fcf2667783d96198b5fb76f0fbfee1c50cca97796e",

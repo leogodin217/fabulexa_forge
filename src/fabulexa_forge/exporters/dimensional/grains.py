@@ -42,7 +42,10 @@ from fabulexa_forge.exporters.dimensional.fk import (
     find_membership_table,
     membership_edge_order_keys,
 )
-from fabulexa_forge.exporters.dimensional.populations import owner_selected_sql
+from fabulexa_forge.exporters.dimensional.populations import (
+    owner_selected_sql,
+    state_selected_sql,
+)
 from fabulexa_forge.exporters.dimensional.scd import build_scd2_sql
 from fabulexa_forge.exporters.selection_spine import split_membership_where
 from fabulexa_forge.reader.relations import (
@@ -159,6 +162,10 @@ def _records_query(
     grain_sql = build_records_row_ordinal_sql(
         sidecar, fork_path, source.kind, records_filter
     )
+    if source.state:
+        grain_sql = state_selected_sql(
+            sidecar, fork_path, source.kind, source.state, grain_sql
+        )
     order_by = ", ".join(
         [
             '"_grain"."record_id"',
@@ -195,7 +202,9 @@ def build_records_sql(
     membership's join order. Total on any bundle (copies that tie are
     identical).
 
-    Applies the optional `source.where` predicate.
+    Applies the optional `source.where` predicate, and the optional
+    `source.state` selector at the compile's horizon (`state_selected_sql`:
+    the records it selects, every row of each).
     When config and sidecar are provided, resolves fk columns via JOIN.
 
     Args:

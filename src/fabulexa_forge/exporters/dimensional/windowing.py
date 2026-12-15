@@ -18,7 +18,10 @@ two horizon compiles into one delivered window:
 A value channel is *horizon-invariant* when its value on a row cannot differ
 between two horizons at both of which the row exists. The reading per column
 form is `_channel_variance`; the classifier and the key gate read the same
-function so the two cannot drift.
+function so the two cannot drift. A records grain's selection — its `where`
+keys and each `state` entry's `prop__state__<L>` column
+(`_selection_columns`) — reads through `_source_variance` too, so a `state`
+selector is horizon-variant exactly as a tracked `where` key is (doc § 5).
 """
 
 from __future__ import annotations
@@ -26,7 +29,12 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Literal
 
 if TYPE_CHECKING:
-    from fabulexa_forge.config.models import ColumnDecl, DimensionalConfig, TableDecl
+    from fabulexa_forge.config.models import (
+        ColumnDecl,
+        DimensionalConfig,
+        SourceDecl,
+        TableDecl,
+    )
     from fabulexa_forge.incremental.windows import Window
     from fabulexa_forge.notices import NoticeSink
     from fabulexa_forge.reader.emit import Emit
@@ -51,6 +59,7 @@ from fabulexa_forge.notices import WINDOW_KEY_DUPLICATE, Notice
 from fabulexa_forge.reader.errors import TableNotFoundError
 from fabulexa_forge.reader.records_columns import (
     PROP_PREFIX,
+    lifecycle_state_column,
     records_structural_column_is_mutable,
     ref_sibling_property,
 )
@@ -134,6 +143,23 @@ def _source_variance(
         except ValueError:
             return f"reads producer column '{name}' of unknown constancy"
     return None
+
+
+def _selection_columns(source: "SourceDecl") -> list[str]:
+    """The records columns a records grain's row selection reads: its `where`
+    keys, then each `state` entry's `prop__state__<L>` column, declaration
+    order.
+
+    Args:
+        source: A records grain source binding.
+
+    Returns:
+        The column names; empty when the grain has neither.
+    """
+    return [
+        *(source.where or {}),
+        *(lifecycle_state_column(lifecycle) for lifecycle in source.state or {}),
+    ]
 
 
 def _channel_variance(
@@ -256,11 +282,11 @@ def _fk_population_variance(
 
     An fk closes over its destination's population
     (`fk_destination_population_sql`). The whole kind (None) never changes a
-    resolved target's admission; nor does a records `where` every one of
-    whose keys is horizon-invariant by `_source_variance` (membership fixed
-    at creation). Any other narrowed population — a `where` on a changing
-    column, a history or membership grain — may admit the target at a later
-    horizon.
+    resolved target's admission; nor does a records selection every one of
+    whose columns (`_selection_columns`) is horizon-invariant by
+    `_source_variance` (membership fixed at creation). Any other narrowed
+    population — a `where` on a changing column, a `state` selector, a
+    history or membership grain — may admit the target at a later horizon.
     """
     destination = check_fk_target_is_dim(col_decl, table_decl, config)
     population_sql = fk_destination_population_sql(
@@ -270,11 +296,10 @@ def _fk_population_variance(
         return None
     source = destination.source
     if source.grain == "records":
-        assert source.where is not None, "a narrowed records population has a where"
         destination_table_name = check_source_table_exists(destination, sidecar)
         if all(
-            _source_variance(key, "records", sidecar, destination_table_name) is None
-            for key in source.where
+            _source_variance(name, "records", sidecar, destination_table_name) is None
+            for name in _selection_columns(source)
         ):
             return None
     return "the target may enter the destination's population later"
@@ -313,15 +338,16 @@ def _reference_fk_variance(
     return None
 
 
-def _where_reads_mutable_column(
+def _selection_reads_mutable_column(
     table_decl: "TableDecl", sidecar: "Sidecar", source_table_name: str
 ) -> bool:
-    """Whether the table's records `where` reads a column that can change."""
-    if table_decl.source.grain != "records" or not table_decl.source.where:
+    """Whether the table's records selection (`where` keys, `state` columns)
+    reads a column that can change."""
+    if table_decl.source.grain != "records":
         return False
     return any(
         _source_variance(name, "records", sidecar, source_table_name) is not None
-        for name in table_decl.source.where
+        for name in _selection_columns(table_decl.source)
     )
 
 
@@ -332,8 +358,9 @@ def window_delivery_class(
 ) -> WindowDelivery:
     """The table's static delivery class — a pure function of declaration + sidecar.
 
-    Type-1 dims and tables whose records `where` reads a mutable column are
-    'snapshot' (their row set can shrink); a table every one of whose value
+    Type-1 dims and tables whose records selection reads a mutable column —
+    a tracked `where` key, a `state` selector — are 'snapshot' (their row set
+    can shrink); a table every one of whose value
     channels is horizon-invariant is 'append'; everything else is 'upsert'.
     Never raises on a declaration the always-on rules admit.
 
@@ -348,7 +375,7 @@ def window_delivery_class(
     source_table_name = check_source_table_exists(table_decl, sidecar)
     if table_decl.role == "dim" and table_decl.scd == "type1":
         return "snapshot"
-    if _where_reads_mutable_column(table_decl, sidecar, source_table_name):
+    if _selection_reads_mutable_column(table_decl, sidecar, source_table_name):
         return "snapshot"
     if all(
         _channel_variance(col, table_decl, config, sidecar, source_table_name) is None

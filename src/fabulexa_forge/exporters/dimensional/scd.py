@@ -16,6 +16,8 @@ Tracked/static split rules:
 - A table left with no projected tracked property (only on a bundle `corrupt`
   marked, whose versioning column the corruption took) keeps one version per
   record, from its creation, open-ended (build_one_version_sql).
+- A `state` selector picks which records version (state_selected_sql over the
+  versions): every version of a selected record renders.
 - Versions are per records row, keyed (record_id, row_ordinal): each copy of
   a duplicated record carries its own versions and its own static columns;
   under the tape's end (`reconcile_at`) a row whose cells disagree with its
@@ -55,6 +57,7 @@ from fabulexa_forge.exporters.dimensional.columns import (
     resolve_carried_source_column,
     resolve_source_column_type,
 )
+from fabulexa_forge.exporters.dimensional.populations import state_selected_sql
 
 if TYPE_CHECKING:
     from fabulexa_forge.anchor import EffectiveAnchor
@@ -453,6 +456,9 @@ def build_scd2_sql(
 
     Honors table_decl.source.where: a narrowed source restricts both the
     derivation's version rows and the records rows to the filtered records.
+    Honors table_decl.source.state: the versions are narrowed to the records
+    the selector selects at the compile's horizon (`state_selected_sql`), so
+    every version of a selected record renders (doc § 5).
 
     Args:
         table_decl: The output table declaration (scd: type2, grain: records).
@@ -507,6 +513,10 @@ def build_scd2_sql(
         )
     else:
         derivation_sql = build_one_version_sql(rows_read, sidecar, source_table_name)
+    if source.state:
+        derivation_sql = state_selected_sql(
+            sidecar, fork_path, kind, source.state, derivation_sql
+        )
 
     col_exprs: list[str] = []
     for col_decl in table_decl.columns:

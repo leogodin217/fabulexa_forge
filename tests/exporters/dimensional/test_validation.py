@@ -47,6 +47,7 @@ from fabulexa_forge.errors import (
     ExportError,
     JsonPrecisionSourceIsVarchar,
     PredicateValueOutsideDomain,
+    StateColumnAsWhereKey,
     TemporalRenderRequiresAnchor,
 )
 from fabulexa_forge.exporters.dimensional.validation import (
@@ -66,6 +67,7 @@ from fabulexa_forge.exporters.dimensional.validation import (
     check_scd2_needs_history,
     check_slice_only_column_reads,
     check_slice_only_where_keys,
+    check_source_selection,
     check_source_table_exists,
     check_source_where_values,
     check_temporal_render_requires_anchor,
@@ -934,15 +936,31 @@ def test_property_where_outside_enum_domain_refused_in_config_order(
     ]
 
 
-def test_lifecycle_state_where_checked_against_declared_states(
-    spanning_dir: Path,
-) -> None:
-    """Claim 34: a `where` on `prop__state__<L>` is checked against the
-    lifecycle's declared states."""
-    refusal = _refusal(
-        spanning_dir, "customer", {"where": {"prop__state__loyalty": "platinum"}}
+def test_state_entry_checked_against_declared_states(spanning_dir: Path) -> None:
+    """A records grain's `state` entry is checked against the lifecycle's
+    declared states (SourceSelection, `check_source_selection`)."""
+    tbl = _make_table_decl(source_kwargs={"state": {"loyalty": "platinum"}})
+    with open_emit(spanning_dir) as emit:
+        with pytest.raises(PredicateValueOutsideDomain) as exc_info:
+            check_source_selection(tbl, emit.sidecar)
+    assert str(exc_info.value).startswith(
+        "dimensional.tables[t].source.state.loyalty:\n  'platinum' is not a state"
+        " of lifecycle 'loyalty' (type customer)."
     )
-    assert refusal == _outside("prop__state__loyalty", "platinum")
+
+
+def test_state_column_where_key_refused(spanning_dir: Path) -> None:
+    """A `where` key naming a lifecycle's state column is refused with
+    StateColumnAsWhereKey, though its value is a declared state: the state
+    is read only through `state` (Claim 10)."""
+    tbl = _make_table_decl(source_kwargs={"where": {"prop__state__loyalty": "lapsed"}})
+    with open_emit(spanning_dir) as emit:
+        with pytest.raises(StateColumnAsWhereKey) as exc_info:
+            check_source_selection(tbl, emit.sidecar)
+    assert str(exc_info.value) == (
+        "dimensional.tables[t].source.where.prop__state__loyalty: select"
+        " lifecycle 'loyalty''s state with `state: {loyalty: …}`"
+    )
 
 
 def test_origin_where_checked_against_origin_ids(spanning_dir: Path) -> None:
@@ -1043,18 +1061,18 @@ def test_scalar_and_list_values_refused_alike(
 def test_value_in_domain_no_row_holds_and_undeclared_column_raise_nothing(
     spanning_dir: Path,
 ) -> None:
-    """Claim 39: a value inside the domain that no row holds (`lapsed`: no
-    customer reaches it) raises nothing; a column with no declared domain is
-    not checked."""
-    refusal = _refusal(
-        spanning_dir,
-        "customer",
-        {"where": {"prop__state__loyalty": "lapsed", "record_id": "k99"}},
+    """Claim 39: a value inside the domain that no row holds (the `state`
+    entry `lapsed`: no customer reaches it) raises nothing; a column with no
+    declared domain is not checked."""
+    state_tbl = _make_table_decl(
+        source_kwargs={"state": {"loyalty": "lapsed"}, "where": {"record_id": "k99"}}
     )
+    with open_emit(spanning_dir) as emit:
+        check_source_selection(state_tbl, emit.sidecar)
+        check_source_where_values(state_tbl, "records__customer", emit.sidecar)
     undeclared_property = _refusal(
         spanning_dir, "courier", {"where": {"prop__name": "Nobody"}}
     )
-    assert refusal is None
     assert undeclared_property is None
 
 

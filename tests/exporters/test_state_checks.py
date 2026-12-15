@@ -5,6 +5,12 @@ lifecycle's states as any predicate value is against a declared domain —
 elements inside `not_in` included, null never refused, a `not_in` excluding
 every state and null refused.
 
+The cross-mode cases run each condition through each mode's load path — a
+source state table and a dimensional records table over the same kind — so
+every mode raises one error per condition, at its own config path, and a
+lifecycle's state column as a `where` key is refused with
+StateColumnAsWhereKey in both (Claim 10).
+
 Every case reads the spanning fixture's sidecar (`_support.spanning`):
 `customer` runs `loyalty` (member, gold, lapsed), `order` runs `fulfilment`
 (placed, dispatched, delivered), `engine__decision` is an engine kind.
@@ -15,6 +21,8 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 import pytest
+from _support.dimensional_export import export_dimensional_tables
+from _support.source_export import export_source_tables
 from _support.spanning import write_spanning
 from pydantic import TypeAdapter
 
@@ -22,6 +30,7 @@ from fabulexa_forge.config.models import StateSelection
 from fabulexa_forge.errors import (
     PredicateSelectsNothing,
     PredicateValueOutsideDomain,
+    StateColumnAsWhereKey,
     StateLifecycleUnknown,
 )
 from fabulexa_forge.exporters.selection_spine import (
@@ -186,3 +195,100 @@ def test_entry_refusal_names_its_own_lifecycle(emit_dir: Path) -> None:
         StateLifecycleUnknown, match=r"^source\.tables\[t\]\.state\.loyalty:"
     ):
         check(emit_dir, "order", {"fulfilment": ["placed"], "loyalty": ["gold"]})
+
+
+# ---------------------------------------------------------------------------
+# One error per condition in source and dimensional (the load paths)
+# ---------------------------------------------------------------------------
+
+_TABLE_PATHS = {
+    "source": "source.tables[t]",
+    "dimensional": "dimensional.tables[t].source",
+}
+"""Each mode's config path of its one unit `t`."""
+
+
+def _export_one_unit(
+    mode: str, selection: dict[str, object], tmp_path: Path, emit_dir: Path
+) -> None:
+    """Export one unit `t` over `order` in `mode`, its source keys extended
+    by `selection` (`state` / `where`) — a source state table, or a type-1
+    dimensional records dim.
+
+    Args:
+        mode: `source` or `dimensional`.
+        selection: The unit's `state` / `where` as an author writes them.
+        tmp_path: A scratch directory for the source export's output.
+        emit_dir: The spanning fixture.
+    """
+    if mode == "source":
+        config = {
+            "mode": "source",
+            "source": {"tables": [{"name": "t", "kind": "order", **selection}]},
+        }
+        export_source_tables(emit_dir, config, tmp_path / "o.duckdb")
+        return
+    config = {
+        "mode": "dimensional",
+        "dimensional": {
+            "tables": [
+                {
+                    "name": "t",
+                    "role": "dim",
+                    "scd": "type1",
+                    "source": {"grain": "records", "kind": "order", **selection},
+                    "key": ["id"],
+                    "columns": [{"name": "id", "from": "record_id"}],
+                }
+            ]
+        },
+    }
+    export_dimensional_tables(emit_dir, config)
+
+
+@pytest.mark.parametrize("mode", ["source", "dimensional"])
+@pytest.mark.parametrize(
+    ("selection", "error", "suffix"),
+    [
+        pytest.param(
+            {"state": {"fulfilmant": ["placed"]}},
+            StateLifecycleUnknown,
+            ".state.fulfilmant:\n  'fulfilmant' is not a lifecycle of type order.",
+            id="unknown-lifecycle",
+        ),
+        pytest.param(
+            {"state": {"fulfilment": {"not_in": ["dispached"]}}},
+            PredicateValueOutsideDomain,
+            ".state.fulfilment:\n  'dispached' is not a state of lifecycle"
+            " 'fulfilment' (type order).",
+            id="outside-the-states",
+        ),
+        pytest.param(
+            {"state": {"fulfilment": {"not_in": [*_FULFILMENT_STATES, None]}}},
+            PredicateSelectsNothing,
+            ".state.fulfilment",
+            id="selects-nothing",
+        ),
+        pytest.param(
+            {"where": {"prop__state__fulfilment": "placed"}},
+            StateColumnAsWhereKey,
+            ".where.prop__state__fulfilment: select lifecycle 'fulfilment''s"
+            " state with `state: {fulfilment: …}`",
+            id="state-column-where-key",
+        ),
+    ],
+)
+def test_each_mode_refuses_each_condition_at_load(
+    mode: str,
+    selection: dict[str, object],
+    error: type[Exception],
+    suffix: str,
+    tmp_path: Path,
+    emit_dir: Path,
+) -> None:
+    """Each condition raises its one error in source and in dimensional, at
+    load, naming the mode's own path to the unit."""
+    with pytest.raises(error) as excinfo:
+        _export_one_unit(mode, selection, tmp_path, emit_dir)
+
+    assert str(excinfo.value).startswith(f"{_TABLE_PATHS[mode]}{suffix}")

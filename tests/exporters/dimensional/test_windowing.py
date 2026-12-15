@@ -92,7 +92,7 @@ def _derived(name: str, **spec: object) -> ColumnDecl:
 
 def _spanning_dims() -> list[TableDecl]:
     """The spanning config's dims: `dim_customer`, `dim_gold_customer`
-    (`prop__state__loyalty: gold`), `dim_staff_courier` (`origin: listed`),
+    (`state: {loyalty: gold}`), `dim_staff_courier` (`origin: listed`),
     `dim_agency_courier` and `dim_order`."""
     dimensional = spanning_dimensional_config().dimensional
     assert dimensional is not None
@@ -166,8 +166,8 @@ def test_type1_dim_is_snapshot(sidecar: Sidecar) -> None:
 
 
 def test_mutable_where_is_snapshot(sidecar: Sidecar) -> None:
-    """A records `where` on a tracked property can shrink the row set."""
-    table = _records_fact(where={"prop__state__fulfilment": "delivered"})
+    """A records `state` selector on a tracked lifecycle can shrink the row set."""
+    table = _records_fact(state={"fulfilment": "delivered"})
     assert _classify(table, sidecar) == "snapshot"
 
 
@@ -559,7 +559,7 @@ def test_snapshot_table_unstable_key_refused(sidecar: Sidecar) -> None:
     table = _records_fact(
         _from("state", "prop__state__fulfilment"),
         key=["state"],
-        where={"prop__state__fulfilment": "delivered"},
+        state={"fulfilment": "delivered"},
     )
     with pytest.raises(
         ExportError, match=r"key column 'state'.*tracked property 'state__fulfilment'"
