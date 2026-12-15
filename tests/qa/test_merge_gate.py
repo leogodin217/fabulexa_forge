@@ -526,17 +526,20 @@ def test_corrupted_source_records_scd2_and_refs_as_info(clean_run: MatrixRun) ->
 
 
 def test_declared_only_gates_say_nothing_was_declared(clean_run: MatrixRun) -> None:
-    """The scd2 and refs cells read run_gates.sh's `PASS(none-declared)` on
-    every export row of the bed world (`info:` on corrupted-source): its
-    curated dimensional config declares no `scd: type2` table and no `fk:`,
-    and its source and base configs cannot. Every such row is clean, and
-    `matrix.md`'s preamble says why."""
+    """The scd2 cell reads run_gates.sh's `PASS(none-declared)` on every
+    export row of the bed world (`info:` on corrupted-source), and the refs
+    cell on the dimensional row: its one curated dimension is type-1 and
+    references nothing. The source and base rows' refs cells read PASS, their
+    references being in the manifest; corrupted-source's is `info:PASS`, not
+    counted: in this world the mispointed reference overwrites the one cell
+    the run had dangled. Every row is clean, and `matrix.md`'s preamble
+    says why."""
     nothing = merge_gate.NOTHING_DECLARED
     expected = {
         "dimensional": (nothing, nothing),
-        "source": (nothing, nothing),
-        "base": (nothing, nothing),
-        "corrupted-source": (f"info:{nothing}", f"info:{nothing}"),
+        "source": (nothing, "PASS"),
+        "base": (nothing, "PASS"),
+        "corrupted-source": (f"info:{nothing}", "info:PASS"),
     }
     found = {}
     for r in clean_run.rows:
@@ -549,6 +552,7 @@ def test_declared_only_gates_say_nothing_was_declared(clean_run: MatrixRun) -> N
     text = preamble(clean_run)
     assert "`scd: type2`" in text
     assert "`fk:`" in text
+    assert "companion manifest" in text
     assert nothing in text
 
 

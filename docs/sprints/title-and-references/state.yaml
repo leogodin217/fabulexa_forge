@@ -56,6 +56,6 @@ phases:
           - "tests/_support/reference_rows.py"
           - "tests/exporters/test_references_on_rows.py"
   3:
-    status: pending
+    status: complete
     name: "the reference gate reads the manifest; cleanup"
     demo: "docs/sprints/title-and-references/demos/phase_3_reference_gate.py"

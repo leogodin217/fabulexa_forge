@@ -25,8 +25,9 @@ curated dimensional, source or base row of a world with a README.md or a
 README-*.md overlay runs `tools/qa/readme_sql.py` on them (its `readme` cell):
 every SQL block naming the row's config runs on the row's dataset, and every
 prose `table.column` token on one of its tables names a real column. The
-scd2 and refs gates check only what a dimensional config declares (`scd: type2` tables,
-`fk:` columns); a gate whose config declares nothing reads `PASS(none-declared)`
+scd2 and refs gates check only what is declared: a dimensional config's `scd: type2`
+tables; its `fk:` columns, and every reference the export's companion manifest
+states, in any mode. A gate with nothing declared reads `PASS(none-declared)`
 (run_gates.sh's own cell): it passed with nothing to check. On `corrupted-source`
 the scd2 and refs cells are recorded `info:<cell>`, not counted: a declared
 dangling reference or shifted tick is the defect showing, not the exporter
@@ -142,12 +143,12 @@ WORLD_CONFIGS: Final[tuple[str, ...]] = (
 )
 #: run_gates.sh's cells for one dataset, in print order.
 GATE_NAMES: Final[tuple[str, ...]] = ("scd2", "refs", "trace", "zero", "determinism")
-#: The gates that check only what a dimensional config declares (`scd: type2`
-#: tables, `fk:` columns); also the gates recorded but not counted on
-#: `corrupted-source`.
+#: The gates that check only what is declared (the config's `scd: type2` tables;
+#: its `fk:` columns and the companion manifest's references); also the gates
+#: recorded but not counted on `corrupted-source`.
 DECLARED_ONLY_GATES: Final[frozenset[str]] = frozenset({"scd2", "refs"})
-#: run_gates.sh's cell for a declared-only gate whose config declares nothing
-#: it checks (gate exit 4). No space, so the gates column still splits on
+#: run_gates.sh's cell for a declared-only gate with nothing declared to
+#: check (gate exit 4). No space, so the gates column still splits on
 #: whitespace.
 NOTHING_DECLARED: Final[str] = "PASS(none-declared)"
 #: The rows whose curated config a world README's SQL blocks name.
@@ -924,8 +925,9 @@ def render_matrix(rows: Sequence[Mapping[str, str]], step_timeout_s: float) -> s
         " row is not clean. An anchorless emit's source and stream"
         f" rows run with `{' '.join(ANCHOR_ARGS)}`. On `corrupted-source` the scd2 and"
         " refs cells are `info:` (recorded, not counted). The scd2 and refs"
-        " gates check only what a dimensional config declares (`scd: type2`"
-        " tables, `fk:` columns); a gate whose config declares nothing passes"
+        " gates check only what is declared: a dimensional config's `scd: type2`"
+        " tables; its `fk:` columns and, in every mode, the references the"
+        " export's companion manifest states. A gate with nothing declared passes"
         f" with nothing to check: `{NOTHING_DECLARED}`. The readme cell, on a"
         " curated dimensional, source or base row, is `readme_sql.py` on the"
         " world's README.md and README-*.md: the SQL blocks naming the row's"

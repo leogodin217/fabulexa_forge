@@ -386,6 +386,39 @@ def test_where_dropped_on_corrupted_bundle_is_partial(
     }
 
 
+@pytest.mark.parametrize(
+    ("logged_state", "log_partial"),
+    [(None, True), ({"loyalty": "gold"}, False)],
+    ids=["log_unselected", "log_same_state"],
+)
+def test_state_dropped_on_corrupted_bundle_is_partial(
+    spanning: Path,
+    tmp_path: Path,
+    logged_state: dict[str, object] | None,
+    log_partial: bool,
+) -> None:
+    """A table whose `state` lifecycle a marked bundle lacks matches no row,
+    so a reference to it is `partial`. A log source that dropped the same
+    `state` selects alike and, with no `state` left on the table, its entry
+    is not `partial`."""
+    bundle = write_drifted_bundle(
+        spanning, SPANNING_DRIFTS["customer_loyalty_renamed"], tmp_path / "bundle"
+    )
+
+    references = _references(
+        bundle,
+        [_GOLD, _ORDERS],
+        [{"kind": "customer", "state": logged_state}],
+    )
+
+    assert references["orders"] == {
+        "customer": (ColumnReference("gold", "id", None, True),)
+    }
+    assert references["log"] == {
+        "item_id": (_when("gold", "item_type", "customer", partial=log_partial),)
+    }
+
+
 # ---------------------------------------------------------------------------
 # Claims 9-10: what states nothing
 # ---------------------------------------------------------------------------

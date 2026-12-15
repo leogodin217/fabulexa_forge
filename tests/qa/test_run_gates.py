@@ -29,14 +29,16 @@ Five runs, one test:
   junction; and a log of two disjoint `customer` sources split by `origin`
   plus `order`.
 
-The scd2 and refs cells read `PASS(none-declared)` (gate exit 4) where the
-config declares nothing they check: no type-2 table (every run but
-`init_proposal`), no `fk:` (every run but the two dimensional ones).
+The scd2 cell reads `PASS(none-declared)` (gate exit 4) where the config
+declares no type-2 table (every run but `init_proposal`). The refs cell reads
+PASS on all five: the source and base runs' edges are in the companion
+manifest `run_gates.sh` passes.
 
 A sixth test plants an overlap in a Type-2 recipe dataset and expects the
 scd2 cell to FAIL. A seventh exports an emit with no `runtime` anchor under
 `--base-date` / `--timezone` and gates it with the same two flags: every
-cell passes, scd2 and refs with nothing declared.
+cell passes, scd2 and refs with nothing declared. An eighth gates a dataset
+whose manifest is gone and expects the refs cell UNGATED.
 
 Order: the bundle, then the config, then the DuckDB export, so no input is
 newer than the dataset. The dimensional runs and `source_split` populate
@@ -400,22 +402,22 @@ _NONE_DECLARED = "PASS(none-declared)"
 
 
 @pytest.mark.parametrize(
-    ("build", "scd2", "refs"),
+    ("build", "scd2"),
     [
-        (_spanning_run, _NONE_DECLARED, "PASS"),
-        (_init_proposal_run, "PASS", "PASS"),
-        (_base_run, _NONE_DECLARED, _NONE_DECLARED),
-        (_source_init_run, _NONE_DECLARED, _NONE_DECLARED),
-        (_source_split_run, _NONE_DECLARED, _NONE_DECLARED),
+        (_spanning_run, _NONE_DECLARED),
+        (_init_proposal_run, "PASS"),
+        (_base_run, _NONE_DECLARED),
+        (_source_init_run, _NONE_DECLARED),
+        (_source_split_run, _NONE_DECLARED),
     ],
     ids=["spanning", "init_proposal", "base", "source_init", "source_split"],
 )
 def test_five_gates_pass(
-    tmp_path: Path, build: Callable[[Path], _Run], scd2: str, refs: str
+    tmp_path: Path, build: Callable[[Path], _Run], scd2: str
 ) -> None:
-    """`run_gates.sh` exits 0 with every cell passing; the scd2 and refs cells
-    read PASS where the config declares what they check (a type-2 table, an
-    `fk:`) and `PASS(none-declared)` where it declares nothing."""
+    """`run_gates.sh` exits 0 with every cell passing; the scd2 cell reads
+    `PASS(none-declared)` where the config declares no type-2 table, and the
+    refs cell PASS in every mode."""
     bundle, config, dataset, expected_empty = build(tmp_path)
     label = "gated"
 
@@ -429,8 +431,7 @@ def test_five_gates_pass(
     assert proc.returncode == 0, proc.stdout + proc.stderr
     assert matrix_cells(proc.stdout, label) == [
         scd2,
-        refs,
-        *["PASS"] * (len(_GATES) - 2),
+        *["PASS"] * (len(_GATES) - 1),
     ], proc.stdout
 
 
@@ -473,6 +474,24 @@ def test_anchorless_dataset_gates_under_the_given_anchor(tmp_path: Path) -> None
         _NONE_DECLARED,
         *["PASS"] * (len(_GATES) - 2),
     ], proc.stdout
+
+
+def test_dataset_without_its_manifest_is_ungated(tmp_path: Path) -> None:
+    """With the companion manifest gone, the refs cell is UNGATED and the run
+    exits 3: never a pass, nor a data defect."""
+    bundle, config, dataset, expected_empty = _source_split_run(tmp_path)
+    dataset.with_name("source-source-manifest.json").unlink()
+    label = "unaccompanied"
+
+    proc = subprocess.run(
+        run_gates_command(bundle, config, dataset, label, expected_empty),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert proc.returncode == 3, proc.stdout + proc.stderr
+    assert matrix_cells(proc.stdout, label)[1] == "UNGATED", proc.stdout
 
 
 def test_dataset_mode_scd2_fails_on_planted_overlap(tmp_path: Path) -> None:

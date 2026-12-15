@@ -1211,10 +1211,13 @@ table it declares `scd: type2`, whatever its key and window columns are named
 collapse to `valid_from = valid_to` and pass). A declared Type-2 table it cannot
 check (absent from the dataset, a declared column missing, no `valid_to` declared)
 is UNGATED, never PASS. A config declaring no Type-2 table reads
-`PASS(none-declared)` (the gate exits 4, `scd2_tables_declared: []`), and one
-declaring no `fk:` reads the same on the refs cell: an absence of coverage, not
-evidence. A dimensional star you expected to carry history or foreign keys that
-reads `PASS(none-declared)` is a config that forgot to declare them.
+`PASS(none-declared)` (the gate exits 4, `scd2_tables_declared: []`): an absence
+of coverage, not evidence. The refs gate checks a dimensional config's `fk:`
+columns and, in any mode, every reference the export's companion manifest states,
+so a source or base export reads `PASS` once its manifest states one; its cell
+reads `PASS(none-declared)` only when neither states any. A dimensional star you
+expected to carry history or foreign keys that reads `PASS(none-declared)` is a
+config that forgot to declare them.
 
 **An unlabeled tier is checked on what was written.** When an example promises
 that no row names the answer (a source database or feed students hunt in), the
