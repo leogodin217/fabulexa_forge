@@ -519,6 +519,14 @@ def test_cast_predicate_element_bigint_distinct_values_not_equal() -> None:
         ("abc", "DOUBLE"),
         ("maybe", "BOOLEAN"),
         ("abc", "DECIMAL(10,2)"),
+        ("99999999999999999999", "BIGINT"),
+        ("-1", "UTINYINT"),
+        ("\u0665", "BIGINT"),
+        ("\uff15", "DOUBLE"),
+        ("100000000", "DECIMAL(10,2)"),
+        ("99999999.995", "DECIMAL(10,2)"),
+        ("\u0665", "DECIMAL(10,2)"),
+        ("NaN", "DECIMAL(10,2)"),
     ],
 )
 def test_cast_predicate_element_uncastable_raises_value_error(
@@ -529,6 +537,193 @@ def test_cast_predicate_element_uncastable_raises_value_error(
     with pytest.raises(ValueError) as excinfo:
         cast_predicate_element(element, sql_type, "UTC")
     assert f"{element!r} does not cast to {sql_type}" == str(excinfo.value)
+
+
+def _duckdb_holds(element: str, sql_type: str) -> tuple[bool, object]:
+    """Whether DuckDB casts `element` to `sql_type`, and the value it gives."""
+    condition = render_predicate_condition("c", element, sql_type, None)
+    literal = condition.removeprefix('"c" = ')
+    try:
+        with duckdb.connect(":memory:") as conn:
+            row = conn.execute(f"SELECT {literal}").fetchone()
+    except duckdb.Error:
+        return False, None
+    assert row is not None
+    return True, row[0]
+
+
+def _check_holds(element: str, sql_type: str) -> tuple[bool, object]:
+    """Whether `cast_predicate_element` accepts `element`, and its value."""
+    try:
+        return True, cast_predicate_element(element, sql_type, "UTC")
+    except ValueError:
+        return False, None
+
+
+@pytest.mark.parametrize(
+    "sql_type,minimum,maximum",
+    [
+        ("TINYINT", -(2**7), 2**7 - 1),
+        ("SMALLINT", -(2**15), 2**15 - 1),
+        ("INTEGER", -(2**31), 2**31 - 1),
+        ("BIGINT", -(2**63), 2**63 - 1),
+        ("bigint", -(2**63), 2**63 - 1),
+        ("HUGEINT", -(2**127), 2**127 - 1),
+        ("UTINYINT", 0, 2**8 - 1),
+        ("USMALLINT", 0, 2**16 - 1),
+        ("UINTEGER", 0, 2**32 - 1),
+        ("UBIGINT", 0, 2**64 - 1),
+        ("UHUGEINT", 0, 2**128 - 1),
+    ],
+)
+def test_cast_predicate_element_agrees_with_duckdb_at_integer_bounds(
+    sql_type: str, minimum: int, maximum: int
+) -> None:
+    """Both bounds of every integer type are held and the next value past each
+    is refused, as DuckDB holds and refuses them."""
+    elements = {str(minimum): True, str(maximum): True}
+    elements |= {str(minimum - 1): False, str(maximum + 1): False}
+
+    checked = {element: _check_holds(element, sql_type) for element in elements}
+
+    assert {element: held for element, (held, _) in checked.items()} == elements
+    assert checked == {element: _duckdb_holds(element, sql_type) for element in checked}
+
+
+@pytest.mark.parametrize(
+    "sql_type,precision,scale",
+    [
+        ("DECIMAL", 18, 3),
+        ("numeric", 18, 3),
+        ("DECIMAL(4)", 4, 0),
+        ("DECIMAL(10,2)", 10, 2),
+        ("NUMERIC( 9 , 4 )", 9, 4),
+        ("DECIMAL(3,3)", 3, 3),
+        ("DECIMAL(38,0)", 38, 0),
+        ("DECIMAL(38,10)", 38, 10),
+    ],
+)
+def test_cast_predicate_element_agrees_with_duckdb_at_decimal_bounds(
+    sql_type: str, precision: int, scale: int
+) -> None:
+    """The greatest value of a DECIMAL is held, and so is a longer fraction
+    DuckDB rounds down to it; one it rounds up past the precision, and the next
+    whole power of ten, are refused. Either sign."""
+    whole = "9" * (precision - scale) or "0"
+    greatest = f"{whole}.{'9' * scale}" if scale else whole
+    fraction = greatest if scale else f"{greatest}."
+    positive = {
+        greatest: True,
+        f"{fraction}4": True,
+        f"{fraction}5": False,
+        "1" + "0" * (precision - scale): False,
+    }
+    elements = {f"{s}{e}": held for e, held in positive.items() for s in ("", "-")}
+
+    held = {element: _check_holds(element, sql_type)[0] for element in elements}
+
+    assert held == elements
+    assert held == {e: _duckdb_holds(e, sql_type)[0] for e in elements}
+
+
+@pytest.mark.parametrize("sql_type", ["BIGINT", "UBIGINT", "DOUBLE", "DECIMAL(10,2)"])
+@pytest.mark.parametrize(
+    "element,held",
+    [
+        pytest.param("007", True, id="leading-zeros"),
+        pytest.param("+5", True, id="plus"),
+        pytest.param("-0", True, id="minus-zero"),
+        pytest.param(" 5\t", True, id="ascii-space"),
+        pytest.param("1_000", True, id="underscore"),
+        pytest.param("\u0665", False, id="arabic-indic-digit"),
+        pytest.param("1\uff15", False, id="fullwidth-digit"),
+        pytest.param("\u00a05", False, id="no-break-space"),
+        pytest.param("\x1c5", False, id="ascii-separator"),
+        pytest.param("_1", False, id="leading-underscore"),
+        pytest.param("", False, id="empty"),
+    ],
+)
+def test_cast_predicate_element_agrees_with_duckdb_on_spelling(
+    sql_type: str, element: str, held: bool
+) -> None:
+    """A number is read in the spellings DuckDB reads, and as the same value;
+    a digit or a space of another script is none."""
+    checked = _check_holds(element, sql_type)
+
+    assert checked[0] is held
+    assert checked == _duckdb_holds(element, sql_type)
+
+
+_UUID = "a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11"
+
+
+@pytest.mark.parametrize(
+    "sql_type,held,refused",
+    [
+        pytest.param(
+            "BOOLEAN",
+            ["true", "FALSE", "t", "F", "Yes", "no", "y", "N", "1", "0"],
+            [" true ", "true ", "\tfalse", "1 ", "\u00a0true", "", "2", "on", "nan"],
+            id="boolean",
+        ),
+        *(
+            pytest.param(
+                sql_type,
+                [" 1.5 ", "nan", "-inf", "Infinity", "1e400", "1e-400", "1_0.5"],
+                ["", " ", "1.5x", "1_", "_1", "1e", "0x10", "1.5\x00"],
+                id=sql_type.lower(),
+            )
+            for sql_type in ("DOUBLE", "FLOAT", "REAL")
+        ),
+        pytest.param(
+            "DATE",
+            [" 2024-01-05 ", "infinity", "5881580-07-10"],
+            ["", "9999999-01-01", "5881580-07-11", "2024-02-30", "nan"],
+            id="date",
+        ),
+        pytest.param(
+            "TIME",
+            [" 10:00:00 ", "10:00:00.123456"],
+            ["", "25:00:00", "inf"],
+            id="time",
+        ),
+        *(
+            pytest.param(
+                sql_type,
+                [" 2024-01-05 10:00:00 ", "2024-01-05", "-infinity"],
+                ["", "300000-01-01 00:00:00", "2024-01-05 25:00:00", "nan"],
+                id=sql_type.lower().replace(" ", "-"),
+            )
+            for sql_type in ("TIMESTAMP", "TIMESTAMPTZ", "TIMESTAMP WITH TIME ZONE")
+        ),
+        pytest.param(
+            "UUID",
+            [_UUID, _UUID.upper(), f"{{{_UUID}}}"],
+            ["", f" {_UUID} ", _UUID[:8], "nan"],
+            id="uuid",
+        ),
+        *(
+            pytest.param(
+                sql_type,
+                ["", " a ", "it's", "\u0665", "nan"],
+                ["a\x00b"],
+                id=sql_type.lower(),
+            )
+            for sql_type in ("VARCHAR", "VARCHAR(3)")
+        ),
+    ],
+)
+def test_cast_predicate_element_agrees_with_duckdb_on_every_other_type(
+    sql_type: str, held: list[str], refused: list[str]
+) -> None:
+    """Surrounding spaces, empty strings, special values and values past a
+    type's range are held or refused as DuckDB holds or refuses them."""
+    elements = dict.fromkeys(held, True) | dict.fromkeys(refused, False)
+
+    checked = {element: _check_holds(element, sql_type)[0] for element in elements}
+
+    assert checked == elements
+    assert checked == {e: _duckdb_holds(e, sql_type)[0] for e in elements}
 
 
 @pytest.mark.parametrize(

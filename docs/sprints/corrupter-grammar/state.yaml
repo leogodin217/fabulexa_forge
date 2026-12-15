@@ -62,6 +62,6 @@ phases:
           - "tests/corrupters/test_manifest_build.py"
           - "tests/corrupters/test_orphan_keys.py"
   4:
-    status: pending
+    status: complete
     name: "published configs and cleanup"
     demo: "docs/sprints/corrupter-grammar/demos/phase_4_outage_recipe.py"

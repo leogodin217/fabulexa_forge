@@ -559,6 +559,7 @@ where the defect shows in an export. Authoring guidance: [`corrupt-config` skill
 |---|---|---|
 | [`corrupt/frozen-status-series`](../../examples/recipes/corrupt/frozen-status-series/config.yaml) | `freeze_series`: a stuck feed, the record moved on and its history did not | C6 |
 | [`corrupt/event-outage-window`](../../examples/recipes/corrupt/event-outage-window/config.yaml) | `drop_events`: a CDC outage, one loss invisible, one caught by the round-trip, two by the creation-row check | C6, C13 |
+| [`corrupt/outage-across-series`](../../examples/recipes/corrupt/outage-across-series/config.yaml) | `where` with a list: one outage, one draw over three tracked properties, each defect naming its own | C6, C13 |
 | [`corrupt/clock-skew-and-collisions`](../../examples/recipes/corrupt/clock-skew-and-collisions/config.yaml) | `shift_sim_time` `offset` and `collide`: two clock defects `validate` cannot see (`contract-only`) | nothing |
 | [`corrupt/shift-sim-time-swap`](../../examples/recipes/corrupt/shift-sim-time-swap/config.yaml) | `shift_sim_time` `swap`: reordered events, so the latest value is the wrong one | C6 |
 

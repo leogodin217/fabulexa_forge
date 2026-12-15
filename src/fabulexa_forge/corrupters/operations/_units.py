@@ -39,9 +39,9 @@ from fabulexa_forge.corrupters.selection import (
     derive_row_weights,
     draw_sample,
     draw_weighted_sample,
-    single_tracked_property,
 )
 from fabulexa_forge.corrupters.state import WorkingTable
+from fabulexa_forge.predicate_values import single_tracked_property
 from fabulexa_forge.reader.carriage import carry_query
 from fabulexa_forge.reader.conformance import to_csv_text
 from fabulexa_forge.reader.records_columns import ref_index_sibling
@@ -116,10 +116,11 @@ def resolve_population_with_indices(
 
     Registers the working table's *current* Arrow (tagged with a synthetic
     row-id column) on the run's working connection and evaluates the
-    fork_path + `where` predicate and the canonical ORDER BY there, exactly as
-    `selection.resolve_population` does — but also returns the physical row
-    index of each population row, so a handler can mutate the exact working
-    row it selected rather than a byte-identical tie.
+    fork_path + `where` predicate and the canonical ORDER BY there — so
+    selection composes with mutations already applied to `working_table`
+    (never re-reads the immutable source), and the row order is a pure function
+    of content. The physical row index of each population row lets a handler
+    mutate the exact working row it selected rather than a byte-identical tie.
 
     Args:
         state: The run's working set, whose connection runs the statement.
@@ -129,8 +130,8 @@ def resolve_population_with_indices(
         history_value_type: As `build_predicate_clause` takes it.
 
     Returns:
-        The filtered, canonically-ordered population content (matching
-        `resolve_population`'s columns exactly), and the parallel Arrow array
+        The filtered, canonically-ordered population content (the working
+        table's own columns), and the parallel Arrow array
         of each row's 0-based physical index into `working_table.data`.
     """
     tagged = with_ordinal_column(working_table.data, _ROW_ID_COLUMN)

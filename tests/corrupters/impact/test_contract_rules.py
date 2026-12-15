@@ -1,4 +1,4 @@
-"""Decision cases for the contract-rule oracle: the eight rules over series,
+"""Decision cases for the contract-rule oracle: the nine rules over series,
 records, cells, owners and column entries.
 
 Each case simulates one operation and resolves its drafts: the result must

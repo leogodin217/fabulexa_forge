@@ -83,3 +83,31 @@ the first instant any terminal value is written). `groups.py` and `oracles_rows.
 
 Beside the spec's own cleanup items and Phase 2's three findings above, all ruled into the cleanup:
 - `docs/architecture/corrupters.md` and the corrupters row of `docs/architecture/reader.md` still name `Emit.query_arrow`, which sprint A removed (small, from batch A's review).
+
+## Phase 4: published configs and cleanup
+
+Main 0967c27 (batch A) was merged before the phase. Gate, on the final tree after the sprint review: `make check` 11,829 passed, 14 skipped, 7m30s. An
+earlier run was red: 2 failed / 11,827 passed in 5m57s, one Phase 1 test that expected an empty stderr where batch A's `stream` now prints event counts
+(it compares with the clean run's stderr now). Review: one finding, one fix cycle, then approved.
+
+Finding fixed: on a marked bundle `corrupt` typed a history `value` by whichever properties still had a column while an `elapsed` read text. The rule sits in the shared
+`single_tracked_property` now: on a marked bundle only a `property` that names one property types `value`.
+
+Cleanup done, all small:
+
+| Item | Deciding tests |
+|---|---|
+| A `where` element its type cannot hold is refused at load, in `corrupt` and every export: integers and decimals (ruled), and the same fault found beside them, a boolean with a space around it and text holding NUL | `tests/test_sql.py`, against DuckDB over the bounds and 19 types; `tests/exporters/test_predicate_checks.py`, `tests/corrupters/test_where_checks.py` |
+| An `elapsed`'s `other_where` types and checks `value` as `corrupt` does, whenever the entries leave one property | `tests/exporters/dimensional/test_elapsed.py`, `tests/corrupters/test_where_checks.py` (a marked source) |
+| `selection.resolve_population` deleted | its tests read `resolve_population_with_indices`, none dropped |
+| `Emit.query_arrow` in `corrupters.md` and the corrupters row of `reader.md`; security-logs' header counts; the peak figures in `corrupters.md` and `CAPABILITIES.md`; the recipe count (28) | docs |
+| From the sprint review: the `state__` / `run__` prefixes have one home, `R5` / `R8` in three test docstrings read the rules' names, the Phase 3 demo's bundle owes no row | no behaviour |
+
+Mutants, all killed by assertions: no integer bounds; no decimal cast; spaces stripped from a boolean; only a scalar `property` typed; no marked-bundle rule; several names typed.
+
+| Finding left | Size | Proposed |
+|---|---|---|
+| A decimal element with more places than its column is compared unrounded by the load check: over `DECIMAL(10,2)` with a maximum of 10, `10.004` is refused although DuckDB would read 10.00 | small | will not fix: a clear refusal, no wrong row |
+| The fixtures `history_series` and `build_interval_timelines` break contract rules as written (Phase 3's finding) | small | will not fix: changing them moves goldens, and the checker compares before with after |
+| `state__` is spelled inline in `oracles_references.py:496`, `conformance.py:2146` and `:3278` where `lifecycle_state_property` builds the name (pre-existing) | small | S4 sprint C's cleanup |
+| Six demos of earlier sprints under `docs/sprints` call the removed `Emit.query_arrow` | small | will not fix: records of finished sprints |

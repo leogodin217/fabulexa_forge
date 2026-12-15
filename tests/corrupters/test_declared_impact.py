@@ -465,8 +465,8 @@ def test_claim_54_insert_rows_declares_c13_exactly_on_a_tracked_type(
 def test_claim_58_null_of_capacity_retiring_declares_contract_only(
     tmp_path: Path,
 ) -> None:
-    """Claim 58: nulling bed.prop__capacity__retiring breaks only R8
-    (`contract-only`), and validate passes."""
+    """Claim 58: nulling bed.prop__capacity__retiring breaks only
+    `engine-column-holds-type` (`contract-only`), and validate passes."""
     run = corrupt_and_validate(
         tmp_path,
         build_recipe_emit,

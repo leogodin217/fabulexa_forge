@@ -68,6 +68,17 @@ CHANGES: tuple[tuple[str, int, str, str | None], ...] = (
     ("p2", 20, "in_bed", None),
 )
 
+#: Ward w1's tracked properties per change: two units, held as `hold` states.
+WARD_CHANGES: tuple[tuple[str, int, str], ...] = (
+    ("capacity__units", 0, "2"),
+    ("capacity__queue", 0, "w1"),
+    ("capacity__allocated", 0, "0"),
+    ("capacity__allocated", 10, "1"),
+    ("capacity__allocated", 20, "2"),
+    ("capacity__allocated", 50, "1"),
+    ("capacity__allocated", 60, "0"),
+)
+
 STRETCH = """
 seed: 7
 operations:
@@ -106,6 +117,18 @@ def patient_row(
         "prop__state__care": state,
         "prop__run__care": run,
         "prop__entered__care": at,
+    }
+
+
+def ward_row() -> dict[str, object]:
+    """Ward w1's records row: both holds released at the slice."""
+    return {
+        **structural_row("w1", 0, 0, 60, "listed", None),
+        "prop__capacity__units": 2,
+        "prop__capacity__allocated": 0,
+        "prop__capacity__retiring": False,
+        "prop__capacity__queue": "w1",
+        "ref_index__capacity__queue": 0,
     }
 
 
@@ -164,7 +187,7 @@ def build_ward_emit(dest: Path) -> None:
         description="A wait line; declared because capacity__queue references it.",
         columns=(),
     )
-    history = []
+    history = [history_row("ward", "w1", *change) for change in WARD_CHANGES]
     for record_id, at, state, run in CHANGES:
         history.append(history_row("patient", record_id, "state__care", at, state))
         if run is not None:
@@ -180,6 +203,8 @@ def build_ward_emit(dest: Path) -> None:
                 patient_row("p1", 0, "waiting", 2, 50),
                 patient_row("p2", 1, "in_bed", 1, 20),
             ],
+            "records__ward": [ward_row()],
+            "records__engine__queue": [structural_row("w1", 0, 0, 0, "engine", None)],
             HOLDERS: [hold("p1", 10, 50, 0), hold("p2", 20, 60, 1)],
             "history": history,
         },

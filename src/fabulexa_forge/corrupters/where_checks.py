@@ -18,12 +18,7 @@ from fabulexa_forge.corrupters.eligibility import (
     jitter_eligible_columns,
     mutation_eligible_columns,
 )
-from fabulexa_forge.corrupters.selection import (
-    match_column_entries,
-    selected_kinds,
-    single_tracked_property,
-    tracked_properties,
-)
+from fabulexa_forge.corrupters.selection import match_column_entries
 from fabulexa_forge.errors import (
     CorruptValidationError,
     PredicateSelectsNothing,
@@ -35,6 +30,9 @@ from fabulexa_forge.predicate_values import (
     check_predicate_over_tables,
     declared_domain,
     history_value_domain,
+    selected_kinds,
+    single_tracked_property,
+    tracked_properties,
 )
 
 if TYPE_CHECKING:
@@ -196,7 +194,7 @@ def history_where_domains(
         every kind when there is none or it selects no kind (a misspelt `kind`
         is refused on itself, never on a good `property`). `value`: the
         property's declared type and domain when the two entries leave exactly
-        one tracked (kind, property) pair, else VARCHAR and None.
+        one tracked property (`single_tracked_property`), else VARCHAR and None.
     """
     domains: dict[str, tuple[str, DeclaredDomain | None]] = {}
     every_kind = sidecar.record_kinds()

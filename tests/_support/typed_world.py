@@ -115,6 +115,14 @@ TRACKED_PROPERTIES: dict[str, TrackedProperty] = {
 }
 """The gadget's tracked scalars by bare name, column order."""
 
+
+def tracked_but(*names: str) -> list[str]:
+    """Every history-tracked property of the gadget but `names`: its scalars,
+    its reference and its lifecycle's."""
+    tracked = [*TRACKED_PROPERTIES, "owner", "state__sale", "run__sale"]
+    return [name for name in tracked if name not in names]
+
+
 GADGET_MADE: tuple[str | None, ...] = ("2024-01-05", "2024-01-05", "2024-03-01", None)
 """Each gadget's constant `made` DATE, `GADGET_IDS` order."""
 

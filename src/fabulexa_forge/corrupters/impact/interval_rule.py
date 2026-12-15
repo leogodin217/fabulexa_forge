@@ -37,6 +37,10 @@ from fabulexa_forge.corrupters.impact.touched import (
 )
 from fabulexa_forge.corrupters.manifest import ROW_REF_KEYS
 from fabulexa_forge.reader.conformance import records_by_kind, run_sql
+from fabulexa_forge.reader.records_columns import (
+    LIFECYCLE_RUN_PREFIX,
+    LIFECYCLE_STATE_PREFIX,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping
@@ -56,10 +60,6 @@ _HOLDER_CLAIM = "elem__claim"
 
 _WAITER_CLAIM = "elem__on_acquired_rule"
 """The waiter cell naming the transition whose seize queued the wait."""
-
-_STATE_SERIES = "state__"
-_RUN_SERIES = "run__"
-"""The prefixes of a lifecycle's two `history` series."""
 
 _HISTORY_COLUMNS = frozenset({*ROW_REF_KEYS["history"], "value"})
 """Every `history` cell: a write to any of them rewrites a series row."""
@@ -106,7 +106,7 @@ def _series_touches(scope: "ResolutionScope") -> dict[str, pa.Table]:
         scope, HISTORY_TABLE, added=True, removed=True, columns=_HISTORY_COLUMNS
     ):
         series = str(image["property"])
-        for prefix in (_STATE_SERIES, _RUN_SERIES):
+        for prefix in (LIFECYCLE_STATE_PREFIX, LIFECYCLE_RUN_PREFIX):
             if series.startswith(prefix):
                 touches.setdefault(series[len(prefix) :], []).append(
                     {
@@ -247,8 +247,8 @@ def _broken_sql(
             GROUP BY r.i
         ), claimed AS MATERIALIZED (
             SELECT r.i, r.fork_path, r.kind, r.member, r.joined, l.terminal,
-                '{_STATE_SERIES}' || l.lifecycle AS state_series,
-                '{_RUN_SERIES}' || l.lifecycle AS run_series
+                '{LIFECYCLE_STATE_PREFIX}' || l.lifecycle AS state_series,
+                '{LIFECYCLE_RUN_PREFIX}' || l.lifecycle AS run_series
             FROM reached AS r JOIN held USING (i)
             JOIN {relations["lifecycles"]} AS l
                 ON l.kind = r.kind AND l.lifecycle = r.lifecycle

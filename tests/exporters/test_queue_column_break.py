@@ -287,8 +287,8 @@ def _lines(mode: str) -> list[str]:
 
 
 def _events(stdout: str) -> list[dict[str, object]]:
-    """The JSONL events of a `stream` run's stdout."""
-    return [json.loads(line) for line in stdout.splitlines() if line.startswith("{")]
+    """The JSONL events of a `stream` run's stdout, which holds nothing else."""
+    return [json.loads(line) for line in stdout.splitlines()]
 
 
 def _records(
@@ -410,15 +410,17 @@ def test_waiters_stream_is_unchanged(
     clean: Path, marked: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """The waiters stream, `eligible` ids included, is the clean one's, with
-    no notice."""
+    no notice: stderr has the clean run's event counts alone."""
     config = _config_file(_STREAM_WAITERS, tmp_path)
     assert _stream(clean, config) == 0
-    expected = _events(capsys.readouterr().out)
+    unbroken = capsys.readouterr()
+    expected = _events(unbroken.out)
+    assert "notice:" not in unbroken.err
 
     assert _stream(marked, config) == 0
 
     captured = capsys.readouterr()
-    assert captured.err == ""
+    assert captured.err == unbroken.err
     assert expected
     assert _events(captured.out) == expected
 

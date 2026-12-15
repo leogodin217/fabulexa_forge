@@ -247,6 +247,17 @@ def test_uncastable_element_refused(emit_dir: Path, value: object) -> None:
     assert str(excinfo.value) == f"{_LOCATION}: 'abc' does not cast to BIGINT"
 
 
+@pytest.mark.parametrize("element", ["99999999999999999999", "\u0665"])
+def test_number_duckdb_cannot_read_refused(emit_dir: Path, element: str) -> None:
+    """A number past its column's type, or of other digits than ASCII's, is an
+    uncastable element, not a conversion error of the run; the type answers
+    before the column's bounds do."""
+    with pytest.raises(PredicateValueUncastable) as excinfo:
+        check(emit_dir, PATIENTS_TABLE, "prop__score", element)
+
+    assert str(excinfo.value) == f"{_LOCATION}: '{element}' does not cast to BIGINT"
+
+
 def test_message_names_values_and_close_match(emit_dir: Path) -> None:
     """The refusal names the location, the element, what the domain is, its
     values in declared order and the close match."""

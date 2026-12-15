@@ -84,11 +84,13 @@ ethnic category, the draw weighted three times toward emergency arrivals, so 629
 of the losses (68%) are emergencies against their 43% share of patients;
 309 patients (2%) lose their GP practice code, uniformly; 26 bookings are
 keyed twice; and the admission/discharge/transfer feed is down for about two
-days twice (21–23 June 2024 and 24–26 June 2025), losing all 86
-inpatient-spell state changes inside those windows. In the dimensional
-export that shows as `dim_patient` rows with an empty `ethnic_category`, 26
-booking ids twice in `fact_booking`, and `fact_pathway_state` 38 rows short
-(all inpatient_spell). No operation touches the bed stays or the queue waits.
+days twice (16–18 March 2023 and 9–11 December 2024). One feed carries all
+nine journeys, so one outage loses all 1,236 of their state changes inside
+those windows, over 178 patients. In the dimensional export that shows as
+`dim_patient` rows with an empty `ethnic_category`, 26 booking ids twice in
+`fact_booking`, and `fact_pathway_state` 513 rows short (186,788 of 187,301),
+across all nine pathways: 135 of them ed_attendance, 4 fft_survey. No
+operation touches the bed stays or the queue waits.
 
 ## Traps
 

@@ -4,8 +4,7 @@ The five-way table-selector resolution (`resolve_target_tables`), the
 `target.columns` exact-or-pattern matcher (`match_column_entries`), canonical
 content order, `target.where` evaluation (the predicate grammar of every export
 mode's `where`, rendered by the same function and run by DuckDB over the
-registered *working* Arrow), the one lookup of the tracked property a `where`
-over `history` selects, and the seeded, without-replacement unit sampler
+registered *working* Arrow), and the seeded, without-replacement unit sampler
 `draw_sample`. See
 `docs/architecture/corrupters.md` § Table-selector resolution, § Column entries: exact
 names and patterns, and § Selection is faithful; sampling is deterministic.
@@ -16,7 +15,6 @@ from __future__ import annotations
 import fnmatch
 import heapq
 import math
-from dataclasses import dataclass
 from typing import TYPE_CHECKING, cast
 
 from fabulexa_forge._sql import (
@@ -27,9 +25,6 @@ from fabulexa_forge._sql import (
 from fabulexa_forge.config.models import ClusteredTemporal, Correlated, EntityScoped
 from fabulexa_forge.derivations.properties import read_history_value
 from fabulexa_forge.errors import CorruptValidationError
-from fabulexa_forge.predicate_values import predicate_elements
-from fabulexa_forge.reader.carriage import carry_query
-from fabulexa_forge.reader.records_columns import PROP_PREFIX, RECORDS_TABLE_PREFIX
 
 if TYPE_CHECKING:
     import random
@@ -157,88 +152,6 @@ def build_canonical_order_clause(working_table: "WorkingTable") -> str:
     return "ORDER BY " + ", ".join(parts)
 
 
-@dataclass(frozen=True)
-class TrackedProperty:
-    """One property the source's `history` records the changes of."""
-
-    kind: str
-    name: str
-    """The bare property name, as `history.property` holds it."""
-    sql_type: str
-    """The declared type of its records column in the source."""
-
-
-def _admits(value: "PredicateValue | None", text: str) -> bool:
-    """Whether a `where` entry over a non-NULL text column selects `text`;
-    an absent entry (None) selects every text."""
-    if value is None:
-        return True
-    elements, complement = predicate_elements(value)
-    return (text in elements) != complement
-
-
-def selected_kinds(
-    where: "Mapping[str, PredicateValue]", sidecar: "Sidecar"
-) -> tuple[str, ...]:
-    """The kinds a `where` over `history` selects by its `kind` entry.
-
-    Args:
-        where: The operation's entries.
-        sidecar: The source's sidecar.
-
-    Returns:
-        The kinds with a records table the entry selects, sidecar order;
-        every one when there is no `kind` entry.
-    """
-    return tuple(k for k in sidecar.record_kinds() if _admits(where.get("kind"), k))
-
-
-def tracked_properties(
-    sidecar: "Sidecar", kinds: "Sequence[str]"
-) -> tuple[TrackedProperty, ...]:
-    """The history-tracked properties of some kinds, kinds in the order given,
-    each kind's in column order.
-
-    Args:
-        sidecar: The source's sidecar.
-        kinds: Kinds with a records table.
-
-    Returns:
-        One entry per tracked `prop__` column.
-    """
-    return tuple(
-        TrackedProperty(kind, col.name.removeprefix(PROP_PREFIX), col.type)
-        for kind in kinds
-        for col in sidecar.columns(f"{RECORDS_TABLE_PREFIX}{kind}")
-        if col.name.startswith(PROP_PREFIX) and col.history_tracked is True
-    )
-
-
-def single_tracked_property(
-    where: "Mapping[str, PredicateValue]", sidecar: "Sidecar"
-) -> TrackedProperty | None:
-    """The one tracked property the `history` rows a `where` selects are of.
-
-    The one lookup the condition over `value` and its load check share. The
-    source's declaration holds for the whole run: a `schema_drift` changes a
-    records column, never the `history` text.
-
-    Args:
-        where: The operation's entries over `history`.
-        sidecar: The source's sidecar.
-
-    Returns:
-        The property, when the `kind` and `property` entries leave exactly one
-        tracked (kind, property) pair; None when they leave several or none.
-    """
-    selected = [
-        tracked
-        for tracked in tracked_properties(sidecar, selected_kinds(where, sidecar))
-        if _admits(where.get("property"), tracked.name)
-    ]
-    return selected[0] if len(selected) == 1 else None
-
-
 def build_predicate_clause(
     working_table: "WorkingTable",
     fork_path: str,
@@ -284,40 +197,6 @@ def build_predicate_clause(
                 render_predicate_condition(column, value, column_types[column], None)
             )
     return "WHERE " + " AND ".join(predicates)
-
-
-def resolve_population(
-    state: "CorruptState",
-    working_table: "WorkingTable",
-    fork_path: str,
-    where: "Mapping[str, PredicateValue] | None",
-    history_value_type: str | None,
-) -> "pyarrow.Table":
-    """Resolve the current, filtered population in canonical content order.
-
-    Registers the working table's *current* Arrow on the run's working
-    connection and evaluates the fork_path + `where` predicate and the canonical
-    ORDER BY there — so selection composes with mutations already applied to
-    `working_table` (never re-reads the immutable source), and the row order is
-    a pure function of content.
-
-    Args:
-        state: The run's working set, whose connection runs the statement.
-        working_table: The table to select over, as currently mutated.
-        fork_path: The sole branch's fork_path from the single-branch guard.
-        where: The row filter, or None for all rows on fork_path.
-        history_value_type: As `build_predicate_clause` takes it.
-
-    Returns:
-        The filtered, canonically-ordered population as a pyarrow.Table.
-    """
-    predicate_clause = build_predicate_clause(
-        working_table, fork_path, where, history_value_type
-    )
-    order_clause = build_canonical_order_clause(working_table)
-    with state.register_relation(working_table.data) as relation:
-        sql = f"SELECT * FROM {relation} {predicate_clause} {order_clause}"
-        return carry_query(state.connection, sql, ()).data
 
 
 def _amount_k(amount: "Amount", n: int) -> int:

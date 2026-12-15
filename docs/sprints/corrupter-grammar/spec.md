@@ -53,6 +53,8 @@ Docs both may touch: `docs/CAPABILITIES.md` (batch A § companion and `init`; he
    a `value` outside that property's declared values or bounds (F25). The counterpart matched no row, so the column was all NULL.
    **Published configs refused: none**: `other_where` with a `value` is in `examples/recipes/derived-elapsed` and
    `derived-elapsed-interval` only, and neither names a `property`, so neither is checked.
+   *As built (Phase 4, control's ruling "same `where`, same rows"):* `value` is typed and checked whenever the entries leave exactly one tracked property, as in
+   `corrupt`: a one-element list, a list with null, a `not_in`, or no `property` over a kind that tracks one. Several names compare text, as before.
 4. **`defects.json` version 4.** A strict version-3 reader refuses it. A defect may carry `contract_rules`.
 5. **A run that erases every row** exits 0 and writes its bundle; it was refused.
 6. **`validate` passes an emit with no row** (C8); it failed.
@@ -556,6 +558,10 @@ evaluated for every draft, over the four worlds with a packaged `corrupt.yaml`, 
   `where` takes lists, `[null]` and `{not_in: ...}`; a misspelt or out-of-domain value is refused at load with the closest declared value, where it selected nothing;
   a bare null is refused; a run that erases everything exits 0.
 - Authors of a dimensional config: an `elapsed` `other_where` naming one `property` refuses a `value` outside its declared domain.
+- Authors of any config, `corrupt` and every export mode: a `where` element its column's type cannot hold is refused at load, where it failed in DuckDB during the run:
+  an integer or a decimal past its type, a digit that is not ASCII, a boolean with a space around it, text holding NUL (Phase 4).
+- Authors of a dimensional config: an `elapsed` `other_where` whose entries leave one property by any form (a one-element list, a `not_in`, a kind that tracks one) compares
+  and checks `value` in that property's type, where it compared text (Phase 4).
 - Readers of `defects.json` (loom, workshop, graders): version 4; `contract_rules` names what `contract-only` breaks, beside codes too. A defect whose only broken rule is the interval one moves from `none` to
   `contract-only`: none in a packaged config, possible in a kit or an author's config over a world with holds.
 - `validate` passes an emit with no row (C8).

@@ -5,6 +5,8 @@ element of a predicate value is cast to its column's type and held against the
 column's declared domain (`declared_domain`, `history_value_domain`), read from
 the sidecar alone. `check_predicate_over_tables` is its form for a predicate
 that reads the same column of several tables, the corrupters' `target.where`.
+`single_tracked_property` is the one lookup of the property whose type and
+domain a predicate over `history.value` is read in.
 See selection-spine.md.
 
 Layer-direction invariant: imports `fabulexa_forge._sql`,
@@ -20,7 +22,7 @@ from decimal import Decimal
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Mapping, Sequence
 
     from fabulexa_forge.config.models import PredicateValue
     from fabulexa_forge.reader.sidecar import Sidecar, TableSpec
@@ -326,6 +328,116 @@ def history_value_domain(
     """
     table = sidecar.table(f"{RECORDS_TABLE_PREFIX}{kind}")
     return _property_domain(sidecar, table, kind, PROP_PREFIX + prop)
+
+
+@dataclass(frozen=True)
+class TrackedProperty:
+    """One property the source's `history` records the changes of."""
+
+    kind: str
+    name: str
+    """The bare property name, as `history.property` holds it."""
+    sql_type: str
+    """The declared type of its records column in the source."""
+
+
+def _admits(value: PredicateValue | None, text: str) -> bool:
+    """Whether a `where` entry over a non-NULL text column selects `text`;
+    an absent entry (None) selects every text."""
+    if value is None:
+        return True
+    elements, complement = predicate_elements(value)
+    return (text in elements) != complement
+
+
+def selected_kinds(
+    where: Mapping[str, PredicateValue], sidecar: Sidecar
+) -> tuple[str, ...]:
+    """The kinds a `where` over `history` selects by its `kind` entry.
+
+    Args:
+        where: The entries over `history`.
+        sidecar: The source's sidecar.
+
+    Returns:
+        The kinds with a records table the entry selects, sidecar order;
+        every one when there is no `kind` entry.
+    """
+    return tuple(k for k in sidecar.record_kinds() if _admits(where.get("kind"), k))
+
+
+def tracked_properties(
+    sidecar: Sidecar, kinds: Sequence[str]
+) -> tuple[TrackedProperty, ...]:
+    """The history-tracked properties of some kinds, kinds in the order given,
+    each kind's in column order.
+
+    Args:
+        sidecar: The source's sidecar.
+        kinds: Kinds with a records table.
+
+    Returns:
+        One entry per tracked `prop__` column.
+    """
+    return tuple(
+        TrackedProperty(kind, col.name.removeprefix(PROP_PREFIX), col.type)
+        for kind in kinds
+        for col in sidecar.columns(f"{RECORDS_TABLE_PREFIX}{kind}")
+        if col.name.startswith(PROP_PREFIX) and col.history_tracked is True
+    )
+
+
+def named_properties(where: Mapping[str, PredicateValue]) -> frozenset[str]:
+    """The properties a `where` over `history` names as the ones to select.
+
+    Args:
+        where: The entries over `history`.
+
+    Returns:
+        The distinct names its `property` entry lists; empty when there is no
+        such entry, or it is a `not_in`.
+    """
+    if "property" not in where:
+        return frozenset()
+    elements, complement = predicate_elements(where["property"])
+    if complement:
+        return frozenset()
+    return frozenset(element for element in elements if element is not None)
+
+
+def single_tracked_property(
+    where: Mapping[str, PredicateValue], sidecar: Sidecar
+) -> TrackedProperty | None:
+    """The one tracked property the `history` rows a `where` selects are of.
+
+    The one lookup a corrupter's `where` and an `elapsed`'s `other_where`
+    type `value` by, in the condition and in its load check. For a corrupt
+    run the source's declaration holds throughout: a `schema_drift` changes a
+    records column, never the `history` text.
+
+    A bundle an earlier corrupt run marked may hold `history` rows of a
+    property whose column that run dropped or renamed, so there the columns
+    left do not tell that a property no entry names is the only one.
+
+    Args:
+        where: The entries over `history`.
+        sidecar: The source's sidecar.
+
+    Returns:
+        The property, when the `kind` and `property` entries leave exactly one
+        tracked (kind, property) pair; None when they leave several or none,
+        when `property` names several, and on a marked bundle when it names
+        none.
+    """
+    named = named_properties(where)
+    if len(named) > 1 or (not named and sidecar.forge_corruption):
+        return None
+    selected = [
+        tracked
+        for tracked in tracked_properties(sidecar, selected_kinds(where, sidecar))
+        if _admits(where.get("property"), tracked.name)
+    ]
+    return selected[0] if len(selected) == 1 else None
 
 
 def _property_domain(

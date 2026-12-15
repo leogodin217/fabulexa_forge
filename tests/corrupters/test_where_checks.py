@@ -25,7 +25,7 @@ from _support.sidecar_builder import (
     reference_columns,
 )
 from _support.source_export import export_source_tables
-from _support.typed_world import write_typed_emit
+from _support.typed_world import tracked_but, write_typed_emit
 from recipes._recipe_fixture import build_recipe_emit
 
 from fabulexa_forge.config.loader import load_corrupt_config
@@ -39,6 +39,7 @@ from fabulexa_forge.errors import (
     PredicateValueOutsideDomain,
     PredicateValueUncastable,
 )
+from fabulexa_forge.predicate_values import single_tracked_property
 from fabulexa_forge.reader.emit import open_emit
 
 from ._helpers import declared_sidecar
@@ -258,6 +259,12 @@ def test_accepted_config_goes_on_to_read_the_rows(
             ["5", "many"],
             "'many' does not cast to BIGINT",
             id="uncastable",
+        ),
+        pytest.param(
+            "prop__score",
+            "99999999999999999999",
+            "'99999999999999999999' does not cast to BIGINT",
+            id="past-its-type",
         ),
         pytest.param(
             "prop__ward",
@@ -944,6 +951,62 @@ def test_number_an_earlier_run_wrote_past_its_bounds_is_selected(
 
     assert _units_selected(marked, [past], tmp_path / "again") == [2]
     assert "above the declared maximum 10" in _refusal_over(predicate_dir, [past])
+
+
+def _gadget_duplicate(prop: object) -> dict[str, object]:
+    """A duplicate_rows over the gadget's `history` rows of `prop` whose
+    `value` is `05`: g0's first `qty`, spelled `5`, as a BIGINT."""
+    return _duplicate(_HISTORY, {"kind": "gadget", "property": prop, "value": "05"})
+
+
+@pytest.mark.parametrize(
+    ("prop", "on_marked"),
+    [
+        pytest.param("qty", 1, id="named"),
+        pytest.param(["qty", None], 1, id="named-in-a-list"),
+        pytest.param({"not_in": tracked_but("qty")}, 0, id="left-by-a-not_in"),
+    ],
+)
+def test_marked_source_types_the_value_of_a_named_property_alone(
+    typed_dir: Path, tmp_path: Path, prop: object, on_marked: int
+) -> None:
+    """On a marked source only a property the `where` names types `value`; one
+    the columns merely leave over does on the clean source alone."""
+    mark = _write({"table": "records__owner"}, ["prop__name"], _sentinel("N/A"))
+    marked = run_corrupt(typed_dir, [mark], tmp_path / "marked", 1)
+    duplicate = _gadget_duplicate(prop)
+
+    assert _units_selected(typed_dir, [duplicate], tmp_path / "clean") == [1]
+    assert _units_selected(marked, [duplicate], tmp_path / "again") == [on_marked]
+
+
+@pytest.mark.parametrize(
+    ("prop", "sql_type"),
+    [
+        pytest.param({"not_in": tracked_but("qty", "due")}, None, id="not_in"),
+        pytest.param(["qty", "due"], None, id="list-with-the-dropped"),
+        pytest.param("qty", "BIGINT", id="named"),
+    ],
+)
+def test_dropped_property_leaves_value_as_text(
+    typed_dir: Path, tmp_path: Path, prop: object, sql_type: str | None
+) -> None:
+    """`history` still holds `due`'s rows after its column is dropped, so the
+    `qty` column left does not type `value`. Checked at the lookup the
+    condition and the load check share: a run refuses such a source first,
+    for it fails C11."""
+    drop = _drift("records__gadget", {"drop": ["prop__due"]})
+    marked = run_corrupt(typed_dir, [drop], tmp_path / "marked", 1)
+    duplicate = _gadget_duplicate(prop)
+    where = _config([duplicate]).operations[0].target.where
+    assert where is not None
+
+    with open_emit(marked) as emit:
+        tracked = single_tracked_property(where, emit.sidecar)
+
+    assert (tracked and tracked.sql_type) == sql_type
+    with pytest.raises(CorruptValidationError, match="C11"):
+        run_corrupt(marked, [duplicate], tmp_path / "again", 1)
 
 
 # ---------------------------------------------------------------------------

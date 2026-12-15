@@ -76,7 +76,8 @@ from fabulexa_forge.errors import (
 )
 from fabulexa_forge.exporters.dimensional.columns import (
     elapsed_value_types,
-    other_where_value_type,
+    history_value_type,
+    other_where_property,
     resolve_carried_source_column,
     resolve_date_ref_source,
 )
@@ -923,9 +924,9 @@ def check_other_where_values(
     against the grain's source table. Runs after `check_elapsed_columns_exist`,
     which refuses a key the table lacks: every key is looked up unguarded, where
     `_check_predicate_map` skips an absent one. Over `history`, where the rows
-    are of one property, `value` is typed as the condition reads it
-    (`other_where_value_type`) and checked against that property's
-    `history_value_domain`, as a history grain's is.
+    are of one property (`other_where_property`), `value` is typed as the
+    condition reads it (`history_value_type`) and checked against that
+    property's `history_value_domain`, as a history grain's is.
 
     Args:
         col_decl: The column declaration.
@@ -955,11 +956,9 @@ def check_other_where_values(
     domains = {key: declared_domain(sidecar, table, key) for key in other_where}
     if source_table_name == "history" and "value" in other_where:
         kind = table_decl.source.kind
-        value_type = other_where_value_type(other_where, kind, sidecar)
-        if value_type is not None:
-            col_types["value"] = value_type
-            property_name = other_where["property"]
-            assert isinstance(property_name, str), "one property types the value"
+        property_name = other_where_property(other_where, kind, sidecar)
+        if property_name is not None:
+            col_types["value"] = history_value_type(sidecar, kind, property_name)
             records_columns = sidecar.columns(f"{RECORDS_TABLE_PREFIX}{kind}")
             if any(c.name == f"{PROP_PREFIX}{property_name}" for c in records_columns):
                 domains["value"] = history_value_domain(sidecar, kind, property_name)
