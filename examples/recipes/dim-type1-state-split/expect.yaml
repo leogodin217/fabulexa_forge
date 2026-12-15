@@ -1,0 +1,17 @@
+world: pathway
+
+# p003 (Cara) went home: the two row counts prove she is in neither table.
+tables:
+  dim_ward_patient:
+    columns: [patient_id, patient_name]
+    row_count: 1
+    contains_rows:
+      - patient_id: p001
+        patient_name: Alice
+
+  dim_never_admitted_patient:
+    columns: [patient_id, patient_name]
+    row_count: 1
+    contains_rows:
+      - patient_id: p002
+        patient_name: Bob

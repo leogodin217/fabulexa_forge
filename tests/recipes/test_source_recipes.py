@@ -28,6 +28,7 @@ from fabulexa_forge.reader.emit import open_emit
 
 from ._harness import (
     RecipeFolder,
+    RecipeWorld,
     assert_recipe_output,
     discover_recipes,
     load_expectation,
@@ -59,7 +60,7 @@ def test_source_recipe_config_loads(recipe: RecipeFolder) -> None:
 
 @pytest.mark.parametrize("recipe", _ALL_SOURCE_RECIPES, ids=lambda r: r.name)
 def test_source_recipe_run_and_assert(
-    recipe: RecipeFolder, recipe_emit_dir: Path, tmp_path: Path
+    recipe: RecipeFolder, recipe_emit_dirs: dict[RecipeWorld, Path], tmp_path: Path
 ) -> None:
     """Full round-trip: export the recipe and assert against expect.yaml."""
     config = load_export_config(recipe.config_path)
@@ -67,7 +68,7 @@ def test_source_recipe_run_and_assert(
 
     out_path = tmp_path / f"{recipe.name}.duckdb"
 
-    with open_emit(recipe_emit_dir) as emit:
+    with open_emit(recipe_emit_dirs[expectation.world]) as emit:
         anchor = resolve_effective_anchor(
             emit.sidecar.runtime(),
             config.rebase,

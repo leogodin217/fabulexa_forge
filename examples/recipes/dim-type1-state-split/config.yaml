@@ -1,0 +1,66 @@
+# Recipe: dim-type1-state-split
+# ============================================================
+# Demonstrates splitting one type into Type-1 dimensions by where each
+# record is in a lifecycle, using the records grain's `state`.
+#
+# `state` maps a lifecycle's name to the states a table admits:
+#   state: { <lifecycle>: <state> }            one state
+#   state: { <lifecycle>: [<state>, <state>] } any of several
+#   state: { <lifecycle>: [null] }             never started this lifecycle
+#
+# Contrast with dim-type1-where-split: `where` selects on a property that
+# never changes (a nurse stays a nurse). A lifecycle moves, so its state
+# column (`prop__state__inpatient_stay`) is refused as a `where` key: the
+# export checks the config against the emit and stops before it writes any
+# output. `state` is its selector.
+#
+# A table holds a record WHILE it is in the states listed, not because it
+# once was. This export reads the tape's end: Cara was on a ward and has
+# gone home, so she is in neither table below.
+#
+# An fk into a dimension split this way is NULL for a patient the
+# dimension does not hold.
+#
+# Fixture world (pathway emit):
+#   records__patient — inpatient_stay at the tape's end:
+#     p001 Alice  on_ward
+#     p002 Bob    NULL (never admitted, so the lifecycle never started)
+#     p003 Cara   went_home
+#
+# Output:
+#   dim_ward_patient           — 1 row (p001 / Alice)
+#   dim_never_admitted_patient — 1 row (p002 / Bob)
+
+mode: dimensional
+
+dimensional:
+  tables:
+    - name: dim_ward_patient
+      role: dim
+      scd: type1
+      source:
+        grain: records
+        kind: patient
+        state:
+          inpatient_stay: on_ward     # on a ward now
+      key: [patient_id]
+      columns:
+        - name: patient_id
+          from: record_id
+        - name: patient_name
+          from: prop__name
+
+    - name: dim_never_admitted_patient
+      role: dim
+      scd: type1
+      source:
+        grain: records
+        kind: patient
+        state:
+          inpatient_stay: [null]      # no inpatient stay ever started
+      key: [patient_id]
+      columns:
+        - name: patient_id
+          from: record_id
+        - name: patient_name
+          from: prop__name

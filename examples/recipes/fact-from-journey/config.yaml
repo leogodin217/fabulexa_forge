@@ -1,0 +1,64 @@
+# Recipe: fact-from-journey
+# ============================================================
+# Demonstrates a fact table from the journey grain: one row per stretch of
+# time a record spent in one state of a lifecycle.
+#
+# Contrast with fact-from-history-interval, which follows ONE property. The
+# journey grain takes a list of lifecycles and puts them all in one table,
+# with a column saying which lifecycle each row belongs to.
+#
+# The grain's columns:
+#   lifecycle      — the lifecycle's name
+#   state          — the state held
+#   run            — which pass through the lifecycle, counted from 1
+#   sim_time       — when the state was entered
+#   lead_sim_time  — when it was left; NULL while it is still held
+#
+# How to read the rows:
+#   - Starting a lifecycle again is a new run. Bob comes back to the
+#     emergency department on day 3, so his second visit is episode 2.
+#   - A lifecycle never started has no row. Bob was never admitted, so he
+#     has no inpatient_stay row.
+#   - A terminal state stays open until the next run starts. Bob is
+#     sent_home until he comes back; Cara's went_home has no end.
+#
+# Key on the raw instant (`from: sim_time`), not on a rendered timestamp:
+# a rendered time can repeat when clocks go back, the raw one cannot.
+#
+# Fixture world (pathway emit):
+#   history — the ed_visit and inpatient_stay states and runs of p001 Alice,
+#             p002 Bob and p003 Cara
+#
+# Output (13 rows; times in hours from the world's start, where 24 is
+# day 1, 00:00):
+#   p001 ed_visit 1         waiting 24-30, in_treatment 30-36, admitted 36-
+#   p002 ed_visit 1         waiting 36-42, in_treatment 42-48, sent_home 48-72
+#   p002 ed_visit 2         waiting 72-
+#   p003 ed_visit 1         waiting 24-36, in_treatment 36-42, admitted 42-
+#   p001 inpatient_stay 1   on_ward 36-
+#   p003 inpatient_stay 1   on_ward 42-66, went_home 66-
+
+mode: dimensional
+
+dimensional:
+  tables:
+    - name: fact_patient_pathway
+      role: fact
+      source:
+        grain: journey
+        kind: patient
+        lifecycles: [ed_visit, inpatient_stay]   # both in one table
+      key: [patient_id, pathway, episode_number, entered_sim_time]
+      columns:
+        - name: patient_id
+          from: record_id
+        - name: pathway
+          from: lifecycle
+        - name: episode_number
+          from: run
+        - name: state
+          from: state
+        - name: entered_sim_time
+          from: sim_time
+        - name: left_sim_time
+          from: lead_sim_time    # NULL = still in this state

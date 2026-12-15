@@ -1,12 +1,12 @@
-"""Conformance gate for the shared recipe fixture.
+"""Conformance gate for the recipe worlds.
 
-Asserts that the fixture emit opens through `open_emit` and passes every
+Asserts that each world's emit opens through `open_emit` and passes every
 conformance check C1–C20 (C14 is vacant) with nothing skipped, so that recipe
 tests always run against a base layer that meets the contract.
 
 Exporters are specified to receive conformant emits; only corrupters are
 permitted to break conformance (C6/C7). A failing conformance gate here means
-the fixture itself has drifted out of contract and must be fixed before any
+the world's fixture itself has drifted out of contract and must be fixed before any
 recipe result can be trusted.
 """
 
@@ -14,28 +14,32 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 from fabulexa_forge._sql import quote_identifier
 from fabulexa_forge.reader.conformance import validate
 from fabulexa_forge.reader.emit import open_emit
 
+from ._harness import WORLD_BUILDERS, RecipeWorld
 from ._recipe_fixture import DAY, HOUR
 
 
-def test_recipe_fixture_passes_all_conformance_checks(
-    recipe_emit_dir: Path,
+@pytest.mark.parametrize("world", WORLD_BUILDERS)
+def test_recipe_world_passes_all_conformance_checks(
+    world: RecipeWorld, recipe_emit_dirs: dict[RecipeWorld, Path]
 ) -> None:
-    """The shared recipe fixture emit passes C1–C20 with no failures and no skips."""
-    with open_emit(recipe_emit_dir) as emit:
+    """Each recipe world's emit passes C1–C20 with no failures and no skips."""
+    with open_emit(recipe_emit_dirs[world]) as emit:
         report = validate(emit)
 
     failures = [r for r in report.results if not r.passed]
     assert not failures, (
-        "Recipe fixture failed conformance checks — the fixture is out of contract.\n"
+        f"The {world} world failed conformance checks — it is out of contract.\n"
         + "\n".join(f"  {r.check}: {'; '.join(r.messages)}" for r in failures)
     )
     skipped = [r for r in report.results if r.skips]
     assert not skipped, (
-        "A conformance check left part of the recipe fixture unexamined.\n"
+        f"A conformance check left part of the {world} world unexamined.\n"
         + "\n".join(f"  {r.check}: {'; '.join(r.skips)}" for r in skipped)
     )
 
@@ -78,4 +82,26 @@ def test_claim_41_extended_bed_world_has_21_history_rows_and_3_team_holders(
     assert [(row["joined_sim_time"], row["left_sim_time"]) for row in holders[1:]] == [
         (2 * DAY, 2 * DAY + 12 * HOUR),
         (2 * DAY + 18 * HOUR, 3 * DAY),
+    ]
+
+
+def test_pathway_world_history_holds_its_timeline_and_creation_rows(
+    recipe_emit_dirs: dict[RecipeWorld, Path],
+) -> None:
+    """The pathway world's `history` holds 32 rows, and a lifecycle a patient
+    has not started opens at the patient's creation as state NULL, run 0."""
+    with open_emit(recipe_emit_dirs["pathway"]) as emit:
+        history_rows = emit.query_arrow("SELECT COUNT(*) AS n FROM history", ())
+        bobs_stay = emit.query_arrow(
+            "SELECT property, sim_time, value FROM history"
+            " WHERE record_id = 'p002' AND property LIKE '%inpatient_stay'"
+            " ORDER BY property",
+            (),
+        ).to_pylist()
+
+    assert history_rows.column("n")[0].as_py() == 32
+    arrival = DAY + 12 * HOUR
+    assert bobs_stay == [
+        {"property": "run__inpatient_stay", "sim_time": arrival, "value": "0"},
+        {"property": "state__inpatient_stay", "sim_time": arrival, "value": None},
     ]

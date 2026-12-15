@@ -2,7 +2,7 @@ sprint: s1-teaching
 parent_branch: s1-teaching-work
 baseline_sha: d58b98315f240ce62dc62fd431141863fe61d6ef
 started: 2026-12-15
-current_phase: 2
+current_phase: 3
 estimate_minutes: 92   # phases 15+30+12, cleanup 15 (16%), sprint end 20
 capabilities:
   - recipes: [state split in three modes, journey grain, fk via value, pathway world, index]
@@ -23,7 +23,7 @@ phases:
     name: "the readme text"
     demo: "docs/sprints/s1-teaching/demos/phase_1_type2_key.py"
   2:
-    status: pending
+    status: complete
     name: "the pathway world and the five recipes"
     demo: "docs/sprints/s1-teaching/demos/phase_2_pathway_recipes.py"
     steps:

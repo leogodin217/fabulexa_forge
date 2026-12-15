@@ -1,0 +1,90 @@
+world: pathway
+
+tables:
+  fact_patient_pathway:
+    columns: [patient_id, pathway, episode_number, state, entered_sim_time, left_sim_time]
+    row_count: 13
+    contains_rows:
+      # Alice's visit ends in an admission; the terminal state stays open
+      - patient_id: p001
+        pathway: ed_visit
+        episode_number: 1
+        state: waiting
+        entered_sim_time: 86400000000000
+        left_sim_time: 108000000000000
+      - patient_id: p001
+        pathway: ed_visit
+        episode_number: 1
+        state: in_treatment
+        entered_sim_time: 108000000000000
+        left_sim_time: 129600000000000
+      - patient_id: p001
+        pathway: ed_visit
+        episode_number: 1
+        state: admitted
+        entered_sim_time: 129600000000000
+        left_sim_time: null
+      # Bob's first visit: sent_home lasts until his second visit starts
+      - patient_id: p002
+        pathway: ed_visit
+        episode_number: 1
+        state: waiting
+        entered_sim_time: 129600000000000
+        left_sim_time: 151200000000000
+      - patient_id: p002
+        pathway: ed_visit
+        episode_number: 1
+        state: in_treatment
+        entered_sim_time: 151200000000000
+        left_sim_time: 172800000000000
+      - patient_id: p002
+        pathway: ed_visit
+        episode_number: 1
+        state: sent_home
+        entered_sim_time: 172800000000000
+        left_sim_time: 259200000000000
+      # Bob is back: the same lifecycle, episode 2
+      - patient_id: p002
+        pathway: ed_visit
+        episode_number: 2
+        state: waiting
+        entered_sim_time: 259200000000000
+        left_sim_time: null
+      # Cara's visit
+      - patient_id: p003
+        pathway: ed_visit
+        episode_number: 1
+        state: waiting
+        entered_sim_time: 86400000000000
+        left_sim_time: 129600000000000
+      - patient_id: p003
+        pathway: ed_visit
+        episode_number: 1
+        state: in_treatment
+        entered_sim_time: 129600000000000
+        left_sim_time: 151200000000000
+      - patient_id: p003
+        pathway: ed_visit
+        episode_number: 1
+        state: admitted
+        entered_sim_time: 151200000000000
+        left_sim_time: null
+      # The inpatient stays. Bob never started one, so he has no row here
+      - patient_id: p001
+        pathway: inpatient_stay
+        episode_number: 1
+        state: on_ward
+        entered_sim_time: 129600000000000
+        left_sim_time: null
+      - patient_id: p003
+        pathway: inpatient_stay
+        episode_number: 1
+        state: on_ward
+        entered_sim_time: 151200000000000
+        left_sim_time: 237600000000000
+      - patient_id: p003
+        pathway: inpatient_stay
+        episode_number: 1
+        state: went_home
+        entered_sim_time: 237600000000000
+        left_sim_time: null

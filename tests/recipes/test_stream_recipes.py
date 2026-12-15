@@ -12,7 +12,7 @@ Four gates:
                    expected files.
 4. names guard   : no topic is named for an engine kind (Claim 36), and every
                    `where` key is a column of the stream's base table, both read
-                   from the recipe emit's sidecar.
+                   from the sidecar of the world the recipe runs on.
 """
 
 from __future__ import annotations
@@ -31,6 +31,7 @@ from fabulexa_forge.reader.emit import open_emit
 
 from ._harness import (
     RecipeFolder,
+    RecipeWorld,
     assert_stream_output,
     discover_recipes,
     load_stream_expectation,
@@ -66,7 +67,7 @@ def test_stream_recipe_config_loads(recipe: RecipeFolder) -> None:
 
 @pytest.mark.parametrize("recipe", _ALL_STREAM_RECIPES, ids=lambda r: r.name)
 def test_stream_recipe_run_and_assert(
-    recipe: RecipeFolder, recipe_emit_dir: Path, tmp_path: Path
+    recipe: RecipeFolder, recipe_emit_dirs: dict[RecipeWorld, Path], tmp_path: Path
 ) -> None:
     """Full round-trip: stream the recipe to a file sink and assert against expect.yaml.
 
@@ -82,7 +83,7 @@ def test_stream_recipe_run_and_assert(
     out_dir = tmp_path / recipe.name
     out_dir.mkdir()
 
-    with open_emit(recipe_emit_dir) as emit:
+    with open_emit(recipe_emit_dirs[expectation.world]) as emit:
         anchor = resolve_effective_anchor(
             emit.sidecar.runtime(),
             config.rebase,
@@ -175,10 +176,11 @@ def stream_name_findings(config: StreamConfig, sidecar: Sidecar) -> list[str]:
 
 @pytest.mark.parametrize("recipe", _ALL_STREAM_RECIPES, ids=lambda r: r.name)
 def test_stream_recipe_names_and_where_keys(
-    recipe: RecipeFolder, recipe_emit_dir: Path
+    recipe: RecipeFolder, recipe_emit_dirs: dict[RecipeWorld, Path]
 ) -> None:
     """No topic is named for an engine kind; every `where` key is a base column."""
     config = load_stream_config(recipe.config_path)
-    with open_emit(recipe_emit_dir) as emit:
+    world = load_stream_expectation(recipe.expect_path).world
+    with open_emit(recipe_emit_dirs[world]) as emit:
         findings = stream_name_findings(config, emit.sidecar)
     assert not findings, f"recipe {recipe.name!r}: " + "; ".join(findings)

@@ -52,7 +52,7 @@ from fabulexa_forge.exporters.dimensional.engine import export_dimensional
 from fabulexa_forge.exporters.source.engine import export_source
 from fabulexa_forge.reader.emit import open_emit
 
-from ._harness import RecipeFolder, discover_recipes
+from ._harness import RecipeFolder, RecipeWorld, discover_recipes, load_expectation
 
 _RECIPES_ROOT = Path(__file__).parent.parent.parent / "examples" / "recipes"
 
@@ -131,13 +131,17 @@ def _rows(
 
 @pytest.mark.parametrize(("mode", "recipe"), _ALL, ids=lambda v: getattr(v, "name", v))
 def test_recipe_export_is_deterministic(
-    mode: str, recipe: RecipeFolder, recipe_emit_dir: Path, tmp_path: Path
+    mode: str,
+    recipe: RecipeFolder,
+    recipe_emit_dirs: dict[RecipeWorld, Path],
+    tmp_path: Path,
 ) -> None:
     """Two exports of one recipe produce identical datasets."""
+    emit_dir = recipe_emit_dirs[load_expectation(recipe.expect_path).world]
     out_a = tmp_path / f"{recipe.name}-a.duckdb"
     out_b = tmp_path / f"{recipe.name}-b.duckdb"
-    _export_once(mode, recipe, recipe_emit_dir, out_a)
-    _export_once(mode, recipe, recipe_emit_dir, out_b)
+    _export_once(mode, recipe, emit_dir, out_a)
+    _export_once(mode, recipe, emit_dir, out_b)
 
     con = duckdb.connect(":memory:")
     con.execute(f"attach '{out_a}' as a (read_only)")
