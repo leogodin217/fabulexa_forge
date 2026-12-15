@@ -1220,8 +1220,11 @@ def test_fk_reference_with_property_raises() -> None:
 
 
 def test_fk_membership_with_path_raises() -> None:
-    """via=membership fk with path raises."""
-    with pytest.raises(ValidationError, match="path"):
+    """via=membership fk with path raises, naming the two edges that take one."""
+    with pytest.raises(
+        ValidationError,
+        match=r"path is only for via='reference' and via='value'",
+    ):
         FkClause.model_validate(
             {"to": "dim_x", "via": "membership", "path": ["a", "b"]}
         )
@@ -1240,6 +1243,43 @@ def test_fk_reference_with_path_parses() -> None:
     assert fk.via == "reference"
     assert fk.path == ["prop__encounter", "prop__patient"]
     assert fk.target_key is None
+
+
+def test_fk_value_with_path_and_target_key_parses() -> None:
+    """via=value fk carries a `path` starting at the grain's property and a
+    `target_key`."""
+    fk = FkClause.model_validate(
+        {
+            "to": "dim_customer",
+            "via": "value",
+            "path": [{"column": "prop__head", "kind": "order"}, "prop__customer"],
+            "target_key": "record_index",
+        }
+    )
+    assert (fk.via, fk.path, fk.target_key) == (
+        "value",
+        [PathHop(column="prop__head", kind="order"), "prop__customer"],
+        "record_index",
+    )
+
+
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        pytest.param("where", {"elem__role": "lead"}, id="where"),
+        pytest.param("member_field", "holder", id="member_field"),
+        pytest.param("property", "holders", id="property"),
+        pytest.param("as_of", "created_sim_time", id="as_of"),
+        pytest.param("member_path", ["prop__order"], id="member_path"),
+    ],
+)
+def test_fk_value_with_membership_field_raises(field: str, value: object) -> None:
+    """via=value fk refuses each membership-only field, naming it."""
+    with pytest.raises(ValidationError) as excinfo:
+        FkClause.model_validate({"to": "dim_x", "via": "value", field: value})
+    assert f"fk with via='value' may not set membership fields: ['{field}']" in str(
+        excinfo.value
+    )
 
 
 def test_fk_membership_member_path_without_as_of_raises() -> None:

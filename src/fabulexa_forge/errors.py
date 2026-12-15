@@ -355,6 +355,13 @@ class FkIntoJourneyTable(ExportError):
     column, the journey table and its kind."""
 
 
+class FkValueNotReference(ExportError):
+    """An `fk: {via: value}` on a grain that is not history_point or
+    history_interval, or over a property that is not a reference. Message
+    names the fk column and either the grain and the two grains that carry a
+    history value, or the kind and property."""
+
+
 class MembershipOwnerWhereNotConstant(ExportError):
     """A dimensional membership grain's `where` key names a records column of
     the owner kind whose gating column's `temporal_class` is not `constant`

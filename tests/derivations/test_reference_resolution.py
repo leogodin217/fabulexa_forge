@@ -8,6 +8,11 @@ Covers:
     breadth-first order, paths differing by column or by target kind.
   - resolve_path_hint: the accepted and refused entry forms (bare fixed and
     any-kind names, `{column, kind}` hops, the destination check).
+  - resolve_value_path: the property's own hop first, then the search from the
+    kind it lands on (a self-reference is one hop, over the driver-zone
+    world's `mentor`); an any-kind property lands on a listed destination; a
+    hint resolves the whole chain and starts at the property's column; each
+    refusal.
   - build_reference_path_sql: zero-hop ('record_id' and 'prop__<p>'
     terminals); an any-kind hop resolving only where `ref_kind__` matches;
     one row per anchor over a multi-hop any-kind path; invalid terminal. Over
@@ -50,6 +55,7 @@ from typing import TYPE_CHECKING, Any
 
 import duckdb
 import pytest
+from _support.driver_zone_world import write_driver_zone_world
 from _support.emit_rows import member_columns, membership_row, structural_row
 from _support.sidecar_builder import (
     EngineKindDecl,
@@ -72,6 +78,7 @@ from fabulexa_forge.derivations.reference_resolution import (
     column_target_kinds,
     find_reference_paths,
     resolve_path_hint,
+    resolve_value_path,
 )
 from fabulexa_forge.derivations.row_state_events import (
     ROW_ORDINAL_COLUMN,
@@ -437,6 +444,151 @@ def test_resolve_path_hint_refuses(
     with pytest.raises(ExportError) as excinfo:
         resolve_path_hint(hint, from_kind, destination, graph_sidecar, _LABEL)
     assert str(excinfo.value).startswith(f"no reference path for '{_LABEL}': {reason}")
+
+
+# ---------------------------------------------------------------------------
+# resolve_value_path
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "kind,property_name,to_kind,hint,expected",
+    [
+        pytest.param(
+            "order", "customer", "customer", None, [_ORDER_CUSTOMER], id="fixed"
+        ),
+        pytest.param(
+            "order",
+            "customer",
+            "order",
+            None,
+            [_ORDER_CUSTOMER, _CUSTOMER_FAVOURITE],
+            id="fixed_then_further_hop",
+        ),
+        pytest.param(
+            _DECISION,
+            "subject",
+            "customer",
+            None,
+            [_SUBJECT_TO_CUSTOMER],
+            id="any_kind_listed",
+        ),
+        pytest.param(
+            "order",
+            "customer",
+            "customer",
+            ["prop__customer"],
+            [_ORDER_CUSTOMER],
+            id="hint_bare_column",
+        ),
+        pytest.param(
+            _DECISION,
+            "subject",
+            "customer",
+            [PathHop(column="prop__subject", kind="order"), "prop__billed"],
+            [_SUBJECT_TO_ORDER, _ORDER_BILLED],
+            id="hint_path_hop",
+        ),
+    ],
+)
+def test_resolve_value_path_accepts(
+    graph_sidecar: Sidecar,
+    kind: str,
+    property_name: str,
+    to_kind: str,
+    hint: list[str | HopHint] | None,
+    expected: list[tuple[str, str, str, str | None]],
+) -> None:
+    """The first hop is the property's own, whatever the grain kind's other
+    reference columns reach; without a hint the rest is searched from the
+    kind it lands on, with one the whole chain is the hint's."""
+    hops = resolve_value_path(kind, property_name, to_kind, hint, graph_sidecar, _LABEL)
+    assert _shape(hops) == expected
+
+
+def test_resolve_value_path_self_reference_is_one_hop(tmp_path: Path) -> None:
+    """A reference to the grain's own kind is its one hop, not the zero-hop
+    path a search from that kind finds."""
+    with open_emit(write_driver_zone_world(tmp_path)) as emit:
+        hops = resolve_value_path(
+            "driver", "mentor", "driver", None, emit.sidecar, _LABEL
+        )
+    assert _shape(hops) == [("driver", "prop__mentor", "driver", None)]
+
+
+@pytest.mark.parametrize(
+    "kind,property_name,to_kind,hint,reason",
+    [
+        pytest.param(
+            "customer",
+            "favourite",
+            "customer",
+            None,
+            "ambiguous, 2 paths from kind 'order' to kind 'customer'"
+            " ([prop__customer]; [prop__billed]); supply `path` to choose one",
+            id="several_further_paths",
+        ),
+        pytest.param(
+            "order",
+            "customer",
+            _DECISION,
+            None,
+            "no path from kind 'customer' to kind 'engine__decision'",
+            id="no_further_path",
+        ),
+        pytest.param(
+            _DECISION,
+            "subject",
+            _DECISION,
+            None,
+            "destination kind 'engine__decision' is not in 'prop__subject'"
+            " references_kinds ['customer', 'order']; supply `path`, starting"
+            " with {column: prop__subject, kind: <kind>}, to reach it through"
+            " one of them",
+            id="any_kind_unlisted",
+        ),
+        pytest.param(
+            "order",
+            "customer",
+            "customer",
+            [],
+            "`path` is empty; under via: value it starts with the grain's"
+            " property, 'prop__customer'",
+            id="hint_empty",
+        ),
+        pytest.param(
+            "order",
+            "customer",
+            "customer",
+            ["prop__billed"],
+            "`path` starts at 'prop__billed'; under via: value it starts with"
+            " the grain's property, 'prop__customer'",
+            id="hint_starts_elsewhere_bare",
+        ),
+        pytest.param(
+            _DECISION,
+            "idle",
+            "customer",
+            [PathHop(column="prop__subject", kind="customer")],
+            "`path` starts at 'prop__subject'; under via: value it starts with"
+            " the grain's property, 'prop__idle'",
+            id="hint_starts_elsewhere_path_hop",
+        ),
+    ],
+)
+def test_resolve_value_path_refuses(
+    graph_sidecar: Sidecar,
+    kind: str,
+    property_name: str,
+    to_kind: str,
+    hint: list[str | HopHint] | None,
+    reason: str,
+) -> None:
+    """Each refusal is the whole `no reference path for '<label>': <reason>`
+    message. Both hints starting elsewhere would resolve as reference paths."""
+    with pytest.raises(ExportError) as excinfo:
+        resolve_value_path(kind, property_name, to_kind, hint, graph_sidecar, _LABEL)
+    assert str(excinfo.value) == f"no reference path for '{_LABEL}': {reason}"
 
 
 # ---------------------------------------------------------------------------

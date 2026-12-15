@@ -402,8 +402,9 @@ class FkClause(StrictBaseModel):
     to: str
     """The name of the declared `role: dim` output table whose row this FK
     resolves to (e.g. `dim_patient`), not a kind name."""
-    via: Literal["reference", "membership"]
-    """Which edge to pathfind along — a declared reference, or a membership interval."""
+    via: Literal["reference", "membership", "value"]
+    """Which edge to pathfind along: a declared reference, a membership interval, or
+    (`value`, history grains only) the reference the history row's own `value` names."""
     where: dict[str, PredicateValue] | None = None
     """Membership filter predicates matched against membership-table element columns."""
     member_field: str | None = None
@@ -411,7 +412,9 @@ class FkClause(StrictBaseModel):
     property: str | None = None
     """The membership property name to join against."""
     path: list[str | PathHop] | None = None
-    """Reference-edge hop chain from the grain kind to the target kind."""
+    """Reference-edge hop chain from the grain kind to the target kind. Under
+    `via: value` the chain starts with the grain's own property column (an
+    any-kind one in `PathHop` form unless it is the last entry)."""
     target_key: KeySurface | None = None
     """Which identity surface to write into the FK column. Absent: inherit
     the destination dim's source kind's election (record_id when it carries
@@ -426,13 +429,13 @@ class FkClause(StrictBaseModel):
 
     @model_validator(mode="after")
     def membership_fk_shape(self) -> Self:
-        """Membership-only fields forbidden on reference fk.
+        """Membership-only fields forbidden on a reference or value fk.
 
         `path` is forbidden on membership fk.
-        `as_of`/`member_path` are forbidden on via='reference'.
+        `as_of`/`member_path` are forbidden on via='reference' and via='value'.
         `member_path` requires `as_of`.
         """
-        if self.via == "reference":
+        if self.via != "membership":
             membership_fields = []
             if self.where is not None:
                 membership_fields.append("where")
@@ -446,14 +449,14 @@ class FkClause(StrictBaseModel):
                 membership_fields.append("member_path")
             if membership_fields:
                 raise ValueError(
-                    "fk with via='reference' may not set membership fields: "
+                    f"fk with via='{self.via}' may not set membership fields: "
                     f"{membership_fields}"
                 )
         if self.via == "membership":
             if self.path is not None:
                 raise ValueError(
                     "fk with via='membership' may not set 'path'"
-                    " (path is only for via='reference')"
+                    " (path is only for via='reference' and via='value')"
                 )
             if self.member_path is not None and self.as_of is None:
                 raise ValueError(

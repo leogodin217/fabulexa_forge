@@ -29,12 +29,15 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Literal, cast
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
+
     from fabulexa_forge.config.models import (
         ColumnDecl,
         DimensionalConfig,
         SourceDecl,
         TableDecl,
     )
+    from fabulexa_forge.derivations.reference_resolution import ReferenceHop
     from fabulexa_forge.incremental.windows import Window
     from fabulexa_forge.notices import NoticeSink
     from fabulexa_forge.reader.emit import Emit
@@ -49,7 +52,10 @@ from fabulexa_forge.derivations.guard import require_single_branch
 from fabulexa_forge.derivations.reference_resolution import resolve_reference_path
 from fabulexa_forge.errors import ExportError
 from fabulexa_forge.exporters.dimensional.columns import resolve_date_ref_source
-from fabulexa_forge.exporters.dimensional.fk import check_fk_target_is_dim
+from fabulexa_forge.exporters.dimensional.fk import (
+    check_fk_target_is_dim,
+    value_fk_hops,
+)
 from fabulexa_forge.exporters.dimensional.populations import (
     fk_destination_population_sql,
 )
@@ -238,6 +244,8 @@ def _channel_variance(
             if grain == "membership" and col_decl.fk.as_of is None:
                 return None
             return "fk via: membership — the binding may join or resolve later"
+        if col_decl.fk.via == "value":
+            return _value_fk_variance(col_decl, table_decl, config, sidecar)
         return _reference_fk_variance(col_decl, table_decl, config, sidecar)
     # lookup (constant reads by LookupColumnSafety) and null
     return None
@@ -316,18 +324,8 @@ def _reference_fk_variance(
     config: "DimensionalConfig",
     sidecar: "Sidecar",
 ) -> str | None:
-    """A reference fk is invariant iff every hop's column is temporal_class:
-    constant or history_tracked: false.
-
-    `constant` is the contract's constancy guarantee and admits a
-    genesis-tracked hop whatever its SCD class; `history_tracked: false`
-    (a hop with no trail to replay) is carried verbatim under truncation.
-    A tracked, non-constant hop varies. An any-kind hop's `ref_kind__` column
-    changes only with its sibling, so the hop's `prop__` column decides.
-    """
+    """A reference fk is invariant iff every hop is (`_hop_chain_variance`)."""
     assert col_decl.fk is not None
-    if not sidecar.history_tracked_available():
-        return "fk via: reference over an emit that does not declare history_tracked"
     hops = resolve_reference_path(
         table_decl.source.kind,
         check_fk_target_is_dim(col_decl, table_decl, config).source.kind,
@@ -335,6 +333,44 @@ def _reference_fk_variance(
         sidecar,
         f"{table_decl.name}.{col_decl.name}",
     )
+    return _hop_chain_variance("reference", hops, sidecar)
+
+
+def _value_fk_variance(
+    col_decl: "ColumnDecl",
+    table_decl: "TableDecl",
+    config: "DimensionalConfig",
+    sidecar: "Sidecar",
+) -> str | None:
+    """A value fk is invariant iff every hop after the first is
+    (`_hop_chain_variance`): the first reads the history row's own value, which
+    never changes on a row."""
+    further = value_fk_hops(
+        col_decl,
+        table_decl,
+        check_fk_target_is_dim(col_decl, table_decl, config).source.kind,
+        sidecar,
+    )[1:]
+    return _hop_chain_variance("value", further, sidecar) if further else None
+
+
+def _hop_chain_variance(
+    via: Literal["reference", "value"],
+    hops: "Sequence[ReferenceHop]",
+    sidecar: "Sidecar",
+) -> str | None:
+    """Why a chain of records-cell hops may resolve otherwise later, or None:
+    it is invariant iff every hop's column is temporal_class: constant or
+    history_tracked: false, on an emit declaring history_tracked.
+
+    `constant` is the contract's constancy guarantee and admits a
+    genesis-tracked hop whatever its SCD class; `history_tracked: false`
+    (a hop with no trail to replay) is carried verbatim under truncation.
+    A tracked, non-constant hop varies. An any-kind hop's `ref_kind__` column
+    changes only with its sibling, so the hop's `prop__` column decides.
+    """
+    if not sidecar.history_tracked_available():
+        return f"fk via: {via} over an emit that does not declare history_tracked"
     for hop in hops:
         if hop.column.temporal_class == "constant":
             continue
