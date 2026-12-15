@@ -647,7 +647,33 @@ migrated.
 - Phase 2's cases once more through real `corrupt` runs of the typed world: one mode per text and typed
   place, per type.
 
-### Phase 6: cleanup
+### Phase 6: one rounding for an elected decimal (F1)
+
+Added by control's ruling on F1 (2026-12-15), after the plan was accepted; time-boxed at about 45 min: past that it
+stops and reports.
+
+**Delivers:** an elected `decimal` over one property gives one number in every mode. Which rounding is right is
+decided in the phase, by what a student comparing the base and the source export should see, under the one
+declared-type rule this sprint builds, and recorded as sprint decision 13.
+**Predicted:** no published row moves (no published config elects a decimal in base); the sprint-end compare confirms it.
+**Demo:** one clean `DOUBLE` of 32.535 under `decimal: [10, 2]`, at a horizon and at the tape's end, in base, source,
+dimensional and a stream: one number.
+**Steps:** none.
+**Estimate:** 40 min.
+
+**Files:**
+| Action | File |
+|--------|------|
+| Modify | `src/fabulexa_forge/exporters/base/renders.py` |
+| Modify | `tests/exporters/test_unreadable_history_values.py` |
+| Create | `tests/exporters/test_decimal_agreement.py` |
+| Create | `docs/sprints/declared-types/demos/phase_6_decimal_rounding.py` |
+
+**Tests:** the elected decimal of 32.535 and of its neighbours is equal across the modes, at a horizon and at the
+tape's end; an unreadable value is still NULL in base. Mutant: the election reads the text. Phase 2's test that pins
+base's `32.54` is rewritten.
+
+### Phase 7: cleanup
 
 **Delivers:** the small findings of the touched code and the phase reviews, time-boxed at 50 min (16%);
 a test with a mutant killed for each behaviour change, clean output byte-identical, no escalation kind.
@@ -662,7 +688,7 @@ it is the gate for author-written names only (F2). Module docstrings that name t
 | Action | File |
 |--------|------|
 | Modify | `src/fabulexa_forge/_sql.py` |
-| Create | `docs/sprints/declared-types/demos/phase_6_cleanup.py` |
+| Create | `docs/sprints/declared-types/demos/phase_7_cleanup.py` |
 
 Further files are those of the findings the reviews name; the phase note lists each with its commit.
 
@@ -691,7 +717,7 @@ read only). A move past 50% is fixed in the sprint; under 50% it is a finding wi
 4. **Demos twice, `evidence.md`, the for-fold note**, then "Control session: READY FOR CI <sha>". 20 min.
    CI is the integration check; no local `make check`.
 
-**Total: 315 min** (40 + 40 + 40 + 45 + 50 + 50 + 50).
+**Total: 355 min** (40 + 40 + 40 + 45 + 50 + 40 + 50 + 50).
 
 ## Claims to phases
 
@@ -772,7 +798,7 @@ Traps found at planning:
 8. **Phases 2 and 3 write the unreadable value into the fixture**, not through `corrupt`: until Phase 5 a
    corrupt run turns the typed columns into text. Phase 5 repeats the end-to-end cases through `corrupt`.
 9. **A planned session boundary after Phase 3.** S1's sprints 1 and 2 each needed a handoff after their third
-   phase. Phases 4-6 read other files (writers, seam, corrupters).
+   phase. Phases 4-7 read other files (writers, seam, corrupters).
 10. **One union gate for every phase**, with the corrupters and compare suites in it from the start. Phases 1
     and 4 change surfaces both read.
 11. **Contracts written by the planning session, not an architect agent.** The doc fixes the signatures; the
@@ -790,13 +816,13 @@ Traps found at planning:
 - Type-2 version boundaries, the as-of rule, delivery classes, notice codes that exist.
 - `corrupt`'s draws, populations, oracles and `defects.json` (version 3); mutation type gates; the
   total-erasure guard and C8 (sprint B).
-- The query surfaces `query` and `query_batches`; base's decimal rounding (F1).
+- The query surfaces `query` and `query_batches`.
 
 ## Module Changes Summary
 
 | File | Change |
 |------|--------|
-| `src/fabulexa_forge/_sql.py` | the name check, the cast, literals over any declared type (P1); docstring (P6) |
+| `src/fabulexa_forge/_sql.py` | the name check, the cast, literals over any declared type (P1); docstring (P7) |
 | `src/fabulexa_forge/reader/records_columns.py`, `relations.py` | the two functions move out; imports (P1) |
 | `src/fabulexa_forge/derivations/properties.py` | `try_cast_to_declared_type` gone (P1); `read_history_value`, `election_or_text` (P2) |
 | `src/fabulexa_forge/derivations/truncated_tape.py`, `tape_end.py` | the cast (P1), the read (P2) |
@@ -816,16 +842,16 @@ Traps found at planning:
 | `src/fabulexa_forge/corrupters/operations/_units.py`, `distort_intervals.py`, `freeze_series.py`, `schema_drift.py` | carriage (P5) |
 | `src/fabulexa_forge/corrupters/operations/_mutations.py`, `dangle_reference.py`, `delete_rows.py` | splices (P1); the sentinel's carried text in `_mutations.py` (P5) |
 | tests (listed per phase) | one world, eleven new modules, seven rewritten, one codemod |
-| `docs/sprints/declared-types/demos/phase_{1..6}_*.py` | demos |
+| `docs/sprints/declared-types/demos/phase_{1..7}_*.py` | demos |
 
 ## Findings at planning
 
 - **F1 (medium, pre-existing): base rounds an elected `decimal` differently from every other mode.** A
   clean `DOUBLE` of 32.535 under `decimal: [10, 2]` is 32.54 in base and 32.53 in source, because base reads
   the codec text and the others read the `DOUBLE`, which the authority's docstring requires. No published
-  config elects a decimal in base. Fixing it changes what a base export delivers. Proposed: a small PR of its
-  own after this sprint, on control's ruling.
-- **F2 (small): `is_recognized_sql_type`'s docstring** after Phase 1. Phase 6.
+  config elects a decimal in base. Fixing it changes what a base export delivers. Control ruled:
+  fixed in this sprint, Phase 6.
+- **F2 (small): `is_recognized_sql_type`'s docstring** after Phase 1. Phase 7.
 
 ## Visible to authors and consumers
 

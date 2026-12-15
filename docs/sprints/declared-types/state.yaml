@@ -3,7 +3,7 @@ parent_branch: declared-types-work
 baseline_sha: 4e0b5821e76f3c107cdb838c4101c2be02098597
 started: 2026-12-15
 current_phase: 1
-estimate_minutes: 315   # phases 40+40+40+45+50, cleanup 50 (16%), sprint end 50
+estimate_minutes: 355   # phases 40+40+40+45+50, F1 40 (control's ruling), cleanup 50, sprint end 50
 capabilities:
   - reader: [structural type-name check, the one cast function, query_typed and typed carriage]
   - derivations: [one read of a history value, the unreadable-value scan]
@@ -142,5 +142,9 @@ phases:
           - "tests/exporters/streaming/_engine_spies.py"
   6:
     status: pending
+    name: "one rounding for an elected decimal (F1)"
+    demo: "docs/sprints/declared-types/demos/phase_6_decimal_rounding.py"
+  7:
+    status: pending
     name: "Cleanup"
-    demo: "docs/sprints/declared-types/demos/phase_6_cleanup.py"
+    demo: "docs/sprints/declared-types/demos/phase_7_cleanup.py"
