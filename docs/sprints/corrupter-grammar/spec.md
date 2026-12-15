@@ -125,8 +125,10 @@ def build_predicate_clause(
     working_table: "WorkingTable", fork_path: str, where: Mapping[str, PredicateValue] | None
 ) -> str:
     """As today; each entry is rendered by `render_predicate_condition` against the column's current type. A single value
-    renders the SQL it renders today."""
-# resolve_population, _units.resolve_population_with_indices and _units.resolve_pooled_populations take the same `where` type.
+    renders the SQL it renders today. Over `history`, a `value` entry whose rows are of one tracked property is rendered over
+    `read_history_value` in that property's declared type (decision 2)."""
+# The signature also carries what decision 2's lookup needs (the source sidecar, or the resolved type), with no default.
+# resolve_population, _units.resolve_population_with_indices and _units.resolve_pooled_populations take the same `where` type and pass it on.
 
 # src/fabulexa_forge/corrupters/where_checks.py  (new)
 def check_where_values(
@@ -316,7 +318,11 @@ decisions 2-6 below. Error types stay: the corrupter catches the three shared er
 - Claim 23: a single-value config's fingerprint equals a literal captured on `main`; `test_golden_output.py` is unchanged; every packaged `corrupt.yaml` and
   recipe passes `validate_corrupt_config` against its world's sidecar, the published worlds through small sidecars holding the kinds and
   tracked properties they name (no real emit in a test).
-- Decision 4: over a zoned column an element without an offset reads in UTC; `history.value` compares as text (`'05'` selects no `5`).
+- Decision 4: over a zoned column an element without an offset reads in UTC.
+- Decision 2: over `history` with one property, `value` selects in `corrupt` the rows a dimensional history grain's `where: {value}` exports from the same
+  emit, for every form, over a `BIGINT` (`'05'` selects `5`), a `DATE` (`2024-1-5`), a `UUID` in another case and a `VARCHAR`; an unreadable stored text is
+  selected by `[null]` and by `{not_in: [x]}`, by no positive value, as in the export; an uncastable element is refused with the export's text. With
+  several properties, or none, text is compared.
 - F25: an `other_where` naming one property with an undeclared `value`, and one past a bound, are refused at load at
   `...derived.elapsed.other_where.value`; with no `property`, or with a list of them, accepted as today.
 - Parse: bare null, `[]`, a repeat and a nested `not_in` are `ConfigError` at `operations.<i>....where.<key>`.
@@ -478,12 +484,14 @@ evaluated for every draft, over the four worlds with a packaged `corrupt.yaml`, 
    from `exporters/selection_spine.py` (no move, but the corrupters have no import from `exporters` today, and the spine is about export
    row sets); copy it (two messages to keep in step); move it beside `_sql.py`, whose renderer both sides already use. Chosen: the move. Three source
    modules and two tests change an import. *Would change:* nothing foreseen.
-2. **`history.value` stays a text comparison in `corrupt`.** Sprint A made an export's history grain compare the typed value, and its handoff left the corrupter's
-   form to this sprint. Options: typed, as the grain; typed unless something may have written the column; text. Chosen: text, as the doc's § 5
-   states. The corrupter selects stored rows, and must be able to select a text its type cannot read (Claim 22); a comparison that changes
-   with an earlier operation would surprise; and typed would move the units of a config that runs today (Claim 23). Claim 19's "same column" is therefore the
-   stored column. Cost: `value: '05'` passes the check for a `BIGINT` and selects no `5`; the run reports 0 units. For the fold. *Would change:* an
-   author reporting it.
+2. **`corrupt`'s `where` over `history.value` compares the typed value** (control's change, 2026-12-15, replacing the text comparison planned here and in the
+   doc's § 5). When the `kind` and `property` entries leave exactly one tracked (kind, property) pair, the stored text is read by `read_history_value` in
+   that property's declared type (the source sidecar's, as the domain's is) and compared by `render_expression_predicate`: the read an export's
+   history grain uses. Otherwise the comparison is of text, as an `elapsed`'s `other_where` that names no single property is. One lookup gives the type to the
+   condition and to the load check. Consequences: `'05'` selects a `BIGINT` property's `5`; a stored text the type cannot hold reads NULL, so `[null]` selects it, a
+   positive value never does and `{not_in: [x]}` does; an element the type cannot hold is refused at load even where an earlier operation wrote that text (it
+   would be refused in an export too), and is reached by `[null]`. A written value the type can hold is still selectable outside its domain (Claim 22).
+   *Checked before building:* no packaged `corrupt.yaml` (6 `where`) and no recipe (14) names `value`, so no selection moves.
 3. **`kind` is judged before `property`.** The doc refuses the first failing entry in config order, and `property`'s domain depends on `kind`. A misspelt `kind` would
    empty that domain and blame a good `property`. So when the `kind` entry selects no kind, `property` is checked against every kind's
    properties and the refusal names `kind`. *Lost:* reordering the author's entries.
@@ -538,13 +546,14 @@ evaluated for every draft, over the four worlds with a packaged `corrupt.yaml`, 
 | nhs's `count: 500` is below the 1,236 events the nine-journey windows hold: the outage would lose a random 40% and the lesson would be false | small | Phase 4 (cap 2000), caused by the sprint |
 | security-logs `corrupt.yaml` header counts | small | Phase 4 (control's ruling) |
 | `corrupters.md`'s 2.814 GiB peak, and the same figures in `CAPABILITIES.md` | small | Phase 4 (control's ruling; `CAPABILITIES.md` added because it quotes the same run) |
-| `placement: correlated`'s `value` is not checked against a domain: a misspelt value weights nothing, silently, the failure `where` loses here | medium | not here (the doc keeps it one unchecked value; checking it refuses configs accepted today): schedule with sprint C |
-| `value: '05'` over a `BIGINT` property's history selects nothing in `corrupt` and a row in an export | small | will not fix (decision 2); fold note |
+| `placement: correlated`'s `value` is not checked against a domain: a misspelt value weights nothing, silently, the failure `where` loses here | medium | scheduled into S4 sprint C (control, 2026-12-15) |
+| `value: '05'` over a `BIGINT` property's history selects nothing in `corrupt` and a row in an export | small | fixed by this sprint (control's change, decision 2) |
 | `docs/migrations/corrupted-bundle-exports.md` and the `corrupt-config` skill describe version 3, equality-only `where` and R1-R8 | small | the fold after sprint C (notes written) |
 
 ## Visible to authors and consumers
 
-- Authors of a corrupt config: `where` takes lists, `[null]` and `{not_in: ...}`; a misspelt or out-of-domain value is refused at load with the closest declared value, where it selected nothing;
+- Authors of a corrupt config: `where` over a history `value` compares the typed value, as an export's does, when `kind` and `property` leave one property;
+  `where` takes lists, `[null]` and `{not_in: ...}`; a misspelt or out-of-domain value is refused at load with the closest declared value, where it selected nothing;
   a bare null is refused; a run that erases everything exits 0.
 - Authors of a dimensional config: an `elapsed` `other_where` naming one `property` refuses a `value` outside its declared domain.
 - Readers of `defects.json` (loom, workshop, graders): version 4; `contract_rules` names what `contract-only` breaks, beside codes too. A defect whose only broken rule is the interval one moves from `none` to
