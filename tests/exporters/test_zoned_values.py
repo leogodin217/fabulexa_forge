@@ -179,12 +179,20 @@ def _source(*, where: dict[str, str] | None) -> Config:
     if where is not None:
         table["where"] = where
     events = {"name": "log", "sources": [{"kind": "visit"}]}
-    return {"mode": "source", "source": {"tables": [table], "events": events}}
+    return {
+        "title": "Test export",
+        "mode": "source",
+        "source": {"tables": [table], "events": events},
+    }
 
 
 def _dimensional(table: Config) -> Config:
     """A dimensional export of one table."""
-    return {"mode": "dimensional", "dimensional": {"tables": [table]}}
+    return {
+        "title": "Test export",
+        "mode": "dimensional",
+        "dimensional": {"tables": [table]},
+    }
 
 
 def _history_fact(grain: str, where: dict[str, str] | None) -> Config:
@@ -231,7 +239,9 @@ def _log_changes(rows: list[dict[str, str]]) -> dict[str, list[dict[str, object]
 @pytest.mark.parametrize(
     ("config", "table", "prefix"),
     [
-        pytest.param({"mode": "base"}, "visit", "prop__", id="base"),
+        pytest.param(
+            {"title": "Test export", "mode": "base"}, "visit", "prop__", id="base"
+        ),
         pytest.param(_source(where=None), "visits", "", id="source"),
     ],
 )
@@ -472,7 +482,11 @@ def test_an_unreadable_text_is_itself_in_text_and_null_when_typed(
     images = _images(emit_dir, [_stream()], tmp_path / "stream")["visits"]
     log = _export(emit_dir, _source(where=None), tmp_path / "source")["log"]
     fact = _export(emit_dir, _history_fact("history_point", None), tmp_path / "fact")
-    horizon = {"mode": "base", "base": {"slice_at": _CHANGE + 1}}
+    horizon = {
+        "title": "Test export",
+        "mode": "base",
+        "base": {"slice_at": _CHANGE + 1},
+    }
     base = _export(emit_dir, horizon, tmp_path / "base")["visit"]
     with open_emit(emit_dir) as emit:
         playback = open_playback(emit, _SELECTION, _anchor(emit), discard_notice_sink)

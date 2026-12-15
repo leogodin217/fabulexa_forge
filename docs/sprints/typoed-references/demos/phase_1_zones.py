@@ -43,10 +43,11 @@ from fabulexa_forge.playback import (  # noqa: E402
 )
 from fabulexa_forge.reader import open_emit  # noqa: E402
 
-BASE_CONFIG = "mode: base\n"
+BASE_CONFIG = "mode: base\ntitle: Demo export\n"
 
 SOURCE_CONFIG = """
 mode: source
+title: Demo export
 source:
   tables:
     - {name: visits, kind: visit}
@@ -58,6 +59,7 @@ source:
 
 FACT_CONFIG = """
 mode: dimensional
+title: Demo export
 dimensional:
   tables:
     - name: fact_due
