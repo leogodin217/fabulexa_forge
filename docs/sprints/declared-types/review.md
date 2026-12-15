@@ -43,3 +43,17 @@ Blockers: none.
 ## Recommendation
 
 **APPROVED-WITH-NOTES**: no blocker.
+
+## Fast follow: F26 (`elapsed` bounds)
+
+Refused at load (`ElapsedBoundIsSimTime`, `dimensional.md` § Validation Rules), not read: an interval from midnight invents a time of day and a
+zone and moves with a rebase; a day count is another measure, with no `unit` for it. Control's ruling: the rule lists the types it accepts (sim
+time and the numeric types), so a `UUID` or a type nobody listed is refused too. Over a property whose records column a corrupt run dropped the
+text is read as an integer and a text that is none is `NULL`: the conversion error remained there (found in review, fixed).
+
+Two review passes by one fresh agent, no blocker. Left as they are:
+
+- no case of their own for a membership or a journey grain (one load check serves every grain; the reviewer ran the journey by hand);
+- an `other_where` naming a `kind` other than the grain's has its `value` read as text, as its condition already was, so a start over it is
+  refused even where that kind's property is a number;
+- a journey grain's `end_source: value`, a column that grain does not have, is refused as `VARCHAR` (a DuckDB binder error before).

@@ -365,6 +365,26 @@ _DECIMAL_TYPE_RE = re.compile(
 )
 
 
+def is_numeric_type(sql_type: str) -> bool:
+    """Whether `sql_type` is one of DuckDB's integer families, a float family
+    or a DECIMAL.
+
+    Args:
+        sql_type: A DuckDB type name as the sidecar declares it.
+
+    Returns:
+        True for TINYINT ... UHUGEINT, DOUBLE / FLOAT / REAL and DECIMAL or
+        NUMERIC, bare or parameterized, in any case; False for every other
+        type.
+    """
+    upper = sql_type.upper()
+    return (
+        upper in _INTEGER_TYPES
+        or upper in _FLOAT_TYPES
+        or _DECIMAL_TYPE_RE.fullmatch(upper) is not None
+    )
+
+
 def cast_predicate_element(element: str, sql_type: str, zone: str) -> object:
     """The plan-time constant evaluation of the CAST `render_typed_literal`
     compiles: one predicate element's typed value under its column's declared
