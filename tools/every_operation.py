@@ -170,11 +170,6 @@ _LANDING_OPERATIONS: Final[frozenset[str]] = _VALUE_CELL_OPERATIONS | {
     "freeze_series",
     "shift_sim_time",
 }
-#: The landing operations whose rate dose is held to forge's rounding
-#: (`takes_dose`); for the others one unit counts as landing a rate.
-_ROUNDED_DOSE_OPERATIONS: Final[frozenset[str]] = frozenset(
-    {"freeze_series", "mistype_reference"}
-)
 #: The header note on an operation whose eligible targets all land nothing.
 _NO_LANDING: Final[str] = "no target where it can land; first eligible kept"
 
@@ -478,12 +473,10 @@ def choose_target(
     none is.
 
     A landing operation takes, in the first table (walk order) holding an
-    eligible candidate that can land its dose (at least its count of units;
-    under a rate at least 1, or for `freeze_series` and `mistype_reference`
-    enough for the rate to draw 1), the candidate landing the most units, ties by
-    walk order; when no eligible candidate can land, the first eligible one,
-    its coverage saying so. Any other operation takes the first eligible
-    candidate."""
+    eligible candidate that can land its dose (`takes_dose`), the candidate
+    landing the most units, ties by walk order; when no eligible candidate can
+    land, the first eligible one, its coverage saying so. Any other operation
+    takes the first eligible candidate."""
     sidecar = emit.sidecar
     first_refusal: str | None = None
     kept: tuple[dict[str, object], str] | None = None
@@ -503,14 +496,8 @@ def choose_target(
                 return entry, Coverage(operation, candidate.label, None)
             if kept is None:
                 kept = (entry, candidate.label)
-            amount = dose(candidate.table)
             units = landing_units(emit, operation, candidate)
-            lands = (
-                takes_dose(amount, units)
-                if operation in _ROUNDED_DOSE_OPERATIONS
-                else units >= amount.get("count", 1)
-            )
-            if lands:
+            if takes_dose(dose(candidate.table), units):
                 landing.append((units, entry, candidate.label))
         if landing:
             _, entry, label = max(landing, key=lambda scored: scored[0])
@@ -534,13 +521,14 @@ def propose_every_operation(
     sidecar order; history; membership tables by rows descending) and keeps one that
     forge's `validate_corrupt_config` accepts as a one-operation config: for
     `null_cells`, `mutate_cells` and `dangle_reference` the column in the first table
-    with one holding at least the dose's count of non-NULL values (the most, ties by
+    with one holding enough non-NULL values for the dose (the most, ties by
     sidecar order), for `mispoint_reference` likewise counting the cells with a
     donor and for `mistype_reference` those that resolve, for `distort_intervals`
-    the first membership table with a closed interval `gap` can shorten; for
-    `freeze_series` and `shift_sim_time` `history` when it holds a series of 2 or
-    more events, `freeze_series` and `drop_events` narrowed by `history_where`; else
-    (when no target can land, and for every other operation) the first eligible; the
+    the first membership table with enough closed intervals `gap` can shorten; for
+    `freeze_series` and `shift_sim_time` `history` when it holds enough series of 2
+    or more events, or events with an earlier tick, `freeze_series` and `drop_events`
+    narrowed by `history_where`; else (when no target can land, and for every other
+    operation) the first eligible; the
     mutation kind of `mutate_cells`, the `shift` kind and the `distort_intervals`
     mode come from the target's column type and table class. Doses are small and
     bounded: a count of at most 3 and at most 5 % of a table's census rows (at least

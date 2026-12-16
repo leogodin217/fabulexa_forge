@@ -165,6 +165,9 @@ class TablePopulation:
     physical_indices: pa.Int64Array
     """`content`'s rows' physical indices into `working_table.data`; never a
     Python list."""
+    history_value_type: str | None
+    """The type a condition over `history`'s `value` compares in, as
+    `build_predicate_clause` takes it."""
 
     def physical_row(self, row_pos: int) -> int:
         """The physical index into `working_table.data` of population row
@@ -199,24 +202,25 @@ def resolve_pooled_populations(
     Returns:
         One `TablePopulation` per `table_names` entry, in the same order.
     """
-    tracked = None if where is None else single_tracked_property(where, sidecar)
+    tracked = single_tracked_property(where or {}, sidecar)
     populations: list[TablePopulation] = []
     for name in table_names:
         working_table = state.tables[name]
         column_names = {col.name for col in working_table.spec.columns}
+        history_value_type = (
+            tracked.sql_type if name == "history" and tracked is not None else None
+        )
         if where is not None and not set(where).issubset(column_names):
             content = working_table.data.schema.empty_table()
             physical_indices = pa.array([], type=pa.int64())
         else:
             content, physical_indices = resolve_population_with_indices(
-                state,
-                working_table,
-                fork_path,
-                where,
-                tracked.sql_type if name == "history" and tracked is not None else None,
+                state, working_table, fork_path, where, history_value_type
             )
         populations.append(
-            TablePopulation(name, working_table, content, physical_indices)
+            TablePopulation(
+                name, working_table, content, physical_indices, history_value_type
+            )
         )
     return populations
 
@@ -451,19 +455,20 @@ def draw_pooled_rows(
 
 def placement_populations(
     populations: "Sequence[TablePopulation]",
-) -> list[tuple[WorkingTable, pa.Table]]:
-    """Adapt resolved-table populations to `derive_row_weights`' pair form.
+) -> list[tuple[WorkingTable, pa.Table, str | None]]:
+    """Adapt resolved-table populations to `derive_row_weights`' form.
 
     Args:
         populations: The operation's resolved-table populations, canonical
             table order.
 
     Returns:
-        Each population's `(working_table, content)` pair, parallel order —
-        `derive_row_weights`' `populations` parameter shape.
+        Each population's `(working_table, content, history_value_type)`,
+        parallel order — `derive_row_weights`' `populations` parameter shape.
     """
     return [
-        (population.working_table, population.content) for population in populations
+        (population.working_table, population.content, population.history_value_type)
+        for population in populations
     ]
 
 

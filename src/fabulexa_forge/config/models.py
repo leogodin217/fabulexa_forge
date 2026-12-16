@@ -3332,7 +3332,9 @@ class Correlated(StrictBaseModel):
     """Condition column, exact name (never a pattern); must exist in >= 1
     resolved table. Rows of a table lacking it keep weight 1."""
     value: str
-    """Condition value; typed per the column's DuckDB type at evaluation."""
+    """Condition value: one the column's type holds and, where the column
+    declares a domain, one it declares; checked at load and compared as a
+    `target.where` entry on the column is."""
     weight: float
     """Weight multiplier where the condition holds; > 0. Non-matching and
     NULL rows keep weight 1."""

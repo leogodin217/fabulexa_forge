@@ -536,6 +536,8 @@ def history_value_text(text_expr: str, sql_type: str) -> str:
         `text_expr` unchanged unless `holds_zoned_instant(sql_type)`; then a
         VARCHAR expression: the typed value's text in the session's zone where
         the type can read the text, else the text itself. NULL text gives NULL.
+        A container's text is read when its form is: an element the type cannot
+        hold is then printed NULL, its own text lost.
 
     Raises:
         SidecarStructureError: A zoned `sql_type` is not a type name.

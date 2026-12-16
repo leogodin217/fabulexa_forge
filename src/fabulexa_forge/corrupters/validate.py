@@ -5,9 +5,9 @@ against the (static) sidecar table set via `resolve_target_tables`, then
 simulates the run's catalog evolution statically — the source sidecar's
 `TableSpec`s with each `schema_drift`'s rename / retype / drop folded in, in
 operation order — and checks every rule (column-pattern matching, `where`-key
-existence, the `where` values, and drift-specific rules) against every resolved
-table's schema *as of its position*, so a bad config fails cleanly, before any table is
-materialized or written. See
+existence, the `where` and placement values, and drift-specific rules) against
+every resolved table's schema *as of its position*, so a bad config fails
+cleanly, before any table is materialized or written. See
 `docs/architecture/corrupters.md` § Validation Rules.
 """
 
@@ -47,7 +47,11 @@ from fabulexa_forge.corrupters.selection import (
     match_column_entries,
     resolve_target_tables,
 )
-from fabulexa_forge.corrupters.where_checks import check_where_values, written_columns
+from fabulexa_forge.corrupters.where_checks import (
+    check_placement_value,
+    check_where_values,
+    written_columns,
+)
 from fabulexa_forge.errors import CorruptValidationError
 
 if TYPE_CHECKING:
@@ -542,17 +546,25 @@ def _check_placement(
     placement: "EntityScoped | ClusteredTemporal | Correlated | None",
     resolved_specs: "Sequence[TableSpec]",
     op_index: int,
+    where: "Mapping[str, PredicateValue] | None",
+    sidecar: "Sidecar",
+    written: frozenset[tuple[str, str]],
 ) -> None:
-    """Check the business rule for the operation's `placement`, if present.
+    """Check the business rules for the operation's `placement`, if present.
 
     Args:
         placement: The operation's placement config, or None.
         resolved_specs: The operation's resolved tables' current TableSpecs.
         op_index: The operation's 0-based position, for error messages.
+        where: The operation's `target.where`.
+        sidecar: The source's sidecar.
+        written: As `check_where_values` takes it.
 
     Raises:
         CorruptValidationError: PlacementColumnExists or EntityScopedRecordId
-            fails.
+            fails, or a correlated `value` is refused.
+        SidecarStructureError: The correlated column's declared type is not a
+            type name.
     """
     if placement is None:
         return
@@ -566,6 +578,14 @@ def _check_placement(
         return
     _check_placement_column_exists(
         placement.column, resolved_specs, op_index, require_bigint=False
+    )
+    check_placement_value(
+        placement,
+        resolved_specs,
+        where,
+        sidecar,
+        written,
+        f"operations[{op_index}].placement.value",
     )
 
 
@@ -706,7 +726,8 @@ def validate_corrupt_config(config: "CorruptConfig", sidecar: "Sidecar") -> None
     (`written_columns`) against their type alone. When
     `placement` is present, `PlacementColumnExists`
     (correlated / clustered_temporal) or `EntityScopedRecordId` checks it
-    against the same resolved-table set. A bad config fails cleanly, before
+    against the same resolved-table set, and a correlated `value` is checked as
+    a `where` value is (`check_placement_value`). A bad config fails cleanly, before
     any table is read or written. The one data-dependent check —
     schema_drift retype validity — cannot be checked here (the cast needs the
     actual data); Corrupter.apply raises for that.
@@ -718,8 +739,8 @@ def validate_corrupt_config(config: "CorruptConfig", sidecar: "Sidecar") -> None
     Raises:
         CorruptValidationError: The first failing business rule, naming the
             operation index, the table/column, and the rule violated.
-        SidecarStructureError: A `where` column's declared type is not a type
-            name.
+        SidecarStructureError: The declared type of a `where` or correlated
+            placement column is not a type name.
     """
     schema: dict[str, TableSpec] = {table.name: table for table in sidecar.tables()}
     written: frozenset[tuple[str, str]] = frozenset()
@@ -765,5 +786,7 @@ def validate_corrupt_config(config: "CorruptConfig", sidecar: "Sidecar") -> None
             _check_membership_only_target(resolved_specs, op_index)
         else:
             _check_column_entries_match(operation, resolved_specs, op_index)
-        _check_placement(operation.placement, resolved_specs, op_index)
+        _check_placement(
+            operation.placement, resolved_specs, op_index, where, sidecar, written
+        )
         written = written_columns(operation, resolved_specs, sidecar, written)

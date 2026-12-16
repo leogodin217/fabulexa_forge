@@ -137,6 +137,12 @@ def test_text_of_an_unzoned_type_is_the_expression_itself(sql_type: str) -> None
             "['2024-07-05 08:00:00-04', NULL]",
             id="list",
         ),
+        pytest.param(
+            "TIMESTAMPTZ[]",
+            "[soon, 2024-07-05 12:00:00+00]",
+            "[NULL, '2024-07-05 08:00:00-04']",
+            id="list-with-an-unreadable-element",
+        ),
         pytest.param("TIMESTAMPTZ", "soon", "soon", id="unreadable"),
         pytest.param("TIMESTAMPTZ", None, None, id="null"),
     ],
@@ -144,8 +150,8 @@ def test_text_of_an_unzoned_type_is_the_expression_itself(sql_type: str) -> None
 def test_text_of_a_zoned_type_is_in_the_session_zone(
     sql_type: str, text: str | None, shown: str | None
 ) -> None:
-    """The typed value's text in the session's zone, an unreadable text itself,
-    NULL for NULL."""
+    """The typed value's text in the session's zone, an unreadable text itself
+    (an unreadable element of a readable list is NULL), NULL for NULL."""
     shown_sql = history_value_text('"t"', sql_type)
     with duckdb.connect() as conn:
         conn.execute("SET TimeZone = 'America/New_York'")

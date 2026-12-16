@@ -186,17 +186,38 @@ def build_predicate_clause(
     predicates = [
         f'"fork_path" = {render_typed_literal(fork_path, column_types["fork_path"])}'
     ]
-    for column, value in (where or {}).items():
-        if column == "value" and history_value_type is not None:
-            typed = read_history_value('"value"', history_value_type).expr
-            predicates.append(
-                render_expression_predicate(typed, value, history_value_type)
-            )
-        else:
-            predicates.append(
-                render_predicate_condition(column, value, column_types[column], None)
-            )
+    predicates.extend(
+        _column_condition(column, value, column_types[column], history_value_type)
+        for column, value in (where or {}).items()
+    )
     return "WHERE " + " AND ".join(predicates)
+
+
+def _column_condition(
+    column: str,
+    value: "PredicateValue",
+    sql_type: str,
+    history_value_type: str | None,
+) -> str:
+    """The condition a `where` entry, or a correlated placement, is over one
+    column.
+
+    Args:
+        column: The column's current name.
+        value: The config value.
+        sql_type: The column's current type.
+        history_value_type: As `build_predicate_clause` takes it.
+
+    Returns:
+        One SQL condition.
+
+    Raises:
+        SidecarStructureError: The compared type is not a type name.
+    """
+    if column == "value" and history_value_type is not None:
+        typed = read_history_value('"value"', history_value_type).expr
+        return render_expression_predicate(typed, value, history_value_type)
+    return render_predicate_condition(column, value, sql_type, None)
 
 
 def _amount_k(amount: "Amount", n: int) -> int:
@@ -322,14 +343,14 @@ def _has_column(working_table: "WorkingTable", column: str) -> bool:
 def _entity_scoped_weights(
     state: "CorruptState",
     placement: "EntityScoped",
-    populations: "Sequence[tuple[WorkingTable, pyarrow.Table]]",
+    populations: "Sequence[tuple[WorkingTable, pyarrow.Table, str | None]]",
     rng: "random.Random",
 ) -> list[list[float]]:
     """entity_scoped: weight 1 for rows whose record_id is in a seeded subset
     of the pooled population's distinct record_ids, 0 otherwise."""
     per_table_record_ids: list[list[str]] = [
         cast("list[str]", _project_indexed(state, content, '"record_id"'))
-        for _working, content in populations
+        for _working, content, _value_type in populations
     ]
     universe = sorted({rid for ids in per_table_record_ids for rid in ids})
     k = _amount_k(placement.entities, len(universe))
@@ -342,14 +363,14 @@ def _entity_scoped_weights(
 def _clustered_temporal_weights(
     state: "CorruptState",
     placement: "ClusteredTemporal",
-    populations: "Sequence[tuple[WorkingTable, pyarrow.Table]]",
+    populations: "Sequence[tuple[WorkingTable, pyarrow.Table, str | None]]",
     rng: "random.Random",
 ) -> list[list[float]]:
     """clustered_temporal: weight 1 for rows whose column value falls within
     `width` of a seeded cluster center, 0 otherwise (including NULL values and
     tables lacking the column)."""
     per_table_values: list[list[int | None]] = []
-    for working_table, content in populations:
+    for working_table, content, _value_type in populations:
         values: list[int | None]
         if _has_column(working_table, placement.column):
             values = cast(
@@ -378,13 +399,13 @@ def _clustered_temporal_weights(
 def _correlated_weights(
     state: "CorruptState",
     placement: "Correlated",
-    populations: "Sequence[tuple[WorkingTable, pyarrow.Table]]",
+    populations: "Sequence[tuple[WorkingTable, pyarrow.Table, str | None]]",
 ) -> list[list[float]]:
-    """correlated: `weight` where column equals value (typed equality), 1
-    otherwise (non-match, NULL, or a table lacking the column). Consumes no
-    RNG."""
+    """correlated: `weight` where column equals value (the condition a `where`
+    entry over the column renders), 1 otherwise (non-match, NULL, or a table
+    lacking the column). Consumes no RNG."""
     result: list[list[float]] = []
-    for working_table, content in populations:
+    for working_table, content, history_value_type in populations:
         column_spec = next(
             (col for col in working_table.spec.columns if col.name == placement.column),
             None,
@@ -392,8 +413,10 @@ def _correlated_weights(
         if column_spec is None:
             result.append([1.0] * content.num_rows)
             continue
-        literal = render_typed_literal(placement.value, column_spec.type)
-        flags = _project_indexed(state, content, f'("{placement.column}" = {literal})')
+        condition = _column_condition(
+            placement.column, placement.value, column_spec.type, history_value_type
+        )
+        flags = _project_indexed(state, content, f"({condition})")
         result.append([placement.weight if flag else 1.0 for flag in flags])
     return result
 
@@ -401,7 +424,7 @@ def _correlated_weights(
 def derive_row_weights(
     state: "CorruptState",
     placement: "EntityScoped | ClusteredTemporal | Correlated",
-    populations: "Sequence[tuple[WorkingTable, pyarrow.Table]]",
+    populations: "Sequence[tuple[WorkingTable, pyarrow.Table, str | None]]",
     rng: "random.Random",
 ) -> list[list[float]]:
     """Derive per-row draw weights for the pooled population.
@@ -409,8 +432,8 @@ def derive_row_weights(
     Consumes the operation RNG stream first (before any unit draw): the
     entity_scoped subset or the clustered_temporal centers are drawn here via
     rng.sample over the sorted value universe; correlated draws nothing. Value
-    comparisons use render_typed_literal's typed-equality oracle against each
-    table's current column type, evaluated on the run's working connection
+    comparisons are the conditions `build_predicate_clause` renders, typed per
+    each table's current column type, evaluated on the run's working connection
     with an explicit 0-based row index on the canonically-ordered
     population — flags come back ordered by that index, never by DuckDB
     result order. A table lacking the placement column takes the kind's
@@ -421,8 +444,9 @@ def derive_row_weights(
             comparisons.
         placement: The operation's placement config.
         populations: Per resolved table, in canonical table order: the
-            working table (for its current schema) and its filtered,
-            canonically-ordered population.
+            working table (for its current schema), its filtered,
+            canonically-ordered population, and the type its `history` value
+            is read in, as `build_predicate_clause` takes it.
         rng: The operation's RNG sub-stream.
 
     Returns:

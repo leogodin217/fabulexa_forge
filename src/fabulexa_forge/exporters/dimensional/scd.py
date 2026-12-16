@@ -349,8 +349,9 @@ def build_scd2_column_expr_flag(
     - `from` projects the tracked cast or the records-relation column.
 
     No election reads or renumbers version rows: version bounds come from
-    version_alias regardless of any value election on the table
-    (version structure is election-invariant).
+    version_alias regardless of any value election on the table. Only
+    `json_keys.keep` shapes the versions themselves, in that derivation: a
+    write that changes none but left-out keys opens no version.
 
     Args:
         col_decl: The output column declaration (a type2-admitted mode).

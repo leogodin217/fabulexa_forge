@@ -144,7 +144,10 @@ class FreezeSeriesCorrupter:
         if operation.placement is not None:
             terminal_rows = _series_terminal_rows(state, history_table, fork_path, pool)
             weights_by_table = derive_row_weights(
-                state, operation.placement, [(history_table, terminal_rows)], rng
+                state,
+                operation.placement,
+                [(history_table, terminal_rows, history_population.history_value_type)],
+                rng,
             )
             drawn = draw_weighted_sample(weights_by_table[0], operation.amount, rng)
         else:

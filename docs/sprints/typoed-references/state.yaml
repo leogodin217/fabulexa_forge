@@ -71,6 +71,6 @@ phases:
         summary: "the real-emit kit: a scratch copy on top of S7's kits.patch, its checks, self-test inputs and mutants, delivered as ~/.claude/handoffs/s4c/kit.patch (nothing in the repo)"
         files: []
   5:
-    status: pending
+    status: complete
     name: "the placement value, and cleanup"
     demo: "docs/sprints/typoed-references/demos/phase_5_placement.py"

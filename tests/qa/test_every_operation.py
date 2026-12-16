@@ -576,3 +576,45 @@ def test_mistype_takes_a_rate_dosed_table_only_where_it_draws_a_cell(
     member = "membership__team__capacity__holders.member__subject__id"
     assert (coverage.target == member) is lands
     assert (coverage.reason is None) is lands
+
+
+@pytest.mark.parametrize(
+    ("operation", "enough", "short"),
+    [
+        pytest.param("null_cells", 0.4, 0.3, id="null_cells"),
+        pytest.param("mutate_cells", 0.05, 0.04, id="mutate_cells"),
+        pytest.param("dangle_reference", 0.4, 0.3, id="dangle_reference"),
+        pytest.param("mispoint_reference", 0.4, 0.3, id="mispoint_reference"),
+        pytest.param("shift_sim_time", 0.25, 0.15, id="shift_sim_time"),
+        pytest.param("distort_intervals", 0.5, 0.4, id="distort_intervals"),
+    ],
+)
+def test_rate_dose_lands_only_where_it_draws_a_unit(
+    bed: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    operation: str,
+    enough: float,
+    short: float,
+) -> None:
+    """Every table dosed by rate. The most units a target holds: 3 non-NULL or
+    mis-pointable cells of a column, `history`'s 21 values, 5 events with an
+    earlier tick, 2 closed intervals. At the higher rate that target draws one,
+    and `corrupt` declares a defect; at the lower one no target draws any,
+    though each holds a unit, and the coverage says so."""
+    dosed: dict[str, float] = {}
+    monkeypatch.setattr(every_operation, "dose", lambda table: dict(dosed))
+    with open_emit(bed) as emit:
+        dosed["rate"] = short
+        _, cannot = every_operation.choose_target(emit, operation)
+        dosed["rate"] = enough
+        entry, can = every_operation.choose_target(emit, operation)
+
+    assert cannot.reason == "no target where it can land; first eligible kept"
+    assert can.reason is None
+    config = tmp_path / "one.yaml"
+    config.write_text(json.dumps(every_operation.config_mapping([entry])), "utf-8")
+    out = tmp_path / "corrupted"
+    assert cmd_corrupt(bed, config, out) == 0
+    manifest = json.loads((out / "defects.json").read_text(encoding="utf-8"))
+    assert manifest["defects"]

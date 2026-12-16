@@ -126,6 +126,7 @@ def _filter_predecessor_population(
         working_table=population.working_table,
         content=population.content.take(positions),
         physical_indices=population.physical_indices.take(positions),
+        history_value_type=population.history_value_type,
     )
 
 
