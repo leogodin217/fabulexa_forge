@@ -24,8 +24,12 @@ and manifest the export wrote beside its dataset (one cell covers both). A
 curated dimensional, source or base row runs `tools/qa/readme_sql.py` (its
 `readme` cell) on the README the export wrote and on the world's README.md and
 README-*.md overlays: every SQL block naming the row's config, or naming none,
-runs on the row's dataset, and every prose `table.column` token on one of its
-tables names a real column. The
+runs on the row's dataset, every prose `table.column` token on one of its
+tables names a real column, and every printed `Result:` table states its query's
+result. In a world with a page holding the line `Result on the corrupted
+extract:`, the curated `corrupt` row has a `readme` cell too: its corrupted emit
+is exported through each curated dimensional, source and base config, and the
+results printed for the corrupted extract are compared on those exports. The
 scd2 and refs gates check only what is declared: a dimensional config's `scd: type2`
 tables; its `fk:` columns, and every reference the export's companion manifest
 states, in any mode. A gate with nothing declared reads `PASS(none-declared)`
@@ -154,6 +158,9 @@ DECLARED_ONLY_GATES: Final[frozenset[str]] = frozenset({"scd2", "refs"})
 NOTHING_DECLARED: Final[str] = "PASS(none-declared)"
 #: The rows whose curated config has a README check.
 README_ROWS: Final[frozenset[str]] = frozenset({"dimensional", "source", "base"})
+#: The line of a world's page that gives its `corrupt` row a README check:
+#: `readme_sql.py`'s caption of a result printed for the corrupted extract.
+CORRUPTED_RESULT_CAPTION: Final[str] = "Result on the corrupted extract:"
 #: The config kinds the runner writes (copied into the report).
 WRITTEN_KINDS: Final[frozenset[str]] = frozenset({"init", "bare", "generated"})
 
@@ -328,6 +335,12 @@ def _mode_row(
     return MatrixRow(world, row, "init", config, ())
 
 
+def anchor_args(row: str, anchored: bool) -> tuple[str, ...]:
+    """The anchor arguments a row of this name runs with, given whether its emit
+    has a runtime anchor: ANCHOR_ARGS for an anchorless emit's anchored rows."""
+    return () if anchored or row not in ANCHORED_ROWS else ANCHOR_ARGS
+
+
 def plan_rows(examples_root: Path, world: str, work: Path) -> list[MatrixRow]:
     """The world's rows: `validate`; for dimensional, source, base and
     stream the curated config if present, else the unedited `init` proposal
@@ -363,12 +376,8 @@ def plan_rows(examples_root: Path, world: str, work: Path) -> list[MatrixRow]:
         MatrixRow(world, "corrupt-every-op", "generated", every_op, ()),
         MatrixRow(world, "corrupted-source", source.config_kind, source.config, ()),
     ]
-    if has_runtime_anchor(bundle):
-        return rows
-    return [
-        replace(r, extra_args=ANCHOR_ARGS) if r.row in ANCHORED_ROWS else r
-        for r in rows
-    ]
+    anchored = has_runtime_anchor(bundle)
+    return [replace(r, extra_args=anchor_args(r.row, anchored)) for r in rows]
 
 
 def read_thp() -> str:
@@ -671,6 +680,40 @@ def _checks_readmes(row: MatrixRow) -> bool:
     return row.row in README_ROWS and row.config_kind == "curated"
 
 
+def _checks_corrupted_readmes(row: MatrixRow, work: Path) -> bool:
+    """Whether the row's corrupted emit is exported for a README check: the
+    curated `corrupt` row of a world with a page that prints a result for the
+    corrupted extract."""
+    return row.row == "corrupt" and any(
+        CORRUPTED_RESULT_CAPTION in page.read_text(encoding="utf-8").splitlines()
+        for page in world_readmes(work, row.world)
+    )
+
+
+def _run_readme_sql(
+    row: MatrixRow,
+    datasets: Sequence[str],
+    readmes: Sequence[Path],
+    work: Path,
+    wrap: Sequence[str],
+    timeout_s: float,
+) -> str:
+    """readme_sql.py over `readmes` on `datasets` (its `--export` or
+    `--corrupted` arguments), logged as the row's README check: its cell."""
+    exit_code, _, _, _ = measure(
+        [
+            sys.executable,
+            str(QA_TOOLS / "readme_sql.py"),
+            *datasets,
+            *(arg for readme in readmes for arg in ("--readme", str(readme))),
+        ],
+        wrap,
+        logs_dir(work, row.world) / f"{row.row}-readme.log",
+        timeout_s,
+    )
+    return exit_cell(exit_code)
+
+
 def _readme_check(
     row: MatrixRow, work: Path, wrap: Sequence[str], timeout_s: float
 ) -> str:
@@ -680,24 +723,49 @@ def _readme_check(
     are skipped (another row runs them)."""
     assert row.config is not None
     generated, _ = companion_paths(row, work)
-    readmes = [
-        arg
-        for readme in (generated, *world_readmes(work, row.world))
-        for arg in ("--readme", str(readme))
-    ]
-    exit_code, _, _, _ = measure(
-        [
-            sys.executable,
-            str(QA_TOOLS / "readme_sql.py"),
-            "--export",
-            f"{row.config.name}={row_output(work, row)}",
-            *readmes,
-        ],
+    return _run_readme_sql(
+        row,
+        ["--export", f"{row.config.name}={row_output(work, row)}"],
+        [generated, *world_readmes(work, row.world)],
+        work,
         wrap,
-        logs_dir(work, row.world) / f"{row.row}-readme.log",
         timeout_s,
     )
-    return exit_cell(exit_code)
+
+
+def _corrupted_readme_check(
+    row: MatrixRow, work: Path, wrap: Sequence[str], timeout_s: float
+) -> str:
+    """
+    The README cell of a curated `corrupt` row.
+
+    Exports the row's corrupted emit through each curated dimensional, source and
+    base config of the world, then runs readme_sql.py on the world's README files
+    with one `--corrupted CONFIG=DATASET` per export, each step through `measure`.
+
+    Returns:
+        The check's cell; FAIL or `timeout` when an export does not finish.
+    """
+    link = world_link(work, row.world)
+    anchored = has_runtime_anchor(link / "bundle")
+    datasets: list[str] = []
+    for name in (mode for mode in MODE_ROWS if mode in README_ROWS):
+        config = link / f"{name}.yaml"
+        if not config.is_file():
+            continue
+        dataset = world_dir(work, row.world) / f"corrupt-{name}.duckdb"
+        command = export_command(row_output(work, row), config, dataset)
+        exit_code, _, _, _ = measure(
+            [*command, *anchor_args(name, anchored)],
+            wrap,
+            logs_dir(work, row.world) / f"corrupt-{name}.log",
+            timeout_s,
+        )
+        if exit_code != 0:
+            return TIMED_OUT if exit_code is None else "FAIL"
+        datasets += ["--corrupted", f"{config.name}={dataset}"]
+    readmes = world_readmes(work, row.world)
+    return _run_readme_sql(row, datasets, readmes, work, wrap, timeout_s)
 
 
 def _is_unlabeled(row: MatrixRow, work: Path) -> bool:
@@ -729,6 +797,8 @@ def _row_checks(
         gates["profile"], profile = _profile(row, work, report, wrap, timeout_s)
     if _checks_readmes(row):
         gates["readme"] = _readme_check(row, work, wrap, timeout_s)
+    if _checks_corrupted_readmes(row, work):
+        gates["readme"] = _corrupted_readme_check(row, work, wrap, timeout_s)
     if row.row in ("corrupt", "corrupt-every-op"):
         notes.append(f"defects declared: {declared_defects(row_output(work, row))}")
     if row.row == "corrupt-every-op":
@@ -746,10 +816,17 @@ def _skipped_checks(row: MatrixRow, work: Path) -> _Checks:
         gates = dict.fromkeys(GATE_NAMES, _SKIPPED)
     if row.row in EXPORT_ROWS or row.row == "stream":
         gates["profile"] = _SKIPPED
-    if _checks_readmes(row):
+    if _checks_readmes(row) or _checks_corrupted_readmes(row, work):
         gates["readme"] = _SKIPPED
     label = _SKIPPED if _is_unlabeled(row, work) else None
     return _Checks(gates, None, None, label, None, ())
+
+
+def export_command(bundle: Path, config: Path, out: Path) -> list[str]:
+    """The forge CLI argv exporting `bundle` through `config` to the DuckDB file
+    `out`."""
+    command = [str(FORGE_CLI), "export", str(bundle), str(config), str(out)]
+    return [*command, "--fmt", "duckdb"]
 
 
 def run_command(row: MatrixRow, work: Path) -> tuple[list[str], Path]:
@@ -766,8 +843,7 @@ def run_command(row: MatrixRow, work: Path) -> tuple[list[str], Path]:
         command = [cli, "stream", str(bundle), str(row.config), "--fmt", "jsonl"]
         command += ["--sink", "file", "--fast", "--out", str(out)]
     elif row.row in EXPORT_ROWS:
-        command = [cli, "export", str(bundle), str(row.config), str(out)]
-        command += ["--fmt", "duckdb"]
+        command = export_command(bundle, row.config, out)
     else:
         command = [cli, "corrupt", str(bundle), "--config", str(row.config)]
         command += ["--out", str(out)]
@@ -790,7 +866,9 @@ def run_row(
       corrupted bundle;
     - a stream row: `stream --fmt jsonl --sink file --fast`, then `profile.py`;
     - a corrupt row: `corrupt`, recording the declared defect count; on
-      `corrupt-every-op` also the injected coverage (`every_op_coverage`);
+      `corrupt-every-op` also the injected coverage (`every_op_coverage`), on a
+      curated `corrupt` row whose world prints a result for the corrupted extract
+      also the README check on the corrupted emit's exports;
     - `validate`: the exit only.
     A row named in the world's `labels.yaml` `unlabeled:` list also runs
     `label_free.py` on its output (with `prose_tokens:` declared, an export
@@ -938,7 +1016,12 @@ def render_matrix(rows: Sequence[Mapping[str, str]], step_timeout_s: float) -> s
         " curated dimensional, source or base row, is `readme_sql.py` on the"
         " README the export wrote and the world's README.md and README-*.md: the"
         " SQL blocks naming the row's config, or naming none, run on its dataset,"
-        " and the prose names on its tables. The"
+        " each printed `Result:` table is compared with its query's result, and"
+        " the prose names are checked on its tables. A curated `corrupt` row has a"
+        " readme cell only in a world with a page holding the line"
+        f" `{CORRUPTED_RESULT_CAPTION}`: its corrupted emit is exported through each"
+        " curated dimensional, source and base config, and the results printed for"
+        " the corrupted extract are compared on those exports. The"
         " label cell, on a row"
         " its world's `labels.yaml` declares unlabeled, is `label_free.py` on"
         " the row's data cells (dataset or stream events) and, on an export row"

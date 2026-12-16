@@ -35,16 +35,16 @@
 #   - Double-fired actions: 247 of the 123,565 customer actions (0.2%) are
 #     written twice, a double-submitted click. The base layer then holds two
 #     records under one id, and the warehouse's fact_customer_action shows
-#     each doubled action as four rows under its action_id (124,306 rows,
-#     123,565 distinct action_id); the eight doubled comparisons show as two
-#     rows per side in fact_product_comparison. The source extract's
-#     customer_actions shows each twice (123,812 rows). Count rows per id to
-#     find them; a funnel that counts rows over-counts.
+#     each doubled action as two rows under its action_id (123,812 rows,
+#     123,565 distinct action_id); the eight doubled comparisons still show
+#     as one row per side in fact_product_comparison. The source extract's
+#     customer_actions shows each twice too (123,812 rows). Count rows per id
+#     to find them; a funnel that counts rows over-counts.
 #   - A monitoring outage: every event the storefront host's health monitor
 #     wrote inside one two-day window is lost from history: 45 events, 15
 #     each of status, error_rate and the health lifecycle's state, at the
 #     onset of the May 2024 incident. The warehouse reads that history:
-#     dim_storefront, the Type-2 incident timeline, has 104 versions instead
+#     dim_storefront, the Type-2 incident timeline, has 103 versions instead
 #     of 119, and the May 2024 incident starts on 2024-05-21 at 18:27 instead
 #     of 2024-05-20 at 07:45. A checkout in the lost day and a half joins a
 #     healthy version: the warehouse counts 89 checkouts while degraded,

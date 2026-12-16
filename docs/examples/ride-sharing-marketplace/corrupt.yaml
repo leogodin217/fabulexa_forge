@@ -39,11 +39,9 @@
 #   - Double-recorded matches: 13 of the 6,520 matches (0.2%) are
 #     written twice, verbatim: the dispatch retry. The base layer then holds
 #     two records under one match id. The warehouse's fact_match shows each
-#     doubled match as 32 rows (every reference the row resolves joins on
-#     the doubled id, and each join doubles it again): 6,923 rows, 6,520
-#     distinct match_id. The source extract's matches shows each twice.
-#     Count rows per id to find them; a match rate that counts rows
-#     over-counts.
+#     doubled match as two rows: 6,533 rows, 6,520 distinct match_id. The
+#     source extract's matches shows each twice too. Count rows per id to
+#     find them; a match rate that counts rows over-counts.
 #   - A dispatch telemetry outage: every rider journey step written in
 #     two windows of about two hours is lost from history: 355 steps, 235 on
 #     2026-01-30 between 18:41 and 20:38 (the evening peak) and 120 on

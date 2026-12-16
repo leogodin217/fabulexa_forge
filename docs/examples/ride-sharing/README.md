@@ -62,8 +62,13 @@ driver busy, from `fact_match_wait.queued_at` to `fact_match_wait.matched_at`:
 select count(*) as waits,
        round(avg(epoch(matched_at - queued_at)) / 60, 1) as mean_wait_minutes
 from fact_match_wait;
--- 914 waits, 21.9 minutes
 ```
+
+Result:
+
+| waits | mean_wait_minutes |
+|---:|---:|
+| 914 | 21.9 |
 
 The journey gives the same answer: the rows of `fact_trip_state` where
 `fact_trip_state.state` is `matching` are the same 914 waits at the same
@@ -75,8 +80,13 @@ select count(*) as waits,
        round(avg(epoch(exited_at - entered_at)) / 60, 1) as mean_wait_minutes
 from fact_trip_state
 where state = 'matching';
--- 914 waits, 21.9 minutes
 ```
+
+Result:
+
+| waits | mean_wait_minutes |
+|---:|---:|
+| 914 | 21.9 |
 
 When do they wait? Demand peaks at the morning and evening rush, the waits
 pile up there, and they grow longest late in each rush, as the queue backs
@@ -90,10 +100,24 @@ select hour(queued_at) as hour_of_day,
 from fact_match_wait
 group by 1
 order by 1;
--- 07:00 93 waits (8.1 min), 08:00 135 (17.7), 09:00 197 (32.1),
--- 10:00 29 (32.0), 11:00 7 (33.6), 12:00 1 (13.5), 16:00 102 (9.4),
--- 17:00 165 (19.0), 18:00 161 (29.6), 19:00 24 (21.9); none in any other hour
 ```
+
+Result:
+
+| hour_of_day | waits | mean_wait_minutes |
+|---:|---:|---:|
+| 7 | 93 | 8.1 |
+| 8 | 135 | 17.7 |
+| 9 | 197 | 32.1 |
+| 10 | 29 | 32.0 |
+| 11 | 7 | 33.6 |
+| 12 | 1 | 13.5 |
+| 16 | 102 | 9.4 |
+| 17 | 165 | 19.0 |
+| 18 | 161 | 29.6 |
+| 19 | 24 | 21.9 |
+
+No trip waited in any other hour.
 
 Read them against supply: `fact_driver_busy.busy` is `'1'` over each interval
 a driver carried a trip, and `fact_driver_assignment` is each trip a driver
@@ -108,8 +132,13 @@ from (select join_index,
              row_number() over (order by matched_at) - 1 as matched_order
       from fact_match_wait)
 where join_index <> matched_order;
--- 0
 ```
+
+Result:
+
+| out_of_order |
+|---:|
+| 0 |
 
 In the app database the same wait is one subtraction on the queue's table:
 
@@ -118,8 +147,13 @@ In the app database the same wait is one subtraction on the queue's table:
 select count(*) as waits,
        round(avg(epoch(left_at - joined_at)) / 60, 1) as mean_wait_minutes
 from dispatch_queue_waits;
--- 914 waits, 21.9 minutes
 ```
+
+Result:
+
+| waits | mean_wait_minutes |
+|---:|---:|
+| 914 | 21.9 |
 
 `dispatch_queue_waits.trip_id` joins `trips.id`, and
 `drivers.dispatch_queue_id` joins `dispatch_queues.id`: the one queue, `fifo`,
@@ -155,9 +189,15 @@ join dim_rider r using (rider_id)
 left join fact_match_wait w using (trip_id)
 group by 1
 order by 1;
--- bronze 461 trips, 288 waits (22.4 min); gold 498, 322 (22.8);
--- silver 495, 304 (20.5)
 ```
+
+Result:
+
+| loyalty | trips | waits | mean_wait_minutes |
+|---|---:|---:|---:|
+| bronze | 461 | 288 | 22.4 |
+| gold | 498 | 322 | 22.8 |
+| silver | 495 | 304 | 20.5 |
 
 The queue serves every tier alike: loyalty is carried on the rider, and no
 rule of this world reads it. In the app database the same link is
@@ -175,8 +215,13 @@ select count(*) filter (where json_extract_string(changes, '$.status[1]') = 'mat
        count(*) filter (where json_extract_string(changes, '$.state[1]') = 'matching') as state_matching
 from versions
 where item_type = 'trip';
--- 0 status changes to matching; 914 state changes to matching
 ```
+
+Result:
+
+| status_matching | state_matching |
+|---:|---:|
+| 0 | 914 |
 
 `trips.state` is the trip lifecycle's state, and its changes in `versions`
 enter `matching` at exactly each wait's `dispatch_queue_waits.joined_at`. The
