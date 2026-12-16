@@ -1019,9 +1019,10 @@ def test_readme_cell_on_the_curated_rows_only(clean_run: MatrixRun) -> None:
     assert [r["row"] for r in clean_run.rows if "readme=" in r["gates"]] == [
         "dimensional"
     ]
-    assert "1 block(s) run, 1 with an expectation, 2 token(s) checked, 1 skipped" in (
-        _readme_log(clean_run)
-    )
+    assert (
+        "1 block(s) run, 1 expecting no rows, 0 printed result(s) compared,"
+        " 0 block(s) with neither, 2 token(s) checked, 1 skipped"
+    ) in _readme_log(clean_run)
     assert "README the export wrote" in preamble(clean_run)
 
 
@@ -1035,9 +1036,10 @@ def test_readme_cell_in_a_world_without_a_readme(tmp_path: Path) -> None:
     run = run_runner(tmp_path, f"{WORLD}/dimensional")
 
     assert _gates(run, "dimensional")["readme"] == "PASS"
-    assert "0 block(s) run, 0 with an expectation, 1 token(s) checked, 0 skipped" in (
-        _readme_log(run)
-    )
+    assert (
+        "0 block(s) run, 0 expecting no rows, 0 printed result(s) compared,"
+        " 0 block(s) with neither, 1 token(s) checked, 0 skipped"
+    ) in _readme_log(run)
 
 
 def test_a_description_naming_an_unknown_column_makes_its_row_not_clean(
@@ -1067,3 +1069,199 @@ def test_a_broken_readme_block_makes_its_row_not_clean(tmp_path: Path) -> None:
     (row,) = [r for r in run.rows if r["row"] == "dimensional"]
     assert row["clean"] == "no"
     assert "gate readme FAIL" in row["causes"]
+
+
+# --- README check of the corrupted extract ------------------------------------
+
+#: A curated corrupt config that blanks the bed world's one doctor name.
+_NAMELESS_CORRUPT = """\
+seed: 1
+operations:
+  - kind: null_cells
+    name: nameless_doctor
+    target:
+      table: records__doctor
+      columns: [prop__name]
+    amount:
+      count: 1
+"""
+
+#: A page whose one query answers differently on the clean and the corrupted
+#: extract, and prints both answers.
+_CORRUPTED_RESULT_README = """\
+# The bed world
+
+```sql
+-- on the dimensional.yaml export
+SELECT count(*) AS doctors, count(name) AS named FROM dim_doctor;
+```
+
+Result:
+
+| doctors | named |
+|---:|---:|
+| 1 | 1 |
+
+Result on the corrupted extract:
+
+| doctors | named |
+|---:|---:|
+| 1 | 0 |
+"""
+
+#: The committed files of a world that prints a corrupted result.
+_CORRUPTED_WORLD = {
+    "dimensional.yaml": CURATED_DIMENSIONAL,
+    "corrupt.yaml": _NAMELESS_CORRUPT,
+    "README.md": _CORRUPTED_RESULT_README,
+}
+
+
+def _corrupt_row(tmp_path: Path, files: Mapping[str, str]) -> MatrixRun:
+    """The bed world with committed `files`, its `corrupt` row run alone."""
+    write_world(tmp_path / "examples" / WORLD, files)
+    return run_runner(tmp_path, f"{WORLD}/corrupt")
+
+
+def test_the_corrupted_result_caption_is_the_readme_check_s() -> None:
+    """The line that gives a world's `corrupt` row its check is the caption
+    `readme_sql.py` reads."""
+    readme_sql = load_tool("tools/qa/readme_sql.py", "qa_readme_sql")
+
+    assert merge_gate.CORRUPTED_RESULT_CAPTION == readme_sql.CORRUPTED_RESULT_CAPTION
+
+
+def test_a_corrupt_row_compares_the_corrupted_results(tmp_path: Path) -> None:
+    """The corrupted emit is exported through the curated config and the result
+    printed for it is compared there: readme=PASS, one result compared, the
+    clean run skipped. The preamble says when the row has the cell."""
+    run = _corrupt_row(tmp_path, _CORRUPTED_WORLD)
+
+    assert _gates(run, "corrupt") == {"readme": "PASS"}
+    assert not_clean(run) == []
+    log = tmp_path / "work" / WORLD / "logs" / "corrupt-readme.log"
+    assert (
+        "0 finding(s): 1 block(s) run, 0 expecting no rows,"
+        " 1 printed result(s) compared, 0 block(s) with neither,"
+        " 0 token(s) checked, 1 skipped (dataset not given)"
+    ) in log.read_text(encoding="utf-8")
+    assert (
+        "A curated `corrupt` row has a readme cell only in a world with a page"
+        " holding the line `Result on the corrupted extract:`"
+    ) in preamble(run)
+
+
+def test_a_wrong_corrupted_result_makes_the_corrupt_row_not_clean(
+    tmp_path: Path,
+) -> None:
+    """One wrong digit in the corrupted result: readme=FAIL, the row's one
+    cause."""
+    wrong = _CORRUPTED_RESULT_README.replace("| 1 | 0 |", "| 1 | 1 |")
+
+    run = _corrupt_row(tmp_path, {**_CORRUPTED_WORLD, "README.md": wrong})
+
+    assert _gates(run, "corrupt") == {"readme": "FAIL"}
+    assert [(r["row"], r["causes"]) for r in run.rows] == [
+        ("corrupt", "gate readme FAIL")
+    ]
+    log = tmp_path / "work" / WORLD / "logs" / "corrupt-readme.log"
+    assert "row 1, named: prints 1, the query returns 0" in log.read_text("utf-8")
+
+
+def test_a_corrupt_row_without_a_corrupted_result_has_no_readme_cell(
+    tmp_path: Path,
+) -> None:
+    """A world whose page prints no corrupted result exports nothing for its
+    `corrupt` row, which keeps `-`."""
+    run = _corrupt_row(tmp_path, {**_CORRUPTED_WORLD, "README.md": BED_README})
+
+    assert [(r["row"], r["gates"], r["clean"]) for r in run.rows] == [
+        ("corrupt", "-", "yes")
+    ]
+    assert not (tmp_path / "work" / WORLD / "corrupt-dimensional.duckdb").exists()
+
+
+def test_a_corrupted_export_that_fails_fails_the_readme_cell(tmp_path: Path) -> None:
+    """A curated config the corrupted emit does not export through:
+    readme=FAIL."""
+    run = _corrupt_row(
+        tmp_path, {**_CORRUPTED_WORLD, "dimensional.yaml": _FAILS_AT_LOAD}
+    )
+
+    assert _gates(run, "corrupt") == {"readme": "FAIL"}
+    assert not_clean(run) == ["corrupt"]
+
+
+def test_a_failed_corrupt_run_skips_its_readme_cell(tmp_path: Path) -> None:
+    """A corrupt run that exits 1 leaves nothing to export: the cell is
+    `skipped`, and the exit is the row's one cause."""
+    run = _corrupt_row(
+        tmp_path, {**_CORRUPTED_WORLD, "corrupt.yaml": _MISSING_TABLE_CORRUPT}
+    )
+
+    assert _gates(run, "corrupt") == {"readme": "skipped"}
+    assert [r["causes"] for r in run.rows] == ["exit 1 (logs/corrupt.log)"]
+
+
+def test_a_corrupted_export_past_the_step_bound_times_out_the_readme_cell(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An export of the corrupted emit killed at the step bound: the cell reads
+    `timeout`."""
+    work = tmp_path / "work"
+    world = write_world(tmp_path / "examples" / WORLD, _CORRUPTED_WORLD)
+    link = merge_gate.world_link(work, WORLD)
+    link.parent.mkdir(parents=True)
+    link.symlink_to(world)
+    row = merge_gate.MatrixRow(WORLD, "corrupt", "curated", world / "corrupt.yaml", ())
+    monkeypatch.setattr(merge_gate, "measure", _fake_measure(None, ""))
+
+    cell = merge_gate._corrupted_readme_check(row, work, [], merge_gate.STEP_TIMEOUT_S)
+
+    assert cell == merge_gate.TIMED_OUT
+
+
+#: A corrupt config and a page for `write_item_emit`'s world: one label blanked.
+_ITEM_CORRUPT = """\
+seed: 1
+operations:
+  - kind: null_cells
+    name: nameless_item
+    target:
+      table: records__item
+      columns: [prop__label]
+    amount:
+      count: 1
+"""
+_ITEM_README = """\
+```sql
+-- on the source.yaml export
+SELECT count(*) AS items, count(label) AS labelled FROM item;
+```
+
+Result on the corrupted extract:
+
+| items | labelled |
+|---:|---:|
+| 40 | 39 |
+"""
+
+
+def test_an_anchorless_corrupted_emit_is_exported_under_the_anchor(
+    tmp_path: Path,
+) -> None:
+    """On an emit with no runtime anchor, the corrupted emit's source export runs
+    under the anchor arguments the world's source row runs under: readme=PASS."""
+    world = tmp_path / "examples" / "item"
+    write_item_emit(world / "bundle")
+    for name, text in {
+        "source.yaml": ITEM_SOURCE_CONFIG,
+        "corrupt.yaml": _ITEM_CORRUPT,
+        "README.md": _ITEM_README,
+    }.items():
+        (world / name).write_text(text, encoding="utf-8")
+
+    run = run_runner(tmp_path, "item/corrupt")
+
+    assert _gates(run, "corrupt") == {"readme": "PASS"}
+    assert run.exit_code == 0

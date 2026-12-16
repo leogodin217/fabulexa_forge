@@ -1309,7 +1309,29 @@ Every fenced ```sql block runs on a UTC cursor and fails when it raises; a block
 with a leading comment line exactly `-- expect: no rows` also fails when it
 returns a row, so write a lesson's invariant that way ("no ward is ever over its
 beds" as the query for the over-full instants) and the text that teaches it is
-the check that holds it. Open every block with the export it runs on, the line
+the check that holds it. Every other query prints its result below the block, as a
+table under a line that is exactly `Result:`:
+
+```markdown
+Result:
+
+| action_rows | actions |
+|---:|---:|
+| 123,565 | 123,565 |
+```
+
+The table is whole: the query's column names and every row, in the query's order.
+Copy the values from the query's output, never from memory or rounded by hand. A
+number is right when the query's value rounds to it at the digits printed (`95.5`
+accepts 95.5045 and refuses 95.56); thousands commas are read; a cell with a unit
+or a percent sign never equals a number; text, dates, `true` / `false` and `NULL`
+match exactly. What the query returns on the export of the corrupted emit stands
+in a second table under `Result on the corrupted extract:`, checked with
+`--corrupted CONFIG=DATASET`. Put a remark in the sentence beside the table, not
+in a `--` comment. A number in a sentence is not checked: give one a lesson rests
+on a query with its result.
+
+Open every block with the export it runs on, the line
 the reader needs anyway: `-- on the dimensional.yaml export` (a `: note` may
 follow). A world README carries blocks for several exports; give each with its
 own `--export CONFIG=DATASET` and each block runs on the one it names (a block
@@ -1318,8 +1340,10 @@ only when a single export is given). The example guard
 (`tests/recipes/test_example_configs.py`, rule R6, no bundle needed) refuses a
 world README or overlay block that names no export or a config the world lacks,
 and a prose `table.column` naming a table no config of the world publishes (or a
-column a dimensional table does not declare); the merge-gate matrix runs the SQL
-on every curated export row. Every backticked `table.column` token of the prose whose
+column a dimensional table does not declare). Its rule R8 refuses a block
+of a world's `README.md` that neither expects no rows nor prints a `Result:`
+table, and a corrupted result in a world with no `corrupt.yaml`. The merge-gate matrix runs the SQL and compares the
+results on every curated export row. Every backticked `table.column` token of the prose whose
 table is in the export must name one of its columns; a token on a table the
 export lacks (a sidecar column) is not checked. Ship at exit 0 (1 is a finding,
 3 an unreadable input). Bare `dim_*` / `fact_*` / `bridge_*` names are not

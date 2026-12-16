@@ -5,11 +5,14 @@ the index, one section per output table, and the last line; a section with
 nothing to say is not written. Forge's own sentences come from
 `companion/reading_guide.py`. Descriptions, units and listed values come from
 `companion/dictionary.py`, which the manifest reads too, so the two files
-never disagree. The overlay's prose is carried verbatim.
+never disagree. Free text is carried verbatim, unless it leaves a code fence
+open: then it is a block quote, which keeps the fence in its own section.
 """
 
 from __future__ import annotations
 
+import io
+import re
 from typing import TYPE_CHECKING
 
 from fabulexa_forge.exporters.companion.dictionary import (
@@ -252,6 +255,74 @@ def _render_column(
 
 
 # ---------------------------------------------------------------------------
+# Free text
+# ---------------------------------------------------------------------------
+
+_FENCE_RE = re.compile(r"^( {0,3})(`{3,}(?=[^`]*$)|~{3,})(.*)$")
+"""A line that may open a code fence: its indent, its marks, what follows them.
+Text after backticks holds no backtick, else the line is inline code."""
+
+_BLANK = " \t"
+"""What a blank line may hold."""
+
+
+def _markdown_lines(text: str) -> list[str]:
+    """The lines Markdown reads. `str.splitlines` also splits at characters
+    Markdown keeps inside a line."""
+    return [line.removesuffix("\n") for line in io.StringIO(text, newline=None)]
+
+
+def _indent(line: str) -> int:
+    """A line's leading columns, a tab reaching the next multiple of four."""
+    expanded = line.expandtabs(4)
+    return len(expanded) - len(expanded.lstrip(" "))
+
+
+def _leaves_fence_open(lines: Sequence[str]) -> bool:
+    """Whether a code fence may still be open after the last line.
+
+    A non-blank line indented less than its fence's opener counts too: the
+    fence may stand in a list item, which such a line ends, and the next fence
+    would open a new one.
+    """
+    opener: tuple[int, str] | None = None
+    for line in lines:
+        match = _FENCE_RE.match(line)
+        if opener is None:
+            if match is not None:
+                opener = (len(match[1]), match[2])
+            continue
+        indent, marks = opener
+        if line.strip(_BLANK) and _indent(line) < indent:
+            return True
+        if (
+            match is not None
+            and match[2].startswith(marks)
+            and not match[3].strip(_BLANK)
+        ):
+            opener = None
+    return opener is not None
+
+
+def contained(text: str) -> str:
+    """A free text as one README section may hold it.
+
+    Args:
+        text: Markdown the README did not write: the overview, the narrative,
+            a table note, a table description.
+
+    Returns:
+        `text` unchanged when every code fence in it is closed. Else every
+        line prefixed as a block quote, which ends with the section and closes
+        the fence in it.
+    """
+    lines = _markdown_lines(text)
+    if not _leaves_fence_open(lines):
+        return text
+    return "\n".join(f"> {line}" if line.strip(_BLANK) else ">" for line in lines)
+
+
+# ---------------------------------------------------------------------------
 # Sections
 # ---------------------------------------------------------------------------
 
@@ -262,7 +333,7 @@ def _render_overview(doc: Documentation, overlay: ReadmeOverlay | None) -> str |
     authored = None if overlay is None else overlay.overview
     narrative, _authored = resolve_scenario_description(doc, overlay)
     text = authored or narrative
-    return f"{OVERVIEW_HEADING}\n\n{text}" if text else None
+    return f"{OVERVIEW_HEADING}\n\n{contained(text)}" if text else None
 
 
 def _lists_choices(doc: Documentation, table: TableReport) -> bool:
@@ -327,7 +398,7 @@ def _render_table(
 ) -> str:
     """One table's section: the overlay's note, the description, the shape and
     delivery lines, the columns."""
-    note = None if overlay is None else overlay.table_notes.get(table.name)
+    note = "" if overlay is None else overlay.table_notes.get(table.name, "")
     description = resolve_table_description(doc, table) or ""
     columns = "\n".join(
         _render_column(doc, table, name, type_text, tables)
@@ -335,8 +406,8 @@ def _render_table(
     )
     blocks = [
         f"### {table.name}",
-        note,
-        description.strip(),
+        contained(note),
+        contained(description.strip()),
         *shape_lines(table, fmt, windowed),
         columns,
     ]
