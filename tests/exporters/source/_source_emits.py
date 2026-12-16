@@ -1,20 +1,18 @@
 """The builder scaffold of the source exporter's tests: declared-type emits.
 
 Each builder writes one emit through `_support.sidecar_builder.write_emit`
-only and returns the emit directory. Every builder keeps the scenario of its
-`_source_fixtures.py` namesake — record ids, sim times, values, slice
-horizons and presentation keys — on a trunk with a UTC `runtime` anchor from
-2024-01-01 (absent only where `build_source_test_emit` is asked for none).
-Every kind is a listed-origin dimension type with no lifecycle.
+only and returns the emit directory. Every emit stands on a trunk with a UTC
+`runtime` anchor from 2024-01-01 (absent only where `build_source_test_emit` is
+asked for none). Every kind is a listed-origin dimension type with no lifecycle.
 
-Where the base-format contract forces a difference from the old fixtures:
+What the base-format contract asks of every scenario:
 
 - Every records row carries `origin` (`listed`) and `origin_number` (NULL),
   and the sidecar carries the `types` registry the builder derives; every
   emit carries a `history` table, empty where the scenario writes none.
 - A type's only collections are engine-written, so each scenario's one
   collection (visit `team`, ticket `watchers`, worker `ward`) is its owner's
-  `booking__free_list` (`MEMBERS_PROPERTY`), keeping its old element columns;
+  `booking__free_list` (`MEMBERS_PROPERTY`), with its own element columns;
   `booking__supply_modulations` is empty. Every booking scalar is
   `slice_only` (`booking__next_opening` overridden) and NULL, so the owner's
   projected and audited columns are unchanged — the omitted booking columns

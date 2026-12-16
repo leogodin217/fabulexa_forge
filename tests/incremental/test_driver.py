@@ -1441,7 +1441,7 @@ def test_csv_determinism_byte_identical_drops(tmp_path: Path) -> None:
 # the sim-time-regime cadence (`sim_period_ns`) forbids one resolving
 # (IncrementalPeriodRegimeMismatch) — so a source-mode drip's `incremental`
 # block always uses the calendar regime (`period`). `build_day_scale_source_
-# emit` (shared from `exporters.source._source_fixtures`) anchors at an exact
+# emit` (shared from `exporters.source._source_emits`) anchors at an exact
 # UTC midnight so calendar-day windows land at clean day-multiple sim-time
 # offsets, matching the fixture's activity.
 # ---------------------------------------------------------------------------
