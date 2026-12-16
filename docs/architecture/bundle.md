@@ -526,4 +526,4 @@ declared type and `temporal_class`.
 | [`reader.md`](reader.md) | The one read path; typed sidecar accessors incl. the `types` / `lifecycles` / `engine_kinds` registries and `role_of` |
 | [`conformance.md`](conformance.md) | C1–C13, C15–C20 and their boundaries (what validate does *not* prove) |
 | [`anchor.md`](anchor.md) | Effective-anchor resolution; time rebasing |
-| [`../CLAUDE.md`](../CLAUDE.md) | Boundary, principles, vocabulary |
+| [`../../CLAUDE.md`](../../CLAUDE.md) | Boundary, principles, vocabulary |
