@@ -1,6 +1,8 @@
 # Review: conformance-sweep
 
-Whole-diff review of `origin/main...ec2758df`: **approved, no blockers.** Phases 1 to 4 were each approved with no fix cycle.
+Whole-diff review of `origin/main...ec2758df`: **approved, no blockers.** Phases 1, 2 and 4 were approved on the first round.
+Phase 3's review asked for one change, that the journey peak test's quoted figures be re-measured on its rewritten world: measured three times, identical, so
+nothing changed. No phase had a fix cycle.
 
 ## Criteria
 
