@@ -240,7 +240,19 @@ events (versions) at *t*, numbered by `tie_ordinal` 1…*k*:
 `(record_id, sim_time)`, shared by both folds), never over the projection, so the event set is a function
 of the change scope — the two-scope contract (§ The row-state-events derivation), on
 which playback's event-count fold (empty projection, full change scope) relies to count
-the events tier 1 plays. The fold realizes the rule through the window carry: sub-event
+the events tier 1 plays.
+
+**A property published by key.** `build_tie_counts_sql` takes a required keyword
+`kept_keys`: bare property → the JSON keys its readers publish. A property in it has its
+`history` rows counted only at the instants its **kept text** changes
+(`kept_json_text_expr`), so a write to a left-out key drives no event. The rule for such an
+instant, ties included, is [`json-keys.md`](json-keys.md) § A change to a left-out key is
+not a change. A property outside the mapping compares raw, and an empty mapping gives the
+same SQL text as no mapping would (`tests/derivations/test_fold_sql_golden.py`). The
+mapping is plain values, so the anti-weld rule holds: no fold reads an election. Output
+values stay raw.
+
+The fold realizes the rule through the window carry: sub-event
 *j* < *k* probes with tie rank *j*, sub-event *k* with a `NULL` rank.
 
 `tie_ordinal` is an internal column of both folds: `ROW_STATE_EVENT_COLUMNS` is
@@ -277,7 +289,7 @@ event, versioned-intervals with a closing version (§ The row-state-events deriv
 log, a `history_interval` fact) renders `history` alone and never reconciles.
 
 **The disagreement relation.** `build_tape_end_disagreement_sql(sidecar, fork_path,
-kind, tracked_properties, slice_at)`
+kind, tracked_properties, slice_at, *, kept_keys)`
 ([`tape_end.py`](../../src/fabulexa_forge/derivations/tape_end.py)) names the records
 rows, keyed `(record_id, row_ordinal)` by the spine's numbering, whose cells disagree on
 any of `tracked_properties` with their `history` as-of values at `slice_at`, inclusive;
@@ -289,7 +301,9 @@ property:
   `history` value) and compared `IS DISTINCT FROM` the cell;
 - a value the cast cannot read counts as distinct;
 - an any-kind pair compares `(ref_kind__<p>, prop__<p>)` with the split `history`
-  value.
+  value;
+- a property in `kept_keys` compares the kept text of both sides, so a row that differs
+  from its `history` only in a left-out JSON key does not disagree.
 
 The as-of winner is one grouped aggregate per `(record, property)` —
 `min(struct_pack(-sim_time, value IS NULL, value))`, no window and no per-property
@@ -389,13 +403,14 @@ untouched and renders no condition of its own. Behavioral cases are exercised in
 ### The row-state-events derivation
 
 `build_row_state_events_sql(sidecar, fork_path, kind, properties, change_scope, *,
-ordered, with_row_ordinal, record_identity, reconcile, selection)` produces one event row per records row, instant and tie ordinal at which
+ordered, with_row_ordinal, record_identity, reconcile, kept_keys, selection)` produces one event row per records row, instant and tie ordinal at which
 a record of `kind` changes state — on a conformant emit, where each record has one
 row, one per `(record_id, sim_time)` — the per-record `c`/`u`/`d` change-event stream
 the streaming exporter replays
 (see [`streaming.md`](streaming.md)). The fold takes **two independently-scoped
 property sets** — the two-scope contract: `change_scope` governs `u` **event
-membership** (a `u` at each distinct change point of its history-tracked subset), and
+membership** (a `u` at each distinct change point of its history-tracked subset, a
+property in `kept_keys` changing only when its kept text does), and
 `properties` is the after-image **projection** the SELECT emits. The projection scope
 never widens or narrows the event set, and the change scope never adds a column to the
 SELECT. Callers state both scopes explicitly — there is no default: source's event log
@@ -530,6 +545,16 @@ properties carries a projected image equal to the row's previous one. The `r` af
 records cells for every projected property, tracked and untracked, cast to codec
 `VARCHAR`; its identity columns are any event's. The change scope does not govern the
 reconciliation set or image: an `r` publishes state, not change.
+
+`kept_keys` is a required keyword of this fold and of its copy-ranked form, and governs both
+the change instants and the disagreement:
+
+| Caller | `kept_keys` |
+|---|---|
+| streaming (plain and copy-ranked folds) | the stream's projected properties under `json_keys.keep`; one in the change scope but not projected compares raw |
+| source's event log | the source's audited properties whose tables elect `keep` |
+| playback tier 1, and its event-count fold | empty: tier 1 plays whole payloads |
+| versioned-intervals, both its change points and its closing versions | empty: the dimensional type-2 merge drops a version that repeats the kept text of the one before ([`dimensional.md`](dimensional.md) § SCD-2 wide reconstruction) |
 
 | Caller | `reconcile` | Population |
 |---|---|---|
@@ -1367,8 +1392,8 @@ referential integrity; the layer consumes the guarantee and never re-verifies it
    kind or property from its name.
 8. **One tie order.** Every event and version fold expands a same-instant tie in the
    tie order, *k* over the change scope, the winner last; so the last event or version
-   at an instant equals every snapshot there, and the event set never depends on the
-   projection. On a conformant emit every `tie_ordinal` is 1.
+   at an instant equals every snapshot there. The event set depends on the change scope and
+   `kept_keys`, never on the projection. On a conformant emit every `tie_ordinal` is 1.
 9. **One tape's-end rule.** A snapshot past `slice_at` (or with no horizon) reads each
    row's own records cells; one before it reads `history`. A reconciling fold closes
    exactly the records rows the disagreement relation names, the same rows in every
@@ -1696,6 +1721,7 @@ filter on; it raises `ExportError` on zero or more than one branch.
 | [`base.md`](base.md) | The mode that composes state-at for its values and the record-index resident for its integer key columns. |
 | [`key-election.md`](key-election.md) | The cross-mode surface that composes the record-index and presentation-key relations to render elected identities and edges, and defines the translated order the presenter and the edge render share. |
 | [`defect-visibility.md`](defect-visibility.md) | The cross-mode promise these rules serve: every declared defect of a corrupted bundle visible in each export mode. |
+| [`json-keys.md`](json-keys.md) | What `kept_keys` means: kept text, and which instants change a property published by key. |
 | [`row-predicates.md`](row-predicates.md) | The predicate grammar and rendering authority the membership edge and the state selection narrow through and the versioned-intervals fold passes along. |
 | [`state-selection.md`](state-selection.md) | What the state-selection relation and the classified fold mean, at a horizon and over events. |
 | [`playback.md`](playback.md) | The seam that composes state-at, membership-state-at, and the truncated-tape surface for its point-in-time and shaped-`state` answers. |

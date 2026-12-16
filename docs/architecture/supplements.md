@@ -148,7 +148,7 @@ the writers already handle for a grain that resolved to no rows. The spec carrie
 `write_mode='create'` (full export) or `'replace'` (windowed — the caller's
 delivery regime, never inferred), no keys, empty `provenance` and `kind_values`,
 the author's `descriptions` as `author_descriptions`, the author's `description`
-as `author_table_description`, `event_log=False`, and the `SupplementSource`.
+as `author_table_description`, the `side_table` shape, and the `SupplementSource`.
 Because it is a `QuerySpec`, every downstream contract — `DESCRIBE`
 transcription, the pinned text forms, the report, the manifest, the README —
 applies with no special case.
@@ -233,7 +233,7 @@ carries its side of the contract.
 | Dimensional full export | Supplement specs are appended after the declared tables in declaration order; the overlay's `table:` slots validate against the union of plan and supplement names — [`dimensional.md`](dimensional.md) § Boundary |
 | Incremental driver | Delivery class `snapshot` in every emitting window, horizon-invariant by construction; the fingerprint carries each supplement's ordered column list and SHA-256 and excludes its presentation fields and `file` string — [`incremental.md`](incremental.md) § Horizon windowing, § Drained detection and the cursor |
 | Shaped playback | Supplement tables join a dimensional shape's table set and its `tables` selection domain, identical at every `T`; every gate runs at open, which still reads no emit data — [`playback.md`](playback.md) § Shaped window |
-| Companion artifacts | `tables[].supplement` records the declared file string and SHA-256 (`null` fields for inline); the README renders a supplement as any table — [`companion-artifacts.md`](companion-artifacts.md) § The manifest |
+| Companion artifacts | `tables[].supplement` records the declared file string and SHA-256 (`null` fields for inline); the README lists it as a "Side table" and gives its columns no "joins" mark — [`companion-artifacts.md`](companion-artifacts.md) § The manifest |
 | Dataset packs | A packed export config's file supplements are pack members at their config-relative path — [`datasets.md`](datasets.md) § Pack builder |
 
 ## Invariants
@@ -399,10 +399,10 @@ and the validators.
   is the author's `descriptions` alone, under the same "undocumented renders
   nothing" posture as any column.
 - **`init` proposes none.** Nothing in a sidecar implies a supplement.
-- **The writers, `compare`, and the README are not supplement-aware.** A writer
+- **The writers and `compare` are not supplement-aware.** A writer
   serializes whatever relation it is handed; `compare` sees an ordinary table on
-  both sides; the README renders a supplement as any table under its ordering
-  contract, and a `table:` overlay slot may name one.
+  both sides. The README only labels a supplement ("Side table"), and a `table:` overlay slot
+  may name one.
 
 ## Related
 

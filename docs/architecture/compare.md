@@ -232,7 +232,8 @@ a forge CSV render of a table whose text cells include genuine empty strings
 reads back as NULL and will not compare equal to the DuckDB render of the same
 config. The DuckDB render is the reference form; the empty-string/NULL
 distinction on a CSV actual side is representable only by producers that quote
-empty strings. For the blob family, CSV text is the same lowercase-hex form as
+empty strings. An empty `BLOB` is an unquoted empty field too, so a table that holds one
+does not compare equal to its DuckDB render either. For the blob family, CSV text is the same lowercase-hex form as
 the canonical encoding — the cast is a hex-decode, not DuckDB's native
 text→`BLOB` cast (which would take the text as literal bytes); text that fails
 to hex-decode (odd length, non-hex characters) is a cast failure under the

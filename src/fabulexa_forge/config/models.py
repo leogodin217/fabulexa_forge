@@ -2460,8 +2460,9 @@ class ExportConfig(StrictBaseModel):
     readme_overlay: str | None = None
     """Path to the author's README overlay markdown, resolved against the
     config file's directory by whoever loaded the config — the model never
-    touches the filesystem. Absent: the README renders from the mode template
-    and derived facts alone."""
+    touches the filesystem. Absent: the README has no author
+    prose but the title and the description overrides, and its overview is the
+    emit's narrative."""
     supplements: list[SupplementDecl] | None = None
     """Author-supplied tables carried verbatim into the warehouse; absent
     means none. Legal only with mode='dimensional'

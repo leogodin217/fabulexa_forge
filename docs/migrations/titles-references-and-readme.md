@@ -2,8 +2,7 @@
 
 What complex_queries, loom and workshop read when they pin a forge whose export configs
 carry a title, whose manifests say what each column joins, and whose READMEs are written
-for the person who opens the data (forge main from pull request #116, and the README
-change after it). This note is the consumer's working view and needs nothing else.
+for the person who opens the data (forge main from pull requests #116 and #118). This note is the consumer's working view and needs nothing else.
 
 **No data moved.** Every table, row, type, stream, notice and exit code is what it was on
 main just before. What moved is the config (one new required key), the manifest and the README.
@@ -69,8 +68,12 @@ An audit log's `item_id`, whose target depends on the row:
   its rows may break them.
 - **To keep the old reading,** take `table` from each entry. A column may now have
   several.
-- `partial` is `true` where the target table keeps only some records, and, in a
-  `--from` / `--to` export, where the target holds only that period's rows.
+- `partial` is `true` where the target table may lack the row: it keeps only some records,
+  or, in a `--from` / `--to` export, it holds only that period's rows. A change log that a
+  `where` filters just as it filters the table stays `false`: it names no record the table
+  leaves out.
+- In a `--next` export each entry is the whole export's. A bundle may hold a reference to a
+  record that starts later; such a value has no row until that later window lands.
 - `null` also means "not stated": a column whose target this export does not hold, or
   whose rows do not say which table they point at.
 

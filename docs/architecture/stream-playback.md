@@ -300,7 +300,7 @@ position — raise `PlaybackError`.
 
 Open is **sidecar-only**, like tier 1's open: the eager pass resolves each
 stream's `where` to its selection SQL, checks its `state`, and reads no row, so every rule
-violation and every notice still arrives at open, and no statement runs
+violation and every eager-pass notice still arrives at open, and no statement runs
 against `run.duckdb`. A database error in a selection's read surfaces at
 the first pull of an answer instead. Opening replays nothing: no answer
 computes until an iterator is pulled. Each outstanding lazy answer holds its
@@ -311,7 +311,7 @@ memory adds up only while each is live.
 The identity pre-pass ([`streaming.md`](streaming.md) § Message key) reads
 rows, so it runs at the first pull of any answer, not at open, and once per
 head: the head memoizes it, so a seek's two phases and later asks share one
-index and deliver its `elected-key-duplicate` notices once. On an unmarked
+index and deliver its `elected-key-duplicate` and `json-key-unseen` notices once. On an unmarked
 bundle its `ElectedKeyDuplicate` raises from that first pull, before any event
 is yielded.
 

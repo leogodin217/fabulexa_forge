@@ -284,7 +284,9 @@ manifest declares one of the replay algebra's four conditions
 5. **The event set is independent of the projection.** A tie's sub-event count is
    taken over the change scope and the reconciliation over every tracked property,
    so projecting one more property adds no event, and playback's `seq` counts the
-   same events as its play.
+   same events as its play. A property published under `json_keys.keep` is the author's
+   exception: a defect that shows only in a left-out key shows in no event, closing `r` or
+   version of it ([`json-keys.md`](json-keys.md)).
 6. **A drip drains to its one-shot export** in source, base and dimensional on every
    corrupted bundle; only a window whose end passes `slice_at` reads tracked records
    cells or carries a closing version.

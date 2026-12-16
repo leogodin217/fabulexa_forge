@@ -201,17 +201,20 @@ declaration mixing the shapes' fields is unrepresentable, not validated away. Re
 
 A stream's **event set is payload-independent**: it is a function of the stream's
 declared **row scope** (the kind × `where` × `state`) and its declared **change
-scope** (`only` / `ignore`) — never of its column selection or its naming.
+scope** (`only` / `ignore`) — never of its column selection or its naming. One election
+narrows it further, because it decides what a property contains: where a projected
+property is published under `json_keys.keep`, a write that changes only left-out keys is no
+change of it ([`json-keys.md`](json-keys.md)).
 
 | Event | Fires |
 |---|---|
 | `c` | At each in-scope record's `created_sim_time`; on a stream with a `state`, at each instant the record enters the admitted states (its creation included, when it is created in them) |
 | `d` | At each in-scope record's `deactivated_at`; on a stream with a `state`, at each instant the record leaves the admitted states |
-| `u` | At every distinct history `sim_time` carrying a change to a property in the stream's change scope |
+| `u` | At every distinct history `sim_time` carrying a change to a property in the stream's change scope; a property under `json_keys.keep` changes when its kept keys do |
 
 The `properties` list controls **only the after-image projection**. Two streams over one
-kind with equal row and change scope have the *same* event set, whatever they
-project or however they name it; a `properties: []` stream is a notification feed — the
+kind with equal row and change scope, and the same `json_keys.keep` on the JSON properties
+they publish, have the *same* event set, whatever else they project or however they name it; a `properties: []` stream is a notification feed — the
 same events, identity-only payload ("something changed on this identity; dereference it
 yourself"). A stream selecting only constant properties carries the same `u` events with
 those constants as payload. This is row-level CDC semantics: a real connector emits an
@@ -219,8 +222,8 @@ event whenever the row changes, whatever the consumer projects — and it is exa
 `membership-events` works (`join`/`leave` events are the intervals; `fields` only projects
 the payload). One rule spans both content types.
 
-The two scopes are the author's, and they are the *only* declarations that move the event
-set. Row scope decides which records' events exist at all (§ Row selection); change scope
+The two scopes are the author's, and with `json_keys.keep` they are the *only*
+declarations that move the event set. Row scope decides which records' events exist at all (§ Row selection); change scope
 decides which instants of a surviving record fire a `u` (§ Change scope). Both are
 declaration-level facts, fixed before any fold runs — which is why narrowing either one
 never renumbers what remains out of order: dropped events consume no `seq`, and the
@@ -285,7 +288,8 @@ itself.** Each kind stream's fold reconciles at the tape's end
 (`TapeEndReconciliation(slice_at, live_rows_only=True)`, the sole branch's
 `slice_at` read from the physical sidecar): one `r` event per records row live at
 `slice_at` whose records cells disagree with its `history` as-of values there, over
-every history-tracked property of the kind. A row with a `d` gets none — the stream
+every history-tracked property of the kind, one under `json_keys.keep` compared on its kept
+keys. A row with a `d` gets none — the stream
 delivered its delete, and a snapshot read sees only live rows. The `r` has
 `event_sim_time` = `slice_at`, sorts after every event at or before it, takes an
 ordinary consecutive `seq`, and carries the row's records cells as its after-image
@@ -307,15 +311,15 @@ property names, audited by their temporal class, and proposed by `init` unless
 `run__<L>` is `"0"`, the contract's never-started lifecycle; a terminal state is kept.
 
 **Value elections on after-images.** A declared stream's optional `render:` map
-carries `decimal`, `json_precision`, and payload `instant` entries keyed by
+carries `decimal`, `json_keys`, and payload `instant` entries keyed by
 the stream's bare property (or membership field) names; an elected property's
 after-image entry (`c` / `u`, `join` / `leave`) carries the elected text form
-— the decimal string with `s` fraction digits, the leaf-rounded payload, or
+— the decimal string with `s` fraction digits, the payload's published keys, or
 the pinned temporal text of the anchor-rendered instant — in place of the raw
 codec string. The `d` tombstone, the Debezium value schema (elected entries
 remain string-typed by codec), the message key, merge order, `seq`, and `ts`
 are all unaffected. The authorities apply at the codec seam in the post-fold
-SELECT that assembles after-images — the fold itself is untouched, and the
+SELECT that assembles after-images — the fold's values stay raw, and the
 elected text is identical to the table modes' render of the same value
 ([`value-rendering-elections.md`](value-rendering-elections.md) § Streaming
 attach). An `instant` entry requires a resolved anchor
@@ -643,9 +647,12 @@ two scopes are independent, as the fold's contract provides.
 | Membership streams | No change-scope fields — `join` / `leave` are the facts and `fields` is already pure projection; the fields do not exist on the model |
 
 A `slice_only` property is history-untracked and contributes no change points, so its
-absence from the audited default costs no event. The change scope is compared over raw
-base values: renames, labels, and render elections play no part in event membership — the
-source log's election-invariant diff rule.
+absence from the audited default costs no event. The change scope is compared over
+unrendered base values: renames, labels, and how a value is shown play no part in event
+membership, as in the source log's diff. A projected property under `json_keys.keep`
+compares its kept keys. One in the change scope but not projected has no `render` entry, so
+it compares raw, and a write to a key another stream hides still fires a `u`; `ignore`
+silences it.
 
 ### Cross-stream merge and global `seq`
 
@@ -883,6 +890,11 @@ election and hide the nulled key.
 |---|---|
 | unmarked | `ElectedKeyDuplicate`, naming the kind and the surface, before any event is produced — the mixer releases nothing (`seed_mixer_run` raises) |
 | marked (`forge_corruption` present) | one `elected-key-duplicate` notice per guarded (kind, surface), labelled `kind '<kind>'`, and the stream proceeds: each kind-stream row's message key and identity entries are its own cells, every translated reference the record's least key |
+
+After the guard and the indexes the pre-pass checks each key a stream's `json_keys` election
+names, and delivers one `json-key-unseen` notice per (stream, property, key) that no value
+in the emit has ([`json-keys.md`](json-keys.md) § A named key no value has). It is here
+and not in the eager pass because it reads rows.
 
 The stream head runs the pre-pass once, at the first pull of any ask, and memoizes it,
 so a seek's two phases and later asks deliver its notices once
@@ -1447,9 +1459,10 @@ message with a non-zero exit.
    refused via the single-branch guard (`require_single_branch`).
 5. **Declaration-determined event set.** A stream's event set is a function of its
    declared row scope (the kind × `where` × `state`) and its change scope
-   (`only` / `ignore`) — never of `properties` / `fields`, `rename`, `kind_label`, or
-   `render`. Two streams over one kind with equal row and change scope carry
-   identical event sets, whatever they project or however they name it.
+   (`only` / `ignore`), less the writes that change only keys a projected property's
+   `json_keys.keep` leaves out — never of `properties` / `fields`, `rename`, `kind_label`,
+   or any rendering. Two streams over one kind with equal scopes and equal `keep` lists carry
+   identical event sets, whatever else they project or however they name it.
 6. **Presentation invariance.** For a fixed declaration, adding or changing `rename` /
    `kind_labels` / `kind_label` changes output key strings and `kind` / member-kind
    value strings only — payload keys, published identity keys, and therefore the
@@ -1620,7 +1633,9 @@ The pass is also where streaming's plan notices are emitted — on a marked bund
 absent column (§ Over a corrupted bundle) — through
 the required caller-supplied `notice_sink` `iter_stream_events` takes
 ([`notices.md`](notices.md)), before any stream query runs, so an author sees them before
-any byte is delivered. Every consumer threads the sink: the stream driver paths (the CLI
+any byte is delivered. The notices that need a row, `elected-key-duplicate` and
+`json-key-unseen`, come from the identity pre-pass (§ Message key), still before the first
+event. Every consumer threads the sink: the stream driver paths (the CLI
 passes the stderr renderer) and the mixer's `seed_mixer_run`, which takes the same
 required parameter and passes it through. `fabulexa-forge stream` prints each eager-pass
 notice once: the head's pass delivers to the CLI's sink, and the render's repeat of the
@@ -1650,7 +1665,7 @@ and dropped. The mixer discards its render pass's notices likewise.
 | `PredicateValueUncastable` / `PredicateValueOutsideDomain` / `PredicateSelectsNothing` | every `where` and `state` element casts to its column's declared type (`origin_number` is `BIGINT`) and lies in its declared domain, and no `not_in` excludes a whole closed domain and `null` ([`selection-spine.md`](selection-spine.md) § The value check) | The config path (`streams[{name}].where.{key}`, `streams[{name}].state.{L}`), the element, the domain, its declared values and the close match |
 | `StreamChangeScopeUnresolvable` | every `only` / `ignore` entry resolves to a `prop__` column of the stream's kind | `"stream '{name}': {field} entry '{property}' has no prop__{property} column on kind '{kind}'"` |
 | Election resolution gates | `ElectionKindUnknown` / `ElectionPresentationUndeclared` — the election surface's gates, reused verbatim ([`key-election.md`](key-election.md) § Static gates) | Those messages |
-| Stream render elections | each `render:` key names a declared property (or membership field) of the stream's projection, and its source column carries the election's admitted sidecar type — `DecimalSourceIsDouble` / `InstantSourceIsBigint` / `JsonPrecisionSourceIsVarchar`, run per declared stream; an `instant` entry additionally requires a resolved anchor (`TemporalRenderRequiresAnchor`) ([`value-rendering-elections.md`](value-rendering-elections.md) § Validation Rules) | Leads with `stream '{name}'`; names the property and the type |
+| Stream render elections | each `render:` key names a declared property (or membership field) of the stream's projection, and its source column carries the election's admitted sidecar type — `DecimalSourceIsDouble` / `InstantSourceIsBigint` / `JsonKeysSourceIsVarchar`, run per declared stream; an `instant` entry additionally requires a resolved anchor (`TemporalRenderRequiresAnchor`) ([`value-rendering-elections.md`](value-rendering-elections.md) § Validation Rules) | Leads with `stream '{name}'`; names the property and the type |
 | Identity projection gates | every **published** surface (§ Identity projection) runs the election's own gate over the stream's kind (owner kind, membership-shaped): `presentation_id` published only where the registry declares the kind | `ElectionPresentationUndeclared`, naming the stream and the surface |
 | Published-key uniqueness | the identity pre-pass, before the first event, per composed identity relation (elected, published or a reference target's) at the end-of-tape entry point: `rows = DISTINCT record_id = DISTINCT value`, value non-NULL | On an unmarked bundle `ElectedKeyDuplicate`, naming the kind and the surface — a violation on a published non-elected surface reads as that surface's, never as an election the author did not declare — raised before any event; on a marked bundle the `elected-key-duplicate` notice, and the stream proceeds (§ Message key) |
 | `DebeziumRequiresConfig` | format `debezium` carries a `debezium` config block (both content types) | `"format 'debezium' requires a 'debezium' config block with a 'source' identity (connector, name, db, schema, version)"` |
@@ -1738,7 +1753,9 @@ engine and the writers also assert the sink/out pairing defensively
   were payload-independent from the start) and aligns streaming's event set with the
   playback seam's selection-invariant row set. The split lives in the fold — a change
   scope and a projection scope — so the single column-order producer rule survives
-  verbatim rather than being patched around by engine-side trimming.
+  verbatim rather than being patched around by engine-side trimming. `json_keys.keep` is
+  the one exception, and a deliberate one: a `u` with nothing new in it would tell the
+  consumer when a key the stream hides moved.
 - **Payload keys are bare because the prefixes are plumbing.** `prop__` / `elem__` /
   `member__` are the reader's disambiguation of a records table's column families; they
   describe how the bundle stores a value, not what the value *is*. A consumer of a CDC
@@ -2002,7 +2019,7 @@ What the streaming exporter deliberately does not own:
   (§ Rationale). A membership row's `join_index` is published, always (§ Membership-events
   content).
 - **Structural temporal elections and `date_parse`.** A stream `render:` map
-  carries the text-only value elections — `decimal`, `json_precision`, and the
+  carries the text-only value elections — `decimal`, `json_keys`, and the
   payload `instant`
   ([`value-rendering-elections.md`](value-rendering-elections.md) § Streaming
   attach). The bare structural shorthand and `date_parse` do not attach —
@@ -2058,9 +2075,10 @@ What the streaming exporter deliberately does not own:
 | [`selection-spine.md`](selection-spine.md) | The value check, and the mode-neutral parent-lookup relation a stream's `where` resolves through |
 | [`row-predicates.md`](row-predicates.md) | The predicate value grammar, the side each `where` key reads, and the one rendering authority streaming compiles through |
 | [`state-selection.md`](state-selection.md) | What a `state` stream carries: enter, exit, and its agreement with the source table of the same split |
-| [`notices.md`](notices.md) | The channel the `column-absent-from-corrupted-bundle` and `elected-key-duplicate` notices flow through, and the required-sink posture `iter_stream_events` follows |
+| [`notices.md`](notices.md) | The channel the `column-absent-from-corrupted-bundle`, `elected-key-duplicate` and `json-key-unseen` notices flow through, and the required-sink posture `iter_stream_events` follows |
 | [`slice-only.md`](slice-only.md) | The export-wide `slice_only` policy — streaming's refuse-only posture over every author-named surface, and the class-level event-set vacuity |
-| [`value-rendering-elections.md`](value-rendering-elections.md) | The per-stream `render:` map's value elections (`decimal` / `json_precision` / payload `instant`) and their codec-seam application to after-images |
+| [`value-rendering-elections.md`](value-rendering-elections.md) | The per-stream `render:` map's value elections (`decimal` / `json_keys` / payload `instant`) and their codec-seam application to after-images |
+| [`json-keys.md`](json-keys.md) | What a JSON property published by key shows, and why a write to a left-out key is no `u` |
 | [`anchor.md`](anchor.md) | The `EffectiveAnchor` resolution surface — origin/zone precedence, `rebase` + CLI flags; the absolute instant `ts` renders from |
 | [`reader.md`](reader.md) | The `Emit` / `Sidecar` surface this reads through — the batched read surface every stream reads through, the DuckDB memory limit and spill directory, the membership locator and reference fields, the records spine, current values, per-column temporal classes, and the `history_tracked` flag |
 | [`corrupters.md`](corrupters.md) | The marked bundle (§ The marked bundle) the best-effort rule reads |

@@ -286,7 +286,8 @@ Each mode reads the same emit and writes a different target shape.
   feeding from one kind or one membership table, where the stream `name` *is* the topic — the Kafka topic, the
   `<name>.jsonl` filename. Each stream projects its own `properties` / `fields` after-image
   (`[]` is an identity-only notification feed), while the event set is
-  payload-independent — a fact of the stream's kind, row-level CDC. Two content axes: `state-changes` replays
+  payload-independent — a fact of the stream's kind, row-level CDC (a write to a JSON key the
+  stream leaves out is the one change it does not carry). Two content axes: `state-changes` replays
   `history` + the records spine as a `c`/`u`/`d` CDC stream, one event per record state
   change; `membership-events` replays the `membership__<K>__<p>` interval tables,
   unpivoting each interval into a `join` (always) and a `leave` (when the element left
@@ -374,9 +375,9 @@ Each mode reads the same emit and writes a different target shape.
   with one, or with another output key, is refused rather than silently collided.
 - ◐ **Output transforms** — `derived` columns ship (ordinal, value-map, anchored
   timestamp, SCD window, elapsed, declared temporal parse, decimal precision,
-  JSON leaf rounding); arbitrary per-table transforms beyond these are not. On
+  JSON key selection and rounding); arbitrary per-table transforms beyond these are not. On
   an `scd: type2` dim the pure per-row value renderings (`timestamp`,
-  `date_parse`, `value_map`, `decimal`, `json_precision`) apply over both
+  `date_parse`, `value_map`, `decimal`, `json_keys`) apply over both
   source classes — per record for untracked sources, per version for tracked
   ones; `fk`, `correlation`, `ordinal`, and `elapsed` are refused there.
 - ✓ **`init`** — generate a commented candidate config from the sidecar; `--mode`
@@ -536,21 +537,33 @@ Each mode reads the same emit and writes a different target shape.
   *values*, declared in one property-first `render:` map on source declared
   tables and base render entries (shared with the temporal shorthand and
   `date_parse`, so one column can never carry two elections), as
-  `derived: decimal` / `derived: json_precision` on dimensional, and per
-  declared stream on streaming (`decimal` / `json_precision` / payload
+  `derived: decimal` / `derived: json_keys` on dimensional, and per
+  declared stream on streaming (`decimal` / `json_keys` / payload
   `instant` — the text-only forms): `decimal` renders a
   DOUBLE payload as exact `DECIMAL(p, s)` (ties away from zero, loud
   overflow/NaN error, pinned CSV text form); `instant` declares a payload
   BIGINT a sim-instant and renders it through the temporal vocabulary and the
-  anchor; `json_precision` rounds named top-level numeric leaves of a JSON
-  payload in place, every other byte preserved. One rendering authority per
+  anchor; `json_keys` publishes a JSON payload by named keys, rounds named
+  numbers in it, or both (next entry). One rendering authority per
   election keeps every mode byte-identical; in source, elections reach the
   event log's `changes` entries under a per-kind agreement gate, while
-  changeset membership and `id` numbering compare raw values. A config with no
-  election renders byte-identically to before. See
+  changeset membership and `id` numbering compare unrendered values. A config with no
+  election renders every value in its default form. See
   [`architecture/value-rendering-elections.md`](architecture/value-rendering-elections.md).
   *Teaches: realistic numeric precision (no 17-digit floats in payloads) and
   consistent wallclock rendering of payload-held instants across modes.*
+- ✓ **JSON keys** — `json_keys` publishes a JSON column by the top-level keys the author
+  names (`keep`), rounds named numbers in it (`round`), or both, in every mode. A key left
+  out shows nowhere: not its value, not its name, and not the moments it changed, so a write
+  that touches only such keys is no event-log `update`, no stream `u` and no type-2 version.
+  The README and manifest describe the column by its published keys, an error withholds the
+  payload, and a named key no value has prints a `json-key-unseen` notice. What the election
+  cannot hide, `updated_at` first among it, is listed. Recipe:
+  [`source/source-json-keys`](../examples/recipes/source/source-json-keys/config.yaml);
+  security-logs' unlabelled products publish `details` this way. See
+  [`architecture/json-keys.md`](architecture/json-keys.md), and for consumers
+  [`migrations/json-keys-and-csv-cells.md`](migrations/json-keys-and-csv-cells.md).
+  *Teaches: publishing by allowlist, and that timing leaks what a value hides.*
 - ✓ **`slice_only` export policy** — export-wide: no output value, row membership,
   linkage, or ordering derives from a `slice_only` column's value. Author-named reads
   refused always-on (dimensional + streaming); auto-projected surfaces omit with a
@@ -595,30 +608,47 @@ Each mode reads the same emit and writes a different target shape.
   file-writing export invocation deposits a human-readable `<prefix>-readme.md`
   and a deterministic machine-readable `<prefix>-manifest.json` beside its
   datasets (inside a CSV output directory; as `<db-stem>-<mode>-*` siblings of a
-  `.duckdb` file). The README renders from the packaged per-mode template, the
-  optional author `readme_overlay` markdown (H2 slots: `## overview`,
-  `## scenario` — replaces, or with an empty body withholds, the emit's
-  scenario narrative in README and manifest, the manifest naming the overlay
-  as its origin — and `## table: <name>` — exact-match grammar, plan-time
-  refusal of notes naming tables the export does not produce), and derived facts (columns/types from the
-  materialized Arrow schema, declared keys, row counts, anchor, emit identity).
-  The manifest embeds the full config and per-table facts under a pinned byte
-  form. A full export never writes over an earlier one: an existing file (CSV) or
+  `.duckdb` file). Every export config has a required one-line `title`, the README's
+  first line; `init` proposes one from the scenario's name. The README is written for the
+  person who opens the data, without engine words: the dates covered, an overview, how to
+  read the kinds of table this export holds, an index with types and row counts, then each
+  table, with joins and listed values on the column's line. The last line says the data is
+  synthetic. A windowed export says which period it holds and how to take each table. The
+  optional author `readme_overlay` markdown has the H2 slots `## overview` (the README's
+  overview, alone), `## scenario` (replaces, or with an empty body withholds, the emit's
+  scenario narrative in the manifest, and in a README without an overview, the manifest
+  naming the overlay as its origin) and `## table: <name>` (exact-match grammar, plan-time
+  refusal of notes naming tables the export does not produce).
+  The manifest (version 7) carries the title, the full config, the emit's identity, the
+  anchor and per-table facts under a pinned byte form.
+  Streams and corrupted bundles get no README. A full export never writes over an earlier one: an existing file (CSV) or
   table (DuckDB) is refused by name, missing directories are created, and a failed run
   leaves nothing of its own. Two configs of one mode in one `.duckdb` file share one
   artifact pair, which describes the later run's tables. Artifacts are inert (dataset bytes, notices, exit codes identical with
   or without them) and rewritten whole-state per emitting incremental window;
-  the incremental fingerprint ignores `readme_overlay` and the per-column and
+  the incremental fingerprint ignores `title`, `readme_overlay` and the per-column and
   table-level description overrides, so documentation can improve mid-drip. See
-  [`architecture/companion-artifacts.md`](architecture/companion-artifacts.md).
+  [`architecture/companion-artifacts.md`](architecture/companion-artifacts.md); the
+  consumers' view of the title, the manifest and the README is
+  [`migrations/titles-references-and-readme.md`](migrations/titles-references-and-readme.md).
   *Teaches: reading an unfamiliar dataset from its own docs — the habit real
   handed-off extracts demand.*
+- ✓ **References** *(dimensional, source, base)* — every column that points at another
+  table says where, in the manifest (`columns[].references`) and the README ("joins"): the
+  target table and column, the rows the statement covers when the target depends on a type
+  column, and whether a value may have no row there even in clean data. A source change log's
+  item types each point at the table that holds their items; a `--from` / `--to` range marks
+  keys into dimensions with history, whose other versions it does not hold. A link whose
+  target cannot be told from the row states nothing. The reference gate proves every complete
+  entry on the exported rows, in any mode. See
+  [`architecture/references.md`](architecture/references.md).
 - ✓ **Documentation channel (data dictionary + annotated proposals)** — the
   companion README and manifest embed the emit's forwarded documentation:
   scenario narrative, per-table descriptions, per-column description/unit under
   the single-source inheritance rule (provenance stamped at plan compile), forge's own
-  description of each dimensional `fk`, `ordinal`, `elapsed` and `scd_window` column, and
-  declared-value gloss lists; the manifest mirrors it machine-readably (`null`
+  description, in a reader's words, of every structural column, each dimensional `fk`,
+  `ordinal`, `elapsed` and `scd_window` column and base's number columns, and
+  declared-value gloss lists; descriptions that come with the data keep their words; the manifest mirrors it machine-readably (`null`
   for absence). An optional per-column `description` override in each
   companion-writing mode's config (dimensional column entry, source / base
   `descriptions` maps) re-voices a column's rendered description author-first
@@ -670,8 +700,7 @@ Each mode reads the same emit and writes a different target shape.
   any table is written (`DateRefOutOfRange`). `dim_date` lands after the
   declared tables and before supplements, delivered `snapshot` every
   incremental window, joins a shaped playback's table set, and is recorded in
-  the manifest under `tables[].calendar` with every `date_ref` and `fk`
-  column's target under `columns[].references`. The generated calendar is
+  the manifest under `tables[].calendar`. The generated calendar is
   Principle #3's second named exception — driven by a range, never a value.
   See [`architecture/date-dimension.md`](architecture/date-dimension.md).
   *Teaches: the calendar dimension every star schema joins its fact instants
@@ -845,7 +874,9 @@ it breaks. See [`architecture/corrupters.md`](architecture/corrupters.md).
 
 - ✓ **CSV** *(Stage 2)* · ✓ **DuckDB** *(Stage 2)* · ○ **Parquet** *(Stage 3)*.
   Generic relation → file/table serializers; a writer holds no mode or schema
-  knowledge. See [`architecture/writers.md`](architecture/writers.md).
+  knowledge. In a CSV a list, struct or map cell is DuckDB's own text, in the export's
+  zone, which casts back to the column's type, and a `BLOB` cell is lowercase hex. See
+  [`architecture/writers.md`](architecture/writers.md).
 
 ## Dataset comparison
 
