@@ -345,6 +345,12 @@ a synthetic run of the same commands. It shows:
 5. **Peaks.** Every export peaks under 4 GiB at the default thread cap, with the
    host's transparent-huge-pages setting recorded beside each figure.
 
+**What a page says a student sees is checked too.** The merge-gate matrix exports a world's
+corrupted emit through its curated dimensional, source and base configs and runs
+`readme_sql.py --corrupted` on the world's pages. A curated `corrupt` row of the matrix has a
+README cell when a page of its world has the line `Result on the corrupted extract:`; every
+other `corrupt` row shows `-`. The comparison rule is [`../PROCESS.md`](../PROCESS.md)'s.
+
 **The checker reads values as forge renders them**, never as raw bundle values: an
 `instant: timestamp` render as the anchored timestamp text, a source event log's
 `item_type` by forge's rule (`item_type`, else the `kind_labels` label, else the

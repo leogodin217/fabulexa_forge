@@ -620,7 +620,8 @@ Each mode reads the same emit and writes a different target shape.
   first line; `init` proposes one from the scenario's name. The README is written for the
   person who opens the data, without engine words: the dates covered, an overview, how to
   read the kinds of table this export holds, an index with types and row counts, then each
-  table, with joins and listed values on the column's line. The last line says the data is
+  table, with joins and listed values on the column's line. A description or overlay text
+  that leaves a code fence open stays in its own section. The last line says the data is
   synthetic. A windowed export says which period it holds and how to take each table. The
   optional author `readme_overlay` markdown has the H2 slots `## overview` (the README's
   overview, alone), `## scenario` (replaces, or with an empty body withholds, the emit's
