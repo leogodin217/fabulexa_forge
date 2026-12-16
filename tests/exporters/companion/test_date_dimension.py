@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Literal
 
 from _support.computed_columns import exported_column_docs
 from _support.spanning import write_spanning
+from _support.table_shapes import bare_shape
 
 from exporters.companion._fixtures import (
     titled_config,
@@ -71,11 +72,12 @@ def _dim_date_table_report(*, row_count: int | None = 14610) -> TableReport:
         row_count=row_count,
         keys=None,
         write_mode="create",
+        shape=bare_shape("calendar"),
+        upsert_key=None,
         provenance={},
         kind_values={},
         author_descriptions={},
         author_table_description=None,
-        event_log=False,
         supplement=None,
         calendar=CalendarSource(from_=_CALENDAR_FROM, to=_CALENDAR_TO),
         references={},
@@ -100,6 +102,8 @@ def _fk_and_date_ref_table_report(
         row_count=1,
         keys=None,
         write_mode="create",
+        shape=bare_shape("dimension"),
+        upsert_key=None,
         provenance={
             "full_name": ColumnProvenance(_DATE_REF_SOURCE_TABLE, "prop__full_name"),
             "event_date_key": ColumnProvenance(
@@ -110,13 +114,34 @@ def _fk_and_date_ref_table_report(
         kind_values={},
         author_descriptions=author_descriptions or {},
         author_table_description=None,
-        event_log=False,
         supplement=None,
         calendar=None,
         references={
             "event_date_key": (_CALENDAR_KEY,),
             "doctor_fk": (ColumnReference("dim_doctor", "doctor_id", None, False),),
         },
+        window_bounds={},
+        computed_docs={},
+    )
+
+
+def _dim_doctor_table_report() -> TableReport:
+    """The dimension `_fk_and_date_ref_table_report`'s `doctor_fk` points at."""
+    return TableReport(
+        name="dim_doctor",
+        columns=(("doctor_id", "VARCHAR"),),
+        row_count=1,
+        keys=None,
+        write_mode="create",
+        shape=bare_shape("dimension"),
+        upsert_key=None,
+        provenance={},
+        kind_values={},
+        author_descriptions={},
+        author_table_description=None,
+        supplement=None,
+        calendar=None,
+        references={},
         window_bounds={},
         computed_docs={},
     )
@@ -131,13 +156,14 @@ def _parse_shape_date_ref_table_report() -> TableReport:
         row_count=1,
         keys=None,
         write_mode="create",
+        shape=bare_shape("dimension"),
+        upsert_key=None,
         provenance={
             "birth_date_key": ColumnProvenance(_DATE_REF_SOURCE_TABLE, "prop__dob")
         },
         kind_values={},
         author_descriptions={},
         author_table_description=None,
-        event_log=False,
         supplement=None,
         calendar=None,
         references={"birth_date_key": (_CALENDAR_KEY,)},
@@ -161,11 +187,12 @@ def _bound_shape_date_ref_table_report(
         row_count=1,
         keys=None,
         write_mode="create",
+        shape=bare_shape("dimension_history"),
+        upsert_key=None,
         provenance={},
         kind_values={},
         author_descriptions=author_descriptions or {},
         author_table_description=None,
-        event_log=False,
         supplement=None,
         calendar=None,
         references={column_name: (_CALENDAR_KEY,)},
@@ -661,7 +688,9 @@ def test_readme_renders_dim_date_section_with_pinned_columns(
         text = render_readme(
             titled_config("dimensional"),
             emit,
+            "csv",
             ExportReport(tables=(_dim_date_table_report(),)),
+            None,
             None,
             None,
             "manifest.json",
@@ -684,6 +713,7 @@ def test_readme_date_ref_column_lines_carry_no_unit(tmp_path: Path) -> None:
         text = render_readme(
             titled_config("dimensional"),
             emit,
+            "csv",
             ExportReport(
                 tables=(
                     _fk_and_date_ref_table_report(
@@ -691,16 +721,21 @@ def test_readme_date_ref_column_lines_carry_no_unit(tmp_path: Path) -> None:
                             "event_date_key": "When the status change happened."
                         }
                     ),
+                    _dim_doctor_table_report(),
+                    _dim_date_table_report(),
                 )
             ),
+            None,
             None,
             None,
             "manifest.json",
         )
 
-    expected_line = "- `event_date_key` (INTEGER): When the status change happened."
-    assert expected_line in text
-    assert "event_date_key` (INTEGER) [" not in text
+    expected_line = (
+        "- `event_date_key` (INTEGER, joins `dim_date.date_key`): When the status"
+        " change happened."
+    )
+    assert expected_line in text.splitlines()
 
 
 def test_readme_bound_shape_column_line_renders_pinned_bound_prose(
@@ -716,17 +751,21 @@ def test_readme_bound_shape_column_line_renders_pinned_bound_prose(
         text = render_readme(
             titled_config("dimensional"),
             emit,
+            "csv",
             ExportReport(
-                tables=(_bound_shape_date_ref_table_report(bound="valid_to"),)
+                tables=(
+                    _bound_shape_date_ref_table_report(bound="valid_to"),
+                    _dim_date_table_report(),
+                )
             ),
+            None,
             None,
             None,
             "manifest.json",
         )
 
     expected_line = (
-        "- `valid_to_key` (INTEGER): The day this version ended, as `yyyymmdd`;"
-        " NULL on the latest."
+        "- `valid_to_key` (INTEGER, joins `dim_date.date_key`): The day this"
+        " version ended, as `yyyymmdd`; NULL on the latest."
     )
-    assert expected_line in text
-    assert "valid_to_key` (INTEGER) [" not in text
+    assert expected_line in text.splitlines()

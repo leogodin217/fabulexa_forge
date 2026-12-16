@@ -753,7 +753,7 @@ _PROSE_LEAKING_LABELS = """\
 tokens:
   never-a-cell-value: a token no source cell carries
 prose_tokens:
-  soft-delete lifecycle: a phrase the source export's README carries
+  own database keeps them: a phrase the source export's README carries
 unlabeled: [source.yaml]
 """
 

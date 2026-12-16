@@ -578,16 +578,16 @@ def test_dim_undescribed_table_stamps_none(tmp_path: Path) -> None:
     assert specs["dim_clinician"].author_table_description is None
 
 
-def test_dim_event_log_false_on_every_spec(tmp_path: Path) -> None:
-    """Dimensional has no event log: `event_log` stays False on every
-    compiled spec."""
+def test_dim_shapes_no_spec_as_a_change_log(tmp_path: Path) -> None:
+    """Dimensional has no event log: no compiled spec has the
+    `change_log` form."""
     emit_dir = _build_provenance_emit(tmp_path)
     config = _build_config(_dim_clinician_table_decl(), _fact_decision_table_decl())
     with open_emit(emit_dir) as emit:
         specs = _compile_specs(emit, config)
 
     for spec in specs.values():
-        assert spec.event_log is False
+        assert spec.shape.form != "change_log"
 
 
 def test_provenance_deterministic_across_compiles(tmp_path: Path) -> None:

@@ -75,7 +75,10 @@ from fabulexa_forge.reader.documentation import (
     EnumOption,
     structural_lookup_key,
 )
-from fabulexa_forge.reader.records_columns import RECORDS_TABLE_PREFIX
+from fabulexa_forge.reader.records_columns import (
+    RECORDS_TABLE_PREFIX,
+    structural_instant_columns,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -103,7 +106,7 @@ _LEAD_SIM_TIME_DESCRIPTION = (
 #: The source event log's forge-pinned documentation (design doc § The
 #: pinned event-log documentation) — mode-definitional, like the log's fixed
 #: column set and first id; no config surface exists. Applied only to a
-#: `TableReport` marked `event_log=True`.
+#: `TableReport` of the `change_log` form.
 _EVENT_LOG_TABLE_DESCRIPTION = "One row per change, in the order the changes happened."
 
 _EVENT_LOG_COLUMN_DESCRIPTIONS: "dict[str, str]" = {
@@ -287,7 +290,7 @@ def resolve_table_description(doc: "Documentation", table: "TableReport") -> str
     """
     if table.author_table_description is not None:
         return table.author_table_description
-    if table.event_log:
+    if table.shape.form == "change_log":
         return _EVENT_LOG_TABLE_DESCRIPTION
     if table.calendar is not None:
         return _DATE_DIMENSION_TABLE_DESCRIPTION
@@ -422,7 +425,7 @@ def resolve_column_doc(
         provenance nor a `computed_docs` entry, or whose source carries
         neither description nor unit.
     """
-    if table.event_log:
+    if table.shape.form == "change_log":
         pinned = _EVENT_LOG_COLUMN_DESCRIPTIONS.get(column_name)
         if pinned is not None:
             return ColumnDoc(description=pinned, unit=None, origin="forge")
@@ -459,6 +462,41 @@ def resolve_column_doc(
     if not _ns_unit_survives(column_doc.unit, output_type):
         return replace(column_doc, unit=None)
     return column_doc
+
+
+def is_raw_time(
+    doc: "Documentation", table: "TableReport", column_name: str, output_type: str
+) -> bool:
+    """Whether one output column gives a moment as a whole number.
+
+    Read from what the column carries, never from its unit: a duration may
+    count nanoseconds too.
+
+    Args:
+        doc: The emit's documentation view.
+        table: The output table report.
+        column_name: The output column name (post-rename).
+        output_type: The column's materialized DuckDB type text.
+
+    Returns:
+        True for an integer column that bounds the table's rows or carries a
+        structural instant (an interval's end included); False for every
+        other column, a calendar key (`yyyymmdd`) among them.
+    """
+    if output_type.upper() not in _INTEGER_DUCKDB_TYPES:
+        return False
+    if column_name in (table.shape.start, table.shape.end):
+        return True
+    provenance = table.provenance.get(column_name)
+    if provenance is None or is_calendar_key(table.references.get(column_name, ())):
+        return False
+    if (
+        provenance.source_table == _HISTORY_TABLE
+        and provenance.source_column == _LEAD_SIM_TIME_COLUMN
+    ):
+        return True
+    category = doc.table_entry(provenance.source_table).category
+    return provenance.source_column in structural_instant_columns(category)
 
 
 def resolve_column_enum_options(

@@ -36,17 +36,24 @@ _COMPANION_ARTIFACT_NAMES: frozenset[str] = frozenset(
 
 @dataclass(frozen=True)
 class WindowedArtifactState:
-    """The windowed facts a companion-artifact rewrite records.
+    """The windowed facts a companion rewrite records.
 
     `regime` is the incremental cadence in force; `label` is the emitting
     invocation's window or range label; `next_window_index` is the cursor's
     next index after a `--next` window, or None for a `--from`/`--to` range
-    (stateless: no cursor exists to have a next index).
+    (stateless: no cursor exists to have a next index). `start_ns` and
+    `end_ns` bound what the target holds: for a `--next` window, from 0 to
+    the window's end, since the target accumulates; for a `--from` / `--to`
+    range, the range's own bounds. `end_ns` is exclusive and may pass the
+    slice; the renderer prints the earlier of the two, but a range that
+    starts at or past the slice keeps its own end.
     """
 
     regime: Literal["calendar", "sim_time"]
     label: str
     next_window_index: int | None
+    start_ns: int
+    end_ns: int
 
 
 def companion_artifact_paths(
@@ -122,9 +129,11 @@ def write_companion_artifacts(
     readme_text = render_readme(
         config=config,
         emit=emit,
+        fmt=fmt,
         report=report,
         overlay=overlay,
         anchor=anchor,
+        windowed=windowed,
         manifest_filename=manifest_path.name,
     )
     try:

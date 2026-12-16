@@ -227,8 +227,8 @@ when either has any.
 | No anchor, full or `--next` | `Times are whole numbers: nanoseconds from the start of the data, which runs to <end>.` ("to `<end>` so far" as above) |
 | No anchor, range | `Holds one period, <from> to <to>. Times are whole numbers: nanoseconds from the start of the data.` |
 
-A window's or range's end is the earlier of its own end and the slice. Every form then adds
-`<n> tables, listed under [Tables](#tables).` (`1 table` for one).
+A window's or range's end is the earlier of its own end and the slice; a range that starts at or past the slice shows
+its own end. Every form then adds `<n> tables, listed under [Tables](#tables).` (`1 table` for one).
 
 **Shapes.** Every output table has one. It picks the index label, the paragraph in section 4 and the line under
 the table's heading.
@@ -339,12 +339,12 @@ drop: a type that elects its number has no id column, and a link to it carries t
 |---|---|
 | One target table | ``joins `customers.id` `` |
 | A target with history | adds `(one row per version)` |
-| A `partial` target, alone | adds `(not every value has a row there)` |
+| A `partial` target, alone or beside one that is not | adds `(not every value has a row there)`; several targets of one condition, all `partial`, carry no mark |
 | One record type split over several tables | ``joins `managed_hosts.id` or `fleet_hosts.id` `` |
 | The two columns' types differ | adds `(compare as text)` |
 | Exactly one condition | ``joins `patients.id` when `patient_kind` is `patient` `` |
 | Several conditions | one sub-bullet each: ``when `item_type` is `ward`: joins `wards.id` `` |
-| A target table that delivers no matching column | ``points at `dim_x` `` |
+| A target table that delivers no matching column | ``points at `dim_x` ``; beside one that does, ``joins `a.id` or points at `b` ``, the joins first |
 | Listed values, none glossed | ``Values: `regular`, `vip`.`` on the line |
 | Listed values, any glossed | one sub-bullet per value: `` `waiting`: Booked in, not yet seen `` |
 
@@ -725,7 +725,8 @@ class WindowedArtifactState:
     `end_ns` bound what the target holds: for a `--next` window, from 0 to
     the window's end, since the target accumulates; for a `--from` / `--to`
     range, the range's own bounds. `end_ns` is exclusive and may pass the
-    slice; the renderer prints the earlier of the two.
+    slice; the renderer prints the earlier of the two, but a range that
+    starts at or past the slice keeps its own end.
     """
 
     regime: Literal["calendar", "sim_time"]

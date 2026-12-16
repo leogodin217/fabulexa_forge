@@ -476,13 +476,14 @@ keys (§ Per mode, Dimensional).
    `uv run python tools/qa/scd2_windows.py my-config.yaml <out>.duckdb` must exit 0
    with every Type-2 table in `scd2_tables_checked`.
 
-   Then read the generated `<out>-<mode>-readme.md`: its table
-   and column descriptions are inherited from the sidecar, so they speak of the
-   *type* and its engine bookkeeping, not your table. A collection fact reads as the
-   collection ("every record currently waiting"), a fact and a dim over one type both
-   get the type's line, and `fk` / `derived` columns get none. Override each wrong or
-   missing one with `description:` on the table or column
-   (`examples/recipes/table-descriptions/config.yaml`).
+   Then read the generated `<out>-<mode>-readme.md` as its reader will. Forge writes
+   the dates covered, how to read each shape of table, the index, the "joins" marks
+   and the text of every structural, `fk`, `derived` and `date_ref` column. The
+   other table and column descriptions are inherited from the sidecar, so they speak
+   of the *type*, not your table: a collection fact reads as the collection ("every
+   record currently waiting"), and a fact and a dim over one type both get the
+   type's line. Override each wrong or missing one with `description:` on the table
+   or column (`examples/recipes/table-descriptions/config.yaml`).
 
    Fix and re-run from step 4. The config is done when it exits 0 **and** this profile
    holds no surprise you cannot justify from the atlas.
@@ -1300,20 +1301,22 @@ export lacks (a sidecar column) is not checked. Ship at exit 0 (1 is a finding,
 checked: look each up in `duckdb_columns()` of the export, and run each
 derivation's numbers there before you write them.
 
-**The README repeats the emit's scenario narrative** (`scenario_description`)
-after the overlay's `## overview`, and the manifest mirrors it. When that narrative
+**The README's overview has one voice**: the overlay's `## overview`, alone. An
+export without one opens with the emit's scenario narrative
+(`scenario_description`), so write an overview for every export you publish. The
+manifest carries the narrative either way. When that narrative
 gives away what the export's reader is meant to find (an unlabeled hunt tier
 whose emit says how many hosts attack and how), add a `## scenario` slot to the
-overlay: its text renders, and is mirrored, in place of the emit's; an empty
-`## scenario` withholds it. The manifest then records
+overlay: its text stands in the emit's place in the manifest, and in a README
+without an overview; an empty `## scenario` withholds it. The manifest then records
 `scenario_description_origin: readme_overlay`, so the text is never mistaken for
 the emit's. Write what the dataset's own handout would say (the system, the
 span, the inventory), never the hosts' intent or counts. Leave the slot out of
-a labeled tier's overlay: there the emit's narrative is the point. The same
-emit prose reaches the README a second way: a source event log's `item_type`
+a labeled tier's overlay: there the emit's narrative is the point. The emit's
+prose reaches the README another way: a source event log's `item_type`
 values are glossed with each source kind's description. Give such an events
-source a `description:` (re-voices that label's gloss) and read the rendered
-`Declared values:` lists before you publish.
+source a `description:` (re-voices that label's gloss) and read the values listed
+under each column before you publish.
 
 ## Hard rules
 

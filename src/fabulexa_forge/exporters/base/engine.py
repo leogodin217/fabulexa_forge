@@ -76,6 +76,7 @@ from fabulexa_forge.exporters.output_target import (
 )
 from fabulexa_forge.exporters.query_spec import (
     QuerySpec,
+    TableShape,
     declare_keys_active,
     keys_not_declarable_csv_notice,
     write_query_specs,
@@ -267,6 +268,9 @@ def build_base_query_specs(
                 table_name=table_spec.table_name,
                 parts=(sql,),
                 write_mode=write_mode,
+                shape=TableShape(
+                    form="every_record", start=None, end=None, selected=False
+                ),
                 keys=(
                     resolve_base_table_keys(sidecar, table_spec)
                     if declare_keys

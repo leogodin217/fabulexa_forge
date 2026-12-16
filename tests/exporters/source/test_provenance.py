@@ -358,7 +358,7 @@ def test_state_table_undescribed_declaration_stamps_none(tmp_path: Path) -> None
 
 
 def test_event_log_spec_is_the_only_marked_spec(tmp_path: Path) -> None:
-    """The event log's compiled spec is the only one with `event_log=True`,
+    """The event log's compiled spec is the only one of the `change_log` form,
     and its `author_table_description` stays `None` -- no config surface
     exists for it."""
     emit_dir = build_source_test_emit(tmp_path)
@@ -369,20 +369,20 @@ def test_event_log_spec_is_the_only_marked_spec(tmp_path: Path) -> None:
     plan = _build_plan(emit_dir, tables, events=events)
     specs = build_source_query_specs(plan)
 
-    marked = [spec for spec in specs if spec.event_log]
+    marked = [spec for spec in specs if spec.shape.form == "change_log"]
     assert len(marked) == 1
     assert marked[0].table_name == "audit"
     assert marked[0].author_table_description is None
 
 
 def test_plan_with_no_events_declaration_marks_nothing(tmp_path: Path) -> None:
-    """A plan with no `events` declaration marks no spec `event_log`."""
+    """A plan with no `events` declaration shapes no spec as a change log."""
     emit_dir = build_source_test_emit(tmp_path)
     tables = (SourceTableDecl(name="visit", kind="visit"),)
     plan = _build_plan(emit_dir, tables)
     specs = build_source_query_specs(plan)
 
-    assert all(spec.event_log is False for spec in specs)
+    assert all(spec.shape.form != "change_log" for spec in specs)
 
 
 # ---------------------------------------------------------------------------

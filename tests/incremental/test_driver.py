@@ -2381,8 +2381,7 @@ def test_windowed_and_full_table_description_forwarding_identical(
         == full_spec.author_table_description
         == "The entity dimension."
     )
-    assert windowed_table.event_log is False
-    assert full_spec.event_log is False
+    assert windowed_table.shape == full_spec.shape
 
 
 # ---------------------------------------------------------------------------

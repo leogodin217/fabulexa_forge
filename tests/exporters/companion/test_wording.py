@@ -5,7 +5,6 @@ forge-written text holds a word a reader of the export would not know."""
 from __future__ import annotations
 
 import json
-import re
 from collections.abc import Mapping
 from typing import TYPE_CHECKING
 
@@ -16,64 +15,39 @@ from _support.computed_columns import (
     exported_column_docs,
 )
 from _support.spanning import write_spanning_presentation
+from _support.word_guard import GUARDED_WORDS, guarded_words
 
 from exporters.companion._fixtures import (
     EVENT_LOG_COLUMN_DESCRIPTIONS,
     EVENT_LOG_TABLE_DESCRIPTION,
 )
-from fabulexa_forge.exporters.companion import dictionary
+from fabulexa_forge.exporters.companion import dictionary, reading_guide
 from fabulexa_forge.exporters.dimensional import journey
 from fabulexa_forge.reader import documentation
 
 if TYPE_CHECKING:
     from pathlib import Path
-
-GUARDED_WORDS = (
-    "emit",
-    "base layer",
-    "sidecar",
-    "bundle",
-    "tape",
-    "horizon",
-    "slice",
-    "election",
-    "elected",
-    "surface",
-    "sim-time",
-    "simulation",
-    "simulated",
-    "fabricated",
-    "reshape",
-    "declared",
-    "fork",
-    "branch",
-    "anchor",
-    "provenance",
-    "build time",
-    "kind",
-    "ordinal",
-    "mint",
-    "spine",
-    "projection",
-    "scenario",
-    "grain",
-    "composite",
-    "engine",
-    "lifecycle",
-)
-"""The words forge's own text may not use: its name for a thing, not the
-reader's."""
-
-_GUARD = re.compile(
-    r"\b(?:" + "|".join(w.replace(" ", r"\s+") for w in GUARDED_WORDS) + r")\b",
-    re.IGNORECASE,
-)
+    from types import ModuleType
 
 
-def guarded_words(text: str) -> list[str]:
-    """The guarded words `text` holds, lowercased, in order: whole words, case
-    ignored, text in backticks exempt."""
-    return [match.lower() for match in _GUARD.findall(re.sub(r"`[^`]*`", "``", text))]
+def _texts_in(value: object) -> list[str]:
+    """The strings `value` is or holds: a mapping's values, a tuple's items."""
+    if isinstance(value, str):
+        return [value]
+    if isinstance(value, Mapping):
+        return [text for item in value.values() for text in _texts_in(item)]
+    if isinstance(value, tuple):
+        return [text for item in value for text in _texts_in(item)]
+    return []
+
+
+def _module_texts(module: ModuleType) -> dict[str, list[str]]:
+    """The strings each module-level name of `module` holds, dunders aside."""
+    return {
+        name: texts
+        for name, value in vars(module).items()
+        if not name.startswith("__") and (texts := _texts_in(value))
+    }
 
 
 _ONE_RUN = "The same on every row: this dataset holds one run."
@@ -382,15 +356,39 @@ def test_dictionary_and_journey_texts_hold_no_guarded_word() -> None:
     """No string of the dictionary module, read whole so that a new one is
     covered, and no journey text holds a guarded word."""
     texts: list[str] = list(journey._CHANNEL_DESCRIPTIONS.values())
-    for name, value in vars(dictionary).items():
-        if name.startswith("__"):
-            continue
-        if isinstance(value, str):
-            texts.append(value)
-        elif isinstance(value, Mapping):
-            texts.extend(value.values())
+    for held in _module_texts(dictionary).values():
+        texts.extend(held)
 
     assert set(STRUCTURAL_TEXT.values()) <= set(texts)
+    assert {text: guarded_words(text) for text in texts if guarded_words(text)} == {}
+
+
+def test_every_text_of_the_reading_guide_is_under_the_guard() -> None:
+    """`FORGE_TEXT` holds each string of the module, read whole: a sentence
+    added beside it and left out of it fails here by the name of its constant."""
+    held = _module_texts(reading_guide)
+    guarded = set(held.pop("FORGE_TEXT"))
+
+    escaped = {
+        name: missing
+        for name, texts in held.items()
+        if (
+            missing := [
+                text
+                for text in texts
+                if reading_guide._quote_placeholders(text) not in guarded
+            ]
+        )
+    }
+
+    assert {"LAST_LINE", "FORM_LABELS", "_FORM_PARAGRAPHS", "_SPAN_LINES"} <= set(held)
+    assert escaped == {}
+
+
+def test_reading_guide_texts_hold_no_guarded_word() -> None:
+    """No block, label or line the README is built from holds a guarded word."""
+    texts = reading_guide.FORGE_TEXT
+
     assert {text: guarded_words(text) for text in texts if guarded_words(text)} == {}
 
 

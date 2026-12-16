@@ -136,8 +136,8 @@ def manifest_column_docs(
 
 
 def readme_column_docs(readme_path: "Path") -> dict[ColumnKey, str]:
-    """Every column's text as a README file states it, `[unit]` included;
-    empty for a column with none."""
+    """Every column's text as a README file states it, `[unit]` included and
+    listed values left out; empty for a column with none."""
     docs: dict[ColumnKey, str] = {}
     table = ""
     for line in readme_path.read_text(encoding="utf-8").splitlines():
@@ -145,7 +145,7 @@ def readme_column_docs(readme_path: "Path") -> dict[ColumnKey, str]:
             table = line.removeprefix("### ")
         elif line.startswith("- `") and "` (" in line:
             head, _, text = line.partition("): ")
-            docs[(table, head.split("`")[1])] = text
+            docs[(table, head.split("`")[1])] = text.partition("Values: `")[0].rstrip()
     return docs
 
 

@@ -28,6 +28,7 @@ from _support.sidecar_builder import OriginDecl, TypeDecl, prop_column, write_em
 from _support.spanning import write_spanning
 
 from exporters.base._base_emits import DAY_NS, build_base_test_emit
+from fabulexa_forge.anchor import resolve_effective_anchor
 from fabulexa_forge.config.models import (
     ColumnDecl,
     DerivedSpec,
@@ -280,7 +281,7 @@ def test_next_csv_window0_artifacts_at_root_not_in_drop_dir(tmp_path: Path) -> N
 def test_second_next_rewrites_artifacts_whole_state(tmp_path: Path) -> None:
     """The manifest's `next_window_index` advances, and an overlay note added
     only on the second call proves the README rewrite is whole-state, not
-    incremental (the README carries no window-to-window facts on its own)."""
+    incremental."""
     emit_dir = build_base_test_emit(tmp_path)
     config = _base_config(sim_period_ns=2 * DAY_NS)
     out = tmp_path / "drops"
@@ -505,6 +506,123 @@ def test_range_writes_null_next_window_index(tmp_path: Path) -> None:
         "next_window_index": None,
     }
     _assert_row_counts_are_none(manifest)
+
+
+# ---------------------------------------------------------------------------
+# What a windowed export's README says of its period and its folders
+# ---------------------------------------------------------------------------
+
+_FOLDERS_NOTE = (
+    "The data comes in one folder per period, in the order of the folders' names."
+    " Each table says below how to put its folders together."
+)
+_DELIVERY_RECORDS_NOTE = (
+    "The tables `_export_meta` and `_export_windows` only record the deliveries."
+)
+
+
+def _assert_windowed_readme(
+    path: Path, coverage: str, notes: set[str], under_heading: str
+) -> None:
+    """The README's coverage line, which of the two `--next` notes it holds, an
+    index without counts, and what stands between the table's heading and its
+    first column."""
+    readme = path.read_text(encoding="utf-8")
+    blocks = readme.split("\n\n")
+    assert blocks[1] == f"{coverage} 1 table, listed under [Tables](#tables)."
+    assert {_FOLDERS_NOTE, _DELIVERY_RECORDS_NOTE} & set(blocks) == notes
+    assert (
+        "\n\n| Table | Type |\n| --- | --- |\n"
+        "| [`patient`](#patient) | Every record |\n\n"
+        f"### patient\n\n{under_heading}- `patient_key` (BIGINT)"
+    ) in readme
+
+
+@pytest.mark.parametrize(
+    ("fmt", "out_name", "readme_name", "note", "under_heading"),
+    [
+        pytest.param(
+            "csv",
+            "drops",
+            "drops/base-readme.md",
+            _FOLDERS_NOTE,
+            "Each folder holds this table whole: use the newest one.\n\n",
+            id="csv",
+        ),
+        pytest.param(
+            "duckdb",
+            "wh.duckdb",
+            "wh-base-readme.md",
+            _DELIVERY_RECORDS_NOTE,
+            "",
+            id="duckdb",
+        ),
+    ],
+)
+def test_next_readme_tells_what_the_target_holds_so_far(
+    tmp_path: Path,
+    fmt: Literal["csv", "duckdb"],
+    out_name: str,
+    readme_name: str,
+    note: str,
+    under_heading: str,
+) -> None:
+    """After two daily windows of a five-day emit the README covers both, from
+    the start of the data. CSV tells how to put the folders together; DuckDB
+    names its two delivery tables instead."""
+    emit_dir = build_base_test_emit(tmp_path)
+    config = ExportConfig(
+        title="Test export", mode="base", incremental=IncrementalConfig(period="day")
+    )
+
+    with open_emit(emit_dir) as emit:
+        anchor = resolve_effective_anchor(emit.sidecar.runtime(), None, None, None)
+        for _window in range(2):
+            export_incremental_next(
+                emit,
+                config,
+                tmp_path / out_name,
+                fmt,
+                anchor,
+                discard_notice_sink,
+                overlay=None,
+                supplements=(),
+            )
+
+    _assert_windowed_readme(
+        tmp_path / readme_name,
+        "Covers 2024-01-01 00:00 to 2024-01-03 00:00 so far (UTC).",
+        {note},
+        under_heading,
+    )
+
+
+def test_range_readme_tells_of_its_own_period(tmp_path: Path) -> None:
+    """A range's README gives the range's own bounds and says its table is whole
+    at the period's end, with neither `--next` note."""
+    emit_dir = build_base_test_emit(tmp_path)
+    out = tmp_path / "range_out"
+
+    with open_emit(emit_dir) as emit:
+        export_window(
+            emit,
+            ExportConfig(title="Test export", mode="base"),
+            out,
+            "csv",
+            resolve_effective_anchor(emit.sidecar.runtime(), None, None, None),
+            Window(index=None, start_ns=DAY_NS, end_ns=2 * DAY_NS, label="r"),
+            None,
+            discard_notice_sink,
+            overlay=None,
+            supplements=(),
+        )
+
+    _assert_windowed_readme(
+        out / "base-readme.md",
+        "Holds one period, 2024-01-02 00:00 to 2024-01-03 00:00 (UTC).",
+        set(),
+        "Holds every row, as it stood at the end of this period.\n\n",
+    )
 
 
 # ---------------------------------------------------------------------------

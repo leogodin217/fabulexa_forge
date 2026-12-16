@@ -536,6 +536,14 @@ Every other case and file is unchanged. Anything else that moves is a defect.
 10. **Contracts come from the doc; no separate design pass.** They were reviewed there.
 11. **History `value` reads "The value that took effect."**, without the doc's ", as text" (its § 3 is corrected to match). A `value_map` to
     numbers, for one, delivers the column as BIGINT, so the clause was false there; the README prints the type beside the name anyway.
+12. **`how_to_read` takes `lists`** beside `raw_times`. Whether a column lists values is known from the emit's documentation, which no report holds.
+13. **A range says nothing that only a whole export makes true.** One that starts at or past the data's end shows its own end (the earlier-of rule
+    would print its dates backwards), and the change log's paragraph leaves out "To see what an item … looked like earlier": a range holds only its
+    own rows.
+14. **A partial target beside a complete one carries "(not every value has a row there)".** Split over several tables, all partial, stays unmarked as
+    the doc has it. Unmarked beside a complete one, "or" would send a reader to a table that silently drops rows. Where only some targets of one
+    condition deliver their key, the line reads "joins `a.id` or points at `b`".
+15. **The change log is `selected` when any of its sources is filtered.** Considered: only when all are. It would hide that records are missing.
 
 ## What Doesn't Change
 

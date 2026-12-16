@@ -86,6 +86,7 @@ from fabulexa_forge.exporters.dimensional.references import (
     resolve_dimensional_references,
 )
 from fabulexa_forge.exporters.dimensional.scd import build_scd2_unreadable_count_sql
+from fabulexa_forge.exporters.dimensional.shapes import dimensional_shape
 from fabulexa_forge.exporters.dimensional.validation import (
     TableResolution,
     resolve_table,
@@ -641,13 +642,14 @@ def build_query_specs(
         verbatim; `kind_values` stays empty — dimensional has no
         kind-name-as-value output column. `author_descriptions` is stamped
         from the table's column entries (§ `_table_author_descriptions`),
-        keyed by each entry's own output name. `references` is stamped from
+        keyed by each entry's own output name. `shape` is stamped from
+        `dimensional_shape`. `references` is stamped from
         `resolve_dimensional_references` once every table is resolved;
         `window_bounds` from
         `_table_window_bounds(table_decl)`; `computed_docs` from
         `_table_computed_docs(table_decl, config)`. The windowed compile
         derives its specs from the full compile through
-        `dataclasses.replace` and so carries all three unchanged.
+        `dataclasses.replace` and so carries all four unchanged.
 
     Raises:
         ExportError: An always-on business rule fails (including
@@ -912,6 +914,7 @@ def _compile_tables(
             table_name=table_decl.name,
             parts=parts,
             write_mode="create",
+            shape=dimensional_shape(table_decl, resolution.matches_no_row),
             provenance=provenance,
             author_descriptions=_table_author_descriptions(table_decl),
             author_table_description=table_decl.description,

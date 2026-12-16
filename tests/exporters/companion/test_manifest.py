@@ -12,6 +12,7 @@ from zoneinfo import ZoneInfo
 import pytest
 import yaml
 from _support.branches import SURGE_BRANCH
+from _support.table_shapes import bare_shape
 
 from exporters.companion._fixtures import (
     ACTOR_TABLE_DESCRIPTION,
@@ -62,11 +63,12 @@ def _two_table_report(*, row_count: int | None) -> ExportReport:
                 row_count=row_count,
                 keys=TableKeys(primary_key=("id",), unique=(("name",),)),
                 write_mode="create",
+                shape=bare_shape("dimension"),
+                upsert_key=None,
                 provenance={},
                 kind_values={},
                 author_descriptions={},
                 author_table_description=None,
-                event_log=False,
                 supplement=None,
                 calendar=None,
                 references={},
@@ -79,11 +81,12 @@ def _two_table_report(*, row_count: int | None) -> ExportReport:
                 row_count=row_count,
                 keys=None,
                 write_mode="create",
+                shape=bare_shape("fact"),
+                upsert_key=None,
                 provenance={},
                 kind_values={},
                 author_descriptions={},
                 author_table_description=None,
-                event_log=False,
                 supplement=None,
                 calendar=None,
                 references={},
@@ -331,7 +334,11 @@ def test_windowed_next_carries_int_cursor(tmp_path: Path) -> None:
         emit_dir,
         anchor=None,
         windowed=WindowedArtifactState(
-            regime="calendar", label="2024-01", next_window_index=3
+            regime="calendar",
+            label="2024-01",
+            next_window_index=3,
+            start_ns=0,
+            end_ns=100,
         ),
         row_count=None,
     )
@@ -356,7 +363,11 @@ def test_windowed_range_carries_null_cursor(tmp_path: Path) -> None:
         emit_dir,
         anchor=None,
         windowed=WindowedArtifactState(
-            regime="sim_time", label="0-100", next_window_index=None
+            regime="sim_time",
+            label="0-100",
+            next_window_index=None,
+            start_ns=0,
+            end_ns=100,
         ),
         row_count=None,
     )
@@ -538,11 +549,12 @@ def test_override_on_computed_column_with_no_provenance_renders_description_only
                         row_count=1,
                         keys=None,
                         write_mode="create",
+                        shape=bare_shape("fact"),
+                        upsert_key=None,
                         provenance={},
                         kind_values={},
                         author_descriptions={"computed_flag": "A derived flag."},
                         author_table_description=None,
-                        event_log=False,
                         supplement=None,
                         calendar=None,
                         references={},
@@ -580,6 +592,8 @@ def test_table_spanning_multiple_source_tables_forwards_no_description(
                     row_count=1,
                     keys=None,
                     write_mode="create",
+                    shape=bare_shape("dimension"),
+                    upsert_key=None,
                     provenance={
                         "a": ColumnProvenance("records__actor", "prop__full_name"),
                         "b": ColumnProvenance("records__team", "prop__team_name"),
@@ -587,7 +601,6 @@ def test_table_spanning_multiple_source_tables_forwards_no_description(
                     kind_values={},
                     author_descriptions={},
                     author_table_description=None,
-                    event_log=False,
                     supplement=None,
                     calendar=None,
                     references={},
@@ -700,9 +713,11 @@ def test_readme_and_manifest_render_same_authored_prose(tmp_path: Path) -> None:
         readme_text = render_readme(
             config=titled_config("source"),
             emit=emit,
+            fmt="csv",
             report=report,
             overlay=None,
             anchor=None,
+            windowed=None,
             manifest_filename="source-manifest.json",
         )
 
@@ -722,14 +737,22 @@ def test_documentation_identical_across_windows(tmp_path: Path) -> None:
     first = _build_documented_document(
         emit_dir,
         windowed=WindowedArtifactState(
-            regime="calendar", label="2024-01", next_window_index=1
+            regime="calendar",
+            label="2024-01",
+            next_window_index=1,
+            start_ns=0,
+            end_ns=100,
         ),
         row_count=None,
     )
     second = _build_documented_document(
         emit_dir,
         windowed=WindowedArtifactState(
-            regime="calendar", label="2024-02", next_window_index=2
+            regime="calendar",
+            label="2024-02",
+            next_window_index=2,
+            start_ns=0,
+            end_ns=200,
         ),
         row_count=None,
     )
