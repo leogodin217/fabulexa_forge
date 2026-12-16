@@ -218,7 +218,9 @@ def _assert_names_are_in_the_dataset(export: Export) -> None:
 
 def _unknown_names(export: Export) -> list[str]:
     """What the README check finds in an export's own README."""
-    findings = readme_sql.check_readme({"config.yaml": export.out}, export.readme_path)
+    findings = readme_sql.check_readme(
+        {"config.yaml": export.out}, {}, export.readme_path
+    )
     return [finding.cause for finding in findings]
 
 
@@ -435,7 +437,7 @@ def test_readme_check_passes_an_export_and_fails_a_planted_name(
     assert _unknown_names(export) == []
     assert [
         finding.cause
-        for finding in readme_sql.check_readme({"config.yaml": export.out}, planted)
+        for finding in readme_sql.check_readme({"config.yaml": export.out}, {}, planted)
     ] == [f"unknown column {table}.nowhere"]
 
 

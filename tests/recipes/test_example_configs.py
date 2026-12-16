@@ -27,6 +27,11 @@ returns `[]`):
 - R7 every export opens with an authored overview (its config names an overlay
   whose `## overview` has text), and neither an overlay nor a description holds
   a word of how the data was made (`MAKING_WORD`).
+- R8 every ```sql block of the world's README.md states its answer: it expects
+  no rows, or prints its result in a table under `Result:`. A result printed for
+  the corrupted extract stands beside that answer, never in its place, and only
+  in a world with a `corrupt.yaml`. The numbers are compared where the SQL runs.
+  An overlay's blocks are not held to it.
 
 Each rule has a negative test that builds one violation in a copy of a real
 world under tmp_path, so every run proves the rule non-vacuous.
@@ -405,6 +410,37 @@ def check_readme_prose(world: Path) -> list[str]:
     return violations
 
 
+#: The config that writes a world's corrupted extract.
+_CORRUPT_CONFIG = "corrupt.yaml"
+
+
+def check_queries_state_their_answer(world: Path) -> list[str]:
+    """R8: every SQL block of the world's README.md expects no rows or prints its
+    result, and a corrupted result stands only in a world that corrupts. A
+    caption with no table below it prints nothing."""
+    corrupts = (world / _CORRUPT_CONFIG).exists()
+    readme = world / "README.md"
+    if not readme.exists():
+        return []
+    violations: list[str] = []
+    for block in _README_SQL.extract_sql_blocks(readme.read_text(encoding="utf-8")):
+        where = f"{_label(readme)}:{block.line}"
+        printed = {result.corrupted for result in block.results if result.columns}
+        if not block.expect_no_rows and False not in printed:
+            only = " but the corrupted extract's" if printed else ""
+            violations.append(
+                f"{where}: sql block prints no result{only} (add a table under"
+                f" `{_README_SQL.RESULT_CAPTION}`, or open the block with"
+                f" `{_README_SQL.EXPECT_NO_ROWS}`)"
+            )
+        if True in printed and not corrupts:
+            violations.append(
+                f"{where}: sql block prints a result on the corrupted extract,"
+                f" but the world has no {_CORRUPT_CONFIG}"
+            )
+    return violations
+
+
 RULES: dict[str, Callable[[Path], list[str]]] = {
     "R1": check_known_shapes_load,
     "R2": check_no_kind_vocabulary_names,
@@ -413,6 +449,7 @@ RULES: dict[str, Callable[[Path], list[str]]] = {
     "R5": check_calendar_covers_span,
     "R6": check_readme_names,
     "R7": check_readme_prose,
+    "R8": check_queries_state_their_answer,
 }
 
 
@@ -714,4 +751,72 @@ def test_readme_prose_refuses_a_word_of_how_the_data_was_made(tmp_path: Path) ->
             " 'It simulates a shop; simulating two needs simulations.'"
             for word in ("simulates", "simulating", "simulations")
         ),
+    ]
+
+
+#: A query as a page writes it, with no result below it.
+_PLANTED_QUERY = "```sql\n-- on the dimensional.yaml export\nselect 1 as one;\n```\n"
+
+_PLANTED_TABLE = "\n| one |\n|---:|\n| 1 |\n"
+
+
+def _plant_query(world: Path, answer: str) -> str:
+    """Append `_PLANTED_QUERY` and `answer` to the world's README.md; the
+    `<world>/README.md:<line>` a violation of that block opens with."""
+    readme = world / "README.md"
+    text = readme.read_text(encoding="utf-8") + "\n"
+    readme.write_text(text + _PLANTED_QUERY + answer, encoding="utf-8")
+    return f"{world.name}/README.md:{len(text.splitlines()) + 1}"
+
+
+@pytest.mark.parametrize(
+    "answer",
+    ["", "\nOne row: 1.\n", "\nResult:\n\nOne row.\n", f"\nResults:\n{_PLANTED_TABLE}"],
+    ids=["nothing", "prose", "caption-without-a-table", "another-caption"],
+)
+def test_queries_refuse_a_block_without_an_answer(tmp_path: Path, answer: str) -> None:
+    """R8: a SQL block that neither expects no rows nor prints a captioned
+    result is refused, naming its line."""
+    world = copy_world("retail", tmp_path)
+    where = _plant_query(world, answer)
+
+    violations = check_queries_state_their_answer(world)
+
+    assert violations == [
+        f"{where}: sql block prints no result (add a table under `Result:`, or"
+        " open the block with `-- expect: no rows`)"
+    ]
+
+
+def test_queries_refuse_only_a_corrupted_result(tmp_path: Path) -> None:
+    """R8: a result printed only for the corrupted extract leaves the query
+    without its clean answer."""
+    world = copy_world("retail", tmp_path)
+    where = _plant_query(world, f"\nResult on the corrupted extract:\n{_PLANTED_TABLE}")
+
+    violations = check_queries_state_their_answer(world)
+
+    assert violations == [
+        f"{where}: sql block prints no result but the corrupted extract's (add a"
+        " table under `Result:`, or open the block with `-- expect: no rows`)"
+    ]
+
+
+def test_queries_refuse_a_corrupted_result_in_a_world_that_corrupts_nothing(
+    tmp_path: Path,
+) -> None:
+    """R8: ride-sharing has no `corrupt.yaml`, so no page of it prints a result
+    on a corrupted extract."""
+    world = copy_world("ride-sharing", tmp_path)
+    where = _plant_query(
+        world,
+        f"\nResult:\n{_PLANTED_TABLE}"
+        f"\nResult on the corrupted extract:\n{_PLANTED_TABLE}",
+    )
+
+    violations = check_queries_state_their_answer(world)
+
+    assert violations == [
+        f"{where}: sql block prints a result on the corrupted extract, but the"
+        " world has no corrupt.yaml"
     ]

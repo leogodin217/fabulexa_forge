@@ -2,7 +2,7 @@ sprint: qa-hygiene
 parent_branch: qa-hygiene
 baseline_sha: 65f125d5614b25e39f04eabcb244c44e76b221b5
 started: 2026-12-16
-current_phase: 1
+current_phase: 3
 tier: standard
 # Before Phase 1: spec § Step 0 (merge main). Phase 1's second step needs ff-world-readmes merged; not merged yet: Phase 2 first.
 # Only the matrix run at the sprint end waits for S4 C (typoed-references).
@@ -18,7 +18,7 @@ gates:
     - "PYTEST_ADDOPTS=--maxfail=3 ~/.claude/handoffs/control2/gate make check"
 phases:
   1:
-    status: pending
+    status: complete
     name: "a printed result is compared"
     demo: "docs/sprints/qa-hygiene/demos/phase_1_results.py"
     steps:
@@ -27,10 +27,10 @@ phases:
       - kind: source
         summary: "one gated build of eight exports; the three pages' 25 results as tables, the three wrong ones and their prose, two corrupt.yaml headers; the guard and its negatives; PROCESS.md and the skill"
   2:
-    status: pending
+    status: complete
     name: "an open code fence stays in its section"
     demo: "docs/sprints/qa-hygiene/demos/phase_2_fence.py"
   3:
-    status: pending
+    status: complete
     name: "cleanup"
     demo: "docs/sprints/qa-hygiene/demos/phase_3_cleanup.py"

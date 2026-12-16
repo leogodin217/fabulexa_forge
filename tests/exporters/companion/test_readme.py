@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING
 from zoneinfo import ZoneInfo
 
 import pytest
+from _support.sidecar_builder import OriginDecl, TypeDecl, prop_column, write_emit
 
 from exporters.companion._fixtures import (
     ACTOR_TABLE_DESCRIPTION,
@@ -35,6 +36,7 @@ from fabulexa_forge.config.models import ExportConfig
 from fabulexa_forge.exporters.companion import dictionary as dictionary_module
 from fabulexa_forge.exporters.companion.artifacts import WindowedArtifactState
 from fabulexa_forge.exporters.companion.overlay import ReadmeOverlay
+from fabulexa_forge.exporters.companion.readme import contained
 from fabulexa_forge.exporters.query_spec import (
     ColumnProvenance,
     ColumnReference,
@@ -348,6 +350,201 @@ def test_one_table_is_enough_for_a_note(emit_dir: Path) -> None:
 
     assert _LISTS_NOTE in text
     assert _RAW_TIMES_NOTE in text
+
+
+# ---------------------------------------------------------------------------
+# Free text with an open code fence
+# ---------------------------------------------------------------------------
+
+_OPEN_FENCE = "Intro.\n\n```sql\nselect 1"
+_QUOTED_FENCE = "> Intro.\n>\n> ```sql\n> select 1"
+_CLOSED_FENCE = f"{_OPEN_FENCE}\n```"
+
+
+@pytest.mark.parametrize(
+    ("text", "quoted"),
+    [
+        pytest.param(
+            "Intro\n```\nunclosed", "> Intro\n> ```\n> unclosed", id="backticks"
+        ),
+        pytest.param("a\n~~~\nx", "> a\n> ~~~\n> x", id="tildes"),
+        pytest.param(
+            "~~~ `x`\ny", "> ~~~ `x`\n> y", id="backticks-after-a-tilde-opener"
+        ),
+        pytest.param("a\n````\nx\n```", "> a\n> ````\n> x\n> ```", id="shorter-closer"),
+        pytest.param("```\nx\n~~~", "> ```\n> x\n> ~~~", id="other-mark-as-closer"),
+        pytest.param("```\nx\n``` sql", "> ```\n> x\n> ``` sql", id="closer-with-text"),
+        pytest.param("a\n  ```\n  x", "> a\n>   ```\n>   x", id="indented-opener"),
+        pytest.param(
+            "```\na\n```\n```\nb",
+            "> ```\n> a\n> ```\n> ```\n> b",
+            id="second-fence-open",
+        ),
+        pytest.param(
+            "- a\n  ```\nx\n  ```",
+            "> - a\n>   ```\n> x\n>   ```",
+            id="dedented-in-a-list-item",
+        ),
+        pytest.param(
+            "a\n  ```\nx\n  ```\nb",
+            "> a\n>   ```\n> x\n>   ```\n> b",
+            id="dedented-closed-at-top-level",
+        ),
+        pytest.param(
+            "a  \n\n```\nx\n \ny\n",
+            "> a  \n>\n> ```\n> x\n>\n> y",
+            id="blank-lines",
+        ),
+        pytest.param("a\r\n```\r\nx", "> a\n> ```\n> x", id="crlf"),
+        pytest.param(
+            "```\nx\u2028```", "> ```\n> x\u2028```", id="closer-inside-a-line"
+        ),
+    ],
+)
+def test_text_with_an_open_fence_is_quoted(text: str, quoted: str) -> None:
+    """Every line of a text that leaves a code fence open is in the quote."""
+    assert contained(text) == quoted
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        pytest.param("", id="empty"),
+        pytest.param("One.\n\nTwo.\n", id="no-fence"),
+        pytest.param("a\n```sql\nx\n```\nb\n", id="closed"),
+        pytest.param("a\r\n```\r\nx\r\n```\r\n", id="closed-crlf"),
+        pytest.param("```\nx\n  ````` \t", id="longer-indented-closer"),
+        pytest.param("````\n```\n````", id="shorter-fence-inside"),
+        pytest.param("a\n```x``` b", id="inline-backticks"),
+        pytest.param(
+            "1. do\n   ```bash\n   x\n\n   ```\n2. next", id="closed-in-a-list-item"
+        ),
+        pytest.param("- a\n  ```\n\tx\n  ```", id="tab-indented-code"),
+        pytest.param("- a\n  - b\n    ```\n    x\n    ```", id="nested-at-four"),
+        pytest.param("- a\n  - b\n    ```\n    x", id="nested-at-four-open"),
+    ],
+)
+def test_text_that_hides_nothing_is_unchanged(text: str) -> None:
+    """A text whose fences are closed, or end with their list, stays as written."""
+    assert contained(text) == text
+
+
+@pytest.fixture(scope="module")
+def open_fence_emit_dir(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """An emit whose narrative and one table description leave a fence open."""
+    path = tmp_path_factory.mktemp("open_fence")
+    write_emit(
+        path,
+        types=(
+            TypeDecl(
+                name="visit",
+                role="dimension",
+                origins=(OriginDecl("listed", "listed"),),
+                properties=(
+                    prop_column(
+                        "prop__no",
+                        "BIGINT",
+                        history_tracked=False,
+                        temporal_class="constant",
+                    ),
+                ),
+                description=_OPEN_FENCE,
+            ),
+        ),
+        rows={},
+        extra={"scenario_description": _OPEN_FENCE},
+    )
+    return path
+
+
+def test_open_fence_in_the_narrative_ends_with_the_overview(
+    open_fence_emit_dir: Path,
+) -> None:
+    """The emit's narrative is quoted whole and the next heading follows it;
+    the manifest states it as written."""
+    text = rendered_readme(open_fence_emit_dir, _VISITS)
+
+    assert (
+        f"\n\n## Overview\n\n{_QUOTED_FENCE}\n\n## How to read these tables\n" in text
+    )
+    manifest = built_manifest(open_fence_emit_dir, _VISITS)
+    assert manifest["scenario_description"] == _OPEN_FENCE
+
+
+def test_open_fence_in_an_overview_ends_with_the_overview(emit_dir: Path) -> None:
+    """An overlay's overview is quoted as the narrative is."""
+    overlay = ReadmeOverlay(_OPEN_FENCE, {})
+
+    text = rendered_readme(emit_dir, _VISITS, overlay=overlay)
+
+    assert (
+        f"\n\n## Overview\n\n{_QUOTED_FENCE}\n\n## How to read these tables\n" in text
+    )
+
+
+def test_open_fence_in_a_note_ends_with_the_note(emit_dir: Path) -> None:
+    """A table note is quoted alone: the description, the columns and the next
+    table's heading follow outside the quote."""
+    report = replace(_VISITS, author_table_description="One row per visit.")
+    overlay = ReadmeOverlay(None, {"visits": _OPEN_FENCE})
+
+    text = rendered_readme(emit_dir, report, _PATIENTS, overlay=overlay)
+
+    assert (
+        f"\n\n### visits\n\n{_QUOTED_FENCE}\n\n"
+        "One row per visit.\n\n"
+        "- `visit_id` (BIGINT)\n\n"
+        "### Patients\n\n"
+        "- `id` (BIGINT)\n\n"
+    ) in text
+
+
+@pytest.mark.parametrize(
+    "report",
+    [
+        pytest.param(
+            replace(_VISITS, author_table_description=_OPEN_FENCE), id="author"
+        ),
+        pytest.param(
+            replace(
+                _VISITS,
+                provenance={"visit_id": ColumnProvenance("records__visit", "prop__no")},
+            ),
+            id="emit",
+        ),
+    ],
+)
+def test_open_fence_in_a_description_ends_with_the_description(
+    open_fence_emit_dir: Path, report: TableReport
+) -> None:
+    """The author's and the emit's table description are quoted; the columns and
+    the next table follow outside the quote, and the manifest keeps the text as
+    written."""
+    text = rendered_readme(open_fence_emit_dir, report, _PATIENTS)
+
+    assert (
+        f"\n\n### visits\n\n{_QUOTED_FENCE}\n\n"
+        "- `visit_id` (BIGINT)\n\n"
+        "### Patients\n\n"
+        "- `id` (BIGINT)\n\n"
+    ) in text
+    assert f'"description": {json.dumps(_OPEN_FENCE)}' in json.dumps(
+        built_manifest(open_fence_emit_dir, report)
+    )
+
+
+def test_closed_fences_render_as_written(emit_dir: Path) -> None:
+    """An overview, a note and a description with a closed fence are carried
+    byte for byte."""
+    report = replace(_VISITS, author_table_description=_CLOSED_FENCE)
+    overlay = ReadmeOverlay(_CLOSED_FENCE, {"visits": _CLOSED_FENCE})
+
+    text = rendered_readme(emit_dir, report, overlay=overlay)
+
+    assert f"\n\n## Overview\n\n{_CLOSED_FENCE}\n\n## How to read" in text
+    assert (
+        f"\n\n### visits\n\n{_CLOSED_FENCE}\n\n{_CLOSED_FENCE}\n\n- `visit_id` "
+    ) in text
 
 
 # ---------------------------------------------------------------------------
