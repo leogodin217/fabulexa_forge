@@ -683,10 +683,11 @@ def _checks_readmes(row: MatrixRow) -> bool:
 def _checks_corrupted_readmes(row: MatrixRow, work: Path) -> bool:
     """Whether the row's corrupted emit is exported for a README check: the
     curated `corrupt` row of a world with a page that prints a result for the
-    corrupted extract."""
+    corrupted extract, its caption at any indent."""
     return row.row == "corrupt" and any(
-        CORRUPTED_RESULT_CAPTION in page.read_text(encoding="utf-8").splitlines()
+        line.strip() == CORRUPTED_RESULT_CAPTION
         for page in world_readmes(work, row.world)
+        for line in page.read_text(encoding="utf-8").splitlines()
     )
 
 

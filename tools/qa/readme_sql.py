@@ -14,7 +14,9 @@ an invariant as a query that returns nothing; any row it returns is a finding.
 
 A block's result is a Markdown table under a caption line, exactly `Result:` or
 `Result on the corrupted extract:`, below the block; prose may stand between,
-and a caption with no SQL block above it is a finding. The table is the whole
+and a caption with no SQL block above it is a finding. A block in a list item
+has its caption and table at the item's indent: indent is not read, for a
+caption as for a fence or a table. The table is the whole
 result: the query's column names and every row, in the query's order. A number
 is right when the query's value rounds to it at the precision printed; every
 other value matches exactly, NULL printed as `NULL`. A corrupted result is
@@ -266,9 +268,10 @@ def _printed_results(prose: list[tuple[int, str]]) -> list[PrintedResult]:
     by_line = dict(prose)
     results: list[PrintedResult] = []
     for line, text in prose:
-        if text in (RESULT_CAPTION, CORRUPTED_RESULT_CAPTION):
+        caption = text.strip()
+        if caption in (RESULT_CAPTION, CORRUPTED_RESULT_CAPTION):
             columns, rows = _table_below(by_line, line)
-            corrupted = text == CORRUPTED_RESULT_CAPTION
+            corrupted = caption == CORRUPTED_RESULT_CAPTION
             results.append(PrintedResult(line, corrupted, columns, rows))
     return results
 

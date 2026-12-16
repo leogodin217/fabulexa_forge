@@ -1181,6 +1181,27 @@ def test_a_corrupt_row_without_a_corrupted_result_has_no_readme_cell(
     assert not (tmp_path / "work" / WORLD / "corrupt-dimensional.duckdb").exists()
 
 
+@pytest.mark.parametrize("indent", ["", "   "], ids=["top-level", "in-a-list-item"])
+def test_a_corrupted_caption_gives_the_row_its_check_at_any_indent(
+    tmp_path: Path, indent: str
+) -> None:
+    """A caption at a list item's indent is one `readme_sql.py` reads, so the
+    row has its check; in a sentence it is no caption."""
+    world = tmp_path / "examples" / WORLD
+    world.mkdir(parents=True)
+    link = merge_gate.world_link(tmp_path, WORLD)
+    link.parent.mkdir(parents=True)
+    link.symlink_to(world)
+    row = merge_gate.MatrixRow(WORLD, "corrupt", "curated", world / "corrupt.yaml", ())
+    caption = merge_gate.CORRUPTED_RESULT_CAPTION
+    page = world / "README-overlay.md"
+
+    page.write_text(f"See {caption}\n", encoding="utf-8")
+    assert not merge_gate._checks_corrupted_readmes(row, tmp_path)
+    page.write_text(f"1. Beds\n\n{indent}{caption}\n", encoding="utf-8")
+    assert merge_gate._checks_corrupted_readmes(row, tmp_path)
+
+
 def test_a_corrupted_export_that_fails_fails_the_readme_cell(tmp_path: Path) -> None:
     """A curated config the corrupted emit does not export through:
     readme=FAIL."""

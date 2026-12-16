@@ -482,6 +482,37 @@ def test_two_captions_under_one_query() -> None:
     ]
 
 
+def test_a_result_in_a_list_item_belongs_to_the_item_s_query() -> None:
+    """A query in a list item prints its results at the item's indent, where an
+    unindented caption would end the item; each belongs to the query above."""
+    markdown = (
+        "8. **Beds**\n"  # 1
+        "\n"
+        "   ```sql\n"  # 3
+        "   SELECT 1 AS n;\n"
+        "   ```\n"
+        "\n"
+        "   Result:\n"  # 7
+        "\n"
+        "   | n |\n"
+        "   |---:|\n"
+        "   | 1 |\n"
+        "\n"
+        "   Result on the corrupted extract:\n"  # 13
+        "\n"
+        "   | n |\n"
+        "   |---:|\n"
+        "   | 2 |\n"
+        "\n"
+        "9. **Theatres**\n"
+    )
+
+    assert _results(markdown) == [
+        (7, False, ("n",), (("1",),)),
+        (13, True, ("n",), (("2",),)),
+    ]
+
+
 def test_a_caption_inside_a_fence_is_not_one() -> None:
     """A fenced caption and table print no result, and a fence below a caption
     ends the search for its table."""

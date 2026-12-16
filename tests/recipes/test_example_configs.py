@@ -27,11 +27,10 @@ returns `[]`):
 - R7 every export opens with an authored overview (its config names an overlay
   whose `## overview` has text), and neither an overlay nor a description holds
   a word of how the data was made (`MAKING_WORD`).
-- R8 every ```sql block of the world's README.md states its answer: it expects
+- R8 every ```sql block of the world's READMEs states its answer: it expects
   no rows, or prints its result in a table under `Result:`. A result printed for
   the corrupted extract stands beside that answer, never in its place, and only
   in a world with a `corrupt.yaml`. The numbers are compared where the SQL runs.
-  An overlay's blocks are not held to it.
 
 Each rule has a negative test that builds one violation in a copy of a real
 world under tmp_path, so every run proves the rule non-vacuous.
@@ -415,16 +414,17 @@ _CORRUPT_CONFIG = "corrupt.yaml"
 
 
 def check_queries_state_their_answer(world: Path) -> list[str]:
-    """R8: every SQL block of the world's README.md expects no rows or prints its
+    """R8: every SQL block of the world's READMEs expects no rows or prints its
     result, and a corrupted result stands only in a world that corrupts. A
     caption with no table below it prints nothing."""
     corrupts = (world / _CORRUPT_CONFIG).exists()
-    readme = world / "README.md"
-    if not readme.exists():
-        return []
+    blocks = [
+        (f"{_label(readme)}:{block.line}", block)
+        for readme in world_readmes(world)
+        for block in _README_SQL.extract_sql_blocks(readme.read_text(encoding="utf-8"))
+    ]
     violations: list[str] = []
-    for block in _README_SQL.extract_sql_blocks(readme.read_text(encoding="utf-8")):
-        where = f"{_label(readme)}:{block.line}"
+    for where, block in blocks:
         printed = {result.corrupted for result in block.results if result.columns}
         if not block.expect_no_rows and False not in printed:
             only = " but the corrupted extract's" if printed else ""
@@ -760,13 +760,13 @@ _PLANTED_QUERY = "```sql\n-- on the dimensional.yaml export\nselect 1 as one;\n`
 _PLANTED_TABLE = "\n| one |\n|---:|\n| 1 |\n"
 
 
-def _plant_query(world: Path, answer: str) -> str:
-    """Append `_PLANTED_QUERY` and `answer` to the world's README.md; the
-    `<world>/README.md:<line>` a violation of that block opens with."""
-    readme = world / "README.md"
+def _plant_query(world: Path, answer: str, page: str = "README.md") -> str:
+    """Append `_PLANTED_QUERY` and `answer` to the world's `page`; the
+    `<world>/<page>:<line>` a violation of that block opens with."""
+    readme = world / page
     text = readme.read_text(encoding="utf-8") + "\n"
     readme.write_text(text + _PLANTED_QUERY + answer, encoding="utf-8")
-    return f"{world.name}/README.md:{len(text.splitlines()) + 1}"
+    return f"{world.name}/{page}:{len(text.splitlines()) + 1}"
 
 
 @pytest.mark.parametrize(
@@ -779,6 +779,20 @@ def test_queries_refuse_a_block_without_an_answer(tmp_path: Path, answer: str) -
     result is refused, naming its line."""
     world = copy_world("retail", tmp_path)
     where = _plant_query(world, answer)
+
+    violations = check_queries_state_their_answer(world)
+
+    assert violations == [
+        f"{where}: sql block prints no result (add a table under `Result:`, or"
+        " open the block with `-- expect: no rows`)"
+    ]
+
+
+def test_queries_refuse_an_overlay_block_without_an_answer(tmp_path: Path) -> None:
+    """R8: an overlay's SQL block is held to the rule as the README.md's are,
+    named by the overlay's file and line."""
+    world = copy_world("nhs", tmp_path)
+    where = _plant_query(world, "\nOne row: 1.\n", "README-overlay.md")
 
     violations = check_queries_state_their_answer(world)
 
