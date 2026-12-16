@@ -389,8 +389,9 @@ scalar elects a lifecycle timestamp's rendering (`created_sim_time` → `date`,
 say); the typed forms address `prop__<p>` payload columns —
 `{date_parse: "<format>"}` (a VARCHAR temporal string, rendered as its
 format's denoted type), `{instant: <election>}` (a BIGINT sim-instant),
-`{decimal: [p, s]}` (DOUBLE → exact `DECIMAL`), `{json_precision: {…}}`
-(in-place JSON leaf rounding). The map is keyed on the same pre-default
+`{decimal: [p, s]}` (DOUBLE → exact `DECIMAL`), `{json_keys: {…}}`
+(a JSON column published by named keys, or with named numbers rounded;
+[`json-keys.md`](json-keys.md)). The map is keyed on the same pre-default
 column identities `rename.columns` uses, and each entry re-renders the
 projected column in place. A bare-shorthand key must name an
 instant-carrying structural column of the `records` category the render
@@ -582,7 +583,7 @@ below state *what* is rejected and *when*.
 | `entries_disjoint` (`BaseConfig`) | Two `rename` **or** `render` entries targeting the same `table` — base has one output table per kind, so `table` alone is the key, checked across both lists |
 | `mode_section_matches` (`ExportConfig`, `base` arm) | A `dimensional` or `source` section present under `mode: base`; the `base` section itself is optional (a bare `mode: base` is a valid full dump) |
 | `base_slice_at_excludes_incremental` (`ExportConfig`) | A config setting both `base.slice_at` and an `incremental` block — a pinned instant and a window sequence are contradictory temporal selectors |
-| `entry_well_formed` (`BaseRenderDecl`) | An empty `table`; a present `render` map that is empty or carries an empty key. Each entry's own shape — decimal bounds, the json-precision leaf map, the date-parse format rules — is carried by its `RenderElection` model ([`value-rendering-elections.md`](value-rendering-elections.md)); one map per column makes a conflicting pair unrepresentable |
+| `entry_well_formed` (`BaseRenderDecl`) | An empty `table`; a present `render` map that is empty or carries an empty key. Each entry's own shape — decimal bounds, the `json_keys` shape, the date-parse format rules — is carried by its `RenderElection` model ([`value-rendering-elections.md`](value-rendering-elections.md)); one map per column makes a conflicting pair unrepresentable |
 
 **Business rules.** Run at plan build against the open emit's sidecar, before any write;
 each raises an `ExportError` subclass surfaced through the CLI's existing error funnel.
@@ -599,7 +600,8 @@ each raises an `ExportError` subclass surfaced through the CLI's existing error 
 | Reserved-name check (`ExportError`) | No resolved output table name is `_export_meta` / `_export_windows`, and no output column name — key columns included — is `last_mutation_sim_time` — enforced always-on via `exporters/reserved_names.py` |
 | `RenderKeyResolves` | Every `render`-map key resolves in its value form's domain: a bare-shorthand key names an instant-carrying structural column of the `records` category the render emits (reader-sourced, never a private list; `last_mutation_sim_time` outside the domain, the mode's existing `rename` exclusion); a typed-form key names a `prop__<p>` payload column ([`temporal-elections.md`](temporal-elections.md); [`value-rendering-elections.md`](value-rendering-elections.md)) |
 | `DateParseSourceColumn` | Every `{date_parse: …}` key names a declared VARCHAR `prop__<p>` column, read from the sidecar type directly, and not `slice_only` ([`temporal-elections.md`](temporal-elections.md)) |
-| `DecimalSourceIsDouble` / `InstantSourceIsBigint` / `JsonPrecisionSourceIsVarchar` | Each typed value election's source column carries its admitted declared type ([`value-rendering-elections.md`](value-rendering-elections.md) § Validation Rules) |
+| `DecimalSourceIsDouble` / `InstantSourceIsBigint` / `JsonKeysSourceIsVarchar` | Each typed value election's source column carries its admitted declared type ([`value-rendering-elections.md`](value-rendering-elections.md) § Validation Rules) |
+| `json-key-unseen` (notice) | Each key a `json_keys` entry names is in some value of its column in the whole emit; one notice per (table, column, key) that is not, after the compile and before any write, whatever the horizon ([`json-keys.md`](json-keys.md) § A named key no value has) |
 | `TemporalRenderRequiresAnchor` | Every elected instant rendering — bare shorthand and payload `instant` alike — has a resolved effective anchor ([`temporal-elections.md`](temporal-elections.md)) |
 | Single-branch guard (`derivations/guard.py`, cross-mode) | Exactly one branch |
 
@@ -730,7 +732,8 @@ gating are owned by [`declared-keys.md`](declared-keys.md).
 | [`key-election.md`](key-election.md) | The cross-mode key-election surface — the elective id-space value surface beside the always-on index keys, the gates base's plan runs, the elected-key guard, and the shared edge render (cell sites and the translated order) every reference column goes through |
 | [`references.md`](references.md) | Where each reference's id and number columns point, as the README and the manifest state it |
 | [`temporal-elections.md`](temporal-elections.md) | The cross-mode temporal election vocabulary the `base.render` declaration list's temporal spellings render through |
-| [`value-rendering-elections.md`](value-rendering-elections.md) | The unified `render` map's grammar and the typed value elections (`instant` / `decimal` / `json_precision`) the `base.render` entries carry |
+| [`value-rendering-elections.md`](value-rendering-elections.md) | The unified `render` map's grammar and the typed value elections (`instant` / `decimal` / `json_keys`) the `base.render` entries carry |
+| [`json-keys.md`](json-keys.md) | What a `json_keys` entry publishes, and what it does not hide |
 | [`playback.md`](playback.md) | Shaped state and the bridging theorem that make direct-horizon equivalent |
 | [`anchor.md`](anchor.md) · [`incremental.md`](incremental.md) | The shared wallclock renderer and the window/cursor/fingerprint driver base wires into |
 | [`corrupters.md`](corrupters.md) | The corrupt → base composition — a base export over a corrupted emit surfaces declared defects unchanged; the identity-column invariant the key joins rest on; the marked bundle (§ The marked bundle) |
