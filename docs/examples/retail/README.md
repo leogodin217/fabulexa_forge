@@ -74,11 +74,16 @@ from fact_customer_action
 join dim_customer using (customer_id)
 group by acquisition_source
 order by acquisition_source;
--- organic      12,754 sessions, 7,494 carted, 868 checked out, 679 bought (5.3%)
--- paid_search   9,343 sessions, 7,145 carted, 751 checked out, 554 bought (5.9%)
--- referral      3,047 sessions, 2,063 carted, 244 checked out, 184 bought (6.0%)
--- social        6,156 sessions, 5,479 carted, 622 checked out, 474 bought (7.7%)
 ```
+
+Result:
+
+| acquisition_source | sessions | carted | checked_out | bought | conversion_pct |
+|---|---:|---:|---:|---:|---:|
+| organic | 12,754 | 7,494 | 868 | 679 | 5.3 |
+| paid_search | 9,343 | 7,145 | 751 | 554 | 5.9 |
+| referral | 3,047 | 2,063 | 244 | 184 | 6.0 |
+| social | 6,156 | 5,479 | 622 | 474 | 7.7 |
 
 Social shoppers deep-link past the product pages and cart eagerly (89% of
 their visits cart something, against 59% of organic visits), and they convert
@@ -107,9 +112,14 @@ join dim_storefront
 where action_type = 'begin_checkout'
 group by status
 order by status;
--- degraded     91 checkouts,    25 bought (27.5%)
--- healthy   2,394 checkouts, 1,866 bought (77.9%)
 ```
+
+Result:
+
+| status | checkouts | bought | completion_pct |
+|---|---:|---:|---:|
+| degraded | 91 | 25 | 27.5 |
+| healthy | 2,394 | 1,866 | 77.9 |
 
 In the shop database the same timeline is the `versions` rows whose
 `item_type` is `storefront_host`; `storefront_hosts.status` is only the
@@ -138,19 +148,30 @@ answer key exported from the corrupted copy shows neither: base carries each
 history-tracked column's latest history value, and the phone and address were
 recorded there when the customer arrived.
 
-Double-fired actions: 247 actions are written twice. Count rows per action id:
+Double-fired actions: 247 actions are written twice, so each shows as two rows
+with the same action id. Count the rows, and count the action ids:
 
 ```sql
 -- on the dimensional.yaml export
 select count(*) as action_rows, count(distinct action_id) as actions
 from fact_customer_action;
--- clean: 123,565 rows, 123,565 actions
--- corrupted: 124,306 rows, 123,565 actions (each doubled action shows four times)
 ```
+
+Result:
+
+| action_rows | actions |
+|---:|---:|
+| 123,565 | 123,565 |
+
+Result on the corrupted extract:
+
+| action_rows | actions |
+|---:|---:|
+| 123,812 | 123,565 |
 
 A monitoring outage: two days at the onset of the May 2024 incident, 45
 health events lost from history. `dim_storefront` drops from 119 versions to
-104, the incident starts on 2024-05-21 at 18:27 instead of 2024-05-20 at
+103, the incident starts on 2024-05-21 at 18:27 instead of 2024-05-20 at
 07:45, and Lesson 2's degraded checkouts fall from 91 to 89:
 
 ```sql
@@ -158,8 +179,19 @@ health events lost from history. `dim_storefront` drops from 119 versions to
 select count(*) as versions,
        count(*) filter (where status = 'degraded') as degraded_versions
 from dim_storefront;
--- clean: 119 versions, 59 degraded; corrupted: 104 versions, 51 degraded
 ```
+
+Result:
+
+| versions | degraded_versions |
+|---:|---:|
+| 119 | 59 |
+
+Result on the corrupted extract:
+
+| versions | degraded_versions |
+|---:|---:|
+| 103 | 51 |
 
 Hand `defects.json` to students as the answer key, or withhold it as the
 exercise.

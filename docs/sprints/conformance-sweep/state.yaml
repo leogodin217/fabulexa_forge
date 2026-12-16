@@ -1,0 +1,121 @@
+sprint: conformance-sweep
+parent_branch: qa-hygiene
+baseline_sha: 65f125d5614b25e39f04eabcb244c44e76b221b5
+started: 2026-12-16
+current_phase: 1
+tier: standard
+# Planned beside qa-hygiene; shares no file with it. No worktree yet: control rules whether the two run side by side or in turn.
+# Before Phase 1 and before Phase 4: merge main. S4 C's new test files are swept as soon as both are on main (spec § Files shared).
+estimate_minutes: 310   # step 0 5, phases 70+60+70+80 (cleanup 30 in phase 4), sprint end 25. Planned handoff after phase 2.
+capabilities:
+  - test-support: [every emit a test writes is validated by default, verdicts kept per worker, defect= is a declaration]
+gates:
+  # Every phase, plus pre-commit (implementer and reviewer). Agents never run it. Start it after the review's fixes are in. After a fix:
+  # `uv run pytest --lf -q`, then this once. Read pytest's own summary line before any commit. Sprint end: spec § Sprint end.
+  tests:
+    - "PYTEST_ADDOPTS=--maxfail=3 ~/.claude/handoffs/control2/gate make check"
+phases:
+  1:
+    status: pending
+    name: "on by default, and the suites that are nearly clean"
+    demo: "docs/sprints/conformance-sweep/demos/phase_1_default.py"
+    steps:
+      - kind: source
+        summary: "the sweep judges every test but those in _OUTSIDE, leaves out defect= emits, keeps verdicts, names an unreadable emit; decision_columns; the old marker and playback's conftest gone; the demo"
+      - kind: migrate
+        tactic: fan-out
+        change: "every emit the file writes passes C1-C20, or its test names the checks it breaks (spec § How a failing emit is fixed)"
+        files:
+          - "tests/corrupters/impact/test_oracle_differential.py"
+          - "tests/corrupters/operations/test_dangle_reference.py"
+          - "tests/corrupters/operations/test_null_cells.py"
+          - "tests/corrupters/test_where_checks.py"
+          - "tests/exporters/base/test_unresolved_references.py"
+          - "tests/exporters/source/test_events_gate_forms.py"
+          - "tests/exporters/source/test_events_render.py"
+          - "tests/exporters/source/test_init.py"
+          - "tests/exporters/source/test_unresolved_references.py"
+          - "tests/reader/test_conformance_data.py"
+          - "tests/reader/test_conformance_structural.py"
+          - "tests/reader/test_emit_query.py"
+          - "tests/reader/test_history_tracked.py"
+          - "tests/reader/test_open_emit.py"
+          - "tests/reader/test_query_typed.py"
+          - "tests/reader/test_registries.py"
+          - "tests/reader/test_relations_predicate_types.py"
+  2:
+    status: pending
+    name: "derivations, incremental and the shared exporter files"
+    demo: "docs/sprints/conformance-sweep/demos/phase_2_folds.py"
+    steps:
+      - kind: source
+        summary: "the shared writers tests/derivations/_fixtures.py and _fold_emits.py; the demo"
+      - kind: migrate
+        tactic: fan-out
+        change: "every emit the file writes passes C1-C20, or its test names the checks it breaks (spec § How a failing emit is fixed)"
+        files:
+          - "tests/derivations/test_kept_change_instants.py"
+          - "tests/derivations/test_membership_events.py"
+          - "tests/derivations/test_membership_join_order.py"
+          - "tests/derivations/test_membership_state_at.py"
+          - "tests/derivations/test_presentation_key.py"
+          - "tests/derivations/test_record_index.py"
+          - "tests/derivations/test_reference_resolution.py"
+          - "tests/derivations/test_row_state_events.py"
+          - "tests/derivations/test_tie_expansion.py"
+          - "tests/derivations/test_truncated_tape.py"
+          - "tests/derivations/test_unreadable_history.py"
+          - "tests/derivations/test_versioned_intervals.py"
+          - "tests/exporters/test_decimal_agreement.py"
+          - "tests/exporters/test_history_value_notice.py"
+          - "tests/exporters/test_unreadable_history_values.py"
+          - "tests/incremental/test_driver.py"
+          - "tests/incremental/test_supplements.py"
+  # Planned handoff after this phase's commit.
+  3:
+    status: pending
+    name: "dimensional"
+    demo: "docs/sprints/conformance-sweep/demos/phase_3_dimensional.py"
+    steps:
+      - kind: migrate   # one agent each: test_fk.py with test_base_relations.py; test_election_fk.py with test_selection.py
+        tactic: fan-out
+        change: "every emit the file writes passes C1-C20, or its test names the checks it breaks (spec § How a failing emit is fixed)"
+        files:
+          - "tests/exporters/dimensional/test_date_ref.py"
+          - "tests/exporters/dimensional/test_elapsed.py"
+          - "tests/exporters/dimensional/test_election_fk.py"
+          - "tests/exporters/dimensional/test_export_dimensional.py"
+          - "tests/exporters/dimensional/test_fk.py"
+          - "tests/exporters/dimensional/test_fk_closure.py"
+          - "tests/exporters/dimensional/test_grain_order.py"
+          - "tests/exporters/dimensional/test_init.py"
+          - "tests/exporters/dimensional/test_journey_grain.py"
+          - "tests/exporters/dimensional/test_lookup.py"
+          - "tests/exporters/dimensional/test_predicate_value_paths.py"
+          - "tests/exporters/dimensional/test_provenance.py"
+          - "tests/exporters/dimensional/test_reference_edges.py"
+          - "tests/exporters/dimensional/test_selection.py"
+          - "tests/exporters/dimensional/test_unresolved_references.py"
+          - "tests/exporters/dimensional/test_where_per_grain.py"
+          - "tests/exporters/test_base_relations.py"
+  4:
+    status: pending
+    name: "streaming, the end of the list, cleanup"
+    demo: "docs/sprints/conformance-sweep/demos/phase_4_streams.py"
+    steps:
+      - kind: migrate
+        tactic: fan-out
+        change: "every emit the file writes passes C1-C20, or its test names the checks it breaks (spec § How a failing emit is fixed)"
+        files:
+          - "tests/exporters/streaming/test_change_scope.py"
+          - "tests/exporters/streaming/test_election_stream.py"
+          - "tests/exporters/streaming/test_engine.py"
+          - "tests/exporters/streaming/test_init.py"
+          - "tests/exporters/streaming/test_mixer.py"
+          - "tests/exporters/streaming/test_presentation.py"
+          - "tests/exporters/streaming/test_routing_engine.py"
+          - "tests/exporters/streaming/test_selection.py"
+          - "tests/exporters/streaming/test_unresolved_references.py"
+          - "tests/exporters/streaming/test_value_election_stream.py"
+      - kind: source
+        summary: "_OUTSIDE deleted; S4 C's new files if merged; the phase reviews' small findings; the demo"

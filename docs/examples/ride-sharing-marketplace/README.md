@@ -85,10 +85,15 @@ join dim_zone on dim_zone.zone_id = dim_rider.pickup_zone_id
 where step = 'requesting'
 group by zone_name
 order by zone_name;
--- Downtown  3,003 requests, 2,868 matched (95.5%), 0.6 min mean wait
--- Midtown   2,436 requests, 2,260 matched (92.8%), 0.7 min
--- Riverside 1,606 requests, 1,392 matched (86.7%), 1.0 min
 ```
+
+Result:
+
+| zone_name | requests | matched | match_pct | mean_wait_minutes |
+|---|---:|---:|---:|---:|
+| Downtown | 3,003 | 2,868 | 95.5 | 0.6 |
+| Midtown | 2,436 | 2,260 | 92.8 | 0.7 |
+| Riverside | 1,606 | 1,392 | 86.7 | 1.0 |
 
 Riverside is the supply desert: it has the fewest drivers based in it (554
 of 2,073, by `dim_driver.base_zone_id`), and each trip moves its driver on to
@@ -109,10 +114,40 @@ from (select rider_id, state as step, entered_at,
 where step = 'requesting'
 group by 1
 order by 1;
--- the evening peak is the busiest: 17:00 439 requests, 18:00 432,
--- 19:00 484, 20:00 471 (each 94 to 96% matched); the small hours match
--- least: 04:00 196 requests, 83.7% matched, 1.0 min mean wait
 ```
+
+Result:
+
+| hour_of_day | requests | match_pct | mean_wait_minutes |
+|---:|---:|---:|---:|
+| 0 | 224 | 92.9 | 0.6 |
+| 1 | 236 | 93.6 | 0.6 |
+| 2 | 200 | 89.5 | 0.8 |
+| 3 | 223 | 85.2 | 0.6 |
+| 4 | 196 | 83.7 | 1.0 |
+| 5 | 196 | 84.2 | 0.8 |
+| 6 | 272 | 85.7 | 0.9 |
+| 7 | 347 | 90.8 | 1.0 |
+| 8 | 336 | 93.2 | 0.8 |
+| 9 | 341 | 93.8 | 0.7 |
+| 10 | 261 | 91.6 | 0.6 |
+| 11 | 263 | 95.1 | 0.6 |
+| 12 | 260 | 91.9 | 1.1 |
+| 13 | 250 | 90.4 | 0.6 |
+| 14 | 264 | 92.0 | 0.7 |
+| 15 | 225 | 96.4 | 0.5 |
+| 16 | 254 | 91.7 | 0.5 |
+| 17 | 439 | 95.2 | 0.8 |
+| 18 | 432 | 95.1 | 0.5 |
+| 19 | 484 | 95.2 | 0.7 |
+| 20 | 471 | 94.3 | 0.7 |
+| 21 | 295 | 95.9 | 0.5 |
+| 22 | 289 | 95.8 | 0.5 |
+| 23 | 287 | 94.4 | 0.5 |
+
+The evening peak, from 17:00 to the end of the 20:00 hour, is the busiest, and
+94 to 95% of its requests are matched. The small hours match least: at 04:00
+only 83.7% of requests find a driver, after a mean wait of 1.0 minute.
 
 `fact_match` is the same 6,520 matches from the other side: one row per
 match, with `fact_match.rider_id`, `fact_match.driver_id`,
@@ -149,10 +184,15 @@ where fact_zone_demand_pressure.entered_at < coalesce(fact_zone_supply_pressure.
   and cast(demand_pressure as double) > cast(supply_pressure as double)
 group by zone_name
 order by zone_name;
--- Downtown 31 intervals, 33.0 surge hours, peak 2.5
--- Midtown 54, 59.0 hours, peak 2.5
--- Riverside 62, 68.0 hours, peak 2.0
 ```
+
+Result:
+
+| zone_name | surge_intervals | surge_hours | peak_surge |
+|---|---:|---:|---:|
+| Downtown | 31 | 33.0 | 2.5 |
+| Midtown | 54 | 59.0 | 2.5 |
+| Riverside | 62 | 68.0 | 2.0 |
 
 The zone that surges most is the zone that matches least: Riverside's riders
 outrun its drivers about twice as long as Downtown's.
@@ -182,10 +222,15 @@ join (select zone_id,
       from fact_zone_driver_pull
       group by 1) using (zone_id)
 order by zone_name;
--- Downtown  0.4 riders 0.418, 0.4 drivers 0.378, pulled 50.0 hours
--- Midtown   0.35 riders 0.345, 0.35 drivers 0.355, pulled 112.0 hours
--- Riverside 0.25 riders 0.238, 0.25 drivers 0.267, pulled 152.0 hours
 ```
+
+Result:
+
+| zone_name | rider_share | rider_share_made | driver_share | driver_share_made | pulled_hours |
+|---|---:|---:|---:|---:|---:|
+| Downtown | 0.4 | 0.418 | 0.4 | 0.378 | 50.0 |
+| Midtown | 0.35 | 0.345 | 0.35 | 0.355 | 112.0 |
+| Riverside | 0.25 | 0.238 | 0.25 | 0.267 | 152.0 |
 
 Riverside, pulled longest, made fewer riders and more drivers than its
 share; Downtown, pulled least, the reverse.
@@ -216,10 +261,15 @@ from (select fact_driver_zone.zone_id as stay_zone_id,
 join dim_zone on dim_zone.zone_id in (stay_zone_id, base_zone_id)
 group by zone_name
 order by zone_name;
--- Downtown  3,440.7 hours in the zone, 2,664.3 hours of drivers based there
--- Midtown   2,314.6, 2,690.8
--- Riverside 1,699.4, 2,099.6
 ```
+
+Result:
+
+| zone_name | hours_in_zone | hours_of_drivers_based_there |
+|---|---:|---:|
+| Downtown | 3,440.7 | 2,664.3 |
+| Midtown | 2,314.6 | 2,690.8 |
+| Riverside | 1,699.4 | 2,099.6 |
 
 Trips drain drivers into Downtown. Riverside, the zone that matches least,
 loses a fifth of its own drivers' hours. Drivers also pick up riders where
@@ -252,9 +302,15 @@ join fact_rider_loyalty
 where fact_rider_journey.state = 'idle'
 group by 1
 order by 1;
--- gold 1,100 idles, 999 rode again (90.8%); new 4,213, 2,305 (54.7%);
--- silver 1,731, 1,320 (76.3%)
 ```
+
+Result:
+
+| loyalty_band | idles | rode_again | rode_again_pct |
+|---|---:|---:|---:|
+| gold | 1,100 | 999 | 90.8 |
+| new | 4,213 | 2,305 | 54.7 |
+| silver | 1,731 | 1,320 | 76.3 |
 
 A bad outcome costs twice: the ride, and a tier of the band that brings the
 rider back. No rider is ever deactivated; a rider who stops riding simply
@@ -281,8 +337,15 @@ from (select state,
 where next_state = 'penalty'
 group by state
 order by bad_outcomes desc;
--- enroute 1,954 (declined), waiting 525 (abandoned), arrived 465 (no-show)
 ```
+
+Result:
+
+| left_from | bad_outcomes |
+|---|---:|
+| enroute | 1,954 |
+| waiting | 525 |
+| arrived | 465 |
 
 **The status column hides the wait.** In the app database `riders.status` is
 the app's stage and never says `waiting`; `riders.journey_state` is the
@@ -296,8 +359,13 @@ select count(*) filter (where json_extract_string(changes, '$.status[1]') = 'wai
        count(*) filter (where json_extract_string(changes, '$.journey_state[1]') = 'requesting') as requests
 from versions
 where item_type = 'rider';
--- 0 status changes to waiting; 805 journey steps into waiting; 7,045 requests
 ```
+
+Result:
+
+| status_waiting | journey_waiting | requests |
+|---:|---:|---:|
+| 0 | 805 | 7,045 |
 
 The live feed is the same: `marketplace.rider` carries the status and not the
 journey, so the feed shows when a request resolved but not when it began.
@@ -306,11 +374,12 @@ journey, so the feed shows when a request resolved but not when it began.
 
 `corrupt.yaml` writes a corrupted emit and `defects.json`, its answer key: 585
 defects in three families. Export the corrupted emit with any config; the
-queries below run on both exports and the comments give both answers.
+queries below run on both exports, and each shows both results.
 
 **Missing payment cards, not at random.** 96 riders lose their card, drawn
 with a rider still in the `new` band weighted four times one in silver or
-gold, the cohort not yet onboarded:
+gold, the cohort not yet onboarded. In the clean data no rider is without a
+card:
 
 ```sql
 -- on the dimensional.yaml export
@@ -322,21 +391,46 @@ join fact_rider_loyalty using (rider_id)
 where exited_at is null
 group by loyalty_band
 order by riders desc;
--- clean: no rider without a card
--- corrupted: new 90 of 1,908, silver 5 of 411, gold 1 of 102
 ```
+
+Result:
+
+| loyalty_band | riders | no_card |
+|---|---:|---:|
+| new | 1,908 | 0 |
+| silver | 411 | 0 |
+| gold | 102 | 0 |
+
+Result on the corrupted extract:
+
+| loyalty_band | riders | no_card |
+|---|---:|---:|
+| new | 1,908 | 90 |
+| silver | 411 | 5 |
+| gold | 102 | 1 |
 
 121 riders lose their `dim_rider.app_user_agent`, uniformly.
 
-**Double-recorded matches.** 13 matches are written twice. Every reference
-`fact_match` resolves joins on the doubled id, so each shows as 32 rows:
+**Double-recorded matches.** 13 matches are written twice, so each shows as two
+rows of `fact_match` with the same match id:
 
 ```sql
 -- on the dimensional.yaml export
 select count(*) as match_rows, count(distinct match_id) as matches
 from fact_match;
--- clean: 6,520 rows, 6,520 matches; corrupted: 6,923 rows, 6,520 matches
 ```
+
+Result:
+
+| match_rows | matches |
+|---:|---:|
+| 6,520 | 6,520 |
+
+Result on the corrupted extract:
+
+| match_rows | matches |
+|---:|---:|
+| 6,533 | 6,520 |
 
 **A telemetry outage.** Every rider journey step written in two windows
 (2026-01-30 18:41 to 20:38, the evening peak; 2026-02-01 13:19 to 15:19) is

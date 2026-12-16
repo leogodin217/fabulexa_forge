@@ -218,9 +218,9 @@ choosing it, and say in the header where a student sees the defect:
   and shows none. A column no export config projects shows the defect nowhere but the
   corrupted bundle itself.
 - A `duplicate_rows` copy on a records table is a second record under one id. A source
-  state table shows two rows; a dimensional fact over that kind can show more (each
-  join on the record id multiplies it), so count rows per key in the export rather than
-  assuming two.
+  state table shows two rows, and so does a dimensional fact over that kind: its joins do
+  not multiply the copy. A membership-grain fact of that kind still shows one row per
+  membership, so count rows per key in the export rather than assuming two.
 
 ## The reference refusal
 

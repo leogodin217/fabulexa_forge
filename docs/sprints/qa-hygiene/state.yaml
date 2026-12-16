@@ -1,0 +1,36 @@
+sprint: qa-hygiene
+parent_branch: qa-hygiene
+baseline_sha: 65f125d5614b25e39f04eabcb244c44e76b221b5
+started: 2026-12-16
+current_phase: 3
+tier: standard
+# Before Phase 1: spec § Step 0 (merge main). Phase 1's second step needs ff-world-readmes merged; not merged yet: Phase 2 first.
+# Only the matrix run at the sprint end waits for S4 C (typoed-references).
+estimate_minutes: 215   # step 0 5, phases 85+30, cleanup 35, sprint end 60 (the matrix run included)
+capabilities:
+  - qa-gates: [a result printed in a world README is compared with its query's, clean and corrupted; the guard refuses a query without one]
+  - examples: [retail, ride-sharing and marketplace results as tables, three corrected]
+  - companion: [free text with an open code fence contained in its section]
+gates:
+  # Every phase, plus pre-commit (implementer and reviewer). Agents never run it. Start it after the review's fixes are in. After a fix:
+  # `uv run pytest --lf -q`, then this once. Read pytest's own summary line before any commit. Sprint end: spec § Sprint end.
+  tests:
+    - "PYTEST_ADDOPTS=--maxfail=3 ~/.claude/handoffs/control2/gate make check"
+phases:
+  1:
+    status: complete
+    name: "a printed result is compared"
+    demo: "docs/sprints/qa-hygiene/demos/phase_1_results.py"
+    steps:
+      - kind: source
+        summary: "readme_sql.py parses and compares printed results, --corrupted, the summary; the matrix's README cell on a curated corrupt row; their tests and check_readme's callers; the demo"
+      - kind: source
+        summary: "one gated build of eight exports; the three pages' 25 results as tables, the three wrong ones and their prose, two corrupt.yaml headers; the guard and its negatives; PROCESS.md and the skill"
+  2:
+    status: complete
+    name: "an open code fence stays in its section"
+    demo: "docs/sprints/qa-hygiene/demos/phase_2_fence.py"
+  3:
+    status: complete
+    name: "cleanup"
+    demo: "docs/sprints/qa-hygiene/demos/phase_3_cleanup.py"
