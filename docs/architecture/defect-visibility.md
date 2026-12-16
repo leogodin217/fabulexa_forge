@@ -69,7 +69,7 @@ statements on purpose and declares each break. Where they disagree, each rule be
 decides which statement an output renders.
 
 **Conformant means the contract's text, not only C1–C20.** No check enforces
-strictly increasing `sim_time` or `history` at or before `slice_at`, and C6 samples,
+strictly increasing `sim_time` or `history` at or before `slice_at`,
 so an emit can pass every check and still carry a tie or post-slice `history`. The
 rules render such an emit's ties and disagreements like a corrupted bundle's: it
 gains sub-events, `r` events or closing versions. No published world is such an
@@ -105,8 +105,10 @@ from the author's config, not from a rendering choice:
 |---|---|
 | Base exports no membership tables | Every membership defect (`distort_intervals`, membership `duplicate_rows`, `delete_rows`, `dangle_reference`, `null_cells`) shows in every other mode's membership outputs; in base only through what it does to records (none) |
 | A tape's-end snapshot has no time axis | A `history` defect whose damage lies before `slice_at` shows in base and source state at an earlier horizon (`slice_at: T`, an incremental window, playback `state(T)`) and in every event or version output |
-| An audit log records writes, not table state | A records-cell defect on a tracked column (`null_cells` / `mutate_cells` / `dangle_reference` on a tracked reference) shows in source's state table, not in its event log; the log's replay disagreeing with the state table *is* the lesson |
+| An audit log records writes, not table state | A records-cell defect on a tracked column (`null_cells` / `mutate_cells`, or `dangle_reference` / `mistype_reference` on a tracked reference) shows in source's state table, not in its event log; the log's replay disagreeing with the state table *is* the lesson |
 | A stream carries no state after a record's delete | A records-cell defect on a tracked column of a deactivated record (its `d` delivered, its after-image gone) shows in no streaming output; it shows in tier-1 playback's `r`, source state and base |
+| A typed column reads a `history` value as its type does | A padded or re-cased `history` value of a numeric, date or boolean property (`whitespace_pad`, `case_drift`: `' 7'`, `TRUE`) looks clean in a typed column; it shows where the place holds text: the event log, a stream, a history-grain fact, tier-1 playback |
+| A value with no colon can name its own cell's record | An any-kind reference's history value cut to a bare id, over a column of one declared kind, agrees with its cell when the id is the cell's own: no `r` and no closing version. `validate` still fails C6 and the defect declares it |
 | The author's config does not export the damaged data | A config with no table over the damaged kind or property (a source config with no state table for the kind, a dimensional config with no table over the property, a `columns:` list that leaves the column out) shows nothing for it. A dimensional history fact's `where: {value: …}` is such a choice: a `history` value it drops shows in no row of that fact, and a tie it thins below two kept rows shows as one row ([`dimensional.md`](dimensional.md) § History point vs interval facts) |
 
 ### The four rules
@@ -126,10 +128,11 @@ renders the first of the target's key at the horizon, a later record's own key, 
 **orphan key** a corrupt run recorded for it, the id verbatim in a column that holds
 text, and only then NULL with a `reference-unrenderable` notice. The orphan keys
 are the corrupter's: every id that names no record on a marked bundle was orphaned
-by forge's own corrupter, which keeps, for each, the keys that id had
-(`delete_rows`: the deleted record's own `record_index` and `presentation_id`) or now
+by forge's own corrupter, which records, for each, the keys that id had
+(`delete_rows`: the deleted record's own `record_index` and `presentation_id`), now
 stands for (`dangle_reference`: `-(n+1)` beside its `__dangling__<n>` sentinel, and a
-minted presentation key), writes them into its `forge_corruption` entry and names
+minted presentation key) or misspells (`mistype_reference`, and a `mutate_cells` on a
+reference's history value: a slip of the target's own keys), writes them into its `forge_corruption` entry and names
 them in `defects.json` ([`corrupters.md`](corrupters.md)). An export reads those keys
 and invents none, so a cell site and a translated site render one integer for one
 orphan. Dimensional renders that key in its foreign-key column: a corrupted bundle's
@@ -161,7 +164,7 @@ stamped times, and no snapshot absorbs them. What the rule shows, per defect fam
 | Defect | Snapshot at the tape's end | Events / versions | Reconciliation |
 |---|---|---|---|
 | `null_cells` / `mutate_cells` on a tracked records cell | the corrupted cell | the clean trail | `r` / closing version carrying the corrupted cell |
-| `dangle_reference` / `mispoint_reference` on a tracked reference | the dangled / mis-pointed cell | the clean trail | `r` / closing version with the cell |
+| `dangle_reference` / `mistype_reference` / `mispoint_reference` on a tracked reference | the dangled / mistyped / mis-pointed cell | the clean trail | `r` / closing version with the cell |
 | `drop_events` / `freeze_series` of a series' tail; `null_cells` / `mutate_cells` on `history.value` of the latest row | the clean cell | the damaged trail | `r` / closing version restoring the cell: the "late correction" |
 | `insert_rows` phantom (cells, no `history`) | the phantom's cloned cells | `c` with NULL tracked values | `r` / closing version with the cloned cells |
 | a tracked column renamed by `schema_drift` | the cell under its drifted name | NULL (no series) | `r` / closing version with the cell |
@@ -209,6 +212,8 @@ outside the lifecycle's own lands only in a `not_in` split
 | `null_cells` / `mutate_cells`, records, untracked column | state row | records-grain row, type-1 dim | every horizon | every `c`/`u` after-image | events, snapshot |
 | `null_cells` / `mutate_cells`, records, tracked column | state row at the tape's end (log: scope) | records-grain row; SCD-2 closing version | tape's end | closing `r` (a deactivated record: scope) | closing `r`; `snapshot(T ≥ slice_at)` |
 | `null_cells` / `mutate_cells`, `history.value` | log entry at that event; state at a horizon after it, until the series' next row | SCD-2 version; history and journey facts | horizons after it, until the series' next row (never the tape's end, which reads cells) | `u` after-image; closing `r` restoring the cell when it was the latest | events; `snapshot` before `slice_at` |
+| `mutate_cells`, `history.value`, a value the property's type cannot read | log: the text; state at a horizon: NULL | SCD-2 version: NULL; history fact: the text | NULL at horizons after it | the text | the text |
+| `mutate_cells`, `history.value` of a reference, naming no record | log: the recorded key, or the id under `record_id`; state at a horizon likewise | SCD-2 version and `via: value` key: the recorded key | `<p>_key` the recorded index at horizons after it | the recorded key | raw text |
 | `null_cells` / `mutate_cells`, membership `elem__` | junction row; log join/leave entry | membership-grain row | (scope) | membership event | membership event and snapshot |
 | `duplicate_rows`, records (`duplicate_row`, `near_duplicate_row`, `conflicting_duplicate_row`) | two state rows; each copy's log rows | two grain rows; duplicate dimension member | two rows | each copy's events | each copy's events and snapshot rows |
 | `duplicate_rows`, `history` | empty `update` (`changes = {}`) at that instant | `history_interval`: zero-length row (SCD-2: merges away) | (scope: snapshot) | second `u` at that instant | second `u` |
@@ -219,6 +224,8 @@ outside the lifecycle's own lands only in a `not_in` split
 | `schema_drift` | drifted column name / type; `column-absent-from-corrupted-bundle` notice | same | same | same | same |
 | `dangle_reference`, records | `-1` (`record_index`) / `__dangling__<n>` (`record_id`) / minted presentation key, in state and log | dangling FK (`-1` or sentinel) | `<p>_key` `-1`, `prop__<p>` sentinel | `-1` or sentinel; closing `r` if tracked | raw id |
 | `dangle_reference`, member id | junction `<f>_id` `-1` (`record_index`) or sentinel; log entry likewise | membership FK `-1` or sentinel | (scope) | member field `-1` or sentinel | raw id |
+| `mistype_reference`, records (`mistyped_reference`, `case_drift_reference`, `whitespace_pad_reference`) | the misspelt id (`record_id`) or the slipped key, in state, and in the log's `create` entry when untracked (a tracked one's log: scope) | dangling FK: the misspelt id or the slipped key; SCD-2 closing version if tracked | `prop__<p>` the id or slipped key, `<p>_key` the slipped index: every horizon if untracked, the tape's end if tracked | every after-image if untracked; closing `r` if tracked | raw id |
+| `mistype_reference`, member id | junction `<f>_id` the misspelt id or the slipped key; log entry likewise | membership FK likewise | (scope) | member field likewise | raw id |
 | `mispoint_reference` (`mispointed_reference`, `point_in_time_dangling_reference`) | the donor's key (resolves); at a horizon before the donor's creation, the donor's own key: a forward reference | FK to the donor; a point-in-time FK before the donor's creation carries the donor's key | donor's key at every horizon (before its creation, a key that joins no row there) | donor's id or key | donor's id |
 | `drop_events` / `freeze_series` | log entries missing; state at horizons | SCD-2 versions missing + closing version; history facts missing | horizons after the gap | `u` missing; closing `r` | events missing; closing `r` |
 | `shift_sim_time` `offset` (`shifted_event_time`) | log entry at the shifted time (after `slice_at` if pushed past it) | versions / history facts at the shifted time | horizons | `u` at the shifted time | event at the shifted time |
@@ -232,9 +239,8 @@ so every declared `tick_collision` names a tick holding two or more rows ([`corr
 
 ### What `defects.json` promises a grader
 
-`defects.json` is version 3 ([`corrupters.md`](corrupters.md) § `defects.json`
-version 3: what a consumer reads). Its `orphan_key` field names, on every
-`dangling_reference` and every records `deleted_row` that orphans its id, the key
+`defects.json` is version 4 ([`corrupters.md`](corrupters.md) § `defects.json`: what a
+consumer reads). Its `orphan_key` field names, on every defect that orphans an id, the key
 every integer- or presentation-surface reference to that orphan renders. Forge's
 promise to a grader is the table above plus four rules:
 
@@ -250,7 +256,7 @@ promise to a grader is the table above plus four rules:
    - a membership locator maps to the `(owner, join_index)` row.
 3. An orphaned reference renders, in every integer- or presentation-surface column,
    exactly the key the defect's `orphan_key` names. Every dangle of one run toward
-   one kind shares it; the defect's locator names the referencing row, so a grader
+   one kind shares it, and so do all defects that misspell one id the same way; the defect's locator names the referencing row, so a grader
    matches a dangling foreign key to its defect by the referencing row and checks
    the key.
 4. A conformant bundle's exports carry nothing in the table:
@@ -259,7 +265,19 @@ promise to a grader is the table above plus four rules:
    - no zero-length version;
    - no empty `update`;
    - no unresolved reference and no orphan key;
-   - no `reference-unrenderable` or `window-key-duplicate` notice.
+   - no `reference-unrenderable`, `history-value-uncastable` or `window-key-duplicate`
+     notice.
+
+**What a misspelt key teaches depends on the key style elected for its kind.** For a patient
+`PAT_000018` with index 17:
+
+| Key style | Renders | What finds and repairs it |
+|---|---|---|
+| `record_id` | the misspelt id | the anti-join finds it; the nearest real id, or `TRIM` / `UPPER`, repairs it |
+| `record_index` | 71, or 177 | an integer key has no spelling: only the orphan check finds it, and only the key or the source system repairs it |
+| `presentation_id`, text | `PTA_000018` | as `record_id`, in the business key |
+| `presentation_id`, another type | a legal value of that type that joins nothing | a valid format is not a valid key |
+| `presentation_id`, none recorded | `NULL`, counted by `reference-unrenderable` | the column cannot hold it |
 
 A student replaying a tier-1 play against `snapshot(slice_at)` finds exactly the
 reconciliation events: the records rows on which C6 fails, minus rows the manifest
@@ -327,6 +345,12 @@ a synthetic run of the same commands. It shows:
 5. **Peaks.** Every export peaks under 4 GiB at the default thread cap, with the
    host's transparent-huge-pages setting recorded beside each figure.
 
+**What a page says a student sees is checked too.** The merge-gate matrix exports a world's
+corrupted emit through its curated dimensional, source and base configs and runs
+`readme_sql.py --corrupted` on the world's pages. A curated `corrupt` row of the matrix has a
+README cell when a page of its world has the line `Result on the corrupted extract:`; every
+other `corrupt` row shows `-`. The comparison rule is [`../PROCESS.md`](../PROCESS.md)'s.
+
 **The checker reads values as forge renders them**, never as raw bundle values: an
 `instant: timestamp` render as the anchored timestamp text, a source event log's
 `item_type` by forge's rule (`item_type`, else the `kind_labels` label, else the
@@ -351,7 +375,11 @@ freeze_series, drop_events, and shift_sim_time do). **Re-check on security-logs*
 declared defects and packed 53,025, each × 6 modes, 0 missing and 0 mis-declared; of the
 8,363 and 8,815 declared `tick_collision` defects, none names a tick holding fewer than
 two rows (the kit's `one_row_collisions.py`). The check is met on security-logs; nhs was
-not re-run.
+not re-run. **With mistyped references** (forge `5f176bb4`, the same emit, THP `madvise`):
+security-logs' packed 57,409 declared defects × 6 modes, 0 missing and 0 mis-declared, and
+of 33,804 orphan-key checks none bad; the one the kit could not decide, the streamed
+`source_host` field, was compared directly and all 442,883 keys are the expected ones. The
+highest peak is the tier-1 play's 3.59 GiB.
 
 ## Rationale
 
@@ -406,11 +434,13 @@ not re-run.
 
 | Doc | Why |
 |---|---|
-| [`corrupters.md`](corrupters.md) | The operations, `defects.json` version 3, the orphan-key recording and the mint |
+| [`corrupters.md`](corrupters.md) | The operations, `defects.json`, and how each orphan's key is kept, minted or slipped |
 | [`reader.md`](reader.md) | `Sidecar.orphan_keys` and the marker's refusals |
 | [`key-election.md`](key-election.md) | Cell and translated sites, the translated order, `reference-unrenderable`, the elected-key guard |
 | [`derivations.md`](derivations.md) | The tie order, sub-events, the tape's-end rule, reconciliation and closing versions, one row per `record_id` |
 | [`playback.md`](playback.md) | The replay algebra and its four declared conditions |
 | [`incremental.md`](incremental.md) | The marked-bundle snapshot fallback for a repeated `upsert` key |
-| [`notices.md`](notices.md) | The three notice codes |
+| [`notices.md`](notices.md) | The notice codes |
 | [`migrations/corrupted-bundle-exports.md`](../migrations/corrupted-bundle-exports.md) | What loom, workshop and complex_queries read on corrupted-bundle exports |
+| [`migrations/typed-values-and-defects-json-4.md`](../migrations/typed-values-and-defects-json-4.md) | The same, for `defects.json` version 4, mistyped references and typed values |
+| [`declared-types.md`](declared-types.md) | What an unreadable `history` value renders |

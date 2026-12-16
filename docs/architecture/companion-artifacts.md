@@ -239,6 +239,18 @@ backwards. A `second` or `minute` grain on the anchor adds that times are cut to
 an anchor the line says that times are whole numbers, nanoseconds from the start of the data,
 and gives the bounds as such. Every form ends with the number of tables.
 
+**An open code fence stays in its section.** Four free texts reach the README as raw
+markdown: the overview, the emit's narrative, a table note and a table description. Each goes
+through `contained` ([`readme.py`](../../src/fabulexa_forge/exporters/companion/readme.py)).
+A text whose code fences are all closed is written byte for byte. Any other is written whole
+as a block quote, which ends with its section and closes the fence.
+
+- A fence is open when the text ends inside it, or when a non-blank line is indented less than
+  the fence's opener, even if the fence is closed later at top level: in a list item such a
+  line may have ended it. Some harmless texts are therefore quoted too, and nothing is lost.
+- Backtick and tilde fences count, with up to three spaces of indent.
+- The manifest keeps the text as written.
+
 ### Table shapes
 
 Every output table has one shape (`TableShape` in
@@ -327,6 +339,8 @@ explanation cannot break the list it sits in.
   appears once, in the last line.
 - **No SQL block.** A SQL block in a generated README is always the author's, carried byte
   for byte, so `tools/qa/readme_sql.py` runs on a generated README as on a hand-written one.
+  It also compares each printed result with what its query returns
+  ([`../PROCESS.md`](../PROCESS.md)).
 - **Real column names.** Every "joins" mark and every column the guide names is a
   `table.column` token, which the same check proves against the dataset. The merge-gate
   matrix runs it on each curated export's own README ([`../PROCESS.md`](../PROCESS.md)).
@@ -336,8 +350,9 @@ that comes with the data may speak of how the data was made. The place to change
 it was written, or a `description` override in the config. Two limits follow from carrying
 text and names as they are:
 
-- A table's description, the overlay's prose and the emit's narrative are raw markdown. A
-  code fence left open in a table's description swallows the rest of the README.
+- A table's description, the overlay's prose and the emit's narrative are raw markdown, and
+  only their code fences are contained (§ The README). An unclosed HTML comment hides what
+  follows it.
 - An index entry links to `#` and the table's name in lower case, so two tables whose names
   differ only in case share one link, and the second row opens the first table.
 
@@ -509,6 +524,11 @@ the title, or the overlay's pointer or content, never raises `IncrementalFingerp
   data was made, which can be the answer to the exercise. An overlay that has both an overview
   and a `scenario` text prints only the first; text an author wants from the narrative goes in
   the overview.
+- **An open fence is quoted, not refused and not closed.** The text is often the emit's, so
+  refusing would stop an author for a fault in someone else's prose. An added closing fence
+  makes some texts worse: a fence in a list item ends with the item, so the added one opens a
+  new block and hides the rest. A block quote ends with its section whatever is open in it. A
+  published description with an open fence, whose author should hear of it, would add a notice.
 - **The text is chosen by what the export holds and names its own columns.** One fixed page
   per mode would explain a change log that is not there, and `left_at` to a reader whose
   column is called something else. It is a module, not a packaged template: text picked

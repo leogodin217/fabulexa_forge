@@ -8,7 +8,8 @@
 
 The output adapters. A writer takes a table's ordered parts — one `SELECT` for almost
 every table — materializes each through `Emit.query_typed`, never a raw connection, and
-serializes the typed Arrow results in order to one output target. Writers are generic: they carry no mode or schema knowledge
+serializes the results in order to one output target, each column in the type its query gives
+it ([`declared-types.md`](declared-types.md) § Carriage). Writers are generic: they carry no mode or schema knowledge
 and own only their output. CSV and DuckDB serve every mode that materializes a
 `SELECT` (dimensional, source, base); most of their serialization contract —
 column typing, newline handling, the windowed DuckDB append path — is documented
@@ -83,8 +84,9 @@ nested types:
 | `BLOB` | native | lowercase hex, two digits per byte, no prefix: the form [`compare`](compare.md) reads |
 | a list, struct, map or fixed-size array | native | DuckDB's own text of the whole cell (`[1, 2]`, `{'a': 1}`), an instant inside it in the export's zone. It casts back to the declared type, which the manifest states. The pinned forms above do not apply inside it |
 
-A value no Python value equals (a `TIMESTAMP_NS` between two microseconds, `infinity`, the
-time 24:00:00) is its DuckDB text too. The text comes from
+A column of a type Arrow cannot hold (`UUID`, `HUGEINT`, `BIT`, `TIME WITH TIME ZONE`, …) is
+its DuckDB text. A value no Python value equals (a `TIMESTAMP_NS` between two microseconds,
+`infinity`, the time 24:00:00) is its DuckDB text too. The text comes from
 [`_arrow_cells.duckdb_texts`](../../src/fabulexa_forge/_arrow_cells.py), which asks DuckDB
 for it: a Python `repr` of a list or of bytes is a notation no reader of a CSV can cast back.
 
@@ -103,7 +105,7 @@ to these same forms, plus a naive-`TIMESTAMP` form owned at that site
 The DuckDB writer has a keyed creation path: a table whose caller declares keys
 (`write_duckdb`'s `keys` mapping of [`TableKeys`](../../src/fabulexa_forge/exporters/query_spec.py);
 `QuerySpec.keys` through the shared dispatch) is created with explicit column DDL —
-names and types transcribed from the materialized Arrow schema, so the writer stays
+names and types transcribed from the carried result, so the writer stays
 schema-ignorant — plus the declared `PRIMARY KEY` / `UNIQUE` constraints, then
 loaded by insert. A table without declarations keeps the `CREATE TABLE AS` path
 byte-for-byte. A constraint violation during load is a loud `ExportRuntimeError`
@@ -119,7 +121,7 @@ the caller's decision, never the writer's ([`declared-keys.md`](declared-keys.md
    results.
 2. **Generic.** A writer holds no mode or schema knowledge; it serializes whatever
    relation it is handed. The keyed creation path preserves this: the writer
-   transcribes column DDL from the relation's own Arrow schema and consumes
+   transcribes column DDL from the relation's own carried types and consumes
    declared keys — it never decides them.
 
 ## Forward constraints
@@ -137,8 +139,7 @@ the caller's decision, never the writer's ([`declared-keys.md`](declared-keys.md
   corrupter opens its databases through `connect_configured`
   ([`reader.md`](reader.md) § DuckDB resources). It is unmeasured as a cost: the
   export real-emit measurements put the peak in the compile, not the write.
-  Retirement trigger: the next design that changes the writers adopts
-  `connect_configured`.
+  Retirement trigger: these instances open through `connect_configured`.
 
 ## Boundaries
 
@@ -157,6 +158,7 @@ the caller's decision, never the writer's ([`declared-keys.md`](declared-keys.md
 | [`value-rendering-elections.md`](value-rendering-elections.md) | The `decimal` election whose `DECIMAL(p, s)` CSV text form this doc owns, and the event-log site that pins its in-JSON temporal text to these forms. |
 | [`declared-keys.md`](declared-keys.md) | The `declare_keys` capability that feeds the DuckDB keyed creation path. |
 | [`supplements.md`](supplements.md) | The supplement type vocabulary bounded by the pinned text forms; the source-is-output gate that reads `csv_output_paths`. |
+| [`declared-types.md`](declared-types.md) | How a column's type survives the trip through Arrow. |
 | [`reader.md`](reader.md) | `Emit.query_typed` — the one materialization path every writer uses — and the session-zone pin that makes temporal serialization machine-independent. |
 | [`README.md`](README.md) | Design index, package layout, staged roadmap. |
 | [`../../CLAUDE.md`](../../CLAUDE.md) | Principles, the isolation boundary, vocabulary. |

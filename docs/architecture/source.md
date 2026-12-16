@@ -691,7 +691,8 @@ suffices, and entries the sources do not share — or shared keys whose entries
 overlap — do not defeat a disjointness another establishes. Elements compare as typed
 values under the column's sidecar-declared type, never as written strings: `'5'` and
 `'05'` on a `BIGINT` are one value, and string comparison would silently license
-double-logging. The gate consults no row data, so two predicates that happen to select
+double-logging. An element without an offset on a zoned column reads in the anchor's zone, as
+the selection itself reads it. The gate consults no row data, so two predicates that happen to select
 disjoint rows while sharing a typed value are still refused. Disjointness never implies
 coverage: a record neither source selects is audited by neither.
 
@@ -1830,6 +1831,7 @@ writer semantics, CSV posture, and incremental gating are owned by
 
 | Document | Why |
 |---|---|
+| [`declared-types.md`](declared-types.md) | The rule for a column of any declared type: the cast, an unreadable `history` value, and the zone a zoned value prints in |
 | [`reader.md`](reader.md) | The records-column taxonomy the state render classifies through; the `temporal_class` accessor the audited set resolves through |
 | [`bundle.md`](bundle.md) | The column temporal classes and the genesis guarantee behind the audited set's temporal honesty |
 | [`derivations.md`](derivations.md) | The row-state-events and membership-events folds the event log composes, and the truncated tape the windowed compile runs over |

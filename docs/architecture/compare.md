@@ -64,7 +64,7 @@ A DuckDB input — either side — is read from its `main` schema only. Tables i
 any other schema are invisible to the comparison: never part of the universe,
 never `table-extra`. A forge render only ever populates `main`, so the rule
 costs the expected side nothing and gives the actual side one unambiguous
-answer.
+answer. A file compared with itself, by one path or through a symlink, is equal.
 
 Malformed input raises `CompareInputError` (CLI exit 2): an unreadable
 expected/actual path, a CSV file without a header row, an unknown or empty
@@ -113,7 +113,7 @@ row comparison.
 | integer | `BIGINT` (and narrower integer types) | any integer type |
 | float | `DOUBLE` | `DOUBLE`, `FLOAT` (compared after cast to `DOUBLE`) |
 | boolean | `BOOLEAN` | `BOOLEAN` |
-| text | `VARCHAR` | `VARCHAR` |
+| text | `VARCHAR`, and the types forge carries as DuckDB's text: `UUID`, `JSON`, `ENUM`, `BIT`, `TIME WITH TIME ZONE` | any of them (compared as that text, so a `UUID` column matches its text copy) |
 | timestamp | `TIMESTAMP` (any precision) | any `TIMESTAMP` precision (compared at microsecond precision) |
 | date | `DATE` | `DATE` |
 | time | `TIME` (any precision) | any `TIME` precision (compared at microsecond precision) |
@@ -135,7 +135,8 @@ would require exactly the lossiness judgment this surface refuses to make. A
 `column-incompatible`.
 
 The family table is a scope boundary, not an exhaustiveness claim about forge
-renders. A render *can* carry an out-of-family data column — base mode casts
+renders. Every nested type (a list, array, `STRUCT`, `MAP` or `UNION`) is outside it, whatever
+it holds. So a render *can* carry an out-of-family data column — base mode casts
 data columns back to their declared sidecar types, and the contract admits
 producer-chosen types — and such a render is outside
 the shape this surface defines equality for. The refusal is whole-comparison,
@@ -184,6 +185,10 @@ never by shared import (§ Rationale).
 | interval | the signed microsecond delta as `[-]H:MM:SS.ffffff` — unbounded hours, fixed six-digit µs field, no calendar components (the writers' pinned CSV text form) |
 | decimal | the exact decimal value, scale-normalized — trailing fractional zeros strip — so equal values at different declared scales encode identically |
 | blob | lowercase hex of the bytes |
+
+A temporal value Python's types do not reach (`infinity`, a year outside 1 to 9999, the time
+24:00:00) encodes as its DuckDB text. So does a `TIMESTAMP_NS` between two microseconds, its
+digits below the microsecond cut.
 
 The interval family carries a storage rule: DuckDB stores an `INTERVAL` as a
 (months, days, microseconds) triple, and only forge's own renders are

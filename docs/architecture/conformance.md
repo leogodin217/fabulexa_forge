@@ -195,7 +195,7 @@ declare ([`corrupters.md`](corrupters.md) § The impact vocabulary).
 | C5 | structural | The records layout (§ C5 — the records layout), from the sidecar's column lists, classified through the reader's records-column taxonomy |
 | C6 | semantic | History-tracked property round-trip: for every `(fork_path, kind, record_id, property)` series, the latest pre-slice `history.value` decodes to the same value as the records cell at the same `(fork_path, record_id)` — text-compared via `to_csv_text(records cell)` when both are non-NULL; NULL against NULL passes (a never-supplied tracked property), NULL against non-NULL (either direction) fails. An any-kind reference compares `history.value` against `ref_kind__<n>` + `":"` + `prop__<n>` as text. "Latest pre-slice" = greatest `sim_time` `≤` `BranchEntry.slice_at` (sidecar-sourced, **not** `MAX(sim_time)`). A prop column outside `{BIGINT,DOUBLE,BOOLEAN,VARCHAR}` is not text-round-trippable → recorded in `skips` |
 | C7 | semantic | NULL all-or-none on column groups: `deactivated_at` NULL iff `active`; `(prop__<n>, ref_index__<n>)` together per fixed reference with a sibling; `(prop__<n>, ref_kind__<n>, ref_index__<n>)` together per any-kind reference; each membership reference pair `(member__f__kind, member__f__id)` together |
-| C8 | structural | Exactly one branch, and the single distinct `fork_path` across all tables equals that branch's; `parent` is **not** constrained. Each branch's start pairs with its parent: `forked_at` is `null` exactly when `parent` is `null` (a root branch has no start, a non-root branch states one), and a non-null `forked_at` is at most `slice_at` (`forked_at == slice_at` passes). Both clauses read only `branches` |
+| C8 | structural | Exactly one branch, and every `fork_path` in the data is that branch's; `parent` is **not** constrained. A branch without a row conforms, so an emit with no row in any table passes. Each branch's start pairs with its parent: `forked_at` is `null` exactly when `parent` is `null` (a root branch has no start, a non-root branch states one), and a non-null `forked_at` is at most `slice_at` (`forked_at == slice_at` passes). These two clauses read only `branches` |
 | C9 | semantic | Per pinned `(type, label, id)`: `records__<type>` exists (absence fails — a pin must resolve to a type's table); at most one row on the branch carries the id; a row that does has `created_sim_time ≤ slice_at`. A pinned id with zero rows conforms — a listed record the run never created |
 | C10 | semantic | Membership integrity: `left_sim_time IS NULL OR left_sim_time >= joined_sim_time`; each non-NULL member reference resolves to **some** row in `records__<member_kind>` on the same `fork_path`, by identity (regardless of `active`) |
 | C11 | semantic | `history_tracked` validity, **bidirectional**. Forward: every `(kind, property)` in `history` maps to a records table of that kind and a `prop__` column flagged `true` — a history kind with no records table fails. Converse: for each `records__<kind>` with at least one row, each round-trippable `prop__` column flagged `true` has at least one `history` row for `(kind, property)` — zero rows violates the unconditional creation seed ([`bundle.md`](bundle.md) § Column temporal classes); collection-struct properties emit membership tables, not `history` rows, and stay outside the converse. Iterates in sorted order for deterministic messages |
@@ -428,7 +428,7 @@ a scenario. `fabulexa-forge validate` is its only user surface.
 
 - **C8 asserts the contracted single-branch invariant.** The sanitised subset
   mandates exactly one branch, so C8 verifies cardinality (one `branches` entry) on
-  top of the fork-path set-equality. `validate` enforces this rather than ignoring it
+  top of the `fork_path` values present. `validate` enforces this rather than ignoring it
   because a multi-branch emit is non-conformant to the subset, not merely unsupported.
   The check is independent of the derivations layer's `require_single_branch` guard,
   which enforces the same invariant at derivation time: the two are complementary
@@ -469,7 +469,7 @@ a scenario. `fabulexa-forge validate` is its only user surface.
   procedure: a forge-only check would make "conformant" mean one thing to forge and
   another to the producer's own checker, and `corrupt`'s source gate would refuse emits
   the producer calls conformant. Where a corrupter-made defect breaks a contract rule no
-  check reads, the corrupter labels it `contract-only` in `defects.json` rather than
+  check reads, the corrupter names the rule in `defects.json` (`contract_rules`) rather than
   checking it ([`corrupters.md`](corrupters.md) § The impact vocabulary); no operation
   writes a zero-width interval or adds a table. The second fixed table is the
   procedure's own gap (§ Forward constraints).
@@ -503,7 +503,7 @@ a scenario. `fabulexa-forge validate` is its only user surface.
 | [`../../contract/base-format.md`](../../contract/base-format.md) § Conformance procedure | The vendored conformance procedure this reimplements |
 | [`../../contract/base-format.schema.json`](../../contract/base-format.schema.json) | The vendored JSON Schema C1 validates against |
 | [`bundle.md`](bundle.md) | Consumer-side orientation — the column temporal classes and the genesis guarantee C11/C13 judge |
-| [`corrupters.md`](corrupters.md) | Corrupting on purpose — every break declared against these checks, `contract-only` for a contract rule no check reads, and `corrupt`'s refusal of an undeclared failure (§ The impact vocabulary) |
+| [`corrupters.md`](corrupters.md) | Corrupting on purpose — every break declared against these checks, `contract_rules` for a contract rule no check reads, and `corrupt`'s refusal of an undeclared failure (§ The impact vocabulary) |
 | [`README.md`](README.md) § Inputs and fixtures | The spanning and negative fixtures that give every clause live input |
 | [`../CAPABILITIES.md`](../CAPABILITIES.md) | Feature inventory and status |
 | [`../../CLAUDE.md`](../../CLAUDE.md) | Principles, the isolation boundary, vocabulary |

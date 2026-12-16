@@ -195,7 +195,8 @@ renders `NULL` everywhere):
 3. **A recorded orphan.** `Sidecar.orphan_keys` holds `(kind, id)` with a key in *S*
    (`build_orphan_key_relation_sql`): that key. A deleted target renders its old key;
    a dangle renders `-(n+1)` (`-1` for the run's first sentinel) or its minted
-   presentation key ([`corrupters.md`](corrupters.md)).
+   presentation key; a mistyped id renders the slip of its target's key
+   ([`corrupters.md`](corrupters.md) § Orphan keys).
 4. **A `VARCHAR` column.** The id verbatim.
 5. **Otherwise** `NULL`, counted by the `reference-unrenderable` notice.
 
@@ -205,7 +206,7 @@ step's value. Steps 1–3 are `build_translation_relations`
 ([`derivations.md`](derivations.md) § The truncated-tape surface composes the same
 relations for its `ref_index__` re-derivation, so the two cannot drift); steps 4–5
 depend on the column type, which only the render knows. Every step's key is cast to the
-column's type through `cast_to_declared_type` ([`reader.md`](reader.md)), so a
+column's type through the one cast function ([`declared-types.md`](declared-types.md)), so a
 `VARCHAR` column receives each kind's key as text and a UUID-keyed target renders a
 UUID.
 
@@ -234,10 +235,11 @@ UUID.
 | an orphan no corrupt run recorded: an unmarked bundle carrying an unresolved id (hand-edited, or made by another tool), a marked bundle edited after `corrupt`, or a `forge_corruption` entry written without `orphan_keys` | no record exists and no corrupter kept its key |
 | a member pair whose kind half `null_cells` nulled, on a field with several declared targets of one non-`VARCHAR` surface type | the row names no kind, so no kind's key applies |
 | a row whose kind cell names a kind outside the column's declared targets | no corrupter writes a kind cell other than to `NULL`; only a hand edit produces it |
-| a dangled id under a `presentation_id` surface whose declared type is neither a `VARCHAR` nor a signed integer type | no value of that type is absent by construction, so the corrupter mints none |
+| a tracked any-kind reference rebuilt from a `history` value whose kind a `mutate_cells` broke (`oredr:o03`), or that has no colon on a column declaring several kinds | the value names no kind, so no kind's key applies |
+| a dangled id under a `presentation_id` surface whose declared type is neither a `VARCHAR` nor a signed integer type; a mistyped id whose target's key is `NULL` or has no legal slip | the corrupter recorded no key |
 
-On a bundle that `corrupt` made from a conformant emit, with no edit after it, only
-the second and fourth cases occur.
+On a bundle that `corrupt` made from a conformant emit, with no edit after it, the first
+and third cases do not occur.
 
 **The `reference-unrenderable` notice.** `report_unrenderable_references` delivers one
 notice per output (table, column) whose rendering reaches step 5 on at least one row,
