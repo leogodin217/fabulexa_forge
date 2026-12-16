@@ -1296,6 +1296,7 @@ def test_derived_timestamp_default_unelected_no_anchor_renders_raw_ns(
             _status("a001", 3_600_000_000_000, "admitted"),
             _admission("a001", 3_600_000_000_000, "1"),
         ],
+        slice_at=3_600_000_000_001,
     )
     table_decl = _make_scd2_table_decl_with(
         ColumnDecl(

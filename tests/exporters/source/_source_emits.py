@@ -1715,14 +1715,14 @@ the same value)."""
 
 
 def build_value_election_source_emit(tmp_path: Path) -> Path:
-    """Build the value-rendering-election render fixture, sliced at 100ms:
-    one `widget` type, one row (w001, created at
-    `_VALUE_ELECTION_WIDGET_OFFSET_NS`), carrying one constant payload column
-    per election kind — `error_rate` 12.3456 (`decimal`),
-    `requested_offset_ns` (`instant`), `opened_at` '2024-02-01'
-    (`date_parse`), `context` `{"discount_pct": 0.125, "note": "vip"}`
-    (`json_keys`) — alongside the structural `created_sim_time` the
-    `instant` election's identical-value comparison needs.
+    """Build the value-rendering-election render fixture: one `widget` type,
+    one row (w001, created at `_VALUE_ELECTION_WIDGET_OFFSET_NS`, where the
+    trunk is sliced), carrying one constant payload column per election kind —
+    `error_rate` 12.3456 (`decimal`), `requested_offset_ns` (`instant`),
+    `opened_at` '2024-02-01' (`date_parse`), `context`
+    `{"discount_pct": 0.125, "note": "vip"}` (`json_keys`) — alongside the
+    structural `created_sim_time` the `instant` election's identical-value
+    comparison needs.
 
     Args:
         tmp_path: Directory to write the emit artifacts into.
@@ -1755,7 +1755,9 @@ def build_value_election_source_emit(tmp_path: Path) -> Path:
             ),
         ],
     }
-    return write_source_emit(tmp_path, (widget,), rows, 100 * MS)
+    return write_source_emit(
+        tmp_path, (widget,), rows, _VALUE_ELECTION_WIDGET_OFFSET_NS
+    )
 
 
 _WIDGET_EVENTS_OFFSET_NO_US = 5 * 3600 * 1_000_000_000

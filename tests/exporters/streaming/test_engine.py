@@ -170,13 +170,14 @@ def _build_single_kind_emit(
     record_cols: list[dict[str, object]] | None = None,
     n_branches: int = 1,
     extra: dict[str, object] | None = None,
+    slice_at: int = 9999,
 ) -> Path:
     """Build a minimal emit with one kind and optional multi-branch support.
 
     Tracked cells are re-based onto ``history`` (see ``_honest_rows``).
     """
     branches: list[dict[str, object]] = [
-        {"fork_path": "trunk", "parent": None, "forked_at": None, "slice_at": 9999}
+        {"fork_path": "trunk", "parent": None, "forked_at": None, "slice_at": slice_at}
     ]
     if n_branches != 1:
         branches.append(
@@ -188,11 +189,11 @@ def _build_single_kind_emit(
             }
         )
     cols = record_cols or _RECORD_COLS
-    slice_at = {str(b["fork_path"]): int(str(b["slice_at"])) for b in branches}
+    slices = {str(b["fork_path"]): int(str(b["slice_at"])) for b in branches}
     return write_positional_emit(
         tmp_path,
         records={
-            kind: (cols, _honest_rows(kind, cols, record_rows, history_rows, slice_at))
+            kind: (cols, _honest_rows(kind, cols, record_rows, history_rows, slices))
         },
         history=history_rows,
         branches=branches,
@@ -649,6 +650,7 @@ class TestTimestampRendering:
                 ("trunk", "r1", 42_000_000_000, True, None, 42_000_000_000, 0, "a", "x")
             ],
             history_rows=[("trunk", "item", "r1", "status", 42_000_000_000, "a")],
+            slice_at=42_000_000_000,
         )
         config = _single_kind_config("item", [])
         with open_emit(emit_dir) as emit:
@@ -681,6 +683,7 @@ class TestTimestampRendering:
                 )
             ],
             history_rows=[("trunk", "item", "r1", "status", 3_600_000_000_000, "a")],
+            slice_at=3_600_000_000_000,
         )
         config = _single_kind_config("item", [])
         with open_emit(emit_dir) as emit:
@@ -721,6 +724,7 @@ class TestTimestampRendering:
                 )
             ],
             history_rows=[("trunk", "item", "r1", "status", 7_200_000_000_000, "a")],
+            slice_at=7_200_000_000_000,
         )
         config = _single_kind_config("item", [])
         with open_emit(emit_dir) as emit:
@@ -1236,6 +1240,7 @@ def _build_single_membership_emit(
     member_records: dict[str, list[tuple[Any, ...]]] | None = None,
     history_rows: list[tuple[Any, ...]] | None = None,
     extra: dict[str, object] | None = None,
+    slice_at: int = 9999,
 ) -> Path:
     """Build a minimal emit with one membership table.
 
@@ -1253,6 +1258,7 @@ def _build_single_membership_emit(
         memberships={(owner_kind, property_name): (mem_cols, mem_rows)},
         history=history_rows or [],
         extra=extra,
+        slice_at=slice_at,
     )
 
 
@@ -1649,6 +1655,7 @@ class TestMembershipTsRebase:
             "waiters",
             _MEMBERSHIP_BASIC_COLS,
             [("trunk", "r1", 42_000_000_000, None)],
+            slice_at=42_000_000_000,
         )
         config = _membership_events_config(
             [_membership_stream("waiters_feed", "engine__queue", "waiters", [])]
@@ -1671,6 +1678,7 @@ class TestMembershipTsRebase:
             "waiters",
             _MEMBERSHIP_BASIC_COLS,
             [("trunk", "r1", 3_600_000_000_000, None)],
+            slice_at=3_600_000_000_000,
         )
         config = _membership_events_config(
             [_membership_stream("waiters_feed", "engine__queue", "waiters", [])]

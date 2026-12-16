@@ -216,15 +216,15 @@ class TestNoHorizonPredicate:
                 ),
                 record_row(
                     "r2",
-                    created=1_000_000,
-                    last_mutation=1_000_000,
+                    created=9_000,
+                    last_mutation=9_000,
                     record_index=1,
                     props={"status": "b", "score": "6"},
                 ),
             ],
             [
                 *creation_seeds("item", [("r1", 0)], {"status": "a"}),
-                *creation_seeds("item", [("r2", 1_000_000)], {"status": "b"}),
+                *creation_seeds("item", [("r2", 9_000)], {"status": "b"}),
             ],
         )
         rows = _run_end(emit_dir, "item", frozenset())

@@ -650,7 +650,8 @@ def _origin_row(
 def _build_origin_emit(dest: Path) -> None:
     """Build, through the fixture builder, one type with listed and generated
     origins, a tracked and a slice_only property and no any-kind reference:
-    one listed row, two generated rows by T and one generated row after T."""
+    one listed row, two generated rows by T and one generated row after T, at
+    the slice."""
     rows = [
         _origin_row("p01", 0, 0, "listed", None),
         _origin_row("p02", 5, 1, "gen", 0),
@@ -697,6 +698,14 @@ def _build_origin_emit(dest: Path) -> None:
                 for row in rows
             ],
         },
+        branches=[
+            {
+                "fork_path": FORK_PATH,
+                "parent": None,
+                "slice_at": 30,
+                "replication": "",
+            },
+        ],
     )
 
 
