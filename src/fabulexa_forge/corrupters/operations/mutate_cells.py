@@ -1,12 +1,15 @@
 """`mutate_cells`: wrong-value injection over a sampled set of value cells.
 
 Each rewritten cell is reported as one draft of one `CellAct`; the engine
-resolves its impact. See `docs/architecture/corrupters.md` § What mutate_cells
-does for the per-kind transform table.
+resolves its impact. A reference property's `history.value` that no longer names
+a record also names the (kind, id) it orphans (`record_history_orphans`). See
+`docs/architecture/corrupters.md` § What mutate_cells does for the per-kind
+transform table.
 """
 
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import TYPE_CHECKING
 
 from fabulexa_forge.config.models import (
@@ -16,11 +19,18 @@ from fabulexa_forge.config.models import (
     MutationSentinel,
 )
 from fabulexa_forge.corrupters._shapes import row_category_for_table
-from fabulexa_forge.corrupters.eligibility import mutation_eligible_columns
+from fabulexa_forge.corrupters.eligibility import (
+    is_records_reference,
+    mutation_eligible_columns,
+)
 from fabulexa_forge.corrupters.impact.drafts import AppliedOperation, DefectDraft
 from fabulexa_forge.corrupters.operations._acts import (
     write_back_cells,
     written_cell_acts,
+)
+from fabulexa_forge.corrupters.operations._history_references import (
+    HistoryRewrite,
+    record_history_orphans,
 )
 from fabulexa_forge.corrupters.operations._mutations import (
     resample_donor_pool,
@@ -50,7 +60,7 @@ if TYPE_CHECKING:
     from fabulexa_forge.config.models import CorruptOperation, MutationSpec
     from fabulexa_forge.corrupters.operations._units import TablePopulation
     from fabulexa_forge.corrupters.state import CorruptState
-    from fabulexa_forge.reader.sidecar import Sidecar, TableSpec
+    from fabulexa_forge.reader.sidecar import ColumnSpec, Sidecar, TableSpec
 
 
 _DEFECT_CLASS: dict[str, str] = {
@@ -79,9 +89,9 @@ kinds are deterministic transforms and draw nothing."""
 def _history_value_series(
     population: "TablePopulation", column: str, row_pos: int
 ) -> tuple[str, str] | None:
-    """`resample`'s `(kind, property)` narrowing key for a `history.value`
-    cell -- the pool is the same series' value population, never mixed
-    across properties.
+    """The `(kind, property)` of a `history.value` cell's row: `resample`'s
+    narrowing key (the pool is the same series' value population, never mixed
+    across properties), and what tells a reference's value.
 
     Args:
         population: The cell's resolved table population.
@@ -99,6 +109,29 @@ def _history_value_series(
     assert isinstance(kind, str)
     assert isinstance(property_name, str)
     return kind, property_name
+
+
+def _history_reference_column(
+    population: "TablePopulation", column: str, row_pos: int, sidecar: "Sidecar"
+) -> "ColumnSpec | None":
+    """The reference property a `history.value` cell belongs to.
+
+    Args:
+        population: The cell's resolved table population.
+        column: The cell's resolved column.
+        row_pos: The cell's canonical-order row position.
+        sidecar: The source emit's sidecar.
+
+    Returns:
+        The property's `prop__<p>` column, or None when `column` is not
+        `history.value` or the property is not a reference.
+    """
+    series = _history_value_series(population, column, row_pos)
+    if series is None:
+        return None
+    kind, property_name = series
+    col = sidecar.column(f"records__{kind}", f"prop__{property_name}")
+    return col if is_records_reference(col) else None
 
 
 def _domain_for_column(
@@ -229,6 +262,7 @@ class MutateCellsCorrupter:
         ]
         defect_class = _DEFECT_CLASS[operation.mutation.kind]
         drafts: list[DefectDraft] = []
+        rewrites: list[HistoryRewrite] = []
         for unit_index in sorted(drawn):
             table_idx, row_pos, column = pool.locate(unit_index)
             population = populations[table_idx]
@@ -272,6 +306,17 @@ class MutateCellsCorrupter:
                 for name in content.schema.names
             }
             written[(row_pos, column)] = post_value
+            reference = _history_reference_column(population, column, row_pos, sidecar)
+            if reference is not None:
+                rewrites.append(
+                    HistoryRewrite(
+                        draft=len(drafts),
+                        column=reference,
+                        old_text=str(current),
+                        new_text=str(post_value),
+                        seed=0.0 if seed is None else seed,
+                    )
+                )
             table_spec = population.working_table.spec
             drafts.append(
                 DefectDraft(
@@ -289,6 +334,9 @@ class MutateCellsCorrupter:
             )
 
         before = write_back_cells(state, populations, written_by_table)
+        orphaned = record_history_orphans(state, rewrites, operation.mutation, sidecar)
+        for index, pair in orphaned.items():
+            drafts[index] = replace(drafts[index], orphaned=pair)
 
         return AppliedOperation(
             kind="mutate_cells",

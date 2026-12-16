@@ -233,9 +233,11 @@ def _state(
     history_rows: list[dict[str, object]] | None = None,
     ward_rows: list[dict[str, object]] | None = None,
     deleted_records: dict[str, dict[str, OrphanKey]] | None = None,
+    misspelt: Sequence[OrphanKey] = (),
 ) -> CorruptState:
     """A working set holding every table `sc` declares; a table given no
-    rows is empty."""
+    rows is empty. `misspelt` are the orphans earlier misspellings of the run
+    made."""
     rows: dict[str, list[dict[str, object]]] = {
         "history": history_rows or [],
         "records__patient": _numbered(patients or []),
@@ -248,6 +250,8 @@ def _state(
             for spec in sc.tables()
         },
         deleted_records=deleted_records or {},
+        minted_orphans={(key.kind, key.record_id): key for key in misspelt},
+        orphan_routes={(key.kind, key.record_id): "mistyped" for key in misspelt},
     )
 
 
@@ -478,6 +482,24 @@ def test_id_universe_kind_tombstones(sc: Sidecar) -> None:
         _FixedRandomValues([0.0]),
     )
     assert outcome.units_affected == 1
+    ids = set(state.tables["records__doctor"].data.column("record_id").to_pylist())
+    assert ids == {"abc", "acb"}
+
+
+def test_id_universe_misspelling_of_the_run(sc: Sidecar) -> None:
+    """No cell names the misspelt id any more: its recorded key alone keeps it
+    from the phantom."""
+    state = _state(
+        sc,
+        doctors=[_doctor_row("abc")],
+        misspelt=[OrphanKey("doctor", "bac", 10, None)],
+    )
+    _apply(
+        state,
+        _op("records__doctor", Amount(count=1)),
+        sc,
+        _FixedRandomValues([0.0]),
+    )
     ids = set(state.tables["records__doctor"].data.column("record_id").to_pylist())
     assert ids == {"abc", "acb"}
 
@@ -795,6 +817,24 @@ def test_second_insert_rows_operation_continues_above_the_first_phantoms(
         state.tables["records__doctor"].data.column("record_index").to_pylist()
     )
     assert second_indices == {0, 1, 2, 3, 4}
+
+
+def test_minted_record_index_skips_only_the_indexes_orphans_hold(sc: Sidecar) -> None:
+    """Misspellings of the run hold 3 and 119,999 beside three live doctors (0
+    to 2): the phantoms take 4, 5 and 6. A patient orphan's 4 holds nothing
+    among the doctors."""
+    state = _state(
+        sc,
+        doctors=[_doctor_row("d1"), _doctor_row("d2"), _doctor_row("d3")],
+        misspelt=[
+            OrphanKey("doctor", "D1", 3, None),
+            OrphanKey("doctor", "D2", 119_999, None),
+            OrphanKey("patient", "P1", 4, None),
+        ],
+    )
+    _apply(state, _op("records__doctor", Amount(rate=1.0)), sc, random.Random(1))
+    indexes = state.tables["records__doctor"].data.column("record_index").to_pylist()
+    assert indexes == [0, 1, 2, 4, 5, 6]
 
 
 def test_phantom_ref_index_cell_clones_donor_verbatim(sc: Sidecar) -> None:

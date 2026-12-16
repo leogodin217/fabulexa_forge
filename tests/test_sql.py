@@ -18,7 +18,8 @@ scd2-derived-temporal-parse sprint Phase 1 widens the family beyond DATE).
 Also covers `render_decimal_expr` and the JSON cell functions
 (`published_json_text` / `kept_json_text`, the two expressions that call them
 and `register_render_functions`).
-Also covers `is_varchar_type`, the one VARCHAR predicate, and the producer-declared
+Also covers `is_varchar_type`, the one VARCHAR predicate, `holds_zoned_instant`, the
+one test of a type printed in the session's zone, and the producer-declared
 type surface: `is_declared_type_name` and the one cast, `cast_to_declared_type`.
 """
 
@@ -47,6 +48,7 @@ from fabulexa_forge._sql import (
     date_key_expr,
     date_parse_denoted_type,
     date_parse_expr,
+    holds_zoned_instant,
     is_declared_type_name,
     is_integer_type,
     is_signed_integer_type,
@@ -1782,6 +1784,62 @@ def test_is_varchar_type(sql_type: str, expected: bool) -> None:
     """VARCHAR bare, in any case, or length-parameterized is VARCHAR; a name
     merely starting with VARCHAR ('VARCHAR2'), UUID and BIGINT are not."""
     assert is_varchar_type(sql_type) is expected
+
+
+# ---------------------------------------------------------------------------
+# holds_zoned_instant
+# ---------------------------------------------------------------------------
+
+_ZONED_TYPES = {
+    "TIMESTAMP WITH TIME ZONE": "2024-07-05 12:00:00+00",
+    "TIMESTAMPTZ": "2024-07-05 12:00:00+00",
+    "timestamptz": "2024-07-05 12:00:00+00",
+    "timestamp with time zone": "2024-07-05 12:00:00+00",
+    "TIMESTAMP WITH TIME ZONE[]": "[2024-07-05 12:00:00+00]",
+    "TIMESTAMPTZ ARRAY": "[2024-07-05 12:00:00+00]",
+    "STRUCT(a BIGINT, b TIMESTAMPTZ)": "{'a': 1, 'b': 2024-07-05 12:00:00+00}",
+    "STRUCT(timestamptz TIMESTAMPTZ)": "{'timestamptz': 2024-07-05 12:00:00+00}",
+    "MAP(TIMESTAMP WITH TIME ZONE, VARCHAR)": "{2024-07-05 12:00:00+00=x}",
+    "MAP(VARCHAR, TIMESTAMPTZ)": "{x=2024-07-05 12:00:00+00}",
+}
+"""Each type that holds a zoned instant, with a text of it."""
+
+_UNZONED_TYPES = {
+    "TIMETZ": "12:00:00+00",
+    "TIME WITH TIME ZONE": "12:00:00+00",
+    "TIMESTAMP": "2024-07-05 12:00:00",
+    "TIMESTAMP[]": "[2024-07-05 12:00:00]",
+    "VARCHAR": "2024-07-05 12:00:00+00",
+    'STRUCT("TIMESTAMP WITH TIME ZONE" BIGINT)': "{'TIMESTAMP WITH TIME ZONE': 1}",
+    'STRUCT("timestamptz" BIGINT)': "{'timestamptz': 1}",
+    "STRUCT(timestamptz BIGINT)": "{'timestamptz': 1}",
+    "ENUM('TIMESTAMPTZ', 'it''s TIMESTAMPTZ')": "TIMESTAMPTZ",
+}
+"""Each type that holds none, one whose field or member is named as one
+included, with a text of it."""
+
+
+@pytest.mark.parametrize(
+    ("sql_type", "text", "zoned"),
+    [
+        *((sql_type, text, True) for sql_type, text in _ZONED_TYPES.items()),
+        *((sql_type, text, False) for sql_type, text in _UNZONED_TYPES.items()),
+    ],
+)
+def test_holds_zoned_instant(sql_type: str, text: str, zoned: bool) -> None:
+    """A type holds a zoned instant exactly when DuckDB prints its value
+    differently under two session zones."""
+    cast = cast_to_declared_type("?", sql_type, try_cast=False)
+    printed = set()
+    with duckdb.connect() as conn:
+        for zone in ("UTC", "America/New_York"):
+            conn.execute(f"SET TimeZone = '{zone}'")
+            printed.add(
+                conn.execute(f"SELECT CAST({cast} AS VARCHAR)", [text]).fetchone()
+            )
+
+    assert holds_zoned_instant(sql_type) is zoned
+    assert (len(printed) == 2) is zoned
 
 
 # ---------------------------------------------------------------------------

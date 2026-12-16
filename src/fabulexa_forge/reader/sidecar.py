@@ -926,21 +926,25 @@ def _parse_row_census(raw: object, fork_path: str) -> BranchCensus | None:
 
 @dataclass(frozen=True)
 class OrphanKey:
-    """The keys a corrupt run kept for one id it orphaned (design doc
+    """The keys a corrupt run recorded for one id it orphaned (design doc
     `docs/architecture/corrupters.md` § Orphan keys).
 
     Attributes:
         kind: The target kind (`record_kind` of its records table).
-        record_id: The orphaned id: a deleted record's id or a dangle sentinel.
+        record_id: The orphaned id: a deleted record's id, a dangle sentinel, a
+            misspelt id, or the id a rewritten history value names.
         record_index: The deleted record's own index (least over removed
-            copies), or the dangle's `-(n+1)`.
+            copies), the dangle's `-(n+1)`, or a slip of the index of the
+            record the changed id named before (the kind's next free index when
+            it named none).
         presentation_id: The deleted record's own `presentation_id` (least
-            non-NULL over removed copies), or the dangle's minted key; an int
+            non-NULL over removed copies), the dangle's minted key, or a slip
+            of the key of the record the changed id named before; an int
             when the kind's `presentation_id` type is an integer type, else a
             str (verbatim for VARCHAR, DuckDB's `CAST(... AS VARCHAR)` text for
             any other scalar type); None when the kind carries no
-            `presentation_id`, every removed copy's was NULL, or no key was
-            minted.
+            `presentation_id`, the record's own was NULL, or no key could be
+            made.
     """
 
     kind: str

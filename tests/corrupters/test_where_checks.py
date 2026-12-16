@@ -1,10 +1,11 @@
-"""Tests for the load check of an operation's `target.where` values: what it
-refuses, before any row is read and in an export's words; what it accepts; which
-columns an earlier operation or an earlier run frees from their domain; and that
-every published corrupt config passes it."""
+"""Tests for the load check of an operation's `target.where` and correlated
+placement values: what it refuses, before any row is read and in an export's
+words; what it accepts; which columns an earlier operation or an earlier run
+frees from their domain; and that every published corrupt config passes it."""
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -1014,6 +1015,273 @@ def test_dropped_property_leaves_value_as_text(
     assert (tracked and tracked.sql_type) == sql_type
     with pytest.raises(CorruptValidationError, match="C11"):
         run_corrupt(marked, [duplicate], tmp_path / "again", 1)
+
+
+# ---------------------------------------------------------------------------
+# A correlated placement's value, as a `where` on its column
+# ---------------------------------------------------------------------------
+
+_PLACEMENT = "operations[0].placement.value"
+
+
+def _placed(target: Mapping[str, object], column: str, value: str) -> dict[str, object]:
+    """A duplicate_rows copying one row of `target`, all but surely one whose
+    `column` is `value` when there is one."""
+    return {
+        "kind": "duplicate_rows",
+        "target": dict(target),
+        "amount": {"count": 1},
+        "placement": {
+            "kind": "correlated",
+            "column": column,
+            "value": value,
+            "weight": 1e9,
+        },
+    }
+
+
+@pytest.mark.parametrize(
+    ("world", "target", "column", "value", "told"),
+    [
+        pytest.param(
+            "predicate_dir",
+            _PATIENTS,
+            "prop__ward",
+            "nroth",
+            "Did you mean 'north'?",
+            id="enum",
+        ),
+        pytest.param(
+            "predicate_dir",
+            _PATIENTS,
+            "prop__score",
+            "11",
+            "above the declared maximum 10",
+            id="max",
+        ),
+        pytest.param(
+            "predicate_dir",
+            _PATIENTS,
+            "prop__score",
+            "many",
+            "'many' does not cast to BIGINT",
+            id="uncastable",
+        ),
+        pytest.param(
+            "predicate_dir",
+            _ALL_RECORDS,
+            "origin",
+            "refered",
+            "nor a declared value of the column in 2 other tables",
+            id="several-tables",
+        ),
+        pytest.param(
+            "typed_dir",
+            {**_HISTORY, "where": {"kind": "gadget", "property": "state__sale"}},
+            "value",
+            "slod",
+            "Did you mean 'sold'?",
+            id="history-state",
+        ),
+        pytest.param(
+            "typed_dir",
+            {**_HISTORY, "where": {"kind": "gadget", "property": "due"}},
+            "value",
+            "soon",
+            "'soon' does not cast to DATE",
+            id="history-uncastable",
+        ),
+        pytest.param(
+            "predicate_dir",
+            {**_HISTORY, "where": {"kind": "bed"}},
+            "property",
+            "state__stya",
+            "not a history-tracked property of bed",
+            id="history-property",
+        ),
+        pytest.param(
+            "predicate_dir",
+            _HISTORY,
+            "kind",
+            "pateint",
+            "Did you mean 'patient'?",
+            id="history-kind",
+        ),
+        pytest.param(
+            "predicate_dir",
+            {"table": "membership__engine__visit__attendees"},
+            "member__who__kind",
+            "pateint",
+            "Did you mean 'patient'?",
+            id="member-kind",
+        ),
+        pytest.param(
+            "predicate_dir",
+            {"table": "membership__bed__roles__bound"},
+            "elem__lifecycle",
+            "stya",
+            "Did you mean 'stay'?",
+            id="element-field",
+        ),
+    ],
+)
+def test_placement_value_is_refused_as_a_where_refuses_it(
+    request: pytest.FixtureRequest,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    world: str,
+    target: dict[str, object],
+    column: str,
+    value: str,
+    told: str,
+) -> None:
+    """A bad placement value stops the run at load, with the text a `where`
+    over the same rows and column prints after its location."""
+    emit_dir: Path = request.getfixturevalue(world)
+    beside = target.get("where", {})
+    assert isinstance(beside, dict)
+    filtered = _refusal_over(emit_dir, [_duplicate(target, {**beside, column: value})])
+
+    message = _refused_before_rows(
+        emit_dir, _placed(target, column, value), tmp_path / "out", monkeypatch
+    )
+
+    said = _after(message, _PLACEMENT)
+    assert said == _after(filtered, f"operations[0].target.where.{column}")
+    assert told in said
+
+
+def test_history_placement_without_a_where_reads_the_only_tracked_property(
+    tmp_path: Path,
+) -> None:
+    """With no `where`, a world's one tracked property still types `value`: a
+    text its BIGINT cannot hold is refused as a `where` refuses it, and `05`,
+    another spelling of 5, is accepted."""
+    level = prop_column(
+        "prop__level", "BIGINT", history_tracked=True, temporal_class="tracked"
+    )
+    sidecar = declared_sidecar(
+        tmp_path,
+        types=(
+            TypeDecl(
+                name="tank", role="dimension", origins=_LISTED, properties=(level,)
+            ),
+        ),
+        lifecycles=(),
+        engine_kinds=(),
+        extra=None,
+        slice_at=0,
+    )
+    filtered = _refusal(sidecar, [_duplicate(_HISTORY, {"value": "many"})])
+
+    said = _after(_refusal(sidecar, [_placed(_HISTORY, "value", "many")]), _PLACEMENT)
+
+    assert said == _after(filtered, "operations[0].target.where.value")
+    assert "'many' does not cast to BIGINT" in said
+    validate_corrupt_config(_config([_placed(_HISTORY, "value", "05")]), sidecar)
+
+
+def test_placement_value_one_table_cannot_hold_is_refused_naming_it(
+    animals: Sidecar,
+) -> None:
+    """It must cast in every table with the column."""
+    message = _refusal(animals, [_placed(_ALL_RECORDS, "prop__tag", "rex")])
+
+    assert message == (
+        f"{_PLACEMENT}: 'rex' does not cast to BIGINT in table 'records__cat'"
+    )
+
+
+@pytest.mark.parametrize(
+    ("column", "value"),
+    [
+        pytest.param("prop__coat", "brindle", id="second-tables-value"),
+        pytest.param("prop__weight", "39", id="second-tables-bounds"),
+    ],
+)
+def test_placement_value_one_table_declares_is_accepted(
+    animals: Sidecar, column: str, value: str
+) -> None:
+    """Outside another table's domain it only weighs nothing there."""
+    validate_corrupt_config(_config([_placed(_ALL_RECORDS, column, value)]), animals)
+
+
+def test_declared_placement_value_no_row_holds_weighs_nothing(
+    predicate_dir: Path, tmp_path: Path
+) -> None:
+    """`east` is declared and held by no patient: accepted, every row keeps
+    weight 1 and one is drawn."""
+    operations = [_placed(_PATIENTS, "prop__ward", "east")]
+
+    assert _units_selected(predicate_dir, operations, tmp_path / "out") == [1]
+
+
+@pytest.mark.parametrize(
+    ("drifts", "column"),
+    [([], "prop__ward"), ([_RENAME_WARD], "prop__unit")],
+    ids=["same-name", "renamed"],
+)
+def test_placement_value_an_earlier_operation_wrote_is_accepted(
+    predicate_dir: Path, drifts: list[dict[str, object]], column: str
+) -> None:
+    """`zzz` is refused until an earlier operation of the config can have
+    written it."""
+    placed = _placed(_PATIENTS, column, "zzz")
+
+    _accept(predicate_dir, [_WRITE_WARD, *drifts, placed])
+    assert "'zzz' is not a declared value of patient.ward." in _refusal_over(
+        predicate_dir, [_placed(_PATIENTS, "prop__ward", "zzz"), _WRITE_WARD]
+    )
+
+
+def test_placement_value_an_earlier_run_wrote_is_accepted(
+    predicate_dir: Path, tmp_path: Path
+) -> None:
+    """On a marked source a bounded column may hold a number past its bounds;
+    the clean source refuses it."""
+    north = {**_PATIENTS, "where": {"prop__ward": "north"}}
+    write = _write(north, ["prop__score"], _sentinel("11"))
+    marked = run_corrupt(predicate_dir, [write], tmp_path / "marked", 1)
+    past = _placed(_PATIENTS, "prop__score", "11")
+
+    _accept(marked, [past])
+    assert "above the declared maximum 10" in _refusal_over(predicate_dir, [past])
+
+
+@pytest.mark.parametrize(
+    "operation",
+    [
+        pytest.param({"kind": "drop_events"}, id="drop_events"),
+        pytest.param(
+            {"kind": "freeze_series", "cut": "after_first"}, id="freeze_series"
+        ),
+        pytest.param(
+            {"kind": "shift_sim_time", "shift": {"kind": "collide"}},
+            id="shift_sim_time",
+        ),
+    ],
+)
+def test_history_placement_lands_on_the_typed_value(
+    typed_dir: Path, tmp_path: Path, operation: dict[str, object]
+) -> None:
+    """`016` is g1's changed `qty`, stored `16`, whether the unit is an event,
+    a series (weighed by its last row) or an event with an earlier tick."""
+    placed = {
+        **_placed(
+            {**_HISTORY, "where": {"kind": "gadget", "property": "qty"}},
+            "value",
+            "016",
+        ),
+        **operation,
+    }
+    for seed in range(5):
+        out = run_corrupt(typed_dir, [placed], tmp_path / str(seed), seed)
+        manifest = json.loads((out / "defects.json").read_text(encoding="utf-8"))
+        hit = {
+            dict(defect["location"]["row"]["keys"])["record_id"]
+            for defect in manifest["defects"]
+        }
+        assert hit == {"g1"}
 
 
 # ---------------------------------------------------------------------------

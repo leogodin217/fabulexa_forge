@@ -38,6 +38,7 @@ from fabulexa_forge.corrupters.operations._units import (
     row_dict,
     row_locator,
 )
+from fabulexa_forge.corrupters.orphan_slips import recorded_keys, struck_again
 from fabulexa_forge.corrupters.selection import (
     match_column_entries,
     resolve_target_tables,
@@ -45,7 +46,7 @@ from fabulexa_forge.corrupters.selection import (
 
 if TYPE_CHECKING:
     import random
-    from collections.abc import Callable, Collection, Iterator, Sequence
+    from collections.abc import Callable, Collection, Sequence
 
     from fabulexa_forge.config.models import CorruptOperation
     from fabulexa_forge.corrupters.operations._units import TablePopulation
@@ -73,8 +74,8 @@ def _taken_ids(
     `member__<f>__id` cells whose partner kind cell is K, non-NULL cells of
     every records `prop__` column whose `references` target is K, the
     sidecar's pinned ids for K, every id the sidecar's `orphan_keys` records
-    for K (an earlier run's orphan), and K's working tombstones (the ids
-    `state.deleted_records[K]` holds).
+    for K (an earlier run's orphan), every orphan of K this run made, and K's
+    working tombstones (the ids `state.deleted_records[K]` holds).
 
     Args:
         state: The working set, as of this operation's start.
@@ -102,13 +103,8 @@ def _taken_ids(
             if col.name.startswith("prop__") and col.references == kind:
                 taken |= column_values_among(state, working_table, col.name, candidates)
     pinned = set(sidecar.pinned_ids().get(kind, {}).values())
-    orphan_keys = sidecar.orphan_keys
-    tombstones = state.deleted_records.get(kind, {})
-    taken.update(
-        id_
-        for id_ in candidates
-        if id_ in pinned or (kind, id_) in orphan_keys or id_ in tombstones
-    )
+    recorded = recorded_keys(state, kind, sidecar.orphan_keys)
+    taken.update(id_ for id_ in candidates if id_ in pinned or id_ in recorded)
     return taken
 
 
@@ -148,7 +144,7 @@ def _known_ids_by_kind(
             candidates.update(
                 swap_adjacent(donor_id, pos) for pos in range(len(donor_id) - 1)
             )
-            candidates.update(islice(_fallback_ids(donor_id), times))
+            candidates.update(islice(struck_again(donor_id), times))
     return {
         kind: _KnownIds(
             looked_up=candidates, taken=_taken_ids(state, sidecar, kind, candidates)
@@ -183,16 +179,6 @@ def _is_taken(
     return candidate in known.taken
 
 
-def _fallback_ids(donor_id: str) -> "Iterator[str]":
-    """`donor_id` with its final character (or `"0"`, when `donor_id` is
-    empty) appended once, twice, ... -- the phantom id's total fallback."""
-    filler = donor_id[-1] if donor_id else "0"
-    candidate = donor_id
-    while True:
-        candidate += filler
-        yield candidate
-
-
 def _derive_phantom_id(
     donor_id: str, seed: float, is_taken: "Callable[[str], bool]"
 ) -> str:
@@ -216,7 +202,7 @@ def _derive_phantom_id(
         if not is_taken(candidate):
             return candidate
     return next(
-        candidate for candidate in _fallback_ids(donor_id) if not is_taken(candidate)
+        candidate for candidate in struck_again(donor_id) if not is_taken(candidate)
     )
 
 
@@ -265,6 +251,13 @@ class InsertRowsCorrupter:
             )
 
         known_ids = _known_ids_by_kind(state, sidecar, populations, drawn)
+        earlier = sidecar.orphan_keys
+        orphan_indexes = {
+            kind: frozenset(
+                key.record_index for key in recorded_keys(state, kind, earlier).values()
+            )
+            for kind in known_ids
+        }
         donor_pool_cache: dict[tuple[int, str], list[object]] = {}
         new_rows_by_table: list[list[dict[str, object]]] = [[] for _ in populations]
         drafts: list[DefectDraft] = []
@@ -290,7 +283,9 @@ class InsertRowsCorrupter:
 
             phantom = dict(donor)
             phantom["record_id"] = phantom_id
-            phantom["record_index"] = state.mint_record_index(population.table_name)
+            phantom["record_index"] = state.mint_record_index(
+                population.table_name, orphan_indexes[kind]
+            )
             resampled: list[str] = []
             for column in per_table_columns[table_idx]:
                 seed = rng.random()

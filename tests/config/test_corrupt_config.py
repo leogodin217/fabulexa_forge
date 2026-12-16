@@ -29,6 +29,7 @@ from fabulexa_forge.config.models import (
     FreezeSeries,
     InsertRows,
     MispointReference,
+    MistypeReference,
     MutateCells,
     MutationCase,
     MutationFormatDirt,
@@ -1488,6 +1489,79 @@ def test_mispoint_reference_unknown_constraint_rejected() -> None:
         MispointReference.model_validate(
             {**_MISPOINT_REFERENCE, "constraint": "created_before_reference"}
         )
+
+
+# ---------------------------------------------------------------------------
+# MistypeReference
+# ---------------------------------------------------------------------------
+
+_MISTYPE_REFERENCE: dict[str, object] = {
+    "kind": "mistype_reference",
+    "target": {"table": "records__patient", "columns": ["prop__doctor_id"]},
+    "amount": {"count": 1},
+    "mutation": {"kind": "typo"},
+}
+
+_REFERENCE_MUTATION_KINDS = ("typo", "case", "whitespace")
+"""The mutations a reference id takes, as `_MUTATION_PAYLOADS` writes them."""
+
+
+def _mistype_refusal(tmp_path: Path, operation: dict[str, object]) -> str:
+    """The ConfigError `load_corrupt_config` refuses `operation` with."""
+    cfg = tmp_path / "cfg.yaml"
+    cfg.write_text(
+        yaml.safe_dump({"seed": 1, "operations": [operation]}), encoding="utf-8"
+    )
+    with pytest.raises(ConfigError) as refused:
+        load_corrupt_config(cfg)
+    return str(refused.value)
+
+
+@pytest.mark.parametrize("mutation_kind", _REFERENCE_MUTATION_KINDS)
+def test_mistype_reference_parses_each_reference_mutation(mutation_kind: str) -> None:
+    config = CorruptConfig.model_validate(
+        {
+            "seed": 1,
+            "operations": [
+                {**_MISTYPE_REFERENCE, "mutation": _MUTATION_PAYLOADS[mutation_kind]}
+            ],
+        }
+    )
+    op = config.operations[0]
+    assert isinstance(op, MistypeReference)
+    assert isinstance(op.mutation, _MUTATION_MODELS[mutation_kind])
+    assert op.target.columns == ["prop__doctor_id"]
+    assert op.name is None
+    assert op.placement is None
+
+
+def test_mistype_reference_without_columns_is_a_config_error(tmp_path: Path) -> None:
+    operation = {**_MISTYPE_REFERENCE, "target": {"table": "records__patient"}}
+    assert "mistype_reference requires target.columns" in _mistype_refusal(
+        tmp_path, operation
+    )
+
+
+def test_mistype_reference_without_mutation_is_a_config_error(tmp_path: Path) -> None:
+    operation = {k: v for k, v in _MISTYPE_REFERENCE.items() if k != "mutation"}
+    message = _mistype_refusal(tmp_path, operation)
+    assert "mistype_reference.mutation" in message
+    assert "Field required" in message
+
+
+@pytest.mark.parametrize(
+    "mutation_kind", sorted(_MUTATION_PAYLOADS.keys() - set(_REFERENCE_MUTATION_KINDS))
+)
+def test_mistype_reference_refuses_another_mutation_naming_the_three(
+    tmp_path: Path, mutation_kind: str
+) -> None:
+    """Every other mutation `mutate_cells` takes is refused at `mutation`."""
+    operation = {**_MISTYPE_REFERENCE, "mutation": _MUTATION_PAYLOADS[mutation_kind]}
+    message = _mistype_refusal(tmp_path, operation)
+    assert "mistype_reference.mutation" in message
+    assert f"'{mutation_kind}'" in message
+    for accepted in _REFERENCE_MUTATION_KINDS:
+        assert f"'{accepted}'" in message
 
 
 # ---------------------------------------------------------------------------

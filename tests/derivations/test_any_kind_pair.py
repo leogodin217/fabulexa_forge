@@ -3,7 +3,8 @@
 State-at (both entry points) and row-state-events carry `ref_kind__<p>`
 immediately after every selected any-kind `prop__<p>`: the records pair
 verbatim beside a constant sibling, the as-of `<kind>:<id>` history value
-split at its first colon beside a tracked one. Every emit is the spanning
+split at its first colon beside a tracked one, one without a colon read as an
+id. Every emit is the spanning
 fixture (`_support.spanning`), or the fixture with one named `Defect`, written
 through `write_emit` only; its module docstring names every record cited here.
 """
@@ -14,7 +15,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 from _support.sidecar_builder import Defect
-from _support.spanning import write_spanning
+from _support.spanning import declare_customer_heads, write_spanning
 
 from fabulexa_forge.derivations.row_state_events import (
     build_row_state_events_sql,
@@ -60,6 +61,11 @@ def _deactivate_q02(conn: duckdb.DuckDBPyConnection) -> None:
 
 
 COLON_LESS_Q02_HEAD = Defect(name="colon_less_q02_head", database=_colon_less_q02_head)
+COLON_LESS_SOLE_KIND_HEAD = Defect(
+    name="colon_less_sole_kind_head",
+    sidecar=declare_customer_heads,
+    database=_colon_less_q02_head,
+)
 DEACTIVATED_Q02 = Defect(name="deactivated_q02", database=_deactivate_q02)
 
 
@@ -180,13 +186,29 @@ def test_state_at_null_head_reads_null_pair(
     assert pairs["q01"] == (None, None)
 
 
-def test_state_at_colon_less_head_reads_null_pair(tmp_path: Path) -> None:
-    """Claim 3: a history value with no colon (q02's 20 value rewritten to
-    `o03`) reads (NULL, NULL) at 40, never the bare text as an id."""
-    emit_dir = _write_defective(tmp_path, COLON_LESS_Q02_HEAD)
+@pytest.mark.parametrize(
+    ("defect", "kind"),
+    [
+        pytest.param(COLON_LESS_Q02_HEAD, None, id="several-kinds"),
+        pytest.param(COLON_LESS_SOLE_KIND_HEAD, "customer", id="sole-kind"),
+    ],
+)
+def test_colon_less_head_reads_as_an_id(
+    tmp_path: Path, defect: Defect, kind: str | None
+) -> None:
+    """A history value with no colon (q02's 20 value rewritten to `o03`) is the
+    id in both folds, of the column's sole declared kind, or of none when it
+    declares several."""
+    emit_dir = _write_defective(tmp_path, defect)
     with open_emit(emit_dir) as emit:
         pairs = _state_at_pairs(emit, QUEUE, "head", 40)
-    assert pairs["q02"] == (None, None)
+        events = _queue_head_events(emit)
+    assert pairs["q02"] == ("o03", kind)
+    assert [row[2:] for row in events if row[:2] == ("q02", 20)][-1] == (
+        "u",
+        "o03",
+        kind,
+    )
 
 
 @pytest.mark.parametrize("horizon_ns", [45, 55, None])

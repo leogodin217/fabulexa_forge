@@ -34,7 +34,13 @@ table, and each output column -> its source column:
     column. A tracked any-kind `ref_kind__<p>`'s domain also takes the kind
     portion (before the first `:`) of property `<p>`'s `history.value`, as
     its `prop__<p>` takes the id portion -- a sliced export carries a past
-    kind the records column no longer holds.
+    kind the records column no longer holds. A value with no `:` (only a
+    corrupted bundle holds one) is an id: the whole text is the id portion,
+    and its kind is the column's declared target when the sidecar declares
+    exactly one, no kind otherwise.
+  - a reference column whose target elects another surface under `keys:` is
+    traced against that surface on the target's records table, unioned with the
+    keys the sidecar records for the target kind's orphans (`forge_corruption`).
   - an any-kind `prop__<p>` (sidecar `references_kinds`) is skipped when any
     declared target elects a surface other than `record_id` under `keys:` (a
     per-row surface has no single source column), and traced against its
@@ -123,8 +129,8 @@ _JOURNEY_PROPERTY_PREFIXES = {"state": "state__", "run": "run__"}
 
 
 def _sql_in(values: list[str]) -> str:
-    """A SQL `IN` list of string literals."""
-    return ", ".join(f"'{v}'" for v in values)
+    """`values` as comma-separated SQL string literals."""
+    return ", ".join("'" + v.replace("'", "''") + "'" for v in values)
 
 
 def journey_domain(
@@ -273,30 +279,53 @@ def load_any_kind_reference_targets(
 
 def load_tracked_any_kind_references(
     bundle_run_duckdb: str,
-) -> frozenset[tuple[str, str]]:
-    """{(kind, prop column)} of every tracked any-kind reference in the bundle.
+) -> dict[tuple[str, str], tuple[str, ...]]:
+    """{(kind, prop column): declared target kinds} of every tracked any-kind
+    reference in the bundle.
 
     Read from the sidecar (`base.json` beside `run.duckdb`): a
     `records__<kind>` column whose entry carries `references_kinds` and
     `history_tracked: true`. Such a column's `history.value` is the contract's
     `<kind>:<id>` form, while its records column and an SCD-2 version row carry
     the id, and its `ref_kind__<name>` column the kind. A missing or unreadable
-    sidecar gives the empty set.
+    sidecar gives the empty map.
 
     Args:
         bundle_run_duckdb: Path to the bundle's `run.duckdb`.
 
     Returns:
-        The (kind, `prop__<name>`) pairs.
+        The declared targets, in sidecar order, per (kind, `prop__<name>`).
     """
     doc = read_sidecar(bundle_run_duckdb)
     if doc is None:
-        return frozenset()
-    return frozenset(
-        (kind, col["name"])
+        return {}
+    return {
+        (kind, col["name"]): tuple(col["references_kinds"])
         for kind, col in records_columns(doc)
         if "references_kinds" in col and col.get("history_tracked") is True
-    )
+    }
+
+
+def load_orphan_keys(bundle_run_duckdb: str) -> dict[tuple[str, str], list[str]]:
+    """{(kind, surface): keys} of the ids a corrupt run orphaned.
+
+    A corrupted bundle's sidecar records, under `forge_corruption`, the keys of
+    each id that names no record (`orphan_keys`); a reference to one renders
+    its recorded key under the elected surface, so those keys are base-layer
+    values the target's records table does not hold. A clean bundle, or a
+    missing or unreadable sidecar, gives the empty map.
+    """
+    doc = read_sidecar(bundle_run_duckdb)
+    if doc is None:
+        return {}
+    keys: dict[tuple[str, str], list[str]] = {}
+    for run in doc.get("forge_corruption") or []:
+        for orphan in run.get("orphan_keys") or []:
+            for surface in ("record_index", "presentation_id"):
+                if orphan.get(surface) is not None:
+                    held = keys.setdefault((orphan["kind"], surface), [])
+                    held.append(str(orphan[surface]))
+    return keys
 
 
 #: Marker separating a cross-table domain override's table from its column.
@@ -383,6 +412,7 @@ def auto_column_maps(
     `records__<target>::<surface>`."""
     elections = resolve_elections(cfg)
     refs = load_reference_targets(bundle_path) if elections else {}
+    orphans = load_orphan_keys(bundle_path) if elections else {}
     any_kind_targets = load_any_kind_reference_targets(bundle_path)
     renders = render_elections(cfg, mode)
     anchor = sidecar_anchor(bundle_path) if renders else None
@@ -421,6 +451,7 @@ def auto_column_maps(
         surface = elections.get(kind, "record_id")
         col_map = {}
         instant_anchors: dict[str, tuple[str, str]] = {}
+        orphan_keys: dict[str, list[str]] = {}
         for oc in out_cols:
             source_col = None
             if oc == "id":
@@ -461,11 +492,17 @@ def auto_column_maps(
                 target_surface = elections.get(target, "record_id")
                 if target_surface != "record_id":
                     source_col = f"records__{target}{_XTABLE}{target_surface}"
+                    orphan_keys[source_col] = orphans.get((target, target_surface), [])
             col_map[oc] = source_col
         result.append(
             (
                 output_table,
-                {"grain": "records", "kind": kind, "instant_anchors": instant_anchors},
+                {
+                    "grain": "records",
+                    "kind": kind,
+                    "instant_anchors": instant_anchors,
+                    "orphan_keys": orphan_keys,
+                },
                 col_map,
             )
         )
@@ -478,16 +515,17 @@ def check_column(
     source: dict,
     out_col: str,
     source_col: str,
-    tracked_any_kind: frozenset[tuple[str, str]],
+    tracked_any_kind: dict[tuple[str, str], tuple[str, ...]],
 ) -> dict:
     """Assert every distinct output value lies in its source column's domain.
 
     For a records-grain `prop__` column with `(kind, source_col)` in
     `tracked_any_kind`, the history half of the domain is the text after the
-    first `:` of each `history.value` (the id portion; a value with no `:`
-    contributes nothing). For its `ref_kind__<p>` column, the history half is
-    the text before the first `:` (the kind portion). A history grain's
-    `value` stays verbatim.
+    first `:` of each `history.value` (the id portion; the whole text of a
+    value with no `:`). For its `ref_kind__<p>` column, the history half is
+    the text before the first `:` (the kind portion); a value with no `:`
+    gives the column's declared target when there is exactly one, else
+    nothing. A history grain's `value` stays verbatim.
     """
     kind = source["kind"]
     if source.get("grain") == "journey":
@@ -511,10 +549,12 @@ def check_column(
             f" + to_microseconds(CAST({raw_sql} AS BIGINT) // 1000)) as varchar)"
         )
 
+    orphan_keys: list[str] = (source.get("orphan_keys") or {}).get(source_col, [])
     if _XTABLE in source_col:
         # Cross-table domain override (a key-elected reference column): the
-        # domain is the target kind's elected-surface column. Elected surfaces
-        # are creation-constant identity columns, so no history union applies.
+        # domain is the target kind's elected-surface column and the keys the
+        # bundle records for its orphans. Elected surfaces are
+        # creation-constant identity columns, so no history union applies.
         src_table, source_col = source_col.split(_XTABLE, 1)
     where = ""
     if src_table == "history":
@@ -525,24 +565,26 @@ def check_column(
     domain_parts = [
         f"select distinct {domain_expr(quoted_source)} from src.{src_table}{where}"
     ]
+    if orphan_keys:
+        domain_parts.append(f"select unnest([{_sql_in(orphan_keys)}])")
     # Only a records-grain prop__ column carries past states in `history`; a
     # membership/history grain row IS the historical fact, already in its table.
     if source_col.startswith("prop__") and src_table.startswith("records__"):
         prop_name = source_col.removeprefix("prop__")
         history_value = "value"
-        id_portion = ""
         if (kind, source_col) in tracked_any_kind:
             # A tracked any-kind reference's history value is `<kind>:<id>`;
-            # its records column and version rows carry the id alone.
+            # its records column and version rows carry the id alone. strpos is
+            # 0 without a colon, so the id is then the whole text.
             history_value = "substr(value, strpos(value, ':') + 1)"
-            id_portion = " and contains(value, ':')"
         domain_parts.append(
             f"select distinct {domain_expr(history_value)} from src.history "
-            f"where kind = '{kind}' and property = '{prop_name}'{id_portion}"
+            f"where kind = '{kind}' and property = '{prop_name}'"
         )
     elif source_col.startswith(_REF_KIND_PREFIX) and src_table.startswith("records__"):
         prop_name = source_col.removeprefix(_REF_KIND_PREFIX)
-        if (kind, f"prop__{prop_name}") in tracked_any_kind:
+        targets = tracked_any_kind.get((kind, f"prop__{prop_name}"))
+        if targets is not None:
             # A tracked any-kind reference's past kinds live only in history's
             # `<kind>:<id>` values; a sliced export carries one of them.
             domain_parts.append(
@@ -550,6 +592,12 @@ def check_column(
                 f" from src.history where kind = '{kind}'"
                 f" and property = '{prop_name}' and contains(value, ':')"
             )
+            if len(targets) == 1:
+                domain_parts.append(
+                    f"select distinct {_sql_in(list(targets))} from src.history"
+                    f" where kind = '{kind}' and property = '{prop_name}'"
+                    " and not contains(value, ':')"
+                )
     domain_sql = " union ".join(domain_parts)
     return _fabrication_result(
         con, output_table, kind, out_col, src_table, source_col, domain_sql

@@ -5,7 +5,9 @@ The ratio test: `drop_events` on a 50,000-row `history` at `count: 10` and at
 `count: 1000`, each arm a `corrupt_emit` run in its own subprocess. The large arm
 runs under a timeout of `RATIO_BOUND` times the small arm's wall time and passes
 when it finishes within it; a run whose cost grows with the drawn count times out
-in seconds instead of running for minutes.
+in seconds instead of running for minutes. `mistype_reference` is held to the
+same ratio over the orphans it makes: 5,000 of them, from 10 target records. The
+lookups its last-resort keys take are counted, not timed.
 
 Claim 4: every operation but `schema_drift` (which samples nothing), applied at a
 uniform `count: 1` to a synthetic working set whose target tables hold
@@ -35,6 +37,7 @@ from typing import TYPE_CHECKING
 import pyarrow as pa
 import pytest
 from _support.emit_rows import history_row, member_columns, structural_row
+from _support.host_world import Host, write_hosts_emit
 from _support.sidecar_builder import (
     EngineKindDecl,
     OriginDecl,
@@ -46,6 +49,7 @@ from _support.sidecar_builder import (
 
 from fabulexa_forge.config.models import (
     Amount,
+    CorruptConfig,
     DangleReference,
     DeleteRows,
     DistortIntervals,
@@ -54,6 +58,7 @@ from fabulexa_forge.config.models import (
     FreezeSeries,
     InsertRows,
     MispointReference,
+    MistypeReference,
     MutateCells,
     MutationTypo,
     NullCells,
@@ -62,6 +67,7 @@ from fabulexa_forge.config.models import (
     Target,
 )
 from fabulexa_forge.corrupters.operations import CORRUPTER_REGISTRY
+from fabulexa_forge.corrupters.orphan_slips import _slip_integer_keys
 from fabulexa_forge.corrupters.state import CorruptState, WorkingTable
 from fabulexa_forge.reader.sidecar import Sidecar
 
@@ -102,25 +108,16 @@ _ARM_PROGRAM = """
 import sys
 from pathlib import Path
 
-from fabulexa_forge.config.models import Amount, CorruptConfig, DropEvents, Target
+from fabulexa_forge.config.models import CorruptConfig
 from fabulexa_forge.corrupters.engine import corrupt_emit
 from fabulexa_forge.reader.emit import open_emit
 
-emit_dir, out_dir, count = Path(sys.argv[1]), Path(sys.argv[2]), int(sys.argv[3])
-config = CorruptConfig(
-    seed=7,
-    operations=[
-        DropEvents(
-            kind="drop_events",
-            target=Target(table="history"),
-            amount=Amount(count=count),
-        )
-    ],
-)
+emit_dir, out_dir = Path(sys.argv[1]), Path(sys.argv[2])
+config = CorruptConfig.model_validate_json(sys.argv[3])
 with open_emit(emit_dir) as emit:
     corrupt_emit(emit, config, out_dir)
 """
-"""A child process's whole run: open the emit, drop `count` events, write."""
+"""A child process's whole run: open the emit, corrupt it, write."""
 
 
 def build_scale_emit(dest: Path) -> None:
@@ -204,13 +201,15 @@ def run_child(
     return stdout, elapsed
 
 
-def run_arm(emit_dir: Path, out_dir: Path, count: int, timeout: float | None) -> float:
+def run_arm(
+    emit_dir: Path, out_dir: Path, operation: CorruptOperation, timeout: float | None
+) -> float:
     """Run one arm's `corrupt_emit` in a process of its own.
 
     Args:
         emit_dir: The source emit.
         out_dir: The arm's output directory (absent).
-        count: The `drop_events` count.
+        operation: The run's one operation.
         timeout: Seconds the arm may run; None waits for it.
 
     Returns:
@@ -219,31 +218,146 @@ def run_arm(emit_dir: Path, out_dir: Path, count: int, timeout: float | None) ->
     Raises:
         subprocess.TimeoutExpired: The arm outran `timeout`.
     """
-    args = (str(emit_dir), str(out_dir), str(count))
+    config = CorruptConfig(seed=7, operations=[operation])
+    args = (str(emit_dir), str(out_dir), config.model_dump_json(exclude_none=True))
     return run_child(_ARM_PROGRAM, args, timeout)[1]
 
 
-def test_drop_events_cost_does_not_scale_with_count(tmp_path: Path) -> None:
-    """The count-1000 arm finishes within RATIO_BOUND times the count-10 arm."""
-    # Arrange
-    emit_dir = tmp_path / "emit"
-    build_scale_emit(emit_dir)
-    small = run_arm(emit_dir, tmp_path / "small", SMALL_COUNT, None)
-    bound = RATIO_BOUND * small
+def assert_cost_within_ratio(
+    emit_dir: Path, out_root: Path, small: CorruptOperation, large: CorruptOperation
+) -> None:
+    """Fail when the `large` arm outruns RATIO_BOUND times the `small` arm.
 
-    # Act
+    Args:
+        emit_dir: The source emit.
+        out_root: The directory the arms write `small` and `large` under.
+        small: The small arm's operation.
+        large: The large arm's.
+    """
+    elapsed = run_arm(emit_dir, out_root / "small", small, None)
+    bound = RATIO_BOUND * elapsed
     try:
-        run_arm(emit_dir, tmp_path / "large", LARGE_COUNT, bound)
+        run_arm(emit_dir, out_root / "large", large, bound)
     except subprocess.TimeoutExpired:
         finished = False
     else:
         finished = True
+    assert finished, (
+        f"{large.kind} at {large.amount} outran {bound:.1f} s"
+        f" ({RATIO_BOUND:g} x the {elapsed:.1f} s of {small.amount})"
+    )
+
+
+def dropped_events(count: int) -> DropEvents:
+    """A `drop_events` of `count` history rows."""
+    return DropEvents(
+        kind="drop_events", target=Target(table="history"), amount=Amount(count=count)
+    )
+
+
+def test_drop_events_cost_does_not_scale_with_count(tmp_path: Path) -> None:
+    """The count-1000 arm finishes within RATIO_BOUND times the count-10 arm."""
+    emit_dir = tmp_path / "emit"
+    build_scale_emit(emit_dir)
+
+    assert_cost_within_ratio(
+        emit_dir, tmp_path, dropped_events(SMALL_COUNT), dropped_events(LARGE_COUNT)
+    )
+
+
+ORPHANS = 5_000
+"""Orphans the large `mistype_reference` arm makes, at least."""
+
+ORPHAN_TARGETS = 10
+"""The records every misspelt reference names."""
+
+TARGET_ID_LENGTH = 1_000
+"""Characters of each target's id, one more than it has typos."""
+
+REFERENCES = 7_500
+"""Reference cells, dealt evenly over the targets: enough draws of random typos
+that more than half of each target's are met."""
+
+
+def mistyped_hosts(amount: Amount) -> MistypeReference:
+    """A `typo` over `amount` of the logs' host references."""
+    return MistypeReference(
+        kind="mistype_reference",
+        target=Target(table="records__log", columns=["prop__host"]),
+        amount=amount,
+        mutation=MutationTypo(kind="typo"),
+    )
+
+
+def test_mistype_reference_cost_does_not_scale_with_orphans(tmp_path: Path) -> None:
+    """5,000 orphans toward 10 targets finish within RATIO_BOUND times the arm
+    making a tenth as many, each with an index and a key of its own."""
+    # Arrange: neighbours in an id always differ, so each exchange is a typo.
+    digits = "0123456789" * (TARGET_ID_LENGTH // 10)
+    hosts = [
+        Host(digits[shift:] + digits[:shift], str(1001 + shift))
+        for shift in range(ORPHAN_TARGETS)
+    ]
+    emit_dir = write_hosts_emit(
+        tmp_path / "emit",
+        "BIGINT",
+        hosts,
+        [index % ORPHAN_TARGETS for index in range(REFERENCES)],
+    )
+
+    # Act
+    assert_cost_within_ratio(
+        emit_dir,
+        tmp_path,
+        mistyped_hosts(Amount(count=ORPHANS // 10)),
+        mistyped_hosts(Amount(rate=1.0)),
+    )
 
     # Assert
-    assert finished, (
-        f"count={LARGE_COUNT} outran {bound:.1f} s "
-        f"({RATIO_BOUND:g} x the count={SMALL_COUNT} arm's {small:.1f} s)"
+    sidecar = json.loads((tmp_path / "large" / "base.json").read_text())
+    orphans = sidecar["forge_corruption"][-1]["orphan_keys"]
+    assert len(orphans) >= ORPHANS
+    assert len({key["record_index"] for key in orphans}) == len(orphans)
+    assert len({key["presentation_id"] for key in orphans}) == len(orphans)
+
+
+class CountingSet(set[int]):
+    """A set counting its membership tests."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.lookups = 0
+
+    def __contains__(self, value: object) -> bool:
+        self.lookups += 1
+        return super().__contains__(value)
+
+
+def last_resort_lookups(world: World, orphans: int) -> int:
+    """The taken-index lookups that give `orphans` owners' orphans, none with an
+    index to slip, the integers above the greatest live one."""
+    state = CorruptState(tables=dict(world.tables))
+    owners = state.tables["records__owner"]
+    taken = CountingSet()
+    indexes = _slip_integer_keys(
+        state, owners, "record_index", "BIGINT", [(None, 0.0)] * orphans, taken
     )
+    state.close()
+    first = owners.data.num_rows
+    assert indexes == list(range(first, first + orphans))
+    return taken.lookups
+
+
+def test_last_resort_lookups_grow_in_step_with_orphans(tmp_path: Path) -> None:
+    """Ten times the orphans take about ten times the lookups: no orphan scans
+    again from the greatest live index."""
+    world = build_world(200, tmp_path)
+
+    few = last_resort_lookups(world, ORPHANS // 10)
+    many = last_resort_lookups(world, ORPHANS)
+
+    assert few > 0
+    assert many < 11 * few, f"{many} lookups for {ORPHANS} orphans, {few} for a tenth"
 
 
 SMALL_POPULATION = 20_000
@@ -304,6 +418,12 @@ OPERATIONS: dict[str, CorruptOperation] = {
         kind="mispoint_reference",
         target=Target(table=_ITEMS, columns=["prop__owner"]),
         amount=_ONE,
+    ),
+    "mistype_reference": MistypeReference(
+        kind="mistype_reference",
+        target=Target(table=_ITEMS, columns=["prop__owner"]),
+        amount=_ONE,
+        mutation=MutationTypo(kind="typo"),
     ),
     "duplicate_rows": DuplicateRows(
         kind="duplicate_rows", target=Target(table=_ITEMS), amount=_ONE

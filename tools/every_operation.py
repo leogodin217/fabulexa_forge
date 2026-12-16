@@ -3,7 +3,7 @@
 
 Corrupt configs name tables and columns, and worlds share none beyond
 `history`, so no static file can cover every operation on every world. This
-tool applies one rule to a sidecar instead: for each of the twelve operation
+tool applies one rule to a sidecar instead: for each of the thirteen operation
 kinds it walks the emit's tables (and their columns) in a fixed order and keeps
 a target forge's own `validate_corrupt_config` accepts as a one-operation
 config. Eligibility is forge's; an operation no target accepts is reported with
@@ -11,16 +11,21 @@ the validator's reason. Among eligible targets the generator prefers one where
 the operation can land, read from the emit's data through forge's reader: a
 NULL cell is never nulled, mutated or dangled; a reference is mis-pointed only
 to another real row of its target kind, so a cell whose kind holds no other
-record cannot be; `freeze_series` freezes only a history series of two or more
-events and `shift_sim_time`'s `collide` moves only an event with an earlier
-tick in its series, so a history of one-event series lands neither; and
+record cannot be; a reference is misspelt only where it resolves;
+`freeze_series` freezes only a history series of two or more events and
+`shift_sim_time`'s `collide` moves only an event with an earlier tick in its
+series, so a history of one-event series lands neither; and
 `distort_intervals`' `gap` shortens only closed intervals, so an all-NULL
 column or an all-open membership table would inject nothing. When no eligible
-target can land, the first is kept and the header says so. Doses are small
-and bounded so no table empties and an export of the corrupted bundle has
-something to read. The header names the emit
-by its `base.json` SHA-256 (forge's own sidecar digest), not its path, so the
-same bundle gives the same bytes wherever it lies.
+target can land, the first is kept and the header says so. The two history
+operations whose `where` a run can narrow take one: `drop_events` a list, the
+two properties with the most history rows, and `freeze_series` a `not_in`,
+every property but the first of them, each only where the narrowed rows or
+series are enough for the dose to land, else no `where`.
+Doses are small and bounded so no table empties and an export of the corrupted
+bundle has something to read. The header names the emit by its `base.json`
+SHA-256 (forge's own sidecar digest), not its path, so the same bundle gives
+the same bytes wherever it lies.
 
 Repo-side only, run through this repo's venv (it imports forge's reader and
 corrupt validator):
@@ -37,6 +42,7 @@ from __future__ import annotations
 
 import argparse
 import itertools
+import math
 import sys
 from dataclasses import dataclass
 from pathlib import Path
@@ -59,7 +65,7 @@ if TYPE_CHECKING:
 #: The check's fixed seed: the generated config is a pure function of the emit.
 SEED: Final[int] = 2
 
-#: The twelve operation kinds, in the order the config lists them
+#: The thirteen operation kinds, in the order the config lists them
 #: (`null_cells` after every operation that reads a value cell, so its NULLs
 #: never take another operation's units; `schema_drift` last, so no later
 #: operation reads a drifted schema).
@@ -70,6 +76,7 @@ OPERATIONS: Final[tuple[str, ...]] = (
     "insert_rows",
     "dangle_reference",
     "mispoint_reference",
+    "mistype_reference",
     "drop_events",
     "freeze_series",
     "shift_sim_time",
@@ -94,6 +101,10 @@ _MUTATION_BY_TYPE: Final[dict[str, dict[str, object]]] = {
     "DOUBLE": {"kind": "scale", "factor": 10},
 }
 _FALLBACK_MUTATION: Final[dict[str, object]] = {"kind": "resample"}
+
+#: The misspelling `mistype_reference` takes: every id admits it, where `case`
+#: changes no all-digit id.
+_REFERENCE_MUTATION: Final[dict[str, object]] = {"kind": "typo"}
 
 #: The fields a whole-table operation's kind requires, fixed by its table
 #: class: a history series frozen after its first change, a history event
@@ -122,10 +133,18 @@ _GAP_UNIT_PREDICATE: Final[str] = (
 #: The `history` series identity: a `(kind, record_id, property)` triple on
 #: one `fork_path` (corrupters.md § Family-C vocabulary and populations).
 _SERIES_KEY: Final[str] = '"fork_path", "kind", "record_id", "property"'
-#: `freeze_series`' unit: a series of at least 2 events.
+#: `freeze_series`' unit: a series of at least 2 events, of any property but
+#: the parameter's (NULL leaves none out).
 _FREEZE_UNITS_SQL: Final[str] = (
-    f'SELECT count(*) FROM (SELECT 1 FROM "history" GROUP BY {_SERIES_KEY}'
+    'SELECT count(*) FROM (SELECT 1 FROM "history"'
+    f' WHERE "property" IS DISTINCT FROM ? GROUP BY {_SERIES_KEY}'
     " HAVING count(*) >= 2)"
+)
+#: The (at most) two properties with the most history rows, and how many,
+#: ties by name.
+_MOST_LOGGED_SQL: Final[str] = (
+    'SELECT "property", count(*) FROM "history" GROUP BY "property"'
+    ' ORDER BY count(*) DESC, "property" LIMIT 2'
 )
 #: `shift_sim_time` `collide`'s unit: an event with a predecessor tick, one
 #: strictly earlier in its series.
@@ -134,12 +153,8 @@ _COLLIDE_UNITS_SQL: Final[str] = (
     f' (PARTITION BY {_SERIES_KEY}) AS "first" FROM "history")'
     ' WHERE "sim_time" > "first"'
 )
-#: The whole-table operations' units, by operation: `distort_intervals` on a
-#: membership table, the two history operations on `history`.
-_TABLE_UNITS_SQL: Final[dict[str, str]] = {
-    "freeze_series": _FREEZE_UNITS_SQL,
-    "shift_sim_time": _COLLIDE_UNITS_SQL,
-}
+#: The one table the history operations take.
+_HISTORY: Final[str] = "history"
 #: The records-table name of a kind (`records__<kind>`).
 _RECORDS_PREFIX: Final[str] = "records__"
 #: A membership reference's id column and its kind partner: `member__<f>__id`,
@@ -150,6 +165,7 @@ _MEMBER_KIND_SUFFIX: Final[str] = "__kind"
 #: The operations whose eligible targets are ranked by the units they can land.
 _LANDING_OPERATIONS: Final[frozenset[str]] = _VALUE_CELL_OPERATIONS | {
     "mispoint_reference",
+    "mistype_reference",
     "distort_intervals",
     "freeze_series",
     "shift_sim_time",
@@ -177,6 +193,15 @@ def dose(table: TableSpec) -> dict[str, float | int]:
     return {"count": max(1, min(_MAX_COUNT, table.rows * _MAX_SHARE_PERCENT // 100))}
 
 
+def takes_dose(amount: dict[str, float | int], units: int) -> bool:
+    """Whether a population of `units` takes the whole dose `amount`: at least
+    its count, or a rate that draws at least one unit (forge draws
+    floor(rate * units))."""
+    if "rate" in amount:
+        return math.floor(amount["rate"] * units) >= 1
+    return units >= amount["count"]
+
+
 def _tables_holding_rows(
     sidecar: Sidecar, category: str, by_rows: bool
 ) -> list[TableSpec]:
@@ -199,23 +224,66 @@ def candidate_tables(sidecar: Sidecar) -> list[TableSpec]:
     ]
 
 
-def _table_target(table: TableSpec, operation: str) -> dict[str, object]:
+def most_logged_properties(emit: Emit) -> dict[str, int]:
+    """The (at most) two properties with the most `history` rows, each with its
+    rows, most first, ties by name."""
+    return {
+        cast("str", name): cast("int", rows)
+        for name, rows in emit.query(_MOST_LOGGED_SQL, ())
+    }
+
+
+def freezable_series(emit: Emit, left_out: str | None) -> int:
+    """The `history` series of 2 or more events, those of the property
+    `left_out` (None: no property) not counted."""
+    ((units,),) = emit.query(_FREEZE_UNITS_SQL, (left_out,))
+    return cast("int", units)
+
+
+def history_where(
+    emit: Emit, table: TableSpec, operation: str
+) -> dict[str, object] | None:
+    """The `where` of `operation` on `table`: on `history`, `drop_events` lists
+    the two most-logged properties, and `freeze_series` leaves the first of
+    them out, each only where the rows or series it keeps take the dose
+    (`takes_dose`). None otherwise."""
+    if table.name != _HISTORY or operation not in ("drop_events", "freeze_series"):
+        return None
+    logged = most_logged_properties(emit)
+    busiest = next(iter(logged))
+    where: dict[str, object]
+    if operation == "drop_events":
+        where = {"property": list(logged)}
+        units = sum(logged.values())
+    else:
+        where = {"property": {"not_in": [busiest]}}
+        units = freezable_series(emit, busiest)
+    return where if takes_dose(dose(table), units) else None
+
+
+def _table_target(emit: Emit, table: TableSpec, operation: str) -> dict[str, object]:
     """A whole-table operation's body on `table`."""
+    target: dict[str, object] = {"table": table.name}
+    where = history_where(emit, table, operation)
+    if where is not None:
+        target["where"] = where
     extra = _TABLE_OPERATION_FIELDS.get(operation, {})
-    return {"target": {"table": table.name}, "amount": dose(table), **extra}
+    return {"target": target, "amount": dose(table), **extra}
 
 
 def _column_target(
     table: TableSpec, column: ColumnSpec, operation: str
 ) -> dict[str, object]:
     """A column operation's body on `table`.`column`; `mutate_cells` takes the
-    mutation its declared type admits."""
+    mutation its declared type admits, `mistype_reference` a typo."""
     body: dict[str, object] = {
         "target": {"table": table.name, "columns": [column.name]},
         "amount": dose(table),
     }
     if operation == "mutate_cells":
         body["mutation"] = _MUTATION_BY_TYPE.get(column.type, _FALLBACK_MUTATION)
+    elif operation == "mistype_reference":
+        body["mutation"] = _REFERENCE_MUTATION
     return body
 
 
@@ -232,7 +300,13 @@ def _drift_target(table: TableSpec, column: ColumnSpec) -> dict[str, object]:
 
 
 _COLUMN_OPERATIONS: Final[frozenset[str]] = frozenset(
-    {"null_cells", "mutate_cells", "dangle_reference", "mispoint_reference"}
+    {
+        "null_cells",
+        "mutate_cells",
+        "dangle_reference",
+        "mispoint_reference",
+        "mistype_reference",
+    }
 )
 
 
@@ -248,9 +322,9 @@ class _Candidate:
     body: dict[str, object]
 
 
-def candidates(sidecar: Sidecar, operation: str) -> Iterator[_Candidate]:
+def candidates(emit: Emit, operation: str) -> Iterator[_Candidate]:
     """Every candidate of `operation`, in walk order."""
-    for table in candidate_tables(sidecar):
+    for table in candidate_tables(emit.sidecar):
         if operation == "schema_drift":
             for column in table.columns:
                 yield _Candidate(
@@ -268,29 +342,49 @@ def candidates(sidecar: Sidecar, operation: str) -> Iterator[_Candidate]:
                     _column_target(table, column, operation),
                 )
         else:
-            yield _Candidate(table, None, table.name, _table_target(table, operation))
+            body = _table_target(emit, table, operation)
+            yield _Candidate(table, None, table.name, body)
 
 
-def _donor_cells_sql(table: str, id_column: str, target: str, kind_filter: str) -> str:
+def _matched_cells_sql(
+    table: str, id_column: str, target: str, kind_filter: str, match: str
+) -> str:
     """The count of `table`'s non-NULL `id_column` cells (narrowed by
-    `kind_filter`) whose `target` records table holds another `record_id`:
-    the cells whose donor pool is not empty."""
+    `kind_filter`) for which the `target` records table holds a `record_id`
+    the comparison `match` relates to the cell's: `<>` a donor, another
+    record; `=` the record the cell names."""
     return (
         f"SELECT count(*) FROM {table} AS t WHERE t.{id_column} IS NOT NULL"
         f"{kind_filter} AND EXISTS (SELECT 1 FROM {quote_identifier(target)} AS r"
-        f' WHERE r."record_id" <> t.{id_column})'
+        f' WHERE r."record_id" {match} t.{id_column})'
     )
 
 
 def mispoint_units(emit: Emit, table: TableSpec, column: ColumnSpec) -> int:
     """The reference cells `mispoint_reference` can land on `table`.`column`:
-    non-NULL cells (with a non-NULL kind, for an any-kind or membership edge)
-    whose target kind's records table holds a `record_id` other than the
+    those whose target kind's records table holds a `record_id` other than the
     cell's, the operation's donor pool (corrupters.md § What each operation
-    breaks). The target is `records__<references>` for a fixed reference, and
+    breaks)."""
+    return _reference_units(emit, table, column, "<>")
+
+
+def mistype_units(emit: Emit, table: TableSpec, column: ColumnSpec) -> int:
+    """The reference cells `mistype_reference` can land on `table`.`column`:
+    those that resolve, their target kind's records table holding the cell's
+    own id."""
+    return _reference_units(emit, table, column, "=")
+
+
+def _reference_units(
+    emit: Emit, table: TableSpec, column: ColumnSpec, match: str
+) -> int:
+    """The non-NULL reference cells of `table`.`column` (with a non-NULL kind,
+    for an any-kind or membership edge) whose target kind's records table holds
+    a `record_id` that `match` (`_matched_cells_sql`) relates to the cell's.
+    The target is `records__<references>` for a fixed reference, and
     `records__<kind>` of the row's kind value (`ref_kind__<name>`, or a
     membership id's `member__<f>__kind` partner) otherwise; a kind with no
-    records table lands nothing."""
+    records table counts nothing."""
     name = quote_identifier(table.name)
     id_column = quote_identifier(column.name)
     present = {t.name for t in emit.sidecar.tables()}
@@ -303,7 +397,8 @@ def mispoint_units(emit: Emit, table: TableSpec, column: ColumnSpec) -> int:
         target = f"{_RECORDS_PREFIX}{column.references}"
         if target not in present:
             return 0
-        ((units,),) = emit.query(_donor_cells_sql(name, id_column, target, ""), ())
+        sql = _matched_cells_sql(name, id_column, target, "", match)
+        ((units,),) = emit.query(sql, ())
         return cast("int", units)
     kind = quote_identifier(kind_column)
     kinds = emit.query(
@@ -315,7 +410,8 @@ def mispoint_units(emit: Emit, table: TableSpec, column: ColumnSpec) -> int:
     for (value,) in kinds:
         target = f"{_RECORDS_PREFIX}{value}"
         if target in present:
-            sql = _donor_cells_sql(name, id_column, target, f" AND t.{kind} = ?")
+            kind_filter = f" AND t.{kind} = ?"
+            sql = _matched_cells_sql(name, id_column, target, kind_filter, match)
             ((units,),) = emit.query(sql, (value,))
             total += cast("int", units)
     return total
@@ -324,17 +420,24 @@ def mispoint_units(emit: Emit, table: TableSpec, column: ColumnSpec) -> int:
 def landing_units(emit: Emit, operation: str, candidate: _Candidate) -> int:
     """The units a landing operation can land on `candidate`, read from the
     emit's data: a column's non-NULL cells (a value-cell operation), its
-    mis-pointable reference cells (`mispoint_reference`), a history's series
-    of 2 or more events (`freeze_series`) or events with an earlier tick in
-    their series (`shift_sim_time` `collide`), a membership table's closed
-    intervals at least 2 ticks long (`distort_intervals`)."""
+    mis-pointable (`mispoint_reference`) or resolving (`mistype_reference`)
+    reference cells, a history's series of 2 or more events the candidate's
+    `where` keeps (`freeze_series`) or events with an earlier tick in their
+    series (`shift_sim_time` `collide`), a membership table's closed intervals
+    at least 2 ticks long (`distort_intervals`)."""
     table = quote_identifier(candidate.table.name)
-    if candidate.column is None:
-        sql = _TABLE_UNITS_SQL.get(
-            operation, f"SELECT count(*) FROM {table} WHERE {_GAP_UNIT_PREDICATE}"
-        )
+    if operation == "freeze_series":
+        target = cast("dict[str, object]", candidate.body["target"])
+        left_out = next(iter(most_logged_properties(emit)))
+        return freezable_series(emit, left_out if "where" in target else None)
+    if operation == "shift_sim_time":
+        sql = _COLLIDE_UNITS_SQL
+    elif candidate.column is None:
+        sql = f"SELECT count(*) FROM {table} WHERE {_GAP_UNIT_PREDICATE}"
     elif operation == "mispoint_reference":
         return mispoint_units(emit, candidate.table, candidate.column)
+    elif operation == "mistype_reference":
+        return mistype_units(emit, candidate.table, candidate.column)
     else:
         sql = f"SELECT count({quote_identifier(candidate.column.name)}) FROM {table}"
     ((units,),) = emit.query(sql, ())
@@ -370,16 +473,15 @@ def choose_target(
     none is.
 
     A landing operation takes, in the first table (walk order) holding an
-    eligible candidate that can land its dose (at least its count of units,
-    at least 1 under a rate), the candidate landing the most units, ties by
-    walk order; when no eligible candidate can land, the first eligible one,
-    its coverage saying so. Any other operation takes the first eligible
-    candidate."""
+    eligible candidate that can land its dose (`takes_dose`), the candidate
+    landing the most units, ties by walk order; when no eligible candidate can
+    land, the first eligible one, its coverage saying so. Any other operation
+    takes the first eligible candidate."""
     sidecar = emit.sidecar
     first_refusal: str | None = None
     kept: tuple[dict[str, object], str] | None = None
     for _, group in itertools.groupby(
-        candidates(sidecar, operation), key=lambda c: c.table.name
+        candidates(emit, operation), key=lambda c: c.table.name
     ):
         landing: list[tuple[int, dict[str, object], str]] = []
         for candidate in group:
@@ -394,9 +496,8 @@ def choose_target(
                 return entry, Coverage(operation, candidate.label, None)
             if kept is None:
                 kept = (entry, candidate.label)
-            amount = dose(candidate.table)
             units = landing_units(emit, operation, candidate)
-            if units >= amount.get("count", 1):
+            if takes_dose(dose(candidate.table), units):
                 landing.append((units, entry, candidate.label))
         if landing:
             _, entry, label = max(landing, key=lambda scored: scored[0])
@@ -420,18 +521,20 @@ def propose_every_operation(
     sidecar order; history; membership tables by rows descending) and keeps one that
     forge's `validate_corrupt_config` accepts as a one-operation config: for
     `null_cells`, `mutate_cells` and `dangle_reference` the column in the first table
-    with one holding at least the dose's count of non-NULL values (the most, ties by
+    with one holding enough non-NULL values for the dose (the most, ties by
     sidecar order), for `mispoint_reference` likewise counting the cells with a
-    donor, for `distort_intervals` the first membership table with a closed
-    interval `gap` can shorten; for `freeze_series` and `shift_sim_time` `history`
-    when it holds a series of 2 or more events; else (when no target can land, and
-    for every other operation) the first eligible; the mutation kind of
-    `mutate_cells`, the `shift` kind and the `distort_intervals` mode come from the
-    target's column type and table class. Doses are small and bounded: a count of at
-    most 3 and at most 5 % of a table's census rows (at least 1) on records tables, a
-    rate of 0.01 on history and membership tables over 10,000 rows, else a count.
-    Every operation is named `every_<operation>`. The whole config is validated once
-    more before it is returned.
+    donor and for `mistype_reference` those that resolve, for `distort_intervals`
+    the first membership table with enough closed intervals `gap` can shorten; for
+    `freeze_series` and `shift_sim_time` `history` when it holds enough series of 2
+    or more events, or events with an earlier tick, `freeze_series` and `drop_events`
+    narrowed by `history_where`; else (when no target can land, and for every other
+    operation) the first eligible; the
+    mutation kind of `mutate_cells`, the `shift` kind and the `distort_intervals`
+    mode come from the target's column type and table class. Doses are small and
+    bounded: a count of at most 3 and at most 5 % of a table's census rows (at least
+    1) on records tables, a rate of 0.01 on history and membership tables over
+    10,000 rows, else a count. Every operation is named `every_<operation>`. The
+    whole config is validated once more before it is returned.
 
     Returns:
         (the config as a YAML-ready mapping with `seed: SEED`, one Coverage per

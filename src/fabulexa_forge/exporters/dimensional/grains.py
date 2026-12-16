@@ -25,6 +25,7 @@ if TYPE_CHECKING:
     from fabulexa_forge.exporters.query_spec import ColumnProvenance
     from fabulexa_forge.reader.sidecar import ColumnSpec, Sidecar
 
+from fabulexa_forge.derivations.properties import history_value_text
 from fabulexa_forge.derivations.row_state_events import (
     ROW_ORDINAL_COLUMN,
     TIE_ORDINAL_COLUMN,
@@ -37,6 +38,7 @@ from fabulexa_forge.exporters.dimensional.columns import (
     build_column_expr,
     build_table_provenance,
     history_value_condition,
+    history_value_type,
 )
 from fabulexa_forge.exporters.dimensional.fk import (
     find_membership_table,
@@ -320,9 +322,13 @@ def _history_point_query(
         property_name=property_name,
         value_condition=history_value_condition(source, sidecar, '"value"'),
     )
+    value_text = history_value_text(
+        '"value"', history_value_type(sidecar, source.kind, property_name)
+    )
+    grain_inner = f'SELECT * REPLACE ({value_text} AS "value") FROM ({reader_sql})'
     return _GrainQuery(
         col_exprs,
-        f'FROM ({reader_sql}) AS "_grain"{_join_sql(join_clauses)}',
+        f'FROM ({grain_inner}) AS "_grain"{_join_sql(join_clauses)}',
         _history_point_order_by(),
     )
 
@@ -338,11 +344,13 @@ def build_history_point_sql(
 ) -> str:
     """Build the SELECT SQL for a history_point grain.
 
-    Composes the reader history relation as a subquery aliased as "_grain".
+    Composes the reader history relation as a subquery aliased as "_grain",
+    its `value` as an output prints it (`history_value_text`).
     The format authors no base-table SQL.
 
-    Filters history by kind and property, and by `where: {value}` when set. Rows are
-    ordered by `_history_point_order_by`, total on any bundle.
+    Filters history by kind and property, and by `where: {value}`, over the
+    typed value, when set. Rows are ordered by `_history_point_order_by`, total
+    on any bundle.
     When config and sidecar are provided, resolves fk columns via JOIN.
 
     Args:
@@ -380,7 +388,7 @@ def _grain_sql_literal(value: str) -> str:
 
 def _build_history_interval_grain_inner(
     derivation_sql: str,
-    prop_col: str,
+    value_text: str,
     kind: str,
     property_name: str,
     fork_path: str,
@@ -398,13 +406,14 @@ def _build_history_interval_grain_inner(
 
     Args:
         derivation_sql: The versioned-intervals derivation SELECT.
-        prop_col: The prop__<p> column name in the derivation (e.g. prop__status).
+        value_text: SQL of the derivation's prop__<p> column as an output
+            prints it (`history_value_text`).
         kind: The source kind (projected as a SQL constant).
         property_name: The sole tracked property (projected as a SQL constant).
         fork_path: The sole branch fork_path (projected as a SQL constant).
         value_condition: The source's `where: {value}` as a condition over
-            `prop_col` (`history_value_condition`), or None to keep every
-            interval.
+            that column read as its type (`history_value_condition`), or None
+            to keep every interval.
 
     Returns:
         A SELECT fragment forming the _grain inner subquery.
@@ -419,7 +428,7 @@ def _build_history_interval_grain_inner(
         f' "version_start" AS "sim_time",'
         f' "version_end" AS "lead_sim_time",'
         f' "{TIE_ORDINAL_COLUMN}",'
-        f' "{prop_col}" AS "value",'
+        f' {value_text} AS "value",'
         f' {k_lit} AS "kind",'
         f' {p_lit} AS "property",'
         f' {fp_lit} AS "fork_path"'
@@ -440,7 +449,8 @@ def build_history_interval_sql(
 
     Composes the versioned-intervals derivation as a subquery aliased as "_grain",
     mapping derivation columns to the history-grain projectable surface:
-    version_start → sim_time, version_end → lead_sim_time, prop__<p> → value.
+    version_start → sim_time, version_end → lead_sim_time, prop__<p> → value,
+    as an output prints it (`history_value_text`).
     The format authors no base-table SQL.
 
     Row order is (record_id, version_start, tie_ordinal) — the grain's true
@@ -507,7 +517,9 @@ def _history_interval_query(
 
     grain_inner = _build_history_interval_grain_inner(
         derivation_sql=derivation_sql,
-        prop_col=prop_col,
+        value_text=history_value_text(
+            f'"{prop_col}"', history_value_type(sidecar, kind, property_name)
+        ),
         kind=kind,
         property_name=property_name,
         fork_path=fork_path,

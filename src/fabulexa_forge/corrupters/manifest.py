@@ -177,10 +177,11 @@ Locator = Annotated[
 
 
 class OrphanKeyModel(StrictBaseModel):
-    """A defect's orphan key, as defects.json carries it: the keys the id it
-    orphans kept, equal to the run's `forge_corruption` `orphan_keys` entry for
-    `(kind, record_id)` (`docs/architecture/defect-visibility.md` § What
-    `defects.json` promises a grader)."""
+    """A defect's orphan key, as defects.json carries it: the keys of the id it
+    orphans, equal to the `forge_corruption` `orphan_keys` entry for
+    `(kind, record_id)`: the run's, or, for a history value that lands on an id
+    an earlier run orphaned, that run's (`docs/architecture/defect-visibility.md`
+    § What `defects.json` promises a grader)."""
 
     model_config = ConfigDict(frozen=True)
     kind: str
@@ -188,7 +189,7 @@ class OrphanKeyModel(StrictBaseModel):
     record_index: int
     presentation_id: str | int | None = None
     """An int under an integer `presentation_id` type, else a str; omitted from
-    the written JSON when None (the kind carries none, or none was minted)."""
+    the written JSON when None (the kind carries none, or none could be made)."""
 
 
 # ---------------------------------------------------------------------------
@@ -216,11 +217,16 @@ class DefectRecord(StrictBaseModel):
             when it breaks none. Not part of defect_id, canonical order or
             counts.
         location: The base coordinate where the defect was injected.
-        orphan_key: The keys the id this defect orphans kept: set on every
-            records `deleted_row` whose record_id names no row of the kind
-            after the run and on every `dangling_reference`; None on every
-            other defect, and then omitted from the written JSON. Not part of
-            defect_id, canonical order or counts.
+        orphan_key: The keys of the id this defect orphans: present on every
+            defect that orphans an id whose kind has a records table, and equal
+            to the `orphan_keys` entry for its `(kind, record_id)`: the run's,
+            or, for a history value that lands on an id an earlier run
+            orphaned, that run's. That is every records `deleted_row` whose
+            record_id names no row of the kind after the run, and every defect
+            whose reference id, in a cell or a history value, was rewritten to
+            one that names no record. None on every other defect, and then
+            omitted from the written JSON. Not part of defect_id, canonical
+            order or counts.
     """
 
     model_config = ConfigDict(frozen=True)

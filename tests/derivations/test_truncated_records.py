@@ -26,9 +26,10 @@ from typing import TYPE_CHECKING, Any
 
 import duckdb
 import pytest
-from _support.corrupt_runs import add_orphan_keys
+from _support.corrupt_runs import add_orphan_keys, hand_edited
 from _support.emit_rows import history_row, structural_row
 from _support.sidecar_builder import (
+    Defect,
     EngineKindDecl,
     OriginDecl,
     TypeDecl,
@@ -41,6 +42,7 @@ from _support.spanning import (
     CONFLICTING_K01_ROW,
     DUPLICATED_K01_ROW,
     constant_property,
+    declare_customer_heads,
     write_spanning,
 )
 
@@ -56,8 +58,6 @@ from fabulexa_forge.reader.emit import open_emit
 
 if TYPE_CHECKING:
     from pathlib import Path
-
-    from _support.sidecar_builder import Defect
 
 FORK_PATH = "trunk"
 AT_SIM_TIME = 100
@@ -325,7 +325,7 @@ UNPARSED_HISTORY_VALUE = pytest.mark.nonconformant_emit(
     checks=frozenset({"C6"}),
     reason="w3's count and a1's focus series end on a value that does not parse "
     "(a non-BIGINT count, a colon-free any-kind value) beside a NULL records "
-    "cell: its reconstruction as NULL is the subject",
+    "cell: its reconstruction is the subject",
 )
 """The corrupted widget emit: two latest history values that do not round-trip
 to their records cells (C6)."""
@@ -582,22 +582,49 @@ class TestAnyKindReferences:
         )
 
     @UNPARSED_HISTORY_VALUE
-    def test_tracked_any_kind_value_without_colon_is_null(self, tmp_path: Path) -> None:
-        """Claim 25: a corrupted tracked any-kind value holding no colon gives
-        NULL kind, id and index; an intact one splits and resolves."""
+    def test_tracked_any_kind_value_without_colon_is_an_id(
+        self, tmp_path: Path
+    ) -> None:
+        """A corrupted tracked any-kind value holding no colon is an id of no
+        kind where the column declares several, so its index is NULL; an intact
+        one splits and resolves."""
         by_id = _truncated_rows(
             _write_widget_emit(tmp_path, corrupted=True), "engine__audit", AT_SIM_TIME
         )
         a1 = by_id["a1"]
         assert (a1["ref_kind__focus"], a1["prop__focus"], a1["ref_index__focus"]) == (
             None,
-            None,
+            "w3",
             None,
         )
         a2 = by_id["a2"]
         assert (a2["ref_kind__focus"], a2["prop__focus"], a2["ref_index__focus"]) == (
             "container",
             "c1",
+            0,
+        )
+
+    def test_sole_kind_value_without_colon_resolves(self, tmp_path: Path) -> None:
+        """A tracked any-kind value holding no colon names a record of the
+        column's sole declared kind, whose index it re-derives."""
+        source = tmp_path / "source"
+        source.mkdir()
+        write_spanning(
+            source, Defect(name="sole_kind_head", sidecar=declare_customer_heads)
+        )
+        edited = hand_edited(
+            source,
+            tmp_path / "edited",
+            (
+                'UPDATE "history" SET "value" = \'k01\''
+                " WHERE \"kind\" = 'engine__queue' AND \"record_id\" = 'q02'"
+                ' AND "property" = \'head\' AND "sim_time" = 20',
+            ),
+        )
+        q02 = _truncated_rows(edited, "engine__queue", 40)["q02"]
+        assert (q02["ref_kind__head"], q02["prop__head"], q02["ref_index__head"]) == (
+            "customer",
+            "k01",
             0,
         )
 
@@ -630,20 +657,26 @@ class TestAnyKindReferences:
 
 
 @pytest.mark.parametrize(
-    ("value", "expected"),
+    ("value", "sole_kind", "expected"),
     [
-        ("order:o03", ("order", "o03")),
-        (None, (None, None)),
-        ("w3", (None, None)),
-        ("order:o:03", ("order", "o:03")),
+        ("order:o03", None, ("order", "o03")),
+        ("order:o03", "widget", ("order", "o03")),
+        (None, None, (None, None)),
+        (None, "widget", (None, None)),
+        ("w3", None, (None, "w3")),
+        ("w3", "widget", ("widget", "w3")),
+        ("", "widget", ("widget", "")),
+        ("order:o:03", None, ("order", "o:03")),
+        (":o03", "widget", ("", "o03")),
     ],
 )
 def test_split_any_kind_history_value(
-    value: str | None, expected: tuple[str | None, str | None]
+    value: str | None, sole_kind: str | None, expected: tuple[str | None, str | None]
 ) -> None:
     """The split takes the text before the first colon as the kind and the
-    rest as the id; NULL or a colon-free value gives NULL for both."""
-    kind_expr, id_expr = split_any_kind_history_value('"v"')
+    rest as the id; a colon-free value is an id of the sole kind, if any, and
+    NULL gives NULL for both."""
+    kind_expr, id_expr = split_any_kind_history_value('"v"', sole_kind)
     conn = duckdb.connect()
     try:
         row = conn.execute(

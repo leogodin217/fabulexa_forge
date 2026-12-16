@@ -11,9 +11,9 @@ tie-ranked window carry onto probe rows — the same-instant tie count and probe
 rank both folds expand ties with, the any-kind `<kind>:<id>` history-value split the
 point-in-time reconstructions share (and its inverse over a records cell), the
 one read of a `history` text as its property's declared type
-(`read_history_value`) with the election form a text place takes
-(`election_or_text`), and the per-property fold columns (the any-kind id / kind
-pair) both folds select.
+(`read_history_value`) with the two forms a text place takes (a zoned value in
+the session's zone, `history_value_text`; an election, `election_or_text`), and
+the per-property fold columns (the any-kind id / kind pair) both folds select.
 
 Layer-direction invariant: imports only the reader, `fabulexa_forge._sql`,
 fabulexa_forge.errors, and stdlib. Never imports exporters.* or config.
@@ -31,6 +31,7 @@ if TYPE_CHECKING:
 
 from fabulexa_forge._sql import (
     cast_to_declared_type,
+    holds_zoned_instant,
     is_varchar_type,
     kept_json_text_expr,
     sql_literal,
@@ -435,24 +436,52 @@ def tie_probe_rank_sql(tie_ordinal_expr: str, tie_count_expr: str) -> str:
     )
 
 
-def split_any_kind_history_value(value_expr: str) -> tuple[str, str]:
+def sole_declared_kind(col: "ColumnSpec") -> str | None:
+    """The kind an any-kind reference's history value names without a colon.
+
+    Args:
+        col: The any-kind reference's `prop__<p>` column spec.
+
+    Returns:
+        The column's declared target when `references_kinds` holds exactly one,
+        else None.
+    """
+    kinds = col.references_kinds or ()
+    return kinds[0] if len(kinds) == 1 else None
+
+
+def split_any_kind_history_value(
+    value_expr: str, sole_kind: str | None
+) -> tuple[str, str]:
     """Split a tracked any-kind reference's history value into kind and id.
 
     The contract's `<kind>:<id>` form, split at the first colon (a kind never
-    contains one). Shared by the truncated tape and the SCD-2 per-version read
-    so the split cannot drift.
+    contains one). A value without a colon, which only a corrupted bundle
+    holds, is an id. Shared by every read of such a value so the split cannot
+    drift.
 
     Args:
         value_expr: A VARCHAR SQL expression holding the history value.
+        sole_kind: The column's declared target when it declares exactly one
+            (`sole_declared_kind`), else None.
 
     Returns:
-        (kind_expr, id_expr): VARCHAR SQL expressions — the text before and
-        after the first colon; both NULL when the value is NULL or holds no
-        colon.
+        (kind_expr, id_expr): VARCHAR SQL expressions. With a colon, the text
+        before and after the first one; without, `sole_kind` (NULL when None)
+        and the whole text. Both NULL for a NULL value.
     """
     colon = f"STRPOS({value_expr}, ':')"
-    kind_expr = f"CASE WHEN {colon} > 0 THEN SUBSTR({value_expr}, 1, {colon} - 1) END"
-    id_expr = f"CASE WHEN {colon} > 0 THEN SUBSTR({value_expr}, {colon} + 1) END"
+    without_colon = (
+        ""
+        if sole_kind is None
+        else f" WHEN {value_expr} IS NOT NULL THEN {sql_literal(sole_kind)}"
+    )
+    kind_expr = (
+        f"CASE WHEN {colon} > 0 THEN SUBSTR({value_expr}, 1, {colon} - 1)"
+        f"{without_colon} END"
+    )
+    # STRPOS is 0 without a colon, so the id is then the whole text.
+    id_expr = f"SUBSTR({value_expr}, {colon} + 1)"
     return kind_expr, id_expr
 
 
@@ -491,6 +520,32 @@ def read_history_value(text_expr: str, sql_type: str) -> HistoryValue:
     return HistoryValue(
         expr=typed, unreadable=f"({text_expr} IS NOT NULL AND {typed} IS NULL)"
     )
+
+
+def history_value_text(text_expr: str, sql_type: str) -> str:
+    """A `history` text as an output prints it.
+
+    `history` carries the producer's text, whose offset no session zone
+    changes; a zoned value is printed as its records cell is.
+
+    Args:
+        text_expr: SQL of the stored text (VARCHAR).
+        sql_type: The property column's declared type.
+
+    Returns:
+        `text_expr` unchanged unless `holds_zoned_instant(sql_type)`; then a
+        VARCHAR expression: the typed value's text in the session's zone where
+        the type can read the text, else the text itself. NULL text gives NULL.
+        A container's text is read when its form is: an element the type cannot
+        hold is then printed NULL, its own text lost.
+
+    Raises:
+        SidecarStructureError: A zoned `sql_type` is not a type name.
+    """
+    if not holds_zoned_instant(sql_type):
+        return text_expr
+    typed = read_history_value(text_expr, sql_type).expr
+    return f"COALESCE(CAST({typed} AS VARCHAR), {text_expr})"
 
 
 def election_or_text(text_expr: str, source_type: str, rendered_expr: str) -> str:
@@ -580,10 +635,12 @@ def fold_property_exprs(
     Names follow fold_property_column_names. A constant (untracked) property
     reads the records row `"_rec"` verbatim, cast to VARCHAR — for an any-kind
     reference both the id column and its `references_kind_column`. A tracked
-    property reads `tracked_value_expr`; for an any-kind reference that
+    property reads `tracked_value_expr`, a zoned one printed in the session's
+    zone as its cell is (history_value_text); for an any-kind reference that
     `<kind>:<id>` history value is split at its first colon
     (split_any_kind_history_value) into the id (`prop__<p>`) and the kind
-    (`ref_kind__<p>`), both NULL for a NULL value or one with no colon.
+    (`ref_kind__<p>`), both NULL for a NULL value; one with no colon is an id
+    of the column's sole declared kind, of no kind when it declares several.
 
     Args:
         col: A records__<kind> `prop__<p>` column spec.
@@ -592,6 +649,9 @@ def fold_property_exprs(
 
     Returns:
         The (expression, column name) pairs in fold column order.
+
+    Raises:
+        SidecarStructureError: A tracked zoned column's type is not a type name.
     """
     names = fold_property_column_names(col)
     if tracked_value_expr is None:
@@ -600,8 +660,10 @@ def fold_property_exprs(
             sources.append(col.references_kind_column)
         exprs = [f'CAST("_rec"."{source}" AS VARCHAR)' for source in sources]
     elif col.references_kind_column is None:
-        exprs = [tracked_value_expr]
+        exprs = [history_value_text(tracked_value_expr, col.type)]
     else:
-        kind_expr, id_expr = split_any_kind_history_value(tracked_value_expr)
+        kind_expr, id_expr = split_any_kind_history_value(
+            tracked_value_expr, sole_declared_kind(col)
+        )
         exprs = [id_expr, kind_expr]
     return list(zip(exprs, names, strict=True))

@@ -3,10 +3,13 @@
 - `read_history_value` gives the typed value of a text the type holds, NULL of
   one it cannot, and an `unreadable` predicate that tells that NULL from a NULL
   text's; under VARCHAR it is the text itself.
+- `history_value_text` gives a zoned type's text in the session's zone, an
+  unreadable one as it is, and every other type's text expression unchanged.
 - `election_or_text` gives an election's rendering of a readable text and the
   text itself otherwise.
-- The tape's-end disagreement relation counts an any-kind reference's as-of
-  value without a colon as disagreeing, whatever the cell holds.
+- The tape's-end disagreement relation reads an any-kind reference's as-of
+  value without a colon as an id: it agrees with its cell only when both name
+  the column's sole declared kind's same record.
 """
 
 from __future__ import annotations
@@ -16,11 +19,13 @@ from typing import TYPE_CHECKING
 import duckdb
 import pytest
 from _support.corrupt_runs import hand_edited
-from _support.spanning import write_spanning
+from _support.sidecar_builder import Defect
+from _support.spanning import declare_customer_heads, write_spanning
 
 from fabulexa_forge.derivations.properties import (
     HistoryValue,
     election_or_text,
+    history_value_text,
     read_history_value,
 )
 from fabulexa_forge.derivations.tape_end import build_tape_end_disagreement_sql
@@ -107,6 +112,63 @@ def test_non_type_name_is_refused() -> None:
 
 
 @pytest.mark.parametrize(
+    "sql_type", ["BIGINT", "TIMESTAMP", "TIMETZ", "VARCHAR", "DOUBLE[]"]
+)
+def test_text_of_an_unzoned_type_is_the_expression_itself(sql_type: str) -> None:
+    """No SQL is added around a text no session zone changes."""
+    assert history_value_text('"t"', sql_type) == '"t"'
+
+
+@pytest.mark.parametrize(
+    ("sql_type", "text", "shown"),
+    [
+        pytest.param(
+            "TIMESTAMPTZ", "2024-07-05 12:00:00+00", "2024-07-05 08:00:00-04", id="utc"
+        ),
+        pytest.param(
+            "TIMESTAMP WITH TIME ZONE",
+            "2024-01-05 21:00:00+09",
+            "2024-01-05 07:00:00-05",
+            id="another-offset",
+        ),
+        pytest.param(
+            "TIMESTAMPTZ[]",
+            "[2024-07-05 12:00:00+00, NULL]",
+            "['2024-07-05 08:00:00-04', NULL]",
+            id="list",
+        ),
+        pytest.param(
+            "TIMESTAMPTZ[]",
+            "[soon, 2024-07-05 12:00:00+00]",
+            "[NULL, '2024-07-05 08:00:00-04']",
+            id="list-with-an-unreadable-element",
+        ),
+        pytest.param("TIMESTAMPTZ", "soon", "soon", id="unreadable"),
+        pytest.param("TIMESTAMPTZ", None, None, id="null"),
+    ],
+)
+def test_text_of_a_zoned_type_is_in_the_session_zone(
+    sql_type: str, text: str | None, shown: str | None
+) -> None:
+    """The typed value's text in the session's zone, an unreadable text itself
+    (an unreadable element of a readable list is NULL), NULL for NULL."""
+    shown_sql = history_value_text('"t"', sql_type)
+    with duckdb.connect() as conn:
+        conn.execute("SET TimeZone = 'America/New_York'")
+        row = conn.execute(
+            f'SELECT {shown_sql} FROM (SELECT CAST(? AS VARCHAR) AS "t")',
+            [text],
+        ).fetchone()
+    assert row == (shown,)
+
+
+def test_text_of_a_zoned_non_type_name_is_refused() -> None:
+    """A zoned type that is no type name is refused by name."""
+    with pytest.raises(SidecarStructureError, match="TIMESTAMPTZ; DROP"):
+        history_value_text('"t"', "TIMESTAMPTZ; DROP")
+
+
+@pytest.mark.parametrize(
     ("source_type", "text", "shown"),
     [
         pytest.param("DOUBLE", "1.75", "rendered", id="double"),
@@ -143,26 +205,43 @@ _NULL_HEAD_CELL = (
 )
 
 
+_SOLE_KIND_HEAD = Defect(name="sole_kind_head", sidecar=declare_customer_heads)
+"""The spanning fixture whose `head` declares `customer` alone."""
+
+
 @pytest.mark.parametrize(
-    ("value", "cell_edits", "disagreeing"),
+    ("world", "value", "cell_edits", "disagreeing"),
     [
-        pytest.param("'k02'", (), ["q02"], id="no-colon"),
-        pytest.param("'k02'", (_NULL_HEAD_CELL,), ["q02"], id="no-colon-null-cell"),
-        pytest.param("NULL", (_NULL_HEAD_CELL,), [], id="null-null-cell"),
-        pytest.param("'customer:k02'", (), [], id="clean"),
+        pytest.param(None, "'k02'", (), ["q02"], id="no-colon"),
+        pytest.param(
+            None, "'k02'", (_NULL_HEAD_CELL,), ["q02"], id="no-colon-null-cell"
+        ),
+        pytest.param(None, "NULL", (_NULL_HEAD_CELL,), [], id="null-null-cell"),
+        pytest.param(None, "'customer:k02'", (), [], id="clean"),
+        pytest.param(_SOLE_KIND_HEAD, "'k02'", (), [], id="sole-kind"),
+        pytest.param(_SOLE_KIND_HEAD, "'k01'", (), ["q02"], id="sole-kind-other-id"),
+        pytest.param(
+            _SOLE_KIND_HEAD,
+            "'k02'",
+            (_NULL_HEAD_CELL,),
+            ["q02"],
+            id="sole-kind-null-cell",
+        ),
     ],
 )
-def test_any_kind_value_without_a_colon_disagrees_with_every_cell(
+def test_any_kind_value_without_a_colon_is_compared_as_an_id(
     tmp_path: Path,
+    world: Defect | None,
     value: str,
     cell_edits: tuple[str, ...],
     disagreeing: list[str],
 ) -> None:
-    """A colon-less as-of value splits to NULLs yet disagrees with a NULL cell
-    too, where a NULL value agrees."""
+    """A colon-less as-of value names no kind where the column declares
+    several, so it disagrees with every cell, a NULL one too; over one declared
+    kind it agrees with the cell naming that kind's same record."""
     clean = tmp_path / "clean"
     clean.mkdir()
-    write_spanning(clean, None)
+    write_spanning(clean, world)
     edited = hand_edited(
         clean,
         tmp_path / "edited",

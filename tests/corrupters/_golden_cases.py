@@ -5,7 +5,8 @@ The goldens under `golden/<case>/` were captured from the corrupter engine as it
 stood before the corrupt-at-scale sprint, except `cspan-shift-collide` (the
 regression golden for that sprint's fixed collide `TypeError`, captured after it)
 and `ivl-distort-overlap` (the `overlap` pair on the interval emit, which no other
-fixture holds, captured when its locator moved to the operation-start row);
+fixture holds, captured when its locator moved to the operation-start row) and
+the `mistype` cases (captured with that operation);
 every later change must reproduce them byte for byte. Every case runs at run
 level: `corrupt_emit` runs on the fixture; the capture is `run.jsonl` (every
 output table in sidecar order, read through `open_emit`), `base.json` and
@@ -897,6 +898,57 @@ def _dangle_reference_cases() -> list[GoldenCase]:
     ]
 
 
+def _mistype_reference_cases() -> list[GoldenCase]:
+    """mistype_reference: `typo` on an untracked and a tracked reference, `case`
+    on an any-kind one, `whitespace` on a membership member id."""
+    op = "mistype_reference"
+    return [
+        _case(
+            "dspan-mistype-typo-untracked",
+            _DSPAN,
+            _operation(
+                op,
+                {"table": "records__order", "columns": ["prop__customer"]},
+                _ALL,
+                mutation={"kind": "typo"},
+            ),
+        ),
+        _case(
+            "bed-mistype-typo-tracked",
+            _BED,
+            _operation(
+                op,
+                {"table": "records__bed", "columns": ["prop__capacity__queue"]},
+                _ALL,
+                mutation={"kind": "typo"},
+            ),
+        ),
+        _case(
+            "cspan-mistype-case-any-kind",
+            _CSPAN,
+            _operation(
+                op,
+                {"table": "records__engine__decision", "columns": ["prop__subject"]},
+                _ALL,
+                mutation={"kind": "case", "form": "upper"},
+            ),
+        ),
+        _case(
+            "dspan-mistype-whitespace-member",
+            _DSPAN,
+            _operation(
+                op,
+                {
+                    "table": "membership__engine__queue__waiters",
+                    "columns": ["member__waiter__id"],
+                },
+                _ALL,
+                mutation={"kind": "whitespace", "where": "trailing"},
+            ),
+        ),
+    ]
+
+
 def _mispoint(
     name: str,
     fixture: str,
@@ -1204,8 +1256,10 @@ def _composed_cases() -> list[GoldenCase]:
     of the first four families, as the engine's end-to-end test composes
     them), a healing case (a dangle the next operation repairs), a
     cross-operation case (tombstones, copies and donors threaded through the
-    working set) and the tied series (`collide` then `drop_events`)."""
+    working set), the tied series (`collide` then `drop_events`) and a dangle
+    and phantoms made beside misspelt references to the same kind."""
     actor_doctor = {**_HS_ACTOR, "columns": ["prop__doctor_id"]}
+    order_customer = {"table": "records__order", "columns": ["prop__customer"]}
     return [
         _case(
             "hs-composed-canonical-order",
@@ -1262,6 +1316,15 @@ def _composed_cases() -> list[GoldenCase]:
             _operation("drop_events", _HISTORY, _TWO),
             seed=5,
         ),
+        _case(
+            "dspan-composed-mistype-dangle-insert",
+            _DSPAN,
+            _operation(
+                "mistype_reference", order_customer, _TWO, mutation={"kind": "typo"}
+            ),
+            _operation("dangle_reference", order_customer, _ONE),
+            _operation("insert_rows", {"table": "records__customer"}, _TWO),
+        ),
     ]
 
 
@@ -1273,6 +1336,7 @@ GOLDEN_CASES: tuple[GoldenCase, ...] = (
     *_insert_rows_cases(),
     *_schema_drift_cases(),
     *_dangle_reference_cases(),
+    *_mistype_reference_cases(),
     *_mispoint_reference_cases(),
     *_drop_events_cases(),
     *_freeze_series_cases(),
