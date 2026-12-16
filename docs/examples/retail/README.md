@@ -7,11 +7,11 @@ comparisons to checkout and purchase, and 1,891 of them end in an order. One
 storefront host serves the shop, and five incidents degrade it; while it is
 degraded, checkout completion collapses.
 
-Six configs read the same emit. The warehouse (`dimensional.yaml`) and the
+Six configs read the same data. The warehouse (`dimensional.yaml`) and the
 shop database (`source.yaml`) carry the clickstream, the catalogue and the
 storefront's health; the answer key (`base.yaml`) carries every column; the
 live feed (`stream.yaml`) and its mixer preset (`demo.yaml`) replay the
-clickstream; and `corrupt.yaml` breaks the emit the way a real shop's data
+clickstream; and `corrupt.yaml` breaks the data the way a real shop's data
 arrives. Open `dimensional.yaml` first: its header is the world's census and
 its tables are the lessons.
 
@@ -88,7 +88,8 @@ best. Organic shoppers browse first and are choosier.
 
 `dim_storefront` holds one row per version of the host's health, from
 `dim_storefront.valid_from` to `dim_storefront.valid_to` (NULL on the version
-open at the horizon); the degraded versions are the five incidents. Join each
+open at the end of the data). The 59 degraded versions fall into five
+incidents: during each, the host goes in and out of trouble. Join each
 checkout to the version open at its `fact_customer_action.occurred_at` and
 count the visits that went on to buy:
 
@@ -112,7 +113,7 @@ order by status;
 
 In the shop database the same timeline is the `versions` rows whose
 `item_type` is `storefront_host`; `storefront_hosts.status` is only the
-health at the horizon.
+health at the end of the data.
 
 ## The corrupted extract
 
@@ -172,10 +173,10 @@ exercise.
   products are in `fact_product_comparison`, one row per side.
 - `dim_storefront` has 119 rows for one host: join on time, not on
   `dim_storefront.storefront_id` alone.
-- `dim_customer.total_purchases` is the count at the horizon, not at the
-  time of an action.
-- `fact_customer_action.session_key` is the engine's own name for the visit:
-  group by it, do not parse it.
+- `dim_customer.total_purchases` is the count at the end of the data, not
+  at the time of an action.
+- `fact_customer_action.session_key` only names the visit: group by it, do
+  not parse it.
 - On the live feed, `retail.customer_action` names its customer in
   `customer_id` beside `customer_id_kind` (always `customer`), and a
   `retail.customer` update is a total_purchases increment, nothing else.
