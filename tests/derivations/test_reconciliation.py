@@ -60,8 +60,6 @@ per world."""
 if TYPE_CHECKING:
     from fabulexa_forge.reader.sidecar import Sidecar
 
-pytestmark = pytest.mark.conformant_emits
-
 _O01 = " WHERE \"record_id\" = 'o01'"
 _O01_RUN = (
     " WHERE \"kind\" = 'order' AND \"record_id\" = 'o01'"

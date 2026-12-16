@@ -442,6 +442,59 @@ def any_kind_reference_columns(
     )
 
 
+def decision_columns(kinds: Sequence[str]) -> tuple[dict[str, object], ...]:
+    """The value columns the contract requires of `engine__decision`: the
+    lifecycle, its run, and the any-kind subject with its identity siblings.
+
+    Args:
+        kinds: The kinds the subject may name.
+
+    Returns:
+        The column entries, constant and untracked, in the contract's order.
+    """
+    return (
+        prop_column(
+            "prop__lifecycle",
+            "VARCHAR",
+            history_tracked=False,
+            temporal_class="constant",
+        ),
+        prop_column(
+            "prop__run", "BIGINT", history_tracked=False, temporal_class="constant"
+        ),
+        *any_kind_reference_columns(
+            "subject", kinds, history_tracked=False, temporal_class="constant"
+        ),
+    )
+
+
+def decision_cells(
+    *,
+    lifecycle: str | None = None,
+    run: int | None = None,
+    subject: tuple[str, str, int] | None = None,
+) -> dict[str, object]:
+    """One `engine__decision` row's cells under `decision_columns`.
+
+    Args:
+        lifecycle: The lifecycle decided on, or None for a NULL cell.
+        run: The subject's run of it, or None for a NULL cell.
+        subject: The subject's (kind, record_id, record_index), or None for three
+            NULL cells.
+
+    Returns:
+        Column name -> value, for every column `decision_columns` declares.
+    """
+    kind, record_id, record_index = subject if subject is not None else (None,) * 3
+    return {
+        "prop__lifecycle": lifecycle,
+        "prop__run": run,
+        "prop__subject": record_id,
+        "ref_kind__subject": kind,
+        "ref_index__subject": record_index,
+    }
+
+
 @dataclass(frozen=True)
 class StateDecl:
     """A lifecycle state to declare."""
@@ -1319,4 +1372,4 @@ def write_emit(
         json.dumps(sidecar, sort_keys=True), encoding="utf-8"
     )
     _write_database(dest / "run.duckdb", tables, rows, defect)
-    record_written_emit(dest)
+    record_written_emit(dest, rows=rows, defect=defect)

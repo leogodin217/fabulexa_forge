@@ -83,6 +83,7 @@ def _build_spanning_emit(tmp_path: Path) -> Path:
             ("trunk", "actor", "a002", "status", 4 * _DAY, "inactive"),
             ("trunk", "task", "t001", "status", 1 * _DAY, "open"),
         ],
+        slice_at=10 * _DAY,
     )
 
 
@@ -1310,6 +1311,7 @@ def _build_membership_emit(tmp_path: Path) -> Path:
             ),
             ("team", "members"): (_MEMBERS_COLS, []),
         },
+        slice_at=10 * _NS,
     )
 
 

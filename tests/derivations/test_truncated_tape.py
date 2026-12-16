@@ -108,9 +108,8 @@ def _build_widget_emit(
     Where the base-format contract forces a difference from the old builder:
     `widget` is a listed-origin dimension type whose rows carry `origin`
     (`listed`) and `origin_number` (NULL); `widget_type` stays a plain
-    slice_only column; the trunk entry carries `replication`. The tracked
-    property gets no creation-seed history row: the callers' history rows
-    are the scenario.
+    slice_only column; the trunk entry carries `replication`. The callers'
+    history rows are the scenario, creation seeds included.
     """
     write_emit(
         tmp_path,
@@ -188,6 +187,12 @@ def _build_registry_emit(dest: Path) -> None:
 # ---------------------------------------------------------------------------
 
 
+def _w1_changed_at(last_mutation: int) -> tuple[Any, ...]:
+    """The widget w1 of the history tests: created at 50 with status `on`, its
+    status `on` again at `last_mutation`."""
+    return (FORK_PATH, "w1", 50, True, None, last_mutation, 0, "alpha", "on", "n/a")
+
+
 class TestBuildTruncatedHistorySql:
     """Tests for build_truncated_history_sql."""
 
@@ -201,13 +206,18 @@ class TestBuildTruncatedHistorySql:
         emit_dir = _build_widget_emit(
             tmp_path,
             history_rows=history_rows,
-            widget_rows=[],
+            widget_rows=[_w1_changed_at(150)],
         )
         with open_emit(emit_dir) as emit:
             sql = build_truncated_history_sql(FORK_PATH, 100)
             rows = emit.query(sql, ())
         assert sorted(r[4] for r in rows) == [50, 100]
 
+    @pytest.mark.nonconformant_emit(
+        checks={"C8"},
+        reason="a row on a fork_path the sidecar does not declare is the row the "
+        "fork_path filter must exclude",
+    )
     def test_fork_path_filtered(self, tmp_path: Path) -> None:
         """Only the specified fork_path's rows appear."""
         history_rows = [
@@ -217,7 +227,7 @@ class TestBuildTruncatedHistorySql:
         emit_dir = _build_widget_emit(
             tmp_path,
             history_rows=history_rows,
-            widget_rows=[],
+            widget_rows=[_w1_changed_at(50)],
         )
         with open_emit(emit_dir) as emit:
             sql = build_truncated_history_sql(FORK_PATH, 1000)
@@ -230,7 +240,7 @@ class TestBuildTruncatedHistorySql:
         emit_dir = _build_widget_emit(
             tmp_path,
             history_rows=history_rows,
-            widget_rows=[],
+            widget_rows=[_w1_changed_at(50)],
         )
         with open_emit(emit_dir) as emit:
             sql = build_truncated_history_sql(FORK_PATH, 1000)
@@ -361,6 +371,11 @@ class TestBuildTruncatedMembershipSql:
             _left_masked(_Q2_P3),
         ]
 
+    @pytest.mark.nonconformant_emit(
+        checks={"C8"},
+        reason="a row on a fork_path the sidecar does not declare is the row the "
+        "fork_path filter must exclude",
+    )
     def test_fork_path_filtered(self, tmp_path: Path) -> None:
         """Only the specified fork_path's rows appear.
 
@@ -392,6 +407,11 @@ class TestTruncatedMembershipDistortionVariants:
     """build_truncated_membership_sql on the scaffold's named distortion
     variants, each added to d2's holders."""
 
+    @pytest.mark.nonconformant_emit(
+        checks={"C10"},
+        reason="an interval that leaves before it joins: the relation must be total "
+        "on it",
+    )
     def test_inverted_interval(self, tmp_path: Path) -> None:
         """Deliberately non-conformant: d2 gains p2 joined at 500, left at
         450, which breaks C10 (left_sim_time < joined_sim_time). Before its
@@ -434,6 +454,11 @@ class TestTruncatedMembershipDistortionVariants:
             },
         )
 
+    @pytest.mark.nonconformant_emit(
+        checks={"C20"},
+        reason="an interval written twice, under one join_index: the relation must "
+        "be total on it",
+    )
     def test_overlapping_duplicate_interval(self, tmp_path: Path) -> None:
         """Deliberately non-conformant: d2's p2 interval (150-400, join_index
         0) appears twice, which breaks C20 (a repeated join_index). At 200
@@ -625,7 +650,8 @@ def _origin_row(
 def _build_origin_emit(dest: Path) -> None:
     """Build, through the fixture builder, one type with listed and generated
     origins, a tracked and a slice_only property and no any-kind reference:
-    one listed row, two generated rows by T and one generated row after T."""
+    one listed row, two generated rows by T and one generated row after T, at
+    the slice."""
     rows = [
         _origin_row("p01", 0, 0, "listed", None),
         _origin_row("p02", 5, 1, "gen", 0),
@@ -672,6 +698,14 @@ def _build_origin_emit(dest: Path) -> None:
                 for row in rows
             ],
         },
+        branches=[
+            {
+                "fork_path": FORK_PATH,
+                "parent": None,
+                "slice_at": 30,
+                "replication": "",
+            },
+        ],
     )
 
 

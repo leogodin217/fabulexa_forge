@@ -18,12 +18,16 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 from zoneinfo import ZoneInfo
 
-from _support.emit_rows import history_row, structural_row
+from _support.emit_rows import history_row, role_elements, structural_row
 from _support.notices import discard_notice_sink
 from _support.sidecar_builder import (
     EngineKindDecl,
+    LifecycleDecl,
     OriginDecl,
+    StateDecl,
     TypeDecl,
+    decision_cells,
+    decision_columns,
     prop_column,
     reference_columns,
     write_emit,
@@ -53,6 +57,7 @@ from fabulexa_forge.exporters.election import resolve_election
 from fabulexa_forge.exporters.query_spec import (
     ColumnProvenance,
     ColumnReference,
+    ReferenceCondition,
 )
 from fabulexa_forge.exporters.source.engine import build_source_query_specs
 from fabulexa_forge.exporters.source.plan import build_source_plan
@@ -99,19 +104,36 @@ _CLINICIAN = TypeDecl(
             "team_id", "team", history_tracked=False, temporal_class="constant"
         ),
     ),
+    lifecycles=("duty",),
+    element_columns={
+        name: role_elements() for name in ("roles__bound", "roles__output")
+    },
+)
+
+_DUTY = LifecycleDecl(
+    name="duty",
+    initial_state="on_duty",
+    states=(
+        StateDecl("on_duty"),
+        StateDecl("off_duty", terminal=True, deactivates_record=False),
+    ),
 )
 
 _DECISION = EngineKindDecl(
     name="engine__decision",
     role="fact",
     description="A decision taken on a journey",
-    columns=(_constant_property("journey_id"), _constant_property("decision_type")),
+    columns=(
+        *decision_columns(("clinician",)),
+        _constant_property("journey_id"),
+        _constant_property("decision_type"),
+    ),
 )
 
 
 def _build_provenance_emit(tmp_path: Path) -> Path:
     """Build a fixture emit: one team, one clinician with a tracked status
-    change, and two engine__decision rows in the same journey.
+    change, and two engine__decision rows on the clinician in the same journey.
 
     Args:
         tmp_path: Directory to write the emit artifacts into.
@@ -122,6 +144,7 @@ def _build_provenance_emit(tmp_path: Path) -> Path:
     write_emit(
         tmp_path,
         types=(_TEAM, _CLINICIAN),
+        lifecycles=(_DUTY,),
         engine_kinds=(_DECISION,),
         rows={
             "records__team": [
@@ -137,23 +160,34 @@ def _build_provenance_emit(tmp_path: Path) -> Path:
                     "prop__status": "under_treatment",
                     "prop__team_id": "t1",
                     "ref_index__team_id": 0,
+                    "prop__state__duty": "on_duty",
+                    "prop__run__duty": 1,
+                    "prop__entered__duty": 10,
                 }
             ],
             "records__engine__decision": [
                 {
                     **structural_row("d1", 0, 100, 100, "engine", None),
+                    **decision_cells(
+                        lifecycle="duty", run=1, subject=("clinician", "a1", 0)
+                    ),
                     "prop__journey_id": "j1",
                     "prop__decision_type": "arrival",
                 },
                 {
                     **structural_row("d2", 1, 145, 145, "engine", None),
+                    **decision_cells(
+                        lifecycle="duty", run=1, subject=("clinician", "a1", 0)
+                    ),
                     "prop__journey_id": "j1",
                     "prop__decision_type": "triage",
                 },
             ],
             "history": [
-                history_row("clinician", "a1", "status", 15, "admitted"),
+                history_row("clinician", "a1", "status", 10, "admitted"),
                 history_row("clinician", "a1", "status", 25, "under_treatment"),
+                history_row("clinician", "a1", "state__duty", 10, "on_duty"),
+                history_row("clinician", "a1", "run__duty", 10, "1"),
             ],
         },
         branches=(
@@ -866,8 +900,10 @@ def test_source_mode_spec_has_empty_window_bounds(tmp_path: Path) -> None:
 
 def test_base_mode_spec_stamps_id_and_number_references(tmp_path: Path) -> None:
     """A base compile stamps a reference's id and number columns, each at the
-    target's own; a table that references nothing stays empty."""
+    target's own, an any-kind reference's under the condition naming its
+    kind; a table that references nothing stays empty."""
     emit_dir = _build_provenance_emit(tmp_path)
+    on_clinician = ReferenceCondition("ref_kind__subject", "clinician")
     with open_emit(emit_dir) as emit:
         specs = build_base_query_specs(
             emit,
@@ -884,7 +920,12 @@ def test_base_mode_spec_stamps_id_and_number_references(tmp_path: Path) -> None:
             "prop__team_id": (ColumnReference("team", "id", None, False),),
             "team_id_key": (ColumnReference("team", "team_key", None, False),),
         },
-        "engine__decision": {},
+        "engine__decision": {
+            "prop__subject": (ColumnReference("clinician", "id", on_clinician, False),),
+            "subject_key": (
+                ColumnReference("clinician", "clinician_key", on_clinician, False),
+            ),
+        },
     }
 
 

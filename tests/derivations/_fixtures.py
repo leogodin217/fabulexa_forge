@@ -20,8 +20,9 @@ Where the base-format contract forces a difference in the records scaffold:
 - A `presentation_id` column in the column list declares the type's
   `presentation_id` at that column's type.
 - The trunk entry carries `replication` (the schema requires it).
-- Tracked columns get no creation-seed history row: the callers'
-  history rows are the scenario, and `open_emit` runs no conformance check.
+- The builder adds no creation seed: the callers' history rows are the
+  scenario, and a caller writes one row per tracked property and record there,
+  at the record's `created_sim_time`.
 """
 
 from __future__ import annotations
@@ -116,7 +117,7 @@ def _build_emit(
 
     Each record row tuple follows `record_cols` (default `_RECORD_COLS`);
     each history row tuple is (fork_path, kind, record_id, property,
-    sim_time, value).
+    sim_time, value), the creation seeds of the tracked columns included.
     """
     if record_cols is None:
         record_cols = _RECORD_COLS

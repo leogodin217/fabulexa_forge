@@ -187,8 +187,9 @@ _CARRY_TIE = 5
 
 def _write_carry_emit(dest: Path) -> Path:
     """One `widget` r1: `alpha` `s@0` then `b, a, NULL` at 5 (in that write
-    order), `gamma` `g0@0` then one row `g1` at 5. Unchecked: the tie breaks
-    the contract's one row per series instant."""
+    order), `gamma` `g0@0` then one row `g1` at 5. The tie breaks the contract's
+    one row per series instant, which no check flags; alpha's cell, which the
+    carry does not read, is `b`, the value C6 reads as the tie's latest."""
     return write_fold_emit(
         dest,
         fold_type("widget", INTERLEAVED),
@@ -198,7 +199,7 @@ def _write_carry_emit(dest: Path) -> Path:
                 created=0,
                 last_mutation=_CARRY_TIE,
                 record_index=0,
-                props={"alpha": "a", "beta": "b0", "gamma": "g1"},
+                props={"alpha": "b", "beta": "b0", "gamma": "g1"},
             )
         ],
         [

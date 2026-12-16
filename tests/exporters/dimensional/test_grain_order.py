@@ -65,6 +65,9 @@ _STATUS_TIED = [
 ]
 """A hand-built same-instant tie: five rows of one record at one instant."""
 
+_SLOT = [("c01", 1)]
+"""Roster w01's one slot, at join_index 0."""
+
 _SLOTS_REPEATED = [("c02", 2), ("c01", 1)]
 """Two copies of roster w01's slot at join_index 0, differing on the member."""
 
@@ -78,8 +81,16 @@ def _write_order_emit(
 
     `history` rows are (record_id, sim_time, value) and `slots` rows are
     (member crew id, elem__priority), each written in the order given; every
-    slot is w01's join_index 0, joined at 5.
+    slot is w01's join_index 0, joined at 5. Unit u01 is created at its first
+    history row's instant and holds its last one's value, the greatest of a tie.
     """
+    created = min(sim_time for _, sim_time, _ in history)
+    last = max(sim_time for _, sim_time, _ in history)
+    status = max(
+        value
+        for _, sim_time, value in history
+        if sim_time == last and value is not None
+    )
     dest.mkdir()
     write_emit(
         dest,
@@ -120,8 +131,8 @@ def _write_order_emit(
         rows={
             "records__unit": [
                 {
-                    **structural_row("u01", 0, 0, 50, "listed", None),
-                    "prop__status": "e",
+                    **structural_row("u01", 0, created, last, "listed", None),
+                    "prop__status": status,
                 }
             ],
             "records__crew": [
@@ -226,7 +237,7 @@ def _csv_rows(text: str) -> list[list[str]]:
 def test_history_point_renders_rows_ascending_by_sim_time(tmp_path: Path) -> None:
     """Five history rows of one record written in descending `sim_time` order
     render ascending."""
-    _write_order_emit(tmp_path / "emit", _STATUS_DESCENDING, _SLOTS_REPEATED)
+    _write_order_emit(tmp_path / "emit", _STATUS_DESCENDING, _SLOT)
 
     csv = _export_csv(tmp_path / "emit", tmp_path / "out")
 
@@ -244,7 +255,7 @@ def test_history_point_tie_renders_null_first_then_values_descending(
 ) -> None:
     """Rows tied on (record_id, sim_time) render NULL first, then values
     descending; the two equal rows are adjacent."""
-    _write_order_emit(tmp_path / "emit", _STATUS_TIED, _SLOTS_REPEATED)
+    _write_order_emit(tmp_path / "emit", _STATUS_TIED, _SLOT)
 
     csv = _export_csv(tmp_path / "emit", tmp_path / "out")
 
@@ -257,6 +268,10 @@ def test_history_point_tie_renders_null_first_then_values_descending(
     ]
 
 
+@pytest.mark.nonconformant_emit(
+    checks=frozenset({"C20"}),
+    reason="w01's two slots share join_index 0: the repeated key is the subject",
+)
 def test_membership_repeated_key_renders_copies_in_member_order(
     tmp_path: Path,
 ) -> None:
@@ -272,6 +287,10 @@ def test_membership_repeated_key_renders_copies_in_member_order(
     ]
 
 
+@pytest.mark.nonconformant_emit(
+    checks=frozenset({"C20"}),
+    reason="w01's two slots share join_index 0: the repeated key is the subject",
+)
 def test_exports_byte_identical_across_runs_and_insertion_orders(
     tmp_path: Path,
 ) -> None:

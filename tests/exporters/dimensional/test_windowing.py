@@ -73,8 +73,6 @@ if TYPE_CHECKING:
 
     from fabulexa_forge.reader.emit import Emit
 
-pytestmark = pytest.mark.conformant_emits
-
 
 @pytest.fixture(scope="module")
 def emit(spanning_dir: Path) -> Iterator[Emit]:

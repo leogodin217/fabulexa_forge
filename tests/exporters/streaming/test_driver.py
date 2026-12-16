@@ -1167,6 +1167,7 @@ def _build_membership_emit(
             ("queue", "waiters"): (_MEMBERSHIP_WAITERS_COLS, waiters_rows),
             ("team", "members"): (_MEMBERSHIP_MEMBERS_COLS, members_rows),
         },
+        slice_at=10 * _DAY,
     )
 
 

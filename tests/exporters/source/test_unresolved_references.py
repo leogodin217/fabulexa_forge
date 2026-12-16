@@ -250,6 +250,10 @@ def test_dangle_renders_the_cell_and_the_sentinel(marked: Path, tmp_path: Path) 
     assert index.unrenderable == plain.unrenderable == []
 
 
+@pytest.mark.nonconformant_emit(
+    checks={"C17"},
+    reason="o03 names k99, which no record holds: only its own cell has a key",
+)
 def test_state_table_reads_its_own_reference_cell(tmp_path: Path) -> None:
     """Claim 4 (the cell site): on an unmarked bundle whose o03 names k99
     with a hand-set `ref_index__customer` 7, the orders state table renders
@@ -358,6 +362,10 @@ def test_dangle_renders_its_minted_key(
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.nonconformant_emit(
+    checks={"C10"},
+    reason="the customer waiter names k99, which no record holds",
+)
 @pytest.mark.parametrize("horizon", _HORIZONS)
 def test_unrecorded_waiter_renders_null_with_one_notice(
     tmp_path: Path, horizon: str
@@ -407,6 +415,11 @@ def test_nulled_waiter_kinds_render_null_with_one_notice(tmp_path: Path) -> None
     assert _notice_heads(tables) == [("table 'waiters' column 'waiter_id'", "2")]
 
 
+@pytest.mark.nonconformant_emit(
+    checks={"C17", "C18"},
+    reason="x01's subject kind is courier, which the column does not declare and"
+    " which runs no lifecycle to decide on",
+)
 def test_undeclared_subject_kind_renders_null_with_one_notice(tmp_path: Path) -> None:
     """Claim 8 (third case): x01's `ref_kind__subject` hand-edited to
     `courier`, outside the column's declared customer and order: under
@@ -458,6 +471,10 @@ def test_ubigint_dangle_renders_null_with_one_notice(tmp_path: Path) -> None:
     assert _notice_heads(tables) == [("table 'orders' column 'customer'", "1")]
 
 
+@pytest.mark.nonconformant_emit(
+    checks={"C17"},
+    reason="o03 names k99, which no record holds: the log renders the id",
+)
 def test_log_changes_render_an_unrecorded_id_verbatim(tmp_path: Path) -> None:
     """Claim 8 and spec decision 13: the log's `changes` is text, so an
     unmarked o03 naming k99 logs `"customer": [null, "k99"]` under

@@ -12,7 +12,7 @@ from _support.sidecar_builder import (
     EngineKindDecl,
     OriginDecl,
     TypeDecl,
-    any_kind_reference_columns,
+    decision_columns,
     prop_column,
     reference_columns,
 )
@@ -94,12 +94,7 @@ _DECISION = EngineKindDecl(
     name="engine__decision",
     role="fact",
     description="A decision on a patient or a doctor.",
-    columns=any_kind_reference_columns(
-        "subject",
-        ("patient", "doctor"),
-        history_tracked=False,
-        temporal_class="constant",
-    ),
+    columns=decision_columns(("patient", "doctor")),
 )
 
 

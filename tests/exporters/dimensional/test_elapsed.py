@@ -23,12 +23,16 @@ from pathlib import Path
 
 import pytest
 from _support.dimensional_export import export_dimensional_tables
-from _support.emit_rows import history_row, structural_row
+from _support.emit_rows import history_row, role_elements, structural_row
 from _support.predicate_emit import write_predicate_emit
 from _support.sidecar_builder import (
     EngineKindDecl,
+    LifecycleDecl,
     OriginDecl,
+    StateDecl,
     TypeDecl,
+    decision_cells,
+    decision_columns,
     enum_options,
     prop_column,
     write_emit,
@@ -76,11 +80,30 @@ _TABLE = f"records__{_KIND}"
 _SLICE_AT = 2_700_000_000_100
 """The trunk's slice: the latest sim time any test's rows carry."""
 
+_CARE = LifecycleDecl(
+    name="care",
+    initial_state="open",
+    states=(
+        StateDecl("open"),
+        StateDecl("closed", terminal=True, deactivates_record=True),
+    ),
+)
+
+_VISIT = TypeDecl(
+    name="visit",
+    role="dimension",
+    origins=(OriginDecl("listed", "listed"),),
+    lifecycles=("care",),
+    element_columns={"roles__bound": role_elements(), "roles__output": role_elements()},
+)
+"""The subject of every decision."""
+
 _DECISION = EngineKindDecl(
     name=_KIND,
     role="fact",
     description="A decision taken on a visit",
     columns=(
+        *decision_columns(("visit",)),
         constant_property("visit_id", "VARCHAR"),
         constant_property("decision_type", "VARCHAR"),
     ),
@@ -94,17 +117,43 @@ def _write_decisions(dest: Path, rows: list[Row]) -> None:
     """Write an emit whose one engine kind holds the given decision rows.
 
     Each row is created and last mutated at its sim_time; its record_index is
-    its position in `rows`.
+    its position in `rows`. Its subject is its visit, listed at 0 and open on
+    its first care run.
     """
+    visits = {
+        visit: index
+        for index, visit in enumerate(dict.fromkeys(row[1] for row in rows))
+    }
     write_emit(
         dest,
-        types=(),
+        types=(_VISIT,),
+        lifecycles=(_CARE,),
         engine_kinds=(_DECISION,),
         rows={
+            "records__visit": [
+                {
+                    **structural_row(visit, index, 0, 0, "listed", None),
+                    "prop__state__care": "open",
+                    "prop__run__care": 1,
+                    "prop__entered__care": 0,
+                }
+                for visit, index in visits.items()
+            ],
+            "history": [
+                row
+                for visit in visits
+                for row in (
+                    history_row("visit", visit, "state__care", 0, "open"),
+                    history_row("visit", visit, "run__care", 0, "1"),
+                )
+            ],
             _TABLE: [
                 {
                     **structural_row(
                         record_id, record_index, sim_time, sim_time, "engine", None
+                    ),
+                    **decision_cells(
+                        lifecycle="care", run=1, subject=("visit", visit, visits[visit])
                     ),
                     "prop__visit_id": visit,
                     "prop__decision_type": decision_type,
@@ -112,7 +161,7 @@ def _write_decisions(dest: Path, rows: list[Row]) -> None:
                 for record_index, (record_id, visit, decision_type, sim_time) in (
                     enumerate(rows)
                 )
-            ]
+            ],
         },
         branches=(
             {
@@ -244,9 +293,10 @@ def test_elapsed_missing_arrival_produces_null(tmp_path: Path) -> None:
 def test_elapsed_duplicate_arrivals_picks_min(tmp_path: Path) -> None:
     """Duplicate arrival rows: MIN(start_ns) selects the earliest, no fan-out."""
     rows = [
-        # Two arrival rows for the same visit — 100 and 200 ns
+        # Two arrival rows for the same visit, ten minutes apart: the later one
+        # would give 35.0
         ("r1", "j1", "ed_arrival", 100),
-        ("r2", "j1", "ed_arrival", 200),
+        ("r2", "j1", "ed_arrival", 600_000_000_100),
         # One assessment row
         ("r3", "j1", "ed_assessment", 2_700_000_000_100),
     ]
@@ -266,13 +316,14 @@ def test_elapsed_duplicate_arrivals_picks_min(tmp_path: Path) -> None:
 def test_elapsed_list_other_where_widens_counterpart_set(tmp_path: Path) -> None:
     """A list-valued other_where admits rows from either decision_type; earliest wins.
 
-    A triage row (sim_time=50) and an ed_arrival row (sim_time=200) are both
+    A triage row (sim_time=50) and an ed_arrival row ten minutes later are both
     candidates once other_where lists both types; the earlier of the two
-    (triage, 50) is the one correlated — earliest-start-wins, unchanged.
+    (triage, 50) is the one correlated — earliest-start-wins, unchanged. The
+    later one would give 35.0.
     """
     rows = [
-        ("r1", "j1", "ed_arrival", 200),
-        ("r2", "j1", "triage", 50),
+        ("r1", "j1", "triage", 50),
+        ("r2", "j1", "ed_arrival", 600_000_000_050),
         ("r3", "j1", "ed_assessment", 2_700_000_000_050),
     ]
     col = _make_col_with_other_where({"prop__decision_type": ["ed_arrival", "triage"]})
@@ -380,8 +431,8 @@ def test_elapsed_negative_delta_is_not_abs(tmp_path: Path) -> None:
     """
     rows = [
         # Arrival (the other_where "start" row) is LATER than the assessment.
-        ("r1", "j1", "ed_arrival", 2_700_000_000_000),
-        ("r2", "j1", "ed_assessment", 0),
+        ("r1", "j1", "ed_assessment", 0),
+        ("r2", "j1", "ed_arrival", 2_700_000_000_000),
     ]
     col = _make_col("minutes")
     result = _run_elapsed(tmp_path, rows, col)
@@ -426,8 +477,8 @@ def test_elapsed_as_interval_negative_delta_sign_preserved(tmp_path: Path) -> No
     """Counterpart later than the grain row → a negative INTERVAL, sign
     preserved — no abs()."""
     rows = [
-        ("r1", "j1", "ed_arrival", 2_700_000_000_000),
-        ("r2", "j1", "ed_assessment", 0),
+        ("r1", "j1", "ed_assessment", 0),
+        ("r2", "j1", "ed_arrival", 2_700_000_000_000),
     ]
     col = _make_col_interval()
     result = _run_elapsed(tmp_path, rows, col)
@@ -1127,9 +1178,18 @@ def _check_bound_of_type(dest: Path, sql_type: str) -> None:
         name=_KIND,
         role="fact",
         description="A decision taken on a visit",
-        columns=(constant_property("begun", sql_type),),
+        columns=(
+            *decision_columns(("visit",)),
+            constant_property("begun", sql_type),
+        ),
     )
-    write_emit(dest, types=(), engine_kinds=(kind,), rows={_TABLE: []})
+    write_emit(
+        dest,
+        types=(_VISIT,),
+        lifecycles=(_CARE,),
+        engine_kinds=(kind,),
+        rows={_TABLE: []},
+    )
     col = ColumnDecl(
         name="took",
         derived=DerivedSpec(
@@ -1150,7 +1210,22 @@ def _check_bound_of_type(dest: Path, sql_type: str) -> None:
 
 @pytest.mark.parametrize(
     "sql_type",
-    ["BIGINT", "bigint", "HUGEINT", "UINTEGER", "DOUBLE", "REAL", "DECIMAL(10,2)"],
+    [
+        "BIGINT",
+        "bigint",
+        "HUGEINT",
+        "UINTEGER",
+        "DOUBLE",
+        pytest.param(
+            "REAL",
+            marks=pytest.mark.nonconformant_emit(
+                checks={"C2"},
+                reason="the sidecar says REAL where the catalog says FLOAT: the "
+                "check reads the sidecar's name, and that spelling is the subject",
+            ),
+        ),
+        "DECIMAL(10,2)",
+    ],
 )
 def test_numeric_bound_is_accepted(tmp_path: Path, sql_type: str) -> None:
     """Every numeric family is a bound, in any case of its name."""

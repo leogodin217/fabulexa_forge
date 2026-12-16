@@ -88,12 +88,14 @@ def _record_row(
     record_index: int,
     props: dict[str, object],
     *,
+    origin: str = "listed",
     deactivated_at: int | None = None,
     last_mutation_sim_time: int = 0,
 ) -> dict[str, object]:
     """One `records__<kind>` row created at t=0; `props` names its value columns.
 
-    A row carrying `deactivated_at` is inactive."""
+    A row carrying `deactivated_at` is inactive; a listed row carries no
+    `origin_number`."""
     return {
         "fork_path": "trunk",
         "record_id": record_id,
@@ -102,10 +104,14 @@ def _record_row(
         "deactivated_at": deactivated_at,
         "last_mutation_sim_time": last_mutation_sim_time,
         "record_index": record_index,
-        "origin": "listed",
-        "origin_number": record_index,
+        "origin": origin,
+        "origin_number": None if origin == "listed" else record_index,
         **props,
     }
+
+
+#: The depots a gizmo's `depot_id` names, in `record_index` order.
+_DEPOT_IDS = ("dep-1", "dep-2", "dep-3")
 
 
 def _gizmo_props(
@@ -123,7 +129,7 @@ def _gizmo_props(
         "prop__priority": priority,
         "prop__site": site,
         "prop__depot_id": depot_id,
-        "ref_index__depot_id": None,
+        "ref_index__depot_id": None if depot_id is None else _DEPOT_IDS.index(depot_id),
     }
 
 
@@ -134,40 +140,67 @@ def _gizmo_props(
 #       t=500, for the "non-satisfying record excludes c/u/d" test.
 #   r5: region=NULL, depot_id=NULL — the "NULL never satisfies" case.
 _GIZMO_ROWS: list[dict[str, object]] = [
-    _record_row("r1", 0, _gizmo_props("emea", "a", "x", 10, "hq", "dep-1")),
-    _record_row("r2", 1, _gizmo_props("apac", "b", "y", 20, "hq", "dep-2")),
-    _record_row("r3", 2, _gizmo_props("apac", "a", "x", 30, "remote", "dep-1")),
+    _record_row(
+        "r1",
+        0,
+        _gizmo_props("emea", "a", "x", 10, "hq", "dep-1"),
+        origin="engine",
+    ),
+    _record_row(
+        "r2",
+        1,
+        _gizmo_props("apac", "b", "y", 20, "hq", "dep-2"),
+        origin="engine",
+    ),
+    _record_row(
+        "r3",
+        2,
+        _gizmo_props("apac", "a", "x", 30, "remote", "dep-1"),
+        origin="engine",
+    ),
     _record_row(
         "r4",
         3,
-        _gizmo_props("emea", "a0", "y", 40, "hq", "dep-3"),
+        _gizmo_props("emea", "b", "y", 40, "hq", "dep-3"),
+        origin="engine",
         deactivated_at=500,
         last_mutation_sim_time=200,
     ),
-    _record_row("r5", 4, _gizmo_props(None, "a", "x", 50, "hq", None)),
+    _record_row("r5", 4, _gizmo_props(None, "a", "x", 50, "hq", None), origin="engine"),
 ]
 
-_HISTORY_ROWS: list[dict[str, object]] = [
-    {
+
+def _status_row(record_id: str, sim_time: int, value: str) -> dict[str, object]:
+    """One `history` row of a gizmo's `status`."""
+    return {
         "fork_path": "trunk",
         "kind": _GIZMO,
-        "record_id": "r4",
+        "record_id": record_id,
         "property": "status",
-        "sim_time": 200,
-        "value": "b",
-    },
+        "sim_time": sim_time,
+        "value": value,
+    }
+
+
+_HISTORY_ROWS: list[dict[str, object]] = [
+    _status_row("r1", 0, "a"),
+    _status_row("r2", 0, "b"),
+    _status_row("r3", 0, "a"),
+    _status_row("r4", 0, "a0"),
+    _status_row("r4", 200, "b"),
+    _status_row("r5", 0, "a"),
 ]
 
 
 def _assignment_row(
-    record_id: str, join_index: int, left_sim_time: int | None, region: str, shift: str
+    record_id: str, left_sim_time: int | None, region: str, shift: str
 ) -> dict[str, object]:
     return {
         "fork_path": "trunk",
         "record_id": record_id,
         "joined_sim_time": 0,
         "left_sim_time": left_sim_time,
-        "join_index": join_index,
+        "join_index": 0,
         "elem__region": region,
         "elem__shift": shift,
     }
@@ -178,15 +211,15 @@ def _assignment_row(
 # be satisfied by resolving the key against the owner property, never the
 # element field.
 _ASSIGNMENT_ROWS: list[dict[str, object]] = [
-    _assignment_row("r1", 0, None, "SHADOW1", "morning"),
-    _assignment_row("r2", 1, None, "SHADOW2", "night"),
-    _assignment_row("r3", 2, 300, "SHADOW3", "day"),
+    _assignment_row("r1", None, "SHADOW1", "morning"),
+    _assignment_row("r2", None, "SHADOW2", "night"),
+    _assignment_row("r3", 300, "SHADOW3", "day"),
 ]
 
 _ENUM_DOMAINS: dict[str, object] = {
     _GIZMO: {
         "region": enum_options("emea", "apac"),
-        "priority": enum_options("10", "20", "30", "40"),
+        "priority": enum_options("10", "20", "30", "40", "50"),
     }
 }
 
@@ -217,6 +250,10 @@ def _build_default_gizmo_emit(tmp_path: Path) -> Path:
             ),
         ),
         rows={
+            "records__depot": [
+                _record_row(depot_id, index, {})
+                for index, depot_id in enumerate(_DEPOT_IDS)
+            ],
             f"records__{_GIZMO}": _GIZMO_ROWS,
             "history": _HISTORY_ROWS,
             f"membership__{_GIZMO}__assignment": _ASSIGNMENT_ROWS,

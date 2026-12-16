@@ -35,8 +35,6 @@ from ._fold_emits import (
 if TYPE_CHECKING:
     import duckdb
 
-pytestmark = pytest.mark.conformant_emits
-
 _REC_ID = STATE_AT_COLUMNS.index("record_id")
 _ACTIVE = STATE_AT_COLUMNS.index("active")
 _DEACT = STATE_AT_COLUMNS.index("deactivated_at")
@@ -218,15 +216,15 @@ class TestNoHorizonPredicate:
                 ),
                 record_row(
                     "r2",
-                    created=1_000_000,
-                    last_mutation=1_000_000,
+                    created=9_000,
+                    last_mutation=9_000,
                     record_index=1,
                     props={"status": "b", "score": "6"},
                 ),
             ],
             [
                 *creation_seeds("item", [("r1", 0)], {"status": "a"}),
-                *creation_seeds("item", [("r2", 1_000_000)], {"status": "b"}),
+                *creation_seeds("item", [("r2", 9_000)], {"status": "b"}),
             ],
         )
         rows = _run_end(emit_dir, "item", frozenset())

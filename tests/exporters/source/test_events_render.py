@@ -870,6 +870,10 @@ class TestMembershipKindLabeling:
         )
         assert _changes(fyi_create)["party_kind"] == [None, "agent"]
 
+    @pytest.mark.nonconformant_emit(
+        checks={"C17"},
+        reason="a member kind names no kind of the sidecar: the mutated cell",
+    )
     def test_corrupted_kind_value_renders_verbatim(self, tmp_path: Path) -> None:
         """A member-kind value naming no sidecar kind (a corrupted emit's
         mutated cell) renders verbatim — never masked, never an error."""

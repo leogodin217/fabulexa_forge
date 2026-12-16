@@ -78,10 +78,18 @@ _CASES: dict[str, tuple[Series, list[tuple[int, int]]]] = {
 """Case, its record's id -> (its series, its change instants)."""
 
 
+def _last_text(series: Series) -> str | None:
+    """The cell that agrees with `series`: its text at the last instant, of tied
+    ones the greatest, as C6 reads it."""
+    last = max(instant for instant, _ in series)
+    tied = [text for instant, text in series if instant == last and text is not None]
+    return max(tied, default=None)
+
+
 def _write_records(
     dest: Path, records: Mapping[str, Mapping[str, Series]], properties: Sequence[str]
 ) -> Path:
-    """One widget per entry, with each property's series; its cells are NULL."""
+    """One widget per entry, with each property's series and the cell it ends on."""
     return write_fold_emit(
         dest,
         fold_type(KIND, [tracked(prop) for prop in properties]),
@@ -91,7 +99,7 @@ def _write_records(
                 created=0,
                 last_mutation=max(t for rows in series.values() for t, _ in rows),
                 record_index=index,
-                props=dict.fromkeys(properties),
+                props={prop: _last_text(series[prop]) for prop in properties},
             )
             for index, (record, series) in enumerate(records.items())
         ],
@@ -190,6 +198,10 @@ _CELLS: dict[str, tuple[str | None, str | None, bool]] = {
 disagree)."""
 
 
+@pytest.mark.nonconformant_emit(
+    checks={"C6"},
+    reason="cells that disagree with their history are the subject",
+)
 def test_tape_end_compares_kept_text(tmp_path: Path) -> None:
     """A cell disagrees with its history when their kept texts differ; text
     that is not an object is compared as it is."""

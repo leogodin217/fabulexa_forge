@@ -896,6 +896,10 @@ class TestC12CapacityAndOrigins:
                     "'capacity'",
                 ),
                 id="dropped",
+                marks=pytest.mark.nonconformant_emit(
+                    checks={"C11", "C12"},
+                    reason="a gated type lacks its open column, whose history stays",
+                ),
             ),
             pytest.param(
                 _OPEN_ON_UNGATED,
@@ -904,6 +908,10 @@ class TestC12CapacityAndOrigins:
                     "no engine-written column of the type",
                 ),
                 id="on_ungated",
+                marks=pytest.mark.nonconformant_emit(
+                    checks={"C12"},
+                    reason="an ungated type carries the open column",
+                ),
             ),
             pytest.param(
                 _OPEN_ENGINE_WRITTEN,
@@ -913,6 +921,10 @@ class TestC12CapacityAndOrigins:
                     "expected 'capacity'",
                 ),
                 id="engine_written",
+                marks=pytest.mark.nonconformant_emit(
+                    checks={"C12"},
+                    reason="the open column has the wrong engine_written",
+                ),
             ),
         ],
     )

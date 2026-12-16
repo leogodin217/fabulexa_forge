@@ -56,8 +56,6 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Mapping, Sequence
     from pathlib import Path
 
-pytestmark = pytest.mark.conformant_emits
-
 _DAY_NS = 86_400 * 10**9
 _MIDDLE_AT = {"t01": 10 * _DAY_NS, "t02": 12 * _DAY_NS}
 """When each ticket's references start naming the target."""

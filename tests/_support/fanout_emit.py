@@ -11,7 +11,8 @@ element `elem__role`, each row's interval [join_index, join_index + 1):
 - t03: lead p003, lead p001, lead p003 (three rows, two members), coach p001
 - t04: no member
 
-Every person is last mutated at T=1, the point-in-time FK's firing time.
+Every person is last mutated at T=1, the point-in-time FK's firing time. The
+trunk is sliced at 6, where t05's last interval ends.
 
 `PRODUCT_MEMBERS` (written with `PRODUCT_TEAMS` in place of the above) is
 one team whose two edges each repeat a member, for `fact_lead_coach`'s
@@ -170,4 +171,12 @@ def write_fanout_emit(
             ],
             "membership__engine__team__members": rows,
         },
+        branches=(
+            {
+                "fork_path": "trunk",
+                "parent": None,
+                "slice_at": 6,
+                "replication": "",
+            },
+        ),
     )

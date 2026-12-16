@@ -6,8 +6,8 @@ supplementary-tables sprint): windowed delivery under `--next` and
 
 Uses tmp_path for all IO. Builds minimal emits inline (records__entity +
 history, `role: fact` over `history_point`, so a windowed export shows a
-genuine per-window delta: one row in windows 0-2, zero in window 3 — the
-"empty window" case).
+genuine per-window delta: one row in window 0, two in windows 1 and 2, zero in
+window 3 — the "empty window" case).
 """
 
 from __future__ import annotations
@@ -70,6 +70,9 @@ _ENTITY = TypeDecl(
         prop_column(
             "prop__name", "VARCHAR", history_tracked=False, temporal_class="constant"
         ),
+        prop_column(
+            "prop__state", "VARCHAR", history_tracked=True, temporal_class="tracked"
+        ),
     ),
 )
 
@@ -80,12 +83,14 @@ _REGION_CODE_CSV = "code,label\nUS,United States\nCA,\n"
 
 
 def _build_emit(tmp_path: Path) -> Path:
-    """Self-contained emit: three entities; history at sim_times 10/110/210.
+    """Self-contained emit: three entities created at 10/110/210, e001's
+    `state` changing at 110 and 210.
 
     A `role: fact` / `history_point` windowed export over this emit shows
-    a genuine per-window delta: window 0 sees the t=10 entry, window 1 the
-    t=110 entry, window 2 the t=210 entry, window 3 (still within
-    `slice_at`) sees none — the "empty window" case.
+    a genuine per-window delta: window 0 sees e001's creation entry, window 1
+    e001's change and e002's creation entry, window 2 e001's change and e003's
+    creation entry, window 3 (still within `slice_at`) sees none — the "empty
+    window" case.
 
     Args:
         tmp_path: The test's tmp_path.
@@ -104,24 +109,37 @@ def _build_emit(tmp_path: Path) -> Path:
                     **structural_row(
                         entity_id,
                         record_index,
-                        mutation_time,
-                        mutation_time,
+                        created,
+                        last_mutation,
                         "listed",
                         None,
                     ),
                     "prop__name": name,
+                    "prop__state": state,
                 }
-                for record_index, (entity_id, name, mutation_time) in enumerate(
+                for record_index, (
+                    entity_id,
+                    name,
+                    created,
+                    last_mutation,
+                    state,
+                ) in enumerate(
                     [
-                        ("e001", "Alice", 10),
-                        ("e002", "Bob", 110),
-                        ("e003", "Carol", 210),
+                        ("e001", "Alice", 10, 210, "gamma"),
+                        ("e002", "Bob", 110, 110, "alpha"),
+                        ("e003", "Carol", 210, 210, "alpha"),
                     ]
                 )
             ],
             "history": [
-                history_row("entity", "e001", "state", sim_time, value)
-                for sim_time, value in [(10, "alpha"), (110, "beta"), (210, "gamma")]
+                history_row("entity", entity_id, "state", sim_time, value)
+                for entity_id, sim_time, value in [
+                    ("e001", 10, "alpha"),
+                    ("e001", 110, "beta"),
+                    ("e001", 210, "gamma"),
+                    ("e002", 110, "alpha"),
+                    ("e003", 210, "alpha"),
+                ]
             ],
         },
         branches=(
@@ -318,7 +336,7 @@ def test_duckdb_next_supplement_replaced_no_duplication_empty_window_included(
             assert region_rows == [("CA", None), ("US", "United States")]
             assert window_count == len(fact_counts)
 
-    assert fact_counts == [1, 1, 1, 0]
+    assert fact_counts == [1, 2, 2, 0]
 
 
 # ---------------------------------------------------------------------------

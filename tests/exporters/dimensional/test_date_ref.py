@@ -90,6 +90,9 @@ _PATIENT = TypeDecl(
         prop_column(
             "prop__dob", "VARCHAR", history_tracked=False, temporal_class="constant"
         ),
+        prop_column(
+            "prop__status", "VARCHAR", history_tracked=True, temporal_class="tracked"
+        ),
     ),
 )
 
@@ -100,6 +103,7 @@ def _patient_row(
     created: int,
     last_mutation: int,
     dob: str | None,
+    status: str,
     deactivated_at: int | None = None,
 ) -> dict[str, object]:
     """One listed patient row; deactivated iff `deactivated_at` is given."""
@@ -110,27 +114,38 @@ def _patient_row(
         "active": deactivated_at is None,
         "deactivated_at": deactivated_at,
         "prop__dob": dob,
+        "prop__status": status,
     }
 
 
 def _build_date_ref_emit(tmp_path: Path) -> Path:
     """p001: created 2h into the anchor day (crosses local midnight under
-    America/New_York), active, dob 1990-05-14, three status rows (last
-    open). p002: created 4 days in, deactivated at 7 days, dob NULL, two
-    status rows (last open)."""
+    America/New_York), active, dob 1990-05-14, three status rows (the first
+    its creation seed, the last open). p002: created 4 days in, deactivated
+    at 7 days, dob NULL, two status rows (likewise)."""
     write_emit(
         tmp_path,
         types=[_PATIENT],
         rows={
             "records__patient": [
-                _patient_row("p001", 0, 2 * _HOUR_NS, 0, "1990-05-14"),
-                _patient_row("p002", 1, 4 * _DAY_NS, 7 * _DAY_NS, None, 7 * _DAY_NS),
+                _patient_row(
+                    "p001", 0, 2 * _HOUR_NS, 3 * _DAY_NS, "1990-05-14", "completed"
+                ),
+                _patient_row(
+                    "p002",
+                    1,
+                    4 * _DAY_NS,
+                    7 * _DAY_NS,
+                    None,
+                    "in_progress",
+                    7 * _DAY_NS,
+                ),
             ],
             "history": [
-                history_row("patient", "p001", "status", 1 * _DAY_NS, "waiting"),
+                history_row("patient", "p001", "status", 2 * _HOUR_NS, "waiting"),
                 history_row("patient", "p001", "status", 2 * _DAY_NS, "in_progress"),
                 history_row("patient", "p001", "status", 3 * _DAY_NS, "completed"),
-                history_row("patient", "p002", "status", 5 * _DAY_NS, "waiting"),
+                history_row("patient", "p002", "status", 4 * _DAY_NS, "waiting"),
                 history_row("patient", "p002", "status", 6 * _DAY_NS, "in_progress"),
             ],
         },
@@ -151,7 +166,12 @@ def _build_bad_dob_emit(tmp_path: Path) -> Path:
     write_emit(
         tmp_path,
         types=[_PATIENT],
-        rows={"records__patient": [_patient_row("p001", 0, 0, 0, "not-a-date")]},
+        rows={
+            "records__patient": [
+                _patient_row("p001", 0, 0, 0, "not-a-date", "waiting")
+            ],
+            "history": [history_row("patient", "p001", "status", 0, "waiting")],
+        },
         branches=[
             {"fork_path": "trunk", "parent": None, "slice_at": 1000, "replication": ""}
         ],
@@ -601,12 +621,11 @@ def test_ordinal_partition_and_order_by_date_ref_column_compiles() -> None:
 
 
 def _build_scd_window_emit(tmp_path: Path) -> Path:
-    """c001: three prop__status changes -- the first two 2h apart (the
-    first crosses local midnight relative to UTC under America/New_York,
-    and both land on the same New_York local date), the third stays open.
-    c002: one (open) version. Each `prop__status` cell is its series' latest
-    value, `active` (sprint decision 11: a records cell is its history's
-    as-of at `slice_at`)."""
+    """c001: three prop__status rows -- the first its creation seed, 2h in, the
+    second 2h later (the first crosses local midnight relative to UTC under
+    America/New_York, and both land on the same New_York local date), the
+    third stays open. c002: created 10h in, one (open) version. Each
+    `prop__status` cell is its series' latest value, `active`."""
     company = TypeDecl(
         name="company",
         role="dimension",
@@ -626,11 +645,15 @@ def _build_scd_window_emit(tmp_path: Path) -> Path:
         rows={
             "records__company": [
                 {
-                    **structural_row("c001", 0, 0, 0, "listed", None),
+                    **structural_row(
+                        "c001", 0, 2 * _HOUR_NS, 30 * _HOUR_NS, "listed", None
+                    ),
                     "prop__status": "active",
                 },
                 {
-                    **structural_row("c002", 1, 0, 0, "listed", None),
+                    **structural_row(
+                        "c002", 1, 10 * _HOUR_NS, 10 * _HOUR_NS, "listed", None
+                    ),
                     "prop__status": "active",
                 },
             ],

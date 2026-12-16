@@ -23,8 +23,6 @@ if TYPE_CHECKING:
 
     from fabulexa_forge.config.models import PredicateValue
 
-pytestmark = pytest.mark.conformant_emits
-
 
 @pytest.fixture
 def ward_emit(tmp_path: Path) -> Path:

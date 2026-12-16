@@ -1722,6 +1722,11 @@ class TestSameInstantTies:
     round-trip, which each tie test pins per write order.
     """
 
+    @pytest.mark.nonconformant_emit(
+        checks={"C6"},
+        reason="the write order is the subject: in one of the two the records cell, "
+        "the value written last, is not the one C6 reads as the latest of the tie",
+    )
     def test_tie_plays_in_tie_order_independent_of_write_order(
         self, tmp_path: Path
     ) -> None:
@@ -1738,6 +1743,11 @@ class TestSameInstantTies:
             )
             assert images == [(0, "seed"), (5, "b"), (5, "a"), (6, "a")], order
 
+    @pytest.mark.nonconformant_emit(
+        checks={"C6"},
+        reason="the write order is the subject: in one of the two the records cell, "
+        "the value written last, is not the one C6 reads as the latest of the tie",
+    )
     def test_null_plays_before_the_value(self, tmp_path: Path) -> None:
         """NULL and `x` at 5, written in both orders, read NULL then `x` at 5
         (§ Mechanism 2: NULLs first, the winner last), `x` at 6."""

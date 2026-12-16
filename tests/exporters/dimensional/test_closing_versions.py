@@ -49,8 +49,6 @@ if TYPE_CHECKING:
     from fabulexa_forge.incremental.windows import Window
     from fabulexa_forge.reader.emit import Emit
 
-pytestmark = pytest.mark.conformant_emits
-
 _PERIOD_NS = 20
 """The drip's sim-time period."""
 

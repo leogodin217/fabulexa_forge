@@ -18,7 +18,7 @@ from _support.sidecar_builder import (
     EngineKindDecl,
     OriginDecl,
     TypeDecl,
-    any_kind_reference_columns,
+    decision_columns,
     reference_columns,
     write_emit,
 )
@@ -317,12 +317,7 @@ def test_slice_only_hop_beyond_any_kind_hop_refused(tmp_path: Path) -> None:
                 name="engine__decision",
                 role="fact",
                 description="A decision about a customer or an order",
-                columns=any_kind_reference_columns(
-                    "subject",
-                    ("customer", "order"),
-                    history_tracked=False,
-                    temporal_class="constant",
-                ),
+                columns=decision_columns(("customer", "order")),
             ),
         ),
         rows={},

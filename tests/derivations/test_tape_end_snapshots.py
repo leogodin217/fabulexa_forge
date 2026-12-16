@@ -37,8 +37,6 @@ from ._tape_end_bundles import (
 if TYPE_CHECKING:
     from pathlib import Path
 
-pytestmark = pytest.mark.conformant_emits
-
 _CORRUPTED_CELLS: tuple[tuple[str, str | None], ...] = (
     ("null", None),
     ("mutated", MUTATED_CELL),

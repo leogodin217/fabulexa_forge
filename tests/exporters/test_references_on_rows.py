@@ -126,7 +126,7 @@ EMITS: dict[str, Callable[[Path], object]] = {
 """The conformant fixture emits: the shared worlds, the two recipe worlds and
 the per-mode emits that declare references."""
 
-_TAPE_ENDS = {"fanout": 5, "predicate": 1}
+_TAPE_ENDS = {"predicate": 1}
 """The emits written with `slice_at: 0`, sliced here at a position past their
 data: a drip ends at the slice."""
 

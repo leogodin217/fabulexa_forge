@@ -618,8 +618,12 @@ def _build_lookup_emit(tmp_path: Path) -> Path:
         {
             # customer rows: a001 and a002 exist; a003 intentionally absent
             "records__customer": [
-                _customer_row("a001", 0, 10, "Alice", None),
-                _customer_row("a002", 1, 20, "Bob", None),
+                {
+                    **_customer_row("a001", 0, 5, "Alice", None),
+                    "last_mutation_sim_time": 15,
+                    "prop__status": "inactive",
+                },
+                _customer_row("a002", 1, 10, "Bob", None),
             ],
             # history: customer.status — a001 has two state changes, a002 has
             # one, a003 unmatched
@@ -633,6 +637,11 @@ def _build_lookup_emit(tmp_path: Path) -> Path:
     )
 
 
+@pytest.mark.nonconformant_emit(
+    checks=frozenset({"C6"}),
+    reason="a003 has a status row and no records row: the lookup's unmatched "
+    "record is the subject",
+)
 def test_history_interval_zero_hop_lookup_execution(tmp_path: Path) -> None:
     """history_interval fact with zero-hop self lookup executes correctly.
 
@@ -698,6 +707,11 @@ def test_history_interval_zero_hop_lookup_execution(tmp_path: Path) -> None:
     assert a003_rows[0]["customer_name"] is None
 
 
+@pytest.mark.nonconformant_emit(
+    checks=frozenset({"C6"}),
+    reason="a003 has a status row and no records row: the lookup's unmatched "
+    "record is the subject",
+)
 def test_history_interval_zero_hop_lookup_row_count_matches_baseline(
     tmp_path: Path,
 ) -> None:
@@ -1017,18 +1031,21 @@ def _build_temporal_emit(tmp_path: Path, name_class: TemporalClass) -> Path:
 
     Produces:
       - records__customer a001 with prop__name (temporal_class as given)
-      - history: one customer.status row
+      - history: a001's customer.status row, and its name's when tracked
 
     Args:
         tmp_path: Directory to write emit artifacts into.
         name_class: temporal_class for prop__name ("constant" or "tracked").
     """
+    history = [history_row("customer", "a001", "status", 5, "active")]
+    if name_class == "tracked":
+        history.append(history_row("customer", "a001", "name", 5, "Alice"))
     return _write(
         tmp_path,
         [_customer(name_class=name_class)],
         {
-            "records__customer": [_customer_row("a001", 0, 10, "Alice", None)],
-            "history": [history_row("customer", "a001", "status", 5, "active")],
+            "records__customer": [_customer_row("a001", 0, 5, "Alice", None)],
+            "history": history,
         },
     )
 
@@ -1131,6 +1148,7 @@ def _build_mixed_fk_lookup_emit(tmp_path: Path) -> Path:
     Contains:
       - records__customer: a001 (Alice, gold), a002 (Bob, silver)
       - records__order: j001 → a001, j002 → a002 via prop__customer_id
+      - history: each customer's status row at its creation
 
     All consulted prop__ columns carry temporal_class: constant so lookup
     temporal safety and fk slice-only checks both pass. prop__customer_id's
@@ -1164,6 +1182,10 @@ def _build_mixed_fk_lookup_emit(tmp_path: Path) -> Path:
                     "prop__customer_id": "a002",
                     "ref_index__customer_id": 1,
                 },
+            ],
+            "history": [
+                history_row("customer", "a001", "status", 10, "active"),
+                history_row("customer", "a002", "status", 20, "active"),
             ],
         },
     )
