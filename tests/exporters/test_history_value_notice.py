@@ -28,6 +28,7 @@ from typing import TYPE_CHECKING
 
 import duckdb
 import pytest
+from _support.edited_emit import execute_recounted
 from _support.notices import RecordingNoticeSink
 from _support.typed_places import (
     HORIZON,
@@ -107,7 +108,7 @@ def write_world(bundle: Path, texts: Texts) -> Path:
 
 def duplicate_g0(bundle: Path) -> Path:
     """`bundle` with a second, equal records row of g0."""
-    execute(
+    execute_recounted(
         bundle,
         "INSERT INTO records__gadget"
         " SELECT * FROM records__gadget WHERE record_id = 'g0'",
@@ -115,25 +116,42 @@ def duplicate_g0(bundle: Path) -> Path:
     return bundle
 
 
-@pytest.fixture(scope="module")
-def damaged(tmp_path_factory: pytest.TempPathFactory) -> Path:
+_DAMAGED = pytest.mark.nonconformant_emit(
+    checks={"C6", "C13"},
+    reason="DAMAGE: history texts their types cannot hold are counted, and the NULL "
+    "and absent values beside them are not",
+)
+"""The marker of a test over `damaged`."""
+
+_UNREADABLE = pytest.mark.nonconformant_emit(
+    checks={"C6"},
+    reason="history texts their property's type cannot hold are what the notice counts",
+)
+"""The marker of a test whose emit breaks nothing but by unreadable texts."""
+
+
+@pytest.fixture
+def damaged(tmp_path: Path) -> Path:
     """The typed world under `DAMAGE`."""
     bundle = write_world(
-        tmp_path_factory.mktemp("damaged") / "bundle",
+        tmp_path / "bundle",
         {
             (gadget, prop, CHANGED_AT): "no such value"
             for prop, damage in DAMAGE.items()
             for gadget in damage.unreadable
         },
     )
-    for prop, damage in DAMAGE.items():
-        execute(
-            bundle,
+    edits = [
+        statement
+        for prop, damage in DAMAGE.items()
+        for statement in (
             f"UPDATE history SET value = NULL WHERE property = '{prop}'"
             f" AND record_id = '{damage.null}' AND sim_time = {CHANGED_AT}",
             f"DELETE FROM history WHERE property = '{prop}'"
             f" AND record_id = '{damage.absent}'",
         )
+    ]
+    execute_recounted(bundle, *edits)
     return bundle
 
 
@@ -150,10 +168,10 @@ TWO_QTY: Texts = {
 """`qty` unreadable on the two sold gadgets."""
 
 
-@pytest.fixture(scope="module")
-def two_qty(tmp_path_factory: pytest.TempPathFactory) -> Path:
+@pytest.fixture
+def two_qty(tmp_path: Path) -> Path:
     """The typed world under `TWO_QTY`."""
-    return write_world(tmp_path_factory.mktemp("two_qty") / "bundle", TWO_QTY)
+    return write_world(tmp_path / "bundle", TWO_QTY)
 
 
 # ---------------------------------------------------------------------------
@@ -464,6 +482,7 @@ _RECORDS_CASES = [
 """(config, runs, table, its columns in output order -> their property)."""
 
 
+@_DAMAGED
 @pytest.mark.parametrize(("config", "runs", "table", "columns"), _RECORDS_CASES)
 def test_count_is_the_nulls_of_the_delivered_column(
     damaged: Path,
@@ -489,6 +508,7 @@ def test_count_is_the_nulls_of_the_delivered_column(
     assert notices == expected_notices(table, columns)
 
 
+@_DAMAGED
 @pytest.mark.parametrize(
     ("config", "table", "columns"),
     [
@@ -523,6 +543,7 @@ def test_tier2_state_counts_the_nulls_of_its_answer(
     assert delivered == expected_notices(table, columns)
 
 
+@_DAMAGED
 @pytest.mark.parametrize("grain", ["history_point", "history_interval"])
 def test_elapsed_to_a_history_value_counts_its_unreadable_ends(
     damaged: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str], grain: str
@@ -541,6 +562,7 @@ def test_elapsed_to_a_history_value_counts_its_unreadable_ends(
     assert notices == [("fact", "took", len(nulls))] == [("fact", "took", 2)]
 
 
+@_DAMAGED
 def test_elapsed_from_a_history_value_draws_none(
     damaged: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -583,6 +605,7 @@ _MADE_G2_G3 = {"prop__made": ["2024-03-01", None]}
 _BATCH_G0_G2 = {"prop__batch": "abcdef00-0000-4000-8000-000000000001"}
 
 
+@_UNREADABLE
 @pytest.mark.parametrize(
     "selected",
     [
@@ -622,6 +645,7 @@ def test_count_is_of_the_rows_the_selection_keeps(
     assert notices == ([("t", "qty", count)] if count else [])
 
 
+@_UNREADABLE
 def test_history_fact_whose_selection_leaves_the_rows_out_draws_none(
     two_qty: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -639,6 +663,7 @@ def test_history_fact_whose_selection_leaves_the_rows_out_draws_none(
     assert delivered_notices(lines) == []
 
 
+@_UNREADABLE
 @pytest.mark.parametrize(
     ("config", "runs", "table", "column"),
     [
@@ -675,6 +700,7 @@ def test_duplicated_record_counts_both_rows(
     assert (table, column, len(nulls)) in notices
 
 
+@_UNREADABLE
 def test_duplicated_record_counts_both_rows_of_a_type1_answer(tmp_path: Path) -> None:
     """The same in a `state(T)` ask's type-1 table."""
     bundle = duplicate_g0(write_world(tmp_path / "bundle", TWO_QTY))
@@ -722,6 +748,7 @@ def unreadable_headcounts(bundle: Path) -> None:
     )
 
 
+@_UNREADABLE
 def test_join_fan_out_counts_every_row(tmp_path: Path) -> None:
     """t002 held two staff, so its row is delivered twice: with t001's, three
     rows render the NULL and the notice counts three."""
@@ -801,6 +828,7 @@ def test_selection_over_an_absent_column_draws_none(tmp_path: Path, mode: str) -
     assert delivered_notices([n.message for n in notices]) == []
 
 
+@_UNREADABLE
 def test_text_reaches_stderr(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -829,6 +857,7 @@ def test_text_reaches_stderr(
 # ---------------------------------------------------------------------------
 
 
+@_DAMAGED
 @pytest.mark.parametrize(
     ("config", "runs"),
     [
@@ -880,6 +909,7 @@ def test_clean_world_draws_none(
 # ---------------------------------------------------------------------------
 
 
+@_UNREADABLE
 @pytest.mark.parametrize(
     ("config", "table", "column"),
     [
@@ -939,6 +969,7 @@ _DIM_OWNER: Config = {
 }
 
 
+@_UNREADABLE
 @pytest.mark.parametrize(
     ("config", "runs", "references", "values"),
     [
@@ -1042,6 +1073,7 @@ def statements(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     return recorded
 
 
+@_DAMAGED
 @pytest.mark.parametrize(
     ("config", "flags", "scans"),
     [
@@ -1093,6 +1125,7 @@ def qty_site(column: str, prop: str, count_parts: tuple[str, ...]) -> Uncastable
     )
 
 
+@_UNREADABLE
 def test_report_counts_only_the_unreadable_properties(
     two_qty: Path, statements: list[str]
 ) -> None:

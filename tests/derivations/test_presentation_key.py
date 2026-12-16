@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from _support.sidecar_builder import identity_column, prop_column
 
 from fabulexa_forge.derivations.presentation_key import (
     PRESENTATION_KEY_COLUMNS,
@@ -37,8 +38,10 @@ _PID_RECORD_COLS: list[dict[str, object]] = [
     {"name": "active", "type": "BOOLEAN"},
     {"name": "deactivated_at", "type": "BIGINT"},
     {"name": "last_mutation_sim_time", "type": "BIGINT"},
-    {"name": "record_index", "type": "BIGINT"},
-    {"name": "prop__status", "type": "VARCHAR"},
+    identity_column("record_index", "BIGINT"),
+    prop_column(
+        "prop__status", "VARCHAR", history_tracked=False, temporal_class="slice_only"
+    ),
 ]
 
 
@@ -195,6 +198,11 @@ class TestDistinctCollapse:
 class TestForkPathFilter:
     """The relation filters to fork_path."""
 
+    @pytest.mark.nonconformant_emit(
+        checks={"C8"},
+        reason="a row on a fork_path the sidecar does not declare is the row the "
+        "fork_path filter must exclude",
+    )
     def test_other_fork_path_excluded(self, tmp_path: Path) -> None:
         emit_dir = _build_pid_emit(
             tmp_path,
@@ -297,7 +305,7 @@ class TestMissingPresentationIdColumn:
         emit_dir = _build_emit(
             tmp_path,
             record_rows=[("trunk", "r1", 10, True, None, 10, 0, "a", "5")],
-            history_rows=[],
+            history_rows=[("trunk", "item", "r1", "status", 10, "a")],
         )
         with open_emit(emit_dir) as emit:
             with pytest.raises(ExportError):
@@ -307,7 +315,7 @@ class TestMissingPresentationIdColumn:
         emit_dir = _build_emit(
             tmp_path,
             record_rows=[("trunk", "r1", 10, True, None, 10, 0, "a", "5")],
-            history_rows=[],
+            history_rows=[("trunk", "item", "r1", "status", 10, "a")],
         )
         with open_emit(emit_dir) as emit:
             with pytest.raises(ExportError):

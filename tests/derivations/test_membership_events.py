@@ -257,6 +257,11 @@ class TestBuildMembershipEventsSql:
         assert holders == _HOLDER_EVENTS
         assert {row[0] for row in _waiter_events(emit_dir)} == {"q1", "q2"}
 
+    @pytest.mark.nonconformant_emit(
+        checks={"C8"},
+        reason="a row on a fork_path the sidecar does not declare is the row the "
+        "fork_path filter must exclude",
+    )
     def test_other_fork_path_excluded(self, tmp_path: Path) -> None:
         """Only the requested fork_path's intervals appear.
 
@@ -305,6 +310,11 @@ _P2_LATE_JOIN = (
 class TestDistortionVariants:
     """build_membership_events_sql on the scaffold's named distortion variants."""
 
+    @pytest.mark.nonconformant_emit(
+        checks={"C10"},
+        reason="an interval that leaves before it joins: the relation must be total "
+        "on it",
+    )
     def test_inverted_interval(self, tmp_path: Path) -> None:
         """Deliberately non-conformant: q1 gains p2 joined at 500, left at
         450, which breaks C10 (left_sim_time < joined_sim_time). The events
@@ -348,6 +358,11 @@ class TestDistortionVariants:
             [*_WAITER_EVENTS, _P2_LATE_JOIN, leave],
         )
 
+    @pytest.mark.nonconformant_emit(
+        checks={"C20"},
+        reason="an interval written twice, under one join_index: the relation must "
+        "be total on it",
+    )
     def test_overlapping_duplicate_interval(self, tmp_path: Path) -> None:
         """Deliberately non-conformant: q1's p1 interval (100-200, join_index
         0) appears twice, which breaks C20 (a repeated join_index). The events

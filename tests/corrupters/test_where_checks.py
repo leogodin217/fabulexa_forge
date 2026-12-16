@@ -20,7 +20,7 @@ from _support.sidecar_builder import (
     OriginDecl,
     StateDecl,
     TypeDecl,
-    any_kind_reference_columns,
+    decision_columns,
     enum_options,
     prop_column,
     reference_columns,
@@ -1367,7 +1367,8 @@ def _retail(dest: Path) -> Sidecar:
     """Customers, the infrastructure, and the decisions."""
     customer = _subject("customer", _texts("phone", "segment", "street_address"), ())
     infrastructure = _subject("infrastructure", (), ("storefront",))
-    return _world(dest, (customer, infrastructure), "engine__decision", ())
+    decision = decision_columns(("customer", "infrastructure"))
+    return _world(dest, (customer, infrastructure), "engine__decision", decision)
 
 
 def _ride_sharing(dest: Path) -> Sidecar:
@@ -1382,15 +1383,10 @@ def _security_logs(dest: Path) -> Sidecar:
     owner = reference_columns(
         "owner", "host", history_tracked=False, temporal_class="constant"
     )
-    subject = any_kind_reference_columns(
-        "subject",
-        ("account", "host"),
-        history_tracked=False,
-        temporal_class="constant",
-    )
+    decision = decision_columns(("account", "host"))
     host = _subject("host", (), ("dispatch", "session_developer"))
     account = _subject("account", (*_texts("account_name"), *owner), ())
-    return _world(dest, (host, account), "engine__decision", subject)
+    return _world(dest, (host, account), "engine__decision", decision)
 
 
 _WORLDS: dict[str, Callable[[Path], Sidecar]] = {

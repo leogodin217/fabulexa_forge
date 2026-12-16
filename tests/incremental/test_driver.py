@@ -10,7 +10,7 @@ from typing import Literal
 
 import duckdb
 import pytest
-from _support.emit_rows import history_row, structural_row
+from _support.emit_rows import structural_row
 from _support.notices import RecordingNoticeSink, discard_notice_sink
 from _support.sidecar_builder import (
     OriginDecl,
@@ -99,10 +99,11 @@ _PERIOD_NS = 100  # small period for sim-time regime tests
 
 
 def _build_emit(tmp_path: Path, slice_at: int = 300) -> Path:
-    """Build a minimal test emit with entities at sim_times 10, 110, 210.
+    """Build a minimal test emit with entities at sim_times 10, 110, 210, those
+    after `slice_at` left out.
 
-    `entity` is a listed-origin dimension type. e001's `state` history rows
-    stay as before: they name no records column (the builder accepts them).
+    `entity` is a listed-origin dimension type with no tracked property, so
+    the emit has no history rows.
 
     Args:
         tmp_path: Directory for the emit artifacts.
@@ -126,10 +127,7 @@ def _build_emit(tmp_path: Path, slice_at: int = 300) -> Path:
                         ("e003", "Carol", 210),
                     ]
                 )
-            ],
-            "history": [
-                history_row("entity", "e001", "state", sim_time, value)
-                for sim_time, value in [(10, "alpha"), (110, "beta"), (210, "gamma")]
+                if mutation_time <= slice_at
             ],
         },
         branches=_trunk(slice_at),
@@ -221,36 +219,6 @@ def _simple_config_with_table_description(
                     "columns": [
                         {"name": "id", "from": "record_id"},
                         {"name": "name", "from": "prop__name"},
-                    ],
-                }
-            ]
-        },
-    }
-    if with_incremental:
-        data["incremental"] = {"sim_period_ns": _PERIOD_NS}
-    return ExportConfig.model_validate(data)
-
-
-def _fact_config(with_incremental: bool = True) -> ExportConfig:
-    """Build a config with a facts table (records grain, role=fact)."""
-    data: dict[str, object] = {
-        "title": "Test export",
-        "mode": "dimensional",
-        "dimensional": {
-            "tables": [
-                {
-                    "name": "fact_history",
-                    "role": "fact",
-                    "source": {
-                        "grain": "history_point",
-                        "kind": "entity",
-                        "property": "state",
-                    },
-                    "key": ["id"],
-                    "columns": [
-                        {"name": "id", "from": "record_id"},
-                        {"name": "sim_time", "from": "sim_time"},
-                        {"name": "value", "from": "value"},
                     ],
                 }
             ]
@@ -1473,7 +1441,7 @@ def test_csv_determinism_byte_identical_drops(tmp_path: Path) -> None:
 # the sim-time-regime cadence (`sim_period_ns`) forbids one resolving
 # (IncrementalPeriodRegimeMismatch) — so a source-mode drip's `incremental`
 # block always uses the calendar regime (`period`). `build_day_scale_source_
-# emit` (shared from `exporters.source._source_fixtures`) anchors at an exact
+# emit` (shared from `exporters.source._source_emits`) anchors at an exact
 # UTC midnight so calendar-day windows land at clean day-multiple sim-time
 # offsets, matching the fixture's activity.
 # ---------------------------------------------------------------------------

@@ -316,6 +316,11 @@ _READING = TypeDecl(
 )
 
 
+@pytest.mark.nonconformant_emit(
+    checks=frozenset({"C13"}),
+    reason="g2 has no history row: a target outside the history_interval "
+    "destination's population is the subject",
+)
 def test_history_interval_destination_nulls_a_target_outside_it(
     tmp_path: Path,
 ) -> None:

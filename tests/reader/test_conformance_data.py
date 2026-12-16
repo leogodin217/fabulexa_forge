@@ -973,11 +973,19 @@ class TestC19RatePer:
                     "'origin_number': 1, 'prop__rider': 'ra'",
                 ),
                 id="number_repeated",
+                marks=pytest.mark.nonconformant_emit(
+                    checks={"C19"},
+                    reason="two trips of one rider share an origin_number",
+                ),
             ),
             pytest.param(
                 _RATE_PER_LINK_NULL,
                 ("table 'records__trip' record_id 't05'", "prop__rider None"),
                 id="link_null",
+                marks=pytest.mark.nonconformant_emit(
+                    checks={"C19"},
+                    reason="a rate_per trip has a NULL parent link",
+                ),
             ),
         ],
     )

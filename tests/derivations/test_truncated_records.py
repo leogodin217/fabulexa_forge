@@ -59,8 +59,6 @@ from fabulexa_forge.reader.emit import open_emit
 if TYPE_CHECKING:
     from pathlib import Path
 
-pytestmark = pytest.mark.conformant_emits
-
 FORK_PATH = "trunk"
 AT_SIM_TIME = 100
 

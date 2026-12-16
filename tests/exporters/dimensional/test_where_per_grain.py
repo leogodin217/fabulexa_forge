@@ -97,7 +97,7 @@ def write_status_emit(emit_dir: Path) -> None:
         rows={
             "records__widget": [
                 {**structural_row("w1", 0, 0, 30, "listed", None), "prop__status": "v"},
-                {**structural_row("w2", 1, 0, 15, "listed", None), "prop__status": "a"},
+                {**structural_row("w2", 1, 5, 15, "listed", None), "prop__status": "a"},
             ],
             "history": [
                 history_row("widget", "w1", "status", 0, "a"),
@@ -108,6 +108,9 @@ def write_status_emit(emit_dir: Path) -> None:
                 history_row("widget", "w2", "status", 15, "a"),
             ],
         },
+        branches=(
+            {"fork_path": "trunk", "parent": None, "slice_at": 30, "replication": ""},
+        ),
     )
 
 

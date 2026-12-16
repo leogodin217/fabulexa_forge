@@ -101,6 +101,7 @@ def _build_minimal_emit(tmp_path: Path) -> Path:
                 "timezone": "UTC",
             },
         },
+        slice_at=10 * _DAY,
     )
 
 
@@ -143,6 +144,7 @@ def _build_marked_constant_emit(tmp_path: Path) -> Path:
                 "timezone": "UTC",
             },
         },
+        slice_at=10 * _DAY,
     )
     return mark_bundle(emit)
 

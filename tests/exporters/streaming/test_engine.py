@@ -136,11 +136,10 @@ def _honest_rows(
     """Return ``record_rows`` with every history-tracked cell set to the latest
     ``history`` value at or before its branch's ``slice_at`` (NULL with no row).
 
-    Sprint decision 11: the call sites hand-write tracked cells that disagree
-    with their own ``history`` (r1 ``status`` 'a' against 'c'@30 or 'b'@20)
-    or carry a ``status`` cell with no ``history`` row at all — a
-    contract-dishonest emit that now streams a closing ``r``. Deriving the
-    cells keeps every test's intent on a contract-honest emit.
+    The call sites hand-write a tracked cell as the record's first value, which
+    disagrees with a later ``history`` row (r1 ``status`` 'a' against 'c'@30 or
+    'b'@20) — a contract-dishonest emit that streams a closing ``r``. Deriving
+    the cells keeps every test's intent on a contract-honest emit.
     """
     tracked = {
         index: str(col["name"]).removeprefix("prop__")
@@ -171,14 +170,14 @@ def _build_single_kind_emit(
     record_cols: list[dict[str, object]] | None = None,
     n_branches: int = 1,
     extra: dict[str, object] | None = None,
+    slice_at: int = 9999,
 ) -> Path:
     """Build a minimal emit with one kind and optional multi-branch support.
 
-    Tracked cells are re-based onto ``history`` (sprint decision 11; see
-    ``_honest_rows``).
+    Tracked cells are re-based onto ``history`` (see ``_honest_rows``).
     """
     branches: list[dict[str, object]] = [
-        {"fork_path": "trunk", "parent": None, "forked_at": None, "slice_at": 9999}
+        {"fork_path": "trunk", "parent": None, "forked_at": None, "slice_at": slice_at}
     ]
     if n_branches != 1:
         branches.append(
@@ -190,11 +189,11 @@ def _build_single_kind_emit(
             }
         )
     cols = record_cols or _RECORD_COLS
-    slice_at = {str(b["fork_path"]): int(str(b["slice_at"])) for b in branches}
+    slices = {str(b["fork_path"]): int(str(b["slice_at"])) for b in branches}
     return write_positional_emit(
         tmp_path,
         records={
-            kind: (cols, _honest_rows(kind, cols, record_rows, history_rows, slice_at))
+            kind: (cols, _honest_rows(kind, cols, record_rows, history_rows, slices))
         },
         history=history_rows,
         branches=branches,
@@ -219,10 +218,8 @@ def _build_two_kind_emit(
 ) -> Path:
     """Build a minimal emit with two kinds.
 
-    Tracked cells are re-based onto ``history`` (sprint decision 11: the call
-    sites write ``status`` cells 'x'/'y' with no ``history`` row; see
-    ``_honest_rows``). The emit is single-branch: trunk at the helper's
-    ``slice_at`` 9999.
+    Tracked cells are re-based onto ``history`` (see ``_honest_rows``). The
+    emit is single-branch: trunk at the helper's ``slice_at`` 9999.
     """
     a_cols = cols_a or _RECORD_COLS
     b_cols = cols_b or _RECORD_COLS
@@ -299,7 +296,11 @@ class TestSeq:
                 ("trunk", "r1", 10, True, None, 10, 0, "a", "x"),
                 ("trunk", "r2", 20, True, None, 20, 1, "b", "y"),
             ],
-            history_rows=[("trunk", "item", "r1", "status", 30, "c")],
+            history_rows=[
+                ("trunk", "item", "r1", "status", 10, "a"),
+                ("trunk", "item", "r2", "status", 20, "b"),
+                ("trunk", "item", "r1", "status", 30, "c"),
+            ],
         )
         config = _single_kind_config("item", ["status"])
         with open_emit(emit_dir) as emit:
@@ -319,7 +320,10 @@ class TestSeq:
             [("trunk", "a1", 10, True, None, 10, 0, "x", "p")],
             "beta",
             [("trunk", "b1", 20, True, None, 20, 0, "y", "q")],
-            history_rows=[],
+            history_rows=[
+                ("trunk", "alpha", "a1", "status", 10, "x"),
+                ("trunk", "beta", "b1", "status", 20, "y"),
+            ],
         )
         config = _state_changes_config(
             [_kind_stream("alpha", "alpha", []), _kind_stream("beta", "beta", [])]
@@ -351,7 +355,10 @@ class TestStreamNameInterleave:
             [("trunk", "a1", 5, True, None, 5, 0, "x", "p")],
             "beta",
             [("trunk", "b1", 3, True, None, 3, 0, "y", "q")],
-            history_rows=[],
+            history_rows=[
+                ("trunk", "alpha", "a1", "status", 5, "x"),
+                ("trunk", "beta", "b1", "status", 3, "y"),
+            ],
         )
         config = _state_changes_config(
             [_kind_stream("alpha", "alpha", []), _kind_stream("beta", "beta", [])]
@@ -375,7 +382,10 @@ class TestStreamNameInterleave:
             [("trunk", "z1", 10, True, None, 10, 0, "x", "p")],
             "alpha",
             [("trunk", "a1", 10, True, None, 10, 0, "y", "q")],
-            history_rows=[],
+            history_rows=[
+                ("trunk", "zeta", "z1", "status", 10, "x"),
+                ("trunk", "alpha", "a1", "status", 10, "y"),
+            ],
         )
         config = _state_changes_config(
             [
@@ -401,7 +411,10 @@ class TestStreamNameInterleave:
             [("trunk", "a1", 10, True, None, 10, 0, "x", "p")],
             "beta",
             [("trunk", "b1", 30, True, None, 30, 0, "y", "q")],
-            history_rows=[],
+            history_rows=[
+                ("trunk", "alpha", "a1", "status", 10, "x"),
+                ("trunk", "beta", "b1", "status", 30, "y"),
+            ],
         )
         config = _state_changes_config(
             [_kind_stream("alpha", "alpha", []), _kind_stream("beta", "beta", [])]
@@ -427,7 +440,7 @@ class TestOverlappingStreamMultiplicity:
             tmp_path,
             "item",
             record_rows=[("trunk", "r1", 10, True, None, 10, 0, "a", "x")],
-            history_rows=[],
+            history_rows=[("trunk", "item", "r1", "status", 10, "a")],
         )
         config = _state_changes_config(
             [
@@ -499,7 +512,10 @@ class TestPayloadIndependentEventSet:
             tmp_path,
             "item",
             record_rows=[("trunk", "r1", 10, False, 50, 50, 0, "a", "x")],
-            history_rows=[("trunk", "item", "r1", "status", 30, "b")],
+            history_rows=[
+                ("trunk", "item", "r1", "status", 10, "a"),
+                ("trunk", "item", "r1", "status", 30, "b"),
+            ],
         )
         config = _single_kind_config("item", [])
         with open_emit(emit_dir) as emit:
@@ -527,7 +543,10 @@ class TestRecordIdentity:
             tmp_path,
             "item",
             record_rows=[("trunk", "r1", 10, False, 50, 50, 0, "a", "x")],
-            history_rows=[("trunk", "item", "r1", "status", 30, "b")],
+            history_rows=[
+                ("trunk", "item", "r1", "status", 10, "a"),
+                ("trunk", "item", "r1", "status", 30, "b"),
+            ],
         )
         config = _single_kind_config("item", ["status"])
         with open_emit(emit_dir) as emit:
@@ -550,7 +569,7 @@ class TestRecordIdentity:
             tmp_path,
             "item",
             record_rows=[("trunk", "r1", 1001, 10, True, None, 10, 0, "Alice")],
-            history_rows=[],
+            history_rows=[("trunk", "item", "r1", "name", 10, "Alice")],
             record_cols=_RECORD_COLS_WITH_PID,
         )
         config = _single_kind_config("item", [])
@@ -580,7 +599,7 @@ class TestAfterImage:
             tmp_path,
             "item",
             record_rows=[("trunk", "r1", 10, False, 50, 50, 0, "a", "x")],
-            history_rows=[],
+            history_rows=[("trunk", "item", "r1", "status", 10, "a")],
         )
         config = _single_kind_config("item", [])
         with open_emit(emit_dir) as emit:
@@ -599,7 +618,7 @@ class TestAfterImage:
             tmp_path,
             "item",
             record_rows=[("trunk", "r1", 10, True, None, 10, 0, "a", "x")],
-            history_rows=[],
+            history_rows=[("trunk", "item", "r1", "status", 10, "a")],
         )
         config = _single_kind_config("item", ["label"])
         with open_emit(emit_dir) as emit:
@@ -630,7 +649,8 @@ class TestTimestampRendering:
             record_rows=[
                 ("trunk", "r1", 42_000_000_000, True, None, 42_000_000_000, 0, "a", "x")
             ],
-            history_rows=[],
+            history_rows=[("trunk", "item", "r1", "status", 42_000_000_000, "a")],
+            slice_at=42_000_000_000,
         )
         config = _single_kind_config("item", [])
         with open_emit(emit_dir) as emit:
@@ -662,7 +682,8 @@ class TestTimestampRendering:
                     "x",
                 )
             ],
-            history_rows=[],
+            history_rows=[("trunk", "item", "r1", "status", 3_600_000_000_000, "a")],
+            slice_at=3_600_000_000_000,
         )
         config = _single_kind_config("item", [])
         with open_emit(emit_dir) as emit:
@@ -702,7 +723,8 @@ class TestTimestampRendering:
                     "x",
                 )
             ],
-            history_rows=[],
+            history_rows=[("trunk", "item", "r1", "status", 7_200_000_000_000, "a")],
+            slice_at=7_200_000_000_000,
         )
         config = _single_kind_config("item", [])
         with open_emit(emit_dir) as emit:
@@ -738,7 +760,7 @@ class TestLayerAOnlyRouting:
             tmp_path,
             "item",
             record_rows=[("trunk", "r1", 10, True, None, 10, 0, "a", "x")],
-            history_rows=[],
+            history_rows=[("trunk", "item", "r1", "status", 10, "a")],
         )
         config = _state_changes_config([_kind_stream("items_feed", "item", [])])
         with open_emit(emit_dir) as emit:
@@ -789,7 +811,7 @@ class TestStreamKindResolvable:
             tmp_path,
             "item",
             record_rows=[("trunk", "r1", 10, True, None, 10, 0, "a", "x")],
-            history_rows=[],
+            history_rows=[("trunk", "item", "r1", "status", 10, "a")],
         )
         config = _state_changes_config([_kind_stream("ghosts", "ghost", [])])
         with open_emit(emit_dir) as emit:
@@ -809,7 +831,7 @@ class TestStreamKindResolvable:
             tmp_path,
             "item",
             record_rows=[("trunk", "r1", 10, True, None, 10, 0, "a", "x")],
-            history_rows=[],
+            history_rows=[("trunk", "item", "r1", "status", 10, "a")],
         )
         config = _state_changes_config(
             [_kind_stream("items", "item", []), _kind_stream("ghosts", "ghost", [])]
@@ -832,7 +854,7 @@ class TestStreamPropertyResolvable:
             tmp_path,
             "item",
             record_rows=[("trunk", "r1", 10, True, None, 10, 0, "a", "x")],
-            history_rows=[],
+            history_rows=[("trunk", "item", "r1", "status", 10, "a")],
         )
         config = _state_changes_config([_kind_stream("items", "item", ["nonexistent"])])
         with open_emit(emit_dir) as emit:
@@ -862,7 +884,7 @@ class TestStreamNamingWrapEndToEnd:
             tmp_path,
             "item",
             record_rows=[("trunk", "r1", 10, True, None, 10, 0, "a", "x")],
-            history_rows=[],
+            history_rows=[("trunk", "item", "r1", "status", 10, "a")],
         )
         config = _state_changes_config(
             [
@@ -895,7 +917,7 @@ class TestSingleBranch:
             tmp_path,
             "item",
             record_rows=[("trunk", "r1", 10, True, None, 10, 0, "a", "x")],
-            history_rows=[],
+            history_rows=[("trunk", "item", "r1", "status", 10, "a")],
             n_branches=2,
         )
         config = _single_kind_config("item", [])
@@ -917,7 +939,7 @@ class TestEagerValidation:
             tmp_path,
             "item",
             record_rows=[("trunk", "r1", 10, True, None, 10, 0, "a", "x")],
-            history_rows=[],
+            history_rows=[("trunk", "item", "r1", "status", 10, "a")],
         )
         config = _state_changes_config([_kind_stream("ghosts", "ghost", [])])
         with open_emit(emit_dir) as emit:
@@ -931,7 +953,7 @@ class TestEagerValidation:
             tmp_path,
             "item",
             record_rows=[("trunk", "r1", 10, True, None, 10, 0, "a", "x")],
-            history_rows=[],
+            history_rows=[("trunk", "item", "r1", "status", 10, "a")],
         )
         config = _state_changes_config([_kind_stream("items", "item", ["nonexistent"])])
         with open_emit(emit_dir) as emit:
@@ -944,7 +966,7 @@ class TestEagerValidation:
             tmp_path,
             "item",
             record_rows=[("trunk", "r1", 10, True, None, 10, 0, "a", "x")],
-            history_rows=[],
+            history_rows=[("trunk", "item", "r1", "status", 10, "a")],
             n_branches=2,
         )
         config = _single_kind_config("item", [])
@@ -1003,7 +1025,7 @@ class TestStreamPropertySliceOnly:
             tmp_path,
             "item",
             record_rows=[("trunk", "r1", 10, True, None, 10, 0, "a", "s1")],
-            history_rows=[],
+            history_rows=[("trunk", "item", "r1", "status", 10, "a")],
             record_cols=_RECORD_COLS_SLICE_ONLY,
         )
         config = _state_changes_config([_kind_stream("items", "item", ["secret"])])
@@ -1026,7 +1048,7 @@ class TestStreamPropertySliceOnly:
             tmp_path,
             "item",
             record_rows=[("trunk", "r1", 10, True, None, 10, 0, "a", "s1")],
-            history_rows=[],
+            history_rows=[("trunk", "item", "r1", "status", 10, "a")],
             record_cols=_RECORD_COLS_SLICE_ONLY,
         )
         config = _state_changes_config([_kind_stream("items", "item", ["status"])])
@@ -1036,6 +1058,10 @@ class TestStreamPropertySliceOnly:
             )
         assert len(events) == 1
 
+    @pytest.mark.nonconformant_emit(
+        checks={"C13"},
+        reason="a tracked column declares no temporal_class, the refusal under test",
+    )
     def test_missing_temporal_pair_raises_unavailable(self, tmp_path: Path) -> None:
         """A selected property with history_tracked declared but no paired
         temporal_class raises TemporalClassUnavailableError, not ExportError."""
@@ -1043,7 +1069,7 @@ class TestStreamPropertySliceOnly:
             tmp_path,
             "item",
             record_rows=[("trunk", "r1", 10, True, None, 10, 0, "g1")],
-            history_rows=[],
+            history_rows=[("trunk", "item", "r1", "ghost", 10, "g1")],
             record_cols=_RECORD_COLS_UNAVAILABLE_CLASS,
         )
         config = _state_changes_config([_kind_stream("items", "item", ["ghost"])])
@@ -1118,7 +1144,10 @@ class TestFoldColOrder:
             tmp_path,
             "item",
             record_rows=[("trunk", "r1", 10, True, None, 10, 0, "a", "lbl", "1")],
-            history_rows=[],
+            history_rows=[
+                ("trunk", "item", "r1", "status", 10, "a"),
+                ("trunk", "item", "r1", "rank", 10, "1"),
+            ],
             record_cols=_RECORD_COLS_INTERLEAVED,
         )
         config = _state_changes_config(
@@ -1208,23 +1237,28 @@ def _build_single_membership_emit(
     property_name: str,
     mem_cols: list[dict[str, object]],
     mem_rows: list[tuple[Any, ...]],
-    extra_kinds: tuple[str, ...] = (),
+    member_records: dict[str, list[tuple[Any, ...]]] | None = None,
+    history_rows: list[tuple[Any, ...]] | None = None,
     extra: dict[str, object] | None = None,
+    slice_at: int = 9999,
 ) -> Path:
     """Build a minimal emit with one membership table.
 
-    Also declares a zero-row records table for `owner_kind` and every kind in
-    `extra_kinds` (a membership reference field's target kind): election
-    resolution requires every kind a membership stream can name to carry one.
+    Also declares a zero-row records table for `owner_kind` and a records table
+    of the given rows for every kind in `member_records` (a membership reference
+    field's target kind): election resolution requires every kind a membership
+    stream can name to carry one. `history_rows` are those records' seeds.
     """
     return write_positional_emit(
         tmp_path,
         records={
-            kind: (_RECORD_COLS, [])
-            for kind in dict.fromkeys((owner_kind, *extra_kinds))
+            kind: (_RECORD_COLS, rows)
+            for kind, rows in {owner_kind: [], **(member_records or {})}.items()
         },
         memberships={(owner_kind, property_name): (mem_cols, mem_rows)},
+        history=history_rows or [],
         extra=extra,
+        slice_at=slice_at,
     )
 
 
@@ -1542,7 +1576,8 @@ class TestMembershipAfterImage:
             "waiters",
             _MEMBERSHIP_REF_COLS,
             [("trunk", "r1", 10, None, "person", "p1")],
-            extra_kinds=("person",),
+            member_records={"person": [("trunk", "p1", 5, True, None, 5, 0, "a", "x")]},
+            history_rows=[("trunk", "person", "p1", "status", 5, "a")],
         )
         config = _membership_events_config(
             [
@@ -1620,6 +1655,7 @@ class TestMembershipTsRebase:
             "waiters",
             _MEMBERSHIP_BASIC_COLS,
             [("trunk", "r1", 42_000_000_000, None)],
+            slice_at=42_000_000_000,
         )
         config = _membership_events_config(
             [_membership_stream("waiters_feed", "engine__queue", "waiters", [])]
@@ -1642,6 +1678,7 @@ class TestMembershipTsRebase:
             "waiters",
             _MEMBERSHIP_BASIC_COLS,
             [("trunk", "r1", 3_600_000_000_000, None)],
+            slice_at=3_600_000_000_000,
         )
         config = _membership_events_config(
             [_membership_stream("waiters_feed", "engine__queue", "waiters", [])]
@@ -1881,7 +1918,7 @@ class TestResolveIdentityProjection:
             tmp_path,
             "item",
             record_rows=[("trunk", "r1", 10, True, None, 10, 0, "a", "x")],
-            history_rows=[],
+            history_rows=[("trunk", "item", "r1", "status", 10, "a")],
         )
         with open_emit(emit_dir) as emit:
             election = resolve_election(emit.sidecar, None)
@@ -1900,7 +1937,7 @@ class TestResolveIdentityProjection:
             tmp_path,
             "item",
             record_rows=[("trunk", "r1", 1001, 10, True, None, 10, 0, "Alice")],
-            history_rows=[],
+            history_rows=[("trunk", "item", "r1", "name", 10, "Alice")],
             record_cols=_RECORD_COLS_WITH_PID,
             extra={"presentation_keys": _ITEM_PRESENTATION_KEYS},
         )
@@ -1927,7 +1964,7 @@ class TestResolveIdentityProjection:
             tmp_path,
             "item",
             record_rows=[("trunk", "r1", 1001, 10, True, None, 10, 0, "Alice")],
-            history_rows=[],
+            history_rows=[("trunk", "item", "r1", "name", 10, "Alice")],
             record_cols=_RECORD_COLS_WITH_PID,
             extra={"presentation_keys": _ITEM_PRESENTATION_KEYS},
         )
@@ -1959,7 +1996,7 @@ class TestResolveIdentityProjection:
             tmp_path,
             "item",
             record_rows=[("trunk", "r1", 10, True, None, 10, 0, "a", "x")],
-            history_rows=[],
+            history_rows=[("trunk", "item", "r1", "status", 10, "a")],
         )
         with open_emit(emit_dir) as emit:
             election = resolve_election(emit.sidecar, None)
@@ -1987,7 +2024,7 @@ class TestResolveIdentityProjection:
             tmp_path,
             "item",
             record_rows=[("trunk", "r1", 1001, 10, True, None, 10, 0, "Alice")],
-            history_rows=[],
+            history_rows=[("trunk", "item", "r1", "name", 10, "Alice")],
             record_cols=_RECORD_COLS_WITH_PID,
         )
         with open_emit(emit_dir) as emit:
@@ -2016,7 +2053,7 @@ class TestStreamPropertyNotAddressable:
             tmp_path,
             "item",
             record_rows=[("trunk", "r1", 10, True, None, 10, 0, "a", "x")],
-            history_rows=[],
+            history_rows=[("trunk", "item", "r1", "status", 10, "a")],
         )
         config = _single_kind_config("item", ["record_index"])
         with open_emit(emit_dir) as emit:
@@ -2081,7 +2118,7 @@ class TestIdentitySurfacesOutsideChangeScopeAndRender:
             tmp_path,
             "item",
             record_rows=[("trunk", "r1", 10, True, None, 10, 0, "a", "x")],
-            history_rows=[],
+            history_rows=[("trunk", "item", "r1", "status", 10, "a")],
         )
         config = _state_changes_config(
             [
@@ -2110,7 +2147,7 @@ class TestIdentitySurfacesOutsideChangeScopeAndRender:
             tmp_path,
             "item",
             record_rows=[("trunk", "r1", 10, True, None, 10, 0, "a", "x")],
-            history_rows=[],
+            history_rows=[("trunk", "item", "r1", "status", 10, "a")],
         )
         config = _state_changes_config(
             [
@@ -2163,7 +2200,12 @@ class TestResolvedBoundedIteration:
                 ("trunk", "b1", 20, True, None, 20, 0, "y", "q"),
                 ("trunk", "b2", 30, True, None, 30, 1, "y", "q"),
             ],
-            history_rows=[],
+            history_rows=[
+                ("trunk", "alpha", "a1", "status", 10, "x"),
+                ("trunk", "alpha", "a2", "status", 40, "x"),
+                ("trunk", "beta", "b1", "status", 20, "y"),
+                ("trunk", "beta", "b2", "status", 30, "y"),
+            ],
         )
 
     def _two_stream_config(self) -> StreamConfig:
@@ -2377,7 +2419,7 @@ class TestResolvedBoundedIteration:
             tmp_path,
             "item",
             record_rows=[("trunk", "r1", 10, True, None, 10, 0, "a", "x")],
-            history_rows=[],
+            history_rows=[("trunk", "item", "r1", "status", 10, "a")],
         )
         config = _state_changes_config([_kind_stream("items", "missing_kind", [])])
         with open_emit(emit_dir) as emit:

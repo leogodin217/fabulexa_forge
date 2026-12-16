@@ -20,7 +20,7 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 from _support.corrupted_marker import mark_bundle, with_absent_where
-from _support.emit_rows import structural_row
+from _support.emit_rows import history_row, structural_row
 from _support.notices import RecordingNoticeSink, discard_notice_sink
 from _support.sidecar_builder import (
     OriginDecl,
@@ -144,6 +144,12 @@ def _build_selection_emit(tmp_path: Path) -> Path:
             "records__part": [
                 _row("p1", 0, 20, {"prop__status": "new"}),
                 _row("p2", 1, 70, {"prop__status": "used"}),
+            ],
+            "history": [
+                history_row("widget", "w1", "status", 10, "new"),
+                history_row("widget", "w2", "status", 60, "used"),
+                history_row("part", "p1", "status", 20, "new"),
+                history_row("part", "p2", "status", 70, "used"),
             ],
         },
         branches=[

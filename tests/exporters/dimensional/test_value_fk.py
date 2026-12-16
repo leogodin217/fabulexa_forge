@@ -34,8 +34,6 @@ if TYPE_CHECKING:
 
     from _support.dimensional_export import DimensionalTables
 
-pytestmark = pytest.mark.conformant_emits
-
 _ZONE_FK = {"to": "dim_zone", "via": "value"}
 _REGION_FK = {"to": "dim_region", "via": "value"}
 

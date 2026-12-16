@@ -36,6 +36,7 @@ from _support.typed_places import (
     STREAM,
     TYPE2,
     Place,
+    execute,
     grouped,
     read_table,
     run_export,
@@ -73,13 +74,28 @@ def damaged_text(prop: str) -> Texts:
     return {(damage.gadget, prop, CHANGED_AT): damage.text}
 
 
-@pytest.fixture(scope="module")
-def bundles(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Path]:
-    """Property -> a bundle in which only its text is unreadable."""
-    return {
-        prop: write_bundle(tmp_path_factory.mktemp(prop), damaged_text(prop))
-        for prop in DAMAGE
-    }
+@pytest.fixture
+def damaged(tmp_path: Path, prop: str) -> Path:
+    """A bundle in which only the text of the test's `prop` is unreadable."""
+    return write_bundle(tmp_path, damaged_text(prop))
+
+
+_UNREADABLE = pytest.mark.nonconformant_emit(
+    checks={"C6"},
+    reason="a history text its property's type cannot hold, over a records cell "
+    "that stays right, is the subject",
+)
+
+_DAMAGED_PROPS = [
+    pytest.param("qty", marks=_UNREADABLE),
+    pytest.param("price", marks=_UNREADABLE),
+    "due",
+    "tag",
+    pytest.param("ok", marks=_UNREADABLE),
+    "big",
+]
+"""Every property of `DAMAGE`. C6 compares no DATE, UUID or HUGEINT value, so an
+unreadable text of one breaks no check."""
 
 
 # ---------------------------------------------------------------------------
@@ -151,25 +167,23 @@ _PLACES = [
 
 
 @pytest.mark.parametrize("place", _PLACES)
-@pytest.mark.parametrize("prop", DAMAGE)
+@pytest.mark.parametrize("prop", _DAMAGED_PROPS)
 def test_unreadable_value_is_null_when_typed_and_itself_in_text(
-    bundles: dict[str, Path], tmp_path: Path, place: Place, prop: str
+    damaged: Path, tmp_path: Path, place: Place, prop: str
 ) -> None:
     """Every place exits 0 and shows the damaged value as its kind of place
     does, beside every clean value."""
     tracked = TRACKED_PROPERTIES[prop]
 
-    values = place.delivered(bundles[prop], prop, tmp_path / "out", elected=False)
+    values = place.delivered(damaged, prop, tmp_path / "out", elected=False)
 
     assert values == place.expected(
         prop, DAMAGE[prop].text, tracked.created, tracked.changed
     )
 
 
-@pytest.mark.parametrize("prop", DAMAGE)
-def test_tier1_events_and_snapshot_show_the_text(
-    bundles: dict[str, Path], prop: str
-) -> None:
+@pytest.mark.parametrize("prop", _DAMAGED_PROPS)
+def test_tier1_events_and_snapshot_show_the_text(damaged: Path, prop: str) -> None:
     """Tier-1 playback carries the text in its events, the closing event the
     cell's value, and the text in a snapshot past the change."""
     damage, tracked = DAMAGE[prop], TRACKED_PROPERTIES[prop]
@@ -177,7 +191,7 @@ def test_tier1_events_and_snapshot_show_the_text(
     atom = RecordAtomSelection(kind="gadget", properties=(prop,), record_ids=None)
     selection = PlaybackSelection(records=(atom,), memberships=())
 
-    with open_emit(bundles[prop]) as emit:
+    with open_emit(damaged) as emit:
         playback = open_playback(emit, selection, None, discard_notice_sink)
         images = [event.after for event in playback.events(None, None)]
         snapshot = playback.snapshot(HORIZON).record_state("gadget").to_pylist()
@@ -208,16 +222,17 @@ _RENDERED = {
 """Each elected property's rendered values from creation and from the change."""
 
 
+@_UNREADABLE
 @pytest.mark.parametrize("place", _ELECTING_PLACES)
 @pytest.mark.parametrize("prop", ELECTIONS)
 def test_election_over_an_unreadable_value(
-    bundles: dict[str, Path], tmp_path: Path, place: Place, prop: str
+    damaged: Path, tmp_path: Path, place: Place, prop: str
 ) -> None:
     """`decimal` and `instant` render every readable value; the unreadable one
     is the text in the log and a stream, NULL in a typed place."""
     created, changed = _RENDERED[prop]
 
-    values = place.delivered(bundles[prop], prop, tmp_path / "out", elected=True)
+    values = place.delivered(damaged, prop, tmp_path / "out", elected=True)
 
     assert values == place.expected(prop, DAMAGE[prop].text, created, changed)
 
@@ -225,10 +240,15 @@ def test_election_over_an_unreadable_value(
 @pytest.fixture(scope="module")
 def overflowing(tmp_path_factory: pytest.TempPathFactory) -> Path:
     """A bundle with a readable `price` no DECIMAL(10,2) holds."""
-    return write_bundle(
+    bundle = write_bundle(
         tmp_path_factory.mktemp("overflow"),
         {("g1", "price", CHANGED_AT): "123456789.5"},
     )
+    execute(
+        bundle,
+        "UPDATE records__gadget SET prop__price = 123456789.5 WHERE record_id = 'g1'",
+    )
+    return bundle
 
 
 @pytest.mark.parametrize("place", _ELECTING_PLACES)
@@ -251,6 +271,10 @@ def test_base_decimal_at_a_horizon_rounds_the_double(tmp_path: Path) -> None:
     """Base's `decimal` reads the `history` text as its DOUBLE: 32.535 is
     32.53, where the text itself would round to 32.54."""
     bundle = write_bundle(tmp_path, {("g3", "price", CHANGED_AT): "32.535"})
+    execute(
+        bundle,
+        "UPDATE records__gadget SET prop__price = 32.535 WHERE record_id = 'g3'",
+    )
 
     values = BASE.delivered(bundle, "price", tmp_path / "out", elected=True)
 
@@ -262,7 +286,7 @@ def test_base_decimal_at_a_horizon_rounds_the_double(tmp_path: Path) -> None:
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("prop", DAMAGE)
+@pytest.mark.parametrize("prop", _DAMAGED_PROPS)
 def test_two_unreadable_texts_are_two_null_versions_then_the_closing_one(
     tmp_path: Path, prop: str
 ) -> None:
@@ -294,6 +318,7 @@ def test_two_unreadable_texts_are_two_null_versions_then_the_closing_one(
 # ---------------------------------------------------------------------------
 
 
+@_UNREADABLE
 def test_interval_with_an_unreadable_run_is_no_journey_row(tmp_path: Path) -> None:
     """g0's run reads `one` from the change: its sold interval is no row, its
     listed one and every other gadget's are."""
@@ -339,6 +364,7 @@ _ELAPSED_QTY = {
 """`qty` as ns instants: g0's second unreadable, both of g1's, none of g2's."""
 
 
+@_UNREADABLE
 @pytest.mark.parametrize(
     ("start_source", "end_source", "seconds"),
     [
@@ -367,6 +393,10 @@ def test_elapsed_over_an_unreadable_bound_is_null(
     bound reads as the property's declared type; a start takes the earliest
     that does."""
     bundle = write_bundle(tmp_path, _ELAPSED_QTY)
+    execute(
+        bundle,
+        "UPDATE records__gadget SET prop__qty = 3000000000 WHERE record_id = 'g2'",
+    )
     elapsed = {
         "correlate_on": "record_id",
         "other_where": {"property": "qty"},
@@ -432,6 +462,7 @@ def test_elapsed_over_a_text_property_is_refused(
 # ---------------------------------------------------------------------------
 
 
+@_UNREADABLE
 @pytest.mark.parametrize(
     ("config", "table", "column"),
     [

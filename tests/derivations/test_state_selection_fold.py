@@ -49,8 +49,6 @@ if TYPE_CHECKING:
 
     from fabulexa_forge.config.models import PredicateValue
 
-pytestmark = pytest.mark.conformant_emits
-
 
 ALL_TRACKED = frozenset({BED, STATE, "run__ed"})
 """Every history-tracked property of `patient`: the default change scope."""

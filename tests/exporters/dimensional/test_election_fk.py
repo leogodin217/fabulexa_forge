@@ -150,17 +150,29 @@ def _booking_row(
     }
 
 
-def build_star_emit(tmp_path: Path, *, duplicate_presentation_id: bool = False) -> Path:
+def build_star_emit(
+    tmp_path: Path,
+    *,
+    duplicate_presentation_id: bool = False,
+    dangled_booking: bool = False,
+) -> Path:
     """entity + booking (reference to entity).
 
     entity: e1 (presentation_id 'ENT_001'), e2 ('ENT_002', or 'ENT_001' when
     `duplicate_presentation_id` — a genuine elected-key duplicate the
     render-time guard must catch).
 
-    booking: b1 -> e1, b2 -> e2, b3 -> no entity (absent property),
-    b4 -> 'e999' (dangled sentinel — no such entity record).
+    booking: b1 -> e1, b2 -> e2, b3 -> no entity (absent property), and with
+    `dangled_booking` b4 -> 'e999' (no such entity record).
     """
     e2_pid = "ENT_001" if duplicate_presentation_id else "ENT_002"
+    bookings = [
+        _booking_row("b1", 0, 20, "e1", 0),
+        _booking_row("b2", 1, 21, "e2", 1),
+        _booking_row("b3", 2, 22, None, None),
+    ]
+    if dangled_booking:
+        bookings.append(_booking_row("b4", 3, 23, "e999", 999))
     write_emit(
         tmp_path,
         types=[_ENTITY, _BOOKING],
@@ -175,12 +187,7 @@ def build_star_emit(tmp_path: Path, *, duplicate_presentation_id: bool = False) 
                     "presentation_id": e2_pid,
                 },
             ],
-            "records__booking": [
-                _booking_row("b1", 0, 20, "e1", 0),
-                _booking_row("b2", 1, 21, "e2", 1),
-                _booking_row("b3", 2, 22, None, None),
-                _booking_row("b4", 3, 23, "e999", 999),
-            ],
+            "records__booking": bookings,
         },
         branches=[
             {"fork_path": "trunk", "parent": None, "slice_at": 1000, "replication": ""}
@@ -195,11 +202,16 @@ def build_star_emit(tmp_path: Path, *, duplicate_presentation_id: bool = False) 
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.nonconformant_emit(
+    checks={"C17"},
+    reason="b4 names e999, which no entity row holds: a correlation column "
+    "projecting a dangled reference verbatim is the subject",
+)
 def test_correlation_column_stays_verbatim_record_id_space(tmp_path: Path) -> None:
     """A `correlation:` column projects the raw base-layer value untouched —
     never joined, never resolved through the election — even for a dangled
     reference."""
-    emit_dir = build_star_emit(tmp_path)
+    emit_dir = build_star_emit(tmp_path, dangled_booking=True)
     config = DimensionalConfig(
         tables=[
             _dim_entity("presentation_id"),

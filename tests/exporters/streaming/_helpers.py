@@ -5,8 +5,7 @@ mixer and CLI builders write through. Their scenarios were written as
 positional row tuples over records and membership table layouts; the
 adapter names each tuple's values by the caller's column list and hands
 declarations plus named rows to `_support.sidecar_builder.write_emit`. It derives shape only; every
-value is still the caller's, with these contract-forced mappings (the same
-rules as the Doc 4 triage, docs/sprints/doc4-triage.md decision 1):
+value is still the caller's, with these contract-forced mappings:
 
 - A records kind becomes a declared type (role dimension, one `listed`
   origin) whose properties are the caller's `prop__` / `ref_index__` /
@@ -33,7 +32,7 @@ rules as the Doc 4 triage, docs/sprints/doc4-triage.md decision 1):
   type, as the old builders' owner shells did.
 - Each branch gains `replication: ""` (the schema requires it).
 - Tracked columns get no creation-seed history row: the callers' history
-  rows are the scenario, and `open_emit` runs no conformance check.
+  rows are the scenario, so each caller writes its own seeds.
 """
 
 from __future__ import annotations

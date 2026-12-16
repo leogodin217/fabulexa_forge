@@ -42,7 +42,7 @@ def _emit_with_data(tmp_path: Path) -> Path:
                     "last_mutation_sim_time": None,
                     "record_index": 0,
                     "origin": "listed",
-                    "origin_number": 0,
+                    "origin_number": None,
                     "prop__name": "alpha",
                 }
             ]

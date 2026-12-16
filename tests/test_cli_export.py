@@ -793,7 +793,7 @@ def test_next_drip_csv_to_drained(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """--next CSV drip exits 0 per window and 3 when drained."""
-    emit_dir = build_incremental_emit(tmp_path, slice_at=150)
+    emit_dir = build_incremental_emit(tmp_path, slice_at=250)
     config_path = tmp_path / "config.yaml"
     write_incremental_config(config_path)
     out = tmp_path / "drops"
@@ -817,7 +817,7 @@ def test_main_next_drip_duckdb(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """main(['export', ..., '--next']) drips and drains via the argparse path."""
-    emit_dir = build_incremental_emit(tmp_path, slice_at=150)
+    emit_dir = build_incremental_emit(tmp_path, slice_at=250)
     config_path = tmp_path / "config.yaml"
     write_incremental_config(config_path)
     out = tmp_path / "wh.duckdb"

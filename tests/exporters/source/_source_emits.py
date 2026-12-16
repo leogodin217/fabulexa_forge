@@ -1,20 +1,18 @@
 """The builder scaffold of the source exporter's tests: declared-type emits.
 
 Each builder writes one emit through `_support.sidecar_builder.write_emit`
-only and returns the emit directory. Every builder keeps the scenario of its
-`_source_fixtures.py` namesake — record ids, sim times, values, slice
-horizons and presentation keys — on a trunk with a UTC `runtime` anchor from
-2024-01-01 (absent only where `build_source_test_emit` is asked for none).
-Every kind is a listed-origin dimension type with no lifecycle.
+only and returns the emit directory. Every emit stands on a trunk with a UTC
+`runtime` anchor from 2024-01-01 (absent only where `build_source_test_emit` is
+asked for none). Every kind is a listed-origin dimension type with no lifecycle.
 
-Where the base-format contract forces a difference from the old fixtures:
+What the base-format contract asks of every scenario:
 
 - Every records row carries `origin` (`listed`) and `origin_number` (NULL),
   and the sidecar carries the `types` registry the builder derives; every
   emit carries a `history` table, empty where the scenario writes none.
 - A type's only collections are engine-written, so each scenario's one
   collection (visit `team`, ticket `watchers`, worker `ward`) is its owner's
-  `booking__free_list` (`MEMBERS_PROPERTY`), keeping its old element columns;
+  `booking__free_list` (`MEMBERS_PROPERTY`), with its own element columns;
   `booking__supply_modulations` is empty. Every booking scalar is
   `slice_only` (`booking__next_opening` overridden) and NULL, so the owner's
   projected and audited columns are unchanged — the omitted booking columns
@@ -40,15 +38,13 @@ Where the base-format contract forces a difference from the old fixtures:
   draw `slice-only-column-omitted` notices (7 for `order`) where the old
   fixture drew none; no election test asserts the notice count.
 
-`build_declared_targets_emit` has no `_source_fixtures.py` namesake: it
-carries the any-kind references (an engine kind's, the only place the
-contract writes them) and member fields whose declared targets the claim
-tests of referencing columns read.
+`build_declared_targets_emit` carries the any-kind references (an engine
+kind's, the only place the contract writes them) and member fields whose
+declared targets the claim tests of referencing columns read.
 
 The value-election events emit's two offset constants
 (`_WIDGET_EVENTS_OFFSET_NO_US`, `_WIDGET_EVENTS_OFFSET_WITH_US`) are
-module-private here — no test imports them — where the namesake's were
-public.
+module-private: no test imports them.
 """
 
 from __future__ import annotations
@@ -1715,14 +1711,14 @@ the same value)."""
 
 
 def build_value_election_source_emit(tmp_path: Path) -> Path:
-    """Build the value-rendering-election render fixture, sliced at 100ms:
-    one `widget` type, one row (w001, created at
-    `_VALUE_ELECTION_WIDGET_OFFSET_NS`), carrying one constant payload column
-    per election kind — `error_rate` 12.3456 (`decimal`),
-    `requested_offset_ns` (`instant`), `opened_at` '2024-02-01'
-    (`date_parse`), `context` `{"discount_pct": 0.125, "note": "vip"}`
-    (`json_keys`) — alongside the structural `created_sim_time` the
-    `instant` election's identical-value comparison needs.
+    """Build the value-rendering-election render fixture: one `widget` type,
+    one row (w001, created at `_VALUE_ELECTION_WIDGET_OFFSET_NS`, where the
+    trunk is sliced), carrying one constant payload column per election kind —
+    `error_rate` 12.3456 (`decimal`), `requested_offset_ns` (`instant`),
+    `opened_at` '2024-02-01' (`date_parse`), `context`
+    `{"discount_pct": 0.125, "note": "vip"}` (`json_keys`) — alongside the
+    structural `created_sim_time` the `instant` election's identical-value
+    comparison needs.
 
     Args:
         tmp_path: Directory to write the emit artifacts into.
@@ -1755,7 +1751,9 @@ def build_value_election_source_emit(tmp_path: Path) -> Path:
             ),
         ],
     }
-    return write_source_emit(tmp_path, (widget,), rows, 100 * MS)
+    return write_source_emit(
+        tmp_path, (widget,), rows, _VALUE_ELECTION_WIDGET_OFFSET_NS
+    )
 
 
 _WIDGET_EVENTS_OFFSET_NO_US = 5 * 3600 * 1_000_000_000

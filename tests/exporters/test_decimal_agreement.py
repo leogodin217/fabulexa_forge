@@ -152,6 +152,13 @@ _END_PLACES = [
 ]
 
 
+_UNREADABLE_TEXT = pytest.mark.nonconformant_emit(
+    checks={"C6"},
+    reason="g0's price history is the text 'n/a' over a DOUBLE cell: what a place "
+    "shows of an unreadable value is the subject",
+)
+
+
 def last_values(
     place: Place, bundle: Path, out: Path, *, elected: bool
 ) -> list[str | None]:
@@ -224,6 +231,7 @@ def test_base_reads_one_double_from_the_text_and_from_the_cell(
         assert [row[0] for row in rows.fetchall()] == doubles
 
 
+@_UNREADABLE_TEXT
 @pytest.mark.parametrize("place", _HORIZON_PLACES)
 def test_unreadable_price_is_null_at_a_horizon(tmp_path: Path, place: Place) -> None:
     """A text that is no DOUBLE is NULL beside rounded neighbours."""
@@ -235,6 +243,7 @@ def test_unreadable_price_is_null_at_a_horizon(tmp_path: Path, place: Place) -> 
     assert values == [None, "32.53", "1.00", "0.13"]
 
 
+@_UNREADABLE_TEXT
 @pytest.mark.parametrize("place", _END_PLACES)
 def test_tape_end_rounds_the_cell_behind_an_unreadable_text(
     tmp_path: Path, place: Place

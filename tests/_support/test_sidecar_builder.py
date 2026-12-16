@@ -19,7 +19,9 @@ import duckdb
 import jsonschema
 import pytest
 
+from _support.conformant import assert_conformant
 from _support.duckdb_introspect import constraint_types
+from _support.emit_rows import history_row
 from _support.sidecar_builder import (
     UNSUPPORTED_VERSION_SENTINEL,
     Defect,
@@ -29,6 +31,8 @@ from _support.sidecar_builder import (
     StateDecl,
     TypeDecl,
     any_kind_reference_columns,
+    decision_cells,
+    decision_columns,
     enum_options,
     identity_column,
     key_space,
@@ -361,8 +365,9 @@ def test_format_15_emit_spanning_declarations_writes_agreeing_files(
                 _records_row(
                     "o0",
                     origin="made_by:shop.open",
+                    origin_number=0,
                     prop__state__fulfilment="placed",
-                    prop__run__fulfilment=0,
+                    prop__run__fulfilment=1,
                     prop__entered__fulfilment=0,
                     prop__capacity__units=2,
                     prop__capacity__allocated=0,
@@ -381,6 +386,14 @@ def test_format_15_emit_spanning_declarations_writes_agreeing_files(
                     ref_kind__head="order",
                     ref_index__head=0,
                 )
+            ],
+            "history": [
+                history_row("order", "o0", "state__fulfilment", 0, "placed"),
+                history_row("order", "o0", "run__fulfilment", 0, "1"),
+                history_row("order", "o0", "capacity__units", 0, "2"),
+                history_row("order", "o0", "capacity__allocated", 0, "0"),
+                history_row("order", "o0", "capacity__queue", 0, "q0"),
+                history_row("engine__queue", "q0", "head", 0, "order:o0"),
             ],
         },
     )
@@ -944,6 +957,87 @@ def test_reference_constructors_refuse_broken_implication(
         )
 
 
+def test_decision_columns_are_the_contracts_constant_columns() -> None:
+    """The lifecycle, its run and the any-kind subject with its siblings, in that
+    order; every value column constant and untracked."""
+    columns = decision_columns(("visit", "patient"))
+
+    assert [(column["name"], column["type"]) for column in columns] == [
+        ("prop__lifecycle", "VARCHAR"),
+        ("prop__run", "BIGINT"),
+        ("prop__subject", "VARCHAR"),
+        ("ref_kind__subject", "VARCHAR"),
+        ("ref_index__subject", "BIGINT"),
+    ]
+    assert [
+        (column["history_tracked"], column["temporal_class"]) for column in columns[:3]
+    ] == [(False, "constant")] * 3
+    assert columns[2]["references_kinds"] == ["patient", "visit"]
+
+
+def test_decision_cells_are_null_unless_given() -> None:
+    """Every declared column has a cell: NULL by default, the given value otherwise."""
+    names = [column["name"] for column in decision_columns(("visit",))]
+
+    assert decision_cells() == dict.fromkeys(names)
+    assert decision_cells(lifecycle="care", run=2, subject=("visit", "visit-1", 4)) == {
+        "prop__lifecycle": "care",
+        "prop__run": 2,
+        "prop__subject": "visit-1",
+        "ref_kind__subject": "visit",
+        "ref_index__subject": 4,
+    }
+
+
+def test_decision_declared_with_the_helpers_conforms(tmp_path: Path) -> None:
+    """An `engine__decision` row on a type's lifecycle run, declared and filled
+    through the two helpers, passes C1-C20 (C18 among them)."""
+    write_emit(
+        tmp_path,
+        types=[
+            _dimension(
+                "ticket",
+                lifecycles=("life",),
+                element_columns=_elements("roles__bound", "roles__output"),
+            )
+        ],
+        lifecycles=[_lifecycle("life")],
+        engine_kinds=[
+            EngineKindDecl(
+                name="engine__decision",
+                role="fact",
+                description="A decision made on a run.",
+                columns=decision_columns(("ticket",)),
+            )
+        ],
+        rows={
+            "records__ticket": [
+                _records_row(
+                    "t0",
+                    prop__state__life="open",
+                    prop__run__life=1,
+                    prop__entered__life=0,
+                )
+            ],
+            "records__engine__decision": [
+                _records_row(
+                    "x0",
+                    origin="engine",
+                    **decision_cells(
+                        lifecycle="life", run=1, subject=("ticket", "t0", 0)
+                    ),
+                )
+            ],
+            "history": [
+                history_row("ticket", "t0", "state__life", 0, "open"),
+                history_row("ticket", "t0", "run__life", 0, "1"),
+            ],
+        },
+    )
+
+    assert_conformant(tmp_path)
+
+
 # ---------------------------------------------------------------------------
 # Registries, collections, enum_domains
 # ---------------------------------------------------------------------------
@@ -1205,6 +1299,11 @@ def test_extra_blocks_carried_verbatim(tmp_path: Path) -> None:
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.nonconformant_emit(
+    checks={"C11", "C17", "C19"},
+    reason="values the builder must not correct: an untracked property's history, a "
+    "reference to no ward, an origin the type does not declare",
+)
 def test_row_values_stored_exactly_as_given(tmp_path: Path) -> None:
     """Structural values — `record_index`, `origin`, `ref_index__` — and history
     rows are stored as given, in the order given; nothing is derived."""

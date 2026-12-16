@@ -145,6 +145,9 @@ def write_local_emit(
             ),
         ),
         rows={} if rows is None else rows,
+        branches=(
+            {"fork_path": "trunk", "parent": None, "slice_at": 10, "replication": ""},
+        ),
         defect=defect,
     )
 

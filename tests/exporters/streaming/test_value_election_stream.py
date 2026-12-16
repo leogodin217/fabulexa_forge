@@ -177,11 +177,20 @@ _OWNER_RECORD_COLS: list[dict[str, object]] = [
 
 def _build_membership_render_emit(tmp_path: Path) -> Path:
     """One `membership__engine__queue__waiters` table, one closed-interval
-    member (a `join`/`leave` pair), and `engine__queue`'s minimal owner
-    records shell."""
+    member (a `join`/`leave` pair), the queue row that owns it and the
+    record it names."""
     return write_positional_emit(
         tmp_path,
-        records={QUEUE_KIND: (_OWNER_RECORD_COLS, [])},
+        records={
+            QUEUE_KIND: (
+                _OWNER_RECORD_COLS,
+                [("trunk", "m1", 0, True, None, 300, 0)],
+            ),
+            "owner_kind": (
+                _OWNER_RECORD_COLS,
+                [("trunk", "o1", 0, True, None, 0, 0)],
+            ),
+        },
         memberships={
             (QUEUE_KIND, WAITERS): (
                 _MEMBERSHIP_RENDER_COLS,
