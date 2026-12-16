@@ -188,7 +188,7 @@ def test_unknown_prose_column_is_one_finding(tmp_path: Path) -> None:
     ]
 
 
-def test_a_file_name_is_no_column(tmp_path: Path) -> None:
+def test_a_file_name_is_no_column() -> None:
     """`fact_x.csv` names a file, though the dataset has a table `fact_x`; the
     column named beside it is checked."""
     markdown = "Read `fact_x.csv` for `fact_x.n`.\n"

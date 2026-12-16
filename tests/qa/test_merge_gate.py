@@ -1135,6 +1135,36 @@ def test_a_written_readme_names_only_its_own_export_s_columns(tmp_path: Path) ->
     assert _gates(run, "base")["readme"] == "PASS"
 
 
+@pytest.mark.parametrize(
+    ("exit_code", "cell"), [(1, "FAIL"), (None, "timeout")], ids=["failed", "killed"]
+)
+def test_an_unfinished_export_is_not_read_for_names(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, exit_code: int | None, cell: str
+) -> None:
+    """A curated export that stops part-way leaves a file: the row reports it, and
+    the next row does not take the file for a finished export."""
+    world = write_world(
+        tmp_path / "examples" / WORLD, {"base.yaml": _BASE_WITH_THE_SAME_TABLE_NAME}
+    )
+    work = tmp_path / "work"
+    link = merge_gate.world_link(work, WORLD)
+    link.parent.mkdir(parents=True)
+    link.symlink_to(world)
+    row = merge_gate.MatrixRow(WORLD, "dimensional", "curated", None, ())
+    partial = work / WORLD / "names-base.duckdb"
+
+    def stops(*_: object) -> tuple[int | None, float, float, str]:
+        partial.write_bytes(b"partial")
+        return exit_code, 0.1, 1.0, "madvise"
+
+    monkeypatch.setattr(merge_gate, "measure", stops)
+    for _ in range(2):
+        found = merge_gate._export_curated(
+            row, link / "bundle", ["base"], "names", work, [], 1.0
+        )
+        assert found == cell
+
+
 # --- README check of the corrupted extract ------------------------------------
 
 #: A curated corrupt config that blanks the bed world's one doctor name.

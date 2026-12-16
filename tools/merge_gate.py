@@ -728,7 +728,8 @@ def _export_curated(
     timeout_s: float,
 ) -> dict[str, Path] | str:
     """`emit` exported through each of the world's curated configs among `modes`,
-    once per work directory, to `<prefix>-<mode>.duckdb`.
+    to `<prefix>-<mode>.duckdb`; one already finished in this work directory is
+    not run again.
 
     Returns:
         Config file name -> dataset; or the cell of the first export that does not
@@ -753,6 +754,8 @@ def _export_curated(
                 timeout_s,
             )
             if exit_code != 0:
+                # What it left is no finished export: the next row runs it again.
+                dataset.unlink(missing_ok=True)
                 return TIMED_OUT if exit_code is None else "FAIL"
         datasets[config.name] = dataset
     return datasets
