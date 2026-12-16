@@ -18,12 +18,13 @@ export of a marked bundle runs best-effort, warts and all (§ The marked bundle)
 `ExportConfig` / `StreamConfig`, declares a master `seed` and an ordered list of
 `kind`-discriminated operations. Every operation shares one domain-agnostic grammar: a
 **selector** (`target` — a five-way table selector naming one concrete table or a whole
-class of tables, an optional row filter, and optional exact-or-pattern column entries)
+class of tables, an optional row filter in the predicate grammar every export mode uses,
+and optional exact-or-pattern column entries)
 and, for the sampling operations, a **distribution** (`amount` — the seeded quantity,
 plus an optional magnitude `Distribution` when the operation perturbs a value) and an
 optional **placement** (`placement` — a biased-draw axis weighting *which* units the
 draw lands on: entity-scoped, temporally clustered, or cross-column-correlated
-missing-not-at-random). Twelve operations compose
+missing-not-at-random). Thirteen operations compose
 this grammar: two **family-A** cell-value mutations — `null_cells` (missing values) and
 `mutate_cells` (eleven type-preserving wrong-value transforms: sentinel-disguised nulls,
 identity mutations, truncation/precision/magnitude drift, mojibake/format dirt, an
@@ -32,10 +33,11 @@ operations — `duplicate_rows` (exact, near-duplicate via numeric `jitter`, or
 conflicting-duplicate via a `mutation` transform), `delete_rows` (remove sampled rows,
 declaring the referential and history wake the removal trips), and `insert_rows` (inject
 phantom rows cloned from a donor under a fresh, plausible id) — `schema_drift`
-(rename/retype/drop), two **family-D** referential
+(rename/retype/drop), three **family-D** referential
 operations — `dangle_reference` (rewrite a sampled reference id to a guaranteed-absent
-sentinel) and `mispoint_reference` (rewrite one to a wrong-but-real donor row, so the
-reference stays resolvable but points at the wrong entity) — three **family-C**
+sentinel), `mispoint_reference` (rewrite one to a wrong-but-real donor row, so the
+reference stays resolvable but points at the wrong entity) and `mistype_reference`
+(misspell one, so it looks almost right and names nothing) — three **family-C**
 operations over the long-form `history` table's temporal dimension — `freeze_series`
 (suppress a change series' tail so its value sticks), `drop_events` (remove sampled
 events — lost CDC messages), and `shift_sim_time` (skew, collide, or reorder event
@@ -50,8 +52,8 @@ unit**, an adjacent pair or a single closed interval within one **member timelin
 The engine and the manifest are one subsystem with two internal seams. An operation
 selects, draws and rewrites, and reports each defect it injects as a **draft** carrying its
 **acts** — what it did to the working set. One **resolver** turns acts into impact, check by
-check: one oracle per breakable check mirrors `validate`, and a contract-rule oracle labels
-what no check reads (§ The impact model). The engine assembles the resolved records into
+check: one oracle per breakable check mirrors `validate`, and a contract-rule oracle names
+the contract rules no check reads (§ The impact model). The engine assembles the resolved records into
 `DefectManifest`, validates its own output against it, and serializes it to `defects.json`
 beside the corrupted `run.duckdb` and a regenerated `base.json`. Both seams — report, then
 resolve; resolve, then assemble — are internal, never cross-document contracts, which is why
@@ -74,12 +76,12 @@ run.duckdb + base.json (conformant)
         │    Corrupter.apply → rewrites the touched WorkingTables;
         │                      returns an AppliedOperation: one draft (acts) per defect
         │    resolve_impacts → per check oracle, a fixed set of statements over the
-        │                      touched subjects → codes; else contract-only | none
+        │                      touched subjects → codes, and contract rules by name
         ▼
    write_base_emit        →  run.duckdb + base.json (row_census recomputed,
         │                                        forge_corruption entry appended,
         │                                        carrying the run's orphan_keys)
-   build_defect_manifest  →  canonicalised, id-assigned DefectManifest (version 3)
+   build_defect_manifest  →  canonicalised, id-assigned DefectManifest (version 4)
    self-check             →  validate(output) failing ⊆ declared codes, else CorruptError
    write_defect_manifest  →  defects.json (deterministic, label-grade ground truth)
 ```
@@ -97,20 +99,23 @@ out/
 
 | Module | Owns |
 |---|---|
-| [`config/models.py`](../../src/fabulexa_forge/config/models.py) | `CorruptConfig` and its parts — `Target`, `Amount`, `Distribution`, the twelve operation models (`NullCells`, `DuplicateRows`, `DeleteRows`, `InsertRows`, `SchemaDrift`, `DangleReference`, `MispointReference`, `FreezeSeries`, `DropEvents`, `ShiftSimTime`, `MutateCells`, `DistortIntervals`), `ShiftSimTime`'s `kind`-discriminated `ShiftSpec` union (`ShiftOffset` / `ShiftCollide` / `ShiftSwap`), `MutateCells`'s `kind`-discriminated `MutationSpec` union (eleven members, also `DuplicateRows.mutation`'s vocabulary), and the `kind`-discriminated `CorruptOperation` union |
+| [`config/models.py`](../../src/fabulexa_forge/config/models.py) | `CorruptConfig` and its parts — `Target`, `Amount`, `Distribution`, the thirteen operation models (`NullCells`, `DuplicateRows`, `DeleteRows`, `InsertRows`, `SchemaDrift`, `DangleReference`, `MispointReference`, `MistypeReference` with its three-member `ReferenceMutationSpec`, `FreezeSeries`, `DropEvents`, `ShiftSimTime`, `MutateCells`, `DistortIntervals`), `ShiftSimTime`'s `kind`-discriminated `ShiftSpec` union (`ShiftOffset` / `ShiftCollide` / `ShiftSwap`), `MutateCells`'s `kind`-discriminated `MutationSpec` union (eleven members, also `DuplicateRows.mutation`'s vocabulary), and the `kind`-discriminated `CorruptOperation` union |
 | [`config/loader.py`](../../src/fabulexa_forge/config/loader.py) | `load_corrupt_config` — the corrupter sibling of `load_export_config` / `load_stream_config`: YAML → validated `CorruptConfig`, hard-bound (corrupting is not a mode) |
 | [`corrupters/validate.py`](../../src/fabulexa_forge/corrupters/validate.py) | `validate_corrupt_config` — the emit-dependent business rules, checked against a per-operation evolved-schema simulation |
+| [`corrupters/eligibility.py`](../../src/fabulexa_forge/corrupters/eligibility.py) | Which columns of a table each operation may write or draw from |
+| [`corrupters/where_checks.py`](../../src/fabulexa_forge/corrupters/where_checks.py) | The load check of `target.where` and placement values: `check_where_values`, `check_placement_value`, and `written_columns`, the columns an earlier operation of the config may have written (§ Validation Rules). The value check itself is [`predicate_values.py`](../../src/fabulexa_forge/predicate_values.py)'s, shared with every export mode |
 | [`corrupters/selection.py`](../../src/fabulexa_forge/corrupters/selection.py) | The selection surface: `resolve_target_tables` (five-way table-selector resolution), `match_column_entries` (exact-or-pattern column matching), the canonical-content-order builder every operation and the base-emit writer share, `derive_row_weights` (per-placement row weights), and the two samplers — `draw_sample` (uniform) and `draw_weighted_sample` (placement-weighted) |
 | [`corrupters/state.py`](../../src/fabulexa_forge/corrupters/state.py) | `WorkingTable`, `CorruptState` (the working set and the run's one working connection, closed by `close()`), `OperationOutcome`, `CorruptReport` — the in-flight working set and the per-operation report |
 | [`corrupters/operations/__init__.py`](../../src/fabulexa_forge/corrupters/operations/__init__.py) | The `Corrupter` protocol (`apply` → `AppliedOperation`) and the `kind → Corrupter` dispatch registry |
-| [`corrupters/operations/`](../../src/fabulexa_forge/corrupters/operations/) (`null_cells.py`, `duplicate_rows.py`, `delete_rows.py`, `insert_rows.py`, `schema_drift.py`, `dangle_reference.py`, `mispoint_reference.py`, `freeze_series.py`, `drop_events.py`, `shift_sim_time.py`, `mutate_cells.py`, `distort_intervals.py`) | One handler per operation kind |
-| [`corrupters/operations/_units.py`](../../src/fabulexa_forge/corrupters/operations/_units.py), [`_mutations.py`](../../src/fabulexa_forge/corrupters/operations/_mutations.py), [`_acts.py`](../../src/fabulexa_forge/corrupters/operations/_acts.py) | The handlers' shared machinery: canonical-order populations and the positional unit pools (`pool_series_units` among them), the `mutate_cells` transforms and `resample` donor-pool contract, and the write-back that returns each replaced table's operation-start content and builds one `CellAct` per written cell |
-| [`corrupters/impact/`](../../src/fabulexa_forge/corrupters/impact/) | Impact resolution (§ The impact model): the runtime types (`drafts.py` — `CellAct`, `RowAddedAct`, `RowRemovedAct`, `ColumnAct`, `DefectDraft`, `AppliedOperation`, `ResolutionScope`, the `CheckOracle` protocol), the subjects acts touch (`touched.py`, `groups.py`), one oracle per breakable check (`oracles_history.py` C6 / C11 / C13, `oracles_rows.py` C7 / C9 / C10 / C16, `oracles_references.py` C17 / C18, `oracles_identity.py` C19 / C20, `oracles_structural.py` C3 / C12), the contract-rule oracle (`contract_rules.py`, R1–R8) and `resolve_impacts` (`resolve.py`) |
+| [`corrupters/operations/`](../../src/fabulexa_forge/corrupters/operations/) (`null_cells.py`, `duplicate_rows.py`, `delete_rows.py`, `insert_rows.py`, `schema_drift.py`, `dangle_reference.py`, `mispoint_reference.py`, `mistype_reference.py`, `freeze_series.py`, `drop_events.py`, `shift_sim_time.py`, `mutate_cells.py`, `distort_intervals.py`) | One handler per operation kind |
+| [`corrupters/operations/_units.py`](../../src/fabulexa_forge/corrupters/operations/_units.py), [`_mutations.py`](../../src/fabulexa_forge/corrupters/operations/_mutations.py), [`_acts.py`](../../src/fabulexa_forge/corrupters/operations/_acts.py), [`_history_references.py`](../../src/fabulexa_forge/corrupters/operations/_history_references.py) | The handlers' shared machinery: canonical-order populations and the positional unit pools (`pool_series_units` among them), the `mutate_cells` transforms and `resample` donor-pool contract, and the write-back that returns each replaced table's operation-start content and builds one `CellAct` per written cell, and the orphans a rewritten `history.value` makes |
+| [`corrupters/orphan_slips.py`](../../src/fabulexa_forge/corrupters/orphan_slips.py) | Misspelt ids and the keys slipped for them (§ Orphan keys) |
+| [`corrupters/impact/`](../../src/fabulexa_forge/corrupters/impact/) | Impact resolution (§ The impact model): the runtime types (`drafts.py` — `CellAct`, `RowAddedAct`, `RowRemovedAct`, `ColumnAct`, `DefectDraft`, `AppliedOperation`, `ResolutionScope`, the `CheckOracle` protocol), the subjects acts touch (`touched.py`, `groups.py`), one oracle per breakable check (`oracles_history.py` C6 / C11 / C13, `oracles_rows.py` C7 / C9 / C10 / C16, `oracles_references.py` C17 / C18, `oracles_identity.py` C19 / C20, `oracles_structural.py` C3 / C12), the contract-rule oracle (`contract_rules.py`, its interval rule in `interval_rule.py`) and `resolve_impacts` (`resolve.py`) |
 | [`corrupters/mirrors.py`](../../src/fabulexa_forge/corrupters/mirrors.py) | The set-based `history` mirrors the history oracles and the handlers read, each one statement over a relation of touched keys whatever the key count: each series' anchor (`series_anchors`), the C6 round-trip verdict (`c6_failures`), C13's genesis clause (`c13_genesis_failures`), a `(kind, property)` pair's presence (`pairs_present`) and the series timelines (`series_timelines`) |
 | [`corrupters/self_check.py`](../../src/fabulexa_forge/corrupters/self_check.py) | `check_output_against_manifest` — the runtime agreement guarantee (§ The self-check and the agreement harness) |
 | [`corrupters/engine.py`](../../src/fabulexa_forge/corrupters/engine.py) | `corrupt_emit` — the driver: guard single-branch, verify source conformance, validate the config, materialize the working set and open the working connection, thread the operations and resolve each one's impact, write the output, assemble the manifest, run the self-check, write the manifest |
 | [`corrupters/base_writer.py`](../../src/fabulexa_forge/corrupters/base_writer.py) | `write_base_emit` — the base-emit writer (the output opened through `connect_configured`, `row_census` recomputed, the `forge_corruption` marker written with each run's `orphan_keys`); the one place in the package that writes base-format knowledge, deliberately kept out of the schema-agnostic `writers/` |
-| [`corrupters/manifest.py`](../../src/fabulexa_forge/corrupters/manifest.py) | The manifest value/model types — `CheckCode`, `Sentinel`, `ImpactCode`, `DEFECT_MANIFEST_VERSION` (3), `normalize_impact`, `RowCategory`, `RowRef`, `Locator` (`ColumnLocator` / `RowLocator` / `CellLocator`), `OrphanKeyModel`, `DefectRecord`, `ManifestDefect`, `DefectSource`, `DefectCounts`, `DefectManifest` |
+| [`corrupters/manifest.py`](../../src/fabulexa_forge/corrupters/manifest.py) | The manifest value/model types — `CheckCode`, `Sentinel`, `ImpactCode`, `ContractRule`, `DEFECT_MANIFEST_VERSION` (4), `normalize_impact`, `RowCategory`, `RowRef`, `Locator` (`ColumnLocator` / `RowLocator` / `CellLocator`), `OrphanKeyModel`, `DefectRecord`, `ManifestDefect`, `DefectSource`, `DefectCounts`, `DefectManifest` |
 | [`corrupters/manifest_build.py`](../../src/fabulexa_forge/corrupters/manifest_build.py) | `build_defect_manifest`, `write_defect_manifest`, `derive_defect_id` — canonicalization, id assignment, locator checks against the source sidecar's table registry, and byte-deterministic serialization |
 | [`corrupters/fingerprint.py`](../../src/fabulexa_forge/corrupters/fingerprint.py) | `fingerprint_config` — the config fingerprint |
 | [`corrupters/defect_manifest.schema.json`](../../src/fabulexa_forge/corrupters/defect_manifest.schema.json) | The manifest's published JSON Schema, generated from `DefectManifest.model_json_schema(by_alias=True)`; a drift-guard test regenerates it and asserts byte-equality with the checked-in file |
@@ -144,18 +149,18 @@ out/
   fabricates a value: a `dangle_reference` sentinel guaranteed absent from its target
   kind — the id `__dangling__<n>`, its index `-(n+1)` and, where the target's
   `presentation_id` type admits one, a presentation key minted with the same `n`
-  (§ Orphan keys: the keys an orphaned id kept) — a `mutate_cells` `sentinel` mutation's author-specified literal (Principle #7
+  (§ Orphan keys) — a `mutate_cells` `sentinel` mutation's author-specified literal (Principle #7
   keeps that literal author-chosen, never a built-in default), and an `insert_rows`
   phantom `record_id` — deterministically derived from a real donor id by adjacent-
   character transposition and guaranteed absent from the kind's id universe (§
-  `insert_rows`). Every other output value traces to a base-layer value — nulled,
+  `insert_rows`) — and an orphan key slipped from a real record's key (§ Orphan keys). Every other output value traces to a base-layer value — nulled,
   perturbed (`jitter`), transformed in place (`mutate_cells`'s other ten kinds each
   transform, or draw a real value from, the stored data), cloned or intra-column
   resampled (`insert_rows`' non-id payload, its donor's `origin` and `origin_number`
   included), or, for `mispoint_reference`, a real donor id drawn from the reference's own
-  target kind — only the three invented values above break the
-  tracing rule, and only on purpose. A recorded orphan key invents nothing beyond them: a
-  deleted record's keys are its own stored values, and a dangle's are the sentinel's.
+  target kind — only the four invented values above break the
+  tracing rule, and only on purpose. A deleted record's orphan keys are its own stored
+  values.
 - **`defects.json` is this package's own artifact.** Its schema is ours, checked in at
   `corrupters/defect_manifest.schema.json`. It is never a `base.json` top-level field and
   never enters `contract/` — either would redefine the external base-format contract.
@@ -172,30 +177,43 @@ out/
 ### The selector and distribution grammar
 
 Every operation targets a `Target` — a **table selector** (exactly one of five forms; §
-Table-selector resolution), an optional `where` equality-row filter, and an optional
-`columns` list of exact names or fnmatch patterns (§ Column entries) — and, for the three
+Table-selector resolution), an optional `where` row filter, and an optional
+`columns` list of exact names or fnmatch patterns (§ Column entries) — and, for the
 sampling operations, an `Amount` (`rate` or `count`) plus an optional `placement` biasing
-which units the draw lands on (§ Placement: weights over units). `where` is evaluated by
-registering the current working Arrow as an ephemeral DuckDB relation and running the
-predicate there, reusing `render_typed_literal` (the same typed-literal coercion oracle
-the dimensional exporter uses, currently in `exporters/dimensional/columns.py`): each
-`{column: value}` becomes `<column> = <render_typed_literal(value, column_type)>`,
-conjoined with `AND`, so DuckDB performs the cast and typed equality exactly as it does
-everywhere else — never a second, pyarrow-native equality path that could silently
-disagree on `DOUBLE` / `DECIMAL` / `BOOLEAN` / VARCHAR-quoting and shift the matched set.
-Absent `where` selects every row on the sole `fork_path`; `where` keys are always exact
-column names, never patterns. Literals are rendered per resolved table against that
-table's *current* column type — a same-named column may carry different types across a
-resolved set, so one `where` value can be typed differently table to table, and a literal
-unrepresentable in some table's type fails inside the shared DuckDB cast at apply time
-(the same failure domain as `correlated.value`). `schema_drift` reuses the same DuckDB
-`CAST` oracle for its retype path.
+which units the draw lands on (§ Placement: weights over units).
+
+**`where` is the grammar every export mode uses**, rendered by the same function
+([`row-predicates.md`](row-predicates.md)): a value, a list that may name `null`, or
+`{not_in: …}`. So one outage over nine journeys is one operation with nine names in its
+`property` list. What is the corrupter's own:
+
+- **A key is a column of the resolved table**, exact, never a pattern. It never reaches
+  through to another row: over `membership__bed__capacity__holders`, `prop__ward` is an
+  absent column, not the owner's ward. `prop__state__<L>` is an ordinary key and there is no
+  `state` entry, because the corrupter selects rows of the bundle as they stand, with no
+  horizon to read a state at.
+- **A list is one population with one draw.** `amount: {count: 500}` over nine journeys is
+  500 events in all, and each defect names its own row.
+- **Elements are typed per resolved table**, against that table's *current* column type, and
+  checked at load (§ Validation Rules).
+- **`history.value` compares the typed value** when the `kind` and `property` entries leave
+  one tracked property: the stored text is read in that property's declared type as an
+  export's history grain reads it, so `'05'` selects a `BIGINT` 5, and a text the type cannot
+  hold reads NULL (`[null]` selects it). Otherwise the comparison is of text. On a marked
+  bundle only a `property` entry that names one property types it, since an earlier run may
+  have dropped another property's column.
+- **A literal without an offset is UTC** ([`declared-types.md`](declared-types.md) § One zone
+  for a zoned value).
+
+The condition runs in DuckDB over the working Arrow, registered as an ephemeral relation.
+Absent `where` selects every row on the sole `fork_path`. `schema_drift` uses the same DuckDB
+`CAST` for its retype path.
 
 Two different "units" appear, one per phase, and they are not the same thing:
 
 - The **selection unit** is what `amount` samples — it depends on the operation: one cell
   (`null_cells`, `mutate_cells`), one row (`duplicate_rows`), one reference cell
-  (`dangle_reference`), one adjacent interval pair or one closed interval row
+  (`dangle_reference`, `mispoint_reference`, `mistype_reference`), one adjacent interval pair or one closed interval row
   (`distort_intervals`, mode-dependent; § Member timelines and adjacency).
   `schema_drift` names its columns exactly and carries no `amount`.
 - The **declared defect** is one atomic act of corruption — one `DefectRecord`. An
@@ -241,7 +259,7 @@ through one matching rule, `fnmatch.fnmatchcase` (the same case-sensitive form t
 `glob` uses, never the platform-folding `fnmatch.fnmatch`). Per resolved table, an entry
 matches against the operation's **eligible** columns of that table's current working
 schema — null-eligible value columns for `null_cells`, reference columns for
-`dangle_reference`, numeric payload columns for `jitter`, mutation-eligible columns for
+the three referential operations, numeric payload columns for `jitter`, mutation-eligible columns for
 `mutate_cells` (the classes `NullableColumns` / `ReferenceColumns` / `JitterColumnsNumeric`
 / `MutableColumns` define; § Validation Rules, § mutate_cells vocabulary and eligibility).
 A table's resolved column list is: entries in list order, each entry's matches in
@@ -353,6 +371,7 @@ primitive jitter uses); `cut: after_first`, `collide`, and `swap` draw nothing a
 step; and `mutate_cells` draws one `rng.random()` per selected unit, in ascending
 selected-unit order, for its three seeded kinds — `typo` (edit position), `resample`
 (donor index), `out_of_domain` (candidate rotation) — the other eight kinds draw nothing.
+`mistype_reference` draws one `rng.random()` per selected unit, for every mutation kind.
 `delete_rows` draws nothing at this step (it has no mode); `insert_rows` draws, per
 phantom in ascending selected-unit order, one `rng.random()` for the id-derivation
 rotation then one per resolved resample column in resolved-column order; `duplicate_rows`'
@@ -377,7 +396,7 @@ A multi-table operation resolves one population per resolved table (the current 
 Arrow, narrowed to the sole `fork_path` and `target.where`, in canonical content order),
 then concatenates them in canonical table order into one **pooled** unit sequence:
 
-- **Cell units** (`null_cells`, `dangle_reference`, `mispoint_reference`, `mutate_cells`): for each table in
+- **Cell units** (`null_cells`, `dangle_reference`, `mispoint_reference`, `mistype_reference`, `mutate_cells`): for each table in
   canonical table order → each row in canonical content order → each resolved column in
   resolved-column order.
 - **Row units** (`duplicate_rows`): for each table in canonical table order → each row in
@@ -537,16 +556,14 @@ size and selected count.
 
 ### Placement: weights over units
 
-`placement` (optional; `null_cells`, `duplicate_rows`, `dangle_reference`,
-`mispoint_reference`, `mutate_cells`, `distort_intervals` only — `schema_drift` samples
-nothing) derives one
-weight per pooled unit. It is a
+`placement` (optional, on every operation but `schema_drift`, which samples nothing) derives
+one weight per pooled unit. It is a
 `kind`-discriminated union of three models, deliberately a distinct family from the
 jitter `Distribution` — the two axes are orthogonal: `Distribution` shapes a
 perturbation's magnitude, `placement` shapes where the draw lands. Weights are derived at
 **row** granularity — every placement kind is a property of the unit's row — and a cell
-unit inherits its row's weight. All value comparisons reuse the `render_typed_literal`
-typed-equality oracle; all seeded choices draw from the operation's one RNG stream in a
+unit inherits its row's weight. All value comparisons go through the one predicate
+renderer; all seeded choices draw from the operation's one RNG stream in a
 fixed order (§ Selection is faithful; sampling is deterministic).
 
 A placement `column` must exist in **≥ 1 resolved table** — zero everywhere is a dead
@@ -589,13 +606,13 @@ half-width in the column's own units (ns offsets).
 | `column` absent from the row's table | 0 |
 
 **`correlated`** — missing-not-at-random: defect likelihood conditioned on another
-column. No seeded setup. `value` is typed by the same oracle as `where` and inherits its
-apply-time cast behavior — a literal unrepresentable in the column's type fails inside
-the shared DuckDB cast, not in any placement-specific check.
+column. No seeded setup. `value` is one value, compared as a `where` entry on that column is
+(over `history.value`, typed by the operation's `kind` and `property` entries) and checked
+at load the same way (§ Validation Rules).
 
 | Row | Weight |
 |---|---|
-| `column = value` (typed equality, same oracle as `where`) | `weight` |
+| `column = value` (as `where` compares) | `weight` |
 | `column ≠ value`, or `column` NULL | 1 |
 | `column` absent from the row's table | 1 |
 
@@ -664,6 +681,10 @@ operation sees the prior operations' output.
 | `duplicate_rows` after `mutate_cells` | copies carry the mutated values — composition, not conflict |
 | An earlier `null_cells` nulled a `mispoint_reference` target's id or membership `kind` partner | filtered out — the same population-filter stance `dangle_reference` takes |
 | An earlier `dangle_reference` dangled a cell `mispoint_reference` later selects | eligible: the sentinel is non-NULL and, being absent from the target table, is trivially excluded from the donor pool — the mis-point heals the dangle |
+| `null_cells`, `mispoint_reference` or `dangle_reference` over a cell `mistype_reference` mistyped | heals or replaces the defect; the earlier declaration stands |
+| `mistype_reference` over a dangled, or an already mistyped, cell | filtered out: the id names no live record, so there is no right answer left to misspell |
+| `insert_rows` after `mistype_reference`, or after a `mutate_cells` that orphaned a reference's history value | no phantom takes an orphan's id or index (§ `insert_rows`), so an insert never repairs a typo |
+| `dangle_reference` after either | the sentinel avoids those orphans' ids and keys (§ Orphan keys) |
 | A later `dangle_reference` re-dangles a `mispoint_reference`-mispointed cell | declares what its dangle breaks (`C10` on a member id, `C17` on a records reference); the earlier mis-point's label stands |
 | `duplicate_rows` on a `mispoint_reference` target's referencing table | copies join the pooled population like any other operation |
 | `duplicate_rows` on a `mispoint_reference` target's donor table | the distinct-id universe and donor creation times are unchanged — copies carry the same `record_id` and `created_sim_time` as their source row |
@@ -673,8 +694,8 @@ operation sees the prior operations' output.
 | `delete_rows` removes a records row an earlier `null_cells` / `mutate_cells` declared `C6` against | the series is unresolved — C6 still fails, via the missing row rather than the value; the delete's own `C6` declares it, and the earlier `C6` stands — joint, sound declarations |
 | `delete_rows` removes the membership row an earlier `dangle_reference` dangled | C10 no longer fails there — the earlier `C10` stands as a sound over-declaration |
 | `delete_rows` removes every records row of a `mispoint_reference` donor's id | the mis-pointed cell now dangles: a membership mis-point is a surviving non-NULL member pair resolving to the deleted id, so the delete declares `C10`; a records-prop mis-point resolves to nothing, so the delete declares `C17`, and any `C6` was already declared by the mis-point itself, whose round-trip verdict a donor deletion cannot change |
-| `delete_rows` empties a table | the table remains in the catalog with zero rows; later operations see an empty population (no-op). Emptying every table (row-set operations composed with family-C erasure) would leave no row carrying the branch's `fork_path` and fail C8 — the total-erasure guard refuses to write that output (§ Validation Rules) |
-| `insert_rows` then `delete_rows` | a phantom is an ordinary deletable row; deleting it declares `none`, or `contract-only` when it leaves a gap in `record_index` (R5) — no pin, no series, no inbound reference |
+| `delete_rows` empties a table | the table remains in the catalog with zero rows; later operations see an empty population (no-op). A run may empty every table: exit 0, a bundle of empty tables with their columns, one defect per removed row. `validate` passes it, every mode exports it, and corrupting it again samples nothing |
+| `insert_rows` then `delete_rows` | a phantom is an ordinary deletable row; deleting it declares `none`, or `contract-only` when it leaves a gap in `record_index` (`record-index-dense`) — no pin, no series, no inbound reference |
 | `insert_rows` then `dangle_reference` / `mispoint_reference` on the same kind | phantom ids join the id universe and donor pools — a mis-point may land on a phantom donor (it resolves; the shipped rules apply) |
 | `insert_rows` after `delete_rows` on the same kind | the id universe (evaluated at the insert's start) contains every deleted id — via surviving history rows and reference cells where any exist, and via the tombstone set in every case — a phantom never resurrects a deleted entity, even one that left no other trace |
 | `delete_rows` / `insert_rows` after `schema_drift` on the same table | rows are removed/cloned under the evolved schema; a phantom clones post-drift columns; resample eligibility evaluates against the evolved schema |
@@ -694,7 +715,7 @@ so `records`, `membership`, and `fixed` (`history`) tables are all valid targets
 per-category code path. `duplicate_rows` may target `history` (a duplicate tick is a
 legitimate defect); `mutate_cells` may target `history.value`, its one eligible
 fixed-category column (§ mutate_cells vocabulary and eligibility); `null_cells`,
-`dangle_reference`, and `schema_drift` are confined by their column-eligibility business
+the referential operations, and `schema_drift` are confined by their column-eligibility business
 rules (§ Validation Rules) to records/membership value columns, so only `duplicate_rows`
 and `mutate_cells` ever reach `history` — near-duplicate `jitter` is confined to numeric
 `prop__` / `elem__` payload columns, and `history` has none (its one numeric column,
@@ -739,7 +760,8 @@ nhs), at the default thread cap and the 3 GiB memory-limit default, THP `madvise
 
 | Run | Wall | Peak RSS |
 |---|---|---|
-| security-logs, 21 operations covering all twelve kinds at about 1 % (53,025 defects) | 43.4 s | 3.29 GiB |
+| security-logs, the shipped [`docs/examples/security-logs/corrupt.yaml`](../examples/security-logs/corrupt.yaml), all thirteen kinds at about 1 % (57,409 defects) | 41.9 s | 3.29 GiB |
+| security-logs, `mistype_reference` `typo` at 1 % of the decisions' subjects (4,384 cells, thousands of distinct orphans) | 8.8 s | 2.03 GiB |
 | security-logs, `drop_events` at `rate: 0.01` on `history` | 8.45 s | 2.24 GiB |
 | security-logs, engine-written columns renamed and dropped, an author column dropped | 7.6 s | 2.054 GiB |
 | nhs, an earlier operation set at about 1 % (2,013 defects), not the shipped `corrupt.yaml` | 8.2 s | 1.80 GiB |
@@ -758,7 +780,7 @@ rule and locator, plus its **acts**, what it did to the working set.
 
 | Act | Recorded by | Footprint |
 |---|---|---|
-| `CellAct` — a value written into an existing row's cell | `null_cells`, `mutate_cells`, `dangle_reference`, `mispoint_reference` (an edge's co-written cells are acts of their own), `shift_sim_time` (`sim_time`), `distort_intervals` (the timing cells) | table, the row after the write, column, value before and after |
+| `CellAct` — a value written into an existing row's cell | `null_cells`, `mutate_cells`, `dangle_reference`, `mispoint_reference`, `mistype_reference` (an edge's co-written cells are acts of their own), `shift_sim_time` (`sim_time`), `distort_intervals` (the timing cells) | table, the row after the write, column, value before and after |
 | `RowAddedAct` — a row added | `duplicate_rows` (each copy), `insert_rows` (each phantom) | table, the new row, the columns this act transformed in it (empty for an exact copy) |
 | `RowRemovedAct` — a row removed | `delete_rows`, `drop_events`, `freeze_series` | table, the removed row's operation-start content |
 | `ColumnAct` — a column renamed, retyped or dropped | `schema_drift` | table, the change, the column before and after |
@@ -809,8 +831,9 @@ The oracles read those clauses and the contract names they key on through the
 conformance module's public rule surface ([`conformance.md`](conformance.md) § The rule
 surface the corrupter shares): one copy of each rule, never a mirror kept in step by hand.
 Where `validate` and the contract disagree, that is a reader defect, fixed in the reader,
-never mirrored. A draft no oracle returns is handed to the contract-rule oracle, which
-declares `contract-only` or `none` (§ The impact vocabulary).
+never mirrored. The contract-rule oracle answers for every draft beside them: its rules are
+named on the defect, and decide between `contract-only` and `none` when no check oracle
+returns it (§ The impact vocabulary).
 
 **Soundness.** A subject's verdict depends only on its read set. If an operation flips a
 subject from passing to failing, it touched the read set, so some draft participates and
@@ -826,7 +849,7 @@ self-check and the agreement harness).
 | `impact` entry | Meaning | `validate` sees it |
 |---|---|---|
 | `C3`, `C12` (structural); `C6`, `C7`, `C9`, `C10`, `C11`, `C13`, `C16`, `C17`, `C18`, `C19`, `C20` (semantic) | this defect makes that conformance check fail | yes |
-| `contract-only` | no conformance check fails from this defect, but it breaks a rule the contract states that its conformance procedure does not check (R1–R8 below) | no |
+| `contract-only` | no conformance check fails from this defect, but it breaks a rule the contract states that its conformance procedure does not check; `contract_rules` names it (below) | no |
 | `none` | no conformance check fails and no contract rule is broken: the stored values are legal and wrong | no |
 
 A defect's `impact` is either a non-empty set of check codes or exactly one sentinel; a
@@ -835,21 +858,74 @@ operation adds, removes or renames a table, writes an identity column, or touche
 `branches`, so C1, C2, C4, C5, C8, C13's structural clauses and C15 hold by construction
 (§ Structural breaks).
 
-**The contract rules.** When no check code fires, the contract-rule oracle evaluates a
-closed list of rules: each is contract text no clause of C1–C20 reads, and an operation
-can break. They are evaluated per defect on the post-operation state, with the same
-read-set participation as the checks.
+**The contract rules.** The contract states nine rules that no clause of C1–C20 reads and an
+operation can break. Each has one name, forge's own, stated as the rule that should hold. The
+contract-rule oracle evaluates every rule for every defect, on the post-operation state, with
+the same read-set participation as the checks, and the defect carries the names it breaks as
+`contract_rules`, in this order:
 
-| Rule | Contract text | Subject | Broken by |
+| Name | The contract's rule | Subject | Broken by |
 |---|---|---|---|
-| R1. A series' `sim_time` strictly increases | § `history`: "`sim_time` is strictly increasing within a series" | the series | a `shift_sim_time` `collide`, or an `offset` onto an existing tick; `duplicate_rows` on `history` |
-| R2. Consecutive rows of a series differ in value | § `history`: "Consecutive rows in a series always differ in `value`" | the series | a `drop_events` that brings two equal values together; a `mutate_cells` rewrite or a `shift_sim_time` swap that makes neighbours equal; `duplicate_rows` on `history` |
-| R3. `history` is bounded by `slice_at` | § `history`, Row order: "bounded by `sim_time <= slice_at`" | the series | a `shift_sim_time` `offset` past `slice_at` |
-| R4. One records row per `(fork_path, record_id)` | § Required tables | the records identity | `duplicate_rows` on a records table |
-| R5. `record_index` is dense and follows creation order | § Dense record index | the table's index sequence | `duplicate_rows` (a repeat); `delete_rows` (a gap, unless it removed the highest index); `insert_rows` (a phantom whose index outranks a later-created record) |
-| R6. A value declaration holds | § Column value declarations: `required`, `min`, `max` | the cell | `null_cells` on a `required` column; `mutate_cells`, jitter or resample past a declared `min` or `max` |
-| R7. A membership row's owner has a records row | § Membership-category tables: `record_id` is the owning record's id | the membership row | `delete_rows` of a records row that owns membership rows (C10 and C20 never read the owner row; C18 fires for a deleted owner's roles rows, and C17 when the deleted row is an `engine__queue`) |
-| R8. An engine-written column holds its contract type and, where the contract says so, a value | § Engine-written columns: each column's type, and "never NULL" on the emitted values | the cell, or the column entry | `null_cells` on a never-NULL engine-written column no check reads (`capacity__retiring`, `booking__horizon`, `booking__slot_interval`, `booking__discipline`, `booking__retiring`); a `schema_drift` retype of an engine-written column away from its contract type whose values still cast (`capacity__units`, `run__<L>`, a roles `elem__run`, an `engine__decision` or `engine__waiter` `prop__run` to `VARCHAR`; `entered__<L>` to `DOUBLE`) |
+| `history-time-increases` | § `history`: "`sim_time` is strictly increasing within a series" | the series | a `shift_sim_time` `collide`, or an `offset` onto an existing tick; `duplicate_rows` on `history` |
+| `history-value-changes` | § `history`: "Consecutive rows in a series always differ in `value`" | the series | a `drop_events` that brings two equal values together; a `mutate_cells` rewrite or a `shift_sim_time` swap that makes neighbours equal; `duplicate_rows` on `history` |
+| `history-within-slice` | § `history`, Row order: "bounded by `sim_time <= slice_at`" | the series | a `shift_sim_time` `offset` past `slice_at` |
+| `one-row-per-record` | § Required tables: one records row per `(fork_path, record_id)` | the records identity | `duplicate_rows` on a records table |
+| `record-index-dense` | § Dense record index: dense, in creation order | the table's index sequence | `duplicate_rows` (a repeat); `delete_rows` (a gap, unless it removed the highest index); `insert_rows` (a phantom whose index outranks a later-created record) |
+| `declared-value-holds` | § Column value declarations: `required`, `min`, `max` | the cell | `null_cells` on a `required` column; `mutate_cells`, jitter or resample past a declared `min` or `max` |
+| `membership-owner-exists` | § Membership-category tables: `record_id` is the owning record's id | the membership row | `delete_rows` of a records row that owns membership rows (C10 and C20 never read the owner row; C18 fires for a deleted owner's roles rows, and C17 when the deleted row is an `engine__queue`) |
+| `engine-column-holds-type` | § Engine-written columns: each column's type, and "never NULL" on the emitted values | the cell, or the column entry | `null_cells` on a never-NULL engine-written column (`capacity__retiring`, `booking__horizon`, `booking__slot_interval`, `booking__discipline`, `booking__retiring`); a `schema_drift` retype of an engine-written column away from its contract type whose values still cast (`capacity__units`, `run__<L>`, a roles `elem__run`, an `engine__decision` or `engine__waiter` `prop__run` to `VARCHAR`; `entered__<L>` to `DOUBLE`) |
+| `interval-within-holder` | "No holders or waiters interval outlives its holder or its run" | the interval (below) | an opened, overlapped, shifted or mis-pointed hold or wait |
+
+The rules and the checks are independent, and `impact` reads the checks first:
+
+| Checks broken | Contract rules broken | `impact` | `contract_rules` |
+|---|---|---|---|
+| some | none | the codes | absent |
+| some | some | the codes | the names |
+| none | some | `contract-only` | the names |
+| none | none | `none` | absent |
+
+**The interval rule.** Its subject is a row of a type's `capacity__holders` collection or of
+`engine__queue`'s `waiters` whose member pair names a live record of a declared type, the
+**holder**. The interval ends at `left_sim_time`, or is open when that is NULL. The rule is
+broken when the interval outlives an **end**: a closed interval ends after it, or an open one
+exists although the end is at or before `slice_at`.
+
+| Clause | The end |
+|---|---|
+| the record | the holder's `deactivated_at`, when it has one |
+| the run | the end of the lifecycle run that took the hold or queued the wait |
+
+The claim column (`elem__claim` on a holder, `elem__on_acquired_rule` on a waiter) holds a
+transition id `<lifecycle>:<state>:<transition>`, which names the lifecycle L. The **run** is
+the one the holder was in when the interval began: its latest `run__<L>` row of `history` at
+or before `joined_sim_time`, when that value is 1 or more. It ends at the earlier of two rows
+of the holder, at or before `slice_at`:
+
+- the first `state__<L>` row, at or after the run's own row, whose value is a terminal state
+  of L;
+- the first later `run__<L>` row whose number is greater.
+
+The second is needed because the contract keeps one net value per instant: a lifecycle that
+finishes and restarts in one instant shows no terminal state, only the increment. The search
+starts at the run's own row, not at `joined_sim_time`, because a hold pointed at a patient
+whose pathway was already over outlived that run from its first instant. Run values are text
+in `history` and compare as integers; a value that is no integer (`1.5`, `x1`, NULL) is no
+run, and of run rows tied at one instant the greatest number counts. When the claim names no
+lifecycle of the holder's type, the holder was in no run at `joined_sim_time`, or neither end
+exists, the run clause does not apply: there is no run to outlive.
+
+A defect takes part when it writes the row's timing, member or claim cells (in a copy, only
+the cells the operation transformed), writes the holder's `deactivated_at` or adds its records
+row, or adds, removes or rewrites a row of those two series:
+
+| Operation | Breaks it when |
+|---|---|
+| `distort_intervals` `overlap` | the pair's two intervals belong to different runs of one member: the first then ends inside the second run |
+| `distort_intervals` `gap`, `left_before_join` | never: both end the interval no later than before |
+| `null_cells` on `left_sim_time` | the interval's holder or run has ended |
+| `mispoint_reference` on the member id | the new holder was deactivated, or its latest run as the interval began ended, before the interval does, even before it began |
+| `shift_sim_time`, `mutate_cells` on the state or run series | the run's end then lies before the interval's |
 
 **What conformance does not detect, and how each is labelled.** Five shapes the contract
 forbids pass C1–C20, and forge's `validate` adds no check beyond the contract's procedure
@@ -860,9 +936,9 @@ conformance check.
 
 | Shape | Operation that injects it | Label |
 |---|---|---|
-| Tied `history` rows | `shift_sim_time` `collide`; `duplicate_rows` on `history` | `contract-only` (R1) when no check fires. C6 is deterministic through its `value DESC` tie-break, and the exporters' as-of rule reads a tie by its least value |
-| A NULL write after creation | none: `null_cells` cannot target `history.value`, and no mutation yields NULL. A NULL records cell reads as "property absent", which a never-supplied property legitimately is | a NULL records cell is `none`, unless the column declares `required` (R6) or a check fires (C6 on a tracked column, C7, C18, C19) |
-| An exact duplicate row | `duplicate_rows` | records: C9, C17 or C19 when they fire, else `contract-only` (R4, R5). `history`: `contract-only` (R1). Membership: C20, always (a repeated `join_index`) |
+| Tied `history` rows | `shift_sim_time` `collide`; `duplicate_rows` on `history` | `contract-only` (`history-time-increases`) when no check fires. C6 is deterministic through its `value DESC` tie-break, and the exporters' as-of rule reads a tie by its least value |
+| A NULL write after creation | none: `null_cells` cannot target `history.value`, and no mutation yields NULL. A NULL records cell reads as "property absent", which a never-supplied property legitimately is | a NULL records cell is `none`, unless the column declares `required` (`declared-value-holds`) or a check fires (C6 on a tracked column, C7, C18, C19) |
+| An exact duplicate row | `duplicate_rows` | records: C9, C17 or C19 when they fire, else `contract-only` (`one-row-per-record`, `record-index-dense`). `history`: `contract-only` (`history-time-increases`). Membership: C20, always (a repeated `join_index`) |
 | A zero-width membership interval | none: `gap` keeps `left' ≥ joined + 1`, `overlap` keeps `left' > B.joined ≥ joined`, `left_before_join` inverts strictly | no operation writes one (§ Invariants) |
 | A second fixed table | none: no operation adds a table | not a corrupter defect; the contract's C3 text does not require exactly one fixed table ([`conformance.md`](conformance.md) § Forward constraints) |
 
@@ -890,15 +966,15 @@ Measured on the spanning fixtures:
 | drop a lifecycle run column (`prop__run__<L>`, tracked) | C11, C12, C18 |
 | drop `prop__capacity__units` (always tracked) | C11, C12 |
 | rename an untracked engine-written column (`prop__booking__horizon`) | C12 |
-| rename or drop `engine__queue.prop__serves` | C3 |
+| rename or drop `engine__queue.prop__serves` | C3, where a waiters column declares that its ids are of the kind `prop__serves` names; `none` on a bundle without one |
 
 Every other structural check holds by construction: no operation adds, removes or renames a
 table, writes an identity column, or touches `branches`, and the writer regenerates the
-catalog half of the sidecar from what it wrote (§ The base-emit writer). The one structural
-break no operation can declare — an output with no row on the branch's `fork_path`, which
-fails C8 — is refused by the total-erasure guard (§ Validation Rules). A retype changes no
+catalog half of the sidecar from what it wrote (§ The base-emit writer). C8 holds whatever is
+removed: it constrains the `fork_path` values present, and an emit with no row is legal
+([`conformance.md`](conformance.md)). A retype changes no
 name, so it breaks no structural check: forge's C12 reads names and `engine_written` tags,
-not types, and R8 labels an engine-written column retyped off its contract type.
+not types, and `engine-column-holds-type` labels an engine-written column retyped off its contract type.
 
 ### Engine kinds and engine-written columns
 
@@ -931,7 +1007,7 @@ referenced row, C19 on a `generated`, `arrives` or `made_by` row):
 | `prop__run__<L>` | `mutate_cells` `scale`, or jitter on a copy | C6, and C18 when the new run breaks `run ≥ 0`, the NULL rule, a roles row's `elem__run ≤ run` or a decision's `run ≤` its subject's |
 | `prop__entered__<L>` (untracked) | `null_cells` on a row whose `run__<L>` > 0; `mutate_cells` | C18; `none` |
 | `prop__capacity__units` (always tracked) | `mutate_cells` `scale`, jitter on a copy | C6 |
-| `prop__capacity__units` | `schema_drift` retype to `VARCHAR` | `contract-only` (R8) |
+| `prop__capacity__units` | `schema_drift` retype to `VARCHAR` | `contract-only` (`engine-column-holds-type`) |
 | `prop__capacity__queue` (tracked reference to `engine__queue`) | `dangle_reference`; `mispoint_reference` | C6, C17; C6 |
 | a parent link `prop__<link>` (immutable, untracked reference) | `null_cells`; `dangle_reference`; `mispoint_reference` | C19; C17; C19 when the new link collides inside its origin group, else `none` |
 | a roles `elem__run` / `elem__lifecycle` | `mutate_cells` | C18 |
@@ -939,7 +1015,7 @@ referenced row, C19 on a `generated`, `arrives` or `made_by` row):
 | `records__engine__queue.prop__serves` (enum-domained) | `mutate_cells` `out_of_domain` | C16, and C17 for each waiter row with a non-NULL `elem__eligible` it governs |
 | a row of an engine kind | `duplicate_rows` | C17 when another row references it, else `contract-only` (C19 holds an engine row only to `origin = engine`) |
 | `records__engine__decision.prop__subject` (any-kind) | `dangle_reference`; `mispoint_reference`; `null_cells` | C17, C18; C18 when the new subject's run is lower than the decision's, else `none`; C18 (the edge is NULL together, so C7 holds) |
-| a never-NULL untracked engine-written column (`capacity__retiring`, `booking__horizon`, …) | `null_cells` | `contract-only` (R8) |
+| a never-NULL untracked engine-written column (`capacity__retiring`, `booking__horizon`, …) | `null_cells` | `contract-only` (`engine-column-holds-type`) |
 
 The waiter lines are decided on the conformance spanning fixture: neither published emit has
 a waiter at the pin with `elem__eligible` set.
@@ -952,16 +1028,17 @@ and graders, not a rule an operation applies.
 
 | Operation | `class` | Locator | Can declare |
 |---|---|---|---|
-| `null_cells` | `missing_value` | cell | C6 (a tracked round-trippable cell), C7 (a half-NULL group), C18, C19 (a parent link); `contract-only` (R6, R8); `none` |
-| `mutate_cells` | one per mutation kind (§ What mutate_cells does) | cell | C6, C16, C17 (an `ids_of_kind_in` element; a governing `prop__serves`), C18; `contract-only` (R2 on `history.value`, R6); `none` |
-| `duplicate_rows` exact / `jitter` / `mutation` | `duplicate_row` / `near_duplicate_row` / `conflicting_duplicate_row` | row (post-corruption) | C9, C17, C19, C20, and for a transformed cell C6, C16, C18; `contract-only` (R1, R2, R4, R5) |
-| `delete_rows` | `deleted_row` | row (source coordinate) | records: C6, C10, C17, C18; `contract-only` (R5, R7); never C9. Membership: C20 when a later `join_index` of the owner survives, else `none` |
-| `insert_rows` | `phantom_row` | row (post-corruption) | C13 (a kind with a tracked round-trippable property), C19 (a `generated`, `arrives` or `made_by` donor); `contract-only` (R5); `none` |
-| `schema_drift` | `column_rename` / `column_retype` / `column_drop` | column | C3, C12 (§ Structural breaks), C6, C11, C13, C18; `contract-only` (R8); `none` |
+| `null_cells` | `missing_value` | cell | C6 (a tracked round-trippable cell), C7 (a half-NULL group), C18, C19 (a parent link); `contract-only` (`declared-value-holds`, `engine-column-holds-type`, `interval-within-holder` on `left_sim_time`); `none` |
+| `mutate_cells` | one per mutation kind (§ What mutate_cells does) | cell | C6, C16, C17 (an `ids_of_kind_in` element; a governing `prop__serves`), C18; `contract-only` (`history-value-changes` on `history.value`, `declared-value-holds`); `none` |
+| `duplicate_rows` exact / `jitter` / `mutation` | `duplicate_row` / `near_duplicate_row` / `conflicting_duplicate_row` | row (post-corruption) | C9, C17, C19, C20, and for a transformed cell C6, C16, C18; `contract-only` (`history-time-increases`, `history-value-changes`, `one-row-per-record`, `record-index-dense`) |
+| `delete_rows` | `deleted_row` | row (source coordinate) | records: C6, C10, C17, C18; `contract-only` (`record-index-dense`, `membership-owner-exists`); never C9. Membership: C20 when a later `join_index` of the owner survives, else `none` |
+| `insert_rows` | `phantom_row` | row (post-corruption) | C13 (a kind with a tracked round-trippable property), C19 (a `generated`, `arrives` or `made_by` donor); `contract-only` (`record-index-dense`); `none` |
+| `schema_drift` | `column_rename` / `column_retype` / `column_drop` | column | C3, C12 (§ Structural breaks), C6, C11, C13, C18; `contract-only` (`engine-column-holds-type`); `none` |
 | `dangle_reference` | `dangling_reference` | cell | C6 (a tracked reference), C10 (a member id), C17, C18 (an any-kind subject) |
-| `mispoint_reference` | `mispointed_reference` / `point_in_time_dangling_reference` | cell | C6 (a tracked reference), C18, C19 (a parent link); `none`. `constraint` changes the `class`, never the `impact` |
-| `freeze_series`, `drop_events`, `shift_sim_time` | § What freeze_series, drop_events, and shift_sim_time do | row | § The C6 oracle and the anchor-participant rule: C6, C11, C13; `contract-only` (R1–R3); `none` |
-| `distort_intervals` `overlap` / `gap` | `overlapping_interval` / `interval_gap` | cell (`left_sim_time`) | `none` — C10 and C20 cannot fire (Invariants) |
+| `mistype_reference` | `mistyped_reference` (`typo`) / `case_drift_reference` (`case`) / `whitespace_pad_reference` (`whitespace`) | cell | C17 (a records reference), C6 with it when tracked; C10 (a member id); C18 with C17 (a decision's or waiter's `subject`); C19 with C17 in the rare case of a parent link whose orphan id two children of one `(origin, origin_number)` share |
+| `mispoint_reference` | `mispointed_reference` / `point_in_time_dangling_reference` | cell | C6 (a tracked reference), C18, C19 (a parent link); `contract-only` (`interval-within-holder`, a member id); `none`. `constraint` changes the `class`, never the `impact` |
+| `freeze_series`, `drop_events`, `shift_sim_time` | § What freeze_series, drop_events, and shift_sim_time do | row | § The C6 oracle and the anchor-participant rule: C6, C11, C13; `contract-only` (the three `history-*` rules; `interval-within-holder` when a moved state or run row ends a holder's run sooner); `none` |
+| `distort_intervals` `overlap` / `gap` | `overlapping_interval` / `interval_gap` | cell (`left_sim_time`) | `none` — C10 and C20 cannot fire (Invariants); `overlap` across two runs of one holder is `contract-only` (`interval-within-holder`) |
 | `distort_intervals` `left_before_join` | `inverted_interval` | row | C10; and C20 when the rewritten join instant rises above the join instant of the owner's next row (higher `join_index`) |
 
 A multi-table operation's defects are resolved per defect, so a pooled `null_cells` over
@@ -989,7 +1066,7 @@ The C6 oracle reads the latest value of each touched series in one statement and
 same codec, on the same gate, C6 itself evaluates. `validate` returns a verdict on every
 retype `corrupt` can write: C18 reads run values through a cast
 ([`conformance.md`](conformance.md)), so a run column retyped to `VARCHAR` whose values
-still cast breaks no check (R8 labels it), and a non-NULL value that does not cast fails
+still cast breaks no check (`engine-column-holds-type` labels it), and a non-NULL value that does not cast fails
 C18 at its row.
 
 **`dangle_reference`'s population is restricted three ways**, each an instance of one
@@ -1047,6 +1124,32 @@ a cell (or a `mispoint_reference` that later re-dangles one) **heals** the earli
 resolution — the sentinel is trivially excluded from any donor pool, so the mis-point is
 always eligible, and the earlier declaration stands as a sound over-declaration.
 
+**`mistype_reference` misspells a reference that resolves.** Its unit is one reference cell,
+as `dangle_reference`'s is: a records reference (fixed, any-kind or engine-written) or a
+membership member id. Beside `dangle_reference`'s three population filters it has a fourth:
+the id names a live record of its kind, because an id that names nothing has no right answer
+left to misspell. `mutation` is required and takes the three transforms that leave a
+recognisable id:
+
+| `mutation` | Candidates for the new id |
+|---|---|
+| `{kind: typo}` | each exchange of two adjacent characters that changes the id, positions scanned from the unit's seeded start, then the id with its last character struck again, and again |
+| `{kind: case, form: upper \| lower \| title \| swap}` | the id in that case |
+| `{kind: whitespace, where: leading \| trailing}` | the id with one space added |
+
+The unit takes the first **acceptable** candidate: one that differs from the id and is absent
+from the kind's **held ids**, which are its live records, the records this run deleted, its
+pinned ids, every orphan an earlier run recorded, and every orphan this run made by another
+route (a dangle's sentinel, a rewritten history value). So a typo never resolves by accident.
+It may meet an orphan an earlier `mistype_reference` unit made: both cells then name one
+orphan and share its key. `case` and `whitespace` have one candidate each, and a unit whose
+candidate is not acceptable (an all-digit id has no case) is a no-mutation unit.
+
+A records reference's `ref_index__<name>` is co-written with the orphan's recorded index,
+and its `ref_kind__<name>` is kept; a member pair has no index column, so only the id is
+written. `history` is never touched, so a tracked reference's trail keeps the right id and
+C6 catches the cell. The new id's keys are slipped from the target's own (§ Orphan keys).
+
 **`schema_drift` transforms the catalog, not row identities.** A rename relabels the
 column in `WorkingTable.spec` and the Arrow field, preserving the `ColumnSpec`'s other
 fields; a retype casts via DuckDB `CAST`, updating `type` while keeping `references` /
@@ -1090,23 +1193,23 @@ defect, one `DefectRecord`, one `CellAct` per written cell; the locator is the
 |---|---|---|---|---|
 | `null_cells` | NULL | NULL | NULL | consistent: a whole missing reference |
 | `dangle_reference` | `__dangling__<n>` | `-(n + 1)` — negative, hence absent from the 0-based index domain; deterministic from the same suffix `n` | kept, so the edge names a real kind and an absent id; `n` is minted per target kind, the row's `ref_kind__` value | consistent in shape, unresolvable |
+| `mistype_reference` | the misspelt id | the orphan's recorded index, a slip of the target's (§ Orphan keys) | kept | consistent in shape, unresolvable |
 | `mispoint_reference` (both `constraint` modes) | the donor's `record_id` | the donor's `record_index`, read from the operation-start working state | kept; the donor is drawn from that kind's records table | fully consistent: resolves to the wrong row |
 
-A cell whose `ref_kind__<name>` is NULL is filtered out of `dangle_reference` and
-`mispoint_reference` (an unresolvable edge cannot be dangled), as a member pair with a NULL
+A cell whose `ref_kind__<name>` is NULL is filtered out of all three referential
+operations (an unresolvable edge cannot be broken), as a member pair with a NULL
 kind is. Every value operation — `mutate_cells`, jitter, conflict mutation, phantom
 resample, `schema_drift` — refuses every reference column, fixed, any-kind, engine-written
 or member id, at validate time (§ Validation Rules): a value rewrite of one encoding is the
 split-edge state no producer makes.
 
 The index sentinel `-(n+1)`: negative values are absent from a 0-based ordinal domain *by
-construction* — immune to later `insert_rows` phantoms (which mint upward) and requiring no
-working-set scan; deriving it from the id sentinel's suffix `n` keeps the edge visibly one
+construction* — immune to later `insert_rows` phantoms (which mint upward); deriving it from the id sentinel's suffix `n` keeps the edge visibly one
 defect and preserves determinism. `n` is minted once **per target kind** and shared by that
 kind's dangles, so every row dangled toward the same kind carries the same
 (`__dangling__<n>`, `-(n+1)`) pair — harmless, since edge consistency is a per-row property
 and each dangled row has its own `DefectRecord`. How `n` is chosen, and the presentation
-key minted beside it, is § Orphan keys: the keys an orphaned id kept.
+key minted beside it, is § Orphan keys.
 
 Row-scoped operations keep the edge whole by construction. `delete_rows` removes whole
 rows: inbound `ref_index__` cells elsewhere dangle *alongside* their `prop__` siblings —
@@ -1118,44 +1221,76 @@ to the same targets the donor's do. An element column carrying `ids_of_kind_in`
 (`elem__eligible`) is element payload, not an edge: it holds ids as text, one field of a
 struct, and its breaks are C17's, found by the oracle.
 
-### Orphan keys: the keys an orphaned id kept
+### Orphan keys
 
-Every id on a marked bundle that names no record was orphaned by a corrupt run:
-`delete_rows` removed its target, or `dangle_reference` invented it. The corrupter keeps,
-for each id it orphans, the keys that id had or stands for, and declares them with the
-defect. An export renders those keys where it would render the target's key, so an
-integer- or presentation-keyed column shows a real orphan key at every site and export
-invents nothing ([`key-election.md`](key-election.md) for the rendering,
-[`defect-visibility.md`](defect-visibility.md) § The four rules for what a student sees).
+An **orphan** is an id on a marked bundle that names no record; a corrupt run made it. The
+corrupter records, for each id it orphans, the keys an export renders in its place, and
+declares them with the defect. So an integer- or presentation-keyed column shows a real
+orphan key at every site and export invents nothing ([`key-election.md`](key-election.md)
+for the rendering, [`defect-visibility.md`](defect-visibility.md) § The four rules for what a
+student sees).
 
-| Operation | Orphaned id | `record_index` kept | `presentation_id` kept (only when the target kind carries the column) |
+| Route | Orphaned id | `record_index` recorded | `presentation_id` recorded (only when the target kind carries the column) |
 |---|---|---|---|
 | `delete_rows` on `records__<K>` | each removed row's `record_id` that names no row of K after the run's last operation (deleting one copy of a duplicated record, its sibling kept, orphans nothing) | the removed row's own `record_index` — the value every inbound `ref_index__` cell still holds; over several removed copies, the least | the removed row's own value; over several removed copies, the least non-NULL in the column's type order; none when every copy's is NULL |
 | `dangle_reference` toward kind K (a records reference or a member id) | the sentinel `__dangling__<n>` | `-(n+1)`, the value it co-writes into a records reference's `ref_index__` | minted with the same `n`: `__dangling__<n>` under a `VARCHAR` or `VARCHAR(n)` type; `-(n+1)` under a signed integer type that can hold it (`TRY_CAST`); none under any other type (an unsigned integer, `UUID`, `DATE`, …) |
+| `mistype_reference` | the misspelt id | a slip of the target's index, co-written into `ref_index__` | a slip of the target's key |
+| `mutate_cells` on a reference property's `history.value` | the id the new text names, when it names none | a slip of the key of the record the old text named | the same |
 
-A membership removal orphans nothing: no entity id is removed. Every cast to a
-`presentation_id` type — `delete_rows`' least key, the mint's `TRY_CAST` — goes through the
-reader's `cast_to_declared_type`, which refuses a declared type that is not a DuckDB type
-name by shape ([`reader.md`](reader.md) § The records-column taxonomy).
+A membership removal orphans nothing: no entity id is removed. An `ids_of_kind_in` element
+(`elem__eligible`) is payload, not a reference: no export translates it, and it records no
+orphan. Every cast to a `presentation_id` type goes through the one cast function
+([`declared-types.md`](declared-types.md) § The name check).
 
-**The mint.** `n` is the smallest non-negative integer such that `__dangling__<n>` is
-absent from all of:
+**The mint.** A dangle's `n` is the smallest non-negative integer such that `__dangling__<n>`
+is absent from K's working `record_id` column at the operation's start, its presentation key,
+when one is minted, is absent from K's working `presentation_id` column, and none of the id,
+the index `-(n+1)` and the presentation key is recorded for a record this run deleted from K,
+for an earlier run's orphan of K (the source's `Sidecar.orphan_keys`), or for an orphan of K
+this run made by changing text (a slipped negative key, or a history value set to
+`__dangling__0`, could otherwise meet a sentinel's). The run's own dangles toward K are not
+avoided, so they share one `n` and one orphan key.
 
-- K's working `record_id` column at the operation's start;
-- the `record_id`s this run deleted from K (`record_id` is opaque, so a source record may
-  itself be named `__dangling__0`; minting its id after deleting it would give one id two
-  keys);
-- every `record_id` an earlier corrupt run recorded as an orphan of K (the source's
-  `Sidecar.orphan_keys`);
+**The slip.** A mistyped id's key is the key of the record the id named before, with the same
+kind of slip. One orphan `(kind, id)` has one key for the whole run, derived for the first
+unit that makes it, in canonical unit order. A candidate key is acceptable when no live record
+of the kind holds it and it is recorded for no other id of the kind, compared **as typed
+values**: upper-casing a `UUID` gives the same `UUID`, so it is not acceptable.
 
-and such that the presentation key minted for `n`, when one is minted, is absent from K's
-working `presentation_id` column, from the presentation keys this run recorded for a
-deleted record of K, and from every presentation key an earlier run recorded for K. Each
-dangle operation computes `n` at its own start; within one run every dangle toward K
-arrives at the same `n`, because no operation writes a `record_id` of the sentinel's form,
-so one run's dangles toward K share one orphan key. A negative index is absent from the
-0-based domain by construction, and no later phantom collides with it (phantoms mint
-upward).
+| Key | Value |
+|---|---|
+| `record_index`, and a `presentation_id` of an integer type | the first acceptable of: the key with two adjacent digits exchanged, positions scanned from the unit's seeded start; its last digit struck again once, twice, three times (17 → 71, or 177 when 71 is live; 0 takes 10, 100, 1000). Failing those, the smallest acceptable integer above the column's greatest live value (from 0 when none is live), so an index always exists; a presentation key only if the column's type holds it |
+| `presentation_id`, text | the same mutation applied to the target's key when that gives an acceptable value (`PAT_000018` → `pat_000018` under `case: lower`), else the `typo` candidates, which never run out |
+| `presentation_id`, any other type | the key's text with one exchange of two adjacent characters, then with two, keeping the first that DuckDB reads as the column's type: a `UUID` with two hex digits exchanged is still a `UUID` |
+| `presentation_id`, when no candidate is acceptable or the target's is NULL | none |
+
+The last resort matters for a popular target: an id of 64 characters has about 60
+misspellings, each an orphan of its own, while exchanges and struck digits give one index at
+most 18 slips. A repeated target gives its least index and its least non-NULL presentation
+key. A slip is a legal value of its type and can be an odd one: a `DATE` key can slip to the
+year 20240, and exports carry it.
+
+**A history value that stops resolving.** `mutate_cells` on `history.value` reaches reference
+properties. The new text is read as the exports read it
+([`derivations.md`](derivations.md) § The row-state-events derivation):
+
+| The property | The new text | Result |
+|---|---|---|
+| a fixed reference | names a live record (a `resample`, or a typo that lands on one) | no orphan |
+| a fixed reference | names none | an orphan of the target kind |
+| an any-kind reference, `<kind>:<id>` | a kind the column can name, an id that names none | an orphan of that kind |
+| an any-kind reference | a kind the column cannot name (`oredr:o03`) | no kind, so no key |
+| an any-kind reference whose column declares one kind | no colon (`n/a`, a truncated `ord`) | an id of that kind, the whole text |
+| an any-kind reference whose column declares several | no colon | an id with no kind, so no key |
+
+The key rule is total, so no history value can stop a run. An id that already has a key (an
+orphan of this run or an earlier one, or a record this run deleted) keeps it and nothing new
+is recorded. A new one slips from the key of the id the old text named, when that text named
+the same kind; otherwise it takes the index rule's last resort and no presentation key.
+`typo`, `case` and `whitespace` slip a text key as the id was slipped, every other mutation
+kind by the `typo` candidates; positions are scanned from the unit's own draw, or from the
+first position for a kind that draws none, so no operation gains a draw. An id with no key
+shows as itself in a text column and as NULL with `reference-unrenderable` in any other.
 
 **Where the keys are recorded.**
 
@@ -1165,31 +1300,30 @@ upward).
   (§ The base-emit writer). Earlier runs' orphans are never re-recorded in a later run's
   entry. The reader exposes the union over every entry as `Sidecar.orphan_keys`
   ([`reader.md`](reader.md) § The corruption marks).
-- **`defects.json`.** Each records `deleted_row` defect whose id is orphaned and each
-  `dangling_reference` defect carries the same key as `orphan_key` (§ `defects.json`
-  version 3: what a consumer reads).
+- **`defects.json`.** Every defect that orphans an id carries the same key as `orphan_key`
+  (§ `defects.json`: what a consumer reads).
 
 **The consistency guarantee.** After a corrupt run, every `ref_index__` cell that names an
 orphan equals that orphan's recorded `record_index`, so cell sites and translated sites
 render one integer per orphan. Each case holds by construction: `delete_rows` leaves
-inbound cells untouched; `dangle_reference` co-writes `-(n+1)`; a phantom copies its
-donor's reference and `ref_index__` cells verbatim; `null_cells` nulls the id and the
-index together; `mispoint_reference` points at a live record; every value operation
-refuses reference columns. A recorded index never names a live row: phantoms mint above
-the high-water mark within a run and above every earlier recorded orphan index in a
-chained run (§ `insert_rows`), and a minted index is negative. A deleted record's recorded
-`presentation_id` can equal a live phantom's — a phantom may copy its donor's
-`presentation_id` and the donor may be the deleted record — which is the duplicate
-presentation key `insert_rows` already declares, not a further collision.
+inbound cells untouched; `dangle_reference` and `mistype_reference` co-write the recorded
+index; a phantom copies its donor's reference and `ref_index__` cells verbatim; `null_cells`
+nulls the id and the index together; `mispoint_reference` points at a live record; every value
+operation refuses reference columns. A recorded index never names a live row: phantoms mint
+above the high-water mark and past every orphan's index (§ `insert_rows`), a minted index is
+negative, and a slipped one is chosen absent. A deleted record's recorded `presentation_id`
+can equal a live phantom's — a phantom may copy its donor's `presentation_id` and the donor
+may be the deleted record — which is the duplicate presentation key `insert_rows` already
+declares, not a further collision.
 
 **Chained runs.** `corrupt` refuses a source that fails any C1–C13, C15–C20 check, so a
-chained run meets an earlier orphan in one case: a deleted record that nothing references
-and that has no `history` row (a kind with no tracked property). A bundle carrying a
-dangle, a referenced delete, a phantom or a duplicate fails a check and is refused as a
-source. For the reachable case the chained run keeps every earlier entry exactly as
-written (§ The base-emit writer), adds every earlier orphan id to `insert_rows`' id
-universe, floors each kind's index high-water mark over the earlier orphan indexes, and
-mints dangle sentinels past every earlier orphan id and presentation key (above).
+chained run meets an earlier orphan only where nothing that fails a check names it: a deleted
+record that nothing references and that has no `history` row, or a history value that was not
+its series' latest. A bundle carrying a dangle, a mistyped reference, a referenced delete or a
+duplicate fails a check and is refused as a source. The chained run keeps every earlier entry
+exactly as written (§ The base-emit writer), adds every earlier orphan id to `insert_rows`' id
+universe, skips every earlier orphan index when it mints one, and keeps misspellings, slips
+and sentinels clear of every earlier orphan's id and keys.
 
 ### `duplicate_rows` — the `mutation` mode
 
@@ -1241,7 +1375,7 @@ its `record_id` and keys in the working state's kind-K tombstones
 `presentation_id` over the removed copies) — read by `insert_rows`' id universe (§
 `insert_rows`), by the dangle mint's absence domain, and, after the run's last operation,
 by the run's orphan keys: a tombstoned id that names no surviving row is recorded as an
-orphan (§ Orphan keys: the keys an orphaned id kept). A membership removal records
+orphan (§ Orphan keys). A membership removal records
 nothing, since no entity id is removed.
 
 **The wake.** Each removal is one `RowRemovedAct`; the oracles evaluate it on the state
@@ -1249,7 +1383,7 @@ nothing, since no entity id is removed.
 
 | Deleted row | Declares |
 |---|---|
-| a `records__<K>` row, `record_id` R | C6 when R's last row is gone and a series `(K, R, p)` with a non-empty C6 view survives (an orphaned series is unresolved, which C6 fails); C10 when a surviving membership row's member pair names R; C17 when a surviving reference names R (a records reference or member pair, or, for a deleted `engine__queue`, every capacity owner's `prop__capacity__queue` and every waiter's non-NULL `elem__eligible` it governs); C18 when R owns roles rows or is the subject of an `engine__decision` or `engine__waiter` row; `contract-only` for R5 (a gap in `record_index`, unless the row held the highest index) or R7 (R owns membership rows) when no check fires; else `none` |
+| a `records__<K>` row, `record_id` R | C6 when R's last row is gone and a series `(K, R, p)` with a non-empty C6 view survives (an orphaned series is unresolved, which C6 fails); C10 when a surviving membership row's member pair names R; C17 when a surviving reference names R (a records reference or member pair, or, for a deleted `engine__queue`, every capacity owner's `prop__capacity__queue` and every waiter's non-NULL `elem__eligible` it governs); C18 when R owns roles rows or is the subject of an `engine__decision` or `engine__waiter` row; `contract-only` for `record-index-dense` (a gap in `record_index`, unless the row held the highest index) or `membership-owner-exists` (R owns membership rows) when no check fires; else `none` |
 | a membership row | C20 when a later `join_index` of the same owner survives (a gap in the join order); else `none` — removing the owner's highest-index row leaves a legal history: the member simply never joined |
 
 **A deletion never declares C9.** The contract's C9 holds a pinned id to *at most* one row,
@@ -1279,16 +1413,15 @@ table — a verbatim clone (`fork_path`, `origin`, `origin_number`, lifecycle, p
   from the kind's id universe wins (termination: the universe is finite). The id is
   deliberately plausible — a transposed real id, not a sentinel — because a phantom's
   teaching value is looking real.
-- **`record_index`** — a fresh ordinal: per-table high-water mark `+ 1 + i`, for
-  the operation's *i*-th phantom in assignment order (ascending selected-unit
-  order, matching the id-assignment discipline). The high-water mark is engine
-  state per `records__<K>` working table — initialized to the table's maximum
-  `record_index` when the working set loads (`rows − 1`, by input density), raised
-  then to at least the largest `record_index` an earlier corrupt run recorded as an
-  orphan of K, advanced past each minted phantom, never lowered — so a fresh ordinal is
-  strictly above every ordinal that has *ever* appeared in the working table,
-  not merely above the current maximum, which an earlier `delete_rows` may have
-  lowered. Deletion gaps are never reused, suffix gaps included: `max` over the
+- **`record_index`** — a fresh ordinal: the next integer above the table's high-water
+  mark that no orphan of K holds, this run's or an earlier one's, in assignment order
+  (ascending selected-unit order, matching the id-assignment discipline). The high-water
+  mark is engine state per `records__<K>` working table — initialized to the table's
+  maximum `record_index` when the working set loads, advanced to each minted index, never
+  lowered — so a fresh ordinal is strictly above every ordinal that has *ever* been a row
+  of the working table, not merely above the current maximum, which an earlier
+  `delete_rows` may have lowered, and it skips an orphan's index rather than starting past
+  the greatest one: one slipped key of 119,999 does not push every later phantom past it. Deletion gaps are never reused, suffix gaps included: `max` over the
   current working table alone would re-mint an ordinal whose row a deletion
   removed, and a stale inbound `ref_index__` cell dangling toward that ordinal
   would silently re-resolve to the phantom — an undeclared mispoint-shaped pair
@@ -1316,7 +1449,7 @@ non-NULL cell of every records `prop__` column whose `references` target is K; t
 sidecar's pinned ids for K; the working state's kind-K tombstones
 (`CorruptState.deleted_records` — every id an earlier `delete_rows` removed from
 `records__<K>`; § `delete_rows`); every id an earlier corrupt run recorded as an orphan of
-K (the source's `Sidecar.orphan_keys`, § Orphan keys: the keys an orphaned id kept); and
+K (the source's `Sidecar.orphan_keys`, § Orphan keys); every orphan of K this run made; and
 the ids already assigned to earlier phantoms of the same operation. This buys **phantom isolation** (§ Invariants): no history series, no
 inbound reference, no pin — and, because referencing cells and tombstones are in the
 universe, no accidental healing of an earlier `dangle_reference` sentinel and no
@@ -1331,7 +1464,7 @@ locator carrying the phantom's post-corruption coordinate (`fork_path`, the fres
 |---|---|
 | on a kind with a `history_tracked` round-trippable property | C13 — the phantom carries no `history`, so it lacks its genesis row |
 | cloned from a `generated`, `arrives` or `made_by` donor on a type table | C19 — it shares its donor's `(origin, origin_number)` group, claiming the same cause as a real row |
-| whose fresh `record_index` outranks a later-created record | `contract-only` (R5) when no check fires |
+| whose fresh `record_index` outranks a later-created record | `contract-only` (`record-index-dense`) when no check fires |
 | of a listed donor, or on an engine kind, on a kind with no tracked property | `none`: a ghost that passes every check and every rule |
 
 The phantom keeps its donor's `origin` and `origin_number` because every alternative
@@ -1353,8 +1486,8 @@ over its timeline of length N — is fixed: `cut: after_first` sets `c = 1` (onl
 first timeline row is kept); `cut: random` draws `c` uniformly from `[1, N−1]`. Every
 timeline row past the first `c` is removed, including rows past `slice_at`. The kept
 prefix ends at the frozen value; the records snapshot is untouched, so when the
-suppressed tail contained the anchor, the round-trip breaks (§ Family-C's impact rule:
-mirroring C6). One defect per removed row: `class: frozen_series_event`, row locator,
+suppressed tail contained the anchor, the round-trip breaks (§ The C6 oracle and
+the anchor-participant rule). One defect per removed row: `class: frozen_series_event`, row locator,
 the removed row's source coordinate.
 
 **`drop_events`.** Each selected event row is removed. One defect per removed row:
@@ -1475,7 +1608,7 @@ a column act on the column) participates in its series directly.
 |---|---|
 | Freeze whose suppressed tail contains the anchor, exposed older value differs | the suppressed ex-anchor row declares `C6`; the rest of the tail declares a sentinel |
 | Freeze cut entirely below the anchor (anchor kept) | sentinels only |
-| Drop of a mid-series event | `none` (a lost CDC message), or `contract-only` when it brings two equal values together (R2) |
+| Drop of a mid-series event | `none` (a lost CDC message), or `contract-only` when it brings two equal values together (`history-value-changes`) |
 | Drop of the anchor, exposed value differs | `C6` |
 | Drop of the anchor, exposed value's codec text equal | a sentinel (actual divergence decides) |
 | Drop or shift-out of a series' entire C6 view | no C6: the series leaves C6's iteration and the records cell is an orphaned snapshot value; a drop that empties the whole `(kind, property)` pair declares `[C11, C13]` |
@@ -1483,11 +1616,11 @@ a column act on the column) participates in its series directly.
 | Offset shifting the genesis tick off `created_sim_time` | `[C13]`, or `[C6, C13]` when the genesis tick was also the anchor |
 | Offset shifting a non-anchor event above the anchor (new anchor, value differs) | `C6` |
 | Offset shifting the anchor past `slice_at` (older value exposed, differs) | `C6` |
-| Offset of a non-anchor event past `slice_at` | `contract-only` (R3) |
+| Offset of a non-anchor event past `slice_at` | `contract-only` (`history-within-slice`) |
 | Zero-rounded offset delta (the row is unchanged) | no defect emitted; the unit is not counted (the no-mutation rule) |
-| Collide of a non-anchor event onto a lower tick | `contract-only` (R1, the canonical tick collision) |
-| Collide of the anchor onto its predecessor tick | the collided pair resolves through C6's `value DESC` tie-break: `C6` iff the resolved value diverges, else `contract-only` (R1) |
-| Swap not involving the anchor | a sentinel per moved row (`contract-only` when neighbours become equal, R2) |
+| Collide of a non-anchor event onto a lower tick | `contract-only` (`history-time-increases`, the canonical tick collision) |
+| Collide of the anchor onto its predecessor tick | the collided pair resolves through C6's `value DESC` tie-break: `C6` iff the resolved value diverges, else `contract-only` (`history-time-increases`) |
+| Swap not involving the anchor | a sentinel per moved row (`contract-only` when neighbours become equal, `history-value-changes`) |
 | Swap involving the anchor, round-trip fails | each moved row that was or becomes the anchor declares `C6`; swapping the anchor's own tick hands it to the partner, which typically becomes the new anchor — then both records declare `C6`, a joint, sound declaration |
 | Equal-value swap (byte-identical multiset) | no defects emitted; the unit is not counted (the no-mutation rule) |
 | Series already failing C6 from an earlier operation, this operation touches no anchor | a sentinel here — the earlier record already carries the `C6` |
@@ -1549,16 +1682,19 @@ records `prop__<p>` cell; `C16` when the post-mutation value of an enum-domained
 `ids_of_kind_in` element or the column such an element is governed by; `C18` when the cell
 is one C18 reads (a lifecycle state or run, a `state__<L>` `history.value`, a roles
 `elem__run` or `elem__lifecycle`). C7 is unreachable (NULL-invariance, § Invariants), and
-no reference column is a target (§ Reference edges).
+no reference column is a target (§ Reference edges). A reference property's `history` rows
+are: a rewrite there that leaves the value naming no record records an orphan and its key on
+the defect, whose class, locator and impact are those of any `history.value` mutation
+(§ Orphan keys).
 
 | Condition | Result |
 |---|---|
-| Mutating an untracked or non-round-trippable records `prop__` cell outside an enum domain | `none` — C6 skips or never sees the series (or `contract-only` past a declared `min` / `max`, R6) |
+| Mutating an untracked or non-round-trippable records `prop__` cell outside an enum domain | `none` — C6 skips or never sees the series (or `contract-only` past a declared `min` / `max`, `declared-value-holds`) |
 | A mutation on a tracked enum-domained `prop__` cell | can declare `{C6, C16}` |
 | `enum_domains` absent, or `(kind, p)` unregistered | no C16 — never an empty-registry over-declaration |
 | Mutating a same-tick non-anchor `history.value` row to a value ranking above the anchor | the row becomes the post-state anchor → `C6` iff the round-trip now fails |
 | Mutating the operation-start anchor to a value ranking below a same-tick sibling | the sibling becomes the post-state anchor → `C6` iff the round-trip now fails (the demotion break) |
-| A `history.value` rewrite that makes two neighbours equal | `contract-only` (R2) when no check fires |
+| A `history.value` rewrite that makes two neighbours equal | `contract-only` (`history-value-changes`) when no check fires |
 
 Most mutations are invisible to `validate` (`none`) — the family's teaching point:
 `defects.json` is the only ground truth for them.
@@ -1587,7 +1723,7 @@ carries its post-corruption (rewritten `sim_time`) coordinate like any other mut
 | Defect nature | `location.kind` | Carries `RowRef`? |
 |---|---|---|
 | Single cell nulled, mutated, or overwritten | `cell` | yes |
-| A reference cell dangled or mis-pointed | `cell` | yes |
+| A reference cell dangled, mistyped or mis-pointed | `cell` | yes |
 | One whole row injected (a copy or a phantom) or removed | `row` | yes |
 | A column dropped / renamed / retyped | `column` | no |
 | A `history` event removed (`drop_events`, a `freeze_series` tail row) | `row` | yes (source coordinate) |
@@ -1623,53 +1759,54 @@ sentinels together, so two declarations naming the same checks render byte-ident
 which is what lets `impact` serve as the final canonical-order discriminator.
 
 A record may also carry `orphan_key` (`DefectRecord.orphan_key`, an `OrphanKeyModel`,
-inherited by `ManifestDefect`): the keys the id it orphans kept (§ Orphan keys: the keys
-an orphaned id kept). It is a value the defect declares, not a coordinate: no locator,
-order key or `defect_id` reads it.
+inherited by `ManifestDefect`), the recorded keys of the id it orphans (§ Orphan keys), and
+`contract_rules`, the rules it breaks that no check reads. Both are values the defect
+declares, not coordinates: no locator, order key or `defect_id` reads them.
 
-### `defects.json` version 3: what a consumer reads
+### `defects.json`: what a consumer reads
 
-`defects.json` is at `defect_manifest_version` 3. Its JSON Schema is
+`defects.json` is at `defect_manifest_version` 4. Its JSON Schema is
 [`defect_manifest.schema.json`](../../src/fabulexa_forge/corrupters/defect_manifest.schema.json);
 this section is the contract a consumer (a grader, workshop's answer key, a student given
 the key) reads it by.
 
 | Field | Contract |
 |---|---|
-| `defect_manifest_version` | `3` |
+| `defect_manifest_version` | `4` |
 | `source` | the input sidecar's SHA-256 and its `base_format_version` |
 | `config_fingerprint`, `code_version` | the run's provenance; equal to the values of the `forge_corruption` entry this run appended to the bundle's `base.json` (§ The marked bundle) |
 | `defects[].class`, `rule`, `defect_id` | the defect's class (§ What each operation breaks), the config operation that requested it, its content-derived id |
 | `defects[].location.table` | a table name of the source `base.json`, verbatim; read `record_kind` and `property` from that `base.json`'s entry, never by splitting the name |
 | `defects[].location.row.keys` | records: `fork_path`, `record_id`; `history`: `fork_path`, `kind`, `record_id`, `property`, `sim_time`; membership: `fork_path`, `record_id`, `join_index` — each `[name, codec_text]` |
-| `defects[].orphan_key` | the keys the id this defect orphans kept: `{kind, record_id, record_index[, presentation_id]}` (§ Orphan keys: the keys an orphaned id kept). Present on every `dangling_reference` defect (the sentinel's minted keys) and on every records `deleted_row` defect whose `record_id` names no row of the kind after the run (the removed row's keys); absent on every other defect — a deleted duplicate copy whose sibling survives and every membership `deleted_row` included. It equals the run's `base.json` `forge_corruption` `orphan_keys` element for the same `(kind, record_id)`, so one run's dangles toward one kind share it. `presentation_id` is a JSON integer under an integer `presentation_id` type, a string otherwise (verbatim for `VARCHAR`, DuckDB's `CAST(… AS VARCHAR)` text for another scalar type), and is omitted when the kind carries none or none was kept or minted |
+| `defects[].orphan_key` | the recorded keys of the id this defect orphans: `{kind, record_id, record_index[, presentation_id]}` (§ Orphan keys). Present on every defect that orphans an id whose kind has a records table: every `dangling_reference`, every `mistyped_reference`, `case_drift_reference` and `whitespace_pad_reference`, every records `deleted_row` whose `record_id` names no row of the kind after the run, and every `mutate_cells` defect that leaves a reference's history value naming no record of a kind its column can name. Absent on every other defect, a deleted duplicate copy whose sibling survives and every membership `deleted_row` included. It equals the bundle's `forge_corruption` `orphan_keys` element for the same `(kind, record_id)`, the run's own or, for a history value that lands on an id an earlier run orphaned, that run's; defects that orphan one id share it. `presentation_id` is a JSON integer under an integer `presentation_id` type, a string otherwise (verbatim for `VARCHAR`, DuckDB's `CAST(… AS VARCHAR)` text for another scalar type), and is omitted when the kind carries none or none was kept, minted or slipped |
 | `defects[].impact` | a non-empty list of check codes sorted by number, or exactly one sentinel. Codes: `C3`, `C12` (structural, only from `schema_drift`); `C6`, `C7`, `C9`, `C10`, `C11`, `C13`, `C16`, `C17`, `C18`, `C19`, `C20` (semantic) |
-| `contract-only` | `validate` passes this defect, but it breaks a rule the contract states and its conformance procedure does not check (R1–R8, § The impact vocabulary): a careful reader of the contract catches it |
+| `contract-only` | `validate` passes this defect, but it breaks a rule the contract states and its conformance procedure does not check: a careful reader of the contract catches it. `contract_rules` is then present |
+| `defects[].contract_rules` | the contract rules this defect breaks that no check reads, by name, in the order of § The impact vocabulary, without repeats. Beside check codes too. Absent when it breaks none, so a defect without it breaks none of the nine |
 | `none` | `validate` passes this defect and no contract rule is broken: the values are legal and wrong; only domain knowledge or the key catches it |
 | `counts.by_class`, `counts.by_impact` | defect counts keyed by class and by each `impact` entry |
 | order of `defects` | by table, locator kind (column < row < cell), `RowRef` keys, column, class, rule, then `impact` compared as a sequence — check codes by number, then the sentinels after every code, `contract-only` before `none` |
 
-An absent member is omitted, never written as `null`: a defect without an orphan key has no
-`orphan_key` member, and an orphan key without a presentation key has no
-`presentation_id`. These are the manifest's only optional members. `orphan_key` is not
-part of a defect's identity: `defect_id`, canonical order and `counts` are computed without
-it, so every defect that carries none is byte-for-byte what version 2 wrote for it. The key
-is attached after the run's last operation from the draft's `(kind, record_id)` pair —
-`delete_rows` names the records row's kind and id, `dangle_reference` the target kind and
-the sentinel — so an id deleted in one operation is checked against the final working
-state. Where each orphan key shows in each export mode is
-[`defect-visibility.md`](defect-visibility.md) § What defects.json promises a grader.
+An absent member is omitted, never written as `null`: `orphan_key`, its `presentation_id`
+and `contract_rules` are the manifest's only optional members. Neither `orphan_key` nor
+`contract_rules` is part of a defect's identity: `defect_id`, canonical order and `counts` are
+computed without them. An orphan key is attached after the run's last operation from the
+draft's `(kind, record_id)` pair, so an id deleted in one operation is checked against the
+final working state. No field records a replaced value: the clean bundle has it at the
+defect's locator. Where each orphan key shows in each export mode is
+[`defect-visibility.md`](defect-visibility.md) § What `defects.json` promises a grader.
 
 Two guarantees bind the file to the bundle: every check `validate` fails on the bundle is a
 code some defect declares — `corrupt` writes no `defects.json` otherwise (§ The self-check
 and the agreement harness) — and, absent cross-operation healing, every declared code fails.
-One defect of each locator kind, on the bed world:
+One defect of each locator kind, and one that breaks a contract rule alone:
 
 ```json
 {"class": "dangling_reference", "defect_id": "…", "impact": ["C6", "C17"], "rule": "lose_the_beds_queue",
  "location": {"kind": "cell", "table": "records__bed", "column": "prop__capacity__queue",
               "row": {"category": "records", "keys": [["fork_path", "trunk"], ["record_id", "b001"]]}},
  "orphan_key": {"kind": "engine__queue", "record_id": "__dangling__0", "record_index": -1}}
+{"class": "tick_collision", "defect_id": "…", "impact": ["contract-only"], "rule": "merged_ticks",
+ "contract_rules": ["history-time-increases"], "location": {"…": "…"}}
 {"class": "deleted_row", "defect_id": "…", "impact": ["C20"], "rule": "drop_first_hold",
  "location": {"kind": "row", "table": "membership__team__capacity__holders",
               "row": {"category": "membership",
@@ -1678,13 +1815,12 @@ One defect of each locator kind, on the bed world:
  "location": {"kind": "column", "table": "records__team", "column": "prop__unit_count"}}
 ```
 
-A strict version-2 reader refuses version 3: its schema admits no `orphan_key`. A reader
-written for version 1 does not read version 2 either: version 1's single sentinel
-`beyond-c1-c12` does not exist (its defects declare `contract-only` or `none`); a membership
-row's keys end in `join_index`, not `joined_sim_time`, so those defects' `defect_id`s differ;
-codes sort by number, not as text, so two defects sharing class, rule and locator can take
-different ordinals and `defect_id`s; and C3, C12 and C17–C20 are declared. Gate on
-`defect_manifest_version`.
+A consumer gates on `defect_manifest_version` and reads `impact` first, for whether
+`validate` catches the defect, then `contract_rules`, for what else a careful reader of the
+contract could cite. What each version changed is in
+[`../migrations/typed-values-and-defects-json-4.md`](../migrations/typed-values-and-defects-json-4.md)
+(4) and [`../migrations/corrupted-bundle-exports.md`](../migrations/corrupted-bundle-exports.md)
+(3).
 
 ### The self-check and the agreement harness
 
@@ -1723,7 +1859,7 @@ heal occurs the earlier label is a sound over-declaration, not a containment bre
 | `validate`'s whole failing set ⊆ declared codes | every test config |
 | failing set = declared codes | every curated recipe, and every agreement case built without healing |
 | each oracle finds a failing subject exactly when `validate` fails its check | each conformance-spanning-fixture variant that fails that check, and the passing fixture; the sixteen variants that fail only through `base.json` or a registry, which no act can reach, are excluded by name |
-| each `contract-only` defect breaks a contract rule; each `none` defect breaks none | a test-side rule checker written independently of the corrupter's oracle, on every recipe |
+| `contract_rules` holds exactly the rules each defect breaks, beside codes too | a test-side rule checker written independently of the corrupter's oracle, on every recipe and golden case |
 
 ### Determinism, canonical ordering, and the config fingerprint
 
@@ -1818,19 +1954,17 @@ recomputed, and `forge_corruption` is written.
 - **`forge_corruption` names the runs that made the bundle.** One entry per corrupt run,
   oldest first, each `{"code_version", "config_fingerprint", "orphan_keys"}`: the first two
   equal to that run's `defects.json` values, `orphan_keys` the ids the run orphaned with
-  their kept keys, sorted by `(kind, record_id)`, one object per distinct pair, an empty
-  list when the run orphans nothing (§ Orphan keys: the keys an orphaned id kept). The
+  their keys, sorted by `(kind, record_id)`, one object per distinct pair, an empty
+  list when the run orphans nothing (§ Orphan keys). The
   engine reads the source's marks through the reader (`Sidecar.forge_corruption`) before
   any work, so a malformed source member — an ill-formed or conflicting `orphan_keys`
   included — refuses the run before `out_dir` is created, and passes the writer the
   source's marks followed by this run's; the writer never copies the member itself
   (§ The marked bundle). An earlier entry is written exactly as the source carried it: its
   `orphan_keys` kept, an empty list kept, an absent member left absent.
-- **Known limit: a `UUID` `presentation_id` column is written back as `VARCHAR`**,
-  declared and physical, so a corrupted bundle types such a key as text (open vault
-  finding
-  `a-corrupt-run-writes-a-uuid-presentation-id-column-back-as-varchar-declared-and-physical`;
-  no published world declares `UUID` or `DATE`).
+- **Every column is written in its working declared type**, the source's or what a
+  `schema_drift` retyped it to, types Arrow cannot hold included
+  ([`declared-types.md`](declared-types.md) § Carriage).
 
 **The writer round-trips every sidecar attribute the reader models** — a declared
 attribute is carried verbatim, an absent attribute stays absent. Identity columns
@@ -1851,8 +1985,8 @@ fails C1 — representable only by omission.
 
 Because the sidecar is regenerated from the catalog the writer just wrote, **C2 holds by
 construction**; because fixed/identity/lifecycle columns are never operation targets,
-**C4/C5 hold**; because `branches` is copied and never mutated, **C8 holds** (the
-total-erasure guard refuses the one output that would fail it). Because the registries are
+**C4/C5 hold**; because `branches` is copied and no operation writes `fork_path`, **C8
+holds**, a bundle with no row included. Because the registries are
 fixed for the run and no corrupter adds, removes or renames a kind or a table, **C1 holds**
 (it needs `engine_owned` on every records and membership entry, which the table entry
 renders from its spec), and **C3 and C12 hold unless a `schema_drift` column act breaks
@@ -1953,9 +2087,9 @@ serialization-only alias), with `populate_by_name=True` so both spellings round-
 `by_alias=True` on both `model_dump` and JSON-Schema generation — the plain `alias` is
 what makes the generated schema, `defects.json`, the round-trip read, and the
 `counts.by_class` grouping key all agree on `class`. No other field is aliased. The
-serializer omits every `None` member (`exclude_none`); `orphan_key` and its
-`presentation_id` are the only members that can be `None`, and the schema marks
-`orphan_key` optional and `OrphanKeyModel` as requiring `kind`, `record_id` and
+serializer omits every `None` member (`exclude_none`); `orphan_key`, its
+`presentation_id` and `contract_rules` are the only members that can be `None`, and the
+schema marks `orphan_key` and `contract_rules` optional and `OrphanKeyModel` as requiring `kind`, `record_id` and
 `record_index`. A future nullable manifest field meets the same rule: absent, never
 `null`.
 
@@ -2037,6 +2171,7 @@ serializer omits every `None` member (`exclude_none`); `orphan_key` and its
     The phantom's `record_index` is likewise strictly above every ordinal that has ever
     appeared in its table — the per-table high-water mark forecloses re-minting a
     deleted row's ordinal (§ `insert_rows`).
+    It is no recorded orphan's index either.
     No earlier defect is healed or resurrected by a phantom. Isolation covers the
     id-linked surfaces only: payload inherited from an already-corrupted donor (a
     C7-broken lifecycle pair; an out-of-domain enum value, cloned or drawn from a
@@ -2091,14 +2226,26 @@ serializer omits every `None` member (`exclude_none`); `orphan_key` and its
     run that produced the bundle, oldest first, its last entry equal to this run's
     `defects.json` `code_version` and `config_fingerprint` and carrying this run's
     `orphan_keys`.
-31. **Orphan-key consistency.** After a corrupt run, every `ref_index__` cell naming an
-    orphaned id equals that id's recorded `record_index`; no recorded index names a live
-    row; and `Sidecar.orphan_keys` of the output never records one `(kind, record_id)`
-    with two keys (§ Orphan keys: the keys an orphaned id kept).
-32. **Answer key and marker agree on orphans.** Every `dangling_reference` defect and
-    every records `deleted_row` defect whose id names no row after the run carries the
-    `orphan_key` its run's `forge_corruption` entry records for that `(kind, record_id)`;
-    no other defect carries one.
+31. **Every orphan has a key.** On a bundle `corrupt` made, each id in a reference cell, a
+    member pair or a reference's `history` value that names no record has a recorded orphan
+    key for its kind, with two exceptions: the value names no kind its column can name, or
+    it names a kind without a records table, for which the reader admits no key.
+32. **One key per orphan, across chained runs too.** Every `ref_index__` cell naming an
+    orphaned id equals that id's recorded `record_index`; no orphan's id or index names a
+    live row, then or after any later operation; no two orphans of a kind that a referential
+    or value operation made share a key; and `Sidecar.orphan_keys` never records one
+    `(kind, record_id)` with two keys. A *presentation* key is weaker in two declared cases:
+    a phantom that cloned a deleted record's `presentation_id` keeps it live, and a later
+    value operation on the live `presentation_id` column can write a recorded key there.
+33. **A mistyped id never resolves** at the end of its operation, under any key style.
+34. **Answer key and marker agree on orphans.** Every defect that orphans an id carries the
+    `orphan_key` the bundle records for its `(kind, record_id)`: its run's
+    `forge_corruption` entry, or an earlier run's where a history value lands on an id that
+    run orphaned. No other defect carries one.
+35. **Every broken rule is named.** A defect's `impact` and `contract_rules` together list
+    every check and every one of the nine contract rules it breaks when its operation ends.
+36. **`mistype_reference` is bounded.** It issues a number of statements fixed per target
+    kind and candidate round, never per unit, and holds Python objects for drawn units only.
 
 ## Validation Rules
 
@@ -2124,6 +2271,11 @@ one of `jitter` / `mutation`, requiring `target.columns` with either and forbidd
 with neither. `StrictBaseModel`
 (`extra='forbid'`) on every model surfaces unknown fields; the discriminated unions on
 `kind` reject an unknown operation or placement kind at parse time.
+
+`mistype_reference` requires `target.columns` and a `mutation` of kind `typo`, `case` or
+`whitespace`. A `target.where` value is a `PredicateValue`, so a bare `null`, an empty list, a
+repeated element and a nested `not_in` are refused at the entry
+([`row-predicates.md`](row-predicates.md) § Validation Rules).
 
 `MutationSpec`'s per-kind field constraints: `truncate.max_length ≥ 1`;
 `precision_drop.digits ≥ 0`; `scale.factor` finite and not in `{0, 1}`; `case.form` /
@@ -2151,15 +2303,16 @@ against `WorkingTable.spec` agrees with the simulation by construction. Each rul
 | `SelectorResolves` | the target's selector resolves to ≥ 1 sidecar table; every explicit `tables` entry exists |
 | `ColumnEntriesMatch` | every `target.columns` entry matches ≥ 1 operation-eligible column in ≥ 1 resolved table, per the simulated schema at this position — a dead entry is a misconfiguration |
 | `WhereColumnsExist` | every `target.where` key is a column of ≥ 1 resolved table as of this operation; at apply time, a table lacking a key contributes zero units |
+| `WhereValuesHold` | every element of every `target.where` entry, and a `correlated` placement's `value`, casts to its column's current type and lies in its declared domain (below) |
 | `PlacementColumnExists` | `correlated.column` / `clustered_temporal.column` is a column of ≥ 1 resolved table at this position, and `clustered_temporal.column` is `BIGINT` in every resolved table that has it; a table lacking the column takes the kind's absent-column weights (§ Placement: weights over units) |
 | `EntityScopedRecordId` | with `entity_scoped`, `record_id` is a column of every resolved table |
 | `ColumnsExist` | every `schema_drift` `rename_to` / `retype_to` / `drop` key is a column of the operation's one table as of this operation — exact names, no patterns |
 | `NullableColumns` | `null_cells` targets only value columns (`prop__*`, `elem__*`, `member__*`, `presentation_id`, `deactivated_at`, `left_sim_time`) — never a structural column. Nulling a reference writes every encoding of its edge (§ Reference edges) |
-| `ReferenceColumns` | `dangle_reference` / `mispoint_reference` target only reference columns — a membership `member__<f>__id`, or a records `prop__` column whose `ColumnSpec` carries `references` (a fixed reference, engine-written ones included) or `references_kind_column` (an any-kind reference) (`is_reference_column`) |
+| `ReferenceColumns` | `dangle_reference` / `mispoint_reference` / `mistype_reference` target only reference columns — a membership `member__<f>__id`, or a records `prop__` column whose `ColumnSpec` carries `references` (a fixed reference, engine-written ones included) or `references_kind_column` (an any-kind reference) (`is_reference_column`) |
 | `MutableColumns` | `mutate_cells` targets only the family-wide name class (records `prop__*` that is not a reference, `presentation_id`, membership `elem__*`, the fixed-category `value` column) narrowed by the mutation kind's type gate — and, for `out_of_domain`, an `enum_domains` gate — per the simulated schema at this position (§ mutate_cells vocabulary and eligibility) |
-| `DriftColumnsNonStructural` | `schema_drift` renames/retypes/drops only payload columns, positively enumerated: a records `prop__*` that is not a reference (fixed or any-kind), or a membership `elem__*` — engine-written columns, enum-domained columns and a column an `ids_of_kind_in` names included. Every identity column and every reference column is ineligible, so a drift can break only what § Structural breaks lists, and referential breakage stays `dangle_reference`'s and `mispoint_reference`'s. Refusal: `'<column>' is not a drift-eligible payload column; schema_drift touches only non-reference prop__ / elem__ columns` |
+| `DriftColumnsNonStructural` | `schema_drift` renames/retypes/drops only payload columns, positively enumerated: a records `prop__*` that is not a reference (fixed or any-kind), or a membership `elem__*` — engine-written columns, enum-domained columns and a column an `ids_of_kind_in` names included. Every identity column and every reference column is ineligible, so a drift can break only what § Structural breaks lists, and referential breakage stays the referential operations'. Refusal: `'<column>' is not a drift-eligible payload column; schema_drift touches only non-reference prop__ / elem__ columns` |
 | `DriftRenamePreservesCategory` | a rename target keeps the source column's structural category (`prop__` → `prop__`, `elem__` → `elem__`), so a rename never lands a foreign-category column in the records or membership block. Complete given `DriftColumnsNonStructural` already restricts sources to those two prefixes |
-| `JitterColumnsNumeric` | when `jitter` is set, every `target.columns` entry is a numeric (`BIGINT`/`DOUBLE`) payload column (`prop__*`/`elem__*`) — never a `*_sim_time` or other structural column, even when numeric. Perturbing `joined_sim_time`/`left_sim_time` would break C10 and shift the membership row-identity prefix. Reference columns are excluded by an **explicit clause**, not by the numeric-type gate alone — reference ids happen to be non-numeric, but pair atomicity (§ Reference pairs: one edge, two encodings) must not rest on a type coincidence; the exclusion is declared and negatively tested |
+| `JitterColumnsNumeric` | when `jitter` is set, every `target.columns` entry is a numeric (`BIGINT`/`DOUBLE`) payload column (`prop__*`/`elem__*`) — never a `*_sim_time` or other structural column, even when numeric. Perturbing `joined_sim_time`/`left_sim_time` would break C10 and shift the membership row-identity prefix. Reference columns are excluded by an **explicit clause**, not by the numeric-type gate alone — reference ids happen to be non-numeric, but pair atomicity (§ Reference edges: one edge, two or three encodings) must not rest on a type coincidence; the exclusion is declared and negatively tested |
 | `HistoryOnlyTarget` | for the three family-C kinds (`freeze_series`, `drop_events`, `shift_sim_time`), every resolved table is the fixed-category `history` table |
 | `NonHistoryTarget` | `delete_rows`: every resolved table is records- or membership-category — never fixed-category (`history` removal is `drop_events`' alone) |
 | `RecordsCategoryTarget` | `insert_rows`: every resolved table is records-category |
@@ -2174,12 +2327,12 @@ entries (§ Column entries: exact names and patterns). A value operation — `mu
 entry names a reference column (fixed, any-kind, engine-written or a member id) is refused
 with one text that names the reference and the operations that do break references:
 `operation <i> (<operation>): columns entry '<column>' names reference column
-'<table>.<column>'; a value operation never rewrites a reference id (dangle_reference or
-mispoint_reference breaks a reference, null_cells removes one)`. A pattern matching
+'<table>.<column>'; a value operation never rewrites a reference id (dangle_reference,
+mispoint_reference or mistype_reference breaks a reference, null_cells removes one)`. A pattern matching
 reference and payload columns alike sees only the payload ones. Zero-row populations, all-zero
 weight vectors, and `floor`-to-zero quantities are data-dependent no-ops, never errors.
 
-Three checks are data-dependent and run at apply time, before any output is written:
+Two checks are data-dependent and run at apply time, before any output is written:
 **`schema_drift` retype validity**, decided by the DuckDB `CAST` that performs the retype
 (the reader carries no DuckDB-type registry to check a literal against, and a silent
 `TRY_CAST`-to-NULL would fabricate data) — an unrecognized type or impossible cast raises
@@ -2187,15 +2340,42 @@ Three checks are data-dependent and run at apply time, before any output is writ
 stance applied to an author literal — the `sentinel.value` is rendered into each resolved
 column's current type by the shared DuckDB cast, once per (table, column), and an
 unrepresentable literal raises `CorruptValidationError` naming the operation index, table,
-and column; and **the total-erasure guard** — after the last operation, `corrupt_emit`
-refuses a working set left with zero rows across every table, since such an output would
-carry no row bearing the branch's `fork_path` and fail C8's data/sidecar set-equality, the
-one composition (row-set operations plus family-C erasure) that would break a structural
-check no defect can declare. `CorruptValidationError` names the condition; this is the
-sole apply-time guard on the run's total output rather than any one operation's draw —
-zero-row *populations* remain data-dependent no-ops everywhere else, never errors.
-Cross-operation column existence is decided up front by the evolved-schema simulation;
-only the cast and the row-count check themselves need the actual data.
+and column. Cross-operation column existence is decided up front by the evolved-schema
+simulation; only the casts themselves need the actual data.
+
+**`WhereValuesHold`.** The value check every export mode runs
+([`selection-spine.md`](selection-spine.md) § The value check), over every resolved table
+that has the key, before any row is read. `history`'s domains come from the source's sidecar,
+whatever an earlier `schema_drift` did to a records column, because drift never touches
+`history`:
+
+| Table | Key | Domain |
+|---|---|---|
+| `history` | `kind` | the bundle's kinds |
+| `history` | `property` | the history-tracked properties of the kinds the `kind` entry selects; of every kind when there is none, or when it selects none, so that a misspelt `kind` is refused on itself and never on a good `property` |
+| `history` | `value` | the property's declared values or bounds, its elements cast to the property's type, when the entries leave one tracked property; otherwise none, and text |
+| records, membership | any | what the export modes check, a lifecycle's states for `prop__state__<L>` included |
+
+| Condition | Result |
+|---|---|
+| an element does not cast in some resolved table that has the key | refused, naming the table |
+| an element is outside the domain in every resolved table that has the key | refused, listing the union of their declared values and the close match |
+| an element is inside it in one table and outside in another | accepted: it selects nothing in the other |
+| a `not_in` that covers a closed domain and `null` in every such table | refused: it selects nothing |
+| a column an earlier operation of the config can write arbitrary values into: one a `mutate_cells`, or a `duplicate_rows` with `jitter` or `mutation`, matches among its eligible columns | cast to the column's current type only, so a value an earlier operation wrote can be selected. A later rename carries this with the column |
+| `history.value`, or a column with `min` / `max`, when the source is marked | the same: an earlier run may have written the value, and the source still passed C1–C20. Enum values of records columns still bind, because C16 holds them |
+| a column an earlier `schema_drift` renamed or retyped | checked as it stands after the drift: its new type, its own `min` / `max`, and the enum domain declared for its new name, which is how C16 reads it |
+| a declared value no row holds | accepted: an empty population is a no-op |
+
+A refusal is `CorruptValidationError` at `operations[<i>].target.where.<key>` (or
+`operations[<i>].placement.value`), with the text the export modes print:
+
+```
+operations[3].target.where.property:
+  'state__inpatient_spel' is not a history-tracked property of patient.
+  Declared values: state__patient_intake, run__patient_intake, state__ed_attendance, …
+  Did you mean 'state__inpatient_spell'?
+```
 
 The manifest carries its own, driver-level rules, checked on the assembled manifest by
 `build_defect_manifest` — build invariants that cannot trip given well-formed
@@ -2230,7 +2410,7 @@ Two rules run on the run itself, each raising through the CLI's funnel to exit 1
   separate docs would misrepresent internal seams as external ones.
 - **Impact is resolved check by check from acts, not chosen per operation.** A rule table
   per operation naming the codes its defects trip is the shape that missed C17–C20 when the
-  contract added them, and engine-written targets would have multiplied it across twelve
+  contract added them, and engine-written targets would have multiplied it across thirteen
   operations, each needing to know every check that reads its columns. With one oracle and
   one read set per check, a new operation or a newly eligible column needs nothing new, and
   the model is a strict generalisation of the per-operation rules. The oracles live in the
@@ -2252,7 +2432,7 @@ Two rules run on the run itself, each raising through the CLI's funnel to exit 1
   (§ The marked bundle).
 - **The working set is Arrow, and every DuckDB instance is capped.** A DuckDB-held working
   set would bound memory by DuckDB's limit at any emit size, but the largest published
-  emit's Arrow working set is 391 MB, a tenth of the bound, and moving twelve operations'
+  emit's Arrow working set is 391 MB, a tenth of the bound, and moving thirteen operations'
   rewrites into SQL would put each at risk for no measured gain. An uncapped DuckDB
   instance takes the machine's core count and most of its memory, so a run's peak would be
   a property of the host, not of the run — the defect the reader's settings exist to
@@ -2260,9 +2440,46 @@ Two rules run on the run itself, each raising through the CLI's funnel to exit 1
   working set dominates, would reopen the first call.
 - **An any-kind reference is a reference.** Treating it as payload would let a value
   operation write one encoding of a three-column edge — the split-edge state no producer
-  makes, so the label would describe an impossible defect. Value dirt on reference ids (a
-  typo'd foreign key) is a different defect from a dangle or a mis-point and has no
-  operation (§ Forward constraints).
+  makes, so the label would describe an impossible defect.
+- **A misspelt reference has an operation of its own.** A mode of `dangle_reference` would mix
+  two promises: its sentinel is absent by construction, where a misspelling's absence is
+  searched for and its key slipped. Opening `mutate_cells` to references would have it write
+  one cell of an edge of two or three, and eight of its eleven kinds are wrong on an id.
+- **Three misspellings, one class each.** Typo, case and whitespace are the three dirts whose
+  repair differs: nearest match, normalise, trim. The class is what a grader filters on, so
+  one class for all would send the grader to the config. `truncate` teaches nothing a typo
+  does not.
+- **A mistyped key is a slip of the target's key, not a negative sentinel.** In an
+  integer-keyed warehouse a mistyped key is a plausible number; `-1` would make it a dangle,
+  found by eye. Keeping the old index would leave the integer join finding the right record,
+  so the defect would be invisible in every integer-keyed mode. A slip that may land on a live
+  key would make one edge name two records; a reference that resolves wrongly is
+  `mispoint_reference`'s.
+- **Only a resolving reference is misspelt.** Misspelling a sentinel teaches nothing and has no
+  key to slip.
+- **The manifest does not record the id that was replaced.** No defect records a before-value;
+  the clean bundle has it at the defect's locator. A grader that had to work without the clean
+  bundle would change this.
+- **Contract rules have their own member.** A forge name inside `impact` would break "codes or
+  exactly one sentinel" and mix two vocabularies. Every rule is evaluated for every defect, not
+  only for those no check catches: an interval defect that also trips a check would otherwise
+  leave its broken guarantee undeclared. When the contract gives the interval guarantee a check
+  number, the defect declares that code and `interval-within-holder` leaves the list.
+- **The interval rule reads the run from the claim column.** The record clause alone would miss
+  `overlap`, which breaks only the run clause, and any lifecycle's terminal entry would be
+  wrong for a holder that runs several. A hold by a holder in no run is not declared: no run is
+  outlived, and the rule's name would not be true of it.
+- **`where` takes lists and `not_in`, no name patterns.** Nine names are explicit and each is
+  checked; a pattern would be a second grammar for one key and would hide a misspelling. A
+  world whose list outgrows a screen would reopen it.
+- **A domain binds until an operation of the same config writes the column.** Always binding
+  would stop an author selecting what the previous operation wrote; never binding would leave
+  a typo a silent no-op. The rule reads the config and the sidecar, never a row, so one config
+  is accepted or refused the same way every time. The surprise it leaves: adding an earlier
+  `mutate_cells` stops a later misspelling on that column from being caught, and the run
+  reports 0 units for it.
+- **Erasing every row is an ordinary run.** It is what a truncated load looks like, and an
+  author who asks for `rate: 1.0` everywhere has said what they want.
 - **A locator names its table verbatim and nothing beside it.** The sidecar already holds
   `record_kind` and `property` per table name; a second copy in `defects.json` would be a
   second source of truth. A consumer that reads `defects.json` without its `base.json`
@@ -2302,11 +2519,10 @@ Two rules run on the run itself, each raising through the CLI's funnel to exit 1
   target type would fabricate data (forbidden by Principle #3) rather than fail loudly.
   Deferring to the same cast that performs the retype means the validity check and the
   retype itself can never disagree.
-- **`render_typed_literal` is reused from the dimensional exporter, not reimplemented.**
-  It is the one coercion oracle the exporters already trust for typed equality; a second,
+- **`where` is rendered by the exporters' one predicate renderer.** A second,
   pyarrow-native equality path could silently disagree with it on `DOUBLE` / `DECIMAL` /
   `BOOLEAN` / VARCHAR-quoting and shift the matched population without either path
-  raising an error.
+  raising an error, and the same `where` would select other rows in an export.
 - **A zero-table selector is a validate-time error; a zero-row population is a no-op.** A
   selector resolving to nothing means the config asks to corrupt something the emit does
   not have — a misconfiguration, caught before any write. A `where` that matches no rows
@@ -2496,7 +2712,7 @@ Two rules run on the run itself, each raising through the CLI's funnel to exit 1
 - **The dangling member is not re-delivered by `distort_intervals`.** `dangle_reference`
   on a membership `member__<f>__id` already declares `C10` with a guaranteed-absent
   sentinel; a second mechanism would create two rules for one defect.
-- **The corrupter keeps the key of every id it orphans** (owner ruling). Every unresolved
+- **The corrupter records the key of every id it orphans** (owner ruling). Every unresolved
   id on a marked bundle is forge's own, so the maker of the defect keeps its key and
   declares it, and an export reads that key instead of inventing one. A deleted target's
   old `record_index` and a dangle's `-(n+1)` are the integers the corrupter already leaves
@@ -2516,9 +2732,9 @@ Two rules run on the run itself, each raising through the CLI's funnel to exit 1
   orphaned ids, but they name no referencing row, and an anti-join of `history` or of
   inbound references against records finds the same ids; the marker adds only the old
   index and presentation key, which inbound `ref_index__` cells already carry.
-- **`orphan_key` moves the manifest to version 3.** The manifest's schema is published and
-  drift-guarded, and a strict version-2 reader refuses an unknown field, so an additive
-  field kept at version 2 would break exactly the readers that gate on the version.
+- **An additive manifest field moves the version.** The manifest's schema is published and
+  drift-guarded, and a strict reader refuses an unknown field, so a field added under the old
+  version would break exactly the readers that gate on it.
 - **The presentation mint covers `VARCHAR` and signed integer types.** Those types have an
   absent-by-construction value tied to `n`; an unsigned integer cannot store a negative
   and has no positive value absent by construction, and for any other scalar type a mint
@@ -2530,7 +2746,7 @@ Two rules run on the run itself, each raising through the CLI's funnel to exit 1
   NULL-with-notice steps, whose notice names the remedy. A chained run carries such an
   entry without the member rather than rewriting it as `[]`, so the entry stays what its
   run wrote.
-- **The dangle mint avoids every recorded orphan, this run's and earlier runs'.** A
+- **The dangle mint avoids every recorded orphan but the run's own dangles.** A
   `record_id` is opaque, so a conformant source may hold a record named
   `__dangling__0`; deleted while unreferenced and history-less, it leaves a valid chained
   source. A mint that read only the working column would re-mint that id with different
@@ -2542,31 +2758,6 @@ Two rules run on the run itself, each raising through the CLI's funnel to exit 1
 
 ## Forward constraints
 
-- **Reference ids cannot be dirtied.** No operation writes a wrong-but-plausible value into
-  a reference id — a typo'd foreign key, the most common real-world reference defect:
-  `dangle_reference` writes a sentinel, `mispoint_reference` a real donor, and every value
-  operation refuses every reference column, fixed, any-kind, engine-written or member id
-  (§ Reference edges). A typo'd id is neither a dangle nor a mis-point: it may resolve by
-  accident, it splits a multi-encoding edge unless every encoding moves with it, and what it
-  breaks depends on the consumer's join. It needs its own design (vault finding
-  `corrupters-break-conformance-on-purpose-structural-breaks-declared-and-exported-best-effort-and-typo-d-reference-ids-need-their-own-design`,
-  part 2). Such an operation inherits the orphan-key obligations (§ Orphan keys: the
-  keys an orphaned id kept): a typo'd id that resolves to no record is an orphan forge
-  made, so it records an `orphan_keys` entry and an `orphan_key` on its defect exactly as
-  `dangle_reference` does, with a `record_index` equal to whatever it writes into the
-  edge's `ref_index__` cell (an integer typo of the index itself is a real integer chosen
-  absent from the kind's index set, not a sentinel; a typo that resolves by accident is a
-  mis-point and records nothing). Its candidates avoid every recorded orphan id, index
-  and presentation key, as `insert_rows` and the dangle mint do, and an id it orphans is
-  recorded so later operations and chained runs avoid it in turn. At the tape's end each
-  encoding renders its own cell — `prop__<p>` under a `record_id` surface, `ref_index__<p>`
-  under `record_index` — so a typo written into one encoding shows only under the surfaces
-  that read it, and the design decides whether to co-write both; a translated site reads
-  the id, then the recorded key, so a member id renders the recorded key in an integer
-  column. The design adds one row to [`defect-visibility.md`](defect-visibility.md)
-  § The defect × mode table and uses `orphan_key` as it stands. *Retirement trigger:* that
-  design ships an operation, or a `mutate_cells` mode, that dirties reference ids with a
-  declared impact.
 - **The working set is Arrow.** The corrupter holds every table in memory as Arrow (391 MB
   on security-logs, the largest published emit; § The working set, the working
   connection, and scale). *Retirement trigger:* a published emit whose Arrow working set
@@ -2584,18 +2775,17 @@ What the corrupter family deliberately does not own:
 - **Per-unit Bernoulli `probability`.** `Amount` carries `rate` and `count`; a per-unit
   independent-probability draw is not a supported quantity kind. Biased likelihood is
   expressed through `placement`, which preserves `amount`'s exactness (§ Rationale).
-- **String edit-distance ("typo") jitter.** Near-duplicate perturbation is numeric-additive
-  only, via `Distribution`; no string-mutation perturbation exists.
+- **String edit-distance ("typo") jitter.** `jitter` is numeric-additive only, via
+  `Distribution`; a string perturbation on a copy is `duplicate_rows`' `mutation` mode.
 - **C16 breakage is cell-rewrite only.** `mutate_cells` and `duplicate_rows`' `mutation`
   mode are the operations that declare C16 — storing a non-NULL string outside an
-  enum-domained records `prop__`'s declared options (§ mutate_cells' impact rule:
-  mirroring C6 and C16). `null_cells` writes NULL, which C16 ignores; `enum_domains` is
+  enum-domained records `prop__`'s declared options (§ mutate_cells' impact). `null_cells` writes NULL, which C16 ignores; `enum_domains` is
   copied verbatim by the writer.
 - **Reference-column mutation.** No value operation reaches a reference column — a
   records `prop__` carrying `references` or `references_kind_column`, and every membership
   `member__*` — the same territory `schema_drift` is kept out of. Resampling a reference id
-  is `mispoint_reference`'s territory; a typo'd reference id has no operation
-  (§ Forward constraints).
+  is `mispoint_reference`'s territory and misspelling one is `mistype_reference`'s. A
+  reference property's `history.value` rows are open to `mutate_cells` (§ Orphan keys).
 - **Cross-kind mis-pointing.** `mispoint_reference` never rewrites a membership row's
   `kind` partner — mis-pointing is within-kind only. A cross-kind mis-point would need a
   paired two-cell write with different preconditions and is not a shipped capability.
@@ -2624,9 +2814,9 @@ What the corrupter family deliberately does not own:
 - **Reference-column drift.** `schema_drift` never renames or drops a reference column
   (a records `prop__` carrying `references` or `references_kind_column`, or a membership
   `member__<f>__kind`/`id` pair) — `DriftColumnsNonStructural` excludes them, leaving
-  referential breakage entirely to `dangle_reference` and `mispoint_reference`.
+  referential breakage entirely to the three referential operations.
 - **No conformance check of its own.** The contract rules no conformance check reads
-  (R1–R8) are labels the corrupter's contract-rule oracle assigns, never checks `validate`
+  (the nine names) are labels the corrupter's contract-rule oracle assigns, never checks `validate`
   runs: `validate` implements the contract's procedure and nothing beyond it, so
   "conformant" means the same to forge and to composite. A student-facing contract lint is
   a separate verb, not designed.
@@ -2670,8 +2860,11 @@ What the corrupter family deliberately does not own:
 | [`derivations.md`](derivations.md) | The row-state-events fold: a duplicated record's n rows yield n·(1 + U + D) events in every projection |
 | [`defect-visibility.md`](defect-visibility.md) | Where each declared defect is visible in each export mode — the grader's table — and the real-emit check of it |
 | [`key-election.md`](key-election.md) | How every mode renders a reference to an orphaned id: the cell, then the translated order ending in the recorded orphan key |
-| [`../migrations/corrupted-bundle-exports.md`](../migrations/corrupted-bundle-exports.md) | What a consumer of `defects.json` version 3 and of corrupted-bundle exports reads |
-| [`../recipes/README.md`](../recipes/README.md) § Corrupters | The 28 corrupt recipes on the bed world, each with its lesson |
+| [`../migrations/corrupted-bundle-exports.md`](../migrations/corrupted-bundle-exports.md) | What a consumer of corrupted-bundle exports reads |
+| [`../migrations/typed-values-and-defects-json-4.md`](../migrations/typed-values-and-defects-json-4.md) | What a consumer of `defects.json` version 4 and of typed values reads |
+| [`declared-types.md`](declared-types.md) | How a column of any declared type is cast, carried and written back |
+| [`row-predicates.md`](row-predicates.md), [`selection-spine.md`](selection-spine.md) | The grammar, rendering and value check `where` shares with the exports |
+| [`../recipes/README.md`](../recipes/README.md) § Corrupters | The 29 corrupt recipes on the bed world, each with its lesson |
 | [`config-docstrings.md`](config-docstrings.md) | The three-channel docstring convention the corrupter config models adopt |
 | [`../CAPABILITIES.md`](../CAPABILITIES.md) | Stage 4 corrupter inventory and status |
 | [`README.md`](README.md) | Design index, package layout, staged roadmap |

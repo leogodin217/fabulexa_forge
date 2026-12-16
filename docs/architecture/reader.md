@@ -34,9 +34,10 @@ open_emit(emit_dir)
 |---|---|
 | [`emit.py`](../../src/fabulexa_forge/reader/emit.py) | `open_emit`, the `Emit` handle (`query` row-tuples, `query_batches` batched on a per-answer cursor, `query_typed` columnar, `close`, context manager), the read-only DuckDB open under the thread cap, memory limit and spill directory; `connect_configured`, any other DuckDB database opened under the same three settings; `run_database_error`, the one translation of a DuckDB failure (§ DuckDB resources) |
 | [`sidecar.py`](../../src/fabulexa_forge/reader/sidecar.py) | `Sidecar` and its frozen descriptors `ColumnSpec` / `TableSpec` / `BranchEntry` / `RuntimeAnchor`; the three registry views — `Sidecar.types()` (`TypeEntry` / `OriginEntry` / `CapacitySpec` / `QueueSpec`), `Sidecar.lifecycles()` (`LifecycleEntry` / `StateEntry`), `Sidecar.engine_kinds()` (`EngineKindEntry`) — and `Sidecar.role_of()`, the one narrowing point for a kind's `Role`; the typed `PresentationKeys` view (`KeyClaim` / `KeySpace`) + `Sidecar.presentation_keys()`; the advisory row census (`BranchCensus` / `SeriesCensus`); the corruption marks (`CorruptionMark`, `Sidecar.forge_corruption`) and the orphan keys they record (`OrphanKey`, `Sidecar.orphan_keys`); the per-column temporal pair — the `history_tracked` flag + `history_tracked_available()`, the `TemporalClass` literal, and the `Sidecar.temporal_class()` accessor (the single narrowing point); the version gate + structural floor (`Sidecar.from_raw`), registries included |
-| [`records_columns.py`](../../src/fabulexa_forge/reader/records_columns.py) | The records-column taxonomy — `records_column_role`, `ref_index_sibling`, `REF_INDEX_PREFIX`, `REF_KIND_PREFIX`: the one classifier every records-column consumer reads through (§ The records-column taxonomy); the one presentation-type lookup and cast rule — `presentation_id_type`, `cast_to_declared_type`, `is_declared_type_name` (§ The records-column taxonomy). The structural-temporal surface — `StructuralInstant`, `structural_instant_columns`, `records_structural_column_is_mutable`: the one answer to which structural columns carry a sim-time instant and which may change after creation (§ The structural-temporal surface) |
+| [`records_columns.py`](../../src/fabulexa_forge/reader/records_columns.py) | The records-column taxonomy — `records_column_role`, `ref_index_sibling`, `REF_INDEX_PREFIX`, `REF_KIND_PREFIX`: the one classifier every records-column consumer reads through (§ The records-column taxonomy); the one presentation-type lookup, `presentation_id_type` (§ The records-column taxonomy). The structural-temporal surface — `StructuralInstant`, `structural_instant_columns`, `records_structural_column_is_mutable`: the one answer to which structural columns carry a sim-time instant and which may change after creation (§ The structural-temporal surface) |
 | [`slice_only.py`](../../src/fabulexa_forge/reader/slice_only.py) | `is_slice_only` — the declared-class predicate every mode's `slice_only` policy reads ([`slice-only.md`](slice-only.md)) |
 | [`relations.py`](../../src/fabulexa_forge/reader/relations.py) | The faithful-read SQL builders (`build_records_relation_sql`, `build_history_relation_sql`, `build_membership_relation_sql`) — the reader's compose-time surface, the sole faithful namer of base tables; `build_orphan_key_relation_sql`, a kind's recorded orphan keys as a relation (§ The corruption marks) |
+| [`carriage.py`](../../src/fabulexa_forge/reader/carriage.py) | The one place a column's type leaves DuckDB: `carry_query` / `CarriedTable`, `survives_arrow`, `typed_relation` ([`declared-types.md`](declared-types.md) § Carriage) |
 | [`documentation.py`](../../src/fabulexa_forge/reader/documentation.py) | The documentation view — `Documentation` / `ColumnDoc` / `EnumOption`, the contract-pinned structural-column strings, `Sidecar.documentation()` construction (§ The documentation view) |
 | [`errors.py`](../../src/fabulexa_forge/reader/errors.py) | The reader error hierarchy — operational/structural failures only |
 
@@ -54,8 +55,8 @@ open_emit(emit_dir)
   written. Reading an emit mutates nothing on disk beside it: DuckDB's spill files go
   to a per-process temporary directory, never next to the emit (§ DuckDB resources).
 - **Session-zone pin.** The one piece of mutable connection state the reader
-  owns: an invocation-scoped time-zone pin on the open connection, set by the
-  anchor-resolving caller, never by a mode or writer (§ The session-zone
+  owns: the time zone of the open connection, UTC until an anchor-resolving
+  caller pins the anchor's (§ The session-zone
   pin). It is in-memory connection state, not a disk write — it does not
   breach non-mutation.
 
@@ -198,18 +199,11 @@ fields already express them by absence. Signatures and the `ValueError`
 contract are the definitions in
 [`records_columns.py`](../../src/fabulexa_forge/reader/records_columns.py).
 
-**The presentation type and its cast.** `presentation_id_type(table)` is the one lookup of
+**The presentation type.** `presentation_id_type(table)` is the one lookup of
 a records table's `presentation_id` declared type (`None` when the table carries none);
-the reader and every corrupter, over its working `TableSpec`, read it there. Every SQL
-that casts to a `presentation_id` type — `delete_rows`' least kept key, the dangle mint's
-`TRY_CAST`, the orphan-key relation, an export's rendering of a key in that type — splices
-the type through `cast_to_declared_type(expr, sql_type, try_cast=…)`, which raises
-`SidecarStructureError` when the declared type fails `is_declared_type_name`: an anchored
-shape of words separated by single spaces, optionally followed by one parenthesized list
-of one or two unsigned integers (`BIGINT`, `UBIGINT`, `UUID`, `TIMESTAMP WITH TIME ZONE`,
-`VARCHAR(12)`, `DECIMAL(18, 3)`). It is a shape gate, not an allow-list: the contract lets
-a producer declare any DuckDB type, so the gate refuses only what cannot be a type name,
-and a sidecar type string never reaches SQL unchecked.
+the reader and every corrupter, over its working `TableSpec`, read it there. SQL that casts
+to it, as to any type a producer declares, goes through the one cast function
+([`declared-types.md`](declared-types.md) § The name check).
 
 ### The structural-temporal surface
 
@@ -402,8 +396,7 @@ entry's members beyond the three are ignored.
 `CorruptionMark.orphan_keys` is the entry's optional `orphan_keys` member: `None` when the
 entry has no member (a run that recorded none), `()` for `[]`, else one `OrphanKey`
 (`kind`, `record_id`, `record_index`, `presentation_id`) per object — the keys a corrupt
-run kept for an id it orphaned ([`corrupters.md`](corrupters.md) § Orphan keys: the keys
-an orphaned id kept). `Sidecar.orphan_keys` is the union over every entry, keyed by
+run recorded for an id it orphaned ([`corrupters.md`](corrupters.md) § Orphan keys). `Sidecar.orphan_keys` is the union over every entry, keyed by
 `(kind, record_id)`: empty on an unmarked bundle, on a marked bundle whose runs orphaned
 nothing, and for entries without the member. An orphan-key object parses strictly. It is
 `{kind, record_id, record_index}` plus `presentation_id` when the run kept one, and any
@@ -560,7 +553,8 @@ concern — see [`conformance.md`](conformance.md) § The codec.
 `Emit` exposes three read-only surfaces over the emit's database. `Emit.query`
 returns materialized row tuples — what conformance and row-wise consumers need.
 `Emit.query_typed` returns a `CarriedTable` (a `pyarrow.Table` and each column's DuckDB
-type), the sanctioned **columnar** surface: the column types are DuckDB's own, so a
+type), the sanctioned **columnar** surface: the column types are DuckDB's own, one Arrow
+cannot hold carried as its text ([`declared-types.md`](declared-types.md) § Carriage), so a
 zero-row result still carries the typed schema
 and a `CAST(NULL AS T)` column arrives as a typed all-NULL column rather than an
 untyped object column. The dimensional writers materialize each output table through
@@ -607,18 +601,15 @@ base-table rows that match.
 | Builder | Relation | Filtered to |
 |---|---|---|
 | `build_records_relation_sql` | `records__<kind>`, full sidecar column list | `fork_path` + `records_filter`, a predicate over the kind's columns |
-| `build_history_relation_sql` | `history` (the six fixed columns) | `fork_path`, `kind`, `property`, and — when given — a predicate over `value`, rendered against `history.value` as `VARCHAR`, never type-coerced, since `history.value` is always `VARCHAR` per contract |
+| `build_history_relation_sql` | `history` (the six fixed columns) | `fork_path`, `kind`, `property`, and — when given — a condition over `value` the caller renders ([`row-predicates.md`](row-predicates.md) § Literal typing) |
 | `build_membership_relation_sql` | the entry `Sidecar.membership_table(owner_kind, property)` returns — its name read from the entry, never composed — full column list | `fork_path` + a `where` predicate over `elem__` and `member__<f>__kind` / `__id` columns |
 
 Each predicate value is compiled by the one rendering authority
 ([`row-predicates.md`](row-predicates.md)). The builders own the half the
 authority cannot: resolving each predicate column's DuckDB type from the sidecar,
 so literals are typed against the column they compare to; a predicate column the table
-lacks is a `ColumnNotFoundError`. A column whose declared
-type the shared typed-literal renderer does not recognize — a `BLOB`, a
-producer-custom array or struct — is refused with an `ExportError` naming the
-type on the records and membership builders, rather than compared as a `VARCHAR`
-literal that would quietly match nothing.
+lacks is a `ColumnNotFoundError`. A column may have any declared type; one that is not a
+type name is a `SidecarStructureError` ([`declared-types.md`](declared-types.md)).
 
 A missing table raises `TableNotFoundError` — for the membership relation, the
 locator's error naming the `(owner, property)` pair. Field shapes and the exact SQL
@@ -726,19 +717,19 @@ imposes no implicit ordering.
 
 ### The session-zone pin
 
-`pin_session_timezone(emit, anchor)` pins the materialization session's time
-zone to the resolved anchor's IANA zone for the invocation. The
-anchor-resolving driver — the export driver, and tier-2 shaped playback's
-`open` ([`playback.md`](playback.md)) — calls it once, after anchor
-resolution and before any relation materializes. The pin is
-connection-scoped, so it covers both of the reader's query surfaces
-(row-tuple and columnar) for the rest of the invocation; it is a pure
-function of the resolved anchor (same anchor → same session state →
-byte-identical zone-bearing text forms on any machine); and it is set only
-through the reader — no mode or writer touches session state. With no
-resolved anchor there is no call: no elected temporal rendering exists
-without an anchor ([`temporal-elections.md`](temporal-elections.md) §
-Anchor requirement), so no zone-bearing value arises to pin against.
+Every connection the reader opens starts in UTC, and
+`pin_session_timezone(emit, anchor)` sets it to the resolved anchor's IANA zone.
+Every caller that resolves an anchor calls it, before any relation materializes: the
+export driver, the streaming engine's eager pass, and both playback tiers' `open`
+([`playback.md`](playback.md)). With no resolved anchor there is no call and the
+session stays in UTC, so the machine's own zone never reaches a value. The pin is
+connection-scoped, so it covers all three of the reader's query surfaces; it is a pure
+function of the resolved anchor (same anchor → same session state → byte-identical
+zone-bearing text forms on any machine); and it is set only through the reader — no
+export mode's render and no writer touches session state. An open emit has **one zone,
+the last anchor pinned on it**: two heads with different anchors over one emit share it.
+What prints in that zone is [`declared-types.md`](declared-types.md) § One zone for a
+zoned value.
 
 A DuckDB cursor does not inherit its connection's session settings: a cursor opened
 after the pin runs under the process's default zone. `query_batches` therefore reads
@@ -877,9 +868,9 @@ the same compiles peaked between 5 % and 65 % higher.
     from names, types, or rows; the only transformation is
     instance-placeholder substitution, which binds names the contract says
     the instance binds.
-12. **The session-zone pin is the reader's alone to set.** Only the
-    anchor-resolving caller pins the connection's time zone, and only through
-    the reader; no mode or writer touches session state. The pin is a pure
+12. **The session zone is the reader's alone to set.** It is UTC from the open until
+    an anchor-resolving caller pins the anchor's zone, and only through the reader;
+    no render and no writer touches session state. The pin is a pure
     function of the resolved anchor, and it reaches every cursor the batched
     surface opens.
 13. **Resource settings never reach a result.** The thread cap, the memory limit
@@ -916,7 +907,7 @@ Rules that run after open time:
 | Call | Condition | Result |
 |---|---|---|
 | `Sidecar.forge_corruption`, `Sidecar.orphan_keys` (each access) | the member is present and malformed, an entry's `orphan_keys` is malformed, or two records of one `(kind, record_id)` carry different keys | `SidecarStructureError` (§ The corruption marks) |
-| `cast_to_declared_type`, `build_orphan_key_relation_sql` | a declared type fails `is_declared_type_name` | `SidecarStructureError` (§ The records-column taxonomy) |
+| `cast_to_declared_type`, `build_orphan_key_relation_sql`, `Emit.query_typed` | a declared type is not a type name, or cannot be carried out of DuckDB | `SidecarStructureError` ([`declared-types.md`](declared-types.md)) |
 | `Sidecar.presentation_keys()` (lazy, first call) | a present block violates a coherence clause | `PresentationKeysInvalidError` (a `ReaderError`) naming the kind and clause (§ The presentation-keys registry is strict on read) |
 | `Sidecar.role_of(kind)` | `kind` is in neither registry | `KeyError` |
 | `Sidecar.role_of(kind)` | the declared role is outside `{"dimension", "fact"}` | `RegistryValueError` (a `ReaderError`) |
@@ -1110,6 +1101,7 @@ What the reader deliberately does not own:
 
 | Document | Why |
 |---|---|
+| [`declared-types.md`](declared-types.md) | The rule for producer-declared types: the cast, carriage out of DuckDB, and what prints in the session's zone |
 | [`conformance.md`](conformance.md) | The C1–C13, C15–C20 conformance contract that reads through this reader |
 | [`bundle.md`](bundle.md) | Consumer-side orientation to the format — the column temporal classes and the genesis guarantee the temporal accessors surface |
 | [`source.md`](source.md) | The audited-set resolution — the first consumer of `Sidecar.temporal_class` |

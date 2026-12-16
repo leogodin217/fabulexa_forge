@@ -134,25 +134,29 @@ The invariant is scoped to *config* predicates. Engine-internal scoping conditio
 ### Literal typing
 
 Each non-null element is cast independently to the predicate column's DuckDB type as the
-sidecar declares it, through the one shared typed-literal renderer. Every mode evaluates
-the same cast at load and refuses an element the type cannot hold
-(`PredicateValueUncastable`, [`selection-spine.md`](selection-spine.md) § The value
-check), so no rendered `CAST` fails in the middle of an export.
+sidecar declares it, through the one shared typed-literal renderer. Any declared scalar or
+nested type works ([`declared-types.md`](declared-types.md)); a type string that is no type
+name is a `SidecarStructureError`. Every mode, and `corrupt`, evaluates the same cast at load
+and refuses an element the type cannot hold (`PredicateValueUncastable`,
+[`selection-spine.md`](selection-spine.md) § The value check), so no rendered `CAST` fails in
+the middle of a run. An element without an offset on a zoned column reads in the resolved
+anchor's zone, and in UTC in `corrupt`.
 
 A lifecycle's states, and a journey's `lifecycle` and `state`, are `VARCHAR`; a journey's
-`run` is `BIGINT`. The history grains' `value` is the one key whose check type and render
-type differ. `history.value` is `VARCHAR` by contract, so the condition renders against
-it as `VARCHAR`, the untyped comparison that column needs; castability and the domain
-read the history property's own declaration, since `value` holds that property's values.
+`run` is `BIGINT`. **`history.value` compares the typed value.** The column is text, so the
+stored value is read in its property's declared type first, and the elements, castability and
+the domain are that property's too: `05` selects a `BIGINT` 5, `2024-1-5` a `DATE`, and a
+text the type cannot hold reads NULL, so `[null]` selects it. This holds for a history
+grain's `value`, for the population of a dimension over such a grain, and, through one lookup
+(`single_tracked_property`), for an `elapsed`'s `other_where` and a corrupter's `where`
+whenever the entries leave exactly one tracked property: one name, a one-element list, a list
+with `null`, a `not_in` that leaves one, or a kind that tracks only one. Where they leave
+several, `value` compares as text and has no domain. On a marked bundle only a `property`
+entry that names one property types it, because a corrupt run may have dropped another
+property's column while its `history` rows remain.
+
 Raw-literal behavior is a *caller's* type choice, not a mode of the authority: there is
 no bypass, no `raw` flag and no second function.
-
-An unrecognized type is refused, naming the type, rather than falling back to a
-`VARCHAR` literal, which would quietly match nothing. So a predicate on a `BLOB` column,
-or on a producer-custom array or struct column, is an `ExportError`. Parameterized types
-are admitted by an **anchored** grammar (digits-only arguments, nothing after the closing
-paren), never by prefix, so a sidecar-supplied type string cannot close the `CAST` and
-append SQL.
 
 ### The unknowable-past gate
 
@@ -181,7 +185,7 @@ over time of its own ([`state-selection.md`](state-selection.md)).
 4. **A predicate value is never empty and never a bare `null`**, so no surface renders a
    degenerate `IN ()` and no surface reads a missing value as a NULL test.
 5. **Typing is sidecar-resolved and total.** Every element is cast to the predicate
-   column's declared type; a type the shared renderer does not recognize is refused.
+   column's declared type, whatever it is; a string that is no type name is refused.
 6. **Rendering is form-determined.** The condition's shape reads only the value's form.
 
 ## Validation Rules
@@ -237,25 +241,14 @@ columns a key may name is each mode's ([`dimensional.md`](dimensional.md),
   authority while staying pure and anti-weld
   ([`derivations.md`](derivations.md) § The layer contract).
 
-## Forward constraints
-
-- **A wider corrupter selector takes this grammar.** The corrupter's `where` matches one
-  exact value, so one outage over nine lifecycles is nine operations (vault finding
-  `the-corrupter-s-where-filter-matches-exact-values-only-so-one-outage-over-nine-journeys-needs-nine-operations`).
-  A design that widens it reuses `PredicateValue`, the rendering authority and
-  `check_predicate_value`, which takes a declared domain the caller builds: a corrupter
-  key such as `kind` or `property` has a registry list for a domain, not a column's
-  declaration. It decides two things of its own: how a list or a `not_in` becomes the
-  concrete targets `defects.json` names, and whether a pattern over property names
-  belongs in its grammar. Retirement trigger: that design lands.
-
 ## Boundaries
 
 - **The base mode carries no row predicate.** Its contract is "every records kind, one
   flat table".
-- **The corrupter's row selector is a separate grammar.** It names rows to *damage* by
-  exact match, and an operation's declared impact is computed from what it matched
-  ([`corrupters.md`](corrupters.md)).
+- **The corrupter's keys are its own.** Its `target.where` takes this grammar's values,
+  rendering and checks, but its keys are the bundle's own columns on the resolved table's own
+  row, with no owner side, no creation-constant gate and no `state` entry
+  ([`corrupters.md`](corrupters.md) § The selector and distribution grammar).
 - **No generic tracked key in source and streaming.** A tracked column's value at the
   horizon, at an event and at the tape's end select different rows. Only a lifecycle's
   state has a declared reading over time, through `state`; a tracked author enum does not
@@ -285,4 +278,6 @@ columns a key may name is each mode's ([`dimensional.md`](dimensional.md),
 | [`reader.md`](reader.md) | The faithful-read builders that resolve each predicate column's type and compose the authority |
 | [`derivations.md`](derivations.md) | The membership edge, the state selection and the versioned intervals on the predicate's path |
 | [`slice-only.md`](slice-only.md) | The per-column unknowable-past refusal over predicate keys |
+| [`declared-types.md`](declared-types.md) | The cast, the read of a `history` value, and the zone of a literal without an offset |
+| [`corrupters.md`](corrupters.md) | The corrupter's `where`, over the bundle's own columns |
 | [`config-docstrings.md`](config-docstrings.md) | The docstring convention `PredicateValue` and the predicate-bearing models follow |

@@ -92,7 +92,8 @@ See [`architecture/reader.md`](architecture/reader.md) and
   <emit_dir>`), every one exhaustive: the registry-consistency check (C12), reference
   resolution (C17), lifecycle state (C18), origin and links (C19), and join order
   (C20) among them. C8 holds each branch's start against its parent and its slice
-  (`forked_at` null exactly on a root branch, never past `slice_at`); C12 holds
+  (`forked_at` null exactly on a root branch, never past `slice_at`), and passes an emit with
+  no row; C12 holds
   `prop__capacity__open` exactly on a gated unit-capacity type, by presence and
   value; C19 keys a `rate_per` origin's numbers per parent link. The producer's reference conformance checker is a reference to
   read, never a dependency. See [`architecture/conformance.md`](architecture/conformance.md).
@@ -409,7 +410,14 @@ Each mode reads the same emit and writes a different target shape.
   proposal is the one shared election menu — a uniform `record_index` active line
   with each kind's resolvable alternatives as comments, rendered by a single
   renderer and gate-clean by construction.
-- ✓ **One selection grammar** *(dimensional, source, streaming)* — every declared unit
+- ✓ **Any declared column type** *(every mode)* — a producer may declare any DuckDB type:
+  `DATE`, `UUID`, `HUGEINT`, `ENUM`, nested ones. Exports, streams, drips, playback and
+  `corrupt` keep the type in DuckDB output and in the manifest, `where` and `value_map` work
+  over it, and a zoned value prints in the anchor's zone in every mode. A `history` value its
+  property's type cannot read is NULL with a `history-value-uncastable` notice in a typed
+  column and the text itself in the event log, a stream or a history fact; it never stops an
+  export. See [`architecture/declared-types.md`](architecture/declared-types.md).
+- ✓ **One selection grammar** *(dimensional, source, streaming, `corrupt`)* — every declared unit
   selects rows with `where`, keyed on its own columns, and a unit over records with
   `state`, keyed on a lifecycle. A predicate value is a value, a list (which may name
   `null`: `[null]` selects NULL rows), or `{not_in: …}`, the exact complement: a split by
@@ -783,6 +791,12 @@ it breaks. See [`architecture/corrupters.md`](architecture/corrupters.md).
 - ✓ **Referential breakage** (`dangle_reference`) — rewrite sampled reference ids to a
   guaranteed-absent sentinel (C10 on a member pair, C17 on a records reference), fixed,
   any-kind and engine-written references alike, every encoding of the edge in one defect.
+- ✓ **Misspelt references** (`mistype_reference`) — rewrite sampled reference ids that
+  resolve to almost-right ids that name nothing: two characters swapped (`typo`), the wrong
+  case, or a stray space, each its own class. The orphan's integer and business keys are
+  slips of the target's, so an integer-keyed warehouse shows a plausible number that joins
+  nothing (C17, with C6 on a tracked reference; C10 on a member pair). *Teaches: which
+  foreign-key dirt a join, a normalisation or only the orphan check finds.*
 - ✓ **Referential mis-pointing** (`mispoint_reference`) — rewrite sampled reference ids to
   a wrong-but-real donor row of the same target kind: RI holds (C10, C7 and C17 pass
   by construction), but the reference points at the wrong entity — recoverable only via
@@ -803,7 +817,11 @@ it breaks. See [`architecture/corrupters.md`](architecture/corrupters.md).
   `glob` / `category` / `record_kind`) with exact-or-pattern `columns` entries; one
   operation, one pooled `amount`, over a whole class of tables — emit-portable
   defect profiles.
-- ✓ **Biased placement** (`placement`, on the three sampling operations) — weight *which*
+- ✓ **One selection grammar with the exports** — `target.where` takes a value, a list or
+  `{not_in: …}`, rendered and checked as an export's `where`: one outage over nine journeys
+  is one operation and one draw, and a misspelt `kind`, property, enum value or state is
+  refused at load with the closest declared value.
+- ✓ **Biased placement** (`placement`, on every sampling operation) — weight *which*
   units the draw hits: `entity_scoped` (seeded entity subset), `clustered_temporal`
   (sim-time windows), `correlated` (MNAR cross-column weighting); a seeded weighted draw
   that preserves `amount`'s exactness.
@@ -814,18 +832,21 @@ it breaks. See [`architecture/corrupters.md`](architecture/corrupters.md).
   on a state, C17 on a queue or waiter, C6 on a tracked capacity column, …).
 - ✓ **Impact resolved by check oracles** — each operation reports what it did (its acts);
   one oracle per breakable check mirrors `validate` over the touched subjects, and a
-  contract-rule oracle labels what no check reads: `contract-only` (the contract forbids
+  contract-rule oracle names what no check reads, nine rules in all, a hold that outlives its
+  holder or its run among them: `contract-only` (the contract forbids
   it — a tick collision, an exact duplicate, a never-NULL engine column nulled) against
   `none` (legal and wrong — a misspelt name).
-- ✓ **`defects.json` version 3** — locators name tables verbatim from `base.json`
+- ✓ **`defects.json` version 4** — locators name tables verbatim from `base.json`
   (engine kinds and `membership__<K>__<p>` included), membership rows are keyed on
   `join_index`, impact codes are C3, C6, C7, C9–C13, C16–C20 sorted by number, or one of
-  the sentinels `contract-only` / `none`. Every `dangling_reference` and every records
-  `deleted_row` that orphans its id carries `orphan_key` (the keys every reference to the
-  orphan renders), equal to the `orphan_keys` entry the run writes into its
-  `forge_corruption` marker. Breaking for a version-2 reader. See
-  [`architecture/corrupters.md`](architecture/corrupters.md) § `defects.json` version 3;
-  consumers' view: [`migrations/corrupted-bundle-exports.md`](migrations/corrupted-bundle-exports.md).
+  the sentinels `contract-only` / `none`. `contract_rules` names each contract rule the
+  defect breaks that no check reads, beside check codes too. Every defect that orphans an id
+  carries `orphan_key` (the keys every reference to the orphan renders), equal to the
+  `orphan_keys` entry in the bundle's `forge_corruption` marker. Breaking for a version-3
+  reader. See
+  [`architecture/corrupters.md`](architecture/corrupters.md) § `defects.json`: what a
+  consumer reads; consumers' view:
+  [`migrations/typed-values-and-defects-json-4.md`](migrations/typed-values-and-defects-json-4.md).
 - ✓ **Every declared defect visible in each export mode** — an export of a corrupted
   bundle renders what the bundle states, where it states it: a dangling reference its
   recorded orphan key (never a silent NULL; `reference-unrenderable` names the few cases
@@ -845,7 +866,8 @@ it breaks. See [`architecture/corrupters.md`](architecture/corrupters.md).
   one-row collision. See
   [`architecture/defect-visibility.md`](architecture/defect-visibility.md).
 - ✓ **Self-check** — every corrupt run validates its own output: a failing check no
-  defect declares is a forge defect, and `corrupt` exits 1 without writing `defects.json`.
+  defect declares is a forge defect, and `corrupt` exits 1 without writing `defects.json`. A
+  run may erase every row: a bundle of empty tables is legal and exports.
 - ✓ **The marked bundle** — `corrupt` writes a `forge_corruption` marker into the
   `base.json` it writes and recomputes `row_census` from the written rows. On a marked
   bundle, a column an export or stream config names but the bundle lacks gives a
@@ -854,10 +876,10 @@ it breaks. See [`architecture/corrupters.md`](architecture/corrupters.md).
   properties and fields too); an unmarked bundle raises as always.
 - ✓ **Corrupt at scale** — every DuckDB instance runs under the reader's thread cap,
   memory limit and spill directory; impact resolves in a fixed number of statements per
-  operation. On security-logs, 21 operations at about 1 % (53,025 defects) take 43.4 s
+  operation. On security-logs, all thirteen kinds at about 1 % (57,409 defects) take 41.9 s
   at a 3.29 GiB peak, a 1 % `drop_events` 8.45 s at 2.24 GiB; on nhs the shipped
   `corrupt.yaml` (2,499 defects) 8.9 s at 1.78 GiB on emit `4a284c048` (THP `madvise`).
-- ✓ **Bed-world corrupt recipes** — 28 recipes on the bed world, each with its lesson,
+- ✓ **Bed-world corrupt recipes** — 29 recipes on the bed world, each with its lesson,
   what `validate` reports and what `defects.json` declares. See
   [`recipes/README.md`](recipes/README.md) § Corrupters.
 - ✓ **Documentation fidelity** — the base-emit writer round-trips every sidecar

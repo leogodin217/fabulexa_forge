@@ -15,6 +15,9 @@ no `init` proposal changed.
 
 Each consumer's re-pin is its own step. Nothing here is a forge task.
 
+A later pin reads `defects.json` version 4, misspelt foreign keys and typed values:
+[`typed-values-and-defects-json-4.md`](typed-values-and-defects-json-4.md).
+
 ## `defects.json` is version 3
 
 - `defect_manifest_version` is `3`. Every version-2 field, `defect_id`, the canonical

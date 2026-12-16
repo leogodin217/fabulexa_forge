@@ -347,8 +347,8 @@ on the pre-default column identity — `record_id`, `presentation_id`,
 `ref_index__<p>` — for a column). The key identities join the domain a `rename.columns`
 key is validated against, so a typo fails at load rather than silently doing nothing.
 Data columns
-(`prop__<p>`, `presentation_id`) cast back from the state-at resident's codec VARCHAR
-after-image to their declared sidecar types, so base delivers a typed table, not an
+(`prop__<p>`, `presentation_id`) are read from the state-at resident's codec VARCHAR
+after-image in their declared sidecar types, so base delivers a typed table, not an
 all-string one; `record_id` and `active` pass through verbatim. Lifecycle timestamps
 render wallclock through the shared `render_anchor_temporal_expr` when an anchor
 resolves and stay raw sim-time `BIGINT` when it is `None` — base carries **no anchor
@@ -410,11 +410,10 @@ A base export over a corrupted emit surfaces the corrupter's declared defects un
 and manufactures none (Principle #3), by construction — no corrupter-aware branch
 exists beyond the marked-bundle rules below, which read the marker only where a map
 entry fails to resolve, where an elected key is not one-to-one, and where a translated
-reference looks up a recorded orphan key. Base casts each data column back to its sidecar type, so totality rests on the
-corrupter family's value transforms being **type-preserving**: a corrupted `history.value`
-remains a valid instance of its column's declared type, the cast-back succeeds, and the
-defect surfaces *in* the reconstructed value rather than dropping or erroring a row. The
-guarantee is verified by a dedicated integration test, not asserted by inspection.
+reference looks up a recorded orphan key. Base reads each data column in its sidecar type. A
+corrupted `history.value` that is still a value of that type surfaces *in* the reconstructed
+value; one that is not renders `NULL`, counted by `history-value-uncastable`, and never fails
+the export ([`declared-types.md`](declared-types.md) § Reading a `history` value).
 
 The key columns rest on the composition holding in two further ways, both by
 construction. **Reference-rewriting operations co-write coherent pairs, and orphaning
@@ -724,6 +723,7 @@ gating are owned by [`declared-keys.md`](declared-keys.md).
 
 | Document | Why |
 |---|---|
+| [`declared-types.md`](declared-types.md) | The rule for a column of any declared type: the cast, an unreadable `history` value, and the zone a zoned value prints in |
 | [`derivations.md`](derivations.md) | The state-at resident base composes as its whole engine, and the tape's-end rule it follows |
 | [`defect-visibility.md`](defect-visibility.md) | Where each declared defect shows in base, and the scope limits (no membership tables; a snapshot has no time axis) |
 | [`source.md`](source.md) | The presentation-name posture and the `slice_only` omission shape base shares |

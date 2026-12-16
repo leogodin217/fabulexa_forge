@@ -1,7 +1,7 @@
 """`mistype_reference`: almost-right reference ids over a sampled set of cells.
 
-See `docs/architecture/corrupters.md` § Reference pairs: one edge, two encodings
-and § Orphan keys. Only a reference that resolves is misspelt. Each rewritten
+See `docs/architecture/corrupters.md` § Reference edges: one edge, two or three
+encodings and § Orphan keys. Only a reference that resolves is misspelt. Each rewritten
 cell is one defect whose draft carries a `CellAct` per cell it wrote (the id and
 its `ref_index__` sibling; a `ref_kind__` is kept) and names the (kind, id) it
 orphans; `history` is never touched; the engine resolves the impact.
