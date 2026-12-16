@@ -37,22 +37,6 @@ _NONCONFORMANT = "nonconformant_emit"
 
 _OUTSIDE: frozenset[str] = frozenset(
     {
-        "tests/exporters/dimensional/test_date_ref.py",
-        "tests/exporters/dimensional/test_elapsed.py",
-        "tests/exporters/dimensional/test_election_fk.py",
-        "tests/exporters/dimensional/test_export_dimensional.py",
-        "tests/exporters/dimensional/test_fk.py",
-        "tests/exporters/dimensional/test_fk_closure.py",
-        "tests/exporters/dimensional/test_grain_order.py",
-        "tests/exporters/dimensional/test_init.py",
-        "tests/exporters/dimensional/test_journey_grain.py",
-        "tests/exporters/dimensional/test_lookup.py",
-        "tests/exporters/dimensional/test_predicate_value_paths.py",
-        "tests/exporters/dimensional/test_provenance.py",
-        "tests/exporters/dimensional/test_reference_edges.py",
-        "tests/exporters/dimensional/test_selection.py",
-        "tests/exporters/dimensional/test_unresolved_references.py",
-        "tests/exporters/dimensional/test_where_per_grain.py",
         "tests/exporters/streaming/test_change_scope.py",
         "tests/exporters/streaming/test_election_stream.py",
         "tests/exporters/streaming/test_engine.py",
@@ -63,7 +47,6 @@ _OUTSIDE: frozenset[str] = frozenset(
         "tests/exporters/streaming/test_selection.py",
         "tests/exporters/streaming/test_unresolved_references.py",
         "tests/exporters/streaming/test_value_election_stream.py",
-        "tests/exporters/test_base_relations.py",
     }
 )
 """The test files the sweep does not judge, relative to the repo root: each still

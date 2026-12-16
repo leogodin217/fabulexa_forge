@@ -48,8 +48,8 @@ from _support.sidecar_builder import (
     OriginDecl,
     StateDecl,
     TypeDecl,
-    prop_column,
-    reference_columns,
+    decision_cells,
+    decision_columns,
     write_emit,
 )
 from _support.spanning import write_spanning_presentation_typed
@@ -153,13 +153,6 @@ _HISTORY: tuple[tuple[str, str, int, str | None], ...] = (
 # ---------------------------------------------------------------------------
 
 
-def _constant(name: str, duckdb_type: str) -> dict[str, object]:
-    """An untracked, constant-class property column."""
-    return prop_column(
-        f"prop__{name}", duckdb_type, history_tracked=False, temporal_class="constant"
-    )
-
-
 def _patient_row(
     structural: dict[str, object],
     ed: tuple[str | None, int, int | None],
@@ -183,10 +176,11 @@ def _decision_row(
     """One engine__decision on `subject`'s lifecycle run."""
     return {
         **structural_row(record_id, record_index, at, at, "engine", None),
-        "prop__lifecycle": lifecycle,
-        "prop__run": run,
-        "prop__subject": subject,
-        "ref_index__subject": 0 if subject == "p1" else 1,
+        **decision_cells(
+            lifecycle=lifecycle,
+            run=run,
+            subject=("patient", subject, 0 if subject == "p1" else 1),
+        ),
     }
 
 
@@ -237,16 +231,7 @@ def write_journey_world(dest: Path) -> None:
                 name="engine__decision",
                 role="fact",
                 description="A decision made on a record's lifecycle run",
-                columns=(
-                    _constant("lifecycle", "VARCHAR"),
-                    _constant("run", "BIGINT"),
-                    *reference_columns(
-                        "subject",
-                        "patient",
-                        history_tracked=False,
-                        temporal_class="constant",
-                    ),
-                ),
+                columns=decision_columns(("patient",)),
             ),
         ),
         rows={
@@ -602,8 +587,8 @@ def test_journey_rows_order_by_run_before_sim_time(
     `sim_time`. A run only grows along a clean tape, so the two agree on any
     clean bundle; a hand-edited `run__ed` (p1's run 1 at 0 rewritten to 3)
     makes p1's run-2 row, entered at 50, sort before its run-3 rows entered
-    at 0, 10 and 20. (The journey world is not C18-conformant, so `corrupt`
-    refuses it; the edit is by hand.)
+    at 0, 10 and 20. (No `corrupt` operation rewrites a run; the edit is by
+    hand.)
 
     Mutant: `run` and `sim_time` swapped in `_JOURNEY_ORDER_BY`, delivering
     p1's run-3 rows first."""

@@ -82,7 +82,7 @@ def _build_export_emit(tmp_path: Path) -> Path:
             # Two customers
             "records__customer": [
                 {
-                    **structural_row("a001", 0, 0, 100, "listed", None),
+                    **structural_row("a001", 0, 0, 50, "listed", None),
                     "prop__name": "Alice",
                     "prop__status": "active",
                 },
@@ -106,10 +106,14 @@ def _build_export_emit(tmp_path: Path) -> Path:
                     "ref_index__customer": 1,
                 },
             ],
-            # History: status changes for a001 at two sim_times
+            # History: each customer's creation value, then its status changes
+            # (a001 at two sim_times, a002 at one)
             "history": [
+                history_row("customer", "a001", "status", 0, "new"),
                 history_row("customer", "a001", "status", 10, "pending"),
                 history_row("customer", "a001", "status", 50, "active"),
+                history_row("customer", "a002", "status", 0, "new"),
+                history_row("customer", "a002", "status", 200, "active"),
             ],
         },
         branches=[
@@ -465,6 +469,13 @@ def _build_records_instant_emit(tmp_path: Path) -> Path:
                     "prop__name": "Widget",
                     "prop__status": "active",
                 },
+            ],
+            # Each product's creation value, then the change it was last touched by
+            "history": [
+                history_row("product", "e001", "status", 0, "active"),
+                history_row("product", "e001", "status", 50_000_000_000, "retired"),
+                history_row("product", "e002", "status", 0, "new"),
+                history_row("product", "e002", "status", 30_000_000_000, "active"),
             ],
         },
         branches=[

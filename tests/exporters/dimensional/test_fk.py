@@ -6,12 +6,14 @@ NULL rows, ambiguous). Also verifies FkTargetIsDim and history-grain FK NULL.
 
 Every emit is written through `write_emit`. The declared kinds: `customer`
 (dimension type; optionally minting `presentation_id`), `order` (fact type,
-constant fixed reference `customer` to `customer`), the engine kind
-`engine__decision` (constant fixed reference `order` to `order`, its
-`bindings` collection carrying `elem__role` and the member field `party`
-over `customer` / `order`) and, for the point-in-time membership FK, `owner`
-(dimension type, unit capacity — its `capacity__holders` collection holds
-`customer` members through the field `holder`) with its `engine__queue`.
+constant fixed reference `customer` to `customer`), `visit` (fact type running
+the lifecycle `care`, the subject of every decision; it references nothing, so
+it adds no path to a dimension), the engine kind `engine__decision` (constant
+fixed reference `order` to `order`, its `bindings` collection carrying
+`elem__role` and the member field `party` over `customer` / `order`) and, for
+the point-in-time membership FK, `owner` (dimension type, unit capacity — its
+`capacity__holders` collection holds `customer` members through the field
+`holder`) with its `engine__queue`.
 """
 
 from __future__ import annotations
@@ -23,13 +25,18 @@ from _support.emit_rows import (
     history_row,
     member_columns,
     membership_row,
+    role_elements,
     structural_row,
 )
 from _support.notices import discard_notice_sink
 from _support.sidecar_builder import (
     EngineKindDecl,
+    LifecycleDecl,
     OriginDecl,
+    StateDecl,
     TypeDecl,
+    decision_cells,
+    decision_columns,
     key_space,
     partition_key,
     prop_column,
@@ -63,6 +70,15 @@ _TRUNK: tuple[dict[str, object], ...] = (
 )
 
 _LISTED = (OriginDecl("listed", "listed"),)
+
+_CARE = LifecycleDecl(
+    name="care",
+    initial_state="open",
+    states=(
+        StateDecl("open"),
+        StateDecl("closed", terminal=True, deactivates_record=False),
+    ),
+)
 
 _ROLE = {"name": "elem__role", "type": "VARCHAR"}
 _PRIORITY = {"name": "elem__priority", "type": "BIGINT"}
@@ -110,27 +126,42 @@ def _customer_type(*, presentation_id: bool = False) -> TypeDecl:
 
 def _order_type(
     temporal_class: Literal["constant", "slice_only"] = "constant",
+    *properties: dict[str, object],
 ) -> TypeDecl:
-    """`order`: references `customer` through `prop__customer`."""
+    """`order`: references `customer` through `prop__customer`; the given
+    property columns follow."""
     return TypeDecl(
         name="order",
         role="fact",
         origins=_LISTED,
-        properties=_reference("customer", "customer", temporal_class),
+        properties=(*_reference("customer", "customer", temporal_class), *properties),
     )
+
+
+_VISIT = TypeDecl(
+    name="visit",
+    role="fact",
+    origins=_LISTED,
+    lifecycles=("care",),
+    element_columns={
+        "roles__bound": role_elements(),
+        "roles__output": role_elements(),
+    },
+)
 
 
 def _decision_kind(
     *references: dict[str, object],
     elements: tuple[dict[str, object], ...] = (_ROLE,),
 ) -> EngineKindDecl:
-    """`engine__decision`: the given reference columns and a `bindings`
-    collection of `elements` plus the member field `party`."""
+    """`engine__decision`: its lifecycle, run and visit subject, the given
+    reference columns and a `bindings` collection of `elements` plus the member
+    field `party`."""
     return EngineKindDecl(
         name="engine__decision",
         role="fact",
         description="A decision binding parties",
-        columns=references,
+        columns=(*decision_columns(("visit",)), *references),
         element_columns={
             "bindings": (*elements, *member_columns("party", ("customer", "order")))
         },
@@ -147,14 +178,37 @@ def _row(
     }
 
 
-def _engine_row(
+def _decision_row(
     record_id: str, record_index: int, created: int, **values: object
 ) -> dict[str, object]:
-    """One active engine-kind row, last mutated at creation."""
+    """One decision made at `created` on visit-1's first `care` run."""
     return {
         **structural_row(record_id, record_index, created, created, "engine", None),
+        **decision_cells(lifecycle="care", run=1, subject=("visit", "visit-1", 0)),
         **values,
     }
+
+
+def _visit_rows() -> list[dict[str, object]]:
+    """visit-1, whose `care` run starts at its creation."""
+    return [
+        _row(
+            "visit-1",
+            0,
+            0,
+            prop__state__care="open",
+            prop__run__care=1,
+            prop__entered__care=0,
+        )
+    ]
+
+
+def _visit_history() -> list[dict[str, object]]:
+    """The creation seeds of visit-1's `care` run."""
+    return [
+        history_row("visit", "visit-1", "state__care", 0, "open"),
+        history_row("visit", "visit-1", "run__care", 0, "1"),
+    ]
 
 
 def _ref(name: str, record_id: str | None, index: int | None) -> dict[str, object]:
@@ -190,9 +244,9 @@ def _order_rows() -> list[dict[str, object]]:
 def _decision_rows() -> list[dict[str, object]]:
     """d001 → o001, d002 → o002, d003 → no order (NULL together)."""
     return [
-        _engine_row("d001", 0, 10, **_ref("order", "o001", 0)),
-        _engine_row("d002", 1, 20, **_ref("order", "o002", 1)),
-        _engine_row("d003", 2, 30, **_ref("order", None, None)),
+        _decision_row("d001", 0, 10, **_ref("order", "o001", 0)),
+        _decision_row("d002", 1, 20, **_ref("order", "o002", 1)),
+        _decision_row("d003", 2, 30, **_ref("order", None, None)),
     ]
 
 
@@ -218,29 +272,37 @@ def build_reference_chain_emit(tmp_path: Path) -> Path:
     engine__decision → order → customer: two-hop reference chain.
     Also includes history rows for history-grain FK tests.
     """
+    state = prop_column(
+        "prop__state", "VARCHAR", history_tracked=True, temporal_class="tracked"
+    )
     write_emit(
         tmp_path,
-        types=(_customer_type(), _order_type()),
+        types=(_customer_type(), _order_type("constant", state), _VISIT),
+        lifecycles=(_CARE,),
         engine_kinds=(_decision_kind(*_reference("order", "order", "constant")),),
         rows={
             "records__customer": _customer_rows(),
-            "records__order": _order_rows(),
+            "records__order": [
+                {**row, "prop__state": "active"} for row in _order_rows()
+            ],
+            "records__visit": _visit_rows(),
             "records__engine__decision": _decision_rows(),
-            # history rows for order.state (for history-grain FK test)
             "history": [
-                history_row("order", "o001", "state", 5, "active"),
-                history_row("order", "o002", "state", 10, "active"),
+                *_visit_history(),
+                # history rows for order.state (for history-grain FK test)
+                history_row("order", "o001", "state", 10, "active"),
+                history_row("order", "o002", "state", 20, "active"),
             ],
             "membership__engine__decision__bindings": [
                 *_binding_rows(),
                 # A membership row whose member__party__kind is NOT customer
-                # (different kind → NULL)
+                # (different kind → NULL); o002's customer is not d001's
                 membership_row(
                     "d001",
-                    15,
+                    25,
                     None,
                     1,
-                    {"elem__role": "manager", **_party("order", "x999")},
+                    {"elem__role": "manager", **_party("order", "o002")},
                 ),
             ],
         },
@@ -259,7 +321,8 @@ def build_ambiguous_emit(tmp_path: Path) -> Path:
     """
     write_emit(
         tmp_path,
-        types=(_customer_type(), _order_type()),
+        types=(_customer_type(), _order_type(), _VISIT),
+        lifecycles=(_CARE,),
         engine_kinds=(
             _decision_kind(
                 *_reference("order", "order", "constant"),
@@ -271,8 +334,9 @@ def build_ambiguous_emit(tmp_path: Path) -> Path:
         rows={
             "records__customer": [_row("c001", 0, 10, prop__name="Alice")],
             "records__order": [_row("o001", 0, 5, **_ref("customer", "c001", 0))],
+            "records__visit": _visit_rows(),
             "records__engine__decision": [
-                _engine_row(
+                _decision_row(
                     "d001",
                     0,
                     10,
@@ -280,6 +344,7 @@ def build_ambiguous_emit(tmp_path: Path) -> Path:
                     **_ref("customer", "c001", 0),
                 )
             ],
+            "history": _visit_history(),
         },
         branches=_TRUNK,
     )
@@ -289,13 +354,12 @@ def build_ambiguous_emit(tmp_path: Path) -> Path:
 def build_typed_membership_emit(tmp_path: Path) -> Path:
     """Emit with customer + membership that has a BIGINT elem__ column.
 
-    elem__priority is BIGINT. prop__order references order, which carries no
-    rows here -- a dangling reference, so ref_index__order is the fixture's
-    dangling sentinel (-1), never verified.
+    elem__priority is BIGINT.
     """
     write_emit(
         tmp_path,
-        types=(_customer_type(), _order_type()),
+        types=(_customer_type(), _order_type(), _VISIT),
+        lifecycles=(_CARE,),
         engine_kinds=(
             _decision_kind(
                 *_reference("order", "order", "constant"),
@@ -304,10 +368,10 @@ def build_typed_membership_emit(tmp_path: Path) -> Path:
         ),
         rows={
             "records__customer": _customer_rows(),
-            "records__engine__decision": [
-                _engine_row("d001", 0, 10, **_ref("order", "o001", -1)),
-                _engine_row("d002", 1, 20, **_ref("order", "o002", -1)),
-            ],
+            "records__order": _order_rows(),
+            "records__visit": _visit_rows(),
+            "records__engine__decision": _decision_rows()[:2],
+            "history": _visit_history(),
             # d001 → c001 (priority=1), d002 → c002 (priority=2)
             "membership__engine__decision__bindings": [
                 membership_row(
@@ -349,12 +413,15 @@ def build_surrogate_emit(tmp_path: Path) -> Path:
     """
     write_emit(
         tmp_path,
-        types=(_customer_type(presentation_id=True), _order_type()),
+        types=(_customer_type(presentation_id=True), _order_type(), _VISIT),
+        lifecycles=(_CARE,),
         engine_kinds=(_decision_kind(*_reference("order", "order", "constant")),),
         rows={
             "records__customer": _customer_rows(presentation_id=True),
             "records__order": _order_rows(),
+            "records__visit": _visit_rows(),
             "records__engine__decision": _decision_rows(),
+            "history": _visit_history(),
             "membership__engine__decision__bindings": _binding_rows(),
         },
         branches=_TRUNK,
@@ -367,11 +434,11 @@ def build_typed_surrogate_membership_emit(tmp_path: Path) -> Path:
     """Emit with presentation_id on records__customer + BIGINT elem__priority membership.
 
     d001 → c001 (CUS_001) at priority=1; d002 → c002 (CUS_002) at priority=2.
-    prop__order dangles (order carries no rows; ref_index__order is -1).
     """
     write_emit(
         tmp_path,
-        types=(_customer_type(presentation_id=True), _order_type()),
+        types=(_customer_type(presentation_id=True), _order_type(), _VISIT),
+        lifecycles=(_CARE,),
         engine_kinds=(
             _decision_kind(
                 *_reference("order", "order", "constant"),
@@ -380,10 +447,10 @@ def build_typed_surrogate_membership_emit(tmp_path: Path) -> Path:
         ),
         rows={
             "records__customer": _customer_rows(presentation_id=True),
-            "records__engine__decision": [
-                _engine_row("d001", 0, 10, **_ref("order", "o001", -1)),
-                _engine_row("d002", 1, 20, **_ref("order", "o002", -1)),
-            ],
+            "records__order": _order_rows(),
+            "records__visit": _visit_rows(),
+            "records__engine__decision": _decision_rows()[:2],
+            "history": _visit_history(),
             "membership__engine__decision__bindings": [
                 membership_row(
                     "d001",
@@ -452,18 +519,46 @@ _QUEUE_KIND = EngineKindDecl(
 )
 
 
-def _owner_row(record_id: str, record_index: int, surrogate: str) -> dict[str, object]:
-    """One owner row with its unit-capacity block and no queue."""
-    return _row(
-        record_id,
-        record_index,
-        100,
-        presentation_id=surrogate,
-        prop__capacity__units=1,
-        prop__capacity__allocated=1,
-        prop__capacity__retiring=False,
-        **_ref("capacity__queue", None, None),
-    )
+def _owner_row(
+    record_id: str,
+    record_index: int,
+    surrogate: str,
+    last_mutation: int,
+    allocated: int,
+    queue: str,
+) -> dict[str, object]:
+    """One owner row created at 0 with its unit-capacity block; its queue row
+    shares its record_index."""
+    return {
+        **structural_row(record_id, record_index, 0, last_mutation, "listed", None),
+        "presentation_id": surrogate,
+        "prop__capacity__units": 1,
+        "prop__capacity__allocated": allocated,
+        "prop__capacity__retiring": False,
+        **_ref("capacity__queue", queue, record_index),
+    }
+
+
+def _queue_rows() -> list[dict[str, object]]:
+    """q01 and q02, the queues of ow01 and ow02."""
+    return [
+        structural_row("q01", 0, 0, 0, "engine", None),
+        structural_row("q02", 1, 0, 0, "engine", None),
+    ]
+
+
+def _owner_history(
+    owner: str, queue: str, *allocated: tuple[int, int]
+) -> list[dict[str, object]]:
+    """An owner's capacity seeds at 0, then each later (sim_time, allocated)."""
+    return [
+        history_row("owner", owner, "capacity__units", 0, "1"),
+        history_row("owner", owner, "capacity__queue", 0, queue),
+        *(
+            history_row("owner", owner, "capacity__allocated", at, str(count))
+            for at, count in ((0, 0), *allocated)
+        ),
+    ]
 
 
 def _holder(
@@ -497,32 +592,44 @@ def build_pit_membership_emit(tmp_path: Path) -> Path:
     """
     write_emit(
         tmp_path,
-        types=(_customer_type(), _order_type(), _owner_type()),
+        types=(_customer_type(), _order_type(), _owner_type(), _VISIT),
+        lifecycles=(_CARE,),
         engine_kinds=(
             _decision_kind(*_reference("order", "order", "constant")),
             _QUEUE_KIND,
         ),
         rows={
             "records__owner": [
-                _owner_row("ow01", 0, "OWN_001"),
-                _owner_row("ow02", 1, "OWN_002"),
+                _owner_row("ow01", 0, "OWN_001", 50, 1, "q01"),
+                _owner_row("ow02", 1, "OWN_002", 5, 1, "q02"),
             ],
+            "records__engine__queue": _queue_rows(),
             "records__customer": [
-                _row("c001", 0, 100, prop__name="Alice"),
-                _row("c002", 1, 100, prop__name="Bob"),
+                _row("c001", 0, 0, prop__name="Alice"),
+                _row("c002", 1, 0, prop__name="Bob"),
             ],
             # o001 -> c001 (ref_index__customer=0), o002 -> c002 (=1)
             "records__order": [
-                _row("o001", 0, 100, **_ref("customer", "c001", 0)),
-                _row("o002", 1, 100, **_ref("customer", "c002", 1)),
+                _row("o001", 0, 0, **_ref("customer", "c001", 0)),
+                _row("o002", 1, 0, **_ref("customer", "c002", 1)),
             ],
+            "records__visit": _visit_rows(),
             # decision rows (grain): all reference order o001 (record_index 0)
             # or o002 (record_index 1) -> ref_index__order follows accordingly.
             "records__engine__decision": [
-                _engine_row("d001", 0, 15, **_ref("order", "o001", 0)),  # T=15
-                _engine_row("d002", 1, 35, **_ref("order", "o001", 0)),  # no hold
-                _engine_row("d003", 2, 60, **_ref("order", "o001", 0)),  # open hold
-                _engine_row("d004", 3, 20, **_ref("order", "o002", 1)),  # T=20
+                # T=15
+                _decision_row("d001", 0, 15, **_ref("order", "o001", 0)),
+                # no hold
+                _decision_row("d002", 1, 35, **_ref("order", "o001", 0)),
+                # open hold
+                _decision_row("d003", 2, 60, **_ref("order", "o001", 0)),
+                # T=20
+                _decision_row("d004", 3, 20, **_ref("order", "o002", 1)),
+            ],
+            "history": [
+                *_visit_history(),
+                *_owner_history("ow01", "q01", (10, 1), (30, 0), (50, 1)),
+                *_owner_history("ow02", "q02", (5, 1)),
             ],
             "membership__owner__capacity__holders": [
                 _holder(
@@ -573,20 +680,29 @@ def build_pit_membership_where_emit(tmp_path: Path) -> Path:
     """
     write_emit(
         tmp_path,
-        types=(_customer_type(), _order_type(), _owner_type(_ROLE)),
+        types=(_customer_type(), _order_type(), _owner_type(_ROLE), _VISIT),
+        lifecycles=(_CARE,),
         engine_kinds=(
             _decision_kind(*_reference("order", "order", "constant")),
             _QUEUE_KIND,
         ),
         rows={
             "records__owner": [
-                _owner_row("ow01", 0, "OWN_001"),
-                _owner_row("ow02", 1, "OWN_002"),
+                _owner_row("ow01", 0, "OWN_001", 30, 0, "q01"),
+                _owner_row("ow02", 1, "OWN_002", 30, 0, "q02"),
             ],
-            "records__customer": [_row("c001", 0, 100, prop__name="Alice")],
-            "records__order": [_row("o001", 0, 100, **_ref("customer", "c001", 0))],
+            "records__engine__queue": _queue_rows(),
+            "records__customer": [_row("c001", 0, 0, prop__name="Alice")],
+            "records__order": [_row("o001", 0, 0, **_ref("customer", "c001", 0))],
+            "records__visit": _visit_rows(),
             "records__engine__decision": [
-                _engine_row("d001", 0, 15, **_ref("order", "o001", 0)),  # T=15
+                # T=15
+                _decision_row("d001", 0, 15, **_ref("order", "o001", 0)),
+            ],
+            "history": [
+                *_visit_history(),
+                *_owner_history("ow01", "q01", (10, 1), (30, 0)),
+                *_owner_history("ow02", "q02", (12, 1), (30, 0)),
             ],
             # Two overlapping holds of c001 covering T=15, distinguished by role.
             "membership__owner__capacity__holders": [
@@ -1970,8 +2086,8 @@ def test_reference_fk_on_membership_grain_walks_from_owner(tmp_path: Path) -> No
     assert rows["record_id"] == ["d001", "d001", "d002"]
     # patient_id walks OWNER engine__decision -> order -> customer, so it is the
     # owner's customer, NOT the bound member. The manager binding's bound member is
-    # x999 (kind order) yet patient_id is c001 (d001's customer via the owner chain).
-    assert rows["bound_party_id"] == ["c001", "x999", "c002"]
+    # o002 (kind order) yet patient_id is c001 (d001's customer via the owner chain).
+    assert rows["bound_party_id"] == ["c001", "o002", "c002"]
     assert rows["patient_id"] == ["c001", "c001", "c002"]
 
 
@@ -2368,7 +2484,8 @@ def test_fk_membership_member_path_hop_refuses_slice_only(tmp_path: Path) -> Non
     """fk via:membership: a slice_only member_path-traversed hop is refused."""
     write_emit(
         tmp_path,
-        types=(_customer_type(), _order_type()),
+        types=(_customer_type(), _order_type(), _VISIT),
+        lifecycles=(_CARE,),
         engine_kinds=(_decision_kind(*_reference("order", "order", "slice_only")),),
         rows={},
         branches=_TRUNK,
@@ -2408,7 +2525,8 @@ def test_fk_membership_as_of_column_refuses_slice_only(tmp_path: Path) -> None:
     """fk via:membership point-in-time: a slice_only as_of column is refused."""
     write_emit(
         tmp_path,
-        types=(_customer_type(), _order_type()),
+        types=(_customer_type(), _order_type(), _VISIT),
+        lifecycles=(_CARE,),
         engine_kinds=(
             _decision_kind(
                 *_reference("order", "order", "constant"),

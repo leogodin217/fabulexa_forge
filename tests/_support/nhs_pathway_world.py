@@ -23,8 +23,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-import duckdb
-
+from _support.edited_emit import execute_recounted
 from _support.emit_rows import history_row, structural_row
 from _support.sidecar_builder import (
     LifecycleDecl,
@@ -214,34 +213,45 @@ def write_nhs_pathway_world(dest: Path) -> None:
     )
 
 
-def widen_nhs_pathway_world(dest: Path, records: int) -> None:
-    """Add `records` patients' journeys over all nine lifecycles to the nhs
-    pathway world at `dest`, straight into its `history` table: per
-    lifecycle, six state changes 7 ns apart (states `s0`..`s5`) with run 1
-    from the first and run 2 from the fourth — the same load per lifecycle,
-    so a journey's cost grows with its lifecycle count alone. The patients
-    have no records row; the journey grain reads `history` only.
+def widen_nhs_pathway_world(emit_dir: Path, records: int) -> None:
+    """Add `records` patients running all nine lifecycles to the nhs pathway
+    world at `emit_dir`, created after its own: per lifecycle, three runs from
+    the patient's creation, each its initial state then a terminal one, the six
+    changes 7 ns apart — the same load per lifecycle, so a journey's cost grows
+    with its lifecycle count alone.
 
     Args:
-        dest: A written nhs pathway world.
+        emit_dir: A written nhs pathway world.
         records: The patients to add (`w0`..).
     """
-    with duckdb.connect(str(dest / "run.duckdb")) as conn:
-        for index, lifecycle in enumerate(NHS_LIFECYCLES):
-            conn.execute(
-                "INSERT INTO history (fork_path, kind, record_id, property,"
-                " sim_time, value)"
-                " SELECT 'trunk', 'patient', 'w' || r, p,"
-                " (r * 100 + k * 7 + ?)::BIGINT,"
-                " CASE WHEN p = ? THEN 's' || k ELSE CAST(1 + k // 3 AS VARCHAR) END"
-                " FROM range(?) AS t(r), range(6) AS u(k), (VALUES (?), (?)) AS v(p)"
-                " WHERE p = ? OR k % 3 = 0",
-                [
-                    index,
-                    f"state__{lifecycle}",
-                    records,
-                    f"state__{lifecycle}",
-                    f"run__{lifecycle}",
-                    f"state__{lifecycle}",
-                ],
-            )
+    created = f"({11 * HOUR_NS} + r * 100)"
+    ends = {
+        lifecycle: (running[0], terminal[0])
+        for lifecycle in NHS_LIFECYCLES
+        for running, terminal in [
+            RUN_STATES.get(lifecycle, (("waiting",), ("closed",)))
+        ]
+    }
+    cells = ", ".join(
+        f"'{last}' AS prop__state__{lifecycle}, 3 AS prop__run__{lifecycle},"
+        f" {created} + 35 AS prop__entered__{lifecycle}"
+        for lifecycle, (_, last) in ends.items()
+    )
+    execute_recounted(
+        emit_dir,
+        "INSERT INTO records__patient BY NAME SELECT p.* REPLACE ("
+        f"'w' || r AS record_id, {created} AS created_sim_time,"
+        f" {created} + 35 AS last_mutation_sim_time, 2 + r AS record_index, {cells})"
+        f" FROM records__patient AS p, range({records}) AS t(r)"
+        " WHERE p.record_id = 'p1'",
+        *(
+            "INSERT INTO history (fork_path, kind, record_id, property, sim_time,"
+            f" value) SELECT 'trunk', 'patient', 'w' || r, p, {created} + k * 7,"
+            f" CASE WHEN p = 'run__{lifecycle}' THEN CAST(1 + k // 2 AS VARCHAR)"
+            f" WHEN k % 2 = 0 THEN '{first}' ELSE '{last}' END"
+            f" FROM range({records}) AS t(r), range(6) AS u(k),"
+            f" (VALUES ('state__{lifecycle}'), ('run__{lifecycle}')) AS v(p)"
+            f" WHERE p = 'state__{lifecycle}' OR k % 2 = 0"
+            for lifecycle, (first, last) in ends.items()
+        ),
+    )
