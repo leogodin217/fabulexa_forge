@@ -18,19 +18,19 @@ import pyarrow.compute as pc
 from fabulexa_forge.config.models import MistypeReference
 from fabulexa_forge.corrupters._shapes import with_ordinal_column
 from fabulexa_forge.corrupters.impact.drafts import AppliedOperation
+from fabulexa_forge.corrupters.operations._acts import (
+    OrphanedCell,
+    write_orphaned_edges,
+)
 from fabulexa_forge.corrupters.operations._units import (
     draw_eligible_units,
     is_membership_id_column,
     membership_partner_column,
     placement_populations,
     records_reference_kind_column,
+    reference_cells,
     reference_target_kind,
     resolve_pooled_populations,
-)
-from fabulexa_forge.corrupters.operations.dangle_reference import (
-    OrphanedCell,
-    reference_cells,
-    write_orphaned_edges,
 )
 from fabulexa_forge.corrupters.orphan_slips import (
     MistypedId,

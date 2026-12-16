@@ -44,8 +44,13 @@ from _support.sidecar_builder import (
 from _support.source_export import compile_source_window
 
 from fabulexa_forge.cli import main
+from fabulexa_forge.corrupters.operations._history_references import (
+    read_reference_text,
+)
+from fabulexa_forge.derivations.properties import fold_property_exprs
 from fabulexa_forge.incremental.windows import Window
 from fabulexa_forge.reader.emit import open_emit
+from fabulexa_forge.reader.sidecar import ColumnSpec
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping, Sequence
@@ -293,6 +298,71 @@ def _exchanged(text: str) -> set[object]:
         for at in range(len(text) - 1)
         if text[at] != text[at + 1] and "-" not in text[at : at + 2]
     }
+
+
+# ---------------------------------------------------------------------------
+# Which record a text names
+# ---------------------------------------------------------------------------
+
+
+def _reference_spec(
+    references: str | None, references_kinds: tuple[str, ...] | None
+) -> ColumnSpec:
+    """A tracked reference `prop__ref`: fixed to `references`, or any-kind over
+    `references_kinds`."""
+    return ColumnSpec(
+        name="prop__ref",
+        type="VARCHAR",
+        references=references,
+        history_tracked=True,
+        temporal_class="tracked",
+        references_kind_column=None if references_kinds is None else "ref_kind__ref",
+        references_kinds=references_kinds,
+    )
+
+
+@pytest.mark.parametrize(
+    "col",
+    [
+        pytest.param(_reference_spec("owner", None), id="fixed"),
+        pytest.param(_reference_spec(None, ("owner",)), id="one-kind"),
+        pytest.param(_reference_spec(None, ("owner", "site")), id="two-kinds"),
+    ],
+)
+@pytest.mark.parametrize(
+    "text",
+    [
+        pytest.param("owner:own01", id="colon"),
+        pytest.param("owner:own:01", id="two-colons"),
+        pytest.param("lorry:own01", id="undeclared-kind"),
+        pytest.param(":own01", id="empty-kind"),
+        pytest.param("owner:", id="empty-id"),
+        pytest.param("", id="empty"),
+        pytest.param("own01", id="no-colon"),
+    ],
+)
+def test_the_corrupter_reads_a_text_as_the_exports_do(
+    col: ColumnSpec, text: str
+) -> None:
+    """The corrupter's read of a reference's text and the exports' SQL one name
+    the same kind and id; a kind the column does not declare is None to the
+    corrupter alone, and a fixed reference's kind is the column's own."""
+    exprs = fold_property_exprs(col, '"v"')
+    selected = ", ".join(f'{expr} AS "{name}"' for expr, name in exprs)
+    with duckdb.connect() as conn:
+        row = conn.execute(
+            f"SELECT {selected} FROM (SELECT CAST(? AS VARCHAR) AS v)", [text]
+        ).fetchone()
+    assert row is not None
+    exported = dict(zip((name for _expr, name in exprs), row, strict=True))
+
+    if col.references_kinds is None:
+        kind = col.references
+    else:
+        kind = exported["ref_kind__ref"]
+        if kind not in col.references_kinds:
+            kind = None
+    assert read_reference_text(text, col) == (kind, exported["prop__ref"])
 
 
 # ---------------------------------------------------------------------------

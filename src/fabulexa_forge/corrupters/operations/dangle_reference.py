@@ -6,14 +6,11 @@ target-kind resolution, and sentinel-value rule this handler implements. Each
 dangled cell is one defect whose draft carries a `CellAct` per cell it wrote
 (the id and its co-written `ref_index__` sibling; an any-kind reference's
 `ref_kind__` is kept, so the edge names a real kind and an absent id) and names
-the (kind, sentinel) it orphans; the engine resolves its impact. The edge write
-and its drafts (`write_orphaned_edges`) and the pool of reference cells
-(`reference_cells`) serve `mistype_reference` too.
+the (kind, sentinel) it orphans; the engine resolves its impact.
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 from functools import partial
 from typing import TYPE_CHECKING
 
@@ -24,27 +21,22 @@ from fabulexa_forge._sql import (
     render_typed_literal,
 )
 from fabulexa_forge.config.models import DangleReference
-from fabulexa_forge.corrupters._shapes import row_category_for_table
-from fabulexa_forge.corrupters.eligibility import is_reference_column
-from fabulexa_forge.corrupters.impact.drafts import AppliedOperation, DefectDraft
+from fabulexa_forge.corrupters.impact.drafts import AppliedOperation
 from fabulexa_forge.corrupters.operations._acts import (
-    write_back_cells,
-    written_cell_acts,
+    OrphanedCell,
+    write_orphaned_edges,
 )
 from fabulexa_forge.corrupters.operations._units import (
     PooledCells,
-    cell_locator,
     draw_eligible_units,
     placement_populations,
-    records_reference_sibling,
+    reference_cells,
     reference_target_kind,
     resolve_pooled_populations,
-    row_dict,
 )
 from fabulexa_forge.corrupters.orphan_slips import recorded_keys
 from fabulexa_forge.corrupters.selection import (
     derive_row_weights,
-    match_column_entries,
     resolve_target_tables,
 )
 from fabulexa_forge.reader.records_columns import presentation_id_type
@@ -52,120 +44,14 @@ from fabulexa_forge.reader.sidecar import OrphanKey
 
 if TYPE_CHECKING:
     import random
-    from collections.abc import Iterator, Mapping, Sequence
-
-    import pyarrow
+    from collections.abc import Iterator, Mapping
 
     from fabulexa_forge.config.models import CorruptOperation
-    from fabulexa_forge.corrupters.operations._units import TablePopulation
     from fabulexa_forge.corrupters.state import CorruptState, WorkingTable
     from fabulexa_forge.reader.sidecar import Sidecar
 
 DANGLING_ID_PREFIX = "__dangling__"
 """Fixed sentinel prefix a dangled reference id is rewritten to."""
-
-
-def reference_cells(
-    populations: "Sequence[TablePopulation]", entries: "Sequence[str]"
-) -> PooledCells:
-    """Every cell of the reference columns `entries` match.
-
-    Args:
-        populations: The operation's resolved-table populations, canonical
-            table order.
-        entries: The operation's `target.columns` entries.
-
-    Returns:
-        The cell units, canonical table -> row -> column order.
-    """
-    return PooledCells(
-        tuple(populations),
-        tuple(
-            tuple(
-                match_column_entries(
-                    entries,
-                    [
-                        col.name
-                        for col in population.working_table.spec.columns
-                        if is_reference_column(col)
-                    ],
-                )
-            )
-            for population in populations
-        ),
-    )
-
-
-@dataclass(frozen=True)
-class OrphanedCell:
-    """One reference cell an operation rewrites to an orphan's id."""
-
-    table_idx: int
-    row_pos: int
-    column: str
-    orphan: OrphanKey
-
-
-def write_orphaned_edges(
-    state: "CorruptState",
-    populations: "Sequence[TablePopulation]",
-    cells: "Sequence[OrphanedCell]",
-    defect_class: str,
-    rule: str,
-) -> tuple[tuple[DefectDraft, ...], "dict[str, pyarrow.Table]"]:
-    """Write each cell's orphan into its edge, and draft one defect per cell.
-
-    An edge is the id and, for a records reference, its `ref_index__` sibling,
-    which takes the orphan's index; a `ref_kind__` sibling is kept.
-
-    Args:
-        state: The working set, mutated in place.
-        populations: The operation's resolved-table populations, canonical
-            table order.
-        cells: The cells to rewrite, canonical unit order.
-        defect_class: Each draft's class.
-        rule: Each draft's rule label.
-
-    Returns:
-        The drafts in `cells` order, and `{table name: operation-start Arrow
-        table}` for each table written.
-    """
-    written_by_table: list[dict[tuple[int, str], object]] = [{} for _ in populations]
-    edges: list[tuple[str, ...]] = []
-    for cell in cells:
-        spec = populations[cell.table_idx].working_table.spec
-        col_spec = next(col for col in spec.columns if col.name == cell.column)
-        sibling = records_reference_sibling(cell.column, col_spec)
-        written = written_by_table[cell.table_idx]
-        written[(cell.row_pos, cell.column)] = cell.orphan.record_id
-        if sibling is not None:
-            written[(cell.row_pos, sibling)] = cell.orphan.record_index
-        edges.append((cell.column,) if sibling is None else (cell.column, sibling))
-
-    before = write_back_cells(state, populations, written_by_table)
-
-    drafts: list[DefectDraft] = []
-    for cell, columns in zip(cells, edges, strict=True):
-        population = populations[cell.table_idx]
-        table_spec = population.working_table.spec
-        drafts.append(
-            DefectDraft(
-                defect_class=defect_class,
-                rule=rule,
-                location=cell_locator(
-                    population.table_name,
-                    row_category_for_table(table_spec),
-                    table_spec,
-                    row_dict(population.content, cell.row_pos),
-                    cell.column,
-                ),
-                acts=written_cell_acts(
-                    population, written_by_table[cell.table_idx], cell.row_pos, columns
-                ),
-                orphaned=(cell.orphan.kind, cell.orphan.record_id),
-            )
-        )
-    return tuple(drafts), before
 
 
 def _eligible_cells(

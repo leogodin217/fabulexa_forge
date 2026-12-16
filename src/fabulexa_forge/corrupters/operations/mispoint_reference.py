@@ -30,7 +30,6 @@ from fabulexa_forge.corrupters._shapes import (
     row_category_for_table,
     with_ordinal_column,
 )
-from fabulexa_forge.corrupters.eligibility import is_reference_column
 from fabulexa_forge.corrupters.impact.drafts import AppliedOperation, DefectDraft
 from fabulexa_forge.corrupters.mirrors import (
     latest_rows_by_record,
@@ -49,13 +48,13 @@ from fabulexa_forge.corrupters.operations._units import (
     placement_populations,
     property_name_for_prop_column,
     records_reference_sibling,
+    reference_cells,
     reference_target_kind,
     resolve_pooled_populations,
     row_dict,
 )
 from fabulexa_forge.corrupters.selection import (
     derive_row_weights,
-    match_column_entries,
     resolve_target_tables,
 )
 from fabulexa_forge.derivations.guard import branch_slice_at
@@ -638,22 +637,7 @@ class MispointReferenceCorrupter:
         populations = resolve_pooled_populations(
             state, table_names, fork_path, operation.target.where, sidecar
         )
-        pool = PooledCells(
-            tuple(populations),
-            tuple(
-                tuple(
-                    match_column_entries(
-                        entries,
-                        [
-                            col.name
-                            for col in population.working_table.spec.columns
-                            if is_reference_column(col)
-                        ],
-                    )
-                )
-                for population in populations
-            ),
-        )
+        pool = reference_cells(populations, entries)
         slice_at = branch_slice_at(sidecar, fork_path)
         constrained = operation.constraint is not None
         universes: dict[str, DonorUniverse] = {}

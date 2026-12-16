@@ -9,26 +9,26 @@
 | 3 | b05fb3e1 | 12,769 passed, 14 skipped | 8m50s | 1 (two missing tests, one dead guard, tier 1's notices) |
 | merge | ad66acb7 (main 71d6289d: S7 B and S6) | 13,435 passed, 14 skipped | 9m48s | - |
 | 4 | 759a48fe | 13,465 passed, 14 skipped | 11m27s, beside the kit's self-test | 1 (a `where` narrowed below a rate dose; three kit gaps) |
-| 5 | this one | 13,497 passed, 14 skipped | 12m3s | 0 |
+| 5 | 84b58971 | 13,497 passed, 14 skipped | 12m3s | 0 |
 
 ## Claims to tests
 
 | Claim | Deciding test |
 |---|---|
-| F29, zone table: base and source cell; type-2 version; history fact; its typed `where: {value}` | `tests/exporters/test_zoned_values.py:238`, `:248`, `:273`, `:283` |
-| F29, event log `changes`; stream `c`, `u`, closing `r`; independent of an `instant` election | `tests/exporters/test_zoned_values.py:299`, `:316`, `:341` |
-| F29, stream `where` without an offset selects what the source export selects | `tests/exporters/test_zoned_values.py:369` |
-| F29, tier 1 with an anchor and with None; replay equals snapshot (middle, end) | `tests/exporters/test_zoned_values.py:406`, `:438` |
-| F29, unreadable stored text | `tests/exporters/test_zoned_values.py:461` |
-| `holds_zoned_instant` against DuckDB's own printing | `tests/test_sql.py:1560` |
-| `history_value_text` | `tests/derivations/test_history_value.py:112`, `:120`, `:155` |
+| F29, zone table: base and source cell; type-2 version; history fact; its typed `where: {value}` | `tests/exporters/test_zoned_values.py:248`, `:258`, `:283`, `:293` |
+| F29, event log `changes`; stream `c`, `u`, closing `r`; independent of an `instant` election | `tests/exporters/test_zoned_values.py:309`, `:326`, `:351` |
+| F29, stream `where` without an offset selects what the source export selects | `tests/exporters/test_zoned_values.py:379` |
+| F29, tier 1 with an anchor and with None; replay equals snapshot (middle, end) | `tests/exporters/test_zoned_values.py:416`, `:448` |
+| F29, unreadable stored text | `tests/exporters/test_zoned_values.py:471` |
+| `holds_zoned_instant` against DuckDB's own printing | `tests/test_sql.py:1829` |
+| `history_value_text` | `tests/derivations/test_history_value.py:117`, `:150`, `:165` |
 | 27 | `tests/corrupters/operations/test_mistype_reference.py:355`, `:365`, `:397`, `:416`, `:459`, `:516`, `:548` |
-| 28 | `tests/corrupters/test_orphan_slips.py:201`, `:278`; `test_scale.py`, the 5,000-orphan test and `test_last_resort_lookups_grow_in_step_with_orphans` |
+| 28 | `tests/corrupters/test_orphan_slips.py:124`, `:201`; `tests/corrupters/test_scale.py:292`, `:351` |
 | 29 | `tests/corrupters/operations/test_mistype_reference.py:251`, `:638` |
-| 30 | `tests/corrupters/test_orphan_slips.py:377`, `:410`, `:422`, `:443` |
-| 31 | `tests/corrupters/test_orphan_slips.py:457`, `:481`, `:525`, `:560` |
+| 30 | `tests/corrupters/test_orphan_slips.py:300`, `:333`, `:345`, `:366` |
+| 31 | `tests/corrupters/test_orphan_slips.py:380`, `:404`, `:449`, `:484` |
 | 32 | `tests/corrupters/operations/test_mistype_reference.py:738` |
-| 36 | `tests/corrupters/test_chained_orphans.py:87`, `:106`; `operations/test_insert_rows.py`, `test_minted_record_index_skips_only_the_indexes_orphans_hold` |
+| 36 | `tests/corrupters/test_chained_orphans.py:86`, `:105`; `tests/corrupters/operations/test_insert_rows.py:822` |
 | 37, corrupt | `tests/corrupters/operations/test_mistype_reference.py:613`, `:659`; `test_golden_output.py` |
 | 33 | `tests/exporters/test_mistyped_references.py:162`, `:196`, `:274`, `:332`, `:372`, `:478`, `:502` |
 | 34 | `tests/exporters/test_mistyped_references.py:332`, `:478`, `:520`; `tests/incremental/test_mistyped_drip.py:130`, `:153`, `:170`; `tests/playback/test_mistyped_playback.py:115`, `:130`, `:151`, `:161`, `:188` |
@@ -43,8 +43,8 @@
 | 38, the kit | its self-test on this tree: 128 mutants killed, none survived (outside the repo) |
 | Placement's value, refused as a `where` is | `tests/corrupters/test_where_checks.py:1128`, `:1154`, `:1184` |
 | Placement's value, accepted | `tests/corrupters/test_where_checks.py:1202`, `:1209`, `:1224`, `:1237` |
-| Placement's value, weighed as a `where` selects | `tests/corrupters/test_where_checks.py:1264`; `tests/corrupters/test_selection.py:991` |
-| Invariants 2 and 3 over 200 chained pairs | `tests/corrupters/test_chained_orphans.py:479` |
+| Placement's value, weighed as a `where` selects | `tests/corrupters/test_where_checks.py:1264`; `tests/corrupters/test_selection.py:1001` |
+| Invariants 2 and 3 over 200 chained pairs | `tests/corrupters/test_chained_orphans.py:478` |
 | Parse and load | `tests/config/test_corrupt_config.py`, `test_mistype_reference_*`; `tests/corrupters/test_validate_config.py`, the same and `_reference_refusal` |
 
 Mutant (Phase 1): pin kept, fold change dropped -> `test_tier1_replay_equals_the_snapshot[anchor-end]`, replayed `due` `...12:00:00+00` != snapshot `...08:00:00-04`.
