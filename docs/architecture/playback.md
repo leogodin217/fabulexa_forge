@@ -77,10 +77,11 @@ sink, opens a session, or reads a clock — those are caller concerns above it
 | 2 — shaped | a target shape (`ExportConfig`) | `window` / `state`, as the shape's tables | above the modes |
 
 Both tiers share the inclusive-T event-time line, the anchor rendering rules,
-permissive totality, and determinism. Tier 2's `open` resolves an anchor and
-materializes over the head's connection exactly as the export driver does, so
-it joins the reader's session-zone pin the same way
-([`reader.md`](reader.md) § The session-zone pin); because `state` and
+permissive totality, and determinism. Both tiers' `open` pin the zone of the anchor they
+are given on the emit, as the export driver does
+([`reader.md`](reader.md) § The session-zone pin), so a zoned property prints in it in
+tier-1 events and snapshots too, and a replay equals its snapshot; with `anchor=None` the
+session stays in UTC. In tier 2, because `state` and
 `window` bind an `ExportConfig` and reuse the modes' own compile and
 validation surfaces directly, an elected temporal rendering and its business
 rules (the anchor requirement included) flow through tier 2 with no
@@ -488,7 +489,8 @@ a synthetic kind at four times the tape peaks at most 1.5 times the peak at one
 ### Snapshot
 
 `snapshot(T)` returns a lazy `PlaybackSnapshot`; each table materializes on
-first access as a `pyarrow.Table`, typed even at zero rows, identical on repeated
+first access as a `pyarrow.Table`, typed even at zero rows (a type Arrow cannot hold is
+named in the field's metadata; [`declared-types.md`](declared-types.md) § Carriage), identical on repeated
 calls. Record-state tables are the state-at fold at horizon `T + 1`,
 membership-containment tables the membership-state-at fold at the same horizon,
 each built unordered and restricted to the selection's population — instance axis
@@ -804,7 +806,8 @@ it — and no inner join, filter, or cast may drop or error on a row a defect
 made weird. A selection naming a column a marked bundle lacks plays with a notice
 (§ Over a marked bundle), and a duplicated record replays each copy in a fixed order
 (§ Canonical total order). A tier-2 `state` tracked value whose corrupted history text does
-not parse reconstructs `NULL` via `TRY_CAST` (a cast never errors). The same
+not parse reconstructs `NULL`, with a `history-value-uncastable` notice
+([`declared-types.md`](declared-types.md)); tier 1 renders the text itself. The same
 posture governs published identity: the seam runs no publication gate — the
 uniqueness guard is a data check permissive totality forbids (a `mutate_cells`
 defect on `presentation_id` must play at the layer built to play it, and the
@@ -1257,6 +1260,7 @@ any id.
 
 | Document | Why |
 |---|---|
+| [`declared-types.md`](declared-types.md) | What a returned column of a type Arrow cannot hold carries (the `duckdb_type` metadata entry), and the zone a zoned value prints in |
 | [`derivations.md`](derivations.md) | The folds the seam composes, plus the membership-state-at, end-of-tape, and truncated-tape residents it owns |
 | [`source.md`](source.md) · [`dimensional.md`](dimensional.md) | The modes tier 2 compiles; the `base_relations` compile parameter and the `last_mutation_sim_time` reserved-output-name posture |
 | [`incremental.md`](incremental.md) | The horizon compile and delivery classes tier-2 `window` shares with the driver, the compile over a selection, and the horizon economy |

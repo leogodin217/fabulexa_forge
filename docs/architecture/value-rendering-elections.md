@@ -113,8 +113,11 @@ one decimal authority (`render_decimal_expr`).
 | Source value is `NULL` | `NULL` of the output type |
 | Source value overflows `p − s` integer digits | Loud export-time error naming the table, column, and offending value — never a silent `NULL` or saturation |
 | Source value is `NaN` / `±Infinity` | The same loud export-time error — no decimal representation exists |
+| A reconstructed `history` value is no DOUBLE | As `NULL` in a typed column; the text itself in the event log and a stream ([`declared-types.md`](declared-types.md) § Reading a `history` value) |
 | Source column's declared type is not DOUBLE — the contract's one floating-point type | Plan-time error; integers and VARCHARs have no precision to elect |
 
+Every mode rounds the `DOUBLE`, never its text: a `history` text is read as a `DOUBLE` first, so
+one value is one number in every mode and at every horizon.
 Rounding is a pure function of the value — no anchor, no zone, no tzdata
 qualifier. The tie rule is stated (away from zero) and testable on exact
 binary halves; values that are not exact binary halves round by their
@@ -192,8 +195,7 @@ entries publish, which is what its `u` events are decided on
 
 An `instant` entry requires a resolved anchor — the eager pass refuses an
 anchorless invocation (`TemporalRenderRequiresAnchor`), never falls back
-to raw integers — and pins the session zone at resolve, the same
-connection-scoped setup every table-mode invocation performs. The
+to raw integers. The
 remaining temporal spellings (`date_parse`, the bare structural
 shorthand) do not attach to streaming (§ Boundaries).
 

@@ -9,7 +9,10 @@ that a unit narrows through. The spine serves both directions of one read: a
 records-backed unit narrowing its own rows, and a membership unit reaching its **owner**
 through the parent lookup, since a membership row carries no owner attribute.
 
-**Source:** [`exporters/selection_spine.py`](../../src/fabulexa_forge/exporters/selection_spine.py).
+**Source:** [`exporters/selection_spine.py`](../../src/fabulexa_forge/exporters/selection_spine.py);
+the value check is the mode-neutral
+[`predicate_values.py`](../../src/fabulexa_forge/predicate_values.py), which the corrupters
+import too.
 Tests: [`tests/exporters/test_predicate_checks.py`](../../tests/exporters/test_predicate_checks.py)
 and [`tests/exporters/test_predicate_modes.py`](../../tests/exporters/test_predicate_modes.py)
 (the value check),
@@ -37,7 +40,7 @@ and [`tests/exporters/streaming/test_selection.py`](../../tests/exporters/stream
   value may be does not, so one function checks it and one error name reports it in
   every mode. Two refusals about keys are shared because they read the lifecycle
   registry alone: a state column as a `where` key, and an unknown lifecycle.
-- **Forbidden imports.** It imports the reader, the shared SQL utilities and `errors` —
+- **Forbidden imports.** It imports the reader, the value check, the shared SQL utilities and `errors` —
   never `exporters.source.*`, `exporters.streaming.*` or `exporters.dimensional.*`. The
   modes import this module; none reaches another through it.
 
@@ -46,7 +49,9 @@ and [`tests/exporters/streaming/test_selection.py`](../../tests/exporters/stream
 ### The value check
 
 `check_predicate_value` is the one check of every predicate value in every mode:
-`where`, `state`, `fk.where` and `other_where`. It runs at load, before any SQL, reads
+`where`, `state`, `fk.where` and `other_where`. A corrupter's `target.where` reads one column
+of several tables, so it goes through `check_predicate_over_tables`, the same check over each
+([`corrupters.md`](corrupters.md) § Validation Rules). It runs at load, before any SQL, reads
 the sidecar's declarations and never the rows, and reads the same declarations on a
 corrupted bundle as on a clean one (`corrupt` forwards the registries verbatim). It casts
 every non-null element to the column's declared type, checks it against the column's
@@ -61,13 +66,13 @@ every non-null element to the column's declared type, checks it against the colu
 | `member__<f>__kind` | the kinds the field can reference | the column's `references_kinds` |
 | `elem__lifecycle` of a roles collection (`roles__bound`, `roles__output`) | the owner type's lifecycles | `types[T].lifecycles` |
 | a lifecycle L in `state` | L's states | `lifecycles[L].states` |
-| a history grain's `value` | the history property's own domain (its enum entry, or its range) | as `prop__<p>` |
+| `value` of `history` rows of one property: a history grain's, or an `elapsed`'s `other_where` that leaves one property | that property's own domain (its enum entry, or its range) | as `prop__<p>` |
 | a journey grain's `lifecycle` / `state` | the grain's `lifecycles`; the union of their states | the config, itself checked against the registry |
 | any other column (`origin_number`, `member__<f>__id`, another `elem__<f>`, a journey's `run`, a payload with neither declaration) | none: the cast alone | — |
 
 | Outcome | Result |
 |---|---|
-| An element the type cannot cast | `PredicateValueUncastable` |
+| An element the type cannot hold, a number outside its type's range or with more digits than its precision included | `PredicateValueUncastable` |
 | An element outside the domain, inside a `not_in` too | `PredicateValueOutsideDomain` |
 | A `not_in` whose inner value covers every value of a closed domain and `null` | `PredicateSelectsNothing`: the unit would be empty by declaration |
 | `null`, on any column | Accepted. `[null]` over a column declared `nullable: false` selects nothing on a conformant emit and finds injected NULLs on a corrupted one |

@@ -323,9 +323,14 @@ SELECT that assembles after-images — the fold's values stay raw, and the
 elected text is identical to the table modes' render of the same value
 ([`value-rendering-elections.md`](value-rendering-elections.md) § Streaming
 attach). An `instant` entry requires a resolved anchor
-(`TemporalRenderRequiresAnchor` at the eager pass) and pins the session zone
-at resolve; `date_parse` and the bare structural shorthand do not attach
+(`TemporalRenderRequiresAnchor` at the eager pass); `date_parse` and the bare structural shorthand do not attach
 (§ Boundaries).
+
+**A zoned value prints in the anchor's zone.** The eager pass pins the resolved anchor's zone
+on the emit whatever the stream elects, so every zoned entry of an after-image, and a `where`
+element without an offset, reads in it; with no anchor both read in UTC
+([`declared-types.md`](declared-types.md) § One zone for a zoned value). A `history` value an
+election's source type cannot read streams as its own text.
 
 ### Identity projection
 
@@ -2067,6 +2072,7 @@ What the streaming exporter deliberately does not own:
 
 | Document | Why |
 |---|---|
+| [`declared-types.md`](declared-types.md) | The rule for a column of any declared type: the cast, an unreadable `history` value, and the zone a zoned value prints in |
 | [`key-election.md`](key-election.md) | The cross-mode election surface streaming consumes — the `keys` grammar, resolution gates, identity join relations, uniqueness guard, the streaming render sites (§ Rendering: streaming), and the derivation/publication identity layer split (§ Identity publication) |
 | [`streaming-pacing.md`](streaming-pacing.md) | The realtime-pacing surface this driver composes — clock resolution (config × CLI), the drift-free release schedule, paced per-line-flush delivery, and the clock validation rules |
 | [`derivations.md`](derivations.md) | The row-state-events fold (`state-changes` — including the change-scope / projection two-scope contract) and the membership-events fold (`membership-events`) this driver composes — `c`/`u`/`d` and `join`/`leave` generation, op classification, after-image reconstruction, and per-source order; the source of the shared `require_single_branch` guard |

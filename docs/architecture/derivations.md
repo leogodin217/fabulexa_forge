@@ -297,11 +297,13 @@ any of `tracked_properties` with their `history` as-of values at `slice_at`, inc
 fold that reconciles reads it, so the predicate cannot drift between them. Per
 property:
 
-- the as-of value is cast to the column's sidecar type (the cast base applies to every
-  `history` value) and compared `IS DISTINCT FROM` the cell;
-- a value the cast cannot read counts as distinct;
+- the as-of value is read in the column's sidecar type
+  ([`declared-types.md`](declared-types.md) § Reading a `history` value) and compared
+  `IS DISTINCT FROM` the cell;
+- a value the type cannot read counts as distinct;
 - an any-kind pair compares `(ref_kind__<p>, prop__<p>)` with the split `history`
-  value;
+  value, so a value with no colon that names its own cell's record, over a column of one
+  declared kind, agrees;
 - a property in `kept_keys` compares the kept text of both sides, so a row that differs
   from its `history` only in a left-out JSON key does not disagree.
 
@@ -480,9 +482,11 @@ event's `sim_time = t`, every column cast to codec `VARCHAR` so the whole map is
 `references_kind_column` is carried as two adjacent columns, `prop__<p>` then
 `ref_kind__<p>`. Beside an untracked sibling both are the records pair verbatim;
 beside a tracked one the as-of history value `<kind>:<id>` is split at its first
-colon — the id after it into `prop__<p>`, the kind before it into `ref_kind__<p>` —
-and a `NULL` value or one with no colon gives `NULL` in both (the split is total, as
-every tracked cast is). The kind column adds no event: the split reads the one value
+colon — the id after it into `prop__<p>`, the kind before it into `ref_kind__<p>`.
+A value with no colon, which only a corrupted bundle holds, is an id: the whole text,
+of the column's declared kind when it declares exactly one, of no kind (`NULL`) when it
+declares several. A `NULL` value gives `NULL` in both, so the split is total, as every
+tracked read is (`split_any_kind_history_value`, the one split every mode reads through). The kind column adds no event: the split reads the one value
 the property's lookback already selects. This is the truncated records presenter's
 rule (§ The truncated-tape surface), so every relation that reconstructs a records
 row agrees on it. A fixed reference is one column, the id.
@@ -1089,7 +1093,7 @@ type's journey relation as one SELECT per lifecycle, in the order given: the
 versioned-intervals derivation over the pair `state__<L>` and `run__<L>`, narrowed to
 `run >= 1` and labelled with the lifecycle's name. Reading the pair makes a run change a
 boundary even where the state's name repeats, and the narrowing drops the span before a
-lifecycle's first start. Columns are `JOURNEY_COLUMNS`: `fork_path`, `record_id`,
+lifecycle's first start, and a span whose run number cannot be read. Columns are `JOURNEY_COLUMNS`: `fork_path`, `record_id`,
 `lifecycle`, `state`, `run` (`BIGINT`), `sim_time`, `lead_sim_time`. The relation is the
 SELECTs' concatenation, and no single query states it, because one query over every
 lifecycle holds every lifecycle's interval operators at once
@@ -1237,9 +1241,9 @@ records presenter joins the recorded trail — and never alter one.
   slice-stable by contract; `origin` and `origin_number` are set once at
   creation, so a kept row holds at T its value at the slice);
   `active` / `deactivated_at` horizon-rendered; `constant` properties verbatim;
-  `tracked` properties at their as-of value at T (§ The as-of rule), `TRY_CAST` back to their
-  sidecar-declared type (`NULL` where corrupted history text does not parse — a
-  cast never errors); presentation-property columns by the same per-class rule;
+  `tracked` properties at their as-of value at T (§ The as-of rule), read in their
+  sidecar-declared type (`NULL` where the type cannot hold the text;
+  [`declared-types.md`](declared-types.md) § Reading a `history` value); presentation-property columns by the same per-class rule;
   each `ref_index__<name>` re-derived from the reconstructed `prop__<name>` by the
   **translated order** in the `record_index` surface
   ([`key-election.md`](key-election.md) § Rendering a reference: cell sites and
@@ -1267,10 +1271,10 @@ records presenter joins the recorded trail — and never alter one.
   |---|---|---|---|
   | `constant` | verbatim | verbatim | re-derived from the verbatim pair |
   | `slice_only` | absent, as any `slice_only` column | verbatim | re-derived from the verbatim pair |
-  | `tracked` | the as-of history value's text after its first colon, `TRY_CAST` to the column type | the as-of history value's text before its first colon | re-derived from the split pair |
+  | `tracked` | the as-of history value's text after its first colon, read in the column's type | the as-of history value's text before its first colon | re-derived from the split pair |
 
-  A `NULL` as-of value gives `NULL` in all three, and so does a value with no
-  colon — the split is total, as the cast of a tracked value is. An any-kind
+  A `NULL` as-of value gives `NULL` in all three; a value with no colon is an id, of the
+  column's sole declared kind or of none (§ The row-state-events derivation). An any-kind
   `ref_index__<name>` is re-derived by the same order against the kind the row's
   `ref_kind__<name>` names, ranging over the column's `references_kinds`: `NULL`
   when no step holds the id or the kind value is `NULL`, a typed `NULL` for an
@@ -1713,6 +1717,7 @@ filter on; it raises `ExportError` on zero or more than one branch.
 
 | Document | Why |
 |---|---|
+| [`declared-types.md`](declared-types.md) | How a `history` text becomes a typed value, and how many a table could not read (`unreadable_properties`, `build_unreadable_ids_sql`) |
 | [`reader.md`](reader.md) | The `Sidecar` and the query surfaces every derivation reads and materializes through. |
 | [`anchor.md`](anchor.md) | The wallclock rendering a mode applies on top of a derivation's raw `sim_time`. |
 | [`dimensional.md`](dimensional.md) | The mode that composes the versioned-intervals and reference-resolution residents; the consumer that shares the single-branch guard. |
