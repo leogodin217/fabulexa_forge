@@ -354,7 +354,11 @@ def _horizon_log_sql(emit: Emit, at_sim_time: int) -> str:
         resolve_election(emit.sidecar, _CONFIG.keys),
         discard_notice_sink,
     )
-    (log_spec,) = [spec for spec in build_source_query_specs(plan) if spec.event_log]
+    (log_spec,) = [
+        spec
+        for spec in build_source_query_specs(plan)
+        if spec.shape.form == "change_log"
+    ]
     return shadow_base_relations(log_spec.sql, tape.base_relations, materialized=True)
 
 
@@ -514,7 +518,11 @@ def _wide_log_sql(emit_dir: Path, window: Window | None) -> str:
             resolve_election(emit.sidecar, None),
             discard_notice_sink,
         )
-    (log_spec,) = [spec for spec in build_source_query_specs(plan) if spec.event_log]
+    (log_spec,) = [
+        spec
+        for spec in build_source_query_specs(plan)
+        if spec.shape.form == "change_log"
+    ]
     return log_spec.sql
 
 

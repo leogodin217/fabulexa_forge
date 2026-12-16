@@ -128,6 +128,8 @@
 title: "TechMart Electronics: data warehouse"
 mode: dimensional
 
+readme_overlay: README-overview.md
+
 keys:
   customer: presentation_id
   product: presentation_id
@@ -171,7 +173,7 @@ dimensional:
         - {name: postal_code, from: prop__place_postal_code}
         - name: total_purchases
           from: prop__total_purchases
-          description: "Sessions in which the customer bought, counted at the horizon (2025-01-01)."
+          description: "Sessions in which the customer bought, counted at the end of the data (2025-01-01)."
         - name: arrived_at
           derived: {timestamp: {source: created_sim_time}}
           description: "When the customer first arrived at the shop."
@@ -201,12 +203,12 @@ dimensional:
           description: "When the product joined the catalogue."
         - name: retired_at
           derived: {timestamp: {source: deactivated_at}}
-          description: "When the product left the catalogue; NULL on a product still sold at the horizon."
+          description: "When the product left the catalogue; NULL on a product still sold at the end of the data."
 
     - name: dim_storefront
       role: dim
       scd: type2
-      description: "The storefront host's health timeline: one row per version of its status and error rate. The degraded versions are the five incidents."
+      description: "The storefront host's health timeline: one row per version of its status and error rate. The degraded versions fall into five incidents."
       source: {grain: records, kind: infrastructure}
       key: [storefront_id, valid_from]
       columns:

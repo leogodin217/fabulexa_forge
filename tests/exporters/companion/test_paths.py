@@ -6,6 +6,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from _support.table_shapes import bare_shape
+
 from exporters.companion._fixtures import write_minimal_emit
 from fabulexa_forge.config.models import ExportConfig
 from fabulexa_forge.exporters.companion.artifacts import (
@@ -45,11 +47,12 @@ def _report() -> ExportReport:
                 row_count=1,
                 keys=None,
                 write_mode="create",
+                shape=bare_shape("dimension"),
+                upsert_key=None,
                 provenance={},
                 kind_values={},
                 author_descriptions={},
                 author_table_description=None,
-                event_log=False,
                 supplement=None,
                 calendar=None,
                 references={},

@@ -12,6 +12,7 @@ from typing import Literal
 import duckdb
 import pytest
 from _support.duckdb_introspect import constraint_types
+from _support.table_shapes import bare_shape
 
 from exporters._emit_fixtures import build_test_emit
 from fabulexa_forge.errors import MultiPartQuery
@@ -44,12 +45,14 @@ def test_write_query_specs_duckdb_arm_lands_keyed_constraints(tmp_path: Path) ->
             table_name="dim_entity",
             parts=('SELECT record_id FROM "records__entity" ORDER BY record_id',),
             write_mode="create",
+            shape=bare_shape("dimension"),
             keys=TableKeys(primary_key=("record_id",), unique=()),
         ),
         QuerySpec(
             table_name="dim_history",
             parts=('SELECT record_id FROM "history" ORDER BY record_id',),
             write_mode="create",
+            shape=bare_shape("dimension_other"),
         ),
     ]
 
@@ -76,6 +79,7 @@ def test_write_query_specs_csv_arm_ignores_keys(tmp_path: Path) -> None:
             table_name="dim_entity",
             parts=('SELECT record_id FROM "records__entity" ORDER BY record_id',),
             write_mode="create",
+            shape=bare_shape("dimension"),
             keys=TableKeys(primary_key=("record_id",), unique=()),
         ),
     ]
@@ -114,6 +118,7 @@ def test_write_query_specs_duckdb_arm_forwards_provenance_verbatim(
         table_name="dim_entity",
         parts=('SELECT record_id FROM "records__entity" ORDER BY record_id',),
         write_mode="create",
+        shape=bare_shape("dimension"),
         provenance=provenance,
         kind_values=kind_values,
         author_descriptions=author_descriptions,
@@ -155,6 +160,7 @@ def test_write_query_specs_csv_arm_forwards_provenance_verbatim(
         table_name="dim_entity",
         parts=('SELECT record_id FROM "records__entity" ORDER BY record_id',),
         write_mode="create",
+        shape=bare_shape("dimension"),
         provenance=provenance,
         kind_values=kind_values,
         author_descriptions=author_descriptions,
@@ -173,7 +179,7 @@ def test_write_query_specs_duckdb_arm_forwards_table_description_verbatim(
     tmp_path: Path,
 ) -> None:
     """`write_query_specs` forwards a spec's `author_table_description` and
-    `event_log` onto the matching `TableReport` unchanged, under the DuckDB
+    `shape` onto the matching `TableReport` unchanged, under the DuckDB
     arm."""
     emit_dir = build_test_emit(tmp_path)
     out_path = tmp_path / "out.duckdb"
@@ -182,8 +188,8 @@ def test_write_query_specs_duckdb_arm_forwards_table_description_verbatim(
         table_name="dim_entity",
         parts=('SELECT record_id FROM "records__entity" ORDER BY record_id',),
         write_mode="create",
+        shape=bare_shape("change_log"),
         author_table_description="The entity dimension.",
-        event_log=True,
     )
 
     with open_emit(emit_dir) as emit:
@@ -191,14 +197,14 @@ def test_write_query_specs_duckdb_arm_forwards_table_description_verbatim(
 
     table = report.tables[0]
     assert table.author_table_description == "The entity dimension."
-    assert table.event_log is True
+    assert table.shape == bare_shape("change_log")
 
 
 def test_write_query_specs_csv_arm_forwards_table_description_verbatim(
     tmp_path: Path,
 ) -> None:
     """`write_query_specs` forwards a spec's `author_table_description` and
-    `event_log` onto the matching `TableReport` unchanged, under the CSV
+    `shape` onto the matching `TableReport` unchanged, under the CSV
     arm."""
     emit_dir = build_test_emit(tmp_path)
     out_dir = tmp_path / "csv_out"
@@ -208,8 +214,8 @@ def test_write_query_specs_csv_arm_forwards_table_description_verbatim(
         table_name="dim_entity",
         parts=('SELECT record_id FROM "records__entity" ORDER BY record_id',),
         write_mode="create",
+        shape=bare_shape("change_log"),
         author_table_description="The entity dimension.",
-        event_log=True,
     )
 
     with open_emit(emit_dir) as emit:
@@ -217,7 +223,7 @@ def test_write_query_specs_csv_arm_forwards_table_description_verbatim(
 
     table = report.tables[0]
     assert table.author_table_description == "The entity dimension."
-    assert table.event_log is True
+    assert table.shape == bare_shape("change_log")
 
 
 def test_write_query_specs_duckdb_arm_forwards_calendar_and_references_verbatim(
@@ -232,6 +238,7 @@ def test_write_query_specs_duckdb_arm_forwards_calendar_and_references_verbatim(
         table_name="dim_date",
         parts=('SELECT record_id FROM "records__entity" ORDER BY record_id',),
         write_mode="create",
+        shape=bare_shape("calendar"),
         calendar=_CALENDAR,
         references=_REFERENCES,
     )
@@ -258,6 +265,7 @@ def test_write_query_specs_csv_arm_forwards_calendar_and_references_verbatim(
         table_name="dim_date",
         parts=('SELECT record_id FROM "records__entity" ORDER BY record_id',),
         write_mode="create",
+        shape=bare_shape("calendar"),
         calendar=_CALENDAR,
         references=_REFERENCES,
     )
@@ -282,6 +290,7 @@ def test_write_query_specs_forwards_empty_maps_by_default(tmp_path: Path) -> Non
         table_name="dim_entity",
         parts=('SELECT record_id FROM "records__entity" ORDER BY record_id',),
         write_mode="create",
+        shape=bare_shape("dimension"),
     )
 
     with open_emit(emit_dir) as emit:
@@ -292,7 +301,7 @@ def test_write_query_specs_forwards_empty_maps_by_default(tmp_path: Path) -> Non
     assert table.kind_values == {}
     assert table.author_descriptions == {}
     assert table.author_table_description is None
-    assert table.event_log is False
+    assert table.upsert_key is None
     assert table.calendar is None
     assert table.references == {}
     assert table.window_bounds == {}
@@ -314,6 +323,7 @@ def test_write_query_specs_forwards_computed_docs_verbatim(
         table_name="dim_entity",
         parts=('SELECT record_id FROM "records__entity" ORDER BY record_id',),
         write_mode="create",
+        shape=bare_shape("dimension"),
         computed_docs=computed_docs,
     )
 
@@ -338,6 +348,7 @@ def test_write_query_specs_duckdb_arm_forwards_window_bounds_verbatim(
         table_name="dim_entity",
         parts=('SELECT record_id FROM "records__entity" ORDER BY record_id',),
         write_mode="create",
+        shape=bare_shape("dimension"),
         window_bounds=_WINDOW_BOUNDS,
     )
 
@@ -360,6 +371,7 @@ def test_write_query_specs_csv_arm_forwards_window_bounds_verbatim(
         table_name="dim_entity",
         parts=('SELECT record_id FROM "records__entity" ORDER BY record_id',),
         write_mode="create",
+        shape=bare_shape("dimension"),
         window_bounds=_WINDOW_BOUNDS,
     )
 
@@ -381,7 +393,12 @@ def test_write_query_specs_writes_a_multi_part_spec_in_part_order(
     """Both arms write a multi-part spec's parts in order into one table and
     report the parts' row count summed."""
     emit_dir = build_test_emit(tmp_path)
-    spec = QuerySpec(table_name="t", parts=_TWO_PARTS, write_mode="create")
+    spec = QuerySpec(
+        table_name="t",
+        parts=_TWO_PARTS,
+        write_mode="create",
+        shape=bare_shape("dimension"),
+    )
     csv_dir = tmp_path / "csv"
     csv_dir.mkdir()
 
@@ -405,7 +422,12 @@ def test_write_query_specs_writes_a_multi_part_spec_in_part_order(
 def test_sql_refuses_a_multi_part_spec() -> None:
     """`QuerySpec.sql`, the one-part view, refuses a multi-part spec with
     MultiPartQuery naming the table and its part count."""
-    spec = QuerySpec(table_name="fact_journey", parts=_TWO_PARTS, write_mode="create")
+    spec = QuerySpec(
+        table_name="fact_journey",
+        parts=_TWO_PARTS,
+        write_mode="create",
+        shape=bare_shape("fact_span"),
+    )
 
     with pytest.raises(MultiPartQuery) as excinfo:
         _ = spec.sql

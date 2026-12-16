@@ -35,7 +35,8 @@ fabulexa_forge.errors, the mode-neutral reserved_names, notices (for
 mode-neutral query_spec and election modules (`TableKeys`, `build_carried_provenance`;
 `ColumnProvenance` TYPE_CHECKING only; `Election`, `resolve_election`,
 `rendered_reference_type`), and
-slice_only modules,
+slice_only modules, the companion dictionary (`STRUCTURAL_DESCRIPTIONS`, the
+number columns' wording),
 config.models (the `RenderElection` typed-election classes —
 `DateParseElection` / `InstantElection` / `DecimalElection` /
 `JsonKeysElection` — imported at runtime for the render-map form
@@ -87,6 +88,7 @@ from fabulexa_forge.errors import (
     RenderKeyResolves,
     TemporalRenderRequiresAnchor,
 )
+from fabulexa_forge.exporters.companion.dictionary import STRUCTURAL_DESCRIPTIONS
 from fabulexa_forge.exporters.election import (
     rendered_reference_type,
     resolve_election,
@@ -99,6 +101,7 @@ from fabulexa_forge.exporters.reserved_names import (
 )
 from fabulexa_forge.exporters.slice_only import is_slice_only
 from fabulexa_forge.notices import BundleTableSites, Notice
+from fabulexa_forge.reader.documentation import ColumnDoc
 from fabulexa_forge.reader.records_columns import structural_instant_columns
 
 #: Prefix marking a records-category column as a reconstructable property.
@@ -225,6 +228,10 @@ class BaseTableSpec:
     column. Defaults to empty so a direct test construction
     bypassing the builder needs no change; `_resolve_specs` always stamps
     it."""
+    computed_docs: "Mapping[str, ColumnDoc]" = field(default_factory=dict)
+    """Output column -> forge's description, origin "forge", no unit: one entry
+    for the table's own number, one per surviving reference's number. Disjoint
+    from `provenance`. `_resolve_specs` always stamps it."""
     author_descriptions: "Mapping[str, str]" = field(default_factory=dict)
     """Output column name -> author-supplied rendered description, translated
     from the matched `RenameEntry.descriptions` (state-at column identities)
@@ -508,6 +515,36 @@ def _key_identities(reference_keys: tuple[ReferenceKey, ...]) -> tuple[str, ...]
         "record_index",
         *(f"{REF_INDEX_PREFIX}{rk.property_name}" for rk in reference_keys),
     )
+
+
+def _number_docs(
+    column_renames: "Mapping[str, str]", reference_keys: tuple[ReferenceKey, ...]
+) -> "Mapping[str, ColumnDoc]":
+    """Forge's description of each number column of one kind's table.
+
+    Args:
+        column_renames: The kind's resolved column-rename map, which names
+            every number column.
+        reference_keys: The kind's resolved surviving reference edges.
+
+    Returns:
+        Output column name -> ColumnDoc: the table's own number, then one per
+        reference, in `reference_keys` order.
+    """
+    own = ColumnDoc(
+        description=STRUCTURAL_DESCRIPTIONS["records", "record_index"],
+        unit=None,
+        origin="forge",
+    )
+    reference = ColumnDoc(
+        description=STRUCTURAL_DESCRIPTIONS["records", "ref_index__<name>"],
+        unit=None,
+        origin="forge",
+    )
+    docs = {column_renames["record_index"]: own}
+    for rk in reference_keys:
+        docs[column_renames[f"{REF_INDEX_PREFIX}{rk.property_name}"]] = reference
+    return docs
 
 
 # ---------------------------------------------------------------------------
@@ -1118,6 +1155,7 @@ def _resolve_specs(
                 column_renames=column_renames,
                 render=render_pairs,
                 provenance=provenance,
+                computed_docs=_number_docs(column_renames, reference_keys),
                 author_descriptions=author_descriptions,
                 description=(
                     matched_entry.description if matched_entry is not None else None

@@ -662,10 +662,9 @@ supplements:
     description: >-
       Negotiated per-company price ladders for the four largest enterprise
       companies by total usage volume, maintained by account management
-      outside the product. The bands and rates are the author's data, not
-      the simulation's; forge carries them verbatim and enforces no
-      reference. Rows override dim_rate_tier for that company and SKU while
-      effective.
+      outside the product. The bands and rates are the author's data, with
+      no reference enforced. Rows override dim_rate_tier for that company and
+      SKU while effective.
     descriptions:
       account_id: The company (CMP-#####), written as dim_account.account_id; nothing checks it exists.
       sku_id: The SKU (SKU-###), written as dim_sku.sku_id.

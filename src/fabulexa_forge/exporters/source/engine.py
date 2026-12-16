@@ -70,6 +70,7 @@ from fabulexa_forge.exporters.output_target import (
 )
 from fabulexa_forge.exporters.query_spec import (
     QuerySpec,
+    TableShape,
     declare_keys_active,
     keys_not_declarable_csv_notice,
     write_query_specs,
@@ -87,7 +88,10 @@ from fabulexa_forge.exporters.source.plan import (
     SourceStateTablePlan,
     build_source_plan,
 )
-from fabulexa_forge.exporters.source.references import resolve_source_references
+from fabulexa_forge.exporters.source.references import (
+    resolve_source_references,
+    selects_rows,
+)
 from fabulexa_forge.exporters.source.renders import (
     build_junction_render_sql,
     build_junction_unrenderable_sites,
@@ -95,6 +99,7 @@ from fabulexa_forge.exporters.source.renders import (
     build_state_uncastable_sites,
     build_state_unrenderable_sites,
 )
+from fabulexa_forge.exporters.source.shapes import source_shape
 
 _ANCHOR_REQUIRED_MESSAGE = (
     "source export renders wallclock timestamps and requires a resolved anchor:"
@@ -150,8 +155,7 @@ def _compile_table_spec(
         `provenance`, `author_descriptions`, and `author_table_description`
         are copied verbatim from the plan unit (stamped at plan build);
         `kind_values` stays empty — neither table shape carries a
-        kind-name-as-value column; `event_log` stays False — only the
-        event-log spec (`build_source_query_specs`) sets it.
+        kind-name-as-value column. `shape` is the unit's (`source_shape`).
     """
     if isinstance(unit, SourceStateTablePlan):
         sql = build_state_render_sql(
@@ -165,6 +169,7 @@ def _compile_table_spec(
         table_name=unit.name,
         parts=(sql,),
         write_mode="create",
+        shape=source_shape(unit),
         keys=keys,
         provenance=unit.provenance,
         author_descriptions=unit.author_descriptions,
@@ -201,9 +206,10 @@ def build_source_query_specs(
         (`resolve_source_references`); the log's
         `author_descriptions` stays the QuerySpec default (empty) — the
         events surface declares no `descriptions` field. The log's
-        `event_log` is True — the only construction site anywhere that sets
-        it; its `author_table_description` stays the QuerySpec default
-        (None) — no config surface exists for it.
+        `shape` has the `change_log` form — the only construction site
+        anywhere that states it — and is `selected` when any of its sources
+        selects records; its `author_table_description` stays the QuerySpec
+        default (None) — no config surface exists for it.
     """
     references = resolve_source_references(plan)
     specs = [
@@ -226,14 +232,26 @@ def build_source_query_specs(
                 table_name=plan.events.name,
                 parts=(log_sql,),
                 write_mode="create",
+                shape=TableShape(
+                    form="change_log",
+                    start=None,
+                    end=None,
+                    selected=any(
+                        selects_rows(source) for source in plan.events.sources
+                    ),
+                ),
                 keys=plan.events.keys,
                 provenance=plan.events.provenance,
                 kind_values=plan.events.kind_values,
-                event_log=True,
                 references=references[plan.events.name],
             )
         )
     return tuple(specs)
+
+
+def _is_log(spec: QuerySpec) -> bool:
+    """Whether a compiled spec is the plan's event log."""
+    return spec.shape.form == "change_log"
 
 
 def _source_unrenderable_sites(
@@ -443,9 +461,9 @@ def build_source_horizon_specs(
             spec,
             parts=(
                 shadow_base_relations(
-                    log_sql if spec.event_log and log_sql is not None else spec.sql,
+                    log_sql if _is_log(spec) and log_sql is not None else spec.sql,
                     tape.base_relations,
-                    materialized=spec.event_log,
+                    materialized=_is_log(spec),
                 ),
             ),
         )
@@ -491,9 +509,9 @@ def build_windowed_source_query_specs(
 
     `build_source_horizon_specs` at `window.end_ns - 1`, its event log kept
     from `window.start_ns`, with `write_mode` set per spec: 'append' on the
-    spec whose `event_log` is True (the plan's event-log unit, the one
-    construction site that sets it), 'replace' on every other spec — the
-    delivery classes `source_window_delivery` reports at `tables()`.
+    `change_log`-shaped spec (the plan's event-log unit), 'replace' on every
+    other spec — the delivery classes `source_window_delivery` reports at
+    `tables()`.
 
     Args:
         emit: The open physical emit.
@@ -516,7 +534,7 @@ def build_windowed_source_query_specs(
         As `build_source_horizon_specs`.
     """
     return [
-        replace(spec, write_mode="append" if spec.event_log else "replace")
+        replace(spec, write_mode="append" if _is_log(spec) else "replace")
         for spec in build_source_horizon_specs(
             emit,
             config,

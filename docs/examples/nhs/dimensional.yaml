@@ -646,10 +646,10 @@ dimensional:
         - {name: requested_date_key, date_ref: {source: prop__requested_at}}
         - name: opening_at
           derived: {timestamp: {source: prop__opening_at}}
-          description: "The appointment slot assigned. 949 bookings still confirmed at the horizon open after it (up to 2028), so this column has no dim_date key."
+          description: "The appointment slot assigned. 949 bookings still confirmed at the end of the data open after it (up to 2028), so this column has no dim_date key."
         - name: status
           from: prop__status
-          description: "The booking's status at the horizon (attended, no_show or still confirmed); the earlier statuses it passed through are not in this table."
+          description: "The booking's status at the end of the data (attended, no_show or still confirmed); the earlier statuses it passed through are not in this table."
 
     # ---- beds ---------------------------------------------------------------
     - name: fact_ward_stay
@@ -668,7 +668,7 @@ dimensional:
         - {name: assigned_date_key, date_ref: {source: joined_sim_time}}
         - name: left_at
           derived: {timestamp: {source: left_sim_time}}
-          description: "When the bed was freed (discharge or death); NULL while the patient is still in it at the horizon."
+          description: "When the bed was freed (discharge or death); NULL while the patient is still in it at the end of the data."
 
     # ---- consultants --------------------------------------------------------
     - name: fact_consultant_allocation
@@ -689,7 +689,7 @@ dimensional:
         - {name: allocated_date_key, date_ref: {source: joined_sim_time}}
         - name: released_at
           derived: {timestamp: {source: left_sim_time}}
-          description: "When the consultant was released; NULL while the hold is still open at the horizon."
+          description: "When the consultant was released; NULL while the hold is still open at the end of the data."
 
     - name: fact_consultant_caseload
       role: fact
@@ -705,7 +705,7 @@ dimensional:
         - {name: entered_date_key, date_ref: {source: sim_time}}
         - name: exited_at
           derived: {timestamp: {source: lead_sim_time}}
-          description: "When the caseload next changed; NULL on the interval still open at the horizon."
+          description: "When the caseload next changed; NULL on the interval still open at the end of the data."
 
     # ---- waits --------------------------------------------------------------
     - name: fact_specialty_queue_wait
@@ -727,7 +727,7 @@ dimensional:
         - {name: enqueued_date_key, date_ref: {source: joined_sim_time}}
         - name: left_at
           derived: {timestamp: {source: left_sim_time}}
-          description: "When the patient was promoted to a consultant or a bed; NULL while still waiting at the horizon."
+          description: "When the patient was promoted to a consultant or a bed; NULL while still waiting at the end of the data."
         - name: acquired_delay
           from: elem__acquired_delay
           description: "Nanoseconds (BIGINT) the promoted patient waits after the grant before the step resumes: the seize's own delay drawn at enqueue, 0 when the seize declares none. Divide by 60e9 for minutes."
@@ -745,7 +745,7 @@ dimensional:
         - {name: entered_date_key, date_ref: {source: sim_time}}
         - name: exited_at
           derived: {timestamp: {source: lead_sim_time}}
-          description: "When the status next changed; NULL on the interval still open at the horizon."
+          description: "When the status next changed; NULL on the interval still open at the end of the data."
 
     - name: fact_hai_status
       role: fact
@@ -759,7 +759,7 @@ dimensional:
         - {name: entered_date_key, date_ref: {source: sim_time}}
         - name: exited_at
           derived: {timestamp: {source: lead_sim_time}}
-          description: "When the status next changed; NULL on the interval still open at the horizon."
+          description: "When the status next changed; NULL on the interval still open at the end of the data."
 
     - name: fact_fft_response
       role: fact
@@ -797,5 +797,5 @@ dimensional:
         - {name: entered_date_key, date_ref: {source: sim_time}}
         - name: exited_at
           derived: {timestamp: {source: lead_sim_time}}
-          description: "When the patient left the state, or the episode restarted; NULL on the interval still open at the horizon."
+          description: "When the patient left the state, or the episode restarted; NULL on the interval still open at the end of the data."
         - {name: exited_date_key, date_ref: {source: lead_sim_time}}

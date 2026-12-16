@@ -76,6 +76,8 @@
 title: Groups and members
 mode: base
 
+readme_overlay: README-overview.md
+
 base:
   rename:
     - table: records__group

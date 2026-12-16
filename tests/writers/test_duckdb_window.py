@@ -21,6 +21,7 @@ from _support.duckdb_introspect import constraint_types
 from _support.emit_rows import history_row, structural_row
 from _support.notices import discard_notice_sink
 from _support.sidecar_builder import OriginDecl, TypeDecl, prop_column, write_emit
+from _support.table_shapes import bare_shape
 
 from fabulexa_forge.config.models import (
     ColumnDecl,
@@ -394,6 +395,7 @@ def test_atomicity_bad_sql_rolls_back(tmp_path: Path) -> None:
         table_name="dim_entity",
         parts=("SELECT * FROM nonexistent_table_xyz",),
         write_mode="append",
+        shape=bare_shape("dimension"),
     )
     w1 = _make_window(15, 35, index=1)
 
@@ -624,6 +626,7 @@ def test_keyed_first_window_violation_rolls_back(tmp_path: Path) -> None:
             "SELECT 'x' AS id, 'dup1' AS name UNION ALL SELECT 'x' AS id, 'dup2' AS name",
         ),
         write_mode="replace",
+        shape=bare_shape("dimension"),
         keys=TableKeys(primary_key=("id",), unique=()),
     )
 
@@ -658,11 +661,13 @@ def test_multi_part_spec_runs_each_part_in_order(
         table_name="t",
         parts=("SELECT 'a' AS k, 1 AS v", "SELECT 'b' AS k, 1 AS v"),
         write_mode="create",
+        shape=bare_shape("dimension"),
     )
     second = QuerySpec(
         table_name="t",
         parts=("SELECT 'b' AS k, 2 AS v", "SELECT 'c' AS k, 3 AS v"),
         write_mode=write_mode,
+        shape=bare_shape("dimension"),
         upsert_key=("k",) if write_mode == "upsert" else None,
     )
 

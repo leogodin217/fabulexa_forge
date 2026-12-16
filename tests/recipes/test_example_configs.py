@@ -24,6 +24,9 @@ returns `[]`):
   runs on, `-- on the <config> export`, naming a config file of the world.
   The SQL itself runs on the real export in the merge-gate matrix
   (`tools/qa/readme_sql.py`), which needs a bundle.
+- R7 every export opens with an authored overview (its config names an overlay
+  whose `## overview` has text), and neither an overlay nor a description holds
+  a word of how the data was made (`MAKING_WORD`).
 
 Each rule has a negative test that builds one violation in a copy of a real
 world under tmp_path, so every run proves the rule non-vacuous.
@@ -48,6 +51,7 @@ from fabulexa_forge.config.loader import (
     load_stream_config,
 )
 from fabulexa_forge.errors import ConfigError
+from fabulexa_forge.exporters.companion import load_readme_overlay
 from fabulexa_forge.exporters.date_dimension import (
     DATE_DIMENSION_COLUMNS,
     DATE_DIMENSION_TABLE_NAME,
@@ -55,7 +59,7 @@ from fabulexa_forge.exporters.date_dimension import (
 from fabulexa_forge.exporters.streaming.engine import build_topic_set
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Iterator
 
     from fabulexa_forge.config.models import ExportConfig, StreamConfig
 
@@ -346,6 +350,61 @@ def check_readme_names(world: Path) -> list[str]:
     return violations
 
 
+#: A word that says how the data was made, in any inflection; published prose
+#: may not use one.
+MAKING_WORD = re.compile(
+    r"\b(?:(?:horizon|tape|spine)s?|simulat\w+|emit(?:s|ted|ting)?)\b", re.IGNORECASE
+)
+
+#: The config keys whose values are descriptions a README carries: one text, or
+#: a mapping of texts.
+_DESCRIPTION_KEYS = frozenset({"description", "descriptions"})
+
+
+def description_texts(node: object, described: bool = False) -> Iterator[str]:
+    """Every description in a parsed config, at any depth (`described`: the
+    node is under a description key)."""
+    if isinstance(node, dict):
+        for key, value in node.items():
+            yield from description_texts(value, described or key in _DESCRIPTION_KEYS)
+    elif isinstance(node, list):
+        for value in node:
+            yield from description_texts(value, described)
+    elif described and isinstance(node, str):
+        yield node
+
+
+def _making_word_violations(where: str, text: str) -> list[str]:
+    """One violation per match of `MAKING_WORD` in `text`."""
+    return [
+        f"{where}: holds '{word.lower()}': {' '.join(text.split())[:60]!r}"
+        for word in MAKING_WORD.findall(text)
+    ]
+
+
+def check_readme_prose(world: Path) -> list[str]:
+    """R7: every export config names an overlay with a non-empty overview, and
+    no overlay, no title and no description holds a `MAKING_WORD`."""
+    violations: list[str] = []
+    overlays: set[str] = set()
+    for path, config in export_configs(world):
+        if config.readme_overlay is None:
+            violations.append(f"{_label(path)}: names no readme_overlay")
+        else:
+            overlays.add(config.readme_overlay)
+            if not load_readme_overlay(world / config.readme_overlay).overview:
+                violations.append(
+                    f"{_label(path)}: {config.readme_overlay} has no overview"
+                )
+        document = yaml.safe_load(path.read_text("utf-8"))
+        for text in (config.title, *description_texts(document)):
+            violations += _making_word_violations(_label(path), text)
+    for name in sorted(overlays):
+        for line in (world / name).read_text(encoding="utf-8").splitlines():
+            violations += _making_word_violations(f"{world.name}/{name}", line)
+    return violations
+
+
 RULES: dict[str, Callable[[Path], list[str]]] = {
     "R1": check_known_shapes_load,
     "R2": check_no_kind_vocabulary_names,
@@ -353,6 +412,7 @@ RULES: dict[str, Callable[[Path], list[str]]] = {
     "R4": check_engine_kinds_named_iff_rows,
     "R5": check_calendar_covers_span,
     "R6": check_readme_names,
+    "R7": check_readme_prose,
 }
 
 
@@ -595,3 +655,63 @@ def test_readme_names_refuse_a_block_on_a_missing_config(tmp_path: Path) -> None
         "runs on 'warehouse.yaml', which is not a config of this world"
         in (violations[0])
     )
+
+
+def test_readme_prose_refuses_an_export_without_an_overview(tmp_path: Path) -> None:
+    """R7: a config naming no overlay, and one whose overlay's overview is
+    empty, are refused, each by name."""
+    world = copy_world("retail", tmp_path)
+    edit_yaml(world / "source.yaml", lambda doc: doc.pop("readme_overlay"))
+    (world / "README-blank.md").write_text("## overview\n", encoding="utf-8")
+    edit_yaml(
+        world / "base.yaml", lambda doc: doc.update(readme_overlay="README-blank.md")
+    )
+
+    violations = check_readme_prose(world)
+
+    assert violations == [
+        "retail/base.yaml: README-blank.md has no overview",
+        "retail/source.yaml: names no readme_overlay",
+    ]
+
+
+def test_readme_prose_refuses_a_word_of_how_the_data_was_made(tmp_path: Path) -> None:
+    """R7: "simulated" in a title, "horizon" in a column's description, and
+    "tape" and the inflections of "emit" and "simulate" in an overlay, are
+    refused, each naming its file and the word; "simultaneous" and "remit" are
+    not."""
+    world = copy_world("retail", tmp_path)
+
+    def plant(doc: dict[str, Any]) -> None:
+        doc["title"] = "Simulated shop: app database"
+        table = doc["source"]["tables"][0]
+        table["descriptions"]["prop__tier"] = "The tier at the horizon."
+
+    edit_yaml(world / "source.yaml", plant)
+    overlay = world / "README-overview.md"
+    overlay.write_text(
+        overlay.read_text(encoding="utf-8")
+        + "\nRead it to the tape's end.\n"
+        + "Emitted rows, as it emits or is emitting them.\n"
+        + "It simulates a shop; simulating two needs simulations.\n"
+        + "Simultaneous orders are within its remit.\n",
+        encoding="utf-8",
+    )
+
+    violations = check_readme_prose(world)
+
+    assert violations == [
+        "retail/source.yaml: holds 'simulated': 'Simulated shop: app database'",
+        "retail/source.yaml: holds 'horizon': 'The tier at the horizon.'",
+        "retail/README-overview.md: holds 'tape': \"Read it to the tape's end.\"",
+        *(
+            f"retail/README-overview.md: holds '{word}':"
+            " 'Emitted rows, as it emits or is emitting them.'"
+            for word in ("emitted", "emits", "emitting")
+        ),
+        *(
+            f"retail/README-overview.md: holds '{word}':"
+            " 'It simulates a shop; simulating two needs simulations.'"
+            for word in ("simulates", "simulating", "simulations")
+        ),
+    ]

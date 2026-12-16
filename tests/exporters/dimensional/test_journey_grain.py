@@ -390,10 +390,19 @@ def _declared_values(manifest: dict[str, object], table: str) -> dict[str, objec
 
 
 def _readme_declared_values(readme: str, table: str) -> list[str]:
-    """The dictionary's `Declared values` lines of `table`'s section."""
+    """The README's value lines of `table`'s section, each column's under a
+    line naming it."""
     section = readme.split(f"### {table}\n", 1)[1].split("\n### ", 1)[0]
-    block = section.split("Declared values:\n", 1)[1].split("Row count:", 1)[0]
-    return [line for line in block.splitlines() if line.strip()]
+    lines: list[str] = []
+    column = ""
+    for line in section.splitlines():
+        if line.startswith("- `"):
+            column = line.split("`")[1]
+        elif line.startswith("  - `"):
+            if f"{column}:" not in lines:
+                lines.append(f"{column}:")
+            lines.append(line)
+    return lines
 
 
 @pytest.fixture(scope="module")
@@ -732,9 +741,9 @@ def test_dictionary_declares_lifecycle_and_state_values(journey_export: Path) ->
     readme = readme_path.read_text(encoding="utf-8")
 
     assert _readme_declared_values(readme, "fact_journey") == [
-        "- `lifecycle`:",
+        "lifecycle:",
         *(f"  - `{value}`: {gloss}" for value, gloss in _LIFECYCLE_OPTIONS),
-        "- `state`:",
+        "state:",
         *(
             f"  - `{value}`" + ("" if gloss is None else f": {gloss}")
             for value, gloss in _STATE_OPTIONS

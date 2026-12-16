@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING
 from zoneinfo import ZoneInfo
 
 import pytest
+from _support.table_shapes import bare_shape
 
 from exporters._emit_fixtures import build_test_emit
 from fabulexa_forge.anchor import EffectiveAnchor
@@ -98,7 +99,7 @@ def test_one_spec_per_supplement_in_declaration_order(tmp_path: "Path") -> None:
         assert spec.upsert_key is None
         assert spec.provenance == {}
         assert spec.kind_values == {}
-        assert spec.event_log is False
+        assert spec.shape == bare_shape("side_table")
     assert specs[0].author_descriptions == {"code": "The region code."}
     assert specs[0].author_table_description == "Region lookup."
     assert specs[1].author_descriptions == {}

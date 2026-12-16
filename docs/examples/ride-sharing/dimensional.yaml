@@ -110,6 +110,8 @@
 title: "City ride-hailing, one week: data warehouse"
 mode: dimensional
 
+readme_overlay: README-overview.md
+
 keys:
   rider: presentation_id
   zone: presentation_id
@@ -194,10 +196,10 @@ dimensional:
           description: "dim_date.date_key of the day the trip was requested."
         - name: ended_at
           derived: {timestamp: {source: deactivated_at}}
-          description: "When the trip completed or was cancelled; NULL on a trip still underway at the horizon."
+          description: "When the trip completed or was cancelled; NULL on a trip still underway at the end of the data."
         - name: ended_date_key
           date_ref: {source: deactivated_at}
-          description: "dim_date.date_key of the day the trip ended; NULL on a trip still underway at the horizon."
+          description: "dim_date.date_key of the day the trip ended; NULL on a trip still underway at the end of the data."
 
     - name: fact_trip_state
       role: fact
@@ -242,7 +244,7 @@ dimensional:
           description: "dim_date.date_key of the day the trip joined the queue."
         - name: matched_at
           derived: {timestamp: {source: left_sim_time}}
-          description: "When a driver freed up and the trip left the queue; NULL on a wait still open at the horizon."
+          description: "When a driver freed up and the trip left the queue; NULL on a wait still open at the end of the data."
 
     # ---- the fleet ----------------------------------------------------------
     - name: fact_driver_assignment
@@ -268,7 +270,7 @@ dimensional:
           description: "dim_date.date_key of the day the driver was matched to the trip."
         - name: released_at
           derived: {timestamp: {source: left_sim_time}}
-          description: "When the trip ended and freed the driver; NULL on an assignment still open at the horizon."
+          description: "When the trip ended and freed the driver; NULL on an assignment still open at the end of the data."
 
     - name: fact_driver_busy
       role: fact
@@ -290,4 +292,4 @@ dimensional:
           description: "dim_date.date_key of the day the interval began."
         - name: exited_at
           derived: {timestamp: {source: lead_sim_time}}
-          description: "When the driver next changed between busy and free; NULL on the interval still open at the horizon."
+          description: "When the driver next changed between busy and free; NULL on the interval still open at the end of the data."
