@@ -19,4 +19,4 @@ Whole-diff review by a fresh reviewer: APPROVED, no blocker. Phase reviews: thre
 | 3. the matrix compares the corrupted results | `tests/qa/test_merge_gate.py`: `test_a_corrupt_row_compares_the_corrupted_results`, `test_a_wrong_corrupted_result_makes_the_corrupt_row_not_clean` |
 | 4. all 25 results pass on real exports | `evidence.md`, by hand; each matrix run repeats it |
 | 5. an open fence hides no later section; no published README moves | `tests/exporters/companion/test_readme.py`; `evidence.md` for the published texts |
-| 6. `docs/qa/merge-gate/` from one run of today's tools | Pending: the matrix run waits for `typoed-references` |
+| 6. `docs/qa/merge-gate/` from one run of today's tools | The run of 2026-12-16 after `typoed-references`: 53 of 53 rows clean; `domain-reading.md`'s opening names what moved each of the 12 moved profiles |
