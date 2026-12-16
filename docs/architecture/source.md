@@ -258,8 +258,8 @@ rendering — `created_sim_time` → `date`, say — in place of the default
 string rendered as its format's denoted type, `{instant: <election>}`
 declares a BIGINT a sim-instant rendered through the anchor,
 `{decimal: [p, s]}` renders a DOUBLE as exact `DECIMAL(p, s)`, and
-`{json_precision: {…}}` rounds named top-level leaves of a JSON payload in
-place. All entries are keyed on source identity, re-render the projected
+`{json_keys: {…}}` publishes a JSON payload by named keys, or rounds named
+numbers in it ([`json-keys.md`](json-keys.md)). All entries are keyed on source identity, re-render the projected
 column in place, and require the column to be one the render already emits
 ([`temporal-elections.md`](temporal-elections.md) § Per-mode attach points;
 [`value-rendering-elections.md`](value-rendering-elections.md) § The
@@ -439,7 +439,7 @@ and `only`, `ignore` and `rename` address `join_index` as they address a field
 | Event | `changes` content |
 |---|---|
 | `create` | Every audited property whose value is not `NULL`: `[null, value]` from the `c` after-image |
-| `update` | Exactly the audited properties whose after-image value differs from the record's previous event's after-image: `[old, new]`. Coincident changes of different properties coalesce into one event (the fold's per-`(record, sim_time)` grain); a same-instant tie of one property logs one `update` per tied state (below) |
+| `update` | Exactly the audited properties whose after-image value differs from the record's previous event's after-image (a property under `json_keys.keep`: whose kept keys differ): `[old, new]`. Coincident changes of different properties coalesce into one event (the fold's per-`(record, sim_time)` grain); a same-instant tie of one property logs one `update` per tied state (below) |
 | `update` whose audited diff is empty | Emitted with `changes = {}` and its own `id` — a duplicated audit write (an exact duplicate tick, or a `drop_events` that brings two equal values together). On a conformant emit consecutive `history` values differ and the fold's change scope is the audited set, so no `update` is empty |
 | records `d` (deactivation) | Exactly the deactivation changeset: `"active": ["true", "false"]`, `"deactivated_at": [null, <instant>]` — the fields deactivation writes, nothing else; payload properties are untouched by a soft delete and carry no entry |
 | `create` on entering a `state` selection | Every audited property whose value at that instant is not `NULL`: `[null, value]`, at each entry |
@@ -578,6 +578,13 @@ to a present record whose elected key is `NULL` logs `[null, null]` at `create` 
 raw id is not `NULL`), and an `update` between two such records is logged
 (`"owner": [null, null]`): two raw ids that render one key are still a change.
 
+A property whose tables publish it under `json_keys.keep` is compared on the kept keys of
+its raw values. A write that changes only left-out keys is no `update` of the log and takes
+no `id`; beside another audited change, the `update` has no entry for the JSON property. A
+payload with no kept key is `{}`, not `NULL`, so its `create` lists it. The log takes the
+election from the tables, so an audited property that no table emits shows its whole value
+([`json-keys.md`](json-keys.md) § What `keep` does not hide).
+
 **Render elections inside `changes`.** A render-elected property — every
 election kind, the temporal spellings included — carries its elected text
 form in its `[old, new]` entries, inherited from the kind's declared tables
@@ -588,7 +595,7 @@ source types, at the same site key election renders reference entries; the
 export-time guards (parse mismatch, decimal overflow, the JSON payload
 guards) fire at the log site exactly as at a table site. The audited-property
 diff — changeset membership, the empty `update`, `id` numbering — compares
-raw, unrendered values, so the event set is election-invariant. In-JSON
+unrendered values, so no rendering moves the event set. In-JSON
 temporal text is pinned to the writers' per-type forms. The full reach rule,
 its scoping to what the log renders, and the pinned forms:
 [`value-rendering-elections.md`](value-rendering-elections.md) § Event-log
@@ -1369,7 +1376,8 @@ uncomments the decision table deletes both lines and the edge returns.
     empty `update` and no second `update` of one record at one instant.
 20. **Raw values decide the event set.** Entry omission and the `update` diff compare
     raw bundle values before any translation, so the event set and `id` numbering do
-    not depend on the key election.
+    not depend on the key election or on a rendering. A property published under
+    `json_keys.keep` compares the kept keys of its raw values.
 
 ## Validation Rules
 
@@ -1415,13 +1423,14 @@ for a `tables` entry, `events source #<n>` (1-based, declaration order) for an
 | `SourceAnchorRequired` | An `EffectiveAnchor` resolved | `"source export renders wallclock timestamps and requires a resolved anchor: the emit declares no runtime block; supply rebase.base_date/timezone or --base-date/--timezone"` |
 | `RenderKeyResolves` | A declared-table `render` key resolves in its value form's domain: the bare shorthand names an instant-carrying structural column of the table's category (reader-sourced); the typed forms name payload columns of the table's kind (`elem__<f>` element columns on a junction; the member pair columns are outside the domain); the event log's key domain is mode-definitional (`event_sim_time` only). A key must also name a column the render emits ([`temporal-elections.md`](temporal-elections.md); [`value-rendering-elections.md`](value-rendering-elections.md)) | Per-form message shapes, e.g. `"render key '{column}' on '{table}': not an instant-carrying structural column of this table"` |
 | `DateParseSourceColumn` | A declared `{date_parse: …}` source is a declared VARCHAR payload column, read from the sidecar type directly, and not `slice_only` ([`temporal-elections.md`](temporal-elections.md)) | `"date_parse column '{column}' on '{table}': source must be an existing VARCHAR column (got {type})"` |
-| `DecimalSourceIsDouble` / `InstantSourceIsBigint` / `JsonPrecisionSourceIsVarchar` | Each typed value election's source column carries its admitted declared type — DOUBLE / BIGINT / VARCHAR respectively ([`value-rendering-elections.md`](value-rendering-elections.md) § Validation Rules) | Per rule, e.g. `"render key '{column}' on '{table}': decimal rendering requires a DOUBLE source (got {type})"` |
-| `ElectionKindConflict` | Across the declared tables of one kind that emit a property the event log renders, every table declares the identical render election — a silent emitting table counts as differing ([`value-rendering-elections.md`](value-rendering-elections.md) § Event-log and after-image reach) | `"property '{column}' of kind '{kind}': '{a}' and '{b}' declare conflicting render elections"` (silent-table variant names the electing and silent tables) |
+| `DecimalSourceIsDouble` / `InstantSourceIsBigint` / `JsonKeysSourceIsVarchar` | Each typed value election's source column carries its admitted declared type — DOUBLE / BIGINT / VARCHAR respectively ([`value-rendering-elections.md`](value-rendering-elections.md) § Validation Rules) | Per rule, e.g. `"render key '{column}' on '{table}': decimal rendering requires a DOUBLE source (got {type})"` |
+| `ElectionKindConflict` | Across the declared tables of one kind that emit a property the event log renders, every table declares the identical render election (`json_keys.keep` compared as a set) — a silent emitting table counts as differing ([`value-rendering-elections.md`](value-rendering-elections.md) § Event-log and after-image reach) | `"property '{column}' of kind '{kind}': '{a}' and '{b}' declare conflicting render elections"` (silent-table variant names the electing and silent tables) |
 | `SourceNameCollision` | Output table names (the event log's included) and per-table column names unique after defaults + renames, `<p>_kind` included; within one events source, resolved `changes` keys are distinct after renames (a membership pair's expanded `_kind` / `_id` names and an any-kind pair's `<p>_kind` included; a records source's surface includes the fixed deactivation changeset keys `active` / `deactivated_at` — § The event log) | `"output name collision: {names}; resolve via rename"`; the `changes`-key case: `"{owner}: changes key collision: {keys}; resolve via rename"` |
 | Reserved-name check (`exporters/reserved_names.py`, raised as `ExportError`) | No output table name collides with bookkeeping names / suffixes; no output column named `last_mutation_sim_time` (§ Presentation-name posture) — checked at plan build over all output names, so a full export and a later `--next` on the same target agree | — |
 | `ElectionKindUnknown` / `ElectionPresentationUndeclared` | Resolved once per export, before the plan: every `keys` entry names a records kind, and a `presentation_id` election names a kind carrying a `presentation_keys` claim (§ Identity and key election) | Per [`key-election.md`](key-election.md) |
 | `reference-unrenderable` (notice) | A typed reference column — state, junction owner or member, a membership source's `item_id` — renders `NULL` for an id no step of the translated order resolves; one notice per (table, column) with the count, per compile, after the elected-key check and before any data; `changes` never draws it (§ Identity and key election) | Through the [notice channel](notices.md): the table, column, count, surface, target kinds and the remedy; never changes output or exit status |
 | `elected-key-duplicate` (notice) | Before any write, every rendered `(kind, non-record_id surface)` identity relation is a bijection on `record_id` with no `NULL` value (§ Identity and key election); a failure is reported, never refused | Through the [notice channel](notices.md): the kind, the surface, the four counts, the rendering tables and columns |
+| `json-key-unseen` (notice) | Each key a table's `json_keys` election names is in some value of its column in the whole emit; one notice per (table, column, key) that is not, over the selected tables, after the compile and before any data, whatever the window. The log, which inherits its elections, adds none | [`json-keys.md`](json-keys.md) § A named key no value has |
 | `column-absent-from-corrupted-bundle` (notice, marked bundle only) | A `columns`, `ignore`, `rename`, `descriptions`, `render`, `where` or `state` name of a table, or an `only`, `ignore`, `rename`, `where` or `state` name of an events source, that the bundle's table lacks; on a marked bundle the name is dropped with its site's result (§ Over a corrupted bundle) in place of the resolution error an unmarked bundle raises for it (`SourceColumnUnresolved` for a `columns`, `ignore` or `rename` name); a table `ignore` name's result is "omitted from the output", like `columns` | Through the [notice channel](notices.md): the bundle table, the column, the site label and the result |
 | `TemporalClassUnavailableError` (reader-owned; see [`reader.md`](reader.md)) | Every consulted flagged column declares an in-enum `temporal_class` — audited-set resolution and the row-selection gate alike — a C13 breach surfaced on the consuming path | `"… declares history_tracked but no temporal_class; the emit is non-conformant (C13). Run \`fabulexa-forge validate\`."` |
 | Single-branch guard (`derivations/guard.py`, cross-mode) | Exactly one branch | — |
@@ -1831,13 +1840,14 @@ writer semantics, CSV posture, and incremental gating are owned by
 | [`playback.md`](playback.md) | The seam whose tier-2 `state` compiles this mode over a truncated tape via the post-compile relation rewrite; the presentation-name posture's companion |
 | [`anchor.md`](anchor.md) | The effective-anchor resolution source requires — its first mandatory consumer |
 | [`corrupters.md`](corrupters.md) | The corrupt → source composition — a source export over a corrupted emit surfaces declared defects unchanged; the marked bundle (§ The marked bundle) the best-effort rule reads |
-| [`notices.md`](notices.md) | The notice channel, and the `column-absent-from-corrupted-bundle`, `slice-only-column-omitted`, `elected-key-duplicate` and `reference-unrenderable` codes source emits |
+| [`notices.md`](notices.md) | The notice channel, and the `column-absent-from-corrupted-bundle`, `slice-only-column-omitted`, `elected-key-duplicate`, `reference-unrenderable` and `json-key-unseen` codes source emits |
 | [`writers.md`](writers.md) | The CSV / DuckDB adapters source shares with every mode |
 | [`declared-keys.md`](declared-keys.md) | The opt-in `declare_keys` capability — per-render declared primary-key / uniqueness constraints |
 | [`key-election.md`](key-election.md) | The cross-mode key-election surface — elected identity and edge rendering, and the election gates source's export runs |
 | [`references.md`](references.md) | Where each reference column, a junction's two sides and the change log's `item_id` point, as the README and the manifest state it |
 | [`temporal-elections.md`](temporal-elections.md) | The cross-mode temporal election vocabulary the unified `render` map's temporal spellings render through |
-| [`value-rendering-elections.md`](value-rendering-elections.md) | The unified `render` map's grammar, the typed value elections (`instant` / `decimal` / `json_precision`), and the event-log election-reach rule |
+| [`value-rendering-elections.md`](value-rendering-elections.md) | The unified `render` map's grammar, the typed value elections (`instant` / `decimal` / `json_keys`), and the event-log election-reach rule |
+| [`json-keys.md`](json-keys.md) | What a JSON column published by key shows in a table and the log, and why a write to a left-out key is no `update` |
 | [`slice-only.md`](slice-only.md) | The export-wide `slice_only` policy source's omit-with-notice, `SourceSliceOnlyRead` refusal, and row-selection class gate instantiate |
 | [`row-predicates.md`](row-predicates.md) | The predicate value grammar, the side each `where` key reads, and the rendering authority |
 | [`state-selection.md`](state-selection.md) | What `state` selects on a state table and an events source, and why the two agree |

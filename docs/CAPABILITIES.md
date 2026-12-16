@@ -286,7 +286,8 @@ Each mode reads the same emit and writes a different target shape.
   feeding from one kind or one membership table, where the stream `name` *is* the topic — the Kafka topic, the
   `<name>.jsonl` filename. Each stream projects its own `properties` / `fields` after-image
   (`[]` is an identity-only notification feed), while the event set is
-  payload-independent — a fact of the stream's kind, row-level CDC. Two content axes: `state-changes` replays
+  payload-independent — a fact of the stream's kind, row-level CDC (a write to a JSON key the
+  stream leaves out is the one change it does not carry). Two content axes: `state-changes` replays
   `history` + the records spine as a `c`/`u`/`d` CDC stream, one event per record state
   change; `membership-events` replays the `membership__<K>__<p>` interval tables,
   unpivoting each interval into a `join` (always) and a `leave` (when the element left
@@ -374,9 +375,9 @@ Each mode reads the same emit and writes a different target shape.
   with one, or with another output key, is refused rather than silently collided.
 - ◐ **Output transforms** — `derived` columns ship (ordinal, value-map, anchored
   timestamp, SCD window, elapsed, declared temporal parse, decimal precision,
-  JSON leaf rounding); arbitrary per-table transforms beyond these are not. On
+  JSON key selection and rounding); arbitrary per-table transforms beyond these are not. On
   an `scd: type2` dim the pure per-row value renderings (`timestamp`,
-  `date_parse`, `value_map`, `decimal`, `json_precision`) apply over both
+  `date_parse`, `value_map`, `decimal`, `json_keys`) apply over both
   source classes — per record for untracked sources, per version for tracked
   ones; `fk`, `correlation`, `ordinal`, and `elapsed` are refused there.
 - ✓ **`init`** — generate a commented candidate config from the sidecar; `--mode`
@@ -536,21 +537,33 @@ Each mode reads the same emit and writes a different target shape.
   *values*, declared in one property-first `render:` map on source declared
   tables and base render entries (shared with the temporal shorthand and
   `date_parse`, so one column can never carry two elections), as
-  `derived: decimal` / `derived: json_precision` on dimensional, and per
-  declared stream on streaming (`decimal` / `json_precision` / payload
+  `derived: decimal` / `derived: json_keys` on dimensional, and per
+  declared stream on streaming (`decimal` / `json_keys` / payload
   `instant` — the text-only forms): `decimal` renders a
   DOUBLE payload as exact `DECIMAL(p, s)` (ties away from zero, loud
   overflow/NaN error, pinned CSV text form); `instant` declares a payload
   BIGINT a sim-instant and renders it through the temporal vocabulary and the
-  anchor; `json_precision` rounds named top-level numeric leaves of a JSON
-  payload in place, every other byte preserved. One rendering authority per
+  anchor; `json_keys` publishes a JSON payload by named keys, rounds named
+  numbers in it, or both (next entry). One rendering authority per
   election keeps every mode byte-identical; in source, elections reach the
   event log's `changes` entries under a per-kind agreement gate, while
-  changeset membership and `id` numbering compare raw values. A config with no
-  election renders byte-identically to before. See
+  changeset membership and `id` numbering compare unrendered values. A config with no
+  election renders every value in its default form. See
   [`architecture/value-rendering-elections.md`](architecture/value-rendering-elections.md).
   *Teaches: realistic numeric precision (no 17-digit floats in payloads) and
   consistent wallclock rendering of payload-held instants across modes.*
+- ✓ **JSON keys** — `json_keys` publishes a JSON column by the top-level keys the author
+  names (`keep`), rounds named numbers in it (`round`), or both, in every mode. A key left
+  out shows nowhere: not its value, not its name, and not the moments it changed, so a write
+  that touches only such keys is no event-log `update`, no stream `u` and no type-2 version.
+  The README and manifest describe the column by its published keys, an error withholds the
+  payload, and a named key no value has prints a `json-key-unseen` notice. What the election
+  cannot hide, `updated_at` first among it, is listed. Recipe:
+  [`source/source-json-keys`](../examples/recipes/source/source-json-keys/config.yaml);
+  security-logs' unlabelled products publish `details` this way. See
+  [`architecture/json-keys.md`](architecture/json-keys.md), and for consumers
+  [`migrations/json-keys-and-csv-cells.md`](migrations/json-keys-and-csv-cells.md).
+  *Teaches: publishing by allowlist, and that timing leaks what a value hides.*
 - ✓ **`slice_only` export policy** — export-wide: no output value, row membership,
   linkage, or ordering derives from a `slice_only` column's value. Author-named reads
   refused always-on (dimensional + streaming); auto-projected surfaces omit with a
@@ -861,7 +874,9 @@ it breaks. See [`architecture/corrupters.md`](architecture/corrupters.md).
 
 - ✓ **CSV** *(Stage 2)* · ✓ **DuckDB** *(Stage 2)* · ○ **Parquet** *(Stage 3)*.
   Generic relation → file/table serializers; a writer holds no mode or schema
-  knowledge. See [`architecture/writers.md`](architecture/writers.md).
+  knowledge. In a CSV a list, struct or map cell is DuckDB's own text, in the export's
+  zone, which casts back to the column's type, and a `BLOB` cell is lowercase hex. See
+  [`architecture/writers.md`](architecture/writers.md).
 
 ## Dataset comparison
 

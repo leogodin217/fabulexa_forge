@@ -4,13 +4,13 @@ The cross-mode surface for author-elected renderings of payload column
 *values* — numeric precision (`decimal`: DOUBLE → exact `DECIMAL(p, s)`),
 payload sim-instants (`instant`: a BIGINT declared to carry sim-time ns,
 rendered through the temporal-election vocabulary and the anchor), and
-in-place JSON leaf rounding (`json_precision`: named top-level numeric
-leaves of a JSON payload, rounded byte-preservingly). Together with the
+the keys of a JSON payload (`json_keys`: which top-level keys are
+published, and which numeric ones are rounded). Together with the
 temporal family's structural shorthand and declared parse, the elections
 are declared in one property-first `render:` map on the source and base
 declaration grammars; dimensional declares the numeric pair through its
 derived one-of, and streaming per declared stream (`decimal` /
-`json_precision` / payload `instant` — the text-only forms).
+`json_keys` / payload `instant` — the text-only forms).
 Elections are renderings composed **above** the faithful read: the reader
 and the derivations layer serve unrendered values, conformance and the
 corrupters read unrendered values, and one rendering authority per
@@ -19,11 +19,11 @@ election kind keeps every mode byte-identical for the same election.
 **Source:** the election grammar in
 [`config/models.py`](../../src/fabulexa_forge/config/models.py)
 (`RenderElection` and its members `DecimalElection` / `InstantElection` /
-`JsonPrecisionElection` / `DateParseElection`; `StreamRenderElection`;
-the dimensional spellings `DecimalSpec` / `JsonPrecisionSpec`); the
+`JsonKeysElection` / `DateParseElection`; `StreamRenderElection`;
+the dimensional spellings `DecimalSpec` / `JsonKeysSpec`); the
 rendering authorities in [`_sql.py`](../../src/fabulexa_forge/_sql.py)
-(`render_decimal_expr`, `render_json_precision_expr`, the
-`forge_json_precision` scalar, `register_render_functions`). Per-mode
+(`render_decimal_expr`, `render_json_keys_expr`, the two registered JSON
+functions, `register_render_functions`). Per-mode
 wiring lives with each mode's own compile code. Examples: the per-mode
 test suites under [`tests/`](../../tests/).
 
@@ -34,7 +34,7 @@ test suites under [`tests/`](../../tests/).
 - **Inputs.** A payload column's values as the faithful read serves them —
   a declared-DOUBLE source for `decimal`, a declared-BIGINT sim-offset
   source for `instant`, a declared-VARCHAR JSON payload for
-  `json_precision`; the resolved `EffectiveAnchor` for `instant`; the
+  `json_keys`; the resolved `EffectiveAnchor` for `instant`; the
   author's election declarations from the config grammar.
 - **Outputs.** SQL SELECT-list fragments producing the elected
   representation, compiled by the one authority per election kind.
@@ -42,10 +42,10 @@ test suites under [`tests/`](../../tests/).
   election: the faithful read, the sidecar surface, and every query API
   serve unrendered values, and conformance and the corrupters read
   them unrendered. The reader's one contribution is session setup, not
-  reading: `register_render_functions` registers the json-precision scalar
-  on the emit's connection at open — the same species of connection-scoped
-  setup as the session-zone pin ([`reader.md`](reader.md)). No consumer
-  below the modes calls the registered function.
+  reading: `register_render_functions` registers the JSON rendering and
+  comparison functions on the emit's connection at open — the same species
+  of connection-scoped setup as the session-zone pin
+  ([`reader.md`](reader.md)).
 - **Closed surface.** The election set covers the three value renderings
   plus the temporal family's spellings only — there is no general "cast
   this column to that type" grammar (§ Rationale).
@@ -65,7 +65,7 @@ addressable by its source name). Map values are:
 | `{date_parse: "<format>"}` | The declared parse ([`temporal-elections.md`](temporal-elections.md) § The declared parse) |
 | `{instant: <temporal election>}` | Payload sim-instant declaration + rendering |
 | `{decimal: [p, s]}` | Numeric precision rendering |
-| `{json_precision: {<key>: <digits>, …}}` | JSON payload leaf rounding |
+| `{json_keys: {keep: [<key>, …], round: {<key>: <digits>, …}}}` | The keys of a JSON payload to publish, and to round; either part alone, or both ([`json-keys.md`](json-keys.md)) |
 
 One column, one election — YAML key uniqueness makes a conflicting pair
 unrepresentable. Every entry re-renders the projected column **in place**:
@@ -97,7 +97,7 @@ their own: the log inherits the declared tables' elections (§ Event-log
 and after-image reach).
 
 Dimensional keeps its per-column posture: `derived: {decimal: …}` and
-`derived: {json_precision: …}` are members of the derived one-of, siblings
+`derived: {json_keys: …}` are members of the derived one-of, siblings
 of `derived: {timestamp: …}` (which covers the payload-instant case
 there). The cross-mode story: dimensional elects on the column
 declaration, source and base elect on the column key.
@@ -140,72 +140,43 @@ declares no instant marker for payload properties, and forge does not
 sniff. A wrong assertion renders garbage wallclocks deterministically;
 that is the same trust the `date_parse` format receives.
 
-### The `json_precision` election
+### The `json_keys` election
 
-Declared per JSON payload column as a map of **top-level key → fraction
-digits** (`0 ≤ n ≤ 12`, non-empty). The rendering is in-place token
-replacement, not re-serialization:
+One election on a JSON payload column, with two optional parts: `keep` names the top-level
+keys to publish, `round` the numeric ones to show at a declared number of fraction digits.
+[`json-keys.md`](json-keys.md) owns it. Two of its facts matter to this doc:
 
-| Condition | Result |
-|---|---|
-| Payload is `NULL` | `NULL` |
-| Payload is a valid JSON object; a declared key is present with a numeric value | That value's token is replaced by its rounded decimal text with exactly the declared fraction digits (ties away from zero); **every other byte of the payload — whitespace, key order, undeclared values — is preserved verbatim** |
-| A declared key is absent from a row's payload | That row's payload is unchanged for that key — payload shapes legitimately vary per row |
-| A declared key is present with the JSON literal `null` | That row's payload is unchanged for that key — no error, no notice. `null` is the payload-interior spelling of missingness, the same fact SQL `NULL` states at column level and absence states at object level; nothing to round, nothing fabricated |
-| A declared key is present with a non-numeric, non-`null` value (string, object, array, boolean) | Loud export-time error naming the table, column, key, and offending value |
-| A declared key appears more than once at top level | Loud export-time error — duplicate keys have no single value to round |
-| Payload is non-`NULL` and not a valid JSON object | Loud export-time error naming the table, column, and value — electing the column asserts it is a JSON object, and an unparseable payload is a surfaced author error, never a silent pass-through |
-
-Rounding operates on the **decimal number the token denotes** — exact
-decimal arithmetic over the token text, never a float64 re-parse, which
-would move ties (`0.005` at two digits is `0.01` as a decimal and `0.00`
-through the nearest float64). Ties round away from zero at the exact
-decimal half. A rounded token carries exactly the declared fraction
-digits; zero digits renders the bare integer text with no decimal point.
-Rounded text is always plain decimal notation — a source token in
-exponent notation (`6.5e1`) rounds to its plain-form text — and a value
-that rounds to zero renders unsigned (`-0.001` at two digits is `0.00`,
-never `-0.00`), the no-negative-zero posture SQL `DECIMAL` gives the
-decimal election.
-
-Byte preservation of undeclared content is the faithfulness statement for
-this election: the payload is upstream-minted data, and the election
-touches exactly the tokens the author named.
-
-The authority is the `forge_json_precision` scalar — a pure Python
-function registered on the emit's connection at open and invoked only by
-expressions `render_json_precision_expr` compiles. It is Python-side
-because the transformation is not expressible in SQL: RE2-class regex
-cannot distinguish a top-level key from the same name nested deeper, and
-DuckDB's JSON functions re-serialize, re-spelling undeclared bytes.
+- `round` is a rendering like the others: it never moves an event set or a version.
+- `keep` decides what the column contains, so a write that changes only left-out keys is no
+  change of it. It is the one election that moves an event set.
 
 ### Cross-mode identity and determinism
 
 One rendering authority per election kind: every mode compiles the same
 election to the same expression, so the same emit + config renders
 byte-identically in every mode that attaches it. `decimal` and
-`json_precision` are pure value functions (no tzdata qualifier) — the
-registered json-precision scalar is a pure function of its arguments, so
-routing through it changes nothing in the determinism statement;
+`json_keys` are pure value functions (no tzdata qualifier) — the
+registered JSON functions are pure functions of their arguments, so
+routing through them changes nothing in the determinism statement;
 `instant` inherits the temporal family's determinism statement.
 
 ### Streaming attach
 
-A declared stream's `render:` map accepts `decimal`, `json_precision`,
+A declared stream's `render:` map accepts `decimal`, `json_keys`,
 and payload `instant` entries keyed by the stream's bare property (or
 membership field) names.
 
 | Site | Rendering |
 |---|---|
-| After-image entry of an elected property (`c` / `u`, `join` / `leave`) | The elected text form — the decimal string with `s` fraction digits, the leaf-rounded payload, or the pinned temporal text of the anchor-rendered instant — in place of the raw codec string |
+| After-image entry of an elected property (`c` / `u`, `join` / `leave`) | The elected text form — the decimal string with `s` fraction digits, the payload's published keys, or the pinned temporal text of the anchor-rendered instant — in place of the raw codec string |
 | `d` tombstone | Unaffected — carries no after-image |
 | Debezium value schema | Unaffected — elected entries remain string-typed by codec; the election changes value text only |
 | Message key, merge order, `seq`, `ts` | Unaffected — identity is key election's, ordering is raw sim-time's, and `ts` remains the event's own separate rendering contract |
 
-The authorities apply at the codec seam — the fold itself is untouched:
+The authorities apply at the codec seam — the fold's output values stay raw:
 `decimal` applies to the after-image entry's codec string cast back to
 its declared `DOUBLE` type (exact — the codec round-trips float64
-values), `json_precision` to the payload string directly (it is already
+values), `json_keys` to the payload string directly (it is already
 the payload's own text), and `instant` to the codec string cast back to
 its declared `BIGINT` type, rendered through the shared wallclock
 renderer and pinned to the writers' temporal text form — the same pinned
@@ -215,7 +186,9 @@ the stream's SQL pipeline — the post-fold SELECT that assembles
 after-images — so payload assembly receives already-elected text and no
 mode carries a second rounding or temporal-text implementation. The
 elected text is therefore identical to the table modes' render of the
-same value.
+same value. The stream also hands the fold the keys its `json_keys.keep`
+entries publish, which is what its `u` events are decided on
+([`json-keys.md`](json-keys.md) § A change to a left-out key is not a change).
 
 An `instant` entry requires a resolved anchor — the eager pass refuses an
 anchorless invocation (`TemporalRenderRequiresAnchor`), never falls back
@@ -237,7 +210,7 @@ strip):
 
 | Declared tables emitting the property | Its `changes` rendering |
 |---|---|
-| Every one declares the identical election | The elected form |
+| Every one declares the identical election (two `json_keys.keep` lists with the same keys in another order are identical: a cell shows its keys in its own order) | The elected form |
 | None elects it | The raw codec string |
 | The declarations differ — two differing elections, or an electing table beside a silent one (silence asserts the default raw rendering) — and the log renders the property | Plan-time refusal (`ElectionKindConflict`) — the log has one rendering per property, and a raw table column beside an elected log is the same mixed rendering |
 | The declarations differ, and no log renders the property (no `events` block, no source addressing the kind, or the property outside every addressing source's audited set) | Legal — the tables are independent output surfaces, with no log rendering to disagree about |
@@ -253,7 +226,7 @@ the declared price of not auditing the property. A kind audited with no
 declared table renders raw codec text — the log carries no declaration
 surface of its own (§ Boundaries).
 
-**Every election kind reaches the log.** `decimal` and `json_precision`
+**Every election kind reaches the log.** `decimal` and `json_keys`
 entries carry the elected text; an `instant` or `date_parse` election
 renders its `changes` entries as the elected temporal value's text.
 In-JSON temporal text is pinned to the same per-type forms the writers
@@ -274,7 +247,7 @@ The application site is the mode's, not the fold's: the derivations
 folds emit codec `VARCHAR` after-images, and the log applies each
 authority to the codec string cast back to its declared source type
 (exact — the codec round-trips `DOUBLE` and `BIGINT`; a `date_parse` or
-`json_precision` source is already `VARCHAR`), applied to the emitted
+`json_keys` source is already `VARCHAR`), applied to the emitted
 `[old, new]` values — the site at which key election renders reference
 entries; rendering is a pure per-value function, so lag-then-render and
 render-then-lag agree over the displayed pair. The diff's *comparison*
@@ -286,11 +259,13 @@ parse mismatch, decimal overflow, the JSON payload guards — fire at the
 log site exactly as at a table site: a log can fail loudly on a value no
 declared table selects.
 
-**Changeset membership is a raw-value fact.** The audited-property diff —
-which properties an `update` row carries, and whether the row is
-suppressed outright — compares raw, unrendered after-image values, so the
-event set and the log's dense `id` numbering are election-invariant: a
-presentation choice can never suppress or renumber a row. Two raw values
+**Changeset membership is decided before rendering.** The audited-property diff —
+which properties an `update` row carries, and whether the row exists at
+all — compares unrendered after-image values, so a presentation choice can
+never suppress or renumber a row of the log. A property under
+`json_keys.keep` compares the kept members of those values, also unrendered:
+`keep` is a choice of content, as `only` and `ignore` are, and a write it
+leaves out is no event ([`json-keys.md`](json-keys.md)). Two raw values
 that round to one decimal text therefore display as an equal-looking
 `[old, new]` pair — the honest rendering, at the elected precision, of a
 real underlying change.
@@ -304,25 +279,25 @@ real underlying change.
    renders exactly the default SQL — DOUBLE payloads verbatim, BIGINT
    payload instants raw ns, JSON payloads untouched.
 3. **One rendering authority per election kind.** `decimal` compiles
-   through `render_decimal_expr`, `json_precision` through
-   `render_json_precision_expr` (the registered scalar its one
+   through `render_decimal_expr`, `json_keys` through
+   `render_json_keys_expr` (the registered function its one
    implementation), payload `instant` through the shared
    `render_anchor_temporal_expr` — no mode carries a second
    implementation, and the elected text is identical at every attach
    site: table column, `changes` entry, streaming after-image.
-4. **Byte preservation.** Under `json_precision`, output payload bytes
-   differ from source bytes only at declared, present, numeric top-level
-   leaves.
-5. **Election-invariant event sets and ordering.** Changeset membership,
-   `update` suppression, and audit `id` numbering compare raw values;
-   row ordering is over raw sim-time keys and identity. A rendering
-   election can never create, suppress, renumber, or reorder a row.
-6. **Determinism.** `decimal` and `json_precision` are pure value
+4. **Rendering never moves an event set or an order.** Changeset membership,
+   `update` suppression, and audit `id` numbering compare unrendered values;
+   row ordering is over raw sim-time keys and identity. How a value is shown
+   can never create, suppress, renumber, or reorder a row. `json_keys.keep`
+   is the one election that decides content: it removes the events and
+   versions of left-out keys, and reorders nothing.
+5. **Determinism.** `decimal` and `json_keys` are pure value
    functions of their inputs; `instant` inherits the temporal family's
    determinism statement.
-7. **Above the faithful read.** The reader's read surfaces, the
+6. **Above the faithful read.** The reader's read surfaces, the
    derivations layer, conformance, and the corrupters serve and consume
-   unrendered values; elections compose in mode compile only.
+   unrendered values; elections compose in mode compile only. A fold takes
+   the kept keys as a plain mapping, for its comparisons alone.
 
 ## Validation Rules
 
@@ -333,13 +308,13 @@ real underlying change.
 | `DecimalSourceIsDouble` | A `decimal` election's source column carries a declared DOUBLE type | `"render key '{column}' on '{table}': decimal rendering requires a DOUBLE source (got {type})"` |
 | `InstantSourceIsBigint` | An `instant` election's source column carries a declared BIGINT type | `"render key '{column}' on '{table}': instant rendering requires a BIGINT sim-time source (got {type})"` |
 | `TemporalRenderRequiresAnchor` | Payload `instant` elections belong to the explicitly-elected instant set the rule covers ([`temporal-elections.md`](temporal-elections.md) § Validation Rules) | The rule's message |
-| `JsonPrecisionSourceIsVarchar` | A `json_precision` election's source column carries a declared VARCHAR type | `"render key '{column}' on '{table}': json_precision requires a VARCHAR JSON payload source (got {type})"` |
+| `JsonKeysSourceIsVarchar` | A `json_keys` election's source column carries a declared VARCHAR type | `"render key '{column}' on '{table}': json_keys requires a VARCHAR JSON column (got {type})"` |
 | Slice-only refusal | An elected source column is not `slice_only` ([`slice-only.md`](slice-only.md)) | The surface's per-mode messages |
 | Export-time overflow guard | In-SQL, per the decimal authority: overflow / NaN / infinity | `"column '{column}' on '{table}': value {value} does not fit DECIMAL({p},{s})"` |
-| Export-time payload guards | In-SQL, per the json authority: invalid payload, non-numeric non-`null` declared leaf, duplicate top-level key | `"column '{column}' on '{table}': json_precision key '{key}': {reason} (value: {value})"` |
+| Export-time payload guards | In-SQL, per the JSON authority: a payload that is no JSON object, and a rounded key that is no number, occurs twice or is too long | What each message may show: [`json-keys.md`](json-keys.md) § What an error may show |
 
 The parse-time (Pydantic) validators — decimal bounds, the
-json-precision leaf-map shape — live on the election models in
+`json_keys` shape — live on the election models in
 [`config/models.py`](../../src/fabulexa_forge/config/models.py). The
 source-type gates cover every attach point of their election, not the
 render-key form alone: the dimensional `derived` spellings check the
@@ -357,8 +332,8 @@ refuses out-of-range values loudly instead of mangling them. `decimal`
 on a DOUBLE is the numeric analog of ns→µs truncation — a declared,
 deterministic, presentation-precision choice; `instant` is the same
 declaration `date_parse` makes for strings, applied to the contract's
-own ns encoding; `json_precision` touches exactly the tokens the author
-names.
+own ns encoding; `json_keys` publishes or rounds exactly the keys the
+author names.
 
 **Property-first, one map.** A map per election kind lets one column be
 claimed twice and needs a cross-map disjointness validator; five kinds
@@ -369,20 +344,6 @@ dimensional elects on the column declaration, source/base elect on the
 column key. The declared parse shares the map for the same reason: one
 map, no permanent two-map asymmetry.
 
-**In-place replacement, not re-serialization.** A parse-and-reserialize
-implementation of `json_precision` would re-spell every number and
-reorder or re-whitespace content the author never declared — mangling
-upstream bytes under an election that promised to touch one leaf. Token
-replacement keeps the faithfulness statement crisp and testable: bytes
-differ only at declared, present, numeric leaves. The authority is
-Python-side because no in-SQL tool honors both promises at once:
-RE2-class regex cannot distinguish a top-level key from the same name
-legally nested in undeclared content, and DuckDB's JSON functions
-re-serialize. A scalar function registered by the reader at open keeps
-the one-authority shape — the compiled expression is still the single
-call site — at the cost of one connection-setup step the reader already
-has a home for (the session-zone pin).
-
 **Every election kind reaches the log.** A property that renders
 wallclock in its table column but raw ns in the same export's `changes`
 entries would reproduce, inside one mode, exactly the cross-surface
@@ -391,23 +352,15 @@ rendering, every surface. Pinning the in-JSON temporal text to the
 writers' CSV forms keeps that identity byte-testable instead of resting
 on an incidental cast.
 
-**Missingness passes; contradiction fails.** The `json_precision` split
-mirrors the declared parse's: SQL `NULL`, an absent member, and a JSON
-`null` leaf are three spellings of one fact — no value here — and all
-three pass through byte-verbatim, fabricating nothing. A present string,
-object, array, or boolean *contradicts* the author's numeric assertion
-and fails loudly, exactly as a non-matching string fails the declared
-parse. Erroring on `null` would treat the two members of the election
-family oppositely on missingness, and would leave an author whose emit
-carries one minted `null` no recourse but dropping the election
-entirely.
-
-**Raw-value changeset diffs.** The audited-property diff compares raw
-after-image values because the alternative lets a presentation election
+**Changeset diffs are taken before rendering.** The audited-property diff compares
+unrendered after-image values because the alternative lets a presentation election
 change row sets: two raw values rounding to one decimal text would
 suppress the `update` and renumber every later `id`. Event existence and
-numbering are facts of the data; an election renders values only — the
-same line "ordering never derives from a rendered value" draws.
+numbering are facts of the data the log publishes; a rendering shows values
+only — the same line "ordering never derives from a rendered value" draws.
+`json_keys.keep` sits on the other side of that line because it chooses the
+data: an `update` for a key the log does not show would publish the moment a
+hidden value moved.
 
 **One rendering per kind in the log, gated not resolved — and silence
 is a side.** The log's `changes` is a per-kind surface fed by per-table
@@ -436,10 +389,6 @@ payloads exhibit, and what its absence costs is the default rendering,
 not an inconsistency. The agreement gate states what such a surface
 would have to satisfy.
 
-**Top-level keys only.** The motivating payloads are flat objects;
-nested paths would import a path language (and its escaping and
-ambiguity rules) for no observed case.
-
 **Ties away from zero.** The rendering engine's native double→DECIMAL
 conversion rule, verified on exact binary halves; adopting it keeps the
 authority a single cast-shaped expression instead of a hand-rolled
@@ -448,7 +397,7 @@ rare (only exact binary halves tie).
 
 **Streaming gets the text-only elections.** A stream render entry can
 change value *text*, which is exactly what a codec surface can carry —
-`decimal`, `json_precision`, and the payload `instant` all qualify,
+`decimal`, `json_keys`, and the payload `instant` all qualify,
 because the `changes` entries already pin an elected instant to a text
 form and the streaming after-image carries that same pinned text. What
 stays excluded is what the codec cannot carry or already owns: a
@@ -463,9 +412,9 @@ temporal family's own boundary
 read through the reader, and each must keep seeing the emit's own
 values. Mode-level composition above one shared authority gives the same
 cross-mode identity without touching the read surface. The reader's one
-involvement — registering the json-precision scalar at open — installs
-capability, not transformation: no read the reader serves changes, and
-no consumer below the modes calls the registered function.
+involvement — registering the two JSON functions at open — installs
+capability, not transformation: no read the reader serves changes. The
+folds call the comparison function only where a mode hands them kept keys.
 
 **No `init` proposals, no sidecar extension.** No proposal engine can
 know that a DOUBLE is a percentage or a BIGINT payload is an instant;
@@ -478,8 +427,6 @@ contract is external and vendored, and this surface reads it as-is.
 
 - **No general cast surface.** Integer sources, VARCHAR-to-number
   parses, and free-form type changes stay outside the election set.
-- **No nested JSON paths and no all-leaves wildcard** — named top-level
-  keys only.
 - **No log-only election surface.** `events` sources declare no
   elections; a kind audited with no declared table renders raw codec
   `changes` text. Elections ride table declarations (§ Rationale); the
@@ -490,15 +437,14 @@ contract is external and vendored, and this surface reads it as-is.
   temporal spellings remain the temporal family's exclusion
   ([`temporal-elections.md`](temporal-elections.md) § Boundaries).
 - **No corrupter change** — `schema_drift.retype_to` remains the only
-  type-breaking surface; a corrupted payload that breaks a declared leaf
-  fails the export loudly, the `date_parse` composition posture.
+  type-breaking surface; a corrupted payload that is no JSON object, or
+  breaks a rounded key, fails the export loudly, the `date_parse` composition posture.
 - **No election-specific fingerprint rule** — an election is ordinary
   config content under the incremental driver's fingerprint
   ([`incremental.md`](incremental.md)).
 - **The reader seam is registration-only.** `register_render_functions`
   is connection setup at open; no read surface, sidecar accessor, or
-  query API is election-aware, and no consumer below the modes calls the
-  registered function.
+  query API is election-aware.
 - **No conformance change** — the conformance checks read the base layer unrendered.
   `compare`'s decimal canonical family ([`compare.md`](compare.md)) is
   the one accompaniment that keeps a decimal-elected render comparable;
@@ -510,10 +456,11 @@ contract is external and vendored, and this surface reads it as-is.
 | Document | Why |
 |---|---|
 | [`temporal-elections.md`](temporal-elections.md) | The election-family sibling; the instant vocabulary and anchor rules the payload `instant` election reuses; the `date_parse` semantics the unified map hosts. |
+| [`json-keys.md`](json-keys.md) | The `json_keys` election whole: what a cell shows, what counts as a change, what `keep` does not hide, the unseen-key notice. |
 | [`key-election.md`](key-election.md) | The sibling cross-mode election surface, including the after-image render sites the source/streaming reach mirrors. |
 | [`source.md`](source.md) / [`base.md`](base.md) / [`dimensional.md`](dimensional.md) / [`streaming.md`](streaming.md) | The modes' attach grammars. |
 | [`writers.md`](writers.md) | The pinned DECIMAL CSV text form; the per-type temporal text forms the log's `changes` entries pin to. |
-| [`reader.md`](reader.md) | The session-setup site (the session-zone pin's species) where the rendering scalar function is registered at open. |
+| [`reader.md`](reader.md) | The session-setup site (the session-zone pin's species) where the JSON functions are registered at open. |
 | [`compare.md`](compare.md) | The decimal canonical family that keeps a decimal-elected render comparable. |
 | [`slice-only.md`](slice-only.md) | The refusal surface every elected source column joins. |
 | [`anchor.md`](anchor.md) | The wallclock renderer the payload `instant` election compiles through. |

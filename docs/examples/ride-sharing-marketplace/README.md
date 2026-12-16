@@ -8,7 +8,7 @@ emerges from the moment-to-moment balance of riders seeking and drivers free
 in each zone, which the zones publish as two pressure signals and answer
 with two pulls on their own signups and log-ons.
 
-Six configs read the same emit. The warehouse (`dimensional.yaml`) holds the
+Six configs read the same data. The warehouse (`dimensional.yaml`) holds the
 matches and every timeline that explains them; the app database
 (`source.yaml`) and the live feed (`stream.yaml`) speak the platform's words
 (`riders`, `drivers`, `zones`, `matches`); the answer key (`base.yaml`) hides
@@ -29,11 +29,11 @@ commands at any ride-sharing-marketplace emit.
 | Config | Shape | What it teaches |
 |---|---|---|
 | `dimensional.yaml` | The analytics star: `dim_rider`, `dim_driver`, `dim_zone` (with each zone's shares), `dim_date`, `fact_match`, the two journeys (`fact_rider_journey`, `fact_driver_journey`), where each driver was (`fact_driver_zone`), the two surge signals (`fact_zone_demand_pressure`, `fact_zone_supply_pressure`), the surge's two pulls (`fact_zone_rider_pull`, `fact_zone_driver_pull`) and `fact_rider_loyalty` | Wait and match success by zone and hour, surge and its response, supply deserts and where their drivers go, loyalty churn |
-| `source.yaml` | The platform's app database: `riders`, `drivers`, `zones`, `matches` and the `versions` audit log | The state tables hold only the horizon; every timeline is in the audit log |
+| `source.yaml` | The platform's app database: `riders`, `drivers`, `zones`, `matches` and the `versions` audit log | The state tables show each row as it stood at the end of the data; every timeline is in the audit log |
 | `base.yaml` | The answer key: one table per kind, every column, the same ids as `source.yaml` (`riders`, `drivers`, `zones`, `matches`, and the empty `engine__decision`) | Checking a student's answer row by row |
 | `stream.yaml` | The live feed: `marketplace.rider`, `marketplace.driver`, `marketplace.zone` and `marketplace.match` | The app database going live, in the same words |
 | `demo.yaml` | The mixer preset beside `stream.yaml` | Demand against supply against the surge signal, live |
-| `corrupt.yaml` | Missing rider data, double-recorded matches, a telemetry outage | Finding the defects a clean emit never has |
+| `corrupt.yaml` | Missing rider data, double-recorded matches, a telemetry outage | Finding the defects clean data never has |
 
 `expected-empty.yaml` is the zero-row gate's allowlist: base's
 `engine__decision` is the one table any config writes empty (this world makes
@@ -119,7 +119,7 @@ match, with `fact_match.rider_id`, `fact_match.driver_id`,
 `fact_match.pickup_zone_id`, `fact_match.matched_at` and
 `fact_match.released_at`. The 525 requests that never matched are the 525
 abandoned requests (`waiting` then `penalty`); none is still waiting at the
-horizon.
+end of the data.
 
 ## Lesson two: surge, from the two pressures
 
@@ -129,7 +129,7 @@ curve) and a supply signal (its free drivers through the same curve), each
 hold one row per interval a value held. Local surge is the one read against
 the other: where demand pressure outruns supply pressure, the zone surges.
 Both values are text (the history's), so cast them. An interval still open at
-the end of the run has no `exited_at`; the queries here count it up to that
+the end of the data has no `exited_at`; the queries here count it up to that
 instant, 2026-02-08:
 
 ```sql
@@ -197,7 +197,7 @@ where the driver was, `dim_driver.base_zone_id` is where it is based. Add up
 the hours both ways to see which zones the drivers drain into. A driver's
 last stay has no `fact_driver_zone.exited_at`, even after the driver logs
 off, so end it at the driver's `offline` row, or, for a driver still online,
-at the end of the run (`2026-02-08`):
+at the end of the data (`2026-02-08`):
 
 ```sql
 -- on the dimensional.yaml export
@@ -230,11 +230,12 @@ the driver's `dim_driver.base_zone_id`).
 ## Lesson three: who rides again?
 
 Every request that resolves ends in `idle`, whatever its outcome (one is
-still in flight at the horizon): a completed ride goes
-through `tally` (the band may climb a tier), a bad outcome through
-`penalty` (the band drops a tier). From `idle` the rider rides again (a new
-`requesting` row) or stays idle, and the band it holds keys the chance.
-An idle row still open at the horizon is a rider that has not come back:
+still in flight at the end of the data): a completed ride goes through
+`tally` (the band may climb a tier), a bad outcome through `penalty` (the
+band drops a tier). From `idle` the rider rides again (a new `requesting`
+row) or stays idle, and the band it holds keys the chance.
+An idle row still open at the end of the data is a rider that has not come
+back:
 
 ```sql
 -- on the dimensional.yaml export

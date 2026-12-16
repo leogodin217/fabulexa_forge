@@ -69,7 +69,9 @@ zone metadata, so the writer stays generic (type-driven — no mode, schema,
 or anchor knowledge) while its serialization carries explicit, pinned
 per-type text forms for the elected types
 ([`temporal-elections.md`](temporal-elections.md),
-[`value-rendering-elections.md`](value-rendering-elections.md)):
+[`value-rendering-elections.md`](value-rendering-elections.md)), and for
+the two types Python would print in a notation of its own, `BLOB` and the
+nested types:
 
 | Type | DuckDB output | CSV text form |
 |---|---|---|
@@ -78,6 +80,13 @@ per-type text forms for the elected types
 | `TIMESTAMPTZ` | native — the exact instant; a consumer's own session displays it in its own zone, the type's real-world behavior | `YYYY-MM-DD HH:MM:SS.ffffff±HH:MM` — the local wall clock in the anchor zone, carrying that instant's UTC offset, fixed six-digit µs field |
 | `INTERVAL` | native | the signed µs delta as `[-]H:MM:SS.ffffff` — unbounded hours, fixed six-digit µs field, no calendar components |
 | `DECIMAL(p, s)` | native | the plain scale-digit decimal string — sign included, exactly `s` fraction digits (`s = 0` renders the bare integer text with no decimal point), no exponent |
+| `BLOB` | native | lowercase hex, two digits per byte, no prefix: the form [`compare`](compare.md) reads |
+| a list, struct, map or fixed-size array | native | DuckDB's own text of the whole cell (`[1, 2]`, `{'a': 1}`), an instant inside it in the export's zone. It casts back to the declared type, which the manifest states. The pinned forms above do not apply inside it |
+
+A value no Python value equals (a `TIMESTAMP_NS` between two microseconds, `infinity`, the
+time 24:00:00) is its DuckDB text too. The text comes from
+[`_arrow_cells.duckdb_texts`](../../src/fabulexa_forge/_arrow_cells.py), which asks DuckDB
+for it: a Python `repr` of a list or of bytes is a notation no reader of a CSV can cast back.
 
 The default `TIMESTAMP` and `DOUBLE` forms are the writers' default
 serialization — an unelected column carries no pinned form. The elected
@@ -120,7 +129,9 @@ the caller's decision, never the writer's ([`declared-keys.md`](declared-keys.md
   relation writer's in-memory instance
   ([`writers/relation.py`](../../src/fabulexa_forge/writers/relation.py)), the
   incremental cursor's output file
-  ([`incremental/cursor.py`](../../src/fabulexa_forge/incremental/cursor.py)) and
+  ([`incremental/cursor.py`](../../src/fabulexa_forge/incremental/cursor.py)),
+  the in-memory instance `duckdb_texts` opens per column batch for a CSV's nested cells
+  ([`_arrow_cells.py`](../../src/fabulexa_forge/_arrow_cells.py)) and
   `compare`'s instances ([`compare/`](../../src/fabulexa_forge/compare/)) connect
   without the reader's thread cap, memory limit and spill directory, where the
   corrupter opens its databases through `connect_configured`
@@ -134,7 +145,7 @@ the caller's decision, never the writer's ([`declared-keys.md`](declared-keys.md
 - **Parquet is not shipped.** Planned; not present.
 - **CSV / DuckDB serialization.** The non-elected contract is documented with
   its first consumer in [`dimensional.md`](dimensional.md); the pinned
-  text forms are owned here (§ Pinned text forms); the shared materialization
+  text forms, those of `BLOB` and nested cells included, are owned here (§ Pinned text forms); the shared materialization
   boundary lives here regardless of consumer.
 
 ## Related
