@@ -31,6 +31,6 @@ phases:
     name: "an open code fence stays in its section"
     demo: "docs/sprints/qa-hygiene/demos/phase_2_fence.py"
   3:
-    status: pending
+    status: complete
     name: "cleanup"
     demo: "docs/sprints/qa-hygiene/demos/phase_3_cleanup.py"

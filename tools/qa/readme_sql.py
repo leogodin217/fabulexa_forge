@@ -84,7 +84,7 @@ _CELL_SEPARATOR = re.compile(r"(?<!\\)\|")
 _DELIMITER_CELL = re.compile(r":?-+:?")
 _PLAIN_DECIMAL = re.compile(r"-?(\d{1,3}(,\d{3})+|\d+)(\.\d+)?")
 
-_FENCE_OPEN = re.compile(r"^\s*(`{3,})(.*)$")
+_FENCE_OPEN = re.compile(r"^\s*(`{3,}(?=[^`]*$)|~{3,})(.*)$")
 _PROSE_TOKEN = re.compile(r"`([A-Za-z_][A-Za-z0-9_]*)\.([A-Za-z_][A-Za-z0-9_]*)`")
 
 
@@ -180,9 +180,10 @@ class _BlockCheck:
 def _split_fences(markdown: str) -> tuple[list[_Fence], list[tuple[int, str]]]:
     """The README's fenced blocks and its prose lines (1-based line, text).
 
-    A fence opens on a line of three or more backticks and closes on a line of
-    at least as many backticks and nothing else; an unclosed fence runs to the
-    end of the document.
+    A fence opens on a line of three or more backticks or tildes and closes on a
+    line of at least as many of the same mark and nothing else; an unclosed fence
+    runs to the end of the document. Text after backticks holds no backtick, else
+    the line is inline code.
     """
     fences: list[_Fence] = []
     prose: list[tuple[int, str]] = []
@@ -194,20 +195,20 @@ def _split_fences(markdown: str) -> tuple[list[_Fence], list[tuple[int, str]]]:
             prose.append((index + 1, lines[index]))
             index += 1
             continue
-        ticks, info = opening.group(1), opening.group(2).strip()
+        marks, info = opening.group(1), opening.group(2).strip()
         opened_on = index + 1  # the opening line, 1-based; the body's first, 0-based
         close = opened_on
-        while close < len(lines) and not _closes(lines[close], ticks):
+        while close < len(lines) and not _closes(lines[close], marks):
             close += 1
         fences.append(_Fence(info, opened_on, "\n".join(lines[opened_on:close])))
         index = close + 1
     return fences, prose
 
 
-def _closes(line: str, ticks: str) -> bool:
-    """Whether `line` closes a fence opened by `ticks`."""
+def _closes(line: str, marks: str) -> bool:
+    """Whether `line` closes a fence opened by `marks`."""
     stripped = line.strip()
-    return len(stripped) >= len(ticks) and set(stripped) == {"`"}
+    return len(stripped) >= len(marks) and set(stripped) == {marks[0]}
 
 
 def _leading_comments(text: str) -> list[str]:

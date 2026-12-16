@@ -386,6 +386,11 @@ _CLOSED_FENCE = f"{_OPEN_FENCE}\n```"
             id="dedented-in-a-list-item",
         ),
         pytest.param(
+            "a\n  ```\nx\n  ```\nb",
+            "> a\n>   ```\n> x\n>   ```\n> b",
+            id="dedented-closed-at-top-level",
+        ),
+        pytest.param(
             "a  \n\n```\nx\n \ny\n",
             "> a  \n>\n> ```\n> x\n>\n> y",
             id="blank-lines",

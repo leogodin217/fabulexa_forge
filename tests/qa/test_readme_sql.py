@@ -494,6 +494,49 @@ def test_a_caption_inside_a_fence_is_not_one() -> None:
 
 
 @pytest.mark.parametrize(
+    ("opener", "inner"),
+    [
+        pytest.param("~~~", "```", id="other-mark"),
+        pytest.param("```", "~~~", id="tildes-in-backticks"),
+        pytest.param("~~~~", "~~~", id="shorter"),
+        pytest.param("~~~", "~~~ text", id="text-after"),
+    ],
+)
+def test_a_fence_closes_only_on_its_own_mark(opener: str, inner: str) -> None:
+    """A fence of either mark hides its captions, tables and prose names until a
+    line of at least as many of its mark and nothing else."""
+    table = "Result:\n\n| n |\n|---|\n| 1 |\n"
+    markdown = (
+        "```sql\nSELECT 1;\n```\n"
+        f"{opener}\n{inner}\n{table}`fact_x.hidden`\n{opener}{opener[0]}\n"  # 4-12
+        f"`fact_x.shown`\n{table}"  # 13, 14
+    )
+
+    assert _results(markdown) == [(14, False, ("n",), (("1",),))]
+    assert readme_sql.prose_tokens(markdown) == [(13, "fact_x", "shown")]
+
+
+_QUERY_AND_RESULT = "```sql\nSELECT 1;\n```\nResult:\n\n| n |\n|---|\n| 1 |\n"
+
+
+def test_a_line_starting_with_inline_code_opens_no_fence() -> None:
+    """Text after three backticks that holds a backtick is inline code: the query
+    and the result below it are read."""
+    assert _results(f"```x``` is code.\n{_QUERY_AND_RESULT}") == [
+        (5, False, ("n",), (("1",),))
+    ]
+
+
+def test_a_tilde_fence_may_name_a_backtick() -> None:
+    """Text after three tildes may hold a backtick: the line opens a fence, which
+    hides the query and the result below it until it closes."""
+    markdown = f"~~~ `x`\n{_QUERY_AND_RESULT}~~~\n{_QUERY_AND_RESULT}"
+
+    assert [b.line for b in readme_sql.extract_sql_blocks(markdown)] == [11]
+    assert _results(markdown) == [(14, False, ("n",), (("1",),))]
+
+
+@pytest.mark.parametrize(
     "below",
     [
         pytest.param("", id="end_of_page"),
@@ -565,11 +608,20 @@ def test_a_table_without_a_caption_is_not_a_result() -> None:
         ("95.5", 95.45, True),
         ("95.5", 95.55, True),
         ("95.5", 95.56, False),
+        ("-95.5", -95.45, True),
+        ("-95.5", -95.55, True),
+        ("-95.5", -95.44, False),
+        ("-95.5", -95.56, False),
+        ("-95.5", 95.5, False),
         ("96", 95.5, True),
         ("33", 33.0, True),
         ("33.0", 33.0, True),
         ("12.35", Decimal("12.3456"), True),
         ("12.34", Decimal("12.3456"), False),
+        ("12.34", Decimal("12.345"), True),
+        ("12.34", Decimal("12.335"), True),
+        ("12.34", Decimal("12.34500001"), False),
+        ("12.34", Decimal("12.33499999"), False),
         ("NULL", None, True),
         ("0", None, False),
         ("", None, False),
@@ -609,6 +661,12 @@ def test_same_value(printed: str, value: object, same: bool) -> None:
             ("id", "n"),
             [("a", 1), ("b", None)],
             "row 2, n: prints 2, the query returns NULL",
+            id="cell-null",
+        ),
+        pytest.param(
+            ("id", "n"),
+            [("a", 1), ("b", 3)],
+            "row 2, n: prints 2, the query returns 3",
             id="cell",
         ),
     ],
