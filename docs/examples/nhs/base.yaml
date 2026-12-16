@@ -124,6 +124,8 @@
 title: "Acute hospital trust: every record"
 mode: base
 
+readme_overlay: README-overview.md
+
 keys:
   patient: presentation_id
   consultant: presentation_id
@@ -162,7 +164,7 @@ base:
       description: >-
         One patient of the trust: demographics, clinical attributes, care
         status, the current state of each care pathway, and the pathway flags
-        the simulation rolled at arrival.
+        drawn at arrival.
       columns:
         presentation_id: patient_id
         created_sim_time: created_at
@@ -267,7 +269,7 @@ base:
         prop__capacity__units: >-
           How many patients this consultant can carry at once (A&E
           attendances, inpatient spells and operations together).
-        prop__capacity__allocated: How many patients this consultant carries at the tape's end.
+        prop__capacity__allocated: How many patients this consultant carries at the end of the data.
         ref_index__capacity__queue: >-
           The specialty queue a patient waits in when every consultant of
           this specialty is busy; join to specialty_queues.specialty_queue_key.
@@ -293,7 +295,7 @@ base:
         prop__name: name
       descriptions:
         prop__capacity__units: The ward's capacity in beds; equals total_beds.
-        prop__capacity__allocated: How many of the ward's beds are taken at the tape's end.
+        prop__capacity__allocated: How many of the ward's beds are taken at the end of the data.
         ref_index__capacity__queue: >-
           The specialty queue a patient waits in when every bed of this
           specialty is taken; join to specialty_queues.specialty_queue_key.
@@ -364,7 +366,7 @@ base:
         prop__main_specialty: main_specialty
       descriptions: &diary_descriptions
         prop__booking__next_opening: >-
-          The diary's booking cursor at the tape's end: the next slot it
+          The diary's booking cursor at the end of the data: the next slot it
           would offer.
 
     - table: records__cancer_clinic
@@ -448,7 +450,7 @@ base:
         prop__requested_at: Time the appointment was requested; equals created_at.
         prop__opening_at: >-
           The appointment slot. Confirmed appointments can open after the
-          tape's last day.
+          last day of the data.
         prop__status: confirmed, attended or no_show.
 
     # ---- the specialty queues -----------------------------------------------

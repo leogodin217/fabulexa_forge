@@ -128,6 +128,8 @@
 title: "City ride-hailing, one week: app database"
 mode: source
 
+readme_overlay: README-overview.md
+
 keys:
   trip: presentation_id
   rider: presentation_id

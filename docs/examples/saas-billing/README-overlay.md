@@ -2,7 +2,7 @@
 
 The billing scenario for the inherited-complex-query teaching track: five
 years (2026–2030) of a B2B SaaS vendor. The warehouse carries every billing
-**input** the simulation emits — plan terms, the per-SKU rate ladder,
+**input** this data holds — plan terms, the per-SKU rate ladder,
 negotiated commercial terms per account, promotions, credits, seats and
 usage — and none of the **outcomes**: there is no invoice table, no commit
 balance, no applied-credit residue. Those are the reference query's job, and
@@ -145,8 +145,8 @@ of the inherited query should be able to say which one it implements.
   run, so a credit's expiry or a term end a year out still keys into the
   calendar. A computed date outside that range has no `date_key`; compare
   such dates as dates or instants rather than keying into the calendar. A
-  month spine grouped over all of `dim_date` includes December 2025 and all
-  of 2031, which have no billing activity; take the spine from the months
+  list of months grouped over all of `dim_date` includes December 2025 and
+  all of 2031, which have no billing activity; take the list from the months
   that have data when that matters.
   `fact_lifecycle_interval.ended_date_key` is NULL on an interval still open
   at the extract's end, like `ended_at`.
@@ -174,7 +174,7 @@ of the inherited query should be able to say which one it implements.
 ## table: custom_tier
 
 The side table finance hands over with the words "this is the contract
-now" — not produced by the simulation, and carrying no foreign-key
+now" — kept outside the product, and carrying no foreign-key
 guarantee.
 
 **Override rule.** For a company + SKU + month, if `custom_tier` has rows

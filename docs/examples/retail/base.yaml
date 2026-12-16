@@ -88,6 +88,8 @@
 title: "TechMart Electronics: every record"
 mode: base
 
+readme_overlay: README-overview.md
+
 keys:
   customer: presentation_id
   product: presentation_id
@@ -104,8 +106,8 @@ base:
     - table: records__customer
       name: customers
       description: >-
-        One TechMart customer at the tape's end: the account, the commercial
-        attributes, and the last shopping-session step.
+        One TechMart customer at the end of the data: the account, the
+        commercial attributes, and the last shopping-session step.
       columns:
         record_index: customer_key
         presentation_id: customer_id
@@ -151,11 +153,11 @@ base:
         ref_index__store: >-
           Integer key of that host; join to
           storefront_hosts.storefront_host_key.
-        prop__total_purchases: Sessions in which the customer bought, at the tape's end.
+        prop__total_purchases: Sessions in which the customer bought, at the end of the data.
 
     - table: records__product
       name: products
-      description: One catalogue product at the tape's end, retired ones included.
+      description: One catalogue product at the end of the data, retired ones included.
       columns:
         record_index: product_key
         presentation_id: product_id
@@ -177,7 +179,7 @@ base:
         created_sim_time: When the product joined the catalogue.
         deactivated_at: >-
           When the product left the catalogue; NULL on a product still sold
-          at the tape's end.
+          at the end of the data.
         prop__popularity: >-
           The weight with which shoppers view, compare, cart and buy the
           product.
@@ -187,7 +189,7 @@ base:
 
     - table: records__infrastructure
       name: storefront_hosts
-      description: The host that serves the storefront, at the tape's end.
+      description: The host that serves the storefront, at the end of the data.
       columns:
         record_index: storefront_host_key
         presentation_id: storefront_host_id
@@ -204,8 +206,8 @@ base:
         prop__state__storefront_health: >-
           The health lifecycle's last state; equal to status at every change.
         prop__run__storefront_health: How many times the health lifecycle started (1).
-        prop__status: healthy or degraded at the tape's end.
-        prop__error_rate: The host's error rate at the tape's end.
+        prop__status: healthy or degraded at the end of the data.
+        prop__error_rate: The host's error rate at the end of the data.
 
     - table: records__engine__decision
       name: customer_actions

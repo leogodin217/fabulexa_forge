@@ -460,7 +460,7 @@ README** (this sprint). What moves in each, for the nightly:
 | nhs dimensional | 1,604 → 1,079 | 58, 58 | 87 | own, edited | 9 descriptions, 4 overlay places |
 | nhs source | 670 → 465 | 14, 28 | 62 | new | — |
 | nhs base | 731 → 479 | 13, 17 | 100 | new | 7 descriptions |
-| retail dimensional | 209 → 131 | 6, 6 | 3 | new | 2 |
+| retail dimensional | 209 → 131 | 6, 6 | 3 | new | 3 |
 | retail source | 215 → 125 | 5, 7 | 6 | new | 4 |
 | retail base | 250 → 163 | 4, 4 | 26 | new | 7 |
 | ride-sharing dimensional | 186 → 137 | 11, 11 | 3 | new | 5 |

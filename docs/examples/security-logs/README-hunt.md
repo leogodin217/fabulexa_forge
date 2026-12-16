@@ -35,7 +35,7 @@ inventory table `entity_type` names:
   intrusion: telling operational noise from attack signal is the exercise.
 
 The labeled tier (the warehouse and the answer key) is built from the same
-emit and names everything above. It is for scoring a hunt, not for doing one.
+data and names everything above. It is for scoring a hunt, not for doing one.
 
 ## scenario
 
