@@ -93,6 +93,7 @@ from fabulexa_forge.exporters.election import (
     rendered_reference_type,
     resolve_election,
 )
+from fabulexa_forge.exporters.json_keys import kept_keys_by_property
 from fabulexa_forge.exporters.query_spec import TableKeys, build_carried_provenance
 from fabulexa_forge.exporters.reserved_names import (
     RESERVED_PRESENTATION_COLUMN_NAME,
@@ -220,7 +221,8 @@ class BaseTableSpec:
     source column)` provenance, one entry per carried identity — the
     state-at columns, `origin`, `origin_number` and each `ref_kind__<p>`
     (`build_carried_provenance` over `_state_at_identities` +
-    `column_renames`) — projection, rename, and cast-back all carry. The
+    `column_renames`) — projection, rename, and cast-back all carry; a
+    column under `json_keys.keep` names its published keys. The
     keys (`record_index` / `ref_index__<p>`, renamed `<kind>_key` /
     `<p>_key`) get no entry: the self key reads the row's own cell and an
     edge key is rendered by the shared edge render (its cell at the tape's
@@ -1142,6 +1144,7 @@ def _resolve_specs(
                 (identity, column_renames.get(identity, identity))
                 for identity in state_at_ids
             ),
+            kept_keys_by_property(render_pairs),
         )
 
         specs.append(

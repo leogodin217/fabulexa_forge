@@ -88,7 +88,7 @@ def test_claim_41_extended_bed_world_has_21_history_rows_and_3_team_holders(
 def test_pathway_world_history_holds_its_timeline_and_creation_rows(
     recipe_emit_dirs: dict[RecipeWorld, Path],
 ) -> None:
-    """The pathway world's `history` holds 32 rows, and a lifecycle a patient
+    """The pathway world's `history` holds 35 rows, and a lifecycle a patient
     has not started opens at the patient's creation as state NULL, run 0."""
     with open_emit(recipe_emit_dirs["pathway"]) as emit:
         history_rows = emit.query_typed("SELECT COUNT(*) AS n FROM history", ()).data
@@ -99,7 +99,7 @@ def test_pathway_world_history_holds_its_timeline_and_creation_rows(
             (),
         ).data.to_pylist()
 
-    assert history_rows.column("n")[0].as_py() == 32
+    assert history_rows.column("n")[0].as_py() == 35
     arrival = DAY + 12 * HOUR
     assert bobs_stay == [
         {"property": "run__inpatient_stay", "sim_time": arrival, "value": "0"},

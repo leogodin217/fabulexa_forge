@@ -27,8 +27,15 @@ keeps the contract's unit. Unit inheritance
 stops where a rendering election left the source's raw-nanosecond ("ns")
 form for something else -- a temporal/instant rendering turns a raw ns
 integer into a DATE/TIMESTAMPTZ value the unit no longer describes; every
-other declared unit rides its rendering (decimal, json_keys,
+other declared unit rides its rendering (decimal, json_keys' `round`,
 cast-back) unchanged, since none of those change *what* the value counts.
+
+**Kept-key columns.** A JSON column published under `json_keys.keep`
+(`ColumnProvenance.kept_keys`) inherits nothing: the source column's
+description, unit and declared values speak of the whole payload, so each may
+name a key the export leaves out. An author entry still wins; without one the
+column is described by its published keys. It has no unit and no declared
+values, whoever described it.
 
 **Table resolution.** Author-first: the report's `author_table_description`
 (stamped from the export config) is consulted first. Absent that, a report
@@ -169,6 +176,12 @@ _DATE_REF_BOUND_DESCRIPTIONS: "dict[Literal['valid_from', 'valid_to'], str]" = {
     "valid_to": "The day this version ended, as `yyyymmdd`; NULL on the latest.",
 }
 """A bound-shape `date_ref` column's description, by the bound it addresses."""
+
+_KEPT_KEYS_DESCRIPTION_TEMPLATE = (
+    "A JSON object holding {keys}. A row has only the keys recorded for it."
+)
+"""The description of a JSON column published by key — `{keys}` the published
+keys, in the order the config lists them."""
 
 _FORK_PATH_DESCRIPTION = "The same on every row: this dataset holds one run."
 
@@ -370,6 +383,19 @@ def _date_ref_description(table: "TableReport", column_name: str) -> str:
     return _DATE_REF_DESCRIPTION_NO_COLUMN
 
 
+def _kept_keys_description(kept_keys: "tuple[str, ...]") -> str:
+    """Forge's description of a JSON column published by key.
+
+    Args:
+        kept_keys: The published keys (`ColumnProvenance.kept_keys`).
+
+    Returns:
+        The text naming each key in backticks, in the order given.
+    """
+    keys = ", ".join(f"`{key}`" for key in kept_keys)
+    return _KEPT_KEYS_DESCRIPTION_TEMPLATE.format(keys=keys)
+
+
 def _ns_unit_survives(unit: str | None, output_type: str) -> bool:
     """Whether a carried "ns" unit still describes `output_type`'s rendering.
 
@@ -409,8 +435,10 @@ def resolve_column_doc(
         `author_descriptions` entry, the author's description at origin
         "author"; without one, at origin "forge", `_date_ref_description`
         — either way `unit` is None (a key carries no unit) and the source
-        column's own doc is never inherited. Otherwise, with an
-        `author_descriptions` entry for
+        column's own doc is never inherited. On a column published by key
+        (`ColumnProvenance.kept_keys`): the author's description at origin
+        "author", else `_kept_keys_description` at origin "forge", either way
+        with no unit. Otherwise, with an `author_descriptions` entry for
         the column: the resolved doc with the author's description and
         origin "author" — on a carried column the inherited unit, on a
         computed column its `computed_docs` unit, rides along under the unit
@@ -441,12 +469,20 @@ def resolve_column_doc(
             origin="forge",
         )
     provenance = table.provenance.get(column_name)
+    override = table.author_descriptions.get(column_name)
+    if provenance is not None and provenance.kept_keys is not None:
+        if override is not None:
+            return ColumnDoc(description=override, unit=None, origin="author")
+        return ColumnDoc(
+            description=_kept_keys_description(provenance.kept_keys),
+            unit=None,
+            origin="forge",
+        )
     column_doc = (
         table.computed_docs.get(column_name)
         if provenance is None
         else _resolve_source_doc(doc, provenance)
     )
-    override = table.author_descriptions.get(column_name)
     if override is not None:
         unit = (
             column_doc.unit
@@ -511,16 +547,17 @@ def resolve_column_enum_options(
         The source property's declared options, in sidecar order (a grain
         channel's carry: the channel's declared values,
         `provenance.channel.enum_options`); empty when the column carries no
-        provenance, its source table's sidecar entry is not records-category
-        (the kind is the entry's `record_kind`), or the source
-        `(kind, property)` declares no closed domain. A value-mapped carry
+        provenance, is published by key (`provenance.kept_keys`: the declared
+        options are whole payloads), its source table's sidecar entry is not
+        records-category (the kind is the entry's `record_kind`), or the
+        source `(kind, property)` declares no closed domain. A value-mapped carry
         (`provenance.value_map` set) declares the values the column actually
         renders: each source option is translated through the map, keeping
         its gloss; a source option the map omits is dropped — it renders
         NULL, outside the declared domain.
     """
     provenance = table.provenance.get(column_name)
-    if provenance is None:
+    if provenance is None or provenance.kept_keys is not None:
         return ()
     if provenance.channel is not None:
         options = provenance.channel.enum_options

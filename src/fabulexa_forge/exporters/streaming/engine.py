@@ -108,7 +108,12 @@ from fabulexa_forge.exporters.election import (
     check_surface_declared,
     resolve_election,
 )
-from fabulexa_forge.exporters.json_keys import kept_keys_by_property
+from fabulexa_forge.exporters.json_keys import (
+    JsonKeysRead,
+    emit_unseen_json_keys,
+    kept_keys_by_property,
+    render_map_reads,
+)
 from fabulexa_forge.exporters.selection_spine import membership_event_semi_join
 from fabulexa_forge.exporters.slice_only import is_slice_only
 from fabulexa_forge.exporters.streaming.presentation import (
@@ -1016,12 +1021,15 @@ def build_stream_identity(
     member-field kinds' surfaces. For each, in sorted order, runs
     `check_elected_key_unique` over the kind's end-of-tape DISTINCT relation
     (notice on a marked bundle, raise on an unmarked one), then builds its
-    index. Runs SQL, so it is never part of the sidecar-only open.
+    index. Then reports each key a stream's `json_keys` election names and no
+    value of the emit has (`emit_unseen_json_keys`). Runs SQL, so it is never
+    part of the sidecar-only open.
 
     Args:
         emit: The open emit.
         resolution: The pair's own eager-pass result.
-        notice_sink: Receiver for the `elected-key-duplicate` notices.
+        notice_sink: Receiver for the `elected-key-duplicate` notices, then
+            the `json-key-unseen` ones.
 
     Returns:
         The identity every resolved iterator renders through.
@@ -1045,7 +1053,45 @@ def build_stream_identity(
         keys[(kind, surface)] = build_elected_identity_index(
             emit, fork_path, kind, surface
         )
+    emit_unseen_json_keys(
+        emit,
+        [
+            read
+            for stream in resolution.streams
+            for read in _stream_json_keys_reads(sidecar, stream)
+        ],
+        notice_sink,
+    )
     return StreamIdentity(keys=keys)
+
+
+def _stream_json_keys_reads(
+    sidecar: "Sidecar", stream: "KindStream | MembershipStream"
+) -> list[JsonKeysRead]:
+    """One stream's properties or fields published under `json_keys`.
+
+    Args:
+        sidecar: The open emit's sidecar.
+        stream: The resolved stream.
+
+    Returns:
+        The reads, `render` map order; empty when the stream has none.
+    """
+    if stream.render is None:
+        return []
+    if isinstance(stream, KindStream):
+        source_table = f"{RECORDS_TABLE_PREFIX}{stream.kind}"
+        prefix = PROP_PREFIX
+    else:
+        ref = stream.membership
+        source_table = sidecar.membership_table(ref.kind, ref.property).name
+        prefix = "elem__"
+    return render_map_reads(
+        sidecar,
+        stream.name,
+        source_table,
+        [(f"{prefix}{key}", election) for key, election in stream.render.items()],
+    )
 
 
 def _translated_key(
@@ -2677,7 +2723,7 @@ def iter_stream_events(
     two, at call time, the streaming pre-pass (`build_stream_identity`)
     guards and builds every identity index with `notice_sink`, so a broken
     elected key notices (marked bundle) or refuses (unmarked) before the
-    first event.
+    first event, and a `json_keys` key no value has is noticed there too.
 
     See § Ordering and `seq`, § Timestamp rendering, § Business Rules,
     § Message-key election.

@@ -48,6 +48,11 @@ from fabulexa_forge.config.models import (
 from fabulexa_forge.derivations.properties import read_history_value
 from fabulexa_forge.errors import ExportError
 from fabulexa_forge.exporters.election import resolve_election
+from fabulexa_forge.exporters.json_keys import (
+    JsonKeysRead,
+    json_keys_read,
+    named_json_keys,
+)
 from fabulexa_forge.exporters.query_spec import ColumnProvenance
 from fabulexa_forge.predicate_values import (
     named_properties,
@@ -55,6 +60,7 @@ from fabulexa_forge.predicate_values import (
     single_tracked_property,
 )
 from fabulexa_forge.reader.errors import TableNotFoundError
+from fabulexa_forge.reader.records_columns import RECORDS_TABLE_PREFIX
 
 __all__ = ["render_anchor_temporal_expr", "render_typed_literal"]
 
@@ -1004,7 +1010,8 @@ def build_column_provenance(
     `derived: value_map` column additionally stamps its applied map as
     (source value, rendered text) pairs in declaration order, so the
     documentation channel declares the post-map domain rather than the
-    source property's. A carry of a grain channel (a key of `channels`)
+    source property's. A `derived: json_keys` column under `keep` stamps its
+    published keys. A carry of a grain channel (a key of `channels`)
     stamps the channel's documentation.
 
     Args:
@@ -1035,12 +1042,65 @@ def build_column_provenance(
             (src_val, _value_map_display(out_val))
             for src_val, out_val in col_decl.derived.value_map.map.items()
         )
+    kept_keys = None
+    if col_decl.derived is not None and col_decl.derived.json_keys is not None:
+        keep = col_decl.derived.json_keys.keep
+        kept_keys = tuple(keep) if keep is not None else None
     return ColumnProvenance(
         source_table=source_table_name,
         source_column=src,
         value_map=value_map,
         channel=channels.get(src),
+        kept_keys=kept_keys,
     )
+
+
+def json_keys_reads(
+    table_decl: "TableDecl", source_table_name: str, sidecar: "Sidecar"
+) -> list[JsonKeysRead]:
+    """The table's `derived: json_keys` columns, as the unseen-key check reads
+    them.
+
+    A history grain's `value` is one property's values, so its read names that
+    property: its records column and its `history` rows. It has no read when
+    the records table lacks the column.
+
+    Args:
+        table_decl: The resolved output table declaration.
+        source_table_name: The grain's resolved DuckDB source table name.
+        sidecar: The open emit's sidecar.
+
+    Returns:
+        One read per such column, `columns` declaration order.
+    """
+    source = table_decl.source
+    on_history = source.grain in ("history_point", "history_interval")
+    reads: list[JsonKeysRead] = []
+    for col_decl in table_decl.columns:
+        if col_decl.derived is None or col_decl.derived.json_keys is None:
+            continue
+        spec = col_decl.derived.json_keys
+        if not on_history or spec.from_ != "value":
+            reads.append(
+                json_keys_read(
+                    sidecar, table_decl.name, source_table_name, spec.from_, spec
+                )
+            )
+            continue
+        assert source.property is not None, "a history grain names its property"
+        records_table = f"{RECORDS_TABLE_PREFIX}{source.kind}"
+        column = f"prop__{source.property}"
+        if column in {col_spec.name for col_spec in sidecar.columns(records_table)}:
+            reads.append(
+                JsonKeysRead(
+                    output_table=table_decl.name,
+                    source_table=records_table,
+                    source_column=column,
+                    tracked_property=source.property,
+                    keys=named_json_keys(spec),
+                )
+            )
+    return reads
 
 
 def build_table_provenance(

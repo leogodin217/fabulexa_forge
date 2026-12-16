@@ -10,7 +10,8 @@ lifecycle `approach_scan` (`probing` -> `inside`), whose hostname
 `probing-gw01` and audit-key value `state__approach_scan` hold tokens only
 inside longer names, and an `engine__decision` row naming that host, carrying
 the lifecycle in `prop__lifecycle` and a lifecycle state in its JSON
-`prop__context`. Streams are JSONL files written by the test.
+`prop__context`. Streams are JSONL files written by the test, or the stream of
+that emit.
 """
 
 from __future__ import annotations
@@ -22,6 +23,7 @@ import duckdb
 import pytest
 import yaml
 from _support.emit_rows import history_row, role_elements, structural_row
+from _support.json_keys_twin import run_forge
 from _support.sidecar_builder import (
     EngineKindDecl,
     LifecycleDecl,
@@ -242,6 +244,72 @@ def test_json_context_state_is_a_hit(
             "count": 1,
         }
     ]
+
+
+@pytest.mark.parametrize(
+    ("election", "expected"),
+    [({"keep": ["bytes"]}, 0), ({"round": {"bytes": 0}}, 1)],
+    ids=["keep", "without-keep"],
+)
+def test_context_passes_only_when_published_by_key(
+    bundle: Path,
+    labels: Path,
+    tmp_path: Path,
+    election: dict[str, object],
+    expected: int,
+) -> None:
+    """The decision's context published as `details`, in a source export and in
+    a stream: with its `bytes` key alone both exit 0; whole, both exit 1 on the
+    state its `stage` key holds."""
+    keys = {"json_keys": election}
+    source = {
+        "title": "Test export",
+        "mode": "source",
+        "source": {
+            "tables": [
+                {
+                    "name": "security_events",
+                    "kind": "engine__decision",
+                    "columns": ["created_sim_time", "prop__run", "prop__context"],
+                    "rename": {"prop__context": "details"},
+                    "render": {"prop__context": keys},
+                }
+            ]
+        },
+    }
+    stream = {
+        "content": "state-changes",
+        "streams": [
+            {
+                "name": "security_events",
+                "kind": "engine__decision",
+                "properties": ["run", "context"],
+                "rename": {"context": "details"},
+                "render": {"context": keys},
+            }
+        ],
+    }
+    dataset = export(bundle, yaml.safe_dump(source), tmp_path / "export")
+    streamed = run_forge(bundle, stream, tmp_path / "stream")
+    assert streamed.exit_code == 0, streamed.printed
+    with duckdb.connect(str(dataset), read_only=True) as con:
+        [(details,)] = con.execute("SELECT details FROM security_events").fetchall()
+    assert '"bytes"' in details
+    assert [image["details"] for image in streamed.images("security_events")] == [
+        details
+    ]
+
+    in_dataset = run_gate(_GATE, "--labels", labels, "--dataset", dataset)
+    in_stream = run_gate(_GATE, "--labels", labels, "--stream-dir", tmp_path / "stream")
+
+    assert (in_dataset[0], in_stream[0]) == (expected, expected)
+    hit = {"token": "probing", "count": 1}
+    assert in_dataset[1]["hits"] == (
+        [{"table": "security_events", "column": "details", **hit}] * expected
+    )
+    assert in_stream[1]["hits"] == (
+        [{"file": "security_events.jsonl", **hit}] * expected
+    )
 
 
 def test_token_inside_a_longer_name_is_not_a_hit(

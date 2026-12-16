@@ -37,6 +37,9 @@
 #            5,954). Its source host is the any-kind `subject` reference,
 #            projected as the polymorphic pair subject_id / subject_type
 #            (every value names a host; subject_type renders 'host').
+#            details is the event's JSON payload, published by key: `keep`
+#            selects bytes_transferred, which every one of the 98,290
+#            session_opened events has; the other 340,209 rows read `{}`.
 #   LINKS    event_entities is the decision's `bindings` collection: which
 #            server, account or firewall rule an event involved, as the
 #            polymorphic pair entity_type / entity_id (entity_type through
@@ -55,13 +58,15 @@
 #   - security_events drops session_type (prop__lifecycle: approach_* on the
 #     2,687 intrusion events, a session_* or weekend_* name on every other),
 #     session_number (prop__run: that lifecycle's run count, meaningless
-#     without it) and details (prop__context: its `stage` key is the
+#     without it).
+#   - details (prop__context) leaves out one key, `stage`: it is the
 #     recording state, and attempt_rejected 448, staging 3 and moving 3 are
-#     states only the approach_* lifecycles declare).
-#   - bytes_transferred leaves with details: it is the other key of that JSON
-#     column (on the 98,290 session_opened events), and no export surface
-#     drops one JSON key. The volume signal of the exfiltration (`moving`, "a
-#     second session, larger, outbound") is not in this tier.
+#     states only the approach_* lifecycles declare. The key it publishes,
+#     bytes_transferred, is the session's volume, which a SIEM sees. It
+#     labels nothing: every session_opened event has it, intruder or not, and
+#     the six intrusion sessions carry 0.25 to 3.2 MB against a benign median
+#     of 60 kB and a maximum of 2.28 GB. The warehouse keeps details whole:
+#     it is the labeled tier.
 #   - SESSIONS are found, not given. With no lifecycle or run column and no
 #     lifecycle history in the audit, a session is what a student
 #     reconstructs: order one host's events by occurred_at and cut where the
@@ -205,12 +210,19 @@ source:
     - name: security_events
       kind: engine__decision
       columns: [created_sim_time, prop__subject, ref_kind__subject,
-                prop__decision_type]
+                prop__decision_type, prop__context]
       rename:
         created_sim_time: occurred_at
         prop__subject: subject_id
         ref_kind__subject: subject_type
         prop__decision_type: event_type
+        prop__context: details
+      # Only the keys `keep` names are published; see DROPPED for `stage`.
+      render:
+        prop__context:
+          json_keys:
+            keep: [bytes_transferred]
+            round: {bytes_transferred: 0}
       description: >-
         One immutable log row for one event the collector recorded: a
         connection attempt, firewall evaluation, authentication attempt or
@@ -229,6 +241,9 @@ source:
           allow/deny firewall decision), account_presented (an authentication
           attempt), auth_rejected (a failed authentication), session_opened
           (a session established).
+        prop__context: >-
+          JSON detail of the event. On session_opened, the bytes the session
+          transferred.
 
     # --- polymorphic event -> entity link ---
     - name: event_entities

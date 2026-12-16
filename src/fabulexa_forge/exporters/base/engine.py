@@ -8,11 +8,13 @@ elected self identity relation (`exporters.election.check_elected_key_unique`) a
 reports every reference column rendering NULL
 (`exporters.edge_render.report_unrenderable_references`), then every column
 rendering an unreadable `history` value NULL
-(`exporters.history_notice.report_uncastable_history_values`), before any writer runs,
-and dispatches to the fmt-selected writer via the shared
-`write_query_specs`. Base never uses the compile-indirection (`base_relations`) wrapping
-and never requires a resolved anchor — unlike source, `anchor=None` renders lifecycle
-timestamps as raw sim-time ns instead of raising.
+(`exporters.history_notice.report_uncastable_history_values`), then every key a
+`json_keys` election names and no value has
+(`exporters.json_keys.emit_unseen_json_keys`), before any writer runs, and
+dispatches to the fmt-selected writer via the shared `write_query_specs`. Base
+never uses the compile-indirection (`base_relations`) wrapping and
+never requires a resolved anchor — unlike source, `anchor=None` renders
+lifecycle timestamps as raw sim-time ns instead of raising.
 
 Layer-direction invariant: imports the reader (TYPE_CHECKING only), the
 derivations layer's single-branch guard, the mode-neutral election module
@@ -20,7 +22,8 @@ derivations layer's single-branch guard, the mode-neutral election module
 `_record_index_sql` / `_presentation_key_sql`, composing the self identity
 relation the guard counts), the mode-neutral edge render module (the
 `reference-unrenderable` report) and history notice module (the
-`history-value-uncastable` report), the sibling base plan/renders modules,
+`history-value-uncastable` report) and json_keys module (the
+`json-key-unseen` report), the sibling base plan/renders modules,
 config.models and anchor
 (TYPE_CHECKING only where runtime use is not needed), and the mode-neutral
 query_spec module. Never imports exporters.dimensional.* or
@@ -70,6 +73,10 @@ from fabulexa_forge.exporters.history_notice import (
     UncastableSite,
     report_uncastable_history_values,
 )
+from fabulexa_forge.exporters.json_keys import (
+    emit_unseen_json_keys,
+    render_map_reads,
+)
 from fabulexa_forge.exporters.output_target import (
     fresh_output_target,
     refuse_existing_outputs,
@@ -81,6 +88,7 @@ from fabulexa_forge.exporters.query_spec import (
     keys_not_declarable_csv_notice,
     write_query_specs,
 )
+from fabulexa_forge.reader.records_columns import RECORDS_TABLE_PREFIX
 
 
 def _resolve_horizon_ns(config: "ExportConfig", window: "Window | None") -> int | None:
@@ -184,11 +192,14 @@ def build_base_query_specs(
     counts each typed tracked column reconstructed at a horizon
     (`build_base_uncastable_sites`) and delivers one `history-value-uncastable`
     notice per column with a non-zero count
-    (`report_uncastable_history_values`). The horizon is `window.end_ns`
-    when `window` is set (a per-window snapshot), else `config.base.slice_at + 1` when
-    `slice_at` is set, else None (the tape's end). Every base spec is view-less;
-    `write_mode` is `'create'` for a full or sliced export and `'replace'` for a
-    windowed snapshot — exactly source's snapshot delivery.
+    (`report_uncastable_history_values`), then one `json-key-unseen` notice
+    per table, column and key a `json_keys` election names and no value of
+    the emit has (`emit_unseen_json_keys`), whatever the horizon. The
+    horizon is `window.end_ns` when `window` is set (a per-window snapshot), else
+    `config.base.slice_at + 1` when `slice_at` is set, else None (the
+    tape's end). Every base spec is view-less; `write_mode` is `'create'`
+    for a full or sliced export and `'replace'` for a windowed snapshot — exactly
+    source's snapshot delivery.
     `base_relations` is not a parameter: base never uses the
     compile-indirection wrapping. When `config.base.declare_keys` is true,
     every spec's `keys` is resolved via `resolve_base_table_keys`
@@ -203,8 +214,8 @@ def build_base_query_specs(
         window: The window to snapshot at, or None for a full or sliced
             export.
         notice_sink: Receiver for `slice-only-column-omitted`,
-            `elected-key-duplicate`, `reference-unrenderable` and
-            `history-value-uncastable` notices.
+            `elected-key-duplicate`, `reference-unrenderable`,
+            `history-value-uncastable` and `json-key-unseen` notices.
 
     Returns:
         One QuerySpec per surviving kind, in deterministic sidecar order.
@@ -285,6 +296,20 @@ def build_base_query_specs(
         )
     report_unrenderable_references(emit, sites, notice_sink)
     report_uncastable_history_values(emit, fork_path, uncastable_sites, notice_sink)
+    emit_unseen_json_keys(
+        emit,
+        [
+            read
+            for table_spec in plan.tables
+            for read in render_map_reads(
+                sidecar,
+                table_spec.table_name,
+                f"{RECORDS_TABLE_PREFIX}{table_spec.kind}",
+                table_spec.render,
+            )
+        ],
+        notice_sink,
+    )
     return specs
 
 

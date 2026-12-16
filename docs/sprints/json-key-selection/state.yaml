@@ -2,7 +2,7 @@ sprint: json-key-selection
 parent_branch: json-key-selection-work
 baseline_sha: a159e350a7abe8a410e283d8be2d8f2edfa097ad
 started: 2026-12-15
-current_phase: 4
+current_phase: 5
 tier: standard
 # Before Phase 1: spec § Step 0 (merge main). Phase 4 starts only with S7 sprint B (consumer-readme) merged in; it lands first (control).
 estimate_minutes: 275   # step 0 5, phases 65+55+25+55, cleanup 40, sprint end 30
@@ -78,7 +78,7 @@ phases:
     demo: "docs/sprints/json-key-selection/demos/phase_3_csv.py"
     # Planned handoff after this phase's commit.
   4:
-    status: pending
+    status: complete
     name: "what the author and the reader are told"
     demo: "docs/sprints/json-key-selection/demos/phase_4_told.py"
     # First: merge main with S7 sprint B in it. Not landed: Phase 5's three named findings, then report to control.

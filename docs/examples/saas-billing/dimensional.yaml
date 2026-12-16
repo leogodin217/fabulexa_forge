@@ -113,7 +113,7 @@
 #            usage_event (its declared domain has one value), each with
 #            exactly one `sku` binding (425,794 bindings). One row per usage
 #            session; the metered volume is the `volume` key of its JSON
-#            context, kept whole (no surface drops or extracts a JSON key).
+#            context, kept whole (no surface extracts a JSON key).
 #            The user is the any-kind `subject` (every one names a user); the
 #            SKU is the binding. 206 of 10,132 users never open a session.
 #   NOT SHIPPED  company.attach_weight (the arrival pull on new seats,

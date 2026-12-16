@@ -354,8 +354,18 @@ def test_a_planted_guarded_word_is_found(word: str) -> None:
 
 def test_dictionary_and_journey_texts_hold_no_guarded_word() -> None:
     """No string of the dictionary module, read whole so that a new one is
-    covered, and no journey text holds a guarded word."""
-    texts: list[str] = list(journey._CHANNEL_DESCRIPTIONS.values())
+    covered, no journey text and no sentence naming the published keys of a
+    JSON column, one or several, holds a guarded word."""
+    published_keys = [
+        dictionary._kept_keys_description(keys)
+        for keys in (("bytes",), ("bytes", "host", "port"))
+    ]
+    assert published_keys == [
+        "A JSON object holding `bytes`. A row has only the keys recorded for it.",
+        "A JSON object holding `bytes`, `host`, `port`. A row has only the keys"
+        " recorded for it.",
+    ]
+    texts: list[str] = [*journey._CHANNEL_DESCRIPTIONS.values(), *published_keys]
     for held in _module_texts(dictionary).values():
         texts.extend(held)
 

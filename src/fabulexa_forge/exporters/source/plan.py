@@ -97,6 +97,7 @@ from fabulexa_forge.errors import (
     SourceWhereNotConstant,
 )
 from fabulexa_forge.exporters.election import rendered_reference_type
+from fabulexa_forge.exporters.json_keys import kept_keys_by_property
 from fabulexa_forge.exporters.populations import check_kind_declared
 from fabulexa_forge.exporters.query_spec import (
     KindValueEntry,
@@ -2071,7 +2072,9 @@ def _build_state_table_plan(
         where_matches_no_row=where_matches_no_row or state_matches_no_row,
         state=state,
         render=render,
-        provenance=build_carried_provenance(source_table, columns),
+        provenance=build_carried_provenance(
+            source_table, columns, kept_keys_by_property(render)
+        ),
         author_descriptions=author_descriptions,
         description=decl.description,
         kind_labels=kind_labels,
@@ -2196,7 +2199,9 @@ def _build_junction_table_plan(
         where=where,
         where_matches_no_row=where_matches_no_row,
         render=render,
-        provenance=build_carried_provenance(source_table, columns),
+        provenance=build_carried_provenance(
+            source_table, columns, kept_keys_by_property(render)
+        ),
         author_descriptions=author_descriptions,
         description=decl.description,
     )

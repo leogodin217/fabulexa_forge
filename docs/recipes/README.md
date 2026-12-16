@@ -250,8 +250,8 @@ shows in a source export of the corrupted bundle).
 
 ## The pathway world
 
-The recipes that need a lifecycle or a reference that changes over time run against a
-second small emit ([`tests/recipes/_pathway_fixture.py`](../../tests/recipes/_pathway_fixture.py)),
+The recipes that need a lifecycle, a reference that changes over time or a JSON column
+run against a second small emit ([`tests/recipes/_pathway_fixture.py`](../../tests/recipes/_pathway_fixture.py)),
 chosen by `world: pathway` in `expect.yaml`. Its world is patients moving through an
 emergency department and onto wards. A patient runs two lifecycles:
 
@@ -274,7 +274,8 @@ day 3, 00:00   (still on w002)              back: waiting, run 2
 |---|---|---|
 | `records__ward` | 2 | `w001` Cardiology, `w002` Surgery, both created at 0; `prop__name` constant |
 | `records__patient` | 3 | `p001` Alice, `p002` Bob, `p003` Cara, none ever deactivated; `prop__name` constant; `prop__ward` → ward, history-tracked, NULL while on no ward; per lifecycle, `prop__state__<lifecycle>` and `prop__run__<lifecycle>` (both history-tracked), and `prop__entered__<lifecycle>`, which is `slice_only` |
-| `history` | 32 | the changes in the timeline, plus each patient's creation rows. A lifecycle not yet started is state NULL, run 0: Bob's `inpatient_stay` stays that way to the end |
+| `records__triage` | 1 | `t001`, the triage assessment of `p001`, never deactivated; `prop__patient` → patient, constant; `prop__assessment`, history-tracked JSON text with the keys `acuity`, `temperature` and `staff_note` |
+| `history` | 35 | 32 for the patients: the changes in the timeline, plus each patient's creation rows. A lifecycle not yet started is state NULL, run 0: Bob's `inpatient_stay` stays that way to the end. 3 for `triage.assessment`: at day 1, 00:00 acuity 3, temperature 38.2468, staff_note "anxious"; at 02:00 only `staff_note` changes, to "calmer"; at 04:00 acuity 2, temperature 39.0512 |
 
 The calendar is the bed world's: the same `runtime` anchor, the trunk sliced at 3×DAY,
 and day 1 is 2024-01-02. There are no pins, no unit capacity and no engine kind.
@@ -450,6 +451,7 @@ a check, no operation whose defect the reader's skip-guards silently swallow).
 | [`source/source-domain-vocabulary`](../../examples/recipes/source/source-domain-vocabulary/config.yaml) | `source.kind_labels` gives a kind a domain name wherever the name renders as a *value*: a junction's `subject_kind` cells, the member-kind entries inside the log's `changes`, and a membership events source's default `item_type` (`bed_queue.waiters`). Identity values and table names never change, and a source's own `item_type` (`encounter`) replaces the default |
 | [`source/source-ignore`](../../examples/recipes/source/source-ignore/config.yaml) | Per-table `ignore` drops a few source columns from a state table's default projection, default order kept — here `prop__capacity__queue`, a reference into a kind the config ships no table for, exactly what `init --mode source` writes; absent selection projects the default set, `columns` enumerates a narrow table, `ignore` and `columns` exclude each other, and every `ignore` name is checked against the emit |
 | [`source/source-render-election`](../../examples/recipes/source/source-render-election/config.yaml) | A declared table's unified `render` map elects a structural instant's rendering (`created_sim_time: date`) and, in the same map, declares a payload VARCHAR column a date string (a `date_parse` typed election) — both re-render the projected column in place, keyed on source identity |
+| [`source/source-json-keys`](../../examples/recipes/source/source-json-keys/config.yaml) | A `render` entry publishes a JSON column by named keys: `json_keys.keep` lists the keys to publish and leaves every other key out, `json_keys.round` rounds a numeric one. The event log takes the same election, and a write that changes only a left-out key is no `update` in it: `history` holds three writes, the log two rows. The table leaves `last_mutation_sim_time` out, since it moves on every write |
 | [`source/source-descriptions`](../../examples/recipes/source/source-descriptions/config.yaml) | A declared table's `description` and `descriptions` map (keyed by source identity, like `rename`) replace the forwarded/inherited prose in the companion README and manifest; `events` takes no description surface — the log's table and columns render forge-pinned prose. Documentation-inert (the dataset is byte-identical) |
 
 ### Base
