@@ -13,6 +13,7 @@ from fabulexa_forge._arrow_cells import (
     cell_value,
     column_values,
     column_values_or_text,
+    duckdb_texts,
 )
 
 BEYOND_PYTHON = [
@@ -109,3 +110,12 @@ def test_only_the_cell_python_cannot_equal_is_text() -> None:
         datetime.datetime(2024, 1, 1, 0, 0, 0, 500_000),
         "2024-01-01 00:00:00.000000001",
     ]
+
+
+def test_texts_of_a_nested_column_keep_null_cells() -> None:
+    """A NULL cell has no text; a NULL inside a cell is part of the cell's text."""
+    column = pa.chunked_array(
+        [pa.array([[1, None], None, []], type=pa.list_(pa.int64()))]
+    )
+
+    assert duckdb_texts(column) == ["[1, NULL]", None, "[]"]

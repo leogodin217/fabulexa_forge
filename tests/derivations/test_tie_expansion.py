@@ -128,6 +128,7 @@ def fold(
             record_identity=(),
             reconcile=None,
             selection=None,
+            kept_keys={},
         )
         return [dict(zip(names, row, strict=True)) for row in emit.query(sql, ())]
 

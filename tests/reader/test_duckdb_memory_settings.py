@@ -47,7 +47,8 @@ LARGE_SORT_SQL = (
 """A sort of some 16 MiB of rows, larger than the limits these tests set."""
 
 RENDER_SQL = (
-    "SELECT forge_json_precision('{\"amount\": 1.005}', '{\"amount\": 2}',"
+    "SELECT forge_json_keys('{\"amount\": 1.005}',"
+    ' \'{"keep": null, "round": {"amount": 2}}\','
     " 'amount', 't')"
 )
 """A call of the registered render function."""

@@ -34,7 +34,7 @@ from fabulexa_forge._sql import (
     render_date_parse_expr,
     render_decimal_expr,
     render_expression_predicate,
-    render_json_precision_expr,
+    render_json_keys_expr,
     render_predicate_condition,
     render_typed_literal,
     sql_literal,
@@ -48,6 +48,11 @@ from fabulexa_forge.config.models import (
 from fabulexa_forge.derivations.properties import read_history_value
 from fabulexa_forge.errors import ExportError
 from fabulexa_forge.exporters.election import resolve_election
+from fabulexa_forge.exporters.json_keys import (
+    JsonKeysRead,
+    json_keys_read,
+    named_json_keys,
+)
 from fabulexa_forge.exporters.query_spec import ColumnProvenance
 from fabulexa_forge.predicate_values import (
     named_properties,
@@ -55,6 +60,7 @@ from fabulexa_forge.predicate_values import (
     single_tracked_property,
 )
 from fabulexa_forge.reader.errors import TableNotFoundError
+from fabulexa_forge.reader.records_columns import RECORDS_TABLE_PREFIX
 
 __all__ = ["render_anchor_temporal_expr", "render_typed_literal"]
 
@@ -657,21 +663,21 @@ def build_decimal_expr(
     return f'{expr} AS "{col_decl.name}"'
 
 
-def build_json_precision_expr(
+def build_json_keys_expr(
     col_decl: "ColumnDecl",
     source_expr: str,
     table_label: str,
 ) -> str:
-    """Build a SQL expression for a `derived: json_precision` column.
+    """Build a SQL expression for a `derived: json_keys` column.
 
-    Delegates to `render_json_precision_expr` — the one JSON-leaf rendering
+    Delegates to `render_json_keys_expr` — the one JSON rendering
     authority every mode shares — and aliases its bare expression. The
-    source-type gate (JsonPrecisionSourceIsVarchar) runs at plan time; this
+    source-type gate (JsonKeysSourceIsVarchar) runs at plan time; this
     builder assumes it already passed. A pure per-row value function of
     source_expr.
 
     Args:
-        col_decl: A ColumnDecl with derived.json_precision set.
+        col_decl: A ColumnDecl with derived.json_keys set.
         source_expr: SQL expression producing the VARCHAR JSON payload.
         table_label: The output table name interpolated into the payload
             guard's error messages.
@@ -679,10 +685,14 @@ def build_json_precision_expr(
     Returns:
         A SQL expression fragment ending in `AS "<col_decl.name>"`.
     """
-    assert col_decl.derived is not None and col_decl.derived.json_precision is not None
-    jp = col_decl.derived.json_precision
-    expr = render_json_precision_expr(
-        source_expr, jp.leaves, col_decl.name, table_label
+    assert col_decl.derived is not None and col_decl.derived.json_keys is not None
+    json_keys = col_decl.derived.json_keys
+    expr = render_json_keys_expr(
+        source_expr,
+        json_keys.keep,
+        json_keys.round or {},
+        col_decl.name,
+        table_label,
     )
     return f'{expr} AS "{col_decl.name}"'
 
@@ -896,12 +906,10 @@ def build_column_expr(
             assert table_decl is not None, "table_decl required for decimal column"
             source_expr = f'"{grain_alias}"."{derived.decimal.from_}"'
             return build_decimal_expr(col_decl, source_expr, table_decl.name), []
-        if derived.json_precision is not None:
-            assert table_decl is not None, (
-                "table_decl required for json_precision column"
-            )
-            source_expr = f'"{grain_alias}"."{derived.json_precision.from_}"'
-            return build_json_precision_expr(col_decl, source_expr, table_decl.name), []
+        if derived.json_keys is not None:
+            assert table_decl is not None, "table_decl required for json_keys column"
+            source_expr = f'"{grain_alias}"."{derived.json_keys.from_}"'
+            return build_json_keys_expr(col_decl, source_expr, table_decl.name), []
         # scd_window columns are assembled by the SCD-2 builder in scd.py;
         # if reached here the caller passed an scd_window column outside that path
         raise AssertionError(f"unsupported derived spec on column '{col_decl.name}'")
@@ -928,7 +936,7 @@ def resolve_carried_source_column(col_decl: "ColumnDecl") -> str | None:
 
     Covers every source-bearing spelling: `from` -> from_; `correlation` ->
     correlation; the pure per-row value renderings `derived: decimal` /
-    `json_precision` / `date_parse` / `value_map` -> the mode's own `from_`;
+    `json_keys` / `date_parse` / `value_map` -> the mode's own `from_`;
     `derived: timestamp` -> timestamp.source; `date_ref` -> its instant
     shape's `source` or its parse shape's `from_` (via `resolve_date_ref_source`;
     a bound-shape `date_ref` returns None — it reads no single source column,
@@ -953,8 +961,8 @@ def resolve_carried_source_column(col_decl: "ColumnDecl") -> str | None:
         derived = col_decl.derived
         if derived.decimal is not None:
             return derived.decimal.from_
-        if derived.json_precision is not None:
-            return derived.json_precision.from_
+        if derived.json_keys is not None:
+            return derived.json_keys.from_
         if derived.date_parse is not None:
             return derived.date_parse.from_
         if derived.value_map is not None:
@@ -1002,7 +1010,8 @@ def build_column_provenance(
     `derived: value_map` column additionally stamps its applied map as
     (source value, rendered text) pairs in declaration order, so the
     documentation channel declares the post-map domain rather than the
-    source property's. A carry of a grain channel (a key of `channels`)
+    source property's. A `derived: json_keys` column under `keep` stamps its
+    published keys. A carry of a grain channel (a key of `channels`)
     stamps the channel's documentation.
 
     Args:
@@ -1033,12 +1042,65 @@ def build_column_provenance(
             (src_val, _value_map_display(out_val))
             for src_val, out_val in col_decl.derived.value_map.map.items()
         )
+    kept_keys = None
+    if col_decl.derived is not None and col_decl.derived.json_keys is not None:
+        keep = col_decl.derived.json_keys.keep
+        kept_keys = tuple(keep) if keep is not None else None
     return ColumnProvenance(
         source_table=source_table_name,
         source_column=src,
         value_map=value_map,
         channel=channels.get(src),
+        kept_keys=kept_keys,
     )
+
+
+def json_keys_reads(
+    table_decl: "TableDecl", source_table_name: str, sidecar: "Sidecar"
+) -> list[JsonKeysRead]:
+    """The table's `derived: json_keys` columns, as the unseen-key check reads
+    them.
+
+    A history grain's `value` is one property's values, so its read names that
+    property: its records column and its `history` rows. It has no read when
+    the records table lacks the column.
+
+    Args:
+        table_decl: The resolved output table declaration.
+        source_table_name: The grain's resolved DuckDB source table name.
+        sidecar: The open emit's sidecar.
+
+    Returns:
+        One read per such column, `columns` declaration order.
+    """
+    source = table_decl.source
+    on_history = source.grain in ("history_point", "history_interval")
+    reads: list[JsonKeysRead] = []
+    for col_decl in table_decl.columns:
+        if col_decl.derived is None or col_decl.derived.json_keys is None:
+            continue
+        spec = col_decl.derived.json_keys
+        if not on_history or spec.from_ != "value":
+            reads.append(
+                json_keys_read(
+                    sidecar, table_decl.name, source_table_name, spec.from_, spec
+                )
+            )
+            continue
+        assert source.property is not None, "a history grain names its property"
+        records_table = f"{RECORDS_TABLE_PREFIX}{source.kind}"
+        column = f"prop__{source.property}"
+        if column in {col_spec.name for col_spec in sidecar.columns(records_table)}:
+            reads.append(
+                JsonKeysRead(
+                    output_table=table_decl.name,
+                    source_table=records_table,
+                    source_column=column,
+                    tracked_property=source.property,
+                    keys=named_json_keys(spec),
+                )
+            )
+    return reads
 
 
 def build_table_provenance(

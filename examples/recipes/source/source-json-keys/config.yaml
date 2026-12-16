@@ -1,0 +1,55 @@
+# Recipe: source-json-keys
+# ============================================================
+# Demonstrates a JSON column published by named keys. A `render` entry keyed
+# on the source column takes `json_keys`:
+#   keep   the top-level keys to publish; every other key is left out
+#   round  a numeric key -> the number of fraction digits to round it to
+# At least one of the two is required. `round` alone publishes every key.
+#
+# The event log takes the table's election on its own, and there `keep` does
+# a second thing: a write that changes only a left-out key is not a change,
+# so the log has no `update` for it and its `id` has no gap. A reader cannot
+# see that the note was edited, or when.
+#
+# `keep` governs this one column. The default projection's `updated_at`
+# (last_mutation_sim_time) moves on every write, a hidden one included, so a
+# table that hides a key of a history-tracked column leaves it out: here
+# `columns` does not list it.
+#
+# A key no value has, such as a misspelt one, prints a notice and the export
+# goes on.
+#
+# Fixture world (pathway emit):
+#   records__triage — t001, the triage assessment of patient p001
+#   history — three writes of its `assessment`, all on day 1:
+#     00:00  {"acuity":3,"temperature":38.2468,"staff_note":"anxious"}
+#     02:00  {"acuity":3,"temperature":38.2468,"staff_note":"calmer"}
+#     04:00  {"acuity":2,"temperature":39.0512,"staff_note":"calmer"}
+#
+# Output:
+#   triage_assessments — 1 row, assessment = {"acuity":2,"temperature":39.1}
+#   versions           — 2 rows: the create at 00:00 and the update at 04:00;
+#                        the write at 02:00 changed only staff_note
+
+title: "Riverside Hospital: app database"
+mode: source
+
+source:
+  tables:
+    - name: triage_assessments
+      kind: triage
+      columns: [created_sim_time, prop__patient, prop__assessment]
+      rename:
+        prop__patient: patient_id
+      render:
+        prop__assessment:
+          json_keys:
+            keep: [acuity, temperature]
+            round: {temperature: 1}
+
+  events:
+    name: versions
+    sources:
+      - kind: triage
+        item_type: triage_assessment
+        only: [assessment]

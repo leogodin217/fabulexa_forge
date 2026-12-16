@@ -163,7 +163,7 @@
       "dim_courier.csv": "e48efe10125b1e88da375a019b7f61dc497bc436fb5c1d208550ec1c0b00a2fc",
       "dim_customer.csv": "0b84b7fd528f24017588093a33ab200762a3e7ecb17e0c6597545d009bafe072",
       "dim_depot.csv": "e70f25650d8a5a7e388212fe913d062af74e25f44f1344c658d84be47cf811d0",
-      "dimensional-manifest.json": "222ee5e7f9531eebc96a6a7e2e107e2a077ca25812f7060f4d95541356955c11",
+      "dimensional-manifest.json": "4aa7f78e05bcd485e3513445cc25cbeb228234041e9b0c053c48f37423a7b7ce",
       "dimensional-readme.md": "9d91ea25a696e56703dabd5e0f8b22f7ec4794e7a68ae16fbf5c7bdd875599c6",
       "fact_customer_journey.csv": "0e2db038afc2aa90a2594ea4d0f7cd3eff5253c2142aad508540a34afdd315a3",
       "fact_order.csv": "ba05425ae0a6091d3e84538f73459c0734e473d2b1a46acfcb0d7aad10d67535",

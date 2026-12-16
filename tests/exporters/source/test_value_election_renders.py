@@ -1,11 +1,11 @@
 """Render tests for the three new value-rendering elections (`decimal`,
-`instant`, `json_precision`) on `build_state_render_sql` /
+`instant`, `json_keys`) on `build_state_render_sql` /
 `build_junction_render_sql`
 (`docs/architecture/value-rendering-elections.md` § Semantics,
 § Cross-mode identity and determinism).
 
 Each new election's compiled expression is asserted against the shared
-authority it composes through (`render_decimal_expr` / `render_json_precision_expr`
+authority it composes through (`render_decimal_expr` / `render_json_keys_expr`
 / the existing `render_anchor_temporal_expr`), and executed end-to-end against
 a real row to confirm the rendered value. Structural-instant shorthand and
 `date_parse` render behavior is already covered by `test_renders.py`'s
@@ -24,13 +24,14 @@ from typing import TYPE_CHECKING, Iterator
 
 from _support.notices import discard_notice_sink
 
-from fabulexa_forge._sql import render_decimal_expr, render_json_precision_expr
+from fabulexa_forge._sql import render_decimal_expr, render_json_keys_expr
 from fabulexa_forge.anchor import render_anchor_temporal_expr, resolve_effective_anchor
 from fabulexa_forge.config.models import (
     DecimalElection,
     ExportConfig,
     InstantElection,
-    JsonPrecisionElection,
+    JsonKeys,
+    JsonKeysElection,
     MembershipRef,
     SourceConfig,
     SourceTableDecl,
@@ -149,21 +150,21 @@ def test_state_render_decimal_composes_with_rename(tmp_path: Path) -> None:
 
 
 # ---------------------------------------------------------------------------
-# `json_precision`: composes `render_json_precision_expr`
+# `json_keys`: composes `render_json_keys_expr`
 # ---------------------------------------------------------------------------
 
 
-def test_state_render_json_precision_composes_authority_expr(tmp_path: Path) -> None:
-    """A `json_precision`-elected VARCHAR payload column renders through
-    `render_json_precision_expr`, rounding the declared leaf in place while
+def test_state_render_json_keys_composes_authority_expr(tmp_path: Path) -> None:
+    """A `json_keys`-elected VARCHAR payload column renders through
+    `render_json_keys_expr`, rounding the declared leaf in place while
     preserving every other byte."""
     tables = (
         SourceTableDecl(
             name="widgets",
             kind="widget",
             render={
-                "prop__context": JsonPrecisionElection(
-                    json_precision={"discount_pct": 2}
+                "prop__context": JsonKeysElection(
+                    json_keys=JsonKeys(round={"discount_pct": 2})
                 )
             },
         ),
@@ -173,8 +174,12 @@ def test_state_render_json_precision_composes_authority_expr(tmp_path: Path) -> 
         sql = build_state_render_sql(plan.sidecar, plan.fork_path, table, plan.anchor)
         rows = _mapped_rows(emit, table, sql)
     expected = (
-        render_json_precision_expr(
-            '"_rec"."prop__context"', {"discount_pct": 2}, "prop__context", "widgets"
+        render_json_keys_expr(
+            '"_rec"."prop__context"',
+            None,
+            {"discount_pct": 2},
+            "prop__context",
+            "widgets",
         )
         + ' AS "context"'
     )
@@ -222,14 +227,14 @@ def test_state_render_instant_renders_identically_to_structural_instant(
 
 def test_state_render_no_election_byte_identical_to_default(tmp_path: Path) -> None:
     """A table declaring no `render` map at all composes no decimal guard and
-    no json_precision call: the default rendering stays verbatim passthrough."""
+    no json_keys call: the default rendering stays verbatim passthrough."""
     tables = (SourceTableDecl(name="orders", kind="order"),)
     with _plan(build_source_test_emit(tmp_path), tables) as (emit, plan):
         table = _state(plan, "orders")
         sql = build_state_render_sql(plan.sidecar, plan.fork_path, table, plan.anchor)
     assert '"_rec"."prop__amount" AS "amount"' in sql
     assert "DECIMAL(" not in sql
-    assert "forge_json_precision(" not in sql
+    assert "forge_json_keys(" not in sql
 
 
 # ---------------------------------------------------------------------------
@@ -237,17 +242,19 @@ def test_state_render_no_election_byte_identical_to_default(tmp_path: Path) -> N
 # ---------------------------------------------------------------------------
 
 
-def test_junction_render_json_precision_composes_authority_expr_on_elem_field(
+def test_junction_render_json_keys_composes_authority_expr_on_elem_field(
     tmp_path: Path,
 ) -> None:
-    """A `json_precision`-elected `elem__<f>` element column composes the
+    """A `json_keys`-elected `elem__<f>` element column composes the
     same authority call the state render uses, keyed on the junction's own
     field name."""
     tables = (
         SourceTableDecl(
             name="visit_team",
             membership=MembershipRef(kind="visit", property=MEMBERS_PROPERTY),
-            render={"elem__role_name": JsonPrecisionElection(json_precision={"x": 2})},
+            render={
+                "elem__role_name": JsonKeysElection(json_keys=JsonKeys(round={"x": 2}))
+            },
         ),
     )
     with _plan(build_source_test_emit(tmp_path), tables) as (emit, plan):
@@ -256,8 +263,8 @@ def test_junction_render_json_precision_composes_authority_expr_on_elem_field(
             plan.sidecar, plan.fork_path, table, plan.anchor
         )
     expected = (
-        render_json_precision_expr(
-            '"_mem"."elem__role_name"', {"x": 2}, "elem__role_name", "visit_team"
+        render_json_keys_expr(
+            '"_mem"."elem__role_name"', None, {"x": 2}, "elem__role_name", "visit_team"
         )
         + ' AS "role_name"'
     )

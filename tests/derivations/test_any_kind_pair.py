@@ -128,6 +128,7 @@ def _queue_head_events(emit: Emit) -> list[tuple[object, ...]]:
         record_identity=(),
         reconcile=None,
         selection=None,
+        kept_keys={},
     )
     return emit.query(
         'SELECT "record_id", "event_sim_time", "op", "prop__head",'
@@ -261,6 +262,7 @@ def test_fold_select_matches_fold_row_column_names(
             record_identity=(),
             reconcile=None,
             selection=None,
+            kept_keys={},
         )
         described = _describe_names(emit, sql)
         expected = fold_row_column_names(emit.sidecar, kind, props, ())

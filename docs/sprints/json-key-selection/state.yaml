@@ -1,0 +1,100 @@
+sprint: json-key-selection
+parent_branch: json-key-selection-work
+baseline_sha: a159e350a7abe8a410e283d8be2d8f2edfa097ad
+started: 2026-12-15
+current_phase: 5
+tier: standard
+# Before Phase 1: spec § Step 0 (merge main). Phase 4 starts only with S7 sprint B (consumer-readme) merged in; it lands first (control).
+estimate_minutes: 275   # step 0 5, phases 65+55+25+55, cleanup 40, sprint end 30
+capabilities:
+  - rendering-elections: [json_keys with keep and round in source, base, dimensional and streaming; json_precision gone]
+  - derivations: [change instants and the end-of-data check on kept text]
+  - dimensional: [the type-2 merge on kept text, keep refused on history grains]
+  - notices: [json-key-unseen]
+  - companion: [a column under keep described by its published keys]
+  - writers: [nested CSV cells as DuckDB text, BLOB as hex]
+  - examples: [security-logs publishes details in source and stream, recipe source-json-keys]
+gates:
+  # Every phase, plus pre-commit (implementer and reviewer). Agents never run it. Start it after the review's fixes are in. After a fix:
+  # `uv run pytest --lf -q`, then this once. Read pytest's own summary line before any commit. Sprint end: spec § Sprint end (one review,
+  # one measured real run under gate --exclusive).
+  tests:
+    - "PYTEST_ADDOPTS=--maxfail=3 ~/.claude/handoffs/control2/gate make check"
+phases:
+  1:
+    status: complete
+    name: "what the column shows"
+    demo: "docs/sprints/json-key-selection/demos/phase_1_columns.py"
+    steps:
+      - kind: source
+        summary: "JsonKeys and its two spellings, the batched functions, the messages and error classes, the parse and plan rules, every attach site; the demo"
+      - kind: migrate
+        tactic: codemod
+        change: "JsonPrecisionElection/JsonPrecisionSpec become JsonKeysElection/JsonKeysSpec with the leaf map under `round`; class, YAML and message names; expected bytes unchanged"
+        files:
+          - "tests/config/test_models.py"
+          - "tests/config/test_stream_config.py"
+          - "tests/exporters/base/_base_emits.py"
+          - "tests/exporters/base/_base_fixtures.py"
+          - "tests/exporters/base/test_value_election_plan.py"
+          - "tests/exporters/base/test_value_election_renders.py"
+          - "tests/exporters/dimensional/test_columns.py"
+          - "tests/exporters/dimensional/test_scd2_renderings.py"
+          - "tests/exporters/dimensional/test_scd2_source_where.py"
+          - "tests/exporters/dimensional/test_validation.py"
+          - "tests/exporters/source/_source_emits.py"
+          - "tests/exporters/source/_source_fixtures.py"
+          - "tests/exporters/source/test_value_election_events.py"
+          - "tests/exporters/source/test_value_election_plan.py"
+          - "tests/exporters/source/test_value_election_renders.py"
+          - "tests/exporters/streaming/test_value_election_stream.py"
+          - "tests/reader/test_duckdb_memory_settings.py"
+          - "tests/reader/test_open_emit.py"
+      - kind: author
+        summary: "the payload table, batching, parse and plan rules, one election through every mode, the twin on constant columns, the two goldens"
+        files:
+          - "tests/test_sql.py"
+          - "tests/config/test_json_keys.py"
+          - "tests/_support/json_keys_twin.py"
+          - "tests/exporters/test_json_keys_twin.py"
+          - "tests/exporters/test_json_keys_modes.py"
+  2:
+    status: complete
+    name: "a hidden change is not a change"
+    demo: "docs/sprints/json-key-selection/demos/phase_2_twin.py"
+    steps:
+      - kind: source
+        summary: "kept_keys in the four builders, the type-2 merge and the log's diff, exporters/json_keys.py, `kept_keys={}` at every other call in src and the 16 test files; the demo"
+      - kind: author
+        summary: "the twin on tracked columns, clean and marked; change instants and ties; the drip (claims 3-8, 17)"
+        files:
+          - "tests/_support/json_keys_twin.py"
+          - "tests/exporters/test_json_keys_twin.py"
+          - "tests/derivations/test_kept_change_instants.py"
+          - "tests/incremental/test_json_keys_drip.py"
+  3:
+    status: complete
+    name: "CSV cells in one documented notation"
+    demo: "docs/sprints/json-key-selection/demos/phase_3_csv.py"
+    # Planned handoff after this phase's commit.
+  4:
+    status: complete
+    name: "what the author and the reader are told"
+    demo: "docs/sprints/json-key-selection/demos/phase_4_told.py"
+    # First: merge main with S7 sprint B in it. Not landed: Phase 5's three named findings, then report to control.
+    steps:
+      - kind: source
+        summary: "the unseen-key reads and notice in every mode, kept_keys on the provenance, the description without values or unit; the demo"
+      - kind: author
+        summary: "claims 12 (the check), 13, 14, 19; the sentence in S7 sprint B's word guard"
+        files:
+          - "tests/exporters/test_json_keys_notice.py"
+          - "tests/exporters/companion/test_json_keys_docs.py"
+          - "tests/exporters/companion/test_wording.py"
+          - "tests/qa/test_label_free.py"
+      - kind: source
+        summary: "security-logs' source, stream and handout, the recipe on the pathway world's new kind with its index row, the skill's passage"
+  5:
+    status: complete
+    name: "cleanup"
+    demo: "docs/sprints/json-key-selection/demos/phase_5_cleanup.py"

@@ -106,6 +106,7 @@ def spine_segments(emit_dir: Path) -> dict[tuple[str, int], str]:
             record_identity=(),
             reconcile=None,
             selection=None,
+            kept_keys={},
         )
         segment = fold_row_column_names(emit.sidecar, KIND, PROPERTIES, ()).index(
             "prop__segment"

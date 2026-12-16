@@ -110,6 +110,9 @@ class StreamPlayback:
     def _stream_identity(self) -> StreamIdentity:
         """The head's stream identity, built on first use and memoized.
 
+        The pre-pass that builds it also reports each `json_keys` key no value
+        has, so a head reports them once, at its first pull.
+
         Returns:
             `build_stream_identity` over the head's resolution, run once with
             the sink the head was opened with.

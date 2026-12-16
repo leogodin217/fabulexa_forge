@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal, cast
+from typing import TYPE_CHECKING, Any, Literal, cast
 
 import duckdb
 import pytest
@@ -532,6 +532,22 @@ def test_dimensional_manifest_entries_carry_null_keys(tmp_path: Path) -> None:
         for entry in entries:
             assert entry["primary_key"] is None
             assert entry["unique"] is None
+
+
+def test_derived_column_without_a_json_election_has_a_null_one(
+    tmp_path: Path,
+) -> None:
+    """The embedded config spells a `derived` column's unset JSON election
+    `json_keys`, null, and has no `json_precision`."""
+    _export_computed_columns(tmp_path, computed_columns_config(), anchored=False)
+
+    manifest: Any = _read_json(tmp_path / "out" / "dimensional-manifest.json")
+    columns = manifest["config"]["dimensional"]["tables"][0]["columns"]
+    (derived,) = (
+        column["derived"] for column in columns if column["name"] == "valid_from"
+    )
+    json_fields = {key: derived[key] for key in derived if key.startswith("json_")}
+    assert json_fields == {"json_keys": None}
 
 
 def test_base_declare_keys_duckdb_manifest_carries_keys(tmp_path: Path) -> None:

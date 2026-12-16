@@ -18,7 +18,8 @@ position, every base read shadowed by the tape's relations — shaped
 Layer-direction invariant: imports the reader (TYPE_CHECKING only), the
 mode-neutral election module (`resolve_election`), the mode-neutral edge
 render module (`report_unrenderable_references`), the mode-neutral history
-notice module (`report_uncastable_history_values`), the sibling source
+notice module (`report_uncastable_history_values`), the mode-neutral json_keys
+module (`emit_unseen_json_keys`), the sibling source
 plan/renders/events/elected_keys modules, config.models, anchor, and notices
 (TYPE_CHECKING only where runtime use is not needed), errors, and the
 mode-neutral query_spec module. Never imports exporters.dimensional.* or
@@ -64,6 +65,11 @@ from fabulexa_forge.exporters.history_notice import (
     report_uncastable_history_values,
 )
 from fabulexa_forge.exporters.horizon import WindowDelivery
+from fabulexa_forge.exporters.json_keys import (
+    JsonKeysRead,
+    emit_unseen_json_keys,
+    render_map_reads,
+)
 from fabulexa_forge.exporters.output_target import (
     fresh_output_target,
     refuse_existing_outputs,
@@ -100,6 +106,7 @@ from fabulexa_forge.exporters.source.renders import (
     build_state_unrenderable_sites,
 )
 from fabulexa_forge.exporters.source.shapes import source_shape
+from fabulexa_forge.reader.records_columns import RECORDS_TABLE_PREFIX
 
 _ANCHOR_REQUIRED_MESSAGE = (
     "source export renders wallclock timestamps and requires a resolved anchor:"
@@ -331,6 +338,36 @@ def _source_uncastable_sites(
     ]
 
 
+def _source_json_keys_reads(
+    sidecar: "Sidecar", plan: SourcePlan, tables: "Collection[str] | None"
+) -> list[JsonKeysRead]:
+    """Every column of the selected tables published under `json_keys`.
+
+    The event log has none of its own: it inherits its tables' elections.
+
+    Args:
+        sidecar: The open emit's sidecar.
+        plan: The resolved source plan.
+        tables: The selected output table names, or None for every unit.
+
+    Returns:
+        The reads, tables in plan order.
+    """
+    return [
+        read
+        for unit in plan.tables
+        if tables is None or unit.name in tables
+        for read in render_map_reads(
+            sidecar,
+            unit.name,
+            f"{RECORDS_TABLE_PREFIX}{unit.kind}"
+            if isinstance(unit, SourceStateTablePlan)
+            else unit.source_table,
+            unit.render,
+        )
+    ]
+
+
 def source_window_delivery(
     unit: "SourceStateTablePlan | SourceJunctionTablePlan | SourceEventLogPlan",
 ) -> WindowDelivery:
@@ -398,7 +435,10 @@ def build_source_horizon_specs(
     tape's end, counts the selected state tables' typed tracked columns under
     the shadow too (`_source_uncastable_sites`) and delivers one
     `history-value-uncastable` notice per column rendering an unreadable
-    value (`report_uncastable_history_values`). Every returned spec carries
+    value (`report_uncastable_history_values`); then delivers one
+    `json-key-unseen` notice per selected table, column and key a `json_keys`
+    election names and no value of the whole emit has, whatever the position
+    (`emit_unseen_json_keys`). Every returned spec carries
     `write_mode='create'`; a caller that delivers windows sets its own write
     modes.
 
@@ -418,7 +458,8 @@ def build_source_horizon_specs(
             (the windowed compile).
         notice_sink: Receiver for the plan notices, then the elected-key
             notices, then the `reference-unrenderable` notices, then the
-            `history-value-uncastable` notices, each once.
+            `history-value-uncastable` notices, then the `json-key-unseen`
+            notices, each once.
         tables: The output table names to return (set semantics), or None
             for every unit. Each must be an output table of the plan (both
             callers validate first); an unknown name fails an `assert`.
@@ -492,6 +533,9 @@ def build_source_horizon_specs(
             ),
             notice_sink,
         )
+    emit_unseen_json_keys(
+        emit, _source_json_keys_reads(emit.sidecar, plan, tables), notice_sink
+    )
     return specs
 
 
@@ -521,7 +565,8 @@ def build_windowed_source_query_specs(
         window: The half-open window to compile.
         notice_sink: Receiver for the plan notices, then the elected-key
             notices, then the `reference-unrenderable` notices, then the
-            `history-value-uncastable` notices, each once.
+            `history-value-uncastable` notices, then the `json-key-unseen`
+            notices, each once.
         tables: The output table names to return, set semantics, or None
             for every unit. Every name must be an output table of the
             plan — the seam validates this before calling; an unknown name
@@ -570,7 +615,9 @@ def export_source(
     notices precede any data, then counts every typed reference column
     rendering NULL (`_source_unrenderable_sites`) and delivers one
     `reference-unrenderable` notice per such column
-    (`report_unrenderable_references`). Dispatches to the writer selected by fmt
+    (`report_unrenderable_references`), then one `json-key-unseen` notice per
+    table, column and key a `json_keys` election names and no value has
+    (`emit_unseen_json_keys`). Dispatches to the writer selected by fmt
     (mirroring export_dimensional's full-export path). When `config.source.declare_keys`
     is true and `fmt == 'csv'`, emits `keys_not_declarable_csv_notice()` to notice_sink
     once, before any data is written — CSV carries no constraint surface, so the
@@ -591,7 +638,7 @@ def export_source(
         anchor: The resolved effective anchor. Source requires one; None
             raises.
         notice_sink: Receiver for plan notices (slice-only-column-omitted,
-            elected-key-duplicate, reference-unrenderable,
+            elected-key-duplicate, reference-unrenderable, json-key-unseen,
             keys-not-declarable-csv).
         overlay: The parsed README overlay, or None.
 
@@ -629,6 +676,9 @@ def export_source(
     check_source_elected_keys(emit, plan, None, None, notice_sink)
     report_unrenderable_references(
         emit, _source_unrenderable_sites(plan, None, 0, cell_sites=True), notice_sink
+    )
+    emit_unseen_json_keys(
+        emit, _source_json_keys_reads(sidecar, plan, None), notice_sink
     )
     if declare_keys_active(config) and fmt == "csv":
         notice_sink(keys_not_declarable_csv_notice())

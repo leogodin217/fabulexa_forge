@@ -34,7 +34,7 @@ from fabulexa_forge.config.models import (
     DimensionalConfig,
     ElapsedSpec,
     FkClause,
-    JsonPrecisionSpec,
+    JsonKeysSpec,
     OrdinalSpec,
     ScdWindowSpec,
     SourceDecl,
@@ -45,7 +45,7 @@ from fabulexa_forge.errors import (
     DateParseSourceColumn,
     DecimalSourceIsDouble,
     ExportError,
-    JsonPrecisionSourceIsVarchar,
+    JsonKeysSourceIsVarchar,
     PredicateValueOutsideDomain,
     StateColumnAsWhereKey,
     TemporalRenderRequiresAnchor,
@@ -58,7 +58,7 @@ from fabulexa_forge.exporters.dimensional.validation import (
     check_decimal_source_column,
     check_excluded_kind_not_sourced,
     check_excluded_table_not_sourced,
-    check_json_precision_source_column,
+    check_json_keys_source_column,
     check_key_columns_declared,
     check_ordinal_refs_siblings,
     check_projection_column_exists,
@@ -216,14 +216,14 @@ def test_decimal_from_missing_raises(spanning_dir: Path) -> None:
             check_projection_column_exists(col, tbl, surface)
 
 
-def test_json_precision_from_missing_raises(spanning_dir: Path) -> None:
-    """derived.json_precision.from naming absent column raises ExportError."""
+def test_json_keys_from_missing_raises(spanning_dir: Path) -> None:
+    """derived.json_keys.from naming absent column raises ExportError."""
     with open_emit(spanning_dir) as emit:
         col = ColumnDecl(
             name="x",
             derived=DerivedSpec(
-                json_precision=JsonPrecisionSpec(
-                    **{"from": "ghost_col", "leaves": {"discount": 2}}
+                json_keys=JsonKeysSpec(
+                    **{"from": "ghost_col", "round": {"discount": 2}}
                 )
             ),
         )
@@ -750,7 +750,7 @@ def test_date_parse_source_column_structural_source_raises() -> None:
 
 
 # ---------------------------------------------------------------------------
-# DecimalSourceIsDouble / JsonPrecisionSourceIsVarchar
+# DecimalSourceIsDouble / JsonKeysSourceIsVarchar
 # (value-rendering-elections Phase 5 — the dimensional derived spellings'
 # source-type gates, mirroring DateParseSourceColumn's shape.)
 # ---------------------------------------------------------------------------
@@ -810,8 +810,8 @@ def test_decimal_source_column_structural_source_raises() -> None:
         check_decimal_source_column(col, tbl, "records__actor", sidecar)
 
 
-def test_json_precision_source_column_declared_varchar_passes() -> None:
-    """A declared VARCHAR json_precision source passes."""
+def test_json_keys_source_column_declared_varchar_passes() -> None:
+    """A declared VARCHAR json_keys source passes."""
     sidecar = _date_parse_sidecar(
         [
             identity_column("record_id", "VARCHAR"),
@@ -821,20 +821,18 @@ def test_json_precision_source_column_declared_varchar_passes() -> None:
     col = ColumnDecl(
         name="payload",
         derived=DerivedSpec(
-            json_precision=JsonPrecisionSpec(
-                **{"from": "prop__payload", "leaves": {"discount": 2}}
+            json_keys=JsonKeysSpec(
+                **{"from": "prop__payload", "round": {"discount": 2}}
             )
         ),
     )
     tbl = _make_table_decl(kind="actor", columns=[col], key=["payload"])
-    check_json_precision_source_column(
-        col, tbl, "records__actor", sidecar
-    )  # must not raise
+    check_json_keys_source_column(col, tbl, "records__actor", sidecar)  # must not raise
 
 
-def test_json_precision_source_column_non_varchar_raises() -> None:
-    """A declared non-VARCHAR json_precision source raises
-    JsonPrecisionSourceIsVarchar, naming the column and the actual type."""
+def test_json_keys_source_column_non_varchar_raises() -> None:
+    """A declared non-VARCHAR json_keys source raises
+    JsonKeysSourceIsVarchar, naming the column and the actual type."""
     sidecar = _date_parse_sidecar(
         [
             identity_column("record_id", "VARCHAR"),
@@ -844,14 +842,14 @@ def test_json_precision_source_column_non_varchar_raises() -> None:
     col = ColumnDecl(
         name="payload",
         derived=DerivedSpec(
-            json_precision=JsonPrecisionSpec(
-                **{"from": "prop__payload", "leaves": {"discount": 2}}
+            json_keys=JsonKeysSpec(
+                **{"from": "prop__payload", "round": {"discount": 2}}
             )
         ),
     )
     tbl = _make_table_decl(kind="actor", columns=[col], key=["payload"])
-    with pytest.raises(JsonPrecisionSourceIsVarchar, match="payload") as exc_info:
-        check_json_precision_source_column(col, tbl, "records__actor", sidecar)
+    with pytest.raises(JsonKeysSourceIsVarchar, match="payload") as exc_info:
+        check_json_keys_source_column(col, tbl, "records__actor", sidecar)
     assert "DOUBLE" in str(exc_info.value)
 
 
@@ -1463,22 +1461,20 @@ def test_resolve_table_type2_derived_decimal_non_double_tracked_source_raises() 
         )
 
 
-def test_resolve_table_type2_derived_json_precision_non_varchar_raises() -> None:
-    """JsonPrecisionSourceIsVarchar fires on a type2 derived: json_precision
+def test_resolve_table_type2_derived_json_keys_non_varchar_raises() -> None:
+    """JsonKeysSourceIsVarchar fires on a type2 derived: json_keys
     column reading a non-VARCHAR tracked source, exactly as on the records
     grain."""
     sidecar = _scd2_derived_source_sidecar()
     col = ColumnDecl(
         name="score_precision",
         derived=DerivedSpec(
-            json_precision=JsonPrecisionSpec(
-                **{"from": "prop__score"}, leaves={"amount": 2}
-            )
+            json_keys=JsonKeysSpec(**{"from": "prop__score"}, round={"amount": 2})
         ),
     )
     tbl = _scd2_derived_resolve_table_decl(col)
     config = DimensionalConfig(tables=[tbl])
-    with pytest.raises(JsonPrecisionSourceIsVarchar, match="got BIGINT"):
+    with pytest.raises(JsonKeysSourceIsVarchar, match="got BIGINT"):
         resolve_table(
             tbl, config, sidecar, discard_notice_sink, anchor=None, election=None
         )
@@ -1910,7 +1906,7 @@ def test_slice_only_column_reads_passes_for_bound_shape_on_all_slice_only_kind()
 
 
 # ---------------------------------------------------------------------------
-# SliceOnlyColumnRefused — derived: decimal / derived: json_precision
+# SliceOnlyColumnRefused — derived: decimal / derived: json_keys
 # (value-rendering-elections Phase 5)
 # ---------------------------------------------------------------------------
 
@@ -1932,16 +1928,14 @@ def test_derived_decimal_from_refuses_slice_only() -> None:
     _assert_slice_only_message(str(exc_info.value))
 
 
-def test_derived_json_precision_from_refuses_slice_only() -> None:
-    """derived.json_precision.from: reading a slice_only column
+def test_derived_json_keys_from_refuses_slice_only() -> None:
+    """derived.json_keys.from: reading a slice_only column
     raises."""
     sidecar = _slice_only_actor_sidecar()
     col = ColumnDecl(
         name="tier_payload",
         derived=DerivedSpec(
-            json_precision=JsonPrecisionSpec(
-                **{"from": "prop__tier", "leaves": {"discount": 2}}
-            )
+            json_keys=JsonKeysSpec(**{"from": "prop__tier", "round": {"discount": 2}})
         ),
     )
     tbl = _make_table_decl(kind="actor", columns=[col], key=["tier_payload"])

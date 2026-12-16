@@ -1,5 +1,5 @@
 """Plan-time tests for the three new value-rendering elections (`decimal`,
-`instant`, `json_precision`) on base-mode `render` declarations
+`instant`, `json_keys`) on base-mode `render` declarations
 (`docs/architecture/value-rendering-elections.md` § Validation
 Rules).
 
@@ -8,7 +8,7 @@ covered by `test_plan.py`'s migrated `render` suite — this module tests only
 what the unified map's three new typed forms add: the `RenderKeyResolves`
 form-domain gate over a typed election, each election's own source-type gate
 (`DecimalSourceIsDouble` / `InstantSourceIsBigint` /
-`JsonPrecisionSourceIsVarchar`), `instant`'s anchor-required gate under the
+`JsonKeysSourceIsVarchar`), `instant`'s anchor-required gate under the
 typed form (base's optional anchor), and an elected source joining the
 `slice_only` refusal surface. Sidecars are built in-memory via
 `Sidecar.from_raw` (plan building reads only the sidecar), matching
@@ -30,14 +30,15 @@ from fabulexa_forge.config.models import (
     BaseRenderDecl,
     DecimalElection,
     InstantElection,
-    JsonPrecisionElection,
+    JsonKeys,
+    JsonKeysElection,
 )
 from fabulexa_forge.errors import (
     BaseRenameSliceOnly,
     BaseRenameUnresolved,
     DecimalSourceIsDouble,
     InstantSourceIsBigint,
-    JsonPrecisionSourceIsVarchar,
+    JsonKeysSourceIsVarchar,
     RenderKeyResolves,
     TemporalRenderRequiresAnchor,
 )
@@ -88,7 +89,7 @@ def _sidecar(tables: list[dict[str, object]]) -> Sidecar:
 def _value_election_sidecar() -> Sidecar:
     """A `widget` kind carrying one payload column per new election's
     required declared source type (DOUBLE for `decimal`, BIGINT for
-    `instant`, VARCHAR for `json_precision`), plus a non-exempt slice_only
+    `instant`, VARCHAR for `json_keys`), plus a non-exempt slice_only
     VARCHAR payload for the elected-source/slice_only composition test."""
     widget_table: dict[str, object] = {
         "name": "records__widget",
@@ -155,7 +156,7 @@ def test_typed_election_on_structural_column_refused() -> None:
 
 
 # ---------------------------------------------------------------------------
-# Source-type gates: `decimal` / `instant` / `json_precision`
+# Source-type gates: `decimal` / `instant` / `json_keys`
 # ---------------------------------------------------------------------------
 
 
@@ -233,15 +234,17 @@ def test_instant_on_non_bigint_source_refused() -> None:
         )
 
 
-def test_json_precision_on_varchar_source_resolves() -> None:
-    """`json_precision` on a declared VARCHAR payload column resolves onto
+def test_json_keys_on_varchar_source_resolves() -> None:
+    """`json_keys` on a declared VARCHAR payload column resolves onto
     `spec.render`."""
     config = BaseConfig(
         render=[
             BaseRenderDecl(
                 table="records__widget",
                 render={
-                    "prop__context": JsonPrecisionElection(json_precision={"x": 2})
+                    "prop__context": JsonKeysElection(
+                        json_keys=JsonKeys(round={"x": 2})
+                    )
                 },
             )
         ]
@@ -251,26 +254,26 @@ def test_json_precision_on_varchar_source_resolves() -> None:
     )
     spec = next(t for t in plan.tables if t.kind == "widget")
     assert spec.render == (
-        ("prop__context", JsonPrecisionElection(json_precision={"x": 2})),
+        ("prop__context", JsonKeysElection(json_keys=JsonKeys(round={"x": 2}))),
     )
 
 
-def test_json_precision_on_non_varchar_source_refused() -> None:
-    """`json_precision` on a declared BIGINT payload column raises
-    JsonPrecisionSourceIsVarchar."""
+def test_json_keys_on_non_varchar_source_refused() -> None:
+    """`json_keys` on a declared BIGINT payload column raises
+    JsonKeysSourceIsVarchar."""
     config = BaseConfig(
         render=[
             BaseRenderDecl(
                 table="records__widget",
                 render={
-                    "prop__requested_offset_ns": JsonPrecisionElection(
-                        json_precision={"x": 2}
+                    "prop__requested_offset_ns": JsonKeysElection(
+                        json_keys=JsonKeys(round={"x": 2})
                     )
                 },
             )
         ]
     )
-    with pytest.raises(JsonPrecisionSourceIsVarchar):
+    with pytest.raises(JsonKeysSourceIsVarchar):
         build_base_plan(
             _value_election_sidecar(), config, discard_notice_sink, anchor=_ANCHOR
         )
@@ -328,15 +331,17 @@ def test_instant_with_no_anchor_refused() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_json_precision_on_slice_only_source_refused() -> None:
-    """A `json_precision` election naming a non-exempt slice_only column
+def test_json_keys_on_slice_only_source_refused() -> None:
+    """A `json_keys` election naming a non-exempt slice_only column
     raises BaseRenameSliceOnly — the mode's omission posture composing with
     the new election's own refusal, exactly as `date_parse` already does."""
     config = BaseConfig(
         render=[
             BaseRenderDecl(
                 table="records__widget",
-                render={"prop__notes": JsonPrecisionElection(json_precision={"x": 2})},
+                render={
+                    "prop__notes": JsonKeysElection(json_keys=JsonKeys(round={"x": 2}))
+                },
             )
         ]
     )

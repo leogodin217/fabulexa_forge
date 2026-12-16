@@ -58,8 +58,8 @@ for unsupervised hunting.
 
 | Config | Tier | Shape |
 |---|---|---|
-| `source.yaml` | unlabeled | The SIEM's backing store: `managed_hosts` / `fleet_hosts` (hosts split by origin), `accounts`, `servers`, `firewall_rules`, `security_events` (438,499 immutable rows: when, which host, which event type), `event_entities` (which server, account or rule each event involved) and `versions` (the inventory's change audit: one create per host and server, the mail tier's port moves and the metrics decommissioning) |
-| `stream.yaml` | unlabeled | The live feed: `security_events` (one create per event: event id, source host, event type) and `server_inventory` (51 CDC events: seed, two port moves of the mail tier, three decommissioned metrics servers) |
+| `source.yaml` | unlabeled | The SIEM's backing store: `managed_hosts` / `fleet_hosts` (hosts split by origin), `accounts`, `servers`, `firewall_rules`, `security_events` (438,499 immutable rows: when, which host, which event type, and `details`, the JSON context published by its `bytes_transferred` key alone), `event_entities` (which server, account or rule each event involved) and `versions` (the inventory's change audit: one create per host and server, the mail tier's port moves and the metrics decommissioning) |
+| `stream.yaml` | unlabeled | The live feed: `security_events` (one create per event: event id, source host, event type, and the same `details`) and `server_inventory` (51 CDC events: seed, two port moves of the mail tier, three decommissioned metrics servers) |
 | `dimensional.yaml` | labeled | Star schema: `fact_security_event` over `dim_host` / `dim_fleet_host` / `dim_account` / `dim_server` (SCD-2) / `dim_firewall_rule` / `dim_date`, plus one journey fact per lifecycle (`fact_host_<lifecycle>`) |
 | `base.yaml` | labeled | The answer key: one flat table per kind, every tracked property at its latest value, under the source database's words: `hosts` (one table, `origin` a column), `accounts`, `servers`, `firewall_rules`, `security_events`, and `engine__pairing` (empty, under its contract name: the world declares no match) |
 | `corrupt.yaml` | (either) | A corrupted copy of the emit for a data-quality hunt; its `defects.json` is that hunt's answer key |
@@ -123,6 +123,10 @@ In the source database, joining `security_events` to `event_entities` on
 - **Failed authentication.** `auth_rejected` events link to nothing; find the
   `account_presented` event just before them on the same host. Which hosts
   present several accounts?
+- **Volume.** `security_events.details` is JSON text. On a `session_opened`
+  event its `bytes_transferred` key holds the bytes that session transferred
+  (`details ->> 'bytes_transferred'`). How much does each host usually
+  transfer in a session, and which sessions break that habit?
 - **Inventory drift.** The three mail servers move to port 9999 for the
   mail_maintenance window (2026-03-06 to 03-07), and the metrics tier is
   decommissioned on 2026-02-14 (see `servers.deactivated_at`, and

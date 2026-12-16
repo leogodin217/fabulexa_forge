@@ -80,7 +80,7 @@ def column_values_or_text(column: pa.ChunkedArray) -> list[object]:
         return values
     values = [cell_value(cell) for cell in column]
     kept = [row for row, value in enumerate(values) if isinstance(value, pa.Scalar)]
-    for row, text in zip(kept, _duckdb_texts(column.take(pa.array(kept))), strict=True):
+    for row, text in zip(kept, duckdb_texts(column.take(pa.array(kept))), strict=True):
         values[row] = text
     return values
 
@@ -99,9 +99,16 @@ def _converted_at_once(column: pa.ChunkedArray) -> list[object] | None:
     return values
 
 
-def _duckdb_texts(column: pa.ChunkedArray) -> list[str]:
-    """DuckDB's text of each cell; an instant's, nested or not, in the column's own
-    zone, the one zone of the session it was read in."""
+def duckdb_texts(column: pa.ChunkedArray) -> list[str | None]:
+    """DuckDB's text of each cell, in row order; an instant's, nested or not, in the
+    column's own zone, the one zone of the session it was read in.
+
+    Args:
+        column: The column.
+
+    Returns:
+        The texts; None for NULL.
+    """
     import duckdb
 
     zones = [
@@ -114,4 +121,4 @@ def _duckdb_texts(column: pa.ChunkedArray) -> list[str]:
             conn.execute(f"SET TimeZone = {sql_literal(zones[0])}")
         conn.register("cells", pa.table({"cell": column}))
         rows = conn.execute("SELECT CAST(cell AS VARCHAR) FROM cells").fetchall()
-    return [cast(str, text) for (text,) in rows]
+    return [cast("str | None", text) for (text,) in rows]

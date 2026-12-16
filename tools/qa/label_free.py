@@ -36,7 +36,9 @@ ignored.
 Matching is exact or JSON-quoted, never a bare substring, so a token inside a
 longer name (`state__session_developer`, a hostname) is not a hit. One rule
 covers both targets: a string hits a token when it equals the token or contains
-it as a JSON string (`"<token>"`, a key or a value of JSON text it carries).
+it as a JSON string (`"<token>"`, a key or a value of JSON text it carries), at
+any quoting depth: JSON text that is itself a string of JSON text carries the
+token as `\\"<token>\\"`, and so on inward.
 
 - dataset: the strings are the VARCHAR and JSON cells;
 - stream: the strings are each JSONL event's string leaves; an object key of
@@ -64,6 +66,8 @@ Exit codes:
 from __future__ import annotations
 
 import argparse
+import functools
+import itertools
 import json
 import sys
 from collections import Counter
@@ -85,17 +89,33 @@ UNGATED_EXIT = 3
 _TEXT_TYPES = ("VARCHAR", "JSON")
 
 
-def json_quoted(token: str) -> str:
-    """`token` as a JSON string, `"<token>"` — the form a string containing
-    JSON text carries it in. The one spelling of the quoted half of the
-    match rule, shared by the dataset scan's SQL and `string_hits`."""
-    return json.dumps(token)
+@functools.cache
+def json_quoted(token: str, depth: int) -> str:
+    """`token` as a JSON string inside `depth` levels of JSON text: `"<token>"`
+    at 1, `\\"<token>\\"` at 2, where that text is itself a JSON string."""
+    if depth == 1:
+        return json.dumps(token)
+    return json.dumps(json_quoted(token, depth - 1))[1:-1]
+
+
+def quoted_forms(token: str, longest: int) -> Iterator[str]:
+    """Every form of `json_quoted` that fits a text of `longest` characters,
+    by depth. The one spelling of the quoted half of the match rule, shared by
+    the dataset scan's SQL and `string_hits`. A form more than doubles its
+    backslashes per depth, so there are few."""
+    for depth in itertools.count(1):
+        form = json_quoted(token, depth)
+        if len(form) > longest:
+            return
+        yield form
 
 
 def string_hits(value: str, tokens: Mapping[str, str]) -> Iterator[str]:
-    """Every token `value` equals or contains JSON-quoted."""
+    """Every token `value` equals or contains JSON-quoted, at any depth."""
     for token in tokens:
-        if value == token or json_quoted(token) in value:
+        if value == token or any(
+            form in value for form in quoted_forms(token, len(value))
+        ):
             yield token
 
 
@@ -148,26 +168,37 @@ def column_hits(
     con: duckdb.DuckDBPyConnection, table: str, column: str, tokens: Mapping[str, str]
 ) -> dict[str, int]:
     """token -> the count of `table`.`column` cells equal to the token or
-    containing it JSON-quoted; only tokens with a nonzero count."""
-    names = sorted(tokens)
-    rows = con.execute(
-        "WITH vocab AS ("
-        " SELECT unnest(?::VARCHAR[]) AS token, unnest(?::VARCHAR[]) AS quoted),"
-        f" cells AS (SELECT CAST({quote_identifier(column)} AS VARCHAR) AS cell"
+    containing it JSON-quoted at any depth; only tokens with a nonzero count."""
+    cells = (
+        f"(SELECT CAST({quote_identifier(column)} AS VARCHAR) AS cell"
         f" FROM {quote_identifier(table)} WHERE {quote_identifier(column)} IS NOT NULL)"
-        " SELECT token, count(*) FROM cells, vocab"
-        " WHERE cell = token OR contains(cell, quoted)"
-        " GROUP BY token ORDER BY token",
-        [names, [json_quoted(name) for name in names]],
-    ).fetchall()
-    return {str(token): int(count) for token, count in rows}
+    )
+    [(longest,)] = con.execute(f"SELECT max(length(cell)) FROM {cells}").fetchall()
+    if longest is None:
+        return {}
+    names = sorted(tokens)
+    forms = [list(quoted_forms(name, longest)) for name in names]
+    counts = ", ".join(
+        "count(*) FILTER (WHERE cell = ?"
+        + " OR contains(cell, ?)" * len(token_forms)
+        + ")"
+        for token_forms in forms
+    )
+    parameters = [
+        text
+        for name, token_forms in zip(names, forms, strict=True)
+        for text in (name, *token_forms)
+    ]
+    [row] = con.execute(f"SELECT {counts} FROM {cells}", parameters).fetchall()
+    return {name: int(n) for name, n in zip(names, row, strict=True) if n}
 
 
 def scan_dataset(
     con: duckdb.DuckDBPyConnection, tokens: Mapping[str, str]
 ) -> list[dict[str, object]]:
     """Every (table, column, token, count) where a VARCHAR or JSON cell equals a
-    token, or contains it as a JSON string (`"<token>"`, a key or a value).
+    token, or contains it as a JSON string (`"<token>"`, a key or a value) at any
+    quoting depth.
 
     Exact and JSON-quoted matching only, never bare substrings, so a token inside a
     longer name (`state__session_developer`, a hostname) is not a hit.
@@ -199,7 +230,7 @@ def json_hits(value: object, tokens: Mapping[str, str]) -> Iterator[str]:
 
 def file_hits(path: Path, tokens: Mapping[str, str]) -> Counter[str]:
     """token -> how many object keys equal it plus how many string leaves equal
-    it or contain it JSON-quoted, across the JSONL file's events.
+    it or contain it JSON-quoted at any depth, across the JSONL file's events.
 
     Raises:
         ValueError: A non-blank line is not JSON.
@@ -215,8 +246,8 @@ def file_hits(path: Path, tokens: Mapping[str, str]) -> Counter[str]:
 def scan_stream(stream_dir: str, tokens: Mapping[str, str]) -> list[dict[str, object]]:
     """Every (file, token, count) where a JSONL event's object key equals a
     token, or its string leaf equals a token or contains it as a JSON string
-    (`"<token>"`, JSON text carried in a string property), over every `*.jsonl`
-    file under stream_dir.
+    (`"<token>"`, JSON text carried in a string property) at any quoting depth,
+    over every `*.jsonl` file under stream_dir.
 
     Exact and JSON-quoted matching only, never bare substrings, so a token inside a
     longer name (`state__session_developer`, a hostname) is not a hit.

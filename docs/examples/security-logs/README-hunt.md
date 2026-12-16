@@ -29,6 +29,10 @@ inventory table `entity_type` names:
 - **Failed authentication.** `auth_rejected` events link to nothing; find the
   `account_presented` event just before them on the same host. Which hosts
   present several accounts?
+- **Volume.** `security_events.details` is JSON text. On a `session_opened`
+  event its `bytes_transferred` key holds the bytes that session transferred
+  (`details ->> 'bytes_transferred'`). How much does each host usually
+  transfer in a session, and which sessions break that habit?
 - **Inventory drift.** The three mail servers move to port 9999 for a
   maintenance window (2026-03-06 to 03-07), and the metrics tier is
   decommissioned on 2026-02-14 (see `servers.deactivated_at`). Neither is the

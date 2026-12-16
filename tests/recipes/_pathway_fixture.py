@@ -6,21 +6,24 @@ fixed; no randomness, no clock calls. Every type is a listed-origin dimension:
 no unit capacity, no engine kind, no pins.
 
 The world is patients moving through an emergency department and onto wards,
-told by two lifecycles and a tracked reference: what the bed world, whose story
-is told by collections, does not carry.
+told by two lifecycles, a tracked reference and a tracked JSON property: what the
+bed world, whose story is told by collections, does not carry.
 
   - records__ward      : w001 "Cardiology", w002 "Surgery", both created at 0.
   - records__patient   : constant ``prop__name`` + ``prop__ward``, a tracked
                          reference to ward (NULL while on no ward) + the
                          lifecycles ``ed_visit`` and ``inpatient_stay``, in that
                          order. ``roles__bound`` and ``roles__output`` are empty.
+  - records__triage    : t001, the assessment of p001: constant ``prop__patient``, a
+                         reference to patient + a tracked ``prop__assessment``,
+                         JSON text with the keys acuity, temperature, staff_note
   - ed_visit           : waiting (initial), in_treatment, admitted (terminal),
                          sent_home (terminal)
   - inpatient_stay     : on_ward (initial), went_home (terminal)
                          No terminal state deactivates the record.
-  - history            : 32 rows, the series below. A lifecycle not yet started
-                         is state NULL, run 0; every series opens at the
-                         patient's creation.
+  - history            : 35 rows, the two series tables below. A lifecycle not
+                         yet started is state NULL, run 0; every series opens at
+                         its record's creation.
   - runtime            : timezone=UTC, start_datetime=2024-01-01T00:00:00+00:00
 
   instant       p001 Alice             p002 Bob           p003 Cara
@@ -34,6 +37,11 @@ is told by collections, does not carry.
   day 2, 12:00  ward w002
   day 2, 18:00                                            went_home, ward NULL
   day 3, 00:00                         waiting, run 2
+
+  instant       t001, the triage of p001
+  day 1, 00:00  acuity 3, temperature 38.2468, staff_note "anxious"
+  day 1, 02:00  staff_note "calmer", nothing else
+  day 1, 04:00  acuity 2, temperature 39.0512
 
 The calendar is the bed world's: day 1 is 2024-01-02 and the trunk is sliced at
 3*DAY, so the same day-windows cover both worlds.
@@ -102,6 +110,15 @@ _LIFECYCLES = (_ED_VISIT, _INPATIENT_STAY)
 
 _WARDS = {"w001": "Cardiology", "w002": "Surgery"}
 _WARD_INDEX = {ward_id: index for index, ward_id in enumerate(_WARDS)}
+
+_TRIAGE_ID = "t001"
+_TRIAGE_PATIENT = "p001"
+_ASSESSMENTS = (
+    (DAY, '{"acuity":3,"temperature":38.2468,"staff_note":"anxious"}'),
+    (DAY + 2 * HOUR, '{"acuity":3,"temperature":38.2468,"staff_note":"calmer"}'),
+    (DAY + 4 * HOUR, '{"acuity":2,"temperature":39.0512,"staff_note":"calmer"}'),
+)
+"""The triage's assessment series. The second write changes only `staff_note`."""
 
 
 class _Patient(NamedTuple):
@@ -182,7 +199,7 @@ _PATIENTS = {
 
 
 def _types() -> tuple[TypeDecl, ...]:
-    """The declared types: patient, ward."""
+    """The declared types: patient, triage, ward."""
     name = prop_column(
         "prop__name", "VARCHAR", history_tracked=False, temporal_class="constant"
     )
@@ -202,6 +219,26 @@ def _types() -> tuple[TypeDecl, ...]:
                 "roles__bound": role_elements(),
                 "roles__output": role_elements(),
             },
+        ),
+        TypeDecl(
+            name="triage",
+            role="dimension",
+            origins=(_LISTED,),
+            properties=(
+                *reference_columns(
+                    "patient",
+                    "patient",
+                    history_tracked=False,
+                    temporal_class="constant",
+                ),
+                prop_column(
+                    "prop__assessment",
+                    "VARCHAR",
+                    history_tracked=True,
+                    temporal_class="tracked",
+                    extra_data=True,
+                ),
+            ),
         ),
         TypeDecl(name="ward", role="dimension", origins=(_LISTED,), properties=(name,)),
     )
@@ -250,6 +287,18 @@ def _patient_record(
     return row
 
 
+def _triage_record() -> dict[str, object]:
+    """The one triage's records row: its assessment at the series' last value."""
+    created = _ASSESSMENTS[0][0]
+    last_mutation, assessment = _ASSESSMENTS[-1]
+    return {
+        **structural_row(_TRIAGE_ID, 0, created, last_mutation, "listed", None),
+        "prop__patient": _TRIAGE_PATIENT,
+        "ref_index__patient": list(_PATIENTS).index(_TRIAGE_PATIENT),
+        "prop__assessment": assessment,
+    }
+
+
 def build_pathway_emit(dest: Path) -> None:
     """Build the pathway world into dest: patients moving through an emergency
     department and onto wards.
@@ -270,6 +319,7 @@ def build_pathway_emit(dest: Path) -> None:
                 _patient_record(record_id, index, patient)
                 for index, (record_id, patient) in enumerate(_PATIENTS.items())
             ],
+            "records__triage": [_triage_record()],
             "records__ward": [
                 {
                     **structural_row(ward_id, index, 0, 0, "listed", None),
@@ -278,9 +328,15 @@ def build_pathway_emit(dest: Path) -> None:
                 for ward_id, index in _WARD_INDEX.items()
             ],
             "history": [
-                row
-                for record_id, patient in _PATIENTS.items()
-                for row in _patient_history(record_id, patient)
+                *(
+                    row
+                    for record_id, patient in _PATIENTS.items()
+                    for row in _patient_history(record_id, patient)
+                ),
+                *(
+                    history_row("triage", _TRIAGE_ID, "assessment", instant, value)
+                    for instant, value in _ASSESSMENTS
+                ),
             ],
         },
         branches=[

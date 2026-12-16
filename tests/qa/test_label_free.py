@@ -10,18 +10,20 @@ lifecycle `approach_scan` (`probing` -> `inside`), whose hostname
 `probing-gw01` and audit-key value `state__approach_scan` hold tokens only
 inside longer names, and an `engine__decision` row naming that host, carrying
 the lifecycle in `prop__lifecycle` and a lifecycle state in its JSON
-`prop__context`. Streams are JSONL files written by the test.
+`prop__context`. Streams are JSONL files written by the test, or the stream of
+that emit.
 """
 
 from __future__ import annotations
 
 import json
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 import duckdb
 import pytest
 import yaml
 from _support.emit_rows import history_row, role_elements, structural_row
+from _support.json_keys_twin import run_forge
 from _support.sidecar_builder import (
     EngineKindDecl,
     LifecycleDecl,
@@ -244,6 +246,72 @@ def test_json_context_state_is_a_hit(
     ]
 
 
+@pytest.mark.parametrize(
+    ("election", "expected"),
+    [({"keep": ["bytes"]}, 0), ({"round": {"bytes": 0}}, 1)],
+    ids=["keep", "without-keep"],
+)
+def test_context_passes_only_when_published_by_key(
+    bundle: Path,
+    labels: Path,
+    tmp_path: Path,
+    election: dict[str, object],
+    expected: int,
+) -> None:
+    """The decision's context published as `details`, in a source export and in
+    a stream: with its `bytes` key alone both exit 0; whole, both exit 1 on the
+    state its `stage` key holds."""
+    keys = {"json_keys": election}
+    source = {
+        "title": "Test export",
+        "mode": "source",
+        "source": {
+            "tables": [
+                {
+                    "name": "security_events",
+                    "kind": "engine__decision",
+                    "columns": ["created_sim_time", "prop__run", "prop__context"],
+                    "rename": {"prop__context": "details"},
+                    "render": {"prop__context": keys},
+                }
+            ]
+        },
+    }
+    stream = {
+        "content": "state-changes",
+        "streams": [
+            {
+                "name": "security_events",
+                "kind": "engine__decision",
+                "properties": ["run", "context"],
+                "rename": {"context": "details"},
+                "render": {"context": keys},
+            }
+        ],
+    }
+    dataset = export(bundle, yaml.safe_dump(source), tmp_path / "export")
+    streamed = run_forge(bundle, stream, tmp_path / "stream")
+    assert streamed.exit_code == 0, streamed.printed
+    with duckdb.connect(str(dataset), read_only=True) as con:
+        [(details,)] = con.execute("SELECT details FROM security_events").fetchall()
+    assert '"bytes"' in details
+    assert [image["details"] for image in streamed.images("security_events")] == [
+        details
+    ]
+
+    in_dataset = run_gate(_GATE, "--labels", labels, "--dataset", dataset)
+    in_stream = run_gate(_GATE, "--labels", labels, "--stream-dir", tmp_path / "stream")
+
+    assert (in_dataset[0], in_stream[0]) == (expected, expected)
+    hit = {"token": "probing", "count": 1}
+    assert in_dataset[1]["hits"] == (
+        [{"table": "security_events", "column": "details", **hit}] * expected
+    )
+    assert in_stream[1]["hits"] == (
+        [{"file": "security_events.jsonl", **hit}] * expected
+    )
+
+
 def test_token_inside_a_longer_name_is_not_a_hit(
     bundle: Path, labels: Path, tmp_path: Path
 ) -> None:
@@ -310,6 +378,72 @@ def test_stream_json_text_leaf_is_a_hit(labels: Path, tmp_path: Path) -> None:
     assert report["hits"] == [
         {"file": "security_events.jsonl", "token": "probing", "count": 1},
     ]
+
+
+def nested_json(text: str, depth: int) -> str:
+    """JSON text holding `text` as a string inside `depth` levels of JSON text."""
+    for _ in range(depth):
+        text = json.dumps({"context": text})
+    return text
+
+
+def write_cells(path: Path, *cells: str | None) -> Path:
+    """Write a one-column `versions.changes` dataset of `cells`; return its path."""
+    with duckdb.connect(str(path)) as con:
+        con.execute("CREATE TABLE versions (changes VARCHAR)")
+        con.executemany("INSERT INTO versions VALUES (?)", [[cell] for cell in cells])
+    return path
+
+
+@pytest.mark.parametrize("depth", [1, 2, 3, 4, 5])
+def test_token_is_a_hit_at_every_quoting_depth(
+    labels: Path, tmp_path: Path, depth: int
+) -> None:
+    """A token inside JSON text nested `depth` times is one hit in the dataset
+    and in the stream, also where the quoted token is the whole cell; a longer
+    name nested as deep is none."""
+    leaky, clean = (
+        nested_json(value, depth) for value in ("probing", "probing-gw01 probing")
+    )
+    quote = "\\" * (2 ** (depth - 1) - 1) + '"'
+    exact = f"{quote}probing{quote}"
+    assert exact in leaky
+    for name, cell, count in (
+        ("leaky", leaky, 1),
+        ("exact", exact, 1),
+        ("clean", clean, 0),
+    ):
+        dataset = write_cells(tmp_path / f"{name}.duckdb", cell, None)
+        stream = write_stream(tmp_path / name, {"after": {"changes": cell}})
+        in_dataset = run_gate(_GATE, "--labels", labels, "--dataset", dataset)
+        in_stream = run_gate(_GATE, "--labels", labels, "--stream-dir", stream)
+        hit = {"token": "probing", "count": 1}
+        assert in_dataset[0] == in_stream[0] == count, (in_dataset, in_stream)
+        assert in_dataset[1]["hits"] == (
+            [{"table": "versions", "column": "changes", **hit}] * count
+        )
+        assert (
+            in_stream[1]["hits"] == [{"file": "security_events.jsonl", **hit}] * count
+        )
+
+
+def test_cell_holding_a_token_at_two_depths_counts_once(
+    labels: Path, tmp_path: Path
+) -> None:
+    """The count is of cells: one holding the token at depths 1 and 2 is one,
+    in the dataset as in the stream, and a column of NULLs is clean."""
+    cell = json.dumps({"stage": "probing", "context": nested_json("probing", 1)})
+    dataset = write_cells(tmp_path / "x.duckdb", cell)
+    stream = write_stream(tmp_path / "stream", {"after": {"changes": cell}})
+    for target in (("--dataset", dataset), ("--stream-dir", stream)):
+        code, report = run_gate(_GATE, "--labels", labels, *target)
+        assert code == 1, report
+        [hit] = cast("list[dict[str, object]]", report["hits"])
+        assert (hit["token"], hit["count"]) == ("probing", 1)
+
+    empty = write_cells(tmp_path / "null.duckdb", None)
+    code, report = run_gate(_GATE, "--labels", labels, "--dataset", empty)
+    assert code == 0, report
 
 
 SECURITY_LOGS_LABELS = REPO_ROOT / "docs/examples/security-logs/labels.yaml"

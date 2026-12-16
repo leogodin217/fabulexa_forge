@@ -69,7 +69,10 @@ from fabulexa_forge.exporters.date_dimension import (
     check_date_refs_in_range,
     compile_date_dimension_spec,
 )
-from fabulexa_forge.exporters.dimensional.columns import resolve_carried_source_column
+from fabulexa_forge.exporters.dimensional.columns import (
+    json_keys_reads,
+    resolve_carried_source_column,
+)
 from fabulexa_forge.exporters.dimensional.fk import (
     build_fk_expr,
     check_fk_target_is_dim,
@@ -109,6 +112,7 @@ from fabulexa_forge.exporters.history_notice import (
     unreadable_at_condition,
 )
 from fabulexa_forge.exporters.horizon import compose_window_delta_sql
+from fabulexa_forge.exporters.json_keys import emit_unseen_json_keys
 from fabulexa_forge.exporters.output_target import (
     fresh_output_target,
     full_export_files,
@@ -607,7 +611,9 @@ def build_query_specs(
     over `_unrenderable_fk_sites`; sprint decision 16: each compile counts
     its own rows), then one `history-value-uncastable` notice per column
     rendering an unreadable `history` value NULL
-    (`report_uncastable_history_values` over `_uncastable_sites`).
+    (`report_uncastable_history_values` over `_uncastable_sites`), then one
+    `json-key-unseen` notice per table, column and key a `json_keys` column
+    names and no value of the whole emit has (`emit_unseen_json_keys`).
 
     Args:
         emit: The open emit (trunk-only; sole branch).
@@ -817,7 +823,8 @@ def _report_sites(
     notice_sink: "NoticeSink",
 ) -> None:
     """Report one compile's sites: every `reference-unrenderable` notice, then
-    every `history-value-uncastable` one, each in table then column order.
+    every `history-value-uncastable` one, then every `json-key-unseen` one,
+    each in table then column order.
 
     Args:
         emit: The open emit.
@@ -832,6 +839,19 @@ def _report_sites(
         emit,
         fork_path,
         [site for table in compiled for site in table.uncastable_sites],
+        notice_sink,
+    )
+    emit_unseen_json_keys(
+        emit,
+        [
+            read
+            for table in compiled
+            for read in json_keys_reads(
+                table.resolution.table_decl,
+                table.resolution.source_table_name,
+                emit.sidecar,
+            )
+        ],
         notice_sink,
     )
 

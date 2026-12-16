@@ -17,11 +17,11 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Mapping, Sequence
 
     from fabulexa_forge.reader.sidecar import ColumnSpec, Sidecar
 
-from fabulexa_forge._sql import sql_literal
+from fabulexa_forge._sql import kept_json_text_expr, sql_literal
 from fabulexa_forge.derivations.properties import (
     read_history_value,
     split_any_kind_history_value,
@@ -136,12 +136,35 @@ def _disagreement_predicate(col: "ColumnSpec", asof_expr: str) -> str:
     return f"({kind_clause}{value.expr} IS DISTINCT FROM {cell} OR {value.unreadable})"
 
 
+def _kept_disagreement_predicate(
+    col: "ColumnSpec", asof_expr: str, keep: Sequence[str]
+) -> str:
+    """The SQL condition true when one property's cell and its as-of differ in
+    kept text.
+
+    Args:
+        col: The tracked property's `prop__<p>` column spec (VARCHAR).
+        asof_expr: The as-of value (VARCHAR SQL expression).
+        keep: The keys the property's readers publish.
+
+    Returns:
+        A parenthesized boolean SQL condition over `"_rec"` and `asof_expr`.
+    """
+    cell = f'"_rec"."{col.name}"'
+    return (
+        f"({kept_json_text_expr(asof_expr, keep)}"
+        f" IS DISTINCT FROM {kept_json_text_expr(cell, keep)})"
+    )
+
+
 def build_tape_end_disagreement_sql(
     sidecar: "Sidecar",
     fork_path: str,
     kind: str,
     tracked_properties: Sequence[str],
     slice_at: int,
+    *,
+    kept_keys: "Mapping[str, tuple[str, ...]]",
 ) -> str:
     """The records rows of `kind` whose cells disagree with `history` at slice_at.
 
@@ -155,7 +178,8 @@ def build_tape_end_disagreement_sql(
     row there is NULL; NULL when the record has no row at or before
     `slice_at`): `asof` read as the declared type (`read_history_value`) `IS
     DISTINCT FROM cell`, or `asof` unreadable; an any-kind pair compares
-    `(ref_kind__<p>, prop__<p>)` with the split history value. `history` rows
+    `(ref_kind__<p>, prop__<p>)` with the split history value; a property in
+    `kept_keys` compares the kept text of both sides. `history` rows
     stamped after `slice_at` are not read. An empty `tracked_properties` yields
     no row. No ORDER BY.
 
@@ -177,6 +201,8 @@ def build_tape_end_disagreement_sql(
             versioned-intervals: the versioned ones).
         slice_at: The tape's end, passed by a caller holding the physical
             sidecar.
+        kept_keys: Bare property -> the keys its readers publish. An empty
+            mapping compares every property raw.
 
     Returns:
         A SELECT of `record_id`, `row_ordinal`.
@@ -194,8 +220,10 @@ def build_tape_end_disagreement_sql(
         return f'SELECT {projection} FROM ({rows_sql}) AS "_rec" WHERE FALSE'
     asof_sql = _asof_values_sql(fork_path, kind, tracked_properties, slice_at)
     disagrees = " OR ".join(
-        _disagreement_predicate(col, f'"_asof"."_v{index}"')
-        for index, col in enumerate(cols)
+        _kept_disagreement_predicate(col, f'"_asof"."_v{index}"', kept_keys[prop])
+        if prop in kept_keys
+        else _disagreement_predicate(col, f'"_asof"."_v{index}"')
+        for index, (prop, col) in enumerate(zip(tracked_properties, cols, strict=True))
     )
     return (
         f'SELECT {projection} FROM ({rows_sql}) AS "_rec"'

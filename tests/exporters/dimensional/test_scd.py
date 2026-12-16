@@ -2031,6 +2031,7 @@ def test_merge_composed_without_any_kind_reference(tmp_path: Path) -> None:
             tracked,
             emit.sidecar,
             _HOST_SOURCE_TABLE,
+            kept_keys={},
         )
     assert f'FROM ({merged}) AS "_versions"' in sql
 
@@ -2074,7 +2075,9 @@ def test_merge_drops_nothing_on_a_clean_emit(spanning_dir: Path) -> None:
             derivation = build_versioned_intervals_sql(
                 sidecar, "trunk", kind, tracked, {}, reconcile_at=slice_at
             )
-            merged = build_scd2_merge_sql(derivation, tracked, sidecar, table)
+            merged = build_scd2_merge_sql(
+                derivation, tracked, sidecar, table, kept_keys={}
+            )
             assert _sorted_rows(emit, merged) == _sorted_rows(emit, derivation), kind
             compared += 1
     assert compared > 1

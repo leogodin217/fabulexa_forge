@@ -68,6 +68,24 @@ def test_typed_export_equals_its_csv_export(tmp_path: Path) -> None:
     assert result.equal, result
 
 
+def test_blob_export_equals_its_csv_export(tmp_path: Path) -> None:
+    """A BLOB's CSV text is the hex `compare` reads; another byte is found."""
+    select = "SELECT * FROM (VALUES (0, '{}'::BLOB), (1, NULL)) AS t(k, v)"
+    same, changed = select.format("\\xAB\\x00z"), select.format("\\xAB\\x01z")
+    expected, csv_dir = tmp_path / "expected.duckdb", tmp_path / "csv"
+    csv_dir.mkdir()
+    with open_emit(build_test_emit(tmp_path)) as emit:
+        write_duckdb(emit, {"t": (same,)}, expected, {})
+        write_csv(emit, "t", (same,), csv_dir)
+        result = compare_datasets(expected, csv_dir)
+        assert result.equal, result
+        write_csv(emit, "t", (changed,), csv_dir)
+    (table,) = compare_datasets(expected, csv_dir).tables
+    assert table.rows is not None
+    assert table.rows.missing == (("0", "ab007a"),)
+    assert table.rows.extra == (("0", "ab017a"),)
+
+
 def test_typed_export_equals_a_text_copy(tmp_path: Path) -> None:
     """Either side may hold the text; an integer type stays an integer."""
     columns = [c for c in SCALAR_COLUMNS if not is_integer_type(c.sql_type)]

@@ -205,8 +205,8 @@ def _channel_variance(
             source = derived.decimal.from_
         elif derived.date_parse is not None:
             source = derived.date_parse.from_
-        elif derived.json_precision is not None:
-            source = derived.json_precision.from_
+        elif derived.json_keys is not None:
+            source = derived.json_keys.from_
         elif derived.timestamp is not None:
             source = derived.timestamp.source
         elif derived.scd_window is not None:

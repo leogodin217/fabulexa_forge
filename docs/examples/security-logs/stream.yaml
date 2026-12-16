@@ -24,10 +24,13 @@
 #                      value as the source database's security_events.id),
 #                      its source host (source_host, the host's id, and
 #                      source_host_kind, always 'host': the any-kind
-#                      `subject` reference) and event_type (destination_chosen
+#                      `subject` reference), event_type (destination_chosen
 #                      111,565, firewall_evaluated 111,565, account_presented
 #                      111,125, session_opened 98,290, auth_rejected 5,954;
-#                      the source database's raw vocabulary).
+#                      the source database's raw vocabulary) and details (the
+#                      decision's JSON context, published by key: `keep`
+#                      selects bytes_transferred, which every session_opened
+#                      event has; every other event reads `{}`).
 #   server_inventory — asset-inventory CDC over the 42 servers: 42 seed `c`
 #                      events, 6 `u` when mail01..03 move port 25 -> 9999
 #                      (2026-03-06 20:00 UTC) and back to 25 (2026-03-07 14:00,
@@ -36,13 +39,13 @@
 #                      events, the inventory drift a SIEM ingests live.
 #
 # Not streamed, and why (the init proposal streams six kinds):
-#   - the decision's lifecycle, run and context (`init` proposes all three).
-#     lifecycle names the session type (approach_* on the 2,687 intrusion
-#     events), run is that lifecycle's run count, and context's `stage` key is
-#     the recording state (attempt_rejected 448, staging 3, moving 3 occur
-#     only on the approach_* lifecycles). bytes_transferred leaves with
-#     context: no surface drops one JSON key. Sessions are found by time gaps
-#     per source host, as in the source database.
+#   - the decision's lifecycle and run, and the `stage` key of its context
+#     (`init` proposes all three columns, context whole). lifecycle names the
+#     session type (approach_* on the 2,687 intrusion events), run is that
+#     lifecycle's run count, and `stage` is the recording state
+#     (attempt_rejected 448, staging 3, moving 3 occur only on the approach_*
+#     lifecycles). Sessions are found by time gaps per source host, as in the
+#     source database.
 #   - host (756,968 events in the proposal): its tracked values are the
 #     lifecycle states and runs (the approach_* states name the intrusion
 #     walk) and generator internals (breadth, failed_attempts,
@@ -61,7 +64,8 @@
 #     victim_account are generator ground truth).
 #
 # NAMING: after-image keys are bare property names; per-stream `rename`
-# gives them the source database's vocabulary (decision_type -> event_type)
+# gives them the source database's vocabulary (decision_type -> event_type,
+# context -> details)
 # and the identity surface a domain name (record_index -> event_id /
 # server_id). `kind_label` sets each envelope's `kind` (security_event /
 # server) instead of the engine kind name.
@@ -94,11 +98,18 @@ debezium:
 streams:
   - name: security_events
     kind: engine__decision
-    properties: [subject, decision_type]
+    properties: [subject, decision_type, context]
     rename:
       record_index: event_id
       subject: source_host
       decision_type: event_type
+      context: details
+    # The source database's election: the feed and the table show one payload.
+    render:
+      context:
+        json_keys:
+          keep: [bytes_transferred]
+          round: {bytes_transferred: 0}
     kind_label: security_event
   - name: server_inventory
     kind: server

@@ -216,6 +216,7 @@ def read_all(emit_dir: Path) -> Readings:
             record_identity=(),
             reconcile=None,
             selection=None,
+            kept_keys={},
         )
         after_images = _ab_by_time(
             emit,

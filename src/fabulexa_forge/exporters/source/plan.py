@@ -34,7 +34,7 @@ checks) modules, the sibling
 `derivations.reference_resolution` (`column_target_kinds`, a referencing
 column's declared targets), config.models (the
 `RenderElection` typed-election classes — `DateParseElection` /
-`InstantElection` / `DecimalElection` / `JsonPrecisionElection` — imported at
+`InstantElection` / `DecimalElection` / `JsonKeysElection` — imported at
 runtime for the render-map form dispatch; TYPE_CHECKING only otherwise,
 except `KeySurface`), and stdlib. Never imports exporters.dimensional.* or
 exporters.streaming.*.
@@ -71,7 +71,7 @@ from fabulexa_forge.config.models import (
     DateParseElection,
     DecimalElection,
     InstantElection,
-    JsonPrecisionElection,
+    JsonKeysElection,
 )
 from fabulexa_forge.derivations.guard import require_single_branch
 from fabulexa_forge.derivations.reference_resolution import column_target_kinds
@@ -81,7 +81,7 @@ from fabulexa_forge.errors import (
     ElectionKindConflict,
     ExportError,
     InstantSourceIsBigint,
-    JsonPrecisionSourceIsVarchar,
+    JsonKeysSourceIsVarchar,
     RenderKeyResolves,
     SourceColumnNotAddressable,
     SourceColumnUnresolved,
@@ -97,6 +97,7 @@ from fabulexa_forge.errors import (
     SourceWhereNotConstant,
 )
 from fabulexa_forge.exporters.election import rendered_reference_type
+from fabulexa_forge.exporters.json_keys import kept_keys_by_property
 from fabulexa_forge.exporters.populations import check_kind_declared
 from fabulexa_forge.exporters.query_spec import (
     KindValueEntry,
@@ -286,7 +287,7 @@ class SourceStateTablePlan:
     shorthand against the records category's instant-carrying structural
     columns, a typed election against `prop__<p>` payload columns — plus the
     election's own source-type gate (`DecimalSourceIsDouble` /
-    `InstantSourceIsBigint` / `JsonPrecisionSourceIsVarchar` /
+    `InstantSourceIsBigint` / `JsonKeysSourceIsVarchar` /
     `DateParseSourceColumn`), and against the table's final projected column
     sources (the windowed-omission / `columns`-selection posture `rename`
     already carries). Empty when `decl.render` is absent — every structural
@@ -1117,10 +1118,10 @@ _TYPED_ELECTION_SOURCE_GATES: dict[str, tuple[str, type[ExportError], str]] = {
         InstantSourceIsBigint,
         "instant rendering requires a BIGINT sim-time source",
     ),
-    "json_precision": (
+    "json_keys": (
         "VARCHAR",
-        JsonPrecisionSourceIsVarchar,
-        "json_precision requires a VARCHAR JSON payload source",
+        JsonKeysSourceIsVarchar,
+        "json_keys requires a VARCHAR JSON column",
     ),
 }
 
@@ -1129,21 +1130,21 @@ def _verify_typed_election_source_type(
     key: str, form: str, col_types: dict[str, str], table_name: str
 ) -> None:
     """Enforce one typed election's source-type gate (`DecimalSourceIsDouble`
-    / `InstantSourceIsBigint` / `JsonPrecisionSourceIsVarchar`) — the one
+    / `InstantSourceIsBigint` / `JsonKeysSourceIsVarchar`) — the one
     shape every non-`date_parse` typed election's gate shares, per
     `_TYPED_ELECTION_SOURCE_GATES`.
 
     Args:
         key: The `render` key, already confirmed a projected column source.
         form: The election's form name (`decimal` / `instant` /
-            `json_precision`), keying `_TYPED_ELECTION_SOURCE_GATES`.
+            `json_keys`), keying `_TYPED_ELECTION_SOURCE_GATES`.
         col_types: Every real column of the table's source, name -> declared
             DuckDB type.
         table_name: The table's output name, for the error.
 
     Raises:
         DecimalSourceIsDouble, InstantSourceIsBigint,
-            JsonPrecisionSourceIsVarchar: `key`'s declared type does not
+            JsonKeysSourceIsVarchar: `key`'s declared type does not
             match `form`'s required source type.
     """
     expected_type, error_cls, reason = _TYPED_ELECTION_SOURCE_GATES[form]
@@ -1174,7 +1175,7 @@ def _verify_render_election(
     Raises:
         RenderKeyResolves: `key` is outside `value`'s form domain.
         DecimalSourceIsDouble, InstantSourceIsBigint,
-            JsonPrecisionSourceIsVarchar, DateParseSourceColumn: `key`'s
+            JsonKeysSourceIsVarchar, DateParseSourceColumn: `key`'s
             declared type fails the election's source-type gate.
     """
     if isinstance(value, str):
@@ -1185,8 +1186,8 @@ def _verify_render_election(
         _verify_typed_election_source_type(key, "decimal", col_types, table_name)
     elif isinstance(value, InstantElection):
         _verify_typed_election_source_type(key, "instant", col_types, table_name)
-    elif isinstance(value, JsonPrecisionElection):
-        _verify_typed_election_source_type(key, "json_precision", col_types, table_name)
+    elif isinstance(value, JsonKeysElection):
+        _verify_typed_election_source_type(key, "json_keys", col_types, table_name)
     else:
         assert isinstance(value, DateParseElection), (
             f"unrecognized RenderElection form for key {key!r}: {value!r}"
@@ -1234,7 +1235,7 @@ def _resolve_temporal_key_map(
         SourceColumnUnresolved, SourceColumnNotAddressable, SourceSliceOnlyRead:
             Propagated from `check_name`.
         RenderKeyResolves, DecimalSourceIsDouble, InstantSourceIsBigint,
-            JsonPrecisionSourceIsVarchar, DateParseSourceColumn: Propagated
+            JsonKeysSourceIsVarchar, DateParseSourceColumn: Propagated
             from `verify`.
     """
     if entries is None:
@@ -1284,7 +1285,7 @@ def _resolve_state_table_render(
     Raises:
         SourceColumnUnresolved, SourceColumnNotAddressable, SourceSliceOnlyRead,
             RenderKeyResolves, DecimalSourceIsDouble, InstantSourceIsBigint,
-            JsonPrecisionSourceIsVarchar, DateParseSourceColumn: Propagated
+            JsonKeysSourceIsVarchar, DateParseSourceColumn: Propagated
             from `_resolve_temporal_key_map`.
     """
     sources = frozenset(src for src, _ in columns)
@@ -1575,7 +1576,7 @@ def _resolve_junction_table_render(
     Raises:
         SourceColumnUnresolved, SourceColumnNotAddressable,
             RenderKeyResolves, DecimalSourceIsDouble, InstantSourceIsBigint,
-            JsonPrecisionSourceIsVarchar, DateParseSourceColumn: Propagated
+            JsonKeysSourceIsVarchar, DateParseSourceColumn: Propagated
             from `_resolve_temporal_key_map`.
     """
     sources = frozenset(src for src, _ in columns)
@@ -1966,7 +1967,7 @@ def _build_state_table_plan(
             PredicateSelectsNothing, SourceWhereColumnUnresolved: `state`
             resolution fails (`_resolve_unit_state`).
         RenderKeyResolves, DecimalSourceIsDouble, InstantSourceIsBigint,
-            JsonPrecisionSourceIsVarchar, DateParseSourceColumn: `render`
+            JsonKeysSourceIsVarchar, DateParseSourceColumn: `render`
             resolution fails.
     """
     assert decl.kind is not None, "a records tables[] declaration carries kind"
@@ -2071,7 +2072,9 @@ def _build_state_table_plan(
         where_matches_no_row=where_matches_no_row or state_matches_no_row,
         state=state,
         render=render,
-        provenance=build_carried_provenance(source_table, columns),
+        provenance=build_carried_provenance(
+            source_table, columns, kept_keys_by_property(render)
+        ),
         author_descriptions=author_descriptions,
         description=decl.description,
         kind_labels=kind_labels,
@@ -2116,7 +2119,7 @@ def _build_junction_table_plan(
             resolution fails (the constant-column gate, applied to the owner
             kind).
         RenderKeyResolves, DecimalSourceIsDouble, InstantSourceIsBigint,
-            JsonPrecisionSourceIsVarchar, DateParseSourceColumn: `render`
+            JsonKeysSourceIsVarchar, DateParseSourceColumn: `render`
             resolution fails.
     """
     assert decl.membership is not None, "a membership tables[] declaration carries it"
@@ -2196,7 +2199,9 @@ def _build_junction_table_plan(
         where=where,
         where_matches_no_row=where_matches_no_row,
         render=render,
-        provenance=build_carried_provenance(source_table, columns),
+        provenance=build_carried_provenance(
+            source_table, columns, kept_keys_by_property(render)
+        ),
         author_descriptions=author_descriptions,
         description=decl.description,
     )
@@ -3118,6 +3123,24 @@ def _raise_election_kind_conflict(
     )
 
 
+def _agreement_form(election: "RenderElection | None") -> object:
+    """The form two tables' elections are compared in: equal forms agree.
+
+    Args:
+        election: One table's election, or None when it is silent.
+
+    Returns:
+        The election itself; for `json_keys` with `keep`, the same election
+        whatever order its keys are listed in, since a cell shows them in its
+        own order.
+    """
+    if isinstance(election, JsonKeysElection):
+        keys = election.json_keys
+        if keys.keep is not None:
+            return frozenset(keys.keep), keys.round
+    return election
+
+
 def _resolve_membership_property_election(
     entries: "list[tuple[str, RenderElection | None]]",
     bare: str,
@@ -3127,7 +3150,8 @@ def _resolve_membership_property_election(
     property across every declared table that emits it: unanimous election
     wins; uniform silence is legal (raw codec text); any disagreement —
     differing elections, or an electing table beside a silent one — raises
-    `ElectionKindConflict`.
+    `ElectionKindConflict`. Two `keep` lists with the same keys in another
+    order agree (`_agreement_form`).
 
     Args:
         entries: (table name, election or None) pairs, declaration order —
@@ -3143,7 +3167,7 @@ def _resolve_membership_property_election(
     """
     first = entries[0]
     for candidate in entries[1:]:
-        if candidate[1] != first[1]:
+        if _agreement_form(candidate[1]) != _agreement_form(first[1]):
             _raise_election_kind_conflict(bare, kind_label, first, candidate)
     return first[1]
 

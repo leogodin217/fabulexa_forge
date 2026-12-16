@@ -160,30 +160,6 @@ def _check_decimal_bounds(precision: int, scale: int, field_name: str) -> None:
         )
 
 
-def _check_json_precision_shape(leaves: "Mapping[str, int]", field_name: str) -> None:
-    """Leaf map non-empty; keys non-empty; 0 <= digits <= 12 — shared by both
-    json_precision spellings (the `render` map's `JsonPrecisionElection` and
-    dimensional's `derived: json_precision` `JsonPrecisionSpec`).
-
-    Args:
-        leaves: The declared top-level key -> fraction-digits map.
-        field_name: The field's dotted name, for the error message.
-
-    Raises:
-        ValueError: `leaves` is empty, has an empty key, or a digits value
-            outside 0..12.
-    """
-    if not leaves:
-        raise ValueError(f"{field_name}: leaf map must not be empty")
-    for key, digits in leaves.items():
-        if not key:
-            raise ValueError(f"{field_name}: keys must be non-empty")
-        if not (0 <= digits <= 12):
-            raise ValueError(
-                f"{field_name}: digits for key {key!r} must be 0..12 (got {digits})"
-            )
-
-
 class DecimalElection(StrictBaseModel):
     """Numeric precision rendering: DOUBLE source -> DECIMAL(p, s)."""
 
@@ -210,22 +186,111 @@ class InstantElection(StrictBaseModel):
     """Which instant rendering the declared ns offset receives."""
 
 
-class JsonPrecisionElection(StrictBaseModel):
-    """In-place rounding of named top-level numeric leaves of a JSON payload."""
+class JsonKeys(StrictBaseModel):
+    """Which top-level keys of a JSON column are published, and how numbers show."""
 
-    json_precision: dict[str, int]
-    """Top-level key -> fraction digits (0..12); non-empty."""
+    keep: list[str] | None = None
+    """Keys to publish; absent publishes every key."""
+    round: dict[str, int] | None = None
+    """Key -> fraction digits (0..12)."""
 
-    @model_validator(mode="after")
-    def json_precision_shape(self) -> Self:
-        """Leaf map non-empty; keys non-empty; 0 <= digits <= 12.
+    @field_validator("keep", "round", mode="before")
+    @classmethod
+    def refuse_null_field(cls, value: object, info: ValidationInfo) -> object:
+        """Refuse `keep:` or `round:` written with no value.
+
+        Read as absent, an emptied `keep` would publish every key.
+
+        Args:
+            value: The field's raw value.
+            info: The validation context, which names the field.
+
+        Returns:
+            The value unchanged.
 
         Raises:
-            ValueError: `json_precision` is empty, has an empty key, or a
-                digits value outside 0..12.
+            ValueError: The value is None.
         """
-        _check_json_precision_shape(self.json_precision, "json_precision")
+        if value is None:
+            raise ValueError(
+                f"json_keys.{info.field_name} has no value:"
+                " name its keys, or remove the field"
+            )
+        return value
+
+    @model_validator(mode="after")
+    def json_keys_shape(self) -> Self:
+        """`keep`, `round` or both; every key named once; digits 0..12.
+
+        Raises:
+            ValueError: Neither is set; `keep` or `round` is empty or has an
+                empty key; `keep` repeats a key; a digits value is outside
+                0..12; or `round` names a key `keep` leaves out.
+        """
+        if self.keep is None and self.round is None:
+            raise ValueError("json_keys must set 'keep', 'round' or both")
+        if self.keep is not None:
+            _check_json_keys_keep(self.keep)
+        if self.round is not None:
+            _check_json_keys_round(self.round)
+        if self.keep is not None and self.round is not None:
+            for key in self.round:
+                if key not in self.keep:
+                    raise ValueError(
+                        f"json_keys.round names {key!r}, which keep leaves out"
+                    )
         return self
+
+
+def _check_json_keys_keep(keep: "Sequence[str]") -> None:
+    """The `keep` list is non-empty, its keys non-empty and distinct.
+
+    Args:
+        keep: The declared keys.
+
+    Raises:
+        ValueError: `keep` is empty, or has an empty or a repeated key.
+    """
+    if not keep:
+        raise ValueError(
+            "json_keys.keep must name at least one key"
+            " (to publish none, leave the column out)"
+        )
+    seen: set[str] = set()
+    for key in keep:
+        if not key:
+            raise ValueError(f"json_keys.keep: key {key!r} must be non-empty")
+        if key in seen:
+            raise ValueError(f"json_keys.keep names {key!r} more than once")
+        seen.add(key)
+
+
+def _check_json_keys_round(digits: "Mapping[str, int]") -> None:
+    """The `round` map is non-empty, its keys non-empty, its digits 0..12.
+
+    Args:
+        digits: The declared key -> fraction digits map.
+
+    Raises:
+        ValueError: `digits` is empty, has an empty key, or a value outside
+            0..12.
+    """
+    if not digits:
+        raise ValueError("json_keys.round names no key")
+    for key, count in digits.items():
+        if not key:
+            raise ValueError("json_keys.round: keys must be non-empty")
+        if not (0 <= count <= 12):
+            raise ValueError(
+                f"json_keys.round: digits for key {key!r} must be 0..12 (got {count})"
+            )
+
+
+class JsonKeysElection(StrictBaseModel):
+    """The `render`-map form (source, base, streaming)."""
+
+    json_keys: JsonKeys
+    """The keys published and the numbers rounded."""
 
 
 class DateParseElection(StrictBaseModel):
@@ -253,14 +318,14 @@ RenderElection = (
     | DateParseElection
     | InstantElection
     | DecimalElection
-    | JsonPrecisionElection
+    | JsonKeysElection
 )
 """A render-map value: a bare temporal-election literal (structural instant
 shorthand) or one typed election object. Source identity -> RenderElection."""
 
-StreamRenderElection = DecimalElection | JsonPrecisionElection | InstantElection
+StreamRenderElection = DecimalElection | JsonKeysElection | InstantElection
 """A stream `render`-map value: the typed elections that change value *text*
-only — `decimal`, `json_precision`, and the payload `instant` declaration
+only — `decimal`, `json_keys`, and the payload `instant` declaration
 (rendered to the pinned temporal text form at the codec seam). Streaming's
 temporal exclusion still admits no bare structural shorthand (structural
 instants are `ts`'s separate contract) and no `date_parse` (design doc
@@ -692,24 +757,11 @@ class DecimalSpec(StrictBaseModel):
         return self
 
 
-class JsonPrecisionSpec(StrictBaseModel):
-    """Dimensional derived spelling of the json_precision election."""
+class JsonKeysSpec(JsonKeys):
+    """The dimensional `derived` form."""
 
     from_: str = Field(alias="from")
-    """The grain-surface source column (VARCHAR JSON payload)."""
-    leaves: dict[str, int]
-    """Top-level key -> fraction digits (0..12); non-empty."""
-
-    @model_validator(mode="after")
-    def json_precision_shape(self) -> Self:
-        """Leaf map non-empty; keys non-empty; 0 <= digits <= 12.
-
-        Raises:
-            ValueError: `leaves` is empty, has an empty key, or a digits
-                value outside 0..12.
-        """
-        _check_json_precision_shape(self.leaves, "derived.json_precision")
-        return self
+    """The grain-surface source column (a VARCHAR column of JSON objects)."""
 
 
 class ElapsedSpec(StrictBaseModel):
@@ -788,15 +840,15 @@ class DerivedSpec(StrictBaseModel):
     """Declared VARCHAR->DATE reinterpretation of a source column."""
     decimal: DecimalSpec | None = None
     """Numeric precision rendering of a DOUBLE grain-surface column."""
-    json_precision: JsonPrecisionSpec | None = None
-    """In-place leaf rounding of a VARCHAR JSON grain-surface column."""
+    json_keys: JsonKeysSpec | None = None
+    """Key selection and rounding of a VARCHAR JSON grain-surface column."""
 
     @model_validator(mode="after")
     def exactly_one_derived(self) -> Self:
         """A DerivedSpec sets exactly one derived kind.
 
         Exactly one of ordinal/value_map/timestamp/scd_window/elapsed/
-        date_parse/decimal/json_precision must be set.
+        date_parse/decimal/json_keys must be set.
         """
         set_fields = [
             f
@@ -808,7 +860,7 @@ class DerivedSpec(StrictBaseModel):
                 ("elapsed", self.elapsed),
                 ("date_parse", self.date_parse),
                 ("decimal", self.decimal),
-                ("json_precision", self.json_precision),
+                ("json_keys", self.json_keys),
             ]
             if v is not None
         ]
@@ -816,7 +868,7 @@ class DerivedSpec(StrictBaseModel):
             raise ValueError(
                 "DerivedSpec must set exactly one of"
                 " ordinal/value_map/timestamp/scd_window/elapsed/date_parse/"
-                "decimal/json_precision; "
+                "decimal/json_keys; "
                 f"got {len(set_fields)}: {set_fields}"
             )
         return self
@@ -2720,7 +2772,7 @@ class KindStream(StrictBaseModel):
     kind its row names, then that kind (through `kind_labels`)."""
     render: "dict[str, StreamRenderElection] | None" = None
     """Per-property value rendering election, keyed by bare property name
-    (a member of `properties`). `decimal` / `json_precision` / `instant` —
+    (a member of `properties`). `decimal` / `json_keys` / `instant` —
     the text-only typed elections; the bare structural shorthand and
     `date_parse` do not attach to streaming (design doc § Streaming attach).
     Absent = default rendering."""
@@ -2810,7 +2862,7 @@ class MembershipStream(StrictBaseModel):
     prefixed; duplicate-free."""
     render: "dict[str, StreamRenderElection] | None" = None
     """Per-field value rendering election, keyed by bare element-schema
-    field name (a member of `fields`). `decimal` / `json_precision` /
+    field name (a member of `fields`). `decimal` / `json_keys` /
     `instant` (the text-only typed elections); a reference field is outside
     the domain (reference identity is key election's surface). Absent =
     default rendering."""

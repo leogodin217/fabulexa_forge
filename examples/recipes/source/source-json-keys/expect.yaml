@@ -1,0 +1,29 @@
+world: pathway
+
+tables:
+  triage_assessments:
+    columns: [id, created_at, patient_id, assessment]
+    row_count: 1
+    contains_rows:
+      - id: t001
+        created_at: "2024-01-02 00:00:00"
+        patient_id: p001
+        assessment: '{"acuity":2,"temperature":39.1}'
+
+  versions:
+    columns: [id, item_type, item_id, event, occurred_at, changes]
+    row_count: 2
+    contains_rows:
+      - id: 1
+        item_type: triage_assessment
+        item_id: t001
+        event: create
+        occurred_at: "2024-01-02 00:00:00"
+        changes: '{"assessment":[null,"{\"acuity\":3,\"temperature\":38.2}"]}'
+      # The write at 02:00 changed only staff_note: no row, and no gap in id
+      - id: 2
+        item_type: triage_assessment
+        item_id: t001
+        event: update
+        occurred_at: "2024-01-02 04:00:00"
+        changes: '{"assessment":["{\"acuity\":3,\"temperature\":38.2}","{\"acuity\":2,\"temperature\":39.1}"]}'

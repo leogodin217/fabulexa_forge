@@ -81,12 +81,19 @@ class ColumnProvenance:
     `channel` is set only for a carry of a grain channel
     (`GrainChannelDoc`): the dictionary resolvers read its description and
     declared values in place of the source column's; None everywhere else.
+
+    `kept_keys` is set only for a JSON column published under
+    `json_keys.keep`: the published keys, in `keep` order. The dictionary
+    resolvers describe the column by them and give it neither the source
+    column's declared values nor its unit, since each speaks of the whole
+    payload and may name a key the export leaves out; None everywhere else.
     """
 
     source_table: str
     source_column: str
     value_map: tuple[tuple[str, str], ...] | None = None
     channel: GrainChannelDoc | None = None
+    kept_keys: tuple[str, ...] | None = None
 
 
 @dataclass(frozen=True)
@@ -168,6 +175,7 @@ class TableShape:
 def build_carried_provenance(
     source_table: str,
     columns: "Iterable[tuple[str, str]]",
+    kept_keys: "Mapping[str, tuple[str, ...]]",
 ) -> "dict[str, ColumnProvenance]":
     """Stamp provenance for a set of straight (source, output) column carries.
 
@@ -184,12 +192,19 @@ def build_carried_provenance(
             whose value is not a faithful single-source carry (e.g. a base
             table's re-derived `<kind>_key` / `<p>_key` edge keys) before
             calling this.
+        kept_keys: Source column -> the keys it is published by
+            (`json_keys.keep`), stamped on that column's entry; no entry for
+            a column published whole.
 
     Returns:
         Output column name -> ColumnProvenance, one entry per pair.
     """
     return {
-        out: ColumnProvenance(source_table=source_table, source_column=src)
+        out: ColumnProvenance(
+            source_table=source_table,
+            source_column=src,
+            kept_keys=kept_keys.get(src),
+        )
         for src, out in columns
     }
 

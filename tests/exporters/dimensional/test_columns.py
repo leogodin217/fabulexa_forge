@@ -24,7 +24,7 @@ from fabulexa_forge.config.models import (
     DateParseSpec,
     DecimalSpec,
     DerivedSpec,
-    JsonPrecisionSpec,
+    JsonKeysSpec,
     OrdinalSpec,
     ScdWindowSpec,
     SourceDecl,
@@ -39,7 +39,7 @@ from fabulexa_forge.exporters.dimensional.columns import (
     build_date_parse_expr,
     build_decimal_expr,
     build_from_expr,
-    build_json_precision_expr,
+    build_json_keys_expr,
     build_null_expr,
     build_ordinal_expr,
     build_timestamp_expr,
@@ -582,22 +582,22 @@ def test_build_decimal_expr_end_to_end_overflow_raises_naming_table_column() -> 
 
 
 # ---------------------------------------------------------------------------
-# derived: json_precision — end-to-end (value-rendering-elections Phase 5)
+# derived: json_keys — end-to-end (value-rendering-elections Phase 5)
 # ---------------------------------------------------------------------------
 
 
-def test_build_json_precision_expr_end_to_end_rounds_leaf_in_place() -> None:
-    """json_precision rounds a declared top-level leaf in place, preserving
+def test_build_json_keys_expr_end_to_end_rounds_leaf_in_place() -> None:
+    """json_keys rounds a declared top-level leaf in place, preserving
     every other byte of the payload."""
     col = ColumnDecl(
         name="payload",
         derived=DerivedSpec(
-            json_precision=JsonPrecisionSpec(
-                **{"from": "prop__payload", "leaves": {"discount": 2}}
+            json_keys=JsonKeysSpec(
+                **{"from": "prop__payload", "round": {"discount": 2}}
             )
         ),
     )
-    expr = build_json_precision_expr(col, '"_grain"."prop__payload"', "visits")
+    expr = build_json_keys_expr(col, '"_grain"."prop__payload"', "visits")
 
     conn = duckdb.connect(":memory:")
     register_render_functions(conn)
@@ -612,17 +612,17 @@ def test_build_json_precision_expr_end_to_end_rounds_leaf_in_place() -> None:
     assert row[0] == '{"discount": 1.23, "sku": "A1"}'
 
 
-def test_build_json_precision_expr_end_to_end_null_payload_is_null() -> None:
+def test_build_json_keys_expr_end_to_end_null_payload_is_null() -> None:
     """A NULL payload renders NULL."""
     col = ColumnDecl(
         name="payload",
         derived=DerivedSpec(
-            json_precision=JsonPrecisionSpec(
-                **{"from": "prop__payload", "leaves": {"discount": 2}}
+            json_keys=JsonKeysSpec(
+                **{"from": "prop__payload", "round": {"discount": 2}}
             )
         ),
     )
-    expr = build_json_precision_expr(col, '"_grain"."prop__payload"', "visits")
+    expr = build_json_keys_expr(col, '"_grain"."prop__payload"', "visits")
 
     conn = duckdb.connect(":memory:")
     register_render_functions(conn)
@@ -663,21 +663,21 @@ def test_dispatch_derived_decimal() -> None:
     assert joins == []
 
 
-def test_dispatch_derived_json_precision() -> None:
-    """build_column_expr dispatches derived: json_precision through
-    build_json_precision_expr."""
+def test_dispatch_derived_json_keys() -> None:
+    """build_column_expr dispatches derived: json_keys through
+    build_json_keys_expr."""
     col = ColumnDecl(
         name="payload",
         derived=DerivedSpec(
-            json_precision=JsonPrecisionSpec(
-                **{"from": "prop__payload", "leaves": {"discount": 2}}
+            json_keys=JsonKeysSpec(
+                **{"from": "prop__payload", "round": {"discount": 2}}
             )
         ),
     )
     tbl = _table_with_columns([ColumnDecl(name="id", **{"from": "record_id"}), col])
     expr, joins = build_column_expr(col, None, table_decl=tbl)
     assert 'AS "payload"' in expr
-    assert "forge_json_precision" in expr
+    assert "forge_json_keys" in expr
     assert joins == []
 
 
