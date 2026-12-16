@@ -15,11 +15,13 @@ from __future__ import annotations
 import json
 from typing import TYPE_CHECKING, Any, Literal
 
+from _support.emit_rows import membership_row, structural_row
 from _support.notices import discard_notice_sink
 from _support.sidecar_builder import (
     EngineKindDecl,
     OriginDecl,
     TypeDecl,
+    decision_columns,
     prop_column,
     write_emit,
 )
@@ -46,7 +48,7 @@ if TYPE_CHECKING:
 _DAY = 86_400_000_000_000  # 1 day in nanoseconds
 
 _BRANCHES = [
-    {"fork_path": "trunk", "parent": None, "slice_at": 9999, "replication": ""}
+    {"fork_path": "trunk", "parent": None, "slice_at": 4 * _DAY, "replication": ""}
 ]
 
 #: Every kind the record emit declares, each with one constant `name`.
@@ -57,9 +59,11 @@ _KINDS = ("customer", "staff", "vip_customer")
 # ---------------------------------------------------------------------------
 
 
-def _record_row(record_id: str, record_index: int, name: str) -> dict[str, object]:
-    """One active `records__<kind>` row created on day `record_index + 1`."""
-    created = (record_index + 1) * _DAY
+def _record_row(
+    record_id: str, record_index: int, day: int, name: str
+) -> dict[str, object]:
+    """One active `records__<kind>` row created on day `day`."""
+    created = day * _DAY
     return {
         "fork_path": "trunk",
         "record_id": record_id,
@@ -69,7 +73,7 @@ def _record_row(record_id: str, record_index: int, name: str) -> dict[str, objec
         "last_mutation_sim_time": created,
         "record_index": record_index,
         "origin": "listed",
-        "origin_number": record_index,
+        "origin_number": None,
         "prop__name": name,
     }
 
@@ -103,9 +107,10 @@ def _build_kinds_emit(
     return tmp_path
 
 
-_ALICE = _record_row("c1", 0, "Alice")
-_BOB = _record_row("v1", 1, "Bob")
-_CHARLIE = _record_row("s1", 2, "Charlie")
+_ALICE = _record_row("c1", 0, 1, "Alice")
+_BOB = _record_row("c2", 1, 2, "Bob")
+_VIP_BOB = _record_row("v1", 0, 2, "Bob")
+_CHARLIE = _record_row("s1", 0, 3, "Charlie")
 
 # ---------------------------------------------------------------------------
 # Config and run helpers
@@ -361,7 +366,7 @@ class TestDeterminism:
         )
         emit_dir = _build_kinds_emit(
             tmp_path,
-            {"customer": [_ALICE], "vip_customer": [_BOB], "staff": [_CHARLIE]},
+            {"customer": [_ALICE], "vip_customer": [_VIP_BOB], "staff": [_CHARLIE]},
         )
         out1 = tmp_path / "out1"
         out2 = tmp_path / "out2"
@@ -382,13 +387,15 @@ class TestDeterminism:
 # ---------------------------------------------------------------------------
 
 
-def _membership_owner(name: str, collection: str) -> EngineKindDecl:
+def _membership_owner(
+    name: str, collection: str, columns: tuple[dict[str, object], ...] = ()
+) -> EngineKindDecl:
     """An engine kind owning one element-less membership collection."""
     return EngineKindDecl(
         name=name,
         role="dimension",
         description=f"Owner of the {collection} membership.",
-        columns=(),
+        columns=columns,
         element_columns={collection: ()},
     )
 
@@ -405,18 +412,15 @@ class TestMembershipDeclaredButEmptyTopic:
             types=(),
             engine_kinds=(
                 _membership_owner("engine__queue", "waiters"),
-                _membership_owner("engine__team", "members"),
+                _membership_owner("engine__decision", "bindings", decision_columns(())),
             ),
             rows={
+                "records__engine__queue": [
+                    structural_row("q1", 0, 10, 10, "engine", None)
+                ],
                 "membership__engine__queue__waiters": [
-                    {
-                        "fork_path": "trunk",
-                        "record_id": "w1",
-                        "joined_sim_time": 10,
-                        "left_sim_time": None,
-                        "join_index": 0,
-                    }
-                ]
+                    membership_row("q1", 10, None, 0, {})
+                ],
             },
             branches=_BRANCHES,
         )
@@ -430,7 +434,7 @@ class TestMembershipDeclaredButEmptyTopic:
                 ),
                 MembershipStream(
                     name="members_feed",
-                    membership={"kind": "engine__team", "property": "members"},
+                    membership={"kind": "engine__decision", "property": "bindings"},
                     fields=[],
                 ),
             ],

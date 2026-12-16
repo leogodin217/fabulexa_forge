@@ -99,7 +99,8 @@ _PERIOD_NS = 100  # small period for sim-time regime tests
 
 
 def _build_emit(tmp_path: Path, slice_at: int = 300) -> Path:
-    """Build a minimal test emit with entities at sim_times 10, 110, 210.
+    """Build a minimal test emit with entities at sim_times 10, 110, 210, those
+    after `slice_at` left out.
 
     `entity` is a listed-origin dimension type with no tracked property, so
     the emit has no history rows.
@@ -126,6 +127,7 @@ def _build_emit(tmp_path: Path, slice_at: int = 300) -> Path:
                         ("e003", "Carol", 210),
                     ]
                 )
+                if mutation_time <= slice_at
             ],
         },
         branches=_trunk(slice_at),

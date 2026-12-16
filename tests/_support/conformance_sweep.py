@@ -35,23 +35,6 @@ UNREADABLE: Final[str] = "unreadable"
 
 _NONCONFORMANT = "nonconformant_emit"
 
-_OUTSIDE: frozenset[str] = frozenset(
-    {
-        "tests/exporters/streaming/test_change_scope.py",
-        "tests/exporters/streaming/test_election_stream.py",
-        "tests/exporters/streaming/test_engine.py",
-        "tests/exporters/streaming/test_init.py",
-        "tests/exporters/streaming/test_mixer.py",
-        "tests/exporters/streaming/test_presentation.py",
-        "tests/exporters/streaming/test_routing_engine.py",
-        "tests/exporters/streaming/test_selection.py",
-        "tests/exporters/streaming/test_unresolved_references.py",
-        "tests/exporters/streaming/test_value_election_stream.py",
-    }
-)
-"""The test files the sweep does not judge, relative to the repo root: each still
-writes emits that fail a check no marker names."""
-
 _SESSION_ENVIRONMENT: dict[str, str] = dict(os.environ)
 """The environment variables the session started with."""
 
@@ -120,11 +103,19 @@ def record_written_emit(
         dest: The emit directory.
         rows: The rows the builder wrote, as it was given them.
         defect: The named defect it applied, or None.
+
+    Raises:
+        RuntimeError: A test's teardown wrote the emit; the sweep judges a test when
+            its body ends, so the emit would go unseen.
     """
     current = os.environ.get("PYTEST_CURRENT_TEST")
     if current is None:
         return
-    node_id = current.rsplit(" ", 1)[0]
+    node_id, _, phase = current.rpartition(" ")
+    if phase == "(teardown)":
+        raise RuntimeError(
+            f"{node_id}: write_emit in a teardown, after the test was judged: {dest}"
+        )
     _written[node_id].append(
         WrittenEmit(
             path=dest.resolve(),
@@ -311,11 +302,10 @@ def sweep_verdict(
 def pytest_runtest_call(item: pytest.Item) -> Generator[None, object, object]:
     """After the body of a test passes, judge the emits written for it.
 
-    Every test is judged but those in a file of `_OUTSIDE`. Its emits are those its
-    setup and its call wrote, the module- and session-scoped ones it built included,
-    validated after the body ran (a hand-edit the body made is seen). The test fails
-    with an `AssertionError` naming each emit and its failing checks with their
-    messages when:
+    Every test is judged. Its emits are those its setup and its call wrote, the
+    module- and session-scoped ones it built included, validated after the body ran
+    (a hand-edit the body made is seen). The test fails with an `AssertionError`
+    naming each emit and its failing checks with their messages when:
     - an emit fails a check and the test carries no `nonconformant_emit` marker;
     - with the marker, an emit fails a set other than exactly `checks`;
     - with the marker, no recorded emit fails exactly `checks` (a stale marker).
@@ -328,8 +318,7 @@ def pytest_runtest_call(item: pytest.Item) -> Generator[None, object, object]:
         result = yield
     finally:
         emits = _written.pop(item.nodeid, [])
-    if item.nodeid.partition("::")[0] not in _OUTSIDE:
-        verdict = sweep_verdict(failing_emits(emits, expected), expected)
-        if verdict is not None:
-            raise AssertionError(verdict)
+    verdict = sweep_verdict(failing_emits(emits, expected), expected)
+    if verdict is not None:
+        raise AssertionError(verdict)
     return result

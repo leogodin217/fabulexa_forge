@@ -195,21 +195,6 @@ def test_body_fails(tmp_path):
     result.stdout.no_fnmatch_line("*fail conformance*")
 
 
-def test_file_outside_the_sweep_is_not_judged(
-    pytester: pytest.Pytester, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(conformance_sweep, "_OUTSIDE", frozenset({"test_emits.py"}))
-    result = _run(
-        pytester,
-        """
-def test_seedless(tmp_path):
-    write_seedless(tmp_path)
-""",
-    )
-
-    result.assert_outcomes(passed=1)
-
-
 def test_emit_written_with_a_defect_passes_unmarked(pytester: pytest.Pytester) -> None:
     result = _run(
         pytester,
@@ -220,6 +205,50 @@ def test_defect(tmp_path):
     )
 
     result.assert_outcomes(passed=1)
+
+
+def test_later_emit_in_one_directory_counts(
+    pytester: pytest.Pytester, validated: list[Path]
+) -> None:
+    """A body that clears its emit and writes another is judged on the second."""
+    result = _run(
+        pytester,
+        """
+def test_repaired(tmp_path):
+    write_seedless(tmp_path)
+    (tmp_path / "run.duckdb").unlink()
+    write_seeded(tmp_path)
+
+
+def test_broken(tmp_path):
+    write_seeded(tmp_path)
+    (tmp_path / "run.duckdb").unlink()
+    write_seedless(tmp_path)
+""",
+    )
+
+    result.assert_outcomes(passed=1, failed=1)
+    result.stdout.fnmatch_lines(["FAILED test_emits.py::test_broken*"])
+    assert len(validated) == 2
+
+
+def test_emit_written_in_a_teardown_is_refused(pytester: pytest.Pytester) -> None:
+    result = _run(
+        pytester,
+        """
+@pytest.fixture
+def late(tmp_path):
+    yield
+    write_seeded(tmp_path)
+
+
+def test_body(late):
+    pass
+""",
+    )
+
+    result.assert_outcomes(passed=1, errors=1)
+    result.stdout.fnmatch_lines(["*test_body: write_emit in a teardown*"])
 
 
 _UNREADABLE_EMITS = pytest.mark.parametrize(

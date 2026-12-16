@@ -764,8 +764,11 @@ class TestPresentationInvariance:
         emit_dir = _build_single_kind_emit(
             tmp_path,
             "item",
-            record_rows=[("trunk", "r1", 10, True, None, 10, 0, "a", "x")],
-            history_rows=[("trunk", "item", "r1", "status", 20, "b")],
+            record_rows=[("trunk", "r1", 10, True, None, 20, 0, "b", "x")],
+            history_rows=[
+                ("trunk", "item", "r1", "status", 10, "a"),
+                ("trunk", "item", "r1", "status", 20, "b"),
+            ],
         )
         base_config = StreamConfig(
             content="state-changes",
@@ -822,7 +825,7 @@ class TestDebeziumSchemaMatchesResolver:
             tmp_path,
             "item",
             record_rows=[("trunk", "r1", 10, True, None, 10, 0, "a", "x")],
-            history_rows=[],
+            history_rows=[("trunk", "item", "r1", "status", 10, "a")],
         )
         config = StreamConfig(
             content="state-changes",
@@ -867,7 +870,7 @@ class TestDebeziumSchemaMatchesResolver:
             tmp_path,
             "item",
             record_rows=[("trunk", "r1", 1001, 10, True, None, 10, 0, "a")],
-            history_rows=[],
+            history_rows=[("trunk", "item", "r1", "status", 10, "a")],
             record_cols=_RECORD_COLS_PID,
             extra={
                 "presentation_keys": {
@@ -959,7 +962,7 @@ class TestKindLabelsDoNotAffectRouting:
             tmp_path,
             "item",
             record_rows=[("trunk", "r1", 10, True, None, 10, 0, "a", "x")],
-            history_rows=[],
+            history_rows=[("trunk", "item", "r1", "status", 10, "a")],
         )
         base_config = StreamConfig(
             content="state-changes",

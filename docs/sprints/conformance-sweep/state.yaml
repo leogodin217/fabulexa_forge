@@ -99,7 +99,7 @@ phases:
           - "tests/exporters/dimensional/test_where_per_grain.py"
           - "tests/exporters/test_base_relations.py"
   4:
-    status: pending
+    status: complete
     name: "streaming, the end of the list, cleanup"
     demo: "docs/sprints/conformance-sweep/demos/phase_4_streams.py"
     steps:

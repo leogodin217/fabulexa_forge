@@ -96,12 +96,12 @@ def _build_export_emit(tmp_path: Path) -> Path:
             # referenced customer's record_index)
             "records__order": [
                 {
-                    **structural_row("j001", 0, 0, 10, "listed", None),
+                    **structural_row("j001", 0, 0, 0, "listed", None),
                     "prop__customer": "a001",
                     "ref_index__customer": 0,
                 },
                 {
-                    **structural_row("j002", 1, 0, 20, "listed", None),
+                    **structural_row("j002", 1, 0, 0, "listed", None),
                     "prop__customer": "a002",
                     "ref_index__customer": 1,
                 },

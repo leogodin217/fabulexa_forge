@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
+from _support.emit_rows import structural_row
 from _support.sidecar_builder import (
     Defect,
     OriginDecl,
@@ -50,6 +51,15 @@ def _history_row(kind: str, prop: str, sim_time: int, value: str) -> dict[str, o
         "sim_time": sim_time,
         "value": value,
     }
+
+
+def _record_row(last_mutation: int = 10, **values: object) -> dict[str, object]:
+    """The listed record r001, created at 10, with the given prop__ cells."""
+    return {**structural_row("r001", 0, 10, last_mutation, "listed", None), **values}
+
+
+_TRUNK = ({"fork_path": "trunk", "parent": None, "slice_at": 20, "replication": ""},)
+"""The single trunk branch, sliced at the last row's sim_time."""
 
 
 def _strip_history_tracked(sidecar: dict[str, object]) -> dict[str, object]:
@@ -101,7 +111,8 @@ def _write_patient_emit(
     Args:
         dest: The emit directory.
         history_tracked: prop__status's SCD flag.
-        history: The history rows; None writes no history rows.
+        history: The history rows; None writes no history rows and no record.
+            Given, record r001 is written too, its prop__status `active`.
         defect: The one named defect to apply, if any.
 
     Returns:
@@ -110,7 +121,13 @@ def _write_patient_emit(
     write_emit(
         dest,
         types=(_kind("patient", _tracked_prop("status", history_tracked)),),
-        rows={"history": history if history is not None else []},
+        rows={}
+        if history is None
+        else {
+            "records__patient": [_record_row(prop__status="active")],
+            "history": history,
+        },
+        branches=_TRUNK,
         defect=defect,
     )
     return dest
@@ -229,7 +246,10 @@ def test_c11_negative_absent_prop_column(tmp_path: Path) -> None:
     emit_dir = _write_patient_emit(
         tmp_path,
         history_tracked=True,
-        history=[_history_row("patient", "name", 10, "Alice")],
+        history=[
+            _history_row("patient", "status", 10, "active"),
+            _history_row("patient", "name", 10, "Alice"),
+        ],
     )
 
     with open_emit(emit_dir) as emit:
@@ -260,19 +280,18 @@ def test_c11_negative_flagged_false(tmp_path: Path) -> None:
     assert any("status" in m for m in result.messages), str(result.messages)
 
 
-def test_c11_one_directional_no_history_rows(tmp_path: Path) -> None:
-    """C11 passes when prop__ column has history_tracked=True but zero history rows."""
+def test_c11_kind_without_records_needs_no_history_rows(tmp_path: Path) -> None:
+    """C11 passes when a kind with a tracked column has no records and no history
+    rows: the converse clause holds only a kind with at least one record."""
     from fabulexa_forge.reader.conformance import run_check
 
-    # tracked col + no history rows → one-directional; C11 passes
-    # No history rows written → C11 has nothing to check → passes
+    # No history rows → the forward clause has nothing to check; no patient
+    # records → neither has the converse
     emit_dir = _write_patient_emit(tmp_path, history_tracked=True)
 
     with open_emit(emit_dir) as emit:
         result = run_check(emit, "C11")
-    assert result.passed, (
-        f"C11 should pass (one-directional); messages={result.messages}"
-    )
+    assert result.passed, f"C11 should pass; messages={result.messages}"
     assert result.messages == ()
 
 
@@ -317,17 +336,22 @@ def test_c11_multiple_kinds_partial_failure(tmp_path: Path) -> None:
         types=(
             # prop__status is tracked and will have a matching history row
             _kind("patient", _tracked_prop("status", True)),
-            # prop__name is tracked but history will reference prop__score (absent)
+            # prop__name is tracked; history will also reference prop__score (absent)
             _kind("nurse", _tracked_prop("name", True)),
         ),
         rows={
+            "records__patient": [_record_row(prop__status="active")],
+            "records__nurse": [_record_row(prop__name="Nina")],
             "history": [
                 # patient.status passes: prop__status is in sidecar with history_tracked=True
                 _history_row("patient", "status", 10, "active"),
+                # nurse.name passes: prop__name is tracked
+                _history_row("nurse", "name", 10, "Nina"),
                 # nurse.score fails: prop__score is absent from the sidecar for records__nurse
                 _history_row("nurse", "score", 10, "95"),
-            ]
+            ],
         },
+        branches=_TRUNK,
     )
 
     with open_emit(tmp_path) as emit:
@@ -352,17 +376,20 @@ def test_c11_message_order_deterministic(tmp_path: Path) -> None:
     """C11 emits failure messages in sorted (kind, property) order."""
     from fabulexa_forge.reader.conformance import run_check
 
-    # Only prop__z_prop tracked; two failing history rows: b_prop and a_prop
+    # Only prop__z_prop declared; two failing history rows: b_prop and a_prop
     # both absent from sidecar
     write_emit(
         tmp_path,
         types=(_kind("patient", _tracked_prop("z_prop", True)),),
         rows={
+            "records__patient": [_record_row(last_mutation=20, prop__z_prop="z")],
             "history": [
+                _history_row("patient", "z_prop", 10, "z"),
                 _history_row("patient", "b_prop", 10, "x"),
                 _history_row("patient", "a_prop", 20, "y"),
-            ]
+            ],
         },
+        branches=_TRUNK,
     )
 
     with open_emit(tmp_path) as emit:

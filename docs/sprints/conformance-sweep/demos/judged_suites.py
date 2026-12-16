@@ -1,8 +1,8 @@
 """What the suite demos share: a phase's test files under the conformance sweep.
 
-Reads the phase's test files from the sprint's state.yaml and checks that the sweep
-judges each. Collects them and counts their `nonconformant_emit` markers by the
-checks they name, then runs them under the sweep and prints pytest's summary.
+Reads the phase's test files from the sprint's state.yaml, collects them and counts
+their `nonconformant_emit` markers by the checks they name, then runs them under the
+sweep and prints pytest's summary.
 """
 
 from __future__ import annotations
@@ -68,11 +68,7 @@ def count_markers(files: list[str]) -> MarkerCount | None:
 def run_suites(phase: int) -> int:
     """Judge and run the files of `phase`; 0 only when every test passes."""
     files = phase_files(phase)
-    outside = getattr(conformance_sweep, "_OUTSIDE", frozenset()) & set(files)
-    if outside:
-        print(f"FAILED: the sweep does not judge {sorted(outside)}")
-        return 1
-    print(f"{len(files)} files, all judged by the sweep")
+    print(f"{len(files)} files under the sweep")
 
     count = count_markers(files)
     if count is None:

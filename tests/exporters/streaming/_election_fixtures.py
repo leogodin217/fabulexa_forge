@@ -145,6 +145,18 @@ def build_election_emit(
     if duplicate_widget_presentation_id:
         widget_rows.append(("trunk", "w1b", "W_001", 0, True, None, 0, 2, "new"))
 
+    history: list[tuple[object, ...]] = [
+        ("trunk", "widget", "w1", "status", 0, "new"),
+        ("trunk", "widget", "w1", "status", 100, "active"),
+        ("trunk", "widget", "w2", "status", 0, "waiting"),
+        ("trunk", "person", "p1", "capacity__units", 0, "1"),
+        ("trunk", "person", "p1", "capacity__allocated", 0, "1"),
+        ("trunk", "person", "p1", "capacity__allocated", 300, "0"),
+        ("trunk", "person", "p1", "capacity__queue", 0, None),
+    ]
+    if duplicate_widget_presentation_id:
+        history.append(("trunk", "widget", "w1b", "status", 0, "new"))
+
     extra: dict[str, object] = {
         "runtime": {
             "timezone": "UTC",
@@ -161,11 +173,11 @@ def build_election_emit(
             "gadget": (
                 _GADGET_COLS,
                 [
-                    ("trunk", "g1", 0, True, None, 0, 0, "w1", None),
-                    ("trunk", "g2", 0, True, None, 0, 1, "w2", None),
+                    ("trunk", "g1", 0, True, None, 0, 0, "w1", 0),
+                    ("trunk", "g2", 0, True, None, 0, 1, "w2", 1),
                 ],
             ),
-            "person": (_PERSON_COLS, [("trunk", "p1", "P_001", 0, True, None, 0, 0)]),
+            "person": (_PERSON_COLS, [("trunk", "p1", "P_001", 0, True, None, 300, 0)]),
             "pet": (_PET_COLS, [("trunk", "q1", "PET_001", 0, True, None, 0, 0)]),
         },
         memberships={
@@ -174,11 +186,7 @@ def build_election_emit(
                 [("trunk", "p1", 0, 300, "high", "pet", "q1")],
             )
         },
-        history=[
-            ("trunk", "widget", "w1", "status", 0, "new"),
-            ("trunk", "widget", "w1", "status", 100, "active"),
-            ("trunk", "widget", "w2", "status", 0, "waiting"),
-        ],
+        history=history,
         branches=[{"fork_path": "trunk", "parent": None, "slice_at": 5 * DAY_NS}],
         extra=extra,
     )

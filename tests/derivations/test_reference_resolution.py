@@ -41,11 +41,11 @@ Covers:
 The graph emit (`_write_graph_emit`) declares `customer` (dimension type:
 `name`, and a fixed reference `favourite` to `order`), `order` (fact type:
 fixed references `customer` and `billed`, both to `customer`) and the engine
-kind `engine__note` (any-kind `subject` over `customer` / `order`, and
+kind `engine__booking` (any-kind `subject` over `customer` / `order`, and
 any-kind `idle` whose `references_kinds` is empty). Record ids are unique only
 within a kind, and the emit uses that: customer r01 and order r01 share an id.
 Rows: customer r01 (Alice), r02 (Bob); order r01 (customer r02, billed r01);
-note x01 (subject customer r01), x02 (subject order r01), x03 (no subject).
+booking x01 (subject customer r01), x02 (subject order r01), x03 (no subject).
 """
 
 from __future__ import annotations
@@ -103,8 +103,8 @@ if TYPE_CHECKING:
 # ---------------------------------------------------------------------------
 
 _LISTED = (OriginDecl("listed", "listed"),)
-_NOTE = "engine__note"
-_LABEL = "fact_note.customer_key"
+_BOOKING = "engine__booking"
+_LABEL = "fact_booking.customer_key"
 
 
 def _fixed(name: str, target: str) -> tuple[dict[str, object], dict[str, object]]:
@@ -179,9 +179,9 @@ def _write_graph_emit(dest: Path) -> None:
         ),
         engine_kinds=(
             EngineKindDecl(
-                name=_NOTE,
+                name=_BOOKING,
                 role="fact",
-                description="A note about a customer or an order",
+                description="A booking made for a customer or an order",
                 columns=(
                     *_any_kind("subject", ("customer", "order")),
                     *_any_kind("idle", ()),
@@ -210,7 +210,7 @@ def _write_graph_emit(dest: Path) -> None:
                     **_fixed_value("billed", ("r01", 0)),
                 ),
             ],
-            f"records__{_NOTE}": [
+            f"records__{_BOOKING}": [
                 _row(
                     record_id,
                     index,
@@ -236,8 +236,8 @@ def _shape(hops: Sequence[ReferenceHop]) -> list[tuple[str, str, str, str | None
     ]
 
 
-_SUBJECT_TO_CUSTOMER = (_NOTE, "prop__subject", "customer", "ref_kind__subject")
-_SUBJECT_TO_ORDER = (_NOTE, "prop__subject", "order", "ref_kind__subject")
+_SUBJECT_TO_CUSTOMER = (_BOOKING, "prop__subject", "customer", "ref_kind__subject")
+_SUBJECT_TO_ORDER = (_BOOKING, "prop__subject", "order", "ref_kind__subject")
 _ORDER_CUSTOMER = ("order", "prop__customer", "customer", None)
 _ORDER_BILLED = ("order", "prop__billed", "customer", None)
 _CUSTOMER_FAVOURITE = ("customer", "prop__favourite", "order", None)
@@ -286,7 +286,7 @@ def test_build_reference_graph_hops_from_declarations_alone(graph_emit: Path) ->
     assert {kind: _shape(hops) for kind, hops in graph.items()} == {
         "customer": [_CUSTOMER_FAVOURITE],
         "order": [_ORDER_CUSTOMER, _ORDER_BILLED],
-        _NOTE: [_SUBJECT_TO_CUSTOMER, _SUBJECT_TO_ORDER],
+        _BOOKING: [_SUBJECT_TO_CUSTOMER, _SUBJECT_TO_ORDER],
     }
 
 
@@ -307,7 +307,7 @@ def test_find_reference_paths_every_path_breadth_first(graph_sidecar: Sidecar) -
     column. The `customer` -> `order` -> `customer` cycle is never walked."""
     graph = build_reference_graph(graph_sidecar)
 
-    paths = find_reference_paths(_NOTE, "customer", graph)
+    paths = find_reference_paths(_BOOKING, "customer", graph)
 
     assert [_shape(path) for path in paths] == [
         [_SUBJECT_TO_CUSTOMER],
@@ -320,7 +320,7 @@ def test_find_reference_paths_none_over_a_cycle(graph_sidecar: Sidecar) -> None:
     """An unreachable kind gives no path; the `customer` <-> `order` cycle
     terminates because a kind is visited at most once per path."""
     graph = build_reference_graph(graph_sidecar)
-    assert find_reference_paths("customer", _NOTE, graph) == []
+    assert find_reference_paths("customer", _BOOKING, graph) == []
 
 
 # ---------------------------------------------------------------------------
@@ -335,21 +335,21 @@ def test_find_reference_paths_none_over_a_cycle(graph_sidecar: Sidecar) -> None:
             "order", ["prop__customer"], "customer", [_ORDER_CUSTOMER], id="fixed"
         ),
         pytest.param(
-            _NOTE,
+            _BOOKING,
             ["prop__subject"],
             "customer",
             [_SUBJECT_TO_CUSTOMER],
             id="any_kind_last_takes_destination",
         ),
         pytest.param(
-            _NOTE,
+            _BOOKING,
             [PathHop(column="prop__subject", kind="order"), "prop__customer"],
             "customer",
             [_SUBJECT_TO_ORDER, _ORDER_CUSTOMER],
             id="path_hop_then_fixed",
         ),
         pytest.param(
-            _NOTE,
+            _BOOKING,
             [PathHop(column="prop__subject", kind="customer")],
             None,
             [_SUBJECT_TO_CUSTOMER],
@@ -389,22 +389,22 @@ def test_resolve_path_hint_accepts(
             id="kind_without_records_table",
         ),
         pytest.param(
-            _NOTE,
+            _BOOKING,
             ["prop__subject"],
-            _NOTE,
-            "destination kind 'engine__note' is not in 'prop__subject'"
+            _BOOKING,
+            "destination kind 'engine__booking' is not in 'prop__subject'"
             " references_kinds",
             id="any_kind_destination_not_declared",
         ),
         pytest.param(
-            _NOTE,
+            _BOOKING,
             ["prop__subject", "prop__customer"],
             "customer",
             "any-kind reference 'prop__subject' given as a bare name",
             id="any_kind_bare_not_last",
         ),
         pytest.param(
-            _NOTE,
+            _BOOKING,
             ["prop__subject"],
             None,
             "any-kind reference 'prop__subject' given as a bare name",
@@ -418,10 +418,10 @@ def test_resolve_path_hint_accepts(
             id="path_hop_on_fixed",
         ),
         pytest.param(
-            _NOTE,
-            [PathHop(column="prop__subject", kind=_NOTE)],
+            _BOOKING,
+            [PathHop(column="prop__subject", kind=_BOOKING)],
             None,
-            "hop kind 'engine__note' is not in 'prop__subject' references_kinds",
+            "hop kind 'engine__booking' is not in 'prop__subject' references_kinds",
             id="path_hop_kind_not_declared",
         ),
         pytest.param(
@@ -466,7 +466,7 @@ def test_resolve_path_hint_refuses(
             id="fixed_then_further_hop",
         ),
         pytest.param(
-            _NOTE,
+            _BOOKING,
             "subject",
             "customer",
             None,
@@ -482,7 +482,7 @@ def test_resolve_path_hint_refuses(
             id="hint_bare_column",
         ),
         pytest.param(
-            _NOTE,
+            _BOOKING,
             "subject",
             "customer",
             [PathHop(column="prop__subject", kind="order"), "prop__billed"],
@@ -531,17 +531,17 @@ def test_resolve_value_path_self_reference_is_one_hop(tmp_path: Path) -> None:
         pytest.param(
             "order",
             "customer",
-            _NOTE,
+            _BOOKING,
             None,
-            "no path from kind 'customer' to kind 'engine__note'",
+            "no path from kind 'customer' to kind 'engine__booking'",
             id="no_further_path",
         ),
         pytest.param(
-            _NOTE,
+            _BOOKING,
             "subject",
-            _NOTE,
+            _BOOKING,
             None,
-            "destination kind 'engine__note' is not in 'prop__subject'"
+            "destination kind 'engine__booking' is not in 'prop__subject'"
             " references_kinds ['customer', 'order']; supply `path`, starting"
             " with {column: prop__subject, kind: <kind>}, to reach it through"
             " one of them",
@@ -566,7 +566,7 @@ def test_resolve_value_path_self_reference_is_one_hop(tmp_path: Path) -> None:
             id="hint_starts_elsewhere_bare",
         ),
         pytest.param(
-            _NOTE,
+            _BOOKING,
             "idle",
             "customer",
             [PathHop(column="prop__subject", kind="customer")],
@@ -651,7 +651,9 @@ def test_build_reference_path_sql_any_kind_hop_matches_kind(graph_emit: Path) ->
     is `customer`: x02 names order r01, whose id customer r01 shares, and
     resolves NULL with a NULL index and no target, as does x03 with no
     subject. x01's `resolved_index` is its own cell, its target live."""
-    assert _resolved(graph_emit, _NOTE, ["prop__subject"], "customer", "record_id") == [
+    assert _resolved(
+        graph_emit, _BOOKING, ["prop__subject"], "customer", "record_id"
+    ) == [
         ("x01", "r01", 0, True),
         ("x02", None, None, False),
         ("x03", None, None, False),
@@ -661,14 +663,14 @@ def test_build_reference_path_sql_any_kind_hop_matches_kind(graph_emit: Path) ->
 def test_build_reference_path_sql_multi_hop_one_row_per_anchor(
     graph_emit: Path,
 ) -> None:
-    """Over `subject` -> `order`, `customer`, each note gives exactly one
+    """Over `subject` -> `order`, `customer`, each booking gives exactly one
     row: x02 reaches Bob through order r01; x01 names customer r01, whose id
     order r01 shares, and resolves NULL, as does x03."""
     hint: list[str | HopHint] = [
         PathHop(column="prop__subject", kind="order"),
         "prop__customer",
     ]
-    assert _resolved(graph_emit, _NOTE, hint, "customer", "prop__name") == [
+    assert _resolved(graph_emit, _BOOKING, hint, "customer", "prop__name") == [
         ("x01", None),
         ("x02", "Bob"),
         ("x03", None),
@@ -777,7 +779,7 @@ def test_per_record_id_reads_the_least_next_hop_id(tmp_path: Path) -> None:
 )
 def test_duplicated_hop_target_adds_no_row(tmp_path: Path) -> None:
     """Over `subject` -> `order`, `customer`, an exact second copy of order r01
-    (x02's hop target) leaves one row per note.
+    (x02's hop target) leaves one row per booking.
 
     Mutant: every hop-target copy read (no least-copy QUALIFY)."""
     emit_dir = _graph_with(tmp_path, _copy_row("records__order", "r01", None))
@@ -786,7 +788,7 @@ def test_duplicated_hop_target_adds_no_row(tmp_path: Path) -> None:
         "prop__customer",
     ]
 
-    assert _resolved(emit_dir, _NOTE, hint, "customer", "record_id") == [
+    assert _resolved(emit_dir, _BOOKING, hint, "customer", "record_id") == [
         ("x01", None, None, False),
         ("x02", "r02", 1, True),
         ("x03", None, None, False),
@@ -863,7 +865,7 @@ def test_resolved_index_two_hops_is_the_last_hop_rows_cell(tmp_path: Path) -> No
         "prop__customer",
     ]
 
-    assert _resolved(emit_dir, _NOTE, hint, "customer", "record_id")[1] == (
+    assert _resolved(emit_dir, _BOOKING, hint, "customer", "record_id")[1] == (
         "x02",
         "r02",
         7,
@@ -917,7 +919,7 @@ def test_resolved_exists_false_when_the_kind_cell_names_another_kind(
     customer r01 exists.
 
     Mutant: the existence join on the raw id cell (kind condition dropped)."""
-    rows = _resolved(graph_emit, _NOTE, ["prop__subject"], "customer", "record_id")
+    rows = _resolved(graph_emit, _BOOKING, ["prop__subject"], "customer", "record_id")
 
     assert rows[1] == ("x02", None, None, False)
 
@@ -1334,8 +1336,8 @@ def test_build_membership_edge_sql_bad_member_field(tmp_path: Path) -> None:
     ("table_name", "column_name", "expected"),
     [
         ("records__customer", "prop__favourite", ("order",)),
-        (f"records__{_NOTE}", "prop__subject", ("customer", "order")),
-        (f"records__{_NOTE}", "prop__idle", ()),
+        (f"records__{_BOOKING}", "prop__subject", ("customer", "order")),
+        (f"records__{_BOOKING}", "prop__idle", ()),
         ("records__customer", "record_id", None),
         ("records__customer", "prop__name", None),
     ],
@@ -1365,7 +1367,7 @@ def test_column_target_kinds_reads_no_data(graph_emit: Path) -> None:
         json.loads((graph_emit / "base.json").read_text(encoding="utf-8"))
     )
 
-    assert column_target_kinds(sidecar, f"records__{_NOTE}", "prop__subject") == (
+    assert column_target_kinds(sidecar, f"records__{_BOOKING}", "prop__subject") == (
         "customer",
         "order",
     )

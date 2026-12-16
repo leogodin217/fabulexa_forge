@@ -68,15 +68,19 @@ _RECORD_COLS: list[dict[str, object]] = [
 #     coincide at t=300 -- the scope-narrowing matrix.
 # r2: created t=5, deactivated t=50, no property changes -- the c/d-never-
 #     affected control.
-# Contract-honest cells (sprint decision 11): r1's tracked cells were `a0`/`l0`
-# against latest history `a2`/`l2`, now the latest history value; r2's tracked
-# cells were `b0`/`m0` with no history row, now NULL.
+# Each tracked property has its creation seed at the record's created_sim_time
+# (r2's are NULL: never supplied), and each tracked cell is the latest history
+# value. `label` (constant) and `secret` (slice_only) are untracked: no history.
 _RECORD_ROWS: list[tuple[Any, ...]] = [
-    ("trunk", "r1", 10, True, None, 10, 0, "a2", "l2", "const", "s0"),
-    ("trunk", "r2", 5, False, 50, 50, 1, None, None, "const2", "s1"),
+    ("trunk", "r2", 5, False, 50, 50, 0, None, None, "const2", "s1"),
+    ("trunk", "r1", 10, True, None, 300, 1, "a2", "l2", "const", "s0"),
 ]
 
 _HISTORY_ROWS: list[tuple[Any, ...]] = [
+    ("trunk", "item", "r2", "status", 5, None),
+    ("trunk", "item", "r2", "level", 5, None),
+    ("trunk", "item", "r1", "status", 10, "a0"),
+    ("trunk", "item", "r1", "level", 10, "l0"),
     ("trunk", "item", "r1", "status", 100, "a1"),
     ("trunk", "item", "r1", "level", 200, "l1"),
     ("trunk", "item", "r1", "status", 300, "a2"),
@@ -90,7 +94,8 @@ _HISTORY_ROWS: list[tuple[Any, ...]] = [
 
 
 def _build_emit(tmp_path: Path) -> Path:
-    """Build the shared `item`-kind emit: two records, four history rows."""
+    """Build the shared `item`-kind emit: two records, their creation seeds and
+    r1's four changes."""
     return write_positional_emit(
         tmp_path,
         records={"item": (_RECORD_COLS, _RECORD_ROWS)},

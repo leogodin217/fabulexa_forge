@@ -523,6 +523,10 @@ def _build_temporal_class_unavailable_emit(tmp_path: Path) -> Path:
     )
 
 
+@pytest.mark.nonconformant_emit(
+    checks={"C13"},
+    reason="a property column carries neither temporal flag, the case init refuses",
+)
 def test_emit_predating_temporal_classes_raises(tmp_path: Path) -> None:
     """An emit predating per-column temporal classes ->
     `TemporalClassUnavailableError` propagates from the reader."""
@@ -557,6 +561,7 @@ def _build_slice_only_notice_emit(tmp_path: Path) -> Path:
                 [("trunk", "s1", 10, True, None, 10, 0, "online", "north")],
             )
         },
+        history=[("trunk", "sensor2", "s1", "status", 10, "online")],
         slice_at=100,
     )
 

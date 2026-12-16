@@ -225,7 +225,7 @@ def _customer_rows(*, presentation_id: bool = False) -> list[dict[str, object]]:
     """c001 (Alice) and c002 (Bob); CUS_00n surrogates when minted."""
     rows = [
         _row("c001", 0, 10, prop__name="Alice"),
-        _row("c002", 1, 20, prop__name="Bob"),
+        _row("c002", 1, 10, prop__name="Bob"),
     ]
     if presentation_id:
         rows[0]["presentation_id"] = "CUS_001"
@@ -237,7 +237,7 @@ def _order_rows() -> list[dict[str, object]]:
     """o001 → c001, o002 → c002."""
     return [
         _row("o001", 0, 10, **_ref("customer", "c001", 0)),
-        _row("o002", 1, 20, **_ref("customer", "c002", 1)),
+        _row("o002", 1, 10, **_ref("customer", "c002", 1)),
     ]
 
 
@@ -255,13 +255,13 @@ def _binding_rows() -> list[dict[str, object]]:
     return [
         membership_row(
             "d001",
-            5,
+            10,
             None,
             0,
             {"elem__role": "consultant", **_party("customer", "c001")},
         ),
         membership_row(
-            "d002", 10, None, 0, {"elem__role": "nurse", **_party("customer", "c002")}
+            "d002", 20, None, 0, {"elem__role": "nurse", **_party("customer", "c002")}
         ),
     ]
 
@@ -291,7 +291,7 @@ def build_reference_chain_emit(tmp_path: Path) -> Path:
                 *_visit_history(),
                 # history rows for order.state (for history-grain FK test)
                 history_row("order", "o001", "state", 10, "active"),
-                history_row("order", "o002", "state", 20, "active"),
+                history_row("order", "o002", "state", 10, "active"),
             ],
             "membership__engine__decision__bindings": [
                 *_binding_rows(),
@@ -299,7 +299,7 @@ def build_reference_chain_emit(tmp_path: Path) -> Path:
                 # (different kind → NULL); o002's customer is not d001's
                 membership_row(
                     "d001",
-                    25,
+                    10,
                     None,
                     1,
                     {"elem__role": "manager", **_party("order", "o002")},
@@ -333,7 +333,7 @@ def build_ambiguous_emit(tmp_path: Path) -> Path:
         ),
         rows={
             "records__customer": [_row("c001", 0, 10, prop__name="Alice")],
-            "records__order": [_row("o001", 0, 5, **_ref("customer", "c001", 0))],
+            "records__order": [_row("o001", 0, 10, **_ref("customer", "c001", 0))],
             "records__visit": _visit_rows(),
             "records__engine__decision": [
                 _decision_row(
@@ -376,7 +376,7 @@ def build_typed_membership_emit(tmp_path: Path) -> Path:
             "membership__engine__decision__bindings": [
                 membership_row(
                     "d001",
-                    5,
+                    10,
                     None,
                     0,
                     {
@@ -387,7 +387,7 @@ def build_typed_membership_emit(tmp_path: Path) -> Path:
                 ),
                 membership_row(
                     "d002",
-                    10,
+                    20,
                     None,
                     0,
                     {
@@ -454,7 +454,7 @@ def build_typed_surrogate_membership_emit(tmp_path: Path) -> Path:
             "membership__engine__decision__bindings": [
                 membership_row(
                     "d001",
-                    5,
+                    10,
                     None,
                     0,
                     {
@@ -465,7 +465,7 @@ def build_typed_surrogate_membership_emit(tmp_path: Path) -> Path:
                 ),
                 membership_row(
                     "d002",
-                    10,
+                    20,
                     None,
                     0,
                     {
@@ -619,12 +619,12 @@ def build_pit_membership_emit(tmp_path: Path) -> Path:
             "records__engine__decision": [
                 # T=15
                 _decision_row("d001", 0, 15, **_ref("order", "o001", 0)),
-                # no hold
-                _decision_row("d002", 1, 35, **_ref("order", "o001", 0)),
-                # open hold
-                _decision_row("d003", 2, 60, **_ref("order", "o001", 0)),
                 # T=20
-                _decision_row("d004", 3, 20, **_ref("order", "o002", 1)),
+                _decision_row("d004", 1, 20, **_ref("order", "o002", 1)),
+                # no hold
+                _decision_row("d002", 2, 35, **_ref("order", "o001", 0)),
+                # open hold
+                _decision_row("d003", 3, 60, **_ref("order", "o001", 0)),
             ],
             "history": [
                 *_visit_history(),

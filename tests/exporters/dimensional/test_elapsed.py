@@ -293,9 +293,10 @@ def test_elapsed_missing_arrival_produces_null(tmp_path: Path) -> None:
 def test_elapsed_duplicate_arrivals_picks_min(tmp_path: Path) -> None:
     """Duplicate arrival rows: MIN(start_ns) selects the earliest, no fan-out."""
     rows = [
-        # Two arrival rows for the same visit — 100 and 200 ns
+        # Two arrival rows for the same visit, ten minutes apart: the later one
+        # would give 35.0
         ("r1", "j1", "ed_arrival", 100),
-        ("r2", "j1", "ed_arrival", 200),
+        ("r2", "j1", "ed_arrival", 600_000_000_100),
         # One assessment row
         ("r3", "j1", "ed_assessment", 2_700_000_000_100),
     ]
@@ -315,13 +316,14 @@ def test_elapsed_duplicate_arrivals_picks_min(tmp_path: Path) -> None:
 def test_elapsed_list_other_where_widens_counterpart_set(tmp_path: Path) -> None:
     """A list-valued other_where admits rows from either decision_type; earliest wins.
 
-    A triage row (sim_time=50) and an ed_arrival row (sim_time=200) are both
+    A triage row (sim_time=50) and an ed_arrival row ten minutes later are both
     candidates once other_where lists both types; the earlier of the two
-    (triage, 50) is the one correlated — earliest-start-wins, unchanged.
+    (triage, 50) is the one correlated — earliest-start-wins, unchanged. The
+    later one would give 35.0.
     """
     rows = [
-        ("r1", "j1", "ed_arrival", 200),
-        ("r2", "j1", "triage", 50),
+        ("r1", "j1", "triage", 50),
+        ("r2", "j1", "ed_arrival", 600_000_000_050),
         ("r3", "j1", "ed_assessment", 2_700_000_000_050),
     ]
     col = _make_col_with_other_where({"prop__decision_type": ["ed_arrival", "triage"]})
@@ -429,8 +431,8 @@ def test_elapsed_negative_delta_is_not_abs(tmp_path: Path) -> None:
     """
     rows = [
         # Arrival (the other_where "start" row) is LATER than the assessment.
-        ("r1", "j1", "ed_arrival", 2_700_000_000_000),
-        ("r2", "j1", "ed_assessment", 0),
+        ("r1", "j1", "ed_assessment", 0),
+        ("r2", "j1", "ed_arrival", 2_700_000_000_000),
     ]
     col = _make_col("minutes")
     result = _run_elapsed(tmp_path, rows, col)
@@ -475,8 +477,8 @@ def test_elapsed_as_interval_negative_delta_sign_preserved(tmp_path: Path) -> No
     """Counterpart later than the grain row → a negative INTERVAL, sign
     preserved — no abs()."""
     rows = [
-        ("r1", "j1", "ed_arrival", 2_700_000_000_000),
-        ("r2", "j1", "ed_assessment", 0),
+        ("r1", "j1", "ed_assessment", 0),
+        ("r2", "j1", "ed_arrival", 2_700_000_000_000),
     ]
     col = _make_col_interval()
     result = _run_elapsed(tmp_path, rows, col)

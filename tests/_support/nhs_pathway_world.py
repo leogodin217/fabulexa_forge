@@ -127,12 +127,14 @@ def _lifecycle_decl(name: str) -> LifecycleDecl:
 
 
 def _final(patient: str, lifecycle: str) -> tuple[str | None, int, int | None]:
-    """A lifecycle's (state, run, entered) on the patient's records row."""
+    """A lifecycle's (state, run, entered) on the patient's records row; `entered`
+    is when its current state was entered, not when its run started."""
     changes = [c for c in _CHANGES if c[0] == patient and c[1] == lifecycle]
     if not changes:
         return None, 0, None
-    started = [c for c in changes if c[4] is not None]
-    return changes[-1][3], started[-1][4] or 0, started[-1][2] * HOUR_NS
+    _, _, entered, state, _ = changes[-1]
+    run = max(c[4] for c in changes if c[4] is not None)
+    return state, run, entered * HOUR_NS
 
 
 def _patient_row(patient: str) -> dict[str, object]:

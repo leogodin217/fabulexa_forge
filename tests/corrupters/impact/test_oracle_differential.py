@@ -307,8 +307,9 @@ _SIDECAR_EDITS = (
         frozenset(),
         marks=pytest.mark.nonconformant_emit(
             checks={"C1", "C19"},
-            reason="ward declares no origin, so no ward row's origin is known: the "
-            "oracles' verdict on it is the subject",
+            reason="ward declares no origin: the schema refuses the empty origins (C1) "
+            "and no ward row's origin is known (C19), the oracles' verdict on which is "
+            "the subject",
         ),
         id="type_without_origins",
     ),

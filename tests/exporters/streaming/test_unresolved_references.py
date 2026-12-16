@@ -186,6 +186,10 @@ def test_member_field_dangle_streams_its_recorded_mint(
     assert [after["waiter_id"] for after in customers] == ["-1"]
 
 
+@pytest.mark.nonconformant_emit(
+    checks={"C17"},
+    reason="o03 names customer k99, which is no record: the orphan is the subject",
+)
 @pytest.mark.parametrize("surface", _SURFACES)
 def test_unrecorded_orphan_streams_its_raw_id(tmp_path: Path, surface: str) -> None:
     """Step 4: on an unmarked bundle with a hand-dangled reference (o03 ->

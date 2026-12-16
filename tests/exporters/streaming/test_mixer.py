@@ -771,10 +771,15 @@ def _build_two_kind_emit(
     rows_b: list[tuple[Any, ...]],
     n_branches: int = 1,
 ) -> Path:
-    """Build a minimal two-kind emit with the standard record columns."""
-    # The emit carries no history, so a contract-honest tracked `prop__status`
-    # cell is NULL; callers' rows pass None there (formerly "a"/"b"/"c", which
-    # disagreed with the absent history at slice_at — sprint decision 11).
+    """Build a minimal two-kind emit with the standard record columns.
+
+    `history` holds the creation seed of each row's `prop__status` and nothing
+    later, so the cell a caller's row passes is also its first value."""
+    history = [
+        (fork_path, kind, record_id, "status", created_sim_time, status)
+        for kind, rows in ((kind_a, rows_a), (kind_b, rows_b))
+        for fork_path, record_id, created_sim_time, *_, status, _label in rows
+    ]
     branches: list[dict[str, object]] = [
         {"fork_path": "trunk", "parent": None, "forked_at": None, "slice_at": 9999}
     ]
@@ -790,6 +795,7 @@ def _build_two_kind_emit(
     return write_positional_emit(
         tmp_path,
         records={kind_a: (_RECORD_COLS, rows_a), kind_b: (_RECORD_COLS, rows_b)},
+        history=history,
         branches=branches,
         # The vendored schema pins branches to exactly one entry; the
         # multi-branch guard fixture is schema-invalid by construction.
@@ -1114,6 +1120,10 @@ def test_seed_multi_branch_raises_export_error(tmp_path: Path) -> None:
 # Phase 2: content="membership-events" run seeds correctly
 # ---------------------------------------------------------------------------
 
+_STRUCTURAL_COLS: list[dict[str, object]] = [
+    column for column in _RECORD_COLS if not str(column["name"]).startswith("prop__")
+]
+
 _MEMBERSHIP_BASIC_COLS: list[dict[str, object]] = [
     {"name": "fork_path", "type": "VARCHAR"},
     {"name": "record_id", "type": "VARCHAR"},
@@ -1126,14 +1136,15 @@ def _build_single_membership_emit(
     tmp_path: Path,
     owner_kind: str,
     property_name: str,
+    owner_rows: list[tuple[Any, ...]],
     mem_rows: list[tuple[Any, ...]],
 ) -> Path:
-    """Build a minimal emit with one membership table and its owner's minimal
-    records table — election resolution requires the owner kind to carry a
+    """Build a minimal emit with one membership table and its owner's
+    structural-only records table — election resolution requires the owner kind to carry a
     declared records table, even under the no-`keys` default."""
     return write_positional_emit(
         tmp_path,
-        records={owner_kind: (_RECORD_COLS, [])},
+        records={owner_kind: (_STRUCTURAL_COLS, owner_rows)},
         memberships={(owner_kind, property_name): (_MEMBERSHIP_BASIC_COLS, mem_rows)},
     )
 
@@ -1142,7 +1153,11 @@ def test_seed_membership_events_content_stamped(tmp_path: Path) -> None:
     """Feed + buffers + neutral dials seed correctly with content stamped
     'membership-events'."""
     emit_dir = _build_single_membership_emit(
-        tmp_path, "queue", "waiters", [("trunk", "r1", 10, None)]
+        tmp_path,
+        "queue",
+        "waiters",
+        [("trunk", "r1", 10, True, None, 10, 0)],
+        [("trunk", "r1", 10, None)],
     )
     config = StreamConfig(
         content="membership-events",
