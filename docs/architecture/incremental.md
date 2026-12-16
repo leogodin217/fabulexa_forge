@@ -413,8 +413,8 @@ field.
 
 The **fingerprint** is a SHA-256 over a canonical JSON document (UTF-8, sorted keys,
 compact separators, no NaN/Infinity) of: the parsed `ExportConfig` (model dump, the
-documentation-presentation surfaces excluded — `readme_overlay` and the three
-per-column description-override surfaces
+documentation-presentation surfaces excluded — `title`, `readme_overlay` and the
+description-override surfaces
 ([`documentation-channel.md`](documentation-channel.md) § The author description
 override) — the fingerprint guards data-seam consistency, and those fields provably
 never affect data, so improving documentation mid-drip must not halt a drip; the
@@ -470,7 +470,11 @@ discarded at the next staging.
 
 Each emitting invocation — `--next` window, range, or empty window — rewrites the
 companion README + manifest whole-state after the window's data and cursor are
-committed; a drained invocation writes nothing, artifacts included. Placement,
+committed; a drained invocation writes nothing, artifacts included. The driver hands the
+companion writer the period the target holds (`WindowedArtifactState`): from the start of the
+data to the window's end for `--next`, whose target accumulates, and the range's own bounds for a
+range. A range's references into a table it delivers by `append` or `upsert` are marked
+`partial` (`mark_range_partials`; [`references.md`](references.md) § Windowed exports). Placement,
 writing rules, and the accepted last-window staleness wart are owned by
 [`companion-artifacts.md`](companion-artifacts.md).
 
@@ -733,6 +737,7 @@ usage error on stderr, exit 1, before the emit opens).
 | [`temporal-elections.md`](temporal-elections.md) | The election vocabulary the ordinal invariance reading is election-aware over |
 | [`declared-keys.md`](declared-keys.md) | The `declare_keys` capability and its per-write-regime window gating |
 | [`companion-artifacts.md`](companion-artifacts.md) | The README + manifest pair each emitting invocation rewrites whole-state; the census and fingerprint exclusions it motivates |
+| [`references.md`](references.md) | What a windowed export's references state, and which a range marks `partial` |
 | [`supplements.md`](supplements.md) | Supplement tables — `snapshot` every window, the fingerprint's `supplements` map, the removed-directory naming the source-is-output gate reads |
 | [`date-dimension.md`](date-dimension.md) | The generated calendar — `snapshot` every window, the per-window range guard, the `date_ref` value-channel reading |
 | [`reader.md`](reader.md) | The `Emit` / `Sidecar` surface the driver reads through |

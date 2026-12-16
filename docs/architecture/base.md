@@ -728,6 +728,7 @@ gating are owned by [`declared-keys.md`](declared-keys.md).
 | [`slice-only.md`](slice-only.md) · [`notices.md`](notices.md) | The reused omission policy and the channel its notices, and the `column-absent-from-corrupted-bundle` notice, flow through |
 | [`declared-keys.md`](declared-keys.md) | The opt-in `declare_keys` capability — declared primary-key / uniqueness constraints on base's flat tables |
 | [`key-election.md`](key-election.md) | The cross-mode key-election surface — the elective id-space value surface beside the always-on index keys, the gates base's plan runs, the elected-key guard, and the shared edge render (cell sites and the translated order) every reference column goes through |
+| [`references.md`](references.md) | Where each reference's id and number columns point, as the README and the manifest state it |
 | [`temporal-elections.md`](temporal-elections.md) | The cross-mode temporal election vocabulary the `base.render` declaration list's temporal spellings render through |
 | [`value-rendering-elections.md`](value-rendering-elections.md) | The unified `render` map's grammar and the typed value elections (`instant` / `decimal` / `json_precision`) the `base.render` entries carry |
 | [`playback.md`](playback.md) | Shaped state and the bridging theorem that make direct-horizon equivalent |

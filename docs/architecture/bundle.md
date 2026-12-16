@@ -440,7 +440,7 @@ form (`"trunk@A"`). Consequences:
   the `sim_time` it forked from its parent — `null` exactly on a root branch and
   never later than `slice_at` (C8 holds both). Before it the branch's rows are its
   parent's. Forge carries it into every export's identity (the manifest's `emit`
-  block and the README) and cuts nothing at it: no export, window or playback ask
+  block) and cuts nothing at it: no export, window or playback ask
   starts at a branch's start.
 - **Paired comparison needs a future contract.** Branch-aware export — joining two
   branches on `(kind, record_id)` under identity preservation — is parked: a

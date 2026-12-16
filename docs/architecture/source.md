@@ -1205,7 +1205,8 @@ documentation as YAML comments — scenario narrative and table descriptions —
 under the shared
 annotation contract ([`documentation-channel.md`](documentation-channel.md)
 § `init` annotations); comments are not grammar, so the self-gating posture is
-untouched.
+untouched. The required `title` is proposed from the emit's scenario name
+([`companion-artifacts.md`](companion-artifacts.md) § The title).
 
 | Emit condition | Proposal |
 |---|---|
@@ -1834,6 +1835,7 @@ writer semantics, CSV posture, and incremental gating are owned by
 | [`writers.md`](writers.md) | The CSV / DuckDB adapters source shares with every mode |
 | [`declared-keys.md`](declared-keys.md) | The opt-in `declare_keys` capability — per-render declared primary-key / uniqueness constraints |
 | [`key-election.md`](key-election.md) | The cross-mode key-election surface — elected identity and edge rendering, and the election gates source's export runs |
+| [`references.md`](references.md) | Where each reference column, a junction's two sides and the change log's `item_id` point, as the README and the manifest state it |
 | [`temporal-elections.md`](temporal-elections.md) | The cross-mode temporal election vocabulary the unified `render` map's temporal spellings render through |
 | [`value-rendering-elections.md`](value-rendering-elections.md) | The unified `render` map's grammar, the typed value elections (`instant` / `decimal` / `json_precision`), and the event-log election-reach rule |
 | [`slice-only.md`](slice-only.md) | The export-wide `slice_only` policy source's omit-with-notice, `SourceSliceOnlyRead` refusal, and row-selection class gate instantiate |

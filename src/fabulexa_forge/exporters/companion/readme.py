@@ -362,7 +362,8 @@ def render_readme(
     windowed: WindowedArtifactState | None,
     manifest_filename: str,
 ) -> str:
-    """Render the README of one export invocation (§ 2's order and text).
+    """Render the README of one export invocation in the order of
+    `docs/architecture/companion-artifacts.md` § The README.
 
     Args:
         config: The export config: its title, mode and base `slice_at`.

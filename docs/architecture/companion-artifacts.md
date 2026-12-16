@@ -2,26 +2,30 @@
 
 **Status:** Implemented. Code is the contract — see
 [`exporters/companion/`](../../src/fabulexa_forge/exporters/companion/)
-(`overlay.py`, `readme.py`, `manifest.py`, `artifacts.py`, `templates/`) and
-[`tests/exporters/companion/`](../../tests/exporters/companion/). Public API:
+(`overlay.py`, `readme.py`, `reading_guide.py`, `dictionary.py`, `manifest.py`,
+`artifacts.py`) and
+[`tests/exporters/companion/`](../../tests/exporters/companion/), with whole READMEs
+read in [`tests/exporters/test_consumer_readme.py`](../../tests/exporters/test_consumer_readme.py)
+and [`tests/incremental/test_companion_artifacts.py`](../../tests/incremental/test_companion_artifacts.py).
+Public API:
 `load_readme_overlay`, `validate_overlay_tables`, `write_companion_artifacts`,
 `is_companion_artifact_name`, `ReadmeOverlay`, `WindowedArtifactState`
 (plus `ExportReport` / `TableReport` from
 [`exporters/query_spec.py`](../../src/fabulexa_forge/exporters/query_spec.py)).
 
 Every file-writing export invocation (dimensional, source, base — full or
-windowed) deposits two **companion artifacts** beside its datasets: a
-human-readable README and a machine-readable, deterministic manifest. Without
+windowed) deposits two **companion artifacts** beside its datasets: a README for the
+person who opens the data, and a deterministic manifest (JSON) for tools. Without
 them an export directory is mute — the bundle arrives self-describing
 (`base.json` for machines, an atlas for humans), and the reshape would sever
 that documentation exactly at the hand-off to the audience least equipped to
 recover it (educators, engineers, analysts who do not read Python). The README
-is rendered from three inputs — a forge-authored per-mode template (mode
-semantics), an optional author-supplied **overlay** (domain prose), and derived
-per-export facts — so regeneration is always safe: durable hand-written prose
-lives only in the *inputs* (template in the package, overlay beside the
-author's config), never in the generated output. The manifest carries only
-sourced per-export facts for tooling.
+answers that reader's first questions in their own terms: what the data is about, which
+dates it covers, which table to open, what joins to what. What only a tool needs
+(checksums, branch, slice, config) is in the manifest. The author writes the title, the
+**overlay**'s prose and the description overrides; everything else is generated, so
+regeneration is always safe: durable hand-written prose lives only in the author's config
+and overlay, never in the generated output.
 
 ---
 
@@ -47,8 +51,9 @@ sourced per-export facts for tooling.
   holding both the compiled plan and the overlay), invoking it immediately
   after plan compile, before any write; it finishes by invoking
   `write_companion_artifacts` after all data is delivered.
-- **Config surface.** One optional top-level `ExportConfig` field,
-  [`readme_overlay`](../../src/fabulexa_forge/config/models.py) — a path
+- **Config surface.** Two top-level `ExportConfig` fields
+  ([`config/models.py`](../../src/fabulexa_forge/config/models.py)): the required
+  `title` (§ The title) and the optional `readme_overlay` — a path
   resolved against the config file's directory by whoever loaded the config
   (the CLI's `_resolve_readme_overlay`; library callers do the same or pass no
   overlay). The model never touches the filesystem, keeping the config
@@ -62,24 +67,42 @@ sourced per-export facts for tooling.
   the file bytes' SHA-256; both `None` for an inline supplement), stated
   explicitly at every report-assembly site like its siblings. The overlay's
   `table:` slots validate against the union of plan and supplement names, so
-  a slot may name a supplement; the README renders a supplement as any table
-  under its ordering contract, with nothing to distinguish it.
+  a slot may name a supplement; the README lists a supplement as a "Side table".
 - **Date dimension.** The generated calendar reaches the companion writer as an
   ordinary `TableReport` whose `calendar` field carries its provenance — a
   `CalendarSource` (the declared inclusive range), stated explicitly at every
-  report-assembly site like `supplement`. Every report also carries
-  `references`, the output-column → referenced-output-table map the
-  dimensional plan stamps for `date_ref` (→ `dim_date`) and `fk` (→ the
-  resolved dim) columns, and `window_bounds`, the bound-shape `date_ref`
-  column → `valid_from` / `valid_to` map stamped at the same site, read by
-  the dictionary alone and transcribed into no manifest field; the source and
-  base modes state `calendar=None`, `references={}`, and `window_bounds={}`
+  report-assembly site like `supplement`; every other table states `calendar=None`
   ([`date-dimension.md`](date-dimension.md)). The overlay's
   `table:` slots range over plan, `dim_date`, and supplement names alike.
-- **Mode-neutral.** The companion writer holds no mode-specific branching; the
-  mode contributes its packaged template and its report.
+- **Shape, references and delivery.** Every `TableReport` also carries what the plan knows
+  and the companions print: the table's `shape` (§ Table shapes), its `references`
+  ([`references.md`](references.md)), and its `write_mode` and `upsert_key`, from which a
+  windowed export says how to take the table.
+- **Mode-neutral.** The companion writer holds no mode-specific branching: the mode
+  contributes its report, and picks one opening sentence of § How to read these tables.
 
 ## Semantics
+
+### The title
+
+`title` is required in every mode: one non-blank line naming the dataset for the person who
+opens it — the world as they would name it, then what this export of it is ("Riverside
+Hospital: data warehouse"). It is the README's first line and the manifest's top-level
+`title`, and it shapes no table.
+
+| Condition | Result |
+|---|---|
+| `title` absent, blank, or holding a line break (any `str.splitlines` boundary) | The config does not load (§ Validation Rules); the same holds for an `ExportConfig` built in Python |
+| `title` changed between two `--next` windows | Not a mismatch: the next window's README and manifest carry the new one |
+| The emit declares a `scenario_name` | It is not used as the title; the manifest mirrors it as `scenario_name` |
+
+`init` writes an active `title` as the first key under its header comments, in the
+dimensional and source proposals: `"<scenario_name>: data warehouse"` or `"<scenario_name>:
+application database"`, and the noun alone (`"Data warehouse"`) when the emit declares no
+name. The contract lets a `scenario_name` hold any text, so each run of whitespace in it
+collapses to one space and a blank one counts as absent: the proposal always loads
+(`propose_title` in
+[`init_annotations.py`](../../src/fabulexa_forge/exporters/init_annotations.py)).
 
 ### Artifact names and placement
 
@@ -146,8 +169,8 @@ a body; an H2 always starts a new slot.
 
 | Slot heading | Meaning |
 |---|---|
-| `## overview` | Export-level prose, rendered near the top of the README |
-| `## scenario` | The author's scenario text, rendered — and mirrored in the manifest — in place of the emit's `scenario_description`; an **empty** body withholds the emit's text. For a handout that must not repeat the emit's narrative (an unlabeled tier whose scenario names the answer) |
+| `## overview` | The README's overview, alone: the emit's narrative does not follow it (§ The README) |
+| `## scenario` | The author's scenario text, standing in place of the emit's `scenario_description`: in the manifest, and in the README when the overlay has no overview; an **empty** body withholds the emit's text. For a handout that must not repeat the emit's narrative (an unlabeled tier whose scenario names the answer) |
 | `## table: <name>` | Prose for one output table, rendered in that table's section. `<name>` is the author-facing output-table name (post-rename; an SCD-2 dim's view name where a view exists) |
 
 Heading matching is **exact and case-sensitive**: after stripping trailing
@@ -169,51 +192,160 @@ examples [`tests/exporters/companion/`](../../tests/exporters/companion/).
 
 ### The README
 
-The README is rendered output, never hand-edited. Its **ordering contract**: a
-title identifying the mode — suffixed with the emit's `scenario_name` when
-present — and a generated-artifact marker naming the manifest file; the
-overlay's `overview` (when present), then the emit's
-`scenario_description` (when present) — author prose first; either or both may
-be absent, and absence renders nothing. An overlay `scenario` slot takes the
-emit's narrative's place: its text renders there instead, and an empty slot
-renders nothing there; without the slot the emit's narrative renders exactly
-as above. Then the mode template's semantics
-prose; one section per output table in plan iteration order — the table's
-overlay note (when present), then the resolved table description (when
-present — author override, forge-pinned event-log prose, or the forwarded
-`tables[].description`; [`documentation-channel.md`](documentation-channel.md)
-§ The table-description resolution), then its derived column inventory (names, types, key markings, and
-per-column description and unit where the documentation channel yields them: the
-inheritance rule for a carried column, forge's own description for a dimensional
-`fk`, `ordinal`, `elapsed` or `scd_window` column), then declared-value gloss lists for closed-domain and
-kind-name-as-value columns, then row count (full exports only); then the
-resolved anchor facts (start instant and IANA zone — plus the elected grain
-when one is declared — or their absence); then
-emit identity — the base-format version, the `base.json` digest, the branch's
-`fork_path`, then its `forked_at` (the sim_time the branch forked from its parent,
-rendered `none (root branch)` on a trunk emit), `slice_at`, and the runtime
-anchor. Per-column documentation resolves through the reader's
-documentation view via the provenance maps on the report
-([`documentation-channel.md`](documentation-channel.md) § The
-column-inheritance rule, § Provenance carriage); an undocumented item renders
+The README is rendered output, never hand-edited. Its sections come in this order, and one
+with nothing to say is not written:
+
+| Section | Holds | Comes from |
+|---|---|---|
+| `# <title>` | | config |
+| Coverage line | the dates, the time zone, the number of tables | anchor, emit, window, report |
+| `## Overview` | one voice (below) | overlay, else emit |
+| `## How to read these tables` | the mode's opening sentences, a paragraph per shape present, closing notes | forge text |
+| `## Tables` | an index: name, type, and on a full export the row count | report |
+| `### <table>`, one per output table in plan iteration order | the overlay's note, the resolved description, the shape and delivery lines, the columns | overlay, dictionary, report |
+| Last line | the data is synthetic, what wrote it, and the manifest that holds the same facts | forge text |
+
+Forge's own sentences live in one module,
+[`reading_guide.py`](../../src/fabulexa_forge/exporters/companion/reading_guide.py), which
+is their only statement; this doc gives the rules they are chosen by. A description, unit or
+listed value resolves through the shared dictionary
+([`documentation-channel.md`](documentation-channel.md)); an undocumented item renders
 nothing — no placeholder, no TODO.
 
-Exact prose is authored in the templates, not specified here — but each mode's
-template must cover how to read its shape: the dimensional template the star
-layout, the SCD-2 validity columns and how to read a fact over membership
-intervals, the source template the state/junction
-tables and the polymorphic event log's `changes`, the base template the
-state-at horizon and the record-index key columns. Templates ship inside the
-package (one per mode,
-[`companion/templates/`](../../src/fabulexa_forge/exporters/companion/templates/)),
-so the installed CLI is self-sufficient; they are forge-maintained prose whose
-only change driver is a mode's own contract changing.
+**The overview has one voice.**
+
+| Overlay | README overview |
+|---|---|
+| a non-empty `## overview` | that text, alone |
+| no overview (or an empty one), `## scenario` with text | the `scenario` text |
+| no overview, an empty `## scenario` | no section |
+| neither slot, or no overlay | the emit's `scenario_description`; no section when it declares none |
+
+The manifest's `scenario_description` does not depend on `## overview`: it is the emit's,
+or what the `scenario` slot makes of it.
+
+**The coverage line.** Instants are the anchor's wall clock in its zone, to the minute, and
+both show seconds when either has any.
+
+| Export | The line says |
+|---|---|
+| Full | the data covers its start to its end; the end is the slice, or a base export's earlier `slice_at` |
+| `--next` window | the data covers its start to the window's end "so far"; "so far" goes once the window reaches the slice |
+| `--from` / `--to` range | the export holds one period, the range's bounds |
+
+A window's or range's end is the earlier of its own end and the slice, but a range that
+starts at or past the slice shows its own end, since the earlier one would print its dates
+backwards. A `second` or `minute` grain on the anchor adds that times are cut to it. Without
+an anchor the line says that times are whole numbers, nanoseconds from the start of the data,
+and gives the bounds as such. Every form ends with the number of tables.
+
+### Table shapes
+
+Every output table has one shape (`TableShape` in
+[`query_spec.py`](../../src/fabulexa_forge/exporters/query_spec.py)): what a reader is
+looking at. Every compiler states it, with no default; source and dimensional resolve it
+from the plan in a module of their own
+([`source/shapes.py`](../../src/fabulexa_forge/exporters/source/shapes.py),
+[`dimensional/shapes.py`](../../src/fabulexa_forge/exporters/dimensional/shapes.py)). It
+picks the index label, the paragraph under "How to read these tables" and the line under
+the table's heading.
+
+| Form | Which tables |
+|---|---|
+| `fact` | `role: fact` on the `records` or `history_point` grain |
+| `fact_span` | `role: fact` on the `membership`, `history_interval` or `journey` grain |
+| `dimension` | dimensions on the `records` grain without `scd: type2` |
+| `dimension_other` | dimensions on any other grain |
+| `dimension_history` | `scd: type2` dimensions |
+| `current_records` | source state tables |
+| `link_span` | source junctions that deliver a bound of their interval |
+| `link` | source junctions that deliver neither |
+| `change_log` | the source event log |
+| `every_record` | base tables |
+| `calendar` | `dim_date` |
+| `side_table` | supplements |
+
+- **Bounds.** A `dimension_history` and a `link_span` table name their start and end columns
+  as delivered, after renames, and the line under the heading reads "one row per version" or
+  "one row per link, from … until …" with those names. With either bound not delivered, the
+  line leaves the clause out.
+- **Selected rows.** A table whose `where` or `state` selects rows says that it leaves some
+  records out. The change log says so when any one of its sources is filtered, not only when
+  all are: otherwise it would hide that records are missing.
+- **The paragraphs.** Only the mode's opening sentences are the same for every export of the
+  mode, so they may speak of fact tables or of a "joins" mark that this export has none of.
+  After them, no form, column or delivery the export lacks is mentioned. The paragraph on
+  dimensions with history names the bounds of the first such table that delivers both. The
+  change log's compares it with current records only when the export holds some, and says how
+  to look an item up at an earlier time except in a range, which holds only its own rows. Base's
+  paragraph on record numbers appears only when some table has a reference.
+- **The closing notes** say how a `--next` CSV target's folders go together, which tables of a
+  `--next` `.duckdb` file only record the deliveries, that a list of values or joins is what is
+  possible and not what occurs, and that a whole-number time counts nanoseconds. Each is
+  written only where it applies. A whole-number time is recognised by what the column carries,
+  never by its unit: a duration may count nanoseconds too.
+
+**Delivery lines.** A windowed export is not one finished table per name, so each table says
+how to take it:
+
+| Invocation | Table delivered by | The line under the heading says |
+|---|---|---|
+| `--from` / `--to` range | `append` or `upsert` | it holds only the period's new or changed rows |
+| the same | `replace`, but for the calendar and side tables | it holds every row, as it stood at the period's end |
+| `--next`, CSV | `replace` | each folder holds it whole: use the newest |
+| the same | `append` | read all the folders together |
+| the same | `upsert` | for each `upsert_key`, keep the rows of the newest folder that has it |
+| `--next`, DuckDB; a full export | any | nothing: the file holds the tables put together |
+
+### A column's line
+
+A column's bullet gives its name and type, where it joins, its declared-key mark, its
+description and unit, and its listed values.
+
+| The column | Its line |
+|---|---|
+| Points at one target column | ``joins `customers.id` `` |
+| Points at a table that delivers no matching column | ``points at `dim_x` ``; beside targets that do, the joins come first |
+| A target with history | adds that it holds one row per version |
+| A `partial` target | adds that not every value has a row there. Several targets of one condition that are **all** partial carry no mark: a kind split over tables is expected to have each value in one of them. One partial target beside a complete one is marked, since an unmarked "or" would send the reader to a table that drops rows |
+| A target column of another type | adds "compare as text" |
+| Targets under one condition | the condition is on the line: "when `patient_kind` is `patient`" |
+| Targets under several conditions | one sub-bullet per condition |
+| Listed values, none explained | on the line |
+| Listed values, any explained | one sub-bullet per value |
+
+A text placed on a bullet is folded to one line, so a column's description or a value's
+explanation cannot break the list it sits in.
+
+### What forge's own text may hold
+
+- **No words of the engine.** The README's reader knows neither forge nor the bundle, so
+  forge's text blocks, labels and dictionary strings hold none of the words in
+  [`tests/_support/word_guard.py`](../../tests/_support/word_guard.py) ("emit", "slice",
+  "kind", "anchor" and the like). The match is whole-word and ignores case; text in backticks
+  is exempt, since it is the author's or the emit's name for something. The product's name
+  appears once, in the last line.
+- **No SQL block.** A SQL block in a generated README is always the author's, carried byte
+  for byte, so `tools/qa/readme_sql.py` runs on a generated README as on a hand-written one.
+- **Real column names.** Every "joins" mark and every column the guide names is a
+  `table.column` token, which the same check proves against the dataset. The merge-gate
+  matrix runs it on each curated export's own README ([`../PROCESS.md`](../PROCESS.md)).
+
+Prose that is not forge's own is carried as written, engine words included: a description
+that comes with the data may speak of how the data was made. The place to change it is where
+it was written, or a `description` override in the config. Two limits follow from carrying
+text and names as they are:
+
+- A table's description, the overlay's prose and the emit's narrative are raw markdown. A
+  code fence left open in a table's description swallows the rest of the README.
+- An index entry links to `#` and the table's name in lower case, so two tables whose names
+  differ only in case share one link, and the second row opens the first table.
 
 ### The manifest
 
 `<prefix>-manifest.json` is a single JSON document; its field set is defined
 by [`manifest.py`](../../src/fabulexa_forge/exporters/companion/manifest.py)
-(`build_manifest_document`) — mode, format, package version, emit identity
+(`build_manifest_document`) — title, mode, format, package version, emit identity
 (including the SHA-256 of `base.json`'s bytes and the sole branch's `fork_path`,
 `forked_at` and `slice_at`), the resolved anchor, the
 embedded config, windowed facts, and per-table entries. Its own
@@ -245,12 +377,11 @@ Normative rules the code conforms to:
   `null`, the manifest's stable-field-set posture, matching `primary_key`:
   `null` encodes absence faithfully, never a default.
 - **The overlay's `scenario` slot is mirrored and named.** With the slot,
-  `scenario_description` carries the README's text — the author's, or `null`
-  when withheld — and a top-level `scenario_description_origin:
+  `scenario_description` carries the author's text, or `null`
+  when withheld, and a top-level `scenario_description_origin:
   "readme_overlay"` says so: the text is the overlay's (the embedded config
   names the file), never the emit's, and a `null` beside it means withheld,
-  not undeclared. So `scenario_description` holds what the README shows; a
-  consumer that needs the emit's own text reads the bundle's `base.json`,
+  not undeclared. A consumer that needs the emit's own text reads the bundle's `base.json`,
   whose SHA-256 `emit` records. The origin key is the one top-level field
   present only when used, so without the slot the manifest's top-level
   document is unchanged. The embedded config copy can still grow: a source
@@ -260,9 +391,13 @@ Normative rules the code conforms to:
   manifest carries is added, removed, or changes meaning. An optional key
   written only when its feature is used (e.g. `scenario_description_origin`)
   does not bump it. The embedded config copy follows the config models, so a
-  new optional config key appears there (as `null`) without a bump. It is 6:
-  the last bump added `emit.forked_at`, which every manifest carries — JSON `null`
-  on a trunk emit (a root branch has no start), the integer on a non-root emit.
+  new optional config key appears there (as `null`) without a bump. It is 7: every
+  manifest carries `title`, and `columns[].references` is a list of objects or `null`.
+- **`title` stands at the top level** as well as in the embedded config. The config copy
+  moves with the config models and without a version bump, so a consumer does not have to
+  read it for the dataset's name.
+- **`emit.forked_at`** is JSON `null` on a trunk emit (a root branch has no start) and the
+  integer on a non-root emit.
 - **Keys are transcribed declarations, never inferences.** `primary_key` /
   `unique` carry only what `declare_keys` declared — a surface the base and
   source modes have and the dimensional mode does not, so a dimensional
@@ -270,14 +405,15 @@ Normative rules the code conforms to:
   The key *election* (which identity surface presents as each table's id) is
   on record in every mode via the embedded config's `keys` block.
 - **The embedded config includes `readme_overlay`** — the manifest documents
-  everything that shaped the export. The exclusion of `readme_overlay` from
+  everything that shaped the export. The exclusion of `title` and `readme_overlay` from
   the incremental fingerprint is the fingerprint's alone
   ([`incremental.md`](incremental.md) § Drained detection and the cursor).
 - **`row_count` is per-invocation truth.** Full exports carry counts; windowed
   invocations carry null — a window's counts describe the window, not the
   accumulated target. `incremental` is null on a full export; on a windowed
   invocation it carries the regime, the window or range label, and the next
-  window index (null on a range).
+  window index (null on a range). The period's instants are in the label and the README,
+  not in fields of their own.
 - **`tables[].supplement` names the non-emit source.** `null` for every mode
   table; `{"file": <as declared>, "sha256": <hex>}` for a file supplement;
   `{"file": null, "sha256": null}` for an inline one — the key always
@@ -295,10 +431,10 @@ Normative rules the code conforms to:
   `columns[].description` come from the forge-pinned calendar dictionary;
   `unit`, `enum_options`, `primary_key`, `unique`, and `supplement` are `null`.
   The embedded config carries `date_dimension` as declared.
-- **`columns[].references` names the referenced output table.** `"dim_date"`
-  for a `date_ref` column of every shape, the resolved dim table's name for an `fk` column,
-  `null` elsewhere — transcribed from the report's `references` map, never
-  re-derived from config or SQL.
+- **`columns[].references` says where a column's value points.** A list of `{table, column,
+  when, partial}` objects in every mode, or `null` for a column that has none to state:
+  transcribed from the report, never re-derived from config or SQL. The meaning of an entry is
+  [`references.md`](references.md)'s.
 
 ## Invariants
 
@@ -307,18 +443,24 @@ Normative rules the code conforms to:
    `--from`/`--to`) → byte-identical README and manifest. Neither artifact
    carries a wallclock generation timestamp or any machine-local value.
 2. **Sourced values only.** Every manifest value and every README sentence
-   traces to the mode template (forge-authored), the overlay
-   (author-authored), or a value derived from the emit, the config, the
+   traces to forge's own text (`reading_guide.py` and the pinned dictionary), the author's
+   title, overlay and overrides, or a value derived from the emit, the config, the
    resolved anchor, the compiled plan, or the package version. Nothing is
    fabricated.
 3. **Artifacts are inert.** Dataset bytes, table sets, notices, and exit codes
-   are identical with and without companion artifacts; artifacts are written
+   are identical with and without companion artifacts, and whatever the title, overlay and
+   descriptions say; artifacts are written
    only after data delivery, and the one outcome they add is the
    artifact-write-failure error (§ Writing rules: what it leaves behind).
 4. **Generated output is never an input.** No invocation reads an earlier README
    or manifest to render its own; each is rendered whole, and an edit made by hand
    is lost when `--next` or a second config into one `.duckdb` file rewrites the
-   pair. Durable hand-written prose lives only in the overlay and the templates.
+   pair. Durable hand-written prose lives only in the config and the overlay.
+5. **The README and the manifest agree.** Both print one resolved dictionary and one set of
+   references.
+6. **The README describes this export.** After the mode's opening sentences it mentions no
+   shape the export does not hold, names every column by its delivered name, and says of each
+   windowed table which rows it holds.
 
 Invariants relied on: plan iteration order is deterministic (the notice
 channel already depends on it); the writers' Arrow materialization is the
@@ -330,8 +472,10 @@ export renders identical documentation.
 
 ## Validation Rules
 
-**Parse-time (Pydantic).** A present `readme_overlay` is a non-empty,
-non-whitespace path string (`readme_overlay_nonempty`).
+**Parse-time (Pydantic).** A config mapping holds a `title` (`title_is_present`, whose
+message says what to write rather than only naming the key), and it is one non-blank line
+(`title_is_one_line`). A present `readme_overlay` is a non-empty, non-whitespace path string
+(`readme_overlay_nonempty`).
 
 **Load-time (overlay grammar).** `ReadmeOverlayInvalid` — a `ConfigError`,
 raised by `load_readme_overlay` before any emit or plan exists: the file is
@@ -347,12 +491,43 @@ the CLI's existing `(ReaderError, ExporterError)` funnel renders them as
 exit 1.
 
 **Fingerprint exclusion (behavioral, test-guarded).** The incremental
-fingerprint's canonical config dump excludes `readme_overlay`; changing only
-the overlay pointer or content never raises `IncrementalFingerprintMismatch`
+fingerprint's canonical config dump excludes `title` and `readme_overlay`; changing only
+the title, or the overlay's pointer or content, never raises `IncrementalFingerprintMismatch`
 ([`tests/incremental/test_fingerprint.py`](../../tests/incremental/test_fingerprint.py)).
 
 ## Rationale
 
+- **`title` is required, with no fallback.** The emit's `scenario_name` is optional, and it
+  would name a warehouse and an application database of one world alike. A `## title` overlay
+  slot would make every export need an overlay file. An optional title filled with the mode's
+  name is a placeholder, and a dataset nobody named teaches that names do not matter. Only a
+  contract that required `scenario_name` would reopen this.
+- **Title, coverage, overview, tables, in that order.** A student's first questions are what,
+  when and which table. An overview can run to hundreds of lines, so the dates and a link to
+  the table list come before it.
+- **One voice in the overview, and the author's wins.** The emit's narrative explains how the
+  data was made, which can be the answer to the exercise. An overlay that has both an overview
+  and a `scenario` text prints only the first; text an author wants from the narrative goes in
+  the overview.
+- **The text is chosen by what the export holds and names its own columns.** One fixed page
+  per mode would explain a change log that is not there, and `left_at` to a reader whose
+  column is called something else. It is a module, not a packaged template: text picked
+  paragraph by paragraph, with column names in it, would need a template language.
+- **Facts and links that span time are told apart from those that do not.** "One row per
+  stretch of time" is false of a click, and "one row per thing that happened" is false of a
+  stay. The grain and the delivered bounds already say which is which.
+- **A supplement is labelled "Side table".** "Dimension" would claim a place in the star that
+  nobody checked.
+- **The README prints no grain line from the config's `key`.** It is what a reader wants most,
+  but forge does not check a dimensional `key` for uniqueness, and a wrong sentence about
+  grain is worse than none: authors' table descriptions say it. A uniqueness check on `key`
+  would reopen this.
+- **The last line says the data is synthetic.** A reader of a hospital dataset is owed that
+  fact, and it gives nothing away about an exercise. The line does not say what a later export
+  does to the file, which depends on the target (§ Writing rules).
+- **An export of a corrupted bundle reads like a clean one.** The README states the design and
+  the rows break it, as a real extract's documentation does. Whether students are told is the
+  teacher's choice, and the overlay is where to say it.
 - **The overlay is a separate file, not inline config prose.** Domain prose is
   markdown-shaped and table-scoped; keeping it beside the author's config in
   its own file preserves the config's emit-independence and lets the README be
@@ -383,11 +558,14 @@ the overlay pointer or content never raises `IncrementalFingerprintMismatch`
 
 ## Boundaries
 
-- **Streaming has no companion artifacts.** Its sinks (stdout, Kafka) are not
-  all directories; a streaming-side companion surface is a separate design.
-- **The corrupt path has no companion artifacts.** A corrupted base ships
-  `defects.json`; a corrupt-side README is a separate design (and must not
-  leak the answer key).
+- **Streams have no README and no manifest, and `StreamConfig` takes no title.** A stream
+  goes to stdout, Kafka or files, and only files have a "beside". A useful one would need
+  overlay slots for topics, a dictionary for payload fields the stream plan does not carry,
+  and text for two event formats. The owner deferred it; each world's hand-written README
+  describes its topics.
+- **A corrupted bundle has no README, and `CorruptConfig` takes no title.** `corrupt` writes
+  an input for forge, not a dataset to hand out, and its ground truth is `defects.json`. The
+  owner deferred a README for it; one must not leak the answer key.
 - **`validate`, `compare`, and `init` write none.** `init` writes no datasets;
   companion artifacts document delivered output only.
 - **No new reserved output names.** Artifact filenames cannot collide with
@@ -400,15 +578,17 @@ the overlay pointer or content never raises `IncrementalFingerprintMismatch`
 
 | Document | Why |
 |---|---|
-| [`documentation-channel.md`](documentation-channel.md) | The inheritance and provenance rules the README's per-column documentation and the manifest's documentation fields render under |
+| [`../migrations/titles-references-and-readme.md`](../migrations/titles-references-and-readme.md) | What a consumer of the config, the manifest or the README meets: the required title, manifest version 7 with an example of each key, what is in the manifest and not in the README |
+| [`references.md`](references.md) | What a `references` entry means, how each mode resolves it, and the gate that tests it |
+| [`documentation-channel.md`](documentation-channel.md) | The inheritance and provenance rules the README's per-column documentation and the manifest's documentation fields render under, and forge's own wording |
 | [`reader.md`](reader.md) | The documentation view (§ The documentation view) the builders resolve every provenance entry through |
-| [`incremental.md`](incremental.md) | The windowed caller — whole-state artifact rewrite after data + cursor commit, the CSV census exclusion, the fingerprint's `readme_overlay` exclusion |
+| [`incremental.md`](incremental.md) | The windowed caller — whole-state artifact rewrite after data + cursor commit, the CSV census exclusion, the fingerprint's `title` and `readme_overlay` exclusions |
 | [`writers.md`](writers.md) | The Arrow transcription authority the report's columns/types come from |
 | [`supplements.md`](supplements.md) | The supplement tables whose provenance the manifest's `tables[].supplement` records and whose source files `companion_artifact_paths` guards |
-| [`date-dimension.md`](date-dimension.md) | The generated calendar whose range the manifest's `tables[].calendar` records, and the `date_ref` / `fk` references `columns[].references` names |
+| [`date-dimension.md`](date-dimension.md) | The generated calendar whose range the manifest's `tables[].calendar` records |
 | [`declared-keys.md`](declared-keys.md) | The `declare_keys` declarations the manifest transcribes |
 | [`key-election.md`](key-election.md) | The `keys` election on record via the embedded config |
-| [`anchor.md`](anchor.md) | The resolved `EffectiveAnchor` the manifest and README report |
+| [`anchor.md`](anchor.md) | The resolved `EffectiveAnchor` the manifest records and the README's coverage line reads |
 | [`dimensional.md`](dimensional.md) / [`source.md`](source.md) / [`base.md`](base.md) | The three file-writing engines whose entry points return the `ExportReport` and invoke the companion writer |
 | [`notices.md`](notices.md) | The notice channel this surface deliberately does not touch |
 | [`../../CLAUDE.md`](../../CLAUDE.md) | Principles — faithful reshaping (Invariant 2 is Principle #3 for documentation), no invented mapping values |

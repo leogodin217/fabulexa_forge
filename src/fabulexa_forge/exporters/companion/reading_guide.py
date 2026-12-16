@@ -304,7 +304,8 @@ def coverage_line(
     windowed: WindowedArtifactState | None,
     table_count: int,
 ) -> str:
-    """The README's second line: dates, zone, number of tables (doc § 2).
+    """The README's second line: dates, zone, number of tables
+    (`docs/architecture/companion-artifacts.md` § The README).
 
     Args:
         anchor: The resolved anchor, or None.
@@ -449,7 +450,8 @@ def how_to_read(
     lists: bool,
     raw_times: bool,
 ) -> str:
-    """The body of "How to read these tables" (doc § 2).
+    """The body of "How to read these tables"
+    (`docs/architecture/companion-artifacts.md` § Table shapes).
 
     Args:
         mode: The export mode: its opening sentence.
@@ -460,12 +462,13 @@ def how_to_read(
         raw_times: Some delivered time is a whole number.
 
     Returns:
-        The mode's sentence, one paragraph per form present in the doc's
-        order, then the closing notes that apply. The mode's sentence is the
-        same for every export of the mode, so it may speak of fact tables or
-        of a "joins" mark this export has none of. What follows it names no
-        form and no column the export does not hold, and on a range it does
-        not say that the change log shows how an item looked earlier.
+        The mode's sentence, one paragraph per form present, in the order of
+        `_FORM_PARAGRAPHS`, then the closing notes that apply. The mode's
+        sentence is the same for every export of the mode, so it may speak of
+        fact tables or of a "joins" mark this export has none of. What follows
+        it names no form and no column the export does not hold, and on a
+        range it does not say that the change log shows how an item looked
+        earlier.
     """
     paragraphs = [_MODE_SENTENCES[mode]]
     paragraphs.extend(
@@ -529,8 +532,9 @@ def shape_lines(
     fmt: Literal["csv", "duckdb"],
     windowed: WindowedArtifactState | None,
 ) -> tuple[str, ...]:
-    """The lines under one table's heading (doc § 2): its form's line, the
-    "leaves some records out" line when it selects rows, its delivery line.
+    """The lines under one table's heading
+    (`docs/architecture/companion-artifacts.md` § Table shapes): its form's line,
+    the "leaves some records out" line when it selects rows, its delivery line.
 
     Args:
         table: The table's report.
