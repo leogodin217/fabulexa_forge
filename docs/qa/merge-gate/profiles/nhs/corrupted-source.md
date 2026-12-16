@@ -6,7 +6,7 @@
 |---|---:|---:|---:|
 | appointments | 9668 | 8 | 9668 |
 | cancer_clinics | 5 | 13 | 5 |
-| clinical_event_resources | 21342 | 5 | 18361 |
+| clinical_event_resources | 21342 | 5 | 18362 |
 | clinical_events | 119971 | 5 | 119968 |
 | consultant_assignments | 12979 | 7 | 30 |
 | consultants | 30 | 13 | 30 |
@@ -19,7 +19,7 @@
 | specialty_queue_waits | 52 | 8 | 2 |
 | specialty_queues | 11 | 9 | 11 |
 | theatres | 5 | 10 | 5 |
-| versions | 244047 | 6 | 244047 |
+| versions | 249230 | 6 | 249230 |
 | ward_stays | 2864 | 6 | 10 |
 | wards | 10 | 15 | 10 |
 
@@ -28,7 +28,7 @@
 - cancer_clinics.deactivated_at: 100 % NULL
 - cancer_clinics.min_lead_ns: 100 % NULL
 - cancer_clinics.working_window: 100 % NULL
-- clinical_event_resources: 21342 rows over 18361 distinct event_id
+- clinical_event_resources: 21342 rows over 18362 distinct event_id
 - clinical_events: 119971 rows over 119968 distinct id
 - consultant_assignments: 12979 rows over 30 distinct consultant_id
 - consultants.deactivated_at: 100 % NULL

@@ -4,15 +4,18 @@ Every export and stream profile in `profiles/`, read against its world's `ATLAS.
 (the emit's own description of its world), the emit's facts page
 (`docs/sprints/format-19-examples/facts/<world>.md`: the sidecar's row census, types and
 membership tables), the config's header comment and the world's `expected-empty.yaml`.
-The profiles come from the real run on the seven named worlds at composite 4a284c048
-recorded in `matrix.md`: every row exit 0, every peak under 4 GiB, THP `madvise`.
-saas-billing's `source`, `corrupt-every-op` and `corrupted-source` rows are a re-run of
-2026-12-11 on the same emit, after source `init` began proposing every engine kind
-active (sprint small-builds, Phase 2). Both source rows were first red on the zero
-gate (the allowlist had no `source:` block for the empty `pairing`) and are clean
-after the allowlist gained one. corrupt-every-op ran twice, the second time only so
-corrupted-source could re-run; its `defects.json` was byte-identical between the runs.
-Every other row predates that change.
+The profiles come from one real run of 2026-12-16 on the seven named worlds at composite
+4a284c048, recorded in `matrix.md`: 53 rows, every row clean, every peak under 4 GiB, THP
+`madvise`. Of the 35 profiles, 23 are what the runs of 2026-12-11 to 2026-12-15 wrote.
+Twelve moved, and their entries below are re-read:
+
+| Profile | What moved it |
+|---|---|
+| every `corrupted-source` | The every-operation config injects `mistype_reference`, the thirteenth operation, and narrows `drop_events` and `freeze_series` to a few properties (#124); the audit log keeps an entry for a change that collided (#97); a deleted record's key stays readable where it is named (#96) |
+| parent-child `source` (and its `corrupted-source`) | Source `init` proposes every engine kind (#92) |
+| parent-child `dimensional` | `init` proposes the journey grain (#106), and Type 2 only for a tracked column (#114) |
+| parent-child and saas-billing `stream` | Streaming `init` leaves out a kind with no rows (#114) |
+| security-logs `source` (and its `corrupted-source`) | `security_events` publishes `details`, reduced to one key (#119) |
 
 Each entry states four things:
 
@@ -37,9 +40,10 @@ How to read two kinds of gate cell:
   with nothing to check, and the matrix says so: scd2 on every source and base row,
   refs only where neither the config nor the manifest states an edge. Whether a declared
   defect reached the export is answered in the entries below, from the data. A
-  reference whose target is gone reaches a source export as a NULL id, because the key
-  election renders it that way (`docs/architecture/key-election.md`).
-- **`coverage: I/12 injected (T targeted)`.** On `corrupt-every-op`, I counts the
+  reference whose target is gone shows the key the corrupter recorded for it, which joins
+  nothing (-1 for a dangled one): `docs/architecture/key-election.md`. That is what
+  `info:FAIL` says in the refs cell of a `corrupted-source` row.
+- **`coverage: I/13 injected (T targeted)`.** On `corrupt-every-op`, I counts the
   operations that declared at least one defect and T the operations the generator
   found a target for. When a targeted operation injects nothing, the row names it.
 
@@ -52,17 +56,11 @@ How to read two kinds of gate cell:
   2026-01-01..2026-04-30 (120 dates) around a 90-day run (2026-01-05 to 2026-04-05).
   The range is the config's `date_dimension`, so the rows are what the author declared;
   the header does not say why the calendar is padded to whole months.
-- **Unedited `init` proposals, recorded:** parent-child's stream streams the two empty
-  engine topics and saas-billing's streams `engine__pairing` (0 events each, census
-  facts). Source `init` now proposes every engine kind active, each as a state table
-  (the collection junctions stay commented stubs). saas-billing's re-run source rows
-  carry `decision` and an empty `pairing`, and its `corrupted-source` row now shows 11
-  of the 12 operations (was 3). The empty `pairing` first failed the zero gate on both
-  source rows: `docs/examples/saas-billing/expected-empty.yaml` allowlisted
-  `engine__pairing` under `base:` only. It now has a `source:` block naming `pairing`,
-  and both rows re-ran clean. parent-child's source and
-  corrupted-source rows predate this change (their proposal still leaves the two
-  empty engine kinds commented); the §7 matrix refresh re-runs them.
+- **Unedited `init` proposals, recorded:** source `init` proposes every engine kind, each
+  as a state table (the collection junctions stay commented stubs), so saas-billing's and
+  parent-child's source rows carry `decision` and an empty `pairing` (parent-child's
+  `decision` is empty too). `expected-empty.yaml` allowlists each with its census line.
+  Streaming `init` leaves out a kind with no rows, so no proposed topic is empty.
 - **Matrix design, recorded:** the scd2 and refs gates cannot tell a checked PASS from
   a vacuous one. The matrix's cell text says which.
 
@@ -81,7 +79,7 @@ Config: curated `docs/examples/nhs/dimensional.yaml`. Gates: scd2, refs, trace, 
 
 1. **Names.** All domain words. Twelve dims: patient, consultant, ward, theatre, diagnostic_test, procedure, medication, the three clinic diaries (outpatient_clinic, cancer_clinic, operating_list), specialty_queue and date. The facts are named for NHS care processes: emergency_care, admitted_care, outpatient, diagnostics, cancer_pathway, surgical_pathway, post_discharge, fft, fft_response, waiting_list_deterioration, booking, ward_stay, specialty_queue_wait, consultant_allocation/caseload, the catalogue bridges (medication_administration, diagnostic_test, procedure, theatre_session), hai_status, patient_status and `fact_pathway_state`, one journey table over the nine patient pathways (`pathway_type`, `episode_number`). The header's name table keeps 29 legacy warehouse names, renames 2 and adds dim_specialty_queue and fact_specialty_queue_wait.
 2. **Populations.** All counts match the census. dim_patient has 55,298 Type-2 versions over 15,481 distinct patient_id (records__patient 15,481). Consultant 30, ward 10, theatre 5, diagnostic_test 12, procedure 30, medication 10 and each clinic diary 5 equal their records__ counts; dim_specialty_queue is 11 (records__engine__queue: 6 consultant specialties, 5 ward specialties). The care facts split engine__decision (119,968) by decision type, as the header's name table lists. fact_booking 9,668 = records__engine__booking. fact_consultant_allocation 12,979 = membership__consultant__capacity__holders. fact_ward_stay 2,864 = membership__ward__capacity__holders. fact_specialty_queue_wait 52 = membership__engine__queue__waiters. The four bridges sum to the decision bindings: 5,844 + 10,641 + 3,371 + 1,486 = 21,342. fact_consultant_caseload 25,808, fact_hai_status 19,914 and fact_patient_status 46,325 equal their history series (the header's counts). dim_date has 1,096 rows: 1,095 days to the horizon plus 1.
-3. **Occupancy and correspondence.** The overlay's three `-- expect: no rows` blocks return nothing on this row's export (`readme_sql.py` over `README-overlay.md`: 5 blocks run, 3 with an expectation, 0 findings). No ward holds more patients than its `total_beds` at any instant. Every one of the 2,864 stays has its spell's `ward_assignment` milestone in fact_admitted_care (same patient, `assigned_at = occurred_at`), and every one of the 2,864 milestones has its stay.
+3. **Occupancy and correspondence.** The overlay's three `-- expect: no rows` blocks return nothing on this row's export (`readme_sql.py` over `README-overlay.md`: 7 blocks run, 4 with an expectation, 3 printed results compared, 0 findings). No ward holds more patients than its `total_beds` at any instant. Every one of the 2,864 stays has its spell's `ward_assignment` milestone in fact_admitted_care (same patient, `assigned_at = occurred_at`), and every one of the 2,864 milestones has its stay.
 4. **Flags.** All explained.
    - fact_booking has three per-diary fks and each row fills exactly one of them: outpatient_clinic_id 44.0 %, cancer_clinic_id 75.4 % and operating_list_id 80.6 % NULL sum to 200 %, two NULLs per row.
    - fact_pathway_state carries no NULL state: a pathway's rows start when it first starts (`episode_number` 1-9, never 0). `exited_at` is NULL on the 42,334 open intervals at the horizon (42,334 / 187,301 = 22.6 %, under the flag line).
@@ -140,25 +138,25 @@ Config: curated `docs/examples/nhs/stream.yaml`. profile PASS.
 
 ## nhs / corrupted-source
 
-The bundle was built by `docs/qa/merge-gate/configs/nhs/corrupt-every-op.yaml`: 13,387 defects declared, coverage `12/12 injected (12 targeted)`. It was exported with the curated source config. trace, zero, determinism and profile PASS; scd2 and refs read `info:PASS(none-declared)`. There are 23 notices: the clean 20, plus 3 naming the drifted column.
+The bundle was built by `docs/qa/merge-gate/configs/nhs/corrupt-every-op.yaml`: 6,407 defects declared, coverage `13/13 injected (13 targeted)`. It was exported with the curated source config. trace, zero, determinism and profile PASS; scd2 reads `info:PASS(none-declared)` and refs `info:FAIL`, the orphaned references below. There are 23 notices: the clean 20, plus 3 naming the drifted column.
 
 1. **Names.** As in source.
 2. **Populations versus the clean source.**
    - clinical_events has 119,971 rows over 119,968 distinct id: 3 deleted rows, 3 phantoms and 3 duplicates.
    - clinical_events has 5 columns instead of 6. schema_drift renamed prop__lifecycle to prop__lifecycle__drifted; the `columns`, `rename` and `descriptions` entries for `pathway` each raised a notice, and the column is omitted.
-   - clinical_event_resources keeps its 21,342 rows; its distinct event_id falls from 18,362 to 18,361 and one row's event_id is NULL: a binding of a deleted decision stays, and its owner id no longer resolves.
-   - versions has 244,047 rows instead of 249,068 (−5,021). Creates are unchanged. Updates fall: patient 175,941 → 172,751, consultant 25,778 → 24,780, appointment 7,097 → 6,876, outpatient_clinic 5,414 → 5,307, ward 5,380 → 5,241, cancer_clinic 2,375 → 2,325, operating_list 1,879 → 1,563.
-   - ward_stays is identical to clean, and every other table keeps its row count.
+   - clinical_event_resources is identical to clean: the binding of a deleted decision keeps that decision's id, which names no event.
+   - versions has 249,230 rows instead of 249,068 (+162). Creates are unchanged. Patient updates rise from 175,941 to 176,172 and appointment updates fall from 7,097 to 7,028; every other type keeps its count.
+   - 88 patients, 141 appointments and 1 consultant differ from clean in `updated_at` alone. Every other table is identical.
 3. **Where each declared defect shows.**
-   - **dangle_reference (3) and null_cells (3)**, both on prop__subject, show as clinical_events.patient_id NULL on 6 rows (0 in clean). The export cannot tell a dangle from a nulled cell: a dangled reference renders NULL under key election.
+   - **dangle_reference (3), null_cells (3) and mistype_reference (3)**, all on prop__subject, can be told apart in clinical_events.patient_id: `__dangling__0` on 3 rows, NULL on 3 (0 in clean), and three misspelt ids (`APT_0010191`, `APT_0001235`, `PAT0_004038`) that name no patient.
    - **mispoint_reference (3)** names another real patient, which resolves by design and is invisible in the export.
    - **delete_rows, insert_rows and duplicate_rows (3 each)** show as the row changes above.
    - **schema_drift (1)** shows as the omitted `pathway` column and its 3 notices.
-   - **drop_events (7,570), freeze_series (2,700) and shift_sim_time collide (2,914)** fall on patient, consultant, ward, booking and diary history and show as the fall in `versions` updates. A dropped or frozen change removes its update; a collided change folds into its predecessor's entry.
+   - **drop_events (1,217)** falls on three properties, patient `state__ed_attendance` and `status` and booking `status`; **freeze_series (2,159)** on patient history; **shift_sim_time collide (2,997)** on patient, consultant, ward, booking and diary history. They show in `versions`. An entry holds everything that changed on one record at one instant, so a dropped or frozen change removes an entry only when it stood alone, and a collided change leaves the entry it shared and makes one of its own: patient updates rise although changes were lost.
 4. **Not carried, so the export cannot show them.**
    - mutate_cells typo (3) on prop__lifecycle: the column was renamed away afterwards and is omitted.
    - distort_intervals (181 interval_gap on membership__patient__roles__bound): source ships no roles__bound table.
-5. **Coverage.** 10 of the 12 operations reach the export; mutate_cells and distort_intervals do not.
+5. **Coverage.** 11 of the 13 operations reach the export; mutate_cells and distort_intervals do not.
 6. **Flags.** clinical_events rows exceed distinct id because of the 3 duplicates. The other flags are the same as in clean source.
 7. **Empty tables.** None.
 
@@ -177,25 +175,24 @@ Counts and names show that every population, interval and flag traces to the cen
 
 Unedited `init` proposal (`docs/qa/merge-gate/configs/parent-child/dimensional.yaml`). All gates PASS.
 
-1. **Names.** Kind-shaped, as `init` proposes: dim_group, fact_member (the member as a fact) and fact_member_membered (the membered journey). The world's types are group and member, so the names are already its words.
-2. **Populations.** All match: dim_group 12 (records__group: 5 at the start, 7 founded mid-run), fact_member 27 (records__member: 23 with a group, 4 solo), fact_member_membered 27 (one interval per member). No dim_date: the proposal declares none.
+1. **Names.** Kind-shaped, as `init` proposes: dim_group, fact_member (the member as a fact) and fact_member_journey (the membered journey). The world's types are group and member, so the names are already its words.
+2. **Populations.** All match: dim_group 12 (records__group: 5 at the start, 7 founded mid-run), fact_member 27 (records__member: 23 with a group, 4 solo), fact_member_journey 27 (one interval per member, `lifecycle` and `run` beside its state). No dim_date: the proposal declares none.
 3. **Flags.** All explained.
    - dim_group.label is 100 % NULL: the census line in `base.yaml`'s header says label is NULL on all 12 groups (the name is the identity).
-   - dim_group.valid_to is 100 % NULL: the proposal makes dim_group Type 2, but a group has no tracked column, so each group has one version, open.
-   - fact_member_membered.left_at is 100 % NULL: every member lands in the terminal state `joined` at creation and never leaves (atlas: "every arrival lands in a single terminal state").
+   - fact_member_journey.left_at is 100 % NULL: every member lands in the terminal state `joined` at creation and never leaves (atlas: "every arrival lands in a single terminal state").
 4. **Empty tables.** None. The census's five empty tables (both engine kinds, the decision bindings and both member role collections) are read by no declared table.
 
 ## parent-child / source
 
 Unedited `init` proposal (`docs/qa/merge-gate/configs/parent-child/source.yaml`). All gates PASS, with 2 `slice_only` notices (`entered__membered` on member and in the log).
 
-1. **Names.** Kind-shaped (`group`, `member`, `versions`); the world's own words.
+1. **Names.** Kind-shaped: `group`, `member` and `versions` are the world's own words; `decision` and `pairing` are the engine kinds' names with the `engine__` prefix dropped.
 2. **Populations.** group 12 and member 27 equal the census. versions 27 = 27 member creates: member is the only type with a tracked column, so it is the only audited type.
 3. **Flags.** All explained.
    - group.label 100 % NULL: as in dimensional.
    - group.deactivated_at and member.deactivated_at 100 % NULL: no record is deactivated (census).
    - member.group is NULL on the 4 solo members, under the flag line; the atlas calls it "honest NULL membership".
-4. **Empty tables.** None. The proposal leaves the two empty engine kinds commented.
+4. **Empty tables.** decision and pairing, 0 rows each: census records__engine__decision 0 and records__engine__pairing 0. The proposal carries both, and `expected-empty.yaml` allowlists them under `source:`.
 
 ## parent-child / base
 
@@ -210,27 +207,27 @@ Curated `docs/examples/parent-child/base.yaml`. All gates PASS, with 1 `slice_on
 
 Unedited `init` proposal (`docs/qa/merge-gate/configs/parent-child/stream.yaml`). profile PASS.
 
-1. **Names.** Kind-shaped topic names: group, member, engine__decision, engine__pairing.
+1. **Names.** Kind-shaped topic names: group and member.
 2. **Populations.** group c = 12 and member c = 27: creates only, since no record changes after creation (the single terminal state).
 3. **Flags.** None.
-4. **Empty topics.** engine__decision and engine__pairing, 0 events each: census facts (0 rows each). The unedited proposal streams them; an author would drop them.
+4. **Empty topics.** None. The proposal leaves the two empty engine kinds commented.
 
 ## parent-child / corrupted-source
 
-The bundle was built by `docs/qa/merge-gate/configs/parent-child/corrupt-every-op.yaml`: 11 defects, coverage `9/12 injected (11 targeted)`, no defects from freeze_series and shift_sim_time. It was exported with the source row's `init` config. trace, zero, determinism and profile PASS; scd2 and refs read `info:PASS(none-declared)`. 2 notices, as clean.
+The bundle was built by `docs/qa/merge-gate/configs/parent-child/corrupt-every-op.yaml`: 12 defects, coverage `10/13 injected (12 targeted)`, no defects from freeze_series and shift_sim_time. It was exported with the source row's `init` config. trace, zero, determinism and profile PASS; scd2 reads `info:PASS(none-declared)` and refs `info:FAIL`, the two orphaned groups below. 2 notices, as clean.
 
 1. **Names.** As in source, except that member's state column arrives as `state__membered__drifted`: the unedited proposal names no column list, so the drifted column passes through under its new name.
 2. **Populations versus the clean source.** member has 28 rows over 27 distinct id: id 15 is deleted, id 21 appears twice and id 27 is a phantom. versions has 28 member creates (27 − 1 + 1 + 1). group is unchanged.
 3. **Where each declared defect shows.**
    - delete_rows, duplicate_rows and insert_rows (1 each): the row changes above.
-   - dangle_reference (1) on prop__group: member.group is NULL on 6 rows against 4 in clean (the dangled member and the phantom join the 4 solos); group_domain is NULL on 5 against 4.
+   - dangle_reference (1) and mistype_reference (1) on prop__group: member 7's group is -1 and member 18's is 55, and no group has either id; both keep their group_domain. group and group_domain are NULL on 5 rows against 4 in clean: the phantom joins the 4 solos.
    - mispoint_reference (1) names another real group, invisible by design.
    - schema_drift (1): the renamed state column. mutate_cells typo (1) shows in it as `jioned` on one row, and null_cells (1) as one NULL state.
-   - drop_events (3) remove genesis rows of group.domain, member.group_domain and member.run__membered. None changes a shipped state cell: every group keeps its domain and run__membered has no NULL; the group_domain drop is on the deleted member.
+   - drop_events (3) remove genesis rows of member.first_name (2) and member.email (1): three create entries in versions lack the key, and member's own cells keep the value.
 4. **Not carried.** distort_intervals targets nothing: every membership table is 0 rows.
 5. **Coverage.** freeze_series and shift_sim_time inject nothing: each history series has one row per record, so there is no change to freeze or collide.
 6. **Flags.** member's rows exceed distinct id by the duplicate. The others are the clean ones.
-7. **Empty tables.** None.
+7. **Empty tables.** decision and pairing, as in source.
 
 ### For a human (parent-child)
 
@@ -283,20 +280,20 @@ Config: curated `docs/examples/retail/stream.yaml`. profile PASS.
 
 ## retail / corrupted-source
 
-The bundle was built by `docs/qa/merge-gate/configs/retail/corrupt-every-op.yaml`: 15,683 defects, coverage `12/12 injected (12 targeted)`. Exported with the curated source config. trace, zero, determinism and profile PASS; scd2 and refs read `info:PASS(none-declared)`. 5 notices: the clean 4, plus one saying the elected key `presentation_id` of engine__decision is no longer one-to-one with record_id (distinct 123,558, NULL 3).
+The bundle was built by `docs/qa/merge-gate/configs/retail/corrupt-every-op.yaml`: 10,190 defects, coverage `13/13 injected (13 targeted)`. Exported with the curated source config. trace, zero, determinism and profile PASS; scd2 reads `info:PASS(none-declared)` and refs `info:FAIL`, the orphaned references below. 5 notices: the clean 4, plus one saying the elected key `presentation_id` of engine__decision is no longer one-to-one with record_id (distinct 123,558, NULL 3).
 
 1. **Names.** As in source.
 2. **Populations versus the clean source.**
    - customer_actions has 123,568 rows over 123,558 distinct id: 3 deleted, 3 phantoms, 3 duplicates. 3 ids are NULL and 7 ids appear twice (the 3 duplicates, and phantom or scaled ids that coincide with existing ones); the largest id is 494,900, outside the clean 1..123,565.
-   - customer_action_products keeps 93,721 rows; its distinct customer_action_id falls from 89,780 to 89,774 and 5 rows' customer_action_id is NULL (bindings whose action was deleted or lost its id).
-   - versions has 13,604 rows instead of 13,668: customer updates fall from 1,891 to 1,827. customers is identical to clean.
+   - customer_action_products keeps 93,721 rows; its distinct customer_action_id falls from 89,780 to 89,778: one row's is NULL and another's reads 3,360 for 336, an id another action already has, because their actions lost or changed their id. The bindings of the 3 deleted actions keep the deleted id, which names no action.
+   - versions has 13,654 rows instead of 13,668: customer updates fall from 1,891 to 1,873 and storefront_host updates rise from 118 to 122. customers is identical to clean.
 3. **Where each declared defect shows.**
    - null_cells (3) and mutate_cells scale (3) both target `presentation_id`, the elected key: the NULL ids and the out-of-range ids above.
-   - dangle_reference (3) on prop__subject: customer_actions.customer_id NULL on 3 rows (0 in clean). mispoint_reference (3) is invisible by design.
+   - dangle_reference (3) and mistype_reference (3) on prop__subject: customer_actions.customer_id is `__dangling__0` on 3 rows, and `CUS_T000590`, `UCST_010599` and `UCST_008958` on one each; none names a customer. mispoint_reference (3) is invisible by design.
    - delete_rows, insert_rows and duplicate_rows (3 each): the row changes above.
-   - drop_events, freeze_series and shift_sim_time on customer history show as the fall in versions' customer updates.
+   - drop_events, freeze_series and shift_sim_time on customer history show as the fall in versions' customer updates. Six collided storefront_host changes leave the entries they shared: 4 more updates.
 4. **Not carried.** schema_drift (1) renames prop__lifecycle, which source does not ship (shopping_session on every row). distort_intervals (649 interval_gap on membership__customer__roles__bound): source does not ship roles__bound (header).
-5. **Coverage.** 10 of the 12 operations reach the export.
+5. **Coverage.** 11 of the 13 operations reach the export.
 6. **Flags.** customer_actions and customer_action_products rows exceed their distinct id, from the defects above. The others are the clean ones.
 7. **Empty tables.** None.
 
@@ -346,15 +343,15 @@ Config: curated `docs/examples/ride-sharing/stream.yaml`. profile PASS.
 
 ## ride-sharing / corrupted-source
 
-The bundle was built by `docs/qa/merge-gate/configs/ride-sharing/corrupt-every-op.yaml`: 367 defects, coverage `12/12 injected (12 targeted)`. Exported with the curated source config. trace, zero, determinism and profile PASS; scd2 and refs read `info:PASS(none-declared)`. 4 notices, as clean.
+The bundle was built by `docs/qa/merge-gate/configs/ride-sharing/corrupt-every-op.yaml`: 285 defects, coverage `13/13 injected (13 targeted)`. Exported with the curated source config. trace, zero, determinism and profile PASS; scd2 reads `info:PASS(none-declared)` and refs `info:PASS`: no orphaned reference is in a table this config ships. 4 notices, as clean.
 
 1. **Names.** As in source.
-2. **Populations versus the clean source.** Every state and junction table keeps its row count. versions has 8,975 rows instead of 9,054: driver updates 1,077 → 1,033, trip updates 6,517 → 6,482. trips is identical to clean; trip_parties differs on 3 rows.
+2. **Populations versus the clean source.** Every state and junction table keeps its row count. versions has 9,118 rows instead of 9,054: trip updates 6,517 → 6,581. trips is identical to clean; trip_parties differs on 3 rows.
 3. **Where each declared defect shows.**
-   - drop_events, freeze_series and shift_sim_time on trip and driver history: the fall in versions' updates.
+   - drop_events and freeze_series on trip history and shift_sim_time on trip and driver history: versions. A trip's `status` and `state__trip` change at one instant and share an entry, so losing one of them seldom removes an entry, and a collided one makes an entry of its own: 64 more updates.
    - distort_intervals (3 interval_gap on membership__trip__roles__bound): the 3 changed trip_parties rows.
-4. **Not carried.** The 22 records-level defects (null_cells, mutate_cells, delete/insert/duplicate_rows, dangle and mispoint_reference, schema_drift) target records__engine__decision, which this config does not ship (the answer key ships it as pickup_assignments).
-5. **Coverage.** 4 of the 12 operations reach the export.
+4. **Not carried.** The 25 records-level defects (null_cells, mutate_cells, delete/insert/duplicate_rows, dangle, mispoint and mistype_reference, schema_drift) target records__engine__decision, which this config does not ship (the answer key ships it as pickup_assignments).
+5. **Coverage.** 4 of the 13 operations reach the export.
 6. **Flags.** As in clean source.
 7. **Empty tables.** None.
 
@@ -405,18 +402,18 @@ Config: curated `docs/examples/ride-sharing-marketplace/stream.yaml`. profile PA
 
 ## ride-sharing-marketplace / corrupted-source
 
-The bundle was built by `docs/qa/merge-gate/configs/ride-sharing-marketplace/corrupt-every-op.yaml`: 3,853 defects, coverage `11/12 injected (11 targeted)`; distort_intervals found no target, because every membership table is 0 rows. Exported with the curated source config. trace, zero, determinism and profile PASS; scd2 and refs read `info:PASS(none-declared)`. 4 notices, as clean.
+The bundle was built by `docs/qa/merge-gate/configs/ride-sharing-marketplace/corrupt-every-op.yaml`: 2,584 defects, coverage `12/13 injected (12 targeted)`; distort_intervals found no target, because every membership table is 0 rows. Exported with the curated source config. trace, zero, determinism and profile PASS; scd2 reads `info:PASS(none-declared)` and refs `info:FAIL`, the orphaned riders below. 4 notices, as clean.
 
 1. **Names.** As in source.
 2. **Populations versus the clean source.**
-   - matches has 6,523 rows over 6,520 distinct match_id: 3 deleted, 3 phantoms, 3 duplicates. 12 clean rows are gone and 15 rows are new.
-   - versions has 64,048 rows instead of 64,680: driver updates 23,921 → 23,603, rider 34,702 → 34,427, zone 1,560 → 1,521.
+   - matches has 6,523 rows over 6,520 distinct match_id: 3 deleted, 3 phantoms, 3 duplicates. 15 clean rows are gone and 18 rows are new.
+   - versions has 65,288 rows instead of 64,680: driver updates 23,921 → 24,042, rider 34,702 → 35,171, zone 1,560 → 1,578. 35 riders differ from clean in `updated_at` alone.
 3. **Where each declared defect shows.**
-   - dangle_reference (3) and null_cells (3) on prop__requester: matches.rider_id NULL on 6 rows. mispoint_reference (3) is invisible by design.
+   - dangle_reference (3), null_cells (3) and mistype_reference (3) on prop__requester: matches.rider_id is -1 on 3 rows, NULL on 3, and 6,106, 20,111 and 23,333 on one each; none of the four numbers is a rider. mispoint_reference (3) is invisible by design.
    - delete_rows, insert_rows and duplicate_rows (3 each): the row changes above.
-   - drop_events, freeze_series and shift_sim_time on rider, driver and zone history: the fall in versions' updates.
+   - drop_events and freeze_series on rider and driver history and shift_sim_time on rider, driver and zone history: versions. Most changes share their instant's entry with others, so a lost one seldom removes an entry and a collided one makes its own: the updates rise.
 4. **Not carried.** schema_drift and mutate_cells typo target prop__match_type, which source does not ship (`ride_match` on every match).
-5. **Coverage.** 9 of the 11 injected operations reach the export.
+5. **Coverage.** 10 of the 12 injected operations reach the export.
 6. **Flags.** matches' rows exceed distinct match_id by the duplicates.
 7. **Empty tables.** None.
 
@@ -442,7 +439,7 @@ Config: curated `docs/examples/saas-billing/dimensional.yaml`. All gates PASS.
 
 ## saas-billing / source
 
-Unedited `init` proposal (`docs/qa/merge-gate/configs/saas-billing/source.yaml`), re-run 2026-12-11. All gates PASS, with 4 `slice_only` notices. The first re-run was red on the zero gate (the empty `pairing` had no `source:` allowlist entry); the re-run after the allowlist fix is clean.
+Unedited `init` proposal (`docs/qa/merge-gate/configs/saas-billing/source.yaml`). All gates PASS, with 4 `slice_only` notices.
 
 1. **Names.** Kind-shaped, as `init` proposes: company, credit, decision, pairing, plan_terms, promotion, rate_tier, sku, user, versions. The world's type names are already billing words; `decision` and `pairing` are the engine kinds' names with the `engine__` prefix dropped. An author would rename `decision` (usage events, say).
 2. **Populations.** Every state table equals its census kind (533 / 370 / 425,794 / 0 / 3 / 5 / 10 / 7 / 10,132). versions 896,208 = company 533 creates + 16,264 updates, user 10,132 + 869,279: the proposal audits the two types with tracked columns; neither engine kind has a tracked property, so both stay commented alternatives in `versions` (lifecycle-only). The junctions stay commented stubs until an author names them (Decision 9).
@@ -468,25 +465,25 @@ Bare `mode: base` config (`docs/qa/merge-gate/configs/saas-billing/base.yaml`). 
 
 Unedited `init` proposal (`docs/qa/merge-gate/configs/saas-billing/stream.yaml`). profile PASS.
 
-1. **Names.** Kind-shaped topic names: the seven world types plus engine__decision and engine__pairing. An author would rename engine__decision (usage events, say).
+1. **Names.** Kind-shaped topic names: the seven world types plus engine__decision. An author would rename engine__decision (usage events, say).
 2. **Populations.** Creates equal the census on every topic: company 533, credit 370, engine__decision 425,794, plan_terms 3, promotion 5, rate_tier 10, sku 7, user 10,132. company u = 16,264 and user u = 869,279, as in versions; user's 879,411 events equal fact_seat_lifecycle_interval. promotion d = 5 (every campaign ends), rate_tier d = 1 (the repriced band). credit, plan_terms and sku are creates only.
 3. **Flags.** None.
-4. **Empty topics.** engine__pairing 0 events: census 0. The unedited proposal streams it; an author would drop it.
+4. **Empty topics.** None. The proposal leaves engine__pairing, which has no rows, commented.
 
 ## saas-billing / corrupted-source
 
-The bundle was built by `docs/qa/merge-gate/configs/saas-billing/corrupt-every-op.yaml`: 30,543 defects, coverage `12/12 injected (12 targeted)`. Exported with the source row's `init` config, re-run 2026-12-11. trace, zero, determinism and profile PASS; scd2 and refs read `info:PASS(none-declared)`. 4 notices, as clean. The first re-run was red on the zero gate (the empty `pairing` had no `source:` allowlist entry); the re-run after the fix, with corrupt-every-op run again (its `defects.json` byte-identical), is clean.
+The bundle was built by `docs/qa/merge-gate/configs/saas-billing/corrupt-every-op.yaml`: 21,044 defects, coverage `13/13 injected (13 targeted)`. Exported with the source row's `init` config. trace, zero, determinism and profile PASS; scd2 reads `info:PASS(none-declared)` and refs `info:FAIL`, the orphaned subjects below. 4 notices, as clean.
 
 1. **Names.** As in source, except that decision's lifecycle column arrives as `lifecycle__drifted`: the unedited proposal names no column list, so the drifted column passes through under its new name.
-2. **Populations versus the clean source.** decision has 425,797 rows over 425,794 distinct id (425,794 − 3 deleted + 3 phantoms + 3 duplicates). Against clean, 15 decision rows are gone or changed and 18 are new or changed, all accounted for below; every other decision row is identical. 190 users and 13 companies differ from clean (their current values or `updated_at`); credit, plan_terms, promotion, rate_tier, sku and pairing are identical. versions has 854,690 rows instead of 896,208: company updates 16,264 → 15,792, user 869,279 → 828,233.
+2. **Populations versus the clean source.** decision has 425,797 rows over 425,794 distinct id (425,794 − 3 deleted + 3 phantoms + 3 duplicates). Against clean, 15 decision rows are gone or changed and 18 are new or changed, all accounted for below; every other decision row is identical. 126 users and 9 companies differ from clean in `updated_at` alone; credit, plan_terms, promotion, rate_tier, sku and pairing are identical. versions has 887,838 rows instead of 896,208: company updates 16,264 → 16,192, user 869,279 → 860,981.
 3. **Where each declared defect shows.**
    - delete_rows (3): ids 125,385, 210,963 and 285,028 are absent. insert_rows (3): phantom ids 425,794–425,796. duplicate_rows (3): ids 136,758, 213,811 and 402,134 appear twice.
-   - dangle_reference (3) and null_cells (3) on prop__subject: decision.subject is NULL on those six rows (a dangled reference renders NULL under key election).
+   - dangle_reference (3), null_cells (3) and mistype_reference (3) on prop__subject: decision.subject is -1 on 3 rows, NULL on 3, and 21,255, 44,300 and 45,300 on one each (2,125, 4,430 and 4,530 in clean); none of the four numbers is a user.
    - mispoint_reference (3) on prop__subject: subject names another real user (2,061 → 6,525, 1,297 → 1,157, 6,334 → 6,917).
    - schema_drift (1): the renamed column. mutate_cells typo (3) shows in it as `user_lfiecycle`, `user_lifceycle` and `user_ilfecycle`.
-   - drop_events, freeze_series and shift_sim_time on company and user history (most on `state__user_lifecycle`: 8,780 drops, 8,247 freezes, 8,509 collisions) show as the fall in versions' updates and in the changed state rows.
+   - drop_events, freeze_series and shift_sim_time on company and user history (most on `state__user_lifecycle`: 8,812 drops and 8,535 collisions) show as the fall in versions' updates and in the changed `updated_at` cells.
 4. **Not carried.** distort_intervals (2,789 interval_gap on membership__user__roles__bound): the collection junctions stay commented stubs (Decision 9).
-5. **Coverage.** 11 of the 12 operations reach the export (was 3, when the proposal left the engine kinds commented).
+5. **Coverage.** 12 of the 13 operations reach the export.
 6. **Flags.** The source entry's, plus decision's rows exceeding distinct id by the 3 duplicates.
 7. **Empty tables.** pairing 0 rows, allowlisted as in source.
 
@@ -513,7 +510,7 @@ Config: curated `docs/examples/security-logs/dimensional.yaml` (the labeled tier
 Config: curated `docs/examples/security-logs/source.yaml` (the unlabeled tier). All gates PASS, label PASS, with 44 `slice_only` notices (the eleven lifecycles' `entered__` columns on both host tables and in two host audit sources).
 
 1. **Names.** A SIEM's backing store: managed_hosts, fleet_hosts, accounts, servers, firewall_rules, security_events, event_entities, versions. No name carries a label.
-2. **Populations.** managed_hosts 17 + fleet_hosts 104 = 121 hosts; accounts 117, servers 42, firewall_rules 9, security_events 438,499, event_entities 325,939 (the decision bindings, at most one per event). versions 172 = 121 host creates + 42 server creates + 6 port changes + 3 decommissions.
+2. **Populations.** managed_hosts 17 + fleet_hosts 104 = 121 hosts; accounts 117, servers 42, firewall_rules 9, security_events 438,499, event_entities 325,939 (the decision bindings, at most one per event). security_events carries `details`, the event's JSON payload reduced to `bytes_transferred`, which the 98,290 session_opened events have; the other 340,209 rows read `{}` (header). versions 172 = 121 host creates + 42 server creates + 6 port changes + 3 decommissions.
 3. **Flags.** All explained.
    - `deactivated_at` 100 % NULL on accounts, firewall_rules and both host tables: never deactivated.
    - servers.deactivated_at 92.9 %: metrics01..03 are decommissioned on 2026-02-14 (header: "do not fix the sparse column").
@@ -542,20 +539,20 @@ Config: curated `docs/examples/security-logs/stream.yaml` (unlabeled). profile P
 
 ## security-logs / corrupted-source
 
-The bundle was built by `docs/qa/merge-gate/configs/security-logs/corrupt-every-op.yaml`: 65,839 defects, coverage `12/12 injected (12 targeted)`. Exported with the curated source config. trace, zero, determinism and profile PASS; scd2 and refs read `info:PASS(none-declared)`. 44 notices, as clean.
+The bundle was built by `docs/qa/merge-gate/configs/security-logs/corrupt-every-op.yaml`: 17,854 defects, coverage `13/13 injected (13 targeted)`. Exported with the curated source config. trace, zero, determinism and profile PASS; scd2 reads `info:PASS(none-declared)` and refs `info:FAIL`, the orphaned references below. 44 notices, as clean.
 
 1. **Names.** As in source.
 2. **Populations versus the clean source.**
    - security_events has 438,502 rows over 438,499 distinct id: 3 deleted, 3 phantoms, 3 duplicates.
-   - event_entities keeps 325,939 rows; distinct event_id falls to 325,936 and 3 rows' event_id is NULL (bindings of deleted events).
-   - versions keeps its 172 rows, but 3 create entries lose `ip_address` (2 hosts, 1 server) and 1 server create loses `port`.
+   - event_entities is identical to clean: the bindings of the 3 deleted events keep their ids, which name no event.
+   - versions keeps its 172 rows; one server's return to port 25 stands at the instant it left it. That server and 3 fleet_hosts differ from clean in `updated_at` alone.
 3. **Where each declared defect shows.**
-   - dangle_reference (3) and null_cells (3) on prop__subject: security_events.subject_id NULL on 6 rows. mispoint_reference (3) is invisible by design.
+   - dangle_reference (3), null_cells (3) and mistype_reference (3) on prop__subject: security_events.subject_id is -1 on 3 rows, NULL on 3, and 141, 150 and 1,144 on one each; none of the four numbers is a host. mispoint_reference (3) is invisible by design.
    - delete_rows, insert_rows and duplicate_rows (3 each): the row changes above.
-   - drop_events: the genesis rows dropped from audited properties show as the lost create keys above.
-4. **Not carried.** schema_drift and mutate_cells typo target prop__lifecycle, which the unlabeled tier drops. freeze_series and shift_sim_time fall on host lifecycle and generator properties the audit does not carry, as do most drops. distort_intervals (3,251 interval_gap on membership__host__roles__bound): not exported.
-5. **Coverage.** 7 of the 12 operations reach the export.
-6. **Flags.** security_events and event_entities rows exceed distinct id because of the defects above.
+   - shift_sim_time: one of its collisions is on server `port`, the moved return above.
+4. **Not carried.** schema_drift and mutate_cells typo target prop__lifecycle, which the unlabeled tier drops. drop_events, freeze_series and every other collision fall on host lifecycle and generator properties the audit does not carry. distort_intervals (3,251 interval_gap on membership__host__roles__bound): not exported.
+5. **Coverage.** 8 of the 13 operations reach the export.
+6. **Flags.** security_events rows exceed distinct id by the 3 duplicates.
 7. **Empty tables.** None.
 
 ### For a human (security-logs)

@@ -129,13 +129,14 @@ not only what it adds — the bump becomes a port, run as its own line of work:
   export` line names, a block with a leading `-- expect: no rows` line must
   return nothing, the table under a `Result:` line must be what the query above
   it returns, and every `table.column` prose token on an exported table must name
-  its column. A table under `Result on the corrupted extract:` is compared on the
+  its column, on any export given (`--names X.duckdb` gives one for its columns
+  alone). A table under `Result on the corrupted extract:` is compared on the
   export of the corrupted emit, given by `--corrupted`. A printed number is right
   when the query's value rounds to it at the digits printed. The merge-gate matrix
   runs the same check on every curated export row, and on the corrupted emit's
   exports for a world that prints a corrupted result; the example guard refuses a
-  query in a world's `README.md` that neither expects no rows nor prints its
-  result. Numbers in sentences are not checked. Both tools are tested on synthetic
+  query in a world's `README.md` or an overlay that neither expects no rows nor
+  prints its result. Numbers in sentences are not checked. Both tools are tested on synthetic
   emits and datasets before they meet real data.
 - **The merge-gate matrix run before the merge.** One command,
   `uv run python tools/merge_gate.py --work DIR --report DIR [--wrap CMD]`, runs

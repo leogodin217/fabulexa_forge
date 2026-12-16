@@ -105,14 +105,15 @@ streams:
         - run  # The lifecycle's run count on the subject when the decision was made.
         - decision_type  # Author-declared discriminator identifying which decision this record represents.
         - context  # Decision-specific key-value payload recorded at fire time, rendered as JSON object text.
-    # An exclusive claim between two records created by a match firing; active while claimed, deactivated on release.
-    # NOTE: this kind carries no tracked property; the feed is lifecycle-only (c/d events only) -- delete to opt out
-    - name: engine__pairing
-      kind: engine__pairing
-      properties:
-        - requester  # Reference to the record that initiated the match.
-        - counterpart  # Reference to the record claimed as the counterpart.
-        - match_type  # Discriminator identifying the matching configuration that produced this pairing.
+    # NOTE: no rows in this emit; commented out -- uncomment to keep the topic
+    # # An exclusive claim between two records created by a match firing; active while claimed, deactivated on release.
+    # # NOTE: this kind carries no tracked property; the feed is lifecycle-only (c/d events only) -- delete to opt out
+    # - name: engine__pairing
+    #   kind: engine__pairing
+    #   properties:
+    #     - requester  # Reference to the record that initiated the match.
+    #     - counterpart  # Reference to the record claimed as the counterpart.
+    #     - match_type  # Discriminator identifying the matching configuration that produced this pairing.
 
 keys:
   # NOTE: an uncommented alternative below SWAPS the active line for this population -- delete the active line, don't just uncomment
@@ -178,15 +179,16 @@ keys:
 #       - role_name  # Name of the role this binding fills.
 #       - bound  # Reference to the record bound to this role.
 #       - pick_index  # Zero-based index of this pick within the select's admitted set, in selection order.
-#   # Membership table of the role bindings the record's lifecycles' output-only selects made, each naming its lifecycle and run.
-#   - name: <name this stream>
-#     membership: {kind: company, property: roles__output}
-#     fields:
-#       - lifecycle  # Name of the lifecycle whose run holds this binding.
-#       - run  # The lifecycle's run count on the record when the binding was made.
-#       - role_name  # Name of the role this binding fills.
-#       - bound  # Reference to the record bound to this role.
-#       - pick_index  # Zero-based index of this pick within the select's admitted set, in selection order.
+#   # NOTE: no rows in this emit; commented out -- uncomment to keep the topic
+#   # # Membership table of the role bindings the record's lifecycles' output-only selects made, each naming its lifecycle and run.
+#   # - name: <name this stream>
+#   #   membership: {kind: company, property: roles__output}
+#   #   fields:
+#   #     - lifecycle  # Name of the lifecycle whose run holds this binding.
+#   #     - run  # The lifecycle's run count on the record when the binding was made.
+#   #     - role_name  # Name of the role this binding fills.
+#   #     - bound  # Reference to the record bound to this role.
+#   #     - pick_index  # Zero-based index of this pick within the select's admitted set, in selection order.
 #   # Membership table of the role bindings the record's lifecycles hold, each naming its lifecycle and run.
 #   - name: <name this stream>
 #     membership: {kind: user, property: roles__bound}
@@ -196,15 +198,16 @@ keys:
 #       - role_name  # Name of the role this binding fills.
 #       - bound  # Reference to the record bound to this role.
 #       - pick_index  # Zero-based index of this pick within the select's admitted set, in selection order.
-#   # Membership table of the role bindings the record's lifecycles' output-only selects made, each naming its lifecycle and run.
-#   - name: <name this stream>
-#     membership: {kind: user, property: roles__output}
-#     fields:
-#       - lifecycle  # Name of the lifecycle whose run holds this binding.
-#       - run  # The lifecycle's run count on the record when the binding was made.
-#       - role_name  # Name of the role this binding fills.
-#       - bound  # Reference to the record bound to this role.
-#       - pick_index  # Zero-based index of this pick within the select's admitted set, in selection order.
+#   # NOTE: no rows in this emit; commented out -- uncomment to keep the topic
+#   # # Membership table of the role bindings the record's lifecycles' output-only selects made, each naming its lifecycle and run.
+#   # - name: <name this stream>
+#   #   membership: {kind: user, property: roles__output}
+#   #   fields:
+#   #     - lifecycle  # Name of the lifecycle whose run holds this binding.
+#   #     - run  # The lifecycle's run count on the record when the binding was made.
+#   #     - role_name  # Name of the role this binding fills.
+#   #     - bound  # Reference to the record bound to this role.
+#   #     - pick_index  # Zero-based index of this pick within the select's admitted set, in selection order.
 #   # Membership table of every role binding this decision recorded, including any author-declared per-binding context fields.
 #   - name: <name this stream>
 #     membership: {kind: engine__decision, property: bindings}

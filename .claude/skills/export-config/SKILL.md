@@ -1321,6 +1321,8 @@ Result:
 ```
 
 The table is whole: the query's column names and every row, in the query's order.
+Under a query in a list item, indent the caption and the table as the query is, and
+leave a blank line before the next item.
 Copy the values from the query's output, never from memory or rounded by hand. A
 number is right when the query's value rounds to it at the digits printed (`95.5`
 accepts 95.5045 and refuses 95.56); thousands commas are read; a cell with a unit
@@ -1340,8 +1342,8 @@ only when a single export is given). The example guard
 (`tests/recipes/test_example_configs.py`, rule R6, no bundle needed) refuses a
 world README or overlay block that names no export or a config the world lacks,
 and a prose `table.column` naming a table no config of the world publishes (or a
-column a dimensional table does not declare). Its rule R8 refuses a block
-of a world's `README.md` that neither expects no rows nor prints a `Result:`
+column a dimensional table does not declare). Its rule R8 refuses a
+world README or overlay block that neither expects no rows nor prints a `Result:`
 table, and a corrupted result in a world with no `corrupt.yaml`. The merge-gate matrix runs the SQL and compares the
 results on every curated export row. Every backticked `table.column` token of the prose whose
 table is in the export must name one of its columns; a token on a table the

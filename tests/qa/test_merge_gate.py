@@ -1004,9 +1004,10 @@ def _gates(run: MatrixRun, row: str) -> dict[str, str]:
     return dict(cell.split("=", 1) for cell in found["gates"].split())
 
 
-def _readme_log(run: MatrixRun) -> str:
-    """The dimensional row's README check log."""
-    log = run.report.parent / "work" / WORLD / "logs" / "dimensional-readme.log"
+def _readme_log(run: MatrixRun, check: str = "readme") -> str:
+    """The dimensional row's README check log: of the README its export wrote, or
+    (`pages`) of the world's own."""
+    log = run.report.parent / "work" / WORLD / "logs" / f"dimensional-{check}.log"
     return log.read_text(encoding="utf-8")
 
 
@@ -1020,9 +1021,13 @@ def test_readme_cell_on_the_curated_rows_only(clean_run: MatrixRun) -> None:
         "dimensional"
     ]
     assert (
-        "1 block(s) run, 1 expecting no rows, 0 printed result(s) compared,"
-        " 0 block(s) with neither, 2 token(s) checked, 1 skipped"
+        "0 block(s) run, 0 expecting no rows, 0 printed result(s) compared,"
+        " 0 block(s) with neither, 1 token(s) checked, 0 skipped"
     ) in _readme_log(clean_run)
+    assert (
+        "1 block(s) run, 1 expecting no rows, 0 printed result(s) compared,"
+        " 0 block(s) with neither, 1 token(s) checked, 1 skipped"
+    ) in _readme_log(clean_run, "pages")
     assert "README the export wrote" in preamble(clean_run)
 
 
@@ -1069,6 +1074,95 @@ def test_a_broken_readme_block_makes_its_row_not_clean(tmp_path: Path) -> None:
     (row,) = [r for r in run.rows if r["row"] == "dimensional"]
     assert row["clean"] == "no"
     assert "gate readme FAIL" in row["causes"]
+
+
+#: A curated base config that publishes the doctors under the dimensional
+#: table's name, with another column.
+_BASE_WITH_THE_SAME_TABLE_NAME = """\
+title: "The bed world: every record"
+mode: base
+base:
+  rename:
+    - table: records__doctor
+      name: dim_doctor
+      columns:
+        prop__name: full_name
+"""
+
+
+@pytest.mark.parametrize(
+    ("column", "cell"),
+    [("name", "PASS"), ("full_name", "PASS"), ("surname", "FAIL")],
+    ids=["dimensional-only", "base-only", "neither"],
+)
+def test_a_page_names_the_columns_of_any_export_of_its_world(
+    tmp_path: Path, column: str, cell: str
+) -> None:
+    """Two exports share a table name with other columns: a page's name that one
+    of them has is right on both rows, run alone too; one neither has is wrong."""
+    page = f"`dim_doctor.{column}` is each doctor's name.\n"
+    files = {
+        "dimensional.yaml": CURATED_DIMENSIONAL,
+        "base.yaml": _BASE_WITH_THE_SAME_TABLE_NAME,
+        "README.md": page,
+    }
+    write_world(tmp_path / "examples" / WORLD, files)
+
+    run = run_runner(tmp_path, f"{WORLD}/dimensional", f"{WORLD}/base")
+    alone = run_runner(tmp_path, f"{WORLD}/base", work="alone")
+
+    assert _gates(run, "dimensional")["readme"] == cell
+    assert _gates(run, "base")["readme"] == cell
+    assert _gates(alone, "base")["readme"] == cell
+
+
+def test_a_written_readme_names_only_its_own_export_s_columns(tmp_path: Path) -> None:
+    """A description naming a column only another export of the world has fails
+    the row whose README carries it, and no other."""
+    config = DESCRIBED_DIMENSIONAL.replace(
+        "`dim_doctor.name`", "`dim_doctor.full_name`"
+    )
+    files = {
+        "dimensional.yaml": config,
+        "base.yaml": _BASE_WITH_THE_SAME_TABLE_NAME,
+        "README.md": "# The bed world\n",
+    }
+    write_world(tmp_path / "examples" / WORLD, files)
+
+    run = run_runner(tmp_path, f"{WORLD}/dimensional", f"{WORLD}/base")
+
+    assert _gates(run, "dimensional")["readme"] == "FAIL"
+    assert _gates(run, "base")["readme"] == "PASS"
+
+
+@pytest.mark.parametrize(
+    ("exit_code", "cell"), [(1, "FAIL"), (None, "timeout")], ids=["failed", "killed"]
+)
+def test_an_unfinished_export_is_not_read_for_names(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, exit_code: int | None, cell: str
+) -> None:
+    """A curated export that stops part-way leaves a file: the row reports it, and
+    the next row does not take the file for a finished export."""
+    world = write_world(
+        tmp_path / "examples" / WORLD, {"base.yaml": _BASE_WITH_THE_SAME_TABLE_NAME}
+    )
+    work = tmp_path / "work"
+    link = merge_gate.world_link(work, WORLD)
+    link.parent.mkdir(parents=True)
+    link.symlink_to(world)
+    row = merge_gate.MatrixRow(WORLD, "dimensional", "curated", None, ())
+    partial = work / WORLD / "names-base.duckdb"
+
+    def stops(*_: object) -> tuple[int | None, float, float, str]:
+        partial.write_bytes(b"partial")
+        return exit_code, 0.1, 1.0, "madvise"
+
+    monkeypatch.setattr(merge_gate, "measure", stops)
+    for _ in range(2):
+        found = merge_gate._export_curated(
+            row, link / "bundle", ["base"], "names", work, [], 1.0
+        )
+        assert found == cell
 
 
 # --- README check of the corrupted extract ------------------------------------
@@ -1179,6 +1273,27 @@ def test_a_corrupt_row_without_a_corrupted_result_has_no_readme_cell(
         ("corrupt", "-", "yes")
     ]
     assert not (tmp_path / "work" / WORLD / "corrupt-dimensional.duckdb").exists()
+
+
+@pytest.mark.parametrize("indent", ["", "   "], ids=["top-level", "in-a-list-item"])
+def test_a_corrupted_caption_gives_the_row_its_check_at_any_indent(
+    tmp_path: Path, indent: str
+) -> None:
+    """A caption at a list item's indent is one `readme_sql.py` reads, so the
+    row has its check; in a sentence it is no caption."""
+    world = tmp_path / "examples" / WORLD
+    world.mkdir(parents=True)
+    link = merge_gate.world_link(tmp_path, WORLD)
+    link.parent.mkdir(parents=True)
+    link.symlink_to(world)
+    row = merge_gate.MatrixRow(WORLD, "corrupt", "curated", world / "corrupt.yaml", ())
+    caption = merge_gate.CORRUPTED_RESULT_CAPTION
+    page = world / "README-overlay.md"
+
+    page.write_text(f"See {caption}\n", encoding="utf-8")
+    assert not merge_gate._checks_corrupted_readmes(row, tmp_path)
+    page.write_text(f"1. Beds\n\n{indent}{caption}\n", encoding="utf-8")
+    assert merge_gate._checks_corrupted_readmes(row, tmp_path)
 
 
 def test_a_corrupted_export_that_fails_fails_the_readme_cell(tmp_path: Path) -> None:

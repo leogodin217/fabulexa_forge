@@ -97,6 +97,13 @@ episode_number)` plus the `pathway_type` its milestones belong to.
               / count(departed_at), 1) AS within_4h_pct
    FROM attendance;
    ```
+
+   Result:
+
+   | attendances | departed | within_4h_pct |
+   |---:|---:|---:|
+   | 8,629 | 8,627 | 98.3 |
+
 2. **Cancer 28-day Faster Diagnosis Standard** —
    [target: 75%, rising to 80% by March 2026](https://www.england.nhs.uk/statistics/statistical-work-areas/cancer-waiting-times/).
    Per cancer episode (`fact_cancer_pathway`): the `cancer_referral`
@@ -170,9 +177,35 @@ episode_number)` plus the `pathway_type` its milestones belong to.
          AND s.assigned_at <= CAST(d.date AS TIMESTAMP)
          AND (s.left_at IS NULL OR s.left_at > CAST(d.date AS TIMESTAMP))
    GROUP BY w.ward_id, d.date, w.total_beds
-   ORDER BY occupancy_pct DESC, d.date
+   ORDER BY occupancy_pct DESC, d.date, w.ward_id
    LIMIT 20;
    ```
+
+   Result:
+
+   | ward_id | date | occupied | total_beds | occupancy_pct |
+   |---|---|---:|---:|---:|
+   | WARD_002 | 2025-01-11 | 8 | 8 | 100.0 |
+   | WARD_002 | 2025-01-12 | 8 | 8 | 100.0 |
+   | WARD_006 | 2025-01-12 | 8 | 8 | 100.0 |
+   | WARD_002 | 2025-01-13 | 8 | 8 | 100.0 |
+   | WARD_006 | 2025-01-13 | 8 | 8 | 100.0 |
+   | WARD_002 | 2025-01-17 | 8 | 8 | 100.0 |
+   | WARD_006 | 2025-01-17 | 8 | 8 | 100.0 |
+   | WARD_002 | 2025-01-18 | 8 | 8 | 100.0 |
+   | WARD_006 | 2025-01-18 | 8 | 8 | 100.0 |
+   | WARD_002 | 2025-01-19 | 8 | 8 | 100.0 |
+   | WARD_006 | 2025-01-19 | 8 | 8 | 100.0 |
+   | WARD_002 | 2025-01-20 | 8 | 8 | 100.0 |
+   | WARD_006 | 2025-01-20 | 8 | 8 | 100.0 |
+   | WARD_002 | 2024-04-12 | 7 | 8 | 87.5 |
+   | WARD_002 | 2024-04-15 | 7 | 8 | 87.5 |
+   | WARD_002 | 2024-06-03 | 7 | 8 | 87.5 |
+   | WARD_002 | 2025-01-06 | 7 | 8 | 87.5 |
+   | WARD_006 | 2025-01-11 | 7 | 8 | 87.5 |
+   | WARD_002 | 2025-01-14 | 7 | 8 | 87.5 |
+   | WARD_006 | 2025-01-14 | 7 | 8 | 87.5 |
+
 9. **Theatre utilisation** — `fact_theatre_session` rows per theatre per
    `fact_theatre_session.used_date_key` against
    `dim_theatre.sessions_per_day`.
@@ -358,6 +391,14 @@ JOIN dim_date d ON d.date_key = w.enqueued_date_key
 GROUP BY ALL
 ORDER BY waits DESC;
 ```
+
+Result:
+
+| serves | main_specialty | seized_by | waits | median_hours | longest_hours | winter_waits |
+|---|---|---|---:|---:|---:|---:|
+| consultant | 300 | inpatient_spell:admission_triage:advance_to_ward_assignment | 32 | 34.4 | 182.6 | 26 |
+| consultant | 300 | surgical_pathway:surgery_day:begin_operation | 13 | 56.0 | 240.8 | 11 |
+| ward | 340 | inpatient_spell:awaiting_bed:take_bed | 7 | 43.5 | 53.6 | 7 |
 
 Specialty 300's consultants make 45 of the waits: 32 admitted patients
 waiting to be triaged in (a median 34.4 hours, the longest 182.6) and 13 on

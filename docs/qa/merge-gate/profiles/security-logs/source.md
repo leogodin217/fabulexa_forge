@@ -9,7 +9,7 @@
 | firewall_rules | 9 | 10 | 9 |
 | fleet_hosts | 104 | 10 | 104 |
 | managed_hosts | 17 | 9 | 17 |
-| security_events | 438499 | 5 | 438499 |
+| security_events | 438499 | 6 | 438499 |
 | servers | 42 | 10 | 42 |
 | versions | 172 | 6 | 172 |
 

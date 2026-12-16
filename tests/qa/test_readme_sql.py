@@ -188,6 +188,41 @@ def test_unknown_prose_column_is_one_finding(tmp_path: Path) -> None:
     ]
 
 
+def test_a_file_name_is_no_column() -> None:
+    """`fact_x.csv` names a file, though the dataset has a table `fact_x`; the
+    column named beside it is checked."""
+    markdown = "Read `fact_x.csv` for `fact_x.n`.\n"
+
+    assert readme_sql.prose_tokens(markdown) == [(1, "fact_x", "n")]
+
+
+def test_names_gives_columns_and_runs_no_block(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A `--names` dataset carrying a table of the export adds its columns to the
+    prose check; a block that only it could run still fails on the export."""
+    dataset = _dataset(tmp_path)
+    other = tmp_path / "other.duckdb"
+    with duckdb.connect(str(other)) as con:
+        con.execute("CREATE TABLE fact_x (other_id INTEGER)")
+    readme = _readme(
+        tmp_path,
+        "`fact_x.n` and `fact_x.other_id`, not `fact_x.neither`.\n\n"
+        "```sql\nSELECT other_id FROM fact_x;\n```\n",
+    )
+
+    code = readme_sql.main(
+        ["--export", f"{_CONFIG}={dataset}", "--names", str(other)]
+        + ["--readme", str(readme)]
+    )
+
+    assert code == 1
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[0] == f"{readme}:1: unknown column fact_x.neither"
+    assert lines[1].startswith(f"{readme}:3: error: Binder Error")
+    assert lines[2].startswith("2 finding(s): 1 block(s) run,")
+
+
 def test_timestamptz_renders_in_utc_whatever_the_process_zone(tmp_path: Path) -> None:
     """Run in a process whose zone is Asia/Tokyo, a TIMESTAMPTZ at midnight UTC
     still renders as `+00`: the cursor's zone is set."""
@@ -479,6 +514,37 @@ def test_two_captions_under_one_query() -> None:
     assert _results(markdown) == [
         (4, False, ("n",), (("1",),)),
         (10, True, ("n",), (("2",),)),
+    ]
+
+
+def test_a_result_in_a_list_item_belongs_to_the_item_s_query() -> None:
+    """A query in a list item prints its results at the item's indent, where an
+    unindented caption would end the item; each belongs to the query above."""
+    markdown = (
+        "8. **Beds**\n"  # 1
+        "\n"
+        "   ```sql\n"  # 3
+        "   SELECT 1 AS n;\n"
+        "   ```\n"
+        "\n"
+        "   Result:\n"  # 7
+        "\n"
+        "   | n |\n"
+        "   |---:|\n"
+        "   | 1 |\n"
+        "\n"
+        "   Result on the corrupted extract:\n"  # 13
+        "\n"
+        "   | n |\n"
+        "   |---:|\n"
+        "   | 2 |\n"
+        "\n"
+        "9. **Theatres**\n"
+    )
+
+    assert _results(markdown) == [
+        (7, False, ("n",), (("1",),)),
+        (13, True, ("n",), (("2",),)),
     ]
 
 

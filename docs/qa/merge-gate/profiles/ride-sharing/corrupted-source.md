@@ -11,7 +11,7 @@
 | riders | 12 | 3 | 12 |
 | trip_parties | 2908 | 7 | 1454 |
 | trips | 1454 | 7 | 1454 |
-| versions | 8975 | 6 | 8975 |
+| versions | 9118 | 6 | 9118 |
 | zones | 5 | 3 | 5 |
 
 ## Signatures

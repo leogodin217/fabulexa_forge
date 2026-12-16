@@ -24,23 +24,25 @@ and manifest the export wrote beside its dataset (one cell covers both). A
 curated dimensional, source or base row runs `tools/qa/readme_sql.py` (its
 `readme` cell) on the README the export wrote and on the world's README.md and
 README-*.md overlays: every SQL block naming the row's config, or naming none,
-runs on the row's dataset, every prose `table.column` token on one of its
-tables names a real column, and every printed `Result:` table states its query's
-result. In a world with a page holding the line `Result on the corrupted
-extract:`, the curated `corrupt` row has a `readme` cell too: its corrupted emit
-is exported through each curated dimensional, source and base config, and the
-results printed for the corrupted extract are compared on those exports. The
-scd2 and refs gates check only what is declared: a dimensional config's `scd: type2`
-tables; its `fk:` columns, and every reference the export's companion manifest
-states, in any mode. A gate with nothing declared reads `PASS(none-declared)`
-(run_gates.sh's own cell): it passed with nothing to check. On `corrupted-source`
-the scd2 and refs cells are recorded `info:<cell>`, not counted: a declared
-dangling reference or shifted tick is the defect showing, not the exporter
-breaking. A `corrupt-every-op` row notes its coverage as the operations that
-injected at least one defect (by its `defects.json`) of all operations, beside
-the operations the generator targeted, and names each targeted operation that
-injected nothing; an operation injecting nothing leaves the row clean (a data
-fact the generator, which reads only the sidecar, cannot see).
+runs on the row's dataset, every prose `table.column` token names a real column
+(the written README's on the row's dataset, a page's on any of the world's curated
+exports, since two may share a table name), and every printed `Result:` table
+states its query's result. In a world with a page holding the line `Result on
+the corrupted extract:`, the curated `corrupt` row has a `readme` cell too: its
+corrupted emit is exported through each curated dimensional, source and base
+config, and the results printed for the corrupted extract are compared on those
+exports. The scd2 and refs gates check only what is declared: a dimensional
+config's `scd: type2` tables; its `fk:` columns, and every reference the
+export's companion manifest states, in any mode. A gate with nothing declared
+reads `PASS(none-declared)` (run_gates.sh's own cell): it passed with nothing
+to check. On `corrupted-source` the scd2 and refs cells are recorded
+`info:<cell>`, not counted: a declared dangling reference or shifted tick is
+the defect showing, not the exporter breaking. A `corrupt-every-op` row notes
+its coverage as the operations that injected at least one defect (by its
+`defects.json`) of all operations, beside the operations the generator
+targeted, and names each targeted operation that injected nothing; an operation
+injecting nothing leaves the row clean (a data fact the generator, which reads
+only the sidecar, cannot see).
 
 Repo-side only, run through this repo's venv (it imports forge's reader, to
 read whether an emit has a runtime anchor):
@@ -683,23 +685,25 @@ def _checks_readmes(row: MatrixRow) -> bool:
 def _checks_corrupted_readmes(row: MatrixRow, work: Path) -> bool:
     """Whether the row's corrupted emit is exported for a README check: the
     curated `corrupt` row of a world with a page that prints a result for the
-    corrupted extract."""
+    corrupted extract, its caption at any indent."""
     return row.row == "corrupt" and any(
-        CORRUPTED_RESULT_CAPTION in page.read_text(encoding="utf-8").splitlines()
+        line.strip() == CORRUPTED_RESULT_CAPTION
         for page in world_readmes(work, row.world)
+        for line in page.read_text(encoding="utf-8").splitlines()
     )
 
 
 def _run_readme_sql(
     row: MatrixRow,
+    check: str,
     datasets: Sequence[str],
     readmes: Sequence[Path],
     work: Path,
     wrap: Sequence[str],
     timeout_s: float,
 ) -> str:
-    """readme_sql.py over `readmes` on `datasets` (its `--export` or
-    `--corrupted` arguments), logged as the row's README check: its cell."""
+    """readme_sql.py over `readmes` on `datasets` (its dataset arguments), logged
+    as the row's `check`: its cell."""
     exit_code, _, _, _ = measure(
         [
             sys.executable,
@@ -708,29 +712,87 @@ def _run_readme_sql(
             *(arg for readme in readmes for arg in ("--readme", str(readme))),
         ],
         wrap,
-        logs_dir(work, row.world) / f"{row.row}-readme.log",
+        logs_dir(work, row.world) / f"{row.row}-{check}.log",
         timeout_s,
     )
     return exit_cell(exit_code)
 
 
+def _export_curated(
+    row: MatrixRow,
+    emit: Path,
+    modes: Sequence[str],
+    prefix: str,
+    work: Path,
+    wrap: Sequence[str],
+    timeout_s: float,
+) -> dict[str, Path] | str:
+    """`emit` exported through each of the world's curated configs among `modes`,
+    to `<prefix>-<mode>.duckdb`; one already finished in this work directory is
+    not run again.
+
+    Returns:
+        Config file name -> dataset; or the cell of the first export that does not
+        finish, FAIL or `timeout`.
+    """
+    link = world_link(work, row.world)
+    anchored = has_runtime_anchor(link / "bundle")
+    datasets: dict[str, Path] = {}
+    for mode in modes:
+        config = link / f"{mode}.yaml"
+        if not config.is_file():
+            continue
+        dataset = world_dir(work, row.world) / f"{prefix}-{mode}.duckdb"
+        if not dataset.exists():
+            exit_code, _, _, _ = measure(
+                [
+                    *export_command(emit, config, dataset),
+                    *anchor_args(mode, anchored),
+                ],
+                wrap,
+                logs_dir(work, row.world) / f"{prefix}-{mode}.log",
+                timeout_s,
+            )
+            if exit_code != 0:
+                # What it left is no finished export: the next row runs it again.
+                dataset.unlink(missing_ok=True)
+                return TIMED_OUT if exit_code is None else "FAIL"
+        datasets[config.name] = dataset
+    return datasets
+
+
 def _readme_check(
     row: MatrixRow, work: Path, wrap: Sequence[str], timeout_s: float
 ) -> str:
-    """readme_sql.py over the README the row's export wrote and the world's own,
-    on the row's dataset, given as the export of the row's config file name: its
-    cell (UNGATED when the export wrote no README). Blocks naming another config
-    are skipped (another row runs them)."""
+    """
+    The README cell of a curated dimensional, source or base row.
+
+    Runs readme_sql.py twice on the row's dataset, given as the export of the
+    row's config file name: over the README the row's export wrote (log
+    `<row>-readme.log`), then over the world's own pages (`<row>-pages.log`).
+    Blocks naming another config are skipped (another row runs them). A page
+    describes every export of its world, and two may share a table name with
+    other columns, so its prose names are read on the world's other curated
+    exports too.
+
+    Returns:
+        The first cell that is not PASS, else PASS; UNGATED when the export wrote
+        no README, FAIL or `timeout` when another curated export does not finish.
+    """
     assert row.config is not None
     generated, _ = companion_paths(row, work)
-    return _run_readme_sql(
-        row,
-        ["--export", f"{row.config.name}={row_output(work, row)}"],
-        [generated, *world_readmes(work, row.world)],
-        work,
-        wrap,
-        timeout_s,
-    )
+    own = ["--export", f"{row.config.name}={row_output(work, row)}"]
+    cell = _run_readme_sql(row, "readme", own, [generated], work, wrap, timeout_s)
+    pages = world_readmes(work, row.world)
+    if cell != "PASS" or not pages:
+        return cell
+    others = [mode for mode in MODE_ROWS if mode in README_ROWS and mode != row.row]
+    emit = world_link(work, row.world) / "bundle"
+    named = _export_curated(row, emit, others, "names", work, wrap, timeout_s)
+    if isinstance(named, str):
+        return named
+    names = [arg for dataset in named.values() for arg in ("--names", str(dataset))]
+    return _run_readme_sql(row, "pages", [*own, *names], pages, work, wrap, timeout_s)
 
 
 def _corrupted_readme_check(
@@ -746,26 +808,18 @@ def _corrupted_readme_check(
     Returns:
         The check's cell; FAIL or `timeout` when an export does not finish.
     """
-    link = world_link(work, row.world)
-    anchored = has_runtime_anchor(link / "bundle")
-    datasets: list[str] = []
-    for name in (mode for mode in MODE_ROWS if mode in README_ROWS):
-        config = link / f"{name}.yaml"
-        if not config.is_file():
-            continue
-        dataset = world_dir(work, row.world) / f"corrupt-{name}.duckdb"
-        command = export_command(row_output(work, row), config, dataset)
-        exit_code, _, _, _ = measure(
-            [*command, *anchor_args(name, anchored)],
-            wrap,
-            logs_dir(work, row.world) / f"corrupt-{name}.log",
-            timeout_s,
-        )
-        if exit_code != 0:
-            return TIMED_OUT if exit_code is None else "FAIL"
-        datasets += ["--corrupted", f"{config.name}={dataset}"]
+    modes = [mode for mode in MODE_ROWS if mode in README_ROWS]
+    emit = row_output(work, row)
+    exported = _export_curated(row, emit, modes, "corrupt", work, wrap, timeout_s)
+    if isinstance(exported, str):
+        return exported
+    datasets = [
+        arg
+        for config, dataset in exported.items()
+        for arg in ("--corrupted", f"{config}={dataset}")
+    ]
     readmes = world_readmes(work, row.world)
-    return _run_readme_sql(row, datasets, readmes, work, wrap, timeout_s)
+    return _run_readme_sql(row, "readme", datasets, readmes, work, wrap, timeout_s)
 
 
 def _is_unlabeled(row: MatrixRow, work: Path) -> bool:
@@ -1017,7 +1071,8 @@ def render_matrix(rows: Sequence[Mapping[str, str]], step_timeout_s: float) -> s
         " README the export wrote and the world's README.md and README-*.md: the"
         " SQL blocks naming the row's config, or naming none, run on its dataset,"
         " each printed `Result:` table is compared with its query's result, and"
-        " the prose names are checked on its tables. A curated `corrupt` row has a"
+        " the prose names are checked: the written README's on that dataset, a"
+        " page's on all of the world's curated exports. A curated `corrupt` row has a"
         " readme cell only in a world with a page holding the line"
         f" `{CORRUPTED_RESULT_CAPTION}`: its corrupted emit is exported through each"
         " curated dimensional, source and base config, and the results printed for"
