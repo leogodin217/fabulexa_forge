@@ -504,7 +504,7 @@ def test_derived_json_keys_and_decimal_raises() -> None:
 def test_json_keys_spec_empty_round_rejects() -> None:
     """JsonKeysSpec rejects an empty `round` map — the same shape
     `JsonKeys.json_keys_shape` enforces (shared validator)."""
-    with pytest.raises(ValidationError, match="must not be empty"):
+    with pytest.raises(ValidationError, match="json_keys.round names no key"):
         JsonKeysSpec.model_validate({"from": "prop__payload", "round": {}})
 
 

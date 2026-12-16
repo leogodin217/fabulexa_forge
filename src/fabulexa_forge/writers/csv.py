@@ -21,7 +21,7 @@ if TYPE_CHECKING:
 
     from fabulexa_forge.reader.emit import Emit
 
-from fabulexa_forge._arrow_cells import _duckdb_texts, column_values_or_text
+from fabulexa_forge._arrow_cells import column_values_or_text, duckdb_texts
 from fabulexa_forge.errors import ExportRuntimeError
 from fabulexa_forge.writers.relation import WrittenRelation
 
@@ -225,7 +225,7 @@ def _format_column(column: "pa.Array") -> "Sequence[object]":
 
     cells = pa.chunked_array([column])
     if pa.types.is_nested(column.type):
-        return _duckdb_texts(cells)
+        return duckdb_texts(cells)
     values = column_values_or_text(cells)
     formatter = _formatter(column.type)
     if formatter is None:

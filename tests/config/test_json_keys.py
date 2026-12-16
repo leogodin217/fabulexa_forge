@@ -141,9 +141,7 @@ _REFUSED = [
         "json_keys.keep names 'bytes' more than once",
         id="repeated-key",
     ),
-    pytest.param(
-        "round: {}", "json_keys.round: leaf map must not be empty", id="empty-round"
-    ),
+    pytest.param("round: {}", "json_keys.round names no key", id="empty-round"),
     pytest.param(
         "round: {'': 2}",
         "json_keys.round: keys must be non-empty",

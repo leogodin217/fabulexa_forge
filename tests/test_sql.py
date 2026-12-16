@@ -1445,6 +1445,56 @@ def test_bare_json_value_is_refused(payload: str) -> None:
     assert f"value: {payload}" not in str(withheld.value)
 
 
+_DEEP = f'{{"a":1,"stage":{"[" * 100_000}"{_WITHHELD}"{"]" * 100_000}}}'
+"""A JSON object nested past what Python's decoder reads."""
+
+
+def test_object_nested_too_deeply_is_refused() -> None:
+    """The refusal names column and table; under `keep` neither it nor an
+    exception chained to it holds any of the payload."""
+    with pytest.raises(ValueError) as shown:
+        published_json_text(_DEEP, None, {"a": 0}, "context", "sessions")
+    with pytest.raises(ValueError) as withheld:
+        published_json_text(_DEEP, frozenset({"a"}), {}, "context", "sessions")
+
+    prefix = (
+        "column 'context' on 'sessions': json_keys cannot read a payload nested"
+        " too deeply"
+    )
+    # Compared outside the assert: pytest would diff two texts this long.
+    shown_whole = str(shown.value) == f"{prefix} (value: {_DEEP})"
+    assert shown_whole
+    assert str(withheld.value) == (
+        f"{prefix} (the text is not shown, because `keep` leaves keys out)"
+    )
+    assert withheld.value.__cause__ is None
+    assert withheld.value.__context__ is None
+
+
+def test_object_nested_too_deeply_compares_as_itself() -> None:
+    """The comparison raises nothing on such an object and returns it whole."""
+    returned_whole = kept_json_text(_DEEP, frozenset({"a"})) == _DEEP
+    assert returned_whole
+
+
+_LONG_INTEGER = "9" * 5000
+"""More digits than Python converts to an int."""
+
+
+def test_object_holding_a_very_long_integer_is_read() -> None:
+    """The integer is printed as written, kept or beside a rounded key, and
+    hides nothing when left out."""
+    payload = f'{{"a":{_LONG_INTEGER},"b":1.26}}'
+
+    def shown(keep: frozenset[str] | None) -> str:
+        return published_json_text(payload, keep, {"b": 1}, "context", "t")
+
+    assert shown(None) == f'{{"a":{_LONG_INTEGER},"b":1.3}}'
+    assert shown(frozenset({"a"})) == f'{{"a":{_LONG_INTEGER}}}'
+    assert shown(frozenset({"b"})) == '{"b":1.3}'
+    assert kept_json_text(payload, frozenset({"a"})) == f'{{"a":{_LONG_INTEGER}}}'
+
+
 @pytest.mark.parametrize("payload", _NOT_OBJECTS)
 def test_text_that_is_not_an_object_compares_as_itself(payload: str) -> None:
     """The comparison raises nothing on such a text and returns it whole."""
@@ -1523,6 +1573,7 @@ def test_rounded_result_of_28_digits_is_published(
         ("9" * 28 + ".5", 0),
         ("9" * 17 + ".5", 12),
         ("1e999999999999999999999", 0),
+        pytest.param("9" * 5000, 0, id="longer-than-an-int-may-be"),
     ],
 )
 def test_rounded_result_of_29_digits_is_refused(

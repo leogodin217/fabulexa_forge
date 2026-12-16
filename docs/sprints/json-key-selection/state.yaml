@@ -95,6 +95,6 @@ phases:
       - kind: source
         summary: "security-logs' source, stream and handout, the recipe on the pathway world's new kind with its index row, the skill's passage"
   5:
-    status: in_progress   # the three named findings and the docstrings are committed ahead of phase 4; the rest follows it
+    status: complete
     name: "cleanup"
     demo: "docs/sprints/json-key-selection/demos/phase_5_cleanup.py"

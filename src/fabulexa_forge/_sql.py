@@ -1027,9 +1027,9 @@ def render_json_keys_expr(
         A VARCHAR SQL expression; NULL in, NULL out.
 
     Raises:
-        Nothing here. The query fails on a payload that is not a JSON object,
-        or a rounded key that is not a number, occurs twice or rounds to more
-        than `_MAX_ROUNDED_DIGITS` digits.
+        Nothing here. The query fails on a payload that is not a JSON object
+        or is nested too deeply to read, or a rounded key that is not a number,
+        occurs twice or rounds to more than `_MAX_ROUNDED_DIGITS` digits.
     """
     selection = {"keep": None if keep is None else list(keep), "round": dict(digits)}
     return (
@@ -1047,7 +1047,8 @@ def kept_json_text_expr(text_expr: str, keep: "Sequence[str]") -> str:
 
     Returns:
         A VARCHAR SQL expression; NULL in, NULL out; text that is not a JSON
-        object is returned as it is. It never fails the query.
+        object, or is nested too deeply to read, is returned as it is. It never
+        fails the query.
 
     Raises:
         Nothing.
@@ -1076,6 +1077,30 @@ def _json_keys_payload_error(
             " json_type(...) <> 'OBJECT')"
         )
     return ValueError(f"{prefix} a JSON object payload (value: {shown})")
+
+
+def _json_keys_nesting_error(
+    table_label: str, column_label: str, shown: str | None
+) -> ValueError:
+    """Build the error for a payload nested past Python's recursion limit.
+
+    Args:
+        table_label: Output table or stream name.
+        column_label: Column name.
+        shown: The payload's text, or None to withhold it.
+
+    Returns:
+        The error, to be raised by the caller.
+    """
+    text = (
+        "the text is not shown, because `keep` leaves keys out"
+        if shown is None
+        else f"value: {shown}"
+    )
+    return ValueError(
+        f"column '{column_label}' on '{table_label}': json_keys cannot read a"
+        f" payload nested too deeply ({text})"
+    )
 
 
 def _json_keys_round_error(
@@ -1135,7 +1160,7 @@ class _JsonMember(NamedTuple):
     value_start: int
     value_end: int
     value: object
-    """The decoded value."""
+    """The decoded value; a number, whole or not, is a float."""
 
 
 def _scan_top_level_members(payload: str) -> list[_JsonMember]:
@@ -1154,8 +1179,11 @@ def _scan_top_level_members(payload: str) -> list[_JsonMember]:
     Raises:
         ValueError: `payload` is not valid JSON, or its top-level value is
             not a JSON object.
+        RecursionError: `payload` is nested past Python's recursion limit.
     """
-    decoder = json.JSONDecoder(parse_constant=_reject_json_constant)
+    # Python's int refuses more than 4,300 digits. A number's decoded value only
+    # tells its type: what is shown or rounded is its source text.
+    decoder = json.JSONDecoder(parse_int=float, parse_constant=_reject_json_constant)
     start = _skip_json_whitespace(payload, 0)
     top_value, end = decoder.raw_decode(payload, start)
     if _skip_json_whitespace(payload, end) != len(payload):
@@ -1258,7 +1286,7 @@ def _rounded_value_texts(
         seen.add(key)
         if member.value is None:
             continue
-        if isinstance(member.value, bool) or not isinstance(member.value, (int, float)):
+        if not isinstance(member.value, float):
             raise _json_keys_round_error(
                 table_label, column_label, key, "value is not numeric", value_text
             )
@@ -1358,17 +1386,23 @@ def published_json_text(
         other byte as it was.
 
     Raises:
-        ValueError: The payload is not a JSON object (its text is in the
-            message only when `keep` is None), or a rounded key's value is
-            not a number, occurs twice or rounds to more than
-            `_MAX_ROUNDED_DIGITS` digits.
+        ValueError: The payload is not a JSON object or is nested too deeply
+            to read (its text is in the message only when `keep` is None), or
+            a rounded key's value is not a number, occurs twice or rounds to
+            more than `_MAX_ROUNDED_DIGITS` digits.
     """
     members: list[_JsonMember] | None = None
+    nested_too_deeply = False
     try:
         members = _scan_top_level_members(payload)
     except ValueError as exc:
         if keep is None:
             raise _json_keys_payload_error(table_label, column_label, payload) from exc
+    except RecursionError:
+        nested_too_deeply = True
+    if nested_too_deeply:
+        shown = payload if keep is None else None
+        raise _json_keys_nesting_error(table_label, column_label, shown)
     if members is None:
         # Raised out here: the decoder's error holds the payload, and inside
         # the handler it would stay reachable as `__context__`.
@@ -1388,7 +1422,8 @@ def kept_json_text(payload: str, keep: "frozenset[str]") -> str:
 
     Returns:
         The kept members, unrounded, as `published_json_text` joins them; the
-        payload itself when it is not a JSON object.
+        payload itself when it is not a JSON object or is nested too deeply
+        to read.
 
     Raises:
         Nothing.

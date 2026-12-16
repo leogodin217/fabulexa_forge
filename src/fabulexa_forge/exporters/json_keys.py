@@ -150,9 +150,10 @@ def render_map_reads(
 def _unseen_keys(emit: "Emit", read: JsonKeysRead) -> list[str]:
     """The keys of one read that no value has.
 
-    Text that is not a JSON object has no keys. The tests for it sit in one
-    nested CASE, never in a WHERE: DuckDB orders filters as it likes, and its
-    JSON functions fail the query on invalid text and print it.
+    Text that is not a JSON object has no keys: DuckDB gives an empty list for
+    any other JSON value. The test for invalid text is a CASE, never a WHERE:
+    DuckDB orders filters as it likes, and `json_keys` fails the query on such
+    text and prints it.
 
     Args:
         emit: The open emit.
@@ -179,8 +180,7 @@ def _unseen_keys(emit: "Emit", read: JsonKeysRead) -> list[str]:
     seen = ", ".join('bool_or(list_contains("keys", ?))' for _ in read.keys)
     sql = (
         f'SELECT {seen} FROM (SELECT CASE WHEN json_valid("cell") THEN'
-        ' CASE WHEN json_type("cell") = \'OBJECT\' THEN json_keys("cell") END END'
-        f' AS "keys" FROM ({cells}))'
+        f' json_keys("cell") END AS "keys" FROM ({cells}))'
     )
     row = emit.query(sql, tuple(parameters))[0]
     return [key for key, found in zip(read.keys, row, strict=True) if not found]

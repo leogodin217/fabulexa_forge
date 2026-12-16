@@ -306,9 +306,10 @@ NOT_OBJECTS = {
     "s4": f'"{HIDDEN_MARKER}"',
     "s5": f'{{"bytes":"{HIDDEN_MARKER}"',
     "s6": '{"host":"web-1"}',
+    "s7": "42",
 }
-"""Invalid text, an array, a JSON null, a string and a cut-off object, beside
-one object."""
+"""Invalid text, an array, a JSON null, a string, a cut-off object and a number,
+beside one object."""
 
 
 @pytest.mark.parametrize("mode", MODE_CONFIGS)

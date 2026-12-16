@@ -276,7 +276,7 @@ def _check_json_keys_round(digits: "Mapping[str, int]") -> None:
             0..12.
     """
     if not digits:
-        raise ValueError("json_keys.round: leaf map must not be empty")
+        raise ValueError("json_keys.round names no key")
     for key, count in digits.items():
         if not key:
             raise ValueError("json_keys.round: keys must be non-empty")
