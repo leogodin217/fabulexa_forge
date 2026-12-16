@@ -7,8 +7,11 @@ from __future__ import annotations
 import contextlib
 import io
 import json
+import os
 import re
 import shutil
+import subprocess
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
@@ -382,6 +385,34 @@ def test_title_and_overlay_change_the_words_alone(
     assert f"\n\n## Overview\n\n{overview}\n\n## How to read" in worded.readme
     assert f"\n\n### {table}\n\n{note}\n\n" in worded.readme
     assert "```" not in worded.readme.replace(overview, "").replace(note, "")
+
+
+def test_readme_is_the_same_bytes_under_two_hash_seeds(
+    emit_dir: Path, tmp_path: Path
+) -> None:
+    """Two processes that hash strings differently write the same README, so
+    none of its text follows a set's order."""
+    config = _with_overlay(_DIMENSIONAL, "dim_customer", tmp_path / "config")
+    readmes: list[bytes] = []
+    for seed in ("1", "2"):
+        out = tmp_path / seed
+        run = subprocess.run(
+            [
+                sys.executable,
+                "-c",
+                "import sys; from fabulexa_forge.cli import main; sys.exit(main())",
+                *("export", str(emit_dir), str(config), str(out), "--fmt", "csv"),
+            ],
+            env={**os.environ, "PYTHONHASHSEED": seed},
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert run.returncode == 0, run.stderr
+        readme_path, _manifest = companion_artifact_paths(out, "dimensional", "csv")
+        readmes.append(readme_path.read_bytes())
+
+    assert readmes[0] == readmes[1]
 
 
 # ---------------------------------------------------------------------------

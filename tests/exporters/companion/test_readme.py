@@ -350,16 +350,6 @@ def test_one_table_is_enough_for_a_note(emit_dir: Path) -> None:
     assert _RAW_TIMES_NOTE in text
 
 
-def test_two_renders_are_byte_identical(emit_dir: Path) -> None:
-    """The same inputs give the same bytes."""
-    overlay = ReadmeOverlay("Overlay prose.", {"actor_state": "A note."})
-    first, second = (
-        rendered_readme(emit_dir, documented_actor_table_report(), overlay=overlay)
-        for _render in range(2)
-    )
-    assert first == second
-
-
 # ---------------------------------------------------------------------------
 # Descriptions and units on a column's line
 # ---------------------------------------------------------------------------

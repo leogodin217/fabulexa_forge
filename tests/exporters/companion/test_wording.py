@@ -363,33 +363,17 @@ def test_dictionary_and_journey_texts_hold_no_guarded_word() -> None:
     assert {text: guarded_words(text) for text in texts if guarded_words(text)} == {}
 
 
-def test_every_text_of_the_reading_guide_is_under_the_guard() -> None:
-    """`FORGE_TEXT` holds each string of the module, read whole: a sentence
-    added beside it and left out of it fails here by the name of its constant."""
+def test_reading_guide_texts_hold_no_guarded_word() -> None:
+    """No block, label or line the README is built from holds a guarded word:
+    the module's strings are read whole, so that a new one is covered."""
     held = _module_texts(reading_guide)
-    guarded = set(held.pop("FORGE_TEXT"))
-
-    escaped = {
-        name: missing
-        for name, texts in held.items()
-        if (
-            missing := [
-                text
-                for text in texts
-                if reading_guide._quote_placeholders(text) not in guarded
-            ]
-        )
-    }
 
     assert {"LAST_LINE", "FORM_LABELS", "_FORM_PARAGRAPHS", "_SPAN_LINES"} <= set(held)
-    assert escaped == {}
-
-
-def test_reading_guide_texts_hold_no_guarded_word() -> None:
-    """No block, label or line the README is built from holds a guarded word."""
-    texts = reading_guide.FORGE_TEXT
-
-    assert {text: guarded_words(text) for text in texts if guarded_words(text)} == {}
+    assert {
+        name: words
+        for name, texts in held.items()
+        if (words := [word for text in texts for word in guarded_words(text)])
+    } == {}
 
 
 def test_exported_computed_texts_hold_no_guarded_word(

@@ -4,7 +4,8 @@ it, and the rules that pick them.
 Pure functions over the table reports, the anchor and the window's facts; no
 emit, no SQL. `companion/readme.py` places the results and renders what comes
 from the author, the emit and the dictionary. Text is chosen by what this
-export holds: no form, column or delivery it lacks is mentioned.
+export holds. Only the mode's opening sentences are the same for every export
+of a mode; after them, no form, column or delivery it lacks is mentioned.
 
 A `{placeholder}` in a constant is filled with a code span, an instant, a
 number or another constant of this module.
@@ -17,6 +18,8 @@ from datetime import datetime
 from typing import TYPE_CHECKING, Final, Literal
 
 from fabulexa_forge.anchor import render_ts
+from fabulexa_forge.exporters.date_dimension import DATE_DIMENSION_TABLE_NAME
+from fabulexa_forge.exporters.reserved_names import RESERVED_TABLE_NAMES
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
@@ -165,7 +168,7 @@ _FORM_PARAGRAPHS: Final[Mapping[TableForm, str]] = {
         " not."
     ),
     "calendar": (
-        "**The calendar** (`dim_date`) holds one row per day. A column that joins it"
+        "**The calendar** ({calendar}) holds one row per day. A column that joins it"
         " holds the key of one day."
     ),
     "side_table": (
@@ -198,9 +201,7 @@ _FOLDER_PER_PERIOD = (
     "The data comes in one folder per period, in the order of the folders' names."
     " Each table says below how to put its folders together."
 )
-_DELIVERY_RECORDS = (
-    "The tables `_export_meta` and `_export_windows` only record the deliveries."
-)
+_DELIVERY_RECORDS = "The tables {tables} only record the deliveries."
 _LISTS = (
     "A list of values under a column is everything the column can hold, and a list of"
     " joins is everything it can point at. Some may not occur."
@@ -240,66 +241,6 @@ _FOLDER_HOLDS_CHANGED = (
     "Each folder holds the rows new or changed in its period: for each {key}, keep"
     " the rows from the newest folder that has it."
 )
-
-_PLACEHOLDER = re.compile(r"\{(\w+)\}")
-
-
-def _quote_placeholders(text: str) -> str:
-    """`text` with each `{name}` written as a code span of the name."""
-    return _PLACEHOLDER.sub(r"`\1`", text)
-
-
-FORGE_TEXT: Final[tuple[str, ...]] = tuple(
-    _quote_placeholders(text)
-    for text in (
-        OVERVIEW_HEADING,
-        HOW_TO_READ_HEADING,
-        TABLES_HEADING,
-        *INDEX_COLUMNS,
-        INDEX_ROWS_COLUMN,
-        *FORM_LABELS.values(),
-        LAST_LINE,
-        JOINS,
-        POINTS_AT,
-        JOINS_WHEN,
-        WHEN_JOINS,
-        ONE_ROW_PER_VERSION,
-        NOT_EVERY_VALUE,
-        COMPARE_AS_TEXT,
-        PRIMARY_KEY,
-        UNIQUE,
-        VALUES,
-        _COVERS,
-        _COVERS_SO_FAR,
-        _HOLDS_ONE_PERIOD,
-        _TIMES_ARE_CUT,
-        _RAW_TIMES_TO,
-        _RAW_TIMES_TO_SO_FAR,
-        _RAW_TIMES_ONE_PERIOD,
-        _ONE_TABLE,
-        _TABLE_COUNT,
-        *_MODE_SENTENCES.values(),
-        *_FORM_PARAGRAPHS.values(),
-        _PICK_ONE_VERSION,
-        _LOG_BESIDE_CURRENT_RECORDS,
-        _LOG_REPLAY,
-        _RECORD_NUMBERS,
-        _FOLDER_PER_PERIOD,
-        _DELIVERY_RECORDS,
-        _LISTS,
-        _RAW_TIMES,
-        *(line for lines in _SPAN_LINES.values() for line in lines),
-        _CALENDAR_LINE,
-        _SELECTED_LINE,
-        _PERIOD_ROWS,
-        _WHOLE_AT_PERIOD_END,
-        _FOLDER_HOLDS_ALL,
-        _FOLDER_HOLDS_NEW,
-        _FOLDER_HOLDS_CHANGED,
-    )
-)
-"""Every block, label and line this module can print, placeholders in
-backticks. What the word guard reads."""
 
 
 # ---------------------------------------------------------------------------
@@ -461,6 +402,10 @@ def _form_paragraph(
         return _change_log_paragraph(tables, windowed)
     if form == "every_record":
         return _every_record_paragraphs(tables)
+    if form == "calendar":
+        return _FORM_PARAGRAPHS[form].format(
+            calendar=code_span(DATE_DIMENSION_TABLE_NAME)
+        )
     return _FORM_PARAGRAPHS[form]
 
 
@@ -473,6 +418,12 @@ def _present_forms(tables: Sequence[TableReport]) -> list[TableForm]:
     return [form for form in _FORM_PARAGRAPHS if form in present]
 
 
+def _delivery_records_note() -> str:
+    """The note on the tables a `--next` DuckDB file keeps its deliveries in."""
+    names = [code_span(name) for name in sorted(RESERVED_TABLE_NAMES)]
+    return _DELIVERY_RECORDS.format(tables=word_list(names, "and"))
+
+
 def _closing_notes(
     fmt: Literal["csv", "duckdb"],
     windowed: WindowedArtifactState | None,
@@ -482,7 +433,7 @@ def _closing_notes(
     """The notes that close the section, in the README's order."""
     notes: list[str] = []
     if windowed is not None and not _is_range(windowed):
-        notes.append(_FOLDER_PER_PERIOD if fmt == "csv" else _DELIVERY_RECORDS)
+        notes.append(_FOLDER_PER_PERIOD if fmt == "csv" else _delivery_records_note())
     if lists:
         notes.append(_LISTS)
     if raw_times:
@@ -510,9 +461,11 @@ def how_to_read(
 
     Returns:
         The mode's sentence, one paragraph per form present in the doc's
-        order, then the closing notes that apply. It names no form and no
-        column the export does not hold, and on a range it does not say that
-        the change log shows how an item looked earlier.
+        order, then the closing notes that apply. The mode's sentence is the
+        same for every export of the mode, so it may speak of fact tables or
+        of a "joins" mark this export has none of. What follows it names no
+        form and no column the export does not hold, and on a range it does
+        not say that the change log shows how an item looked earlier.
     """
     paragraphs = [_MODE_SENTENCES[mode]]
     paragraphs.extend(

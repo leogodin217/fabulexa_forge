@@ -324,7 +324,7 @@ def test_event_log_spec_stamps_empty_author_descriptions(tmp_path: Path) -> None
 
 
 # ---------------------------------------------------------------------------
-# author_table_description / event_log
+# author_table_description
 # ---------------------------------------------------------------------------
 
 

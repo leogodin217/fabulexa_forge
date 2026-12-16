@@ -384,7 +384,7 @@ def _making_word_violations(where: str, text: str) -> list[str]:
 
 def check_readme_prose(world: Path) -> list[str]:
     """R7: every export config names an overlay with a non-empty overview, and
-    no overlay and no description holds a `MAKING_WORD`."""
+    no overlay, no title and no description holds a `MAKING_WORD`."""
     violations: list[str] = []
     overlays: set[str] = set()
     for path, config in export_configs(world):
@@ -396,7 +396,8 @@ def check_readme_prose(world: Path) -> list[str]:
                 violations.append(
                     f"{_label(path)}: {config.readme_overlay} has no overview"
                 )
-        for text in description_texts(yaml.safe_load(path.read_text("utf-8"))):
+        document = yaml.safe_load(path.read_text("utf-8"))
+        for text in (config.title, *description_texts(document)):
             violations += _making_word_violations(_label(path), text)
     for name in sorted(overlays):
         for line in (world / name).read_text(encoding="utf-8").splitlines():
@@ -675,12 +676,14 @@ def test_readme_prose_refuses_an_export_without_an_overview(tmp_path: Path) -> N
 
 
 def test_readme_prose_refuses_a_word_of_how_the_data_was_made(tmp_path: Path) -> None:
-    """R7: "horizon" in a column's description, and "tape" and the inflections
-    of "emit" and "simulate" in an overlay, are refused, each naming its file
-    and the word; "simultaneous" and "remit" are not."""
+    """R7: "simulated" in a title, "horizon" in a column's description, and
+    "tape" and the inflections of "emit" and "simulate" in an overlay, are
+    refused, each naming its file and the word; "simultaneous" and "remit" are
+    not."""
     world = copy_world("retail", tmp_path)
 
     def plant(doc: dict[str, Any]) -> None:
+        doc["title"] = "Simulated shop: app database"
         table = doc["source"]["tables"][0]
         table["descriptions"]["prop__tier"] = "The tier at the horizon."
 
@@ -698,6 +701,7 @@ def test_readme_prose_refuses_a_word_of_how_the_data_was_made(tmp_path: Path) ->
     violations = check_readme_prose(world)
 
     assert violations == [
+        "retail/source.yaml: holds 'simulated': 'Simulated shop: app database'",
         "retail/source.yaml: holds 'horizon': 'The tier at the horizon.'",
         "retail/README-overview.md: holds 'tape': \"Read it to the tape's end.\"",
         *(

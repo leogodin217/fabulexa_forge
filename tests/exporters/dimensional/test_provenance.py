@@ -546,7 +546,7 @@ def test_dim_table_with_no_descriptions_stamps_empty_map(tmp_path: Path) -> None
 
 
 # ---------------------------------------------------------------------------
-# author_table_description / event_log
+# author_table_description
 # ---------------------------------------------------------------------------
 
 

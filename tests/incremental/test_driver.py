@@ -2342,7 +2342,7 @@ def test_windowed_and_full_table_description_forwarding_identical(
     """For a config with a table-level `description` override, a windowed
     export's `TableReport.author_table_description` equals the full
     export's for the same table -- `_build_windowed_report` forwards
-    `author_table_description` and `event_log` verbatim, same as
+    `author_table_description` and `shape` verbatim, same as
     `provenance`."""
     emit_dir = _build_emit(tmp_path)
     config = _simple_config_with_table_description()
