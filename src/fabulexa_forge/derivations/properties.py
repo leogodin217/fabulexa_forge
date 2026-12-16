@@ -356,24 +356,52 @@ def tie_probe_rank_sql(tie_ordinal_expr: str, tie_count_expr: str) -> str:
     )
 
 
-def split_any_kind_history_value(value_expr: str) -> tuple[str, str]:
+def sole_declared_kind(col: "ColumnSpec") -> str | None:
+    """The kind an any-kind reference's history value names without a colon.
+
+    Args:
+        col: The any-kind reference's `prop__<p>` column spec.
+
+    Returns:
+        The column's declared target when `references_kinds` holds exactly one,
+        else None.
+    """
+    kinds = col.references_kinds or ()
+    return kinds[0] if len(kinds) == 1 else None
+
+
+def split_any_kind_history_value(
+    value_expr: str, sole_kind: str | None
+) -> tuple[str, str]:
     """Split a tracked any-kind reference's history value into kind and id.
 
     The contract's `<kind>:<id>` form, split at the first colon (a kind never
-    contains one). Shared by the truncated tape and the SCD-2 per-version read
-    so the split cannot drift.
+    contains one). A value without a colon, which only a corrupted bundle
+    holds, is an id. Shared by every read of such a value so the split cannot
+    drift.
 
     Args:
         value_expr: A VARCHAR SQL expression holding the history value.
+        sole_kind: The column's declared target when it declares exactly one
+            (`sole_declared_kind`), else None.
 
     Returns:
-        (kind_expr, id_expr): VARCHAR SQL expressions — the text before and
-        after the first colon; both NULL when the value is NULL or holds no
-        colon.
+        (kind_expr, id_expr): VARCHAR SQL expressions. With a colon, the text
+        before and after the first one; without, `sole_kind` (NULL when None)
+        and the whole text. Both NULL for a NULL value.
     """
     colon = f"STRPOS({value_expr}, ':')"
-    kind_expr = f"CASE WHEN {colon} > 0 THEN SUBSTR({value_expr}, 1, {colon} - 1) END"
-    id_expr = f"CASE WHEN {colon} > 0 THEN SUBSTR({value_expr}, {colon} + 1) END"
+    without_colon = (
+        ""
+        if sole_kind is None
+        else f" WHEN {value_expr} IS NOT NULL THEN {sql_literal(sole_kind)}"
+    )
+    kind_expr = (
+        f"CASE WHEN {colon} > 0 THEN SUBSTR({value_expr}, 1, {colon} - 1)"
+        f"{without_colon} END"
+    )
+    # STRPOS is 0 without a colon, so the id is then the whole text.
+    id_expr = f"SUBSTR({value_expr}, {colon} + 1)"
     return kind_expr, id_expr
 
 
@@ -529,7 +557,8 @@ def fold_property_exprs(
     zone as its cell is (history_value_text); for an any-kind reference that
     `<kind>:<id>` history value is split at its first colon
     (split_any_kind_history_value) into the id (`prop__<p>`) and the kind
-    (`ref_kind__<p>`), both NULL for a NULL value or one with no colon.
+    (`ref_kind__<p>`), both NULL for a NULL value; one with no colon is an id
+    of the column's sole declared kind, of no kind when it declares several.
 
     Args:
         col: A records__<kind> `prop__<p>` column spec.
@@ -551,6 +580,8 @@ def fold_property_exprs(
     elif col.references_kind_column is None:
         exprs = [history_value_text(tracked_value_expr, col.type)]
     else:
-        kind_expr, id_expr = split_any_kind_history_value(tracked_value_expr)
+        kind_expr, id_expr = split_any_kind_history_value(
+            tracked_value_expr, sole_declared_kind(col)
+        )
         exprs = [id_expr, kind_expr]
     return list(zip(exprs, names, strict=True))

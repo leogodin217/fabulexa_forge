@@ -121,11 +121,12 @@ class DefectDraft:
     orphaned: tuple[str, str] | None = None
     """(kind, record_id) this defect may orphan: set by delete_rows on a
     records row (its kind and id), by dangle_reference (the target kind and the
-    sentinel) and by mistype_reference (the target kind and the misspelt id);
-    None for every other draft. An internal runtime field with a
+    sentinel), by mistype_reference (the target kind and the misspelt id) and
+    by mutate_cells on a reference's `history.value` (the kind and id the new
+    text names); None for every other draft. An internal runtime field with a
     benign default, so the other operations construct drafts unchanged. The
-    engine attaches the run's orphan key for the pair, if the run recorded
-    one, after the last operation."""
+    engine attaches the pair's orphan key, if this run or an earlier one
+    recorded one, after the last operation."""
 
 
 @dataclass(frozen=True)

@@ -781,7 +781,9 @@ def build_row_state_events_sql(
     any-kind reference's prop__<p> is followed by ref_kind__<p>: the records
     pair verbatim beside an untracked sibling, the as-of history value split
     at its first colon (split_any_kind_history_value) beside a tracked one —
-    both NULL for a NULL or colon-less value; the kind column adds no event.
+    both NULL for a NULL value, a colon-less one read as an id of the column's
+    sole declared kind (kind NULL when it declares several); the kind column
+    adds no event.
     On a 'd' row the after-image columns are NULL. Both `properties` and
     `change_scope` are partitioned into history-tracked vs current-value
     classes by reading each column's sidecar history_tracked flag, applying

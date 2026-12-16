@@ -192,8 +192,9 @@ def build_state_at_sql(
     beside an untracked sibling the records prop__<p> and kind values verbatim
     (VARCHAR); beside a tracked one the as-of history value split at its first
     colon (split_any_kind_history_value) — the id in prop__<p>, the kind in
-    ref_kind__<p>, both NULL for a NULL value or one with no colon. A fixed
-    reference is one column. No fold column reads ref_index__, and origin and
+    ref_kind__<p>, both NULL for a NULL value; one with no colon is an id of
+    the column's sole declared kind (kind NULL when it declares several). A
+    fixed reference is one column. No fold column reads ref_index__, and origin and
     origin_number only through record_identity. The history_tracked
     partition applies the `is True` convention: a flag of exactly True is type-2
     (history-tracked); False or None is type-1 (current-value). Under

@@ -148,10 +148,10 @@ def _resolve_rule(operation: "CorruptOperation", index: int) -> str:
 def _orphan_key_models(
     orphans: "Sequence[OrphanKey]",
 ) -> dict[tuple[str, str], OrphanKeyModel]:
-    """The run's orphan keys as defects.json carries them, by (kind, record_id).
+    """Orphan keys as defects.json carries them, by (kind, record_id).
 
     Args:
-        orphans: The run's orphan keys (`CorruptState.run_orphan_keys`).
+        orphans: Orphan keys; of two for one pair, the later is kept.
 
     Returns:
         One OrphanKeyModel per (kind, record_id).
@@ -172,16 +172,18 @@ def _attach_orphan_keys(
     defects: "Sequence[DefectRecord]",
     orphans: "Mapping[tuple[str, str], OrphanKeyModel]",
 ) -> tuple["DefectRecord", ...]:
-    """Give each defect whose draft's `orphaned` pair the run recorded that
-    pair's orphan key; every other defect is returned unchanged (no key).
+    """Give each defect whose draft's `orphaned` pair has a recorded orphan key
+    that key; every other defect is returned unchanged (no key).
 
     Called after the last operation, so a deleted copy whose sibling survives
-    (a pair the run did not record) carries none.
+    (a pair no run recorded) carries none. A history value that lands on an
+    earlier run's orphan carries the key that run recorded.
 
     Args:
         drafts: One operation's drafts, in draft order.
         defects: Their resolved records, in the same order.
-        orphans: The run's orphan keys, by (kind, record_id).
+        orphans: The source's earlier orphan keys and the run's, by
+            (kind, record_id).
 
     Returns:
         The records, in draft order.
@@ -234,9 +236,9 @@ def corrupt_emit(
     nothing) -- and the fork_path as census branch when
     the source carries a row_census), closes the working set's connection (on
     failure too), then gives each resolved DefectRecord whose draft's `orphaned`
-    pair is among the run's orphan keys that key (as OrphanKeyModel; the
-    OperationOutcome defects and the manifest carry the same records), collects
-    every operation's records, computes
+    pair is among the source's earlier orphan keys or the run's that key (as
+    OrphanKeyModel; the OperationOutcome defects and the manifest carry the same
+    records), collects every operation's records, computes
     the manifest provenance (source sidecar SHA-256 + base_format_version, the
     config fingerprint via fingerprint_config, and the code version), calls
     build_defect_manifest with the source sidecar's table registry (each name with
@@ -290,6 +292,7 @@ def corrupt_emit(
 
     fork_path = require_single_branch(emit.sidecar)
     source_marks = emit.sidecar.forge_corruption
+    earlier_orphans = emit.sidecar.orphan_keys
     slice_at = emit.sidecar.branches()[0].slice_at
     _check_source_conformant(emit)
     validate_corrupt_config(config, emit.sidecar)
@@ -332,7 +335,7 @@ def corrupt_emit(
     finally:
         state.close()
 
-    orphan_models = _orphan_key_models(orphans)
+    orphan_models = _orphan_key_models((*earlier_orphans.values(), *orphans))
     outcomes: list[OperationOutcome] = []
     records: list[DefectRecord] = []
     for applied, defects in resolved:

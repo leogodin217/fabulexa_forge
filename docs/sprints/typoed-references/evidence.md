@@ -4,7 +4,9 @@
 
 | Phase | Commit | `make check` | Minutes | Fix cycles |
 |---|---|---|---|---|
-| 1 | this one | 11,881 passed, 14 skipped | 6m19s; before it 7m04s, 1 failed (a test record id `v1` read as a version literal), no review fix cycle | 0 |
+| 1 | 51df68ad | 11,881 passed, 14 skipped | 6m19s; before it 7m04s, 1 failed (a test record id `v1` read as a version literal), no review fix cycle | 0 |
+| 2 | 57e5f043, gated as 38e4881b (main a159e350 merged, titles) | 12,549 passed, 14 skipped | 6m25s | 1 (two weak tests) |
+| 3 | this one | 12,769 passed, 14 skipped | 8m50s | 1 (two missing tests, one dead guard, tier 1's notices) |
 
 ## Claims to tests
 
@@ -25,6 +27,13 @@
 | 32 | `tests/corrupters/operations/test_mistype_reference.py:738` |
 | 36 | `tests/corrupters/test_chained_orphans.py:87`, `:106`; `operations/test_insert_rows.py`, `test_minted_record_index_skips_only_the_indexes_orphans_hold` |
 | 37, corrupt | `tests/corrupters/operations/test_mistype_reference.py:613`, `:659`; `test_golden_output.py` |
+| 33 | `tests/exporters/test_mistyped_references.py:162`, `:196`, `:274`, `:332`, `:372`, `:478`, `:502` |
+| 34 | `tests/exporters/test_mistyped_references.py:332`, `:478`, `:520`; `tests/incremental/test_mistyped_drip.py:130`, `:153`, `:170`; `tests/playback/test_mistyped_playback.py:115`, `:130`, `:151`, `:161`, `:188` |
+| 35, the key | `tests/corrupters/test_history_orphans.py:346`, `:392`, `:427`, `:458`, `:505`, `:585`, `:604`, `:626`, `:648`, `:672`, `:690` |
+| 35, rendered; `via: value` | `tests/corrupters/test_history_orphans.py:798`, `:855`, `:881`, `:936` |
+| 37, the notices of two runs in every mode | `tests/exporters/test_mistyped_references.py:604` |
+| An orphan keeps the route of the operation that made it | `tests/corrupters/test_history_orphans.py:721`, `:748` |
+| A colonless value that names its cell's own record closes nothing | `tests/corrupters/test_history_orphans.py:1028`, `:1052` |
 | Invariants 2 and 3 over 200 chained pairs | `tests/corrupters/test_chained_orphans.py:479` |
 | Parse and load | `tests/config/test_corrupt_config.py`, `test_mistype_reference_*`; `tests/corrupters/test_validate_config.py`, the same and `_reference_refusal` |
 
@@ -33,6 +42,13 @@ Mutant (Phase 1): pin kept, fold change dropped -> `test_tier1_replay_equals_the
 Mutants (Phase 2, by the reviewer, each killed): pins dropped from the held ids; the index cursor reset to 0; deleted ids dropped from the recorded keys; the sentinel's
 held-index check removed; `mint_record_index` not skipping; the route filter inverted; the seeded order fixed; earlier orphans' indexes dropped. One survived and was
 closed: the last resort scanning from the greatest live index for every orphan -> `12502500 lookups for 5000 orphans, 125250 for a tenth`.
+
+Mutants (Phase 3, each killed by an assertion): the replaced key taken across kinds; earlier runs' orphans dropped; a kind outside `references_kinds` accepted; the sole kind
+taken from several; the sole kind dropped in `tape_end.py`, `fk.py`, `scd.py` and `read_reference_text`; an orphan's route overwritten by a history value (survived first; closed by `:721`).
+
+A failure seen once during Phase 3's review (`test_an_earlier_runs_orphan_keeps_its_key`, `KeyError: 'orphan_key'`) was neither the product nor test order: two reviewers shared one
+directory for mutants, and one's run imported the other's "earlier orphans dropped" copy. 25 of 25 shuffled seeds pass, and a chained `corrupt` gives equal `defects.json`, `base.json`
+and rows under 12 hash seeds. Every mutant now runs on a copy of its own.
 
 ## Findings
 

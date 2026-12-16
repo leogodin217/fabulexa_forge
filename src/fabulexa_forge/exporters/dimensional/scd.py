@@ -41,6 +41,7 @@ from fabulexa_forge.config.models import scd_window_bound, scd_window_render
 from fabulexa_forge.derivations.properties import (
     HistoryValue,
     read_history_value,
+    sole_declared_kind,
     split_any_kind_history_value,
 )
 from fabulexa_forge.derivations.row_state_events import (
@@ -119,9 +120,10 @@ def presented_tracked_value_expr(
     Returns:
         A VARCHAR SQL expression.
     """
-    if sidecar.column(source_table_name, src).references_kind_column is None:
+    col = sidecar.column(source_table_name, src)
+    if col.references_kind_column is None:
         return versioned_expr
-    _, id_expr = split_any_kind_history_value(versioned_expr)
+    _, id_expr = split_any_kind_history_value(versioned_expr, sole_declared_kind(col))
     return id_expr
 
 

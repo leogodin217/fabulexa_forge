@@ -7,8 +7,9 @@
   unreadable one as it is, and every other type's text expression unchanged.
 - `election_or_text` gives an election's rendering of a readable text and the
   text itself otherwise.
-- The tape's-end disagreement relation counts an any-kind reference's as-of
-  value without a colon as disagreeing, whatever the cell holds.
+- The tape's-end disagreement relation reads an any-kind reference's as-of
+  value without a colon as an id: it agrees with its cell only when both name
+  the column's sole declared kind's same record.
 """
 
 from __future__ import annotations
@@ -18,7 +19,8 @@ from typing import TYPE_CHECKING
 import duckdb
 import pytest
 from _support.corrupt_runs import hand_edited
-from _support.spanning import write_spanning
+from _support.sidecar_builder import Defect
+from _support.spanning import declare_customer_heads, write_spanning
 
 from fabulexa_forge.derivations.properties import (
     HistoryValue,
@@ -197,26 +199,43 @@ _NULL_HEAD_CELL = (
 )
 
 
+_SOLE_KIND_HEAD = Defect(name="sole_kind_head", sidecar=declare_customer_heads)
+"""The spanning fixture whose `head` declares `customer` alone."""
+
+
 @pytest.mark.parametrize(
-    ("value", "cell_edits", "disagreeing"),
+    ("world", "value", "cell_edits", "disagreeing"),
     [
-        pytest.param("'k02'", (), ["q02"], id="no-colon"),
-        pytest.param("'k02'", (_NULL_HEAD_CELL,), ["q02"], id="no-colon-null-cell"),
-        pytest.param("NULL", (_NULL_HEAD_CELL,), [], id="null-null-cell"),
-        pytest.param("'customer:k02'", (), [], id="clean"),
+        pytest.param(None, "'k02'", (), ["q02"], id="no-colon"),
+        pytest.param(
+            None, "'k02'", (_NULL_HEAD_CELL,), ["q02"], id="no-colon-null-cell"
+        ),
+        pytest.param(None, "NULL", (_NULL_HEAD_CELL,), [], id="null-null-cell"),
+        pytest.param(None, "'customer:k02'", (), [], id="clean"),
+        pytest.param(_SOLE_KIND_HEAD, "'k02'", (), [], id="sole-kind"),
+        pytest.param(_SOLE_KIND_HEAD, "'k01'", (), ["q02"], id="sole-kind-other-id"),
+        pytest.param(
+            _SOLE_KIND_HEAD,
+            "'k02'",
+            (_NULL_HEAD_CELL,),
+            ["q02"],
+            id="sole-kind-null-cell",
+        ),
     ],
 )
-def test_any_kind_value_without_a_colon_disagrees_with_every_cell(
+def test_any_kind_value_without_a_colon_is_compared_as_an_id(
     tmp_path: Path,
+    world: Defect | None,
     value: str,
     cell_edits: tuple[str, ...],
     disagreeing: list[str],
 ) -> None:
-    """A colon-less as-of value splits to NULLs yet disagrees with a NULL cell
-    too, where a NULL value agrees."""
+    """A colon-less as-of value names no kind where the column declares
+    several, so it disagrees with every cell, a NULL one too; over one declared
+    kind it agrees with the cell naming that kind's same record."""
     clean = tmp_path / "clean"
     clean.mkdir()
-    write_spanning(clean, None)
+    write_spanning(clean, world)
     edited = hand_edited(
         clean,
         tmp_path / "edited",

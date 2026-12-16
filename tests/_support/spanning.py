@@ -115,6 +115,17 @@ _FULFILMENT = LifecycleDecl(
 )
 
 
+def declare_customer_heads(raw: dict[str, object]) -> dict[str, object]:
+    """A `Defect.sidecar` edit: `engine__queue`'s tracked any-kind `head`
+    declares `customer` alone."""
+    tables = raw["tables"]
+    assert isinstance(tables, list)
+    queue = next(t for t in tables if t["name"] == "records__engine__queue")
+    head = next(c for c in queue["columns"] if c["name"] == "prop__head")
+    head["references_kinds"] = ["customer"]
+    return raw
+
+
 def constant_property(name: str, duckdb_type: str) -> dict[str, object]:
     """An untracked, constant-class author property column."""
     return prop_column(

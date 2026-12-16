@@ -55,7 +55,10 @@ if TYPE_CHECKING:
 
 from fabulexa_forge._sql import render_predicate_condition, sql_literal
 from fabulexa_forge.derivations.membership_events import JOIN_INDEX_COLUMN
-from fabulexa_forge.derivations.properties import split_any_kind_history_value
+from fabulexa_forge.derivations.properties import (
+    sole_declared_kind,
+    split_any_kind_history_value,
+)
 from fabulexa_forge.derivations.reference_resolution import (
     build_membership_edge_sql,
     build_record_ids_sql,
@@ -746,11 +749,13 @@ def value_fk_hops(
 def _history_value_id_expr(hop: "ReferenceHop") -> str:
     """The id a history grain row's `value` names along `hop`: the value itself
     for a fixed reference; for an any-kind one the id part, NULL on a row
-    naming another kind than the hop's."""
+    naming another kind than the hop's or none."""
     value = '"_grain"."value"'
     if hop.kind_column is None:
         return value
-    kind_expr, id_expr = split_any_kind_history_value(value)
+    kind_expr, id_expr = split_any_kind_history_value(
+        value, sole_declared_kind(hop.column)
+    )
     return f"CASE WHEN {kind_expr} = {sql_literal(hop.target_kind)} THEN {id_expr} END"
 
 
@@ -766,7 +771,8 @@ def build_value_fk_expr(
 
     A fixed reference's value is the target's id. An any-kind value
     `<kind>:<id>` is split by `split_any_kind_history_value` and gives its id
-    only on rows naming the first hop's kind, NULL on the others. With no
+    only on rows naming the first hop's kind (a value without a colon names
+    the column's sole declared kind), NULL on the others. With no
     further hop the value is the edge's reference, a translated site (no
     index cell); with further hops the reference-path relation from the
     landing kind, one row per record_id, is joined on the value's id, and the

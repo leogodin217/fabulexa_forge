@@ -2,7 +2,7 @@ sprint: typoed-references
 parent_branch: typoed-references-work
 baseline_sha: 18c62e16dbfdf7491441996ee1334c079d1ce317
 started: 2026-12-15
-current_phase: 3
+current_phase: 4
 tier: standard
 # Before Phase 1: spec § Step 0 (merge main; S7 sprint A makes `title` required in every export config).
 estimate_minutes: 405   # merge 10, phases 50+80+90+70+55 (20 placement, 35 cleanup), sprint end 50; about 240 expected at sprint B's pace
@@ -43,7 +43,7 @@ phases:
           - "tests/corrupters/test_validate_config.py"
           - "tests/config/test_corrupt_config.py"
   3:
-    status: pending
+    status: complete
     name: "every orphan shows its key"
     demo: "docs/sprints/typoed-references/demos/phase_3_every_mode.py"
     # Planned handoff after this phase's commit.

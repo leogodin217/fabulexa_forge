@@ -355,7 +355,7 @@ def _slip_integer_keys(
     last resort.
 
     Args:
-        state: The working set at the operation's start.
+        state: The working set.
         target: The working `records__<kind>` table.
         column: Its key column.
         sql_type: The column's declared integer type.
@@ -455,7 +455,7 @@ def _slip_key_texts(
     and no other entry has. One statement per round.
 
     Args:
-        state: The working set at the operation's start.
+        state: The working set.
         target: The working `records__<kind>` table.
         sql_type: The column's declared type.
         keys: The keys to slip, in canonical unit order.
@@ -512,7 +512,7 @@ def _slip_presentation_keys(
     """The slipped presentation key of each new orphan.
 
     Args:
-        state: The working set at the operation's start.
+        state: The working set.
         target: The working `records__<kind>` table.
         orphans: The new orphans, in canonical unit order.
         replaced: The key each is slipped from, parallel to `orphans`.
@@ -575,8 +575,7 @@ def slip_orphan_key(
     and records nothing. The caller records each new orphan's route.
 
     Args:
-        state: The working set at the operation's start; `state.minted_orphans`
-            gains each new key.
+        state: The working set; `state.minted_orphans` gains each new key.
         kind: The target kind.
         orphans: The operation's orphans toward `kind`, in canonical unit
             order.
