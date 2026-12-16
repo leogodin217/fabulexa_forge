@@ -1299,7 +1299,9 @@ confirmed or flipped, never a decision the engine enforces. The proposal is anno
 with the emit's forwarded documentation as YAML comments — scenario narrative, table
 descriptions, per-property description/unit — under the shared
 annotation contract ([`documentation-channel.md`](documentation-channel.md) § `init`
-annotations); comments are not grammar, so the self-gating posture is untouched.
+annotations); comments are not grammar, so the self-gating posture is untouched. The
+required `title` is proposed from the emit's scenario name
+([`companion-artifacts.md`](companion-artifacts.md) § The title).
 
 **Role is read from the registries, never inferred from topology.** `init` proposes one
 stub for every key of `Sidecar.types()` and `Sidecar.engine_kinds()` — one stub per kind,
@@ -1961,6 +1963,7 @@ What the dimensional exporter deliberately does not own:
 | [`slice-only.md`](slice-only.md) | The export-wide `slice_only` posture `SliceOnlyColumnRefused` enforces, identity siblings included |
 | [`conformance.md`](conformance.md) | The conformance checks the input is trusted to satisfy |
 | [`key-election.md`](key-election.md) | The cross-mode key-election surface — FK `target_key` semantics, inheritance, the dim-key agreement check, `init`'s `keys` proposal |
+| [`references.md`](references.md) | Where each `fk` and `date_ref` points, as the README and the manifest state it |
 | [`temporal-elections.md`](temporal-elections.md) | The cross-mode election vocabulary `derived: timestamp` / `scd_window` / `elapsed` / `date_parse` render through — the full election set, anchor-requirement rule, and declared date-parse contract |
 | [`value-rendering-elections.md`](value-rendering-elections.md) | The value elections `derived: decimal` / `derived: json_precision` spell per column — semantics, guards, and the shared rendering authorities |
 | [`supplements.md`](supplements.md) | Author-supplied tables carried verbatim beside the declared tables — the declaration, the loader, the compile gates, the source-is-output gate |

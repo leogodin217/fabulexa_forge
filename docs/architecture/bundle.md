@@ -440,7 +440,7 @@ form (`"trunk@A"`). Consequences:
   the `sim_time` it forked from its parent — `null` exactly on a root branch and
   never later than `slice_at` (C8 holds both). Before it the branch's rows are its
   parent's. Forge carries it into every export's identity (the manifest's `emit`
-  block and the README) and cuts nothing at it: no export, window or playback ask
+  block) and cuts nothing at it: no export, window or playback ask
   starts at a branch's start.
 - **Paired comparison needs a future contract.** Branch-aware export — joining two
   branches on `(kind, record_id)` under identity preservation — is parked: a
@@ -526,4 +526,4 @@ declared type and `temporal_class`.
 | [`reader.md`](reader.md) | The one read path; typed sidecar accessors incl. the `types` / `lifecycles` / `engine_kinds` registries and `role_of` |
 | [`conformance.md`](conformance.md) | C1–C13, C15–C20 and their boundaries (what validate does *not* prove) |
 | [`anchor.md`](anchor.md) | Effective-anchor resolution; time rebasing |
-| [`../CLAUDE.md`](../CLAUDE.md) | Boundary, principles, vocabulary |
+| [`../../CLAUDE.md`](../../CLAUDE.md) | Boundary, principles, vocabulary |

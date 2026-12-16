@@ -38,7 +38,9 @@ does.
 [`exporters/dimensional/windowing.py`](../../src/fabulexa_forge/exporters/dimensional/windowing.py)
 (the `date_ref` branches of `_channel_variance`);
 [`exporters/dimensional/engine.py`](../../src/fabulexa_forge/exporters/dimensional/engine.py)
-(`_table_references`, `_table_window_bounds`);
+(`_table_window_bounds`);
+[`exporters/dimensional/references.py`](../../src/fabulexa_forge/exporters/dimensional/references.py)
+(the calendar reference);
 [`exporters/companion/dictionary.py`](../../src/fabulexa_forge/exporters/companion/dictionary.py)
 (the pinned `date_ref` descriptions); [`DateDimensionConfig`](../../src/fabulexa_forge/config/models.py),
 `DateRefSpec`, `ColumnDecl.date_ref`, and `ExportConfig.date_dimension` in the
@@ -139,7 +141,7 @@ The relation is one SQL statement compiled to a `QuerySpec`: `write_mode`
 `create` (full export) or `replace` (windowed — the caller's regime, never
 inferred), `keys` `None`, empty `provenance` / `kind_values` /
 `author_descriptions` / `references` / `window_bounds`, `author_table_description` `None`,
-`event_log` `False`, `supplement` `None`, and a `CalendarSource(from, to)`.
+the `calendar` shape, `supplement` `None`, and a `CalendarSource(from, to)`.
 
 ### The `date_ref` column mode
 
@@ -187,10 +189,10 @@ column; only the SQL fed in differs.
 | `date_ref` column on a windowed table (key or not) | Its value channel is its input's, under the one per-column variance reading the delivery classifier and `KeyColumnsStable` share: the source column's for the instant and parse shapes, the bound's for the bound shape (`valid_from` horizon-invariant, `valid_to` never — the reading `derived: scd_window` has). A table is `append` only when every channel, `date_ref` included, is horizon-invariant; a `date_ref` over `deactivated_at`, `left_sim_time`, `lead_sim_time`, or a tracked property makes its table `upsert` — the classification `derived: timestamp` over the same source yields — and a type-2 dim carrying a `valid_to` column of either form (`derived: scd_window` or bound-shape `date_ref`) is `upsert` |
 | `date_ref` column named by `ordinal.partition_by` | Allowed — an ordinal within a calendar day is a natural use (a bound-shape column is unreachable here: `derived: ordinal` is refused on `scd: type2` tables) |
 | `date_ref` column named by `ordinal.order_by` | Orders by its own value, `record_id` tie-broken — outside the ordinal amendment, like `date_parse` (the key is day-grained, not a rendered instant) |
-| `date_ref` column carries a `description` | The author's prose replaces the pinned description in the README and manifest, as for any column. Without one the pinned prose names the source column (instant and parse shapes) or the bound (bound shape — "derived from this version's `valid_from` bound" / "… `valid_to` bound"), resolved by the dictionary from the report's `references` + `provenance` / `window_bounds` alone ([`documentation-channel.md`](documentation-channel.md)) |
-| Provenance of an instant- or parse-shape `date_ref` column | Stamped as a carried column — `ColumnProvenance(source_table=<the grain's resolved source table>, source_column=<source or from>)` — exactly as `derived: timestamp` / `date_parse` are; the value traces to that column. `references[<name>] = "dim_date"` is stamped beside it |
-| Provenance of a bound-shape `date_ref` column | **No entry** — a version bound is computed, not carried, and the `scd_window` columns themselves carry none; no virtual source column is invented. `references[<name>] = "dim_date"` is stamped as for every shape, and `window_bounds[<name>]` is stamped with the bound — the one fact the documentation channel reads for it |
-| Manifest | `columns[].references` is `"dim_date"` for every shape; no shape-specific field exists — the instant shape's `source`, the parse shape's `format`, and the bound shape's bound are on record in the embedded config |
+| `date_ref` column carries a `description` | The author's prose replaces the pinned description in the README and manifest, as for any column. Without one the pinned prose says which day the key is: the day of the table's own column that delivers the same source (instant and parse shapes; a text naming none where no column does), or the day the version began or ended (bound shape), resolved by the dictionary from the report's `references` + `provenance` / `window_bounds` alone ([`documentation-channel.md`](documentation-channel.md)) |
+| Provenance of an instant- or parse-shape `date_ref` column | Stamped as a carried column — `ColumnProvenance(source_table=<the grain's resolved source table>, source_column=<source or from>)` — exactly as `derived: timestamp` / `date_parse` are; the value traces to that column. The reference to `dim_date.date_key` is stamped beside it |
+| Provenance of a bound-shape `date_ref` column | **No entry** — a version bound is computed, not carried, and the `scd_window` columns themselves carry none; no virtual source column is invented. The reference to `dim_date.date_key` is stamped as for every shape, and `window_bounds[<name>]` is stamped with the bound — the one fact the documentation channel reads for it |
+| Manifest | `columns[].references` holds one entry for every shape, table `dim_date` and column `date_key` ([`references.md`](references.md)); no shape-specific field exists — the instant shape's `source`, the parse shape's `format`, and the bound shape's bound are on record in the embedded config |
 | Any `date_ref` in the config, `date_dimension` absent | Refused at parse — the key would reference a table that does not exist |
 
 ### The range guard
@@ -239,7 +241,7 @@ then supplements. Each consumer's own doc carries its side of the contract.
 | Dimensional full export | `dim_date` compiled after the plan, before any write; appended after the declared tables and before the supplement specs; the overlay's `table:` slots and the source-is-output gate both read the union of plan, `dim_date`, and supplement names; `dim_date.csv` under `fmt: csv`, a table in the `.duckdb` file otherwise — [`dimensional.md`](dimensional.md) § Boundary |
 | Incremental driver | Delivery class `snapshot` in every emitting window (`write_mode='replace'`), delivered whole on an empty window and on an explicit range like any snapshot table; the fingerprint carries `date_dimension` through the config dump (a changed range mid-drip is a mismatch, as any data-affecting config change is) — [`incremental.md`](incremental.md) § Horizon windowing |
 | Shaped playback | `tables()` lists `dim_date` after the declared tables and before the supplements, `window_delivery='snapshot'`; it joins the `tables` selection domain; a selection naming no declared table materializes the calendar without opening a horizon or a truncated tape; identical at every `T` and every window — [`playback.md`](playback.md) § Shaped window |
-| Companion artifacts | `tables[].calendar` is `{"from": "<ISO date>", "to": "<ISO date>"}` for `dim_date` and `null` for every other table; `columns[].references` names the referenced output table for a `date_ref` column (`"dim_date"`) and an `fk` column (the resolved dim table's name), `null` elsewhere; the embedded config carries `date_dimension` as declared — [`companion-artifacts.md`](companion-artifacts.md) § The manifest |
+| Companion artifacts | `tables[].calendar` is `{"from": "<ISO date>", "to": "<ISO date>"}` for `dim_date` and `null` for every other table; a `date_ref` column's `columns[].references` entry names `dim_date.date_key`; the README lists `dim_date` as a "Calendar", with its range; the embedded config carries `date_dimension` as declared — [`companion-artifacts.md`](companion-artifacts.md) § The manifest |
 | Documentation | `dim_date`'s table and column prose and a `date_ref` column's default description come from the forge-pinned calendar dictionary, author-overridable per column, `unit` always `None` on a key — [`documentation-channel.md`](documentation-channel.md) § The pinned calendar documentation |
 | Dataset packs | No file, so no pack member; the packed config carries the block |
 
@@ -265,11 +267,10 @@ then supplements. Each consumer's own doc carries its side of the contract.
 6. **No provenance for a computed key.** A bound-shape `date_ref` has no
    `ColumnProvenance` entry; the report's `window_bounds` entry is the one
    fact the documentation channel reads for it. `references`, `provenance`,
-   and `window_bounds` partition the calendar keys: every `window_bounds` key
-   is a `references` key mapped to `dim_date`, and every `references` key
-   mapped to `dim_date` has exactly one of a `provenance` entry (the instant
+   and `window_bounds` partition the calendar keys (the columns with a reference to
+   `dim_date.date_key`): every `window_bounds` key is one, and every one has exactly one of a `provenance` entry (the instant
    and parse shapes) or a `window_bounds` entry (the bound shape). The
-   dictionary's `dim_date` branch reads whichever is present, never both.
+   dictionary's calendar-key branch reads whichever is present, never both.
 7. **Election-invariant version structure.** A bound key is a rendering over
    the reconstructed bounds; it never merges, suppresses, or renumbers a
    version row — the version set is exactly what the `LEAD` reconstruction
@@ -451,12 +452,11 @@ window's write, and before each shaped ask returns.
 - **`init` proposes none.** No engine proposes a calendar or a `date_ref` — the
   temporal elections' posture that no engine proposes an election.
 - **`fk` is untouched.** Its grammar and resolution are its own; the one shared
-  surface is the manifest's `references` field, which reports an `fk`'s resolved
-  target beside a `date_ref`'s `dim_date`.
-- **The writers, `compare`, and the README are not calendar-aware.** A writer
-  serializes whatever relation it is handed; `compare` sees an ordinary table;
-  the README renders `dim_date` as any table, and a `table:` overlay slot may
-  name it.
+  surface is `references`, which states an `fk`'s resolved
+  target beside a `date_ref`'s `dim_date.date_key`.
+- **The writers and `compare` are not calendar-aware.** A writer
+  serializes whatever relation it is handed; `compare` sees an ordinary table. A `table:`
+  overlay slot may name `dim_date`.
 
 ## Related
 
@@ -468,7 +468,8 @@ window's write, and before each shaped ask returns.
 | [`anchor.md`](anchor.md) | The `EffectiveAnchor` the instant shape renders through |
 | [`incremental.md`](incremental.md) | `snapshot` delivery every window, the per-window guard, the `date_ref` value-channel variance reading (source-column and bound branches), the fingerprint |
 | [`playback.md`](playback.md) | `dim_date` in a dimensional shape's table set and selection domain; the per-ask guard |
-| [`companion-artifacts.md`](companion-artifacts.md) | The manifest's `tables[].calendar` and `columns[].references` |
+| [`companion-artifacts.md`](companion-artifacts.md) | The manifest's `tables[].calendar`, and the README's calendar section |
+| [`references.md`](references.md) | What a reference entry means, a `date_ref`'s included |
 | [`documentation-channel.md`](documentation-channel.md) | The forge-pinned calendar dictionary and the `date_ref` description resolution over `references` + `provenance` / `window_bounds` |
 | [`slice-only.md`](slice-only.md) | The refusal surface the instant and parse shapes join (the bound shape reads no base column) |
 | [`../../CLAUDE.md`](../../CLAUDE.md) | Principle #3's three named exceptions — the generated calendar is the second |
