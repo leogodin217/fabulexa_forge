@@ -25,7 +25,10 @@ compared on the block's dataset of the same config given by `--corrupted`.
 Every backticked `table.column` token of the prose (outside fences) whose
 table is in a given dataset must name one of that table's columns (in any
 dataset carrying the table); a token whose table is in none is not checked,
-since prose may name sidecar columns. The corrupted datasets are not read for
+since prose may name sidecar columns, and one ending in a file suffix names a
+file (`custom_tier.csv`). A page on several exports that share a table name is
+checked with all of them: `--names` gives a dataset that is read for its column
+names only, and no block runs on it. The corrupted datasets are not read for
 names: their columns may have drifted.
 
 Each block runs on a fresh cursor of a read-only connection, its time zone set
@@ -38,10 +41,10 @@ This script imports ONLY `duckdb`, Python stdlib and its stdlib-only sibling
 
 Usage:
     readme_sql.py [--export CONFIG=X.duckdb ...] [--corrupted CONFIG=Y.duckdb ...]
-        --readme FILE.md [--readme FILE.md ...]
+        [--names Z.duckdb ...] --readme FILE.md [--readme FILE.md ...]
 
 CONFIG is the config's file name as a block's header names it
-(`dimensional.yaml`). At least one dataset is given.
+(`dimensional.yaml`). At least one `--export` or `--corrupted` is given.
 
 Exit codes:
     0  every README is clean
@@ -65,7 +68,7 @@ from typing import TYPE_CHECKING
 import duckdb
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping, Sequence
+    from collections.abc import Iterable, Mapping, Sequence
 
 #: Exit code for "could not read the input" (the QA gates' ungated code).
 UNREADABLE_EXIT = 3
@@ -87,6 +90,11 @@ _DELIMITER_CELL = re.compile(r":?-+:?")
 _PLAIN_DECIMAL = re.compile(r"-?(\d{1,3}(,\d{3})+|\d+)(\.\d+)?")
 
 _FENCE_OPEN = re.compile(r"^\s*(`{3,}(?=[^`]*$)|~{3,})(.*)$")
+#: A dotted token whose second part is one of these names a file, not a column.
+FILE_SUFFIXES = frozenset(
+    {"csv", "duckdb", "json", "jsonl", "md", "parquet", "py", "sh", "yaml", "yml"}
+)
+
 _PROSE_TOKEN = re.compile(r"`([A-Za-z_][A-Za-z0-9_]*)\.([A-Za-z_][A-Za-z0-9_]*)`")
 
 
@@ -430,12 +438,14 @@ def result_difference(
 
 def prose_tokens(markdown: str) -> list[tuple[int, str, str]]:
     """Every backticked `table.column` token of the README's prose (outside
-    fences): (1-based line, table, column), in document order."""
+    fences), file names left out: (1-based line, table, column), in document
+    order."""
     _, prose = _split_fences(markdown)
     return [
         (line, table, column)
         for line, text in prose
         for table, column in _PROSE_TOKEN.findall(text)
+        if column not in FILE_SUFFIXES
     ]
 
 
@@ -456,11 +466,11 @@ def check_prose_tokens(
 
 
 def _union_columns(
-    connections: Mapping[str, duckdb.DuckDBPyConnection],
+    connections: Iterable[duckdb.DuckDBPyConnection],
 ) -> dict[str, frozenset[str]]:
     """table -> the union of its columns over every dataset carrying it."""
     union: dict[str, frozenset[str]] = {}
-    for con in connections.values():
+    for con in connections:
         for table, names in dataset_columns(con).items():
             union[table] = union.get(table, frozenset()) | names
     return union
@@ -539,6 +549,7 @@ def _check_block(
 def check_readme_on(
     exports: Mapping[str, duckdb.DuckDBPyConnection],
     corrupted: Mapping[str, duckdb.DuckDBPyConnection],
+    names: Sequence[duckdb.DuckDBPyConnection],
     readme: Path,
 ) -> ReadmeReport:
     """
@@ -547,8 +558,8 @@ def check_readme_on(
     A block runs on its clean export, and each `Result:` table is compared. A block
     with a corrupted result also runs on the corrupted export of the same config. A
     dataset not given skips what needs it, counted. Prose names are checked on the
-    clean exports only: a corrupted export may have drifted columns. A wrong result
-    is a finding on its caption's line.
+    clean exports and `names`, datasets no block runs on: a corrupted export may
+    have drifted columns. A wrong result is a finding on its caption's line.
 
     Raises:
         OSError: The README cannot be read.
@@ -562,7 +573,7 @@ def check_readme_on(
         for result in results_without_a_query(markdown)
     ]
     token_causes, tokens_checked = check_prose_tokens(
-        prose_tokens(markdown), _union_columns(exports)
+        prose_tokens(markdown), _union_columns([*exports.values(), *names])
     )
     findings = sorted(causes + token_causes, key=lambda cause: cause[0])
     clean_runs = [b for b, c in zip(blocks, checks, strict=True) if c.ran_clean]
@@ -624,7 +635,7 @@ def check_readme(
     with contextlib.ExitStack() as stack:
         clean_cons = _connect_all(stack, exports)
         corrupted_cons = _connect_all(stack, corrupted)
-        return list(check_readme_on(clean_cons, corrupted_cons, readme).findings)
+        return list(check_readme_on(clean_cons, corrupted_cons, [], readme).findings)
 
 
 def _export_argument(value: str) -> tuple[str, Path]:
@@ -642,8 +653,8 @@ def _export_argument(value: str) -> tuple[str, Path]:
 def main(argv: list[str]) -> int:
     """
     `readme_sql.py [--export CONFIG=X.duckdb ...] [--corrupted CONFIG=Y.duckdb ...]
-    --readme FILE.md [--readme FILE.md ...]`. Prints each finding as
-    `<readme>:<line>: <cause>` and a summary line of `ReadmeReport`'s counts.
+    [--names Z.duckdb ...] --readme FILE.md [--readme FILE.md ...]`. Prints each
+    finding as `<readme>:<line>: <cause>` and a summary line of `ReadmeReport`'s counts.
 
     Returns:
         0 when every README is clean; 1 when any finding exists; 2 on a usage error
@@ -668,6 +679,14 @@ def main(argv: list[str]) -> int:
         help="A config file name and its .duckdb export of the corrupted emit",
     )
     parser.add_argument(
+        "--names",
+        default=[],
+        action="append",
+        type=Path,
+        metavar="DATASET",
+        help="A .duckdb export read for its column names only",
+    )
+    parser.add_argument(
         "--readme", required=True, action="append", type=Path, help="A Markdown file"
     )
     args = parser.parse_args(argv)  # exits 2 on a usage error
@@ -681,8 +700,12 @@ def main(argv: list[str]) -> int:
         with contextlib.ExitStack() as stack:
             clean_cons = _connect_all(stack, exports)
             corrupted_cons = _connect_all(stack, corrupted)
+            names = [
+                stack.enter_context(duckdb.connect(str(path), read_only=True))
+                for path in args.names
+            ]
             reports = [
-                check_readme_on(clean_cons, corrupted_cons, readme)
+                check_readme_on(clean_cons, corrupted_cons, names, readme)
                 for readme in args.readme
             ]
     except (duckdb.Error, OSError) as exc:

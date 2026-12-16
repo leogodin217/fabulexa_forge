@@ -277,11 +277,6 @@ def check_calendar_covers_span(world: Path) -> list[str]:
 #: readme_sql's block and prose-token parsers, shared with the SQL check.
 _README_SQL = load_tool("tools/qa/readme_sql.py", "qa_readme_sql")
 
-#: A dotted token whose second part is one of these names a file, not a column.
-_FILE_SUFFIXES = frozenset(
-    {"csv", "duckdb", "json", "jsonl", "md", "parquet", "py", "sh", "yaml", "yml"}
-)
-
 #: A sidecar-shaped name (`records__x`, `prop__y`) carries this mark.
 _SIDECAR_MARK = "__"
 
@@ -326,7 +321,7 @@ def check_readme_names(world: Path) -> list[str]:
         where = f"{world.name}/{readme.name}"
         for line, table, column in _README_SQL.prose_tokens(markdown):
             token = f"{table}.{column}"
-            if column in _FILE_SUFFIXES or token in topics or _SIDECAR_MARK in table:
+            if token in topics or _SIDECAR_MARK in table:
                 continue
             if table not in tables:
                 violations.append(
