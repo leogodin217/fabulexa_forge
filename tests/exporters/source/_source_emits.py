@@ -38,15 +38,13 @@ What the base-format contract asks of every scenario:
   draw `slice-only-column-omitted` notices (7 for `order`) where the old
   fixture drew none; no election test asserts the notice count.
 
-`build_declared_targets_emit` has no `_source_fixtures.py` namesake: it
-carries the any-kind references (an engine kind's, the only place the
-contract writes them) and member fields whose declared targets the claim
-tests of referencing columns read.
+`build_declared_targets_emit` carries the any-kind references (an engine
+kind's, the only place the contract writes them) and member fields whose
+declared targets the claim tests of referencing columns read.
 
 The value-election events emit's two offset constants
 (`_WIDGET_EVENTS_OFFSET_NO_US`, `_WIDGET_EVENTS_OFFSET_WITH_US`) are
-module-private here — no test imports them — where the namesake's were
-public.
+module-private: no test imports them.
 """
 
 from __future__ import annotations

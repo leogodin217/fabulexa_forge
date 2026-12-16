@@ -26,6 +26,7 @@ from _support.corrupt_runs import (
     presentation_dir,
     run_corrupt,
 )
+from _support.edited_emit import execute_recounted
 from _support.spanning import (
     CONFLICTING_K01_ROW,
     write_spanning,
@@ -174,12 +175,7 @@ def test_uuid_deleted_target_renders_its_uuid_key(tmp_path: Path) -> None:
     bundle.mkdir()
     write_spanning_presentation_typed(bundle, "UUID")
     add_orphan_keys(bundle, 0, recorded)
-    with duckdb.connect(str(bundle / "run.duckdb")) as conn:
-        conn.execute("DELETE FROM records__customer WHERE record_id = 'k02'")
-    sidecar = json.loads((bundle / "base.json").read_text(encoding="utf-8"))
-    (customer,) = [t for t in sidecar["tables"] if t["name"] == "records__customer"]
-    customer["rows"] -= 1
-    (bundle / "base.json").write_text(json.dumps(sidecar), encoding="utf-8")
+    execute_recounted(bundle, "DELETE FROM records__customer WHERE record_id = 'k02'")
 
     table = export_base_table(
         bundle, _config({}, {"customer": "presentation_id"}), "order"
