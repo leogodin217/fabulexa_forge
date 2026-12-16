@@ -1496,6 +1496,51 @@ def test_rounding_error_shows_its_key_and_value_only(
     )
 
 
+@pytest.mark.parametrize(
+    ("number", "digits", "text"),
+    [
+        ("1e27", 0, "1" + "0" * 27),
+        ("-1e27", 0, "-1" + "0" * 27),
+        ("9" * 16 + ".5", 12, "9" * 16 + ".5" + "0" * 11),
+    ],
+)
+def test_rounded_result_of_28_digits_is_published(
+    number: str, digits: int, text: str
+) -> None:
+    """28 digits, the fraction's among them, are the most a rounding shows."""
+    shown = published_json_text(
+        f'{{"amount":{number}}}', None, {"amount": digits}, "details", "orders"
+    )
+    assert shown == f'{{"amount":{text}}}'
+
+
+@pytest.mark.parametrize("keep", [None, frozenset({"amount"})])
+@pytest.mark.parametrize(
+    ("number", "digits"),
+    [
+        ("1e28", 0),
+        ("-1e28", 0),
+        ("9" * 28 + ".5", 0),
+        ("9" * 17 + ".5", 12),
+        ("1e999999999999999999999", 0),
+    ],
+)
+def test_rounded_result_of_29_digits_is_refused(
+    number: str, digits: int, keep: frozenset[str] | None
+) -> None:
+    """A result of 29 digits or more is refused as the other rounding errors
+    are, naming table, column, key and value and no other key's text."""
+    payload = f'{{"stage":"{_WITHHELD}","amount":{number}}}'
+
+    with pytest.raises(ValueError) as excinfo:
+        published_json_text(payload, keep, {"amount": digits}, "details", "orders")
+
+    assert str(excinfo.value) == (
+        f"column 'details' on 'orders': json_keys key 'amount': rounded to {digits}"
+        f" fraction digits, the value has more than 28 digits (value: {number})"
+    )
+
+
 # ---------------------------------------------------------------------------
 # render_json_keys_expr / kept_json_text_expr — the batched SQL functions
 # ---------------------------------------------------------------------------

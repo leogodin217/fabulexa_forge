@@ -211,9 +211,9 @@ def _format_column(column: "pa.Array") -> "Sequence[object]":
     struct, map) is DuckDB's text of the whole cell in the session's zone,
     which casts back to the type: no pinned form applies inside it. Every
     other type is its `.as_py()` representation, the DuckDB text of a type
-    Arrow cannot carry. A value no Python value equals (a `TIMESTAMP_NS` between two
-    microseconds, `infinity`, the time 24:00:00) is its DuckDB text. The
-    column's formatter is chosen once by its type, not per cell.
+    Arrow cannot carry. A value no Python value equals (a `TIMESTAMP_NS`
+    between two microseconds, `infinity`, the time 24:00:00) is its DuckDB
+    text. The column's formatter is chosen once by its type, not per cell.
 
     Args:
         column: One column of an Arrow record batch.

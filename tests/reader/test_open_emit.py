@@ -4,9 +4,11 @@ and DuckDB open.
 
 from __future__ import annotations
 
+import re
 from typing import TYPE_CHECKING
 
 import pytest
+from _support.json_keys_twin import MODE_CONFIGS, ROUND_ALONE, run_forge, write_sessions
 from _support.sidecar_builder import UNSUPPORTED_VERSION_SENTINEL, Defect, write_emit
 
 from fabulexa_forge import SUPPORTED_BASE_FORMAT_VERSION
@@ -242,6 +244,62 @@ def test_open_emit_normal_reads_unaffected_by_registration(tmp_path: Path) -> No
     with open_emit(tmp_path) as emit:
         rows = emit.query('SELECT * FROM "history"', ())
     assert rows == []
+
+
+# ---------------------------------------------------------------------------
+# An error raised in a registered Python function carries no local path
+# ---------------------------------------------------------------------------
+
+_LOCAL_PATH_RE = re.compile(r"At:|\.py\b|\(\d+\): ")
+"""A part of the trace DuckDB appends: its heading, a source file, a line."""
+
+_REFUSED_CALL = """SELECT forge_json_keys(?, '{"keep": null, "round": {}}', 'c', 't')"""
+
+
+def _read_all(emit: Emit, surface: str, payload: str) -> None:
+    """Run the refused rendering of `payload` through one read surface."""
+    if surface == "query_batches":
+        list(emit.query_batches(_REFUSED_CALL, (payload,), 10))
+    else:
+        getattr(emit, surface)(_REFUSED_CALL, (payload,))
+
+
+@pytest.mark.parametrize("surface", ["query", "query_typed", "query_batches"])
+def test_python_function_error_drops_its_trace(tmp_path: Path, surface: str) -> None:
+    """Every read surface reports the function's own message to its last
+    character and none of the trace DuckDB appends, which the cause holds. A
+    value that looks like a trace is part of the message and stays."""
+    payload = "x\n\nAt:\n  /a/b.py(3): f\n"
+    write_minimal_emit(tmp_path)
+    with open_emit(tmp_path) as emit, pytest.raises(RunDatabaseError) as excinfo:
+        _read_all(emit, surface, payload)
+
+    cause = str(excinfo.value.__cause__)
+    message, separator, trace = cause.rpartition("\n\nAt:\n")
+    assert separator and "_sql.py(" in trace
+    assert str(excinfo.value) == f"{surface} failed: {message}"
+    assert message.endswith(f"(value: {payload})")
+
+
+@pytest.mark.parametrize("mode", sorted(MODE_CONFIGS))
+def test_failed_run_prints_no_local_path(tmp_path: Path, mode: str) -> None:
+    """An export and a stream that fail in the rendering function: nothing
+    printed or written holds a source path, where DuckDB's own error does."""
+    minimal = tmp_path / "minimal"
+    minimal.mkdir()
+    with open_emit(write_minimal_emit(minimal)) as emit:
+        with pytest.raises(RunDatabaseError) as excinfo:
+            _read_all(emit, "query", "[1]")
+    assert _LOCAL_PATH_RE.search(str(excinfo.value.__cause__))
+
+    broken = write_sessions(tmp_path / "emit", {"s1": "[1]"})
+    written = run_forge(broken, MODE_CONFIGS[mode](ROUND_ALONE), tmp_path / "out")
+
+    assert written.exit_code != 0
+    assert written.printed.rstrip().endswith(
+        "json_keys requires a JSON object payload (value: [1])"
+    )
+    assert not _LOCAL_PATH_RE.search(written.text())
 
 
 # ---------------------------------------------------------------------------

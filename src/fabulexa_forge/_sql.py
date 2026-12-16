@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import json
 import re
-from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
+from decimal import ROUND_HALF_UP, Context, Decimal, InvalidOperation
 from functools import partial
 from typing import TYPE_CHECKING, Literal, NamedTuple, cast
 
@@ -1028,7 +1028,8 @@ def render_json_keys_expr(
 
     Raises:
         Nothing here. The query fails on a payload that is not a JSON object,
-        or a rounded key that is not a number or occurs twice.
+        or a rounded key that is not a number, occurs twice or rounds to more
+        than `_MAX_ROUNDED_DIGITS` digits.
     """
     selection = {"keep": None if keep is None else list(keep), "round": dict(digits)}
     return (
@@ -1081,7 +1082,7 @@ def _json_keys_round_error(
     table_label: str, column_label: str, key: str, reason: str, value: str
 ) -> ValueError:
     """Build the error for one rounded key's failure (duplicate top-level key,
-    or a non-numeric, non-null value).
+    a non-numeric, non-null value, or a result of too many digits).
     """
     return ValueError(
         f"column '{column_label}' on '{table_label}': json_keys key"
@@ -1183,6 +1184,10 @@ def _scan_top_level_members(payload: str) -> list[_JsonMember]:
         index = _skip_json_whitespace(payload, index + 1)
 
 
+_MAX_ROUNDED_DIGITS = 28
+"""The most digits a rounded number may have, its fraction digits among them."""
+
+
 def _round_json_number_token(token: str, digits: int) -> str:
     """Round one JSON number token to `digits` fraction digits.
 
@@ -1198,9 +1203,15 @@ def _round_json_number_token(token: str, digits: int) -> str:
 
     Returns:
         The rounded value's plain decimal text.
+
+    Raises:
+        InvalidOperation: The result has more than `_MAX_ROUNDED_DIGITS`
+            digits, or the token's exponent is past what `Decimal` holds.
     """
     quantized = Decimal(token).quantize(
-        Decimal(1).scaleb(-digits), rounding=ROUND_HALF_UP
+        Decimal(1).scaleb(-digits),
+        rounding=ROUND_HALF_UP,
+        context=Context(prec=_MAX_ROUNDED_DIGITS),
     )
     if quantized == 0:
         quantized = abs(quantized)
@@ -1230,8 +1241,8 @@ def _rounded_value_texts(
         The value's start offset -> its rounded text, in document order.
 
     Raises:
-        ValueError: A rounded key's value is not a number, or the key occurs
-            twice.
+        ValueError: A rounded key's value is not a number or rounds to more
+            than `_MAX_ROUNDED_DIGITS` digits, or the key occurs twice.
     """
     rounded: dict[int, str] = {}
     seen: set[str] = set()
@@ -1251,7 +1262,17 @@ def _rounded_value_texts(
             raise _json_keys_round_error(
                 table_label, column_label, key, "value is not numeric", value_text
             )
-        rounded[member.value_start] = _round_json_number_token(value_text, digits[key])
+        try:
+            rounded_text = _round_json_number_token(value_text, digits[key])
+        except InvalidOperation as exc:
+            reason = (
+                f"rounded to {digits[key]} fraction digits, the value has more than"
+                f" {_MAX_ROUNDED_DIGITS} digits"
+            )
+            raise _json_keys_round_error(
+                table_label, column_label, key, reason, value_text
+            ) from exc
+        rounded[member.value_start] = rounded_text
     return rounded
 
 
@@ -1339,7 +1360,8 @@ def published_json_text(
     Raises:
         ValueError: The payload is not a JSON object (its text is in the
             message only when `keep` is None), or a rounded key's value is
-            not a number or occurs twice.
+            not a number, occurs twice or rounds to more than
+            `_MAX_ROUNDED_DIGITS` digits.
     """
     members: list[_JsonMember] | None = None
     try:

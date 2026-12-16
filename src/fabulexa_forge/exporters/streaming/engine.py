@@ -4,12 +4,12 @@ Produces StreamEvent objects in the canonical total order with seq stamped and
 ts rendered from the EffectiveAnchor. Reads one query per declared stream
 (not per kind/table) in batches through `Emit.query_batches`, each stream
 sorted once at its query's outermost SELECT, and merges them lazily (design
-doc § Bounded memory in the streaming engine). A kind-shaped stream's event
-set depends on its payload only through `json_keys.keep`, whose left-out
-keys are no change (change scope = its `only` /
-audited-minus-`ignore` / audited property set — the audited default, unset,
-is byte-identical to the shipped full-property-set invocation; projection =
-the stream's declared properties), and every stream's rows merge under a
+doc § Bounded memory in the streaming engine). A kind-shaped stream's
+change scope decides its events: its `only`, its audited properties minus
+`ignore`, or by default every audited property. Its projection, the declared
+properties, decides what an event shows, and adds or removes no event with one
+exception: a write that alters only keys a property's `json_keys.keep` leaves
+out is no change to that property. Every stream's rows merge under a
 canonical key whose source-identity component is the declared stream name.
 Also resolves the message-key election (`exporters.election`) and renders the
 elected key and after-image identity through it (design doc § Message-key
