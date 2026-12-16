@@ -292,6 +292,7 @@ def _unit_population(
         working_table=population.working_table,
         content=data.take(mutated),
         physical_indices=mutated,
+        history_value_type=population.history_value_type,
     )
     return unit_population, units.column("successor").combine_chunks()
 

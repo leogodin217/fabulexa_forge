@@ -25,7 +25,10 @@ from fabulexa_forge.corrupters._shapes import (
     require_history_columns,
     with_ordinal_column,
 )
-from fabulexa_forge.corrupters.eligibility import is_records_reference
+from fabulexa_forge.corrupters.eligibility import (
+    is_records_reference,
+    is_reference_column,
+)
 from fabulexa_forge.corrupters.manifest import (
     ROW_REF_KEYS,
     CellLocator,
@@ -39,6 +42,7 @@ from fabulexa_forge.corrupters.selection import (
     derive_row_weights,
     draw_sample,
     draw_weighted_sample,
+    match_column_entries,
 )
 from fabulexa_forge.corrupters.state import WorkingTable
 from fabulexa_forge.predicate_values import single_tracked_property
@@ -63,8 +67,7 @@ if TYPE_CHECKING:
 
     _PooledUnit = tuple[int, int, *tuple[object, ...]]
     """A pooled unit's shape: `(table_index, row_pos)`, optionally followed by
-    `column` (cell units) and each operation's own per-unit fields
-    (`dangle_reference`'s and `mispoint_reference`'s eligible units) --
+    `column` (cell units) and each operation's own per-unit fields --
     `unit_row_weights` only ever looks at the leading pair."""
 
 _EligibleUnit = TypeVar("_EligibleUnit", bound="_PooledUnit")
@@ -165,6 +168,9 @@ class TablePopulation:
     physical_indices: pa.Int64Array
     """`content`'s rows' physical indices into `working_table.data`; never a
     Python list."""
+    history_value_type: str | None
+    """The type a condition over `history`'s `value` compares in, as
+    `build_predicate_clause` takes it."""
 
     def physical_row(self, row_pos: int) -> int:
         """The physical index into `working_table.data` of population row
@@ -199,24 +205,25 @@ def resolve_pooled_populations(
     Returns:
         One `TablePopulation` per `table_names` entry, in the same order.
     """
-    tracked = None if where is None else single_tracked_property(where, sidecar)
+    tracked = single_tracked_property(where or {}, sidecar)
     populations: list[TablePopulation] = []
     for name in table_names:
         working_table = state.tables[name]
         column_names = {col.name for col in working_table.spec.columns}
+        history_value_type = (
+            tracked.sql_type if name == "history" and tracked is not None else None
+        )
         if where is not None and not set(where).issubset(column_names):
             content = working_table.data.schema.empty_table()
             physical_indices = pa.array([], type=pa.int64())
         else:
             content, physical_indices = resolve_population_with_indices(
-                state,
-                working_table,
-                fork_path,
-                where,
-                tracked.sql_type if name == "history" and tracked is not None else None,
+                state, working_table, fork_path, where, history_value_type
             )
         populations.append(
-            TablePopulation(name, working_table, content, physical_indices)
+            TablePopulation(
+                name, working_table, content, physical_indices, history_value_type
+            )
         )
     return populations
 
@@ -256,6 +263,37 @@ class PooledCells:
                 return table_idx, row_pos, columns[column_pos]
             offset -= size
         raise IndexError(f"cell unit {unit} is outside the pool")
+
+
+def reference_cells(
+    populations: "Sequence[TablePopulation]", entries: "Sequence[str]"
+) -> PooledCells:
+    """Every cell of the reference columns `entries` match.
+
+    Args:
+        populations: The operation's resolved-table populations, canonical
+            table order.
+        entries: The operation's `target.columns` entries.
+
+    Returns:
+        The cell units, canonical table -> row -> column order.
+    """
+    return PooledCells(
+        tuple(populations),
+        tuple(
+            tuple(
+                match_column_entries(
+                    entries,
+                    [
+                        col.name
+                        for col in population.working_table.spec.columns
+                        if is_reference_column(col)
+                    ],
+                )
+            )
+            for population in populations
+        ),
+    )
 
 
 @dataclass(frozen=True)
@@ -451,19 +489,20 @@ def draw_pooled_rows(
 
 def placement_populations(
     populations: "Sequence[TablePopulation]",
-) -> list[tuple[WorkingTable, pa.Table]]:
-    """Adapt resolved-table populations to `derive_row_weights`' pair form.
+) -> list[tuple[WorkingTable, pa.Table, str | None]]:
+    """Adapt resolved-table populations to `derive_row_weights`' form.
 
     Args:
         populations: The operation's resolved-table populations, canonical
             table order.
 
     Returns:
-        Each population's `(working_table, content)` pair, parallel order —
-        `derive_row_weights`' `populations` parameter shape.
+        Each population's `(working_table, content, history_value_type)`,
+        parallel order — `derive_row_weights`' `populations` parameter shape.
     """
     return [
-        (population.working_table, population.content) for population in populations
+        (population.working_table, population.content, population.history_value_type)
+        for population in populations
     ]
 
 
@@ -618,8 +657,8 @@ def column_locator(table: str, column: str) -> ColumnLocator:
 def is_membership_id_column(column: str) -> bool:
     """Whether `column` is a membership `member__<f>__id` reference column.
 
-    Shared by `dangle_reference` and `mispoint_reference` -- both operations'
-    population filters (1)+(2) and impact rules branch on this same test.
+    The test every reference operation's population filters (1)+(2) and impact
+    rules branch on.
     """
     return column.startswith("member__") and column.endswith("__id")
 
@@ -645,9 +684,9 @@ def membership_partner_column(name: str) -> str:
 
 def records_reference_sibling(column: str, col_spec: "ColumnSpec") -> str | None:
     """The `ref_index__<name>` sibling column for a records reference
-    `prop__` cell -- the pair-write target `null_cells`, `dangle_reference`,
-    and `mispoint_reference` share whenever they rewrite a reference cell (an
-    operation that rewrites a reference rewrites the edge, not a column).
+    `prop__` cell -- the pair-write target whenever a reference cell is
+    rewritten (an operation that rewrites a reference rewrites the edge, not a
+    column).
 
     Args:
         column: The reference column's current name.
@@ -685,12 +724,12 @@ def reference_target_kind(
     """The records kind one row's reference cell points into, or None to
     filter it out.
 
-    The one rule for the three edge shapes `dangle_reference` and
-    `mispoint_reference` share (population filters (1)+(2)). None when the id
-    is NULL. A `member__<f>__id` reads its `member__<f>__kind` partner; an
-    any-kind `prop__<name>` reads the row's `ref_kind__<name>` value; either
-    is None when that kind value is NULL (an unresolvable edge cannot be
-    dangled or mispointed). A fixed reference returns `col_spec.references`.
+    The one rule for the three edge shapes, shared by every reference
+    operation (population filters (1)+(2)). None when the id is NULL. A
+    `member__<f>__id` reads its `member__<f>__kind` partner; an any-kind
+    `prop__<name>` reads the row's `ref_kind__<name>` value; either is None
+    when that kind value is NULL (an edge of no known kind is never drawn). A
+    fixed reference returns `col_spec.references`.
 
     Args:
         column: The reference column's current name.

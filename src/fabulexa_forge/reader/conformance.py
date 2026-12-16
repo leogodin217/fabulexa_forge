@@ -20,6 +20,7 @@ from fabulexa_forge.reader.records_columns import (
     PROP_PREFIX,
     REF_INDEX_PREFIX,
     REF_KIND_PREFIX,
+    lifecycle_state_property,
     records_column_role,
 )
 
@@ -2143,7 +2144,7 @@ def _check_c12_lifecycle(
                 f"{'carries' if state.deactivates_record is not None else 'lacks'} "
                 f"deactivates_record — present exactly on terminal states"
             )
-    domain_property = f"state__{lifecycle.name}"
+    domain_property = lifecycle_state_property(lifecycle.name)
     domain = enum_domains.get(lifecycle.subject, {}).get(domain_property)
     if domain != names:
         messages.append(
@@ -3275,7 +3276,7 @@ def _check_c18_history_states(
         skips,
     ):
         return
-    prop = f"state__{lifecycle.name}"
+    prop = lifecycle_state_property(lifecycle.name)
     rows = emit.query(
         "SELECT record_id, sim_time, value FROM history "
         "WHERE kind = ? AND property = ? AND value IS NOT NULL "

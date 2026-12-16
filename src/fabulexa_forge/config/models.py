@@ -3333,7 +3333,9 @@ class Correlated(StrictBaseModel):
     """Condition column, exact name (never a pattern); must exist in >= 1
     resolved table. Rows of a table lacking it keep weight 1."""
     value: str
-    """Condition value; typed per the column's DuckDB type at evaluation."""
+    """Condition value: one the column's type holds and, where the column
+    declares a domain, one it declares; checked at load and compared as a
+    `target.where` entry on the column is."""
     weight: float
     """Weight multiplier where the condition holds; > 0. Non-matching and
     NULL rows keep weight 1."""
@@ -3900,6 +3902,34 @@ class MutateCells(StrictBaseModel):
         return self
 
 
+ReferenceMutationSpec: TypeAlias = Annotated[
+    MutationTypo | MutationCase | MutationWhitespace, Field(discriminator="kind")
+]
+"""The mutation kinds a reference id takes: those that leave a recognisable id."""
+
+
+class MistypeReference(StrictBaseModel):
+    """Referential dirt: rewrite sampled reference ids to almost-right ids that name no record."""  # noqa: E501
+
+    kind: Literal["mistype_reference"]
+    name: str | None = None
+    """Author label; becomes each emitted defect's `rule`.
+    Defaults to "mistype_reference#<index>"."""
+    target: Target
+    amount: Amount
+    placement: Placement | None = None
+    """Present ⇒ weighted draw; absent ⇒ the shipped uniform draw."""
+    mutation: ReferenceMutationSpec
+    """How the id is misspelt."""
+
+    @model_validator(mode="after")
+    def requires_columns(self) -> Self:
+        """target.columns is present (the reference id columns to misspell)."""
+        if self.target.columns is None:
+            raise ValueError("mistype_reference requires target.columns")
+        return self
+
+
 CorruptOperation = Annotated[
     NullCells
     | DuplicateRows
@@ -3908,6 +3938,7 @@ CorruptOperation = Annotated[
     | SchemaDrift
     | DangleReference
     | MispointReference
+    | MistypeReference
     | DropEvents
     | FreezeSeries
     | ShiftSimTime

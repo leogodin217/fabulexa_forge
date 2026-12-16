@@ -268,6 +268,32 @@ OPERATION_CASES: dict[str, OperationCase] = {
         gained=1,
         touched=_OWNER_CELLS,
     ),
+    "mistype_reference": OperationCase(
+        operation(
+            "mistype_reference",
+            {"table": GADGET, "columns": ["prop__owner"]},
+            1,
+            mutation={"kind": "typo"},
+        ),
+        GADGET,
+        defects=1,
+        lost=1,
+        gained=1,
+        touched=_OWNER_CELLS,
+    ),
+    "mistype_reference-member": OperationCase(
+        operation(
+            "mistype_reference",
+            {"table": PAIRS_TABLE, "columns": ["member__partner__id"]},
+            1,
+            mutation={"kind": "typo"},
+        ),
+        PAIRS_TABLE,
+        defects=1,
+        lost=1,
+        gained=1,
+        touched=frozenset({"member__partner__id"}),
+    ),
     "insert_rows": OperationCase(
         operation(
             "insert_rows", {"table": GADGET, "columns": ["prop__tag", "prop__big"]}, 2
@@ -875,6 +901,12 @@ SPANNING_OPERATIONS: list[Operation] = [
     copy_record("records__parcel", "p01"),
     dangle_order_reference("prop__courier"),
     mispoint_order_reference("o01", "prop__customer"),
+    operation(
+        "mistype_reference",
+        {"table": "records__order", "columns": ["prop__customer"]},
+        1,
+        mutation={"kind": "typo"},
+    ),
     insert_phantom("records__parcel", "p02"),
     delete_record("records__parcel", "p03"),
     operation("distort_intervals", {"table": _HOLDERS}, 1, mode="gap"),

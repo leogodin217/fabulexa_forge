@@ -64,6 +64,7 @@ from fabulexa_forge.reader.records_columns import (
     PROP_PREFIX,
     REF_INDEX_PREFIX,
     REF_KIND_PREFIX,
+    lifecycle_state_property,
 )
 
 if TYPE_CHECKING:
@@ -493,7 +494,11 @@ def history_state_clause(kind: str, lifecycle: "LifecycleEntry") -> RowClause:
             f"{quoted('kind')} = ? AND {quoted('property')} = ? AND {value} IS NOT"
             f" NULL AND NOT list_contains(?::VARCHAR[], {value})"
         ),
-        params=(kind, f"state__{lifecycle.name}", [s.name for s in lifecycle.states]),
+        params=(
+            kind,
+            lifecycle_state_property(lifecycle.name),
+            [s.name for s in lifecycle.states],
+        ),
         reads=(),
     )
 

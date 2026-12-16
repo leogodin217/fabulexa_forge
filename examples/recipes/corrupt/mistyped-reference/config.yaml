@@ -1,0 +1,43 @@
+# Recipe: mistyped-reference
+# ============================================================
+# Teaches: A foreign key that is almost right. Each patient's primary staff id
+#   has two characters swapped, and both patients name their one doctor in the
+#   wrong case. None of the three ids names a record. The doctor's two defects
+#   share one misspelling, so they share one orphan and one key.
+#
+# validate: C17 (every reference names exactly one existing record) fails.
+#
+# defects.json: mistyped_reference x2, p001 `prop__primary_staff_id` (`s001`
+#   now `s010`) and p002's (`s002` now `s020`); case_drift_reference x2, p001
+#   and p002 `prop__doctor_id` (`d001` now `D001`); impact C17 each. Each
+#   defect's `orphan_key` holds the misspelt id and its `record_index`: 10 and
+#   11 for the staff, 10 for the doctor in both of its defects.
+#
+# In an export: Run `fabulexa-forge init --mode source` on the corrupted
+#   bundle, then `fabulexa-forge export --fmt csv` with the proposal unedited.
+#   An integer key has no spelling, so the typo is a wrong number: patient.csv
+#   `doctor_id` is 10 on both rows where doctor.csv has only 0, and
+#   `primary_staff_id` is 10 and 11 where staff.csv has 0 and 1. In the
+#   proposal's `keys:`, replace `doctor: record_index` with
+#   `doctor: record_id` and export again: `doctor_id` now reads `D001` on both
+#   rows beside doctor.csv's `d001`, the same defect with its spelling
+#   showing. A join that ignores case repairs the second export and cannot
+#   repair the first.
+
+seed: 1
+operations:
+  - kind: mistype_reference
+    name: typo_primary_staff
+    target:
+      table: records__patient
+      columns: [prop__primary_staff_id]
+    amount: { rate: 1.0 }
+    mutation: { kind: typo }
+  - kind: mistype_reference
+    name: upper_case_doctor
+    target:
+      table: records__patient
+      columns: [prop__doctor_id]
+    amount: { rate: 1.0 }
+    # upper or lower; an id with no letter in it cannot change case
+    mutation: { kind: case, form: upper }

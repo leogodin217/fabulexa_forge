@@ -26,6 +26,9 @@ from fabulexa_forge.corrupters.operations.insert_rows import InsertRowsCorrupter
 from fabulexa_forge.corrupters.operations.mispoint_reference import (
     MispointReferenceCorrupter,
 )
+from fabulexa_forge.corrupters.operations.mistype_reference import (
+    MistypeReferenceCorrupter,
+)
 from fabulexa_forge.corrupters.operations.mutate_cells import MutateCellsCorrupter
 from fabulexa_forge.corrupters.operations.null_cells import NullCellsCorrupter
 from fabulexa_forge.corrupters.operations.schema_drift import SchemaDriftCorrupter
@@ -102,6 +105,7 @@ CORRUPTER_REGISTRY: dict[str, Corrupter] = {
     "schema_drift": SchemaDriftCorrupter(),
     "dangle_reference": DangleReferenceCorrupter(),
     "mispoint_reference": MispointReferenceCorrupter(),
+    "mistype_reference": MistypeReferenceCorrupter(),
     "drop_events": DropEventsCorrupter(),
     "freeze_series": FreezeSeriesCorrupter(),
     "shift_sim_time": ShiftSimTimeCorrupter(),

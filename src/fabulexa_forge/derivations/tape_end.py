@@ -24,6 +24,7 @@ if TYPE_CHECKING:
 from fabulexa_forge._sql import kept_json_text_expr, sql_literal
 from fabulexa_forge.derivations.properties import (
     read_history_value,
+    sole_declared_kind,
     split_any_kind_history_value,
 )
 from fabulexa_forge.derivations.row_state_events import (
@@ -108,8 +109,9 @@ def _disagreement_predicate(col: "ColumnSpec", asof_expr: str) -> str:
     The as-of value read as the declared type (read_history_value) is
     distinct from the cell, or the as-of value is unreadable (it counts as
     distinct from a NULL cell too). An any-kind pair compares (kind column, id
-    cell) with the `<kind>:<id>` value split at its first colon; a non-NULL
-    value with no colon splits to NULLs and counts as distinct.
+    cell) with the value split_any_kind_history_value gives; a value with no
+    colon agrees with its cell when both name the sole declared kind's same
+    record.
 
     Args:
         col: The tracked property's `prop__<p>` column spec.
@@ -126,12 +128,11 @@ def _disagreement_predicate(col: "ColumnSpec", asof_expr: str) -> str:
         id_expr = asof_expr
         kind_clause = ""
     else:
-        kind_expr, id_expr = split_any_kind_history_value(asof_expr)
-        kind_cell = f'CAST("_rec"."{col.references_kind_column}" AS VARCHAR)'
-        kind_clause = (
-            f"{kind_expr} IS DISTINCT FROM {kind_cell}"
-            f" OR ({asof_expr} IS NOT NULL AND {id_expr} IS NULL) OR "
+        kind_expr, id_expr = split_any_kind_history_value(
+            asof_expr, sole_declared_kind(col)
         )
+        kind_cell = f'CAST("_rec"."{col.references_kind_column}" AS VARCHAR)'
+        kind_clause = f"{kind_expr} IS DISTINCT FROM {kind_cell} OR "
     value = read_history_value(id_expr, col.type)
     return f"({kind_clause}{value.expr} IS DISTINCT FROM {cell} OR {value.unreadable})"
 

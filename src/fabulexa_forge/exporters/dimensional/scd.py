@@ -42,6 +42,7 @@ from fabulexa_forge.config.models import scd_window_bound, scd_window_render
 from fabulexa_forge.derivations.properties import (
     HistoryValue,
     read_history_value,
+    sole_declared_kind,
     split_any_kind_history_value,
 )
 from fabulexa_forge.derivations.row_state_events import (
@@ -122,9 +123,10 @@ def presented_tracked_value_expr(
     Returns:
         A VARCHAR SQL expression.
     """
-    if sidecar.column(source_table_name, src).references_kind_column is None:
+    col = sidecar.column(source_table_name, src)
+    if col.references_kind_column is None:
         return versioned_expr
-    _, id_expr = split_any_kind_history_value(versioned_expr)
+    _, id_expr = split_any_kind_history_value(versioned_expr, sole_declared_kind(col))
     return id_expr
 
 
@@ -347,8 +349,9 @@ def build_scd2_column_expr_flag(
     - `from` projects the tracked cast or the records-relation column.
 
     No election reads or renumbers version rows: version bounds come from
-    version_alias regardless of any value election on the table
-    (version structure is election-invariant).
+    version_alias regardless of any value election on the table. Only
+    `json_keys.keep` shapes the versions themselves, in that derivation: a
+    write that changes none but left-out keys opens no version.
 
     Args:
         col_decl: The output column declaration (a type2-admitted mode).

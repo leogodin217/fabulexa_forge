@@ -12,20 +12,25 @@ from __future__ import annotations
 import itertools
 from contextlib import contextmanager
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal, TypeAlias
 
 from fabulexa_forge.errors import CorruptError
 from fabulexa_forge.reader import connect_configured
 from fabulexa_forge.reader.carriage import typed_relation
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Iterator, Mapping
+    from collections.abc import Iterable, Iterator
 
     import duckdb
     import pyarrow
 
     from fabulexa_forge.corrupters.manifest import DefectRecord
     from fabulexa_forge.reader.sidecar import OrphanKey, TableSpec
+
+
+OrphanRoute: TypeAlias = Literal["dangled", "mistyped", "history"]
+"""Which rule made an orphan: a minted sentinel, a misspelt reference id, a
+changed `history` value."""
 
 
 @dataclass
@@ -79,10 +84,13 @@ class CorruptState:
     mint's absence domain, and `run_orphan_keys`. Never written to an
     artifact directly."""
     minted_orphans: dict[tuple[str, str], "OrphanKey"] = field(default_factory=dict)
-    """(kind, sentinel) -> the keys `dangle_reference` minted for it. One entry
-    per kind and sentinel: a second dangle operation toward K arriving at the
-    same n finds it present (one run's dangles toward K share one orphan key;
-    `docs/architecture/corrupters.md` § Orphan keys)."""
+    """(kind, record_id) -> the keys of an orphan this run made by writing the
+    id: every one but a deletion's. One entry per pair: a later cell or
+    operation reaching the same id finds it present (one run's dangles toward K
+    share one orphan key; `docs/architecture/corrupters.md` § Orphan keys)."""
+    orphan_routes: dict[tuple[str, str], OrphanRoute] = field(default_factory=dict)
+    """(kind, record_id) -> which rule made the orphan. Same keys as
+    `minted_orphans`."""
     _record_index_marks: dict[str, int] = field(
         default_factory=dict, init=False, repr=False, compare=False
     )
@@ -139,7 +147,7 @@ class CorruptState:
 
     def run_orphan_keys(self) -> tuple["OrphanKey", ...]:
         """This run's orphan keys, sorted by (kind, record_id): every minted
-        sentinel, and every deleted (kind, record_id) that names no row of the
+        orphan, and every deleted (kind, record_id) that names no row of the
         final working `records__<K>` (a deleted copy whose sibling survives
         orphans nothing; `docs/architecture/corrupters.md`
         § Orphan keys). Earlier runs' orphans are never included.
@@ -174,39 +182,20 @@ class CorruptState:
             ).fetchall()
         return {row[0] for row in rows}
 
-    def floor_record_index_marks(
-        self, orphan_keys: "Mapping[tuple[str, str], OrphanKey]"
-    ) -> None:
-        """Raise each `records__<K>` table's record_index high-water mark to at
-        least the largest record_index any given orphan of kind K recorded, so
-        no phantom takes an earlier orphan's index
-        (`docs/architecture/corrupters.md` § Orphan keys). A kind with no
-        captured mark (no records table, or no record_index column) is
-        skipped. Never lowers a mark.
+    def mint_record_index(self, table_name: str, held: frozenset[int]) -> int:
+        """The next `record_index` above the table's high-water mark that
+        `held` does not hold; the mark moves to it.
 
-        Args:
-            orphan_keys: The source sidecar's `orphan_keys`.
-        """
-        for key in orphan_keys.values():
-            table_name = f"records__{key.kind}"
-            mark = self._record_index_marks.get(table_name)
-            if mark is not None:
-                self._record_index_marks[table_name] = max(mark, key.record_index)
-
-    def mint_record_index(self, table_name: str) -> int:
-        """Mint the next fresh `record_index` for `table_name`, advancing its
-        working high-water mark past the minted value.
-
-        Design doc § Semantics, `insert_rows` -- the minting rule: per-table
-        ordinal high-water mark `+ 1` per phantom, in assignment order; the
-        mark is never lowered, so a deletion gap (a tombstoned suffix
+        The mark is never lowered, so a deletion gap (a tombstoned suffix
         included) is never reused.
 
         Args:
-            table_name: The records-category table receiving one phantom row.
+            table_name: The records table receiving one phantom row.
+            held: Every index an orphan of the kind has, this run's and
+                earlier runs'.
 
         Returns:
-            The freshly minted `record_index`.
+            The minted index.
 
         Raises:
             CorruptError: `table_name` carries no captured high-water mark --
@@ -220,6 +209,8 @@ class CorruptState:
                 f" for table {table_name!r}"
             )
         mark += 1
+        while mark in held:
+            mark += 1
         self._record_index_marks[table_name] = mark
         return mark
 

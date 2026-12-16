@@ -1,8 +1,9 @@
-"""The load-time check of an operation's `target.where` values.
+"""The load-time check of an operation's `target.where` and placement values.
 
 `check_where_values` holds every entry against its column's type and declared
 domain in each resolved table, through the value check the export modes share
-(`predicate_values`), before any row is read. `written_columns` follows the
+(`predicate_values`), before any row is read; `check_placement_value` holds a
+correlated placement's `value` the same way. `written_columns` follows the
 columns a config's earlier operations may have written arbitrary values into,
 whose values their domain no longer bounds. See
 `docs/architecture/corrupters.md` § Validation Rules.
@@ -38,7 +39,11 @@ from fabulexa_forge.predicate_values import (
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
 
-    from fabulexa_forge.config.models import CorruptOperation, PredicateValue
+    from fabulexa_forge.config.models import (
+        Correlated,
+        CorruptOperation,
+        PredicateValue,
+    )
     from fabulexa_forge.reader.sidecar import Sidecar, TableSpec
 
 
@@ -71,28 +76,96 @@ def check_where_values(
     """
     history_domains = history_where_domains(where, sidecar)
     for key, value in where.items():
-        columns: list[tuple[str, str, DeclaredDomain | None]] = []
-        for spec in specs:
-            sql_type = next((c.type for c in spec.columns if c.name == key), None)
-            if sql_type is None:
-                continue
-            if spec.name == "history" and key in history_domains:
-                sql_type, domain = history_domains[key]
-            else:
-                domain = declared_domain(sidecar, spec, key)
-            if domain is not None and _may_hold_any_value(
-                spec.name, key, domain, sidecar, written
-            ):
-                domain = None
-            columns.append((spec.name, sql_type, domain))
-        try:
-            check_predicate_over_tables(value, columns, f"{location}.{key}")
-        except (
-            PredicateValueUncastable,
-            PredicateValueOutsideDomain,
-            PredicateSelectsNothing,
-        ) as exc:
-            raise CorruptValidationError(str(exc)) from exc
+        _check_column_value(
+            key, value, specs, history_domains, sidecar, written, f"{location}.{key}"
+        )
+
+
+def check_placement_value(
+    placement: "Correlated",
+    specs: "Sequence[TableSpec]",
+    where: "Mapping[str, PredicateValue] | None",
+    sidecar: "Sidecar",
+    written: frozenset[tuple[str, str]],
+    location: str,
+) -> None:
+    """Check a correlated placement's `value` at load, as a `target.where`
+    entry on its column is checked. Reads no row.
+
+    Args:
+        placement: The placement; its column is one of at least one of `specs`.
+        specs: The resolved tables as the config's earlier operations leave
+            them.
+        where: The operation's `target.where`: over `history` its `kind` and
+            `property` entries give the value's property.
+        sidecar: The source's sidecar.
+        written: As `check_where_values` takes it.
+        location: `operations[<i>].placement.value`.
+
+    Raises:
+        CorruptValidationError: The shared value check refuses it, with its
+            text.
+        SidecarStructureError: The column's declared type is not a type name.
+    """
+    entries = {**(where or {}), placement.column: placement.value}
+    _check_column_value(
+        placement.column,
+        placement.value,
+        specs,
+        history_where_domains(entries, sidecar),
+        sidecar,
+        written,
+        location,
+    )
+
+
+def _check_column_value(
+    column: str,
+    value: "PredicateValue",
+    specs: "Sequence[TableSpec]",
+    history_domains: "Mapping[str, tuple[str, DeclaredDomain | None]]",
+    sidecar: "Sidecar",
+    written: frozenset[tuple[str, str]],
+    location: str,
+) -> None:
+    """Check one value against its column in every table that has it.
+
+    Args:
+        column: The column's current name.
+        value: The config value.
+        specs: The resolved tables; those without `column` are passed over.
+        history_domains: `history_where_domains`' types and domains, for
+            `history`.
+        sidecar: The source's sidecar.
+        written: As `check_where_values` takes it.
+        location: The value's place in the config.
+
+    Raises:
+        CorruptValidationError: The shared value check refuses it.
+        SidecarStructureError: The column's declared type is not a type name.
+    """
+    columns: list[tuple[str, str, DeclaredDomain | None]] = []
+    for spec in specs:
+        sql_type = next((c.type for c in spec.columns if c.name == column), None)
+        if sql_type is None:
+            continue
+        if spec.name == "history" and column in history_domains:
+            sql_type, domain = history_domains[column]
+        else:
+            domain = declared_domain(sidecar, spec, column)
+        if domain is not None and _may_hold_any_value(
+            spec.name, column, domain, sidecar, written
+        ):
+            domain = None
+        columns.append((spec.name, sql_type, domain))
+    try:
+        check_predicate_over_tables(value, columns, location)
+    except (
+        PredicateValueUncastable,
+        PredicateValueOutsideDomain,
+        PredicateSelectsNothing,
+    ) as exc:
+        raise CorruptValidationError(str(exc)) from exc
 
 
 def _may_hold_any_value(

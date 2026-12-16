@@ -442,23 +442,16 @@ def _validate_membership_stream_render(
 
 
 def _check_stream_render_anchor(
-    emit: "Emit", config: "StreamConfig", anchor: "EffectiveAnchor | None"
+    config: "StreamConfig", anchor: "EffectiveAnchor | None"
 ) -> None:
-    """Enforce TemporalRenderRequiresAnchor's streaming shape, and pin the
-    session zone when a payload `instant` election will compile.
+    """Enforce TemporalRenderRequiresAnchor's streaming shape.
 
     An elected rendering never falls back to raw integers (the explicit-
     election posture) — a stream render map carrying an `instant` entry
     with no resolved anchor refuses at the eager pass, before any fold
-    materializes. When the anchor resolves, the session zone is pinned to
-    it (the reader's connection-scoped session setup), so the shared
-    temporal renderer's grain truncation reads the anchor's local wall
-    clock — the same pin every table-mode invocation performs. A config
-    with no `instant` entry neither requires an anchor nor touches the
-    session — byte-identical to today.
+    materializes. A config with no `instant` entry requires no anchor.
 
     Args:
-        emit: The open emit (the session-zone pin's connection).
         config: The validated streaming configuration.
         anchor: The resolved effective anchor, or None.
 
@@ -472,16 +465,13 @@ def _check_stream_render_anchor(
         for key, election in (stream.render or {}).items()
         if isinstance(election, InstantElection)
     ]
-    if not instant_entries:
-        return
-    if anchor is None:
+    if instant_entries and anchor is None:
         name, key = instant_entries[0]
         raise TemporalRenderRequiresAnchor(
             f"render key '{key}' on stream '{name}': temporal rendering"
             " requires a resolved anchor; this emit declares no runtime"
             " calendar and none was supplied"
         )
-    pin_session_timezone(emit, anchor)
 
 
 def _listed(names: "tuple[str, ...] | None") -> "list[str] | None":
@@ -1579,10 +1569,14 @@ def resolve_streams(
 ) -> StreamResolution:
     """Run the eager business-rule validation pass over every declared stream.
 
-    Checks the single-branch guard, then each stream's rules, in declaration
-    order: kind-shaped streams run StreamKindResolvable /
-    StreamPropertyResolvable / StreamPropertySliceOnly / StreamPropertyNot
-    Addressable / StreamChangeScopeUnresolvable (`only` / `ignore`);
+    Pins the session zone to the anchor's when one resolves, as every
+    table-mode invocation does: a zoned value prints in it, a `where` element
+    without an offset is read in it, and the temporal renderer's grain
+    truncation reads its wall clock. Then checks the single-branch guard, then
+    each stream's rules, in declaration order: kind-shaped streams run
+    StreamKindResolvable / StreamPropertyResolvable / StreamPropertySliceOnly /
+    StreamPropertyNotAddressable / StreamChangeScopeUnresolvable (`only` /
+    `ignore`);
     membership-shaped streams run MembershipResolvable /
     MembershipFieldResolvable, each over the stream as this bundle resolves
     its column sites (on a bundle `corrupt` marked, a `properties` / `fields`
@@ -1602,8 +1596,8 @@ def resolve_streams(
         emit: The open emit (reader + connection).
         config: The validated streaming configuration.
         anchor: The resolved effective anchor, or None — the `instant`
-            render gate's input (`_check_stream_render_anchor`), and the
-            session-zone pin's when one such entry is declared. The same
+            render gate's input (`_check_stream_render_anchor`) and the
+            session-zone pin's; None leaves the session's zone. The same
             anchor the resolved streams are later iterated under.
         notice_sink: The caller-supplied sink the absent-column notices
             flow through.
@@ -1639,9 +1633,11 @@ def resolve_streams(
         TemporalRenderRequiresAnchor: An `instant` render entry is declared
             and no anchor resolved.
     """
+    if anchor is not None:
+        pin_session_timezone(emit, anchor)
     sidecar = emit.sidecar
     fork_path = require_single_branch(sidecar)
-    _check_stream_render_anchor(emit, config, anchor)
+    _check_stream_render_anchor(config, anchor)
     streams: list[KindStream | MembershipStream] = []
     selection_by_stream: dict[str, StreamSelection | None] = {}
     for stream in config.streams:

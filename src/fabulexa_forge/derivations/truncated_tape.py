@@ -41,6 +41,7 @@ from fabulexa_forge.derivations.guard import branch_slice_at
 from fabulexa_forge.derivations.properties import (
     build_history_asof_join,
     read_history_value,
+    sole_declared_kind,
     split_any_kind_history_value,
 )
 from fabulexa_forge.derivations.recorded_trail import build_recorded_trail_at_sql
@@ -361,9 +362,10 @@ def build_truncated_records_sql(
     verbatim beside a constant or slice_only sibling; beside a tracked one
     the as-of `<kind>:<id>` history value is split at its first colon
     (split_any_kind_history_value) into ref_kind__<p> (the kind) and
-    prop__<p> (the id, read likewise) — all three NULL for a NULL value or one
-    with no colon. Each ref_index__<name> is re-derived from the
-    reconstructed reference by the translated-site order in the
+    prop__<p> (the id, read likewise) — all three NULL for a NULL value; one
+    with no colon is an id of the column's sole declared kind, and of no kind
+    (so with a NULL index) when it declares several. Each ref_index__<name> is
+    re-derived from the reconstructed reference by the translated-site order in the
     `record_index` surface (design doc § The truncated presenter) over its
     target kind — the sibling's `references` kind, or for an any-kind
     reference the kind the row's ref_kind__<name> names among its
@@ -469,7 +471,9 @@ def build_truncated_records_sql(
                 )
                 joins.append(join_sql)
                 if col.references_kind_column is not None:
-                    kind_expr, history_expr = split_any_kind_history_value(history_expr)
+                    kind_expr, history_expr = split_any_kind_history_value(
+                        history_expr, sole_declared_kind(col)
+                    )
                     prop_kind_exprs[prop] = kind_expr
                 value_expr = read_history_value(history_expr, col.type).expr
                 select_parts.append(f'{value_expr} AS "{name}"')

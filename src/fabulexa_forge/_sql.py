@@ -139,6 +139,34 @@ def is_varchar_type(sql_type: str) -> bool:
     return _VARCHAR_TYPE_RE.fullmatch(sql_type) is not None
 
 
+# A quoted name or string inside a type name; a doubled quote is an escape.
+_QUOTED_TEXT_RE = re.compile(r"""\"(?:[^"]|"")*"|'(?:[^']|'')*'""")
+
+# A zoned type's two spellings. DuckDB prints a STRUCT field named timestamptz
+# unquoted; a field name is followed by its type, a type never by a word other
+# than ARRAY.
+_ZONED_INSTANT_RE = re.compile(
+    r"\b(?:TIMESTAMPTZ|TIMESTAMP\s+WITH\s+TIME\s+ZONE)\b(?!\s+(?!ARRAY\b)[\w\"])",
+    re.IGNORECASE,
+)
+
+
+def holds_zoned_instant(sql_type: str) -> bool:
+    """Whether DuckDB prints a value of this type in the session's time zone.
+
+    Args:
+        sql_type: A declared type.
+
+    Returns:
+        True for TIMESTAMP WITH TIME ZONE / TIMESTAMPTZ in any case, alone or
+        nested (`TIMESTAMPTZ[]`, a STRUCT field). False for every other type,
+        TIME WITH TIME ZONE included (it carries its own offset), and for a
+        field or enum name that spells one.
+    """
+    unquoted = _QUOTED_TEXT_RE.sub('""', sql_type)
+    return _ZONED_INSTANT_RE.search(unquoted) is not None
+
+
 # Strict grammar for the parameterized families. Anchored end-to-end: nothing
 # may follow the closing paren, so a payload that closes a CAST and appends
 # SQL (e.g. "VARCHAR(10)) FROM read_csv(...) --") can never pass the gate.

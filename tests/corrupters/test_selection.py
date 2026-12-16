@@ -30,6 +30,8 @@ from fabulexa_forge.corrupters.eligibility import (
     is_nullable_column,
 )
 from fabulexa_forge.corrupters.operations._units import (
+    placement_populations,
+    resolve_pooled_populations,
     resolve_population_with_indices,
 )
 from fabulexa_forge.corrupters.selection import (
@@ -826,7 +828,7 @@ def test_derive_row_weights_entity_scoped_subset_via_one_rng_sample() -> None:
     placement = EntityScoped(kind="entity_scoped", entities=Amount(count=1))
     rng = _StubSample(["x2"])
     weights = derive_row_weights(
-        _STATE, placement, [(wt_a, content_a), (wt_b, content_b)], rng
+        _STATE, placement, [(wt_a, content_a, None), (wt_b, content_b, None)], rng
     )
     assert rng.calls == [(["x1", "x2", "x3"], 1)]
     assert weights[0] == [0.0, 1.0]
@@ -851,7 +853,7 @@ def test_derive_row_weights_clustered_temporal_window_membership() -> None:
         kind="clustered_temporal", column="ts", clusters=1, width=5
     )
     rng = _StubSample([10])
-    weights = derive_row_weights(_STATE, placement, [(wt, content)], rng)
+    weights = derive_row_weights(_STATE, placement, [(wt, content, None)], rng)
     assert rng.calls == [([10, 12, 50], 1)]
     ts_by_position = content.column("ts").to_pylist()
     expected = [
@@ -879,7 +881,10 @@ def test_derive_row_weights_clustered_temporal_table_lacking_column_all_zero() -
     )
     rng = _StubSample([10])
     weights = derive_row_weights(
-        _STATE, placement, [(wt_with, content_with), (wt_without, content_without)], rng
+        _STATE,
+        placement,
+        [(wt_with, content_with, None), (wt_without, content_without, None)],
+        rng,
     )
     assert weights[1] == [0.0]
 
@@ -900,7 +905,9 @@ def test_derive_row_weights_correlated_match_and_nonmatch_and_null() -> None:
     placement = Correlated(
         kind="correlated", column="status", value="active", weight=5.0
     )
-    weights = derive_row_weights(_STATE, placement, [(wt, content)], random.Random(0))
+    weights = derive_row_weights(
+        _STATE, placement, [(wt, content, None)], random.Random(0)
+    )
     status_by_position = content.column("status").to_pylist()
     expected = [5.0 if s == "active" else 1.0 for s in status_by_position]
     assert weights[0] == expected
@@ -919,7 +926,9 @@ def test_derive_row_weights_correlated_typed_equality_string_against_bigint() ->
     )
     content = _population(wt, None, None)
     placement = Correlated(kind="correlated", column="age", value="40", weight=2.0)
-    weights = derive_row_weights(_STATE, placement, [(wt, content)], random.Random(0))
+    weights = derive_row_weights(
+        _STATE, placement, [(wt, content, None)], random.Random(0)
+    )
     assert weights[0] == [2.0, 1.0]
 
 
@@ -930,7 +939,9 @@ def test_derive_row_weights_correlated_table_lacking_column_all_one() -> None:
     placement = Correlated(
         kind="correlated", column="status", value="active", weight=5.0
     )
-    weights = derive_row_weights(_STATE, placement, [(wt, content)], random.Random(0))
+    weights = derive_row_weights(
+        _STATE, placement, [(wt, content, None)], random.Random(0)
+    )
     assert weights[0] == [1.0]
 
 
@@ -947,7 +958,7 @@ def test_derive_row_weights_correlated_consumes_no_rng() -> None:
     )
     rng = random.Random(0)
     state_before = rng.getstate()
-    derive_row_weights(_STATE, placement, [(wt, content)], rng)
+    derive_row_weights(_STATE, placement, [(wt, content, None)], rng)
     assert rng.getstate() == state_before
 
 
@@ -970,8 +981,86 @@ def test_derive_row_weights_alignment_matches_canonical_row_order() -> None:
     placement = Correlated(
         kind="correlated", column="status", value="active", weight=9.0
     )
-    weights = derive_row_weights(_STATE, placement, [(wt, content)], random.Random(0))
+    weights = derive_row_weights(
+        _STATE, placement, [(wt, content, None)], random.Random(0)
+    )
     assert weights[0] == [1.0, 9.0]
+
+
+@pytest.mark.parametrize(
+    ("where", "value", "heavy"),
+    [
+        pytest.param({"property": "level"}, "05", ["r1", "r2"], id="typed"),
+        pytest.param(None, "05", ["r1", "r2"], id="typed-without-a-where"),
+        pytest.param({"property": "level"}, "6", ["r3"], id="typed-another"),
+        pytest.param(
+            {"property": ["level", "due"]}, "05", ["r2"], id="several-are-text"
+        ),
+    ],
+)
+def test_correlated_weighs_the_history_rows_a_where_selects(
+    tmp_path: Path,
+    where: dict[str, PredicateValue] | None,
+    value: str,
+    heavy: list[str],
+) -> None:
+    """Over the rows of one property, named or the world's only one, a history
+    value is compared as that property's type: `05` is every spelling of 5, and
+    an unreadable text or a NULL matches nothing. Over several it is text."""
+    sidecar = declared_sidecar(
+        tmp_path,
+        types=(_tracking("tank", ("prop__level", "BIGINT")),),
+        lifecycles=(),
+        engine_kinds=(),
+        extra=None,
+        slice_at=0,
+    )
+    spec = table_spec(
+        "history",
+        "fixed",
+        tuple(
+            column_spec(name, "VARCHAR")
+            for name in ("fork_path", "record_id", "kind", "property", "value")
+        ),
+    )
+    texts = {"r1": "5", "r2": "05", "r3": "6", "r4": "twelve", "r5": None}
+    wt = working_table(
+        spec,
+        [
+            {
+                "fork_path": _FORK_PATH,
+                "record_id": record_id,
+                "kind": "tank",
+                "property": "level",
+                "value": text,
+            }
+            for record_id, text in texts.items()
+        ],
+    )
+    state = CorruptState(tables={"history": wt})
+    placement = Correlated(kind="correlated", column="value", value=value, weight=9.0)
+
+    try:
+        populations = resolve_pooled_populations(
+            state, ["history"], _FORK_PATH, where, sidecar
+        )
+        (weights,) = derive_row_weights(
+            state, placement, placement_populations(populations), random.Random(0)
+        )
+        (selected,) = resolve_pooled_populations(
+            state,
+            ["history"],
+            _FORK_PATH,
+            {**(where or {}), "value": value},
+            sidecar,
+        )
+    finally:
+        state.close()
+
+    ids = populations[0].content.column("record_id").to_pylist()
+    assert len(ids) == len(texts)
+    weighed = [i for i, weight in zip(ids, weights, strict=True) if weight == 9.0]
+    assert weighed == heavy == selected.content.column("record_id").to_pylist()
 
 
 # ---------------------------------------------------------------------------

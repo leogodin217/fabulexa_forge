@@ -19,6 +19,7 @@ from fabulexa_forge.playback.errors import PlaybackError
 from fabulexa_forge.playback.events import PlaybackEvent, iter_playback_events
 from fabulexa_forge.playback.selection import resolve_selection
 from fabulexa_forge.playback.snapshot import PlaybackPosition, PlaybackSnapshot
+from fabulexa_forge.reader.emit import pin_session_timezone
 
 if TYPE_CHECKING:
     from fabulexa_forge.anchor import EffectiveAnchor
@@ -174,7 +175,10 @@ def open_playback(
     Validates every selection element against the sidecar (fail-fast, before
     any data read) and enforces the trunk-only single-branch guard. Performs
     no table reads. The caller owns emit's lifetime and resolves the anchor
-    (resolve_effective_anchor or None for raw sim-time rendering).
+    (resolve_effective_anchor or None for raw sim-time rendering). With an
+    anchor the emit's session zone is pinned to the anchor's, so events and
+    snapshots print a zoned value in it; with None the session keeps the zone
+    it has (UTC on a freshly opened emit).
 
     On a bundle `corrupt` marked, a named property or field the bundle's
     table lacks is omitted with a column-absent-from-corrupted-bundle notice
@@ -188,7 +192,7 @@ def open_playback(
         emit: An open emit (version-gated by open_emit).
         selection: The atom selection; validated per Validation Rules.
         anchor: The resolved effective anchor, or None to render raw sim-time
-            integers everywhere.
+            integers everywhere and pin no zone.
         notice_sink: Receives each notice; a caller that wants silence
             passes a discarding sink (`lambda _notice: None`).
 
@@ -209,4 +213,6 @@ def open_playback(
     """
     fork_path = require_single_branch(emit.sidecar)
     resolved = resolve_selection(emit.sidecar, selection, notice_sink)
+    if anchor is not None:
+        pin_session_timezone(emit, anchor)
     return Playback(emit, resolved, anchor, fork_path)

@@ -179,6 +179,15 @@ def _dangle_reference_target(
     return {"kind": "dangle_reference", "target": t, "amount": {"rate": 0.5}}
 
 
+def _mistype_reference(table: str, columns: list[str]) -> dict[str, object]:
+    return {
+        "kind": "mistype_reference",
+        "target": {"table": table, "columns": columns},
+        "amount": {"rate": 0.5},
+        "mutation": {"kind": "typo"},
+    }
+
+
 def _mispoint_reference(table: str, columns: list[str]) -> dict[str, object]:
     return {
         "kind": "mispoint_reference",
@@ -578,6 +587,45 @@ def test_column_entries_match_domain_is_reference_columns_for_mispoint_reference
     validate_corrupt_config(config, sc)  # does not raise
 
 
+@pytest.mark.parametrize(
+    ("table", "entry"),
+    [
+        pytest.param("records__patient", "prop__name", id="value-column"),
+        pytest.param("records__patient", "ref_index__doctor_id", id="index-sibling"),
+        pytest.param("records__patient", "prop__nonexistent", id="no-column"),
+        pytest.param(
+            "membership__patient__capacity__holders", "elem__*", id="element-glob"
+        ),
+    ],
+)
+def test_mistype_reference_refuses_an_entry_matching_no_reference(
+    sc: Sidecar, table: str, entry: str
+) -> None:
+    """One matching entry beside it does not save a dead one."""
+    live = "prop__doctor_id" if table == "records__patient" else "member__*"
+    with pytest.raises(CorruptValidationError) as refused:
+        validate_corrupt_config(_config(_mistype_reference(table, [live, entry])), sc)
+    assert str(refused.value) == (
+        f"operation[0]: columns entry '{entry}' matches no eligible column in any"
+        " resolved table"
+    )
+
+
+@pytest.mark.parametrize(
+    ("table", "entry"),
+    [
+        ("records__patient", "prop__doctor_id"),
+        ("records__patient", "prop__*"),
+        ("membership__patient__capacity__holders", "member__consultant__id"),
+        ("membership__patient__capacity__holders", "member__*"),
+    ],
+)
+def test_mistype_reference_accepts_records_and_member_references(
+    sc: Sidecar, table: str, entry: str
+) -> None:
+    validate_corrupt_config(_config(_mistype_reference(table, [entry])), sc)
+
+
 def test_mispoint_reference_where_extends_unchanged(sc: Sidecar) -> None:
     """WhereColumnsExist extends unchanged over mispoint_reference."""
     config = _config(
@@ -819,8 +867,8 @@ def _reference_refusal(gate: str, entry: str, table: str, column: str) -> str:
     return (
         f"operation 0 ({gate}): columns entry '{entry}' names reference column"
         f" '{table}.{column}'; a value operation never rewrites a reference id"
-        " (dangle_reference or mispoint_reference breaks a reference, null_cells"
-        " removes one)"
+        " (dangle_reference, mispoint_reference or mistype_reference breaks a"
+        " reference, null_cells removes one)"
     )
 
 
