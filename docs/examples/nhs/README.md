@@ -6,16 +6,17 @@ clinics, diagnostics, cancer and surgical pathways, then post-discharge
 follow-up and the Friends and Family Test. They compete for 30 consultants
 and 75 beds on 10 wards (the consultants of a specialty share one priority
 queue, and so do its wards) and for three kinds of booking diary: outpatient
-clinics, cancer clinics and operating lists. Seasonal pressure shapes the
-demand: a winter surge every year, one severe winter on top, a spring-2024
-infection outbreak, a 2024–25 cancer staffing shortage and a declining
-diagnostic capacity.
+clinics, cancer clinics and operating lists. Arrivals rise every winter, most
+of all in the winter of 2024–25. Two things worsen over the three years: the
+time from booking a cancer clinic appointment to its date grows from weeks to
+months, and the share of diagnostic requests put off before they are
+scheduled goes from one in ten in 2023 to one in seven in 2025.
 
-Six configs read the same emit. The warehouse (`dimensional.yaml`) and the
+Six configs read the same data. The warehouse (`dimensional.yaml`) and the
 trust's app database (`source.yaml`) carry the care; the answer key
 (`base.yaml`) carries every column; the live feed (`stream.yaml`) and its
 mixer preset (`demo.yaml`) replay the app database as it changes; and
-`corrupt.yaml` breaks the emit the way a real trust's data arrives. Open
+`corrupt.yaml` breaks the data the way a real trust's data arrives. Open
 `dimensional.yaml` first: its header is the world's census and maps the
 older nhs warehouse's 31 table names onto this one.
 
@@ -105,10 +106,11 @@ operation touches the bed stays or the queue waits.
 - `fact_booking` fills exactly one of its three diary keys per row.
 - `fact_ward_stay` names no clinical event: join it to `fact_admitted_care`
   on `patient_id` and `assigned_at = occurred_at` (2,864 stays, one
-  milestone each). 19 stays are still open at the horizon, with `left_at`
-  NULL.
-- 949 bookings still confirmed at the horizon open after the calendar ends
-  (up to 2028-10-31), so a booking's opening carries no date key.
+  milestone each). 19 stays are still open at the end of the data, with
+  `left_at` NULL.
+- 949 bookings are still confirmed at the end of the data and open after it
+  (up to 2028-10-31). 941 of those openings lie past the calendar's last day,
+  which is why `fact_booking.opening_at` carries no date key.
 - On the live feed, an `nhs.ward` update says a bed was taken or freed, not
   by whom: the stays are a collection the feed does not carry.
 
