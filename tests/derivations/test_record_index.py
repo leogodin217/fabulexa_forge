@@ -54,6 +54,13 @@ def _run_at_end(
 # prop__score).
 
 
+def _status_seed(
+    record_id: str, created: int, fork_path: str = "trunk"
+) -> tuple[Any, ...]:
+    """The creation seed of an item's tracked status: `a`, as every row has it."""
+    return (fork_path, "item", record_id, "status", created, "a")
+
+
 class TestHorizonMembership:
     """Only records created strictly before the horizon appear."""
 
@@ -61,7 +68,7 @@ class TestHorizonMembership:
         emit_dir = _build_emit(
             tmp_path,
             record_rows=[("trunk", "r1", 10, True, None, 10, 0, "a", "5")],
-            history_rows=[],
+            history_rows=[_status_seed("r1", 10)],
         )
         rows = _run_at(emit_dir, "item", horizon_ns=20)
         assert len(rows) == 1
@@ -72,7 +79,7 @@ class TestHorizonMembership:
         emit_dir = _build_emit(
             tmp_path,
             record_rows=[("trunk", "r1", 20, True, None, 20, 0, "a", "5")],
-            history_rows=[],
+            history_rows=[_status_seed("r1", 20)],
         )
         rows = _run_at(emit_dir, "item", horizon_ns=20)
         assert rows == []
@@ -81,7 +88,7 @@ class TestHorizonMembership:
         emit_dir = _build_emit(
             tmp_path,
             record_rows=[("trunk", "r1", 30, True, None, 30, 0, "a", "5")],
-            history_rows=[],
+            history_rows=[_status_seed("r1", 30)],
         )
         rows = _run_at(emit_dir, "item", horizon_ns=20)
         assert rows == []
@@ -94,7 +101,7 @@ class TestDeactivatedIgnored:
         emit_dir = _build_emit(
             tmp_path,
             record_rows=[("trunk", "r1", 5, False, 8, 8, 0, "a", "5")],
-            history_rows=[],
+            history_rows=[_status_seed("r1", 5)],
         )
         rows = _run_at(emit_dir, "item", horizon_ns=20)
         assert len(rows) == 1
@@ -113,7 +120,11 @@ class TestVerbatimProjection:
                 ("trunk", "r1", 20, True, None, 20, 1, "a", "2"),
                 ("trunk", "r2", 30, True, None, 30, 2, "a", "3"),
             ],
-            history_rows=[],
+            history_rows=[
+                _status_seed("r0", 10),
+                _status_seed("r1", 20),
+                _status_seed("r2", 30),
+            ],
         )
         rows = _run_at(emit_dir, "item", horizon_ns=100)
         pairs = {(r[_REC_ID], r[_REC_IDX]) for r in rows}
@@ -132,7 +143,7 @@ class TestDistinctCollapse:
                 ("trunk", "r1", 10, True, None, 10, 0, "a", "1"),
                 ("trunk", "r1", 10, True, None, 10, 0, "a", "1"),
             ],
-            history_rows=[],
+            history_rows=[_status_seed("r1", 10)],
         )
         rows = _run_at(emit_dir, "item", horizon_ns=20)
         assert len(rows) == 1
@@ -143,6 +154,11 @@ class TestDistinctCollapse:
 class TestForkPathFilter:
     """The relation filters to fork_path."""
 
+    @pytest.mark.nonconformant_emit(
+        checks={"C8"},
+        reason="a row on a fork_path the sidecar does not declare is the row the "
+        "fork_path filter must exclude",
+    )
     def test_other_fork_path_excluded(self, tmp_path: Path) -> None:
         emit_dir = _build_emit(
             tmp_path,
@@ -150,7 +166,10 @@ class TestForkPathFilter:
                 ("trunk", "r1", 10, True, None, 10, 0, "a", "1"),
                 ("other", "r2", 10, True, None, 10, 1, "a", "2"),
             ],
-            history_rows=[],
+            history_rows=[
+                _status_seed("r1", 10),
+                _status_seed("r2", 10, fork_path="other"),
+            ],
         )
         rows = _run_at(emit_dir, "item", horizon_ns=20, fork_path="trunk")
         assert len(rows) == 1
@@ -164,7 +183,7 @@ class TestNoOrderBy:
         emit_dir = _build_emit(
             tmp_path,
             record_rows=[("trunk", "r1", 10, True, None, 10, 0, "a", "1")],
-            history_rows=[],
+            history_rows=[_status_seed("r1", 10)],
         )
         with open_emit(emit_dir) as emit:
             sql = build_record_index_at_sql(emit.sidecar, "trunk", "item", 20)
@@ -174,7 +193,7 @@ class TestNoOrderBy:
         emit_dir = _build_emit(
             tmp_path,
             record_rows=[("trunk", "r1", 10, True, None, 10, 0, "a", "1")],
-            history_rows=[],
+            history_rows=[_status_seed("r1", 10)],
         )
         with open_emit(emit_dir) as emit:
             sql = build_record_index_at_end_sql(emit.sidecar, "trunk", "item")
@@ -192,7 +211,7 @@ class TestEndOfTape:
                 ("trunk", "r0", 10, True, None, 10, 0, "a", "1"),
                 ("trunk", "r1", 20, True, None, 20, 1, "a", "2"),
             ],
-            history_rows=[],
+            history_rows=[_status_seed("r0", 10), _status_seed("r1", 20)],
         )
         rows = _run_at_end(emit_dir, "item")
         pairs = {(r[_REC_ID], r[_REC_IDX]) for r in rows}
@@ -202,7 +221,7 @@ class TestEndOfTape:
         emit_dir = _build_emit(
             tmp_path,
             record_rows=[("trunk", "r1", 10, True, None, 10, 0, "a", "1")],
-            history_rows=[],
+            history_rows=[_status_seed("r1", 10)],
         )
         with open_emit(emit_dir) as emit:
             sql = build_record_index_at_end_sql(emit.sidecar, "trunk", "item")
@@ -215,7 +234,7 @@ class TestEndOfTape:
                 ("trunk", "r0", 10, True, None, 10, 0, "a", "1"),
                 ("trunk", "r1", 20, True, None, 20, 1, "a", "2"),
             ],
-            history_rows=[],
+            history_rows=[_status_seed("r0", 10), _status_seed("r1", 20)],
         )
         end_rows = set(_run_at_end(emit_dir, "item"))
         horizoned_rows = set(_run_at(emit_dir, "item", horizon_ns=1_000_000))
@@ -229,7 +248,7 @@ class TestUnknownKind:
         emit_dir = _build_emit(
             tmp_path,
             record_rows=[("trunk", "r1", 10, True, None, 10, 0, "a", "1")],
-            history_rows=[],
+            history_rows=[_status_seed("r1", 10)],
         )
         with open_emit(emit_dir) as emit:
             with pytest.raises(TableNotFoundError):
@@ -239,7 +258,7 @@ class TestUnknownKind:
         emit_dir = _build_emit(
             tmp_path,
             record_rows=[("trunk", "r1", 10, True, None, 10, 0, "a", "1")],
-            history_rows=[],
+            history_rows=[_status_seed("r1", 10)],
         )
         with open_emit(emit_dir) as emit:
             with pytest.raises(TableNotFoundError):

@@ -136,6 +136,11 @@ def test_join_index_is_fifth_and_matches_the_select(
     assert selected == names
 
 
+@pytest.mark.nonconformant_emit(
+    checks={"C20"},
+    reason="two rows repeat one join_index: how the field tail breaks that tie "
+    "is the subject",
+)
 def test_repeated_key_orders_by_field_tail_deterministically(
     tmp_path: Path,
 ) -> None:

@@ -203,6 +203,11 @@ class TestShapeAndOrder:
             (5, None, None),
         ]
 
+    @pytest.mark.nonconformant_emit(
+        checks={"C20"},
+        reason="two rows repeat one join_index: how the field tail breaks that tie "
+        "is the subject",
+    )
     def test_field_tail_orders_a_repeated_join_index_nulls_first(
         self, tmp_path: Path
     ) -> None:
@@ -221,6 +226,11 @@ class TestShapeAndOrder:
             (4, "customer", "p2"),
         ]
 
+    @pytest.mark.nonconformant_emit(
+        checks={"C8"},
+        reason="a row on a fork_path the sidecar does not declare is the row the "
+        "fork_path filter must exclude",
+    )
     def test_other_fork_path_excluded(self, tmp_path: Path) -> None:
         """Only the requested fork_path's intervals appear.
 
@@ -269,6 +279,11 @@ class TestDistortionVariants:
     """build_membership_state_at_sql on the scaffold's named distortion
     variants, each added to d2's holders."""
 
+    @pytest.mark.nonconformant_emit(
+        checks={"C10"},
+        reason="an interval that leaves before it joins: the relation must be total "
+        "on it",
+    )
     def test_inverted_interval(self, tmp_path: Path) -> None:
         """Deliberately non-conformant: d2 gains p2 joined at 500, left at
         450, which breaks C10 (left_sim_time < joined_sim_time). It is
@@ -297,6 +312,11 @@ class TestDistortionVariants:
             {VARIANT_JOINED: [_E1], VARIANT_JOINED + 1: [_E1]},
         )
 
+    @pytest.mark.nonconformant_emit(
+        checks={"C20"},
+        reason="an interval written twice, under one join_index: the relation must "
+        "be total on it",
+    )
     def test_overlapping_duplicate_interval(self, tmp_path: Path) -> None:
         """Deliberately non-conformant: d2's p2 interval (150-400, join_index
         0) appears twice, which breaks C20 (a repeated join_index). At 200

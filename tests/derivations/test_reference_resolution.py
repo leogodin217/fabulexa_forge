@@ -41,11 +41,11 @@ Covers:
 The graph emit (`_write_graph_emit`) declares `customer` (dimension type:
 `name`, and a fixed reference `favourite` to `order`), `order` (fact type:
 fixed references `customer` and `billed`, both to `customer`) and the engine
-kind `engine__decision` (any-kind `subject` over `customer` / `order`, and
+kind `engine__note` (any-kind `subject` over `customer` / `order`, and
 any-kind `idle` whose `references_kinds` is empty). Record ids are unique only
 within a kind, and the emit uses that: customer r01 and order r01 share an id.
 Rows: customer r01 (Alice), r02 (Bob); order r01 (customer r02, billed r01);
-decision x01 (subject customer r01), x02 (subject order r01), x03 (no subject).
+note x01 (subject customer r01), x02 (subject order r01), x03 (no subject).
 """
 
 from __future__ import annotations
@@ -53,9 +53,9 @@ from __future__ import annotations
 import json
 from typing import TYPE_CHECKING, Any
 
-import duckdb
 import pytest
 from _support.driver_zone_world import write_driver_zone_world
+from _support.edited_emit import execute_recounted
 from _support.emit_rows import member_columns, membership_row, structural_row
 from _support.sidecar_builder import (
     EngineKindDecl,
@@ -103,8 +103,8 @@ if TYPE_CHECKING:
 # ---------------------------------------------------------------------------
 
 _LISTED = (OriginDecl("listed", "listed"),)
-_DECISION = "engine__decision"
-_LABEL = "fact_decision.customer_key"
+_NOTE = "engine__note"
+_LABEL = "fact_note.customer_key"
 
 
 def _fixed(name: str, target: str) -> tuple[dict[str, object], dict[str, object]]:
@@ -179,9 +179,9 @@ def _write_graph_emit(dest: Path) -> None:
         ),
         engine_kinds=(
             EngineKindDecl(
-                name=_DECISION,
+                name=_NOTE,
                 role="fact",
-                description="A decision about a customer or an order",
+                description="A note about a customer or an order",
                 columns=(
                     *_any_kind("subject", ("customer", "order")),
                     *_any_kind("idle", ()),
@@ -210,7 +210,7 @@ def _write_graph_emit(dest: Path) -> None:
                     **_fixed_value("billed", ("r01", 0)),
                 ),
             ],
-            f"records__{_DECISION}": [
+            f"records__{_NOTE}": [
                 _row(
                     record_id,
                     index,
@@ -236,8 +236,8 @@ def _shape(hops: Sequence[ReferenceHop]) -> list[tuple[str, str, str, str | None
     ]
 
 
-_SUBJECT_TO_CUSTOMER = (_DECISION, "prop__subject", "customer", "ref_kind__subject")
-_SUBJECT_TO_ORDER = (_DECISION, "prop__subject", "order", "ref_kind__subject")
+_SUBJECT_TO_CUSTOMER = (_NOTE, "prop__subject", "customer", "ref_kind__subject")
+_SUBJECT_TO_ORDER = (_NOTE, "prop__subject", "order", "ref_kind__subject")
 _ORDER_CUSTOMER = ("order", "prop__customer", "customer", None)
 _ORDER_BILLED = ("order", "prop__billed", "customer", None)
 _CUSTOMER_FAVOURITE = ("customer", "prop__favourite", "order", None)
@@ -286,7 +286,7 @@ def test_build_reference_graph_hops_from_declarations_alone(graph_emit: Path) ->
     assert {kind: _shape(hops) for kind, hops in graph.items()} == {
         "customer": [_CUSTOMER_FAVOURITE],
         "order": [_ORDER_CUSTOMER, _ORDER_BILLED],
-        _DECISION: [_SUBJECT_TO_CUSTOMER, _SUBJECT_TO_ORDER],
+        _NOTE: [_SUBJECT_TO_CUSTOMER, _SUBJECT_TO_ORDER],
     }
 
 
@@ -307,7 +307,7 @@ def test_find_reference_paths_every_path_breadth_first(graph_sidecar: Sidecar) -
     column. The `customer` -> `order` -> `customer` cycle is never walked."""
     graph = build_reference_graph(graph_sidecar)
 
-    paths = find_reference_paths(_DECISION, "customer", graph)
+    paths = find_reference_paths(_NOTE, "customer", graph)
 
     assert [_shape(path) for path in paths] == [
         [_SUBJECT_TO_CUSTOMER],
@@ -320,7 +320,7 @@ def test_find_reference_paths_none_over_a_cycle(graph_sidecar: Sidecar) -> None:
     """An unreachable kind gives no path; the `customer` <-> `order` cycle
     terminates because a kind is visited at most once per path."""
     graph = build_reference_graph(graph_sidecar)
-    assert find_reference_paths("customer", _DECISION, graph) == []
+    assert find_reference_paths("customer", _NOTE, graph) == []
 
 
 # ---------------------------------------------------------------------------
@@ -335,21 +335,21 @@ def test_find_reference_paths_none_over_a_cycle(graph_sidecar: Sidecar) -> None:
             "order", ["prop__customer"], "customer", [_ORDER_CUSTOMER], id="fixed"
         ),
         pytest.param(
-            _DECISION,
+            _NOTE,
             ["prop__subject"],
             "customer",
             [_SUBJECT_TO_CUSTOMER],
             id="any_kind_last_takes_destination",
         ),
         pytest.param(
-            _DECISION,
+            _NOTE,
             [PathHop(column="prop__subject", kind="order"), "prop__customer"],
             "customer",
             [_SUBJECT_TO_ORDER, _ORDER_CUSTOMER],
             id="path_hop_then_fixed",
         ),
         pytest.param(
-            _DECISION,
+            _NOTE,
             [PathHop(column="prop__subject", kind="customer")],
             None,
             [_SUBJECT_TO_CUSTOMER],
@@ -389,22 +389,22 @@ def test_resolve_path_hint_accepts(
             id="kind_without_records_table",
         ),
         pytest.param(
-            _DECISION,
+            _NOTE,
             ["prop__subject"],
-            _DECISION,
-            "destination kind 'engine__decision' is not in 'prop__subject'"
+            _NOTE,
+            "destination kind 'engine__note' is not in 'prop__subject'"
             " references_kinds",
             id="any_kind_destination_not_declared",
         ),
         pytest.param(
-            _DECISION,
+            _NOTE,
             ["prop__subject", "prop__customer"],
             "customer",
             "any-kind reference 'prop__subject' given as a bare name",
             id="any_kind_bare_not_last",
         ),
         pytest.param(
-            _DECISION,
+            _NOTE,
             ["prop__subject"],
             None,
             "any-kind reference 'prop__subject' given as a bare name",
@@ -418,10 +418,10 @@ def test_resolve_path_hint_accepts(
             id="path_hop_on_fixed",
         ),
         pytest.param(
-            _DECISION,
-            [PathHop(column="prop__subject", kind=_DECISION)],
+            _NOTE,
+            [PathHop(column="prop__subject", kind=_NOTE)],
             None,
-            "hop kind 'engine__decision' is not in 'prop__subject' references_kinds",
+            "hop kind 'engine__note' is not in 'prop__subject' references_kinds",
             id="path_hop_kind_not_declared",
         ),
         pytest.param(
@@ -466,7 +466,7 @@ def test_resolve_path_hint_refuses(
             id="fixed_then_further_hop",
         ),
         pytest.param(
-            _DECISION,
+            _NOTE,
             "subject",
             "customer",
             None,
@@ -482,7 +482,7 @@ def test_resolve_path_hint_refuses(
             id="hint_bare_column",
         ),
         pytest.param(
-            _DECISION,
+            _NOTE,
             "subject",
             "customer",
             [PathHop(column="prop__subject", kind="order"), "prop__billed"],
@@ -531,17 +531,17 @@ def test_resolve_value_path_self_reference_is_one_hop(tmp_path: Path) -> None:
         pytest.param(
             "order",
             "customer",
-            _DECISION,
+            _NOTE,
             None,
-            "no path from kind 'customer' to kind 'engine__decision'",
+            "no path from kind 'customer' to kind 'engine__note'",
             id="no_further_path",
         ),
         pytest.param(
-            _DECISION,
+            _NOTE,
             "subject",
-            _DECISION,
+            _NOTE,
             None,
-            "destination kind 'engine__decision' is not in 'prop__subject'"
+            "destination kind 'engine__note' is not in 'prop__subject'"
             " references_kinds ['customer', 'order']; supply `path`, starting"
             " with {column: prop__subject, kind: <kind>}, to reach it through"
             " one of them",
@@ -566,7 +566,7 @@ def test_resolve_value_path_self_reference_is_one_hop(tmp_path: Path) -> None:
             id="hint_starts_elsewhere_bare",
         ),
         pytest.param(
-            _DECISION,
+            _NOTE,
             "idle",
             "customer",
             [PathHop(column="prop__subject", kind="customer")],
@@ -651,9 +651,7 @@ def test_build_reference_path_sql_any_kind_hop_matches_kind(graph_emit: Path) ->
     is `customer`: x02 names order r01, whose id customer r01 shares, and
     resolves NULL with a NULL index and no target, as does x03 with no
     subject. x01's `resolved_index` is its own cell, its target live."""
-    assert _resolved(
-        graph_emit, _DECISION, ["prop__subject"], "customer", "record_id"
-    ) == [
+    assert _resolved(graph_emit, _NOTE, ["prop__subject"], "customer", "record_id") == [
         ("x01", "r01", 0, True),
         ("x02", None, None, False),
         ("x03", None, None, False),
@@ -663,14 +661,14 @@ def test_build_reference_path_sql_any_kind_hop_matches_kind(graph_emit: Path) ->
 def test_build_reference_path_sql_multi_hop_one_row_per_anchor(
     graph_emit: Path,
 ) -> None:
-    """Over `subject` -> `order`, `customer`, each decision gives exactly one
+    """Over `subject` -> `order`, `customer`, each note gives exactly one
     row: x02 reaches Bob through order r01; x01 names customer r01, whose id
     order r01 shares, and resolves NULL, as does x03."""
     hint: list[str | HopHint] = [
         PathHop(column="prop__subject", kind="order"),
         "prop__customer",
     ]
-    assert _resolved(graph_emit, _DECISION, hint, "customer", "prop__name") == [
+    assert _resolved(graph_emit, _NOTE, hint, "customer", "prop__name") == [
         ("x01", None),
         ("x02", "Bob"),
         ("x03", None),
@@ -692,13 +690,6 @@ def test_build_reference_path_sql_invalid_terminal_raises(
 # ---------------------------------------------------------------------------
 
 
-def _execute(emit_dir: Path, *statements: str) -> None:
-    """Run `statements` against the emit's `run.duckdb` (a corrupted copy's rows)."""
-    with duckdb.connect(str(emit_dir / "run.duckdb")) as conn:
-        for statement in statements:
-            conn.execute(statement)
-
-
 def _copy_row(table: str, record_id: str, replace: str | None) -> str:
     """An INSERT of one more copy of `record_id`'s row of `table`; `replace` is
     a `SELECT * REPLACE` list rewriting the copy's cells, or None for an exact
@@ -713,7 +704,7 @@ def _copy_row(table: str, record_id: str, replace: str | None) -> str:
 def _graph_with(dest: Path, *statements: str) -> Path:
     """The graph emit written to `dest`, then `statements` run on it."""
     _write_graph_emit(dest)
-    _execute(dest, *statements)
+    execute_recounted(dest, *statements)
     return dest
 
 
@@ -737,6 +728,10 @@ _ORDER_R01_TO_CUSTOMER_R01 = _copy_row(
 """A conflicting copy of order r01 naming customer r01 (the original names r02)."""
 
 
+@pytest.mark.nonconformant_emit(
+    checks={"C17"},
+    reason="a second, disagreeing copy of order r01: each copy is its own row",
+)
 def test_per_anchor_row_reads_each_copys_own_first_hop(tmp_path: Path) -> None:
     """Per anchor row, order r01's two copies are two rows, each resolving the
     customer its own `prop__customer` names (with its own `ref_index__`
@@ -760,6 +755,10 @@ def test_per_anchor_row_reads_each_copys_own_first_hop(tmp_path: Path) -> None:
     assert sorted(row[2:] for row in relation) == [("r01", 0, True), ("r02", 1, True)]
 
 
+@pytest.mark.nonconformant_emit(
+    checks={"C17"},
+    reason="a second, disagreeing copy of order r01: the least one is read",
+)
 def test_per_record_id_reads_the_least_next_hop_id(tmp_path: Path) -> None:
     """Per record_id, order r01's disagreeing copies are one row: the copy whose
     `prop__customer` is least, r01, with that copy's `ref_index__` cell.
@@ -772,9 +771,13 @@ def test_per_record_id_reads_the_least_next_hop_id(tmp_path: Path) -> None:
     ) == [("r01", "r01", 0, True)]
 
 
+@pytest.mark.nonconformant_emit(
+    checks={"C17"},
+    reason="a second copy of the hop target order r01: it must add no row",
+)
 def test_duplicated_hop_target_adds_no_row(tmp_path: Path) -> None:
     """Over `subject` -> `order`, `customer`, an exact second copy of order r01
-    (x02's hop target) leaves one row per decision.
+    (x02's hop target) leaves one row per note.
 
     Mutant: every hop-target copy read (no least-copy QUALIFY)."""
     emit_dir = _graph_with(tmp_path, _copy_row("records__order", "r01", None))
@@ -783,7 +786,7 @@ def test_duplicated_hop_target_adds_no_row(tmp_path: Path) -> None:
         "prop__customer",
     ]
 
-    assert _resolved(emit_dir, _DECISION, hint, "customer", "record_id") == [
+    assert _resolved(emit_dir, _NOTE, hint, "customer", "record_id") == [
         ("x01", None, None, False),
         ("x02", "r02", 1, True),
         ("x03", None, None, False),
@@ -801,6 +804,10 @@ _ORDER_R01_CELL_7 = (
 customer r02's own record_index is 1: the cell and the target row disagree."""
 
 
+@pytest.mark.nonconformant_emit(
+    checks={"C17"},
+    reason="the index cell disagrees with the target's, to tell the two apart",
+)
 def test_resolved_index_one_hop_is_the_anchor_rows_cell(tmp_path: Path) -> None:
     """One hop: order r01's `resolved_index` is its own `ref_index__customer`
     cell (7), not its target customer r02's record_index (1).
@@ -813,6 +820,10 @@ def test_resolved_index_one_hop_is_the_anchor_rows_cell(tmp_path: Path) -> None:
     ) == [("r01", "r02", 7, True)]
 
 
+@pytest.mark.nonconformant_emit(
+    checks={"C17"},
+    reason="two copies of order r01 whose index cells differ: each keeps its own",
+)
 def test_resolved_index_per_anchor_row_is_each_copys_own_cell(tmp_path: Path) -> None:
     """Per anchor row, order r01's two copies each carry their own cell: the
     original 7, the copy 5, though both name customer r02 (record_index 1).
@@ -836,6 +847,10 @@ def test_resolved_index_per_anchor_row_is_each_copys_own_cell(tmp_path: Path) ->
     assert sorted(row[2:] for row in relation) == [("r02", 5, True), ("r02", 7, True)]
 
 
+@pytest.mark.nonconformant_emit(
+    checks={"C17"},
+    reason="the index cell disagrees with the target's, to tell the two apart",
+)
 def test_resolved_index_two_hops_is_the_last_hop_rows_cell(tmp_path: Path) -> None:
     """Over `subject` -> `order`, `customer`, x02's `resolved_index` is the
     cell on the row holding the last reference (order r01's 7), not the
@@ -848,7 +863,7 @@ def test_resolved_index_two_hops_is_the_last_hop_rows_cell(tmp_path: Path) -> No
         "prop__customer",
     ]
 
-    assert _resolved(emit_dir, _DECISION, hint, "customer", "record_id")[1] == (
+    assert _resolved(emit_dir, _NOTE, hint, "customer", "record_id")[1] == (
         "x02",
         "r02",
         7,
@@ -865,11 +880,17 @@ def test_resolved_index_two_hops_is_the_last_hop_rows_cell(tmp_path: Path) -> No
             ' "ref_index__customer" = -1',
             ("r01", "__dangling__0", -1, False),
             id="dangle",
+            marks=pytest.mark.nonconformant_emit(
+                checks={"C17"}, reason="the reference names no record"
+            ),
         ),
         pytest.param(
             'DELETE FROM "records__customer" WHERE "record_id" = \'r02\'',
             ("r01", "r02", 1, False),
             id="deleted",
+            marks=pytest.mark.nonconformant_emit(
+                checks={"C17"}, reason="the referenced record is deleted"
+            ),
         ),
     ],
 )
@@ -896,11 +917,15 @@ def test_resolved_exists_false_when_the_kind_cell_names_another_kind(
     customer r01 exists.
 
     Mutant: the existence join on the raw id cell (kind condition dropped)."""
-    rows = _resolved(graph_emit, _DECISION, ["prop__subject"], "customer", "record_id")
+    rows = _resolved(graph_emit, _NOTE, ["prop__subject"], "customer", "record_id")
 
     assert rows[1] == ("x02", None, None, False)
 
 
+@pytest.mark.nonconformant_emit(
+    checks={"C17"},
+    reason="a second, disagreeing copy of the lookup target customer r02",
+)
 @pytest.mark.parametrize("per_anchor_row", [True, False], ids=["per_row", "per_id"])
 @pytest.mark.parametrize(
     ("copy_name", "expected"),
@@ -937,6 +962,10 @@ _CUSTOMER_R01_AARON = _copy_row("records__customer", "r01", "'Aaron' AS \"prop__
 """A conflicting copy of customer r01 (Alice) named Aaron."""
 
 
+@pytest.mark.nonconformant_emit(
+    checks={"C17"},
+    reason="a second, disagreeing copy of customer r01: each copy is its own row",
+)
 def test_zero_hop_per_anchor_row_projects_each_copys_own_terminal(
     tmp_path: Path,
 ) -> None:
@@ -954,6 +983,10 @@ def test_zero_hop_per_anchor_row_projects_each_copys_own_terminal(
     assert len(relation) == 3
 
 
+@pytest.mark.nonconformant_emit(
+    checks={"C17"},
+    reason="a second, disagreeing copy of customer r01: the least one is read",
+)
 def test_zero_hop_per_record_id_projects_the_least_terminal(tmp_path: Path) -> None:
     """Zero hops per record_id: customer r01's copies are one row, the least
     name.
@@ -1191,7 +1224,7 @@ def _repeated_team_edge(
     """The edge's (record_id, join_index, resolved) rows, sorted, after
     `copies` repeat membership row keys."""
     _write_team_emit(tmp_path, members)
-    _execute(tmp_path, *copies)
+    execute_recounted(tmp_path, *copies)
     with open_emit(tmp_path) as emit:
         sql = build_membership_edge_sql(
             fork_path="trunk",
@@ -1205,6 +1238,10 @@ def _repeated_team_edge(
         )
 
 
+@pytest.mark.nonconformant_emit(
+    checks={"C20"},
+    reason="a second copy of a membership row: it must add no row",
+)
 def test_build_membership_edge_sql_one_row_per_row_key(tmp_path: Path) -> None:
     """An exact second copy of the row at join_index 0 adds no row: one row per
     (owner, join_index).
@@ -1219,6 +1256,10 @@ def test_build_membership_edge_sql_one_row_per_row_key(tmp_path: Path) -> None:
     assert result == [("t01", 0, "p001"), ("t01", 1, "p002")]
 
 
+@pytest.mark.nonconformant_emit(
+    checks={"C20"},
+    reason="copies of one membership row naming other members: the least is read",
+)
 @pytest.mark.parametrize(
     ("where_predicate", "expected"),
     [
@@ -1293,8 +1334,8 @@ def test_build_membership_edge_sql_bad_member_field(tmp_path: Path) -> None:
     ("table_name", "column_name", "expected"),
     [
         ("records__customer", "prop__favourite", ("order",)),
-        (f"records__{_DECISION}", "prop__subject", ("customer", "order")),
-        (f"records__{_DECISION}", "prop__idle", ()),
+        (f"records__{_NOTE}", "prop__subject", ("customer", "order")),
+        (f"records__{_NOTE}", "prop__idle", ()),
         ("records__customer", "record_id", None),
         ("records__customer", "prop__name", None),
     ],
@@ -1324,7 +1365,7 @@ def test_column_target_kinds_reads_no_data(graph_emit: Path) -> None:
         json.loads((graph_emit / "base.json").read_text(encoding="utf-8"))
     )
 
-    assert column_target_kinds(sidecar, f"records__{_DECISION}", "prop__subject") == (
+    assert column_target_kinds(sidecar, f"records__{_NOTE}", "prop__subject") == (
         "customer",
         "order",
     )

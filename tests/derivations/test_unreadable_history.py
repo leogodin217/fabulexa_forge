@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING
 from unittest.mock import patch
 
 import pytest
+from _support.edited_emit import execute_recounted
 from _support.emit_rows import history_row, structural_row
 from _support.sidecar_builder import OriginDecl, TypeDecl, prop_column, write_emit
 from _support.spanning import write_spanning
@@ -104,6 +105,10 @@ def test_pairs_are_the_properties_holding_an_unreadable_text(tmp_path: Path) -> 
     assert unreadable_in(bundle) == {("gadget", "qty"), ("gadget", "due")}
 
 
+@pytest.mark.nonconformant_emit(
+    checks={"C6", "C18"},
+    reason="a padded number, and a text no number reads as a lifecycle's state",
+)
 def test_readable_null_and_text_values_are_no_pair(tmp_path: Path) -> None:
     """A padded number DuckDB reads, a NULL, and a VARCHAR property's own text
     are not unreadable."""
@@ -159,6 +164,10 @@ def test_one_scan_only_for_a_typed_tracked_property(
     assert query.call_count == scans
 
 
+@pytest.mark.nonconformant_emit(
+    checks={"C2"},
+    reason="the sidecar declares a type that is no type name",
+)
 def test_type_that_is_no_type_name_is_refused(tmp_path: Path) -> None:
     """A tracked column whose declared type would leave its cast is refused by
     both functions, naming the type."""
@@ -188,12 +197,12 @@ def test_type_that_is_no_type_name_is_refused(tmp_path: Path) -> None:
 # ---------------------------------------------------------------------------
 
 
-@pytest.fixture(scope="module")
-def damaged(tmp_path_factory: pytest.TempPathFactory) -> Path:
+@pytest.fixture
+def damaged(tmp_path: Path) -> Path:
     """`qty` unreadable on g0 from the change to day 15, on g1 until the
     change and on g2 from it; NULL on g3 from it."""
     bundle = write_world(
-        tmp_path_factory.mktemp("damaged"),
+        tmp_path,
         {
             ("g0", "qty", CHANGED_AT): "twelve",
             ("g0", "qty", 15 * DAY_NS): "20",
@@ -209,6 +218,10 @@ def damaged(tmp_path_factory: pytest.TempPathFactory) -> Path:
     return bundle
 
 
+@pytest.mark.nonconformant_emit(
+    checks={"C6"},
+    reason="last values that are unreadable, or that the records cell does not hold",
+)
 @pytest.mark.parametrize(
     ("at_sim_time", "ids"),
     [
@@ -226,10 +239,14 @@ def test_ids_are_the_records_whose_value_in_force_is_unreadable(
     assert ids_at(damaged, "qty", at_sim_time) == ids
 
 
+@pytest.mark.nonconformant_emit(
+    checks={"C6"},
+    reason="a second copy of a record whose last value is unreadable",
+)
 def test_duplicated_record_is_one_id(tmp_path: Path) -> None:
     """Two records rows of one record select its id once."""
     bundle = write_world(tmp_path, {("g0", "qty", CHANGED_AT): "twelve"})
-    execute(
+    execute_recounted(
         bundle,
         "INSERT INTO records__gadget"
         " SELECT * FROM records__gadget WHERE record_id = 'g0'",

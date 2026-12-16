@@ -220,6 +220,11 @@ class TestSingleProperty:
         assert len(r1_rows) == 1
         assert r1_rows[0][_STATUS] is None
 
+    @pytest.mark.nonconformant_emit(
+        checks={"C11", "C13"},
+        reason="r1 has no history row for a tracked property: such a record's absence "
+        "from the relation is the subject",
+    )
     def test_no_history_record_absent(self, tmp_path: Path) -> None:
         """A record with no tracked history rows is absent from the relation.
 

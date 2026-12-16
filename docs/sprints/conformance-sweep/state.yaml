@@ -2,7 +2,7 @@ sprint: conformance-sweep
 parent_branch: qa-hygiene
 baseline_sha: 65f125d5614b25e39f04eabcb244c44e76b221b5
 started: 2026-12-16
-current_phase: 2
+current_phase: 3
 tier: standard
 # Planned beside qa-hygiene; shares no file with it. No worktree yet: control rules whether the two run side by side or in turn.
 # Before Phase 1 and before Phase 4: merge main. S4 C's new test files are swept as soon as both are on main (spec § Files shared).
@@ -44,7 +44,7 @@ phases:
           - "tests/reader/test_registries.py"
           - "tests/reader/test_relations_predicate_types.py"
   2:
-    status: pending
+    status: complete
     name: "derivations, incremental and the shared exporter files"
     demo: "docs/sprints/conformance-sweep/demos/phase_2_folds.py"
     steps:
