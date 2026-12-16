@@ -1,0 +1,47 @@
+defect_counts:
+  mistyped_reference: 2
+  case_drift_reference: 2
+
+impact_union:
+  - C17
+
+contains_defects:
+  - class: mistyped_reference
+    rule: typo_primary_staff
+    impact: [C17]
+    location.table: records__patient
+    location.column: prop__primary_staff_id
+    location.row.keys: [[fork_path, trunk], [record_id, p001]]
+    orphan_key.kind: staff
+    orphan_key.record_id: s010
+    orphan_key.record_index: 10
+
+  - class: mistyped_reference
+    rule: typo_primary_staff
+    impact: [C17]
+    location.table: records__patient
+    location.column: prop__primary_staff_id
+    location.row.keys: [[fork_path, trunk], [record_id, p002]]
+    orphan_key.kind: staff
+    orphan_key.record_id: s020
+    orphan_key.record_index: 11
+
+  - class: case_drift_reference
+    rule: upper_case_doctor
+    impact: [C17]
+    location.table: records__patient
+    location.column: prop__doctor_id
+    location.row.keys: [[fork_path, trunk], [record_id, p001]]
+    orphan_key.kind: doctor
+    orphan_key.record_id: D001
+    orphan_key.record_index: 10
+
+  - class: case_drift_reference
+    rule: upper_case_doctor
+    impact: [C17]
+    location.table: records__patient
+    location.column: prop__doctor_id
+    location.row.keys: [[fork_path, trunk], [record_id, p002]]
+    orphan_key.kind: doctor
+    orphan_key.record_id: D001
+    orphan_key.record_index: 10

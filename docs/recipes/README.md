@@ -529,6 +529,7 @@ where the defect shows in an export. Authoring guidance: [`corrupt-config` skill
 | [`corrupt/entity-scoped-placement`](../../examples/recipes/corrupt/entity-scoped-placement/config.yaml) | `placement: entity_scoped`: defects concentrated on one record (both of one patient's cells) | nothing |
 | [`corrupt/target-glob-and-record-kind`](../../examples/recipes/corrupt/target-glob-and-record-kind/config.yaml) | `record_kind` pools a kind's records and collections, so an engine-written reference (`capacity__queue`) is a target; a `glob` reaches every type's holders | C6, C10, C17 |
 | [`corrupt/mispoint-reference`](../../examples/recipes/corrupt/mispoint-reference/config.yaml) | `mispoint_reference`: a waiter pointing at the wrong, real patient, invisible to `validate` | nothing |
+| [`corrupt/mistyped-reference`](../../examples/recipes/corrupt/mistyped-reference/config.yaml) | `mistype_reference`: foreign keys that are almost right, two staff ids with swapped characters and one doctor in the wrong case; an integer key hides the spelling, a `record_id` key shows it | C17 |
 | [`corrupt/point-in-time-dangle`](../../examples/recipes/corrupt/point-in-time-dangle/config.yaml) | `mispoint_reference` with `constraint: created_after_reference`: a reference that resolves now but did not exist when written | nothing |
 | [`corrupt/half-null-pair`](../../examples/recipes/corrupt/half-null-pair/config.yaml) | A half-present member pair: a bed stay keeps its member kind, loses its member id | C7 |
 

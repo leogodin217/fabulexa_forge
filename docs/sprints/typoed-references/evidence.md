@@ -6,7 +6,9 @@
 |---|---|---|---|---|
 | 1 | 51df68ad | 11,881 passed, 14 skipped | 6m19s; before it 7m04s, 1 failed (a test record id `v1` read as a version literal), no review fix cycle | 0 |
 | 2 | 57e5f043, gated as 38e4881b (main a159e350 merged, titles) | 12,549 passed, 14 skipped | 6m25s | 1 (two weak tests) |
-| 3 | this one | 12,769 passed, 14 skipped | 8m50s | 1 (two missing tests, one dead guard, tier 1's notices) |
+| 3 | b05fb3e1 | 12,769 passed, 14 skipped | 8m50s | 1 (two missing tests, one dead guard, tier 1's notices) |
+| merge | ad66acb7 (main 71d6289d: S7 B and S6) | 13,435 passed, 14 skipped | 9m48s | - |
+| 4 | this one | 13,465 passed, 14 skipped | 11m27s, beside the kit's self-test | 1 (a `where` narrowed below a rate dose; three kit gaps) |
 
 ## Claims to tests
 
@@ -34,6 +36,10 @@
 | 37, the notices of two runs in every mode | `tests/exporters/test_mistyped_references.py:604` |
 | An orphan keeps the route of the operation that made it | `tests/corrupters/test_history_orphans.py:721`, `:748` |
 | A colonless value that names its cell's own record closes nothing | `tests/corrupters/test_history_orphans.py:1028`, `:1052` |
+| 38, the tool's thirteen operations and both `where` forms | `tests/qa/test_every_operation.py:389`, `:427`, `:471`, `:507`, `:563`; `tests/qa/test_merge_gate.py:460` |
+| 38, the no-fabrication gate reads a corrupted bundle's orphan keys and colonless values | `tests/qa/test_trace_domain.py:380`, `:407`, `:461`, `:477`, `:492`, `:506` |
+| 38, the recipe | `tests/recipes/test_corrupt_recipes.py` over `corrupt/mistyped-reference` |
+| 38, the kit | its self-test on this tree: 128 mutants killed, none survived (outside the repo) |
 | Invariants 2 and 3 over 200 chained pairs | `tests/corrupters/test_chained_orphans.py:479` |
 | Parse and load | `tests/config/test_corrupt_config.py`, `test_mistype_reference_*`; `tests/corrupters/test_validate_config.py`, the same and `_reference_refusal` |
 
@@ -60,3 +66,7 @@ and rows under 12 hash seeds. Every mutant now runs on a copy of its own.
 | 4 | A phantom clones its original's presentation key, so deleting either records an orphan key the other still holds. Older than this sprint (`insert_rows` + `delete_rows`); invariant 2's "names none when it is recorded" does not hold there | small | will not fix: a duplicated business key is the phantom's declared lesson; the fold words the invariant |
 | 5 | A `DATE` or `TIMESTAMP` presentation key can slip to the year 20240 (`20240-01-06`), which DuckDB reads as a date. Probed: base and source to CSV and DuckDB and a stream all carry it, no crash | small | will not fix: legal for the type, as designed |
 | 6 | `orphaned`'s docstring in `corrupters/impact/drafts.py` named delete and dangle only | small | fixed in Phase 2 |
+| 7 | `tools/qa/trace_domain.py` read a recorded orphan key, and an any-kind history value without a colon, as fabricated. The 13-operation merge gate needs both | small | fixed in Phase 4, with tests |
+| 8 | `tools/every_operation.py` counts one unit as landing on a rate dose for six older operations, so on a table over 10,000 rows 1 to 99 units inject nothing and the header is silent. Older than the sprint | small | cleanup (Phase 5) |
+| 9 | `exporters/dimensional/scd.py:353` calls version structure election-invariant; `json_keys.keep` made it false (control, from S6's fold) | small | cleanup (Phase 5) |
+| 10 | The kit never checked the key on a tracked reference's closing `r` or closing version | small | fixed in the kit patch |

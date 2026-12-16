@@ -2,7 +2,7 @@ sprint: typoed-references
 parent_branch: typoed-references-work
 baseline_sha: 18c62e16dbfdf7491441996ee1334c079d1ce317
 started: 2026-12-15
-current_phase: 4
+current_phase: 5
 tier: standard
 # Before Phase 1: spec § Step 0 (merge main; S7 sprint A makes `title` required in every export config).
 estimate_minutes: 405   # merge 10, phases 50+80+90+70+55 (20 placement, 35 cleanup), sprint end 50; about 240 expected at sprint B's pace
@@ -61,7 +61,7 @@ phases:
           - "tests/incremental/test_mistyped_drip.py"
           - "tests/playback/test_mistyped_playback.py"
   4:
-    status: pending
+    status: complete
     name: "published configs, the tool and the kit"
     demo: "docs/sprints/typoed-references/demos/phase_4_recipe.py"
     steps:

@@ -1,14 +1,15 @@
 """Tests for the every-operation generator, `tools/every_operation.py`.
 
 On the bed world (records, history and membership tables) every one of the
-twelve operations finds a target, and forge itself is the judge of the
+thirteen operations finds a target, and forge itself is the judge of the
 result: the written config loads and validates, and a real `corrupt` on it
 passes its own self-check and declares each operation. On `write_item_emit`
 (one records type, no membership table) `distort_intervals` has no target and
 says why. Where an operation cannot land on its first eligible target (an
 all-NULL column, an all-open membership table, a reference whose kind holds no
 other record, a history of one-event series), the generator moves on or says
-so. Doses are checked against the sidecar's census rows.
+so. `drop_events` and `freeze_series` narrow `history` by property. Doses are
+checked against the sidecar's census rows.
 """
 
 from __future__ import annotations
@@ -32,6 +33,7 @@ from qa._gate_runs import load_tool
 from qa._matrix_worlds import write_item_emit, write_world
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from pathlib import Path
 
     import duckdb
@@ -79,10 +81,10 @@ def _write_config(emit: Path, out: Path) -> Path:
 
 
 def test_bed_world_covers_every_operation(bed: Path) -> None:
-    """Each of the twelve operations, in OPERATIONS order, has a target."""
+    """Each of the thirteen operations, in OPERATIONS order, has a target."""
     mapping, coverage = every_operation.propose_every_operation(bed)
 
-    assert len(every_operation.OPERATIONS) == 12
+    assert len(every_operation.OPERATIONS) == 13
     assert [c.operation for c in coverage] == list(every_operation.OPERATIONS)
     assert [c for c in coverage if c.target is None or c.reason is not None] == []
     assert [op["name"] for op in mapping["operations"]] == [
@@ -310,12 +312,15 @@ def test_unreadable_emit_exits_1_and_writes_nothing(
     assert not out.exists()
 
 
-def _column_units(emit_dir: Path, table: str, column: str) -> int:
-    """`mispoint_units` of `table`.`column` on the emit at `emit_dir`."""
+def _column_units(
+    emit_dir: Path, table: str, column: str, count: Callable[..., int]
+) -> int:
+    """`count` (`mispoint_units` or `mistype_units`) of `table`.`column` on the
+    emit at `emit_dir`."""
     with open_emit(emit_dir) as emit:
         spec = next(t for t in emit.sidecar.tables() if t.name == table)
         col = next(c for c in spec.columns if c.name == column)
-        return int(every_operation.mispoint_units(emit, spec, col))
+        return count(emit, spec, col)
 
 
 @pytest.mark.parametrize(
@@ -340,7 +345,55 @@ def test_mispoint_lands_only_where_a_donor_exists(
     two non-NULL cells and lands none; a kind of two records lands every cell,
     for a fixed reference and a membership `member__<f>__id` (its kind read
     from `member__<f>__kind`) alike."""
-    assert _column_units(bed, table, column) == units
+    count = every_operation.mispoint_units
+    assert _column_units(bed, table, column, count) == units
+
+
+def _dangle_one_reference_of_each_shape(conn: duckdb.DuckDBPyConnection) -> None:
+    """Give one patient a doctor and one waiter a subject that do not exist."""
+    conn.execute(
+        "UPDATE records__patient SET prop__doctor_id = 'gone' WHERE record_id = 'p001'"
+    )
+    conn.execute(
+        "UPDATE membership__engine__queue__waiters SET member__subject__id = 'gone'"
+        " WHERE join_index = 0"
+    )
+
+
+@pytest.fixture(scope="module")
+def dangled(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """The bed world with one unresolved cell in `prop__doctor_id` and one in
+    the waiters' `member__subject__id`."""
+    bundle = tmp_path_factory.mktemp("dangled") / "bundle"
+    build_recipe_emit(
+        bundle,
+        Defect("one-dangle-each", database=_dangle_one_reference_of_each_shape),
+    )
+    return bundle
+
+
+@pytest.mark.parametrize(
+    ("world", "table", "column", "units"),
+    [
+        pytest.param("bed", "records__patient", "prop__doctor_id", 2, id="one_doctor"),
+        pytest.param("dangled", "records__patient", "prop__doctor_id", 1, id="fixed"),
+        pytest.param(
+            "dangled",
+            "membership__engine__queue__waiters",
+            "member__subject__id",
+            1,
+            id="member_pair",
+        ),
+    ],
+)
+def test_mistype_lands_only_on_a_reference_that_resolves(
+    world: str, table: str, column: str, units: int, request: pytest.FixtureRequest
+) -> None:
+    """A misspelling needs a reference that names a record, not a second one to
+    name: both patients' one doctor lands two cells, and a cell whose id names
+    no record lands none, for a fixed reference and a membership member alike."""
+    emit: Path = request.getfixturevalue(world)
+    assert _column_units(emit, table, column, every_operation.mistype_units) == units
 
 
 def _one_event_per_series(conn: duckdb.DuckDBPyConnection) -> None:
@@ -369,3 +422,157 @@ def test_history_of_one_event_series_says_freeze_and_collide_cannot_land(
     assert f"#   freeze_series: history{cannot}" in header
     assert f"#   shift_sim_time: history{cannot}" in header
     assert "#   drop_events: history\n" in header
+
+
+def test_history_operations_narrow_by_the_most_logged_properties(
+    bed: Path, tmp_path: Path
+) -> None:
+    """The bed world's `status` has the most history rows (7) and
+    `capacity__queue` ties `capacity__units` for second (4), first by name:
+    `drop_events` lists the two, `freeze_series` takes every property but
+    `status`, and the run's defects stay inside each `where`."""
+    mapping, _ = every_operation.propose_every_operation(bed)
+
+    assert _target(mapping, "drop_events") == {
+        "table": "history",
+        "where": {"property": ["status", "capacity__queue"]},
+    }
+    assert _target(mapping, "freeze_series") == {
+        "table": "history",
+        "where": {"property": {"not_in": ["status"]}},
+    }
+
+    out = tmp_path / "corrupted"
+    assert cmd_corrupt(bed, _write_config(bed, tmp_path / "every.yaml"), out) == 0
+    manifest = json.loads((out / "defects.json").read_text(encoding="utf-8"))
+    hit: dict[str, set[str]] = {
+        "every_drop_events": set(),
+        "every_freeze_series": set(),
+    }
+    for defect in manifest["defects"]:
+        if defect["rule"] in hit:
+            keys = dict(defect["location"]["row"]["keys"])
+            hit[defect["rule"]].add(keys["property"])
+    assert hit["every_drop_events"]
+    assert hit["every_drop_events"] <= {"status", "capacity__queue"}
+    assert hit["every_freeze_series"]
+    assert "status" not in hit["every_freeze_series"]
+
+
+def _only_status_changes(conn: duckdb.DuckDBPyConnection) -> None:
+    """Keep only the first event of every history series but `status`'s."""
+    conn.execute(
+        "DELETE FROM history WHERE property <> 'status' AND rowid NOT IN"
+        " (SELECT min(rowid) FROM history"
+        " GROUP BY fork_path, kind, record_id, property)"
+    )
+
+
+def test_freeze_series_takes_no_where_when_one_property_holds_every_series(
+    tmp_path: Path,
+) -> None:
+    """Only `status`, the most-logged property, has a series of two events:
+    leaving it out would freeze nothing, so `freeze_series` takes the whole of
+    `history` and can land."""
+    bundle = tmp_path / "bundle"
+    build_recipe_emit(
+        bundle, Defect("only-status-changes", database=_only_status_changes)
+    )
+
+    mapping, coverage = every_operation.propose_every_operation(bundle)
+
+    assert _target(mapping, "freeze_series") == {"table": "history"}
+    assert next(c for c in coverage if c.operation == "freeze_series").reason is None
+
+
+def _rate_dose(monkeypatch: pytest.MonkeyPatch, rate: float) -> None:
+    """Dose every history and membership table, of any size, by `rate`."""
+    monkeypatch.setattr(every_operation, "_RATE_ABOVE_ROWS", 0)
+    monkeypatch.setattr(every_operation, "_RATE", rate)
+
+
+_STATUS_AND_QUEUE = {"property": ["status", "capacity__queue"]}
+_ALL_BUT_STATUS = {"property": {"not_in": ["status"]}}
+
+
+@pytest.mark.parametrize(
+    ("operation", "rate", "where"),
+    [
+        pytest.param("drop_events", 0.1, _STATUS_AND_QUEUE, id="drop_narrowed"),
+        pytest.param("drop_events", 0.08, None, id="drop_whole"),
+        pytest.param("freeze_series", 0.5, _ALL_BUT_STATUS, id="freeze_narrowed"),
+        pytest.param("freeze_series", 0.4, None, id="freeze_whole"),
+    ],
+)
+def test_rate_dose_narrows_only_where_it_draws_a_unit(
+    bed: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    operation: str,
+    rate: float,
+    where: dict[str, object] | None,
+) -> None:
+    """A rate draws floor(rate * units). The bed world's two most-logged
+    properties hold 11 of 21 history rows, and 2 of its 4 series of two events
+    are not `status`'s: at the lower rate the narrowed population draws none
+    and the whole of `history` one, so no `where` is taken. Either way `corrupt`
+    declares a defect."""
+    _rate_dose(monkeypatch, rate)
+    with open_emit(bed) as emit:
+        entry, coverage = every_operation.choose_target(emit, operation)
+
+    assert entry["amount"] == {"rate": rate}
+    assert entry["target"].get("where") == where
+    assert coverage.reason is None
+    config = tmp_path / "one.yaml"
+    config.write_text(json.dumps(every_operation.config_mapping([entry])), "utf-8")
+    out = tmp_path / "corrupted"
+    assert cmd_corrupt(bed, config, out) == 0
+    manifest = json.loads((out / "defects.json").read_text(encoding="utf-8"))
+    assert manifest["defects"]
+
+
+def test_freeze_series_says_a_rate_drawing_no_series_cannot_land(
+    bed: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A rate of 0.2 over all 4 series of two events draws none."""
+    _rate_dose(monkeypatch, 0.2)
+    with open_emit(bed) as emit:
+        entry, coverage = every_operation.choose_target(emit, "freeze_series")
+
+    assert entry["target"] == {"table": "history"}
+    assert coverage.reason == "no target where it can land; first eligible kept"
+
+
+def _dangle_every_records_reference(conn: duckdb.DuckDBPyConnection) -> None:
+    """Leave no records reference that resolves; the membership members do."""
+    for table, column in (
+        ("records__patient", "prop__doctor_id"),
+        ("records__patient", "prop__primary_staff_id"),
+        ("records__patient", "prop__backup_staff_id"),
+        ("records__bed", "prop__capacity__queue"),
+        ("records__team", "prop__capacity__queue"),
+    ):
+        conn.execute(f"UPDATE {table} SET {column} = 'gone'")
+
+
+@pytest.mark.parametrize(
+    ("rate", "lands"),
+    [pytest.param(0.4, True, id="draws_one"), pytest.param(0.3, False, id="none")],
+)
+def test_mistype_takes_a_rate_dosed_table_only_where_it_draws_a_cell(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, rate: float, lands: bool
+) -> None:
+    """Only membership members resolve, 3 in the largest table: a rate of 0.4
+    draws one there, and one of 0.3 none in any, so the header says so."""
+    bundle = tmp_path / "bundle"
+    build_recipe_emit(
+        bundle, Defect("records-dangle", database=_dangle_every_records_reference)
+    )
+    _rate_dose(monkeypatch, rate)
+    with open_emit(bundle) as emit:
+        _, coverage = every_operation.choose_target(emit, "mistype_reference")
+
+    member = "membership__team__capacity__holders.member__subject__id"
+    assert (coverage.target == member) is lands
+    assert (coverage.reason is None) is lands

@@ -22,6 +22,17 @@ Base mode (claim 78):
   skipped (a declared target elects a non-`record_id` surface); with no
   election it is traced against its records column and passes
 
+A corrupted bundle:
+- a misspelt `order.courier` renders its recorded orphan key under a
+  `record_index` and a `presentation_id` election, and passes; a key recorded
+  for `customer`, or by no run, in that column -> exit 1, sampled
+- q02's `head` history value at 20 without its colon (`o03`) is the id of a
+  type-2 version row and of a base slice, and passes; an id neither place
+  holds -> exit 1, sampled
+- at that slice `ref_kind__head` is `customer` when the column declares that
+  kind alone, and passes; when it declares two it is NULL, and a declared kind
+  written there -> exit 1, sampled
+
 Journey grain:
 - a `journey` fact over `order`'s `fulfilment` traces `lifecycle`, `state`,
   `run` and `sim_time` to the lifecycle's tracked properties and `record_id`
@@ -32,10 +43,18 @@ Journey grain:
 
 from __future__ import annotations
 
+import json
 from typing import TYPE_CHECKING
 
 import duckdb
 import pytest
+from _support.corrupt_runs import add_orphan_keys, run_corrupt
+from _support.sidecar_builder import Defect
+from _support.spanning import (
+    declare_customer_heads,
+    write_spanning,
+    write_spanning_presentation,
+)
 
 from qa._gate_runs import (
     export_to_duckdb,
@@ -313,6 +332,192 @@ def test_base_any_kind_value_traced_without_election(tmp_path: Path) -> None:
         "prop__subject",
     )
     assert entry["fail"] is False
+
+
+_ORPHAN_CONFIG = """
+title: Test export
+mode: source
+keys: {{courier: {surface}, order: record_index}}
+source:
+  tables:
+    - {{name: order, kind: order}}
+"""
+
+#: A key recorded for `customer` beside the run's own courier orphan, one value
+#: per surface that no courier and no courier orphan holds.
+_CUSTOMER_ORPHAN = {
+    "kind": "customer",
+    "record_id": "k99",
+    "record_index": 99,
+    "presentation_id": 4242,
+}
+
+
+def _orphan_export(root: Path, surface: str) -> tuple[Path, Path, Path, str]:
+    """(config, dataset, bundle run.duckdb, orphan key) of `order` exported with
+    `courier` keyed by `surface`, one order's courier misspelt by a real run and
+    `_CUSTOMER_ORPHAN` recorded beside its orphan."""
+    clean = root / "clean"
+    clean.mkdir()
+    write_spanning_presentation(clean, 1001, "CR-", 2, 1)
+    mistype = {
+        "kind": "mistype_reference",
+        "target": {"table": "records__order", "columns": ["prop__courier"]},
+        "amount": {"count": 1},
+        "mutation": {"kind": "typo"},
+    }
+    bundle = run_corrupt(clean, [mistype], root / "bundle", 1)
+    sidecar = json.loads((bundle / "base.json").read_text(encoding="utf-8"))
+    (own,) = sidecar["forge_corruption"][0]["orphan_keys"]
+    add_orphan_keys(bundle, 0, [own, _CUSTOMER_ORPHAN])
+    config, dataset = export_to_duckdb(
+        bundle, _ORPHAN_CONFIG.format(surface=surface), root
+    )
+    return config, dataset, bundle / "run.duckdb", str(own[surface])
+
+
+@pytest.mark.parametrize("surface", ["record_index", "presentation_id"])
+def test_recorded_orphan_key_traces(tmp_path: Path, surface: str) -> None:
+    """A misspelt courier's recorded key, which no courier holds, passes."""
+    config, dataset, run_duckdb, key = _orphan_export(tmp_path, surface)
+    assert key in {str(v) for v in _distinct(dataset, "order", "courier")}
+    with duckdb.connect(str(run_duckdb), read_only=True) as con:
+        held = con.execute(f"SELECT {surface} FROM records__courier").fetchall()
+    assert key not in {str(v) for (v,) in held}
+
+    code, report = run_gate("trace_domain.py", config, dataset, run_duckdb)
+
+    assert code == 0, report["failures"]
+    entry = _result(report, "order", "courier")
+    assert (entry["source_table"], entry["source_column"]) == (
+        "records__courier",
+        surface,
+    )
+
+
+@pytest.mark.parametrize(
+    ("surface", "value"),
+    [
+        pytest.param("record_index", 99, id="index_of_another_kind"),
+        pytest.param("record_index", 98, id="index_of_nobody"),
+        pytest.param("presentation_id", "4242", id="presentation_of_another_kind"),
+        pytest.param("presentation_id", "CR-98", id="presentation_of_nobody"),
+    ],
+)
+def test_key_not_recorded_for_the_target_kind_fails(
+    tmp_path: Path, surface: str, value: object
+) -> None:
+    """A courier key recorded for `customer`, or by no run, exits 1, sampled."""
+    config, dataset, run_duckdb, _ = _orphan_export(tmp_path, surface)
+    set_one_cell(dataset, "order", "courier", value)
+
+    code, report = run_gate("trace_domain.py", config, dataset, run_duckdb)
+
+    assert code == 1
+    entry = _result(report, "order", "courier")
+    assert entry["fabricated_sample"] == [str(value)]
+
+
+def _drop_head_colons(conn: duckdb.DuckDBPyConnection) -> None:
+    """Leave only the id of each `head` history value, and no head on any
+    records row: `o03` and every kind are then in no other source cell."""
+    conn.execute(
+        "UPDATE history SET value = substr(value, strpos(value, ':') + 1)"
+        " WHERE kind = 'engine__queue' AND property = 'head'"
+    )
+    conn.execute(
+        "UPDATE records__engine__queue SET prop__head = NULL,"
+        " ref_kind__head = NULL, ref_index__head = NULL"
+    )
+
+
+_COLONLESS_HEADS = Defect("colonless-heads", database=_drop_head_colons)
+_COLONLESS_SOLE_KIND_HEADS = Defect(
+    "colonless-sole-kind-heads",
+    sidecar=declare_customer_heads,
+    database=_drop_head_colons,
+)
+
+
+def _colonless_export(
+    root: Path, config_text: str, defect: Defect
+) -> tuple[Path, Path, Path]:
+    """(config, dataset, bundle run.duckdb) of the spanning fixture under
+    `defect`, exported with `config_text`."""
+    bundle = root / "bundle"
+    bundle.mkdir()
+    write_spanning(bundle, defect)
+    config, dataset = export_to_duckdb(bundle, config_text, root)
+    return config, dataset, bundle / "run.duckdb"
+
+
+_COLONLESS_PLACES = [
+    pytest.param(_QUEUE_HEAD_CONFIG, "dim_queue", "head", id="type2"),
+    pytest.param(_BASE_SLICED_CONFIG, "engine__queue", "prop__head", id="base_slice"),
+]
+
+
+@pytest.mark.parametrize(("config_text", "table", "column"), _COLONLESS_PLACES)
+def test_colonless_history_value_traces_as_an_id(
+    tmp_path: Path, config_text: str, table: str, column: str
+) -> None:
+    """`o03`, held only as a history value with no colon, passes."""
+    config, dataset, run_duckdb = _colonless_export(
+        tmp_path, config_text, _COLONLESS_HEADS
+    )
+    assert "o03" in _distinct(dataset, table, column)
+
+    code, report = run_gate("trace_domain.py", config, dataset, run_duckdb)
+
+    assert code == 0, report["failures"]
+    assert _result(report, table, column)["source_column"] == "prop__head"
+
+
+@pytest.mark.parametrize(("config_text", "table", "column"), _COLONLESS_PLACES)
+def test_fabricated_id_beside_colonless_values_fails(
+    tmp_path: Path, config_text: str, table: str, column: str
+) -> None:
+    """An id in neither the records nor the colonless history exits 1, sampled."""
+    config, dataset, run_duckdb = _colonless_export(
+        tmp_path, config_text, _COLONLESS_HEADS
+    )
+    set_one_cell(dataset, table, column, _FABRICATED_HEAD)
+
+    code, report = run_gate("trace_domain.py", config, dataset, run_duckdb)
+
+    assert code == 1
+    assert _result(report, table, column)["fabricated_sample"] == [_FABRICATED_HEAD]
+
+
+def test_colonless_value_names_the_sole_declared_kind(tmp_path: Path) -> None:
+    """Over `customer` alone, a sliced colonless head's kind is `customer`,
+    which no source cell holds, and it passes."""
+    config, dataset, run_duckdb = _colonless_export(
+        tmp_path, _BASE_SLICED_CONFIG, _COLONLESS_SOLE_KIND_HEADS
+    )
+    assert _distinct(dataset, "engine__queue", "ref_kind__head") == {"customer"}
+
+    code, report = run_gate("trace_domain.py", config, dataset, run_duckdb)
+
+    assert code == 0, report["failures"]
+    assert _result(report, "engine__queue", "ref_kind__head")["fail"] is False
+
+
+def test_colonless_value_of_several_declared_kinds_names_none(tmp_path: Path) -> None:
+    """Over `customer` and `order`, a sliced colonless head has no kind: a
+    declared one written there exits 1, sampled."""
+    config, dataset, run_duckdb = _colonless_export(
+        tmp_path, _BASE_SLICED_CONFIG, _COLONLESS_HEADS
+    )
+    assert _distinct(dataset, "engine__queue", "ref_kind__head") == set()
+    with duckdb.connect(str(dataset)) as con:
+        con.execute("UPDATE engine__queue SET ref_kind__head = 'customer'")
+
+    code, report = run_gate("trace_domain.py", config, dataset, run_duckdb)
+
+    assert code == 1
+    entry = _result(report, "engine__queue", "ref_kind__head")
+    assert entry["fabricated_sample"] == ["customer"]
 
 
 def _journey_export(root: Path) -> tuple[Path, Path, Path]:
