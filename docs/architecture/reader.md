@@ -758,14 +758,15 @@ every zone-bearing text form the writers produce.
 
 The pin has one sibling of the same species — connection-scoped session
 setup that changes no read: at open, the reader calls the shared SQL
-utilities' `register_render_functions` to register the value-rendering
-scalar function (`forge_json_precision`) on the emit's connection
-([`value-rendering-elections.md`](value-rendering-elections.md)). The
-registration installs capability, not transformation: every registered
-function is a pure function of its arguments, no read surface, sidecar
-accessor, or query API is election-aware, and no consumer below the modes
-calls the registered function — only expressions the modes' compiled
-elections emit invoke it.
+utilities' `register_render_functions` to register the two JSON functions
+(`forge_json_keys`, which renders, and `forge_json_kept`, which the folds
+compare by) on the emit's connection ([`json-keys.md`](json-keys.md)
+§ Batched functions). The registration installs capability, not
+transformation: each is a pure function of its arguments, no read surface,
+sidecar accessor, or query API is election-aware, and neither runs but in a
+query a mode compiled from a `json_keys` election. Both take a batch of cells
+per call. A function the database already holds is not registered again:
+DuckDB shares one function catalog across every connection to a database.
 
 ### DuckDB resources
 
@@ -804,8 +805,9 @@ spill directory itself. Two configured connections therefore never share spill f
 and two processes sharing one user-set directory never remove each other's. A database
 that cannot be created or opened raises `ExportRuntimeError` reading `failed to open
 DuckDB database at <path>: ...`. `run_database_error` is the reader's one translation
-of a DuckDB failure into `RunDatabaseError`, the out-of-memory sentence included, and
-is public so a configured connection reports running out of memory exactly as the
+of a DuckDB failure into `RunDatabaseError`, the out-of-memory sentence included. It drops
+the trace of local paths (`At: <path>(<line>)`) DuckDB appends to an error raised in a
+registered Python function; the chained exception keeps it. It is public so a configured connection reports running out of memory exactly as the
 emit connection does. The corrupter opens its working connection and its output
 `run.duckdb` this way ([`corrupters.md`](corrupters.md)).
 
