@@ -95,6 +95,15 @@ def not_clean(run: MatrixRun) -> list[str]:
     return [r["row"] for r in run.rows if r["clean"] != "yes"]
 
 
+#: The curated config, its one description naming a column the table has (the
+#: token reaches the README the export writes).
+DESCRIBED_DIMENSIONAL = (
+    CURATED_DIMENSIONAL
+    + """\
+          description: "On the badge; the same as `dim_doctor.name`."
+"""
+)
+
 #: The bed world's README: a dimensional block that holds, a prose name on
 #: the dimensional table, and a source block that would fail on any dataset
 #: (the source row is an `init` proposal, so its README check never runs).
@@ -122,7 +131,7 @@ def clean_run(tmp_path_factory: pytest.TempPathFactory) -> MatrixRun:
     and a README."""
     root = tmp_path_factory.mktemp("matrix")
     return run_matrix(
-        root, {"dimensional.yaml": CURATED_DIMENSIONAL, "README.md": BED_README}
+        root, {"dimensional.yaml": DESCRIBED_DIMENSIONAL, "README.md": BED_README}
     )
 
 
@@ -753,7 +762,7 @@ _PROSE_LEAKING_LABELS = """\
 tokens:
   never-a-cell-value: a token no source cell carries
 prose_tokens:
-  soft-delete lifecycle: a phrase the source export's README carries
+  own database keeps them: a phrase the source export's README carries
 unlabeled: [source.yaml]
 """
 
@@ -995,18 +1004,55 @@ def _gates(run: MatrixRun, row: str) -> dict[str, str]:
     return dict(cell.split("=", 1) for cell in found["gates"].split())
 
 
+def _readme_log(run: MatrixRun) -> str:
+    """The dimensional row's README check log."""
+    log = run.report.parent / "work" / WORLD / "logs" / "dimensional-readme.log"
+    return log.read_text(encoding="utf-8")
+
+
 def test_readme_cell_on_the_curated_rows_only(clean_run: MatrixRun) -> None:
     """The curated dimensional row runs the README's dimensional block and
-    checks its prose name: readme=PASS. The source block it skips would fail
-    anywhere; the `init` source and bare base rows carry no readme cell."""
+    checks its prose name and the one in the README its export wrote:
+    readme=PASS. The source block it skips would fail anywhere; the `init`
+    source and bare base rows carry no readme cell."""
     assert _gates(clean_run, "dimensional")["readme"] == "PASS"
     assert [r["row"] for r in clean_run.rows if "readme=" in r["gates"]] == [
         "dimensional"
     ]
-    log = clean_run.report.parent / "work" / WORLD / "logs" / "dimensional-readme.log"
-    assert "1 block(s) run, 1 with an expectation, 1 token(s) checked, 1 skipped" in (
-        log.read_text(encoding="utf-8")
+    assert "1 block(s) run, 1 with an expectation, 2 token(s) checked, 1 skipped" in (
+        _readme_log(clean_run)
     )
+    assert "README the export wrote" in preamble(clean_run)
+
+
+def test_readme_cell_in_a_world_without_a_readme(tmp_path: Path) -> None:
+    """With no README in the world, the curated row still checks the one its
+    export wrote: the cell is there, and the one token read is that README's."""
+    write_world(
+        tmp_path / "examples" / WORLD, {"dimensional.yaml": DESCRIBED_DIMENSIONAL}
+    )
+
+    run = run_runner(tmp_path, f"{WORLD}/dimensional")
+
+    assert _gates(run, "dimensional")["readme"] == "PASS"
+    assert "0 block(s) run, 0 with an expectation, 1 token(s) checked, 0 skipped" in (
+        _readme_log(run)
+    )
+
+
+def test_a_description_naming_an_unknown_column_makes_its_row_not_clean(
+    tmp_path: Path,
+) -> None:
+    """A config's description naming a column its table lacks reaches the README
+    the export writes: readme=FAIL, the row not clean, the token in the log."""
+    config = DESCRIBED_DIMENSIONAL.replace("`dim_doctor.name`", "`dim_doctor.surname`")
+    write_world(tmp_path / "examples" / WORLD, {"dimensional.yaml": config})
+
+    run = run_runner(tmp_path, f"{WORLD}/dimensional")
+
+    assert _gates(run, "dimensional")["readme"] == "FAIL"
+    assert not_clean(run) == ["dimensional"]
+    assert "unknown column dim_doctor.surname" in _readme_log(run)
 
 
 def test_a_broken_readme_block_makes_its_row_not_clean(tmp_path: Path) -> None:

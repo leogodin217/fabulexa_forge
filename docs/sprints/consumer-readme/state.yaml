@@ -1,0 +1,62 @@
+sprint: consumer-readme
+parent_branch: consumer-readme-work
+baseline_sha: 5a724f43d68fab2cca78c1d09ad8ced69c2f07cd
+started: 2026-12-15
+current_phase: 4
+tier: standard
+# Before Phase 1: spec § Step 0 (merge main if it moved). This sprint lands before S6 (spec § Files shared).
+estimate_minutes: 230   # step 0 5, phases 45+75+60, cleanup 25, sprint end 20
+capabilities:
+  - companion: [consumer README by table shape, coverage and delivery lines, reworded dictionary, base number columns described]
+  - incremental: [the README states the period a delivery covers]
+  - examples: [authored overviews for twelve published exports, engine words out of published prose]
+  - qa-gates: [the matrix checks each export's own README]
+gates:
+  # Every phase, plus pre-commit (implementer and reviewer). Agents never run it. After a fix: `uv run pytest --lf -q`,
+  # then this once. Read pytest's own summary line before any commit. Phase 3 also makes the sprint's one real-emit
+  # run, under gate --exclusive (spec § Phase 3). Sprint end: spec § Sprint end.
+  tests:
+    - "PYTEST_ADDOPTS=--maxfail=3 ~/.claude/handoffs/control2/gate make check"
+phases:
+  1:
+    status: complete
+    name: "the words"
+    demo: "docs/sprints/consumer-readme/demos/phase_1_words.py"
+    steps:
+      - kind: source
+        summary: "every structural, interval-end, journey, elapsed, date_ref, change-log and calendar string; BaseTableSpec.computed_docs and its stamp; the two goldens; the demo"
+      - kind: author
+        summary: "the reworded assertions, the rewording table against the reader's pinned block, base's numbers, the word guard over the dictionary (claims 27, 28, part of 29)"
+        files:
+          - "tests/exporters/companion/test_wording.py"
+          - "tests/exporters/companion/test_date_dimension.py"
+          - "tests/exporters/base/test_provenance.py"
+  2:
+    status: complete
+    name: "the README"
+    demo: "docs/sprints/consumer-readme/demos/phase_2_readme.py"
+    steps:
+      - kind: source
+        summary: "TableShape, shape in place of event_log, upsert_key, start_ns/end_ns, the two shape resolvers, every stamp and every construction site, tests included"
+      - kind: source
+        summary: "reading_guide.py, the new readme.py, the templates and their loader deleted, the skill's passages, the goldens, the demo"
+      - kind: author
+        summary: "shapes, the coverage line, How to read, shape and delivery lines (claims 19-22, 25, 26)"
+        files:
+          - "tests/exporters/dimensional/test_shapes.py"
+          - "tests/exporters/source/test_shapes.py"
+          - "tests/exporters/companion/test_reading_guide.py"
+      - kind: author
+        summary: "column lines, section order, overview, guard, SQL, inertness, corrupted bundles (claims 17, 18, 23, 24, 29-33); the old README tests rewritten"
+        files:
+          - "tests/exporters/companion/test_column_line.py"
+          - "tests/exporters/companion/test_readme.py"
+          - "tests/exporters/test_consumer_readme.py"
+  3:
+    status: complete
+    name: "the published worlds"
+    demo: "docs/sprints/consumer-readme/demos/phase_3_worlds.py"
+  4:
+    status: complete
+    name: "cleanup"
+    demo: "docs/sprints/consumer-readme/demos/phase_4_cleanup.py"

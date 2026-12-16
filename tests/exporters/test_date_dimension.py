@@ -11,6 +11,7 @@ import pytest
 from _support.dimensional_export import records_fact
 from _support.notices import discard_notice_sink
 from _support.spanning import write_spanning
+from _support.table_shapes import bare_shape
 
 from exporters._emit_fixtures import build_test_emit
 from fabulexa_forge.anchor import resolve_effective_anchor
@@ -103,7 +104,7 @@ def test_write_mode_passes_through(tmp_path: "Path", write_mode: "str") -> None:
 
 def test_spec_carries_no_extra_shape(tmp_path: "Path") -> None:
     """keys is None, provenance/kind_values/author_descriptions are empty,
-    author_table_description is None, event_log is False, supplement is
+    author_table_description is None, shape is the calendar's, supplement is
     None, calendar == CalendarSource(from, to), references is empty."""
     spec = compile_date_dimension_spec(_config("2024-01-01", "2024-12-31"), "create")
     assert spec.table_name == DATE_DIMENSION_TABLE_NAME
@@ -112,7 +113,7 @@ def test_spec_carries_no_extra_shape(tmp_path: "Path") -> None:
     assert spec.kind_values == {}
     assert spec.author_descriptions == {}
     assert spec.author_table_description is None
-    assert spec.event_log is False
+    assert spec.shape == bare_shape("calendar")
     assert spec.supplement is None
     assert spec.calendar == CalendarSource(
         from_=date(2024, 1, 1), to=date(2024, 12, 31)
@@ -244,6 +245,7 @@ def _spec_with_keys(
         table_name=table_name,
         parts=(sql,),
         write_mode="create",
+        shape=bare_shape("fact"),
         references={column: (_CALENDAR_KEY,)},
     )
 
@@ -313,6 +315,7 @@ def test_spec_with_no_date_ref_references_is_not_probed(tmp_path: "Path") -> Non
         table_name="fact_x",
         parts=('SELECT CAST(1 AS INTEGER) AS "dim_id"',),
         write_mode="create",
+        shape=bare_shape("fact"),
         references={"dim_id": (ColumnReference("dim_thing", "id", None, False),)},
     )
     with open_emit(emit_dir) as emit:
@@ -327,6 +330,7 @@ def test_first_violating_column_in_output_order_is_named(tmp_path: "Path") -> No
         table_name="fact_x",
         parts=(sql,),
         write_mode="create",
+        shape=bare_shape("fact"),
         references={
             "first_key": (_CALENDAR_KEY,),
             "second_key": (_CALENDAR_KEY,),

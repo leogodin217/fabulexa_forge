@@ -173,7 +173,8 @@ def _windowed_artifact_state(
     `derive_window` / `parse_range`), never re-derived from
     `config.incremental`, which a --from/--to range carries no block for.
     `next_window_index` is `window.index + 1` under --next, None for a range
-    (`window.index` is already None — stateless, no cursor exists).
+    (`window.index` is already None — stateless, no cursor exists). A --next
+    target accumulates, so it is bounded from 0; a range holds its own period.
 
     Args:
         window: The window just committed.
@@ -187,7 +188,11 @@ def _windowed_artifact_state(
     )
     next_window_index = window.index + 1 if window.index is not None else None
     return WindowedArtifactState(
-        regime=regime, label=window.label, next_window_index=next_window_index
+        regime=regime,
+        label=window.label,
+        next_window_index=next_window_index,
+        start_ns=window.start_ns if window.index is None else 0,
+        end_ns=window.end_ns,
     )
 
 
@@ -285,11 +290,11 @@ def _build_windowed_report(
     real `WrittenRelation.row_count` for CLI presentation. `keys` follows
     the CSV/DuckDB constraint-surface split `write_query_specs` uses for
     full exports: DuckDB carries the spec's declared keys, CSV always None.
-    `write_mode`, `provenance`, `kind_values`, `author_descriptions`,
-    `author_table_description`, `event_log`, `supplement`, `calendar`,
-    `references`, `window_bounds`, and `computed_docs` are forwarded from
-    each spec verbatim, but for a range's `references`, whose entries into a
-    table delivered in part are marked (`mark_range_partials`).
+    `shape`, `write_mode`, `upsert_key`, `provenance`, `kind_values`,
+    `author_descriptions`, `author_table_description`, `supplement`,
+    `calendar`, `references`, `window_bounds`, and `computed_docs` are
+    forwarded from each spec verbatim, but for a range's `references`, whose
+    entries into a table delivered in part are marked (`mark_range_partials`).
 
     Args:
         specs: The compiled windowed QuerySpecs, in plan iteration order.
@@ -308,12 +313,13 @@ def _build_windowed_report(
                 columns=written[spec.table_name].columns,
                 row_count=None,
                 keys=spec.keys if include_keys else None,
+                shape=spec.shape,
                 write_mode=spec.write_mode,
+                upsert_key=spec.upsert_key,
                 provenance=spec.provenance,
                 kind_values=spec.kind_values,
                 author_descriptions=spec.author_descriptions,
                 author_table_description=spec.author_table_description,
-                event_log=spec.event_log,
                 supplement=spec.supplement,
                 calendar=spec.calendar,
                 references=spec.references,

@@ -906,7 +906,11 @@ def _one_shot_log_sql(emit_dir: "Path") -> str:
             resolve_election(emit.sidecar, None),
             discard_notice_sink,
         )
-    (log_spec,) = [spec for spec in build_source_query_specs(plan) if spec.event_log]
+    (log_spec,) = [
+        spec
+        for spec in build_source_query_specs(plan)
+        if spec.shape.form == "change_log"
+    ]
     return log_spec.sql
 
 

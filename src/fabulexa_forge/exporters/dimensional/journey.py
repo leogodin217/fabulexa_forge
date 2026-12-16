@@ -46,11 +46,11 @@ _WHERE_SQL_TYPES: dict[str, str] = {
 #: The channels' structural descriptions, in the consumer's voice (dimensional.md's
 #: Value column).
 _CHANNEL_DESCRIPTIONS: dict[str, str] = {
-    "lifecycle": "Name of the lifecycle this interval belongs to.",
-    "state": "The state the record held in the lifecycle over the interval.",
+    "lifecycle": "Which of the record's processes this row is about.",
+    "state": "The state the record was in for this stretch of time.",
     "run": (
-        "The lifecycle's run over the interval: 1 for its first run, one more"
-        " each time the lifecycle starts again."
+        "Which time through the process: 1 for the first, one more each time it"
+        " starts again."
     ),
 }
 

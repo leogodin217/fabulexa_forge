@@ -1,6 +1,6 @@
 """Drifted bundles: the corrupted inputs every export mode's marked-bundle tests read.
 
-Each bundle is written by a real `corrupt` run (`corrupt_emit` with one
+Each drifted bundle is written by a real `corrupt` run (`corrupt_emit` with one
 `schema_drift`), so its `base.json` carries the `forge_corruption` marker the
 base-emit writer writes (spec decision 18). Seven drifts:
 
@@ -9,6 +9,9 @@ base-emit writer writes (spec decision 18). Seven drifts:
 - the bed world with `patient.prop__name` dropped and with
   `patient.prop__status` (its type-2 versioning column) dropped
   (`BED_DRIFTS`).
+
+`build_ward_bundles` writes the ward world clean, hand-marked with nothing
+lost, and with its visit lifecycle's state column dropped.
 
 `KEYED_ON_PAYLOAD` is a dimensional config the bed bundles resolve by omitting
 a whole table.
@@ -23,7 +26,9 @@ import json
 import shutil
 from typing import TYPE_CHECKING
 
+from _support.corrupted_marker import mark_bundle
 from _support.spanning import write_spanning
+from _support.ward_world import WARD_KIND, write_ward_emit
 from recipes._recipe_fixture import build_recipe_emit
 
 from fabulexa_forge.config.models import CorruptConfig, SchemaDrift, Target
@@ -186,6 +191,33 @@ def build_bed_bundles(root: Path) -> dict[str, Path]:
         Bundle name -> marked bundle directory.
     """
     return _build_drifted_bundles(root, build_recipe_emit, BED_DRIFTS)
+
+
+def build_ward_bundles(root: Path) -> dict[str, Path]:
+    """The ward world under `root`: `clean`, `marked` (nothing lost, so a name
+    it lacks is resolved, not refused), and `visit_dropped` (a corrupt run
+    dropped the visit lifecycle's state column).
+
+    Args:
+        root: An existing, empty directory.
+
+    Returns:
+        Emit name -> its directory.
+    """
+    clean, marked = root / "clean", root / "marked"
+    clean.mkdir()
+    marked.mkdir()
+    write_ward_emit(clean)
+    drift = SchemaDrift(
+        kind="schema_drift",
+        target=Target(table=f"records__{WARD_KIND}"),
+        drop=["prop__state__visit"],
+    )
+    return {
+        "clean": clean,
+        "marked": mark_bundle(write_ward_emit(marked)),
+        "visit_dropped": write_drifted_bundle(clean, drift, root / "visit_dropped"),
+    }
 
 
 def unmarked_copy(bundle: Path) -> Path:

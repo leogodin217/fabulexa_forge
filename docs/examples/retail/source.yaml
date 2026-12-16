@@ -117,6 +117,8 @@
 title: "TechMart Electronics: app database"
 mode: source
 
+readme_overlay: README-overview.md
+
 keys:
   customer: presentation_id
   product: presentation_id
@@ -172,8 +174,8 @@ source:
         prop__segment: Willingness-to-buy band, budget, mainstream or premium.
         prop__income: Household income in whole dollars.
         prop__total_purchases: >-
-          Sessions in which the customer bought, counted at the horizon. Each
-          increment is a versions row.
+          Sessions in which the customer bought, counted at the end of the data.
+          Each increment is a versions row.
         prop__store: >-
           The storefront host the customer shops on; join to
           storefront_hosts.id.
@@ -203,7 +205,7 @@ source:
         created_sim_time: When the product joined the catalogue.
         deactivated_at: >-
           When the product left the catalogue; NULL on a product still sold
-          at the horizon.
+          at the end of the data.
         prop__popularity: >-
           The weight with which shoppers view, compare, cart and buy the
           product.
@@ -224,9 +226,9 @@ source:
           The host's code (INFRA_0001); join target of
           customers.storefront_host_id.
         prop__status: >-
-          healthy or degraded at the horizon; its changes in versions are the
-          five incidents.
-        prop__error_rate: The host's error rate at the horizon.
+          healthy or degraded at the end of the data; its changes in versions
+          fall into five incidents.
+        prop__error_rate: The host's error rate at the end of the data.
 
     # ---- the clickstream ---------------------------------------------------
     - name: customer_actions

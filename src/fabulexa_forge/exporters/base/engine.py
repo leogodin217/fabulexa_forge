@@ -76,6 +76,7 @@ from fabulexa_forge.exporters.output_target import (
 )
 from fabulexa_forge.exporters.query_spec import (
     QuerySpec,
+    TableShape,
     declare_keys_active,
     keys_not_declarable_csv_notice,
     write_query_specs,
@@ -207,7 +208,7 @@ def build_base_query_specs(
 
     Returns:
         One QuerySpec per surviving kind, in deterministic sidecar order.
-        Every spec's `provenance`, `author_descriptions`, and
+        Every spec's `provenance`, `computed_docs`, `author_descriptions`, and
         `author_table_description` are copied verbatim from its
         `BaseTableSpec` (stamped at plan build), its `references` resolved
         over the whole plan (`resolve_base_references`); `kind_values` stays
@@ -267,12 +268,16 @@ def build_base_query_specs(
                 table_name=table_spec.table_name,
                 parts=(sql,),
                 write_mode=write_mode,
+                shape=TableShape(
+                    form="every_record", start=None, end=None, selected=False
+                ),
                 keys=(
                     resolve_base_table_keys(sidecar, table_spec)
                     if declare_keys
                     else None
                 ),
                 provenance=table_spec.provenance,
+                computed_docs=table_spec.computed_docs,
                 author_descriptions=table_spec.author_descriptions,
                 author_table_description=table_spec.description,
                 references=references[table_spec.table_name],

@@ -133,6 +133,38 @@ class ColumnReference:
     partial: bool
 
 
+TableForm = Literal[
+    "fact",
+    "fact_span",
+    "dimension",
+    "dimension_other",
+    "dimension_history",
+    "current_records",
+    "link_span",
+    "link",
+    "change_log",
+    "every_record",
+    "calendar",
+    "side_table",
+]
+
+
+@dataclass(frozen=True)
+class TableShape:
+    """What a reader is looking at: one output table's form.
+
+    `start` and `end` are the delivered names of the columns bounding a
+    `dimension_history` or `link_span` row, each None when not delivered and
+    on every other form. `selected` is True when the config selects the
+    table's rows (`where` / `state`).
+    """
+
+    form: TableForm
+    start: str | None
+    end: str | None
+    selected: bool
+
+
 def build_carried_provenance(
     source_table: str,
     columns: "Iterable[tuple[str, str]]",
@@ -170,12 +202,12 @@ class TableReport:
     from the written relation (`WrittenRelation.columns`).
     `row_count` is None on windowed invocations. `keys` is the table's
     declared `TableKeys`, or None when nothing was declared or the
-    declaration was CSV-dropped. `write_mode`, `provenance`, `kind_values`,
-    `author_descriptions`, `author_table_description`, `event_log`,
-    `supplement`, `calendar`, `references`, `window_bounds`, and
-    `computed_docs` are forwarded verbatim from the compiled `QuerySpec` that
-    produced this table — no default, so every report-assembly call site
-    states them explicitly.
+    declaration was CSV-dropped. `shape`, `write_mode`, `upsert_key`,
+    `provenance`, `kind_values`, `author_descriptions`,
+    `author_table_description`, `supplement`, `calendar`, `references`,
+    `window_bounds`, and `computed_docs` are forwarded verbatim from the
+    compiled `QuerySpec` that produced this table — no default, so every
+    report-assembly call site states them explicitly.
     `supplement` is set iff this table is a supplement, None for a mode
     table. `calendar` is set iff this table is the generated `dim_date`.
     `references` maps each output column that points at another output
@@ -190,12 +222,16 @@ class TableReport:
     columns: tuple[tuple[str, str], ...]
     row_count: int | None
     keys: TableKeys | None
+    shape: TableShape
+    """What a reader is looking at (no default: every compiler states it).
+    `shape.form == "change_log"` is the one mark of the source event log."""
     write_mode: Literal["create", "append", "replace", "upsert"]
+    upsert_key: tuple[str, ...] | None
+    """The spec's `upsert_key`, forwarded: set iff `write_mode` is 'upsert'."""
     provenance: "Mapping[str, ColumnProvenance]"
     kind_values: "Mapping[str, tuple[KindValueEntry, ...]]"
     author_descriptions: "Mapping[str, str]"
     author_table_description: str | None
-    event_log: bool
     supplement: "SupplementSource | None"
     calendar: "CalendarSource | None"
     references: "Mapping[str, tuple[ColumnReference, ...]]"
@@ -240,19 +276,19 @@ class QuerySpec:
     mode engine stamps at plan compile (tests pin per-mode stamping).
 
     `author_table_description` is the mode's table-level override translated
-    at plan compile; None means no override. `event_log` is True iff this
-    spec is the source mode's compiled polymorphic event log — the one table
-    whose documentation the companion dictionary answers from the
-    forge-pinned event-log set; stamped only by the source plan compiler.
-    `supplement` is set iff this spec is a supplement table; forwarded to
-    `TableReport` by both report-assembly sites (`write_query_specs`, the
-    driver's `_build_windowed_report`). `references` maps an output column to
-    the places its value may point, with no entry for a column that references
-    nothing. Stamped at plan compile by every mode (its `references` module),
-    left empty by the calendar / supplement compilers, and forwarded to
-    `TableReport` the same way. `calendar` is set iff this
-    spec is the generated `dim_date`; forwarded to `TableReport` by both
-    report-assembly sites. `window_bounds` maps each bound-shape `date_ref`
+    at plan compile; None means no override. `shape` is stamped at plan
+    compile by every mode and by the calendar and supplement compilers, and
+    forwarded to `TableReport`; the `change_log` form is the one table whose
+    documentation the companion dictionary answers from the forge-pinned
+    event-log set. `supplement` is set iff this spec is a supplement table;
+    forwarded to `TableReport` by both report-assembly sites
+    (`write_query_specs`, the driver's `_build_windowed_report`). `references`
+    maps an output column to the places its value may point, with no entry for
+    a column that references nothing. Stamped at plan compile by every mode
+    (its `references` module), left empty by the calendar / supplement
+    compilers, and forwarded to `TableReport` the same way. `calendar` is set
+    iff this spec is the generated `dim_date`; forwarded to `TableReport` by
+    both report-assembly sites. `window_bounds` maps each bound-shape `date_ref`
     output column to the bound it addresses. Stamped at dimensional plan
     compile beside `references`, in declaration order
     (`_table_window_bounds`); every other mode and the calendar / supplement
@@ -260,13 +296,16 @@ class QuerySpec:
     report-assembly sites. `computed_docs` maps an output column the plan
     computes, which no source column documents, to forge's description of
     it; disjoint from `provenance`. Stamped at dimensional plan compile
-    (`_table_computed_docs`), empty for every other mode, and forwarded to
-    `TableReport` the same way.
+    (`_table_computed_docs`) and base plan build (`_number_docs`), empty for
+    every other mode, and forwarded to `TableReport` the same way.
     """
 
     table_name: str
     parts: tuple[str, ...]
     write_mode: Literal["create", "append", "replace", "upsert"]
+    shape: TableShape
+    """What a reader is looking at (no default: every compiler states it).
+    `shape.form == "change_log"` is the one mark of the source event log."""
     keys: TableKeys | None = None
     upsert_key: tuple[str, ...] | None = None
     provenance: "Mapping[str, ColumnProvenance]" = field(default_factory=dict)
@@ -275,7 +314,6 @@ class QuerySpec:
     )
     author_descriptions: "Mapping[str, str]" = field(default_factory=dict)
     author_table_description: str | None = None
-    event_log: bool = False
     supplement: "SupplementSource | None" = None
     references: "Mapping[str, tuple[ColumnReference, ...]]" = field(
         default_factory=dict
@@ -418,12 +456,13 @@ def write_query_specs(
                     columns=written[spec.table_name].columns,
                     row_count=written[spec.table_name].row_count,
                     keys=spec.keys,
+                    shape=spec.shape,
                     write_mode=spec.write_mode,
+                    upsert_key=spec.upsert_key,
                     provenance=spec.provenance,
                     kind_values=spec.kind_values,
                     author_descriptions=spec.author_descriptions,
                     author_table_description=spec.author_table_description,
-                    event_log=spec.event_log,
                     supplement=spec.supplement,
                     calendar=spec.calendar,
                     references=spec.references,
@@ -445,12 +484,13 @@ def write_query_specs(
                 columns=relation.columns,
                 row_count=relation.row_count,
                 keys=None,
+                shape=spec.shape,
                 write_mode=spec.write_mode,
+                upsert_key=spec.upsert_key,
                 provenance=spec.provenance,
                 kind_values=spec.kind_values,
                 author_descriptions=spec.author_descriptions,
                 author_table_description=spec.author_table_description,
-                event_log=spec.event_log,
                 supplement=spec.supplement,
                 calendar=spec.calendar,
                 references=spec.references,

@@ -125,6 +125,8 @@
 title: "Three-zone ride-hailing marketplace: app database"
 mode: source
 
+readme_overlay: README-overview.md
+
 keys:
   rider: presentation_id
   driver: presentation_id

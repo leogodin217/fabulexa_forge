@@ -1,5 +1,6 @@
-"""A dimensional config over the spanning fixture (`write_spanning`) holding
-every computed column mode, and the documentation each one carries."""
+"""What an export's README and manifest say of each column, read back, and a
+dimensional config over the spanning fixture (`write_spanning`) holding every
+computed column mode, with the documentation each one carries."""
 
 from __future__ import annotations
 
@@ -9,6 +10,7 @@ from typing import TYPE_CHECKING
 
 import yaml
 
+from fabulexa_forge.cli import main
 from fabulexa_forge.config.models import ExportConfig
 
 if TYPE_CHECKING:
@@ -83,11 +85,11 @@ COMPUTED_DOCS: dict[ColumnKey, tuple[str, str | None]] = {
         None,
     ),
     ("fact_order_state", "since_placed"): (
-        "Elapsed time from the correlated event to this one.",
+        "Time from the matching event to this one.",
         "seconds",
     ),
     ("fact_order_state", "since_placed_interval"): (
-        "Elapsed time from the correlated event to this one.",
+        "Time from the matching event to this one.",
         None,
     ),
 }
@@ -134,8 +136,8 @@ def manifest_column_docs(
 
 
 def readme_column_docs(readme_path: "Path") -> dict[ColumnKey, str]:
-    """Every column's text as a README file states it, `[unit]` included;
-    empty for a column with none."""
+    """Every column's text as a README file states it, `[unit]` included and
+    listed values left out; empty for a column with none."""
     docs: dict[ColumnKey, str] = {}
     table = ""
     for line in readme_path.read_text(encoding="utf-8").splitlines():
@@ -143,7 +145,7 @@ def readme_column_docs(readme_path: "Path") -> dict[ColumnKey, str]:
             table = line.removeprefix("### ")
         elif line.startswith("- `") and "` (" in line:
             head, _, text = line.partition("): ")
-            docs[(table, head.split("`")[1])] = text
+            docs[(table, head.split("`")[1])] = text.partition("Values: `")[0].rstrip()
     return docs
 
 
@@ -152,3 +154,36 @@ def readme_text(description: str | None, unit: str | None) -> str:
     return " ".join(
         part for part in (description, None if unit is None else f"[{unit}]") if part
     )
+
+
+def agreed_column_docs(
+    out_dir: "Path", mode: str
+) -> dict[ColumnKey, tuple[str | None, str | None]]:
+    """Every column's (description, unit) in a CSV export's manifest, having
+    checked that its README states the same text for every column."""
+    docs = manifest_column_docs(out_dir / f"{mode}-manifest.json")
+    assert readme_column_docs(out_dir / f"{mode}-readme.md") == {
+        key: readme_text(*doc) for key, doc in docs.items()
+    }
+    return docs
+
+
+def exported_column_docs(
+    emit_dir: "Path", config: "Mapping[str, object]", out_dir: "Path"
+) -> dict[ColumnKey, tuple[str | None, str | None]]:
+    """Export `emit_dir` through the CLI as CSV; `agreed_column_docs` of it.
+
+    Args:
+        emit_dir: The emit to export.
+        config: The export config, as an author writes it.
+        out_dir: The output directory (must not exist); the config is written
+            beside it.
+
+    Returns:
+        Every column's (description, unit).
+    """
+    config_path = out_dir.with_suffix(".yaml")
+    config_path.write_text(yaml.safe_dump(dict(config)), encoding="utf-8")
+    argv = ["export", str(emit_dir), str(config_path), str(out_dir), "--fmt", "csv"]
+    assert main(argv) == 0
+    return agreed_column_docs(out_dir, str(config["mode"]))

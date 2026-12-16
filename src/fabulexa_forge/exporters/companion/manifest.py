@@ -70,8 +70,7 @@ class RuntimeIdentity:
 
 @dataclass(frozen=True)
 class EmitIdentity:
-    """The manifest's `emit` block, also reused by the README's
-    emit-identity section.
+    """The manifest's `emit` block.
 
     `sidecar_sha256` is base.json's SHA-256 hex digest; `fork_path` /
     `forked_at` / `slice_at` are the emit's sole branch's, `forked_at` None
@@ -88,9 +87,8 @@ class EmitIdentity:
 
 
 def build_emit_identity(emit: "Emit") -> EmitIdentity:
-    """Compute one emit's identity facts, shared verbatim by the manifest's
-    `emit` block and the README's emit-identity section. `forked_at` is the
-    sole branch's, None on a root branch.
+    """Compute one emit's identity facts, the manifest's `emit` block.
+    `forked_at` is the sole branch's, None on a root branch.
 
     Args:
         emit: The open emit.

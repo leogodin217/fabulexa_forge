@@ -17,10 +17,8 @@ format-13 shapes:
   `actor` is a unit-capacity owner type whose
   `membership__actor__capacity__holders` (holder `team`, `elem__claim`) is
   the membership-family source, so `records__actor` carries the capacity
-  block before its properties, its `capacity__queue` names the
-  `engine__queue` kind the emit declares, and
-  `structural_identity_table_report` carries `owner_id` from the composed
-  holders table.
+  block before its properties, and its `capacity__queue` names the
+  `engine__queue` kind the emit declares.
 """
 
 from __future__ import annotations
@@ -38,17 +36,27 @@ from _support.sidecar_builder import (
     reference_columns,
     write_emit,
 )
+from _support.table_shapes import bare_shape
 
 from fabulexa_forge.config.models import ExportConfig
+from fabulexa_forge.exporters.companion.manifest import build_manifest_document
+from fabulexa_forge.exporters.companion.readme import render_readme
 from fabulexa_forge.exporters.query_spec import (
     ColumnProvenance,
+    ExportReport,
     KindValueEntry,
     TableReport,
 )
+from fabulexa_forge.reader.emit import open_emit
 
 if TYPE_CHECKING:
     from pathlib import Path
     from typing import Mapping
+
+    from fabulexa_forge.anchor import EffectiveAnchor
+    from fabulexa_forge.exporters.companion.artifacts import WindowedArtifactState
+    from fabulexa_forge.exporters.companion.overlay import ReadmeOverlay
+    from fabulexa_forge.exporters.query_spec import TableForm
 
 
 _MODE_SECTIONS: dict[str, dict[str, object]] = {
@@ -78,6 +86,112 @@ def titled_config(mode: str) -> ExportConfig:
     return ExportConfig.model_validate(
         {"title": "Test export", "mode": mode, **_MODE_SECTIONS[mode]}
     )
+
+
+def plain_table_report(
+    name: str, columns: tuple[tuple[str, str], ...], form: TableForm
+) -> TableReport:
+    """One output table's report with nothing to say of its columns: no source,
+    key, reference or description. `dataclasses.replace` adds what a test needs.
+
+    Args:
+        name: The output table's name.
+        columns: (output name, type text) pairs.
+        form: The table's form.
+
+    Returns:
+        The report, of one row.
+    """
+    return TableReport(
+        name=name,
+        columns=columns,
+        row_count=1,
+        keys=None,
+        write_mode="create",
+        shape=bare_shape(form),
+        upsert_key=None,
+        provenance={},
+        kind_values={},
+        author_descriptions={},
+        author_table_description=None,
+        supplement=None,
+        calendar=None,
+        references={},
+        window_bounds={},
+        computed_docs={},
+    )
+
+
+def built_manifest(
+    emit_dir: "Path", table: TableReport, *, overlay: "ReadmeOverlay | None" = None
+) -> dict[str, object]:
+    """The manifest of a full, unanchored source export of `table` alone.
+
+    Args:
+        emit_dir: The emit directory.
+        table: The table's report.
+        overlay: The overlay, or None.
+
+    Returns:
+        The manifest document.
+    """
+    with open_emit(emit_dir) as emit:
+        return build_manifest_document(
+            emit=emit,
+            config=titled_config("source"),
+            fmt="csv",
+            anchor=None,
+            report=ExportReport(tables=(table,)),
+            windowed=None,
+            overlay=overlay,
+        )
+
+
+def rendered_readme(
+    emit_dir: "Path",
+    *tables: TableReport,
+    config: ExportConfig | None = None,
+    overlay: "ReadmeOverlay | None" = None,
+    anchor: "EffectiveAnchor | None" = None,
+    windowed: "WindowedArtifactState | None" = None,
+) -> str:
+    """The README of a CSV export whose report holds `tables`.
+
+    Args:
+        emit_dir: The emit.
+        *tables: The reported tables, output order.
+        config: The export config; a source one titled `Test export` if None.
+        overlay: The parsed overlay, or None.
+        anchor: The resolved anchor, or None.
+        windowed: The window's facts, or None for a full export.
+
+    Returns:
+        The README text.
+    """
+    with open_emit(emit_dir) as emit:
+        return render_readme(
+            config=config or titled_config("source"),
+            emit=emit,
+            fmt="csv",
+            report=ExportReport(tables=tables),
+            overlay=overlay,
+            anchor=anchor,
+            windowed=windowed,
+            manifest_filename="source-manifest.json",
+        )
+
+
+def column_lines(readme: str, table: str, column: str) -> list[str]:
+    """The lines a README gives one column: its own, then those under it."""
+    section = readme.split(f"\n### {table}\n", 1)[1].split("\n### ", 1)[0]
+    lines = section.splitlines()
+    start = next(
+        index for index, line in enumerate(lines) if line.startswith(f"- `{column}` (")
+    )
+    end = start + 1
+    while end < len(lines) and lines[end].startswith("  - "):
+        end += 1
+    return lines[start:end]
 
 
 def write_minimal_emit(
@@ -279,6 +393,8 @@ def documented_actor_table_report(
         row_count=row_count,
         keys=None,
         write_mode="create",
+        shape=bare_shape("current_records"),
+        upsert_key=None,
         provenance={
             "full_name": ColumnProvenance(source, "prop__full_name"),
             "status": ColumnProvenance(source, "prop__status"),
@@ -299,7 +415,6 @@ def documented_actor_table_report(
         },
         author_descriptions=author_descriptions or {},
         author_table_description=author_table_description,
-        event_log=False,
         supplement=None,
         calendar=None,
         references={},
@@ -310,14 +425,26 @@ def documented_actor_table_report(
 
 #: The event log's forge-pinned prose, mirrored here for test assertions
 #: (the resolution module's constants are private to that module).
-EVENT_LOG_TABLE_DESCRIPTION = (
-    "The change log: one row per change to an audited item — a creation, an"
-    " update (a record's deactivation included), or a membership's removal"
-    " — in event order."
-)
-EVENT_LOG_ITEM_TYPE_DESCRIPTION = (
-    "The type of the changed item. The values listed below name each audited item type."
-)
+EVENT_LOG_TABLE_DESCRIPTION = "One row per change, in the order the changes happened."
+EVENT_LOG_COLUMN_DESCRIPTIONS = {
+    "id": "Numbers the changes from 1, in the order they happened.",
+    "item_type": "What type of thing changed.",
+    "item_id": (
+        "Which one changed; for a link, the record it belongs to. An id is unique"
+        " only within its item_type."
+    ),
+    "event": (
+        "`create` when it began or joined, `update` when a value changed,"
+        " `destroy` when it left. A record that ends is an `update` of `active`"
+        " and `deactivated_at`."
+    ),
+    "occurred_at": (
+        "When the change took effect. It never goes backwards as `id` rises."
+    ),
+    "changes": (
+        "The fields that changed, as JSON: each name with its `[old, new]` values."
+    ),
+}
 
 
 def event_log_table_report(
@@ -326,7 +453,7 @@ def event_log_table_report(
     row_count: int | None = 1,
 ) -> TableReport:
     """The compiled source event log's report: the six forge-pinned columns,
-    marked `event_log=True`, with an `item_type` gloss list carried exactly
+    of the `change_log` form, with an `item_type` gloss list carried exactly
     as the mode compiles it (design doc § The pinned event-log
     documentation).
 
@@ -350,6 +477,8 @@ def event_log_table_report(
         row_count=row_count,
         keys=None,
         write_mode="create",
+        shape=bare_shape("change_log"),
+        upsert_key=None,
         provenance={},
         kind_values={
             "item_type": (
@@ -363,53 +492,6 @@ def event_log_table_report(
         },
         author_descriptions={},
         author_table_description=None,
-        event_log=True,
-        supplement=None,
-        calendar=None,
-        references={},
-        window_bounds={},
-        computed_docs={},
-    )
-
-
-def history_interval_table_report(
-    *,
-    table_name: str = "actor_status_interval",
-    row_count: int | None = 1,
-    author_descriptions: Mapping[str, str] | None = None,
-) -> TableReport:
-    """One history_interval-shaped output table's report: the [start, end)
-    pair carried from `history`'s `sim_time` / virtual `lead_sim_time` --
-    the interval-end description resolution's fixture. Kept separate from
-    `documented_actor_table_report` so that report's provenance stays
-    single-source (its table-description forwarding depends on it).
-
-    Args:
-        table_name: The output table's name.
-        row_count: The report's row count (None for a windowed invocation).
-        author_descriptions: Per-column author overrides, keyed by output
-            column name; empty when omitted.
-
-    Returns:
-        The `TableReport`.
-    """
-    return TableReport(
-        name=table_name,
-        columns=(
-            ("entered_at", "TIMESTAMP"),
-            ("exited_at", "TIMESTAMP"),
-        ),
-        row_count=row_count,
-        keys=None,
-        write_mode="create",
-        provenance={
-            "entered_at": ColumnProvenance("history", "sim_time"),
-            "exited_at": ColumnProvenance("history", "lead_sim_time"),
-        },
-        kind_values={},
-        author_descriptions=author_descriptions or {},
-        author_table_description=None,
-        event_log=False,
         supplement=None,
         calendar=None,
         references={},
@@ -443,6 +525,8 @@ def value_mapped_table_report(
         row_count=row_count,
         keys=None,
         write_mode="create",
+        shape=bare_shape("fact"),
+        upsert_key=None,
         provenance={
             "status": ColumnProvenance(
                 "records__actor", "prop__status", value_map=(("A", "active"),)
@@ -451,62 +535,6 @@ def value_mapped_table_report(
         kind_values={},
         author_descriptions=author_descriptions or {},
         author_table_description=None,
-        event_log=False,
-        supplement=None,
-        calendar=None,
-        references={},
-        window_bounds={},
-        computed_docs={},
-    )
-
-
-def structural_identity_table_report(
-    *,
-    table_name: str = "actor_identity",
-    row_count: int | None = 1,
-    author_descriptions: Mapping[str, str] | None = None,
-) -> TableReport:
-    """One output table carrying every pinned identity surface whose contract
-    string points at base-layer structure -- the export-rewrite fixture:
-
-    - `event_id` <- `records__actor.record_id` (the "use record_index" advice)
-    - `public_id` <- `records__actor.presentation_id` (the sidecar clause)
-    - `owner_id` <- `membership__actor__capacity__holders.record_id` (the
-      table-name segment claim)
-    - `changed_id` <- `history.record_id` (the records__<kind> join advice)
-
-    Args:
-        table_name: The output table's name.
-        row_count: The report's row count (None for a windowed invocation).
-        author_descriptions: Per-column author overrides, keyed by output
-            column name; empty when omitted.
-
-    Returns:
-        The `TableReport`.
-    """
-    return TableReport(
-        name=table_name,
-        columns=(
-            ("event_id", "VARCHAR"),
-            ("public_id", "VARCHAR"),
-            ("owner_id", "VARCHAR"),
-            ("changed_id", "VARCHAR"),
-        ),
-        row_count=row_count,
-        keys=None,
-        write_mode="create",
-        provenance={
-            "event_id": ColumnProvenance("records__actor", "record_id"),
-            "public_id": ColumnProvenance("records__actor", "presentation_id"),
-            "owner_id": ColumnProvenance(
-                "membership__actor__capacity__holders", "record_id"
-            ),
-            "changed_id": ColumnProvenance("history", "record_id"),
-        },
-        kind_values={},
-        author_descriptions=author_descriptions or {},
-        author_table_description=None,
-        event_log=False,
         supplement=None,
         calendar=None,
         references={},

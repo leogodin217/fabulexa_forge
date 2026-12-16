@@ -1,267 +1,395 @@
-"""Companion README renderer: mode template x overlay x derived facts.
+"""Companion README renderer: the sections of one export's README, in order.
 
-Renders the ordering contract (`docs/architecture/companion-artifacts.md`
-§ The README, delta per design doc § README ordering): the config's `title` +
-generated-artifact marker naming the manifest -> overlay overview then the
-run's scenario narrative, or the overlay's `scenario` slot in its place
-(either or both absent renders nothing) -> the mode
-template's semantics prose -> one section per output table (overlay note,
-forwarded table description, documented column inventory, declared-value
-gloss lists, row count) -> resolved anchor facts -> emit identity. Every
-resolved string comes from `emit.sidecar.documentation()` via the report's
-carried provenance (`companion/dictionary.py`); a column with no entry, and
-any absent attribute, renders nothing.
+The config's title, the coverage line, the overview, how to read the tables,
+the index, one section per output table, and the last line; a section with
+nothing to say is not written. Forge's own sentences come from
+`companion/reading_guide.py`. Descriptions, units and listed values come from
+`companion/dictionary.py`, which the manifest reads too, so the two files
+never disagree. The overlay's prose is carried verbatim.
 """
 
 from __future__ import annotations
 
-import importlib.resources
-from pathlib import Path
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING
 
 from fabulexa_forge.exporters.companion.dictionary import (
+    is_raw_time,
     resolve_column_doc,
     resolve_column_enum_options,
     resolve_kind_value_glosses,
     resolve_scenario_description,
     resolve_table_description,
 )
-from fabulexa_forge.exporters.companion.manifest import build_emit_identity
+from fabulexa_forge.exporters.companion.reading_guide import (
+    COMPARE_AS_TEXT,
+    FORM_LABELS,
+    HOW_TO_READ_HEADING,
+    INDEX_COLUMNS,
+    INDEX_ROWS_COLUMN,
+    JOINS,
+    JOINS_WHEN,
+    LAST_LINE,
+    NOT_EVERY_VALUE,
+    ONE_ROW_PER_VERSION,
+    OVERVIEW_HEADING,
+    POINTS_AT,
+    PRIMARY_KEY,
+    TABLES_HEADING,
+    UNIQUE,
+    VALUES,
+    WHEN_JOINS,
+    code_span,
+    coverage_line,
+    how_to_read,
+    shape_lines,
+    word_list,
+)
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping, Sequence
+    from typing import Literal
+
     from fabulexa_forge.anchor import EffectiveAnchor
     from fabulexa_forge.config.models import ExportConfig
-    from fabulexa_forge.exporters.companion.manifest import EmitIdentity
+    from fabulexa_forge.exporters.companion.artifacts import WindowedArtifactState
     from fabulexa_forge.exporters.companion.overlay import ReadmeOverlay
-    from fabulexa_forge.exporters.query_spec import ExportReport, TableKeys, TableReport
+    from fabulexa_forge.exporters.query_spec import (
+        ColumnReference,
+        ExportReport,
+        ReferenceCondition,
+        TableKeys,
+        TableReport,
+    )
     from fabulexa_forge.reader.documentation import ColumnDoc, Documentation
     from fabulexa_forge.reader.emit import Emit
 
 
-def _load_mode_template(mode: Literal["dimensional", "source", "base"]) -> str:
-    """Load one packaged mode template's prose.
+# ---------------------------------------------------------------------------
+# A column's line
+# ---------------------------------------------------------------------------
 
-    Tries `importlib.resources` (the wheel / non-editable install layout)
-    first, then a `__file__`-relative in-tree fallback — the same two-path
-    resolution `reader/_schema.py` uses for the vendored contract.
+
+def _target_text(
+    reference: ColumnReference,
+    type_text: str,
+    target: TableReport,
+    marks_partial: bool,
+) -> str:
+    """One place a column's value may point, and what to know before joining.
 
     Args:
-        mode: The export mode naming the template file (`<mode>.md`).
+        reference: The place.
+        type_text: The referencing column's type.
+        target: The report of the table it names.
+        marks_partial: A `partial` place says so. Off when every one of
+            several is partial: each is expected to hold only some of the
+            values.
 
     Returns:
-        The template's raw markdown text.
-
-    Raises:
-        FileNotFoundError: The packaged template is missing via both
-            resolution paths — a packaging defect.
+        The target's name as a code span, then the remarks that apply.
     """
-    resource = importlib.resources.files("fabulexa_forge.exporters.companion") / (
-        f"templates/{mode}.md"
-    )
-    try:
-        return resource.read_text(encoding="utf-8")
-    except (FileNotFoundError, TypeError):
-        pass
-
-    fallback = Path(__file__).parent / "templates" / f"{mode}.md"
-    if not fallback.exists():
-        raise FileNotFoundError(
-            f"packaged README template not found via importlib.resources or "
-            f"fallback path {fallback}. This is a packaging defect."
-        )
-    return fallback.read_text(encoding="utf-8")
-
-
-def _render_title(title: str, manifest_filename: str) -> str:
-    """The README's title line + generated-artifact marker."""
-    return (
-        f"# {title}\n\n"
-        "Generated by fabulexa-forge; do not edit by hand. See "
-        f"`{manifest_filename}` for this export's machine-readable companion "
-        "manifest."
-    )
+    if reference.column is None:
+        parts = [code_span(reference.table)]
+    else:
+        parts = [code_span(f"{reference.table}.{reference.column}")]
+    if target.shape.form == "dimension_history":
+        parts.append(ONE_ROW_PER_VERSION)
+    if reference.partial and marks_partial:
+        parts.append(NOT_EVERY_VALUE)
+    if (
+        reference.column is not None
+        and dict(target.columns)[reference.column] != type_text
+    ):
+        parts.append(COMPARE_AS_TEXT)
+    return " ".join(parts)
 
 
-def _mark_column(name: str, keys: "TableKeys | None") -> str:
-    """The key-marking suffix for one column, or "" when it declares none."""
-    if keys is None:
-        return ""
-    if name in keys.primary_key:
-        return " [primary key]"
-    if any(name in unique_columns for unique_columns in keys.unique):
-        return " [unique]"
-    return ""
-
-
-def _render_column_line(
-    name: str, type_text: str, keys: "TableKeys | None", column_doc: "ColumnDoc | None"
+def _joins_text(
+    references: Sequence[ColumnReference],
+    type_text: str,
+    tables: Mapping[str, TableReport],
 ) -> str:
-    """One column inventory line: name, type, key marker, then description/unit.
+    """The places of one condition: "joins …" for those that deliver the
+    matching column, "points at …" for those that do not, joined by "or"."""
+    marks_partial = len(references) == 1 or not all(
+        reference.partial for reference in references
+    )
+    joined: list[str] = []
+    pointed: list[str] = []
+    for reference in references:
+        text = _target_text(
+            reference, type_text, tables[reference.table], marks_partial
+        )
+        (pointed if reference.column is None else joined).append(text)
+    phrases = [
+        phrase.format(targets=word_list(targets, "or"))
+        for phrase, targets in ((JOINS, joined), (POINTS_AT, pointed))
+        if targets
+    ]
+    return word_list(phrases, "or")
 
-    An undocumented column (`column_doc` None, or carrying neither
-    attribute) renders name/type only -- no placeholder prose.
+
+def _by_condition(
+    references: Sequence[ColumnReference],
+) -> dict[ReferenceCondition | None, list[ColumnReference]]:
+    """A column's references by the rows they speak of, first-seen order."""
+    grouped: dict[ReferenceCondition | None, list[ColumnReference]] = {}
+    for reference in references:
+        grouped.setdefault(reference.when, []).append(reference)
+    return grouped
+
+
+def _reference_texts(
+    table: TableReport,
+    name: str,
+    type_text: str,
+    tables: Mapping[str, TableReport],
+) -> tuple[str | None, list[str]]:
+    """Where a column points: (the text on its line, the texts under it).
+
+    One condition, or none, goes on the line; several go under it, one each.
     """
-    line = f"- `{name}` ({type_text}){_mark_column(name, keys)}"
-    if column_doc is None:
-        return line
-    doc_text = column_doc.description or ""
-    if column_doc.unit:
-        doc_text = (
-            f"{doc_text} [{column_doc.unit}]" if doc_text else f"[{column_doc.unit}]"
-        )
-    return f"{line}: {doc_text}" if doc_text else line
-
-
-def _render_gloss_list(
-    column_name: str, options: "list[tuple[str, str | None]]"
-) -> str:
-    """One column's declared-value gloss list: value bullets, label without
-    prose where a value carries no gloss."""
-    values = "\n".join(
-        f"  - `{value}`" + (f": {gloss}" if gloss else "") for value, gloss in options
-    )
-    return f"- `{column_name}`:\n{values}"
-
-
-def _render_column_gloss_lists(
-    doc: "Documentation", table: "TableReport"
-) -> str | None:
-    """The table's gloss-list block: one entry per closed-domain or
-    kind-name-as-value column, in column order; None when none qualify."""
-    blocks: list[str] = []
-    for name, _type_text in table.columns:
-        kind_glosses = resolve_kind_value_glosses(doc, table, name)
-        if kind_glosses:
-            blocks.append(_render_gloss_list(name, list(kind_glosses)))
-            continue
-        enum_options = resolve_column_enum_options(doc, table, name)
-        if enum_options:
-            blocks.append(
-                _render_gloss_list(
-                    name,
-                    [(option.value, option.description) for option in enum_options],
-                )
+    grouped = _by_condition(table.references.get(name, ()))
+    several = len(grouped) > 1
+    texts: list[str] = []
+    for when, references in grouped.items():
+        text = _joins_text(references, type_text, tables)
+        if when is not None:
+            template = WHEN_JOINS if several else JOINS_WHEN
+            text = template.format(
+                joins=text,
+                column=code_span(when.column),
+                value=code_span(when.value),
             )
-    return "Declared values:\n\n" + "\n".join(blocks) if blocks else None
+        texts.append(text)
+    if several:
+        return None, texts
+    return (texts[0] if texts else None), []
 
 
-def _render_table_section(
-    doc: "Documentation", table: "TableReport", overlay: "ReadmeOverlay | None"
+def _key_mark(name: str, keys: TableKeys | None) -> str | None:
+    """The declared-key mark of one column, or None."""
+    if keys is None:
+        return None
+    if name in keys.primary_key:
+        return PRIMARY_KEY
+    if any(name in unique_columns for unique_columns in keys.unique):
+        return UNIQUE
+    return None
+
+
+def _listed_values(
+    doc: Documentation, table: TableReport, name: str
+) -> list[tuple[str, str | None]]:
+    """A column's declared (value, gloss) pairs; empty when it declares none."""
+    kind_values = resolve_kind_value_glosses(doc, table, name)
+    if kind_values:
+        return list(kind_values)
+    return [
+        (option.value, option.description)
+        for option in resolve_column_enum_options(doc, table, name)
+    ]
+
+
+def _one_line(text: str) -> str:
+    """A text that stays inside its bullet: its non-empty lines, stripped and
+    joined by one space. Text of one line comes back as it is."""
+    lines = text.splitlines()
+    if lines == [text]:
+        return text
+    return " ".join(line.strip() for line in lines if line.strip())
+
+
+def _value_texts(
+    options: Sequence[tuple[str, str | None]],
+) -> tuple[str | None, list[str]]:
+    """A column's values: (the text on its line, the texts under it).
+
+    Values without a gloss go on the line; a list with any gloss goes under
+    it, one value each.
+    """
+    if not options:
+        return None, []
+    glossed = [(code_span(value), _one_line(gloss or "")) for value, gloss in options]
+    if any(gloss for _value, gloss in glossed):
+        return None, [
+            f"{value}: {gloss}" if gloss else value for value, gloss in glossed
+        ]
+    values = ", ".join(value for value, _gloss in glossed)
+    return VALUES.format(values=values), []
+
+
+def _doc_texts(column_doc: ColumnDoc | None) -> list[str]:
+    """A column's description and its `[unit]`, each when it has one."""
+    if column_doc is None:
+        return []
+    description = _one_line(column_doc.description or "")
+    texts = [description] if description else []
+    if column_doc.unit:
+        texts.append(f"[{column_doc.unit}]")
+    return texts
+
+
+def _render_column(
+    doc: Documentation,
+    table: TableReport,
+    name: str,
+    type_text: str,
+    tables: Mapping[str, TableReport],
 ) -> str:
-    """One output table's section: overlay note, forwarded description,
-    documented column inventory, declared-value gloss lists, row count."""
-    lines = [f"### {table.name}"]
+    """One column: its line, then a sub-bullet per condition it joins under
+    and per glossed value."""
+    inline_joins, joins_below = _reference_texts(table, name, type_text, tables)
+    inline_values, values_below = _value_texts(_listed_values(doc, table, name))
+    facts = [type_text, inline_joins, _key_mark(name, table.keys)]
+    texts = _doc_texts(resolve_column_doc(doc, table, name, type_text))
+    if inline_values is not None:
+        texts.append(inline_values)
+    line = f"- {code_span(name)} ({', '.join(fact for fact in facts if fact)})"
+    if texts:
+        line = f"{line}: {' '.join(texts)}"
+    return "\n".join([line, *(f"  - {text}" for text in joins_below + values_below)])
+
+
+# ---------------------------------------------------------------------------
+# Sections
+# ---------------------------------------------------------------------------
+
+
+def _render_overview(doc: Documentation, overlay: ReadmeOverlay | None) -> str | None:
+    """The overview, in one voice: the overlay's, else the scenario narrative
+    the manifest states; None when there is neither."""
+    authored = None if overlay is None else overlay.overview
+    narrative, _authored = resolve_scenario_description(doc, overlay)
+    text = authored or narrative
+    return f"{OVERVIEW_HEADING}\n\n{text}" if text else None
+
+
+def _lists_choices(doc: Documentation, table: TableReport) -> bool:
+    """Whether some column of the table lists values or several joins."""
+    return any(
+        len(table.references.get(name, ())) > 1 or _listed_values(doc, table, name)
+        for name, _type_text in table.columns
+    )
+
+
+def _holds_raw_time(doc: Documentation, table: TableReport) -> bool:
+    """Whether some time the table delivers is a whole number."""
+    return any(
+        is_raw_time(doc, table, name, type_text) for name, type_text in table.columns
+    )
+
+
+def _render_how_to_read(
+    doc: Documentation,
+    config: ExportConfig,
+    fmt: Literal["csv", "duckdb"],
+    report: ExportReport,
+    windowed: WindowedArtifactState | None,
+) -> str:
+    """The "How to read these tables" section."""
+    body = how_to_read(
+        config.mode,
+        fmt,
+        report.tables,
+        windowed,
+        lists=any(_lists_choices(doc, table) for table in report.tables),
+        raw_times=any(_holds_raw_time(doc, table) for table in report.tables),
+    )
+    return f"{HOW_TO_READ_HEADING}\n\n{body}"
+
+
+def _index_row(cells: Sequence[str]) -> str:
+    """One row of the index."""
+    return f"| {' | '.join(cells)} |"
+
+
+def _render_index(tables: Sequence[TableReport], windowed: bool) -> str:
+    """The index: each table's link, form and, on a full export, row count."""
+    header = [*INDEX_COLUMNS] if windowed else [*INDEX_COLUMNS, INDEX_ROWS_COLUMN]
+    rows = [_index_row(header), _index_row(["---"] * len(header))]
+    for table in tables:
+        link = f"[{code_span(table.name)}](#{table.name.lower()})"
+        cells = [link, FORM_LABELS[table.shape.form]]
+        if not windowed:
+            cells.append(str(table.row_count))
+        rows.append(_index_row(cells))
+    return f"{TABLES_HEADING}\n\n" + "\n".join(rows)
+
+
+def _render_table(
+    doc: Documentation,
+    table: TableReport,
+    overlay: ReadmeOverlay | None,
+    fmt: Literal["csv", "duckdb"],
+    windowed: WindowedArtifactState | None,
+    tables: Mapping[str, TableReport],
+) -> str:
+    """One table's section: the overlay's note, the description, the shape and
+    delivery lines, the columns."""
     note = None if overlay is None else overlay.table_notes.get(table.name)
-    if note:
-        lines.append(note)
-    description = resolve_table_description(doc, table)
-    if description:
-        lines.append(description)
+    description = resolve_table_description(doc, table) or ""
     columns = "\n".join(
-        _render_column_line(
-            name, type_text, table.keys, resolve_column_doc(doc, table, name, type_text)
-        )
+        _render_column(doc, table, name, type_text, tables)
         for name, type_text in table.columns
     )
-    lines.append(f"Columns:\n\n{columns}")
-    gloss_lists = _render_column_gloss_lists(doc, table)
-    if gloss_lists is not None:
-        lines.append(gloss_lists)
-    if table.row_count is not None:
-        lines.append(f"Row count: {table.row_count}")
-    return "\n\n".join(lines)
+    blocks = [
+        f"### {table.name}",
+        note,
+        description.strip(),
+        *shape_lines(table, fmt, windowed),
+        columns,
+    ]
+    return "\n\n".join(block for block in blocks if block)
 
 
-def _render_overview_section(
-    overlay: "ReadmeOverlay | None", doc: "Documentation"
-) -> str | None:
-    """The overview slot: overlay prose, then the scenario narrative -- the
-    run's, or the overlay `scenario` slot's in its place.
-
-    Either or both absent renders nothing (None); present pieces render in
-    that order under one `## Overview` heading.
-    """
-    parts: list[str] = []
-    if overlay is not None and overlay.overview:
-        parts.append(overlay.overview)
-    narrative, _authored = resolve_scenario_description(doc, overlay)
-    if narrative:
-        parts.append(narrative)
-    return "## Overview\n\n" + "\n\n".join(parts) if parts else None
-
-
-def _render_anchor_section(anchor: "EffectiveAnchor | None") -> str:
-    """The resolved anchor facts, present and absent renderings both covered."""
-    if anchor is None:
-        return (
-            "## Anchor\n\n"
-            "No wallclock anchor was resolved for this export; sim-time "
-            "columns render as raw integers."
-        )
-    return (
-        "## Anchor\n\n"
-        f"- Start instant: {anchor.start_instant.isoformat()}\n"
-        f"- Timezone: {anchor.timezone!s}"
-    )
-
-
-def _render_emit_identity_section(identity: "EmitIdentity") -> str:
-    """The emit-identity facts section, from the manifest's `emit` block.
-
-    `forked_at` renders after fork_path, as `none (root branch)` when None.
-    """
-    forked_at_line = (
-        "none (root branch)" if identity.forked_at is None else str(identity.forked_at)
-    )
-    runtime = identity.runtime
-    runtime_line = (
-        "none declared"
-        if runtime is None
-        else f"timezone={runtime.timezone}, start_datetime={runtime.start_datetime}"
-    )
-    return (
-        "## Emit Identity\n\n"
-        f"- base_format_version: {identity.base_format_version}\n"
-        f"- base.json SHA-256: {identity.sidecar_sha256}\n"
-        f"- fork_path: {identity.fork_path}\n"
-        f"- forked_at: {forked_at_line}\n"
-        f"- slice_at: {identity.slice_at}\n"
-        f"- runtime: {runtime_line}"
-    )
+def _data_end(config: ExportConfig, emit: Emit) -> int:
+    """Where the exported data ends: the sole branch's slice, or a base
+    export's earlier `slice_at`."""
+    slice_ns = emit.sidecar.branches()[0].slice_at
+    if config.base is None or config.base.slice_at is None:
+        return slice_ns
+    return min(config.base.slice_at, slice_ns)
 
 
 def render_readme(
-    config: "ExportConfig",
-    emit: "Emit",
-    report: "ExportReport",
-    overlay: "ReadmeOverlay | None",
-    anchor: "EffectiveAnchor | None",
+    config: ExportConfig,
+    emit: Emit,
+    fmt: Literal["csv", "duckdb"],
+    report: ExportReport,
+    overlay: ReadmeOverlay | None,
+    anchor: EffectiveAnchor | None,
+    windowed: WindowedArtifactState | None,
     manifest_filename: str,
 ) -> str:
-    """Render the README's full ordering contract for one export invocation.
+    """Render the README of one export invocation (§ 2's order and text).
 
     Args:
-        config: The export config: its `title` is the first line, its `mode`
-            selects the packaged template.
-        emit: The open emit (for the emit-identity section).
+        config: The export config: its title, mode and base `slice_at`.
+        emit: The open emit: its documentation and slice.
+        fmt: The output format, which decides a `--next` export's delivery
+            lines.
         report: The invocation's per-table report.
         overlay: The parsed overlay, or None.
-        anchor: The resolved effective anchor, or None.
-        manifest_filename: The sibling manifest file's basename, named in
-            the title's generated-artifact marker.
+        anchor: The resolved anchor, or None.
+        windowed: The window's facts, or None for a full export.
+        manifest_filename: The manifest's basename, named in the last line.
 
     Returns:
-        The complete README text, ending in a single trailing newline.
+        The README text, ending in one newline.
     """
     doc = emit.sidecar.documentation()
-    sections = [_render_title(config.title, manifest_filename)]
-    overview = _render_overview_section(overlay, doc)
-    if overview is not None:
-        sections.append(overview)
-    sections.append(_load_mode_template(config.mode).strip())
-    sections.extend(
-        _render_table_section(doc, table, overlay) for table in report.tables
-    )
-    sections.append(_render_anchor_section(anchor))
-    sections.append(_render_emit_identity_section(build_emit_identity(emit)))
-    return "\n\n".join(sections) + "\n"
+    by_name = {table.name: table for table in report.tables}
+    sections = [
+        f"# {config.title}",
+        coverage_line(anchor, _data_end(config, emit), windowed, len(report.tables)),
+        _render_overview(doc, overlay),
+        _render_how_to_read(doc, config, fmt, report, windowed),
+        _render_index(report.tables, windowed is not None),
+        *(
+            _render_table(doc, table, overlay, fmt, windowed, by_name)
+            for table in report.tables
+        ),
+        LAST_LINE.format(manifest=code_span(manifest_filename)),
+    ]
+    return "\n\n".join(section for section in sections if section) + "\n"

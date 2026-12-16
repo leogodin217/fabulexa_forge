@@ -11,10 +11,13 @@ does for its base-mode dispatch tests.
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 from typing import Literal
 
+import duckdb
 import pytest
+import yaml
 from _support.computed_columns import (
     COMPUTED_DOCS,
     computed_columns_config,
@@ -28,6 +31,7 @@ from _support.sidecar_builder import OriginDecl, TypeDecl, prop_column, write_em
 from _support.spanning import write_spanning
 
 from exporters.base._base_emits import DAY_NS, build_base_test_emit
+from fabulexa_forge.anchor import resolve_effective_anchor
 from fabulexa_forge.config.models import (
     ColumnDecl,
     DerivedSpec,
@@ -38,6 +42,7 @@ from fabulexa_forge.config.models import (
     TableDecl,
 )
 from fabulexa_forge.errors import IncrementalFingerprintMismatch
+from fabulexa_forge.exporters.base.engine import export_base
 from fabulexa_forge.exporters.companion.overlay import ReadmeOverlay
 from fabulexa_forge.exporters.dimensional.engine import export_dimensional
 from fabulexa_forge.incremental.driver import (
@@ -280,7 +285,7 @@ def test_next_csv_window0_artifacts_at_root_not_in_drop_dir(tmp_path: Path) -> N
 def test_second_next_rewrites_artifacts_whole_state(tmp_path: Path) -> None:
     """The manifest's `next_window_index` advances, and an overlay note added
     only on the second call proves the README rewrite is whole-state, not
-    incremental (the README carries no window-to-window facts on its own)."""
+    incremental."""
     emit_dir = build_base_test_emit(tmp_path)
     config = _base_config(sim_period_ns=2 * DAY_NS)
     out = tmp_path / "drops"
@@ -505,6 +510,308 @@ def test_range_writes_null_next_window_index(tmp_path: Path) -> None:
         "next_window_index": None,
     }
     _assert_row_counts_are_none(manifest)
+
+
+# ---------------------------------------------------------------------------
+# What a windowed export's README says of its period and its folders
+# ---------------------------------------------------------------------------
+
+_FOLDERS_NOTE = (
+    "The data comes in one folder per period, in the order of the folders' names."
+    " Each table says below how to put its folders together."
+)
+_DELIVERY_RECORDS_NOTE = (
+    "The tables `_export_meta` and `_export_windows` only record the deliveries."
+)
+
+
+def _assert_windowed_readme(
+    path: Path, coverage: str, notes: set[str], under_heading: str
+) -> None:
+    """The README's coverage line, which of the two `--next` notes it holds, an
+    index without counts, and what stands between the table's heading and its
+    first column."""
+    readme = path.read_text(encoding="utf-8")
+    blocks = readme.split("\n\n")
+    assert blocks[1] == f"{coverage} 1 table, listed under [Tables](#tables)."
+    assert {_FOLDERS_NOTE, _DELIVERY_RECORDS_NOTE} & set(blocks) == notes
+    assert (
+        "\n\n| Table | Type |\n| --- | --- |\n"
+        "| [`patient`](#patient) | Every record |\n\n"
+        f"### patient\n\n{under_heading}- `patient_key` (BIGINT)"
+    ) in readme
+
+
+@pytest.mark.parametrize(
+    ("fmt", "out_name", "readme_name", "note", "under_heading"),
+    [
+        pytest.param(
+            "csv",
+            "drops",
+            "drops/base-readme.md",
+            _FOLDERS_NOTE,
+            "Each folder holds this table whole: use the newest one.\n\n",
+            id="csv",
+        ),
+        pytest.param(
+            "duckdb",
+            "wh.duckdb",
+            "wh-base-readme.md",
+            _DELIVERY_RECORDS_NOTE,
+            "",
+            id="duckdb",
+        ),
+    ],
+)
+def test_next_readme_tells_what_the_target_holds_so_far(
+    tmp_path: Path,
+    fmt: Literal["csv", "duckdb"],
+    out_name: str,
+    readme_name: str,
+    note: str,
+    under_heading: str,
+) -> None:
+    """After two daily windows of a five-day emit the README covers both, from
+    the start of the data. CSV tells how to put the folders together; DuckDB
+    names its two delivery tables instead."""
+    emit_dir = build_base_test_emit(tmp_path)
+    config = ExportConfig(
+        title="Test export", mode="base", incremental=IncrementalConfig(period="day")
+    )
+
+    with open_emit(emit_dir) as emit:
+        anchor = resolve_effective_anchor(emit.sidecar.runtime(), None, None, None)
+        for _window in range(2):
+            export_incremental_next(
+                emit,
+                config,
+                tmp_path / out_name,
+                fmt,
+                anchor,
+                discard_notice_sink,
+                overlay=None,
+                supplements=(),
+            )
+
+    _assert_windowed_readme(
+        tmp_path / readme_name,
+        "Covers 2024-01-01 00:00 to 2024-01-03 00:00 so far (UTC).",
+        {note},
+        under_heading,
+    )
+
+
+def test_range_readme_tells_of_its_own_period(tmp_path: Path) -> None:
+    """A range's README gives the range's own bounds and says its table is whole
+    at the period's end, with neither `--next` note."""
+    emit_dir = build_base_test_emit(tmp_path)
+    out = tmp_path / "range_out"
+
+    with open_emit(emit_dir) as emit:
+        export_window(
+            emit,
+            ExportConfig(title="Test export", mode="base"),
+            out,
+            "csv",
+            resolve_effective_anchor(emit.sidecar.runtime(), None, None, None),
+            Window(index=None, start_ns=DAY_NS, end_ns=2 * DAY_NS, label="r"),
+            None,
+            discard_notice_sink,
+            overlay=None,
+            supplements=(),
+        )
+
+    _assert_windowed_readme(
+        out / "base-readme.md",
+        "Holds one period, 2024-01-02 00:00 to 2024-01-03 00:00 (UTC).",
+        set(),
+        "Holds every row, as it stood at the end of this period.\n\n",
+    )
+
+
+def test_next_duckdb_file_holds_the_delivery_tables_its_readme_names(
+    tmp_path: Path,
+) -> None:
+    """The note on the delivery tables names the two the file holds beside the
+    export's own."""
+    emit_dir = build_base_test_emit(tmp_path)
+    db_path = tmp_path / "wh.duckdb"
+
+    with open_emit(emit_dir) as emit:
+        export_incremental_next(
+            emit,
+            _base_config(sim_period_ns=2 * DAY_NS),
+            db_path,
+            "duckdb",
+            None,
+            discard_notice_sink,
+            overlay=None,
+            supplements=(),
+        )
+
+    readme = (tmp_path / "wh-base-readme.md").read_text(encoding="utf-8")
+    (note,) = re.findall(r"^The tables .* only record the deliveries\.$", readme, re.M)
+    with duckdb.connect(str(db_path), read_only=True) as conn:
+        held = {name for (name,) in conn.execute("SHOW TABLES").fetchall()}
+    assert held - {"patient"} == set(re.findall(r"`([^`]+)`", note))
+
+
+_DRIP_DIMENSIONAL = """
+title: Test export
+mode: dimensional
+incremental: {sim_period_ns: 40}
+dimensional:
+  tables:
+    - name: dim_customer
+      role: dim
+      scd: type2
+      source: {grain: records, kind: customer}
+      key: [customer_id, valid_from]
+      columns:
+        - {name: customer_id, from: record_id}
+        - {name: loyalty, from: prop__state__loyalty}
+        - {name: valid_from, derived: {scd_window: valid_from}}
+        - {name: valid_to, derived: {scd_window: valid_to}}
+    - name: dim_courier
+      role: dim
+      scd: type1
+      source: {grain: records, kind: courier}
+      key: [courier_id]
+      columns:
+        - {name: courier_id, from: record_id}
+    - name: fact_parcel
+      role: fact
+      source: {grain: records, kind: parcel}
+      key: [parcel_id]
+      columns:
+        - {name: parcel_id, from: record_id}
+"""
+_DRIP_SOURCE = """
+title: Test export
+mode: source
+incremental: {period: day}
+source:
+  tables:
+    - {name: customers, kind: customer}
+  events: {name: changes, sources: [{kind: customer}]}
+"""
+
+
+@pytest.mark.parametrize(
+    ("config_text", "anchored", "deliveries"),
+    [
+        pytest.param(
+            _DRIP_DIMENSIONAL,
+            False,
+            {
+                "dim_customer": (
+                    "upsert",
+                    "Each folder holds the rows new or changed in its period: for each"
+                    " `customer_id` and `valid_from`, keep the rows from the newest"
+                    " folder that has it.",
+                ),
+                "dim_courier": (
+                    "replace",
+                    "Each folder holds this table whole: use the newest one.",
+                ),
+                "fact_parcel": (
+                    "append",
+                    "Each folder holds one period's new rows: read all the folders"
+                    " together.",
+                ),
+            },
+            id="dimensional",
+        ),
+        pytest.param(
+            _DRIP_SOURCE,
+            True,
+            {
+                "customers": (
+                    "replace",
+                    "Each folder holds this table whole: use the newest one.",
+                ),
+                "changes": (
+                    "append",
+                    "Each folder holds one period's new rows: read all the folders"
+                    " together.",
+                ),
+            },
+            id="source",
+        ),
+    ],
+)
+def test_next_csv_readme_tells_how_to_put_each_table_together(
+    tmp_path: Path,
+    config_text: str,
+    anchored: bool,
+    deliveries: dict[str, tuple[str, str]],
+) -> None:
+    """Each table's section carries the one delivery line of the way the window
+    was written. Source mode upserts no table."""
+    emit_dir = tmp_path / "emit"
+    emit_dir.mkdir()
+    write_spanning(emit_dir, None)
+    config = ExportConfig.model_validate(yaml.safe_load(config_text))
+    out = tmp_path / "drops"
+
+    with open_emit(emit_dir) as emit:
+        runtime = emit.sidecar.runtime()
+        outcome = export_incremental_next(
+            emit,
+            config,
+            out,
+            "csv",
+            resolve_effective_anchor(runtime, None, None, None) if anchored else None,
+            discard_notice_sink,
+            overlay=None,
+            supplements=(),
+        )
+
+    assert outcome.report is not None
+    modes = {table.name: table.write_mode for table in outcome.report.tables}
+    readme = (out / f"{config.mode}-readme.md").read_text(encoding="utf-8")
+    sections = (part.split("\n", 1) for part in readme.split("\n### ")[1:])
+    assert {
+        name: (modes[name], *re.findall(r"^Each folder holds .*$", body, re.M))
+        for name, body in sections
+    } == deliveries
+
+
+def test_readme_coverage_line_in_a_rebased_zone_cut_to_the_minute(
+    tmp_path: Path,
+) -> None:
+    """A full export rebased to New York at `grain: minute` gives its period on
+    that wall clock, an hour later at the end for the change to summer time
+    between, and says how its times are cut."""
+    emit_dir = build_base_test_emit(tmp_path)
+    out = tmp_path / "out"
+    config = ExportConfig.model_validate(
+        {
+            "title": "Test export",
+            "mode": "base",
+            "rebase": {
+                "base_date": "2024-03-08T00:00:00",
+                "timezone": "America/New_York",
+                "grain": "minute",
+            },
+        }
+    )
+
+    with open_emit(emit_dir) as emit:
+        export_base(
+            emit,
+            config,
+            out,
+            "csv",
+            resolve_effective_anchor(emit.sidecar.runtime(), config.rebase, None, None),
+            discard_notice_sink,
+            overlay=None,
+        )
+
+    assert (out / "base-readme.md").read_text(encoding="utf-8").split("\n\n")[1] == (
+        "Covers 2024-03-08 00:00 to 2024-03-13 01:00 (America/New_York). Times are cut"
+        " to the minute. 1 table, listed under [Tables](#tables)."
+    )
 
 
 # ---------------------------------------------------------------------------

@@ -239,7 +239,7 @@ def _full_specs(emit: Emit, config: ExportConfig) -> tuple[QuerySpec, ...]:
 
 def _log_of(emit: Emit, specs: Collection[QuerySpec]) -> list[LogRow]:
     """The rows of the one event-log spec, in its order."""
-    (log_spec,) = [spec for spec in specs if spec.event_log]
+    (log_spec,) = [spec for spec in specs if spec.shape.form == "change_log"]
     return emit.query(log_spec.sql, ())
 
 
@@ -301,7 +301,7 @@ def test_log_from_zero_is_the_one_shot_log_through_t(
     assert [spec.table_name for spec in specs] == [
         spec.table_name for spec in full_specs
     ]
-    assert specs[-1].event_log
+    assert specs[-1].shape.form == "change_log"
     assert {spec.write_mode for spec in specs} == {"create"}
 
 

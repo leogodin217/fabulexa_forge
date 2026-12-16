@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING, Final, Literal, cast
 
 from fabulexa_forge._sql import date_key_expr
 from fabulexa_forge.errors import DateRefOutOfRange
-from fabulexa_forge.exporters.query_spec import QuerySpec
+from fabulexa_forge.exporters.query_spec import QuerySpec, TableShape
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -108,7 +108,7 @@ def compile_date_dimension_spec(
     `is_weekend` = `day_of_week >= 6`, English month / day names), ordered
     by `date_key`. Carries `table_name=DATE_DIMENSION_TABLE_NAME`, no keys,
     empty provenance / kind_values / author_descriptions / references, no
-    table description, `event_log=False`, `supplement=None`, and
+    table description, the `calendar` shape, `supplement=None`, and
     `CalendarSource(from, to)`. A pure function of the config block — no
     emit, no anchor, no session — so every caller compiles it before any
     horizon opens.
@@ -125,6 +125,7 @@ def compile_date_dimension_spec(
         table_name=DATE_DIMENSION_TABLE_NAME,
         parts=(_dim_date_relation_sql(config.from_, config.to),),
         write_mode=write_mode,
+        shape=TableShape(form="calendar", start=None, end=None, selected=False),
         calendar=CalendarSource(from_=config.from_, to=config.to),
     )
 
