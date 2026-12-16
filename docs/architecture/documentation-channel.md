@@ -84,6 +84,7 @@ inherits nothing:
 | the event log's columns | none inherited — the pinned set (§ The pinned event-log documentation) |
 | any other re-derived identity key (a horizon-re-derived `record_index` / `ref_index` surface) | none |
 | Kind-name-as-value column (the source event log's `item_type` — README only) | per-value gloss list: each rendered label (post-`kind_labels`) glossed author-first by its events source's `description`, else by the source kind's `tables[].description`, when present |
+| A JSON column under `json_keys.keep` | a **forge-authored description** naming its published keys; no unit, no declared values (§ Columns published by key, below) |
 | Closed-domain property column | its declared value list rendered with per-value glosses where present (the list itself is `enum_domains` intent — sourced) |
 
 **Structural columns, in a reader's words.** The contract pins one string per structural
@@ -135,8 +136,18 @@ election that changes the value's unit-bearing form — a temporal rendering of
 a sim-time structural column, an `instant` rendering of a payload column —
 inherits the description but never the unit: `ns` is not true of a `DATE` /
 `TIMESTAMPTZ` value, and the rendered type describes itself. `decimal`,
-`json_precision`, and cast-back leave the value's unit-bearing form intact,
+`json_keys`' `round`, and cast-back leave the value's unit-bearing form intact,
 so the unit inherits with the description.
+
+**Columns published by key.** A JSON column under `json_keys.keep`
+([`json-keys.md`](json-keys.md)) is a carry of one source column that inherits nothing. The
+source's description, unit and declared values each speak of the whole payload, so each may
+name a key the export leaves out, and printing them and trusting the author to notice is
+the mistake `keep` exists to prevent. The plan stamps the published keys on the column's
+provenance (`ColumnProvenance.kept_keys`, in `keep` order). Where it is set, the
+description is the author's, else forge's own sentence naming those keys; the column has no
+unit and no declared values on either tier. `round` alone leaves it unset, and the column
+inherits like any carry.
 
 ### The author description override
 
@@ -155,14 +166,14 @@ first present answer wins, and each later tier is the inheritance rule above:
 | Tier | Source | Applies to |
 |---|---|---|
 | 1 | The author override | Any output column of the table |
-| 2 | Forge-pinned dictionary constants (the event-log column set; the calendar set and the `date_ref` texts; the interval-end description; the structural descriptions) and the computed-column descriptions | The change log's and `dim_date`'s columns; calendar keys; carried columns the other constants address; dimensional `fk`, `ordinal`, `elapsed` and `scd_window` columns and base's number columns |
+| 2 | Forge-pinned dictionary constants (the event-log column set; the calendar set and the `date_ref` texts; the interval-end description; the structural descriptions), the kept-keys sentence, and the computed-column descriptions | The change log's and `dim_date`'s columns; calendar keys; carried columns the other constants address; JSON columns published by key; dimensional `fk`, `ordinal`, `elapsed` and `scd_window` columns and base's number columns |
 | 3 | The inherited source-column answer (sidecar prose) | Columns with single-source provenance |
 | 4 | Nothing | Everything else |
 
 The override replaces the **description only**. On a carried column, unit
 inheritance (including the unit-stops-where-the-rendering-changes rule),
 declared enum-value lists, and kind-value gloss lists resolve identically
-with or without the override. A described computed column keeps its unit the
+with or without the override (a column published by key has no unit and no list either way). A described computed column keeps its unit the
 same way: an `elapsed` column with an author description is still in its
 declared unit. On any other column with no provenance, the resolution yields a description-only doc where nothing renders
 otherwise. The override does not depend on anything inheriting: it
@@ -291,7 +302,8 @@ The inheritance rule is answered once, **at plan compile** — the one point
 where each mode knows every output column's source, and equally the one
 point it knows both the author's config addressing and the final output
 names. Each mode stamps its compiled `QuerySpec` with four per-output-column
-maps: one `ColumnProvenance` (source table, source column) per faithfully
+maps: one `ColumnProvenance` (source table, source column, and the published keys of a
+JSON column under `json_keys.keep`) per faithfully
 carried column, one ordered `KindValueEntry` list per kind-name-as-value
 column, the author-description map — the mode's override surface
 translated to output-column keys while compiling — and `computed_docs`, one

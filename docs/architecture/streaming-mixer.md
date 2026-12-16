@@ -243,7 +243,7 @@ identity pre-pass before the first event, so a broken elected key refuses before
 release ([`streaming.md`](streaming.md) § Message key) — and a fill's
 `RunDatabaseError`, raised from `advance`; each is left to the caller to funnel. On a
 marked bundle the guard delivers its `elected-key-duplicate` notice at seed and the run
-proceeds.
+proceeds; on any bundle the same pre-pass delivers its `json-key-unseen` notices there.
 
 ## Rationale
 
