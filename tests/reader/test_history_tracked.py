@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+import pytest
 from _support.sidecar_builder import (
     Defect,
     OriginDecl,
@@ -216,6 +217,9 @@ def test_c11_no_skip_guard_without_history_tracked_flags(tmp_path: Path) -> None
     assert result.skips == ()
 
 
+@pytest.mark.nonconformant_emit(
+    checks={"C11"}, reason="a history series names a property with no column"
+)
 def test_c11_negative_absent_prop_column(tmp_path: Path) -> None:
     """C11 fails when history has (kind, property) but prop__ column absent from sidecar."""
     from fabulexa_forge.reader.conformance import run_check
@@ -234,6 +238,9 @@ def test_c11_negative_absent_prop_column(tmp_path: Path) -> None:
     assert any("name" in m for m in result.messages), str(result.messages)
 
 
+@pytest.mark.nonconformant_emit(
+    checks={"C11"}, reason="a history series names an untracked column"
+)
 def test_c11_negative_flagged_false(tmp_path: Path) -> None:
     """C11 fails when history row references a prop__ column with history_tracked=False."""
     from fabulexa_forge.reader.conformance import run_check
@@ -292,6 +299,9 @@ def test_c11_skip_when_history_table_absent(tmp_path: Path) -> None:
     )
 
 
+@pytest.mark.nonconformant_emit(
+    checks={"C11"}, reason="one kind's history names a property with no column"
+)
 def test_c11_multiple_kinds_partial_failure(tmp_path: Path) -> None:
     """C11 fails and names the offending kind when one kind violates and another passes.
 
@@ -335,6 +345,9 @@ def test_c11_multiple_kinds_partial_failure(tmp_path: Path) -> None:
     )
 
 
+@pytest.mark.nonconformant_emit(
+    checks={"C11"}, reason="two history series name properties with no column"
+)
 def test_c11_message_order_deterministic(tmp_path: Path) -> None:
     """C11 emits failure messages in sorted (kind, property) order."""
     from fabulexa_forge.reader.conformance import run_check

@@ -157,6 +157,17 @@ _TIED_SERIES: tuple[tuple[str, Sequence[str | None], str | None], ...] = (
 )
 """(name, the tied values at tick 0, the records cell)."""
 
+_TIES_BREAKING_C6 = frozenset(
+    {"tie_null_records_null", "tie_null_records_other", "null_only_records_value"}
+)
+"""The tied series whose records cell is not the value the tie-break picks."""
+
+_breaks_c6 = pytest.mark.nonconformant_emit(
+    checks={"C6"},
+    reason="the records cell disagrees with the tied series' last value: the C6 "
+    "failure the oracle must declare too",
+)
+
 
 def _cases() -> list[object]:
     """(builder, the seven checks `validate` must fail, or None where the
@@ -174,7 +185,10 @@ def _cases() -> list[object]:
     )
     cases.extend(
         pytest.param(
-            partial(build_tied_series, values=values, records=records), None, id=name
+            partial(build_tied_series, values=values, records=records),
+            None,
+            marks=(_breaks_c6,) if name in _TIES_BREAKING_C6 else (),
+            id=name,
         )
         for name, values, records in _TIED_SERIES
     )
@@ -198,6 +212,7 @@ def test_oracle_verdict_equals_validate(
         assert failing == expected
 
 
+@_breaks_c6
 def test_tied_series_cover_both_c6_verdicts(tmp_path: Path) -> None:
     """The tied-NULL series include a C6 pass and a C6 fail under validate."""
     c6_verdicts = set()
@@ -279,18 +294,33 @@ _SIDECAR_EDITS = (
         partial(build_edited_spanning, edit=_unregister_care),
         frozenset({"C12"}),
         frozenset(),
+        marks=pytest.mark.nonconformant_emit(
+            checks={"C12"},
+            reason="patient lists a lifecycle no registry entry declares: the oracles' "
+            "skip of its rows is the subject",
+        ),
         id="lifecycle_listed_but_unregistered",
     ),
     pytest.param(
         partial(build_edited_spanning, edit=_ward_without_origins),
         frozenset({"C19"}),
         frozenset(),
+        marks=pytest.mark.nonconformant_emit(
+            checks={"C1", "C19"},
+            reason="ward declares no origin, so no ward row's origin is known: the "
+            "oracles' verdict on it is the subject",
+        ),
         id="type_without_origins",
     ),
     pytest.param(
         partial(build_edited_spanning, edit=_element_kind_without_table),
         frozenset({"C3"}),
         frozenset(),
+        marks=pytest.mark.nonconformant_emit(
+            checks={"C3"},
+            reason="an element column lists a kind with no records table: the oracles' "
+            "skip of that kind is the subject",
+        ),
         id="element_kind_without_records_table",
     ),
 )

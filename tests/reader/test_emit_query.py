@@ -15,14 +15,15 @@ from ._emit_helpers import write_minimal_emit
 def _patient_row(
     record_id: str, record_index: int, active: bool, age: int, score: float
 ) -> dict[str, object]:
-    """One listed records__patient row on the trunk."""
+    """One listed records__patient row on the trunk; an inactive one ended at 5."""
+    ended_at = None if active else 5
     return {
         "fork_path": "trunk",
         "record_id": record_id,
         "created_sim_time": 0,
         "active": active,
-        "deactivated_at": None,
-        "last_mutation_sim_time": 0,
+        "deactivated_at": ended_at,
+        "last_mutation_sim_time": ended_at or 0,
         "record_index": record_index,
         "origin": "listed",
         "origin_number": None,

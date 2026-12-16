@@ -466,7 +466,8 @@ def test_junction_render_null_member_kind_cell_stays_null(tmp_path: Path) -> Non
     emit_dir = build_source_test_emit(tmp_path)
     with duckdb.connect(str(emit_dir / "run.duckdb")) as conn:
         conn.execute(
-            f'UPDATE "{members_table("visit")}" SET "member__actor__kind" = NULL'
+            f'UPDATE "{members_table("visit")}" SET "member__actor__kind" = NULL,'
+            ' "member__actor__id" = NULL'
             " WHERE \"elem__role_name\" = 'support'"
         )
     with _plan(emit_dir, _SPANNING_TABLES) as (emit, plan):
@@ -480,6 +481,10 @@ def test_junction_render_null_member_kind_cell_stays_null(tmp_path: Path) -> Non
     assert still_open["actor_kind"] is None
 
 
+@pytest.mark.nonconformant_emit(
+    checks={"C17"},
+    reason="a member kind no sidecar kind names is what the render must pass through",
+)
 def test_junction_render_corrupted_member_kind_value_renders_verbatim(
     tmp_path: Path,
 ) -> None:

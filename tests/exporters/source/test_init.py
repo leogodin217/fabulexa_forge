@@ -52,6 +52,7 @@ from _support.sidecar_builder import (
     Defect,
     EngineKindDecl,
     any_kind_reference_columns,
+    decision_columns,
     key_space,
     partition_key,
     reference_columns,
@@ -764,7 +765,7 @@ _ENGINE_DECISION = EngineKindDecl(
     name="engine__decision",
     role="fact",
     description="A decision",
-    columns=(prop("note", "VARCHAR", "tracked"),),
+    columns=(*decision_columns(("widget",)), prop("note", "VARCHAR", "tracked")),
 )
 _DECISION_TYPE = listed_type("decision", (prop("label", "VARCHAR", "constant"),))
 

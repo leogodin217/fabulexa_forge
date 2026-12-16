@@ -169,6 +169,10 @@ def test_out_of_set_category_raises_structure_error_not_conformance(
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.nonconformant_emit(
+    checks={"unreadable"},
+    reason="run.duckdb is garbage bytes, the file whose refusal the test asserts",
+)
 def test_garbage_db_raises_run_database_error(tmp_path: Path) -> None:
     """A run.duckdb with non-DuckDB garbage bytes raises RunDatabaseError."""
     write_minimal_emit(tmp_path)

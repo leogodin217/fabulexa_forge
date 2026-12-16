@@ -265,7 +265,10 @@ def zoned_emit(tmp_path_factory: pytest.TempPathFactory) -> Path:
     row = structural_row("i0", 0, 0, 0, "listed", None)
     row["prop__seen"] = "2024-01-04 23:00:00+00"
     seen = prop_column(
-        "prop__seen", "TIMESTAMPTZ", history_tracked=False, temporal_class="constant"
+        "prop__seen",
+        "TIMESTAMP WITH TIME ZONE",
+        history_tracked=False,
+        temporal_class="constant",
     )
     item = TypeDecl(
         name="item",

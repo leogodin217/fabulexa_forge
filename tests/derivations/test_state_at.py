@@ -27,8 +27,6 @@ from ._fold_emits import (
     write_fold_emit,
 )
 
-pytestmark = pytest.mark.conformant_emits
-
 
 def _run(
     emit_dir: Path,

@@ -122,7 +122,6 @@ def test_readable_null_and_text_values_are_no_pair(tmp_path: Path) -> None:
     assert unreadable_in(bundle) == frozenset()
 
 
-@pytest.mark.conformant_emits
 @pytest.mark.parametrize(
     "write",
     [

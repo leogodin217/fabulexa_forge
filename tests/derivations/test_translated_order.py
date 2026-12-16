@@ -35,8 +35,6 @@ from fabulexa_forge.reader.emit import open_emit
 if TYPE_CHECKING:
     from pathlib import Path
 
-pytestmark = pytest.mark.conformant_emits
-
 _AT_SIM_TIME = 30
 """The presenter's inclusive truncation position."""
 

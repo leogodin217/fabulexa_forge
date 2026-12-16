@@ -77,6 +77,8 @@ from _support.sidecar_builder import (
     StateDecl,
     TypeDecl,
     any_kind_reference_columns,
+    decision_cells,
+    decision_columns,
     enum_options,
     key_space,
     partition_key,
@@ -210,16 +212,7 @@ def _spanning_engine_kinds() -> tuple[EngineKindDecl, ...]:
         name="engine__decision",
         role="fact",
         description="A decision made on a record's lifecycle run",
-        columns=(
-            constant_property("lifecycle", "VARCHAR"),
-            constant_property("run", "BIGINT"),
-            *any_kind_reference_columns(
-                "subject",
-                ("customer", "order"),
-                history_tracked=False,
-                temporal_class="constant",
-            ),
-        ),
+        columns=decision_columns(("customer", "order")),
     )
     queue = EngineKindDecl(
         name="engine__queue",
@@ -341,11 +334,7 @@ def _decision_row(
     record_index)."""
     return {
         **structural_row(record_id, record_index, created, created, "engine", None),
-        "prop__lifecycle": lifecycle,
-        "prop__run": 1,
-        "prop__subject": subject[1],
-        "ref_kind__subject": subject[0],
-        "ref_index__subject": subject[2],
+        **decision_cells(lifecycle=lifecycle, run=1, subject=subject),
     }
 
 

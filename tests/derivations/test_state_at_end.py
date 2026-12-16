@@ -35,8 +35,6 @@ from ._fold_emits import (
 if TYPE_CHECKING:
     import duckdb
 
-pytestmark = pytest.mark.conformant_emits
-
 _REC_ID = STATE_AT_COLUMNS.index("record_id")
 _ACTIVE = STATE_AT_COLUMNS.index("active")
 _DEACT = STATE_AT_COLUMNS.index("deactivated_at")

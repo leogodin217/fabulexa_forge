@@ -26,6 +26,7 @@ from _support.sidecar_builder import (
     StateDecl,
     TypeDecl,
     any_kind_reference_columns,
+    decision_columns,
     prop_column,
     write_emit,
 )
@@ -73,8 +74,9 @@ def _build_registry_emit(dest: Path) -> None:
     Three types (a unit-capacity dimension `bay` running `upkeep`, a dimension
     `patient` with one row, a fact `visit` running `stay` with an `arrives`
     and a `made_by` origin whose ids sort against their positions) and two
-    engine kinds (`engine__queue`, and a fact `engine__waiter` carrying an
-    any-kind reference and an `ids_of_kind_in` element column).
+    engine kinds (`engine__queue`, and a fact `engine__waiter` carrying the
+    lifecycle, run and subject the contract requires of it, an any-kind reference
+    and an `ids_of_kind_in` element column).
     """
     write_emit(
         dest,
@@ -157,6 +159,7 @@ def _build_registry_emit(dest: Path) -> None:
                 role="fact",
                 description="One wait in a queue.",
                 columns=(
+                    *decision_columns(("visit",)),
                     *any_kind_reference_columns(
                         "holder",
                         ("visit", "bay"),

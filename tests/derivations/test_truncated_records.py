@@ -59,8 +59,6 @@ if TYPE_CHECKING:
 
     from _support.sidecar_builder import Defect
 
-pytestmark = pytest.mark.conformant_emits
-
 FORK_PATH = "trunk"
 AT_SIM_TIME = 100
 

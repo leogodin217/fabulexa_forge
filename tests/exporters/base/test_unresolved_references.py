@@ -140,6 +140,11 @@ def test_dangle_renders_minted_presentation_keys(
     assert table.unrenderable == []
 
 
+@pytest.mark.nonconformant_emit(
+    checks={"C6", "C10", "C17"},
+    reason="k02's row is deleted as a corrupt run deletes it: its history, its"
+    " waiter and the references naming it stay",
+)
 def test_uuid_deleted_target_renders_its_uuid_key(tmp_path: Path) -> None:
     """O2.3 in an export: on the UUID variant with k02 deleted, under a
     `presentation_id` election on customer, o02's `prop__customer` renders
@@ -171,6 +176,10 @@ def test_uuid_deleted_target_renders_its_uuid_key(tmp_path: Path) -> None:
     add_orphan_keys(bundle, 0, recorded)
     with duckdb.connect(str(bundle / "run.duckdb")) as conn:
         conn.execute("DELETE FROM records__customer WHERE record_id = 'k02'")
+    sidecar = json.loads((bundle / "base.json").read_text(encoding="utf-8"))
+    (customer,) = [t for t in sidecar["tables"] if t["name"] == "records__customer"]
+    customer["rows"] -= 1
+    (bundle / "base.json").write_text(json.dumps(sidecar), encoding="utf-8")
 
     table = export_base_table(
         bundle, _config({}, {"customer": "presentation_id"}), "order"
@@ -205,6 +214,10 @@ def test_target_created_after_slice_renders_its_own_index(tmp_path: Path) -> Non
     assert plain.unrenderable == elected.unrenderable == []
 
 
+@pytest.mark.nonconformant_emit(
+    checks={"C17"},
+    reason="o03 names k99, which no record holds: the unrecorded orphan",
+)
 def test_unrecorded_orphan_renders_null_with_one_notice(tmp_path: Path) -> None:
     """Claim 8 (first case): an unmarked bundle whose o03 names k99, which no
     record holds and no corrupt run recorded, renders `customer_key` NULL at
