@@ -21,17 +21,21 @@ falls to the carried-column rule that follows.
 A column with no carried provenance entry (computed,
 or fed by more than one source) inherits nothing; it resolves to the doc the
 plan stamped for it (`TableReport.computed_docs`), or to none. A carried
-column's documentation is its source column's resolved `ColumnDoc` — except the
-pinned structural strings whose prose points at base-layer structure a
-shaped export does not contain, which render here with that pointer clause
-rewritten out (`_EXPORT_STRUCTURAL_REWRITES`; the contract's § Structural
-column descriptions makes verbatim embedding a MAY, and a renamed export
-has left the naming domain those clauses point into). Unit inheritance
+column's documentation is its source column's resolved `ColumnDoc`; a
+structural column takes its description from `STRUCTURAL_DESCRIPTIONS` and
+keeps the contract's unit. Unit inheritance
 stops where a rendering election left the source's raw-nanosecond ("ns")
 form for something else -- a temporal/instant rendering turns a raw ns
 integer into a DATE/TIMESTAMPTZ value the unit no longer describes; every
-other declared unit rides its rendering (decimal, json_precision,
+other declared unit rides its rendering (decimal, json_keys' `round`,
 cast-back) unchanged, since none of those change *what* the value counts.
+
+**Kept-key columns.** A JSON column published under `json_keys.keep`
+(`ColumnProvenance.kept_keys`) inherits nothing: the source column's
+description, unit and declared values speak of the whole payload, so each may
+name a key the export leaves out. An author entry still wins; without one the
+column is described by its published keys. It has no unit and no declared
+values, whoever described it.
 
 **Table resolution.** Author-first: the report's `author_table_description`
 (stamped from the export config) is consulted first. Absent that, a report
@@ -68,13 +72,22 @@ emit's place, an empty slot withholding it.
 from __future__ import annotations
 
 from dataclasses import replace
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 from fabulexa_forge.exporters.date_dimension import is_calendar_key
-from fabulexa_forge.reader.documentation import ColumnDoc, EnumOption
-from fabulexa_forge.reader.records_columns import RECORDS_TABLE_PREFIX
+from fabulexa_forge.reader.documentation import (
+    ColumnDoc,
+    EnumOption,
+    structural_lookup_key,
+)
+from fabulexa_forge.reader.records_columns import (
+    RECORDS_TABLE_PREFIX,
+    structural_instant_columns,
+)
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
+
     from fabulexa_forge.exporters.companion.overlay import ReadmeOverlay
     from fabulexa_forge.exporters.query_spec import ColumnProvenance, TableReport
     from fabulexa_forge.reader.documentation import Documentation
@@ -85,58 +98,39 @@ _PROP_COLUMN_PREFIX = "prop__"
 #: `_LEAD_SIM_TIME`) -- not a declared sidecar column, so it carries no sidecar
 #: entry of its own. It is `LEAD(sim_time)` (grains.py's history-interval
 #: builder): the *value* is the next row's `sim_time`, but its *meaning* on
-#: the interval row is the end of the value's validity — so it resolves
-#: through `sim_time`'s entry for unit/origin and carries the forge-authored
-#: end-of-interval description below, never `sim_time`'s took-effect prose.
+#: the interval row is the end of the value's validity — so it takes
+#: `sim_time`'s unit and the description below, never `sim_time`'s.
 _LEAD_SIM_TIME_COLUMN = "lead_sim_time"
 _HISTORY_TABLE = "history"
 
-#: The interval-end description authored here: the contract documents only
-#: the one `sim_time` axis; the [start, end) reading is a consumer
-#: derivation, so its end column's prose is forge's to own.
 _LEAD_SIM_TIME_DESCRIPTION = (
-    "Simulation time the value stopped holding — the instant the series'"
-    " next change took effect; NULL while the value is still current at the"
-    " slice boundary."
+    "When the value stopped holding: the moment of the next change; NULL while"
+    " it still holds."
 )
 
 #: The source event log's forge-pinned documentation (design doc § The
 #: pinned event-log documentation) — mode-definitional, like the log's fixed
 #: column set and first id; no config surface exists. Applied only to a
-#: `TableReport` marked `event_log=True`.
-_EVENT_LOG_TABLE_DESCRIPTION = (
-    "The change log: one row per change to an audited item — a creation, an"
-    " update (a record's deactivation included), or a membership's removal"
-    " — in event order."
-)
+#: `TableReport` of the `change_log` form.
+_EVENT_LOG_TABLE_DESCRIPTION = "One row per change, in the order the changes happened."
 
 _EVENT_LOG_COLUMN_DESCRIPTIONS: "dict[str, str]" = {
-    "id": (
-        "Sequence number of this log row: dense, ascending in event order,"
-        " starting at 1."
-    ),
-    "item_type": (
-        "The type of the changed item. The values listed below name each"
-        " audited item type."
-    ),
+    "id": "Numbers the changes from 1, in the order they happened.",
+    "item_type": "What type of thing changed.",
     "item_id": (
-        "Identifier of the changed item, scoped by item_type: one item"
-        " keeps one identifier across its rows."
+        "Which one changed; for a link, the record it belongs to. An id is"
+        " unique only within its item_type."
     ),
     "event": (
-        "What happened to the item: 'create', 'update', or 'destroy'. A"
-        " record's deactivation is an 'update' writing the soft-delete pair"
-        " (active, deactivated_at); 'destroy' marks a membership leaving its"
-        " collection."
+        "`create` when it began or joined, `update` when a value changed,"
+        " `destroy` when it left. A record that ends is an `update` of"
+        " `active` and `deactivated_at`."
     ),
     "occurred_at": (
-        "When the change took effect. Changes are logged in order, so this"
-        " never decreases as id ascends."
+        "When the change took effect. It never goes backwards as `id` rises."
     ),
     "changes": (
-        "JSON object of the fields this change touched, each mapped to an"
-        " [old, new] value pair — old is null on a creation, new is null on"
-        " a membership leave."
+        "The fields that changed, as JSON: each name with its `[old, new]` values."
     ),
 }
 
@@ -144,10 +138,7 @@ _EVENT_LOG_COLUMN_DESCRIPTIONS: "dict[str, str]" = {
 #: Documentation) — mode-definitional, like the event log's. Applied only to
 #: a `TableReport` marked `calendar is not None`; `author_descriptions`
 #: cannot exist there.
-_DATE_DIMENSION_TABLE_DESCRIPTION = (
-    "A forge-generated calendar over the declared range, one row per day,"
-    " keyed by `yyyymmdd`."
-)
+_DATE_DIMENSION_TABLE_DESCRIPTION = "A calendar, one row per day, keyed by `yyyymmdd`."
 
 _DATE_DIMENSION_COLUMN_DESCRIPTIONS: "dict[str, str]" = {
     "date_key": (
@@ -173,44 +164,79 @@ _DATE_DIMENSION_COLUMN_DESCRIPTIONS: "dict[str, str]" = {
 key set equals the names in `DATE_DIMENSION_COLUMNS` (a test pins the
 equality)."""
 
-_DATE_REF_DESCRIPTION_TEMPLATE = (
-    "Calendar key (`yyyymmdd`) into `dim_date`, derived from `{source}`"
-)
-"""A `date_ref` column's pinned description, absent an author override —
-`{source}` the report's provenance `source_column` for the column, the same
-for both the instant and parse shapes."""
+_DATE_REF_DESCRIPTION_TEMPLATE = "The day of `{column}`, as `yyyymmdd`."
+"""A `date_ref` column's description, of an instant or a date text — `{column}`
+the table's own column that delivers the same source."""
 
-_DATE_REF_WINDOW_BOUND_DESCRIPTION_TEMPLATE = (
-    "Calendar key (`yyyymmdd`) into `dim_date`, derived from this version's"
-    " `{bound}` bound"
-)
-"""A bound-shape `date_ref` column's pinned description, absent an author
-override — `{bound}` the report's `window_bounds` entry for the column."""
+_DATE_REF_DESCRIPTION_NO_COLUMN = "A day, as `yyyymmdd`."
+"""The same, in a table that delivers the source in no other column."""
 
-#: Export-facing rewrites of the pinned structural strings whose prose
-#: points at base-layer structure a shaped export does not contain — a
-#: `records__<kind>` table to equality-join, the `membership__<K>__<p>`
-#: table-name shape ("the table name's <K> segment"), the `record_index`
-#: column most shaped exports render under another name or not at all, and
-#: the sidecar ("present only when the sidecar declares it" beside a column
-#: that visibly is present). The contract *permits* verbatim embedding
-#: ("MAY embed the strings below verbatim", contract § Structural column
-#: descriptions) — permission, not obligation; an export has left the base
-#: layer's naming domain, so each rewrite keeps the string's factual core
-#: and drops only the dangling pointer clause. Keyed by (pinned family,
-#: source column); applied only to a contract-answered doc, never to
-#: sidecar prose; units are untouched.
-_EXPORT_STRUCTURAL_REWRITES: "dict[tuple[str, str], str]" = {
-    ("history", "record_id"): "Id of the record whose property changed. Opaque.",
-    ("records", "record_id"): (
-        "Opaque identifier of the record within its branch and kind. Not"
-        " ordered by creation."
-    ),
-    ("records", "presentation_id"): (
-        "Presentation surrogate identity minted for this kind."
-    ),
-    ("membership", "record_id"): "Id of the record that owns the collection.",
+_DATE_REF_BOUND_DESCRIPTIONS: "dict[Literal['valid_from', 'valid_to'], str]" = {
+    "valid_from": "The day this version began, as `yyyymmdd`.",
+    "valid_to": "The day this version ended, as `yyyymmdd`; NULL on the latest.",
 }
+"""A bound-shape `date_ref` column's description, by the bound it addresses."""
+
+_KEPT_KEYS_DESCRIPTION_TEMPLATE = (
+    "A JSON object holding {keys}. A row has only the keys recorded for it."
+)
+"""The description of a JSON column published by key — `{keys}` the published
+keys, in the order the config lists them."""
+
+_FORK_PATH_DESCRIPTION = "The same on every row: this dataset holds one run."
+
+STRUCTURAL_DESCRIPTIONS: "Mapping[tuple[str, str], str]" = {
+    ("records", "fork_path"): _FORK_PATH_DESCRIPTION,
+    ("records", "record_id"): (
+        "Identifies the record. It carries no other meaning, and its order says"
+        " nothing."
+    ),
+    ("records", "presentation_id"): "The record's own reference code.",
+    ("records", "created_sim_time"): "When the record began. It never changes.",
+    ("records", "active"): (
+        "True until the record ends, then false. It says whether the record is"
+        " still kept, not what state it is in."
+    ),
+    ("records", "deactivated_at"): "When the record ended; NULL while it is active.",
+    ("records", "last_mutation_sim_time"): (
+        "When the record last changed: its start, a new value, or its end."
+    ),
+    ("records", "record_index"): (
+        "Numbers the records from 0, in the order they began."
+    ),
+    ("records", "origin"): "What brought the record into the data.",
+    ("records", "origin_number"): (
+        "The record's number among those with the same origin, from 0, possibly"
+        " with gaps; NULL when it has none."
+    ),
+    ("records", "ref_kind__<name>"): (
+        "The type of record the matching id belongs to; NULL when there is none."
+    ),
+    ("records", "ref_index__<name>"): (
+        "The number of the record it points to; NULL when there is none."
+    ),
+    ("history", "fork_path"): _FORK_PATH_DESCRIPTION,
+    ("history", "record_id"): "The record that changed.",
+    ("history", "kind"): "The type of the record that changed.",
+    ("history", "property"): "The name of the value that changed.",
+    ("history", "sim_time"): (
+        "When the value took effect. It holds until the next change."
+    ),
+    ("history", "value"): "The value that took effect.",
+    ("membership", "fork_path"): _FORK_PATH_DESCRIPTION,
+    ("membership", "record_id"): "The record the link belongs to.",
+    ("membership", "joined_sim_time"): "When the link began.",
+    ("membership", "left_sim_time"): (
+        "When the link ended; NULL while it still holds."
+    ),
+    ("membership", "join_index"): (
+        "The link's place in the order its owner's links began, from 0."
+    ),
+}
+"""A structural column's description in an export, by (family, column);
+`ref_kind__<name>` and `ref_index__<name>` are template keys, as in the
+contract's pinned block, whose key set this equals. Units stay the
+contract's."""
 
 
 def _structural_family(doc: "Documentation", source_table: str) -> str | None:
@@ -275,7 +301,7 @@ def resolve_table_description(doc: "Documentation", table: "TableReport") -> str
     """
     if table.author_table_description is not None:
         return table.author_table_description
-    if table.event_log:
+    if table.shape.form == "change_log":
         return _EVENT_LOG_TABLE_DESCRIPTION
     if table.calendar is not None:
         return _DATE_DIMENSION_TABLE_DESCRIPTION
@@ -288,7 +314,7 @@ def resolve_table_description(doc: "Documentation", table: "TableReport") -> str
 def _resolve_source_doc(
     doc: "Documentation", provenance: "ColumnProvenance"
 ) -> "ColumnDoc | None":
-    """A carried column's source-resolved doc, pre-rewrite, pre-unit-stop.
+    """A carried column's source-resolved doc, pre-unit-stop.
 
     Args:
         doc: The emit's documentation view.
@@ -298,11 +324,12 @@ def _resolve_source_doc(
         A grain channel's carry (`provenance.channel`) resolves to the
         channel's forge-resolved description, no unit, origin "forge";
         history_interval's virtual `lead_sim_time` resolves through
-        `sim_time`'s entry for unit/origin but carries the forge-authored
-        end-of-interval description — the start column's took-effect prose
-        would be wrong on the end bound; every other carried column resolves
-        straight through `Documentation.column_doc`. None when the source
-        carries neither description nor unit.
+        `sim_time`'s entry for unit/origin but carries its own description —
+        the start column's took-effect prose would be wrong on the end
+        bound; every other carried column resolves through
+        `Documentation.column_doc`, a structural one described by
+        `STRUCTURAL_DESCRIPTIONS`. None when the source carries neither
+        description nor unit.
     """
     if provenance.channel is not None:
         return ColumnDoc(
@@ -318,7 +345,55 @@ def _resolve_source_doc(
             if sim_time_doc is None
             else replace(sim_time_doc, description=_LEAD_SIM_TIME_DESCRIPTION)
         )
-    return doc.column_doc(provenance.source_table, provenance.source_column)
+    column_doc = doc.column_doc(provenance.source_table, provenance.source_column)
+    if column_doc is None or column_doc.origin != "contract":
+        return column_doc
+    family = _structural_family(doc, provenance.source_table)
+    if family is None:
+        return column_doc
+    lookup_key, _name = structural_lookup_key(family, provenance.source_column)
+    return replace(column_doc, description=STRUCTURAL_DESCRIPTIONS[family, lookup_key])
+
+
+def _date_ref_description(table: "TableReport", column_name: str) -> str:
+    """Forge's description of one calendar-key column.
+
+    Args:
+        table: The output table report.
+        column_name: A column one of whose references is `dim_date`'s key.
+
+    Returns:
+        A version bound's own text; else the text naming the first column of
+        the table, output order, that carries the same source column and is
+        not itself a calendar key; else the text naming none.
+    """
+    bound = table.window_bounds.get(column_name)
+    if bound is not None:
+        return _DATE_REF_BOUND_DESCRIPTIONS[bound]
+    source = table.provenance[column_name]
+    for name, _type_text in table.columns:
+        carried = table.provenance.get(name)
+        if (
+            carried is not None
+            and carried.source_table == source.source_table
+            and carried.source_column == source.source_column
+            and not is_calendar_key(table.references.get(name, ()))
+        ):
+            return _DATE_REF_DESCRIPTION_TEMPLATE.format(column=name)
+    return _DATE_REF_DESCRIPTION_NO_COLUMN
+
+
+def _kept_keys_description(kept_keys: "tuple[str, ...]") -> str:
+    """Forge's description of a JSON column published by key.
+
+    Args:
+        kept_keys: The published keys (`ColumnProvenance.kept_keys`).
+
+    Returns:
+        The text naming each key in backticks, in the order given.
+    """
+    keys = ", ".join(f"`{key}`" for key in kept_keys)
+    return _KEPT_KEYS_DESCRIPTION_TEMPLATE.format(keys=keys)
 
 
 def _ns_unit_survives(unit: str | None, output_type: str) -> bool:
@@ -358,30 +433,25 @@ def resolve_column_doc(
         column named in the pinned calendar set resolves the same way. On a
         column one of whose references is `dim_date`'s key: with an
         `author_descriptions` entry, the author's description at origin
-        "author"; without one, at origin "forge", the pinned bound-shape
-        prose naming `table.window_bounds[column_name]` when the column has
-        a `window_bounds` entry, else the pinned `date_ref` prose naming the
-        column's provenance source column — either way `unit` is None (a
-        key carries no unit) and the source column's own doc is never
-        inherited; the branch reads whichever of `window_bounds` /
-        `provenance` is present and never both. Otherwise, with an
-        `author_descriptions` entry for
+        "author"; without one, at origin "forge", `_date_ref_description`
+        — either way `unit` is None (a key carries no unit) and the source
+        column's own doc is never inherited. On a column published by key
+        (`ColumnProvenance.kept_keys`): the author's description at origin
+        "author", else `_kept_keys_description` at origin "forge", either way
+        with no unit. Otherwise, with an `author_descriptions` entry for
         the column: the resolved doc with the author's description and
         origin "author" — on a carried column the inherited unit, on a
         computed column its `computed_docs` unit, rides along under the unit
         rules below; on any other column the doc is description-only (unit
         None). Without an entry: a computed column's `computed_docs` entry,
         under the same raw-nanosecond unit rule; else the source column's
-        resolved `ColumnDoc` (history_interval's virtual `lead_sim_time` case above),
-        a contract-answered description rewritten per
-        `_EXPORT_STRUCTURAL_REWRITES` where the pinned string points at
-        base-layer structure the export does not contain, unit dropped
+        resolved `ColumnDoc` (`_resolve_source_doc`), unit dropped
         where `output_type` shows the rendering left the source's
         raw-nanosecond form behind; None for a column with neither carried
         provenance nor a `computed_docs` entry, or whose source carries
         neither description nor unit.
     """
-    if table.event_log:
+    if table.shape.form == "change_log":
         pinned = _EVENT_LOG_COLUMN_DESCRIPTIONS.get(column_name)
         if pinned is not None:
             return ColumnDoc(description=pinned, unit=None, origin="forge")
@@ -393,28 +463,26 @@ def resolve_column_doc(
         date_ref_override = table.author_descriptions.get(column_name)
         if date_ref_override is not None:
             return ColumnDoc(description=date_ref_override, unit=None, origin="author")
-        bound = table.window_bounds.get(column_name)
-        if bound is not None:
-            return ColumnDoc(
-                description=_DATE_REF_WINDOW_BOUND_DESCRIPTION_TEMPLATE.format(
-                    bound=bound
-                ),
-                unit=None,
-                origin="forge",
-            )
-        source_column = table.provenance[column_name].source_column
         return ColumnDoc(
-            description=_DATE_REF_DESCRIPTION_TEMPLATE.format(source=source_column),
+            description=_date_ref_description(table, column_name),
             unit=None,
             origin="forge",
         )
     provenance = table.provenance.get(column_name)
+    override = table.author_descriptions.get(column_name)
+    if provenance is not None and provenance.kept_keys is not None:
+        if override is not None:
+            return ColumnDoc(description=override, unit=None, origin="author")
+        return ColumnDoc(
+            description=_kept_keys_description(provenance.kept_keys),
+            unit=None,
+            origin="forge",
+        )
     column_doc = (
         table.computed_docs.get(column_name)
         if provenance is None
         else _resolve_source_doc(doc, provenance)
     )
-    override = table.author_descriptions.get(column_name)
     if override is not None:
         unit = (
             column_doc.unit
@@ -425,18 +493,44 @@ def resolve_column_doc(
         return ColumnDoc(description=override, unit=unit, origin="author")
     if column_doc is None:
         return None
-    if provenance is not None and column_doc.origin == "contract":
-        family = _structural_family(doc, provenance.source_table)
-        rewrite = (
-            None
-            if family is None
-            else _EXPORT_STRUCTURAL_REWRITES.get((family, provenance.source_column))
-        )
-        if rewrite is not None:
-            column_doc = replace(column_doc, description=rewrite)
     if not _ns_unit_survives(column_doc.unit, output_type):
         return replace(column_doc, unit=None)
     return column_doc
+
+
+def is_raw_time(
+    doc: "Documentation", table: "TableReport", column_name: str, output_type: str
+) -> bool:
+    """Whether one output column gives a moment as a whole number.
+
+    Read from what the column carries, never from its unit: a duration may
+    count nanoseconds too.
+
+    Args:
+        doc: The emit's documentation view.
+        table: The output table report.
+        column_name: The output column name (post-rename).
+        output_type: The column's materialized DuckDB type text.
+
+    Returns:
+        True for an integer column that bounds the table's rows or carries a
+        structural instant (an interval's end included); False for every
+        other column, a calendar key (`yyyymmdd`) among them.
+    """
+    if output_type.upper() not in _INTEGER_DUCKDB_TYPES:
+        return False
+    if column_name in (table.shape.start, table.shape.end):
+        return True
+    provenance = table.provenance.get(column_name)
+    if provenance is None or is_calendar_key(table.references.get(column_name, ())):
+        return False
+    if (
+        provenance.source_table == _HISTORY_TABLE
+        and provenance.source_column == _LEAD_SIM_TIME_COLUMN
+    ):
+        return True
+    category = doc.table_entry(provenance.source_table).category
+    return provenance.source_column in structural_instant_columns(category)
 
 
 def resolve_column_enum_options(
@@ -453,16 +547,17 @@ def resolve_column_enum_options(
         The source property's declared options, in sidecar order (a grain
         channel's carry: the channel's declared values,
         `provenance.channel.enum_options`); empty when the column carries no
-        provenance, its source table's sidecar entry is not records-category
-        (the kind is the entry's `record_kind`), or the source
-        `(kind, property)` declares no closed domain. A value-mapped carry
+        provenance, is published by key (`provenance.kept_keys`: the declared
+        options are whole payloads), its source table's sidecar entry is not
+        records-category (the kind is the entry's `record_kind`), or the
+        source `(kind, property)` declares no closed domain. A value-mapped carry
         (`provenance.value_map` set) declares the values the column actually
         renders: each source option is translated through the map, keeping
         its gloss; a source option the map omits is dropped — it renders
         NULL, outside the declared domain.
     """
     provenance = table.provenance.get(column_name)
-    if provenance is None:
+    if provenance is None or provenance.kept_keys is not None:
         return ()
     if provenance.channel is not None:
         options = provenance.channel.enum_options

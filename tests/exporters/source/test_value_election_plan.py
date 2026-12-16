@@ -1,5 +1,5 @@
 """Plan-time tests for the three new value-rendering elections (`decimal`,
-`instant`, `json_precision`) on source declared tables
+`instant`, `json_keys`) on source declared tables
 (`docs/architecture/value-rendering-elections.md` § Validation
 Rules).
 
@@ -8,7 +8,7 @@ covered by `test_plan.py`'s migrated `render` suite — this module tests only
 what the unified map's three new typed forms add: the `RenderKeyResolves`
 form-domain gate over a typed election, each election's own source-type
 gate (`DecimalSourceIsDouble` / `InstantSourceIsBigint` /
-`JsonPrecisionSourceIsVarchar`), the junction `elem__<f>` / member-pair-column
+`JsonKeysSourceIsVarchar`), the junction `elem__<f>` / member-pair-column
 key domain, and an elected source joining the `slice_only` refusal surface.
 Every fixture is `_source_emits.build_source_test_emit` (already carrying
 a DOUBLE, a BIGINT, and several VARCHAR payload columns) or
@@ -28,7 +28,8 @@ from fabulexa_forge.config.models import (
     DecimalElection,
     ExportConfig,
     InstantElection,
-    JsonPrecisionElection,
+    JsonKeys,
+    JsonKeysElection,
     MembershipRef,
     SourceConfig,
     SourceTableDecl,
@@ -36,7 +37,7 @@ from fabulexa_forge.config.models import (
 from fabulexa_forge.errors import (
     DecimalSourceIsDouble,
     InstantSourceIsBigint,
-    JsonPrecisionSourceIsVarchar,
+    JsonKeysSourceIsVarchar,
     RenderKeyResolves,
     SourceColumnUnresolved,
     SourceSliceOnlyRead,
@@ -107,7 +108,7 @@ def test_typed_election_on_structural_column_refused(tmp_path: Path) -> None:
 
 
 # ---------------------------------------------------------------------------
-# Source-type gates: `decimal` / `instant` / `json_precision`
+# Source-type gates: `decimal` / `instant` / `json_keys`
 # ---------------------------------------------------------------------------
 
 
@@ -187,8 +188,8 @@ def test_instant_on_non_bigint_source_refused(tmp_path: Path) -> None:
         )
 
 
-def test_json_precision_on_varchar_source_resolves(tmp_path: Path) -> None:
-    """`json_precision` on a declared VARCHAR payload column resolves onto
+def test_json_keys_on_varchar_source_resolves(tmp_path: Path) -> None:
+    """`json_keys` on a declared VARCHAR payload column resolves onto
     `table.render`."""
     plan = _open_plan(
         build_source_test_emit(tmp_path),
@@ -198,7 +199,9 @@ def test_json_precision_on_varchar_source_resolves(tmp_path: Path) -> None:
                     name="locs",
                     kind="location",
                     render={
-                        "prop__name": JsonPrecisionElection(json_precision={"x": 2})
+                        "prop__name": JsonKeysElection(
+                            json_keys=JsonKeys(round={"x": 2})
+                        )
                     },
                 ),
             )
@@ -207,14 +210,14 @@ def test_json_precision_on_varchar_source_resolves(tmp_path: Path) -> None:
     table = plan.tables[0]
     assert isinstance(table, SourceStateTablePlan)
     assert table.render == (
-        ("prop__name", JsonPrecisionElection(json_precision={"x": 2})),
+        ("prop__name", JsonKeysElection(json_keys=JsonKeys(round={"x": 2}))),
     )
 
 
-def test_json_precision_on_non_varchar_source_refused(tmp_path: Path) -> None:
-    """`json_precision` on a declared DOUBLE payload column raises
-    JsonPrecisionSourceIsVarchar."""
-    with pytest.raises(JsonPrecisionSourceIsVarchar):
+def test_json_keys_on_non_varchar_source_refused(tmp_path: Path) -> None:
+    """`json_keys` on a declared DOUBLE payload column raises
+    JsonKeysSourceIsVarchar."""
+    with pytest.raises(JsonKeysSourceIsVarchar):
         _open_plan(
             build_source_test_emit(tmp_path),
             _config(
@@ -223,8 +226,8 @@ def test_json_precision_on_non_varchar_source_refused(tmp_path: Path) -> None:
                         name="orders",
                         kind="order",
                         render={
-                            "prop__amount": JsonPrecisionElection(
-                                json_precision={"x": 2}
+                            "prop__amount": JsonKeysElection(
+                                json_keys=JsonKeys(round={"x": 2})
                             )
                         },
                     ),
@@ -299,8 +302,8 @@ def test_junction_typed_election_addresses_elem_field(tmp_path: Path) -> None:
                     name="visit_team",
                     membership=MembershipRef(kind="visit", property=MEMBERS_PROPERTY),
                     render={
-                        "elem__role_name": JsonPrecisionElection(
-                            json_precision={"x": 2}
+                        "elem__role_name": JsonKeysElection(
+                            json_keys=JsonKeys(round={"x": 2})
                         )
                     },
                 ),
@@ -310,7 +313,7 @@ def test_junction_typed_election_addresses_elem_field(tmp_path: Path) -> None:
     table = plan.tables[0]
     assert isinstance(table, SourceJunctionTablePlan)
     assert table.render == (
-        ("elem__role_name", JsonPrecisionElection(json_precision={"x": 2})),
+        ("elem__role_name", JsonKeysElection(json_keys=JsonKeys(round={"x": 2}))),
     )
 
 
@@ -331,8 +334,8 @@ def test_junction_typed_election_on_member_pair_column_refused(
                             kind="visit", property=MEMBERS_PROPERTY
                         ),
                         render={
-                            "member__actor__kind": JsonPrecisionElection(
-                                json_precision={"x": 2}
+                            "member__actor__kind": JsonKeysElection(
+                                json_keys=JsonKeys(round={"x": 2})
                             )
                         },
                     ),
@@ -346,8 +349,8 @@ def test_junction_typed_election_on_member_pair_column_refused(
 # ---------------------------------------------------------------------------
 
 
-def test_json_precision_on_slice_only_source_refused(tmp_path: Path) -> None:
-    """A `json_precision` election naming a non-exempt slice_only column
+def test_json_keys_on_slice_only_source_refused(tmp_path: Path) -> None:
+    """A `json_keys` election naming a non-exempt slice_only column
     raises SourceSliceOnlyRead — the mode's omission posture composing with
     the new election's own refusal, exactly as `date_parse` already does."""
     with pytest.raises(SourceSliceOnlyRead):
@@ -359,8 +362,8 @@ def test_json_precision_on_slice_only_source_refused(tmp_path: Path) -> None:
                         name="patients",
                         kind="patient",
                         render={
-                            "prop__loyalty_tier": JsonPrecisionElection(
-                                json_precision={"x": 2}
+                            "prop__loyalty_tier": JsonKeysElection(
+                                json_keys=JsonKeys(round={"x": 2})
                             )
                         },
                     ),

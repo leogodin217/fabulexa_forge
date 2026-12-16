@@ -243,6 +243,6 @@ def test_any_kind_value_without_a_colon_is_compared_as_an_id(
     )
     with open_emit(edited) as emit:
         sql = build_tape_end_disagreement_sql(
-            emit.sidecar, "trunk", "engine__queue", ["head"], SLICE_AT
+            emit.sidecar, "trunk", "engine__queue", ["head"], SLICE_AT, kept_keys={}
         )
         assert [row[0] for row in emit.query(sql, ())] == disagreeing

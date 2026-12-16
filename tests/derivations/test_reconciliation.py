@@ -159,6 +159,7 @@ def disagreeing(emit_dir: Path, kind: str) -> list[tuple[Any, ...]]:
             kind,
             tracked_properties(emit.sidecar, kind),
             SLICE_AT,
+            kept_keys={},
         )
         return sorted(emit.query(sql, ()))
 
@@ -188,6 +189,7 @@ def fold_rows(
             record_identity=record_identity,
             reconcile=reconcile,
             selection=None,
+            kept_keys={},
         )
         names = [
             *fold_row_column_names(emit.sidecar, kind, properties, record_identity),
@@ -299,7 +301,7 @@ def test_untracked_property_raises(bundles: dict[str, Path]) -> None:
         pytest.raises(ExportError, match=r"\['customer'\] are not history-tracked"),
     ):
         build_tape_end_disagreement_sql(
-            emit.sidecar, "trunk", "order", ["customer"], SLICE_AT
+            emit.sidecar, "trunk", "order", ["customer"], SLICE_AT, kept_keys={}
         )
 
 
@@ -324,7 +326,7 @@ def test_as_of_value_casts_to_any_declared_type(
     _redeclare_run_fulfilment(bundles["clean"], emit_dir, "BLOB")
     with open_emit(emit_dir) as emit:
         sql = build_tape_end_disagreement_sql(
-            emit.sidecar, "trunk", "order", ["run__fulfilment"], SLICE_AT
+            emit.sidecar, "trunk", "order", ["run__fulfilment"], SLICE_AT, kept_keys={}
         )
     assert "TRY_CAST(" in sql
     assert " AS BLOB)" in sql
@@ -342,7 +344,7 @@ def test_declared_type_that_is_no_type_name_raises(
         pytest.raises(SidecarStructureError, match=r"'BIGINT\) FROM x --'"),
     ):
         build_tape_end_disagreement_sql(
-            emit.sidecar, "trunk", "order", ["run__fulfilment"], SLICE_AT
+            emit.sidecar, "trunk", "order", ["run__fulfilment"], SLICE_AT, kept_keys={}
         )
 
 
@@ -412,6 +414,7 @@ def test_reconcile_none_is_the_captured_fold(bundles: dict[str, Path]) -> None:
             record_identity=(),
             reconcile=None,
             selection=None,
+            kept_keys={},
         )
     golden = FOLD_SQL_GOLDEN_DIR / "spanning" / "row_state_events__order.sql"
     assert f"{sql}\n" == golden.read_text(encoding="utf-8")

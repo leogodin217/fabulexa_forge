@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 from _support.duckdb_introspect import constraint_types
+from _support.table_shapes import bare_shape
 from _support.typed_rows import (
     ALL_VERSIONS,
     HUGEINT_COLUMN,
@@ -51,7 +52,11 @@ def _write(
 ) -> WrittenRelation:
     """Apply one window holding the one table `t`."""
     spec = QuerySpec(
-        table_name="t", parts=parts, write_mode=mode, upsert_key=upsert_key
+        table_name="t",
+        parts=parts,
+        write_mode=mode,
+        shape=bare_shape("dimension"),
+        upsert_key=upsert_key,
     )
     window = Window(index=None, start_ns=0, end_ns=1, label="w")
     return write_duckdb_window(emit, [spec], database, window, None)["t"]

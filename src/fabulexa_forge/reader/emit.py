@@ -14,6 +14,7 @@ import hashlib
 import itertools
 import json
 import os
+import re
 import shutil
 import tempfile
 from pathlib import Path
@@ -53,6 +54,10 @@ _OUT_OF_MEMORY_SENTENCE = (
     f"DuckDB could not finish within its memory limit; set "
     f"{_DUCKDB_MEMORY_LIMIT_ENV} to a larger DuckDB size string."
 )
+
+_PYTHON_TRACE_RE = re.compile(r"\n\nAt:\n(?:  .+\(\d+\): .+\n)+\Z")
+"""The trace DuckDB ends its message with when a registered Python function raises:
+`At:`, then one `<path>(<line>): <function>` line per frame."""
 
 # Per-process spill directories already scheduled for removal at exit.
 _REMOVE_AT_EXIT: set[Path] = set()
@@ -294,7 +299,9 @@ def run_database_error(prefix: str, exc: Exception) -> RunDatabaseError:
     """Build the RunDatabaseError for a failed DuckDB statement or fetch.
 
     The reader's one translation of a DuckDB failure: an out-of-memory error
-    carries one appended sentence naming FABULEXA_FORGE_DUCKDB_MEMORY_LIMIT. Public
+    carries one appended sentence naming FABULEXA_FORGE_DUCKDB_MEMORY_LIMIT, and
+    an error raised in a registered Python function loses the trace of local
+    paths DuckDB appends to it (the chained `exc` still holds it). Public
     so a connection opened by `connect_configured` reports running out of memory
     exactly as the emit connection does.
 
@@ -307,7 +314,7 @@ def run_database_error(prefix: str, exc: Exception) -> RunDatabaseError:
     """
     import duckdb
 
-    message = f"{prefix}: {exc}"
+    message = f"{prefix}: {_PYTHON_TRACE_RE.sub('', str(exc))}"
     if isinstance(exc, duckdb.OutOfMemoryException):
         message = f"{message}\n{_OUT_OF_MEMORY_SENTENCE}"
     return RunDatabaseError(message)

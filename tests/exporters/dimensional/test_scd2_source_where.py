@@ -6,7 +6,7 @@
    build does not define (fk, correlation, derived: ordinal / elapsed)
    instead of rendering them as silent NULLs, while admitting the pure
    per-version value renderings timestamp / date_parse / value_map / decimal
-   / json_precision.
+   / json_keys.
 3. Windowed fact export fails fast when no output column projects the grain's
    window key, instead of falling back to the raw key name.
 """
@@ -30,7 +30,7 @@ from fabulexa_forge.config.models import (
     DimensionalConfig,
     ElapsedSpec,
     FkClause,
-    JsonPrecisionSpec,
+    JsonKeysSpec,
     OrdinalSpec,
     SourceDecl,
     TableDecl,
@@ -330,9 +330,7 @@ _SUPPORTED_MODE_COLUMNS: list[ColumnDecl] = [
     ColumnDecl(
         name="payload",
         derived=DerivedSpec(
-            json_precision=JsonPrecisionSpec(
-                **{"from": "prop__payload"}, leaves={"amount": 2}
-            )
+            json_keys=JsonKeysSpec(**{"from": "prop__payload"}, round={"amount": 2})
         ),
     ),
     ColumnDecl(
@@ -353,15 +351,15 @@ _SUPPORTED_MODE_COLUMNS: list[ColumnDecl] = [
         "date_parse",
         "value_map",
         "decimal",
-        "json_precision",
+        "json_keys",
         "date_ref",
     ],
 )
 def test_scd2_supported_column_modes_pass(col_decl: ColumnDecl) -> None:
     """from/null/derived: scd_window and every value rendering
-    (timestamp/date_parse/value_map/decimal/json_precision) stay supported
+    (timestamp/date_parse/value_map/decimal/json_keys) stay supported
     on type2 — mode-gate only; the source-column-type gates
-    (DecimalSourceIsDouble, JsonPrecisionSourceIsVarchar, ...) are separate
+    (DecimalSourceIsDouble, JsonKeysSourceIsVarchar, ...) are separate
     checks run by resolve_table."""
     check_scd2_column_mode_supported(col_decl, _type2_decl_with(col_decl))
 

@@ -46,13 +46,14 @@ def _state_tables_by_kind(
     return by_kind
 
 
-def _selects_rows(table: SourceStateTablePlan) -> bool:
-    """Whether the table leaves out some records of its kind.
+def selects_rows(unit: "SourceStateTablePlan | SourceEventSourcePlan") -> bool:
+    """Whether a state table or an events source leaves out some records of
+    its kind.
 
     A key a marked bundle lacks is gone from `where` / `state` and leaves
-    `where_matches_no_row` behind: that table selects rows too.
+    `where_matches_no_row` behind: that unit selects rows too.
     """
-    return bool(table.where or table.state or table.where_matches_no_row)
+    return bool(unit.where or unit.state or unit.where_matches_no_row)
 
 
 def _selects_alike(
@@ -122,7 +123,7 @@ def _table_references(
     references: dict[str, tuple[ColumnReference, ...]] = {}
     for edge in unit.edge_surfaces:
         entries = tuple(
-            _reference_to(table, when, _selects_rows(table))
+            _reference_to(table, when, selects_rows(table))
             for kind, when in _edge_conditions(edge, unit).items()
             for table in state_tables.get(kind, ())
         )
@@ -158,7 +159,7 @@ def _item_type_references(
             return tuple(
                 _reference_to(table, when, bool(table.state)) for table in alike
             )
-    return tuple(_reference_to(table, when, _selects_rows(table)) for table in tables)
+    return tuple(_reference_to(table, when, selects_rows(table)) for table in tables)
 
 
 def _event_log_references(

@@ -90,6 +90,8 @@
 title: "City ride-hailing, one week: every record"
 mode: base
 
+readme_overlay: README-overview.md
+
 keys:
   trip: presentation_id
   rider: presentation_id
@@ -104,8 +106,8 @@ base:
     - table: records__trip
       name: trips
       description: >-
-        One ride request at the tape's end: who made it, when it was made and
-        ended, and its final status and lifecycle state.
+        One ride request at the end of the data: who made it, when it was made
+        and ended, and its final status and lifecycle state.
       columns:
         presentation_id: trip_id
         prop__rider: rider_id
@@ -129,9 +131,9 @@ base:
         deactivated_at: When the trip completed or was cancelled.
         prop__state__trip: >-
           The trip lifecycle's last state (completed or cancelled, or
-          en_route / on_trip on a trip underway at the tape's end).
+          en_route / on_trip on a trip underway at the end of the data).
         prop__run__trip: How many times the trip lifecycle started (1).
-        prop__status: The app's trip status at the tape's end.
+        prop__status: The app's trip status at the end of the data.
 
     - table: records__rider
       name: riders
@@ -159,7 +161,7 @@ base:
 
     - table: records__driver
       name: drivers
-      description: One driver in the metro fleet, at the tape's end.
+      description: One driver in the metro fleet, at the end of the data.
       columns:
         presentation_id: driver_id
         created_sim_time: created_at
@@ -174,7 +176,7 @@ base:
         presentation_id: The driver's number (Driver-1 is 1); source's drivers.id.
         prop__capacity__units: Trips the driver can carry at once.
         prop__capacity__allocated: >-
-          Trips the driver carries at the tape's end: 1 busy, 0 free.
+          Trips the driver carries at the end of the data: 1 busy, 0 free.
         prop__capacity__retiring: Whether the driver is leaving the fleet.
         ref_index__capacity__queue: >-
           The dispatch queue a trip waits in when every driver is busy; join

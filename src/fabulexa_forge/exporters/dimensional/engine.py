@@ -69,7 +69,10 @@ from fabulexa_forge.exporters.date_dimension import (
     check_date_refs_in_range,
     compile_date_dimension_spec,
 )
-from fabulexa_forge.exporters.dimensional.columns import resolve_carried_source_column
+from fabulexa_forge.exporters.dimensional.columns import (
+    json_keys_reads,
+    resolve_carried_source_column,
+)
 from fabulexa_forge.exporters.dimensional.fk import (
     build_fk_expr,
     check_fk_target_is_dim,
@@ -86,6 +89,7 @@ from fabulexa_forge.exporters.dimensional.references import (
     resolve_dimensional_references,
 )
 from fabulexa_forge.exporters.dimensional.scd import build_scd2_unreadable_count_sql
+from fabulexa_forge.exporters.dimensional.shapes import dimensional_shape
 from fabulexa_forge.exporters.dimensional.validation import (
     TableResolution,
     resolve_table,
@@ -108,6 +112,7 @@ from fabulexa_forge.exporters.history_notice import (
     unreadable_at_condition,
 )
 from fabulexa_forge.exporters.horizon import compose_window_delta_sql
+from fabulexa_forge.exporters.json_keys import emit_unseen_json_keys
 from fabulexa_forge.exporters.output_target import (
     fresh_output_target,
     full_export_files,
@@ -456,7 +461,7 @@ def _table_window_bounds(
     return bounds
 
 
-_ELAPSED_DESCRIPTION = "Elapsed time from the correlated event to this one."
+_ELAPSED_DESCRIPTION = "Time from the matching event to this one."
 """A `derived: elapsed` column's description."""
 
 _SCD_WINDOW_DESCRIPTIONS: "Mapping[Literal['valid_from', 'valid_to'], str]" = {
@@ -606,7 +611,9 @@ def build_query_specs(
     over `_unrenderable_fk_sites`; sprint decision 16: each compile counts
     its own rows), then one `history-value-uncastable` notice per column
     rendering an unreadable `history` value NULL
-    (`report_uncastable_history_values` over `_uncastable_sites`).
+    (`report_uncastable_history_values` over `_uncastable_sites`), then one
+    `json-key-unseen` notice per table, column and key a `json_keys` column
+    names and no value of the whole emit has (`emit_unseen_json_keys`).
 
     Args:
         emit: The open emit (trunk-only; sole branch).
@@ -641,13 +648,14 @@ def build_query_specs(
         verbatim; `kind_values` stays empty — dimensional has no
         kind-name-as-value output column. `author_descriptions` is stamped
         from the table's column entries (§ `_table_author_descriptions`),
-        keyed by each entry's own output name. `references` is stamped from
+        keyed by each entry's own output name. `shape` is stamped from
+        `dimensional_shape`. `references` is stamped from
         `resolve_dimensional_references` once every table is resolved;
         `window_bounds` from
         `_table_window_bounds(table_decl)`; `computed_docs` from
         `_table_computed_docs(table_decl, config)`. The windowed compile
         derives its specs from the full compile through
-        `dataclasses.replace` and so carries all three unchanged.
+        `dataclasses.replace` and so carries all four unchanged.
 
     Raises:
         ExportError: An always-on business rule fails (including
@@ -815,7 +823,8 @@ def _report_sites(
     notice_sink: "NoticeSink",
 ) -> None:
     """Report one compile's sites: every `reference-unrenderable` notice, then
-    every `history-value-uncastable` one, each in table then column order.
+    every `history-value-uncastable` one, then every `json-key-unseen` one,
+    each in table then column order.
 
     Args:
         emit: The open emit.
@@ -830,6 +839,19 @@ def _report_sites(
         emit,
         fork_path,
         [site for table in compiled for site in table.uncastable_sites],
+        notice_sink,
+    )
+    emit_unseen_json_keys(
+        emit,
+        [
+            read
+            for table in compiled
+            for read in json_keys_reads(
+                table.resolution.table_decl,
+                table.resolution.source_table_name,
+                emit.sidecar,
+            )
+        ],
         notice_sink,
     )
 
@@ -912,6 +934,7 @@ def _compile_tables(
             table_name=table_decl.name,
             parts=parts,
             write_mode="create",
+            shape=dimensional_shape(table_decl, resolution.matches_no_row),
             provenance=provenance,
             author_descriptions=_table_author_descriptions(table_decl),
             author_table_description=table_decl.description,

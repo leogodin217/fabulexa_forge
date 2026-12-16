@@ -26,7 +26,8 @@ Tracked/static split rules:
   reference, the history value otherwise) repeat the previous version's of
   the same records row is merged into it (build_scd2_merge_sql), so a
   zero-length version is a version like any other: a collision's survives,
-  an exact duplicate tick's merges away.
+  an exact duplicate tick's merges away. A property every reader publishes
+  under `json_keys.keep` is compared by its kept text (scd2_kept_keys).
 - Versions order (record_id, version_start, tie_ordinal, row_ordinal);
   tie_ordinal and row_ordinal are never output columns.
 """
@@ -35,7 +36,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Literal
 
-from fabulexa_forge._sql import cast_to_declared_type
+from fabulexa_forge._sql import cast_to_declared_type, kept_json_text_expr
 from fabulexa_forge.anchor import render_anchor_temporal_expr
 from fabulexa_forge.config.models import scd_window_bound, scd_window_render
 from fabulexa_forge.derivations.properties import (
@@ -56,7 +57,7 @@ from fabulexa_forge.derivations.versioned_intervals import (
 from fabulexa_forge.exporters.dimensional.columns import (
     build_date_parse_expr,
     build_decimal_expr,
-    build_json_precision_expr,
+    build_json_keys_expr,
     build_timestamp_expr,
     build_value_map_expr,
     render_date_ref_expr,
@@ -66,6 +67,8 @@ from fabulexa_forge.exporters.dimensional.columns import (
 from fabulexa_forge.exporters.dimensional.populations import state_selected_sql
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
+
     from fabulexa_forge.anchor import EffectiveAnchor
     from fabulexa_forge.config.models import ColumnDecl, PredicateValue, TableDecl
     from fabulexa_forge.reader.sidecar import Sidecar
@@ -160,11 +163,39 @@ def _version_history_value(
     )
 
 
+def _compared_tracked_value_expr(
+    sidecar: "Sidecar",
+    source_table_name: str,
+    prop: str,
+    kept_keys: "Mapping[str, tuple[str, ...]]",
+) -> str:
+    """What the merge compares of one tracked property's versioned value.
+
+    Args:
+        sidecar: The emit's typed sidecar.
+        source_table_name: The dim's source records table.
+        prop: The tracked property (without `prop__`).
+        kept_keys: Bare property -> the keys its readers publish.
+
+    Returns:
+        The presented source value (presented_tracked_value_expr), or its kept
+        text for a property in `kept_keys`; a VARCHAR SQL expression.
+    """
+    src = f"prop__{prop}"
+    presented = presented_tracked_value_expr(
+        sidecar, source_table_name, src, f'"{src}"'
+    )
+    if prop in kept_keys:
+        return kept_json_text_expr(presented, kept_keys[prop])
+    return presented
+
+
 def build_scd2_merge_sql(
     derivation_sql: str,
     tracked_props: frozenset[str],
     sidecar: "Sidecar",
     source_table_name: str,
+    kept_keys: "Mapping[str, tuple[str, ...]]",
 ) -> str:
     """Merge the versions whose presented tracked values repeat the previous one.
 
@@ -176,7 +207,9 @@ def build_scd2_merge_sql(
     `version_end` is the next remaining row's `version_start` of the same
     records row (`NULL` on the last). A records row's first version is never
     dropped, and no merge crosses copies of a duplicated record. The compared
-    values are source values, never a rendering. A zero-length version is a
+    values are source values, never a rendering; a property in `kept_keys`
+    presents its kept text (kept_json_text_expr), unrounded, so a version that
+    changes only left-out keys merges away. A zero-length version is a
     version like any other: a collision's (its values differ from both
     neighbours) survives; an exact duplicate tick's second version repeats the
     first and merges away.
@@ -188,21 +221,23 @@ def build_scd2_merge_sql(
         tracked_props: The projected tracked properties (without `prop__`).
         sidecar: The emit's typed sidecar.
         source_table_name: The dim's source records table.
+        kept_keys: Bare property -> the keys its readers publish
+            (scd2_kept_keys). An empty mapping compares every property raw.
 
     Returns:
         A SELECT of `record_id`, `version_start`, `version_end`, `tie_ordinal`,
         `row_ordinal` and one `prop__<p>` per tracked property.
     """
     window = f"PARTITION BY {_ROW_KEY} ORDER BY {_VERSION_ORDER}"
-    sources = [f"prop__{prop}" for prop in sorted(tracked_props)]
-    prop_columns = [f'"{src}"' for src in sources]
-    presented_values = [
-        presented_tracked_value_expr(sidecar, source_table_name, src, f'"{src}"')
-        for src in sources
+    props = sorted(tracked_props)
+    prop_columns = [f'"prop__{prop}"' for prop in props]
+    compared_values = [
+        _compared_tracked_value_expr(sidecar, source_table_name, prop, kept_keys)
+        for prop in props
     ]
     repeats = " AND ".join(
-        f"{presented} IS NOT DISTINCT FROM LAG({presented}) OVER ({window})"
-        for presented in presented_values
+        f"{compared} IS NOT DISTINCT FROM LAG({compared}) OVER ({window})"
+        for compared in compared_values
     )
     flagged_sql = (
         f'SELECT "record_id", "version_start", "{TIE_ORDINAL_COLUMN}",'
@@ -292,10 +327,10 @@ def build_scd2_column_expr_flag(
       declared-type cast, untracked per record, the source-class-blind
       posture the other value renderings have.
     - A pure per-row value rendering (`derived: timestamp` / `date_parse` /
-      `value_map` / `decimal` / `json_precision`) compiles through the same
+      `value_map` / `decimal` / `json_keys`) compiles through the same
       per-column builder every records-grain column uses
       (build_timestamp_expr / build_date_parse_expr / build_value_map_expr /
-      build_decimal_expr / build_json_precision_expr), handed a source
+      build_decimal_expr / build_json_keys_expr), handed a source
       expression per the source class: tracked ->
       `"<version_alias>"."prop__<p>"` read as the sidecar declared type
       (read_history_value; a text the type cannot hold is NULL) — the
@@ -401,8 +436,8 @@ def build_scd2_column_expr_flag(
     if col_decl.derived is not None and col_decl.derived.decimal is not None:
         return build_decimal_expr(col_decl, source_expr, table_label)
 
-    if col_decl.derived is not None and col_decl.derived.json_precision is not None:
-        return build_json_precision_expr(col_decl, source_expr, table_label)
+    if col_decl.derived is not None and col_decl.derived.json_keys is not None:
+        return build_json_keys_expr(col_decl, source_expr, table_label)
 
     # `from`: the tracked cast or the records-relation column.
     return f'{source_expr} AS "{col_decl.name}"'
@@ -445,6 +480,35 @@ def projected_tracked_props(
         resolve_carried_source_column(col_decl) for col_decl in table_decl.columns
     }
     return frozenset(src[len("prop__") :] for src in carried if src in tracked_columns)
+
+
+def scd2_kept_keys(table_decl: "TableDecl") -> dict[str, tuple[str, ...]]:
+    """The properties a type-2 table reads only under `keep`.
+
+    Args:
+        table_decl: The resolved `scd: type2` table.
+
+    Returns:
+        Bare property -> the union of its readers' keys, first reader first.
+        A property some column reads without `keep` (a `from`, a `round`
+        alone, any other rendering) has no entry: it compares raw.
+    """
+    keeps_by_source: dict[str, list[list[str] | None]] = {}
+    for col_decl in table_decl.columns:
+        src = resolve_carried_source_column(col_decl)
+        if src is None or not src.startswith("prop__"):
+            continue
+        json_keys = col_decl.derived.json_keys if col_decl.derived is not None else None
+        keeps_by_source.setdefault(src, []).append(
+            json_keys.keep if json_keys is not None else None
+        )
+    kept_keys: dict[str, tuple[str, ...]] = {}
+    for src, keeps in keeps_by_source.items():
+        declared = [keep for keep in keeps if keep is not None]
+        if len(declared) == len(keeps):
+            union = dict.fromkeys(key for keep in declared for key in keep)
+            kept_keys[src.removeprefix("prop__")] = tuple(union)
+    return kept_keys
 
 
 def _scd2_relation_sql(
@@ -501,7 +565,11 @@ def _scd2_relation_sql(
                 [f"prop__{prop}" for prop in sorted(tracked_props)],
             )
         derivation_sql = build_scd2_merge_sql(
-            versions_sql, tracked_props, sidecar, source_table_name
+            versions_sql,
+            tracked_props,
+            sidecar,
+            source_table_name,
+            kept_keys=scd2_kept_keys(table_decl),
         )
     else:
         derivation_sql = build_one_version_sql(rows_read, sidecar, source_table_name)
@@ -606,9 +674,9 @@ def build_scd2_sql(
     The versioned relation passes through build_scd2_merge_sql before the
     columns are projected: a version whose presented source values repeat the
     previous version's of the same records row (an any-kind reference naming
-    the same id, or an exact duplicate history tick) is merged into it. On a
-    conformant emit only an any-kind reference can repeat; elsewhere the
-    merge drops nothing.
+    the same id, a write to keys every reader's `json_keys.keep` leaves out,
+    or an exact duplicate history tick) is merged into it. On a conformant
+    emit only the first two can repeat; elsewhere the merge drops nothing.
 
     Rows order (record_id, version_start, tie_ordinal, row_ordinal): the
     copies of one version stay adjacent. tie_ordinal and row_ordinal are

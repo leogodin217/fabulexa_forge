@@ -21,7 +21,7 @@ if TYPE_CHECKING:
 
     from fabulexa_forge.reader.emit import Emit
 
-from fabulexa_forge._arrow_cells import column_values_or_text
+from fabulexa_forge._arrow_cells import column_values_or_text, duckdb_texts
 from fabulexa_forge.errors import ExportRuntimeError
 from fabulexa_forge.writers.relation import WrittenRelation
 
@@ -191,15 +191,29 @@ def _format_decimal(value: "Decimal") -> str:
     return format(value, "f")
 
 
-def _format_column(column: "pa.Array") -> "list[object]":
+def _format_blob(value: bytes) -> str:
+    """Render a BLOB value in the pinned CSV text form.
+
+    Args:
+        value: The materialized bytes.
+
+    Returns:
+        Lowercase hex, two digits per byte — the form `compare` reads.
+    """
+    return value.hex()
+
+
+def _format_column(column: "pa.Array") -> "Sequence[object]":
     """Convert one Arrow column to the Python values CSV writing renders.
 
-    DATE / TIME / TIMESTAMPTZ / INTERVAL / DECIMAL format by the pinned
-    per-type text forms (§ Serialization); every other type is its
-    `.as_py()` representation, the DuckDB text of a type Arrow cannot
-    carry. A value no Python value equals (a `TIMESTAMP_NS` between two
-    microseconds, `infinity`, the time 24:00:00) is its DuckDB text. The
-    column's formatter is chosen once by its type, not per cell.
+    DATE / TIME / TIMESTAMPTZ / INTERVAL / DECIMAL / BLOB format by the
+    pinned per-type text forms (§ Serialization). A nested type (list,
+    struct, map) is DuckDB's text of the whole cell in the session's zone,
+    which casts back to the type: no pinned form applies inside it. Every
+    other type is its `.as_py()` representation, the DuckDB text of a type
+    Arrow cannot carry. A value no Python value equals (a `TIMESTAMP_NS`
+    between two microseconds, `infinity`, the time 24:00:00) is its DuckDB
+    text. The column's formatter is chosen once by its type, not per cell.
 
     Args:
         column: One column of an Arrow record batch.
@@ -209,7 +223,10 @@ def _format_column(column: "pa.Array") -> "list[object]":
     """
     import pyarrow as pa
 
-    values = column_values_or_text(pa.chunked_array([column]))
+    cells = pa.chunked_array([column])
+    if pa.types.is_nested(column.type):
+        return duckdb_texts(cells)
+    values = column_values_or_text(cells)
     formatter = _formatter(column.type)
     if formatter is None:
         return values
@@ -240,4 +257,6 @@ def _formatter(arrow_type: "pa.DataType") -> "Callable[[Any], str] | None":
         return _format_interval
     if pa.types.is_decimal(arrow_type):
         return _format_decimal
+    if pa.types.is_binary(arrow_type):
+        return _format_blob
     return None

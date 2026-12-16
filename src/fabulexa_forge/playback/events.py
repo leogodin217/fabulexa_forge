@@ -441,6 +441,7 @@ def _record_atom_read(
             record_identity=(),
             reconcile=reconcile,
             selection=None,
+            kept_keys={},
         ),
         fold=build_row_state_events_sql(
             sidecar,
@@ -453,6 +454,7 @@ def _record_atom_read(
             record_identity=record_identity,
             reconcile=reconcile,
             selection=None,
+            kept_keys={},
         ),
         order_by=_RECORD_ORDER,
         copy_order=_CopyOrder(
@@ -466,6 +468,7 @@ def _record_atom_read(
                 record_identity=record_identity,
                 reconcile=reconcile,
                 selection=None,
+                kept_keys={},
             ),
         ),
         instance_ids=resolved_record.record_ids,

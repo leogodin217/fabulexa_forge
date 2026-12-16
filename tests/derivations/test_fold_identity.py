@@ -220,6 +220,7 @@ def fold_rows(
             record_identity=(),
             reconcile=None,
             selection=None,
+            kept_keys={},
         )
         return emit.query(sql, ())
 

@@ -554,6 +554,7 @@ def _reconcile_rows_sql(
     fork_path: str,
     kind: str,
     reconcile: TapeEndReconciliation,
+    kept_keys: "Mapping[str, tuple[str, ...]]",
 ) -> str:
     """The disagreement relation over every history-tracked property of `kind`.
 
@@ -562,6 +563,7 @@ def _reconcile_rows_sql(
         fork_path: The sole branch.
         kind: The records kind.
         reconcile: The closing reconciliation (its slice_at).
+        kept_keys: Passed through to the relation.
 
     Returns:
         build_tape_end_disagreement_sql's SELECT of (record_id, row_ordinal).
@@ -580,6 +582,7 @@ def _reconcile_rows_sql(
         kind,
         list(tracked_prop_columns(sidecar, kind)),
         reconcile.slice_at,
+        kept_keys=kept_keys,
     )
 
 
@@ -731,6 +734,7 @@ def build_row_state_events_sql(
     record_identity: tuple[str, ...],
     reconcile: TapeEndReconciliation | None,
     selection: "Mapping[str, PredicateValue] | None",
+    kept_keys: "Mapping[str, tuple[str, ...]]",
 ) -> str:
     """Build the canonical row-state-events SELECT for one kind.
 
@@ -823,8 +827,14 @@ def build_row_state_events_sql(
     'r' after-images differ never tie. `None` composes none and is
     byte-identical to the fold before this parameter.
 
-    With `selection` None the fold and its SQL text are exactly today's
-    (tests/derivations/test_fold_sql_golden.py). With a selection, each
+    A property in `kept_keys` is published by some of its JSON keys only, so
+    its change instants and its part of the closing reconciliation compare
+    kept text (kept_json_text_expr): a write to a left-out key adds no 'u' and
+    a cell that differs from its history only there no 'r'. Its after-image
+    stays the raw value.
+
+    With `selection` None and `kept_keys` empty the fold and its SQL text are
+    exactly today's (tests/derivations/test_fold_sql_golden.py). With a selection, each
     records row's events are classified against its selection (state-selection.md's
     table; the spans build_state_selection_intervals_sql reports, read per
     sub-event): an event inside a span keeps its op; a span opening after
@@ -880,6 +890,9 @@ def build_row_state_events_sql(
             every caller states it.
         selection: Lifecycle -> checked `state` value, or None for no
             selection. Required keyword: every caller states it.
+        kept_keys: Bare property -> the keys its readers publish. An empty
+            mapping compares every property raw. Required: every caller
+            states it.
 
     Returns:
         A complete SELECT producing fold_row_column_names' columns
@@ -968,18 +981,19 @@ def build_row_state_events_sql(
             *_with_extra(rec_columns, state_cells),
         ],
     )
-    instants_cte_sql = (
-        f' "_instants" AS ({build_tie_counts_sql(fork_path, kind, instant_props)}),'
-        if instant_props
-        else ""
-    )
+    instants_cte_sql = ""
+    if instant_props:
+        instants_sql = build_tie_counts_sql(
+            fork_path, kind, instant_props, kept_keys=kept_keys
+        )
+        instants_cte_sql = f' "_instants" AS ({instants_sql}),'
     events_cte_sql = _build_events_cte(bool(instant_props), reconcile)
     recon_cte_sql = (
         ""
         if reconcile is None
         else (
             ' "_recon" AS'
-            f" ({_reconcile_rows_sql(sidecar, fork_path, kind, reconcile)}),"
+            f" ({_reconcile_rows_sql(sidecar, fork_path, kind, reconcile, kept_keys)}),"
         )
     )
     carry_cte_sql = _build_fold_cte(fork_path, kind, carry_props)
@@ -995,12 +1009,12 @@ def build_row_state_events_sql(
         )
         is_delete_sql = f'"_fold"."event_class" = {EVENT_CLASS_DELETE}'
     else:
-        scope_cte_sql = (
-            f' "_scope" AS'
-            f" ({build_tie_counts_sql(fork_path, kind, change_tracked_props)}),"
-            if change_tracked_props
-            else ""
-        )
+        scope_cte_sql = ""
+        if change_tracked_props:
+            scope_sql = build_tie_counts_sql(
+                fork_path, kind, change_tracked_props, kept_keys=kept_keys
+            )
+            scope_cte_sql = f' "_scope" AS ({scope_sql}),'
         selected_fold_sql = _build_selected_fold_cte(
             selection,
             {
@@ -1205,6 +1219,7 @@ def build_copy_ranked_row_state_events_sql(
     *,
     reconcile: TapeEndReconciliation | None,
     selection: "Mapping[str, PredicateValue] | None",
+    kept_keys: "Mapping[str, tuple[str, ...]]",
 ) -> str:
     """The row-state-events fold with each row's row_ordinal and copy rank.
 
@@ -1237,6 +1252,8 @@ def build_copy_ranked_row_state_events_sql(
         reconcile: Passed through to the fold (build_row_state_events_sql).
         selection: Passed through to the fold; the copy rank is the records
             row's and does not read it.
+        kept_keys: Passed through to the fold; the copy rank reads no tracked
+            property.
 
     Returns:
         A SELECT of fold_row_column_names(sidecar, kind, properties,
@@ -1258,6 +1275,7 @@ def build_copy_ranked_row_state_events_sql(
         record_identity=record_identity,
         reconcile=reconcile,
         selection=selection,
+        kept_keys=kept_keys,
     )
     copy_rank = build_copy_rank_sql(
         sidecar, fork_path, kind, properties, record_identity

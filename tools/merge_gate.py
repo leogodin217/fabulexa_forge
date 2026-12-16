@@ -21,10 +21,11 @@ and profiled by `tools/qa/profile.py`; streams are profiled; a row its world's
 `labels.yaml` names under `unlabeled:` is label-checked: its data cells, and,
 on an export row when the world declares `prose_tokens:`, the companion README
 and manifest the export wrote beside its dataset (one cell covers both). A
-curated dimensional, source or base row of a world with a README.md or a
-README-*.md overlay runs `tools/qa/readme_sql.py` on them (its `readme` cell):
-every SQL block naming the row's config runs on the row's dataset, and every
-prose `table.column` token on one of its tables names a real column. The
+curated dimensional, source or base row runs `tools/qa/readme_sql.py` (its
+`readme` cell) on the README the export wrote and on the world's README.md and
+README-*.md overlays: every SQL block naming the row's config, or naming none,
+runs on the row's dataset, and every prose `table.column` token on one of its
+tables names a real column. The
 scd2 and refs gates check only what is declared: a dimensional config's `scd: type2`
 tables; its `fk:` columns, and every reference the export's companion manifest
 states, in any mode. A gate with nothing declared reads `PASS(none-declared)`
@@ -151,7 +152,7 @@ DECLARED_ONLY_GATES: Final[frozenset[str]] = frozenset({"scd2", "refs"})
 #: check (gate exit 4). No space, so the gates column still splits on
 #: whitespace.
 NOTHING_DECLARED: Final[str] = "PASS(none-declared)"
-#: The rows whose curated config a world README's SQL blocks name.
+#: The rows whose curated config has a README check.
 README_ROWS: Final[frozenset[str]] = frozenset({"dimensional", "source", "base"})
 #: The config kinds the runner writes (copied into the report).
 WRITTEN_KINDS: Final[frozenset[str]] = frozenset({"init", "bare", "generated"})
@@ -496,17 +497,22 @@ def declares_prose_tokens(labels: Path) -> bool:
     return "prose_tokens" in doc
 
 
+def companion_paths(row: MatrixRow, work: Path) -> tuple[Path, Path]:
+    """The README and manifest an export row's run writes beside its dataset
+    (named by the companion writer), whether or not they exist."""
+    assert row.config is not None
+    mode = str(yaml.safe_load(row.config.read_text(encoding="utf-8"))["mode"])
+    return companion_artifact_paths(row_output(work, row), mode, "duckdb")
+
+
 def companion_args(row: MatrixRow, work: Path) -> list[str]:
-    """`--readme` and `--manifest` for an export row: the companions its run
-    writes beside its dataset (named by the companion writer), passed whether
-    or not they exist, so a missing one makes `label_free.py` exit 3 (the
-    cell UNGATED) and unchecked prose never reads PASS; none for a stream
+    """`--readme` and `--manifest` for an export row: its companions, passed
+    whether or not they exist, so a missing one makes `label_free.py` exit 3
+    (the cell UNGATED) and unchecked prose never reads PASS; none for a stream
     row."""
     if row.row not in EXPORT_ROWS:
         return []
-    assert row.config is not None
-    mode = str(yaml.safe_load(row.config.read_text(encoding="utf-8"))["mode"])
-    readme, manifest = companion_artifact_paths(row_output(work, row), mode, "duckdb")
+    readme, manifest = companion_paths(row, work)
     return ["--readme", str(readme), "--manifest", str(manifest)]
 
 
@@ -659,25 +665,25 @@ def world_readmes(work: Path, world: str) -> list[Path]:
     return sorted(world_link(work, world).glob("README*.md"))
 
 
-def _checks_readmes(row: MatrixRow, work: Path) -> bool:
+def _checks_readmes(row: MatrixRow) -> bool:
     """Whether the row's README check runs: a curated dimensional, source or
-    base row of a world with a README."""
-    return (
-        row.row in README_ROWS
-        and row.config_kind == "curated"
-        and bool(world_readmes(work, row.world))
-    )
+    base row."""
+    return row.row in README_ROWS and row.config_kind == "curated"
 
 
 def _readme_check(
     row: MatrixRow, work: Path, wrap: Sequence[str], timeout_s: float
 ) -> str:
-    """readme_sql.py over the world's READMEs on a curated mode row's dataset,
-    given as the export of the row's config file name: its cell. Blocks naming
-    another config are skipped (another row runs them)."""
+    """readme_sql.py over the README the row's export wrote and the world's own,
+    on the row's dataset, given as the export of the row's config file name: its
+    cell (UNGATED when the export wrote no README). Blocks naming another config
+    are skipped (another row runs them)."""
     assert row.config is not None
+    generated, _ = companion_paths(row, work)
     readmes = [
-        arg for r in world_readmes(work, row.world) for arg in ("--readme", str(r))
+        arg
+        for readme in (generated, *world_readmes(work, row.world))
+        for arg in ("--readme", str(readme))
     ]
     exit_code, _, _, _ = measure(
         [
@@ -721,7 +727,7 @@ def _row_checks(
         )
     if row.row in EXPORT_ROWS or row.row == "stream":
         gates["profile"], profile = _profile(row, work, report, wrap, timeout_s)
-    if _checks_readmes(row, work):
+    if _checks_readmes(row):
         gates["readme"] = _readme_check(row, work, wrap, timeout_s)
     if row.row in ("corrupt", "corrupt-every-op"):
         notes.append(f"defects declared: {declared_defects(row_output(work, row))}")
@@ -740,7 +746,7 @@ def _skipped_checks(row: MatrixRow, work: Path) -> _Checks:
         gates = dict.fromkeys(GATE_NAMES, _SKIPPED)
     if row.row in EXPORT_ROWS or row.row == "stream":
         gates["profile"] = _SKIPPED
-    if _checks_readmes(row, work):
+    if _checks_readmes(row):
         gates["readme"] = _SKIPPED
     label = _SKIPPED if _is_unlabeled(row, work) else None
     return _Checks(gates, None, None, label, None, ())
@@ -930,8 +936,9 @@ def render_matrix(rows: Sequence[Mapping[str, str]], step_timeout_s: float) -> s
         " export's companion manifest states. A gate with nothing declared passes"
         f" with nothing to check: `{NOTHING_DECLARED}`. The readme cell, on a"
         " curated dimensional, source or base row, is `readme_sql.py` on the"
-        " world's README.md and README-*.md: the SQL blocks naming the row's"
-        " config, run on its dataset, and the prose names on its tables. The"
+        " README the export wrote and the world's README.md and README-*.md: the"
+        " SQL blocks naming the row's config, or naming none, run on its dataset,"
+        " and the prose names on its tables. The"
         " label cell, on a row"
         " its world's `labels.yaml` declares unlabeled, is `label_free.py` on"
         " the row's data cells (dataset or stream events) and, on an export row"

@@ -148,6 +148,7 @@ def fold_events(
                 else None
             ),
             selection=selection,
+            kept_keys={},
         )
         return [dict(zip(names, row, strict=True)) for row in emit.query(sql, ())]
 

@@ -198,9 +198,9 @@ episode_number)` plus the `pathway_type` its milestones belong to.
 
 One row per **month × specialty × metric**. The pack is a single `WITH`
 chain, strictly layered: base extracts → conforming CTEs → one CTE family
-per metric — each independently SELECT-able — → spine assembly → final
-presentation. The final SELECT's key (month, specialty, metric) is unique,
-so set-diff verification against a known-good pack works row-for-row.
+per metric — each independently SELECT-able — → assembly on the list of
+months → final presentation. The final SELECT's key (month, specialty,
+metric) is unique, so set-diff verification against a known-good pack works row-for-row.
 
 **Conventions.**
 
@@ -414,7 +414,7 @@ admission waits, 0 on the others.
   `admission` milestone lands within a second of the A&E `admitted` state
   entry on all 2,578 conversions), the same technique real NHS data
   linkage uses. The other 286 spells start from a readmission, not from
-  A&E. This is by construction in the emit, deliberately preserved: no
+  A&E. This is by construction in the data, deliberately preserved: no
   foreign key was withheld, and none exists to withhold.
 - **`dim_patient` is SCD-2: versions are not patients.** 55,298 version
   rows over 15,481 patients (up to 25 versions of one person). Each new
@@ -432,8 +432,8 @@ admission waits, 0 on the others.
   and joining or deduplicating at day grain through `*_date_key` columns
   collapses real same-day versions and fans out events. There are no
   zero-length versions: the instants carry the order.
-- **The current version is the tape's end, not "now".** Joining facts to
-  `valid_to IS NULL` rows reads every patient's final status (mostly
+- **The current version is the end of the data, not "now".** Joining facts
+  to `valid_to IS NULL` rows reads every patient's final status (mostly
   `discharged` / `op_attended` / `cancer_treatment_started`, 84 `deceased`)
   into all of history. A patient attribute at event time is the
   `[valid_from, valid_to)` as-of join, always.
@@ -503,6 +503,6 @@ admission waits, 0 on the others.
 - **A booking's slot can lie past the calendar.** `fact_booking.status` is
   the status at the extract's end, and every one of the 949 bookings still
   `confirmed` opens after it (up to 2028-10-31). `fact_booking.opening_at`
-  therefore has no date key: a month spine built from it runs years past
-  `dim_date`, and a join from it to `dim_date` drops exactly the waiting
-  list.
+  therefore has no date key: a list of months built from it runs years past
+  `dim_date`, and a join from it to `dim_date` drops 941 of the 949. The
+  other 8 open on 2025-12-31, the calendar's last day.

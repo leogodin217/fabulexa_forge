@@ -94,6 +94,7 @@ def _run(
             record_identity=(),
             reconcile=None,
             selection=None,
+            kept_keys={},
         )
         return emit.query(sql, ())
 
@@ -943,6 +944,7 @@ class TestErrors:
                     record_identity=(),
                     reconcile=None,
                     selection=None,
+                    kept_keys={},
                 )
 
     def test_unknown_property_raises_export_error(self, tmp_path: Path) -> None:
@@ -976,6 +978,7 @@ class TestErrors:
                     record_identity=(),
                     reconcile=None,
                     selection=None,
+                    kept_keys={},
                 )
 
 
@@ -1165,6 +1168,7 @@ class TestInterleavedPropAfterImageOrder:
                 record_identity=(),
                 reconcile=None,
                 selection=None,
+                kept_keys={},
             )
             rows = emit.query(sql, ())
 
@@ -1311,6 +1315,7 @@ class TestChangeScopeSplit:
                 record_identity=(),
                 reconcile=None,
                 selection=None,
+                kept_keys={},
             )
             split_call_sql = build_row_state_events_sql(
                 emit.sidecar,
@@ -1323,6 +1328,7 @@ class TestChangeScopeSplit:
                 record_identity=(),
                 reconcile=None,
                 selection=None,
+                kept_keys={},
             )
         assert single_scope_sql == split_call_sql
         assert _run(emit_dir, "item", properties) == _run(
@@ -1497,6 +1503,7 @@ class TestChangeScopeSplit:
                     record_identity=(),
                     reconcile=None,
                     selection=None,
+                    kept_keys={},
                 )
 
 

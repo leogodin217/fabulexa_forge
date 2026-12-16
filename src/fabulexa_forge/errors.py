@@ -448,7 +448,7 @@ class RenderKeyResolves(ExportError):
     column in its value form's key domain: the bare shorthand form requires
     an instant-carrying structural column of the table's category (per the
     reader's `structural_instant_columns`); a typed election
-    (`date_parse` / `instant` / `decimal` / `json_precision`) requires a
+    (`date_parse` / `instant` / `decimal` / `json_keys`) requires a
     payload column of the table's kind (`elem__<f>` element columns on a
     junction; the member pair columns are outside the domain) — a typed
     election naming a structural column is refused, so no rendering ever has
@@ -456,7 +456,7 @@ class RenderKeyResolves(ExportError):
     (mode-definitional); any other key is refused the same way. A stream's
     `render` key must likewise resolve to a declared property or
     element-schema field of that stream's own projection (`decimal` /
-    `json_precision` / `instant`; the bare shorthand and `date_parse` are
+    `json_keys` / `instant`; the bare shorthand and `date_parse` are
     unrepresentable there, and a membership stream's reference-field pair is
     outside the domain)."""
 
@@ -466,7 +466,8 @@ class ElectionKindConflict(ExportError):
     (junction tables share the membership grain) that emit a source
     property the event log renders, every table must declare the identical
     render election — a silent emitting table counts as differing, its
-    column asserting the default raw rendering. Scoped to properties inside
+    column asserting the default raw rendering, and two `json_keys` `keep`
+    lists with the same keys in another order do not. Scoped to properties inside
     some `events` source's audited set; tables differing on a property no
     log renders are legal. Message names the property, the membership, and
     the two disagreeing tables — either the "conflicting elections" shape
@@ -486,9 +487,17 @@ class InstantSourceIsBigint(ExportError):
     sim-offset column."""
 
 
-class JsonPrecisionSourceIsVarchar(ExportError):
-    """A `json_precision` election's source column does not carry a declared
+class JsonKeysSourceIsVarchar(ExportError):
+    """A `json_keys` election's source column does not carry a declared
     VARCHAR type — electing the column asserts it is a JSON object payload."""
+
+
+class JsonKeepOnHistoryGrain(ExportError):
+    """A dimensional `derived: json_keys` column on a `history_point` or
+    `history_interval` grain sets `keep`. The grain has one row per write, so
+    a write to a left-out key would be a row. Message: `"column '{column}' on
+    '{table}': json_keys.keep is not available on a {grain} grain, which has
+    one row per write; use an scd: type2 dimension"`."""
 
 
 class StreamRenameUnresolvable(ExportError):

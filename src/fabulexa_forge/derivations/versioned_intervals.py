@@ -78,7 +78,9 @@ def _build_boundaries_cte(
         SQL for the _boundaries CTE body (without the WITH keyword): record_id,
         sim_time, tie_count.
     """
-    boundaries = build_tie_counts_sql(fork_path, kind, sorted(tracked_properties))
+    boundaries = build_tie_counts_sql(
+        fork_path, kind, sorted(tracked_properties), kept_keys={}
+    )
     if records_filter_sql is not None:
         boundaries = (
             f"SELECT * FROM ({boundaries})"
@@ -282,7 +284,7 @@ def _build_closing_versions_sql(
             build_tape_end_disagreement_sql.
     """
     disagreement_sql = build_tape_end_disagreement_sql(
-        sidecar, fork_path, kind, ordered_props, reconcile_at
+        sidecar, fork_path, kind, ordered_props, reconcile_at, kept_keys={}
     )
     cells = ", ".join(
         records_cell_history_value_sql(

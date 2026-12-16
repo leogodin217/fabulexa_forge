@@ -178,6 +178,8 @@
 title: "Three-zone ride-hailing marketplace: data warehouse"
 mode: dimensional
 
+readme_overlay: README-overview.md
+
 keys:
   rider: presentation_id
   driver: presentation_id
@@ -300,10 +302,10 @@ dimensional:
           description: "dim_date.date_key of the day of the match."
         - name: released_at
           derived: {timestamp: {source: deactivated_at}}
-          description: "When the match was released: the trip completed, the driver declined, or the rider did not show. NULL on a match still held at the horizon."
+          description: "When the match was released: the trip completed, the driver declined, or the rider did not show. NULL on a match still held at the end of the data."
         - name: released_date_key
           date_ref: {source: deactivated_at}
-          description: "dim_date.date_key of the day the match was released; NULL on a match still held at the horizon."
+          description: "dim_date.date_key of the day the match was released; NULL on a match still held at the end of the data."
 
     # ---- the two journeys ----------------------------------------------------
     - name: fact_rider_journey
@@ -317,7 +319,7 @@ dimensional:
           description: "The rider; joins dim_rider.rider_id."
         - name: state
           from: value
-          description: "requesting, waiting, enroute, arrived, on_trip, tally, penalty or idle. penalty after waiting is an abandoned request, after enroute a driver's decline, after arrived a no-show; on_trip then tally is a completed ride. Every request that resolves ends in idle (one is still in flight at the horizon): the rider rides again (a new requesting row) or stays idle."
+          description: "requesting, waiting, enroute, arrived, on_trip, tally, penalty or idle. penalty after waiting is an abandoned request, after enroute a driver's decline, after arrived a no-show; on_trip then tally is a completed ride. Every request that resolves ends in idle (one is still in flight at the end of the data): the rider rides again (a new requesting row) or stays idle."
         - name: entered_at
           derived: {timestamp: {source: sim_time}}
           description: "When the rider entered the state."
@@ -326,7 +328,7 @@ dimensional:
           description: "dim_date.date_key of the day the rider entered the state."
         - name: exited_at
           derived: {timestamp: {source: lead_sim_time}}
-          description: "When the rider left the state; NULL on the state the rider holds at the horizon."
+          description: "When the rider left the state; NULL on the state the rider holds at the end of the data."
 
     - name: fact_driver_journey
       role: fact
@@ -348,7 +350,7 @@ dimensional:
           description: "dim_date.date_key of the day the driver entered the state."
         - name: exited_at
           derived: {timestamp: {source: lead_sim_time}}
-          description: "When the driver left the state; NULL on the state the driver holds at the horizon (offline is always open)."
+          description: "When the driver left the state; NULL on the state the driver holds at the end of the data (offline is always open)."
 
     # ---- where the drivers are -------------------------------------------------
     - name: fact_driver_zone
@@ -365,7 +367,7 @@ dimensional:
           description: "The zone the driver was in during this stay; joins dim_zone.zone_id. The driver's home zone is dim_driver.base_zone_id."
         - name: entered_sim_time
           from: sim_time
-          description: "When the stay began, as simulated nanoseconds from the start of the run; with driver_id it identifies the row."
+          description: "When the stay began, as nanoseconds from the start of the data; with driver_id it identifies the row."
         - name: entered_at
           derived: {timestamp: {source: sim_time}}
           description: "When the driver entered the zone."
@@ -397,7 +399,7 @@ dimensional:
           description: "dim_date.date_key of the day the value began."
         - name: exited_at
           derived: {timestamp: {source: lead_sim_time}}
-          description: "When the value next changed; NULL on the value held at the horizon."
+          description: "When the value next changed; NULL on the value held at the end of the data."
 
     - name: fact_zone_supply_pressure
       role: fact
@@ -419,7 +421,7 @@ dimensional:
           description: "dim_date.date_key of the day the value began."
         - name: exited_at
           derived: {timestamp: {source: lead_sim_time}}
-          description: "When the value next changed; NULL on the value held at the horizon."
+          description: "When the value next changed; NULL on the value held at the end of the data."
 
     - name: fact_zone_rider_pull
       role: fact
@@ -441,7 +443,7 @@ dimensional:
           description: "dim_date.date_key of the day the value began."
         - name: exited_at
           derived: {timestamp: {source: lead_sim_time}}
-          description: "When the value next changed; NULL on the value held at the horizon."
+          description: "When the value next changed; NULL on the value held at the end of the data."
 
     - name: fact_zone_driver_pull
       role: fact
@@ -463,7 +465,7 @@ dimensional:
           description: "dim_date.date_key of the day the value began."
         - name: exited_at
           derived: {timestamp: {source: lead_sim_time}}
-          description: "When the value next changed; NULL on the value held at the horizon."
+          description: "When the value next changed; NULL on the value held at the end of the data."
 
     # ---- churn -----------------------------------------------------------------
     - name: fact_rider_loyalty
@@ -486,4 +488,4 @@ dimensional:
           description: "dim_date.date_key of the day the rider entered the band."
         - name: exited_at
           derived: {timestamp: {source: lead_sim_time}}
-          description: "When the rider left the band; NULL on the band held at the horizon."
+          description: "When the rider left the band; NULL on the band held at the end of the data."

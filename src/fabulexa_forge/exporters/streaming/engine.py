@@ -4,15 +4,16 @@ Produces StreamEvent objects in the canonical total order with seq stamped and
 ts rendered from the EffectiveAnchor. Reads one query per declared stream
 (not per kind/table) in batches through `Emit.query_batches`, each stream
 sorted once at its query's outermost SELECT, and merges them lazily (design
-doc § Bounded memory in the streaming engine). A kind-shaped stream's event
-set is payload-independent (change scope = its `only` /
-audited-minus-`ignore` / audited property set — the audited default, unset,
-is byte-identical to the shipped full-property-set invocation; projection =
-the stream's declared properties), and every stream's rows merge under a
+doc § Bounded memory in the streaming engine). A kind-shaped stream's
+change scope decides its events: its `only`, its audited properties minus
+`ignore`, or by default every audited property. Its projection, the declared
+properties, decides what an event shows, and adds or removes no event with one
+exception: a write that alters only keys a property's `json_keys.keep` leaves
+out is no change to that property. Every stream's rows merge under a
 canonical key whose source-identity component is the declared stream name.
 Also resolves the message-key election (`exporters.election`) and renders the
 elected key and after-image identity through it (design doc § Message-key
-election). A declared stream's `render` map (`decimal` / `json_precision` /
+election). A declared stream's `render` map (`decimal` / `json_keys` /
 payload `instant`) applies at the codec seam — the select list
 `_render_select_list` composes at the stream query's outermost SELECT, ahead
 of the after-image assembly, through the same `fabulexa_forge._sql` /
@@ -27,8 +28,8 @@ selection (`where`) resolves through `selection.py`'s
 selection spine's SQL; the engine composes it into the stream's query as a
 `record_id IN (spine)` semi-join, so the eager pass reads no rows (Decision
 6). Layer-direction invariant: imports derivations, config, reader, anchor,
-`fabulexa_forge._sql`, the mode-neutral election module, and the sibling
-presentation / selection modules, and errors — never writers or CLI.
+`fabulexa_forge._sql`, the mode-neutral election and json_keys modules, the
+sibling presentation / selection modules, and errors — never writers or CLI.
 """
 
 from __future__ import annotations
@@ -42,14 +43,14 @@ from fabulexa_forge._sql import (
     INSTANT_DENOTED_TYPE,
     pinned_temporal_text_sql,
     render_decimal_expr,
-    render_json_precision_expr,
+    render_json_keys_expr,
     sql_literal,
 )
 from fabulexa_forge.anchor import anchor_temporal_expr, render_ts
 from fabulexa_forge.config.models import (
     DecimalElection,
     InstantElection,
-    JsonPrecisionElection,
+    JsonKeysElection,
     KindStream,
     MembershipStream,
 )
@@ -91,7 +92,7 @@ from fabulexa_forge.errors import (
     DecimalSourceIsDouble,
     ExportError,
     InstantSourceIsBigint,
-    JsonPrecisionSourceIsVarchar,
+    JsonKeysSourceIsVarchar,
     RenderKeyResolves,
     StreamChangeScopeUnresolvable,
     StreamIdentityMissingElected,
@@ -106,6 +107,12 @@ from fabulexa_forge.exporters.election import (
     check_elected_key_unique,
     check_surface_declared,
     resolve_election,
+)
+from fabulexa_forge.exporters.json_keys import (
+    JsonKeysRead,
+    emit_unseen_json_keys,
+    kept_keys_by_property,
+    render_map_reads,
 )
 from fabulexa_forge.exporters.selection_spine import membership_event_semi_join
 from fabulexa_forge.exporters.slice_only import is_slice_only
@@ -299,7 +306,7 @@ def _check_stream_change_scope(
 
 #: Per streaming election kind: the required declared source type and the
 #: error class its gate raises — streaming's own addressing of the decimal /
-#: instant / json_precision source-type gates (design doc § Streaming attach).
+#: instant / json_keys source-type gates (design doc § Streaming attach).
 _STREAM_RENDER_SOURCE_GATES: dict[type, tuple[str, type[ExportError], str]] = {
     DecimalElection: (
         "DOUBLE",
@@ -311,10 +318,10 @@ _STREAM_RENDER_SOURCE_GATES: dict[type, tuple[str, type[ExportError], str]] = {
         InstantSourceIsBigint,
         "instant rendering requires a BIGINT sim-time source",
     ),
-    JsonPrecisionElection: (
+    JsonKeysElection: (
         "VARCHAR",
-        JsonPrecisionSourceIsVarchar,
-        "json_precision requires a VARCHAR JSON payload source",
+        JsonKeysSourceIsVarchar,
+        "json_keys requires a VARCHAR JSON column",
     ),
 }
 
@@ -338,7 +345,7 @@ def _verify_stream_render_source_type(
 
     Raises:
         DecimalSourceIsDouble, InstantSourceIsBigint,
-            JsonPrecisionSourceIsVarchar: `column_name`'s declared type
+            JsonKeysSourceIsVarchar: `column_name`'s declared type
             fails the election's source-type gate.
     """
     expected_type, error_cls, reason = _STREAM_RENDER_SOURCE_GATES[type(election)]
@@ -385,7 +392,7 @@ def _validate_kind_stream_render(
     Raises:
         RenderKeyResolves: A render key is not a member of `stream.properties`.
         DecimalSourceIsDouble, InstantSourceIsBigint,
-            JsonPrecisionSourceIsVarchar: The election's source-type gate
+            JsonKeysSourceIsVarchar: The election's source-type gate
             fails.
     """
     if not stream.render:
@@ -415,7 +422,7 @@ def _validate_membership_stream_render(
             or names a reference field (outside the typed-election domain —
             reference identity is key election's surface).
         DecimalSourceIsDouble, InstantSourceIsBigint,
-            JsonPrecisionSourceIsVarchar: The election's source-type gate
+            JsonKeysSourceIsVarchar: The election's source-type gate
             fails.
     """
     if not stream.render:
@@ -594,7 +601,7 @@ def _validate_kind_stream(
         RenderKeyResolves: A `render` key is not a member of
             `stream.properties`.
         DecimalSourceIsDouble, InstantSourceIsBigint,
-            JsonPrecisionSourceIsVarchar: A `render`
+            JsonKeysSourceIsVarchar: A `render`
             entry's source-type gate fails.
         TemporalClassUnavailableError: Propagated from the slice_only check.
     """
@@ -662,7 +669,7 @@ def _validate_membership_stream(
         RenderKeyResolves: A `render` key is not a member of `stream.fields`,
             or names a reference field.
         DecimalSourceIsDouble, InstantSourceIsBigint,
-            JsonPrecisionSourceIsVarchar: A `render`
+            JsonKeysSourceIsVarchar: A `render`
             entry's source-type gate fails.
     """
     kind = stream.membership.kind
@@ -1004,12 +1011,15 @@ def build_stream_identity(
     member-field kinds' surfaces. For each, in sorted order, runs
     `check_elected_key_unique` over the kind's end-of-tape DISTINCT relation
     (notice on a marked bundle, raise on an unmarked one), then builds its
-    index. Runs SQL, so it is never part of the sidecar-only open.
+    index. Then reports each key a stream's `json_keys` election names and no
+    value of the emit has (`emit_unseen_json_keys`). Runs SQL, so it is never
+    part of the sidecar-only open.
 
     Args:
         emit: The open emit.
         resolution: The pair's own eager-pass result.
-        notice_sink: Receiver for the `elected-key-duplicate` notices.
+        notice_sink: Receiver for the `elected-key-duplicate` notices, then
+            the `json-key-unseen` ones.
 
     Returns:
         The identity every resolved iterator renders through.
@@ -1033,7 +1043,45 @@ def build_stream_identity(
         keys[(kind, surface)] = build_elected_identity_index(
             emit, fork_path, kind, surface
         )
+    emit_unseen_json_keys(
+        emit,
+        [
+            read
+            for stream in resolution.streams
+            for read in _stream_json_keys_reads(sidecar, stream)
+        ],
+        notice_sink,
+    )
     return StreamIdentity(keys=keys)
+
+
+def _stream_json_keys_reads(
+    sidecar: "Sidecar", stream: "KindStream | MembershipStream"
+) -> list[JsonKeysRead]:
+    """One stream's properties or fields published under `json_keys`.
+
+    Args:
+        sidecar: The open emit's sidecar.
+        stream: The resolved stream.
+
+    Returns:
+        The reads, `render` map order; empty when the stream has none.
+    """
+    if stream.render is None:
+        return []
+    if isinstance(stream, KindStream):
+        source_table = f"{RECORDS_TABLE_PREFIX}{stream.kind}"
+        prefix = PROP_PREFIX
+    else:
+        ref = stream.membership
+        source_table = sidecar.membership_table(ref.kind, ref.property).name
+        prefix = "elem__"
+    return render_map_reads(
+        sidecar,
+        stream.name,
+        source_table,
+        [(f"{prefix}{key}", election) for key, election in stream.render.items()],
+    )
 
 
 def _translated_key(
@@ -1762,7 +1810,7 @@ def _render_select_list(
     § Streaming attach): the select list of the stream query's outermost
     SELECT, which assembles after-images upstream of `_build_after_image` /
     `_build_membership_after_image`. An elected column's codec-VARCHAR value
-    renders through the shared decimal/instant/json_precision authorities in
+    renders through the shared decimal/instant/json_keys authorities in
     place — an `instant` entry through the shared temporal renderer, pinned
     to the writers' temporal text form (the same text the event log's
     `changes` entries carry); a text a `decimal` or `instant` entry's source
@@ -1818,8 +1866,12 @@ def _render_select_list(
             )
             select_parts.append(f'{text_expr} AS "{name}"')
         else:
-            json_expr = render_json_precision_expr(
-                qualified, election.json_precision, name, stream_name
+            json_expr = render_json_keys_expr(
+                qualified,
+                election.json_keys.keep,
+                election.json_keys.round or {},
+                name,
+                stream_name,
             )
             select_parts.append(f'{json_expr} AS "{name}"')
     return ", ".join(select_parts)
@@ -1898,7 +1950,9 @@ def _build_stream_fold(
     (`_compose_existence_query`). A kind-shaped stream's fold is the
     row-state-events fold over its declared properties, with change scope =
     its `only` / audited-minus-`ignore` / audited property set (§ Change
-    scope), closing with an 'r' at the tape's end for each disagreeing live
+    scope), comparing a property its `render` publishes under
+    `json_keys.keep` by its kept text (`_stream_kept_keys`), closing with an
+    'r' at the tape's end for each disagreeing live
     records row (`_stream_reconciliation`); a membership-shaped stream's is
     the membership-events fold over its declared fields. The selection is
     the stream's spine as a `record_id IN (spine)` semi-join
@@ -1949,6 +2003,7 @@ def _build_stream_fold(
             record_identity=(),
             reconcile=_stream_reconciliation(sidecar, fork_path),
             selection=_stream_state(selection),
+            kept_keys=_stream_kept_keys(stream),
         ),
         record_fold_row_column_names(sidecar, stream.kind, properties, ()),
         predicates,
@@ -1990,6 +2045,24 @@ def _stream_state(
     if selection is None or not selection.state:
         return None
     return dict(selection.state)
+
+
+def _stream_kept_keys(stream: KindStream) -> dict[str, tuple[str, ...]]:
+    """The properties a kind stream publishes under `json_keys.keep`.
+
+    A property in the change scope that the stream does not project has no
+    `render` entry, so it has none here and compares raw.
+
+    Args:
+        stream: The resolved kind stream.
+
+    Returns:
+        Property -> its `keep`, as both kind folds (plain and copy-ranked)
+        take it; empty when the stream has no `render` map.
+    """
+    if stream.render is None:
+        return {}
+    return kept_keys_by_property(stream.render.items())
 
 
 def _kind_change_scope(sidecar: "Sidecar", stream: KindStream) -> frozenset[str]:
@@ -2322,6 +2395,7 @@ def _kind_stream_fold(
             record_identity=record_identity,
             reconcile=_stream_reconciliation(sidecar, fork_path),
             selection=_stream_state(resolution.selection_by_stream[stream.name]),
+            kept_keys=_stream_kept_keys(stream),
         ),
         col_names=record_fold_row_column_names(
             sidecar, kind, properties, record_identity
@@ -2351,7 +2425,7 @@ def _iter_kind_streams_inner(
     content='state-changes'. Nothing runs before the first pull. Each
     stream's fold runs with change_scope = its `only` /
     audited-minus-`ignore` / audited change scope (§ Change scope —
-    payload-independent of the stream's own `properties` selection,
+    independent of the stream's own `properties` selection,
     `properties` remains the fold's projection) and projection = the
     stream's declared properties, composed by `_compose_stream_query`: its
     render elections, its `where` as a semi-join (§ Row selection), and its
@@ -2645,7 +2719,7 @@ def iter_stream_events(
     two, at call time, the streaming pre-pass (`build_stream_identity`)
     guards and builds every identity index with `notice_sink`, so a broken
     elected key notices (marked bundle) or refuses (unmarked) before the
-    first event.
+    first event, and a `json_keys` key no value has is noticed there too.
 
     See § Ordering and `seq`, § Timestamp rendering, § Business Rules,
     § Message-key election.

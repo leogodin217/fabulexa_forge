@@ -5,13 +5,15 @@ from __future__ import annotations
 
 import json
 import re
-from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
-from typing import TYPE_CHECKING, Literal, cast
+from decimal import ROUND_HALF_UP, Context, Decimal, InvalidOperation
+from functools import partial
+from typing import TYPE_CHECKING, Literal, NamedTuple, cast
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Callable, Iterable, Mapping, Sequence
 
     import duckdb
+    import pyarrow as pa
 
     from fabulexa_forge.config.models import PredicateValue
 
@@ -976,7 +978,7 @@ def pinned_temporal_text_sql(
 
 
 # ---------------------------------------------------------------------------
-# Value rendering elections: decimal + json_precision authorities
+# Value rendering elections: decimal + json_keys authorities
 # ---------------------------------------------------------------------------
 
 
@@ -1028,65 +1030,122 @@ def render_decimal_expr(
     )
 
 
-def render_json_precision_expr(
+#: The SQL names of the two JSON functions `register_render_functions` registers.
+_JSON_KEYS_FUNCTION = "forge_json_keys"
+_JSON_KEPT_FUNCTION = "forge_json_kept"
+
+
+def render_json_keys_expr(
     source_expr: str,
-    leaves: "Mapping[str, int]",
+    keep: "Sequence[str] | None",
+    digits: "Mapping[str, int]",
     column_label: str,
     table_label: str,
 ) -> str:
-    """Compile the json_precision election to its SQL expression — a call to
-    the registered scalar (forge_json_precision), the one JSON-leaf
-    rendering authority every mode composes. Returns a bare expression (no
-    alias). The leaf map and the two attribution labels are spliced as
-    constant arguments of the call.
+    """The published text of a JSON cell: the one rendering every mode composes.
 
     Args:
-        source_expr: SQL expression producing the VARCHAR JSON payload.
-        leaves: Top-level key -> fraction digits, non-empty.
-        column_label: The column name for guard attribution.
-        table_label: The output table name for guard attribution.
+        source_expr: SQL for the VARCHAR payload.
+        keep: Keys published, or None for all.
+        digits: Key -> fraction digits; empty rounds nothing.
+        column_label: Column name for the error text.
+        table_label: Output table or stream name for the error text.
 
     Returns:
-        A SQL expression yielding the scalar's result: the payload with
-        declared leaves rounded in place, all other bytes preserved; NULL
-        in, NULL out.
+        A VARCHAR SQL expression; NULL in, NULL out.
+
+    Raises:
+        Nothing here. The query fails on a payload that is not a JSON object
+        or is nested too deeply to read, or a rounded key that is not a number,
+        occurs twice or rounds to more than `_MAX_ROUNDED_DIGITS` digits.
     """
-    leaves_literal = sql_literal(json.dumps(dict(leaves)))
-    column_literal = sql_literal(column_label)
-    table_literal = sql_literal(table_label)
+    selection = {"keep": None if keep is None else list(keep), "round": dict(digits)}
     return (
-        f"forge_json_precision({source_expr}, {leaves_literal},"
-        f" {column_literal}, {table_literal})"
+        f"{_JSON_KEYS_FUNCTION}({source_expr}, {sql_literal(json.dumps(selection))},"
+        f" {sql_literal(column_label)}, {sql_literal(table_label)})"
     )
 
 
-def _json_precision_payload_error(
-    table_label: str, column_label: str, value: str
-) -> ValueError:
-    """Build the guard error for a non-NULL payload that is not a valid JSON
-    object (unparseable, or a valid JSON value of a non-object shape).
+def kept_json_text_expr(text_expr: str, keep: "Sequence[str]") -> str:
+    """The text two payloads are compared by: the kept members, unrounded.
+
+    Args:
+        text_expr: SQL for the VARCHAR payload.
+        keep: Keys published.
+
+    Returns:
+        A VARCHAR SQL expression; NULL in, NULL out; text that is not a JSON
+        object, or is nested too deeply to read, is returned as it is. It never
+        fails the query.
+
+    Raises:
+        Nothing.
     """
+    return f"{_JSON_KEPT_FUNCTION}({text_expr}, {sql_literal(json.dumps(list(keep)))})"
+
+
+def _json_keys_payload_error(
+    table_label: str, column_label: str, shown: str | None
+) -> ValueError:
+    """Build the error for a payload that is not a JSON object.
+
+    Args:
+        table_label: Output table or stream name.
+        column_label: Column name.
+        shown: The payload's text, or None to withhold it.
+
+    Returns:
+        The error, to be raised by the caller.
+    """
+    prefix = f"column '{column_label}' on '{table_label}': json_keys requires"
+    if shown is None:
+        return ValueError(
+            f"{prefix} a JSON object (the text is not shown, because `keep` leaves"
+            " keys out; find the rows in run.duckdb with NOT json_valid(...) or"
+            " json_type(...) <> 'OBJECT')"
+        )
+    return ValueError(f"{prefix} a JSON object payload (value: {shown})")
+
+
+def _json_keys_nesting_error(
+    table_label: str, column_label: str, shown: str | None
+) -> ValueError:
+    """Build the error for a payload nested past Python's recursion limit.
+
+    Args:
+        table_label: Output table or stream name.
+        column_label: Column name.
+        shown: The payload's text, or None to withhold it.
+
+    Returns:
+        The error, to be raised by the caller.
+    """
+    text = (
+        "the text is not shown, because `keep` leaves keys out"
+        if shown is None
+        else f"value: {shown}"
+    )
     return ValueError(
-        f"column '{column_label}' on '{table_label}': json_precision requires"
-        f" a JSON object payload (value: {value})"
+        f"column '{column_label}' on '{table_label}': json_keys cannot read a"
+        f" payload nested too deeply ({text})"
     )
 
 
-def _json_precision_key_error(
+def _json_keys_round_error(
     table_label: str, column_label: str, key: str, reason: str, value: str
 ) -> ValueError:
-    """Build the guard error for one declared leaf key's failure (duplicate
-    top-level key, or a non-numeric, non-null value).
+    """Build the error for one rounded key's failure (duplicate top-level key,
+    a non-numeric, non-null value, or a result of too many digits).
     """
     return ValueError(
-        f"column '{column_label}' on '{table_label}': json_precision key"
+        f"column '{column_label}' on '{table_label}': json_keys key"
         f" '{key}': {reason} (value: {value})"
     )
 
 
 def _reject_json_constant(constant: str) -> float:
     """Reject the non-standard NaN/Infinity/-Infinity tokens Python's json
-    module accepts by default — the json_precision election requires
+    module accepts by default — the json_keys election requires
     strict JSON (RFC 8259), which has no such literals.
 
     Args:
@@ -1119,58 +1178,70 @@ def _skip_json_whitespace(payload: str, index: int) -> int:
     return match.end() if match else index
 
 
-def _scan_top_level_pairs(
-    payload: str, column_label: str, table_label: str
-) -> list[tuple[str, int, int, object]]:
-    """Parse `payload` as strict JSON, requiring a top-level object, and
-    return each top-level key's (key, value_start, value_end, decoded_value)
-    in document order — duplicate keys included as separate entries, left
-    for the caller to police against the declared leaf map.
+class _JsonMember(NamedTuple):
+    """One top-level member of a JSON object, with where its text lies."""
 
-    `value_start`/`value_end` bound the value's exact source text, so a
-    caller can replace it in place without disturbing surrounding bytes.
+    key: str
+    """The decoded key."""
+    key_start: int
+    key_end: int
+    value_start: int
+    value_end: int
+    value: object
+    """The decoded value; a number, whole or not, is a float."""
+
+
+def _scan_top_level_members(payload: str) -> list[_JsonMember]:
+    """Parse `payload` as strict JSON, requiring a top-level object, and
+    return its top-level members in document order, a repeated key's each.
+
+    Each member's offsets bound the exact source text of its key and its
+    value, so a caller can copy or replace them without re-spelling a byte.
 
     Args:
-        payload: The JSON document text (already known non-None).
-        column_label: The column name for guard attribution.
-        table_label: The output table name for guard attribution.
+        payload: The JSON document text.
 
     Returns:
-        The top-level pairs in document order (empty for `{}`).
+        The members (empty for `{}`).
 
     Raises:
         ValueError: `payload` is not valid JSON, or its top-level value is
             not a JSON object.
+        RecursionError: `payload` is nested past Python's recursion limit.
     """
-    decoder = json.JSONDecoder(parse_constant=_reject_json_constant)
+    # Python's int refuses more than 4,300 digits. A number's decoded value only
+    # tells its type: what is shown or rounded is its source text.
+    decoder = json.JSONDecoder(parse_int=float, parse_constant=_reject_json_constant)
     start = _skip_json_whitespace(payload, 0)
-    try:
-        top_value, end = decoder.raw_decode(payload, start)
-    except ValueError as exc:
-        raise _json_precision_payload_error(table_label, column_label, payload) from exc
+    top_value, end = decoder.raw_decode(payload, start)
     if _skip_json_whitespace(payload, end) != len(payload):
-        raise _json_precision_payload_error(table_label, column_label, payload)
+        raise ValueError("text follows the JSON value")
     if not isinstance(top_value, dict):
-        raise _json_precision_payload_error(table_label, column_label, payload)
+        raise ValueError("the JSON value is not an object")
 
     index = _skip_json_whitespace(payload, start + 1)
-    pairs: list[tuple[str, int, int, object]] = []
+    members: list[_JsonMember] = []
     if payload[index] == "}":
-        return pairs
+        return members
     while True:
-        key_value, index = decoder.raw_decode(payload, index)
-        key = cast(str, key_value)
-        index = _skip_json_whitespace(payload, index)
-        index = _skip_json_whitespace(payload, index + 1)  # past ':'
-        value_start = index
-        value, index = decoder.raw_decode(payload, index)
-        pairs.append((key, value_start, index, value))
-        index = _skip_json_whitespace(payload, index)
-        if payload[index] == ",":
-            index = _skip_json_whitespace(payload, index + 1)
-            continue
-        break
-    return pairs
+        key_start = index
+        key, key_end = decoder.raw_decode(payload, key_start)
+        index = _skip_json_whitespace(payload, key_end)
+        value_start = _skip_json_whitespace(payload, index + 1)  # past ':'
+        value, value_end = decoder.raw_decode(payload, value_start)
+        members.append(
+            _JsonMember(
+                cast(str, key), key_start, key_end, value_start, value_end, value
+            )
+        )
+        index = _skip_json_whitespace(payload, value_end)
+        if payload[index] != ",":
+            return members
+        index = _skip_json_whitespace(payload, index + 1)
+
+
+_MAX_ROUNDED_DIGITS = 28
+"""The most digits a rounded number may have, its fraction digits among them."""
 
 
 def _round_json_number_token(token: str, digits: int) -> str:
@@ -1188,127 +1259,316 @@ def _round_json_number_token(token: str, digits: int) -> str:
 
     Returns:
         The rounded value's plain decimal text.
+
+    Raises:
+        InvalidOperation: The result has more than `_MAX_ROUNDED_DIGITS`
+            digits, or the token's exponent is past what `Decimal` holds.
     """
     quantized = Decimal(token).quantize(
-        Decimal(1).scaleb(-digits), rounding=ROUND_HALF_UP
+        Decimal(1).scaleb(-digits),
+        rounding=ROUND_HALF_UP,
+        context=Context(prec=_MAX_ROUNDED_DIGITS),
     )
     if quantized == 0:
         quantized = abs(quantized)
     return format(quantized, "f")
 
 
-def forge_json_precision(
-    payload: str | None,
-    leaves_json: str,
+def _rounded_value_texts(
+    payload: str,
+    members: "Sequence[_JsonMember]",
+    digits: "Mapping[str, int]",
     column_label: str,
     table_label: str,
-) -> str | None:
-    """The json_precision scalar — exact, byte-preserving token replacement
-    over one payload. Registered on the emit's connection at open
-    (register_render_functions) and invoked only by expressions
-    render_json_precision_expr compiles. Python-side because the
-    transformation is not expressible in SQL: RE2-class regex cannot
-    distinguish a top-level key from the same name nested deeper, and JSON
-    re-serialization would re-spell undeclared bytes. A pure function of
-    its arguments.
+) -> dict[int, str]:
+    """The new text of each value a rounding replaces.
+
+    A rounded key whose value is the JSON literal `null` has no entry:
+    missing, not a contradiction.
 
     Args:
-        payload: The JSON payload text, or None (SQL NULL).
-        leaves_json: The declared leaf map as a compact JSON literal
-            ('{"discount_pct": 2}'), spliced as a constant by the compiler.
-        column_label: The column name for guard attribution, spliced as a
-            constant by the compiler.
-        table_label: The output table name likewise — two labels, so the
-            raised message composes the guards' shared column-on-table
-            shape without re-splitting a fused string.
+        payload: The cell's text.
+        members: Its top-level members.
+        digits: Key -> fraction digits.
+        column_label: Column name for the error text.
+        table_label: Output table or stream name for the error text.
 
     Returns:
-        The payload with each present, numeric declared top-level leaf's
-        value token replaced in place by its rounded decimal text — exact
-        decimal arithmetic on the token, exactly the declared fraction
-        digits, ties away from zero, plain decimal notation, unsigned when
-        the rounded value is zero — all other bytes preserved; None for
-        None; a leaf present as the JSON literal `null` left verbatim
-        (missingness, not a contradiction).
+        The value's start offset -> its rounded text, in document order.
 
     Raises:
-        ValueError: invalid payload, non-numeric non-null declared leaf, or
-            duplicate top-level key — the enriched message naming the
-            table, column, and key; DuckDB surfaces it as the query's
-            failure.
+        ValueError: A rounded key's value is not a number or rounds to more
+            than `_MAX_ROUNDED_DIGITS` digits, or the key occurs twice.
     """
-    if payload is None:
-        return None
-
-    leaves: dict[str, int] = json.loads(leaves_json)
-    pairs = _scan_top_level_pairs(payload, column_label, table_label)
-
-    edits: list[tuple[int, int, str]] = []
-    declared_seen: set[str] = set()
-    for key, value_start, value_end, value in pairs:
-        if key not in leaves:
+    rounded: dict[int, str] = {}
+    seen: set[str] = set()
+    for member in members:
+        key = member.key
+        if key not in digits:
             continue
-        if key in declared_seen:
-            raise _json_precision_key_error(
-                table_label,
-                column_label,
-                key,
-                "duplicate top-level key",
-                payload[value_start:value_end],
+        value_text = payload[member.value_start : member.value_end]
+        if key in seen:
+            raise _json_keys_round_error(
+                table_label, column_label, key, "duplicate top-level key", value_text
             )
-        declared_seen.add(key)
-
-        if value is None:
+        seen.add(key)
+        if member.value is None:
             continue
-        if isinstance(value, bool) or not isinstance(value, (int, float)):
-            raise _json_precision_key_error(
-                table_label,
-                column_label,
-                key,
-                "value is not numeric",
-                payload[value_start:value_end],
+        if not isinstance(member.value, float):
+            raise _json_keys_round_error(
+                table_label, column_label, key, "value is not numeric", value_text
             )
-        rounded = _round_json_number_token(payload[value_start:value_end], leaves[key])
-        edits.append((value_start, value_end, rounded))
+        try:
+            rounded_text = _round_json_number_token(value_text, digits[key])
+        except InvalidOperation as exc:
+            reason = (
+                f"rounded to {digits[key]} fraction digits, the value has more than"
+                f" {_MAX_ROUNDED_DIGITS} digits"
+            )
+            raise _json_keys_round_error(
+                table_label, column_label, key, reason, value_text
+            ) from exc
+        rounded[member.value_start] = rounded_text
+    return rounded
 
-    if not edits:
-        return payload
 
+def _replace_value_texts(
+    payload: str, members: "Iterable[_JsonMember]", replaced: "Mapping[int, str]"
+) -> str:
+    """The payload with some values' text replaced, every other byte as it was.
+
+    Args:
+        payload: The cell's text.
+        members: Its top-level members, document order.
+        replaced: A value's start offset -> its new text.
+
+    Returns:
+        The new text.
+    """
     pieces: list[str] = []
     cursor = 0
-    for start, end, replacement in edits:
-        pieces.append(payload[cursor:start])
-        pieces.append(replacement)
-        cursor = end
+    for member in members:
+        if member.value_start in replaced:
+            pieces.append(payload[cursor : member.value_start])
+            pieces.append(replaced[member.value_start])
+            cursor = member.value_end
     pieces.append(payload[cursor:])
     return "".join(pieces)
 
 
-def register_render_functions(conn: "duckdb.DuckDBPyConnection") -> None:
-    """Register the shared rendering scalar functions — today exactly one,
-    forge_json_precision — on a connection. Called once by the reader at
-    open: connection-scoped session setup, the session-zone pin's species.
-    Every registered function is a pure function of its arguments, so
-    registration adds nothing to the determinism statement.
+def _join_kept_members(
+    payload: str,
+    members: "Iterable[_JsonMember]",
+    keep: "frozenset[str]",
+    replaced: "Mapping[int, str]",
+) -> str:
+    """The kept members in source order as `{k:v,k:v}`.
 
-    DuckDB shares one function catalog across every connection to a
-    database, so a function the catalog already holds (registered by an
-    earlier open of the same database in this process) is not registered
-    again; being pure, the held one is the same function.
+    The punctuation is the same in every row: whitespace carried over from the
+    source would show which rows lost a key.
 
     Args:
-        conn: The emit's DuckDB connection.
+        payload: The cell's text.
+        members: Its top-level members, document order.
+        keep: Keys published.
+        replaced: A value's start offset -> the text shown instead of its own.
+
+    Returns:
+        The object's text; `{}` when no member is kept.
     """
+    kept = (
+        f"{payload[member.key_start : member.key_end]}:"
+        + replaced.get(
+            member.value_start, payload[member.value_start : member.value_end]
+        )
+        for member in members
+        if member.key in keep
+    )
+    return "{" + ",".join(kept) + "}"
+
+
+def published_json_text(
+    payload: str,
+    keep: "frozenset[str] | None",
+    digits: "Mapping[str, int]",
+    column_label: str,
+    table_label: str,
+) -> str:
+    """What a JSON cell shows.
+
+    Python-side because SQL cannot express it: a regex cannot tell a top-level
+    key from the same name nested deeper, and re-serialized JSON re-spells
+    bytes. Rounding is exact decimal arithmetic on the number's own text.
+
+    Args:
+        payload: The cell's text.
+        keep: Keys published, or None for all.
+        digits: Key -> fraction digits; empty rounds nothing.
+        column_label: Column name for the error text.
+        table_label: Output table or stream name for the error text.
+
+    Returns:
+        With `keep`: the kept members in source order as `{k:v,k:v}`, each
+        key and value its source text, rounded values in their rounded text.
+        Without: the payload with rounded numbers replaced in place, every
+        other byte as it was.
+
+    Raises:
+        ValueError: The payload is not a JSON object or is nested too deeply
+            to read (its text is in the message only when `keep` is None), or
+            a rounded key's value is not a number, occurs twice or rounds to
+            more than `_MAX_ROUNDED_DIGITS` digits.
+    """
+    members: list[_JsonMember] | None = None
+    nested_too_deeply = False
+    try:
+        members = _scan_top_level_members(payload)
+    except ValueError as exc:
+        if keep is None:
+            raise _json_keys_payload_error(table_label, column_label, payload) from exc
+    except RecursionError:
+        nested_too_deeply = True
+    if nested_too_deeply:
+        shown = payload if keep is None else None
+        raise _json_keys_nesting_error(table_label, column_label, shown)
+    if members is None:
+        # Raised out here: the decoder's error holds the payload, and inside
+        # the handler it would stay reachable as `__context__`.
+        raise _json_keys_payload_error(table_label, column_label, None)
+    rounded = _rounded_value_texts(payload, members, digits, column_label, table_label)
+    if keep is None:
+        return _replace_value_texts(payload, members, rounded)
+    return _join_kept_members(payload, members, keep, rounded)
+
+
+def kept_json_text(payload: str, keep: "frozenset[str]") -> str:
+    """The text two payloads are compared by.
+
+    Args:
+        payload: The cell's text.
+        keep: Keys published.
+
+    Returns:
+        The kept members, unrounded, as `published_json_text` joins them; the
+        payload itself when it is not a JSON object or is nested too deeply
+        to read.
+
+    Raises:
+        Nothing.
+    """
+    try:
+        members = _scan_top_level_members(payload)
+    except (ValueError, RecursionError):  # RecursionError: nested past Python's limit
+        return payload
+    return _join_kept_members(payload, members, keep, {})
+
+
+def _map_payloads(
+    payloads: "pa.ChunkedArray", text_of: "Callable[[str], str]"
+) -> "pa.Array":
+    """Apply a pure text function to a batch, once per distinct payload.
+
+    Args:
+        payloads: The batch's cells, none of them NULL.
+        text_of: The function.
+
+    Returns:
+        One text per cell, in batch order.
+
+    Raises:
+        ValueError: `text_of` raises it; the first such cell's.
+    """
+    import pyarrow as pa
+
+    cells = cast("list[str]", payloads.to_pylist())
+    texts = {payload: text_of(payload) for payload in dict.fromkeys(cells)}
+    return pa.array([texts[payload] for payload in cells], type=pa.string())
+
+
+def _published_json_texts(
+    payloads: "pa.ChunkedArray",
+    selections: "pa.ChunkedArray",
+    column_labels: "pa.ChunkedArray",
+    table_labels: "pa.ChunkedArray",
+) -> "pa.Array":
+    """`published_json_text` over one batch, as DuckDB calls it.
+
+    Args:
+        payloads: The batch's cells.
+        selections: The `keep` / `round` pair as JSON text, the same in each row.
+        column_labels: The column name, the same in each row.
+        table_labels: The table or stream name, the same in each row.
+
+    Returns:
+        One text per cell.
+
+    Raises:
+        ValueError: As `published_json_text`.
+    """
+    if len(payloads) == 0:  # a batch of NULLs: there is no first row to read
+        return _map_payloads(payloads, str)
+    selection = json.loads(selections[0].as_py())
+    keep = None if selection["keep"] is None else frozenset(selection["keep"])
+    return _map_payloads(
+        payloads,
+        partial(
+            published_json_text,
+            keep=keep,
+            digits=selection["round"],
+            column_label=column_labels[0].as_py(),
+            table_label=table_labels[0].as_py(),
+        ),
+    )
+
+
+def _kept_json_texts(
+    payloads: "pa.ChunkedArray", keeps: "pa.ChunkedArray"
+) -> "pa.Array":
+    """`kept_json_text` over one batch, as DuckDB calls it.
+
+    Args:
+        payloads: The batch's cells.
+        keeps: The kept keys as a JSON list, the same in each row.
+
+    Returns:
+        One text per cell.
+    """
+    if len(payloads) == 0:  # a batch of NULLs: there is no first row to read
+        return _map_payloads(payloads, str)
+    keep = frozenset(json.loads(keeps[0].as_py()))
+    return _map_payloads(payloads, partial(kept_json_text, keep=keep))
+
+
+def register_render_functions(conn: "duckdb.DuckDBPyConnection") -> None:
+    """Register the rendering and the comparison functions, batched.
+
+    Each is a pure function of its arguments. A function the database already
+    holds is not registered again: DuckDB shares one function catalog across
+    every connection to a database. DuckDB takes NULL cells out of a batch
+    before the call, so a batch of NULLs arrives with no rows: each function
+    returns an empty result for it and reads no argument.
+
+    Args:
+        conn: The emit's connection.
+
+    Returns:
+        None.
+
+    Raises:
+        duckdb.Error: Registration fails.
+    """
+    from duckdb.functional import PythonUDFType
     from duckdb.typing import VARCHAR
 
-    held = conn.execute(
-        "SELECT 1 FROM duckdb_functions() WHERE function_name = 'forge_json_precision'"
-    ).fetchone()
-    if held is not None:
-        return
-    conn.create_function(
-        "forge_json_precision",
-        forge_json_precision,
-        [VARCHAR, VARCHAR, VARCHAR, VARCHAR],
-        VARCHAR,
+    functions: tuple[tuple[str, Callable[..., pa.Array], int], ...] = (
+        (_JSON_KEYS_FUNCTION, _published_json_texts, 4),
+        (_JSON_KEPT_FUNCTION, _kept_json_texts, 2),
     )
+    for name, function, arity in functions:
+        held = conn.execute(
+            "SELECT 1 FROM duckdb_functions() WHERE function_name = ?", [name]
+        ).fetchone()
+        if held is None:
+            conn.create_function(
+                name, function, [VARCHAR] * arity, VARCHAR, type=PythonUDFType.ARROW
+            )

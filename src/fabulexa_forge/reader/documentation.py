@@ -31,13 +31,15 @@ class ColumnDoc:
     """Resolved documentation for one declared column.
 
     origin names the single authority that answered: "contract" for a
-    structural column (pinned strings, instance placeholders bound),
+    structural column (pinned strings, instance placeholders bound; the
+    companion dictionary rewords the description and keeps the origin),
     "sidecar" for a per-run column (verbatim carry), "author" for a
     companion-dictionary resolution answered by the export config's
-    per-column description override, "forge" for a companion-dictionary
-    resolution answered by the forge-pinned event-log column set. This
-    reader's documentation view never produces "author" or "forge" — both
-    are stamped only downstream, by the companion dictionary.
+    per-column description override, "forge" for a description forge wrote:
+    a change-log, calendar or calendar-key column, a grain channel, or a
+    column the plan computes. This reader's documentation view never
+    produces "author" or "forge" — both are stamped only downstream, by the
+    export plans and the companion dictionary.
     """
 
     description: str | None
@@ -196,7 +198,7 @@ def _pinned_family_for_category(category: str) -> str | None:
     return None
 
 
-def _structural_lookup_key(family: str, column_name: str) -> tuple[str, str | None]:
+def structural_lookup_key(family: str, column_name: str) -> tuple[str, str | None]:
     """The pinned block's lookup key for a column, and its `<name>` binding.
 
     A `ref_index__<name>` or `ref_kind__<name>` records column keys on its
@@ -258,7 +260,7 @@ def _resolve_structural_doc(table: "TableSpec", column_name: str) -> ColumnDoc |
     if family is None:
         return None
     pinned = _STRUCTURAL_COLUMN_DOCS[family]
-    lookup_key, name_binding = _structural_lookup_key(family, column_name)
+    lookup_key, name_binding = structural_lookup_key(family, column_name)
     entry = pinned.get(lookup_key)
     if entry is None:
         return None

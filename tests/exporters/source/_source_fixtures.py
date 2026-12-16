@@ -1549,7 +1549,7 @@ _VALUE_ELECTION_WIDGET_OFFSET_NS = 5 * 3600 * _MS
 def build_value_election_source_emit(tmp_path: Path) -> Path:
     """Build the value-rendering-election render fixture: one `widget`
     records kind, one row, carrying one payload column per new election kind
-    (`decimal` / `instant` / `date_parse` / `json_precision`) alongside the
+    (`decimal` / `instant` / `date_parse` / `json_keys`) alongside the
     structural `created_sim_time` the `instant` election's identical-value
     comparison needs.
 
@@ -1718,7 +1718,7 @@ def build_value_election_events_emit(tmp_path: Path) -> Path:
         second raw change rounding to the SAME decimal(6,3) text as the
         prior value, "45.679" — the invariance fixture: an "equal-looking"
         `u` pair over a genuine raw change).
-    - prop__payload (VARCHAR JSON, `json_precision`): w001 created@100ms
+    - prop__payload (VARCHAR JSON, `json_keys`): w001 created@100ms
         `{"pct": 0.125, "note": "x"}`, updated@150ms
         `{"pct": 0.25, "note": "y"}`.
     - prop__opened_at (VARCHAR, `date_parse` "%Y-%m-%d"): w001

@@ -26,7 +26,7 @@ from fabulexa_forge.config.models import (
     ExportConfig,
     FkClause,
     IncrementalConfig,
-    JsonPrecisionSpec,
+    JsonKeysSpec,
     LookupClause,
     PathHop,
     RebaseConfig,
@@ -438,7 +438,7 @@ def test_derived_date_parse_and_timestamp_raises() -> None:
 
 
 # ---------------------------------------------------------------------------
-# derived: decimal / derived: json_precision (value-rendering-elections
+# derived: decimal / derived: json_keys (value-rendering-elections
 # Phase 5 — the dimensional derived spellings)
 # ---------------------------------------------------------------------------
 
@@ -452,7 +452,7 @@ def test_derived_decimal_alone_parses() -> None:
     assert spec.decimal.from_ == "prop__amount"
     assert spec.decimal.as_ == (4, 3)
     assert spec.date_parse is None
-    assert spec.json_precision is None
+    assert spec.json_keys is None
 
 
 def test_derived_decimal_and_timestamp_raises() -> None:
@@ -477,42 +477,42 @@ def test_decimal_spec_bounds_rejects(precision: int, scale: int) -> None:
         DecimalSpec.model_validate({"from": "prop__amount", "as": [precision, scale]})
 
 
-def test_derived_json_precision_alone_parses() -> None:
-    """A DerivedSpec with only `json_precision` set parses into a typed
-    JsonPrecisionSpec."""
+def test_derived_json_keys_alone_parses() -> None:
+    """A DerivedSpec with only `json_keys` set parses into a typed
+    JsonKeysSpec."""
     spec = DerivedSpec.model_validate(
-        {"json_precision": {"from": "prop__payload", "leaves": {"discount": 2}}}
+        {"json_keys": {"from": "prop__payload", "round": {"discount": 2}}}
     )
-    assert spec.json_precision is not None
-    assert spec.json_precision.from_ == "prop__payload"
-    assert spec.json_precision.leaves == {"discount": 2}
+    assert spec.json_keys is not None
+    assert spec.json_keys.from_ == "prop__payload"
+    assert spec.json_keys.round == {"discount": 2}
     assert spec.decimal is None
     assert spec.date_parse is None
 
 
-def test_derived_json_precision_and_decimal_raises() -> None:
-    """json_precision + decimal combination raises."""
+def test_derived_json_keys_and_decimal_raises() -> None:
+    """json_keys + decimal combination raises."""
     with pytest.raises(ValidationError, match="exactly one"):
         DerivedSpec.model_validate(
             {
-                "json_precision": {"from": "prop__payload", "leaves": {"x": 2}},
+                "json_keys": {"from": "prop__payload", "round": {"x": 2}},
                 "decimal": {"from": "prop__amount", "as": [4, 3]},
             }
         )
 
 
-def test_json_precision_spec_empty_leaves_rejects() -> None:
-    """JsonPrecisionSpec rejects an empty leaf map — the same shape
-    `JsonPrecisionElection.json_precision_shape` enforces (shared validator)."""
-    with pytest.raises(ValidationError, match="must not be empty"):
-        JsonPrecisionSpec.model_validate({"from": "prop__payload", "leaves": {}})
+def test_json_keys_spec_empty_round_rejects() -> None:
+    """JsonKeysSpec rejects an empty `round` map — the same shape
+    `JsonKeys.json_keys_shape` enforces (shared validator)."""
+    with pytest.raises(ValidationError, match="json_keys.round names no key"):
+        JsonKeysSpec.model_validate({"from": "prop__payload", "round": {}})
 
 
-def test_json_precision_spec_digits_out_of_range_rejects() -> None:
-    """JsonPrecisionSpec rejects a digits value outside 0..12."""
+def test_json_keys_spec_digits_out_of_range_rejects() -> None:
+    """JsonKeysSpec rejects a digits value outside 0..12."""
     with pytest.raises(ValidationError, match="0..12"):
-        JsonPrecisionSpec.model_validate(
-            {"from": "prop__payload", "leaves": {"discount": 13}}
+        JsonKeysSpec.model_validate(
+            {"from": "prop__payload", "round": {"discount": 13}}
         )
 
 

@@ -7,11 +7,19 @@ return value is row count, ExportRuntimeError on failure.
 from __future__ import annotations
 
 import csv
+import json
+from datetime import datetime, timezone
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
+import duckdb
 import pytest
+from _support.emit_rows import structural_row
+from _support.sidecar_builder import OriginDecl, TypeDecl, prop_column, write_emit
 
 from exporters._emit_fixtures import build_test_emit
+from fabulexa_forge import cli
+from fabulexa_forge.anchor import EffectiveAnchor
 from fabulexa_forge.errors import ExportRuntimeError
 from fabulexa_forge.reader.emit import open_emit, pin_session_timezone
 from fabulexa_forge.writers.csv import csv_output_paths, write_csv
@@ -133,6 +141,12 @@ def test_write_csv_query_failure_raises_export_runtime_error(tmp_path: Path) -> 
 # ---------------------------------------------------------------------------
 
 
+_NEW_YORK = EffectiveAnchor(
+    start_instant=datetime(2024, 1, 15, 12, 0, 0, tzinfo=timezone.utc),
+    timezone=ZoneInfo("America/New_York"),
+)
+
+
 def _rows(csv_path: Path) -> list[list[str]]:
     return list(csv.reader(csv_path.read_text(encoding="utf-8").splitlines()))
 
@@ -164,21 +178,12 @@ def test_write_csv_time_form(tmp_path: Path) -> None:
 def test_write_csv_timestamptz_form(tmp_path: Path) -> None:
     """A TIMESTAMPTZ column serializes as local wall clock + offset in the
     pinned (anchor) zone, regardless of what zone the value was authored in."""
-    from datetime import datetime, timezone
-    from zoneinfo import ZoneInfo
-
-    from fabulexa_forge.anchor import EffectiveAnchor
-
     emit_dir = build_test_emit(tmp_path)
     out_dir = tmp_path / "out"
     out_dir.mkdir()
 
-    anchor = EffectiveAnchor(
-        start_instant=datetime(2024, 1, 15, 12, 0, 0, tzinfo=timezone.utc),
-        timezone=ZoneInfo("America/New_York"),
-    )
     with open_emit(emit_dir) as emit:
-        pin_session_timezone(emit, anchor)
+        pin_session_timezone(emit, _NEW_YORK)
         write_csv(
             emit,
             "t",
@@ -319,6 +324,169 @@ def test_write_csv_decimal_null_renders_empty_field(tmp_path: Path) -> None:
         write_csv(emit, "t", (sql,), out_dir)
 
     assert _rows(out_dir / "t.csv") == [["amount"], [""]]
+
+
+# ---------------------------------------------------------------------------
+# Plain types, BLOB, and nested types
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("value", "text"),
+    [
+        ("true", "True"),
+        ("CAST(-7 AS BIGINT)", "-7"),
+        ("CAST(0.5 AS FLOAT)", "0.5"),
+        ("CAST(1e300 AS DOUBLE)", "1e+300"),
+        ("'a, \"b\"'", 'a, "b"'),
+        ("'[1, 2]'", "[1, 2]"),
+    ],
+)
+def test_write_csv_plain_type_forms(tmp_path: Path, value: str, text: str) -> None:
+    """A type with no pinned form is written as Python's text of the value."""
+    with open_emit(build_test_emit(tmp_path)) as emit:
+        write_csv(emit, "t", (f"SELECT {value} AS v",), tmp_path)
+
+    assert _rows(tmp_path / "t.csv") == [["v"], [text]]
+
+
+def test_write_csv_blob_form(tmp_path: Path) -> None:
+    """A BLOB is lowercase hex, two digits a byte; an empty one and a NULL are
+    both an empty field."""
+    sql = (
+        "SELECT i, v FROM (VALUES (0, '\\xAB\\x00\\x0F'::BLOB), (1, 'az'::BLOB),"
+        " (2, ''::BLOB), (3, NULL)) AS t(i, v) ORDER BY i"
+    )
+    with open_emit(build_test_emit(tmp_path)) as emit:
+        written = write_csv(emit, "t", (sql,), tmp_path)
+
+    assert _rows(tmp_path / "t.csv")[1:] == [
+        ["0", "ab000f"],
+        ["1", "617a"],
+        ["2", ""],
+        ["3", ""],
+    ]
+    assert dict(written.columns)["v"] == "BLOB"
+
+
+@pytest.mark.parametrize(
+    ("sql_type", "value", "text"),
+    [
+        ("INTEGER[]", "[1, NULL, 3]", "[1, NULL, 3]"),
+        ("INTEGER[]", "[]", "[]"),
+        ("INTEGER[]", "NULL", ""),
+        ("VARCHAR[]", "['a, b', 'NULL', NULL]", "['a, b', 'NULL', NULL]"),
+        ("INTEGER[2]", "[1, NULL]", "[1, NULL]"),
+        ("INTEGER[2]", "NULL", ""),
+        (
+            "STRUCT(a INTEGER, b VARCHAR)",
+            "{'a': 1, 'b': NULL}",
+            "{'a': 1, 'b': NULL}",
+        ),
+        ("STRUCT(a INTEGER, b VARCHAR)", "NULL", ""),
+        ("STRUCT(a INTEGER)[]", "[{'a': 1}, NULL]", "[{'a': 1}, NULL]"),
+        ("MAP(VARCHAR, INTEGER)", "MAP {'x': 1, 'y': NULL}", "{x=1, y=NULL}"),
+        ("MAP(VARCHAR, INTEGER)", "NULL", ""),
+        (
+            "TIMESTAMP WITH TIME ZONE[]",
+            "['2024-07-05 12:00:00+00', '2024-01-05 12:00:00+00', NULL]",
+            "['2024-07-05 08:00:00-04', '2024-01-05 07:00:00-05', NULL]",
+        ),
+        ("BLOB[]", "['\\xABz'::BLOB]", "[\\xABz]"),
+        ("BIT[]", "['0101', NULL]", "[0101, NULL]"),
+        ("TIME WITH TIME ZONE[]", "['12:00:00+05:30']", "['12:00:00+05:30']"),
+        (
+            "UUID[]",
+            "['abcdef00-0000-4000-8000-000000000001']",
+            "[abcdef00-0000-4000-8000-000000000001]",
+        ),
+    ],
+)
+def test_write_csv_nested_form(
+    tmp_path: Path, sql_type: str, value: str, text: str
+) -> None:
+    """A nested cell is DuckDB's text of it in the session's zone, which casts
+    back to the value; the reported type stays the nested one."""
+    typed = f"CAST({value} AS {sql_type})"
+    with open_emit(build_test_emit(tmp_path)) as emit:
+        pin_session_timezone(emit, _NEW_YORK)
+        written = write_csv(emit, "t", (f"SELECT 0 AS k, {typed} AS v",), tmp_path)
+
+    ((_, cell),) = _rows(tmp_path / "t.csv")[1:]
+    assert cell == text
+    assert dict(written.columns)["v"] == sql_type
+    with duckdb.connect(":memory:") as conn:
+        conn.execute("SET TimeZone = 'America/New_York'")
+        read_back = f"CAST(NULLIF(?, '') AS {sql_type})"
+        answer = conn.execute(
+            f"SELECT COALESCE(CAST({typed} AS VARCHAR), ''),"
+            f" {read_back} IS NOT DISTINCT FROM {typed}",
+            [cell],
+        ).fetchone()
+    assert answer == (cell, True)
+
+
+def test_write_csv_nested_rows_keep_their_order(tmp_path: Path) -> None:
+    """Over more rows than are converted at a time, NULL cells between them."""
+    count = 70_000
+    sql = (
+        "SELECT i, CASE WHEN i % 7 = 0 THEN NULL ELSE [i, i + 1] END AS v"
+        f" FROM range({count}) AS r(i) ORDER BY i"
+    )
+    with open_emit(build_test_emit(tmp_path)) as emit:
+        write_csv(emit, "t", (sql,), tmp_path)
+
+    assert _rows(tmp_path / "t.csv")[1:] == [
+        [str(i), "" if i % 7 == 0 else f"[{i}, {i + 1}]"] for i in range(count)
+    ]
+
+
+def test_export_manifest_names_the_nested_type(tmp_path: Path) -> None:
+    """A CSV export's manifest states the column's type, not its cells' text."""
+    emit_dir, out = tmp_path / "emit", tmp_path / "out"
+    emit_dir.mkdir()
+    row = structural_row("d1", 0, 0, 0, "arrives:listed", 0)
+    write_emit(
+        emit_dir,
+        types=(
+            TypeDecl(
+                name="device",
+                role="dimension",
+                origins=(OriginDecl("arrives:listed", "arrives", name="listed"),),
+                properties=(
+                    prop_column(
+                        "prop__ports",
+                        "BIGINT[]",
+                        history_tracked=False,
+                        temporal_class="constant",
+                    ),
+                ),
+            ),
+        ),
+        rows={"records__device": [row | {"prop__ports": [80, None]}]},
+        extra={
+            "runtime": {
+                "timezone": "UTC",
+                "start_datetime": "2024-01-01T00:00:00+00:00",
+            }
+        },
+    )
+    config = tmp_path / "export.yaml"
+    config.write_text(
+        "title: Test export\nmode: source\nsource:\n  tables:\n"
+        "    - {name: devices, kind: device, columns: [prop__ports]}\n",
+        encoding="utf-8",
+    )
+
+    argv = ["export", str(emit_dir), str(config), str(out), "--fmt", "csv"]
+    assert cli.main(argv) == 0
+
+    (manifest_path,) = out.glob("*manifest.json")
+    (table,) = json.loads(manifest_path.read_text(encoding="utf-8"))["tables"]
+    types = {column["name"]: column["type"] for column in table["columns"]}
+    header, cells = _rows(out / "devices.csv")
+    assert types["ports"] == "BIGINT[]"
+    assert dict(zip(header, cells, strict=True))["ports"] == "[80, NULL]"
 
 
 # ---------------------------------------------------------------------------

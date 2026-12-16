@@ -1,11 +1,11 @@
 """Render tests for the three new value-rendering elections (`decimal`,
-`instant`, `json_precision`) on `build_base_render_sql`
+`instant`, `json_keys`) on `build_base_render_sql`
 (`docs/architecture/value-rendering-elections.md` § Semantics,
 § Cross-mode identity and determinism).
 
 Each new election's compiled expression is asserted against the shared
 authority it composes through (`render_decimal_expr` /
-`render_json_precision_expr` / the existing `render_anchor_temporal_expr`),
+`render_json_keys_expr` / the existing `render_anchor_temporal_expr`),
 the same authorities source-mode composes — the two modes' rendered text for
 the same value is therefore byte-identical by construction. Structural-instant
 shorthand and `date_parse` render behavior is already covered by
@@ -32,12 +32,13 @@ from typing import Iterator
 
 from _support.notices import discard_notice_sink
 
-from fabulexa_forge._sql import render_decimal_expr, render_json_precision_expr
+from fabulexa_forge._sql import render_decimal_expr, render_json_keys_expr
 from fabulexa_forge.anchor import render_anchor_temporal_expr, resolve_effective_anchor
 from fabulexa_forge.config.models import (
     DecimalElection,
     InstantElection,
-    JsonPrecisionElection,
+    JsonKeys,
+    JsonKeysElection,
 )
 from fabulexa_forge.derivations.guard import require_single_branch
 from fabulexa_forge.exporters.base.plan import BaseTableSpec, build_base_plan
@@ -113,13 +114,13 @@ def test_render_decimal_composes_authority_expr(tmp_path: Path) -> None:
 
 
 # ---------------------------------------------------------------------------
-# `json_precision`: composes `render_json_precision_expr`
+# `json_keys`: composes `render_json_keys_expr`
 # ---------------------------------------------------------------------------
 
 
-def test_render_json_precision_composes_authority_expr(tmp_path: Path) -> None:
-    """A `json_precision`-elected VARCHAR payload column renders through
-    `render_json_precision_expr`, rounding the declared leaf in place while
+def test_render_json_keys_composes_authority_expr(tmp_path: Path) -> None:
+    """A `json_keys`-elected VARCHAR payload column renders through
+    `render_json_keys_expr`, rounding the declared leaf in place while
     preserving every other byte."""
     with _widget_emit(tmp_path) as (emit, spec, fork_path):
         anchor = resolve_effective_anchor(emit.sidecar.runtime(), None, None, None)
@@ -128,15 +129,16 @@ def test_render_json_precision_composes_authority_expr(tmp_path: Path) -> None:
             render=(
                 (
                     "prop__context",
-                    JsonPrecisionElection(json_precision={"discount_pct": 2}),
+                    JsonKeysElection(json_keys=JsonKeys(round={"discount_pct": 2})),
                 ),
             ),
         )
         sql = build_base_render_sql(emit.sidecar, fork_path, elected_spec, anchor, None)
         rows = {r["id"]: r for r in _rows(emit, sql)}
     expected = (
-        render_json_precision_expr(
+        render_json_keys_expr(
             '"_base"."prop__context"',
+            None,
             {"discount_pct": 2},
             "prop__context",
             spec.table_name,
@@ -189,13 +191,13 @@ def test_render_instant_renders_identically_to_structural_instant(
 
 def test_render_no_election_byte_identical_to_default(tmp_path: Path) -> None:
     """A table declaring no `render` map at all composes no decimal guard and
-    no json_precision call: the default rendering stays a plain cast-back."""
+    no json_keys call: the default rendering stays a plain cast-back."""
     with _widget_emit(tmp_path) as (emit, spec, fork_path):
         anchor = resolve_effective_anchor(emit.sidecar.runtime(), None, None, None)
         sql = build_base_render_sql(emit.sidecar, fork_path, spec, anchor, None)
     assert 'CAST("_base"."prop__error_rate" AS DOUBLE) AS "prop__error_rate"' in sql
     assert "DECIMAL(" not in sql
-    assert "forge_json_precision(" not in sql
+    assert "forge_json_keys(" not in sql
 
 
 # ---------------------------------------------------------------------------
@@ -239,13 +241,13 @@ def test_reference_value_column_unaffected_by_render_entry(tmp_path: Path) -> No
             render=(
                 (
                     "prop__lead_id",
-                    JsonPrecisionElection(json_precision={"x": 2}),
+                    JsonKeysElection(json_keys=JsonKeys(round={"x": 2})),
                 ),
             ),
         )
         sql = build_base_render_sql(emit.sidecar, fork_path, elected_spec, anchor, None)
         table = emit.query_typed(sql, ()).data.to_pydict()
-    assert "forge_json_precision(" not in sql
+    assert "forge_json_keys(" not in sql
     id_out = elected_spec.column_renames["record_id"]
     lead_out = elected_spec.column_renames.get("ref_index__lead_id", "lead_id_key")
     rows = dict(zip(table[id_out], table["prop__lead_id"]))

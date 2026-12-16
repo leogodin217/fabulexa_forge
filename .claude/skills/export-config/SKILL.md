@@ -476,13 +476,14 @@ keys (§ Per mode, Dimensional).
    `uv run python tools/qa/scd2_windows.py my-config.yaml <out>.duckdb` must exit 0
    with every Type-2 table in `scd2_tables_checked`.
 
-   Then read the generated `<out>-<mode>-readme.md`: its table
-   and column descriptions are inherited from the sidecar, so they speak of the
-   *type* and its engine bookkeeping, not your table. A collection fact reads as the
-   collection ("every record currently waiting"), a fact and a dim over one type both
-   get the type's line, and `fk` / `derived` columns get none. Override each wrong or
-   missing one with `description:` on the table or column
-   (`examples/recipes/table-descriptions/config.yaml`).
+   Then read the generated `<out>-<mode>-readme.md` as its reader will. Forge writes
+   the dates covered, how to read each shape of table, the index, the "joins" marks
+   and the text of every structural, `fk`, `derived` and `date_ref` column. The
+   other table and column descriptions are inherited from the sidecar, so they speak
+   of the *type*, not your table: a collection fact reads as the collection ("every
+   record currently waiting"), and a fact and a dim over one type both get the
+   type's line. Override each wrong or missing one with `description:` on the table
+   or column (`examples/recipes/table-descriptions/config.yaml`).
 
    Fix and re-run from step 4. The config is done when it exits 0 **and** this profile
    holds no surprise you cannot justify from the atlas.
@@ -1026,6 +1027,30 @@ or `junction` tables (`membership: {kind, property}`); `source.events` is the on
   `rename` reaches properties only: the update that ends a record carries
   `active` and `deactivated_at` under those names, whatever the table renames
   `deactivated_at` to (a source `rename` of it is refused). Say so in the header.
+- **Publish a JSON column by named keys** when one key is the fact and another is an
+  answer or noise: `render: {prop__context: {json_keys: {keep: [bytes_transferred],
+  round: {bytes_transferred: 0}}}}` (`examples/recipes/source/source-json-keys/config.yaml`).
+  Source, base and streams (key `context`) take it under `render`; a dimensional
+  column takes `derived: {json_keys: {from: prop__context, keep: [...]}}`. `keep`
+  selects top-level keys, `round` alone selects nothing. A write that changes only
+  left-out keys makes no log `update`, no `u` event and no Type-2 version. A key no
+  value has prints a notice and the run goes on: read it, it is usually a misspelling.
+  A `history_point` or `history_interval` grain refuses `keep`. `keep` governs its own
+  column and nothing else, so check each place it does not reach:
+  - `last_mutation_sim_time` (`updated_at`) moves on any write: leave it out of a table
+    that hides a key of a *tracked* property.
+  - The same property published without `keep` in another table, or copied by a `lookup`.
+  - A property the log audits and no table emits: the log shows it whole. Emit it from a
+    table under `keep`, or `ignore` it in the log.
+  - A stream whose change scope holds the property but whose `properties` does not: a
+    hidden write still emits a `u`. `ignore` it.
+  - A key inside a kept key's object or array.
+  - A `where` value, which the manifest's copy of the config shows.
+  - The emit's prose about the table or the scenario, which the README forwards: write
+    the table's `description` and the overlay's `## scenario`. (The column's own
+    description, declared values and unit are not forwarded under `keep`.)
+  - Rows tied at one instant, which in practice only a corrupted emit holds: which one
+    wins follows the whole value, and one can show as an update with no difference.
 - A `versions` row's `item_type` is the type's name, not the table's: when the
   table's noun is not the type's word (`infrastructure` shipped as
   `storefront_hosts`), set the source's `item_type:` to the table's singular noun
@@ -1227,8 +1252,9 @@ legitimate value of a shipped column, and say so in its header) and run
 `tools/qa/label_free.py --labels labels.yaml --dataset <out>.duckdb` (or
 `--stream-dir <dir>`): exit 0 or the tier is not unlabeled. Dropping the label
 column is not enough: a kept JSON column can carry it (a decision's `context`
-records its lifecycle state), and no surface drops one JSON key, so the whole
-column goes and the header says what left with it. Both scans match a token
+records its lifecycle state): publish the column by the keys that are safe
+(`json_keys.keep`, § Per mode, Source) and say in the header which key is left out
+and why. Both scans match a token
 that is a whole value or JSON-quoted inside JSON text (a dataset cell, a stream
 string leaf); a token inside a longer name is not a hit. So an audit log
 (`events:`) leaks through its JSON keys too: the `changes` of a kind with
@@ -1300,20 +1326,22 @@ export lacks (a sidecar column) is not checked. Ship at exit 0 (1 is a finding,
 checked: look each up in `duckdb_columns()` of the export, and run each
 derivation's numbers there before you write them.
 
-**The README repeats the emit's scenario narrative** (`scenario_description`)
-after the overlay's `## overview`, and the manifest mirrors it. When that narrative
+**The README's overview has one voice**: the overlay's `## overview`, alone. An
+export without one opens with the emit's scenario narrative
+(`scenario_description`), so write an overview for every export you publish. The
+manifest carries the narrative either way. When that narrative
 gives away what the export's reader is meant to find (an unlabeled hunt tier
 whose emit says how many hosts attack and how), add a `## scenario` slot to the
-overlay: its text renders, and is mirrored, in place of the emit's; an empty
-`## scenario` withholds it. The manifest then records
+overlay: its text stands in the emit's place in the manifest, and in a README
+without an overview; an empty `## scenario` withholds it. The manifest then records
 `scenario_description_origin: readme_overlay`, so the text is never mistaken for
 the emit's. Write what the dataset's own handout would say (the system, the
 span, the inventory), never the hosts' intent or counts. Leave the slot out of
-a labeled tier's overlay: there the emit's narrative is the point. The same
-emit prose reaches the README a second way: a source event log's `item_type`
+a labeled tier's overlay: there the emit's narrative is the point. The emit's
+prose reaches the README another way: a source event log's `item_type`
 values are glossed with each source kind's description. Give such an events
-source a `description:` (re-voices that label's gloss) and read the rendered
-`Declared values:` lists before you publish.
+source a `description:` (re-voices that label's gloss) and read the values listed
+under each column before you publish.
 
 ## Hard rules
 

@@ -15,9 +15,9 @@ TIMESTAMP denotation authority — and `render_date_parse_expr`, the one
 VARCHAR->{DATE,TIME,TIMESTAMP} parse renderer every mode (dimensional,
 source, base) shares (temporal-elections sprint Phase 4;
 scd2-derived-temporal-parse sprint Phase 1 widens the family beyond DATE).
-Also covers `render_decimal_expr` / `render_json_precision_expr` /
-`forge_json_precision` / `register_render_functions` — the two value-
-rendering-election authorities (value-rendering-elections sprint Phase 1).
+Also covers `render_decimal_expr` and the JSON cell functions
+(`published_json_text` / `kept_json_text`, the two expressions that call them
+and `register_render_functions`).
 Also covers `is_varchar_type`, the one VARCHAR predicate, `holds_zoned_instant`, the
 one test of a type printed in the session's zone, and the producer-declared
 type surface: `is_declared_type_name` and the one cast, `cast_to_declared_type`.
@@ -26,37 +26,48 @@ type surface: `is_declared_type_name` and the one cast, `cast_to_declared_type`.
 from __future__ import annotations
 
 import ast
+import contextlib
+import functools
 import random
+import re
+from collections import Counter
 from datetime import date, datetime, time
 from decimal import Decimal
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import duckdb
 import pytest
 from pydantic import TypeAdapter
 
 import fabulexa_forge
+from fabulexa_forge import _sql
 from fabulexa_forge._sql import (
     cast_predicate_element,
     cast_to_declared_type,
     date_key_expr,
     date_parse_denoted_type,
     date_parse_expr,
-    forge_json_precision,
     holds_zoned_instant,
     is_declared_type_name,
     is_integer_type,
     is_signed_integer_type,
     is_varchar_type,
+    kept_json_text,
+    kept_json_text_expr,
+    published_json_text,
     quote_identifier,
     register_render_functions,
     render_date_parse_expr,
     render_decimal_expr,
-    render_json_precision_expr,
+    render_json_keys_expr,
     render_predicate_condition,
 )
 from fabulexa_forge.config.models import PredicateValue
 from fabulexa_forge.reader.errors import SidecarStructureError
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator, Mapping, Sequence
 
 # ---------------------------------------------------------------------------
 # Scalar rendering — byte-identical to a manual render_typed_literal composition
@@ -1271,214 +1282,461 @@ def test_render_decimal_expr_negative_value_rounds_correctly() -> None:
 
 
 # ---------------------------------------------------------------------------
-# forge_json_precision — the JSON-leaf rendering scalar (pure function)
+# published_json_text / kept_json_text — what a JSON cell shows (pure functions)
 # ---------------------------------------------------------------------------
 
+_ROUND_ALONE = [
+    pytest.param(
+        '{ "b": 2, "amount": 1.005 , "a": [1,2,3] }',
+        2,
+        '{ "b": 2, "amount": 1.01 , "a": [1,2,3] }',
+        id="bytes-around-it-kept",
+    ),
+    pytest.param('{"other": 1.5}', 2, '{"other": 1.5}', id="absent-key"),
+    pytest.param('{"amount": null}', 2, '{"amount": null}', id="null-value"),
+    pytest.param('{"amount": 6.5e1}', 1, '{"amount": 65.0}', id="exponent"),
+    pytest.param('{"amount": -0.001}', 2, '{"amount": 0.00}', id="no-negative-zero"),
+    pytest.param('{"amount": 3.7}', 0, '{"amount": 4}', id="zero-digits"),
+    pytest.param(
+        '{"amount": 1.005, "meta": {"amount": 9.999}}',
+        2,
+        '{"amount": 1.01, "meta": {"amount": 9.999}}',
+        id="nested-namesake-untouched",
+    ),
+    # A float64 re-parse would round 0.005 down.
+    pytest.param('{"amount": 0.005}', 2, '{"amount": 0.01}', id="exact-decimal-half"),
+]
 
-def test_forge_json_precision_declared_leaf_replaced_byte_identical_around_it() -> None:
-    """A declared present numeric leaf is replaced in place; whitespace, key
-    order, and undeclared values are byte-identical around it."""
-    payload = '{ "b": 2, "amount": 1.005 , "a": [1,2,3] }'
-    rendered = forge_json_precision(payload, '{"amount": 2}', "amount", "t")
-    assert rendered == '{ "b": 2, "amount": 1.01 , "a": [1,2,3] }'
+
+@pytest.mark.parametrize(("payload", "digits", "expected"), _ROUND_ALONE)
+def test_round_alone_replaces_the_number_and_no_other_byte(
+    payload: str, digits: int, expected: str
+) -> None:
+    """Without `keep`, a rounded number changes in place: whitespace, key
+    order and every other value stay as they were."""
+    shown = published_json_text(payload, None, {"amount": digits}, "amount", "t")
+
+    assert shown == expected
 
 
-def test_forge_json_precision_absent_key_leaves_payload_unchanged() -> None:
-    """A declared leaf key absent from the payload leaves it unchanged."""
-    payload = '{"other": 1.5}'
-    rendered = forge_json_precision(payload, '{"amount": 2}', "amount", "t")
-    assert rendered == payload
+_KEPT = [
+    pytest.param('{"a":1,"stage":"x","b":2}', '{"a":1,"b":2}', id="one-left-out"),
+    pytest.param('{"b":2,"a":1}', '{"b":2,"a":1}', id="source-order"),
+    pytest.param(
+        ' \n{ "a" : 1 ,\t"stage" : "x" , "b" : [1, 2] }\r ',
+        '{"a":1,"b":[1, 2]}',
+        id="whitespace-around-members-dropped",
+    ),
+    pytest.param('{ "a" : 1 }', '{"a":1}', id="whitespace-with-none-left-out"),
+    pytest.param(
+        r'{"a":1,"stage":"x"}',
+        r'{"a":1}',
+        id="escaped-name-matched-decoded-printed-as-written",
+    ),
+    pytest.param('{"a":1,"stage":0,"a":2}', '{"a":1,"a":2}', id="kept-key-twice"),
+    pytest.param(
+        '{"stage":"x","a":1,"stage":{"a":9}}', '{"a":1}', id="left-out-key-twice"
+    ),
+    pytest.param(
+        '{"a":{"stage": [1, {"b":2}]},"b":[ {"a":3} ]}',
+        '{"a":{"stage": [1, {"b":2}]},"b":[ {"a":3} ]}',
+        id="nested-values-whole",
+    ),
+    pytest.param('{"stage":{"a":1}}', "{}", id="kept-name-nested-in-a-left-out-value"),
+    pytest.param(
+        r'{"stage":"},\"a\":1","a":"{x, \"b\":2}"}',
+        r'{"a":"{x, \"b\":2}"}',
+        id="punctuation-inside-strings",
+    ),
+    pytest.param('{"a":null,"stage":null}', '{"a":null}', id="kept-null"),
+    pytest.param('{"a":1.50e1}', '{"a":1.50e1}', id="number-as-written"),
+    pytest.param('{"A":1,"b ":2}', "{}", id="names-exact-and-case-sensitive"),
+    pytest.param('{"stage":"x"}', "{}", id="no-kept-key"),
+    pytest.param("{}", "{}", id="empty-object"),
+    pytest.param(" { } ", "{}", id="empty-object-with-whitespace"),
+]
+"""A payload and what `keep: [b, a]` shows of it."""
 
 
-def test_forge_json_precision_null_leaf_left_verbatim() -> None:
-    """A declared leaf present as JSON `null` is left verbatim (missingness,
-    not a contradiction)."""
-    payload = '{"amount": null}'
-    rendered = forge_json_precision(payload, '{"amount": 2}', "amount", "t")
-    assert rendered == payload
+@pytest.mark.parametrize(("payload", "expected"), _KEPT)
+def test_keep_shows_the_named_members_in_source_order(
+    payload: str, expected: str
+) -> None:
+    """`keep` publishes exactly the named top-level members, each key and
+    value its own source text, in one fixed punctuation; two payloads compare
+    by the same text."""
+    keep = frozenset({"b", "a"})
+
+    assert published_json_text(payload, keep, {}, "context", "t") == expected
+    assert kept_json_text(payload, keep) == expected
 
 
-def test_forge_json_precision_non_numeric_leaf_raises_named_error() -> None:
-    """A declared leaf whose value is not numeric (and not null) raises
-    ValueError naming table, column, and key."""
+def test_keep_and_round_together() -> None:
+    """A kept key also rounded shows its rounded text, a kept `null` stays
+    `null`, and the comparison text is unrounded."""
+    payload = '{"stage": 1.234, "a": 1.005, "b": 2.718, "c": null}'
+    keep = frozenset({"a", "b", "c"})
+
+    shown = published_json_text(payload, keep, {"a": 2, "c": 2}, "context", "t")
+
+    assert shown == '{"a":1.01,"b":2.718,"c":null}'
+    assert kept_json_text(payload, keep) == '{"a":1.005,"b":2.718,"c":null}'
+
+
+_WITHHELD = "exfiltration"
+"""The word each unshowable payload below holds."""
+
+_FOUND_BY_THE_QUERY = [
+    f'"{_WITHHELD}"',
+    f'["{_WITHHELD}"]',
+    f'{{"stage":"{_WITHHELD}"',
+    f"stage={_WITHHELD}",
+    f'{{"a":1}} {_WITHHELD}',
+    f"{{'a':'{_WITHHELD}'}}",
+]
+"""Texts that are not JSON objects."""
+
+_MISSED_BY_THE_QUERY = [
+    f'{{"stage":"{_WITHHELD}",}}',
+    f'{{"stage":"{_WITHHELD}","a":NaN}}',
+    f'{{"stage":"{_WITHHELD}","a":Infinity}}',
+]
+"""Texts DuckDB reads as JSON objects and forge does not."""
+
+_NOT_OBJECTS = [*_FOUND_BY_THE_QUERY, *_MISSED_BY_THE_QUERY]
+
+
+@pytest.mark.parametrize("payload", _NOT_OBJECTS)
+def test_text_that_is_not_an_object_is_shown_only_without_keep(payload: str) -> None:
+    """The cell is refused in both forms, naming column and table; the
+    message shows the text without `keep` and no part of it with `keep`."""
+    with pytest.raises(duckdb.Error) as shown:
+        _render_json([payload], None, {"a": 0})
+    with pytest.raises(duckdb.Error) as withheld:
+        _render_json([payload], ["a"], {"a": 0})
+
+    prefix = "column 'context' on 'sessions': json_keys requires a JSON object"
+    assert f"{prefix} payload (value: {payload})" in str(shown.value)
+    assert f"{prefix} (the text is not shown" in str(withheld.value)
+    assert _WITHHELD not in str(withheld.value)
+
+
+@pytest.mark.parametrize("payload", _NOT_OBJECTS)
+def test_error_under_keep_carries_no_other_exception(payload: str) -> None:
+    """The decoder's error holds the whole text, so under `keep` a Python
+    caller can reach it through neither link of the chain."""
     with pytest.raises(ValueError) as excinfo:
-        forge_json_precision('{"amount": "abc"}', '{"amount": 2}', "amount", "orders")
-    message = str(excinfo.value)
-    assert "orders" in message
-    assert "amount" in message
+        published_json_text(payload, frozenset({"a"}), {}, "context", "sessions")
+
+    assert excinfo.value.__cause__ is None
+    assert excinfo.value.__context__ is None
 
 
-def test_forge_json_precision_duplicate_top_level_key_raises() -> None:
-    """A duplicate top-level key among the declared leaves raises."""
-    with pytest.raises(ValueError, match="duplicate top-level key"):
-        forge_json_precision(
-            '{"amount": 1.5, "amount": 2.5}', '{"amount": 2}', "amount", "orders"
-        )
+@pytest.mark.parametrize("payload", ["null", "42", "true"])
+def test_bare_json_value_is_refused(payload: str) -> None:
+    """A JSON literal or number is valid JSON and no object: refused in both
+    forms, `null` too, its text shown only without `keep`."""
+    with pytest.raises(duckdb.Error) as shown:
+        _render_json([payload], None, {"a": 0})
+    with pytest.raises(duckdb.Error) as withheld:
+        _render_json([payload], ["a"], {"a": 0})
+
+    prefix = "column 'context' on 'sessions': json_keys requires a JSON object"
+    assert f"{prefix} payload (value: {payload})" in str(shown.value)
+    assert f"{prefix} (the text is not shown" in str(withheld.value)
+    assert f"value: {payload}" not in str(withheld.value)
+
+
+_DEEP = f'{{"a":1,"stage":{"[" * 100_000}"{_WITHHELD}"{"]" * 100_000}}}'
+"""A JSON object nested past what Python's decoder reads."""
+
+
+def test_object_nested_too_deeply_is_refused() -> None:
+    """The refusal names column and table; under `keep` neither it nor an
+    exception chained to it holds any of the payload."""
+    with pytest.raises(ValueError) as shown:
+        published_json_text(_DEEP, None, {"a": 0}, "context", "sessions")
+    with pytest.raises(ValueError) as withheld:
+        published_json_text(_DEEP, frozenset({"a"}), {}, "context", "sessions")
+
+    prefix = (
+        "column 'context' on 'sessions': json_keys cannot read a payload nested"
+        " too deeply"
+    )
+    # Compared outside the assert: pytest would diff two texts this long.
+    shown_whole = str(shown.value) == f"{prefix} (value: {_DEEP})"
+    assert shown_whole
+    assert str(withheld.value) == (
+        f"{prefix} (the text is not shown, because `keep` leaves keys out)"
+    )
+    assert withheld.value.__cause__ is None
+    assert withheld.value.__context__ is None
+
+
+def test_object_nested_too_deeply_compares_as_itself() -> None:
+    """The comparison raises nothing on such an object and returns it whole."""
+    returned_whole = kept_json_text(_DEEP, frozenset({"a"})) == _DEEP
+    assert returned_whole
+
+
+_LONG_INTEGER = "9" * 5000
+"""More digits than Python converts to an int."""
+
+
+def test_object_holding_a_very_long_integer_is_read() -> None:
+    """The integer is printed as written, kept or beside a rounded key, and
+    hides nothing when left out."""
+    payload = f'{{"a":{_LONG_INTEGER},"b":1.26}}'
+
+    def shown(keep: frozenset[str] | None) -> str:
+        return published_json_text(payload, keep, {"b": 1}, "context", "t")
+
+    assert shown(None) == f'{{"a":{_LONG_INTEGER},"b":1.3}}'
+    assert shown(frozenset({"a"})) == f'{{"a":{_LONG_INTEGER}}}'
+    assert shown(frozenset({"b"})) == '{"b":1.3}'
+    assert kept_json_text(payload, frozenset({"a"})) == f'{{"a":{_LONG_INTEGER}}}'
+
+
+@pytest.mark.parametrize("payload", _NOT_OBJECTS)
+def test_text_that_is_not_an_object_compares_as_itself(payload: str) -> None:
+    """The comparison raises nothing on such a text and returns it whole."""
+    assert kept_json_text(payload, frozenset({"a"})) == payload
+
+
+def test_the_query_in_the_message_finds_the_refused_rows() -> None:
+    """The condition the message gives, run on the column, selects every
+    refused row but one DuckDB reads as JSON, and no object."""
+    bare = ["42", "true", "null", ""]
+    objects = ["{}", '{"stage":1}']
+    with pytest.raises(ValueError) as excinfo:
+        published_json_text("42", frozenset({"a"}), {}, "context", "sessions")
+    given = re.search(r"with (NOT json_valid.*)\)$", str(excinfo.value))
+    assert given is not None
+    condition = given[1].replace("(...)", '("context")')
+
+    with _json_cells([*_NOT_OBJECTS, *bare, *objects]) as conn:
+        found = conn.execute(
+            f'SELECT "context" FROM "cells" WHERE {condition}'
+        ).fetchall()
+
+    assert {text for (text,) in found} == {*_FOUND_BY_THE_QUERY, *bare}
+
+
+@pytest.mark.parametrize("keep", [None, frozenset({"amount"})])
+@pytest.mark.parametrize(
+    ("members", "reason", "value"),
+    [
+        ('"amount": "abc"', "value is not numeric", '"abc"'),
+        ('"amount": true', "value is not numeric", "true"),
+        ('"amount": [1]', "value is not numeric", "[1]"),
+        ('"amount": 1.5, "amount": 2.5', "duplicate top-level key", "2.5"),
+    ],
+)
+def test_rounding_error_shows_its_key_and_value_only(
+    members: str, reason: str, value: str, keep: frozenset[str] | None
+) -> None:
+    """A rounded key that is not a number or occurs twice is refused, with
+    one message whether or not `keep` is set."""
+    payload = f'{{"stage": "{_WITHHELD}", {members}}}'
+
+    with pytest.raises(ValueError) as excinfo:
+        published_json_text(payload, keep, {"amount": 2}, "details", "orders")
+
+    assert str(excinfo.value) == (
+        f"column 'details' on 'orders': json_keys key 'amount': {reason}"
+        f" (value: {value})"
+    )
 
 
 @pytest.mark.parametrize(
-    "payload",
-    ["[1, 2, 3]", "{not valid json", "null", '"just a string"'],
+    ("number", "digits", "text"),
+    [
+        ("1e27", 0, "1" + "0" * 27),
+        ("-1e27", 0, "-1" + "0" * 27),
+        ("9" * 16 + ".5", 12, "9" * 16 + ".5" + "0" * 11),
+    ],
 )
-def test_forge_json_precision_non_object_or_unparseable_payload_raises(
-    payload: str,
+def test_rounded_result_of_28_digits_is_published(
+    number: str, digits: int, text: str
 ) -> None:
-    """A payload that is not a JSON object — a non-object top-level value,
-    or plain-unparseable text — raises."""
-    with pytest.raises(ValueError):
-        forge_json_precision(payload, '{"amount": 2}', "amount", "orders")
-
-
-def test_forge_json_precision_none_payload_returns_none() -> None:
-    """A None payload (SQL NULL) returns None regardless of leaves."""
-    assert forge_json_precision(None, '{"amount": 2}', "amount", "orders") is None
-
-
-def test_forge_json_precision_exponent_token_rounds_to_plain_form() -> None:
-    """An exponent-form number token rounds to plain decimal notation."""
-    rendered = forge_json_precision('{"amount": 6.5e1}', '{"amount": 1}', "amount", "t")
-    assert rendered == '{"amount": 65.0}'
-
-
-def test_forge_json_precision_negative_rounds_to_zero_without_sign() -> None:
-    """A negative value that rounds to zero renders unsigned (no negative
-    zero)."""
-    rendered = forge_json_precision(
-        '{"amount": -0.001}', '{"amount": 2}', "amount", "t"
+    """28 digits, the fraction's among them, are the most a rounding shows."""
+    shown = published_json_text(
+        f'{{"amount":{number}}}', None, {"amount": digits}, "details", "orders"
     )
-    assert rendered == '{"amount": 0.00}'
+    assert shown == f'{{"amount":{text}}}'
 
 
-def test_forge_json_precision_zero_digits_renders_bare_integer() -> None:
-    """`digits == 0` renders the bare integer, no decimal point."""
-    rendered = forge_json_precision('{"amount": 3.7}', '{"amount": 0}', "amount", "t")
-    assert rendered == '{"amount": 4}'
+@pytest.mark.parametrize("keep", [None, frozenset({"amount"})])
+@pytest.mark.parametrize(
+    ("number", "digits"),
+    [
+        ("1e28", 0),
+        ("-1e28", 0),
+        ("9" * 28 + ".5", 0),
+        ("9" * 17 + ".5", 12),
+        ("1e999999999999999999999", 0),
+        pytest.param("9" * 5000, 0, id="longer-than-an-int-may-be"),
+    ],
+)
+def test_rounded_result_of_29_digits_is_refused(
+    number: str, digits: int, keep: frozenset[str] | None
+) -> None:
+    """A result of 29 digits or more is refused as the other rounding errors
+    are, naming table, column, key and value and no other key's text."""
+    payload = f'{{"stage":"{_WITHHELD}","amount":{number}}}'
 
+    with pytest.raises(ValueError) as excinfo:
+        published_json_text(payload, keep, {"amount": digits}, "details", "orders")
 
-def test_forge_json_precision_same_named_nested_key_not_touched() -> None:
-    """A same-named key nested deeper (not top-level) is not touched — only
-    the top-level declared leaf is replaced."""
-    payload = '{"amount": 1.005, "meta": {"amount": 9.999}}'
-    rendered = forge_json_precision(payload, '{"amount": 2}', "amount", "t")
-    assert rendered == '{"amount": 1.01, "meta": {"amount": 9.999}}'
-
-
-def test_forge_json_precision_exact_decimal_half_never_float64_reparse() -> None:
-    """`0.005` rounded to 2 digits is `0.01` — exact decimal arithmetic on
-    the token text, never a float64 re-parse (which would round 0.005 down,
-    since 0.005 is not exactly representable in binary)."""
-    rendered = forge_json_precision('{"amount": 0.005}', '{"amount": 2}', "amount", "t")
-    assert rendered == '{"amount": 0.01}'
+    assert str(excinfo.value) == (
+        f"column 'details' on 'orders': json_keys key 'amount': rounded to {digits}"
+        f" fraction digits, the value has more than 28 digits (value: {number})"
+    )
 
 
 # ---------------------------------------------------------------------------
-# render_json_precision_expr — the SQL-level authority calling the scalar
+# render_json_keys_expr / kept_json_text_expr — the batched SQL functions
 # ---------------------------------------------------------------------------
 
 
-def _execute_json_precision(
-    payload: str | None,
-    leaves: dict[str, int],
-    *,
-    column_label: str = "amount",
-    table_label: str = "t",
-    from_table: str = "t",
-) -> object:
-    """Execute render_json_precision_expr's SQL fragment against a one-row
-    VARCHAR table on a connection with the scalar registered."""
-    conn = duckdb.connect(":memory:")
-    register_render_functions(conn)
-    conn.execute(f'CREATE TABLE "{from_table}" ("{column_label}" VARCHAR)')
-    conn.execute(f'INSERT INTO "{from_table}" VALUES (?)', [payload])
-    expr = render_json_precision_expr(
-        f'"{from_table}"."{column_label}"', leaves, column_label, table_label
-    )
-    try:
-        row = conn.execute(f'SELECT {expr} FROM "{from_table}"').fetchone()
-    finally:
-        conn.close()
-    assert row is not None
-    return row[0]
+_CONTEXT = '"context"'
+"""The JSON column of the `cells` table, quoted."""
 
 
-def test_render_json_precision_expr_round_trips_through_duckdb() -> None:
-    """The compiled expression round-trips a declared leaf through DuckDB
-    with the registered scalar."""
-    rendered = _execute_json_precision('{"amount": 1.005}', {"amount": 2})
-    assert rendered == '{"amount": 1.01}'
+@contextlib.contextmanager
+def _json_cells(
+    cells: Sequence[str | None],
+) -> Iterator[duckdb.DuckDBPyConnection]:
+    """A connection with both functions registered and a table `cells` of one
+    VARCHAR column `context`, its rows numbered by `n`."""
+    with duckdb.connect(":memory:") as conn:
+        register_render_functions(conn)
+        conn.execute('CREATE TABLE "cells" ("n" BIGINT, "context" VARCHAR)')
+        for row in enumerate(cells):
+            conn.execute('INSERT INTO "cells" VALUES (?, ?)', row)
+        yield conn
 
 
-def test_render_json_precision_expr_quote_bearing_labels_splice_safely() -> None:
-    """A table_label / column_label containing a single quote splices safely
-    (no SQL breakout) and the expression still executes correctly."""
-    rendered = _execute_json_precision(
-        '{"amount": 1.005}',
-        {"amount": 2},
-        column_label="amount",
-        table_label="vi'sits",
-    )
-    assert rendered == '{"amount": 1.01}'
+def _render_json(
+    cells: Sequence[str | None],
+    keep: Sequence[str] | None,
+    digits: Mapping[str, int],
+    table_label: str = "sessions",
+) -> list[str | None]:
+    """`cells` rendered by the compiled expression, in order."""
+    expr = render_json_keys_expr(_CONTEXT, keep, digits, "context", table_label)
+    with _json_cells(cells) as conn:
+        rows = conn.execute(f'SELECT {expr} FROM "cells" ORDER BY "n"').fetchall()
+    return [text for (text,) in rows]
 
 
-def test_render_json_precision_expr_quote_bearing_label_survives_into_error() -> None:
-    """A quote-bearing table_label survives unescaped into the raised
-    error's message."""
-    conn = duckdb.connect(":memory:")
-    register_render_functions(conn)
-    conn.execute('CREATE TABLE "t" ("amount" VARCHAR)')
-    conn.execute('INSERT INTO "t" VALUES (?)', ['{"amount": "abc"}'])
-    expr = render_json_precision_expr(
-        '"t"."amount"', {"amount": 2}, "amount", "vi'sits"
-    )
-    try:
-        with pytest.raises(duckdb.Error) as excinfo:
-            conn.execute(f'SELECT {expr} FROM "t"').fetchall()
-    finally:
-        conn.close()
-    assert "vi'sits" in str(excinfo.value)
+def test_sql_expressions_agree_with_the_functions() -> None:
+    """One batch of mixed cells, NULLs among them: each shows its own text, a
+    NULL stays NULL, and the comparison gives the unrounded text."""
+    payloads = ['{"a":1.26,"stage":"x"}', None, '{"stage":"y"}', '{"a":1.26}', None]
+
+    shown = _render_json(payloads, ["a"], {"a": 1})
+    with _json_cells(payloads) as conn:
+        compared = conn.execute(
+            f'SELECT {kept_json_text_expr(_CONTEXT, ["a"])} FROM "cells" ORDER BY "n"'
+        ).fetchall()
+
+    assert shown == ['{"a":1.3}', None, "{}", '{"a":1.3}', None]
+    assert compared == [('{"a":1.26}',), (None,), ("{}",), ('{"a":1.26}',), (None,)]
 
 
-# ---------------------------------------------------------------------------
-# register_render_functions — connection-scoped scalar registration
-# ---------------------------------------------------------------------------
+def test_quotes_in_keys_and_labels_splice_safely() -> None:
+    """A single quote in a key or a label cannot leave its literal, and a
+    label keeps it in the error."""
+    assert _render_json(['{"it\'s":1.26,"b":2}'], ["it's"], {"it's": 1}, "vi'sits") == [
+        '{"it\'s":1.3}'
+    ]
+    with pytest.raises(duckdb.Error, match="on 'vi'sits': json_keys key 'it's'"):
+        _render_json(['{"it\'s":"abc"}'], None, {"it's": 1}, "vi'sits")
 
 
-def test_register_render_functions_makes_scalar_callable() -> None:
-    """After registration, the connection can evaluate a
-    `forge_json_precision` call directly."""
-    conn = duckdb.connect(":memory:")
-    register_render_functions(conn)
-    try:
-        row = conn.execute(
-            "SELECT forge_json_precision('{\"amount\": 1.005}',"
-            " '{\"amount\": 2}', 'amount', 't')"
-        ).fetchone()
-    finally:
-        conn.close()
-    assert row is not None
-    assert row[0] == '{"amount": 1.01}'
+def _expressions(column: str) -> str:
+    """Both functions over `column`, as a select list."""
+    rendered = render_json_keys_expr(column, ["a"], {}, "context", "sessions")
+    return f"{rendered}, {kept_json_text_expr(column, ['a'])}"
+
+
+def test_nulls_alone_give_nulls() -> None:
+    """A column that holds only NULLs, more than one batch of them, and a
+    constant NULL both come out NULL."""
+    with _json_cells([]) as conn:
+        conn.execute('INSERT INTO "cells" SELECT range, NULL FROM range(10000)')
+        column = conn.execute(
+            f'SELECT {_expressions(_CONTEXT)} FROM "cells"'
+        ).fetchall()
+        constant = conn.execute(f"SELECT {_expressions('NULL')}").fetchall()
+
+    assert column == [(None, None)] * 10000
+    assert constant == [(None, None)]
+
+
+def test_one_call_serves_many_rows_and_equal_payloads_once(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """100,000 rows over four payloads: each function is called at least a
+    hundred times less often than there are rows, and computes each payload
+    once per call."""
+    calls: Counter[str] = Counter()
+
+    def counted(name: str) -> None:
+        """Count the calls of `_sql`'s function `name`."""
+        function = getattr(_sql, name)
+
+        @functools.wraps(function)
+        def counting(*args: object, **kwargs: object) -> object:
+            calls[name] += 1
+            return function(*args, **kwargs)
+
+        monkeypatch.setattr(_sql, name, counting)
+
+    batched = {
+        "_published_json_texts": "published_json_text",
+        "_kept_json_texts": "kept_json_text",
+    }
+    for name in (*batched, *batched.values()):
+        counted(name)
+
+    with _json_cells([]) as conn:
+        conn.execute(
+            'INSERT INTO "cells" SELECT range,'
+            " '{\"a\":' || range % 4 || ',\"stage\":1}' FROM range(100000)"
+        )
+        rows = conn.execute(
+            f"SELECT {_expressions(_CONTEXT)}, count(*)"
+            ' FROM "cells" GROUP BY ALL ORDER BY ALL'
+        ).fetchall()
+
+    assert rows == [(f'{{"a":{n}}}', f'{{"a":{n}}}', 25000) for n in range(4)]
+    for batch, cell in batched.items():
+        assert 0 < calls[batch] <= 1000
+        assert 0 < calls[cell] <= 4 * calls[batch]
 
 
 def test_register_render_functions_twice_on_one_database(tmp_path: Path) -> None:
     """A second connection to a database whose catalog already holds the
-    function registers without error and evaluates it alike (DuckDB shares
+    functions registers without error and evaluates them alike (DuckDB shares
     one function catalog across a database's connections)."""
     database = str(tmp_path / "shared.duckdb")
     duckdb.connect(database).close()
     first = duckdb.connect(database, read_only=True)
     second = duckdb.connect(database, read_only=True)
-    sql = (
-        "SELECT forge_json_precision('{\"amount\": 1.005}',"
-        " '{\"amount\": 2}', 'amount', 't')"
-    )
+    payload = """'{"a":1,"stage":2}'"""
     try:
         register_render_functions(first)
         register_render_functions(second)
-        rows = (first.execute(sql).fetchall(), second.execute(sql).fetchall())
+        rows = [
+            conn.execute(f"SELECT {_expressions(payload)}").fetchall()
+            for conn in (first, second)
+        ]
     finally:
         second.close()
         first.close()
-    assert rows == ([('{"amount": 1.01}',)], [('{"amount": 1.01}',)])
+    assert rows == [[('{"a":1}', '{"a":1}')]] * 2
 
 
 # ---------------------------------------------------------------------------

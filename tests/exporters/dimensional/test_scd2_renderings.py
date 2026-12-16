@@ -3,7 +3,7 @@
 
 Verifies the design doc's § Per-version evaluation, end-to-end through
 `build_query_specs` against fixture emits: the five pure per-row value
-renderings (`derived: decimal` / `json_precision` / `timestamp` /
+renderings (`derived: decimal` / `json_keys` / `timestamp` /
 `date_parse` / `value_map`) over a tracked source, evaluated per version;
 version structure is election-invariant (version count and
 `valid_from`/`valid_to` unchanged under any value rendering); export-time
@@ -39,7 +39,7 @@ from fabulexa_forge.config.models import (
     DecimalSpec,
     DerivedSpec,
     DimensionalConfig,
-    JsonPrecisionSpec,
+    JsonKeysSpec,
     SourceDecl,
     TableDecl,
     TimestampSpec,
@@ -469,11 +469,11 @@ def test_timestamp_tracked_no_anchor_renders_raw_ns(tmp_path: Path) -> None:
 
 
 # ---------------------------------------------------------------------------
-# derived: json_precision — per-version, byte preservation, invalid payload
+# derived: json_keys — per-version, byte preservation, invalid payload
 # ---------------------------------------------------------------------------
 
 
-def test_json_precision_tracked_per_version_rounds_leaf_preserves_bytes(
+def test_json_keys_tracked_per_version_rounds_leaf_preserves_bytes(
     tmp_path: Path,
 ) -> None:
     """A tracked VARCHAR JSON payload's named leaf is rounded per version;
@@ -506,9 +506,7 @@ def test_json_precision_tracked_per_version_rounds_leaf_preserves_bytes(
         ColumnDecl(
             name="metrics",
             derived=DerivedSpec(
-                json_precision=JsonPrecisionSpec(
-                    **{"from": "prop__metrics"}, leaves={"amount": 2}
-                )
+                json_keys=JsonKeysSpec(**{"from": "prop__metrics"}, round={"amount": 2})
             ),
         )
     )
@@ -519,7 +517,7 @@ def test_json_precision_tracked_per_version_rounds_leaf_preserves_bytes(
     ]
 
 
-def test_json_precision_invalid_json_historical_raises(tmp_path: Path) -> None:
+def test_json_keys_invalid_json_historical_raises(tmp_path: Path) -> None:
     """Invalid JSON in a historical (non-latest) version fails the export
     loudly, naming table and column."""
     emit_dir = _build_customer_emit(
@@ -544,14 +542,12 @@ def test_json_precision_invalid_json_historical_raises(tmp_path: Path) -> None:
         ColumnDecl(
             name="metrics",
             derived=DerivedSpec(
-                json_precision=JsonPrecisionSpec(
-                    **{"from": "prop__metrics"}, leaves={"amount": 2}
-                )
+                json_keys=JsonKeysSpec(**{"from": "prop__metrics"}, round={"amount": 2})
             ),
         )
     )
     with pytest.raises(
-        RunDatabaseError, match="json_precision requires a JSON object payload"
+        RunDatabaseError, match="json_keys requires a JSON object payload"
     ) as exc_info:
         _export_rows(emit_dir, decl)
     assert "metrics" in str(exc_info.value)

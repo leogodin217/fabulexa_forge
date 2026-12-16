@@ -30,7 +30,7 @@ from fabulexa_forge.errors import (
     SupplementValueInvalid,
     TemporalRenderRequiresAnchor,
 )
-from fabulexa_forge.exporters.query_spec import QuerySpec
+from fabulexa_forge.exporters.query_spec import QuerySpec, TableShape
 from fabulexa_forge.exporters.reserved_names import is_reserved_table_name
 
 if TYPE_CHECKING:
@@ -513,7 +513,8 @@ def compile_supplement_specs(
     `SELECT CAST(NULL AS <type>) AS <col>, … WHERE false` form for zero
     rows. Carries no keys, empty `provenance` / `kind_values`, the author's
     `descriptions` as `author_descriptions`, the author's `description` as
-    `author_table_description`, `event_log=False`, and a `SupplementSource`.
+    `author_table_description`, the `side_table` shape, and a
+    `SupplementSource`.
     Runs, in order: the reserved-name gate over every supplement name
     (`is_reserved_table_name`, the supplement message); the anchor rule (a
     TIMESTAMPTZ column with `anchor` None); the cell probe (per column in
@@ -557,6 +558,9 @@ def compile_supplement_specs(
                 table_name=decl.name,
                 parts=(_supplement_relation_sql(columns, supplement.rows),),
                 write_mode=write_mode,
+                shape=TableShape(
+                    form="side_table", start=None, end=None, selected=False
+                ),
                 author_descriptions=decl.descriptions or {},
                 author_table_description=decl.description,
                 supplement=SupplementSource(file=decl.file, sha256=supplement.sha256),
