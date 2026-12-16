@@ -45,3 +45,9 @@ uv run python tools/qa/readme_sql.py --export dimensional.yaml=$D/ride-sharing-m
 |---|---|---|
 | Three queries in `docs/examples/nhs/README-overlay.md` (lines 82, 161 and 348) neither expect no rows nor print a result. The plan counted none. The overlay is part of a generated README, which this sprint does not move, so the guard's rule reads each world's `README.md` only | small | decide whether overlays follow the rule, with the nhs export at hand |
 | `.claude/skills/corrupt-config/SKILL.md` still says a dimensional fact can show a doubled record more than twice, because each join multiplies it | small | correct it; outside this phase's files |
+
+## Phase 2: no published README moves
+
+`contained` applied to every string of the nine cached bundles' `base.json`, every example config, and every example page whole and by section:
+13,882 texts, 30 with a code fence, 0 changed. The planning check against a CommonMark parser, repeated on the built code: of 542,904 generated
+texts, 332,005 broke the README as they were, none after.
