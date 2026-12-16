@@ -26,7 +26,7 @@ returns `[]`):
   (`tools/qa/readme_sql.py`), which needs a bundle.
 - R7 every export opens with an authored overview (its config names an overlay
   whose `## overview` has text), and neither an overlay nor a description holds
-  a word of how the data was made (`MAKING_WORDS`).
+  a word of how the data was made (`MAKING_WORD`).
 
 Each rule has a negative test that builds one violation in a copy of a real
 world under tmp_path, so every run proves the rule non-vacuous.
@@ -350,10 +350,11 @@ def check_readme_names(world: Path) -> list[str]:
     return violations
 
 
-#: Words that say how the data was made, which published prose may not use.
-MAKING_WORDS = ("horizon", "tape", "spine", "simulation", "simulated", "emit")
-
-_MAKING = re.compile(rf"\b(?:{'|'.join(MAKING_WORDS)})s?\b", re.IGNORECASE)
+#: A word that says how the data was made, in any inflection; published prose
+#: may not use one.
+MAKING_WORD = re.compile(
+    r"\b(?:(?:horizon|tape|spine)s?|simulat\w+|emit(?:s|ted|ting)?)\b", re.IGNORECASE
+)
 
 #: The config keys whose values are descriptions a README carries: one text, or
 #: a mapping of texts.
@@ -374,16 +375,16 @@ def description_texts(node: object, described: bool = False) -> Iterator[str]:
 
 
 def _making_word_violations(where: str, text: str) -> list[str]:
-    """One violation per word of `MAKING_WORDS` in `text`."""
+    """One violation per match of `MAKING_WORD` in `text`."""
     return [
         f"{where}: holds '{word.lower()}': {' '.join(text.split())[:60]!r}"
-        for word in _MAKING.findall(text)
+        for word in MAKING_WORD.findall(text)
     ]
 
 
 def check_readme_prose(world: Path) -> list[str]:
     """R7: every export config names an overlay with a non-empty overview, and
-    no overlay and no description holds a word of `MAKING_WORDS`."""
+    no overlay and no description holds a `MAKING_WORD`."""
     violations: list[str] = []
     overlays: set[str] = set()
     for path, config in export_configs(world):
@@ -674,8 +675,9 @@ def test_readme_prose_refuses_an_export_without_an_overview(tmp_path: Path) -> N
 
 
 def test_readme_prose_refuses_a_word_of_how_the_data_was_made(tmp_path: Path) -> None:
-    """R7: "horizon" in a column's description and "tape" in an overlay are
-    refused, each naming its file and the word."""
+    """R7: "horizon" in a column's description, and "tape" and the inflections
+    of "emit" and "simulate" in an overlay, are refused, each naming its file
+    and the word; "simultaneous" and "remit" are not."""
     world = copy_world("retail", tmp_path)
 
     def plant(doc: dict[str, Any]) -> None:
@@ -685,7 +687,11 @@ def test_readme_prose_refuses_a_word_of_how_the_data_was_made(tmp_path: Path) ->
     edit_yaml(world / "source.yaml", plant)
     overlay = world / "README-overview.md"
     overlay.write_text(
-        overlay.read_text(encoding="utf-8") + "\nRead it to the tape's end.\n",
+        overlay.read_text(encoding="utf-8")
+        + "\nRead it to the tape's end.\n"
+        + "Emitted rows, as it emits or is emitting them.\n"
+        + "It simulates a shop; simulating two needs simulations.\n"
+        + "Simultaneous orders are within its remit.\n",
         encoding="utf-8",
     )
 
@@ -694,4 +700,14 @@ def test_readme_prose_refuses_a_word_of_how_the_data_was_made(tmp_path: Path) ->
     assert violations == [
         "retail/source.yaml: holds 'horizon': 'The tier at the horizon.'",
         "retail/README-overview.md: holds 'tape': \"Read it to the tape's end.\"",
+        *(
+            f"retail/README-overview.md: holds '{word}':"
+            " 'Emitted rows, as it emits or is emitting them.'"
+            for word in ("emitted", "emits", "emitting")
+        ),
+        *(
+            f"retail/README-overview.md: holds '{word}':"
+            " 'It simulates a shop; simulating two needs simulations.'"
+            for word in ("simulates", "simulating", "simulations")
+        ),
     ]

@@ -57,6 +57,6 @@ phases:
     name: "the published worlds"
     demo: "docs/sprints/consumer-readme/demos/phase_3_worlds.py"
   4:
-    status: pending
+    status: complete
     name: "cleanup"
     demo: "docs/sprints/consumer-readme/demos/phase_4_cleanup.py"

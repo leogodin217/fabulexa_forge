@@ -21,11 +21,9 @@ falls to the carried-column rule that follows.
 A column with no carried provenance entry (computed,
 or fed by more than one source) inherits nothing; it resolves to the doc the
 plan stamped for it (`TableReport.computed_docs`), or to none. A carried
-column's documentation is its source column's resolved `ColumnDoc`. The
-contract's pinned structural strings speak of the base layer, so a
-structural column takes its description from `STRUCTURAL_DESCRIPTIONS`
-instead (the contract's § Structural column descriptions makes verbatim
-embedding a MAY) and keeps the contract's unit. Unit inheritance
+column's documentation is its source column's resolved `ColumnDoc`; a
+structural column takes its description from `STRUCTURAL_DESCRIPTIONS` and
+keeps the contract's unit. Unit inheritance
 stops where a rendering election left the source's raw-nanosecond ("ns")
 form for something else -- a temporal/instant rendering turns a raw ns
 integer into a DATE/TIMESTAMPTZ value the unit no longer describes; every
