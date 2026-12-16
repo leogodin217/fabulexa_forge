@@ -6,7 +6,8 @@
 # Classification (role, scd) is AUTHOR-AUTHORITATIVE — confirm or flip each.
 # Engine-kind stubs are commented out: name each one you keep.
 
-title: Data warehouse
+# The README's first line: name the dataset for the people who will open it.
+title: "Data warehouse"
 mode: dimensional
 
 keys:
@@ -25,23 +26,21 @@ keys:
 
 dimensional:
   tables:
-    # --- type-2 dim (a proposed column is history_tracked): group ---
+    # --- type-1 dim: group ---
       # The parent record. Carries no mechanism traits — it exists to be referenced; its rendered name and email domain are minted at presentation time and shared with every member that joins it.
     - name: dim_group
       role: dim  # proposal: dimension kind
-      scd: type2  # proposal: a proposed column is history_tracked
+      scd: type1  # proposal: no proposed column is tracked
       source:
         grain: records
         kind: group
-      key: [id, valid_from]
+      key: [id]
       columns:
         - {name: id, from: record_index}  # Dense 0-based creation-order ordinal of the record within its (fork_path, kind). Stable across emits of the same branch; direct positional key for creation order.
         - {name: origin, from: origin}  # origin ids: generated (form generated); arrives:group_arrivals (form arrives, name group_arrivals); Id of the origin entry that made the row: a key of types[group].origins, or engine on an engine kind's row. Opaque; constant for the row.
         - {name: label, from: prop__label}  # Always NULL in the base layer; the group's readable identity is minted at presentation time, so join on the member's group reference rather than reading this.
-        - {name: name, from: prop__name}  # tracked -> per-version; 1.0 versions/record; Group's display name.
-        - {name: domain, from: prop__domain}  # tracked -> per-version; 1.0 versions/record; Group's web domain.
-        - {name: valid_from, derived: {scd_window: valid_from}}
-        - {name: valid_to, derived: {scd_window: valid_to}}
+        - {name: name, from: prop__name}  # Group's display name.
+        - {name: domain, from: prop__domain}  # Group's web domain.
 
     # --- fact: member ---
       # The child record. Joins exactly one group at creation via the immutable group reference — or none at all, for the rare group-less arrivals. Its projected email borrows the joined group's domain.
@@ -62,17 +61,19 @@ dimensional:
         - {name: email, from: prop__email}  # Member's email address on their group's domain; NULL for members in no group.
         - {name: group_id, fk: {to: dim_group, via: reference, path: [prop__group]}}  # proposal: constant reference to dimension-role 'group'
 
-    # --- journey fact: member over lifecycle membered ---
-    - name: fact_member_membered
-      role: fact  # proposal: journey fact (one row per state interval)
+    # --- journey fact: member over lifecycles membered ---
+    - name: fact_member_journey
+      role: fact  # proposal: journey fact (one row per (lifecycle, state, run) interval)
       source:
-        grain: history_interval
+        grain: journey
         kind: member
-        property: state__membered
-      key: [member_id, entered_sim_time]
+        lifecycles: [membered]
+      key: [member_id, lifecycle, run, entered_sim_time]
       columns:
         - {name: member_id, from: record_id}
-        - {name: state, from: value}
+        - {name: lifecycle, from: lifecycle}
+        - {name: run, from: run}
+        - {name: state, from: state}
         - {name: entered_sim_time, from: sim_time}
         - {name: entered_at, derived: {timestamp: {source: sim_time}}}
         - {name: left_at, derived: {timestamp: {source: lead_sim_time}}}

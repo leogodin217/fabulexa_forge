@@ -5,7 +5,8 @@
 # This is a starting point. Review every table / junction / events proposal.
 # Table, junction, and events declarations are AUTHOR-AUTHORITATIVE — confirm, split, or rename each.
 
-title: Application database
+# The README's first line: name the dataset for the people who will open it.
+title: "Application database"
 mode: source
 
 keys:
@@ -34,10 +35,14 @@ source:
     # `columns` and `where` can read `origin` (e.g. to split this table by origin)
     - name: member
       kind: member
-    # - name: <name this engine__decision table>  # One event-shaped record of a decision a lifecycle made (a record step, a recurring behaviour's record, a select step with an output, or a recall step) — archival, immortal, never rewritten.
-    #   kind: engine__decision
-    # - name: <name this engine__pairing table>  # An exclusive claim between two records created by a match firing; active while claimed, deactivated on release.
-    #   kind: engine__pairing
+    # One event-shaped record of a decision a lifecycle made (a record step, a recurring behaviour's record, a select step with an output, or a recall step) — archival, immortal, never rewritten.
+    # engine__decision has no rows in this emit
+    - name: decision
+      kind: engine__decision
+    # An exclusive claim between two records created by a match firing; active while claimed, deactivated on release.
+    # engine__pairing has no rows in this emit
+    - name: pairing
+      kind: engine__pairing
     # - name: <name this member.roles__bound junction>  # Membership table of the role bindings the record's lifecycles hold, each naming its lifecycle and run.
     #   membership: {kind: member, property: roles__bound}
     # - name: <name this member.roles__output junction>  # Membership table of the role bindings the record's lifecycles' output-only selects made, each naming its lifecycle and run.
@@ -49,8 +54,10 @@ source:
     sources:
       - kind: member
       # - kind: group  # lifecycle-only: no tracked property
-      # - kind: engine__decision  # engine kind
-      # - kind: engine__pairing  # engine kind
+      # - kind: engine__decision  # lifecycle-only: no tracked property
+      #   item_type: decision
+      # - kind: engine__pairing  # lifecycle-only: no tracked property
+      #   item_type: pairing
       # - membership: {kind: member, property: roles__bound}
       # - membership: {kind: member, property: roles__output}
       # - membership: {kind: engine__decision, property: bindings}

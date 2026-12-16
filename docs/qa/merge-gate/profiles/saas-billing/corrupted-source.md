@@ -13,7 +13,7 @@
 | rate_tier | 10 | 11 | 10 |
 | sku | 7 | 11 | 7 |
 | user | 10132 | 18 | 10132 |
-| versions | 854690 | 6 | 854690 |
+| versions | 887838 | 6 | 887838 |
 
 ## Signatures
 
