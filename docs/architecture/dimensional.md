@@ -350,9 +350,10 @@ different `keep` lists compare on the union of their keys, and one column that r
 without `keep` restores the raw comparison (`scd2_kept_keys`;
 [`json-keys.md`](json-keys.md)). An exact duplicate tick therefore merges away in a type-2
 table and shows in a `history_interval` fact as a zero-length row; a collision of two
-different values survives as a zero-length version. No two consecutive versions of one
-records row carry the same source value in every projected tracked column. Sameness is
-judged on source values, never on rendered output (§ Invariants 13).
+different values survives as a zero-length version, unless it repeats the version before
+it. No two consecutive versions of one records row carry the same source value in every
+projected tracked column. Sameness is judged on source values, never on rendered output
+(§ Invariants 13).
 
 A type-2 table that projects no tracked column has no version boundaries and is
 refused at load (`Scd2NeedsHistory`, § Validation Rules); `scd: type1` carries the
