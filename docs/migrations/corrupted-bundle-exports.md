@@ -112,8 +112,9 @@ values in descending text order; the as-of winner last):
   only thing that orders sub-events. A duplicated record's copy plays all its
   sub-events before the next copy.
 - **Dimensional:** a collision is a **zero-length version** (`valid_from =
-  valid_to`) in an SCD-2 dimension and a zero-length `history_interval` row. An
-  exact duplicate tick merges away in SCD-2 and shows in `history_interval`.
+  valid_to`) in an SCD-2 dimension, unless it repeats the version before it
+  (it then merges away), and a zero-length `history_interval` row. An exact
+  duplicate tick merges away in SCD-2 and shows in `history_interval`.
 
 ## `r` can appear anywhere a snapshot read can
 
