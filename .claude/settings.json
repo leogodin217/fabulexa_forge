@@ -53,5 +53,61 @@
         ]
       }
     ]
+  },
+  "permissions": {
+    "deny": [
+      "Artifact",
+      "ArtifactComments",
+      "ArtifactData"
+    ]
+  },
+  "skillOverrides": {
+    "dataviz": "off",
+    "code-review": "off",
+    "claude-api": "off",
+    "artifact-capabilities": "off",
+    "artifact-design": "off",
+    "artifact-diagramming": "off",
+    "update-config": "off",
+    "claude-approvals": "off",
+    "steward": "off",
+    "run": "off",
+    "plugin-authoring": "off",
+    "eval-builder": "off",
+    "fewer-permission-prompts": "off",
+    "init": "off",
+    "docs": "off",
+    "google-workspace": "off",
+    "pptx": "off",
+    "xlsx": "off",
+    "docx": "off",
+    "computer-use": "off",
+    "built-in-browser": "off",
+    "iphone-widget-builder": "off",
+    "chrome-browser": "off",
+    "android-widget-builder": "off",
+    "pdf": "off",
+    "morning": "off",
+    "skill-creator": "off",
+    "canvas-design": "off",
+    "slack-gif-creator": "off",
+    "import-memory": "off",
+    "anthropic-skills:docs": "off",
+    "anthropic-skills:google-workspace": "off",
+    "anthropic-skills:pptx": "off",
+    "anthropic-skills:xlsx": "off",
+    "anthropic-skills:docx": "off",
+    "anthropic-skills:computer-use": "off",
+    "anthropic-skills:built-in-browser": "off",
+    "anthropic-skills:iphone-widget-builder": "off",
+    "anthropic-skills:chrome-browser": "off",
+    "anthropic-skills:android-widget-builder": "off",
+    "anthropic-skills:pdf": "off",
+    "anthropic-skills:morning": "off",
+    "anthropic-skills:skill-creator": "off",
+    "anthropic-skills:canvas-design": "off",
+    "anthropic-skills:slack-gif-creator": "off",
+    "anthropic-skills:import-memory": "off",
+    "ship-local": "off"
   }
 }
