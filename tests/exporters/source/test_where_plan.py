@@ -53,8 +53,8 @@ from fabulexa_forge.exporters.source.plan import (
 from fabulexa_forge.reader.emit import open_emit
 
 from ._source_emits import (
-    LINK_KIND,
     MEMBERS_PROPERTY,
+    PAIRING_KIND,
     build_declared_targets_emit,
     build_slice_only_source_emit,
     build_source_test_emit,
@@ -865,7 +865,7 @@ def test_where_ref_kind_empty_references_kinds_every_element_refused(
     every `ref_kind__none` element outside — the first is refused."""
     tables = (
         SourceTableDecl(
-            name="l", kind=LINK_KIND, where={"ref_kind__none": ["alpha", "beta"]}
+            name="l", kind=PAIRING_KIND, where={"ref_kind__none": ["alpha", "beta"]}
         ),
     )
     message = _outside_domain_message(

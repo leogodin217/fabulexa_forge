@@ -26,8 +26,8 @@ from _support.dimensional_export import export_dimensional_tables, records_dim
 from _support.notices import discard_notice_sink
 from _support.predicate_emit import (
     DEFECT_WARD,
+    OCCURRENCE,
     PATIENT,
-    VISIT,
     WARDS,
     write_corrupted_copy,
     write_predicate_emit,
@@ -318,7 +318,7 @@ def fk_where_table(where: Mapping[str, object]) -> dict[str, object]:
     return {
         "name": "fact_visit",
         "role": "fact",
-        "source": {"grain": "records", "kind": VISIT},
+        "source": {"grain": "records", "kind": OCCURRENCE},
         "key": ["visit_id"],
         "columns": [
             {"name": "visit_id", "from": "record_id"},

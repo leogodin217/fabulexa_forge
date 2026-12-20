@@ -1,4 +1,4 @@
-"""The role-split fixture emit: one trip-binding collection whose rows carry
+"""The role-split fixture emit: one pairing-binding collection whose rows carry
 a role (`elem__role_name` driver / rider) and a member (`member__party`, over
 `person`), the membership-unit keys of row-predicates.md in every mode.
 
@@ -8,10 +8,10 @@ Claim 12) and each mode's membership-key tests
 `dimensional/test_membership_grain_where.py`); written through `write_emit`.
 
 - `person` (dimension, `listed`): `PEOPLE`, a constant `prop__name`.
-- `engine__pairing` (fact engine kind, created at 10 s): `TRIPS`, a constant
+- `engine__pairing` (fact engine kind, created at 10 s): `PAIRINGS`, a constant
   `prop__city` and a tracked `prop__fare` (one history row at creation).
 - `membership__engine__pairing__binding`: `BINDINGS`, seven rows over three
-  trips; two have left (t1's driver d1, t2's rider r3).
+  pairings; two have left (t1's driver d1, t2's rider r3).
 
 The config builders write the mappings an author writes in YAML.
 """
@@ -43,22 +43,22 @@ if TYPE_CHECKING:
     from fabulexa_forge.exporters.streaming.types import StreamEvent
     from fabulexa_forge.notices import NoticeSink
 
-TRIP = "engine__pairing"
+PAIRING = "engine__pairing"
 BINDING = "binding"
-BINDING_TABLE = f"membership__{TRIP}__{BINDING}"
+BINDING_TABLE = f"membership__{PAIRING}__{BINDING}"
 ROLES = ("driver", "rider")
 MS = 1_000_000
 
 PEOPLE = ("d1", "d2", "r1", "r2", "r3")
-TRIPS: dict[str, tuple[str, int]] = {
+PAIRINGS: dict[str, tuple[str, int]] = {
     "t1": ("north", 10),
     "t2": ("south", 20),
     "t3": ("north", 30),
 }
-"""Trip -> (`prop__city`, `prop__fare`)."""
+"""Pairing -> (`prop__city`, `prop__fare`)."""
 
 BINDINGS: tuple[tuple[str, int, int | None, int, str, str], ...] = (
-    # (trip, joined s, left s, join_index, role, person)
+    # (pairing, joined s, left s, join_index, role, person)
     ("t1", 20, 60, 0, "driver", "d1"),
     ("t1", 20, None, 1, "rider", "r1"),
     ("t1", 25, None, 2, "rider", "r2"),
@@ -79,10 +79,10 @@ _PERSON = TypeDecl(
     ),
 )
 
-_TRIP_KIND = EngineKindDecl(
-    name=TRIP,
+_PAIRING_KIND = EngineKindDecl(
+    name=PAIRING,
     role="fact",
-    description="A trip binding a driver and riders",
+    description="A pairing binding a driver and riders",
     columns=(
         prop_column(
             "prop__city", "VARCHAR", history_tracked=False, temporal_class="constant"
@@ -106,17 +106,17 @@ def write_role_split_emit(emit_dir: Path) -> None:
         {**structural_row(pid, i, 0, 0, "listed", None), "prop__name": pid.upper()}
         for i, pid in enumerate(PEOPLE)
     ]
-    trips = [
+    pairings = [
         {
             **structural_row(tid, i, 10 * MS, 10 * MS, "engine", None),
             "prop__city": city,
             "prop__fare": fare,
         }
-        for i, (tid, (city, fare)) in enumerate(TRIPS.items())
+        for i, (tid, (city, fare)) in enumerate(PAIRINGS.items())
     ]
     bindings = [
         membership_row(
-            trip,
+            pairing,
             joined * MS,
             None if left is None else left * MS,
             join_index,
@@ -126,19 +126,19 @@ def write_role_split_emit(emit_dir: Path) -> None:
                 "member__party__id": person,
             },
         )
-        for trip, joined, left, join_index, role, person in BINDINGS
+        for pairing, joined, left, join_index, role, person in BINDINGS
     ]
     write_emit(
         emit_dir,
         types=(_PERSON,),
-        engine_kinds=(_TRIP_KIND,),
+        engine_kinds=(_PAIRING_KIND,),
         rows={
             "records__person": people,
-            f"records__{TRIP}": trips,
+            f"records__{PAIRING}": pairings,
             BINDING_TABLE: bindings,
             "history": [
-                history_row(TRIP, tid, "fare", 10 * MS, str(fare))
-                for tid, (_city, fare) in TRIPS.items()
+                history_row(PAIRING, tid, "fare", 10 * MS, str(fare))
+                for tid, (_city, fare) in PAIRINGS.items()
             ],
         },
         branches=[
@@ -161,7 +161,7 @@ def write_role_split_emit(emit_dir: Path) -> None:
 
 def binding_ref() -> dict[str, str]:
     """The `membership:` reference to the binding collection."""
-    return {"kind": TRIP, "property": BINDING}
+    return {"kind": PAIRING, "property": BINDING}
 
 
 def source_junction(name: str, where: dict[str, object] | None) -> dict[str, object]:

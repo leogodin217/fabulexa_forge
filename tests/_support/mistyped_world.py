@@ -76,7 +76,7 @@ DEACTIVATED_AT = DAY_NS + DAY_NS // 2
 SLICE_AT = 2 * DAY_NS
 """The trunk's slice."""
 
-DESK_KIND = "engine__commitment"
+COMMITMENT_KIND = "engine__commitment"
 """The kind that holds every reference."""
 
 ORPHAN_ID = "OWN02"
@@ -215,10 +215,10 @@ def _party(name: str, sql_type: str) -> TypeDecl:
 _PARTIES = ("owner", "team")
 """The kinds an any-kind reference or a visitor may name."""
 
-_DESK = EngineKindDecl(
-    name=DESK_KIND,
+_COMMITMENT = EngineKindDecl(
+    name=COMMITMENT_KIND,
     role="fact",
-    description="A desk owners and teams use",
+    description="A commitment owners and teams use",
     columns=(
         *reference_columns(
             "maker", "owner", history_tracked=False, temporal_class="constant"
@@ -237,7 +237,7 @@ _DESK = EngineKindDecl(
 )
 
 
-def _desk_row(
+def _commitment_row(
     record_id: str, record_index: int, deactivated_at: int | None
 ) -> dict[str, object]:
     """One desk at the tape's end, its every reference naming `own02`."""
@@ -279,21 +279,21 @@ def _write_clean(dest: Path, keys: _PresentationKeys) -> Path:
     write_emit(
         dest,
         types=(_party("owner", keys.sql_type), _party("team", keys.sql_type)),
-        engine_kinds=(_DESK,),
+        engine_kinds=(_COMMITMENT,),
         rows={
             "records__owner": owners,
             "records__team": [team],
-            f"records__{DESK_KIND}": [
-                _desk_row("d01", 0, None),
-                _desk_row("d02", 1, None),
-                _desk_row("d03", 2, DEACTIVATED_AT),
+            f"records__{COMMITMENT_KIND}": [
+                _commitment_row("d01", 0, None),
+                _commitment_row("d02", 1, None),
+                _commitment_row("d03", 2, DEACTIVATED_AT),
             ],
-            f"membership__{DESK_KIND}__visitors": [
+            f"membership__{COMMITMENT_KIND}__visitors": [
                 _visit("d01", LEFT_AT),
                 _visit("d02", None),
             ],
             "history": [
-                history_row(DESK_KIND, desk, name, at, f"{prefix}{owner}")
+                history_row(COMMITMENT_KIND, desk, name, at, f"{prefix}{owner}")
                 for desk in ("d01", "d02", "d03")
                 for name, prefix in (("holder", ""), ("head", "owner:"))
                 for at, owner in trail
@@ -337,8 +337,11 @@ def mistype(table: str, record_id: str, column: str) -> dict[str, object]:
 
 
 D01_MISTYPED: tuple[dict[str, object], ...] = (
-    *(mistype(f"records__{DESK_KIND}", "d01", f"prop__{name}") for name in REFERENCES),
-    mistype(f"membership__{DESK_KIND}__visitors", "d01", "member__visitor__id"),
+    *(
+        mistype(f"records__{COMMITMENT_KIND}", "d01", f"prop__{name}")
+        for name in REFERENCES
+    ),
+    mistype(f"membership__{COMMITMENT_KIND}__visitors", "d01", "member__visitor__id"),
 )
 """The operations misspelling every reference of d01."""
 
@@ -383,17 +386,17 @@ def write_style_bundles(root: Path) -> dict[str, Path]:
 def source_config(style: KeyStyle) -> dict[str, object]:
     """The `desks` state table, the `visits` junction and the event log `log`
     over both."""
-    visitors = {"membership": {"kind": DESK_KIND, "property": "visitors"}}
+    visitors = {"membership": {"kind": COMMITMENT_KIND, "property": "visitors"}}
     return {
         "title": "Test export",
         "mode": "source",
         "keys": elected(style),
         "source": {
             "tables": [
-                {"name": "desks", "kind": DESK_KIND},
+                {"name": "desks", "kind": COMMITMENT_KIND},
                 {"name": "visits", **visitors},
             ],
-            "events": {"name": "log", "sources": [{"kind": DESK_KIND}, visitors]},
+            "events": {"name": "log", "sources": [{"kind": COMMITMENT_KIND}, visitors]},
         },
     }
 
@@ -430,14 +433,16 @@ def warehouse_config(style: KeyStyle) -> dict[str, object]:
         [
             records_dim("dim_owner", "owner", style.surface),
             records_fact(
-                "fact_desk", DESK_KIND, {**reference_fks, "visitor_key": visitor_fk}
+                "fact_desk",
+                COMMITMENT_KIND,
+                {**reference_fks, "visitor_key": visitor_fk},
             ),
             {
                 "name": "fact_visit",
                 "role": "fact",
                 "source": {
                     "grain": "membership",
-                    "kind": DESK_KIND,
+                    "kind": COMMITMENT_KIND,
                     "property": "visitors",
                 },
                 "key": ["id", "position"],
@@ -453,7 +458,7 @@ def warehouse_config(style: KeyStyle) -> dict[str, object]:
                 "role": "fact",
                 "source": {
                     "grain": "history_point",
-                    "kind": DESK_KIND,
+                    "kind": COMMITMENT_KIND,
                     "property": "holder",
                 },
                 "key": ["id", "at"],
@@ -467,7 +472,7 @@ def warehouse_config(style: KeyStyle) -> dict[str, object]:
                 "name": "dim_desk",
                 "role": "dim",
                 "scd": "type2",
-                "source": {"grain": "records", "kind": DESK_KIND},
+                "source": {"grain": "records", "kind": COMMITMENT_KIND},
                 "key": ["id", "valid_from"],
                 "columns": [
                     {"name": "id", "from": "record_id"},

@@ -144,13 +144,13 @@ def _widget_container_types() -> tuple[TypeDecl, TypeDecl]:
     return widget, container
 
 
-def _audit_kind() -> EngineKindDecl:
+def _commitment_kind() -> EngineKindDecl:
     """`engine__commitment`: one any-kind reference of each temporal class."""
     kinds = ("container", "widget")
     return EngineKindDecl(
         name="engine__commitment",
         role="fact",
-        description="An audit naming a container or a widget",
+        description="A commitment naming a container or a widget",
         columns=(
             *any_kind_reference_columns(
                 "subject", kinds, history_tracked=False, temporal_class="constant"
@@ -245,7 +245,7 @@ def _container_rows() -> list[dict[str, object]]:
     ]
 
 
-def _audit_rows(*, corrupted: bool) -> list[dict[str, object]]:
+def _commitment_rows(*, corrupted: bool) -> list[dict[str, object]]:
     """a1 names w2 (created after T) and rebooks to c1, its focus `widget:w3`
     (corrupted to `w3`, no colon, and a NULL cell in the corrupted variant);
     a2 names c2 and focuses `container:c1`."""
@@ -311,12 +311,12 @@ def _write_widget_emit(tmp_path: Path, *, corrupted: bool = False) -> Path:
     write_emit(
         tmp_path,
         types=_widget_container_types(),
-        engine_kinds=(_audit_kind(),),
+        engine_kinds=(_commitment_kind(),),
         rows={
             "history": _history_rows(corrupted=corrupted),
             "records__widget": _widget_rows(corrupted=corrupted),
             "records__container": _container_rows(),
-            "records__engine__commitment": _audit_rows(corrupted=corrupted),
+            "records__engine__commitment": _commitment_rows(corrupted=corrupted),
         },
         branches=_TRUNK,
     )

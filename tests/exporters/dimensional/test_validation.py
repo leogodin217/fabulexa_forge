@@ -895,10 +895,10 @@ def origin_property_dir(tmp_path_factory: pytest.TempPathFactory) -> Path:
         ),
         properties=(constant_property("origin", "VARCHAR"),),
     )
-    probe = EngineKindDecl(
+    occurrence = EngineKindDecl(
         name="engine__occurrence",
         role="fact",
-        description="A probe naming no kind",
+        description="An occurrence naming no kind",
         columns=any_kind_reference_columns(
             "target", (), history_tracked=False, temporal_class="constant"
         ),
@@ -906,7 +906,7 @@ def origin_property_dir(tmp_path_factory: pytest.TempPathFactory) -> Path:
     write_emit(
         dest,
         types=(site,),
-        engine_kinds=(probe,),
+        engine_kinds=(occurrence,),
         rows={},
         extra={"enum_domains": {"site": {"origin": enum_options("north", "south")}}},
     )
@@ -1984,15 +1984,15 @@ def slice_only_reference_dir(tmp_path_factory: pytest.TempPathFactory) -> Path:
             "owner", "site", history_tracked=False, temporal_class="slice_only"
         ),
     )
-    probe = EngineKindDecl(
+    occurrence = EngineKindDecl(
         name="engine__occurrence",
         role="fact",
-        description="A probe naming a site",
+        description="An occurrence naming a site",
         columns=any_kind_reference_columns(
             "target", ("site",), history_tracked=False, temporal_class="slice_only"
         ),
     )
-    write_emit(dest, types=(site, actor), engine_kinds=(probe,), rows={})
+    write_emit(dest, types=(site, actor), engine_kinds=(occurrence,), rows={})
     return dest
 
 

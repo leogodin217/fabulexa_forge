@@ -32,7 +32,7 @@ from fabulexa_forge.notices import REFERENCE_UNRENDERABLE
 from fabulexa_forge.reader.emit import open_emit
 
 from ._source_emits import (
-    LINK_KIND,
+    PAIRING_KIND,
     UNDECLARED_KIND_CELLS,
     build_declared_targets_emit,
     build_source_keys_emit,
@@ -46,9 +46,9 @@ if TYPE_CHECKING:
     from fabulexa_forge.config.models import KeySurface
     from fabulexa_forge.notices import NoticeSink
 
-_LINKS = SourceTableDecl(name="links", kind=LINK_KIND)
+_LINKS = SourceTableDecl(name="links", kind=PAIRING_KIND)
 _SLOTS = SourceTableDecl(
-    name="slots", membership=MembershipRef(kind=LINK_KIND, property="slots")
+    name="slots", membership=MembershipRef(kind=PAIRING_KIND, property="slots")
 )
 
 _ALPHA_INDEX: "dict[str, KeySurface]" = {"alpha": "record_index"}

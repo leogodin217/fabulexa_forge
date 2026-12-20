@@ -994,7 +994,7 @@ def _build_slice_only_any_kind_emit(tmp_path: Path) -> None:
             EngineKindDecl(
                 name="engine__occurrence",
                 role="fact",
-                description="A probe naming a customer at the slice",
+                description="An occurrence naming a customer at the slice",
                 columns=(
                     constant_property("run", "BIGINT"),
                     *any_kind_reference_columns(

@@ -20,6 +20,6 @@ phases:
     name: "the fixture builder refuses engine kinds the contract does not list"
     demo: ""
   3:
-    status: pending
+    status: complete
     name: "cleanup"
     demo: ""

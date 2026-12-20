@@ -19,7 +19,7 @@ from _support.dimensional_export import export_dimensional_tables
 from _support.notices import discard_notice_sink
 from _support.role_split import (
     BINDING_TABLE,
-    TRIP,
+    PAIRING,
     dimensional_config,
     membership_table,
     write_role_split_emit,
@@ -151,7 +151,7 @@ def test_fk_where_on_unresolved_edge_left_to_membership_edge_resolvable(
     fact_trip = {
         "name": "fact_trip",
         "role": "fact",
-        "source": {"grain": "records", "kind": TRIP},
+        "source": {"grain": "records", "kind": PAIRING},
         "key": ["trip_id"],
         "columns": [
             {"name": "trip_id", "from": "record_id"},
@@ -169,7 +169,7 @@ def test_fk_where_on_unresolved_edge_left_to_membership_edge_resolvable(
     }
     with pytest.raises(
         ExportError,
-        match=rf"membership 'fact_trip\.party_key' is unresolvable: kind '{TRIP}'"
+        match=rf"membership 'fact_trip\.party_key' is unresolvable: kind '{PAIRING}'"
         " owns no collection 'nope' in emit",
     ):
         _resolve(role_split_dir, [dim_person, fact_trip])
@@ -189,7 +189,7 @@ def test_membership_predicate_absences_without_owner_records_table(
     write_role_split_emit(tmp_path)
     sidecar_path = tmp_path / "base.json"
     raw = json.loads(sidecar_path.read_text())
-    raw["tables"] = [t for t in raw["tables"] if t["name"] != f"records__{TRIP}"]
+    raw["tables"] = [t for t in raw["tables"] if t["name"] != f"records__{PAIRING}"]
     sidecar_path.write_text(json.dumps(raw))
     config = DimensionalConfig.model_validate(
         dimensional_config(

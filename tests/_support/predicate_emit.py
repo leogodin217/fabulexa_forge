@@ -49,9 +49,9 @@ if TYPE_CHECKING:
 
 PATIENT = "patient"
 BED = "bed"
-VISIT = "engine__occurrence"
+OCCURRENCE = "engine__occurrence"
 PATIENTS_TABLE = "records__patient"
-VISITS_TABLE = "records__engine__occurrence"
+OCCURRENCES_TABLE = "records__engine__occurrence"
 ATTENDEES_TABLE = "membership__engine__occurrence__attendees"
 ROLES_BOUND_TABLE = "membership__bed__roles__bound"
 
@@ -125,10 +125,10 @@ _STAY = LifecycleDecl(
     ),
 )
 
-_VISIT_DECL = EngineKindDecl(
-    name=VISIT,
+_OCCURRENCE_DECL = EngineKindDecl(
+    name=OCCURRENCE,
     role="fact",
-    description="A visit to a patient or a bed",
+    description="An occurrence naming a patient or a bed",
     columns=any_kind_reference_columns(
         "subject", (BED, PATIENT), history_tracked=False, temporal_class="constant"
     ),
@@ -157,7 +157,7 @@ def write_predicate_emit(dest: Path) -> Path:
         dest,
         types=(_PATIENT_DECL, _BED_DECL),
         lifecycles=(_STAY,),
-        engine_kinds=(_VISIT_DECL,),
+        engine_kinds=(_OCCURRENCE_DECL,),
         rows={
             PATIENTS_TABLE: [
                 _patient_row(record_id, index) for index, record_id in enumerate(WARDS)

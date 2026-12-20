@@ -1190,20 +1190,20 @@ def build_elected_amount_emit(tmp_path: Path) -> Path:
 # Referencing columns over declared targets
 # ---------------------------------------------------------------------------
 
-LINK_KIND = "engine__pairing"
+PAIRING_KIND = "engine__pairing"
 """The engine kind whose any-kind references and `slots` member fields the
 declared-targets emit exercises."""
 
-LINK_SLOTS_TABLE = f"membership__{LINK_KIND}__slots"
+PAIRING_SLOTS_TABLE = f"membership__{PAIRING_KIND}__slots"
 """The `engine__pairing` `slots` collection's membership table."""
 
 _ALPHA = listed_type("alpha", (prop("name", "VARCHAR", "constant"),))
 _BETA = listed_type("beta", (prop("name", "VARCHAR", "constant"),))
 
-_LINK = EngineKindDecl(
-    name=LINK_KIND,
+_PAIRING = EngineKindDecl(
+    name=PAIRING_KIND,
     role="fact",
-    description="A link naming alphas and betas",
+    description="A pairing naming alphas and betas",
     columns=(
         *any_kind_reference_columns(
             "pick", ("alpha", "beta"), history_tracked=False, temporal_class="constant"
@@ -1283,13 +1283,13 @@ def _slot_row(
 def _undeclared_kind_cells(conn: duckdb.DuckDBPyConnection) -> None:
     """Write kind cells naming a kind outside each column's declared targets."""
     conn.execute(
-        f'UPDATE "records__{LINK_KIND}" SET "ref_kind__pick" = \'gamma\','
+        f'UPDATE "records__{PAIRING_KIND}" SET "ref_kind__pick" = \'gamma\','
         " \"prop__pick\" = 'g01', \"ref_kind__solo\" = 'beta',"
         " \"prop__solo\" = 'b01', \"ref_kind__none\" = 'alpha',"
         " \"prop__none\" = 'a01' WHERE \"record_id\" = 'l02'"
     )
     conn.execute(
-        f'UPDATE "{LINK_SLOTS_TABLE}" SET "member__one__kind" = \'beta\','
+        f'UPDATE "{PAIRING_SLOTS_TABLE}" SET "member__one__kind" = \'beta\','
         " \"member__one__id\" = 'b01', \"member__mixed__kind\" = 'gamma',"
         " \"member__mixed__id\" = 'g01'"
         ' WHERE "record_id" = \'l01\' AND "join_index" = 0'
@@ -1336,12 +1336,12 @@ def build_declared_targets_emit(tmp_path: Path, defect: Defect | None = None) ->
             listed_row("a02", 1, 0, 0, {"prop__name": "second"}),
         ],
         "records__beta": [listed_row("b01", 0, 0, 0, {"prop__name": "only"})],
-        f"records__{LINK_KIND}": [
+        f"records__{PAIRING_KIND}": [
             _link_row("l01", 0, ("alpha", "a02", 1), ("alpha", "a01", 0)),
             _link_row("l02", 1, ("beta", "b01", 0), None),
             _link_row("l03", 2, ("alpha", "a01", 0), ("alpha", "a02", 1)),
         ],
-        LINK_SLOTS_TABLE: [
+        PAIRING_SLOTS_TABLE: [
             _slot_row("l01", 0, ("alpha", "a01"), ("beta", "b01")),
             _slot_row("l01", 1, ("alpha", "a02"), ("alpha", "a02")),
             *(
@@ -1353,7 +1353,7 @@ def build_declared_targets_emit(tmp_path: Path, defect: Defect | None = None) ->
     write_emit(
         tmp_path,
         types=(_ALPHA, _BETA),
-        engine_kinds=(_LINK,),
+        engine_kinds=(_PAIRING,),
         rows=rows,
         branches=(
             {
@@ -1408,14 +1408,14 @@ def build_slice_only_kind_column_emit(tmp_path: Path) -> Path:
 # The event log's any-kind pairs and null-valued entries
 # ---------------------------------------------------------------------------
 
-HOP_KIND = "engine__occurrence"
+OCCURRENCE_KIND = "engine__occurrence"
 """The engine kind whose tracked any-kind `at` changes kind under one id
 text."""
 
-_HOP = EngineKindDecl(
-    name=HOP_KIND,
+_OCCURRENCE = EngineKindDecl(
+    name=OCCURRENCE_KIND,
     role="fact",
-    description="A hop between alphas and betas",
+    description="An occurrence between alphas and betas",
     columns=(
         *any_kind_reference_columns(
             "at", ("alpha", "beta"), history_tracked=True, temporal_class="tracked"
@@ -1447,7 +1447,7 @@ def build_kind_change_emit(tmp_path: Path) -> Path:
     rows = {
         "records__alpha": [listed_row("x01", 0, 0, 0, {"prop__name": "alpha x"})],
         "records__beta": [listed_row("x01", 0, 0, 0, {"prop__name": "beta x"})],
-        f"records__{HOP_KIND}": [
+        f"records__{OCCURRENCE_KIND}": [
             {
                 **structural_row("h01", 0, 10 * MS, 30 * MS, "engine", None),
                 "prop__at": "x01",
@@ -1457,16 +1457,16 @@ def build_kind_change_emit(tmp_path: Path) -> Path:
             }
         ],
         "history": [
-            history_row(HOP_KIND, "h01", "at", 10 * MS, "alpha:x01"),
-            history_row(HOP_KIND, "h01", "note", 10 * MS, "a"),
-            history_row(HOP_KIND, "h01", "at", 20 * MS, "beta:x01"),
-            history_row(HOP_KIND, "h01", "note", 30 * MS, "b"),
+            history_row(OCCURRENCE_KIND, "h01", "at", 10 * MS, "alpha:x01"),
+            history_row(OCCURRENCE_KIND, "h01", "note", 10 * MS, "a"),
+            history_row(OCCURRENCE_KIND, "h01", "at", 20 * MS, "beta:x01"),
+            history_row(OCCURRENCE_KIND, "h01", "note", 30 * MS, "b"),
         ],
     }
     write_emit(
         tmp_path,
         types=(_ALPHA, _BETA),
-        engine_kinds=(_HOP,),
+        engine_kinds=(_OCCURRENCE,),
         rows=rows,
         branches=(
             {

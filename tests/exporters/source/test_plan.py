@@ -53,8 +53,8 @@ from fabulexa_forge.exporters.source.plan import (
 from fabulexa_forge.reader.emit import open_emit
 
 from ._source_emits import (
-    HOP_KIND,
     MEMBERS_PROPERTY,
+    OCCURRENCE_KIND,
     REBOOKING_KIND,
     build_empty_source_emit,
     build_kind_change_emit,
@@ -1128,7 +1128,7 @@ def test_rename_value_colliding_with_any_kind_kind_key_refused(
                     name="versions",
                     sources=(
                         SourceEventSourceDecl(
-                            kind=HOP_KIND, rename={"note": "at_kind"}
+                            kind=OCCURRENCE_KIND, rename={"note": "at_kind"}
                         ),
                     ),
                 ),
