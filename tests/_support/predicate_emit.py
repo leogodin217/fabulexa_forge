@@ -16,7 +16,7 @@ Shared by the predicate value-check, every-mode and events-gate tests
     than a refusal lists).
 - `bed` (dimension, lifecycle `stay`; no row): its roles collections'
   `elem__lifecycle` is bound to `stay`.
-- `engine__visit` (fact engine kind; no row): the any-kind reference
+- `engine__occurrence` (fact engine kind; no row): the any-kind reference
   `subject` over bed / patient, and the collection `attendees` whose field
   `who` references patient.
 """
@@ -49,10 +49,10 @@ if TYPE_CHECKING:
 
 PATIENT = "patient"
 BED = "bed"
-VISIT = "engine__visit"
+VISIT = "engine__occurrence"
 PATIENTS_TABLE = "records__patient"
-VISITS_TABLE = "records__engine__visit"
-ATTENDEES_TABLE = "membership__engine__visit__attendees"
+VISITS_TABLE = "records__engine__occurrence"
+ATTENDEES_TABLE = "membership__engine__occurrence__attendees"
 ROLES_BOUND_TABLE = "membership__bed__roles__bound"
 
 WARDS: dict[str, str | None] = {

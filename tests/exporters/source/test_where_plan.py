@@ -861,7 +861,7 @@ def test_where_ref_kind_outside_references_kinds_refused(tmp_path: Path) -> None
 def test_where_ref_kind_empty_references_kinds_every_element_refused(
     tmp_path: Path,
 ) -> None:
-    """Claim 5: an empty `references_kinds` (`engine__link.none`) makes
+    """Claim 5: an empty `references_kinds` (`engine__pairing.none`) makes
     every `ref_kind__none` element outside — the first is refused."""
     tables = (
         SourceTableDecl(

@@ -3,7 +3,7 @@
 Shared by `tests/exporters/dimensional/test_membership_fanout.py` (Claim 26)
 and the sprint's Phase 4 demo; written through `write_emit`.
 
-`engine__team` owners over `person` members through the field `player`,
+`engine__enrollment` owners over `person` members through the field `player`,
 element `elem__role`, each row's interval [join_index, join_index + 1):
 
 - t01: lead p001 twice (a rejoin), coach p002 twice
@@ -76,7 +76,7 @@ dimensional:
         - {name: person_id, from: record_id}
     - name: fact_lead
       role: fact
-      source: {grain: records, kind: engine__team}
+      source: {grain: records, kind: engine__enrollment}
       key: [team_id]
       columns:
         - {name: team_id, from: record_id}
@@ -85,7 +85,7 @@ dimensional:
                where: {elem__role: lead}}
     - name: fact_lead_coach
       role: fact
-      source: {grain: records, kind: engine__team}
+      source: {grain: records, kind: engine__enrollment}
       key: [team_id]
       columns:
         - {name: team_id, from: record_id}
@@ -98,7 +98,7 @@ dimensional:
     - name: dim_team
       role: dim
       scd: type1
-      source: {grain: records, kind: engine__team}
+      source: {grain: records, kind: engine__enrollment}
       key: [team_id]
       columns:
         - {name: team_id, from: record_id}
@@ -148,7 +148,7 @@ def write_fanout_emit(
         types=(TypeDecl(name="person", role="dimension", origins=listed),),
         engine_kinds=(
             EngineKindDecl(
-                name="engine__team",
+                name="engine__enrollment",
                 role="dimension",
                 description="A team",
                 columns=(),
@@ -165,11 +165,11 @@ def write_fanout_emit(
                 structural_row(f"p00{n}", n - 1, 0, 1, "listed", None)
                 for n in (1, 2, 3)
             ],
-            "records__engine__team": [
+            "records__engine__enrollment": [
                 structural_row(team, index, 0, 0, "engine", None)
                 for index, team in enumerate(teams)
             ],
-            "membership__engine__team__members": rows,
+            "membership__engine__enrollment__members": rows,
         },
         branches=(
             {

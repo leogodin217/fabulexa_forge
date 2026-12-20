@@ -8,9 +8,9 @@ Claim 12) and each mode's membership-key tests
 `dimensional/test_membership_grain_where.py`); written through `write_emit`.
 
 - `person` (dimension, `listed`): `PEOPLE`, a constant `prop__name`.
-- `engine__trip` (fact engine kind, created at 10 s): `TRIPS`, a constant
+- `engine__pairing` (fact engine kind, created at 10 s): `TRIPS`, a constant
   `prop__city` and a tracked `prop__fare` (one history row at creation).
-- `membership__engine__trip__binding`: `BINDINGS`, seven rows over three
+- `membership__engine__pairing__binding`: `BINDINGS`, seven rows over three
   trips; two have left (t1's driver d1, t2's rider r3).
 
 The config builders write the mappings an author writes in YAML.
@@ -43,7 +43,7 @@ if TYPE_CHECKING:
     from fabulexa_forge.exporters.streaming.types import StreamEvent
     from fabulexa_forge.notices import NoticeSink
 
-TRIP = "engine__trip"
+TRIP = "engine__pairing"
 BINDING = "binding"
 BINDING_TABLE = f"membership__{TRIP}__{BINDING}"
 ROLES = ("driver", "rider")

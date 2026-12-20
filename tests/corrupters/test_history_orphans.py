@@ -62,7 +62,7 @@ _MIDDLE_AT = {"t01": 10 * _DAY_NS, "t02": 12 * _DAY_NS}
 _LAST_AT = 15 * _DAY_NS
 _SLICE_AT = 20 * _DAY_NS
 
-_TICKET = "engine__ticket"
+_TICKET = "engine__booking"
 _OWNERS = 20
 _SITES = 3
 _TARGET = 17

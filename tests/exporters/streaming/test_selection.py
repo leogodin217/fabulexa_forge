@@ -7,7 +7,7 @@ Each `where` key is a base column name of the subject kind's records table
 `origin_number` or `ref_kind__<p>` (the doc, Decision 13); on a membership
 stream an `elem__<f>` key reads the membership row itself (row-predicates.md). The gate
 matrix, kind- and membership-stream behaviour, the declared-but-empty topic and the
-out-of-domain refusal wording run on one shared `engine__gizmo` emit owning an
+out-of-domain refusal wording run on one shared `engine__occurrence` emit owning an
 `assignment` membership table; claims 24-26 (the key forms, their refusals
 and their domain refusals) run on the spanning fixture (`_support.spanning`). Every
 emit is written through `write_emit`.
@@ -50,7 +50,7 @@ if TYPE_CHECKING:
 
 #: The selection subject: an engine kind, so it can own the `assignment`
 #: membership collection with its own element fields.
-_GIZMO = "engine__gizmo"
+_GIZMO = "engine__occurrence"
 
 _BRANCHES = [
     {"fork_path": "trunk", "parent": None, "slice_at": 9999, "replication": ""}

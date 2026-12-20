@@ -4,7 +4,7 @@ applies the owner entries the way the grain's own compile does — semi-joined
 through the selection spine over the owner kind — and its element entries on
 the membership row, so the fk keys exactly the dim's own owners.
 
-The fixture: `engine__trip` (constant `prop__city`) owns a `binding`
+The fixture: `engine__pairing` (constant `prop__city`) owns a `binding`
 collection with an `elem__role_name`; `ticket` references a trip.
 
 | trip | city  | binding roles  | ticket |
@@ -42,7 +42,7 @@ if TYPE_CHECKING:
 
     from fabulexa_forge.config.models import PredicateValue
 
-_TRIP = "engine__trip"
+_TRIP = "engine__pairing"
 _TRIPS = {
     "t1": ("north", "driver"),
     "t2": ("south", "driver"),

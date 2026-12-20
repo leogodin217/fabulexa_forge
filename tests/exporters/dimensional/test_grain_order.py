@@ -116,7 +116,7 @@ def _write_order_emit(
         ),
         engine_kinds=(
             EngineKindDecl(
-                name="engine__roster",
+                name="engine__timetable_version",
                 role="dimension",
                 description="A shift roster",
                 columns=(),
@@ -139,12 +139,14 @@ def _write_order_emit(
                 structural_row("c01", 0, 0, 0, "listed", None),
                 structural_row("c02", 1, 0, 0, "listed", None),
             ],
-            "records__engine__roster": [structural_row("w01", 0, 0, 0, "engine", None)],
+            "records__engine__timetable_version": [
+                structural_row("w01", 0, 0, 0, "engine", None)
+            ],
             "history": [
                 history_row("unit", record_id, "status", sim_time, value)
                 for record_id, sim_time, value in history
             ],
-            "membership__engine__roster__slots": [
+            "membership__engine__timetable_version__slots": [
                 membership_row(
                     "w01",
                     5,
@@ -191,7 +193,7 @@ _CONFIG = ExportConfig.model_validate(
                     "role": "fact",
                     "source": {
                         "grain": "membership",
-                        "kind": "engine__roster",
+                        "kind": "engine__timetable_version",
                         "property": "slots",
                     },
                     "key": ["roster_id", "join_index"],

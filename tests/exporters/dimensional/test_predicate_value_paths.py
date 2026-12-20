@@ -177,7 +177,7 @@ def test_fk_where_on_unresolved_edge_left_to_membership_edge_resolvable(
 
 @pytest.mark.nonconformant_emit(
     checks=frozenset({"C2", "C3", "C11"}),
-    reason="the sidecar's records__engine__trip entry is removed: an owner kind "
+    reason="the sidecar's records__engine__pairing entry is removed: an owner kind "
     "without its records table is the subject",
 )
 def test_membership_predicate_absences_without_owner_records_table(

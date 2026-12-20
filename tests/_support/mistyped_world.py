@@ -5,7 +5,7 @@ The trunk is sliced at day 2, zone UTC, starting 2024-01-01:
 
 - `owner` (`own01`, `own02`) and `team` (`tem01`), created at 0, both carrying
   a `presentation_id` of the style's type;
-- `engine__desk`, whose references cover every shape: `maker` (constant, to
+- `engine__commitment`, whose references cover every shape: `maker` (constant, to
   owner), `holder` (tracked, to owner), `subject` (constant, any-kind) and
   `head` (tracked, any-kind), the two any-kind ones over owner and team. Each
   tracked one names `own01` from 0 and `own02` from `CHANGED_AT` (day 1), the
@@ -76,7 +76,7 @@ DEACTIVATED_AT = DAY_NS + DAY_NS // 2
 SLICE_AT = 2 * DAY_NS
 """The trunk's slice."""
 
-DESK_KIND = "engine__desk"
+DESK_KIND = "engine__commitment"
 """The kind that holds every reference."""
 
 ORPHAN_ID = "OWN02"

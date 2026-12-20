@@ -162,7 +162,7 @@ def _write_typed_emit(dest: Path) -> None:
 
     - `crew` (dimension type, `listed`; constant `score` BIGINT, `on_call`
       BOOLEAN): c01 (score 100, on call), c02 (score 200, off call).
-    - `engine__roster` (dimension engine kind): w01; its collection `slots`
+    - `engine__timetable_version` (dimension engine kind): w01; its collection `slots`
       (field `crew` over `crew`; `elem__priority` BIGINT) holds c01 at
       priority 1 and c02 at priority 2.
     """
@@ -181,7 +181,7 @@ def _write_typed_emit(dest: Path) -> None:
         ),
         engine_kinds=(
             EngineKindDecl(
-                name="engine__roster",
+                name="engine__timetable_version",
                 role="dimension",
                 description="A shift roster",
                 columns=(),
@@ -206,8 +206,10 @@ def _write_typed_emit(dest: Path) -> None:
                     "prop__on_call": False,
                 },
             ],
-            "records__engine__roster": [structural_row("w01", 0, 0, 0, "engine", None)],
-            "membership__engine__roster__slots": [
+            "records__engine__timetable_version": [
+                structural_row("w01", 0, 0, 0, "engine", None)
+            ],
+            "membership__engine__timetable_version__slots": [
                 membership_row(
                     "w01",
                     5,
@@ -735,7 +737,7 @@ def test_membership_where_bigint_column_selects_correctly(typed_dir: Path) -> No
     sql = _compile(
         typed_dir,
         _membership_fact(
-            "engine__roster",
+            "engine__timetable_version",
             "slots",
             [
                 _from_col("record_id", "record_id"),

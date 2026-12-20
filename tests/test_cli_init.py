@@ -15,7 +15,7 @@ none:
 a dimension type `location` (one constant column, so `scd: type1`), a
 dimension type `sensor` (a constant `label` and a tracked `status`, so
 `scd: type2`), a fact type `event` with a constant fixed reference to
-`location`, and a fact-role engine kind `engine__zone` owning a `zones`
+`location`, and a fact-role engine kind `engine__service` owning a `zones`
 collection whose reference field `entity` lists `location` and `event`.
 """
 
@@ -140,10 +140,10 @@ def build_fact_type_emit(dest: Path) -> Path:
 
 
 def build_membership_emit(dest: Path) -> Path:
-    """`location` and `event`, plus the fact-role engine kind `engine__zone`
+    """`location` and `event`, plus the fact-role engine kind `engine__service`
     owning `zones`, whose reference field `entity` lists both."""
     zone = EngineKindDecl(
-        name="engine__zone",
+        name="engine__service",
         role="fact",
         description="A zone holding entities",
         columns=(),
@@ -866,12 +866,12 @@ def test_mode_source_dispatches_to_source_engine(tmp_path: Path) -> None:
 
 def test_mode_source_proposes_engine_kind_table_active(tmp_path: Path) -> None:
     """`init --mode source` over the membership emit carries the fact-role
-    engine kind `engine__zone` as the active `zone` state table."""
+    engine kind `engine__service` as the active `service` state table."""
     emit_dir = build_membership_emit(tmp_path / "emit")
     out_path = tmp_path / "candidate.yaml"
     assert main(["init", str(emit_dir), str(out_path), "--mode", "source"]) == 0
     parsed = yaml.safe_load(out_path.read_text(encoding="utf-8"))
-    assert {"name": "zone", "kind": "engine__zone"} in parsed["source"]["tables"]
+    assert {"name": "service", "kind": "engine__service"} in parsed["source"]["tables"]
 
 
 def test_bare_init_byte_identical_to_dimensional_default(tmp_path: Path) -> None:

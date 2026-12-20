@@ -24,7 +24,7 @@ if TYPE_CHECKING:
 
 @pytest.fixture(scope="module")
 def trip_sidecar(tmp_path_factory: pytest.TempPathFactory) -> Sidecar:
-    """A sidecar declaring the type `trip` and the engine kind `engine__ledger`."""
+    """A sidecar declaring the type `trip` and the engine kind `engine__commitment`."""
     dest: Path = tmp_path_factory.mktemp("populations")
     write_emit(
         dest,
@@ -37,7 +37,7 @@ def trip_sidecar(tmp_path_factory: pytest.TempPathFactory) -> Sidecar:
         ],
         engine_kinds=[
             EngineKindDecl(
-                name="engine__ledger",
+                name="engine__commitment",
                 role="fact",
                 description="An engine-kept ledger.",
                 columns=(),
@@ -56,7 +56,7 @@ def test_declared_kind_passes(trip_sidecar: Sidecar) -> None:
 
 def test_declared_engine_kind_passes(trip_sidecar: Sidecar) -> None:
     """A kind in `engine_kinds` is a population; the check passes."""
-    check_kind_declared(trip_sidecar, "table 'ledger'", "engine__ledger")
+    check_kind_declared(trip_sidecar, "table 'ledger'", "engine__commitment")
 
 
 def test_unknown_kind_raises_source_table_kind_unknown(trip_sidecar: Sidecar) -> None:

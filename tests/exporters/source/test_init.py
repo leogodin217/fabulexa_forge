@@ -742,23 +742,25 @@ def test_type_named_versions_comments_events_stub(tmp_path: Path) -> None:
 # ---------------------------------------------------------------------------
 
 _ENGINE_A = EngineKindDecl(
-    name="engine__a",
+    name="engine__service",
     role="fact",
-    description="Engine kind a",
+    description="Engine kind service",
     columns=(prop("note", "VARCHAR", "constant"),),
 )
 _ENGINE_B = EngineKindDecl(
-    name="engine__b",
+    name="engine__timetable_version",
     role="fact",
-    description="Engine kind b",
+    description="Engine kind timetable_version",
     columns=(prop("note", "VARCHAR", "constant"),),
 )
 _GADGET = listed_type("gadget", (prop("label", "VARCHAR", "constant"),))
 
-#: Types named for `engine__a` / `engine__b`'s short names, so both engine
-#: kinds' tables are proposed commented out (the collision).
+#: Types named for `engine__service` / `engine__timetable_version`'s short
+#: names, so both engine kinds' tables are proposed commented out (the
+#: collision).
 _COLLIDING_TYPES = tuple(
-    listed_type(name, (prop("label", "VARCHAR", "constant"),)) for name in ("a", "b")
+    listed_type(name, (prop("label", "VARCHAR", "constant"),))
+    for name in ("service", "timetable_version")
 )
 
 _ENGINE_DECISION = EngineKindDecl(
@@ -780,9 +782,9 @@ def _write_reference_emit(
     engine_kinds: Sequence[EngineKindDecl] = (_ENGINE_A, _ENGINE_B),
 ) -> Path:
     """Write a row-less emit: a `widget` type carrying `columns` and a tracked
-    `status`, beside `types` and `engine_kinds` (by default the types `a`,
-    `b`, `gadget` and the engine kinds `engine__a` / `engine__b`, whose short
-    names collide). Creates `dest`."""
+    `status`, beside `types` and `engine_kinds` (by default the types `service`,
+    `timetable_version`, `gadget` and the engine kinds `engine__service` /
+    `engine__timetable_version`, whose short names collide). Creates `dest`."""
     dest.mkdir()
     widget = listed_type("widget", (*columns, prop("status", "VARCHAR", "tracked")))
     write_emit(
@@ -896,7 +898,7 @@ def test_any_kind_reference_into_commented_kinds_ignores_pair(
     lists `slot`."""
     columns = any_kind_reference_columns(
         "slot",
-        ("engine__a", "engine__b"),
+        ("engine__service", "engine__timetable_version"),
         history_tracked=True,
         temporal_class="tracked",
     )
@@ -909,8 +911,8 @@ def test_any_kind_reference_into_commented_kinds_ignores_pair(
     }
     assert _active_sources(content) == [{"kind": "widget", "ignore": ["slot"]}]
     assert (
-        "      # slot references engine__a, engine__b, whose tables are proposed"
-        " commented out below; delete this entry if you uncomment them"
+        "      # slot references engine__service, engine__timetable_version,"
+        " whose tables are proposed commented out below; delete this entry if you uncomment them"
         in content.splitlines()
     )
 
@@ -920,7 +922,7 @@ def test_any_kind_reference_with_a_shipped_target_kept(tmp_path: Path) -> None:
     collision-commented engine kind -> no `ignore:` anywhere."""
     columns = any_kind_reference_columns(
         "slot",
-        ("engine__a", "gadget"),
+        ("engine__service", "gadget"),
         history_tracked=True,
         temporal_class="tracked",
     )
@@ -934,7 +936,7 @@ def test_slice_only_reference_not_named(tmp_path: Path) -> None:
     """A `slice_only` reference into a collision-commented engine kind -> no
     `ignore:` entry, and its one `slice-only-column-omitted` notice."""
     columns = reference_columns(
-        "hold", "engine__a", history_tracked=False, temporal_class="slice_only"
+        "hold", "engine__service", history_tracked=False, temporal_class="slice_only"
     )
     emit_dir = _write_reference_emit(tmp_path / "emit", columns)
     content = _generate(emit_dir)

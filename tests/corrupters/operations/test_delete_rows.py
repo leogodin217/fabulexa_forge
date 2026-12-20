@@ -53,8 +53,8 @@ _HANDLER = DeleteRowsCorrupter()
 
 _PATIENTS = "records__patient"
 _DOCTORS = "records__doctor"
-_WARDS = "records__engine__ward"
-_CONSULTANTS = "membership__engine__ward__consultants"
+_WARDS = "records__engine__service"
+_CONSULTANTS = "membership__engine__service__consultants"
 
 _PATIENT = TypeDecl(
     name="patient",
@@ -85,7 +85,7 @@ _DOCTOR = TypeDecl(
 )
 
 _WARD = EngineKindDecl(
-    name="engine__ward",
+    name="engine__service",
     role="dimension",
     description="A ward's consultant rota",
     columns=(),

@@ -156,7 +156,7 @@ def slot(
     return next(
         row
         for row in rows
-        if row["engine__link_id"] == owner and row["join_index"] == join_index
+        if row["engine__pairing_id"] == owner and row["join_index"] == join_index
     )
 
 
@@ -304,7 +304,7 @@ def test_junction_orders_join_index_numerically(tmp_path: Path) -> None:
     numeric `join_index` order — 2 before 10, which a `VARCHAR` tie-break
     inverts (claim 21)."""
     _types, rows = export_link_tables(tmp_path, None, None)["slots"]
-    l03 = [row["join_index"] for row in rows if row["engine__link_id"] == "l03"]
+    l03 = [row["join_index"] for row in rows if row["engine__pairing_id"] == "l03"]
     assert l03 == list(range(11))
 
 

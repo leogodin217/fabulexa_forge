@@ -388,7 +388,7 @@ def history_where_table(where: Mapping[str, object]) -> dict[str, object]:
             "dimensional.tables[fact_visit].columns[patient_key].fk.where"
             ".member__who__kind",
             "patint",
-            "a kind engine__visit.attendees.who can reference",
+            "a kind engine__occurrence.attendees.who can reference",
             id="fk.where",
         ),
         pytest.param(
