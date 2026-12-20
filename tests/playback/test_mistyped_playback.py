@@ -17,9 +17,9 @@ from typing import TYPE_CHECKING
 import pytest
 from _support.mistyped_world import (
     CHANGED_AT,
+    COMMITMENT_KIND,
     D01_MISTYPED,
     DEACTIVATED_AT,
-    DESK_KIND,
     JOINED_AT,
     LEFT_AT,
     ORPHAN_ID,
@@ -51,7 +51,7 @@ if TYPE_CHECKING:
 _DESKS = PlaybackSelection(
     records=(
         RecordAtomSelection(
-            kind=DESK_KIND,
+            kind=COMMITMENT_KIND,
             properties=REFERENCES,
             record_ids=None,
             identity=("record_id",),
@@ -59,7 +59,7 @@ _DESKS = PlaybackSelection(
     ),
     memberships=(
         MembershipAtomSelection(
-            owner_kind=DESK_KIND,
+            owner_kind=COMMITMENT_KIND,
             property_name="visitors",
             fields=None,
             owner_record_ids=None,
@@ -73,7 +73,7 @@ _DESKS = PlaybackSelection(
 def bundle(tmp_path_factory: pytest.TempPathFactory) -> Path:
     """The bundle (see the module docstring)."""
     deleted = (
-        mistype(f"records__{DESK_KIND}", "d03", f"prop__{name}")
+        mistype(f"records__{COMMITMENT_KIND}", "d03", f"prop__{name}")
         for name in TRACKED_REFERENCES
     )
     return write_mistyped_bundle(
@@ -151,7 +151,7 @@ def test_member_events_carry_the_raw_id(playback: Playback) -> None:
 def test_snapshot_carries_the_raw_id(playback: Playback, at: int, tracked: str) -> None:
     """d01's state shows `OWN02` in its constant references at every instant,
     and in its tracked ones from `slice_at`."""
-    state = playback.snapshot(at).record_state(DESK_KIND).to_pylist()
+    state = playback.snapshot(at).record_state(COMMITMENT_KIND).to_pylist()
 
     (d01,) = [row for row in state if row["record_id"] == "d01"]
     expected = _pairs(ORPHAN_ID, tracked)
@@ -160,7 +160,7 @@ def test_snapshot_carries_the_raw_id(playback: Playback, at: int, tracked: str) 
 
 def test_member_snapshot_carries_the_raw_id(playback: Playback) -> None:
     """While the visit is open, d01's membership state names `OWN02`."""
-    state = playback.snapshot(CHANGED_AT).membership_state(DESK_KIND, "visitors")
+    state = playback.snapshot(CHANGED_AT).membership_state(COMMITMENT_KIND, "visitors")
 
     visitors = {
         row["record_id"]: row["member__visitor__id"] for row in state.to_pylist()
@@ -174,7 +174,11 @@ def _streamed_ops(bundle: Path) -> dict[str, list[tuple[str, int]]]:
         {
             "content": "state-changes",
             "streams": [
-                {"name": "desks", "kind": DESK_KIND, "properties": list(REFERENCES)}
+                {
+                    "name": "desks",
+                    "kind": COMMITMENT_KIND,
+                    "properties": list(REFERENCES),
+                }
             ],
         }
     )

@@ -78,6 +78,13 @@
 #   prop__decision_type. Columns: event_id, patient_id (any-kind `subject`),
 #   episode_number (the lifecycle's run: patient_id + episode_number is one
 #   attendance, spell or referral), milestone, occurred_at, occurred_date_key.
+#   fact_surgical_pathway adds theatre_id and procedure_id, membership fks
+#   by elem__role_name (a left join: NULL where the decision binds no such
+#   role). An operation is two surgery_performed decisions at one instant,
+#   one binding the theatre (1,486), one the procedure (1,486); a pre-op
+#   assessment two pre_op_assessment decisions, the procedure pick (1,885)
+#   and the assessment itself, binding nothing (1,885). The filled key tells
+#   the pair apart; surgeon_assigned and recovery_started fill neither.
 #   prop__context is dropped: on every row it holds only {"stage": ...}, the
 #   lifecycle state fact_pathway_state already carries.
 # - Catalogue bridges: engine__decision.bindings (21,342 rows over four roles:
@@ -128,7 +135,7 @@
 # | fact_outpatient                 | kept    | 10,626 | referral_created, appointment_attended, appointment_dna |
 # | fact_diagnostics                | kept    | 15,959 | diagnostic_ordered, diagnostic_performed, diagnostic_result_communicated |
 # | fact_cancer_pathway             | kept    | 8,337  | cancer_referral, cancer_first_seen, cancer_diagnosis_confirmed, cancer_treatment_decision |
-# | fact_surgical_pathway           | kept    | 10,112 | pre_op_assessment, surgeon_assigned, surgery_performed, recovery_started |
+# | fact_surgical_pathway           | kept    | 10,112 | pre_op_assessment, surgeon_assigned, surgery_performed, recovery_started; theatre_id / procedure_id tell an operation's and a pre-op's two rows apart |
 # | fact_post_discharge             | kept    | 2,760  | post_discharge_check decisions |
 # | fact_fft                        | kept    | 2,338  | fft_invited decisions |
 # | fact_fft_response               | kept    | 2,208  | patient.fft_outcome changes to a score or no_response |
@@ -483,7 +490,7 @@ dimensional:
 
     - name: fact_surgical_pathway
       role: fact
-      description: "Elective surgery milestones: one row per pre-op, surgeon, operation or recovery decision."
+      description: "Elective surgery milestones: one row per pre-op, surgeon, operation or recovery decision. An operation and a pre-op assessment are two rows each; theatre_id and procedure_id tell them apart."
       source:
         grain: records
         kind: engine__decision
@@ -495,6 +502,12 @@ dimensional:
           fk: {to: dim_patient, via: reference, path: [{column: prop__subject, kind: patient}]}
         - {name: episode_number, from: prop__run}
         - {name: milestone, from: prop__decision_type}
+        - name: theatre_id
+          fk: {to: dim_theatre, via: membership, property: bindings, where: {elem__role_name: surgery_theatre}, member_field: bound}
+          description: "The theatre an operation used; filled on one of an operation's two surgery_performed rows (the theatre row), NULL on every other row."
+        - name: procedure_id
+          fk: {to: dim_procedure, via: membership, property: bindings, where: {elem__role_name: surgery_procedure}, member_field: bound}
+          description: "The procedure picked or performed; filled on the pre_op_assessment row that picks it and on the surgery_performed row that performs it. NULL on the theatre row, on the assessment itself, and on surgeon_assigned and recovery_started."
         - {name: occurred_at, derived: {timestamp: {source: created_sim_time}}}
         - {name: occurred_date_key, date_ref: {source: created_sim_time}}
 

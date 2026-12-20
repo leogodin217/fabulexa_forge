@@ -4,7 +4,7 @@ applies the owner entries the way the grain's own compile does — semi-joined
 through the selection spine over the owner kind — and its element entries on
 the membership row, so the fk keys exactly the dim's own owners.
 
-The fixture: `engine__trip` (constant `prop__city`) owns a `binding`
+The fixture: `engine__pairing` (constant `prop__city`) owns a `binding`
 collection with an `elem__role_name`; `ticket` references a trip.
 
 | trip | city  | binding roles  | ticket |
@@ -42,7 +42,7 @@ if TYPE_CHECKING:
 
     from fabulexa_forge.config.models import PredicateValue
 
-_TRIP = "engine__trip"
+_PAIRING = "engine__pairing"
 _TRIPS = {
     "t1": ("north", "driver"),
     "t2": ("south", "driver"),
@@ -56,10 +56,10 @@ _TICKETS = {"k1": "t1", "k2": "t2", "k3": "t3"}
 def _write_emit(emit_dir: Path) -> None:
     """Write the fixture emit (module docstring) into a new `emit_dir`."""
     emit_dir.mkdir()
-    trip_kind = EngineKindDecl(
-        name=_TRIP,
+    pairing_kind = EngineKindDecl(
+        name=_PAIRING,
         role="fact",
-        description="A trip binding a role",
+        description="A pairing binding a role",
         columns=(
             prop_column(
                 "prop__city",
@@ -75,19 +75,19 @@ def _write_emit(emit_dir: Path) -> None:
         role="fact",
         origins=(OriginDecl("listed", "listed"),),
         properties=reference_columns(
-            "trip", _TRIP, history_tracked=False, temporal_class="constant"
+            "trip", _PAIRING, history_tracked=False, temporal_class="constant"
         ),
     )
     write_emit(
         emit_dir,
         types=(ticket,),
-        engine_kinds=(trip_kind,),
+        engine_kinds=(pairing_kind,),
         rows={
-            f"records__{_TRIP}": [
+            f"records__{_PAIRING}": [
                 {**structural_row(tid, i, 10, 10, "engine", None), "prop__city": city}
                 for i, (tid, (city, _role)) in enumerate(_TRIPS.items())
             ],
-            f"membership__{_TRIP}__binding": [
+            f"membership__{_PAIRING}__binding": [
                 membership_row(tid, 20, None, 0, {"elem__role_name": role})
                 for tid, (_city, role) in _TRIPS.items()
             ],
@@ -129,7 +129,7 @@ def _export(
                         "scd": "type1",
                         "source": {
                             "grain": "membership",
-                            "kind": _TRIP,
+                            "kind": _PAIRING,
                             "property": "binding",
                             "where": where,
                         },

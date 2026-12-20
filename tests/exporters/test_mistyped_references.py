@@ -25,9 +25,9 @@ from _support.base_export import export_base_table
 from _support.dimensional_export import export_dimensional_tables
 from _support.mistyped_world import (
     CHANGED_AT,
+    COMMITMENT_KIND,
     D01_MISTYPED,
     DEACTIVATED_AT,
-    DESK_KIND,
     JOINED_AT,
     LEFT_AT,
     ORPHAN_ID,
@@ -176,7 +176,7 @@ def test_source_tables_render_the_key(
         for row in tables.rows["desks"]
     }
     visits = {
-        row[f"{DESK_KIND}_id"]: row["visitor_id"] for row in tables.rows["visits"]
+        row[f"{COMMITMENT_KIND}_id"]: row["visitor_id"] for row in tables.rows["visits"]
     }
     assert desks["d01"] == _references(style, at_end=at_end)
     assert desks["d02"] == dict.fromkeys(REFERENCES, style.clean)
@@ -215,7 +215,7 @@ def test_event_log_renders_the_key(
     ]
     assert logged == [
         (
-            DESK_KIND,
+            COMMITMENT_KIND,
             "create",
             {
                 "maker": [None, orphan],
@@ -227,7 +227,7 @@ def test_event_log_renders_the_key(
             },
         ),
         (
-            f"{DESK_KIND}.visitors",
+            f"{COMMITMENT_KIND}.visitors",
             "create",
             {
                 "join_index": [None, "0"],
@@ -236,7 +236,7 @@ def test_event_log_renders_the_key(
             },
         ),
         (
-            DESK_KIND,
+            COMMITMENT_KIND,
             "update",
             {
                 "holder": [first, clean],
@@ -245,7 +245,7 @@ def test_event_log_renders_the_key(
             },
         ),
         (
-            f"{DESK_KIND}.visitors",
+            f"{COMMITMENT_KIND}.visitors",
             "destroy",
             {
                 "join_index": ["0", None],
@@ -382,7 +382,7 @@ def test_base_renders_the_value_and_the_index(
     style = STYLES[style_name]
 
     table = export_base_table(
-        bundles[style_name], base_config(style, slice_at), DESK_KIND, window
+        bundles[style_name], base_config(style, slice_at), COMMITMENT_KIND, window
     )
 
     rows = {row["id"]: row for row in table.rows}
@@ -403,7 +403,7 @@ def test_base_renders_the_value_and_the_index(
 
     shown = REFERENCES if at_end else ("maker", "subject")
     assert _counted(table.unrenderable) == _unkeyed(
-        style_name, [f"{DESK_KIND}.prop__{name}" for name in shown]
+        style_name, [f"{COMMITMENT_KIND}.prop__{name}" for name in shown]
     )
 
 
@@ -419,7 +419,11 @@ def _desk_stream(style: KeyStyle) -> StreamConfig:
             "content": "state-changes",
             "keys": elected(style),
             "streams": [
-                {"name": "desks", "kind": DESK_KIND, "properties": list(REFERENCES)}
+                {
+                    "name": "desks",
+                    "kind": COMMITMENT_KIND,
+                    "properties": list(REFERENCES),
+                }
             ],
         }
     )
@@ -434,7 +438,7 @@ def _visitor_stream(style: KeyStyle) -> StreamConfig:
             "streams": [
                 {
                     "name": "visits",
-                    "membership": {"kind": DESK_KIND, "property": "visitors"},
+                    "membership": {"kind": COMMITMENT_KIND, "property": "visitors"},
                     "fields": ["visitor"],
                 }
             ],
@@ -525,7 +529,7 @@ def test_stream_sends_nothing_after_a_delete(tmp_path: Path) -> None:
         tmp_path / "deleted",
         style,
         [
-            mistype(f"records__{DESK_KIND}", "d03", f"prop__{name}")
+            mistype(f"records__{COMMITMENT_KIND}", "d03", f"prop__{name}")
             for name in TRACKED_REFERENCES
         ],
     )
@@ -554,7 +558,7 @@ def _played(bundle: Path) -> list[Notice]:
     events and a snapshot at the tape's end."""
     sink = RecordingNoticeSink()
     desks = RecordAtomSelection(
-        kind=DESK_KIND,
+        kind=COMMITMENT_KIND,
         properties=(*REFERENCES, *_ABSENT),
         record_ids=None,
         identity=("record_id",),
@@ -564,7 +568,7 @@ def _played(bundle: Path) -> list[Notice]:
             emit, PlaybackSelection(records=(desks,), memberships=()), None, sink
         )
         assert list(playback.events(None, None))
-        assert playback.snapshot(SLICE_AT).record_state(DESK_KIND).num_rows
+        assert playback.snapshot(SLICE_AT).record_state(COMMITMENT_KIND).num_rows
     return sink.notices
 
 

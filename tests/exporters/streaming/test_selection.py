@@ -7,7 +7,7 @@ Each `where` key is a base column name of the subject kind's records table
 `origin_number` or `ref_kind__<p>` (the doc, Decision 13); on a membership
 stream an `elem__<f>` key reads the membership row itself (row-predicates.md). The gate
 matrix, kind- and membership-stream behaviour, the declared-but-empty topic and the
-out-of-domain refusal wording run on one shared `engine__gizmo` emit owning an
+out-of-domain refusal wording run on one shared `engine__occurrence` emit owning an
 `assignment` membership table; claims 24-26 (the key forms, their refusals
 and their domain refusals) run on the spanning fixture (`_support.spanning`). Every
 emit is written through `write_emit`.
@@ -50,7 +50,7 @@ if TYPE_CHECKING:
 
 #: The selection subject: an engine kind, so it can own the `assignment`
 #: membership collection with its own element fields.
-_GIZMO = "engine__gizmo"
+_OCCURRENCE = "engine__occurrence"
 
 _BRANCHES = [
     {"fork_path": "trunk", "parent": None, "slice_at": 9999, "replication": ""}
@@ -62,7 +62,7 @@ def _constant(name: str, sql_type: str = "VARCHAR") -> dict[str, object]:
     return prop_column(name, sql_type, history_tracked=False, temporal_class="constant")
 
 
-_GIZMO_COLUMNS: tuple[dict[str, object], ...] = (
+_OCCURRENCE_COLUMNS: tuple[dict[str, object], ...] = (
     _constant("prop__region"),
     prop_column(
         "prop__status", "VARCHAR", history_tracked=True, temporal_class="tracked"
@@ -110,11 +110,11 @@ def _record_row(
     }
 
 
-#: The depots a gizmo's `depot_id` names, in `record_index` order.
+#: The depots an occurrence's `depot_id` names, in `record_index` order.
 _DEPOT_IDS = ("dep-1", "dep-2", "dep-3")
 
 
-def _gizmo_props(
+def _occurrence_props(
     region: str | None,
     status: str,
     legacy: str,
@@ -139,42 +139,44 @@ def _gizmo_props(
 #   r4: emea, dep-3 — one 'u' (status a0 -> b at t=200) then a 'd' at
 #       t=500, for the "non-satisfying record excludes c/u/d" test.
 #   r5: region=NULL, depot_id=NULL — the "NULL never satisfies" case.
-_GIZMO_ROWS: list[dict[str, object]] = [
+_OCCURRENCE_ROWS: list[dict[str, object]] = [
     _record_row(
         "r1",
         0,
-        _gizmo_props("emea", "a", "x", 10, "hq", "dep-1"),
+        _occurrence_props("emea", "a", "x", 10, "hq", "dep-1"),
         origin="engine",
     ),
     _record_row(
         "r2",
         1,
-        _gizmo_props("apac", "b", "y", 20, "hq", "dep-2"),
+        _occurrence_props("apac", "b", "y", 20, "hq", "dep-2"),
         origin="engine",
     ),
     _record_row(
         "r3",
         2,
-        _gizmo_props("apac", "a", "x", 30, "remote", "dep-1"),
+        _occurrence_props("apac", "a", "x", 30, "remote", "dep-1"),
         origin="engine",
     ),
     _record_row(
         "r4",
         3,
-        _gizmo_props("emea", "b", "y", 40, "hq", "dep-3"),
+        _occurrence_props("emea", "b", "y", 40, "hq", "dep-3"),
         origin="engine",
         deactivated_at=500,
         last_mutation_sim_time=200,
     ),
-    _record_row("r5", 4, _gizmo_props(None, "a", "x", 50, "hq", None), origin="engine"),
+    _record_row(
+        "r5", 4, _occurrence_props(None, "a", "x", 50, "hq", None), origin="engine"
+    ),
 ]
 
 
 def _status_row(record_id: str, sim_time: int, value: str) -> dict[str, object]:
-    """One `history` row of a gizmo's `status`."""
+    """One `history` row of an occurrence's `status`."""
     return {
         "fork_path": "trunk",
-        "kind": _GIZMO,
+        "kind": _OCCURRENCE,
         "record_id": record_id,
         "property": "status",
         "sim_time": sim_time,
@@ -217,7 +219,7 @@ _ASSIGNMENT_ROWS: list[dict[str, object]] = [
 ]
 
 _ENUM_DOMAINS: dict[str, object] = {
-    _GIZMO: {
+    _OCCURRENCE: {
         "region": enum_options("emea", "apac"),
         "priority": enum_options("10", "20", "30", "40", "50"),
     }
@@ -228,8 +230,8 @@ _ENUM_DOMAINS: dict[str, object] = {
 # ---------------------------------------------------------------------------
 
 
-def _build_default_gizmo_emit(tmp_path: Path) -> Path:
-    """Build the shared gizmo emit (records + assignment membership + one
+def _build_default_occurrence_emit(tmp_path: Path) -> Path:
+    """Build the shared occurrence emit (records + assignment membership + one
     referenced `depot` type; see the row tables above)."""
     write_emit(
         tmp_path,
@@ -242,10 +244,10 @@ def _build_default_gizmo_emit(tmp_path: Path) -> Path:
         ),
         engine_kinds=(
             EngineKindDecl(
-                name=_GIZMO,
+                name=_OCCURRENCE,
                 role="dimension",
-                description="A selectable gizmo with an assignment membership.",
-                columns=_GIZMO_COLUMNS,
+                description="A selectable occurrence with an assignment membership.",
+                columns=_OCCURRENCE_COLUMNS,
                 element_columns={"assignment": _ASSIGNMENT_COLUMNS},
             ),
         ),
@@ -254,9 +256,9 @@ def _build_default_gizmo_emit(tmp_path: Path) -> Path:
                 _record_row(depot_id, index, {})
                 for index, depot_id in enumerate(_DEPOT_IDS)
             ],
-            f"records__{_GIZMO}": _GIZMO_ROWS,
+            f"records__{_OCCURRENCE}": _OCCURRENCE_ROWS,
             "history": _HISTORY_ROWS,
-            f"membership__{_GIZMO}__assignment": _ASSIGNMENT_ROWS,
+            f"membership__{_OCCURRENCE}__assignment": _ASSIGNMENT_ROWS,
         },
         branches=_BRANCHES,
         extra={"enum_domains": _ENUM_DOMAINS},
@@ -274,8 +276,8 @@ def _kind_stream(
     properties: list[str],
     where: dict[str, PredicateValue] | None = None,
 ) -> KindStream:
-    """Build one KindStream over kind 'gizmo'."""
-    return KindStream(name=name, kind=_GIZMO, properties=properties, where=where)
+    """Build one KindStream over kind 'engine__occurrence'."""
+    return KindStream(name=name, kind=_OCCURRENCE, properties=properties, where=where)
 
 
 def _state_changes_config(streams: list[KindStream]) -> StreamConfig:
@@ -287,10 +289,10 @@ def _membership_stream(
     fields: list[str],
     where: dict[str, PredicateValue] | None = None,
 ) -> MembershipStream:
-    """Build one MembershipStream over gizmo's 'assignment' membership table."""
+    """Build one MembershipStream over the occurrence's 'assignment' membership table."""
     return MembershipStream(
         name=name,
-        membership={"kind": _GIZMO, "property": "assignment"},
+        membership={"kind": _OCCURRENCE, "property": "assignment"},
         fields=fields,
         where=where,
     )
@@ -336,7 +338,7 @@ class TestGateMatrix:
 
     def test_constant_prop_column_key_accepted(self, tmp_path: Path) -> None:
         """A constant-class `prop__<p>` key resolves without error."""
-        emit_dir = _build_default_gizmo_emit(tmp_path)
+        emit_dir = _build_default_occurrence_emit(tmp_path)
         config = _state_changes_config(
             [_kind_stream("region_stream", ["region"], where={"prop__region": "emea"})]
         )
@@ -346,19 +348,19 @@ class TestGateMatrix:
     def test_bare_property_name_refused(self, tmp_path: Path) -> None:
         """Decision 13 inverts the bare-key grammar: `region` (the property
         name, not its column) raises StreamWhereColumnUnresolved."""
-        emit_dir = _build_default_gizmo_emit(tmp_path)
+        emit_dir = _build_default_occurrence_emit(tmp_path)
         config = _state_changes_config(
             [_kind_stream("bare_stream", [], where={"region": "emea"})]
         )
         with pytest.raises(
             StreamWhereColumnUnresolved,
-            match=_unresolved_message("bare_stream", "region", _GIZMO),
+            match=_unresolved_message("bare_stream", "region", _OCCURRENCE),
         ):
             _iter_events(emit_dir, config)
 
     def test_tracked_property_refused(self, tmp_path: Path) -> None:
         """A tracked-class `prop__<p>` key raises StreamWhereNotConstant."""
-        emit_dir = _build_default_gizmo_emit(tmp_path)
+        emit_dir = _build_default_occurrence_emit(tmp_path)
         config = _state_changes_config(
             [_kind_stream("tracked_stream", [], where={"prop__status": "a"})]
         )
@@ -370,7 +372,7 @@ class TestGateMatrix:
 
     def test_slice_only_property_refused(self, tmp_path: Path) -> None:
         """A slice_only `prop__<p>` key raises StreamWhereNotConstant."""
-        emit_dir = _build_default_gizmo_emit(tmp_path)
+        emit_dir = _build_default_occurrence_emit(tmp_path)
         config = _state_changes_config(
             [_kind_stream("legacy_stream", [], where={"prop__legacy": "x"})]
         )
@@ -386,26 +388,26 @@ class TestGateMatrix:
     def test_structural_column_unresolvable(self, tmp_path: Path, key: str) -> None:
         """A structural or identity column of the records table is not a key:
         StreamWhereColumnUnresolved."""
-        emit_dir = _build_default_gizmo_emit(tmp_path)
+        emit_dir = _build_default_occurrence_emit(tmp_path)
         config = _state_changes_config(
             [_kind_stream("structural_stream", [], where={key: "0"})]
         )
         with pytest.raises(
             StreamWhereColumnUnresolved,
-            match=_unresolved_message("structural_stream", key, _GIZMO),
+            match=_unresolved_message("structural_stream", key, _OCCURRENCE),
         ):
             _iter_events(emit_dir, config)
 
     def test_unknown_name_unresolvable(self, tmp_path: Path) -> None:
         """A `prop__` name the records table does not carry raises
         StreamWhereColumnUnresolved."""
-        emit_dir = _build_default_gizmo_emit(tmp_path)
+        emit_dir = _build_default_occurrence_emit(tmp_path)
         config = _state_changes_config(
             [_kind_stream("bogus_stream", [], where={"prop__bogus": "x"})]
         )
         with pytest.raises(
             StreamWhereColumnUnresolved,
-            match=_unresolved_message("bogus_stream", "prop__bogus", _GIZMO),
+            match=_unresolved_message("bogus_stream", "prop__bogus", _OCCURRENCE),
         ):
             _iter_events(emit_dir, config)
 
@@ -419,13 +421,13 @@ class TestGateMatrix:
         """A `where` key naming a membership element field bare, or a
         structural membership column, raises StreamWhereColumnUnresolved
         naming the owner kind."""
-        emit_dir = _build_default_gizmo_emit(tmp_path)
+        emit_dir = _build_default_occurrence_emit(tmp_path)
         config = _membership_events_config(
             [_membership_stream("shift_stream", ["shift"], where={key: "morning"})]
         )
         with pytest.raises(
             StreamWhereColumnUnresolved,
-            match=_unresolved_message("shift_stream", key, _GIZMO),
+            match=_unresolved_message("shift_stream", key, _OCCURRENCE),
         ):
             _iter_events(emit_dir, config)
 
@@ -434,7 +436,7 @@ class TestGateMatrix:
         morning` keeps r1's assignment only."""
         # Flipped (row-predicates.md): a membership stream's `elem__<f>` key is
         # admitted, ungated; it was refused as no owner records column.
-        emit_dir = _build_default_gizmo_emit(tmp_path)
+        emit_dir = _build_default_occurrence_emit(tmp_path)
         config = _membership_events_config(
             [
                 _membership_stream(
@@ -450,7 +452,7 @@ class TestGateMatrix:
         """An uncastable `where` value raises PredicateValueUncastable,
         before any fold materializes (a recording notice sink still
         receives nothing)."""
-        emit_dir = _build_default_gizmo_emit(tmp_path)
+        emit_dir = _build_default_occurrence_emit(tmp_path)
         config = _state_changes_config(
             [_kind_stream("priority_stream", [], where={"prop__priority": "abc"})]
         )
@@ -480,7 +482,7 @@ class TestKindStreamWhere:
         """r4 (region=emea) has a 'c', a 'u' and a 'd'; excluding it via
         `where: {prop__region: apac}` drops all three, and seq stays 1-based
         and gap-free over the survivors."""
-        emit_dir = _build_default_gizmo_emit(tmp_path)
+        emit_dir = _build_default_occurrence_emit(tmp_path)
         config = _state_changes_config(
             [_kind_stream("apac_stream", ["status"], where={"prop__region": "apac"})]
         )
@@ -492,7 +494,7 @@ class TestKindStreamWhere:
         """`where` reads the subject relation, not the projection —
         `prop__region` selects rows even when only `status` is projected, and
         the after-image never carries `region`."""
-        emit_dir = _build_default_gizmo_emit(tmp_path)
+        emit_dir = _build_default_occurrence_emit(tmp_path)
         config = _state_changes_config(
             [_kind_stream("status_only", ["status"], where={"prop__region": "emea"})]
         )
@@ -507,7 +509,7 @@ class TestKindStreamWhere:
     ) -> None:
         """A `where` key on a reference-valued constant property compares
         over base-layer record ids (r1 and r3 both carry depot_id='dep-1')."""
-        emit_dir = _build_default_gizmo_emit(tmp_path)
+        emit_dir = _build_default_occurrence_emit(tmp_path)
         config = _state_changes_config(
             [_kind_stream("depot_stream", [], where={"prop__depot_id": "dep-1"})]
         )
@@ -517,7 +519,7 @@ class TestKindStreamWhere:
     def test_null_never_satisfies(self, tmp_path: Path) -> None:
         """r5's region is NULL; it is selected by neither branch of a
         `where` on `prop__region`."""
-        emit_dir = _build_default_gizmo_emit(tmp_path)
+        emit_dir = _build_default_occurrence_emit(tmp_path)
         emea_events = _iter_events(
             emit_dir,
             _state_changes_config(
@@ -536,7 +538,7 @@ class TestKindStreamWhere:
     def test_overlapping_streams_select_independently(self, tmp_path: Path) -> None:
         """Two streams over the same kind with different `where` each scope
         their own feed."""
-        emit_dir = _build_default_gizmo_emit(tmp_path)
+        emit_dir = _build_default_occurrence_emit(tmp_path)
         config = _state_changes_config(
             [
                 _kind_stream("emea_feed", [], where={"prop__region": "emea"}),
@@ -562,7 +564,7 @@ class TestMembershipStreamWhere:
     over its owner kind."""
 
     def test_where_alone(self, tmp_path: Path) -> None:
-        emit_dir = _build_default_gizmo_emit(tmp_path)
+        emit_dir = _build_default_occurrence_emit(tmp_path)
         config = _membership_events_config(
             [_membership_stream("emea_ward", [], where={"prop__region": "emea"})]
         )
@@ -574,7 +576,7 @@ class TestMembershipStreamWhere:
     ) -> None:
         """r3's interval is closed (join + leave); excluding r3 via `where`
         drops both events, not just one."""
-        emit_dir = _build_default_gizmo_emit(tmp_path)
+        emit_dir = _build_default_occurrence_emit(tmp_path)
         config = _membership_events_config(
             [_membership_stream("emea_ward", [], where={"prop__region": "emea"})]
         )
@@ -590,7 +592,7 @@ class TestMembershipStreamWhere:
         field is r1's elem__region value ('SHADOW1'), distinct from the
         selecting value — selection reads the owner, projection reads the
         element."""
-        emit_dir = _build_default_gizmo_emit(tmp_path)
+        emit_dir = _build_default_occurrence_emit(tmp_path)
         config = _membership_events_config(
             [
                 _membership_stream(
@@ -615,7 +617,7 @@ class TestZeroMatchSelection:
     empty, exit 0."""
 
     def test_declared_but_empty_topic_at_exit_zero(self, tmp_path: Path) -> None:
-        emit_dir = _build_default_gizmo_emit(tmp_path)
+        emit_dir = _build_default_occurrence_emit(tmp_path)
         config = _state_changes_config(
             [_kind_stream("no_site", [], where={"prop__site": "nowhere"})]
         )
@@ -651,7 +653,7 @@ class TestOutOfDomainRefusals:
     def test_outside_domain_element_refused(
         self, tmp_path: Path, stream: str, value: PredicateValue
     ) -> None:
-        emit_dir = _build_default_gizmo_emit(tmp_path)
+        emit_dir = _build_default_occurrence_emit(tmp_path)
         config = _state_changes_config(
             [_kind_stream(stream, [], where={"prop__region": value})]
         )
@@ -661,7 +663,7 @@ class TestOutOfDomainRefusals:
 
         assert str(excinfo.value) == (
             f"streams[{stream}].where.prop__region:\n"
-            f"  'namer' is not a declared value of {_GIZMO}.region.\n"
+            f"  'namer' is not a declared value of {_OCCURRENCE}.region.\n"
             "  Declared values: emea, apac."
         )
         assert sink.notices == []
@@ -671,7 +673,7 @@ class TestOutOfDomainRefusals:
     ) -> None:
         """The first outside element in stream, key, element order is refused;
         fixing each refusal in turn surfaces the next."""
-        emit_dir = _build_default_gizmo_emit(tmp_path)
+        emit_dir = _build_default_occurrence_emit(tmp_path)
         first_wheres: list[dict[str, PredicateValue]] = [
             {"prop__region": ["namer_a", "namer_b"], "prop__priority": ["999"]},
             {"prop__region": ["namer_b"], "prop__priority": ["999"]},

@@ -5,7 +5,7 @@ Every emit is written through `write_emit`. The test-local emit carries
 `widget` (the fixed reference target: tracked `status` / `count`, slice_only
 `note`, constant `color`), `container` (the referrer: tracked `label`, tracked
 fixed reference `owner` and constant fixed reference `backup`, both to
-`widget`) and the engine kind `engine__audit`, whose any-kind references over
+`widget`) and the engine kind `engine__commitment`, whose any-kind references over
 `container` and `widget` are constant (`subject`), slice_only (`rebooked_to`),
 tracked (`focus`) and never fillable (`spare`, empty `references_kinds`). The
 spanning fixture supplies the any-kind witnesses of claims 24 and 25
@@ -105,7 +105,7 @@ def _any_kind(name: str, ref: tuple[str, str, int | None] | None) -> dict[str, o
 
 
 # ---------------------------------------------------------------------------
-# The widget / container / engine__audit emit
+# The widget / container / engine__commitment emit
 # ---------------------------------------------------------------------------
 
 
@@ -144,13 +144,13 @@ def _widget_container_types() -> tuple[TypeDecl, TypeDecl]:
     return widget, container
 
 
-def _audit_kind() -> EngineKindDecl:
-    """`engine__audit`: one any-kind reference of each temporal class."""
+def _commitment_kind() -> EngineKindDecl:
+    """`engine__commitment`: one any-kind reference of each temporal class."""
     kinds = ("container", "widget")
     return EngineKindDecl(
-        name="engine__audit",
+        name="engine__commitment",
         role="fact",
-        description="An audit naming a container or a widget",
+        description="A commitment naming a container or a widget",
         columns=(
             *any_kind_reference_columns(
                 "subject", kinds, history_tracked=False, temporal_class="constant"
@@ -245,7 +245,7 @@ def _container_rows() -> list[dict[str, object]]:
     ]
 
 
-def _audit_rows(*, corrupted: bool) -> list[dict[str, object]]:
+def _commitment_rows(*, corrupted: bool) -> list[dict[str, object]]:
     """a1 names w2 (created after T) and rebooks to c1, its focus `widget:w3`
     (corrupted to `w3`, no colon, and a NULL cell in the corrupted variant);
     a2 names c2 and focuses `container:c1`."""
@@ -294,27 +294,29 @@ def _history_rows(*, corrupted: bool) -> list[dict[str, object]]:
         *creation_seeds(
             "container", [("c4", 60), ("c5", 150)], {"label": None, "owner": None}
         ),
-        *creation_seeds("engine__audit", [("a1", 30), ("a2", 35)], {"focus": None}),
-        history_row(
-            "engine__audit", "a1", "focus", 40, "w3" if corrupted else "widget:w3"
+        *creation_seeds(
+            "engine__commitment", [("a1", 30), ("a2", 35)], {"focus": None}
         ),
-        history_row("engine__audit", "a2", "focus", 50, "container:c1"),
+        history_row(
+            "engine__commitment", "a1", "focus", 40, "w3" if corrupted else "widget:w3"
+        ),
+        history_row("engine__commitment", "a2", "focus", 50, "container:c1"),
     ]
 
 
 def _write_widget_emit(tmp_path: Path, *, corrupted: bool = False) -> Path:
-    """Write the widget / container / engine__audit emit into tmp_path;
+    """Write the widget / container / engine__commitment emit into tmp_path;
     `corrupted` ends w3's count and a1's focus series on values that do not
     parse, beside NULL records cells (C6)."""
     write_emit(
         tmp_path,
         types=_widget_container_types(),
-        engine_kinds=(_audit_kind(),),
+        engine_kinds=(_commitment_kind(),),
         rows={
             "history": _history_rows(corrupted=corrupted),
             "records__widget": _widget_rows(corrupted=corrupted),
             "records__container": _container_rows(),
-            "records__engine__audit": _audit_rows(corrupted=corrupted),
+            "records__engine__commitment": _commitment_rows(corrupted=corrupted),
         },
         branches=_TRUNK,
     )
@@ -489,7 +491,7 @@ class TestBuildTruncatedRecordsSql:
         emit_dir = _write_widget_emit(tmp_path)
         with open_emit(emit_dir) as emit:
             truncated_sidecar = build_truncated_sidecar(emit.sidecar)
-            for kind in ("widget", "container", "engine__audit"):
+            for kind in ("widget", "container", "engine__commitment"):
                 sql = build_truncated_records_sql(
                     emit.sidecar, FORK_PATH, kind, AT_SIM_TIME
                 )
@@ -550,7 +552,7 @@ class TestAnyKindReferences:
         presenter: a later record's own key); one naming an intact record
         resolves in the kind it names."""
         by_id = _truncated_rows(
-            _write_widget_emit(tmp_path), "engine__audit", AT_SIM_TIME
+            _write_widget_emit(tmp_path), "engine__commitment", AT_SIM_TIME
         )
         assert by_id["a1"]["prop__subject"] == "w2"
         assert by_id["a1"]["ref_kind__subject"] == "widget"
@@ -589,7 +591,9 @@ class TestAnyKindReferences:
         kind where the column declares several, so its index is NULL; an intact
         one splits and resolves."""
         by_id = _truncated_rows(
-            _write_widget_emit(tmp_path, corrupted=True), "engine__audit", AT_SIM_TIME
+            _write_widget_emit(tmp_path, corrupted=True),
+            "engine__commitment",
+            AT_SIM_TIME,
         )
         a1 = by_id["a1"]
         assert (a1["ref_kind__focus"], a1["prop__focus"], a1["ref_index__focus"]) == (
@@ -636,9 +640,9 @@ class TestAnyKindReferences:
         (kind, id) pair."""
         emit_dir = _write_widget_emit(tmp_path)
         assert "prop__rebooked_to" not in _described_types(
-            emit_dir, "engine__audit", AT_SIM_TIME
+            emit_dir, "engine__commitment", AT_SIM_TIME
         )
-        by_id = _truncated_rows(emit_dir, "engine__audit", AT_SIM_TIME)
+        by_id = _truncated_rows(emit_dir, "engine__commitment", AT_SIM_TIME)
         assert by_id["a1"]["ref_kind__rebooked_to"] == "container"
         assert by_id["a1"]["ref_index__rebooked_to"] == 0
         assert by_id["a2"]["ref_kind__rebooked_to"] is None
@@ -649,10 +653,12 @@ class TestAnyKindReferences:
         NULL ref_index__ of its declared type, with no spine join."""
         emit_dir = _write_widget_emit(tmp_path)
         assert (
-            _described_types(emit_dir, "engine__audit", AT_SIM_TIME)["ref_index__spare"]
+            _described_types(emit_dir, "engine__commitment", AT_SIM_TIME)[
+                "ref_index__spare"
+            ]
             == "BIGINT"
         )
-        by_id = _truncated_rows(emit_dir, "engine__audit", AT_SIM_TIME)
+        by_id = _truncated_rows(emit_dir, "engine__commitment", AT_SIM_TIME)
         assert {row["ref_index__spare"] for row in by_id.values()} == {None}
 
 

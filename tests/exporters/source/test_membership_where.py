@@ -64,7 +64,7 @@ def _junction_rows(
     `where`, delivery order."""
     config = source_config([source_junction("j", dict(where))])
     rows = export_source_tables(emit_dir, config, out).rows["j"]
-    return [(row["engine__trip_id"], row["join_index"]) for row in rows]
+    return [(row["engine__pairing_id"], row["join_index"]) for row in rows]
 
 
 def _bindings(**match: object) -> list[tuple[object, ...]]:
@@ -168,7 +168,7 @@ def test_junction_structural_membership_column_unresolved(
     with pytest.raises(
         SourceWhereColumnUnresolved,
         match=f"table 'j': where key '{key}' is not a records column of kind"
-        " 'engine__trip' that row selection can read",
+        " 'engine__pairing' that row selection can read",
     ):
         _junction_rows(emit_dir, tmp_path / "o.duckdb", {key: "0"})
 

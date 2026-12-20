@@ -17,9 +17,9 @@ import pytest
 from _support.predicate_emit import (
     ATTENDEES_TABLE,
     CODES,
+    OCCURRENCES_TABLE,
     PATIENTS_TABLE,
     ROLES_BOUND_TABLE,
-    VISITS_TABLE,
     write_predicate_emit,
 )
 from _support.source_export import export_source_tables
@@ -93,9 +93,9 @@ def refusal(emit_dir: Path, table: str, column: str, value: object) -> str:
 _DOMAIN_COLUMNS = [
     pytest.param(PATIENTS_TABLE, "prop__ward", "nroth", "north", id="enum"),
     pytest.param(PATIENTS_TABLE, "origin", "listd", "listed", id="origin"),
-    pytest.param(VISITS_TABLE, "origin", "listed", "engine", id="engine-origin"),
+    pytest.param(OCCURRENCES_TABLE, "origin", "listed", "engine", id="engine-origin"),
     pytest.param(
-        VISITS_TABLE, "ref_kind__subject", "pateint", "patient", id="ref_kind"
+        OCCURRENCES_TABLE, "ref_kind__subject", "pateint", "patient", id="ref_kind"
     ),
     pytest.param(ATTENDEES_TABLE, "member__who__kind", "bed", "patient", id="member"),
     pytest.param(ROLES_BOUND_TABLE, "elem__lifecycle", "stya", "stay", id="lifecycle"),
@@ -358,13 +358,13 @@ def _without_column(column: str) -> Callable[[TableSpec], TableSpec]:
     ("table", "column", "rewrite"),
     [
         pytest.param(
-            VISITS_TABLE,
+            OCCURRENCES_TABLE,
             "ref_kind__subject",
             _no_references_kinds("prop__subject"),
             id="ref_kind-undeclared",
         ),
         pytest.param(
-            VISITS_TABLE,
+            OCCURRENCES_TABLE,
             "ref_kind__subject",
             _without_column("prop__subject"),
             id="ref_kind-sibling-absent",

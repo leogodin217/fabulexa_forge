@@ -895,10 +895,10 @@ def origin_property_dir(tmp_path_factory: pytest.TempPathFactory) -> Path:
         ),
         properties=(constant_property("origin", "VARCHAR"),),
     )
-    probe = EngineKindDecl(
-        name="engine__probe",
+    occurrence = EngineKindDecl(
+        name="engine__occurrence",
         role="fact",
-        description="A probe naming no kind",
+        description="An occurrence naming no kind",
         columns=any_kind_reference_columns(
             "target", (), history_tracked=False, temporal_class="constant"
         ),
@@ -906,7 +906,7 @@ def origin_property_dir(tmp_path_factory: pytest.TempPathFactory) -> Path:
     write_emit(
         dest,
         types=(site,),
-        engine_kinds=(probe,),
+        engine_kinds=(occurrence,),
         rows={},
         extra={"enum_domains": {"site": {"origin": enum_options("north", "south")}}},
     )
@@ -1007,7 +1007,9 @@ def test_ref_kind_where_empty_references_kinds_is_a_declared_empty_domain(
     """Claim 36: an empty `references_kinds` is a declared, empty domain —
     every value is outside it."""
     refusal = _refusal(
-        origin_property_dir, "engine__probe", {"where": {"ref_kind__target": "site"}}
+        origin_property_dir,
+        "engine__occurrence",
+        {"where": {"ref_kind__target": "site"}},
     )
     assert refusal == _outside("ref_kind__target", "site")
 
@@ -1969,7 +1971,7 @@ def test_where_key_refuses_slice_only() -> None:
 @pytest.fixture(scope="module")
 def slice_only_reference_dir(tmp_path_factory: pytest.TempPathFactory) -> Path:
     """An emit with a slice_only fixed reference `actor.owner` (to `site`) and
-    a slice_only any-kind reference `engine__probe.target` (over `site`)."""
+    a slice_only any-kind reference `engine__occurrence.target` (over `site`)."""
     dest = tmp_path_factory.mktemp("slice_only_reference")
     site = TypeDecl(
         name="site", role="dimension", origins=(OriginDecl("listed", "listed"),)
@@ -1982,15 +1984,15 @@ def slice_only_reference_dir(tmp_path_factory: pytest.TempPathFactory) -> Path:
             "owner", "site", history_tracked=False, temporal_class="slice_only"
         ),
     )
-    probe = EngineKindDecl(
-        name="engine__probe",
+    occurrence = EngineKindDecl(
+        name="engine__occurrence",
         role="fact",
-        description="A probe naming a site",
+        description="An occurrence naming a site",
         columns=any_kind_reference_columns(
             "target", ("site",), history_tracked=False, temporal_class="slice_only"
         ),
     )
-    write_emit(dest, types=(site, actor), engine_kinds=(probe,), rows={})
+    write_emit(dest, types=(site, actor), engine_kinds=(occurrence,), rows={})
     return dest
 
 
@@ -1999,10 +2001,10 @@ def slice_only_reference_dir(tmp_path_factory: pytest.TempPathFactory) -> Path:
 _SLICE_ONLY_SIBLING_READS = [
     pytest.param("actor", "ref_index__owner", "prop__owner", id="fixed-index"),
     pytest.param(
-        "engine__probe", "ref_index__target", "prop__target", id="any-kind-index"
+        "engine__occurrence", "ref_index__target", "prop__target", id="any-kind-index"
     ),
     pytest.param(
-        "engine__probe", "ref_kind__target", "prop__target", id="any-kind-kind"
+        "engine__occurrence", "ref_kind__target", "prop__target", id="any-kind-kind"
     ),
 ]
 

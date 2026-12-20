@@ -18,7 +18,7 @@ from _support.corrupted_marker import mark_bundle
 from _support.notices import RecordingNoticeSink, discard_notice_sink
 from _support.role_split import (
     BINDING_TABLE,
-    TRIP,
+    PAIRING,
     membership_stream_events,
     write_role_split_emit,
 )
@@ -124,7 +124,7 @@ def test_structural_membership_column_unresolved(emit_dir: Path, key: str) -> No
     with pytest.raises(
         StreamWhereColumnUnresolved,
         match=f"stream 'binding': where key '{key}' is not a records column"
-        f" of kind '{TRIP}' that row selection can read",
+        f" of kind '{PAIRING}' that row selection can read",
     ):
         _events(emit_dir, {key: "0"})
 

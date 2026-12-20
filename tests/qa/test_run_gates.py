@@ -13,7 +13,7 @@ Five runs, one test:
   `plan` (its lifecycle columns are not proposed) and versions m01 twice, m01
   going `basic` -> `plus` at 20 s; a fact type
   `ticket` (lifecycle `service`, a constant fixed reference `member`); and an
-  engine kind `engine__note` with a constant any-kind reference `about` (a
+  engine kind `engine__commitment` with a constant any-kind reference `about` (a
   commented stub).
 - `base`: the spanning fixture exported with `mode: base`, gated with an
   expected-empty allowlist naming `engine__pairing` under `base:` (the
@@ -144,10 +144,10 @@ def _seconds_types() -> tuple[TypeDecl, ...]:
 
 
 def _seconds_engine_kinds() -> tuple[EngineKindDecl, ...]:
-    """`engine__note`: a fact engine kind with an any-kind `about` reference."""
+    """`engine__commitment`: a fact engine kind with an any-kind `about` reference."""
     return (
         EngineKindDecl(
-            name="engine__note",
+            name="engine__commitment",
             role="fact",
             description="A note made about a member or a ticket",
             columns=(
@@ -178,7 +178,7 @@ def _lifecycle_row(
 def _note_row(
     record_id: str, record_index: int, created: int, about: tuple[str, str, int]
 ) -> dict[str, object]:
-    """One engine__note row; `about` is (kind, record_id, record_index)."""
+    """One engine__commitment row; `about` is (kind, record_id, record_index)."""
     return {
         **structural_row(record_id, record_index, created, created, "engine", None),
         "prop__text": f"note {record_id}",
@@ -234,7 +234,7 @@ def _seconds_rows() -> dict[str, list[dict[str, object]]]:
                 "ref_index__member": 1,
             },
         ],
-        "records__engine__note": [
+        "records__engine__commitment": [
             _note_row("n01", 0, 25 * _S, ("member", "m01", 0)),
             _note_row("n02", 1, 30 * _S, ("ticket", "t01", 0)),
         ],

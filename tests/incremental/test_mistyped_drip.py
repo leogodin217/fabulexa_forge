@@ -20,9 +20,9 @@ from _support.drip import DRIP_WINDOWS, drip_windows
 from _support.duckdb_introspect import canonical_tables
 from _support.mistyped_world import (
     CHANGED_AT,
+    COMMITMENT_KIND,
     CONSTANT_REFERENCES,
     DAY_NS,
-    DESK_KIND,
     ORPHAN_ID,
     ORPHAN_INDEX,
     SLICE_AT,
@@ -142,7 +142,7 @@ def test_source_drip_turns_past_slice_at(
         [
             row["visitor_id"]
             for row in tables["visits"]
-            if row[f"{DESK_KIND}_id"] == "d01"
+            if row[f"{COMMITMENT_KIND}_id"] == "d01"
         ]
         for tables in windows
     ]
@@ -160,10 +160,10 @@ def test_base_drip_turns_past_slice_at(
     windows = _drained(bundles[style_name], base_config(style, None), tmp_path)
 
     indexes = _turning(ORPHAN_INDEX, [0, 1, ORPHAN_INDEX], "{}_key")
-    assert _cells(windows, DESK_KIND, list(indexes[0]), "d01") == indexes
+    assert _cells(windows, COMMITMENT_KIND, list(indexes[0]), "d01") == indexes
     if style.surface != "record_index":
         values = _keys(style, "prop__{}")
-        assert _cells(windows, DESK_KIND, list(values[0]), "d01") == values
+        assert _cells(windows, COMMITMENT_KIND, list(values[0]), "d01") == values
 
 
 @_every_style

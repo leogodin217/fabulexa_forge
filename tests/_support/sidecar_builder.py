@@ -45,9 +45,12 @@ future-version compatibility test.
 TemporalClass = Literal["constant", "tracked", "slice_only"]
 """The contract's point-in-time classes — the builder's own, never the reader's."""
 
-_SCHEMA_PATH = (
-    Path(__file__).resolve().parents[2] / "contract" / "base-format.schema.json"
-)
+_CONTRACT_DIR = Path(__file__).resolve().parents[2] / "contract"
+_SCHEMA_PATH = _CONTRACT_DIR / "base-format.schema.json"
+_SPEC_PATH = _CONTRACT_DIR / "base-format.md"
+
+_ENGINE_KINDS_SENTENCE = re.compile(r"The engine kinds an emit can carry are ([^;.]+)")
+"""The contract's closed engine-kind list (§ Engine kinds), up to its `;`."""
 
 _AUTHOR_NAME = re.compile(r"[a-z][a-z0-9]*(_[a-z0-9]+)*")
 """The contract's author-name pattern (§ Engine-written columns)."""
@@ -564,9 +567,33 @@ class TypeDecl:
     description: str | None = None
 
 
+@functools.cache
+def contract_engine_kinds() -> tuple[str, ...]:
+    """The engine kinds an emit can carry, read from the vendored
+    `contract/base-format.md` sentence that closes the list, in its order.
+
+    Raises:
+        RuntimeError: The sentence, or any kind name in it, is not found — the
+            vendored contract no longer reads as this builder expects.
+    """
+    match = _ENGINE_KINDS_SENTENCE.search(_SPEC_PATH.read_text(encoding="utf-8"))
+    kinds = tuple(re.findall(r"`(engine__[a-z_]+)`", match.group(1))) if match else ()
+    if not kinds:
+        raise RuntimeError(
+            f"{_SPEC_PATH}: no engine-kind list found after "
+            f"{_ENGINE_KINDS_SENTENCE.pattern!r}"
+        )
+    return kinds
+
+
 @dataclass(frozen=True)
 class EngineKindDecl:
-    """An engine kind; value columns are declared directly in its own schema order."""
+    """An engine kind; value columns are declared directly in its own schema order.
+
+    Raises:
+        ValueError: `name` is not one of the contract's engine kinds
+            (`contract_engine_kinds`).
+    """
 
     name: str
     role: Literal["dimension", "fact"]
@@ -576,6 +603,14 @@ class EngineKindDecl:
     element_columns: Mapping[str, tuple[dict[str, object], ...]] = field(
         default_factory=dict
     )
+
+    def __post_init__(self) -> None:
+        listed = contract_engine_kinds()
+        if self.name not in listed:
+            raise ValueError(
+                f"engine kind {self.name!r}: not one the contract lists "
+                f"({', '.join(listed)})"
+            )
 
 
 @dataclass(frozen=True)

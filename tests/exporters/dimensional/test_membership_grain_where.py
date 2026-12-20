@@ -22,7 +22,7 @@ from _support.notices import RecordingNoticeSink
 from _support.role_split import (
     BINDING,
     BINDING_TABLE,
-    TRIP,
+    PAIRING,
     dimensional_config,
     membership_table,
     write_role_split_emit,
@@ -108,7 +108,7 @@ def test_membership_grain_owner_tracked_key_refused(emit_dir: Path) -> None:
     with pytest.raises(
         MembershipOwnerWhereNotConstant,
         match="output table 'fact_binding': membership where key 'prop__fare'"
-        f" reads owner column 'prop__fare' of kind '{TRIP}', which is"
+        f" reads owner column 'prop__fare' of kind '{PAIRING}', which is"
         " temporal_class: tracked",
     ):
         _grain_rows(emit_dir, {"prop__fare": "10"})
@@ -134,7 +134,7 @@ def test_membership_grain_structural_column_refused(emit_dir: Path, key: str) ->
     [
         ("elem__nope", BINDING_TABLE),
         ("member__other__id", BINDING_TABLE),
-        ("prop__absent", f"records__{TRIP}"),
+        ("prop__absent", f"records__{PAIRING}"),
     ],
     ids=["elem", "member-id", "owner"],
 )
@@ -178,7 +178,7 @@ def _trip_driver_fact(fk_where: dict[str, PredicateValue]) -> dict[str, object]:
     return {
         "name": "fact_trip",
         "role": "fact",
-        "source": {"grain": "records", "kind": TRIP},
+        "source": {"grain": "records", "kind": PAIRING},
         "key": ["trip_id"],
         "columns": [
             {"name": "trip_id", "from": "record_id"},

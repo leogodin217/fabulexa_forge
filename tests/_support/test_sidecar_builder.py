@@ -19,6 +19,7 @@ import duckdb
 import jsonschema
 import pytest
 
+from _support import sidecar_builder
 from _support.conformant import assert_conformant
 from _support.duckdb_introspect import constraint_types
 from _support.emit_rows import history_row
@@ -31,6 +32,7 @@ from _support.sidecar_builder import (
     StateDecl,
     TypeDecl,
     any_kind_reference_columns,
+    contract_engine_kinds,
     decision_cells,
     decision_columns,
     enum_options,
@@ -896,6 +898,56 @@ def test_engine_kind_records_table(tmp_path: Path) -> None:
     for table in (records, membership):
         assert "engine_written" not in table
         assert all("engine_written" not in c for c in table["columns"])
+
+
+_CONTRACT_ENGINE_KINDS = (
+    "engine__booking",
+    "engine__waiter",
+    "engine__queue",
+    "engine__pairing",
+    "engine__decision",
+    "engine__timetable_version",
+    "engine__service",
+    "engine__occurrence",
+    "engine__enrollment",
+    "engine__commitment",
+)
+"""The contract's closed engine-kind list (§ Engine kinds), as of this vendoring."""
+
+
+def test_contract_engine_kinds_reads_the_ten_listed() -> None:
+    """The list read from the vendored `base-format.md` is exactly the ten
+    kinds the contract names, in its order."""
+    assert contract_engine_kinds() == _CONTRACT_ENGINE_KINDS
+
+
+def test_contract_engine_kinds_without_the_sentence_fails_loudly(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A contract without the closing sentence is refused, never read as an
+    empty list."""
+    spec = tmp_path / "base-format.md"
+    spec.write_text("# Base format\n\nNo engine kinds here.\n", encoding="utf-8")
+    monkeypatch.setattr(sidecar_builder, "_SPEC_PATH", spec)
+    contract_engine_kinds.cache_clear()
+    try:
+        with pytest.raises(RuntimeError, match="no engine-kind list found"):
+            contract_engine_kinds()
+    finally:
+        contract_engine_kinds.cache_clear()
+
+
+@pytest.mark.parametrize("name", _CONTRACT_ENGINE_KINDS)
+def test_listed_engine_kind_accepted(name: str) -> None:
+    """Every kind the contract lists is declarable."""
+    assert EngineKindDecl(name, "fact", "A kind.", ()).name == name
+
+
+def test_unlisted_engine_kind_refused() -> None:
+    """A kind the contract does not list is refused, its name and the list in
+    the message."""
+    with pytest.raises(ValueError, match="'engine__team'.*engine__booking"):
+        EngineKindDecl("engine__team", "fact", "A team.", ())
 
 
 def test_any_kind_reference_columns() -> None:

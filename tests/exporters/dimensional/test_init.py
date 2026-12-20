@@ -6,7 +6,7 @@ rows in its module docstring) unless a test names the local emit: a
 dimension type `region` with only a constant column, a fact type `ticket`
 with two lifecycles (`triage`, then `billing`), a fact type `ticket_journey`
 whose `fact_ticket_journey` collides with `ticket`'s journey fact, and a
-fact-role engine kind `engine__slot` with no tracked column owning a `slots`
+fact-role engine kind `engine__occurrence` with no tracked column owning a `slots`
 collection whose reference field `occupant` lists the dimension-role `region`
 and the fact-role `ticket`; the supply emit (`write_supply_emit`), whose
 dimensions the engine's own supply columns version; and the roles emit
@@ -132,7 +132,7 @@ def write_local_emit(
         lifecycles=(_ticket_lifecycle("triage"), _ticket_lifecycle("billing")),
         engine_kinds=(
             EngineKindDecl(
-                name="engine__slot",
+                name="engine__occurrence",
                 role="fact",
                 description="A slot holding occupants",
                 columns=(),
@@ -1033,7 +1033,7 @@ def write_edges_emit(dest: Path) -> None:
     `visit` with a tracked fixed reference `zone` to the dimension type `zone`,
     a tracked fixed reference `follows` to the fact type `visit` itself, an
     any-kind reference `about` (`zone`, `visit`) and a constant fixed reference
-    `desk` to the dimension-role engine kind `engine__desk`; and a type-1
+    `desk` to the dimension-role engine kind `engine__commitment`; and a type-1
     dimension `zone` with a constant fixed reference `region` to the dimension
     type `region`."""
     listed = (OriginDecl("listed", "listed"),)
@@ -1062,7 +1062,7 @@ def write_edges_emit(dest: Path) -> None:
                     ),
                     *reference_columns(
                         "desk",
-                        "engine__desk",
+                        "engine__commitment",
                         history_tracked=False,
                         temporal_class="constant",
                     ),
@@ -1091,7 +1091,7 @@ def write_edges_emit(dest: Path) -> None:
         ),
         engine_kinds=(
             EngineKindDecl(
-                name="engine__desk",
+                name="engine__commitment",
                 role="dimension",
                 description="A desk",
                 columns=(),
@@ -1136,7 +1136,7 @@ def test_fact_stub_any_kind_and_engine_kind_edges_stay_candidates(
     edges_text: str,
 ) -> None:
     """`visit`'s any-kind `about` and its constant reference into the engine
-    kind `engine__desk` stay commented candidates; the stub proposes no edge
+    kind `engine__commitment` stay commented candidates; the stub proposes no edge
     column active."""
     stub = stub_named(edges_text, "fact_visit")
     assert candidates(stub.lines) == [
@@ -1158,7 +1158,7 @@ def test_fact_stub_any_kind_and_engine_kind_edges_stay_candidates(
         {
             "name": "desk_id",
             "fk": {
-                "to": "<name of the engine__desk table>",
+                "to": "<name of the engine__commitment table>",
                 "via": "reference",
                 "path": ["prop__desk"],
             },
@@ -1206,10 +1206,10 @@ def test_any_kind_reference_offers_per_dimension_fk_then_correlation(
 def test_membership_reference_field_offers_one_fk_per_dimension_kind(
     local_text: str,
 ) -> None:
-    """Claim 61: `engine__slot` (not type-2) owns `slots`, whose `occupant`
+    """Claim 61: `engine__occurrence` (not type-2) owns `slots`, whose `occupant`
     lists the dimension-role `region` and the fact-role `ticket`: exactly one
     `via: membership` candidate, into `dim_region`; `elem__note` gets none."""
-    stub = stub_of_kind(local_text, "engine__slot")
+    stub = stub_of_kind(local_text, "engine__occurrence")
     assert candidates(stub.lines) == [
         {
             "name": "occupant_region_id",
@@ -1226,24 +1226,24 @@ def test_membership_reference_field_offers_one_fk_per_dimension_kind(
 def test_candidate_into_an_engine_kind_names_its_table_by_placeholder(
     tmp_path: Path,
 ) -> None:
-    """Claim 61: a candidate into a dimension-role engine kind (`engine__zone`)
-    names its target by the placeholder `<name of the engine__zone table>`,
+    """Claim 61: a candidate into a dimension-role engine kind (`engine__service`)
+    names its target by the placeholder `<name of the engine__service table>`,
     the engine kind's stub name being the author's."""
     write_emit(
         tmp_path,
         types=(),
         engine_kinds=(
             EngineKindDecl(
-                name="engine__slot",
+                name="engine__occurrence",
                 role="fact",
                 description="A slot holding occupants",
                 columns=(),
                 element_columns={
-                    "slots": member_columns("occupant", ("engine__zone",))
+                    "slots": member_columns("occupant", ("engine__service",))
                 },
             ),
             EngineKindDecl(
-                name="engine__zone",
+                name="engine__service",
                 role="dimension",
                 description="A zone",
                 columns=(),
@@ -1251,12 +1251,12 @@ def test_candidate_into_an_engine_kind_names_its_table_by_placeholder(
         ),
         rows={},
     )
-    stub = stub_of_kind(propose(tmp_path), "engine__slot")
+    stub = stub_of_kind(propose(tmp_path), "engine__occurrence")
     assert candidates(stub.lines) == [
         {
-            "name": "occupant_engine__zone_id",
+            "name": "occupant_engine__service_id",
             "fk": {
-                "to": "<name of the engine__zone table>",
+                "to": "<name of the engine__service table>",
                 "via": "membership",
                 "property": "slots",
                 "member_field": "occupant",
@@ -1666,11 +1666,11 @@ def test_init_proposal_ending_in_an_engine_kind_stub_ends_with_one_newline(
     tmp_path: Path,
 ) -> None:
     """A proposal whose last section is a commented engine-kind stub (the
-    local emit's `engine__slot`) ends with exactly one newline: no trailing
+    local emit's `engine__occurrence`) ends with exactly one newline: no trailing
     blank line for an end-of-file fixer to strip."""
     write_local_emit(tmp_path)
     text = propose(tmp_path)
     last_section = text.rsplit("\n\n", 1)[1]
-    assert last_section.startswith("    # --- engine kind engine__slot: ")
+    assert last_section.startswith("    # --- engine kind engine__occurrence: ")
     assert text.endswith("\n")
     assert not text.endswith("\n\n")

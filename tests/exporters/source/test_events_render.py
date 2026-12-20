@@ -55,9 +55,9 @@ from ._event_log_helpers import event_log_rows as _rows
 from ._event_log_helpers import row_for as _row_for
 from ._source_emits import (
     GAUGE_KIND,
-    HOP_KIND,
-    LINK_KIND,
     MEMBERS_PROPERTY,
+    OCCURRENCE_KIND,
+    PAIRING_KIND,
     UNDECLARED_KIND_CELLS,
     build_declared_targets_emit,
     build_elected_amount_emit,
@@ -1109,7 +1109,8 @@ class TestAnyKindPairAddressing:
         emit_dir = build_kind_change_emit(tmp_path)
 
         renamed = _planned_log_rows(
-            emit_dir, SourceEventSourceDecl(kind=HOP_KIND, rename={"at": "place"})
+            emit_dir,
+            SourceEventSourceDecl(kind=OCCURRENCE_KIND, rename={"at": "place"}),
         )
         assert _changes(_row_for(renamed, "h01", "create")) == {
             "place": [None, "x01"],
@@ -1119,18 +1120,18 @@ class TestAnyKindPairAddressing:
         assert _changes_keys(renamed) == {"place", "place_kind", "note"}
 
         only = _planned_log_rows(
-            emit_dir, SourceEventSourceDecl(kind=HOP_KIND, only=("at",))
+            emit_dir, SourceEventSourceDecl(kind=OCCURRENCE_KIND, only=("at",))
         )
         assert _changes_keys(only) == {"at", "at_kind"}
 
         ignored = _planned_log_rows(
-            emit_dir, SourceEventSourceDecl(kind=HOP_KIND, ignore=("at",))
+            emit_dir, SourceEventSourceDecl(kind=OCCURRENCE_KIND, ignore=("at",))
         )
         assert _changes_keys(ignored) == {"note"}
 
         with pytest.raises(SourceColumnUnresolved, match="at_kind"):
             _planned_log_rows(
-                emit_dir, SourceEventSourceDecl(kind=HOP_KIND, only=("at_kind",))
+                emit_dir, SourceEventSourceDecl(kind=OCCURRENCE_KIND, only=("at_kind",))
             )
 
 
@@ -1144,7 +1145,8 @@ class TestAnyKindPairChangeDetection:
         `at` and `at_kind`; the later `note` update changes neither half and
         carries neither."""
         rows = _planned_log_rows(
-            build_kind_change_emit(tmp_path), SourceEventSourceDecl(kind=HOP_KIND)
+            build_kind_change_emit(tmp_path),
+            SourceEventSourceDecl(kind=OCCURRENCE_KIND),
         )
 
         updates = [r for r in rows if r["event"] == "update"]
@@ -1229,7 +1231,7 @@ class TestNoDeclaredTargetChanges:
         emit_dir = build_declared_targets_emit(tmp_path, UNDECLARED_KIND_CELLS)
 
         rows = _planned_log_rows(
-            emit_dir, SourceEventSourceDecl(kind=LINK_KIND, only=("none",))
+            emit_dir, SourceEventSourceDecl(kind=PAIRING_KIND, only=("none",))
         )
 
         assert [(r["item_id"], r["event"], _changes(r)) for r in rows] == [

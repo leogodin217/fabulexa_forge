@@ -53,8 +53,8 @@ from fabulexa_forge.exporters.source.plan import (
 from fabulexa_forge.reader.emit import open_emit
 
 from ._source_emits import (
-    LINK_KIND,
     MEMBERS_PROPERTY,
+    PAIRING_KIND,
     build_declared_targets_emit,
     build_slice_only_source_emit,
     build_source_test_emit,
@@ -861,11 +861,11 @@ def test_where_ref_kind_outside_references_kinds_refused(tmp_path: Path) -> None
 def test_where_ref_kind_empty_references_kinds_every_element_refused(
     tmp_path: Path,
 ) -> None:
-    """Claim 5: an empty `references_kinds` (`engine__link.none`) makes
+    """Claim 5: an empty `references_kinds` (`engine__pairing.none`) makes
     every `ref_kind__none` element outside — the first is refused."""
     tables = (
         SourceTableDecl(
-            name="l", kind=LINK_KIND, where={"ref_kind__none": ["alpha", "beta"]}
+            name="l", kind=PAIRING_KIND, where={"ref_kind__none": ["alpha", "beta"]}
         ),
     )
     message = _outside_domain_message(

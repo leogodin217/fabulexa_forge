@@ -442,7 +442,7 @@ def test_entries_leaving_one_property_bind_its_values(
             {"kind": "pateint"},
             "kind:\n"
             "  'pateint' is not a kind of this bundle.\n"
-            "  Declared values: bed, engine__visit, patient.\n"
+            "  Declared values: bed, engine__occurrence, patient.\n"
             "  Did you mean 'patient'?",
             id="kind",
         ),
@@ -1109,7 +1109,7 @@ def _placed(target: Mapping[str, object], column: str, value: str) -> dict[str, 
         ),
         pytest.param(
             "predicate_dir",
-            {"table": "membership__engine__visit__attendees"},
+            {"table": "membership__engine__occurrence__attendees"},
             "member__who__kind",
             "pateint",
             "Did you mean 'patient'?",

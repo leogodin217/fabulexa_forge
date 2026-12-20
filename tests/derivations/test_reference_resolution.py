@@ -1028,11 +1028,11 @@ def _table_spec(
     return spec
 
 
-_TEAM_MEMBERS = "membership__engine__team__members"
+_TEAM_MEMBERS = "membership__engine__enrollment__members"
 
 
 def _write_team_emit(dest: Path, members: list[dict[str, object]]) -> None:
-    """An emit whose engine kind `engine__team` owns the collection `members`
+    """An emit whose engine kind `engine__enrollment` owns the collection `members`
     (reference field `player` over `person` and `other`; element columns
     `elem__role` VARCHAR and `elem__rank` BIGINT), holding `members` for team
     t01 — each a (join_index-ordered) mapping of the element columns."""
@@ -1045,7 +1045,7 @@ def _write_team_emit(dest: Path, members: list[dict[str, object]]) -> None:
         ),
         engine_kinds=(
             EngineKindDecl(
-                name="engine__team",
+                name="engine__enrollment",
                 role="dimension",
                 description="A team of players",
                 columns=(),
@@ -1064,7 +1064,9 @@ def _write_team_emit(dest: Path, members: list[dict[str, object]]) -> None:
                 for n in (1, 2, 3)
             ],
             "records__other": [structural_row("z001", 0, 0, 0, "listed", None)],
-            "records__engine__team": [structural_row("t01", 0, 0, 0, "engine", None)],
+            "records__engine__enrollment": [
+                structural_row("t01", 0, 0, 0, "engine", None)
+            ],
             _TEAM_MEMBERS: [
                 membership_row("t01", 0, None, join_index, elements)
                 for join_index, elements in enumerate(members)

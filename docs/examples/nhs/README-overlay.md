@@ -210,8 +210,8 @@ episode_number)` plus the `pathway_type` its milestones belong to.
    `fact_theatre_session.used_date_key` against
    `dim_theatre.sessions_per_day`.
 10. **Casemix income** — `dim_procedure.tariff` × performed procedures:
-    `fact_procedure` joined to `fact_surgical_pathway` on `event_id`,
-    keeping `milestone = 'surgery_performed'` only (see the traps).
+    `fact_surgical_pathway.procedure_id` joined to `dim_procedure`, keeping
+    `milestone = 'surgery_performed'` only (see the traps).
 11. **Bed-day cost** — stay-interval days (`assigned_at` to `left_at`, or
     the extract's end) × `dim_ward.cost_per_bed_day`.
 12. **Inequalities stratification** — `dim_patient.imd_decile` (1 most
@@ -490,7 +490,12 @@ admission waits, 0 on the others.
   (`fact_procedure`) and one the theatre (`fact_theatre_session`), and each
   pre-op assessment two `pre_op_assessment` decisions: 2,972
   `surgery_performed` rows are 1,486 operations. Count distinct
-  `(patient_id, episode_number)` for operations.
+  `(patient_id, episode_number)` for operations. The filled key tells the
+  pair apart: an operation's theatre row has
+  `fact_surgical_pathway.theatre_id` (1,486), its procedure row
+  `fact_surgical_pathway.procedure_id` (1,486); a pre-op assessment's
+  procedure pick has `procedure_id` (1,885), the assessment itself neither
+  (1,885). `surgeon_assigned` and `recovery_started` rows fill neither.
 - **Catalogue facts are binding-grain.** `fact_medication_administration`
   carries 5,844 rows over 2,864 spells (several medicines per
   `medication_administered` decision); its `event_id` joins
@@ -498,7 +503,10 @@ admission waits, 0 on the others.
 - **Procedures bind twice.** `fact_procedure` carries one row per binding:
   3,371 = 1,885 planned (`pre_op_assessment`) + 1,486 performed
   (`surgery_performed`). Income over bridge rows without the milestone
-  filter more than doubles (13,119,950 vs 5,775,740 in tariff).
+  filter more than doubles (13,119,950 vs 5,775,740 in tariff). The same
+  holds for `fact_surgical_pathway.procedure_id`: it is filled on the
+  pre-op's procedure pick as well as on the operation's procedure row, so
+  keep `milestone = 'surgery_performed'`.
 - **Interval facts fan out.** `fact_pathway_state`,
   `fact_ward_stay`, `fact_consultant_allocation`, `fact_consultant_caseload`,
   `fact_specialty_queue_wait`, `fact_patient_status` and `fact_hai_status`

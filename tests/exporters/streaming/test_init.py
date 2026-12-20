@@ -978,7 +978,7 @@ def test_unnamed_membership_entry_refused_at_load(tmp_path: Path) -> None:
 
 
 def _build_slice_only_any_kind_emit(tmp_path: Path) -> None:
-    """A `customer` type plus an engine kind `engine__probe` carrying a
+    """A `customer` type plus an engine kind `engine__occurrence` carrying a
     constant `run` and a `slice_only` any-kind reference `target` over
     `customer`."""
     write_emit(
@@ -992,9 +992,9 @@ def _build_slice_only_any_kind_emit(tmp_path: Path) -> None:
         ),
         engine_kinds=(
             EngineKindDecl(
-                name="engine__probe",
+                name="engine__occurrence",
                 role="fact",
-                description="A probe naming a customer at the slice",
+                description="An occurrence naming a customer at the slice",
                 columns=(
                     constant_property("run", "BIGINT"),
                     *any_kind_reference_columns(
@@ -1008,7 +1008,7 @@ def _build_slice_only_any_kind_emit(tmp_path: Path) -> None:
         ),
         rows={
             "records__customer": [structural_row("k01", 0, 0, 0, "listed", None)],
-            "records__engine__probe": [
+            "records__engine__occurrence": [
                 {
                     **structural_row("x01", 0, 10, 10, "engine", None),
                     "prop__run": 1,
@@ -1032,8 +1032,8 @@ def test_slice_only_any_kind_pair_one_notice_neither_proposed(
     _build_slice_only_any_kind_emit(tmp_path)
     content, sink = _generate_recording_notices(tmp_path)
     assert (
-        "    - name: engine__probe\n"
-        "      kind: engine__probe\n"
+        "    - name: engine__occurrence\n"
+        "      kind: engine__occurrence\n"
         "      properties:\n"
         "        - run\n"
         "\nkeys:\n" in content
@@ -1042,4 +1042,4 @@ def test_slice_only_any_kind_pair_one_notice_neither_proposed(
     notices = [n for n in sink.notices if n.code == "slice-only-column-omitted"]
     assert len(notices) == 1
     assert "'prop__target'" in notices[0].message
-    assert "engine__probe" in notices[0].message
+    assert "engine__occurrence" in notices[0].message
