@@ -16,6 +16,7 @@ Loom's first half is on its branch `loom-port`, pinned at `5bb1fa2d`. The guide 
   a binding row that names an undeclared role is refused, a holder or waiter field is named `subject`, and C21 to C26 now judge the fixture.
 - **Values that read differently.** `origin` of a made row is `made_by:<lifecycle>.<state>.<step>`; streams and named entries show names. Compare it, never parse it.
 - **Identity.** People and products in retail and ride-sharing-marketplace have new names, so a board text or test naming one is stale. Ids and counts are the same.
+  (To be rewritten once the emits are made again: composite is fixing what renamed them.)
 
 ## Readers of `defects.json`: `docs/migrations/defects-json-5.md` (phase 7)
 
@@ -30,7 +31,7 @@ Loom's first half is on its branch `loom-port`, pinned at `5bb1fa2d`. The guide 
 | `none` | `none`: the only entry `validate` cannot see |
 
 With it: counts by impact change for the same config and seed though the same rows are written; `corrupt` refuses a source it accepted before
-(decision 5, as ruled); a config that selects `origin: made_by:<type>.<step>` needs the new id.
+(it fails a check; the rule was always that a source must pass, and is now enforced in full); a config that selects `origin: made_by:<type>.<step>` needs the new id.
 
 ## Tales: a note for whoever ports it
 

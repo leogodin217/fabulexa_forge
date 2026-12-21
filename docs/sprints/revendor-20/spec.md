@@ -350,7 +350,7 @@ between the end of one nightly and 01:20, by control. The kits hold the emit roo
 | Step | Who | What |
 |---|---|---|
 | Before | freeze-emits | all worlds under `~/.cache/forge-control/emits/a05360ac1/`, conformant |
-| Before | this sprint | the kit patch: the three defaults, `contract_rules.py` rewritten to read version 5, `CAPTURES.md`; its selftests, one nhs real-emit run and one clean-identity capture of the seven worlds pass on this branch, and the capture moves only what `allowed-moves.toml` names |
+| Before | this sprint | the kit patch: the emit root, named in one place that the three defaults read, `contract_rules.py` rewritten to read version 5, `CAPTURES.md`; its selftests, one nhs real-emit run and one clean-identity capture of the seven worlds pass on this branch, and the capture moves only what `allowed-moves.toml` names |
 | 1 | control | tag forge main `base-format-19`, as `base-format-15` was |
 | 2 | control | merge the pull request on green CI |
 | 3 | control | back up and install the kit patch; run the kit selftests on main |
@@ -360,6 +360,10 @@ between the end of one nightly and 01:20, by control. The kits hold the emit roo
 
 If the merge is reverted, steps 3 and 4 are undone from their backups; the old emits stand until step 6. If the merge comes too late for steps 3
 and 4 before 01:20, hold the merge to the next morning: a half-switched night fails every real-emit check.
+
+**The emits will be made once more** (control, 2026-12-21). The owner ruled that a reworded projection text renaming everybody is a bug; composite fixes it on top of the freeze.
+Invented values in the nine projected worlds except Cascade change again, and the freeze tag and the emits folder get new names, which control gives. Until then: the kit patch holds the
+emit folder's name in one place, nothing written here quotes a person or product from the published copies, and control widens the allowed file. Phases 1 to 6 do not depend on it.
 
 Item C3 and D1 need forge to read format 20, not the new checks. Both can start on this branch after phase 1 and re-pin at the landing.
 
@@ -391,10 +395,10 @@ sharing the history scans of C21, C22 and C24. If nhs is still over after that, 
    the right verdict with it on. Lost: *off for all of `validate`*, as composite does: +36 % on Cascade before any new check, +62 % with them. Lost: *rewriting the NULL tests*: composite tried, and none
    avoids the fault but an aggregate filter, which a later edit would undo unseen. Lost: *off for every emit connection*: it would slow every export for files forge never writes.
    Would change it: DuckDB 1.4, where this and the `ASOF` fault are to be tried again.
-5. **`corrupt` goes on refusing a source that fails `validate`.** The consequence is new: a bundle with one duplicate, one deleted record or one tied event
-   passed until now and could be corrupted again; it is refused from now on. **This narrows what forge can do, so control rules on it.** Recommendation: accept.
-   Operations chain in one config, which is what the skill teaches, and the rule itself does not change. The alternative, admitting a marked bundle that fails checks, needs every
-   oracle to tell an old break from a new one: a design, not a phase.
+5. **`corrupt` refuses a source that fails `validate`, the new checks included.** Ruled by the owner, 2026-12-21: "That's what was intended all along even if it
+   wasn't enforced." Phase 7 writes it as the rule it always was, not as a new restriction. What it means in practice: a bundle with one duplicate, one deleted record or one tied event
+   is refused, where it passed until now; operations chain in one config, which is what the skill teaches.
+   Lost: *admitting a marked bundle that fails checks*: every oracle would have to tell an old break from a new one.
 6. **Fixtures declare their roles.** Lost: *the builder collects them from the rows*: C18 would then hold by construction and test nothing.
 7. **A column a check reads and the sidecar does not declare is a failure on a table with rows, not a skip.** The precedent is C18 on `engine__decision`. So `schema_drift` on `elem__role_name`
    or `elem__claim` declares C18 or C26. Lost: *a skip*: a renamed role column would pass the check about roles. Lost: *a failure on an empty table too*: no row breaks anything.
