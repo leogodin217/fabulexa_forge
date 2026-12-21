@@ -368,6 +368,9 @@ and 4 before 01:20, hold the merge to the next morning: a half-switched night fa
 tag `base-format-20-freeze-2` stand in `~/.cache/forge-control/emits/65e40fad5/`, ready when its README.md says so. The kit patch and every real-emit run use that folder, named in one place.
 The invented columns of every projected world but ride-sharing and Cascade differ from the format-19 emits, not only retail's and the marketplace's. No other clean data may move.
 
+Cascade's bundle in that folder is the new run (tag `base-format-20-freeze-3`, contract and engine unchanged; the owner's yes, 2026-12-21): the same rows, more history. The sprint end measures `validate`
+on it. The format-19 figure it is held against was taken on the older run with less history, so the rise mixes the two causes: report the history rows of both.
+
 Item C3 and D1 need forge to read format 20, not the new checks. Both can start on this branch after phase 1 and re-pin at the landing.
 
 ## What moves
