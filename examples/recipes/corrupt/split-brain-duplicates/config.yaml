@@ -4,8 +4,8 @@
 #   `alice`), one with her name and one with a typo of it. A pin promises at
 #   most one row per id.
 #
-# validate: C9 (a pinned id is carried by at most one row) and C23 (so is
-#   every record's id) fail. The name is untracked, so C6 does not.
+# validate: C9 (a pinned id is carried by at most one row) and C23 (every
+#   record has one row) fail. The name is untracked, so C6 does not.
 #
 # defects.json: conflicting_duplicate_row x1 on p001 (the copy's `prop__name`
 #   typo'd to `Alcie`), impact C9 and C23.

@@ -2,9 +2,9 @@
 # ============================================================
 # Teaches: A plausible wrong value. `resample` replaces each status in history
 #   with one drawn from the same column, so every value is one the data really
-#   uses. On a series' latest row it is caught, and where it repeats the row
-#   before it, for the contract says consecutive values differ; elsewhere it
-#   is invisible.
+#   uses. It is caught on a series' latest row, which must equal the record's
+#   current value, and where it repeats the row before it, because
+#   consecutive values must differ. Elsewhere it is invisible.
 #
 # validate: C6 (the history round-trip) and C22 (a series' values change)
 #   fail.
