@@ -15,8 +15,9 @@
 #   dim_order.sales_rep_id. A table's identity is `id`, the app-database idiom.
 # - keys: account, employee, order, invoice and support_case elect the
 #   presentation_id they mint; every other kind elects record_index.
-# - Every type of the world is a table but outside_cause (nobody at Cascade keeps a
-#   table of the weather), and so the two columns that point at it are left out.
+# - Every type of the world is a table but outside_cause; the two columns that point
+#   at it, and the incident conversations with their members, are left out with it. The
+#   published emit has them.
 # - A lifecycle's current state is one column, `status` for the one the thing is
 #   about. run__<L> is left out, and so are the lifecycles that are the machinery of a
 #   process the tables already show: the account's billing, paying, tier-review and
@@ -558,6 +559,10 @@ source:
 
     - name: conversations
       kind: channel_thread
+      where: {prop__kind: {not_in: [incident]}}
+      description: >-
+        One conversation and the place it happens: a team's standing chat channel, a chain
+        of emails, a support ticket, a phone call or a word on the radio.
       ignore:
         [created_sim_time, active, deactivated_at, prop__state__conversation,
          prop__run__conversation, prop__statement_to, prop__news_of]
@@ -575,13 +580,27 @@ source:
       descriptions:
         record_index: >-
           The conversation's number.
+        prop__name: >-
+          What the conversation is called: the business it is with, or the team.
         prop__opened_at: >-
           When the conversation began.
         prop__closed_at: >-
           When it ended; empty while it is open.
+        prop__handled_by: >-
+          The colleague in whose name Cascade writes, whether they are at work that day or
+          not; on a call the agent who rang, on the radio the technician. Empty on a
+          team's channel and on a ticket, which may pass through several hands.
 
     - name: conversation_members
       kind: thread_member
+      where:
+        prop__thread:
+          not_in:
+            - 107ea4f165334cb212b4dc65edb12e6c4357ea1b276d6095726f0024e644569b
+            - 790b3403a6ac62be2523616493d903799464d3282531947ddfed009b33604fff
+            - b3cd6227a05f70e2112b1b3995f423049e4144302e9b02ffd273c2f600f11ce5
+            - b8a303269b14336e6c22c581378216810712a12e873199cedad4d2fef86e860d
+            - fa0326b7f1f2a99dea28ec1570bd78e10698a4344c8728d500375e7fb2141bc6
       ignore:
         [active, deactivated_at, prop__run__membership, prop__first_day_of,
          prop__opened_with, prop__joined_for, prop__on_the_air_for, prop__told_about]

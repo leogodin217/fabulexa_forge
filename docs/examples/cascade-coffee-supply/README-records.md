@@ -1,14 +1,14 @@
 ## overview
 
-Every record of Cascade Coffee Supply's data, with every column, as it stands at the
-end of 2026: the file to check an answer against. The tables and columns have the names of the
-app database, and where that leaves a column out as of no use to its users,
-this keeps it.
+Cascade Coffee Supply's things, one flat table for each kind, as they stand at the
+end of 2026: the file to check an answer against. The tables, columns and ids are
+those of the app database, with the columns added that its users have no use for:
+how far each thing is in everything it goes through, how often that has begun, what
+people have in hand, where things are.
 
-There is one table for each kind of thing, and one row for each thing. Every table
-has a running number, its `_key`, and every reference to it ends in `_key` too.
-Customers, staff, orders, bills and cases also carry the number people know them by:
-`C-1001` for a customer, `SO-218301` for an order.
+Customers, staff, orders, bills and cases have the number people know them by for
+their `id`, `C-1001` for a customer and `SO-218301` for an order; everything else has
+a running number.
 
 There is no history here. For how a thing came to stand as it does, read the
 warehouse or the app database's log. And three columns are empty because

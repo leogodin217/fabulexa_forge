@@ -2,15 +2,10 @@
 # mode -> {table: reason}. A table named here may export empty; every other
 # empty table fails the zero-row gate.
 #
-# Census (base.json row_census): of the 52 records tables three are empty, all of the
-# engine's: records__engine__commitment, records__engine__decision and
-# records__engine__pairing. The empty membership tables (engine__decision's bindings, 27 of
-# the roles tables) reach no output: no config reads one.
+# None is expected. The census (base.json row_census) counts 0 rows in three of the 52
+# records tables, all the engine's (records__engine__commitment, records__engine__decision,
+# records__engine__pairing), and no config declares a table over them. The sections stay,
+# empty, so that every world's gate run reads the same convention.
 dimensional: {}
 source: {}
-#
-# base excludes nothing, so every kind ships, and these three ship empty.
-base:
-  engine__commitment: "the census counts 0 rows in records__engine__commitment: nothing here reserves a place in a coming occurrence; base ships every kind"
-  engine__decision: "the census counts 0 rows in records__engine__decision: no step of this world records a decision of its own; base ships every kind"
-  engine__pairing: "the census counts 0 rows in records__engine__pairing: this world declares no match; base ships every kind"
+base: {}

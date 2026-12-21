@@ -26,10 +26,10 @@ the commands at it.
 | `dimensional.yaml` | The warehouse, 56 tables in five levels. Seven make a tidy star: `dim_account`, `dim_city`, `dim_territory`, `dim_product`, `dim_product_category`, `dim_order`, `fact_order_line`. The rest holds processes as status tables (`fact_order_status`, `fact_case_status`, ...), bridges (`fact_payment_application`, `fact_part_used`), versions (`dim_product_price`, `dim_account_terms`, `dim_policy`), and people's work and time (`fact_job_assignment`, `fact_shift`, `fact_payslip`, ...) | First queries; funnels and window functions; slowly changing dimensions; accumulating snapshots; joins across six departments |
 | `source.yaml` | The app database: 47 tables at their current state, four tables of who had what in hand, and the `versions` audit log | Modeling: this into that |
 | `stream.yaml` | The live feed: `cascade.account`, `cascade.order`, `cascade.order_line`, `cascade.shipment`, `cascade.invoice`, `cascade.payment`, `cascade.payment_application`, `cascade.support_case`, `cascade.work_order` | The app database going live, joined to it by the same names and ids |
-| `base.yaml` | Every record and every column, 52 tables | Checking an answer |
+| `base.yaml` | The flat records: 48 tables under the app database's names and ids, with the columns its users have no use for | Checking an answer |
 
-`expected-empty.yaml` is the zero-row gate's allowlist: three kinds the world
-never uses, in the base export only. Each config's header records what it
+`expected-empty.yaml` is the zero-row gate's allowlist: no export writes an
+empty table. Each config's header records what it
 keeps, what it leaves out and why.
 
 ## Running them
@@ -52,7 +52,7 @@ Times are Portland's own, with its changes of the clock. Amounts are whole cents
 reads: the seven tables to start with, the five levels and what each adds, how
 to read a process, what an emptied value means, and the traps, each with a query
 and its result. `README-overview.md` does the same for the app database, and
-`README-records.md` for the base export.
+`README-records.md` for the flat records.
 
 ## Emptied values
 
