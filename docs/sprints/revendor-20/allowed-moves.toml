@@ -13,7 +13,7 @@ cause = "phase 1 (control, 2026-12-21): the manifests in these goldens carry bas
 paths = ["tests/integration/golden/clean_identity/spanning.json", "tests/integration/golden/clean_identity/spanning-rejoin.json"]
 
 [[move]]
-cause = "phases 2 to 5: a broken rule is a check code (C10, C12, C18, C21 to C26 join impact; contract_rules shrinks); fixture tables gain the columns the contract reads"
+cause = "phases 2 to 5: a broken rule is a check code (C10, C12, C18, C21 to C26 join impact; contract_rules shrinks); fixture tables gain the columns the contract reads; a fixture that broke a clause is corrected by the least rows or cells that satisfy it, each named in the commit (control, 2026-12-21: ivl-distort-overlap's 7 crews with their queues and history, for C10; a02's output binding and last_mutation_sim_time at 20 in the 15 cspan cases)"
 paths = ["tests/corrupters/golden/*/defects.json", "tests/corrupters/golden/*/base.json", "tests/corrupters/golden/*/run.jsonl"]
 
 [[move]]
