@@ -57,8 +57,7 @@
 #   roles__bound (each repeats a column or a hold), and engine__commitment,
 #   engine__decision and engine__pairing (0 rows).
 # - Not shipped, and in source.yaml: prospects, applicants, the old site cards, who was in
-#   which conversation, regions. In the published emit alone: outside_cause and the
-#   incident conversations, which dim_conversation leaves out.
+#   which conversation, regions. In the published emit alone: outside_cause.
 # - department and job_role are two columns of dim_employee.
 # - origin stays out of every table.
 # - No measure a learner can work out: a customer's running balance, days to pay,
@@ -1349,23 +1348,17 @@ dimensional:
       scd: type1
       description: >-
         One conversation and the place it happens: a team's standing chat channel, a chain
-        of emails, a support ticket, a phone call or a word on the radio.
-      source: {grain: records, kind: channel_thread, where: {prop__kind: {not_in: [incident]}}}
+        of emails, a support ticket, a phone call, a word on the radio, or colleagues
+        talking about something wrong outside.
+      source: {grain: records, kind: channel_thread}
       key: [conversation_id]
       columns:
         - name: conversation_id
           from: record_index
           description: >-
             The conversation's number.
-        - name: kind
-          derived: {value_map: {from: prop__kind, map: {team_channel: team_channel, email: email, ticket: ticket, phone_call: phone_call, radio: radio}}}
-          description: >-
-            What sort of conversation it is: team_channel, email, ticket, phone_call or
-            radio.
-        - name: name
-          from: prop__name
-          description: >-
-            What the conversation is called: the business it is with, or the team.
+        - {name: kind, from: prop__kind}
+        - {name: name, from: prop__name}
         - {name: subject, from: prop__subject}
         - name: account_id
           fk: {to: dim_account, via: reference, path: [prop__customer]}
@@ -1381,8 +1374,9 @@ dimensional:
           fk: {to: dim_employee, via: reference, path: [prop__handled_by]}
           description: >-
             The colleague in whose name Cascade writes, whether they are at work that
-            day or not; on a call the agent who rang, on the radio the technician. Empty
-            on a team's channel and on a ticket, which may pass through several hands.
+            day or not; on a call the agent who rang, on the radio the technician, on an
+            incident the senior who keeps the others posted. Empty on a team's channel
+            and on a ticket, which may pass through several hands.
         - name: case_id
           fk: {to: dim_support_case, via: reference, path: [prop__about_case]}
           description: >-

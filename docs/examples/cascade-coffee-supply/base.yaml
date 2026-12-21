@@ -14,12 +14,11 @@
 #     origin, origin_number   which step made a row, on every table
 #     outside_cause           the type, conversations.news_of and
 #                             conversation_members.told_about, which point at it
-#     incident conversations  five rows, and the 25 rows of who was in them
 #   Whoever teaches with this world reads all of it in the published emit
 #   (run.duckdb, base.json). No page a learner gets says that something is left out.
 # - mode: source, where the other worlds' base.yaml is mode: base. Base mode ships
-#   every column of a kind it ships: it can leave out a kind, never origin, one column
-#   or a row. Source mode can. What changes with it: a table's identity is `id` as in
+#   every column of a kind it ships: it can leave out a kind, never origin or any one
+#   column. Source mode can. What changes with it: a table's identity is `id` as in
 #   source.yaml, references are `_id`, and there are no `_key` columns.
 # - No audit log and no junctions: those are source.yaml's.
 # - The three engine kinds with 0 rows (commitment, decision, pairing) are not
@@ -628,10 +627,6 @@ source:
 
     - name: conversations
       kind: channel_thread
-      where: {prop__kind: {not_in: [incident]}}
-      description: >-
-        One conversation and the place it happens: a team's standing chat channel, a chain
-        of emails, a support ticket, a phone call or a word on the radio.
       ignore: [prop__news_of]
       rename:
         prop__state__conversation: status
@@ -656,27 +651,13 @@ source:
           Whether it is open or closed.
         prop__run__conversation: >-
           How many times conversation has begun.
-        prop__name: >-
-          What the conversation is called: the business it is with, or the team.
         prop__opened_at: >-
           When the conversation began.
         prop__closed_at: >-
           When it ended; empty while it is open.
-        prop__handled_by: >-
-          The colleague in whose name Cascade writes, whether they are at work that day or
-          not; on a call the agent who rang, on the radio the technician. Empty on a
-          team's channel and on a ticket, which may pass through several hands.
 
     - name: conversation_members
       kind: thread_member
-      where:
-        prop__thread:
-          not_in:
-            - 107ea4f165334cb212b4dc65edb12e6c4357ea1b276d6095726f0024e644569b
-            - 790b3403a6ac62be2523616493d903799464d3282531947ddfed009b33604fff
-            - b3cd6227a05f70e2112b1b3995f423049e4144302e9b02ffd273c2f600f11ce5
-            - b8a303269b14336e6c22c581378216810712a12e873199cedad4d2fef86e860d
-            - fa0326b7f1f2a99dea28ec1570bd78e10698a4344c8728d500375e7fb2141bc6
       ignore: [prop__told_about]
       rename:
         created_sim_time: joined_at

@@ -41,7 +41,7 @@ One person moving from a first `SELECT` to change streams, on one company.
    status tables, for everybody and not only for those who queued. Bound roles and presence stay out: every one repeats a column or
    a hold. The truck's holders repeat the job's.
 7. **Out of the warehouse, in the source or base:** the prospect list, the old site cards, applicants, who was in which conversation,
-   and, in no export at all, outside causes, the incident conversations and `origin` (decision 11).
+   and, in no export at all, outside causes and `origin` (decision 11).
 8. **No measure a learner can calculate** (owner, 2026-12-21): a customer's running balance, days, lateness and counts are not in the
    warehouse. What stands on a document stays: an order's, a bill's and a payment's amount, a statement's closing balance, a reminder's amount due.
 9. **The money and the dates written once are tracked.** An order's amount, a line's quantity and price, a bill's amount and due date, a
@@ -52,11 +52,11 @@ One person moving from a first `SELECT` to change streams, on one company.
 10. **One word list for source, base and stream**, and the warehouse's words where it has the column. Lost: the emit's own property names
    in base (a checker would translate every column).
 
-11. **Nothing a learner gets names a planted cause** (control at acceptance, on the owner's ruling of 2026-12-19). `base.yaml` is a download
-   beside the others, so `origin`, `origin_number` and `outside_cause` leave it, with the two columns that point there. The same check on the
-   others found five `incident` conversations in `dim_conversation` and `conversations`, named after the cause and dated: they leave every export with
-   their 25 member rows. Base mode can leave out neither a column nor a row, so `base.yaml` is written in source mode. Lost: its `_key`
-   columns and the three empty engine tables. What would change it: a way to leave a column and rows out in base mode.
+11. **`origin` and the outside causes are in no export** (control at acceptance, on the owner's ruling of 2026-12-19). `base.yaml` is a
+   download beside the others, so `origin`, `origin_number` and `outside_cause` leave it, with the two columns that point there. Base mode cannot
+   leave out a column, so `base.yaml` is written in source mode. Lost: its `_key` columns and the three empty engine tables. What would change
+   it: a way to leave a column out in base mode. Every conversation stays, in all three exports: the course's last level has all rows, and what people wrote
+   to each other is theirs to find. No page points at any of them.
 
 ## The warehouse, by level
 
