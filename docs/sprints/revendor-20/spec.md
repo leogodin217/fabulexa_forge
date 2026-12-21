@@ -383,6 +383,9 @@ the contract's name for one; and, where a fixture itself breaks a clause of the 
 clause in the commit; list them at the handoff. Stop only if an exported data file of a published world moves, a defect's impact changes for another reason than its code's new name, or a golden moves
 without a clause to name.
 
+Phases 3 to 5 (control, 2026-12-21): a defect may gain a new check's code where the table in § Contracts, column "What the rule did not cover and the check does", names the case, its series or rows were read, and no
+planted row changes. List each (case, defect, before, after, why) in the commit and at the handoff. A code that goes away, or one the table does not name, stops the phase.
+
 ## Performance
 
 Predicted: `validate` rises by the six checks and the pushdown setting. On Cascade 9.9 s becomes about 12.8 s (+29 %). On nhs
