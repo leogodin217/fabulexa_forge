@@ -10,7 +10,7 @@ import math
 import re
 from collections.abc import Mapping, Sequence
 from datetime import date, datetime, time
-from typing import Annotated, Literal, TypeAlias
+from typing import TYPE_CHECKING, Annotated, Literal, TypeAlias
 
 from pydantic import (
     AfterValidator,
@@ -19,6 +19,7 @@ from pydantic import (
     ConfigDict,
     Discriminator,
     Field,
+    PrivateAttr,
     Tag,
     ValidationInfo,
     field_validator,
@@ -32,6 +33,9 @@ from fabulexa_forge._sql import (
     validate_date_parse_format,
 )
 from fabulexa_forge.anchor import TemporalGrain, TemporalRender
+
+if TYPE_CHECKING:
+    from pathlib import Path
 
 # ---------------------------------------------------------------------------
 # Identifier validation (author-supplied names spliced into SQL / filenames)
@@ -2268,8 +2272,9 @@ class SupplementDecl(StrictBaseModel):
     a fractional text rounds into an integer column (`1.5` -> 2), a DECIMAL
     rounds to its scale, boolean spellings are DuckDB's."""
     file: str | None = None
-    """CSV path, resolved against the config file's directory by the loader;
-    the model never touches the filesystem. Exactly one of `file` / `rows`."""
+    """CSV path, resolved against the config file's directory by
+    `load_supplements`; the model never touches the filesystem. Exactly one
+    of `file` / `rows`."""
     rows: list[dict[str, str | int | float | None]] | None = None
     """Inline rows in output order; each row's keys equal `columns`' names.
     Quote any value YAML would not read as a plain string: temporal and
@@ -2469,6 +2474,16 @@ class ExportConfig(StrictBaseModel):
     (`supplements_require_dimensional`); non-empty when present, names
     unique among themselves and against the declared dimensional tables
     (`supplements_names_unique`)."""
+    _config_dir: Path | None = PrivateAttr(default=None)
+
+    @property
+    def config_dir(self) -> Path | None:
+        """The absolute directory of the file this config was loaded from.
+
+        Set by `load_export_config`; None for a config built in memory. It is
+        not a field: YAML cannot set it and `model_dump` does not carry it.
+        """
+        return self._config_dir
 
     @model_validator(mode="before")
     @classmethod

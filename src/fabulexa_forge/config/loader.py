@@ -77,7 +77,8 @@ def load_export_config(path: Path) -> ExportConfig:
         path: Path to the export-config YAML file.
 
     Returns:
-        A validated ExportConfig.
+        A validated ExportConfig whose `config_dir` is the absolute directory
+        `path` names (symlinks not followed).
 
     Raises:
         ConfigError: The file is missing, not valid YAML, has a duplicate
@@ -93,9 +94,11 @@ def load_export_config(path: Path) -> ExportConfig:
     data = load_yaml_mapping(raw, "export config", path)
 
     try:
-        return ExportConfig.model_validate(data)
+        config = ExportConfig.model_validate(data)
     except ValidationError as exc:
         raise ConfigError(f"export config validation failed: {exc}") from exc
+    config._config_dir = path.absolute().parent
+    return config
 
 
 def load_stream_config(path: Path) -> StreamConfig:

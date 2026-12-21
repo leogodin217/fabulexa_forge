@@ -59,9 +59,8 @@ which consumes the stream head and render surface
 
 **Inputs.** An open `Emit`; an atom `PlaybackSelection` (tier 1) or a
 validated `ExportConfig` shape (tier 2); a resolved `EffectiveAnchor | None`;
-a required `NoticeSink` (both tiers); and, for tier 2, the config's loader-resolved
-supplements (a `ResolvedSupplement` sequence, the shape `load_supplements`
-produces — empty for a shape declaring none; § Shaped window). **Outputs.** Lazy `PlaybackEvent`
+and a required `NoticeSink` (both tiers). A shaped head also reads, once at open,
+the supplement files its config declares (§ Shaped window). **Outputs.** Lazy `PlaybackEvent`
 iterators, `pyarrow` snapshot tables, and shaped relation tuples.
 **Non-inputs.** Nothing at the seam paces, buffers, pushes, connects to a
 sink, opens a session, or reads a clock — those are caller concerns above it
@@ -577,12 +576,15 @@ column whose typed rendering of an unresolvable reference reaches NULL
 ([`key-election.md`](key-election.md)) — after the compile and before the answer.
 
 **Supplement tables.** A dimensional shape's table set includes its supplements
-([`supplements.md`](supplements.md)): `open_shaped_playback` binds the
-loader-resolved set beside the config (empty for a source shape, whose config
-cannot declare any), `tables()` reports each with class `snapshot` after the
-declared tables in declaration order, and each is a legal member of the
-per-ask `tables` selection — the three gates range over the union of declared
-and supplement names. Static completeness holds for supplements outright: every
+([`supplements.md`](supplements.md)): `open_shaped_playback` resolves them from
+the config through `load_supplements`, against the directory the config was loaded
+from (`ExportConfig.config_dir`). The caller passes nothing for them. Each declared
+file is read once, at open; the head never reads it again. A file that is missing or
+malformed refuses the open with the resolver's `ConfigError`, and so does a `file`
+on a config built in memory, which has no directory. `tables()` reports each with
+class `snapshot` after the declared tables in declaration order, and each is a legal
+member of the per-ask `tables` selection — the three gates range over the union of
+declared and supplement names. Static completeness holds for supplements outright: every
 supplement gate (the reserved-name gate, the `TIMESTAMPTZ` anchor rule, the
 cell probe) is a pure function of the declaration, the resolved rows, and the
 anchor, touches no emit table, and runs at open through
@@ -1006,7 +1008,8 @@ Enforced in [`selection.py`](../../src/fabulexa_forge/playback/selection.py),
 [`head.py`](../../src/fabulexa_forge/playback/head.py) and
 [`shaped.py`](../../src/fabulexa_forge/playback/shaped.py). Tier-2 additionally
 runs the mode's own full config validation at open (passed through as
-`ExportError`), the source-shape anchor requirement at open, and the three
+`ExportError`), the supplement resolver's rules at open (passed through as
+`ConfigError`), the source-shape anchor requirement at open, and the three
 table-selection gates on every `window` / `state` ask — a bare `str`, an empty
 collection, an undeclared name (§ Shaped window). Every static rule of the
 mode runs at open; the data guards keep their `ExportError` identities and run

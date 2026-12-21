@@ -103,9 +103,7 @@ def _load(database: Path, name: str, table: pa.Table) -> None:
 def _open_shaped(emit: Emit, config: ExportConfig) -> ShapedPlayback:
     """A shaped head on the emit's own anchor."""
     anchor = resolve_effective_anchor(emit.sidecar.runtime(), None, None, None)
-    return open_shaped_playback(
-        emit, config, anchor, discard_notice_sink, supplements=()
-    )
+    return open_shaped_playback(emit, config, anchor, discard_notice_sink)
 
 
 @pytest.fixture

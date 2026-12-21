@@ -1109,9 +1109,7 @@ def test_shaped_state_delivers_the_parts_in_order(journey_dir: Path) -> None:
     concatenated: the one-shot rows, in the grain's order."""
     config = ExportConfig.model_validate(_config(_journey_table()))
     with open_emit(journey_dir) as emit:
-        head = open_shaped_playback(
-            emit, config, None, discard_notice_sink, supplements=()
-        )
+        head = open_shaped_playback(emit, config, None, discard_notice_sink)
         (table,) = head.state(100)
 
     assert _projected_rows(table.table.to_pylist()) == EXPECTED_JOURNEY
@@ -1122,9 +1120,7 @@ def test_shaped_window_delivers_each_parts_delta(journey_dir: Path) -> None:
     `ed` row before any `ward` row, the rows the one-shot holds."""
     config = ExportConfig.model_validate(_config(_journey_table()))
     with open_emit(journey_dir) as emit:
-        head = open_shaped_playback(
-            emit, config, None, discard_notice_sink, supplements=()
-        )
+        head = open_shaped_playback(emit, config, None, discard_notice_sink)
         (table,) = head.window(0, 101)
 
     rows = _projected_rows(table.table.to_pylist())

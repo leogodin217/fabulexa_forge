@@ -190,7 +190,7 @@ def _resolve_readme_overlay(
 
 
 def _resolve_supplements(
-    config: "ExportConfig", config_path: Path
+    config: "ExportConfig",
 ) -> "tuple[ResolvedSupplement, ...]":
     """Load `config.supplements`, resolved against the config file's
     directory — the sibling of `_resolve_readme_overlay`, run in the same
@@ -198,10 +198,9 @@ def _resolve_supplements(
 
     Args:
         config: The validated export config.
-        config_path: The export-config YAML path, as given on the command line.
 
     Returns:
-        `load_supplements(config, config_path.parent)` — empty when the
+        `load_supplements(config, config.config_dir)` — empty when the
         config declares none.
 
     Raises:
@@ -210,7 +209,7 @@ def _resolve_supplements(
     """
     from fabulexa_forge.exporters.supplements import load_supplements
 
-    return load_supplements(config, config_path.parent)
+    return load_supplements(config, config.config_dir)
 
 
 def _dispatch_export(
@@ -248,7 +247,7 @@ def _dispatch_export(
         range_to: Exclusive end for an explicit range (--to), or None.
         notice_sink: Receiver for plan notices.
         overlay: The parsed README overlay, or None.
-        supplements: The loader-resolved supplements, empty when the config
+        supplements: The resolved supplements, empty when the config
             declares none.
 
     Returns:
@@ -387,7 +386,7 @@ def cmd_export(
     try:
         config = load_export_config(config_path)
         overlay = _resolve_readme_overlay(config, config_path)
-        supplements = _resolve_supplements(config, config_path)
+        supplements = _resolve_supplements(config)
 
         with open_emit(emit_dir) as emit:
             sidecar_runtime = emit.sidecar.runtime()

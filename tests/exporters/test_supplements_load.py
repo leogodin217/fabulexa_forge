@@ -194,6 +194,35 @@ def test_directory_at_path_raises(tmp_path: "Path") -> None:
         load_supplements(config, tmp_path)
 
 
+@pytest.mark.parametrize("file", ["region_code.csv", "/data/region_code.csv"])
+def test_file_without_a_config_directory_raises(file: str) -> None:
+    """With no config directory a `file`, absolute or not, is refused, naming
+    the supplement, the declared file and the two remedies."""
+    config = ExportConfig.model_validate(
+        _dimensional_config([_region_supplement(file=file)])
+    )
+
+    with pytest.raises(SupplementFileMissing) as exc_info:
+        load_supplements(config, None)
+
+    message = str(exc_info.value)
+    assert "supplement 'region_code'" in message
+    assert f"'{file}'" in message
+    assert "the config has no directory" in message
+    assert "load_export_config" in message
+    assert "'rows'" in message
+
+
+def test_inline_supplement_resolves_without_a_config_directory() -> None:
+    """An inline supplement needs no config directory."""
+    decl = _region_supplement(file=None, rows=[{"code": "US", "label": None}])
+    config = ExportConfig.model_validate(_dimensional_config([decl]))
+
+    (resolved,) = load_supplements(config, None)
+
+    assert resolved.rows == (("US", None),)
+
+
 def test_inline_supplement_cells(tmp_path: "Path") -> None:
     """Inline cells render: null -> None, '' -> '', 7 -> '7', 0.1 -> '0.1',
     1e3 -> '1000.0'; rows in list order; path and sha256 are None."""

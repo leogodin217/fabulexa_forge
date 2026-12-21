@@ -402,7 +402,6 @@ def shaped_case(emit_dir: Path, work: Path, proposal: Path) -> Record:
             load_export_config(proposal),
             resolved_anchor(emit),
             render_notice_stderr,
-            supplements=(),
         )
         tables = head.window(*_SHAPED_WINDOW)
     files = {f"{t.name}:{t.delivery}": table_digest(t.table) for t in tables}

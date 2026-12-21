@@ -9,6 +9,6 @@ gates:
     - "PYTEST_ADDOPTS=--maxfail=3 ~/.claude/handoffs/control2/gate make check"
 phases:
   1:
-    status: pending
+    status: complete
     name: "a shaped head resolves its config's supplements"
     demo: null   # standard tier: no demos (policy.md § Verification budget)

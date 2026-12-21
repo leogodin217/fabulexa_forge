@@ -593,7 +593,8 @@ class StreamPropertyNotAddressable(ExportError):
 
 
 class SupplementFileMissing(ConfigError):
-    """A supplement's resolved `file` does not exist or is not a regular file."""
+    """A supplement's resolved `file` does not exist or is not a regular file,
+    or the config has no directory to resolve it against."""
 
 
 class SupplementFileInvalid(ConfigError):

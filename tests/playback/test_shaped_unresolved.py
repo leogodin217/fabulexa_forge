@@ -95,7 +95,7 @@ def _ask_shape(
     sink = RecordingNoticeSink()
     with open_emit(emit_dir) as emit:
         anchor = resolve_effective_anchor(emit.sidecar.runtime(), None, None, None)
-        head = open_shaped_playback(emit, shape, anchor, sink, supplements=())
+        head = open_shaped_playback(emit, shape, anchor, sink)
         opened = len(sink.notices)
         tables = _ask(head, ask)
     sink.notices[:opened] = []

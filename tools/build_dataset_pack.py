@@ -188,7 +188,7 @@ def _packed_config_members(
     `load_corrupt_config`; a document with none of them is refused. A stream
     or corrupt config is its own member and nothing else (neither names a
     file). For an export
-    config, `load_supplements(config, example_dir)` resolves every file
+    config, `load_supplements(config, config.config_dir)` resolves every file
     supplement and the config's `readme_overlay` resolves beside it, exactly
     as the CLI resolves them at export time; each is a member at its
     config-relative path, so the packed config runs from the extracted pack.
@@ -235,7 +235,7 @@ def _packed_config_members(
         if not isinstance(config, ExportConfig):
             continue
         try:
-            supplements = load_supplements(config, config_path.parent)
+            supplements = load_supplements(config, config.config_dir)
         except ConfigError as exc:
             raise PackBuildError(f"{prefix}{exc}") from exc
         for supplement in supplements:

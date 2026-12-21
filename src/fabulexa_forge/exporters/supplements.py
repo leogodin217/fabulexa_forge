@@ -52,7 +52,7 @@ class SupplementSource:
 
 @dataclass(frozen=True)
 class ResolvedSupplement:
-    """One supplement with its data resolved by the config's loader.
+    """One supplement with its data resolved by `load_supplements`.
 
     `path` is the resolved absolute path for a file supplement (None for
     inline); `sha256` the hex digest of the file bytes (None for inline);
@@ -60,9 +60,9 @@ class ResolvedSupplement:
     one `str | None` cell per declared column in declared order (an empty
     CSV field or a YAML `null` is None; every inline scalar is rendered to
     text at load). `decl` is the declaration verbatim. Built once per
-    invocation; the dimensional entry points, the incremental driver, the
-    shaped playback head, and the pack builder all consume this — the file
-    is never read again.
+    invocation or playback head; the dimensional entry points, the
+    incremental driver, the shaped playback head, and the pack builder all
+    consume this — the file is never read again.
     """
 
     decl: SupplementDecl
@@ -109,23 +109,30 @@ def _load_inline_supplement(decl: SupplementDecl) -> ResolvedSupplement:
 
 
 def _resolve_supplement_file(
-    decl: SupplementDecl, config_dir: Path
+    decl: SupplementDecl, config_dir: Path | None
 ) -> tuple[Path, bytes]:
     """Resolve a supplement's `file` against `config_dir` and read its bytes.
 
     Args:
         decl: The declaration; `file` is known non-None (parse-time
             `supplement_source_exactly_one`).
-        config_dir: The directory the config file was loaded from.
+        config_dir: The directory the config file was loaded from, or None
+            for a config built in memory.
 
     Returns:
         The resolved absolute path and the file's raw bytes.
 
     Raises:
-        SupplementFileMissing: The resolved path does not exist or is not a
-            regular file.
+        SupplementFileMissing: `config_dir` is None, or the resolved path
+            does not exist or is not a regular file.
     """
     assert decl.file is not None
+    if config_dir is None:
+        raise SupplementFileMissing(
+            f"supplement '{decl.name}': cannot resolve file '{decl.file}': the"
+            " config has no directory (load it with load_export_config, or"
+            " declare 'rows')"
+        )
     path = (config_dir / decl.file).resolve()
     if not path.is_file():
         raise SupplementFileMissing(f"supplement '{decl.name}': file not found: {path}")
@@ -256,13 +263,16 @@ def _supplement_data_rows(
     return tuple(rows)
 
 
-def _load_file_supplement(decl: SupplementDecl, config_dir: Path) -> ResolvedSupplement:
+def _load_file_supplement(
+    decl: SupplementDecl, config_dir: Path | None
+) -> ResolvedSupplement:
     """Resolve one `file`-declared supplement to its text rows.
 
     Args:
         decl: The declaration; `file` is known non-None (parse-time
             `supplement_source_exactly_one`).
-        config_dir: The directory the config file was loaded from.
+        config_dir: The directory the config file was loaded from, or None
+            for a config built in memory.
 
     Returns:
         The resolved supplement, `path` and `sha256` set.
@@ -279,9 +289,9 @@ def _load_file_supplement(decl: SupplementDecl, config_dir: Path) -> ResolvedSup
 
 def load_supplements(
     config: ExportConfig,
-    config_dir: Path,
+    config_dir: Path | None,
 ) -> tuple[ResolvedSupplement, ...]:
-    """Resolve every declared supplement's data beside the loaded config.
+    """Resolve every declared supplement's data.
 
     The filesystem step the model does not take: resolves each `file`
     against `config_dir`, reads and hashes the bytes, decodes them as
@@ -294,7 +304,9 @@ def load_supplements(
 
     Args:
         config: The validated export config.
-        config_dir: The directory the config file was loaded from.
+        config_dir: The directory the config file was loaded from
+            (`config.config_dir`), or None for a config built in memory,
+            whose inline supplements still resolve.
 
     Returns:
         One ResolvedSupplement per declaration, in declaration order; empty
@@ -302,7 +314,7 @@ def load_supplements(
 
     Raises:
         SupplementFileMissing: A `file` does not exist or is not a regular
-            file.
+            file, or a `file` is declared and `config_dir` is None.
         SupplementFileInvalid: The bytes are not UTF-8, do not parse as
             CSV, or a data row's field count differs from the header's
             (names the 1-based data row).

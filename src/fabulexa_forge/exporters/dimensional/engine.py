@@ -1282,7 +1282,7 @@ def export_dimensional(
         anchor: The resolved EffectiveAnchor, or None for raw sim_time integers.
         notice_sink: Receiver for plan notices.
         overlay: The parsed README overlay, or None.
-        supplements: The loader-resolved supplements, empty when the config
+        supplements: The resolved supplements, empty when the config
             declares none.
 
     Returns:

@@ -397,8 +397,6 @@ def test_state_carries_the_closing_version_from_slice_at(
     """`state(T)` below `slice_at` carries no closing version; at and past
     it, k01's (the tape's `tape_end`)."""
     with open_emit(bundles["k01_mutated"]) as emit:
-        head = open_shaped_playback(
-            emit, _CONFIG, None, discard_notice_sink, supplements=()
-        )
+        head = open_shaped_playback(emit, _CONFIG, None, discard_notice_sink)
         (table,) = head.state(at_sim_time, tables=["dim_customer"])
     assert k01_rows(table.table.to_pylist(), "loyalty") == expected

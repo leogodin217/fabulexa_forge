@@ -372,15 +372,13 @@ keys (§ Per mode, Dimensional).
    from fabulexa_forge.config.loader import load_export_config
    from fabulexa_forge.exporters.companion import load_readme_overlay
    from fabulexa_forge.exporters.companion.overlay import validate_overlay_tables
-   from fabulexa_forge.exporters.supplements import load_supplements
    from fabulexa_forge.playback.shaped import open_shaped_playback
    from fabulexa_forge.reader import open_emit
    emit_dir, cfg = Path(sys.argv[1]), Path(sys.argv[2])
    config = load_export_config(cfg)
-   supplements = load_supplements(config, cfg.parent)
    with open_emit(emit_dir) as emit:
        anchor = resolve_effective_anchor(emit.sidecar.runtime(), config.rebase, None, None)
-       head = open_shaped_playback(emit, config, anchor, print, supplements)
+       head = open_shaped_playback(emit, config, anchor, print)
        names = [t.name for t in head.tables()]
    if config.readme_overlay:
        validate_overlay_tables(load_readme_overlay(cfg.parent / config.readme_overlay), names)

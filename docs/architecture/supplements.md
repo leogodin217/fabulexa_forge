@@ -41,28 +41,33 @@ Recipe: [`supplement-tables`](../../examples/recipes/supplement-tables/config.ya
 ## Boundary
 
 - **In.** The validated `ExportConfig`'s `supplements` declarations; the directory
-  the config file was loaded from (the resolution base for `file`, exactly as for
-  `readme_overlay`); the author's CSV bytes, read **once**, by the loader; the
-  resolved `EffectiveAnchor | None` (consulted by the `TIMESTAMPTZ` rule only);
-  and the open `Emit`'s session, which materializes the relation and probes
-  the cells — never reads an emit table.
-- **Out.** The loader yields one frozen `ResolvedSupplement` per declaration in
+  the config file was loaded from (`ExportConfig.config_dir`, the resolution base
+  for `file`; `readme_overlay` resolves against the same directory); the author's
+  CSV bytes, read **once**, by `load_supplements`; the resolved
+  `EffectiveAnchor | None` (consulted by the `TIMESTAMPTZ` rule only); and the open
+  `Emit`'s session, which materializes the relation and probes the cells — never
+  reads an emit table.
+- **Out.** `load_supplements` yields one frozen `ResolvedSupplement` per declaration in
   declaration order — the declaration verbatim, the resolved absolute path and
   the bytes' SHA-256 (both `None` for inline), and the text rows. The compile
   yields one `QuerySpec` per supplement carrying a `SupplementSource` (the
   declared file string and the SHA-256, both `None` for inline) that
   `TableReport` forwards to the manifest.
 - **Two steps at two layers.** `load_supplements` is the filesystem step the
-  model never takes: whoever loads the config (the CLI, the pack builder) calls
-  it beside the overlay resolution, so the config is emit-independent and
-  path-free. `compile_supplement_specs` is a pure function of the declaration,
-  the resolved rows, and the anchor. Every consumer — `export_dimensional`, the
-  incremental driver's windowed entries, `open_shaped_playback`, the pack
-  builder — takes the resolved set as a parameter beside the overlay; nothing
-  downstream reads the file again.
+  model never takes, and the one resolver. The CLI, the pack builder and
+  `open_shaped_playback` call it, each with `config.config_dir`.
+  `load_export_config` sets that directory: it is absolute, and symlinks are not
+  followed. It is not a config field, so YAML cannot set it, and neither the
+  manifest nor the incremental fingerprint carries it. A config built in memory has
+  no directory: its inline supplements resolve and a `file` one is refused.
+  `compile_supplement_specs` is a pure function of the declaration, the resolved
+  rows, and the anchor. `export_dimensional` and the incremental driver's windowed
+  entries take the resolved set as a parameter beside the overlay; nothing
+  downstream of the resolver reads the file again.
 - **Error hierarchy.** `SupplementFileMissing`, `SupplementFileInvalid`, and
-  `SupplementHeaderMismatch` are `ConfigError`s raised by the loader before any
-  emit is open; the name, type-vocabulary, and shape rules are Pydantic
+  `SupplementHeaderMismatch` are `ConfigError`s raised by `load_supplements`:
+  before any emit is open in the CLI and the pack builder, and at open on a shaped
+  playback head; the name, type-vocabulary, and shape rules are Pydantic
   validators surfacing as the loader's `ConfigError`. `SupplementValueInvalid`
   and `SupplementSourceIsOutput` are `ExportError`s raised at plan compile /
   before the first write; the anchor rule raises the temporal elections'
@@ -92,7 +97,7 @@ compile turns into a relation.
 
 | Condition | Result |
 |---|---|
-| `file` | Resolved against the config file's directory; the bytes read once, hashed (SHA-256), decoded as `utf-8-sig` (a leading byte-order mark — what a spreadsheet's "CSV UTF-8" save writes — is stripped rather than left on the first header name), and parsed as RFC 4180 CSV under Python `csv`'s default dialect with `strict=True` and `newline=''` semantics: a newline inside a quoted cell is part of that cell; an unterminated quote or a stray quote in an unquoted field is a refusal (the non-strict parser would silently read an unterminated quote to end of file). A file that does not decode or parse is `SupplementFileInvalid`; an absent file is `SupplementFileMissing` |
+| `file` | Resolved against the config file's directory; the bytes read once, hashed (SHA-256), decoded as `utf-8-sig` (a leading byte-order mark — what a spreadsheet's "CSV UTF-8" save writes — is stripped rather than left on the first header name), and parsed as RFC 4180 CSV under Python `csv`'s default dialect with `strict=True` and `newline=''` semantics: a newline inside a quoted cell is part of that cell; an unterminated quote or a stray quote in an unquoted field is a refusal (the non-strict parser would silently read an unterminated quote to end of file). A file that does not decode or parse is `SupplementFileInvalid`; an absent file, or any `file` on a config with no directory, is `SupplementFileMissing` |
 | CSV header | Must equal the declared column names in declared order, exactly — case-sensitive, no extras, no omissions. Otherwise `SupplementHeaderMismatch` naming the first differing position; a file with no header row (zero bytes, or a BOM alone) mismatches at position 1 |
 | CSV data row | Carries exactly the header's field count; a ragged row is `SupplementFileInvalid` naming the 1-based data row |
 | CSV cell → text cell | An empty field (quoted or not) is `None`; any other field is its text, verbatim. A file supplement therefore cannot carry an empty-string `VARCHAR` — the one asymmetry between the two sources |
@@ -232,7 +237,7 @@ carries its side of the contract.
 |---|---|
 | Dimensional full export | Supplement specs are appended after the declared tables in declaration order; the overlay's `table:` slots validate against the union of plan and supplement names — [`dimensional.md`](dimensional.md) § Boundary |
 | Incremental driver | Delivery class `snapshot` in every emitting window, horizon-invariant by construction; the fingerprint carries each supplement's ordered column list and SHA-256 and excludes its presentation fields and `file` string — [`incremental.md`](incremental.md) § Horizon windowing, § Drained detection and the cursor |
-| Shaped playback | Supplement tables join a dimensional shape's table set and its `tables` selection domain, identical at every `T`; every gate runs at open, which still reads no emit data — [`playback.md`](playback.md) § Shaped window |
+| Shaped playback | Supplement tables join a dimensional shape's table set and its `tables` selection domain, identical at every `T`; the files are read and every gate runs at open, which still reads no emit data — [`playback.md`](playback.md) § Shaped window |
 | Companion artifacts | `tables[].supplement` records the declared file string and SHA-256 (`null` fields for inline); the README lists it as a "Side table" and gives its columns no "joins" mark — [`companion-artifacts.md`](companion-artifacts.md) § The manifest |
 | Dataset packs | A packed export config's file supplements are pack members at their config-relative path — [`datasets.md`](datasets.md) § Pack builder |
 
@@ -282,11 +287,12 @@ Parse-time rules are validators on `SupplementDecl` / `ExportConfig`
 | `supplement_rows_scalars` (`before` mode, so the author sees the rule rather than a union-failure text; `bool` checked before `int`, of which it is a subclass) | A `date` / `datetime` / `time` instance or a `bool` instance in an inline cell |
 | `supplement_documentation_well_formed` | A blank `description`; a `descriptions` key that is not a declared column; a blank `descriptions` value |
 
-Load-time and plan-time rules:
+Load-time and plan-time rules. "Load" is the `load_supplements` call, not the
+config load; a shaped playback head makes it at open:
 
 | Rule | When | Error |
 |---|---|---|
-| The resolved `file` exists and is a regular file | Load | `SupplementFileMissing` |
+| A config that declares a `file` has a directory, and the resolved `file` exists and is a regular file | Load | `SupplementFileMissing` |
 | The file decodes as UTF-8, parses under the strict dialect, and every data row has the header's field count | Load | `SupplementFileInvalid` |
 | The header equals the declared column names in order | Load | `SupplementHeaderMismatch` |
 | No supplement name is a bookkeeping table name | Plan compile | `ExportError` (the shared predicate, the supplement message) |
@@ -320,10 +326,13 @@ and the validators.
   that opens has no supplement ask that refuses".
 - **The loader reads the file, once.** The model never touches the filesystem
   (the config is emit-independent, the `readme_overlay` precedent), and the
-  resolved set is built once per invocation and passed as a parameter so the
-  pack builder, the playback head, and the windowed driver all consume the same
-  rows the full export would — a file changed between two reads within one
-  invocation cannot split the output.
+  resolved set is built once per invocation, or once per playback head, so every
+  consumer gets the same rows the full export would — a file changed between two
+  reads cannot split one output.
+- **The config carries its directory.** A `file` is relative to the config, so the
+  loaded config is the one place that always knows the directory. A caller that had
+  to pass it, or the resolved rows, could pass the wrong one or none, and a playback
+  head would then serve fewer tables than the export of the same config.
 - **Text rows, not typed rows, at the seam.** Resolving both sources to
   `str | None` cells makes a CSV field and an inline scalar the same thing by
   the time the compile sees them, so one relation form, one probe, and one

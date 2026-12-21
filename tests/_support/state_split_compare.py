@@ -165,9 +165,7 @@ def state_split_mismatches(
         One SplitMismatch per (horizon, topic) that disagrees; empty when the
         stream and the tables agree everywhere.
     """
-    playback = open_shaped_playback(
-        emit, source_config, anchor, discard_notice_sink, supplements=()
-    )
+    playback = open_shaped_playback(emit, source_config, anchor, discard_notice_sink)
     topic_columns = {
         topic: {key for e in events if e.topic == topic for key in e.after or {}}
         for topic in splits
