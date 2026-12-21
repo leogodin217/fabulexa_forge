@@ -1,6 +1,6 @@
 # What downstream meets
 
-Source text for phase 7 and for part 2. Each section names who gets it.
+Source text for phase 7 and for part 2. Each section names who gets it; the Tales section is a note kept for later.
 
 ## Loom: `docs/migrations/loom-base-format-20.md` (phase 7)
 
@@ -32,7 +32,9 @@ Loom's first half is on its branch `loom-port`, pinned at `5bb1fa2d`. The guide 
 With it: counts by impact change for the same config and seed though the same rows are written; `corrupt` refuses a source it accepted before
 (decision 5, as ruled); a config that selects `origin: made_by:<type>.<step>` needs the new id.
 
-## Tales (control hands this to item D2)
+## Tales: a note for whoever ports it
+
+Porting tales is outside plan `finish`; no item of it does this work. The note stands so that the port starts from what this sprint learned.
 
 Tales opens the run's own emit, not the published one, and accepts versions 4 to 7. So it meets 8 to 20 at once, and the contract to read is composite's
 `docs/architecture/base-format.md`, § Format versioning. Read there: 7 to 8 (JSON cells), 9 to 10 (holders), 12 to 13, and above all 14 to 15, which renames nearly everything. From 15 on:
