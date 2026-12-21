@@ -16,6 +16,7 @@ from fabulexa_forge.config.loader import (
     load_stream_config,
     load_yaml_mapping,
 )
+from fabulexa_forge.config.models import ExportConfig
 from fabulexa_forge.errors import ConfigError
 
 MINIMAL_VALID_YAML = textwrap.dedent("""\
@@ -73,6 +74,56 @@ def test_missing_required_field_raises_config_error(tmp_path: Path) -> None:
     """A config missing a required field raises ConfigError."""
     cfg = tmp_path / "cfg.yaml"
     cfg.write_text("title: Test export\nmode: dimensional\n", encoding="utf-8")
+    with pytest.raises(ConfigError, match="validation failed"):
+        load_export_config(cfg)
+
+
+# ---------------------------------------------------------------------------
+# `config_dir` — the directory the config file was loaded from
+# ---------------------------------------------------------------------------
+
+
+def test_config_dir_is_absolute_for_a_relative_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A relative path gives the absolute directory, whatever the working
+    directory is later."""
+    (tmp_path / "configs").mkdir()
+    (tmp_path / "configs" / "cfg.yaml").write_text(MINIMAL_VALID_YAML, encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+    config = load_export_config(Path("configs/cfg.yaml"))
+    monkeypatch.chdir(tmp_path.parent)
+    assert config.config_dir == tmp_path / "configs"
+
+
+def test_config_dir_of_a_linked_config_is_the_links_directory(tmp_path: Path) -> None:
+    """A symlinked config resolves beside the link, not beside its target."""
+    for name in ("target", "link"):
+        (tmp_path / name).mkdir()
+    target = tmp_path / "target" / "cfg.yaml"
+    target.write_text(MINIMAL_VALID_YAML, encoding="utf-8")
+    link = tmp_path / "link" / "cfg.yaml"
+    link.symlink_to(target)
+    assert load_export_config(link).config_dir == tmp_path / "link"
+
+
+def test_config_dir_is_kept_by_a_copy_and_never_dumped(tmp_path: Path) -> None:
+    """`model_copy` keeps the directory; the dump equals that of the same
+    config built in memory, which has none."""
+    cfg = tmp_path / "cfg.yaml"
+    cfg.write_text(MINIMAL_VALID_YAML, encoding="utf-8")
+    loaded = load_export_config(cfg)
+    in_memory = ExportConfig.model_validate(yaml.safe_load(MINIMAL_VALID_YAML))
+    assert loaded.model_copy(update={"title": "Other"}).config_dir == tmp_path
+    assert in_memory.config_dir is None
+    assert loaded.model_dump() == in_memory.model_dump()
+
+
+@pytest.mark.parametrize("key", ["config_dir", "_config_dir"])
+def test_config_dir_cannot_be_set_in_yaml(tmp_path: Path, key: str) -> None:
+    """`config_dir` is not a config key."""
+    cfg = tmp_path / "cfg.yaml"
+    cfg.write_text(MINIMAL_VALID_YAML + f"{key}: /data\n", encoding="utf-8")
     with pytest.raises(ConfigError, match="validation failed"):
         load_export_config(cfg)
 

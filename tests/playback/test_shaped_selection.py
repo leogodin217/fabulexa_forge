@@ -71,14 +71,12 @@ def _tables_by_name(tables: tuple[ShapedTable, ...]) -> dict[str, ShapedTable]:
 
 
 def _open_dimensional(emit: "Emit", config: "ExportConfig"):
-    return open_shaped_playback(emit, config, None, discard_notice_sink, supplements=())
+    return open_shaped_playback(emit, config, None, discard_notice_sink)
 
 
 def _open_source(emit: "Emit", config: "ExportConfig"):
     anchor = resolve_effective_anchor(emit.sidecar.runtime(), None, None, None)
-    return open_shaped_playback(
-        emit, config, anchor, discard_notice_sink, supplements=()
-    )
+    return open_shaped_playback(emit, config, anchor, discard_notice_sink)
 
 
 def _assert_selected_matches_whole(
@@ -235,9 +233,7 @@ def test_unknown_names_name_sorted_unknowns_and_declared_order(
     sink = RecordingNoticeSink()
     with open_emit(emit_dir) as emit:
         anchor = resolve_effective_anchor(emit.sidecar.runtime(), None, None, None)
-        head = open_shaped_playback(
-            emit, source_shape_config(), anchor, sink, supplements=()
-        )
+        head = open_shaped_playback(emit, source_shape_config(), anchor, sink)
         with pytest.raises(PlaybackError) as exc_info:
             head.window(0, 10, tables={"nope", "also_nope", "gadget"})
     message = str(exc_info.value)
@@ -389,7 +385,7 @@ def test_horizon_economy_dimensional_snapshot_only_delivers_notice_once(
     config = _absent_where_selection_config()
     sink = RecordingNoticeSink()
     with open_emit(emit_dir) as emit:
-        head = open_shaped_playback(emit, config, None, sink, supplements=())
+        head = open_shaped_playback(emit, config, None, sink)
         before = len(sink.notices)
         head.window(0, 100, tables={"dim_gadget"})
     assert opened[-1:] == [99]
@@ -406,7 +402,7 @@ def test_horizon_economy_dimensional_append_sibling_delivers_notice_once(
     config = _absent_where_selection_config()
     sink = RecordingNoticeSink()
     with open_emit(emit_dir) as emit:
-        head = open_shaped_playback(emit, config, None, sink, supplements=())
+        head = open_shaped_playback(emit, config, None, sink)
         before = len(sink.notices)
         head.window(0, 100, tables={"dim_gadget", "fact_append"})
     assert opened[-2:] == [99, -1]
@@ -423,7 +419,7 @@ def test_horizon_economy_source_snapshot_only_delivers_notice_once(
     sink = RecordingNoticeSink()
     with open_emit(emit_dir) as emit:
         anchor = resolve_effective_anchor(emit.sidecar.runtime(), None, None, None)
-        head = open_shaped_playback(emit, config, anchor, sink, supplements=())
+        head = open_shaped_playback(emit, config, anchor, sink)
         before = len(sink.notices)
         head.window(0, 100, tables={"sensor_state"})
     assert len(sink.notices) - before == 1
@@ -437,7 +433,7 @@ def test_horizon_economy_source_event_log_included_delivers_notice_once(
     sink = RecordingNoticeSink()
     with open_emit(emit_dir) as emit:
         anchor = resolve_effective_anchor(emit.sidecar.runtime(), None, None, None)
-        head = open_shaped_playback(emit, config, anchor, sink, supplements=())
+        head = open_shaped_playback(emit, config, anchor, sink)
         before = len(sink.notices)
         head.window(0, 100, tables={"sensor_state", _SENSOR_EVENTS_UNIT})
     assert len(sink.notices) - before == 1

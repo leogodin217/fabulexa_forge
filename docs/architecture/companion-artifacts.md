@@ -60,7 +60,7 @@ and overlay, never in the generated output.
   emit-independent; overlay existence, readability, and slot validity are
   load-/plan-time checks outside the model.
 - **Supplements.** `export_dimensional` and the incremental driver's windowed
-  entries also take the loader-resolved supplement set
+  entries also take the resolved supplement set
   ([`supplements.md`](supplements.md)). A supplement reaches the companion
   writer as an ordinary `TableReport` whose `supplement` field carries its
   provenance — a `SupplementSource` (the declared, unresolved file string and

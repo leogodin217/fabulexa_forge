@@ -95,7 +95,7 @@ def _open_head(
     anchor: "EffectiveAnchor | None" = None,
     sink: "NoticeSink" = discard_notice_sink,
 ) -> "ShapedPlayback":
-    return open_shaped_playback(emit, config, anchor, sink, supplements=())
+    return open_shaped_playback(emit, config, anchor, sink)
 
 
 def _tables_by_name(tables: tuple[ShapedTable, ...]) -> dict[str, ShapedTable]:

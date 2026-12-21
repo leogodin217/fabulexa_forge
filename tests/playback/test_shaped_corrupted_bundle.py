@@ -44,7 +44,7 @@ def test_tables_omits_a_table_the_marked_bundle_omits(name_dropped: Path) -> Non
     from `tables()`; the intact dims remain, in declaration order."""
     with open_emit(name_dropped) as emit:
         head = open_shaped_playback(
-            emit, _keyed_on_payload(), None, discard_notice_sink, supplements=()
+            emit, _keyed_on_payload(), None, discard_notice_sink
         )
 
         assert head.tables() == (
@@ -59,9 +59,7 @@ def test_open_on_unmarked_copy_raises_as_today(name_dropped: Path) -> None:
         open_emit(unmarked_copy(name_dropped)) as emit,
         pytest.raises(ExportError) as excinfo,
     ):
-        open_shaped_playback(
-            emit, _keyed_on_payload(), None, discard_notice_sink, supplements=()
-        )
+        open_shaped_playback(emit, _keyed_on_payload(), None, discard_notice_sink)
 
     assert type(excinfo.value) is ExportError
     assert str(excinfo.value) == (

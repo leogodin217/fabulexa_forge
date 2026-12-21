@@ -345,7 +345,6 @@ def _shaped_state(bundle: Path, config: ExportConfig) -> dict[str, pa.Table]:
             config,
             resolve_effective_anchor(emit.sidecar.runtime(), None, None, None),
             discard_notice_sink,
-            supplements=(),
         )
         state = head.state(emit.sidecar.branches()[0].slice_at)
     return {shaped.name: shaped.table for shaped in state}

@@ -71,7 +71,7 @@ def _tables_by_name(tables: tuple[ShapedTable, ...]) -> dict[str, ShapedTable]:
 
 
 def _open_dimensional(emit: "Emit", config: "ExportConfig"):
-    return open_shaped_playback(emit, config, None, discard_notice_sink, supplements=())
+    return open_shaped_playback(emit, config, None, discard_notice_sink)
 
 
 def _emit_anchor(emit: "Emit") -> "EffectiveAnchor":
@@ -86,9 +86,7 @@ def _open_source(
     config: "ExportConfig",
     notice_sink: "NoticeSink" = discard_notice_sink,
 ):
-    return open_shaped_playback(
-        emit, config, _emit_anchor(emit), notice_sink, supplements=()
-    )
+    return open_shaped_playback(emit, config, _emit_anchor(emit), notice_sink)
 
 
 def _direct_source_full_specs(emit: "Emit", config: "ExportConfig"):
@@ -881,7 +879,7 @@ def _state_log_sql(emit_dir: "Path", monkeypatch: pytest.MonkeyPatch) -> str:
     captured: list[str] = []
     with open_emit(emit_dir) as emit:
         head = open_shaped_playback(
-            emit, _WIDE_CONFIG, _WIDE_ANCHOR, discard_notice_sink, supplements=()
+            emit, _WIDE_CONFIG, _WIDE_ANCHOR, discard_notice_sink
         )
         with monkeypatch.context() as patch:
             patch.setattr(

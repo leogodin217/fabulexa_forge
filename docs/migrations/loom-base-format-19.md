@@ -2,13 +2,40 @@
 
 What loom meets when it pins a forge built on base format 19, beside
 [`loom-base-format-15.md`](loom-base-format-15.md), which still states the playback
-seam and the stream head. Nothing on the playback call surface changes: every call,
-selection, answer shape, notice and error in that note holds as written. What moves
-is one key in the export manifest, the columns a selection can now meet, and the
-order of same-instant membership events, with the stream head's payload key that
-publishes it.
+seam and the stream head. One call on the playback surface changes: a shaped head
+takes no `supplements` argument (§ Opening a shaped head). Every other call, and
+every selection, answer shape, notice and error in that note, holds as written. What
+else moves is one key in the export manifest, the columns a selection can now meet,
+and the order of same-instant membership events, with the stream head's payload key
+that publishes it.
 
 Loom's re-pin is loom's own step. Nothing here is a forge task.
+
+## Opening a shaped head
+
+`open_shaped_playback` resolves the config's supplements itself. `load_supplements`
+and `ResolvedSupplement` are no longer in `fabulexa_forge.playback`.
+
+```python
+# old
+config = load_export_config(path)
+supplements = load_supplements(config, path.parent)
+head = open_shaped_playback(emit, config, anchor, notice_sink, supplements)
+
+# new
+config = load_export_config(path)
+head = open_shaped_playback(emit, config, anchor, notice_sink)
+```
+
+- Supplements are ordinary tables of the head: `tables()`, `window()` and `state()`
+  serve them as they serve the tables forge's own export writes.
+- The loaded config carries its directory as `config.config_dir`. A supplement's
+  `file` resolves against it, and `model_copy` keeps it.
+- Supplement files are read when the head opens. A missing or malformed file raises
+  its `ConfigError` (`SupplementFileMissing`, `SupplementFileInvalid`,
+  `SupplementHeaderMismatch`) from `open_shaped_playback`.
+- A config built in memory has no directory. Its inline supplements open; one with a
+  `file` raises `SupplementFileMissing`.
 
 ## The export manifest
 

@@ -519,9 +519,7 @@ def test_shaped_playback_state_notices_as_the_window_ending_at_t_plus_1(
     config = source_config(_CUSTOMERS, _ORDERS, keys=_CUSTOMER_INDEX)
     sink = RecordingNoticeSink()
     with open_emit(emit_dir) as emit:
-        head = open_shaped_playback(
-            emit, config, resolved_anchor(emit), sink, supplements=()
-        )
+        head = open_shaped_playback(emit, config, resolved_anchor(emit), sink)
         window = final_window(emit)
         head.state(window.end_ns - 1)
         stated = _elected_key_notices(sink)

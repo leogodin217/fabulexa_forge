@@ -371,7 +371,7 @@ def test_shaped_window_delivers_the_notice(bundles: dict[str, Path]) -> None:
     (o02's two rows) with one `window-key-duplicate` notice."""
     sink = RecordingNoticeSink()
     with open_emit(bundles["marked"]) as emit:
-        head = open_shaped_playback(emit, _CONFIG, None, sink, supplements=())
+        head = open_shaped_playback(emit, _CONFIG, None, sink)
         sink.notices.clear()
         answer = head.window(_PERIOD_NS, 2 * _PERIOD_NS, tables=["fact_order"])
 

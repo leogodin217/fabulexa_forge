@@ -1,12 +1,11 @@
-"""Tests for supplements bound on a shaped-playback head: `tables()`'s union
-tail, `state()` / `window()` snapshot identity across T, the per-ask
-selection over the union, horizon economy, and the open-time gates
-(`playback/shaped.py`, `exporters/supplements.py`).
+"""Tests for a shaped-playback head's supplements: `tables()`'s union tail,
+`state()` / `window()` snapshot identity across T, the per-ask selection over
+the union, horizon economy, the open-time gates, and the resolution of a
+loaded config's files (`playback/shaped.py`, `exporters/supplements.py`).
 
-Supplements are bound directly as `ResolvedSupplement` tuples (the same shape
-`load_supplements` produces) — no config loader or filesystem involved, since
-`open_shaped_playback` takes `supplements` as its own parameter. `dim_gadget` /
-`fact_shipment` / `mem_widget_parts` (`_shaped_fixtures.dimensional_shape_config`)
+Every supplement is declared in the config the head opens. Most cases declare
+inline `rows` in a config built in memory; the file cases load a config file.
+`dim_gadget` / `fact_shipment` / `mem_widget_parts` (`_shaped_fixtures.dimensional_shape_config`)
 drive the `tables()` and `state()` cases; the membership-grain `mem_widget_parts`
 table is windowed-grain-rejected under `window()` (§ `_shaped_fixtures`), so the
 `window()` cases use `windowable_dimensional_shape_config` instead (no
@@ -21,22 +20,28 @@ with the creation seeds of the tracked `status` property
 
 from __future__ import annotations
 
+import json
+from pathlib import Path
 from typing import TYPE_CHECKING
 
+import duckdb
 import pytest
+import yaml
 from _support.corrupted_marker import mark_bundle
 from _support.notices import RecordingNoticeSink, discard_notice_sink
+from _support.typed_rows import table_schema, table_texts
 from pydantic import ValidationError
 
 from exporters.dimensional.test_selection import _selection_config
+from fabulexa_forge import cli, playback
 from fabulexa_forge.anchor import resolve_effective_anchor
 from fabulexa_forge.config.models import ExportConfig, SupplementDecl
 from fabulexa_forge.errors import (
     ExportError,
+    SupplementFileMissing,
     SupplementValueInvalid,
     TemporalRenderRequiresAnchor,
 )
-from fabulexa_forge.exporters.supplements import ResolvedSupplement
 from fabulexa_forge.notices import COLUMN_ABSENT_FROM_CORRUPTED_BUNDLE
 from fabulexa_forge.playback import shaped as shaped_module
 from fabulexa_forge.playback.errors import PlaybackError
@@ -54,7 +59,6 @@ from .test_shaped_selection import _absent_where_selection_config
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
-    from pathlib import Path
 
     from fabulexa_forge.notices import NoticeSink
     from fabulexa_forge.playback.shaped import ShapedPlayback
@@ -62,43 +66,54 @@ if TYPE_CHECKING:
 
 
 # ---------------------------------------------------------------------------
-# Supplement fixtures — bound directly, bypassing the config loader.
+# Supplement fixtures — inline declarations on a config built in memory.
 # ---------------------------------------------------------------------------
 
 
-def _region_code_decl() -> SupplementDecl:
-    """A file-shaped supplement declaration, resolved inline for the test."""
-    return SupplementDecl(name="region_code", columns={"code": "VARCHAR"}, rows=[])
+def _region_code_decl(*codes: str) -> SupplementDecl:
+    """An inline `region_code` declaration, one row per code."""
+    return SupplementDecl(
+        name="region_code",
+        columns={"code": "VARCHAR"},
+        rows=[{"code": code} for code in codes],
+    )
 
 
-def _rate_tier_decl() -> SupplementDecl:
-    """An inline-shaped supplement declaration."""
-    return SupplementDecl(name="rate_tier", columns={"tier": "VARCHAR"}, rows=[])
-
-
-def _two_supplements() -> tuple[ResolvedSupplement, ...]:
+def _two_supplements() -> tuple[SupplementDecl, ...]:
     """`region_code` (2 rows) then `rate_tier` (2 rows), declaration order."""
     return (
-        ResolvedSupplement(
-            decl=_region_code_decl(), path=None, sha256=None, rows=(("US",), ("CA",))
+        _region_code_decl("US", "CA"),
+        SupplementDecl(
+            name="rate_tier",
+            columns={"tier": "VARCHAR"},
+            rows=[{"tier": "standard"}, {"tier": "premium"}],
         ),
-        ResolvedSupplement(
-            decl=_rate_tier_decl(),
-            path=None,
-            sha256=None,
-            rows=(("standard",), ("premium",)),
-        ),
+    )
+
+
+def _with_supplements(
+    config: ExportConfig, supplements: "Sequence[SupplementDecl]"
+) -> ExportConfig:
+    """`config`'s dimensional shape, declaring `supplements`."""
+    return ExportConfig(
+        title=config.title,
+        mode="dimensional",
+        dimensional=config.dimensional,
+        supplements=list(supplements),
     )
 
 
 def _open_head(
     emit: "Emit",
     config: "ExportConfig",
-    supplements: "Sequence[ResolvedSupplement]",
+    supplements: "Sequence[SupplementDecl]",
     sink: "NoticeSink" = discard_notice_sink,
 ) -> "ShapedPlayback":
-    """Open a shaped head with an anchor of None, threading `supplements`."""
-    return open_shaped_playback(emit, config, None, sink, supplements)
+    """Open a shaped head with an anchor of None over `config` declaring
+    `supplements`."""
+    return open_shaped_playback(
+        emit, _with_supplements(config, supplements), None, sink
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -122,13 +137,13 @@ def test_tables_lists_declared_then_supplements_in_declaration_order(
 
 
 def test_source_shape_with_no_supplements_is_unchanged(tmp_path: "Path") -> None:
-    """A source shape can declare no supplements — supplements=() leaves
-    tables() exactly as before Phase 4."""
+    """A source shape can declare no supplements: `tables()` is its declared
+    tables alone."""
     emit_dir = build_shaped_test_emit(tmp_path)
     with open_emit(emit_dir) as emit:
         anchor = resolve_effective_anchor(emit.sidecar.runtime(), None, None, None)
         head = open_shaped_playback(
-            emit, source_shape_config(), anchor, discard_notice_sink, supplements=()
+            emit, source_shape_config(), anchor, discard_notice_sink
         )
     assert head.tables() == (
         ShapedTableDecl(name="gadget", window_delivery="snapshot"),
@@ -249,12 +264,8 @@ def test_projection_invariance_state_supplement_singleton_equals_whole(
 # ---------------------------------------------------------------------------
 
 
-def _one_supplement() -> tuple[ResolvedSupplement, ...]:
-    return (
-        ResolvedSupplement(
-            decl=_region_code_decl(), path=None, sha256=None, rows=(("US",),)
-        ),
-    )
+def _one_supplement() -> tuple[SupplementDecl, ...]:
+    return (_region_code_decl("US"),)
 
 
 def test_supplement_only_window_emits_no_notices(tmp_path: "Path") -> None:
@@ -345,24 +356,24 @@ def test_empty_selection_refused(tmp_path: "Path") -> None:
 
 def test_bad_cell_supplement_refused_at_open(tmp_path: "Path") -> None:
     emit_dir = build_shaped_test_emit(tmp_path)
-    decl = SupplementDecl(name="rate_tier", columns={"weight": "DOUBLE"}, rows=[])
-    resolved = (
-        ResolvedSupplement(
-            decl=decl, path=None, sha256=None, rows=(("not-a-number",),)
-        ),
+    decl = SupplementDecl(
+        name="rate_tier",
+        columns={"weight": "DOUBLE"},
+        rows=[{"weight": "not-a-number"}],
     )
     with open_emit(emit_dir) as emit:
         with pytest.raises(SupplementValueInvalid):
-            _open_head(emit, dimensional_shape_config(), resolved)
+            _open_head(emit, dimensional_shape_config(), (decl,))
 
 
 def test_reserved_name_supplement_refused_at_open(tmp_path: "Path") -> None:
     emit_dir = build_shaped_test_emit(tmp_path)
-    decl = SupplementDecl(name="_export_meta", columns={"a": "VARCHAR"}, rows=[])
-    resolved = (ResolvedSupplement(decl=decl, path=None, sha256=None, rows=(("x",),)),)
+    decl = SupplementDecl(
+        name="_export_meta", columns={"a": "VARCHAR"}, rows=[{"a": "x"}]
+    )
     with open_emit(emit_dir) as emit:
         with pytest.raises(ExportError, match="reserved"):
-            _open_head(emit, dimensional_shape_config(), resolved)
+            _open_head(emit, dimensional_shape_config(), (decl,))
 
 
 def test_timestamptz_supplement_without_anchor_refused_at_open(
@@ -370,19 +381,13 @@ def test_timestamptz_supplement_without_anchor_refused_at_open(
 ) -> None:
     emit_dir = build_shaped_test_emit(tmp_path)
     decl = SupplementDecl(
-        name="events", columns={"occurred_at": "TIMESTAMPTZ"}, rows=[]
-    )
-    resolved = (
-        ResolvedSupplement(
-            decl=decl,
-            path=None,
-            sha256=None,
-            rows=(("2024-01-15 12:00:00+00:00",),),
-        ),
+        name="events",
+        columns={"occurred_at": "TIMESTAMPTZ"},
+        rows=[{"occurred_at": "2024-01-15 12:00:00+00:00"}],
     )
     with open_emit(emit_dir) as emit:
         with pytest.raises(TemporalRenderRequiresAnchor):
-            _open_head(emit, dimensional_shape_config(), resolved)
+            _open_head(emit, dimensional_shape_config(), (decl,))
 
 
 def test_supplement_colliding_with_declared_table_never_reaches_open(
@@ -438,3 +443,156 @@ def test_open_with_supplement_reads_no_base_table_data(
 
     assert query_typed_calls == []
     assert tape_opens == []
+
+
+# ---------------------------------------------------------------------------
+# A loaded config: the head resolves its files beside the config file, at open.
+# ---------------------------------------------------------------------------
+
+_REGION_FILE = "region_code.csv"
+_REGION_CSV = "code,opened_on,fee\nUS,2024-01-02,1.50\nCA,,12.25\n"
+
+
+def _file_supplement() -> SupplementDecl:
+    """`region_code` declared from a CSV beside the config."""
+    return SupplementDecl(
+        name="region_code",
+        columns={"code": "VARCHAR", "opened_on": "DATE", "fee": "DECIMAL(5, 2)"},
+        file=_REGION_FILE,
+    )
+
+
+def _write_shape(directory: Path) -> Path:
+    """Write a config declaring a file supplement, then an inline one, and the
+    CSV beside it.
+
+    Args:
+        directory: The config's directory; created.
+
+    Returns:
+        The config file's path.
+    """
+    directory.mkdir()
+    (directory / _REGION_FILE).write_text(_REGION_CSV, encoding="utf-8")
+    config = _with_supplements(
+        dimensional_shape_config(),
+        (
+            _file_supplement(),
+            SupplementDecl(
+                name="rate_tier",
+                columns={"tier": "VARCHAR", "weight": "BIGINT"},
+                rows=[{"tier": "standard", "weight": 7}, {"tier": "", "weight": None}],
+            ),
+        ),
+    )
+    path = directory / "shape.yaml"
+    path.write_text(
+        yaml.safe_dump(
+            config.model_dump(mode="json", by_alias=True, exclude_none=True),
+            sort_keys=False,
+        ),
+        encoding="utf-8",
+    )
+    return path
+
+
+def test_loaded_config_serves_the_tables_of_its_export(tmp_path: Path) -> None:
+    """Opened with playback names alone, a config's head serves the tables the
+    CLI's full export of that config writes."""
+    emit_dir = tmp_path / "emit"
+    emit_dir.mkdir()
+    build_shaped_test_emit(emit_dir)
+    config_path = _write_shape(tmp_path / "config")
+    exported = tmp_path / "export.duckdb"
+    argv = ["export", str(emit_dir), str(config_path), str(exported)]
+    assert cli.main([*argv, "--fmt", "duckdb"]) == 0
+    manifest_path = tmp_path / "export-dimensional-manifest.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    exported_names = [table["name"] for table in manifest["tables"]]
+
+    with playback.open_emit(emit_dir) as emit:
+        config = playback.load_export_config(config_path)
+        anchor = playback.resolve_effective_anchor(
+            emit.sidecar.runtime(), config.rebase, None, None
+        )
+        head = playback.open_shaped_playback(emit, config, anchor, discard_notice_sink)
+        slice_at = emit.sidecar.branches()[0].slice_at
+        state = head.state(slice_at)
+        window = {t.name: t for t in head.window(0, slice_at + 1)}
+
+    assert exported_names[-2:] == ["region_code", "rate_tier"]
+    assert [t.name for t in head.tables()] == exported_names
+    assert [t.name for t in state] == exported_names
+    served = tmp_path / "served.duckdb"
+    for answer in state:
+        with duckdb.connect(str(served)) as conn:
+            conn.register("answer", answer.table)
+            conn.execute(f'CREATE TABLE "{answer.name}" AS SELECT * FROM answer')
+        assert table_schema(served, answer.name) == table_schema(exported, answer.name)
+        assert table_texts(served, answer.name) == table_texts(exported, answer.name)
+    for answer in state[-2:]:
+        assert window[answer.name].delivery == "snapshot"
+        assert window[answer.name].table.equals(answer.table)
+
+
+def test_file_supplement_without_a_config_directory_refused_at_open(
+    tmp_path: Path,
+) -> None:
+    emit_dir = build_shaped_test_emit(tmp_path)
+    with open_emit(emit_dir) as emit:
+        with pytest.raises(
+            SupplementFileMissing, match=r"'region_code'.*'region_code\.csv'"
+        ):
+            _open_head(emit, dimensional_shape_config(), (_file_supplement(),))
+
+
+def test_config_loaded_by_a_relative_path_resolves_after_a_directory_change(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    emit_dir = tmp_path / "emit"
+    emit_dir.mkdir()
+    build_shaped_test_emit(emit_dir)
+    config_path = _write_shape(tmp_path / "config")
+    monkeypatch.chdir(config_path.parent)
+    config = playback.load_export_config(Path(config_path.name))
+    monkeypatch.chdir(emit_dir)
+
+    with open_emit(emit_dir) as emit:
+        head = open_shaped_playback(emit, config, None, discard_notice_sink)
+        (region,) = head.state(0, tables={"region_code"})
+    assert region.table.column("code").to_pylist() == ["US", "CA"]
+
+
+def test_absent_file_refused_at_open(tmp_path: Path) -> None:
+    """The config loads; opening the head is what reads the file."""
+    emit_dir = tmp_path / "emit"
+    emit_dir.mkdir()
+    build_shaped_test_emit(emit_dir)
+    config_path = _write_shape(tmp_path / "config")
+    csv_path = config_path.parent / _REGION_FILE
+    csv_path.unlink()
+    config = playback.load_export_config(config_path)
+
+    with open_emit(emit_dir) as emit:
+        with pytest.raises(SupplementFileMissing) as exc_info:
+            open_shaped_playback(emit, config, None, discard_notice_sink)
+    assert "'region_code'" in str(exc_info.value)
+    assert str(csv_path.resolve()) in str(exc_info.value)
+
+
+def test_open_head_does_not_read_its_file_again(tmp_path: Path) -> None:
+    emit_dir = tmp_path / "emit"
+    emit_dir.mkdir()
+    build_shaped_test_emit(emit_dir)
+    config_path = _write_shape(tmp_path / "config")
+    config = playback.load_export_config(config_path)
+
+    with open_emit(emit_dir) as emit:
+        head = open_shaped_playback(emit, config, None, discard_notice_sink)
+        (config_path.parent / _REGION_FILE).unlink()
+        (region,) = head.window(0, 1, tables={"region_code"})
+    assert region.table.column("code").to_pylist() == ["US", "CA"]
+
+
+def test_playback_exports_no_supplement_name() -> None:
+    assert [name for name in playback.__all__ if "supplement" in name.lower()] == []

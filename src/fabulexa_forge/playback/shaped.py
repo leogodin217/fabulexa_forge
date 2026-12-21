@@ -4,7 +4,7 @@
 running the mode's own full config validation sidecar-only at open — the same
 validation a full export runs, reused rather than re-derived, so an invalid
 shape's `ExportError` passes through unchanged and a valid shape opens having
-read no data. `ShapedPlayback.tables()` reports the shape's declared output
+read no emit data. `ShapedPlayback.tables()` reports the shape's declared output
 tables and their static per-class/per-genre window-delivery class.
 `ShapedPlayback.window()` promotes the incremental driver's own windowed
 compile verbatim — the same `build_query_specs` / `build_source_query_specs`
@@ -34,7 +34,8 @@ modules, the source plan/engine modules, `exporters.query_spec`,
 
 A shape compiles its generated calendar at open (`compile_date_dimension_spec`,
 a pure function of the declared range — no emit read) when `date_dimension`
-is present, and binds its supplements (`compile_supplement_specs`, gated
+is present, resolves its supplements once (`load_supplements`, against
+the config's own `config_dir`) and binds them (`compile_supplement_specs`, gated
 exactly as a full export gates them — reserved names, the TIMESTAMPTZ anchor
 rule, the before-any-write cell probe — so a bad supplement never opens a
 head). `tables()` reports the declared shape's tables followed by
@@ -78,7 +79,10 @@ from fabulexa_forge.exporters.source.engine import (
     source_window_delivery,
 )
 from fabulexa_forge.exporters.source.plan import build_source_plan
-from fabulexa_forge.exporters.supplements import compile_supplement_specs
+from fabulexa_forge.exporters.supplements import (
+    compile_supplement_specs,
+    load_supplements,
+)
 from fabulexa_forge.incremental.windows import Window
 from fabulexa_forge.playback.errors import PlaybackError
 from fabulexa_forge.reader.emit import Emit, pin_session_timezone
@@ -92,7 +96,6 @@ if TYPE_CHECKING:
     from fabulexa_forge.config.models import DimensionalConfig, ExportConfig
     from fabulexa_forge.exporters.election import Election
     from fabulexa_forge.exporters.query_spec import QuerySpec
-    from fabulexa_forge.exporters.supplements import ResolvedSupplement
     from fabulexa_forge.notices import NoticeSink
     from fabulexa_forge.reader.sidecar import Sidecar
 
@@ -802,7 +805,6 @@ def open_shaped_playback(
     config: "ExportConfig",
     anchor: "EffectiveAnchor | None",
     notice_sink: "NoticeSink",
-    supplements: "Sequence[ResolvedSupplement]",
 ) -> ShapedPlayback:
     """Bind a shaped head to an open emit and a declared target shape.
 
@@ -836,9 +838,11 @@ def open_shaped_playback(
     compiles the generated calendar (`compile_date_dimension_spec(
     config.date_dimension, 'create')`) when `config.date_dimension` is
     present — a pure function of the block, no emit read, so a shape whose
-    range is malformed would already have refused at config load. Then runs
-    every supplement gate through `compile_supplement_specs(emit,
-    supplements, anchor, 'create')` — the reserved-name rule, the
+    range is malformed would already have refused at config load. Then
+    resolves the config's supplements (`load_supplements(config,
+    config.config_dir)`): each declared file is read here, once, and never
+    again by the head. Then runs every supplement gate through
+    `compile_supplement_specs` ('create') — the reserved-name rule, the
     TIMESTAMPTZ anchor rule, and the before-any-write cell probe, each a
     pure function of the declaration, the resolved rows, and the anchor, so
     open still reads no base-table data and no supplement ask ever refuses
@@ -854,9 +858,6 @@ def open_shaped_playback(
         notice_sink: Receiver for plan notices from every compile the head
             runs (required — the notice-channel contract; a caller that
             wants silence passes a discarding sink).
-        supplements: The loader-resolved supplements bound beside the
-            shape, in declaration order — empty for a source shape (the
-            config cannot declare any).
 
     Returns:
         A ShapedPlayback head bound to (emit, config, anchor, notice_sink,
@@ -874,6 +875,8 @@ def open_shaped_playback(
             single-branch guard trips, or a supplement name collides with
             a reserved bookkeeping table name (all passed through
             unchanged).
+        SupplementFileMissing / SupplementFileInvalid /
+            SupplementHeaderMismatch: per load_supplements.
         TemporalRenderRequiresAnchor: A supplement TIMESTAMPTZ column with
             no resolved anchor.
         SupplementValueInvalid: A supplement cell does not cast to its
@@ -903,7 +906,9 @@ def open_shaped_playback(
         else None
     )
     supplement_specs = tuple(
-        compile_supplement_specs(emit, supplements, anchor, "create")
+        compile_supplement_specs(
+            emit, load_supplements(config, config.config_dir), anchor, "create"
+        )
     )
 
     return ShapedPlayback(

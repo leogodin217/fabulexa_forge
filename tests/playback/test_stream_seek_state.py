@@ -61,9 +61,7 @@ def _seek_everywhere(
     with open_emit(bundle) as emit:
         anchor = emit_anchor(emit)
         head = open_stream_playback(emit, config, anchor, discard_notice_sink)
-        shaped = open_shaped_playback(
-            emit, source, anchor, discard_notice_sink, supplements=()
-        )
+        shaped = open_shaped_playback(emit, source, anchor, discard_notice_sink)
         events = list(head.events(None, None))
         answers: dict[int, SeekAnswer] = {}
         selected: dict[int, dict[str, set[str]]] = {}

@@ -141,7 +141,7 @@ def _build_fingerprint(
         config: The validated export config.
         anchor: The resolved anchor, or None.
         fmt: Output format.
-        supplements: The loader-resolved supplements, empty when the config
+        supplements: The resolved supplements, empty when the config
             declares none.
 
     Returns:
@@ -479,7 +479,7 @@ def export_window(
             range — standalone, bookkeeping-free).
         notice_sink: Receiver for plan notices.
         overlay: The parsed README overlay, or None.
-        supplements: The loader-resolved supplements, empty when the config
+        supplements: The resolved supplements, empty when the config
             declares none. The source and base arms never see a supplement
             (the config cannot declare one under those modes).
 
@@ -733,7 +733,7 @@ def export_incremental_next(
         anchor: The resolved anchor, or None.
         notice_sink: Receiver for plan notices.
         overlay: The parsed README overlay, or None.
-        supplements: The loader-resolved supplements, empty when the config
+        supplements: The resolved supplements, empty when the config
             declares none. Threaded to the fingerprint computation and to
             `export_window`.
 

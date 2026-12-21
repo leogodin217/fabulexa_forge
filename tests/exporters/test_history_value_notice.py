@@ -401,7 +401,7 @@ def shaped_state(
     with open_emit(bundle) as emit:
         anchor = resolve_effective_anchor(emit.sidecar.runtime(), None, None, None)
         head = open_shaped_playback(
-            emit, ExportConfig.model_validate(config), anchor, sink, supplements=()
+            emit, ExportConfig.model_validate(config), anchor, sink
         )
         opened = len(sink.notices)
         tables = {t.name: t.table.to_pylist() for t in head.state(at_sim_time)}

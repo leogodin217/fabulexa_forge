@@ -74,7 +74,7 @@ emit (run.duckdb + base.json @ the supported `base_format_version`)
   directory of `<table>.csv` files (`fmt='csv'`) or a single `.duckdb` file holding
   every table (`fmt='duckdb'`). The two output shapes are why `out` is a directory for
   CSV and a file for DuckDB.
-- **Supplements.** `export_dimensional` takes the loader-resolved supplement set
+- **Supplements.** `export_dimensional` takes the resolved supplement set
   beside the overlay (`supplements: Sequence[ResolvedSupplement]`, empty when the
   config declares none — [`supplements.md`](supplements.md)). After the plan
   compile and before any write it compiles each supplement to a `QuerySpec`
