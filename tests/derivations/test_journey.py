@@ -64,6 +64,7 @@ _ED = LifecycleDecl(
         StateDecl("discharged", terminal=True, deactivates_record=True),
         StateDecl("left", terminal=True, deactivates_record=False),
     ),
+    roles=(),
 )
 
 _WARD = LifecycleDecl(
@@ -73,6 +74,7 @@ _WARD = LifecycleDecl(
         StateDecl("admitted"),
         StateDecl("home", terminal=True, deactivates_record=False),
     ),
+    roles=(),
 )
 
 _PATIENT = TypeDecl(

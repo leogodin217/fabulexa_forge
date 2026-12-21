@@ -45,6 +45,7 @@ _POSTURE = LifecycleDecl(
         StateDecl("flagged"),
         StateDecl("retired", terminal=True, deactivates_record=False),
     ),
+    roles=(),
 )
 
 _RUNTIME = {"timezone": "UTC", "start_datetime": "2024-01-01T00:00:00+00:00"}

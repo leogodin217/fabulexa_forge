@@ -71,6 +71,7 @@ _JOURNEY = LifecycleDecl(
         StateDecl("in_progress"),
         StateDecl("completed", terminal=True, deactivates_record=False),
     ),
+    roles=(),
 )
 
 _ENTITY = TypeDecl(

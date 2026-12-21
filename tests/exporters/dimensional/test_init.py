@@ -38,6 +38,7 @@ from _support.sidecar_builder import (
     EngineKindDecl,
     LifecycleDecl,
     OriginDecl,
+    RoleDecl,
     StateDecl,
     TypeDecl,
     any_kind_reference_columns,
@@ -97,6 +98,7 @@ def _ticket_lifecycle(name: str) -> LifecycleDecl:
             StateDecl("open"),
             StateDecl("closed", terminal=True, deactivates_record=False),
         ),
+        roles=(),
     )
 
 
@@ -363,8 +365,9 @@ def write_supply_emit(dest: Path) -> None:
 
 def write_roles_emit(dest: Path) -> None:
     """A rowless emit whose fact type `ticket` (lifecycle `triage`, unit
-    capacity) owns a role collection `roles__bound` and a capacity collection
-    `capacity__holders`, each naming the dimension type `region`."""
+    capacity, one role `desk`) owns a role collection `roles__bound` and a
+    capacity collection `capacity__holders`, each naming the dimension type
+    `region`."""
     ticket = dataclasses.replace(
         _units_type("ticket", "fact", (), "region"),
         lifecycles=("triage",),
@@ -381,10 +384,14 @@ def write_roles_emit(dest: Path) -> None:
     region = TypeDecl(
         name="region", role="dimension", origins=(OriginDecl("listed", "listed"),)
     )
+    triage = dataclasses.replace(
+        _ticket_lifecycle("triage"),
+        roles=(RoleDecl("desk", "region", "roles__bound"),),
+    )
     write_emit(
         dest,
         types=(ticket, region),
-        lifecycles=(_ticket_lifecycle("triage"),),
+        lifecycles=(triage,),
         engine_kinds=(_SUPPLY_QUEUE,),
         rows={},
     )

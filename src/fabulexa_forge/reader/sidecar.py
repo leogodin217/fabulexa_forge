@@ -49,7 +49,7 @@ _TABLE_CATEGORIES: frozenset[str] = frozenset({"fixed", "records", "membership"}
 class ColumnSpec:
     """One column of a base-layer table, as declared in base.json.
 
-    The eleven optional per-column attributes below are carried verbatim
+    The twelve optional per-column attributes below are carried verbatim
     (absent or mis-typed -> None), never validated or coerced at parse — C1
     owns schema conformance. The None defaults are absence detection on an
     internal runtime type, not invented values.
@@ -71,6 +71,8 @@ class ColumnSpec:
     max: float | int | None = None
     immutable: bool | None = None
     required: bool | None = None
+    # True when a `history` row of the property after a series' first may hold NULL.
+    may_be_emptied: bool | None = None
     extra_data: bool | None = None
     # The engine-written enum, verbatim (an out-of-enum value is C1's to see).
     engine_written: str | None = None
@@ -151,8 +153,9 @@ class OriginEntry:
             otherwise.
         step: The creating step (`<lifecycle>.<state>.<step>`) on a made_by
             entry; None otherwise.
-        copies: Property name -> source as the author wrote it; empty when the
-            entry copies nothing.
+        copies: Property name -> source as the author wrote it, a path or `now`
+            or `sibling_number`; on an entry of any form but "listed". Empty when
+            the entry copies nothing.
     """
 
     origin_id: str
@@ -208,7 +211,6 @@ class TypeEntry:
 
     Attributes:
         name: The type name — the `record_kind` of its tables.
-        key: The type's stable key. Not a kind name.
         role: Declared role, verbatim; narrowed by `Sidecar.role_of`.
         description: The author's description, or None.
         lifecycles: Lifecycle names in listed order; () for none.
@@ -218,7 +220,6 @@ class TypeEntry:
     """
 
     name: str
-    key: str
     role: str
     description: str | None
     lifecycles: tuple[str, ...]
@@ -248,23 +249,40 @@ class StateEntry:
 
 
 @dataclass(frozen=True)
+class RoleEntry:
+    """One role a lifecycle's steps bind, as `lifecycles[<L>].roles[<name>]` carries it.
+
+    Attributes:
+        name: The role name, the `elem__role_name` value of its bindings.
+        kind: The kind of the record it holds: a type's or an engine kind's name.
+        collection: `roles__bound` or `roles__output`, the subject's collection
+            that holds the bindings. Verbatim: a value outside the two is C1's.
+    """
+
+    name: str
+    kind: str
+    collection: str
+
+
+@dataclass(frozen=True)
 class LifecycleEntry:
     """One declared lifecycle, as `lifecycles[<name>]` carries it.
 
     Attributes:
         name: The lifecycle name — the `<L>` of its subject's state columns.
-        key: The lifecycle's stable key.
         subject: The type that runs it.
         initial_state: The state a run starts in.
         states: Every state, in declared order.
+        roles: Role name -> entry, in the sidecar's key order; empty for a
+            lifecycle that binds none. A floor member: it must be present.
         description: The author's description, or None.
     """
 
     name: str
-    key: str
     subject: str
     initial_state: str
     states: tuple[StateEntry, ...]
+    roles: Mapping[str, RoleEntry]
     description: str | None
 
 
@@ -500,7 +518,6 @@ def _parse_type(name: str, raw: Mapping[str, object]) -> TypeEntry:
     )
     return TypeEntry(
         name=name,
-        key=_floor_str(raw, "key", where),
         role=_floor_str(raw, "role", where),
         description=_optional_str(raw.get("description")),
         lifecycles=_floor_str_array(raw, "lifecycles", where),
@@ -533,26 +550,48 @@ def _parse_state(raw: object, where: str) -> StateEntry:
     )
 
 
+def _parse_role(name: str, raw: Mapping[str, object], where: str) -> RoleEntry:
+    """Parse one role of a lifecycle to the floor (`kind`, `collection`).
+
+    Raises:
+        SidecarStructureError: A floor member is absent or not a string.
+    """
+    return RoleEntry(
+        name=name,
+        kind=_floor_str(raw, "kind", where),
+        collection=_floor_str(raw, "collection", where),
+    )
+
+
 def _parse_lifecycle(name: str, raw: Mapping[str, object]) -> LifecycleEntry:
     """Parse one `lifecycles` entry to the floor.
 
     Raises:
         SidecarStructureError: A floor member is absent or mis-typed; the
-            message names `lifecycles`, the entry and the member.
+            message names `lifecycles`, the entry, the role where one is at
+            fault, and the member.
     """
     where = f"lifecycles entry '{name}'"
     raw_states = raw.get("states")
     if not isinstance(raw_states, list):
         raise SidecarStructureError(f"{where} member 'states' missing or not an array")
+    raw_roles = _floor_objects(
+        raw.get("roles"),
+        f"{where} member 'roles' missing or not an object",
+        f"{where} role",
+    )
     return LifecycleEntry(
         name=name,
-        key=_floor_str(raw, "key", where),
         subject=_floor_str(raw, "subject", where),
         initial_state=_floor_str(raw, "initial_state", where),
         states=tuple(
             _parse_state(state, f"{where} states[{idx}]")
             for idx, state in enumerate(raw_states)
         ),
+        roles={
+            role: _parse_role(role, raw_role, f"{where} role '{role}'")
+            for role, raw_role in raw_roles.items()
+        },
         description=_optional_str(raw.get("description")),
     )
 
@@ -626,6 +665,7 @@ def _parse_column(raw_col: object, table_name: str, col_idx: int) -> ColumnSpec:
         max=max_val,
         immutable=_optional_bool(raw_col.get("immutable")),
         required=_optional_bool(raw_col.get("required")),
+        may_be_emptied=_optional_bool(raw_col.get("may_be_emptied")),
         extra_data=_optional_bool(raw_col.get("extra_data")),
         engine_written=_optional_str(raw_col.get("engine_written")),
         references_kind_column=_optional_str(raw_col.get("references_kind_column")),

@@ -610,6 +610,7 @@ def test_lifecycle_state_gloss_is_the_state_column_enum_options(
                     StateDecl("waiting", description="Not yet seen."),
                     StateDecl("discharged", terminal=True, deactivates_record=True),
                 ),
+                roles=(),
             ),
         ),
         rows={},

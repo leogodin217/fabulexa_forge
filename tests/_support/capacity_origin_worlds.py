@@ -88,7 +88,10 @@ _T2 = 60 * MINUTE
 _FIFO_QUEUE: dict[str, object] = {"discipline": "fifo", "on_full": "queue"}
 
 _SHIFT = LifecycleDecl(
-    name="shift", initial_state="off", states=(StateDecl("off"), StateDecl("on"))
+    name="shift",
+    initial_state="off",
+    states=(StateDecl("off"), StateDecl("on")),
+    roles=(),
 )
 
 

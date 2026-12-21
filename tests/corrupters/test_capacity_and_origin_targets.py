@@ -64,14 +64,19 @@ def _null_declarations(tmp_path: Path, column: str) -> list[dict[str, Any]]:
     return [_declaration(defect) for defect in corrupted.defects]
 
 
-def test_null_open_breaks_the_contract_rule_null_retiring_breaks(
+def test_null_open_breaks_the_contract_rules_null_retiring_breaks(
     tmp_path: Path,
 ) -> None:
-    """Nulling s01's open cell breaks the never-NULL engine column rule, and
-    no other, exactly as nulling its retiring cell does."""
+    """Nulling s01's open cell breaks the never-NULL engine column rule and,
+    the column being `required`, the declared-value rule, exactly as nulling its retiring cell does."""
     write_gated_world(tmp_path)
 
-    broken = {0: (ContractRule.ENGINE_COLUMN_HOLDS_TYPE,)}
+    broken = {
+        0: (
+            ContractRule.DECLARED_VALUE_HOLDS,
+            ContractRule.ENGINE_COLUMN_HOLDS_TYPE,
+        )
+    }
     assert _rules_broken_by_null(tmp_path, "prop__capacity__open") == broken
     assert _rules_broken_by_null(tmp_path, "prop__capacity__retiring") == broken
 

@@ -959,6 +959,28 @@ def test_column_immutable_non_bool_parses_as_none() -> None:
     assert col.immutable is None
 
 
+@pytest.mark.parametrize(
+    ("member", "parsed"),
+    [({"may_be_emptied": True}, True), ({"may_be_emptied": 1}, None), ({}, None)],
+    ids=["true", "mis_typed", "absent"],
+)
+def test_column_may_be_emptied_parses(
+    member: dict[str, object], parsed: bool | None
+) -> None:
+    """may_be_emptied parses verbatim when a bool; mis-typed or absent, it is
+    None."""
+    raw = _minimal_raw()
+    raw["tables"] = [
+        {
+            "name": "history",
+            "category": "fixed",
+            "columns": [{"name": "x", "type": "VARCHAR", **member}],
+            "rows": 0,
+        }
+    ]
+    assert Sidecar.from_raw(raw).column("history", "x").may_be_emptied is parsed
+
+
 def test_table_description_parses_verbatim() -> None:
     """tables[].description parses verbatim when present."""
     raw = _minimal_raw()

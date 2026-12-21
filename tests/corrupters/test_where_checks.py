@@ -1303,6 +1303,7 @@ def _journey(name: str) -> LifecycleDecl:
             StateDecl("open"),
             StateDecl("closed", terminal=True, deactivates_record=False),
         ),
+        roles=(),
     )
 
 

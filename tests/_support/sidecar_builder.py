@@ -73,6 +73,12 @@ _RESERVED_EXTRA = frozenset(
 )
 """Top-level members the builder derives or takes as its own argument."""
 
+_ROLE_COLLECTIONS = ("roles__bound", "roles__output")
+"""The collections holding a type's role bindings, in schema order."""
+
+_DECISION_BINDINGS = "membership__engine__decision__bindings"
+"""The table holding the bindings a decision fixed."""
+
 _INSERT_BATCH_ROWS = 256
 """Rows per multi-row `INSERT ... VALUES` statement in `_write_database`."""
 
@@ -156,6 +162,7 @@ def prop_column(
     max: float | int | None = None,
     immutable: Literal[True] | None = None,
     required: Literal[True] | None = None,
+    may_be_emptied: Literal[True] | None = None,
     extra_data: Literal[True] | None = None,
 ) -> dict[str, object]:
     """Build one value-carrying sidecar column.
@@ -166,12 +173,12 @@ def prop_column(
 
     The constructor builds only conformant columns — temporal_class is typed to
     the enum, and the contract's implication clauses are validated: 'tracked'
-    requires history_tracked True, 'slice_only' requires history_tracked False.
-    A negative variant that breaks the pairing, the enum, or an implication
-    mutates the returned dict; a defect is never expressible through the
-    constructor. The seven optional documentation attributes are emitted into
-    the column dict iff not None; the three flags are typed Literal[True] —
-    the schema never renders them false.
+    requires history_tracked True, 'slice_only' requires history_tracked False,
+    and may_be_emptied requires class 'tracked' and no required. A negative
+    variant that breaks the pairing, the enum, or an implication mutates the
+    returned dict; a defect is never expressible through the constructor. The
+    optional attributes are emitted into the column dict iff not None; the four
+    flags are typed Literal[True] — the schema never renders them false.
 
     Args:
         name: Column name, including its prop__ prefix.
@@ -188,6 +195,8 @@ def prop_column(
             Omitted when None.
         required: True iff the schema declares the property required.
             Omitted when None.
+        may_be_emptied: True iff the run may empty the property after it was
+            filled. Omitted when None.
         extra_data: True iff the schema declares the property extra_data.
             Omitted when None.
 
@@ -195,10 +204,16 @@ def prop_column(
         A column dict suitable for a table's `columns` list.
 
     Raises:
-        ValueError: temporal_class 'tracked' with history_tracked False, or
-            'slice_only' with history_tracked True.
+        ValueError: temporal_class 'tracked' with history_tracked False,
+            'slice_only' with history_tracked True, or may_be_emptied with
+            required or on a column whose class is not 'tracked'.
     """
     _check_temporal_pair(f"prop_column {name!r}", history_tracked, temporal_class)
+    if may_be_emptied and (required or temporal_class != "tracked"):
+        raise ValueError(
+            f"prop_column {name!r}: may_be_emptied stands only on a tracked "
+            "column that is not required"
+        )
     column: dict[str, object] = {
         "name": name,
         "type": type,
@@ -213,6 +228,7 @@ def prop_column(
         "max": max,
         "immutable": immutable,
         "required": required,
+        "may_be_emptied": may_be_emptied,
         "extra_data": extra_data,
     }
     column.update({key: value for key, value in optional.items() if value is not None})
@@ -510,13 +526,26 @@ class StateDecl:
 
 
 @dataclass(frozen=True)
+class RoleDecl:
+    """A role a lifecycle's steps bind: its `kind` and the collection holding it."""
+
+    name: str
+    kind: str
+    collection: Literal["roles__bound", "roles__output"]
+
+
+@dataclass(frozen=True)
 class LifecycleDecl:
-    """A lifecycle to declare; its subject is the one type that lists it."""
+    """A lifecycle to declare; its subject is the one type that lists it.
+
+    `roles` is every role its steps bind, () for none. The test states them: the
+    builder refuses a binding row naming another, and never collects one.
+    """
 
     name: str
     initial_state: str
     states: tuple[StateDecl, ...]
-    key: str | None = None  # defaults to `name`
+    roles: tuple[RoleDecl, ...]
     description: str | None = None
 
 
@@ -545,7 +574,6 @@ class TypeDecl:
     name: str
     role: Literal["dimension", "fact"]
     origins: tuple[OriginDecl, ...]  # in position order
-    key: str | None = None  # defaults to `name`
     properties: tuple[
         dict[str, object], ...
     ] = ()  # prop_column / reference_columns entries
@@ -698,18 +726,20 @@ def _lifecycle_props(lifecycle: str) -> list[_EngineProp]:
 
 
 def _units_props(gated: bool) -> list[_EngineProp]:
-    """The unit-capacity block, in contract order; a gated type's carries
-    `capacity__open` after `capacity__retiring`."""
-    gate = (
-        [_engine_prop("capacity__open", "BOOLEAN", "capacity", _TRACKED, "free")]
-        if gated
-        else []
-    )
+    """The unit-capacity block, in contract order, never NULL throughout; a gated
+    type's carries `capacity__open` after `capacity__retiring`."""
+    block: list[tuple[str, str, tuple[bool, TemporalClass], _OverrideRule]] = [
+        ("capacity__units", "BIGINT", _TRACKED, "fixed"),
+        ("capacity__allocated", "BIGINT", _TRACKED, "free"),
+        ("capacity__retiring", "BOOLEAN", _SLICE_ONLY, "free"),
+    ]
+    if gated:
+        block.append(("capacity__open", "BOOLEAN", _TRACKED, "free"))
     return [
-        _engine_prop("capacity__units", "BIGINT", "capacity", _TRACKED, "fixed"),
-        _engine_prop("capacity__allocated", "BIGINT", "capacity", _TRACKED, "free"),
-        _engine_prop("capacity__retiring", "BOOLEAN", "capacity", _SLICE_ONLY, "free"),
-        *gate,
+        *(
+            _engine_prop(name, duckdb_type, "capacity", pair, rule, required=True)
+            for name, duckdb_type, pair, rule in block
+        ),
         _engine_prop(
             "capacity__queue",
             "VARCHAR",
@@ -717,33 +747,39 @@ def _units_props(gated: bool) -> list[_EngineProp]:
             _TRACKED,
             "fixed",
             references="engine__queue",
+            required=True,
         ),
     ]
 
 
-_BOOKING_BLOCK: tuple[tuple[str, str, tuple[bool, TemporalClass]], ...] = (
-    ("booking__slot_interval", "BIGINT", _SLICE_ONLY),
-    ("booking__horizon", "BIGINT", _SLICE_ONLY),
-    ("booking__min_lead", "BIGINT", _SLICE_ONLY),
-    ("booking__discipline", "VARCHAR", _SLICE_ONLY),
-    ("booking__window", "VARCHAR", _SLICE_ONLY),
-    ("booking__next_opening", "BIGINT", _TRACKED),
-    ("booking__retiring", "BOOLEAN", _SLICE_ONLY),
+_BOOKING_BLOCK: tuple[
+    tuple[str, str, tuple[bool, TemporalClass], Literal[True] | None], ...
+] = (
+    ("booking__slot_interval", "BIGINT", _SLICE_ONLY, True),
+    ("booking__horizon", "BIGINT", _SLICE_ONLY, True),
+    ("booking__min_lead", "BIGINT", _SLICE_ONLY, None),
+    ("booking__discipline", "VARCHAR", _SLICE_ONLY, True),
+    ("booking__window", "VARCHAR", _SLICE_ONLY, None),
+    ("booking__next_opening", "BIGINT", _TRACKED, True),
+    ("booking__retiring", "BOOLEAN", _SLICE_ONLY, True),
 )
-"""The booking block, in contract order, with each column's default pair."""
+"""The booking block, in contract order: each column's default pair, and its
+`required`, set where the contract marks the column never NULL."""
 
 
 def _booking_props() -> list[_EngineProp]:
     """The booking-capacity block, in contract order."""
     return [
-        _engine_prop(name, duckdb_type, "booking_supply", pair, "free")
-        for name, duckdb_type, pair in _BOOKING_BLOCK
+        _engine_prop(
+            name, duckdb_type, "booking_supply", pair, "free", required=required
+        )
+        for name, duckdb_type, pair, required in _BOOKING_BLOCK
     ]
 
 
 def _parent_link_props(decl: TypeDecl) -> list[_EngineProp]:
     """The parent links of a type's `made_by` and `rate_per` entries, by
-    position, each once."""
+    position, each once; `required` when every origin entry declares the link."""
     props: dict[str, _EngineProp] = {}
     for origin in decl.origins:
         if (
@@ -760,6 +796,9 @@ def _parent_link_props(decl: TypeDecl) -> list[_EngineProp]:
             "constant",
             references=origin.parent,
             immutable=True,
+            required=(
+                True if all(o.link == origin.link for o in decl.origins) else None
+            ),
         )
     return list(props.values())
 
@@ -833,7 +872,7 @@ def _type_collections(
     `engine_written` block."""
     collections: list[tuple[str, str]] = []
     if decl.lifecycles:
-        collections += [("roles__bound", "roles"), ("roles__output", "roles")]
+        collections += [(name, "roles") for name in _ROLE_COLLECTIONS]
     if decl.capacity == "units":
         collections.append(("capacity__holders", "capacity"))
     elif decl.capacity == "booking":
@@ -879,7 +918,6 @@ def _type_entry(decl: TypeDecl, collections: Sequence[str]) -> dict[str, object]
         if decl.on_close is not None:
             capacity["on_close"] = dict(decl.on_close)
     entry: dict[str, object] = {
-        "key": decl.key if decl.key is not None else decl.name,
         "role": decl.role,
         "lifecycles": list(decl.lifecycles),
         "collections": list(collections),
@@ -911,10 +949,13 @@ def _state_entry(state: StateDecl) -> dict[str, object]:
 def _lifecycle_entry(decl: LifecycleDecl, subject: str) -> dict[str, object]:
     """One `lifecycles` registry entry."""
     entry: dict[str, object] = {
-        "key": decl.key if decl.key is not None else decl.name,
         "subject": subject,
         "initial_state": decl.initial_state,
         "states": [_state_entry(state) for state in decl.states],
+        "roles": {
+            role.name: {"kind": role.kind, "collection": role.collection}
+            for role in decl.roles
+        },
     }
     if decl.description is not None:
         entry["description"] = decl.description
@@ -948,6 +989,36 @@ def _records_table(
     if description is not None:
         table["description"] = description
     return table
+
+
+def _role_kinds(
+    decl: TypeDecl, collection: str, lifecycles: Mapping[str, LifecycleDecl]
+) -> list[str]:
+    """The kinds, sorted, of the roles a type's lifecycles hold in one collection."""
+    return sorted(
+        {
+            role.kind
+            for name in decl.lifecycles
+            for role in lifecycles[name].roles
+            if role.collection == collection
+        }
+    )
+
+
+def _collection_columns(
+    decl: TypeDecl, collection: str, lifecycles: Mapping[str, LifecycleDecl]
+) -> list[dict[str, object]]:
+    """A type's element columns of one collection as written: in a role collection
+    `member__bound__kind` takes its `references_kinds` from the roles."""
+    columns = decl.element_columns[collection]
+    if collection not in _ROLE_COLLECTIONS:
+        return list(columns)
+    return [
+        {**column, "references_kinds": _role_kinds(decl, collection, lifecycles)}
+        if column["name"] == "member__bound__kind"
+        else column
+        for column in columns
+    ]
 
 
 def _membership_table(
@@ -1051,20 +1122,39 @@ def _check_origin(type_name: str, origin: OriginDecl, type_names: set[str]) -> N
         )
 
 
+def _check_roles(lifecycle: LifecycleDecl, kinds: set[str]) -> None:
+    """Refuse a role declared twice by one lifecycle, or whose kind is undeclared.
+
+    Raises:
+        ValueError: Naming the lifecycle and role at fault.
+    """
+    seen: set[str] = set()
+    for role in lifecycle.roles:
+        where = f"lifecycle {lifecycle.name!r} role {role.name!r}"
+        if role.name in seen:
+            raise ValueError(f"{where}: declared twice")
+        if role.kind not in kinds:
+            raise ValueError(f"{where}: kind {role.kind!r} is not a declared kind")
+        seen.add(role.name)
+
+
 def _check_declarations(
     types: Sequence[TypeDecl],
     lifecycles: Sequence[LifecycleDecl],
+    engine_kinds: Sequence[EngineKindDecl],
     collections: Mapping[str, Sequence[str]],
 ) -> None:
-    """The declaration nets: names, `made_by` / `rate_per` parents and their
-    rate members, the capacity gate, `element_columns` keys.
+    """The declaration nets: names, each lifecycle's roles, `made_by` /
+    `rate_per` parents and their rate members, the capacity gate, `element_columns` keys.
 
     Raises:
         ValueError: Naming the type, lifecycle or origin at fault.
     """
     type_names = {decl.name for decl in types}
+    kinds = type_names | {decl.name for decl in engine_kinds}
     for lifecycle in lifecycles:
         _check_author_name("lifecycle", lifecycle.name)
+        _check_roles(lifecycle, kinds)
     for decl in types:
         _check_author_name("type", decl.name)
         _check_capacity_gate(decl)
@@ -1129,6 +1219,87 @@ def _check_rows(
                 raise ValueError(
                     f"table {table_name!r} row {index}: unknown column {unknown[0]!r}"
                 )
+
+
+def _check_binding(
+    where: str,
+    row: Mapping[str, object],
+    lifecycles: Sequence[LifecycleDecl],
+    collection: str | None,
+) -> None:
+    """Refuse a binding row whose `elem__role_name` none of `lifecycles` declares.
+
+    A row without the column, or with a NULL there, names no role and passes.
+
+    Args:
+        where: The table and row, for the message.
+        row: The binding row.
+        lifecycles: The lifecycles the binding can belong to.
+        collection: The collection the role must be declared in; None for any.
+
+    Raises:
+        ValueError: Naming the table, the row's position and the role.
+    """
+    name = row.get("elem__role_name")
+    if name is None:
+        return
+    if not any(
+        role.name == name and collection in (None, role.collection)
+        for lifecycle in lifecycles
+        for role in lifecycle.roles
+    ):
+        raise ValueError(
+            f"{where}: role {name!r} is declared by none of the lifecycles "
+            f"{[lifecycle.name for lifecycle in lifecycles]}"
+            + (f" in {collection}" if collection is not None else "")
+        )
+
+
+def _named_lifecycles(
+    name: object, candidates: Sequence[LifecycleDecl]
+) -> list[LifecycleDecl]:
+    """The candidate `name` names, or every candidate when `name` is None (the
+    fixture's rows do not say which lifecycle a binding belongs to)."""
+    return [decl for decl in candidates if name is None or decl.name == name]
+
+
+def _check_role_bindings(
+    types: Sequence[TypeDecl],
+    lifecycles: Sequence[LifecycleDecl],
+    rows: Mapping[str, Sequence[Mapping[str, object]]],
+) -> None:
+    """Refuse a binding row, of a type's role collections or of a decision's
+    bindings, that names an undeclared role.
+
+    Raises:
+        ValueError: Naming the table, the row's position and the role.
+    """
+    for decl in types:
+        own = [
+            lifecycle for lifecycle in lifecycles if lifecycle.name in decl.lifecycles
+        ]
+        for collection in _ROLE_COLLECTIONS:
+            table = f"membership__{decl.name}__{collection}"
+            for index, row in enumerate(rows.get(table, ())):
+                _check_binding(
+                    f"table {table!r} row {index}",
+                    row,
+                    _named_lifecycles(row.get("elem__lifecycle"), own),
+                    collection,
+                )
+    decided = {
+        (row["fork_path"], row["record_id"]): row.get("prop__lifecycle")
+        for row in rows.get("records__engine__decision", ())
+    }
+    for index, row in enumerate(rows.get(_DECISION_BINDINGS, ())):
+        _check_binding(
+            f"table {_DECISION_BINDINGS!r} row {index}",
+            row,
+            _named_lifecycles(
+                decided.get((row["fork_path"], row["record_id"])), lifecycles
+            ),
+            None,
+        )
 
 
 def _enum_domains(
@@ -1218,7 +1389,7 @@ def _write_database(
 def _derive_tables(
     types: Sequence[TypeDecl],
     engine_kinds: Sequence[EngineKindDecl],
-    lifecycle_order: Sequence[str],
+    lifecycles: Mapping[str, LifecycleDecl],
     type_collections: Mapping[str, Sequence[tuple[str, str]]],
 ) -> list[dict[str, object]]:
     """Every table entry in the contract's order (`rows` filled at assembly):
@@ -1229,7 +1400,7 @@ def _derive_tables(
     for decl in types:
         records[decl.name] = _records_table(
             decl.name,
-            _type_records_columns(decl, lifecycle_order),
+            _type_records_columns(decl, list(lifecycles)),
             engine_owned=False,
             description=decl.description,
         )
@@ -1237,7 +1408,7 @@ def _derive_tables(
             _membership_table(
                 decl.name,
                 collection,
-                decl.element_columns[collection],
+                _collection_columns(decl, collection, lifecycles),
                 engine_written=block,
             )
             for collection, block in type_collections[decl.name]
@@ -1329,7 +1500,8 @@ def write_emit(
 
     Raises:
         ValueError: A declaration or row fails a construction net; the message
-            names the type, table, row or column. A non-root branch omits
+            names the type, table, row or column. A binding row names a role its
+            lifecycle does not declare; a non-root branch omits
             forked_at; open_when without on_close or the reverse, or either on
             a type whose capacity is not "units"; rate_while or scale_by on an
             origin whose form is not rate_per.
@@ -1342,22 +1514,23 @@ def write_emit(
         raise ValueError(f"extra member {reserved[0]!r}: the builder writes it")
     subjects = _lifecycle_subjects(types, lifecycles)
     lifecycles_by_name = {decl.name: decl for decl in lifecycles}
-    lifecycle_order = [decl.name for decl in lifecycles]
     type_collections = {
         decl.name: _type_collections(decl, lifecycles_by_name) for decl in types
     }
     _check_declarations(
         types,
         lifecycles,
+        engine_kinds,
         {name: [c for c, _ in pairs] for name, pairs in type_collections.items()},
     )
 
-    tables = _derive_tables(types, engine_kinds, lifecycle_order, type_collections)
+    tables = _derive_tables(types, engine_kinds, lifecycles_by_name, type_collections)
     _check_references(
         tables,
         {decl.name for decl in types} | {decl.name for decl in engine_kinds},
     )
     _check_rows(tables, rows)
+    _check_role_bindings(types, lifecycles, rows)
     for table in tables:
         table["rows"] = len(rows.get(str(table["name"]), ()))
 

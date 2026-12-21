@@ -284,13 +284,17 @@ def test_value_outside_its_bounds_breaks(bounded: Working) -> None:
 
 
 def test_never_null_engine_cell_nulled_breaks(working: Working) -> None:
-    """b01's never-NULL retiring flag nulled breaks; a04's parent link,
-    which an engine writes NULL on other origins, does not."""
+    """b01's never-NULL, `required` retiring flag nulled breaks both
+    rules on it; a04's parent link, which an engine writes NULL on other
+    origins, breaks neither."""
     retiring = draft(working.write(_WARDS, _B01, "prop__capacity__retiring", None))
     link = draft(working.write(_PATIENTS, _A04, "prop__mother", None))
 
     assert _broken(working, retiring, link) == {
-        0: (ContractRule.ENGINE_COLUMN_HOLDS_TYPE,)
+        0: (
+            ContractRule.DECLARED_VALUE_HOLDS,
+            ContractRule.ENGINE_COLUMN_HOLDS_TYPE,
+        )
     }
 
 
@@ -456,7 +460,7 @@ def test_each_draft_names_its_own_rules(working: Working) -> None:
 
 
 def test_one_draft_names_its_rules_in_rule_order(working: Working) -> None:
-    """One draft whose acts break four rules, the last of them first, names
+    """One draft whose acts break five rules, the last of them first, names
     each once in ContractRule order."""
     several = draft(
         working.write(_WARDS, _B01, "prop__capacity__retiring", None),
@@ -470,6 +474,7 @@ def test_one_draft_names_its_rules_in_rule_order(working: Working) -> None:
         0: (
             ContractRule.HISTORY_WITHIN_SLICE,
             ContractRule.RECORD_INDEX_DENSE,
+            ContractRule.DECLARED_VALUE_HOLDS,
             ContractRule.MEMBERSHIP_OWNER_EXISTS,
             ContractRule.ENGINE_COLUMN_HOLDS_TYPE,
         )

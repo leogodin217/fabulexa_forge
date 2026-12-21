@@ -375,6 +375,7 @@ def write_devices(dest: Path, *, hidden: bool) -> Path:
                 name="power",
                 initial_state="online",
                 states=(StateDecl("online"), StateDecl("offline")),
+                roles=(),
             ),
         ),
         rows={f"records__{DEVICE}": records, "history": history},

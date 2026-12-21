@@ -22,13 +22,14 @@ import pytest
 from _support import sidecar_builder
 from _support.conformant import assert_conformant
 from _support.duckdb_introspect import constraint_types
-from _support.emit_rows import history_row
+from _support.emit_rows import history_row, member_columns, membership_row
 from _support.sidecar_builder import (
     UNSUPPORTED_VERSION_SENTINEL,
     Defect,
     EngineKindDecl,
     LifecycleDecl,
     OriginDecl,
+    RoleDecl,
     StateDecl,
     TypeDecl,
     any_kind_reference_columns,
@@ -92,6 +93,7 @@ _FULFILMENT = LifecycleDecl(
         StateDecl("packing", occupies=True),
         StateDecl("delivered", terminal=True, deactivates_record=True),
     ),
+    roles=(),
 )
 
 _ENGINE_QUEUE = EngineKindDecl(
@@ -125,6 +127,7 @@ def _lifecycle(name: str, *, occupying: bool = False) -> LifecycleDecl:
         name=name,
         initial_state="open",
         states=(StateDecl("open"), StateDecl("closed", occupies=occupying)),
+        roles=(),
     )
 
 
@@ -555,6 +558,7 @@ def test_gated_units_capacity_renders_open_after_retiring(tmp_path: Path) -> Non
         "engine_written": "capacity",
         "history_tracked": True,
         "temporal_class": "tracked",
+        "required": True,
     }
     assert sidecar["types"]["server"]["capacity"] == {
         "form": "units",
@@ -667,6 +671,7 @@ def test_rate_per_origin_writes_while_scale_by_and_its_link(
                 "temporal_class": "constant",
                 "references": "shop",
                 "immutable": True,
+                "required": True,
                 "engine_written": "parent_link",
             },
         ),
@@ -677,6 +682,7 @@ def test_rate_per_origin_writes_while_scale_by_and_its_link(
                 "type": "BIGINT",
                 "history_tracked": True,
                 "temporal_class": "tracked",
+                "required": True,
                 "engine_written": "capacity",
             },
         ),
@@ -688,6 +694,7 @@ def test_rate_per_origin_writes_while_scale_by_and_its_link(
                 "history_tracked": True,
                 "temporal_class": "tracked",
                 "references": "engine__queue",
+                "required": True,
                 "engine_written": "capacity",
             },
         ),
@@ -698,6 +705,7 @@ def test_rate_per_origin_writes_while_scale_by_and_its_link(
                 "type": "BIGINT",
                 "history_tracked": True,
                 "temporal_class": "tracked",
+                "required": True,
                 "engine_written": "capacity",
             },
         ),
@@ -708,6 +716,7 @@ def test_rate_per_origin_writes_while_scale_by_and_its_link(
                 "type": "BOOLEAN",
                 "history_tracked": False,
                 "temporal_class": "slice_only",
+                "required": True,
                 "engine_written": "capacity",
             },
         ),
@@ -718,6 +727,7 @@ def test_rate_per_origin_writes_while_scale_by_and_its_link(
                 "type": "BIGINT",
                 "history_tracked": True,
                 "temporal_class": "tracked",
+                "required": True,
                 "engine_written": "booking_supply",
             },
         ),
@@ -728,6 +738,7 @@ def test_rate_per_origin_writes_while_scale_by_and_its_link(
                 "type": "BIGINT",
                 "history_tracked": False,
                 "temporal_class": "slice_only",
+                "required": True,
                 "engine_written": "booking_supply",
             },
         ),
@@ -921,6 +932,13 @@ def test_contract_engine_kinds_reads_the_ten_listed() -> None:
     assert contract_engine_kinds() == _CONTRACT_ENGINE_KINDS
 
 
+def test_contract_engine_kinds_agree_with_the_schema() -> None:
+    """The prose list and the JSON Schema's `engine_kinds` names are one set."""
+    schema = json.loads(_SCHEMA_PATH.read_text(encoding="utf-8"))
+    names = schema["properties"]["engine_kinds"]["propertyNames"]["enum"]
+    assert sorted(contract_engine_kinds()) == sorted(names)
+
+
 def test_contract_engine_kinds_without_the_sentence_fails_loudly(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1109,7 +1127,7 @@ def _key_order_violations(value: object) -> list[list[str]]:
 def test_registries(tmp_path: Path) -> None:
     """`types`, `lifecycles` and `engine_kinds` entries are derived from the
     declarations; every object in the written file has sorted keys."""
-    shop = _dimension("shop", key="store", description="Where orders start.")
+    shop = _dimension("shop", description="Where orders start.")
     order = _units_type(
         "order",
         origins=(
@@ -1140,7 +1158,6 @@ def test_registries(tmp_path: Path) -> None:
 
     assert sidecar["types"] == {
         "shop": {
-            "key": "store",
             "role": "dimension",
             "lifecycles": [],
             "collections": [],
@@ -1149,7 +1166,6 @@ def test_registries(tmp_path: Path) -> None:
             "description": "Where orders start.",
         },
         "order": {
-            "key": "order",
             "role": "dimension",
             "lifecycles": ["fulfilment"],
             "collections": [
@@ -1174,7 +1190,6 @@ def test_registries(tmp_path: Path) -> None:
     }
     assert sidecar["lifecycles"] == {
         "fulfilment": {
-            "key": "fulfilment",
             "subject": "order",
             "initial_state": "placed",
             "states": [
@@ -1192,6 +1207,7 @@ def test_registries(tmp_path: Path) -> None:
                     "deactivates_record": True,
                 },
             ],
+            "roles": {},
             "description": "An order's journey.",
         }
     }
@@ -1514,6 +1530,139 @@ def test_net_type_lifecycles_out_of_order(tmp_path: Path) -> None:
         )
 
 
+_ROLE_ELEMENTS: tuple[dict[str, object], ...] = (
+    *member_columns("bound", ()),
+    {"name": "elem__role_name", "type": "VARCHAR"},
+    {"name": "elem__lifecycle", "type": "VARCHAR"},
+)
+"""A role collection's element columns, the bound kinds left to the builder."""
+
+
+def _write_roles(
+    dest: Path,
+    *roles: RoleDecl,
+    rows: Mapping[str, Sequence[Mapping[str, object]]],
+) -> dict[str, Any]:
+    """Write a `ward` running `stay`, which declares `roles`, and `billing`, which
+    declares the bound role `payer`, beside `engine__decision`."""
+    stay = dataclasses.replace(_lifecycle("stay"), roles=roles)
+    billing = dataclasses.replace(
+        _lifecycle("billing"), roles=(RoleDecl("payer", "nurse", "roles__bound"),)
+    )
+    ward = _dimension(
+        "ward",
+        lifecycles=("stay", "billing"),
+        element_columns={
+            "roles__bound": _ROLE_ELEMENTS,
+            "roles__output": _ROLE_ELEMENTS,
+        },
+    )
+    decision = EngineKindDecl(
+        name="engine__decision",
+        role="fact",
+        description="A decision made on a run.",
+        columns=decision_columns(("ward",)),
+        element_columns={"bindings": _ROLE_ELEMENTS[:3]},
+    )
+    return _write(
+        dest,
+        types=[_dimension("nurse"), ward],
+        lifecycles=[stay, billing],
+        engine_kinds=[decision],
+        rows=rows,
+    )
+
+
+def _binding(record_id: str, role: str, **elements: object) -> dict[str, object]:
+    """One open binding of nurse n0 in `role`."""
+    return membership_row(
+        record_id,
+        0,
+        None,
+        0,
+        {
+            "member__bound__kind": "nurse",
+            "member__bound__id": "n0",
+            "elem__role_name": role,
+            **elements,
+        },
+    )
+
+
+def test_bound_kinds_are_the_roles_kinds(tmp_path: Path) -> None:
+    """Each role collection's `member__bound__kind` lists, sorted, the kinds of
+    the roles declared in that collection, over every lifecycle of the type."""
+    sidecar = _write_roles(
+        tmp_path,
+        RoleDecl("sister", "ward", "roles__bound"),
+        RoleDecl("ruling", "engine__decision", "roles__output"),
+        rows={},
+    )
+
+    assert sidecar["lifecycles"]["stay"]["roles"] == {
+        "sister": {"kind": "ward", "collection": "roles__bound"},
+        "ruling": {"kind": "engine__decision", "collection": "roles__output"},
+    }
+    assert {
+        collection: _column(
+            _table(sidecar, f"membership__ward__{collection}"), "member__bound__kind"
+        )["references_kinds"]
+        for collection in ("roles__bound", "roles__output")
+    } == {"roles__bound": ["nurse", "ward"], "roles__output": ["engine__decision"]}
+
+
+@pytest.mark.parametrize(
+    ("table", "row"),
+    [
+        (
+            "membership__ward__roles__bound",
+            _binding("w0", "porter", elem__lifecycle="stay"),
+        ),
+        (
+            "membership__ward__roles__output",
+            _binding("w0", "carer", elem__lifecycle="stay"),
+        ),
+        (
+            "membership__ward__roles__bound",
+            _binding("w0", "carer", elem__lifecycle="billing"),
+        ),
+        ("membership__engine__decision__bindings", _binding("d0", "carer")),
+    ],
+    ids=["no_lifecycle", "other_collection", "other_lifecycle", "decision"],
+)
+def test_net_binding_names_an_undeclared_role(
+    tmp_path: Path, table: str, row: dict[str, object]
+) -> None:
+    """A binding row whose role its lifecycle does not declare in that
+    collection is refused, naming the table, the row and the role; so is a
+    decision's binding of a role the decision's lifecycle does not declare."""
+    carer = RoleDecl("carer", "nurse", "roles__bound")
+    decided = _records_row("d0", origin="engine", **decision_cells(lifecycle="billing"))
+    with pytest.raises(ValueError, match=f"{table}.*row 0.*{row['elem__role_name']}"):
+        _write_roles(
+            tmp_path,
+            carer,
+            rows={"records__engine__decision": [decided], table: [row]},
+        )
+
+
+def test_net_role_declared_twice(tmp_path: Path) -> None:
+    """One lifecycle declaring a role name twice is refused, naming both."""
+    with pytest.raises(ValueError, match="'stay' role 'carer'.*twice"):
+        _write_roles(
+            tmp_path,
+            RoleDecl("carer", "nurse", "roles__bound"),
+            RoleDecl("carer", "ward", "roles__output"),
+            rows={},
+        )
+
+
+def test_net_role_kind_undeclared(tmp_path: Path) -> None:
+    """A role whose kind is no declared type or engine kind is refused."""
+    with pytest.raises(ValueError, match="'stay' role 'carer'.*'porter'"):
+        _write_roles(tmp_path, RoleDecl("carer", "porter", "roles__bound"), rows={})
+
+
 def test_net_made_by_parent_undeclared(tmp_path: Path) -> None:
     """A `made_by` origin naming an undeclared parent is refused, naming it."""
     bed = TypeDecl(
@@ -1757,6 +1906,27 @@ def test_prop_column_refuses_broken_implication(
             "VARCHAR",
             history_tracked=history_tracked,
             temporal_class=temporal_class,
+        )
+
+
+@pytest.mark.parametrize(
+    ("history_tracked", "temporal_class", "required"),
+    [(True, "tracked", True), (True, "constant", None), (False, "slice_only", None)],
+    ids=["required", "constant", "slice_only"],
+)
+def test_prop_column_refuses_may_be_emptied(
+    history_tracked: bool, temporal_class: TemporalClass, required: Literal[True] | None
+) -> None:
+    """may_be_emptied stands on no required column and on no class but
+    'tracked'."""
+    with pytest.raises(ValueError, match="prop__status.*may_be_emptied"):
+        prop_column(
+            "prop__status",
+            "VARCHAR",
+            history_tracked=history_tracked,
+            temporal_class=temporal_class,
+            required=required,
+            may_be_emptied=True,
         )
 
 

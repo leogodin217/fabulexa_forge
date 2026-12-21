@@ -236,7 +236,7 @@ _RUNS: tuple[_Run, ...] = (
             },
         ),
         _CONTRACT_ONLY,
-        ("engine-column-holds-type",),
+        ("declared-value-holds", "engine-column-holds-type"),
     ),
 )
 """Every run whose defects all declare the same."""

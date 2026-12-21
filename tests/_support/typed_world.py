@@ -212,6 +212,7 @@ _SALE = LifecycleDecl(
         StateDecl("listed"),
         StateDecl("sold", terminal=True, deactivates_record=False),
     ),
+    roles=(),
 )
 
 _GADGET = TypeDecl(

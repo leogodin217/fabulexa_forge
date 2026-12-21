@@ -354,7 +354,6 @@ def _variant(defect: Defect, clause: str, *fails: str) -> SpanningVariant:
 
 
 _NURSE_TYPE: dict[str, object] = {
-    "key": "nurse",
     "role": "dimension",
     "lifecycles": [],
     "collections": [],
@@ -365,7 +364,6 @@ _NURSE_TYPE: dict[str, object] = {
 
 _ENGINE_QUEUE_AS_TYPE: dict[str, object] = {
     **_NURSE_TYPE,
-    "key": "engine__queue",
     "collections": ["waiters"],
     "origins": {"engine": {"form": "listed", "position": 0}},
 }

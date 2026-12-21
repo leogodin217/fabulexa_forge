@@ -123,6 +123,7 @@ def _lifecycle_decl(name: str) -> LifecycleDecl:
                 for state in terminal
             ),
         ),
+        roles=(),
     )
 
 

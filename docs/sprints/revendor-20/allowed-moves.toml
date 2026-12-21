@@ -9,6 +9,10 @@ cause = "phase 1: the version, roles for key, required on never-NULL columns and
 paths = ["tests/corrupters/golden/*/base.json", "tests/corrupters/golden/*/defects.json"]
 
 [[move]]
+cause = "phase 1 (control, 2026-12-21): the manifests in these goldens carry base_format_version 20 and the sidecar's digest, the drip cursors a fingerprint of it; in phases 2 to 5 the digest and the fingerprint again where the fixture's sidecar is corrected. No data file's digest"
+paths = ["tests/integration/golden/clean_identity/spanning.json", "tests/integration/golden/clean_identity/spanning-rejoin.json"]
+
+[[move]]
 cause = "phases 2 to 5: a broken rule is a check code (C10, C12, C18, C21 to C26 join impact; contract_rules shrinks); fixture tables gain the columns the contract reads"
 paths = ["tests/corrupters/golden/*/defects.json", "tests/corrupters/golden/*/base.json", "tests/corrupters/golden/*/run.jsonl"]
 

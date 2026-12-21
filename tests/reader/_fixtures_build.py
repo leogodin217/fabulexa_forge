@@ -25,6 +25,7 @@ from _support.sidecar_builder import (
     EngineKindDecl,
     LifecycleDecl,
     OriginDecl,
+    RoleDecl,
     StateDecl,
     TypeDecl,
     any_kind_reference_columns,
@@ -63,6 +64,10 @@ _CARE = LifecycleDecl(
         StateDecl("waiting"),
         StateDecl("admitted", occupies=True),
         StateDecl("discharged", terminal=True, deactivates_record=False),
+    ),
+    roles=(
+        RoleDecl("placement", "ward", "roles__bound"),
+        RoleDecl("newborn", "patient", "roles__output"),
     ),
     description="A patient's stay",
 )
@@ -428,7 +433,7 @@ def build_spanning(dest: Path) -> None:
     Covers, with live rows, every input the doc's § The fixture builder →
     "The spanning fixture" lists: a dimension type (`ward`) and a fact type
     (`patient`); the `care` lifecycle with a terminal, a non-terminal and an
-    occupying state, one record never started (a01) and one re-started (a03);
+    occupying state and a role in each collection, one record never started (a01) and one re-started (a03);
     `patient`'s made_by origin, its parent link `mother` and a copies map
     beside listed, generated and arrives entries; the unit-capacity `ward`
     with its queue and holders; a `roles__bound` row (a03, care run 2) and a

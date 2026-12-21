@@ -19,6 +19,7 @@ from _support.sidecar_builder import (
     EngineKindDecl,
     LifecycleDecl,
     OriginDecl,
+    RoleDecl,
     StateDecl,
     TypeDecl,
     enum_options,
@@ -35,6 +36,7 @@ from fabulexa_forge.derivations.truncated_tape import (
 )
 from fabulexa_forge.reader.emit import Emit, open_emit
 from fabulexa_forge.reader.errors import TableNotFoundError
+from fabulexa_forge.reader.sidecar import RoleEntry
 
 from ._fixtures import (
     DESK_KIND,
@@ -140,7 +142,8 @@ def _build_widget_emit(
 
 def _build_registry_emit(dest: Path) -> None:
     """Build, through the fixture builder, an emit with non-empty registries:
-    two types (one running a lifecycle), one lifecycle, one engine kind."""
+    two types (one running a lifecycle, with a property that may be emptied),
+    one lifecycle binding a role, one engine kind."""
     write_emit(
         dest,
         types=(
@@ -153,6 +156,15 @@ def _build_registry_emit(dest: Path) -> None:
                 name="visit",
                 role="fact",
                 origins=(OriginDecl("arrives", "arrives", name="walk_in"),),
+                properties=(
+                    prop_column(
+                        "prop__bed",
+                        "VARCHAR",
+                        history_tracked=True,
+                        temporal_class="tracked",
+                        may_be_emptied=True,
+                    ),
+                ),
                 lifecycles=("stay",),
                 element_columns={
                     name: ({"name": "elem__value", "type": "VARCHAR"},)
@@ -168,6 +180,7 @@ def _build_registry_emit(dest: Path) -> None:
                     StateDecl("waiting"),
                     StateDecl("discharged", terminal=True, deactivates_record=True),
                 ),
+                roles=(RoleDecl("companion", "patient", "roles__bound"),),
             ),
         ),
         engine_kinds=(
@@ -586,6 +599,17 @@ class TestBuildTruncatedSidecar:
             assert truncated.lifecycles() == source.lifecycles()
             assert truncated.engine_kinds() == source.engine_kinds()
             assert truncated.role_of("visit") == source.role_of("visit")
+
+    def test_roles_and_may_be_emptied_kept(self, tmp_path: Path) -> None:
+        """The tape's Sidecar keeps a lifecycle's roles and a tracked column's
+        `may_be_emptied`."""
+        _build_registry_emit(tmp_path)
+        with open_emit(tmp_path) as emit:
+            truncated = build_truncated_sidecar(emit.sidecar)
+        assert truncated.lifecycles()["stay"].roles == {
+            "companion": RoleEntry("companion", "patient", "roles__bound")
+        }
+        assert truncated.column("records__visit", "prop__bed").may_be_emptied is True
 
     def test_pure_and_t_independent(self, tmp_path: Path) -> None:
         """Calling build_truncated_sidecar repeatedly yields the same dropped

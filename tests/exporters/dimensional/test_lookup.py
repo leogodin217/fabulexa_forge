@@ -295,6 +295,7 @@ def test_zero_hop_self_lookup_membership_grain_enriches_owner(tmp_path: Path) ->
             StateDecl("member"),
             StateDecl("lapsed", terminal=True, deactivates_record=False),
         ),
+        roles=(),
     )
     customer = TypeDecl(
         name="customer",

@@ -33,6 +33,7 @@ from _support.sidecar_builder import (
     EngineKindDecl,
     LifecycleDecl,
     OriginDecl,
+    RoleDecl,
     StateDecl,
     TypeDecl,
     decision_cells,
@@ -77,6 +78,12 @@ _CARE = LifecycleDecl(
     states=(
         StateDecl("open"),
         StateDecl("closed", terminal=True, deactivates_record=False),
+    ),
+    roles=(
+        RoleDecl("consultant", "customer", "roles__bound"),
+        RoleDecl("nurse", "customer", "roles__bound"),
+        RoleDecl("surgeon", "customer", "roles__bound"),
+        RoleDecl("manager", "order", "roles__bound"),
     ),
 )
 

@@ -81,8 +81,9 @@ _STRUCTURAL_COLUMN_DOCS: Mapping[str, Mapping[str, tuple[str, str | None]]] = {
             "ns",
         ),
         "value": (
-            "Value in effect from sim_time onward, text-encoded. NULL only "
-            "in a creation-seed row for a property with no creation value.",
+            "Value in effect from sim_time onward, text-encoded. NULL from an "
+            "instant at which the property holds no value: in a creation-seed "
+            "row when it had none at creation, in a later row when it was emptied.",
             None,
         ),
     },

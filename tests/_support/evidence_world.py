@@ -80,6 +80,7 @@ _ED = LifecycleDecl(
         StateDecl("discharged", terminal=True, deactivates_record=True),
         StateDecl("left", terminal=True, deactivates_record=False),
     ),
+    roles=(),
 )
 
 _PATIENT = TypeDecl(

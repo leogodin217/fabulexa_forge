@@ -4,7 +4,7 @@ The on-disk shape of one **base-layer emit** — a standalone, self-describing d
 
 **Purpose.** Define the contract precisely enough that any producer or consumer — in any language, in any repo — can implement this format without depending on any package other than DuckDB itself.
 
-**Status.** Reference producer is the Fabulexa publishing step. The conformance procedure (C1–C13 and C15–C20; C14 is vacant) is verified by the producer's own conformance suite and by a standalone reference checker, `check_published_conformance.py`, shipped in the producer's repository (not alongside this document).
+**Status.** Reference producer is the Fabulexa publishing step. The conformance procedure (C1–C13 and C15–C26; C14 is vacant) is verified by the producer's own conformance suite and by a standalone reference checker, `check_published_conformance.py`, shipped in the producer's repository (not alongside this document).
 
 **Audience.** Producers (the Fabulexa publishing step, or any base-layer producer, in any repo or language), consumers (exporters, corrupters, analyst tooling, third-party tools).
 
@@ -25,7 +25,7 @@ The contract is **two artifacts per emit**, not a Python package:
 | `run.duckdb` | DuckDB's own format | DuckDB (any version supporting the schema written) |
 | `base.json` | `base-format.schema.json` (sibling of this doc) | Any reader of any kind |
 
-**`BASE_FORMAT_VERSION = 19`** — lives in the sidecar JSON, not in any Python package. No code imports needed to learn the version.
+**`BASE_FORMAT_VERSION = 20`** — lives in the sidecar JSON, not in any Python package. No code imports needed to learn the version.
 
 ---
 
@@ -77,7 +77,7 @@ The seed is unconditional: there is no carve-out. A type-2 property with **zero*
 - A record's creation after-image (t0) is recoverable from `history` alone — no `records__<kind>` join and no zero-rows inference.
 - "State at T" for any type-2 column is a single ordered lookup over `history` (§ Consumer derivations → Point-in-time value reconstruction), or an as-of join for the set-valued form.
 
-NULL is layer-scoped: it is a legal **history-entry** value (a never-supplied tracked property reads NULL in its genesis row *and* in its `records__` cell, so the cross-table round-trip C6 compares NULL to NULL), but it remains an illegal **property** value — producers reject NULL creation fills and NULL writes.
+NULL is a legal `history` value. A never-supplied tracked property reads NULL in its genesis row *and* in its `records__` cell, so the cross-table round-trip C6 compares NULL to NULL. A NULL row that is not the first of its series says that the property was emptied at that instant: it holds no value from then until the series' next row. Only a column with `may_be_emptied` has one (§ Emptied values); a `required` column, an engine-written column and a parent link never do. **A row with NULL is a fact, not a gap in the data**: § Consumer derivations → *Point-in-time value reconstruction* names three SQL forms that lose it.
 
 Collection-struct (set-valued) properties are the one exception to the whole scheme: they emit no `history` rows at all — the `membership__<K>__<p>` table is their sole representation — so they stay outside the input sets of C6, C11, and C13.
 
@@ -119,7 +119,16 @@ For each kind *K* the emit carries (§ Required tables) — a type or an engine 
 
 **On drained supply, `deactivated_at` is the drain end, not the configured retirement instant.** A unit-capacity row retired while holders were in service drains passively: the retirement cuts `capacity__units` to zero, in-service holders keep their slots, and the tombstone lands when the last holder releases. `deactivated_at` therefore reads the drain *completion* — the configured decommission instant may precede it by the whole notice period. The configured instant is still in the emit: it is the `sim_time` of the retirement's `capacity__units` → 0 `history` row whenever the retirement moved the value. Rows of a type with no capacity end at their configured instant exactly; only drained supply carries this offset. See § Consumer derivations → *Supply drain and utilisation*.
 
-**No holders or waiters interval outlives its holder or its run.** A `capacity__holders` or `engine__queue` `waiters` interval naming a record closes no later than that record's `deactivated_at`, and no later than the terminal entry of the lifecycle run whose seize took the hold or queued the wait: the engine releases and withdraws them at either end.
+**No holders or waiters interval outlives its holder or its run.** A `capacity__holders` or `engine__queue` `waiters` interval naming a record closes no later than that record's `deactivated_at`, and no later than the terminal entry of the lifecycle run whose seize took the hold or queued the wait: the engine releases and withdraws them at either end (C26).
+
+**No wait outlives its state.** A `waiters` interval also closes no later than the first `history` row of its record, after it joined, that leaves the state whose seize queued it (`<L>:<S>` of its claim): a `state__<L>` row of another value, or a `run__<L>` row. A place in line ends when the record moves on, whatever moved it; a hold does not, and is kept across states until it is released. An `engine__waiter` row stops being `waiting` no later than its subject's `deactivated_at` and, when it names a `book_rule`, no later than its subject leaves that rule's state. A waiter a cut made names no `book_rule` and is held to its subject alone: the appointment it replaces may stand from an earlier stay. A state left and entered again in one instant leaves no `history` row, and no clause sees it (C26).
+
+How a wait ended, read from the emit:
+
+| Question | Booking line | Unit queue |
+|---|---|---|
+| Who left for another reason | the waiter's `status` `exited` | the waiters interval closes and no holders interval of the same record and claim opens; the record entered the state of the transition it took |
+| What the reason was | the record's next state, from `history` | the same |
 
 ### Dense record index
 
@@ -135,7 +144,7 @@ For each kind *K* the emit carries (§ Required tables) — a type or an engine 
 
 **`created_sim_time` is the record's immutable creation time.** Position 3 carries the `sim_time` at which the record was created and is set exactly once. It is unaffected by every later content event — a property write and a deactivation both leave it unchanged — and is non-NULL on every row, including write-once fact records (`history_tracked: false`). Consumers MAY use it to bound a record's lifetime from below.
 
-**`last_mutation_sim_time` bounds every content change to its record.** Position 6 advances on *every* content event for the record — creation, each property write, and deactivation. A deactivation flip is a content change, **not** exempt: a record whose only post-creation event is deactivation carries `last_mutation_sim_time == deactivated_at`. Producers MUST uphold this so consumers MAY treat the column as a high-water mark over the record's whole lifecycle, deactivation included. This is binding at `base_format_version: 19`.
+**`last_mutation_sim_time` bounds every content change to its record.** Position 6 advances on *every* content event for the record — creation, each property write, and deactivation. A deactivation flip is a content change, **not** exempt: a record whose only post-creation event is deactivation carries `last_mutation_sim_time == deactivated_at`. Producers MUST uphold this so consumers MAY treat the column as a high-water mark over the record's whole lifecycle, deactivation included. This is binding.
 
 **Row order.** Creation order within kind, lexicographic on kind across kinds — the order in which the producer created each record, preserved by insertion-order iteration. Rows come in creation order, **not** in `record_id` order. Consumers MUST NOT rely on any sort derived from `record_id` — every id is an opaque digest, and lexicographic order over ids carries no semantic meaning.
 
@@ -148,13 +157,13 @@ On a type, a property whose name contains `__` is engine-written, and so is ever
 | `lifecycle_state` | `prop__state__<L>` | VARCHAR | a type that runs lifecycle L | nullable; always tracked |
 | `lifecycle_run` | `prop__run__<L>` | BIGINT | the same | never NULL; always tracked |
 | `lifecycle_entered` | `prop__entered__<L>` | BIGINT | the same | nullable; untracked |
-| `parent_link` | `prop__<link>` | VARCHAR | a type with a `made_by` or `rate_per` origin entry | nullable; immutable; untracked |
+| `parent_link` | `prop__<link>` | VARCHAR | a type with a `made_by` or `rate_per` origin entry | never NULL when `required`, else nullable; immutable; untracked |
 | `parent_link` | `ref_index__<link>` | BIGINT | the same | NULL together with its sibling |
 | `capacity` | `prop__capacity__units` | BIGINT | a type that declares unit capacity | never NULL; always tracked |
 | `capacity` | `prop__capacity__allocated` | BIGINT | the same | never NULL; tracked |
 | `capacity` | `prop__capacity__retiring` | BOOLEAN | the same | never NULL; untracked |
 | `capacity` | `prop__capacity__open` | BOOLEAN | a unit-capacity type that declares `open_when` | never NULL; tracked; `false` at creation |
-| `capacity` | `prop__capacity__queue` | VARCHAR | the same | never NULL; a fixed reference to `engine__queue`; always tracked |
+| `capacity` | `prop__capacity__queue` | VARCHAR | a type that declares unit capacity | never NULL; a fixed reference to `engine__queue`; always tracked |
 | `capacity` | `ref_index__capacity__queue` | BIGINT | the same | never NULL |
 | `booking_supply` | `prop__booking__slot_interval` | BIGINT | a type that declares booking capacity | never NULL; untracked |
 | `booking_supply` | `prop__booking__horizon` | BIGINT | the same | never NULL; untracked |
@@ -164,7 +173,7 @@ On a type, a property whose name contains `__` is engine-written, and so is ever
 | `booking_supply` | `prop__booking__next_opening` | BIGINT | the same | never NULL; tracked |
 | `booking_supply` | `prop__booking__retiring` | BOOLEAN | the same | never NULL; untracked |
 
-"Always tracked" columns are history-tracked in every emit; every other column's tracking above is the default, which a scenario may change. The sidecar's `history_tracked` and `temporal_class` are authoritative for the emit (§ Column temporal semantics). "Never NULL" is about the emitted values, not the sidecar's `required` flag: `capacity__retiring`, `capacity__queue` and `booking__retiring` are not `required`: the two `retiring` flags are filled at creation with an explicit `false`, and `capacity__queue` is written in the row's creation instant, so no emitted row holds NULL there. Of the lifecycle three, only `run__<L>` is `required` and none is `immutable`. A parent link is `immutable`, class `constant`, and never `required`, even when every origin entry of its type fills it.
+"Always tracked" columns are history-tracked in every emit; every other column's tracking above is the default, which a scenario may change. The sidecar's `history_tracked` and `temporal_class` are authoritative for the emit (§ Column temporal semantics). "Never NULL" and the sidecar's `required` are one: a `prop__` column above carries `required` exactly when its row marks it never NULL (C12). `capacity__queue` is written in the row's creation instant and the two `retiring` flags are filled at creation with an explicit `false`. Of the lifecycle three, only `run__<L>` is `required` and none is `immutable`. A parent link is `immutable`, class `constant`, and `required` exactly when every origin entry of its type declares it. In a forked run that covers the entries of every branch: a branch may add a stream of the type whose rows hold NULL there, and the link is then not `required`.
 
 Engine-written collections render as membership tables whose sidecar entries carry `engine_written`: `roles` on `roles__bound` and `roles__output`, `capacity` on `capacity__holders`, `booking_supply` on `booking__free_list` and `booking__supply_modulations`, `presence` on `presence__claims`.
 
@@ -175,13 +184,13 @@ Every row states, by its origin id, which origin entry made it.
 | Origin form | `origin` value | `origin_number` |
 |---|---|---|
 | `listed` | `listed` | NULL |
-| `generated` | `generated`, or `generated:<entry key>` for a named entry | the row's ordinal in its entry, from 0 |
-| `arrives` | `arrives:<stream key>` | the arrival's number on its stream, from 0 |
-| `made_by` | `made_by:<stepping type key>.<create step key>` | the creating record's visit number at the step's creation site for that parent, from 0 |
-| `rate_per` | `rate_per:<stream key>` | the row's number among its parent's arrivals on the stream, from 0 (the parent's visit number at the stream's creation site) |
+| `generated` | `generated`, or `generated:<entry name>` for a named entry | the row's ordinal in its entry, from 0 |
+| `arrives` | `arrives:<stream name>` | the arrival's number on its stream, from 0 |
+| `made_by` | `made_by:<lifecycle>.<state>.<step>`, the entry's `step` | the creating record's visit number at the step's creation site for that parent, from 0 |
+| `rate_per` | `rate_per:<stream name>` | the row's number among its parent's arrivals on the stream, from 0 (the parent's visit number at the stream's creation site) |
 | a row of an engine kind | `engine` | the number in the record's cause when another record created it; NULL when the engine declared the record by name |
 
-- A consumer never parses an `origin` value: on a type's table it is a key of the sidecar's `types[<type>].origins`, unique in the type. It is built from stable keys, so renaming a type, step or stream with its `key` held leaves it unchanged.
+- A consumer never parses an `origin` value: on a type's table it is a key of the sidecar's `types[<type>].origins`, unique in the type. It is built from the names the scenario gave when the run was made.
 - `(fork_path, origin, origin_number)`, with the link value added for a `made_by` or `rate_per` entry, is a key over the rows of one type's table whose `origin_number` is not NULL. C19 checks it, together with: `origin` is a key of the type's `origins`; each link column is non-NULL exactly on the rows of the entry that declares it; `origin_number` is NULL exactly on a listed row. On an engine kind's table C19 checks only that `origin` is `engine`; `origin_number` there is informative.
 - `origin_number` is part of the record's cause. It is not dense: a number whose row was not made (a failed pick, or a condition that was false) is skipped.
 
@@ -200,7 +209,7 @@ One block of three columns per lifecycle L the type runs (§ Engine-written colu
 | L finishes and starts again at one instant | its first state | previous + 1 | the instant | the state series shows the net value at that instant; the run series shows the increment |
 | The row ends while L is mid-run | the last state entered, kept | the same | the same | none |
 
-- A state value is the state's name. State names are data: renaming a state changes the values, and a `key` does not shield them.
+- A state value is the state's name. State names are data: renaming a state changes the values.
 - The `run` value on an `engine__decision` row and the `elem__run` value of a role binding equal the `run__<L>` value the record held when the decision or binding was made. Where `history` has a row with that run value, the decision or binding joins to it; it has none for a run that began and ended inside one instant before L started again, because `history` keeps one net value per instant (§ `history`).
 - C18 checks the block against its lifecycle (§ Conformance procedure).
 
@@ -282,7 +291,7 @@ The block is keyed by table family (`history`; `records` = every `records__<kind
     "record_id": {"description": "Id of the record whose property changed. Opaque; equality-join against records__<kind>.record_id."},
     "property": {"description": "Name of the property that changed."},
     "sim_time": {"description": "Simulation time the change took effect; the value holds until the series' next row.", "unit": "ns"},
-    "value": {"description": "Value in effect from sim_time onward, text-encoded. NULL only in a creation-seed row for a property with no creation value."}
+    "value": {"description": "Value in effect from sim_time onward, text-encoded. NULL from an instant at which the property holds no value: in a creation-seed row when it had none at creation, in a later row when it was emptied."}
   },
   "records": {
     "fork_path": {"description": "Branch this row is attributed to (canonical @-joined branch path)."},
@@ -365,6 +374,14 @@ LIMIT 1
 
 **No `records__` join, no zero-rows special case.** The unconditional creation seed (§ `history`) guarantees a genesis row at `created_sim_time`, so for any T ≥ `created_sim_time` this query always returns a row. A NULL `value` in the result means the property was genuinely NULL at T — not "no data".
 
+**Three SQL forms skip an emptied value.** A NULL row after a series' first (§ `history`; only in a column with `may_be_emptied`) is the property's value from its instant on. These forms lose it without a word:
+
+| Written | Gives | Write instead |
+|---|---|---|
+| `arg_max("value", "sim_time")`, `max_by`, `last_value(… IGNORE NULLS)` | the value **before** it was emptied | `arg_max_null`, or `ORDER BY "sim_time" DESC LIMIT 1` (above) |
+| `ASOF [LEFT] JOIN` carrying `"value"` itself, on DuckDB 1.3 with fewer than 64 probe rows | the value before it was emptied (1.4 and later are right) | the value carried in a list (§ Bulk as-of join) |
+| `WHERE "value" IS NOT NULL` before a window function | the previous value, running on | filter after the window |
+
 **Result empty** iff T < `created_sim_time` — the record did not exist yet. That is a correct answer; do not substitute a default.
 
 `history.value` is VARCHAR; cast on read per § Recommended type mapping.
@@ -377,10 +394,10 @@ The recipe above answers *one record at one T*. The common question is set-value
 
 ```sql
 -- Value of <kind>.<property> for every probe row, as of that row's own T
-SELECT e."record_id", h."value"
+SELECT e."record_id", h."held"[1] AS "value"
 FROM <probe_table> e
 ASOF LEFT JOIN (
-  SELECT "record_id", "sim_time", "value" FROM "history"
+  SELECT "record_id", "sim_time", ["value"] AS "held" FROM "history"
   WHERE "fork_path" = '<fork_path>'
     AND "kind"      = '<kind>'
     AND "property"  = '<property>'
@@ -389,7 +406,7 @@ ASOF LEFT JOIN (
  AND e."<T_column>" >= h."sim_time"
 ```
 
-`ASOF` resolves each probe row against the last `history` row at or before that row's own T. It is the set-valued form of the `ORDER BY sim_time DESC LIMIT 1` above, and exact for the same reason: the unconditional creation seed guarantees a genesis row at `created_sim_time`.
+`ASOF` resolves each probe row against the last `history` row at or before that row's own T. It is the set-valued form of the `ORDER BY sim_time DESC LIMIT 1` above. The value rides in a one-element list, `held`: DuckDB 1.3 answers an `ASOF` join of fewer than 64 probe rows with the last non-NULL value, which after an emptying is the value before it, while a list holding NULL is not itself NULL; `held[1]` reads the NULL back.
 
 **Inner vs `LEFT`.** `ASOF LEFT JOIN` keeps probe rows that have no `history` row at or before T (T < `created_sim_time`; `value` is NULL). A plain `ASOF JOIN` drops them. The two differ exactly on the *record did not exist yet* case — choose deliberately, and do not substitute a default for either.
 
@@ -460,7 +477,7 @@ The sidecar's JSON Schema is `base-format.schema.json`, beside this doc. Conform
 
 ```json
 {
-  "base_format_version": 19,
+  "base_format_version": 20,
   "branches": [
     {"fork_path": "trunk", "parent": null, "forked_at": null, "replication": "", "slice_at": 1728000000000000}
   ],
@@ -481,7 +498,9 @@ The sidecar's JSON Schema is `base-format.schema.json`, beside this doc. Conform
     "case_handling": {
       "description": "How a case is worked from opening to closure.",
       "initial_state": "case_opened",
-      "key": "case_handling",
+      "roles": {
+        "faulty_unit": {"collection": "roles__bound", "kind": "equipment_unit"}
+      },
       "states": [
         {"description": "Logged, not yet picked up.", "name": "case_opened", "occupies": false, "terminal": false},
         {"name": "resolving", "occupies": false, "terminal": false},
@@ -550,15 +569,14 @@ The sidecar's JSON Schema is `base-format.schema.json`, beside this doc. Conform
       "capacity": null,
       "collections": ["roles__bound", "roles__output"],
       "description": "A customer-service case about an order or a unit.",
-      "key": "support_case",
       "lifecycles": ["case_handling"],
       "origins": {
-        "made_by:equipment_unit.open_case": {
+        "made_by:unit_life.fault_reported.open_case": {
           "copies": {"account": "parent.owned_by", "priority": "parent.condition"},
           "form": "made_by", "link": "about_unit", "parent": "equipment_unit", "position": 1,
           "step": "unit_life.fault_reported.open_case"
         },
-        "made_by:order.open_case": {
+        "made_by:order_fulfilment.delivery_failed.open_case": {
           "copies": {"account": "parent.account"},
           "form": "made_by", "link": "about_order", "parent": "order", "position": 0,
           "step": "order_fulfilment.delivery_failed.open_case"
@@ -576,7 +594,7 @@ Every object's keys are written in sorted order, at every level; arrays keep the
 
 | Field | Type | Required | Meaning |
 |---|---|---|---|
-| `base_format_version` | integer | yes | Format version. Current value: `19`. |
+| `base_format_version` | integer | yes | Format version. Current value: `20`. |
 | `surface` | string | yes | Positive discriminator naming what this emit is. Always `"published"` in an emit conformant with this document. See § The `surface` field. |
 | `scenario_description` | string | optional | The scenario's declared narrative, forwarded verbatim from the source emit. Present only when the source scenario declared one; omitted entirely otherwise. See § Scenario narrative. |
 | `scenario_name` | string | optional | The scenario's declared display label, forwarded verbatim from the source emit. Present only when the source scenario declared one; omitted entirely otherwise. See § Scenario narrative. |
@@ -592,8 +610,8 @@ Every object's keys are written in sorted order, at every level; arrays keep the
 | `runtime.start_datetime` | string | yes (within `runtime`) | Tz-aware ISO-8601 datetime for `sim_time = 0`. |
 | `pinned_ids` | object | optional | Listed-row identity surface, nested `{<type>: {<label>: <id-string>}}`: every listed row of the run, by its type and label, rows with a dated launch included. Present only when the run has a listed row; omitted entirely otherwise. Each `<id-string>` is the id portion of the row's record id (an opaque digest fixed at run initialization, not an ordinal), equality-joinable against `records__<type>.record_id`. See § Pin identity surface. |
 | `enum_domains` | object | optional | Closed-domain registry, nested `{<kind>: {<property>: [{"value": <option>, "description"?: <text>}, ...]}}`, keyed by type or engine kind name, for the kinds with a records table in the emit. Present only when one of them has a closed domain; omitted entirely otherwise. A lifecycle's state column has an entry (`state__<L>` under its subject type). Keys at both nesting levels are sorted lexicographically; value objects keep their declared order. The authoritative list of allowed values for each closed-domain string property, with an optional gloss per value. See § Closed-domain registry. |
-| `types` | object | yes | Every declared type, by name: its stable `key`, warehouse `role`, `lifecycles`, `collections`, `origins` and `capacity`, and its `description` when the author gave one. See § Type and lifecycle registries. |
-| `lifecycles` | object | yes | Every declared lifecycle, by name: its `key`, `subject` type, `initial_state` and `states`, and its `description` when the author gave one. `{}` when the scenario declares none. See § Type and lifecycle registries. |
+| `types` | object | yes | Every declared type, by name: its warehouse `role`, `lifecycles`, `collections`, `origins` and `capacity`, and its `description` when the author gave one. See § Type and lifecycle registries. |
+| `lifecycles` | object | yes | Every declared lifecycle, by name: its `subject` type, `initial_state`, `states` and `roles`, and its `description` when the author gave one. `{}` when the scenario declares none. See § Type and lifecycle registries. |
 | `engine_kinds` | object | yes | Every engine kind with a `records__<kind>` table in this emit, keyed by kind name: `{<kind>: {"role", "machinery", "collections", "description"}}` — the kind's warehouse role (`"dimension"` or `"fact"`), `machinery` (always `false`), its collection properties, and its table description (the same text as its records table's). Always present; `{}` when the emit carries no such table. See § Type and lifecycle registries. |
 | `presentation_keys` | object | optional | Per-kind `presentation_id` key declarations, nested `{<kind>: {"key": <claims>}}` — one entry per kind whose `records__<kind>` table carries a `presentation_id` column, carrying its minting declaration's key claims and key-space identity. Present only when ≥ 1 `presentation_id` column is minted; omitted entirely otherwise. Kind keys sorted lexicographically. See § The `presentation_keys` block. |
 | `tables` | array | yes | Tables present in `run.duckdb`, in the same order as DuckDB's catalog. |
@@ -618,13 +636,14 @@ Every object's keys are written in sorted order, at every level; arrays keep the
 | `tables[].columns[].min` | number | optional | Lower bound of the declared value domain, enforced on every write by the producer. Present only when the property declares that bound; `min` and `max` are independently omitted. See § Column value declarations. |
 | `tables[].columns[].max` | number | optional | Upper bound of the declared value domain, enforced on every write by the producer. Present only when the property declares that bound. See § Column value declarations. |
 | `tables[].columns[].immutable` | boolean | optional | `true` when nothing may write the property after record creation. Absent on a value column means the property is mutable. See § Column value declarations. |
-| `tables[].columns[].required` | boolean | optional | `true` when every record of the kind carries a value at creation. Absent means that kind-wide guarantee does not hold. See § Column value declarations. |
+| `tables[].columns[].required` | boolean | optional | `true` when every record of the kind carries a value from the instant it is made and ever after. Absent means that kind-wide guarantee does not hold. See § Column value declarations. |
+| `tables[].columns[].may_be_emptied` | boolean | optional | `true` when the run may empty the property after it was filled: a `history` row of the property after a series' first may hold NULL. Absent means none does. See § Emptied values. |
 | `tables[].columns[].description` | string | optional | Business meaning of the property or element field this column renders (author- or engine-declared), forwarded verbatim from the source emit. Present only when the property/field is documented with a non-empty description; omitted entirely otherwise. See § Author-declared column documentation. |
 | `tables[].columns[].unit` | string | optional | Unit of measure of the value (`"rides"`, `"GBP"`, `"minutes"`), author- or engine-declared, forwarded verbatim from the source emit. Present only when documented with a non-empty unit; omitted entirely otherwise. See § Author-declared column documentation. |
 | `row_census` | object | optional | Row counts describing the rows of the file this sidecar sits in, keyed by `fork_path` — one key, matching the single `branches[]` entry. Keys sorted lexicographically at every nesting level. Advisory: no conformance check ranges over its contents. See § The `row_census` block. |
 | `tables[].rows` | integer | yes | Row count of the table. |
 
-The fields above are the shape at `base_format_version: 19`. The top level and the column object are open: a reader encountering an unknown member there under a `base_format_version: 19` sidecar MAY warn but MUST NOT fail. The registries and table entries are closed (§ Schema). See § Format versioning for which additions are version-compatible vs. require a bumped version.
+The fields above are the shape at the current format version. The top level and the column object are open: a reader encountering an unknown member there MAY warn but MUST NOT fail. The registries and table entries are closed (§ Schema). See § Format versioning for which additions are version-compatible vs. require a bumped version.
 
 **Descriptions.** An author's `description` is carried verbatim, and an empty one is absent (the member is omitted): on a type, to `types[].description` and its records table entry; on a property, to its column entry; on a lifecycle, to `lifecycles[].description`; on a state, to its state entry and to its value object in the state column's `enum_domains` entry; a `made_by` entry's link description, to the link's column entry. They are the only place the meaning of a lifecycle state is recorded.
 
@@ -723,7 +742,8 @@ re-pinning are outside this surface.
 ### Closed-domain registry
 
 `enum_domains` is the canonical map of allowed values for closed-domain string
-properties — the author-declared `status` / `category` typed properties and
+properties — the lists declared on a property's `options`, a timetable's
+service property included (a `same_as` shares the target's list and texts), and
 the producer's closed-domain properties. It is the
 contract carrier downstream tools rely on when their behavior
 depends on the enumerated value set rather than the values actually observed
@@ -742,7 +762,7 @@ names:
 | A type runs lifecycle `L` | Its entry has `state__<L>`: L's states in declared order, each with the state's description when the author gave one. The state column is a closed-domain column like any other (C16), and C12 holds the list to exactly L's states in order |
 | A column of an engine table holds registry names (`engine__waiter.lifecycle`, `engine__decision.lifecycle`, `engine__enrollment.participation_lifecycle`, `engine__waiter.supply_type`, `engine__queue.serves`) | Its list is the lifecycle or type names it can hold, sorted by name, with no description; left out when it would be empty |
 | A value carries a gloss | Its object's `description` is present, forwarded verbatim from the source emit; absence is silence — a value with no known single meaning (or none authored) carries only `value` |
-| A value's gloss comes from an author option gloss | An author-declared gloss on the value's declaring site (a listed row's or another origin entry's `options`) resolves to exactly that value object's `description`, uniformly with an engine-authored gloss |
+| A value's gloss comes from an author option gloss | The text written after the option in the property's `options` mapping is exactly that value object's `description`, uniformly with an engine-authored gloss; a property that shares a list by `same_as` carries the target's texts |
 
 Closed domains are fixed at run initialization and persisted with the run,
 so every emit of the same run carries the same registry across `slice_at`
@@ -768,7 +788,6 @@ closed (§ Schema); entry shapes are `type_entry`, `origin_entry`, `capacity`,
 
 | Member | Required | Meaning |
 |---|---|---|
-| `key` | yes | The type's stable key. |
 | `role` | yes | `"dimension"` or `"fact"`, author-declared on the type. |
 | `description` | optional | The author's description, verbatim; absent when the author gave none. |
 | `lifecycles` | yes | The type's lifecycle names in listed order, each once; `[]` for a `lifecycle: none` type. |
@@ -787,16 +806,25 @@ An origin entry:
 | `step` | on a `made_by` entry only | The creating step, `<lifecycle>.<state>.<step>`. |
 | `while` | on a `rate_per` entry only, always | The parent's states in which each parent's chain runs, each `<lifecycle>.<state>`, in authored order; null when the parent type has no lifecycle. |
 | `scale_by` | on a `rate_per` entry only, always | The parent properties whose product scales each parent's rate, names only, in authored order; empty when none. |
-| `copies` | optional, never empty, never on a `listed` entry | For each property the entry fills by copying (`from:`), the source as the author wrote it, keyed by property in name order. It names only properties whose columns the emit carries, both the property copied to and each step of a `parent.` source. Omitted when the entry copies nothing. |
+| `copies` | optional, never empty, never on a `listed` entry | For each property the entry fills by copying (`from:` a path), the source as the author wrote it, keyed by property in name order. A source starts at `self` (the new row), `parent` (a `made_by` or `rate_per` entry), `role.<name>` (a `made_by` entry: the record that role of the creating lifecycle holds), `row.<type>.<label>` (a listed row), or is `now` (the instant the row was made, equal to `created_sim_time`) or `sibling_number`, and may go on through references. A copy translated through a `map` is listed with its source, without the map; a property filled by a sum is not listed. It names only properties whose columns the emit carries, both the property copied to and each step of its source. Omitted when the entry copies nothing. |
 
 **`lifecycles`** — every declared lifecycle, by name (`{}` when the scenario
-declares none): its stable `key`, its `subject` (the type that runs it), its
-`initial_state`, optional `description`, and `states` — every state in
-declared order, each with `name`, `terminal` and `occupies` (booleans, on
-every state; `occupies` is true exactly when the state declares `occupies`),
-`deactivates_record` (on terminal states only) and optional `description`.
+declares none): its `subject` (the type that runs it), its `initial_state`, optional `description`, its `roles`, and `states` — every
+state in declared order, each with `name`, `terminal` and `occupies`
+(booleans, on every state; `occupies` is true exactly when the state declares
+`occupies`), `deactivates_record` (on terminal states only) and optional
+`description`.
 The state column's `enum_domains` entry lists the same states in the same
 order (§ Closed-domain registry).
+
+`roles`: every role the lifecycle's steps bind, keyed by role name (`{}` for
+none). `kind` is the kind of the record the role holds, a type's name or an
+engine kind's; `collection` is `roles__bound` or `roles__output`, the
+collection of the subject that holds its bindings. A role name is the
+`elem__role_name` value of a row of that collection, or of
+`membership__engine__decision__bindings`, whose `elem__lifecycle`, or whose
+decision's `prop__lifecycle`, is this lifecycle. Two lifecycles may each have a
+role of one name, with different kinds. A role no row holds is still listed.
 
 **`engine_kinds`** — every engine kind with a `records__<kind>` table in this
 emit, by kind name: its `role` (`"dimension"` or `"fact"`), `machinery`
@@ -907,19 +935,19 @@ are appended to the `history` table. A `slice_only` source is refused as a
 presentation property's source, so it never propagates into a presentation
 column.
 
-**Every `prop__` column carries both.** A `base_format_version: 19` emit carries
-the pair on *every* `prop__<name>` column of *every* records-category table,
-never on some and not others, and on every presentation-property column; C13
-checks it, and neither C11 nor C13 has a skip for an emit without the pair.
+**Every `prop__` column carries both.** An emit carries the pair on *every*
+`prop__<name>` column of *every* records-category table, never on some and not
+others, and on every presentation-property column; C13 checks it, and neither
+C11 nor C13 has a skip for an emit without the pair.
 
 **Run-level stability.** Both attributes are fixed at run initialization and
 are branch-stable, so every emit of the same run carries the same pair for a
 given column across `slice_at` choices and branches — matching
 how `enum_domains` and `pinned_ids` are run-level.
 
-**Reader contract.** A reader gating on `base_format_version: 19` reads
-`temporal_class` directly; it never infers the class from `history_tracked`,
-which cannot tell `constant` from `slice_only`.
+**Reader contract.** A reader reads `temporal_class` directly; it never infers
+the class from `history_tracked`, which cannot tell `constant` from
+`slice_only`.
 
 Read both from the sidecar: neither is recoverable from raw scenario YAML,
 because the bits are partly derived by the producer at run initialization, and
@@ -935,7 +963,7 @@ so the sidecar cannot disagree with the rows beside it.
 |---|---|---|
 | `min` / `max` | The declared value domain, checked on every write | The property declares that bound; each is independently omitted when unbounded |
 | `immutable` | Nothing may write the property after record creation — the write is rejected, not merely unobserved | `true`; absence on a value column means mutable |
-| `required` | Every record of the kind carries a value at creation | `true`; absence means the kind-wide guarantee does not hold |
+| `required` | Every record of the kind carries a value from the instant it is made and ever after | `true`; absence means the kind-wide guarantee does not hold |
 
 **`immutable` is not `temporal_class` restated.** A `constant` temporal class means
 the value never changes in *this* emit's run — which a property earns either by
@@ -955,6 +983,28 @@ never approach is still the domain. Nothing here is computed from values.
 | Value column of a records-category table | Whichever of the four its property declares |
 | Identity column (`record_id`, `fork_path`, `record_index`, `origin`, `origin_number`, `ref_kind__<name>`, `ref_index__<name>`) or lifecycle column | None — these are format structures, not properties, and are already outside the value-column population |
 | Membership-table `elem__` / `member__` column | None. An author cannot declare a collection-struct property, so every element field is engine-declared |
+
+### Emptied values (`may_be_emptied`)
+
+A per-column attribute of a records-category `prop__<name>` column. Like
+`temporal_class` it is the producer's finding, never the author's declaration,
+and it is fixed for the run.
+
+| Attribute | Meaning | Present when |
+|---|---|---|
+| `may_be_emptied` | A `history` row of the property after a series' first may hold NULL: the property was emptied at that instant, and its `records__<kind>` cell is NULL from then until it is filled again | `true`, on a column that some part of the run, on any branch, may empty; absence means no `history` row of the column but a series' first is NULL |
+
+**Where it never stands.** On a `required` column, an engine-written column (a
+parent link included), a column whose `temporal_class` is not `tracked`, or a
+column of an engine kind's table (C12). A presentation column made from a marked
+column carries it too.
+
+**A possibility, not an observation.** Every emit of the run carries the same
+mark on a column, whatever its slice or branch filter: an emit sliced before the
+first emptying, or of a branch that empties nothing, carries the mark and may
+hold no such NULL. Absent, C22 refuses a NULL after a series' first row;
+present, the NULL is a value, and § Consumer derivations → *Point-in-time value
+reconstruction* names the SQL forms that lose it.
 
 ### Extra-data columns (`extra_data`)
 
@@ -1064,8 +1114,7 @@ out-of-band knowledge, as with every optional registry.
 **The block describes the emit as produced.** A tool that intentionally
 duplicates or mutates rows downstream may falsify it — the same class of
 semantic non-conformance as breaking C6/C7 — which is precisely what makes
-the block a useful validation target. A consumer MAY validate the claims
-against data; the contract does not oblige it to.
+the block a useful validation target. C25 checks the claims one emit can show.
 
 ### The `row_census` block
 
@@ -1155,22 +1204,32 @@ What a published emit guarantees, and which conformance clause checks it within 
 |---|---|---|
 | One `history` series maps to one records table: `history.kind` is the table's kind | § `history` | C11 |
 | Every history-tracked property of every record has a `history` row at the record's creation instant, NULL-valued if the property was absent, engine-written tracked properties included | § `history` → Creation-seed guarantee | C13 (semantic clause, sampled); C11 for at least one row per column of a kind with a record |
-| `record_index` is dense per branch and kind and the same at every slice of that branch | § Dense record index | no conformance check |
-| Row order within a records table is creation order, never id order | § Dense record index, **Row order** | no conformance check |
+| `record_index` is dense per branch and kind and the same at every slice of that branch | § Dense record index | C23 for dense; the same at every slice: no conformance check, it relates two emits |
+| Row order within a records table is creation order, never id order | § Dense record index, **Row order** | no conformance check: `record_index` carries the order (C23) |
 | A record's id is stable across slices of one branch, and the same kind and id on two branches of one replication label is the same individual | § Branch enumeration and runtime anchor | no conformance check: it relates two emits |
 | Every declared type and every engine kind `engine_kinds` lists has a records table, with or without rows | § Required tables | C3 |
 | Every reference resolves on the same branch | § References | C17; C10 for membership pairs |
 | The fixed records prefix, `origin` and `origin_number` included | § Records-category tables | C5 |
 | The set of tables and each table's columns are fixed by the scenario and the presentation columns | § Required tables; § Type and lifecycle registries | C3 for tables, C5 and C12 for columns, within one emit; across emits, no conformance check |
 | `join_index` is dense per branch and owning record, rises with `joined_sim_time`, and is the same at every slice | § Membership-category tables | C20 within one emit |
+| No row records an instant after its branch's slice | § `history`; § Records-category tables; § Membership-category tables | C21 |
+| The instants of one `history` series rise and its neighbouring values differ; a row after a series' first is NULL only in a column with `may_be_emptied` | § `history` | C22 |
+| A record has one row per branch in its records table | § Required tables | C23 |
+| Declared `min` and `max`, `required` and "never NULL" hold, in `history` too | § Column value declarations; § Engine-written columns | C24 |
+| The `presentation_keys` claims hold | § The `presentation_keys` block | C25 for the claims one emit can show |
+| No holders or waiters interval outlives its holder or its run | § Records-category tables | C26 |
+| No waiters interval or waiting `engine__waiter` row outlives its record's stay in the state that queued it | § Records-category tables | C26 |
+| The owner of a membership row has a records row on the same branch | § Membership-category tables | C10 |
+| A role binding names a role its lifecycle declares | § Type and lifecycle registries | C18 |
+| `last_mutation_sim_time` is the instant of the record's latest change | § Dense record index | no conformance check |
 
 ---
 
 ## Conformance procedure
 
-A base-layer emit is conformant iff all of the following hold. The procedure is implementable in any language; pseudocode is illustrative. The clauses are C1 to C13 and C15 to C20; C14 is vacant.
+A base-layer emit is conformant iff all of the following hold. The procedure is implementable in any language; pseudocode is illustrative. The clauses are C1 to C13 and C15 to C26; C14 is vacant.
 
-**Structural and semantic clauses.** C1 to C5, C8, C12 and C15 are structural: they read the catalog, the sidecar's registries and column lists and, of the rows, only their counts (C2) and `fork_path` values (C8). C6, C7, C9, C10, C11 and C16 to C20 are semantic. C13 has one clause of each class. C6 and C13's semantic clause sample; C17 to C20 are not sampled: one bad row fails.
+**Structural and semantic clauses.** C1 to C5, C8, C12 and C15 are structural: they read the catalog, the sidecar's registries and column lists and, of the rows, only their counts (C2) and `fork_path` values (C8). C6, C7, C9, C10, C11 and C16 to C26 are semantic. C13 has one clause of each class. C6 and C13's semantic clause sample; C17 to C26 are not sampled: one bad row fails.
 
 **A failure is a producer error.** The producer takes the table set and the registries from the scenario and its engine kinds, never from rows. An emit it published that fails a clause is a producer error, not a scenario error. An emit a downstream tool rewrote may fail the semantic clauses by intent.
 
@@ -1181,7 +1240,9 @@ load base.json
 validate against base-format.schema.json (the schema matching base_format_version)
 ```
 
-The registries and table entries are closed and the top level and the column object open (§ Schema): a sidecar carrying an unknown top-level member or column attribute validates, and a registry entry or table entry carrying one does not. The schema pins `base_format_version` to `const: 19`, so a sidecar of another format version fails C1. It also holds `branches` to one entry, `surface` to `"published"`, every `engine_kinds` entry's `machinery` to `false`, and refuses a `firings` table entry, a column entry carrying `hidden`, and a `projection` or `rule_docs` block.
+`engine_kinds` admits only the names § Engine tables lists.
+
+The registries and table entries are closed and the top level and the column object open (§ Schema): a sidecar carrying an unknown top-level member or column attribute validates, and a registry entry or table entry carrying one does not. The schema pins `base_format_version` with a `const`, so a sidecar of another format version fails C1. It also holds `branches` to one entry, `surface` to `"published"`, every `engine_kinds` entry's `machinery` to `false`, and refuses a `firings` table entry, a column entry carrying `hidden`, and a `projection` or `rule_docs` block.
 
 ### C2. DuckDB catalog matches the sidecar
 
@@ -1198,8 +1259,7 @@ for each table entry E in base.json[tables]:
 ### C3. Required tables present
 
 ```
-require: a fixed-category table named "history" exists
-require: no table named "firings" exists
+require: the fixed-category tables are exactly "history"
 require: no name is a key of both types and engine_kinds
 let kinds = keys of types ∪ keys of engine_kinds
 for each records or membership table entry T:
@@ -1330,7 +1390,8 @@ meaningful at any plausible scale.
 
 ```
 for each membership__K__p and each row:
-    require: left_sim_time IS NULL OR left_sim_time >= joined_sim_time
+    require: a row of records__K has the same fork_path and record_id   # the owner
+    require: left_sim_time IS NULL OR left_sim_time > joined_sim_time
     for each reference field f whose (member__<f>__kind, member__<f>__id)
         pair is non-NULL:
         require: a row exists in records__<member__f__kind> with matching
@@ -1338,6 +1399,8 @@ for each membership__K__p and each row:
 ```
 
 C10 resolves references against record *identity*: **any** row for that `record_id` on that `fork_path` satisfies it, regardless of the row's `active` value. A membership interval may outlive the referenced record's active SCD-2 row, so C10 does not require `active == TRUE`.
+
+The owner's row satisfies it whatever its `active` value. A member that joins and leaves within one instant has no row, so an interval is never empty.
 
 ### C11. Column SCD class consistency
 
@@ -1383,6 +1446,17 @@ for each type T in types:
         (roles, capacity, booking_supply, presence)
     require: no other column of records__T carries engine_written, and every
         column whose property name contains "__" is one of those above
+    every engine_written column of records__T has the type § Engine-written
+        columns gives it
+    require: each engine_written prop__ column of records__T other than a
+        parent link carries required exactly when § Engine-written columns
+        marks it "never NULL"
+    for each parent link K of T:
+        require: prop__<K> carries required exactly when every entry of
+            types[T].origins declares the link K
+for each records table, each column C whose entry carries may_be_emptied:
+    require: the table's record_kind is a key of types, C.temporal_class is
+             "tracked", and C carries neither required nor engine_written
 for each lifecycle L in lifecycles:
     require: L.subject is a type whose lifecycles names L
     require: L.initial_state is one of L's states
@@ -1390,6 +1464,12 @@ for each lifecycle L in lifecycles:
     require: deactivates_record is present on exactly L's terminal states
     require: enum_domains[L.subject]["state__<L>"] lists exactly L's state
              names, in order
+    for each role R of L.roles:
+        require: R.kind is a key of types or engine_kinds
+for each type T with lifecycles, each c of roles__bound, roles__output:
+    require: references_kinds of member__bound__kind on membership__T__c ==
+             the kinds, sorted, each once, of the roles of T's lifecycles
+             whose collection is c
 for each entry E of engine_kinds:
     require: (E.role is null) == E.machinery
     require: no table of the kind and no column of those tables carries
@@ -1494,14 +1574,21 @@ for each history row with kind T, property state__<L> and a non-NULL value:
 for each row of membership__T__roles__bound and membership__T__roles__output:
     require: elem__lifecycle is in types[T].lifecycles
     require: 1 <= elem__run <= the owning row's prop__run__<elem__lifecycle>
+    let R = lifecycles[elem__lifecycle].roles[elem__role_name]
+    require: R exists, R.collection is this table's property and
+             R.kind == member__bound__kind
 for each row w of records__engine__decision, and each row w of
     records__engine__waiter whose prop__lifecycle is not NULL:
     require: w.prop__lifecycle is in types[w.ref_kind__subject].lifecycles
     require: 1 <= w.prop__run <= prop__run__<w.prop__lifecycle> of the row
              w.prop__subject names on w.fork_path
+for each row b of membership__engine__decision__bindings:
+    let R = lifecycles[prop__lifecycle of b's decision].roles[b.elem__role_name]
+    require: R exists and R.kind == b.member__bound__kind
 ```
 
-C18 is exhaustive. § Lifecycle columns states what the columns hold.
+C18 is exhaustive. § Lifecycle columns states what the columns hold, and
+§ Type and lifecycle registries what a role declares.
 
 ### C19. Origin and links
 
@@ -1532,7 +1619,127 @@ for each membership table, within one fork_path and owning record_id:
 
 C20 is exhaustive. § Membership-category tables states the join order.
 
-A reference Python conformance check, `check_published_conformance.py`, ships in the producer's repository and runs C1 to C13 and C15 to C20 against any `(emit_dir,)` argument. It checks exactly the format described by this document. Implementations in other languages that pass the same clauses are equally conformant.
+### C21. Slice bound
+
+```
+for each row, with S the slice_at of its branch:
+    history:      require: sim_time <= S
+    records__K:   require: created_sim_time <= S and last_mutation_sim_time <= S
+                  require: deactivated_at IS NULL OR deactivated_at <= S
+                  for each column with engine_written lifecycle_entered:
+                      require: it IS NULL OR it <= S
+    membership:   require: joined_sim_time <= S
+                  require: left_sim_time IS NULL OR left_sim_time <= S
+```
+
+C21 is exhaustive. These are the columns that record an instant already
+reached. A value column may name a later one (a booking's slot, a supply row's
+next opening), so C21 does not read the others.
+
+### C22. History series
+
+```
+for each series (fork_path, kind, record_id, property) of history, in sim_time order:
+    require: no two rows share a sim_time
+    require: each row's value differs from the value of the row before it
+    require: value IS NULL on no row but the first, unless the property's
+             records column carries may_be_emptied
+```
+
+C22 is exhaustive. § `history` states the series.
+
+### C23. Record order
+
+```
+for each records__K, within one fork_path:
+    require: no two rows share a record_id
+    require: record_index runs from 0 to n-1 with no gap and no repeat
+    require: created_sim_time does not decrease as record_index rises
+```
+
+C23 is exhaustive. Records made at one instant have the order the producer made
+them in, which the emit does not otherwise show; C23 holds them to distinct
+numbers only. It does not read the stored order of the rows.
+
+### C24. Column values
+
+```
+require: no NULL in
+    history:      fork_path, kind, record_id, property, sim_time
+    records__K:   fork_path, record_id, created_sim_time, active,
+                  last_mutation_sim_time, record_index, origin;
+                  every column § Engine-written columns marks "never NULL";
+                  every column whose entry carries required
+    membership:   fork_path, record_id, joined_sim_time, join_index
+for each history-tracked records column C that carries required, or that
+        § Engine-written columns marks "never NULL":
+    require: no history.value of C's property is NULL
+for each records column C whose entry carries min or max:
+    require: every non-NULL value of C is within them
+    if C.history_tracked:
+        require: every non-NULL history.value of C's property, decoded, is too
+```
+
+C24 is exhaustive. It also reads `history` because a declared bound is checked
+on every write. A `history.value` that does not decode as C's type fails. A
+`min` or `max` on a column whose type is not BIGINT or DOUBLE fails. NaN is
+within no bound: in a DOUBLE column whose entry carries `min` or `max`, it fails.
+
+### C25. Presentation keys
+
+```
+require: the keys of presentation_keys (none when absent) are exactly the kinds
+         whose records table has a presentation_id column
+for each kind K in presentation_keys, with E = its key entry:
+    require: no presentation_id of records__K IS NULL
+    if E.unique_within == "emit":    require: no two rows share a presentation_id
+    if E.unique_within == "branch":  require: no two rows of one fork_path do
+```
+
+C25 is exhaustive. `slice_stable` relates two emits and has no check.
+
+### C26. Holder intervals
+
+```
+for each row m of a membership__T__capacity__holders or
+    membership__engine__queue__waiters table, with H the row its
+    member__subject__kind and member__subject__id name:
+    let end(m) = left_sim_time, or later than any instant when NULL
+    if H.deactivated_at IS NOT NULL: require: end(m) <= H.deactivated_at
+    let L = the text before the first ":" of m's claim: elem__claim on a
+            holder, elem__on_acquired_rule on a waiter
+    if L is a lifecycle of H's type:
+        let r = H's latest run__<L> history row with sim_time <= joined_sim_time
+        if r exists and r.value >= 1:
+            let x = the earliest history row of H at or after r.sim_time that is
+                a state__<L> row whose value is a terminal state of L, or
+                a run__<L> row whose value is greater than r.value
+            if x exists: require: end(m) <= x.sim_time
+    if m is a waiters row, with claim "<L>:<S>:…", joined at j:
+        let x = the earliest history row of H with sim_time > j that is a
+            state__<L> row whose value is not S, or a run__<L> row
+        if x exists: require: end(m) <= x.sim_time
+for each records__engine__waiter row w, with H the row its ref_kind__subject
+    and prop__subject name, j = w.prop__requested_at, and end(w) = the
+    sim_time of w's earliest status history row whose value is not
+    'waiting', or later than any instant when there is none:
+    if H.deactivated_at IS NOT NULL and H.deactivated_at >= j:
+        require: end(w) <= H.deactivated_at
+    if w.prop__book_rule is "<L>:<S>:…":
+        let x be as for a waiters row, of H after j
+        if x exists: require: end(w) <= x.sim_time
+```
+
+C26 is exhaustive. The greater run number is needed because `history` keeps one
+net value per instant: a lifecycle that finishes and starts again in one instant
+shows no terminal state. Run values compare as integers.
+The state and run clauses count only history rows strictly after the join
+instant, because history rows have no order within an instant: a row at the
+join instant may come before the join or after it. So a record that leaves the
+state at the very instant it joined is not seen by C26, and a valid leave and
+re-entry in one instant does not fail it.
+
+A reference Python conformance check, `check_published_conformance.py`, ships in the producer's repository and runs C1 to C13 and C15 to C26 against any `(emit_dir,)` argument. It checks exactly the format described by this document. Implementations in other languages that pass the same clauses are equally conformant.
 
 ---
 
@@ -1542,7 +1749,7 @@ A reference Python conformance check, `check_published_conformance.py`, ships in
 |---|---|---|
 | `base_format_version` | `base.json` | Required tables change, fixed-table column lists change, sidecar schema changes |
 
-**Current version = 19.** This document defines v19. A version bump implies one of:
+**Current version = 20.** This document defines v20. A version bump implies one of:
 - The required-tables set changed (added/removed/renamed tables)
 - A fixed-table required-column list changed
 - The sidecar schema gained a new *required* top-level field
@@ -1565,7 +1772,7 @@ The same rule applies to **new optional top-level sidecar fields**. Their presen
 
 It applies equally to a **new optional attribute on a column object** (`references`, `history_tracked`): presence is self-describing, the column object's `required` set (`["name", "type"]`) is unaffected, and a prior-version reader ignores the attribute. Adding one is a version-compatible extension, not a bump. The column object is likewise open in the schema (`additionalProperties: true`).
 
-The emit self-description surface rides both paths at v7: `min`, `max`, `immutable`, `required`, `description`, and `unit` as optional column attributes, and `row_census` as an optional top-level field. No conformance check ranges over their contents, so a reader that ignores them loses nothing it had.
+The emit self-description surface rides both paths at v7: `min`, `max`, `immutable`, `required`, `description`, and `unit` as optional column attributes, and `row_census` as an optional top-level field. No conformance check ranges over the contents of `immutable`, `description`, `unit` or `row_census`, so a reader that ignores them loses nothing it had.
 
 The `4 → 5` bump is therefore **not** forced by the `temporal_class` column attribute — under the rule above that attribute alone would have been version-compatible. It is forced by the **strengthened normative guarantee** that ships with it: the creation seed became unconditional, so a consumer must be able to distinguish
 
@@ -1648,7 +1855,8 @@ mislead a v15 reader:
 - the closed origin entry (§ Type and lifecycle registries) gains the form
   `rate_per` and two members, `while` and `scale_by`, present on a `rate_per`
   entry only, always; a `rate_per` entry carries `name`, `parent` and `link`;
-- a `rate_per` row's `origin` is `rate_per:<stream key>` and its parent link
+- a `rate_per` row's `origin` is `rate_per:` and the stream (its key up to v19,
+  its name from v20) and its parent link
   joins the C19 key (§ The origin columns);
 - a `rate_per` arrival firing's subject is the parent whose chain fired, and a
   `rate_per` stream makes no `engine__stream` record.
@@ -1680,7 +1888,18 @@ lists the member in its `required` set, so a v18 sidecar does not validate
 as v19 and a v19 sidecar does not validate as v18; C8 gains the clause that
 `forked_at` is `null` exactly when `parent` is and never exceeds `slice_at`.
 
-A reader MUST gate on `base_format_version` and refuse to interpret an unknown version. No auto-upgrade: the conformance checker refuses another version at C1, the schema pinning the field to `const: 19`. An emit of an older format is not converted: its run is run again.
+The `19 → 20` bump adds `roles` to every `lifecycles` entry (§ Type and
+lifecycle registries). The entry is closed and the member required, so neither
+version's sidecar validates as the other. C21 to C26 are new; C1, C3, C10, C12
+and C18 gain clauses. Every rule they check was already stated, except the one
+C12 gains on `required`: a parent link that every origin entry of its type
+fills, and the engine-written columns that are never NULL, now carry it. An `origin`
+value is built from names where it was built from keys, and a `made_by` row's is
+its creating step's address (§ The origin columns), so two steps of one name in
+two states no longer share one. A `types` or `lifecycles` entry no longer carries a
+`key`.
+
+A reader MUST gate on `base_format_version` and refuse to interpret an unknown version. No auto-upgrade: the conformance checker refuses another version at C1, the schema pinning the field with a `const`. An emit of an older format is not converted: its run is run again.
 
 The format version is independent of any producer or packaging version — it evolves on its own cadence.
 

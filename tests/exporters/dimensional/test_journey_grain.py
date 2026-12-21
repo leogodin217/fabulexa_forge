@@ -201,6 +201,7 @@ def _lifecycle(name: str, description: str, own_state: str, left: str) -> Lifecy
                 description=left,
             ),
         ),
+        roles=(),
     )
 
 

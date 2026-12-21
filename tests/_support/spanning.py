@@ -104,6 +104,7 @@ _LOYALTY = LifecycleDecl(
         StateDecl("gold"),
         StateDecl("lapsed", terminal=True, deactivates_record=False),
     ),
+    roles=(),
 )
 
 _FULFILMENT = LifecycleDecl(
@@ -114,6 +115,7 @@ _FULFILMENT = LifecycleDecl(
         StateDecl("dispatched"),
         StateDecl("delivered", terminal=True, deactivates_record=False),
     ),
+    roles=(),
 )
 
 

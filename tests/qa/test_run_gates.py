@@ -99,6 +99,7 @@ _TIER = LifecycleDecl(
         StateDecl("silver"),
         StateDecl("closed", terminal=True, deactivates_record=False),
     ),
+    roles=(),
 )
 
 _SERVICE = LifecycleDecl(
@@ -108,6 +109,7 @@ _SERVICE = LifecycleDecl(
         StateDecl("open"),
         StateDecl("closed", terminal=True, deactivates_record=False),
     ),
+    roles=(),
 )
 
 

@@ -292,6 +292,7 @@ _CARE = LifecycleDecl(
         StateDecl("waiting"),
         StateDecl("discharged", terminal=True, deactivates_record=False),
     ),
+    roles=(),
 )
 
 _WAIT_LINE = EngineKindDecl(

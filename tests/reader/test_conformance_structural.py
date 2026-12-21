@@ -231,6 +231,57 @@ _UNKNOWN_TOP_LEVEL_MEMBER = _local(
 )
 
 
+_C1_LOCAL_VARIANTS: dict[str, tuple[SpanningVariant, tuple[str, ...]]] = {
+    "c1_type_key": (
+        _local(
+            _sidecar_defect(
+                "c1_type_key",
+                partial(_set_path, path=("types", "ward", "key"), value="ward"),
+                schema_valid=False,
+            ),
+            "a type's entry is closed and has no key: types.ward carries one",
+            "C1",
+        ),
+        ("'key' was unexpected",),
+    ),
+    "c1_lifecycle_key": (
+        _local(
+            _sidecar_defect(
+                "c1_lifecycle_key",
+                partial(_set_path, path=("lifecycles", "care", "key"), value="care"),
+                schema_valid=False,
+            ),
+            "a lifecycle's entry is closed and has no key: lifecycles.care carries one",
+            "C1",
+        ),
+        ("'key' was unexpected",),
+    ),
+    "c1_engine_kind_off_the_list": (
+        _local(
+            _sidecar_defect(
+                "c1_engine_kind_off_the_list",
+                partial(
+                    _set_path,
+                    path=("engine_kinds", "engine__team"),
+                    value={
+                        "role": "dimension",
+                        "machinery": False,
+                        "collections": [],
+                        "description": "A team.",
+                    },
+                ),
+                schema_valid=False,
+            ),
+            "engine__team is not one of the contract's engine kinds (it has no "
+            "records table either, so C3 fails too)",
+            "C1",
+            "C3",
+        ),
+        ("'engine__team' is not one of",),
+    ),
+}
+
+
 class TestC1:
     """C1: base.json validates against the unmodified vendored schema."""
 
@@ -259,6 +310,13 @@ class TestC1:
         naming the member."""
         name = "c1_registry_entry_unknown_member"
         _assert_variant(base_fixtures[name], _by_name(name), "C1", ("colour",))
+
+    @pytest.mark.parametrize("name", sorted(_C1_LOCAL_VARIANTS))
+    def test_local_variant_fails_naming_it(self, name: str, tmp_path: Path) -> None:
+        """A `key` on a type or a lifecycle, and an engine kind off the
+        contract's list, each fail C1 naming the member or the kind."""
+        variant, parts = _C1_LOCAL_VARIANTS[name]
+        _assert_variant(_write_variant(tmp_path, variant), variant, "C1", parts)
 
 
 # ---------------------------------------------------------------------------

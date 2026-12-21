@@ -123,6 +123,7 @@ _STAY = LifecycleDecl(
         StateDecl("waiting"),
         StateDecl("discharged", terminal=True, deactivates_record=True),
     ),
+    roles=(),
 )
 
 _OCCURRENCE_DECL = EngineKindDecl(

@@ -60,7 +60,6 @@ def _assert_origin_read_back(
 def _assert_type_read_back(name: str, raw: dict[str, Any], entry: TypeEntry) -> None:
     """One written `types` entry equals its TypeEntry, member by member."""
     assert entry.name == name
-    assert entry.key == raw["key"]
     assert entry.role == raw["role"]
     assert entry.description == raw.get("description")
     assert entry.lifecycles == tuple(raw["lifecycles"])
@@ -88,7 +87,6 @@ def _assert_lifecycle_read_back(
 ) -> None:
     """One written `lifecycles` entry equals its LifecycleEntry, member by member."""
     assert entry.name == name
-    assert entry.key == raw["key"]
     assert entry.subject == raw["subject"]
     assert entry.initial_state == raw["initial_state"]
     assert entry.description == raw.get("description")
@@ -99,6 +97,10 @@ def _assert_lifecycle_read_back(
         assert state.occupies == raw_state["occupies"]
         assert state.deactivates_record == raw_state.get("deactivates_record")
         assert state.description == raw_state.get("description")
+    assert {
+        name: {"kind": role.kind, "collection": role.collection}
+        for name, role in entry.roles.items()
+    } == raw["roles"]
 
 
 def _assert_engine_kind_read_back(

@@ -88,6 +88,7 @@ _ED_VISIT = LifecycleDecl(
             description="Left without a bed",
         ),
     ),
+    roles=(),
     description="One emergency department attendance",
 )
 
@@ -103,6 +104,7 @@ _INPATIENT_STAY = LifecycleDecl(
             description="Discharged from the ward",
         ),
     ),
+    roles=(),
     description="One stay on the wards",
 )
 
