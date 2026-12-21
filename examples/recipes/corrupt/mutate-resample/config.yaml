@@ -2,16 +2,17 @@
 # ============================================================
 # Teaches: A plausible wrong value. `resample` replaces each status in history
 #   with one drawn from the same column, so every value is one the data really
-#   uses. On a series' latest row it is caught; where it repeats the row
-#   before it, it breaks the contract's rule that consecutive values differ
-#   (R2), a rule no check reads; elsewhere it is invisible.
+#   uses. On a series' latest row it is caught, and where it repeats the row
+#   before it, for the contract says consecutive values differ; elsewhere it
+#   is invisible.
 #
-# validate: C6 (the history round-trip) fails.
+# validate: C6 (the history round-trip) and C22 (a series' values change)
+#   fail.
 #
 # defects.json: resampled_value x7: impact C6 on the four series' latest rows
-#   (p001 at 2024-01-04; p002, t001 and t002 at 2024-01-03); `contract-only`
-#   on p001 at 2024-01-02 and 2024-01-03 (both drew `discharged`, a repeat);
-#   `none` on t001 at 2024-01-02.
+#   (p001 at 2024-01-04; p002, t001 and t002 at 2024-01-03); C22 on
+#   p001's three rows (2024-01-02 and 2024-01-03 both drew `discharged`, a
+#   repeat in their series); `none` on t001 at 2024-01-02.
 #
 # In an export: Run `fabulexa-forge init --mode source` on the corrupted
 #   bundle, then `fabulexa-forge export --fmt csv` with the proposal unedited.

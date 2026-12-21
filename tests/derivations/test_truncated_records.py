@@ -11,7 +11,7 @@ tracked (`focus`) and never fillable (`spare`, empty `references_kinds`). The
 spanning fixture supplies the any-kind witnesses of claims 24 and 25
 (`engine__decision.subject`, `engine__queue.head`).
 
-Every emit conforms (C1-C20, under the sweep) but the two whose defect is the
+Every emit conforms (C1-C23, under the sweep) but the two whose defect is the
 test's subject: the spanning fixture's row-duplicated customer target (C2,
 C17) and the widget emit's corrupted variant, whose tracked series end on a
 value that does not round-trip to its records cell (C6). The widget emit's
@@ -334,12 +334,12 @@ to their records cells (C6)."""
 
 
 DUPLICATED_TARGET = pytest.mark.nonconformant_emit(
-    checks=frozenset({"C2", "C17"}),
+    checks=frozenset({"C2", "C17", "C23"}),
     reason="customer k01's records row repeats its record_id: reading one spine "
     "row per referenced record is the subject",
 )
-"""A repeated k01: two records rows over one record id (C2), so a reference to
-k01 resolves to more than one row (C17)."""
+"""A repeated k01: two records rows over one record id (C2, C23), so a reference
+to k01 resolves to more than one row (C17)."""
 
 
 def _truncated_rows(

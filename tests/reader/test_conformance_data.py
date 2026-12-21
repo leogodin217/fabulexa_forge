@@ -198,8 +198,9 @@ _C6_POST_SLICE_ROW = _local(
         ),
         partial(_shift_rows, table="history", delta=1),
     ),
-    "a history row after slice_at disagrees with the records cell; the latest "
-    "pre-slice row agrees, so the emit conforms",
+    "a history row after slice_at (C21) disagrees with the records cell; the "
+    "latest pre-slice row agrees, so C6 holds",
+    "C21",
 )
 
 
@@ -232,10 +233,10 @@ class TestC6:
 
     def test_latest_is_bounded_by_slice_at(self, tmp_path: Path) -> None:
         """A disagreeing history row after slice_at is not the latest pre-slice
-        value: C6, and the whole procedure, pass."""
+        value: C6 passes, and C21 alone fails."""
         emit_dir = _write_variant(tmp_path, _C6_POST_SLICE_ROW)
         _assert_passes_clean(emit_dir, "C6")
-        assert _failed_checks(emit_dir) == frozenset()
+        assert _failed_checks(emit_dir) == _C6_POST_SLICE_ROW.fails
 
 
 # ---------------------------------------------------------------------------
@@ -474,8 +475,10 @@ _C13_CATALOG_SKIPS: dict[str, tuple[SpanningVariant, str]] = {
         _local(
             _drop_column_defect("c13_history_column_absent", "history", "sim_time"),
             "history lacks sim_time in the sidecar and the catalog (C4 requires "
-            "it, so C4 fails)",
+            "it, so C4 fails; C21 and C22 read it)",
             "C4",
+            "C21",
+            "C22",
         ),
         "history table missing columns ['sim_time']",
     ),
@@ -485,8 +488,10 @@ _C13_CATALOG_SKIPS: dict[str, tuple[SpanningVariant, str]] = {
                 "c13_records_column_absent", "records__ward", "created_sim_time"
             ),
             "records__ward lacks created_sim_time in the sidecar and the catalog "
-            "(C5 requires it, so C5 fails)",
+            "(C5 requires it, so C5 fails; C21 and C23 read it)",
             "C5",
+            "C21",
+            "C23",
         ),
         "table 'records__ward' missing record_id/created_sim_time",
     ),
@@ -1302,7 +1307,7 @@ _READ_COLUMNS = (
         "C10",
         _HOLDERS,
         "left_sim_time",
-        fails=frozenset({"C4", "C10"}),
+        fails=frozenset({"C4", "C10", "C21"}),
         fails_empty=frozenset({"C4"}),
         emptied=(_HOLDERS,),
     ),

@@ -1,20 +1,20 @@
 # Recipe: clock-skew-and-collisions
 # ============================================================
-# Teaches: Two clock defects `validate` cannot see. Clock skew: Alice's
+# Teaches: Two clock defects. Clock skew: Alice's
 #   2024-01-03 status change is pushed two days later, to 2024-01-05, past the
-#   slice end (2024-01-04); the contract bounds history by the slice (R3). A
+#   slice end (2024-01-04); the contract bounds history by the slice. A
 #   collision: t001's shift change to `night` (2024-01-04) lands on the
 #   instant of its first shift row (`day`, 2024-01-02), two values at one
-#   time; the contract says a series' times strictly increase (R1). C6 breaks
+#   time; the contract says a series' times strictly increase. C6 breaks
 #   the tie by reading the larger value, `night`, which matches the record, so
-#   it hides the collision.
+#   C6 alone would hide the collision.
 #
-# validate: nothing fails. C13 (a tracked property's creation row) still
-#   passes on t001, though the collision lands on its creation instant.
+# validate: C21 (no instant lies past the slice) and C22 (a series' times
+#   rise) fail. C13 (a tracked property's creation row) still passes on t001,
+#   though the collision lands on its creation instant.
 #
 # defects.json: shifted_event_time x1 (p001's status, now at 2024-01-05) and
-#   tick_collision x1 (t001's shift, now at 2024-01-02), both `contract-only`
-#   (a contract rule breaks that no check reads).
+#   tick_collision x1 (t001's shift, now at 2024-01-02): impact C21 and C22.
 #
 # In an export: Run `fabulexa-forge init --mode source` on the corrupted
 #   bundle, then `fabulexa-forge export --fmt csv` with the proposal unedited.

@@ -284,8 +284,7 @@ def test_tombstone_records_record_id_membership_removal_records_nothing(
 def test_wake_c9_pinned_zero_survivors_table_non_empty(tmp_path: Path) -> None:
     """Removing the only row of pinned p1 from a non-empty table leaves the
     pin unresolved, yet a removal never declares C9 (Decision 14); the gap
-    it leaves at record_index 0 breaks `record-index-dense`, so the impact is
-    `contract-only`."""
+    it leaves at record_index 0 declares C23."""
     sc = _sidecar(tmp_path, pinned_ids={"patient": {"alice": "p1"}})
     p2 = _patient_row("p2", 1, age=40)
     state = _state(
@@ -293,7 +292,7 @@ def test_wake_c9_pinned_zero_survivors_table_non_empty(tmp_path: Path) -> None:
     )
     op = _op(_PATIENTS, Amount(count=1), where={"record_id": "p1"})
     applied = _apply(state, op, sc, random.Random(1))
-    assert _resolved(state, applied, sc)[0].impact == ("contract-only",)
+    assert _resolved(state, applied, sc)[0].impact == ("C23",)
 
 
 def test_wake_c9_vacuous_pass_when_table_emptied(tmp_path: Path) -> None:
@@ -340,7 +339,7 @@ def test_wake_c6_history_absent_from_working_set_cannot_declare(
     all (never true for a contract-conformant emit, whose sidecar always
     declares one). The handler reads no series, so the removal reports its
     one draft rather than erroring; resolving it reads no series, so neither
-    C6 nor a series contract rule declares and it resolves to `none`."""
+    C6 nor C22 declares and it resolves to `none`."""
     sc = _sidecar(tmp_path)
     p9 = _patient_row("p9", 0)
     state = CorruptState(tables={_PATIENTS: working_table(sc.table(_PATIENTS), [p9])})
@@ -393,19 +392,19 @@ def test_wake_union_pinned_and_orphaned_series_declares_c6_and_c9(
     tmp_path: Path,
 ) -> None:
     """One deletion that is both pinned and orphans a round-trip-failing
-    series declares C6 only: a removal never declares C9 (Decision 14)."""
+    series, and leaves a gap at record_index 0, declares C6 and C23: a removal never declares C9 (Decision 14)."""
     sc = _sidecar(tmp_path, pinned_ids={"patient": {"alice": "p1"}})
     patients = [_patient_row("p1", 0, age=30), _patient_row("p2", 1, age=40)]
     state = _state(sc, patients=patients, history_rows=_genesis(*patients))
     op = _op(_PATIENTS, Amount(count=1), where={"record_id": "p1"})
     applied = _apply(state, op, sc, random.Random(1))
-    assert _resolved(state, applied, sc)[0].impact == ("C6",)
+    assert _resolved(state, applied, sc)[0].impact == ("C6", "C23")
 
 
 def test_wake_union_all_three_codes_sorted_tuple(tmp_path: Path) -> None:
     """A deletion that is pinned, orphans a series, AND leaves a surviving
-    membership reference declares C6 and C10 as one tuple sorted by check
-    number ('C6' < 'C10'); the pin declares nothing on a removal
+    membership reference declares C6, C10 and, for the gap it leaves, C23 as one
+    tuple sorted by check number ('C6' < 'C10'); the pin declares nothing on a removal
     (Decision 14)."""
     sc = _sidecar(tmp_path, pinned_ids={"patient": {"alice": "p1"}})
     patients = [_patient_row("p1", 0, age=30), _patient_row("p2", 1, age=40)]
@@ -417,7 +416,7 @@ def test_wake_union_all_three_codes_sorted_tuple(tmp_path: Path) -> None:
     )
     op = _op(_PATIENTS, Amount(count=1), where={"record_id": "p1"})
     applied = _apply(state, op, sc, random.Random(1))
-    assert _resolved(state, applied, sc)[0].impact == ("C6", "C10")
+    assert _resolved(state, applied, sc)[0].impact == ("C6", "C10", "C23")
 
 
 # ---------------------------------------------------------------------------

@@ -28,7 +28,7 @@ if TYPE_CHECKING:
         ResolutionScope,
     )
 
-_HISTORY = "history"
+_WARDS = "records__ward"
 _PATIENTS = "records__patient"
 _A02 = {"record_id": "a02"}
 _A03 = {"record_id": "a03"}
@@ -37,13 +37,10 @@ _A03 = {"record_id": "a03"}
 _Declared = tuple[tuple[str, ...], tuple[ContractRule, ...] | None]
 """A record's `impact` and `contract_rules`."""
 
-_DELETED: _Declared = (
-    ("C6", "C10", "C17", "C18"),
-    (ContractRule.RECORD_INDEX_DENSE,),
-)
+_DELETED: _Declared = (("C6", "C10", "C17", "C18", "C23"), None)
 """What patient a02's deletion declares: its history (C6), the memberships it
 owns and is named by (C10) and the references to it (C17, C18) are orphaned,
-and the index sequence has a gap."""
+and the index sequence has a gap (C23)."""
 
 
 def _declared(working: Working, *drafts: DefectDraft) -> list[_Declared]:
@@ -54,11 +51,18 @@ def _declared(working: Working, *drafts: DefectDraft) -> list[_Declared]:
     ]
 
 
-def _repeated_value(working: Working) -> DefectDraft:
-    """a03's state at 15 written to its predecessor's value: the series
-    repeats, and no check fires."""
-    match = {"record_id": "a03", "property": "state__care", "sim_time": 15}
-    return draft(working.write(_HISTORY, match, "value", "waiting"))
+_NEVER_NULL = (
+    ContractRule.DECLARED_VALUE_HOLDS,
+    ContractRule.ENGINE_COLUMN_HOLDS_TYPE,
+)
+"""The rules a NULL in a `required`, never-NULL engine-written cell breaks."""
+
+
+def _nulled_flag(working: Working) -> DefectDraft:
+    """b01's retiring flag nulled: the cell breaks its declaration and its
+    engine contract, and no check fires."""
+    match = {"record_id": "b01"}
+    return draft(working.write(_WARDS, match, "prop__capacity__retiring", None))
 
 
 class _CountingOracle:
@@ -92,9 +96,8 @@ def test_check_oracles_are_one_per_check_code_in_number_order() -> None:
 
 
 def test_codes_are_sorted_by_number(working: Working) -> None:
-    """Patient a02 deleted breaks C6, C10, C17 and C18: declared in
-    check-number order, not text order, the contract rules it breaks named
-    beside them."""
+    """Patient a02 deleted breaks C6, C10, C17, C18 and C23: declared in
+    check-number order, not text order."""
     deleted = draft(working.remove(_PATIENTS, _A02))
 
     assert _declared(working, deleted) == [_DELETED]
@@ -109,10 +112,10 @@ def test_codes_alone_carry_no_contract_rules(working: Working) -> None:
 
 
 def test_contract_rule_alone_declares_contract_only(working: Working) -> None:
-    """A history value repeating its predecessor breaks one contract rule
-    and no check: `contract-only`, the rule named."""
-    assert _declared(working, _repeated_value(working)) == [
-        (("contract-only",), (ContractRule.HISTORY_VALUE_CHANGES,))
+    """A never-NULL flag nulled breaks contract rules and no check:
+    `contract-only`, the rules named."""
+    assert _declared(working, _nulled_flag(working)) == [
+        (("contract-only",), _NEVER_NULL)
     ]
 
 
@@ -125,12 +128,12 @@ def test_nothing_broken_declares_none(working: Working) -> None:
 
 
 def test_one_record_per_draft_in_draft_order(working: Working) -> None:
-    """A probe, a repeated history value and a deleted patient resolve to
+    """A probe, a nulled flag and a deleted patient resolve to
     one record each, in draft order, each carrying its draft's class, rule
     and locator."""
     drafts = (
         probe(_PATIENTS, working.row(_PATIENTS, _A03), "prop__state__care"),
-        _repeated_value(working),
+        _nulled_flag(working),
         draft(working.remove(_PATIENTS, _A02)),
     )
 
@@ -138,7 +141,7 @@ def test_one_record_per_draft_in_draft_order(working: Working) -> None:
 
     assert [(record.impact, record.contract_rules) for record in records] == [
         (("none",), None),
-        (("contract-only",), (ContractRule.HISTORY_VALUE_CHANGES,)),
+        (("contract-only",), _NEVER_NULL),
         _DELETED,
     ]
     assert [

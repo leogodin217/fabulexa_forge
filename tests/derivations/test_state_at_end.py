@@ -336,21 +336,21 @@ class TestColumnsAndOrdering:
                     "r2",
                     created=5,
                     last_mutation=5,
-                    record_index=0,
+                    record_index=1,
                     props={"status": "b", "score": "2"},
                 ),
                 record_row(
                     "r1",
                     created=5,
                     last_mutation=5,
-                    record_index=1,
+                    record_index=2,
                     props={"status": "a", "score": "1"},
                 ),
                 record_row(
                     "r0",
                     created=0,
                     last_mutation=0,
-                    record_index=2,
+                    record_index=0,
                     props={"status": "z", "score": "0"},
                 ),
             ],
@@ -557,7 +557,7 @@ class TestDeterminism:
                     "r2",
                     created=0,
                     last_mutation=0,
-                    record_index=1,
+                    record_index=0,
                     props={"status": "b", "score": "6"},
                     fork_path="other/branch",
                 ),
@@ -658,7 +658,7 @@ class TestRowCells:
         assert {r[_REC_ID]: r[_N_PREFIX:] for r in rows}["x02"] == ("o03", "order", 1)
 
     @pytest.mark.nonconformant_emit(
-        checks=frozenset({"C2", "C17", "C19"}),
+        checks=frozenset({"C2", "C17", "C19", "C23"}),
         reason="a duplicated order whose copy names a dangle is the row whose own"
         " index cell the projection must read",
     )

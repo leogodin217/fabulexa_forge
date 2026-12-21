@@ -1061,7 +1061,7 @@ def test_decision_cells_are_null_unless_given() -> None:
 
 def test_decision_declared_with_the_helpers_conforms(tmp_path: Path) -> None:
     """An `engine__decision` row on a type's lifecycle run, declared and filled
-    through the two helpers, passes C1-C20 (C18 among them)."""
+    through the two helpers, passes C1-C23 (C18 among them)."""
     write_emit(
         tmp_path,
         types=[
@@ -1380,7 +1380,7 @@ def test_extra_blocks_carried_verbatim(tmp_path: Path) -> None:
 
 
 @pytest.mark.nonconformant_emit(
-    checks={"C11", "C17", "C19"},
+    checks={"C11", "C17", "C19", "C21", "C23"},
     reason="values the builder must not correct: an untracked property's history, a "
     "reference to no ward, an origin the type does not declare",
 )

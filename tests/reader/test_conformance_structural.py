@@ -83,8 +83,11 @@ _VALIDATE_IDS = (
     "C18",
     "C19",
     "C20",
+    "C21",
+    "C22",
+    "C23",
 )
-"""The check ids `validate` returns, in order: C1 to C13, then C15 to C20."""
+"""The check ids `validate` returns, in order: C1 to C13, then C15 to C23."""
 
 
 def _check(emit_dir: Path, check_id: str) -> CheckResult:
@@ -1589,14 +1592,14 @@ class TestValidate:
             report = validate(emit)
         assert tuple(r.check for r in report.results) == _VALIDATE_IDS
 
-    def test_returns_nineteen_results_c1_to_c20_without_c14(
+    def test_returns_twenty_two_results_c1_to_c23_without_c14(
         self, base_fixtures: dict[str, Path]
     ) -> None:
-        """validate returns nineteen results: C1 to C13, then C15 to C20."""
+        """validate returns twenty-two results: C1 to C13, then C15 to C23."""
         with open_emit(base_fixtures["spanning"]) as emit:
             ids = [r.check for r in validate(emit).results]
-        assert len(ids) == 19
-        assert ids == [f"C{n}" for n in range(1, 21) if n != 14]
+        assert len(ids) == 22
+        assert ids == [f"C{n}" for n in range(1, 24) if n != 14]
 
     def test_spanning_is_ok(self, base_fixtures: dict[str, Path]) -> None:
         """The spanning fixture's report is ok."""

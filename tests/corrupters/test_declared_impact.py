@@ -157,11 +157,11 @@ def test_claim_10_exact_copy_of_a_nulled_membership_row_declares_c20_not_c7(
 # ---------------------------------------------------------------------------
 
 
-def test_claim_13_collide_onto_the_records_value_declares_contract_only(
+def test_claim_13_collide_onto_the_records_value_declares_c22(
     tmp_path: Path,
 ) -> None:
     """Claim 13: colliding t001's 3·DAY shift onto 1·DAY leaves C6's
-    `value DESC` reading `night`, the records value: `contract-only`, and
+    `value DESC` reading `night`, the records value: the tie declares C22, and
     validate passes C6 and C13."""
     run = corrupt_and_validate(
         tmp_path,
@@ -179,15 +179,15 @@ def test_claim_13_collide_onto_the_records_value_declares_contract_only(
             shift=ShiftCollide(kind="collide"),
         ),
     )
-    assert run.impacts == [["contract-only"]]
+    assert run.impacts == [["C22"]]
     assert not run.failing & {"C6", "C13"}
 
 
-def test_claim_14_offset_of_a_non_anchor_past_slice_at_declares_contract_only(
+def test_claim_14_offset_of_a_non_anchor_past_slice_at_declares_c21(
     tmp_path: Path,
 ) -> None:
     """Claim 14: p001's 2·DAY status row (not the anchor) moved +2 days, past
-    `slice_at`, declares `contract-only`."""
+    `slice_at`, declares C21."""
     run = corrupt_and_validate(
         tmp_path,
         build_recipe_emit,
@@ -207,7 +207,7 @@ def test_claim_14_offset_of_a_non_anchor_past_slice_at_declares_contract_only(
             ),
         ),
     )
-    assert run.impacts == [["contract-only"]]
+    assert run.impacts == [["C21"]]
 
 
 @pytest.mark.parametrize(
@@ -215,7 +215,7 @@ def test_claim_14_offset_of_a_non_anchor_past_slice_at_declares_contract_only(
     [
         pytest.param(
             rows_where("records__admission", record_id="a001"),
-            ["contract-only"],
+            ["C23"],
             id="unreferenced_admission",
         ),
         pytest.param(
@@ -227,7 +227,7 @@ def test_claim_15_exact_copy_declares(
     target: Target, expected: list[str], tmp_path: Path
 ) -> None:
     """Claim 15: an exact copy of the unpinned, unreferenced, listed admission
-    a001 declares `contract-only`; of the holders row, C20."""
+    a001 declares C23; of the holders row, C20."""
     run = corrupt_and_validate(tmp_path, build_recipe_emit, _exact_copy(target))
     assert run.impacts == [expected]
 

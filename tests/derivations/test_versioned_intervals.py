@@ -1,7 +1,7 @@
 """Tests for derivations.versioned_intervals.build_versioned_intervals_sql.
 
 Each condition from the design doc's condition table gets a test. Every emit
-`_build_emit` writes passes C1–C20 (it asserts so): each record's
+`_build_emit` writes passes C1–C23 (it asserts so): each record's
 `created_sim_time` is its first history instant, and each test's history
 rows carry a creation seed per tracked property there (the property's value
 then, NULL if absent). A test whose subject is a defect writes through
@@ -95,7 +95,7 @@ def _build_emit(
     record_rows: list[tuple[Any, ...]] | None = None,
     kind: str = "item",
 ) -> Path:
-    """`_write_item_emit`, then assert the emit passes C1–C20."""
+    """`_write_item_emit`, then assert the emit passes C1–C23."""
     emit_dir = _write_item_emit(tmp_path, history_rows, record_cols, record_rows, kind)
     assert_conformant(emit_dir)
     return emit_dir
@@ -349,8 +349,8 @@ class TestOrdering:
                 ("trunk", "item", "r1", "status", 20, "b"),
             ],
             record_rows=[
-                ("trunk", "r1", 10, True, None, 20, "b", None),
                 ("trunk", "r2", 5, True, None, 15, "y", None),
+                ("trunk", "r1", 10, True, None, 20, "b", None),
             ],
         )
         rows = _run(emit_dir, "item", frozenset({"status"}))
@@ -567,6 +567,10 @@ class TestDuplicateRows:
     @pytest.mark.parametrize(
         "records_filter", [{}, {"prop__status": ["b", "x"]}], ids=["all", "filtered"]
     )
+    @pytest.mark.nonconformant_emit(
+        checks={"C22"},
+        reason="a history row is doubled: the version it splits is the subject",
+    )
     def test_duplicate_history_row_adds_a_zero_length_version(
         self, tmp_path: Path, records_filter: dict[str, str | list[str]]
     ) -> None:
@@ -575,9 +579,8 @@ class TestDuplicateRows:
         to the next boundary, both carrying the doubled value (the design
         doc's § Mechanism 2, Versions: versions 1..k-1 at t run from t to t).
 
-        The doubled row is a write defect no C1–C20 check catches (validate
-        passes the emit), so it is written unchecked through
-        `_write_item_emit`.
+        The doubled row is a write defect (C22), so the emit is written
+        unchecked through `_write_item_emit`.
         """
         twin = _run(
             _build_emit(
@@ -608,14 +611,17 @@ class TestDuplicateRows:
     @pytest.mark.parametrize(
         "records_filter", [{}, {"prop__status": ["b", "x"]}], ids=["all", "filtered"]
     )
+    @pytest.mark.nonconformant_emit(
+        checks={"C23"},
+        reason="a records row is doubled: that it adds no version is the subject",
+    )
     def test_duplicate_records_row_adds_no_version(
         self, tmp_path: Path, records_filter: dict[str, str | list[str]]
     ) -> None:
         """A doubled records row gives the twin's rows, one per version key.
 
-        The doubled row (record_index included) is a write defect no C1–C20
-        check catches (validate passes the emit), so it is written unchecked
-        through `write_emit`.
+        The doubled row (record_index included) is a write defect (C23), so
+        the emit is written unchecked through `write_emit`.
         """
         twin = _run(
             _build_emit(

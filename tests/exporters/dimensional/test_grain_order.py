@@ -252,6 +252,10 @@ def test_history_point_renders_rows_ascending_by_sim_time(tmp_path: Path) -> Non
     ]
 
 
+@pytest.mark.nonconformant_emit(
+    checks=frozenset({"C22"}),
+    reason="u01's five statuses share one instant: the tie's order is the subject",
+)
 def test_history_point_tie_renders_null_first_then_values_descending(
     tmp_path: Path,
 ) -> None:
@@ -290,8 +294,9 @@ def test_membership_repeated_key_renders_copies_in_member_order(
 
 
 @pytest.mark.nonconformant_emit(
-    checks=frozenset({"C20"}),
-    reason="w01's two slots share join_index 0: the repeated key is the subject",
+    checks=frozenset({"C20", "C22"}),
+    reason="w01's two slots share join_index 0 and u01's statuses tie: the repeated "
+    "keys are the subject",
 )
 def test_exports_byte_identical_across_runs_and_insertion_orders(
     tmp_path: Path,

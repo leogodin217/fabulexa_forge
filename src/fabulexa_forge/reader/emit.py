@@ -700,7 +700,7 @@ def open_emit(emit_dir: Path) -> Emit:
     so a zone-bearing value reads the same on every machine.
 
     Opening performs the version gate and a structural parse only — it does NOT
-    run conformance (C1–C20). A sidecar may open successfully and still be
+    run conformance (C1–C23). A sidecar may open successfully and still be
     non-conformant; call `validate` to assess conformance.
 
     Args:

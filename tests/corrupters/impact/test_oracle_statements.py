@@ -8,8 +8,8 @@ whose one untracked cell no oracle reads. C10 reads membership rows, which
 the synthetic emit lacks: it is counted on the spanning fixture's holders.
 C9 reads in Arrow and issues no statement at all.
 
-The six oracles of C3, C12 and C17 to C20, and `contract_rules_broken` over
-its nine rules, are counted on the spanning fixture, which carries every read
+The oracles of C3, C12 and C17 to C23, and `contract_rules_broken` over
+its rules, are counted on the spanning fixture, which carries every read
 set they have: one draft carrying every act of the
 whole-emit draft set with its column probes, against 1,000 drafts (that one
 and the first 999 of the set, cycled), and one draft writing ward

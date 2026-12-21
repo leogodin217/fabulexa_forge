@@ -1,14 +1,13 @@
-"""A second reading of the contract rules, in plain Python.
+"""A second reading of the contract rules and of C21 to C23, in plain Python.
 
 `checked_rules` takes a source bundle, the output of a one-operation corrupt
-run over it and the run's defects, and works out which rules each defect
+run over it and the run's defects, and works out which of them each defect
 breaks, from three things only: the two bundles' rows, their sidecars, and
 the defect's class and location. It shares nothing with
-`fabulexa_forge.corrupters.impact`, whose `contract_rules` the tests hold to
-it.
+`fabulexa_forge.corrupters.impact`, whose declarations the tests hold to it.
 
 Each rule has **subjects** (a history series, a records identity, a table's
-index sequence, a cell, a holders or waiters interval). A defect breaks a
+index sequence, an instant, a cell, a holders or waiters interval). A defect breaks a
 rule when a subject is broken in the output and the defect touches what that
 subject is judged on. `broken_subjects` finds the broken ones over a whole
 bundle, `_touched_subjects` those a defect touches.
@@ -35,17 +34,23 @@ if TYPE_CHECKING:
 Row = dict[str, Any]
 Subject = tuple[object, ...]
 
+CODES = ("C21", "C22", "C23")
+"""The checks read here, in the order a defect's `impact` lists them."""
+
 RULES = (
-    "history-time-increases",
-    "history-value-changes",
-    "history-within-slice",
-    "one-row-per-record",
-    "record-index-dense",
     "declared-value-holds",
     "engine-column-holds-type",
     "interval-within-holder",
 )
-"""The rules' names, in the order a defect lists them."""
+"""The rules' names, in the order a defect's `contract_rules` lists them."""
+
+_INSTANTS = {
+    "fixed": ("sim_time",),
+    "records": ("created_sim_time", "last_mutation_sim_time", "deactivated_at"),
+    "membership": ("joined_sim_time", "left_sim_time"),
+}
+"""The columns that record an instant already reached, per table category; a
+`lifecycle_entered` column is one too."""
 
 _SERIES = ("fork_path", "kind", "record_id", "property")
 
@@ -195,15 +200,40 @@ def read_golden(golden_dir: Path) -> Bundle:
 
 
 def _broken_series(bundle: Bundle) -> Iterator[tuple[str, Subject]]:
-    """The three rules of a series."""
+    """Series with two rows at one instant, a value repeated, or a NULL after
+    the first row of a property not marked `may_be_emptied`."""
+    marked = {
+        (table.entry["record_kind"], column["name"].removeprefix("prop__"))
+        for table in bundle.of_category("records")
+        for column in table.entry["columns"]
+        if column.get("may_be_emptied")
+    }
     for key, rows in bundle.series.items():
-        neighbours = list(zip(rows, rows[1:]))
-        if any(a["sim_time"] == b["sim_time"] for a, b in neighbours):
-            yield "history-time-increases", key
-        if any(a["value"] == b["value"] for a, b in neighbours):
-            yield "history-value-changes", key
-        if any(row["sim_time"] > bundle.slice_at for row in rows):
-            yield "history-within-slice", key
+        _fork, kind, _record_id, name = key
+        if any(
+            before["sim_time"] == after["sim_time"]
+            or before["value"] == after["value"]
+            or (after["value"] is None and (kind, name) not in marked)
+            for before, after in zip(rows, rows[1:])
+        ):
+            yield "C22", key
+
+
+def _broken_instants(bundle: Bundle) -> Iterator[tuple[str, Subject]]:
+    """Instants already reached that lie past the slice."""
+    for table in bundle.tables.values():
+        instants = [
+            *_INSTANTS[table.category],
+            *(
+                column["name"]
+                for column in table.entry["columns"]
+                if column.get("engine_written") == "lifecycle_entered"
+            ),
+        ]
+        for row in table.rows:
+            for name in instants:
+                if row[name] is not None and row[name] > bundle.slice_at:
+                    yield "C21", (table.name, table.key(row), name)
 
 
 def _broken_records(bundle: Bundle) -> Iterator[tuple[str, Subject]]:
@@ -211,7 +241,7 @@ def _broken_records(bundle: Bundle) -> Iterator[tuple[str, Subject]]:
     or a creation time going back."""
     for key, rows in bundle.records.items():
         if len(rows) > 1:
-            yield "one-row-per-record", key
+            yield "C23", key
     for table in bundle.of_category("records"):
         for fork in {row["fork_path"] for row in table.rows}:
             rows = [row for row in table.rows if row["fork_path"] == fork]
@@ -220,7 +250,7 @@ def _broken_records(bundle: Bundle) -> Iterator[tuple[str, Subject]]:
             if [row["record_index"] for row in rows] != list(
                 range(len(rows))
             ) or created != sorted(created):
-                yield "record-index-dense", (table.name, fork)
+                yield "C23", (table.name, fork)
 
 
 def _never_null(column: dict[str, Any]) -> bool:
@@ -364,11 +394,12 @@ def _broken_intervals(bundle: Bundle) -> Iterator[tuple[str, Subject]]:
 
 
 def broken_subjects(bundle: Bundle) -> dict[str, set[Subject]]:
-    """Every rule's broken subjects over the whole bundle; a rule that holds
-    everywhere is absent."""
+    """Every check's and rule's broken subjects over the whole bundle; one that
+    holds everywhere is absent."""
     broken: dict[str, set[Subject]] = defaultdict(set)
     for find in (
         _broken_series,
+        _broken_instants,
         _broken_records,
         _broken_cells,
         _broken_intervals,
@@ -446,9 +477,9 @@ def _touched_by_records_row(
     table's index sequence and the intervals it holds."""
     kind, record_id = touch.table.entry["record_kind"], row["record_id"]
     if touch.whole_row:
-        yield "one-row-per-record", (kind, row["fork_path"], record_id)
+        yield "C23", (kind, row["fork_path"], record_id)
     if touch.whole_row or touch.columns & {"record_index", "created_sim_time"}:
-        yield "record-index-dense", (touch.table.name, row["fork_path"])
+        yield "C23", (touch.table.name, row["fork_path"])
     for table in output.of_category("membership"):
         for member_row in table.rows:
             subject = (table.name, table.key(member_row))
@@ -461,8 +492,7 @@ def _touched_by_records_row(
 def _touched_by_event(row: Row, output: Bundle) -> Iterator[tuple[str, Subject]]:
     """The subjects judged on a `history` row: its series, and the intervals
     whose claim names the lifecycle the series belongs to."""
-    for rule in RULES[:3]:
-        yield rule, tuple(row[column] for column in _SERIES)
+    yield "C22", tuple(row[column] for column in _SERIES)
     for table in output.of_category("membership"):
         if _claim_column(table) is None:
             continue
@@ -481,6 +511,7 @@ def _touched_subjects(touch: Touch, output: Bundle) -> Iterator[tuple[str, Subje
         rows = table.rows if row is None else [row]
         for written in rows:
             cell = (table.name, table.key(written), column)
+            yield "C21", cell
             yield "declared-value-holds", cell
             yield "engine-column-holds-type", cell
     if row is None:
@@ -501,7 +532,8 @@ def _touched_subjects(touch: Touch, output: Bundle) -> Iterator[tuple[str, Subje
 def checked_rules(
     source: Bundle, output: Bundle, defects: list[dict[str, Any]]
 ) -> dict[str, tuple[str, ...]]:
-    """The contract rules each defect of a one-operation run breaks.
+    """The checks of `CODES` and the contract rules each defect of a
+    one-operation run breaks.
 
     Args:
         source: The bundle the run read.
@@ -509,7 +541,8 @@ def checked_rules(
         defects: The run's defects, as `defects.json` holds them.
 
     Returns:
-        `defect_id` -> the rules' names in `RULES` order, empty for none.
+        `defect_id` -> the codes in `CODES` order, then the rules' names in
+        `RULES` order; empty for none.
     """
     broken = broken_subjects(output)
     checked: dict[str, tuple[str, ...]] = {}
@@ -520,7 +553,9 @@ def checked_rules(
             for rule, subject in _touched_subjects(touch, output)
             if subject in broken.get(rule, set())
         }
-        checked[defect["defect_id"]] = tuple(rule for rule in RULES if rule in hit)
+        checked[defect["defect_id"]] = tuple(
+            name for name in (*CODES, *RULES) if name in hit
+        )
     return checked
 
 
@@ -532,9 +567,12 @@ def read_defects(directory: Path) -> list[dict[str, Any]]:
 
 
 def declared_rules(defects: list[dict[str, Any]]) -> dict[str, tuple[str, ...]]:
-    """`defect_id` -> the `contract_rules` each defect declares, empty when it
-    has no such member."""
+    """`defect_id` -> the checks of `CODES` in each defect's `impact`, then its
+    `contract_rules`, none when it has no such member."""
     return {
-        defect["defect_id"]: tuple(defect.get("contract_rules", ()))
+        defect["defect_id"]: (
+            *(code for code in defect["impact"] if code in CODES),
+            *defect.get("contract_rules", ()),
+        )
         for defect in defects
     }

@@ -1,4 +1,4 @@
-"""Conformance checks C1–C13 and C15–C20 for base-layer emits.
+"""Conformance checks C1–C13 and C15–C23 for base-layer emits.
 
 Independent reimplementation of the vendored base-format conformance procedure
 (`contract/base-format.md` § Conformance procedure). Zero imports outside the
@@ -47,7 +47,7 @@ from fabulexa_forge.reader.sidecar import ColumnSpec, Role, TemporalClass
 
 @dataclass(frozen=True)
 class CheckResult:
-    """Outcome of one conformance check (C1–C13, C15–C20).
+    """Outcome of one conformance check (C1–C13, C15–C23).
 
     `passed` is the authoritative verdict; `messages` and `skips` are diagnostics
     and never decide pass/fail.
@@ -257,6 +257,21 @@ PS_ENGINE_SUBJECT_KIND_COLUMN: str = "ref_kind__subject"
 # The origin form whose rows carry no origin_number, and every engine row's origin.
 PS_LISTED_FORM: str = "listed"
 PS_ENGINE_ORIGIN: str = "engine"
+
+# ---------------------------------------------------------------------------
+# Pinned spec (PS) — the instants C21 holds to the slice
+# ---------------------------------------------------------------------------
+
+# The contract's one fixed-category table.
+_PS_HISTORY_TABLE: str = "history"
+
+# The columns that record an instant already reached, by table category; a
+# records table's lifecycle_entered columns are such columns too.
+_PS_REACHED_INSTANTS: dict[str, tuple[str, ...]] = {
+    "records": ("created_sim_time", "last_mutation_sim_time", "deactivated_at"),
+    "membership": ("joined_sim_time", "left_sim_time"),
+}
+_PS_HISTORY_INSTANTS: tuple[str, ...] = ("sim_time",)
 
 # ---------------------------------------------------------------------------
 # Catalog-probe helpers
@@ -2928,7 +2943,7 @@ def _check_c16(emit: "Emit") -> CheckResult:
 
 
 # ---------------------------------------------------------------------------
-# Exhaustive semantic checks (C17–C20)
+# Exhaustive semantic checks (C17–C23)
 # ---------------------------------------------------------------------------
 
 
@@ -4207,6 +4222,68 @@ def _check_c19(emit: "Emit") -> CheckResult:
     )
 
 
+def _order_break_reasons(
+    emit: "Emit",
+    table_name: str,
+    group: tuple[str, ...],
+    ordinal_column: str,
+    instant_column: str,
+    repeated_sql: str,
+) -> "Iterator[tuple[object, str]]":
+    """The rows of a table that break its order (C20, C23): within each
+    `group`, `ordinal_column` runs 0..n-1 with no gap or repeat and
+    `instant_column` does not decrease as it rises; and the rows
+    `repeated_sql` holds of. One statement.
+
+    Args:
+        emit: An open emit.
+        table_name: The table to read.
+        group: The columns one sequence shares.
+        ordinal_column: The ordinal; one that does not cast to BIGINT is out
+            of place.
+        instant_column: The instant the ordinal follows.
+        repeated_sql: A boolean SQL expression over the table's rows: the row
+            shares its record_id with another.
+
+    Yields:
+        `(record_id, reason)` per failing row and clause.
+    """
+    keys = ", ".join(_quote_identifier(column) for column in group)
+    ordinal_cell = f"TRY_CAST({_quote_identifier(ordinal_column)} AS BIGINT)"
+    instant_cell = _quote_identifier(instant_column)
+    rows = emit.query(
+        f"SELECT record_id, fork_path, ordinal, position, instant, previous, "
+        f"  repeated, ordinal IS DISTINCT FROM position AS misplaced, "
+        f"  instant < previous AS decreasing FROM ("
+        f'  SELECT "fork_path" AS fork_path, "record_id" AS record_id, '
+        f"    {ordinal_cell} AS ordinal, ROW_NUMBER() OVER w - 1 AS position, "
+        f"    {instant_cell} AS instant, LAG({instant_cell}) OVER w AS previous, "
+        f"    {repeated_sql} AS repeated "
+        f"  FROM {_quote_identifier(table_name)} "
+        f"  WINDOW w AS (PARTITION BY {keys} ORDER BY {ordinal_cell}, {instant_cell})"
+        f") WHERE misplaced OR decreasing OR repeated "
+        f"ORDER BY fork_path, record_id, position",
+        (),
+    )
+    for record_id, fork_path, ordinal, position, instant, previous, *flags in rows:
+        repeated, misplaced, decreasing = flags
+        if repeated:
+            yield record_id, f"more than one row carries it on fork_path {fork_path!r}"
+        if misplaced:
+            yield (
+                record_id,
+                f"{ordinal_column} {ordinal!r} at position {position} on "
+                f"fork_path {fork_path!r}: {ordinal_column} runs 0..n-1 with no "
+                f"gap or repeat",
+            )
+        elif decreasing:
+            yield (
+                record_id,
+                f"{instant_column} {instant!r} at {ordinal_column} {ordinal!r} on "
+                f"fork_path {fork_path!r} decreases from {previous!r}",
+            )
+
+
 def _check_c20(emit: "Emit") -> CheckResult:
     """C20: Join order, exhaustive.
 
@@ -4234,38 +4311,279 @@ def _check_c20(emit: "Emit") -> CheckResult:
             skips,
         ):
             continue
-        rows = emit.query(
-            f"SELECT fork_path, record_id, join_index, position, joined, previous "
-            f"FROM ("
-            f'  SELECT "fork_path" AS fork_path, "record_id" AS record_id, '
-            f'    "join_index" AS join_index, "joined_sim_time" AS joined, '
-            f"    ROW_NUMBER() OVER w - 1 AS position, "
-            f'    LAG("joined_sim_time") OVER w AS previous '
-            f"  FROM {_quote_identifier(table_spec.name)} "
-            f'  WINDOW w AS (PARTITION BY "fork_path", "record_id" '
-            f'    ORDER BY "join_index", "joined_sim_time")'
-            f") WHERE join_index IS DISTINCT FROM position OR joined < previous "
-            f"ORDER BY fork_path, record_id, position",
-            (),
-        )
-        for fork_path, record_id, join_index, position, joined, previous in rows:
-            if join_index != position:
-                reason = (
-                    f"join_index {join_index!r} at position {position} on "
-                    f"fork_path {fork_path!r}: join_index runs 0..n-1 with no "
-                    f"gap or repeat"
-                )
-            else:
-                reason = (
-                    f"joined_sim_time {joined!r} at join_index {join_index!r} on "
-                    f"fork_path {fork_path!r} decreases from {previous!r}"
-                )
-            messages.append(
-                _row_message("C20", table_spec.name, None, record_id, reason)
+        messages.extend(
+            _row_message("C20", table_spec.name, None, record_id, reason)
+            for record_id, reason in _order_break_reasons(
+                emit,
+                table_spec.name,
+                ("fork_path", "record_id"),
+                "join_index",
+                "joined_sim_time",
+                "FALSE",
             )
+        )
 
     return CheckResult(
         check="C20",
+        passed=len(messages) == 0,
+        messages=tuple(messages),
+        skips=tuple(skips),
+    )
+
+
+def reached_instants(table_spec: "TableSpec") -> tuple[str, ...]:
+    """The columns of a table that record an instant already reached (C21).
+
+    Args:
+        table_spec: A table entry.
+
+    Returns:
+        `sim_time` for `history`; a records or membership table's fixed
+        instants, then its `lifecycle_entered` columns, whatever their name.
+    """
+    if table_spec.name == _PS_HISTORY_TABLE:
+        return _PS_HISTORY_INSTANTS
+    return _PS_REACHED_INSTANTS.get(table_spec.category, ()) + tuple(
+        column.name
+        for column in table_spec.columns
+        if column.engine_written == "lifecycle_entered"
+    )
+
+
+def past_slice_sql(instant_expr: str, slice_expr: str) -> str:
+    """Whether an instant is after the slice (C21); NULL for a NULL instant
+    and for one that does not cast to BIGINT, whose type other checks hold.
+
+    Args:
+        instant_expr: The SQL expression of the instant.
+        slice_expr: The SQL expression of the branch's slice_at.
+
+    Returns:
+        The boolean expression.
+    """
+    return f"TRY_CAST({instant_expr} AS BIGINT) > {slice_expr}"
+
+
+def _check_c21(emit: "Emit") -> CheckResult:
+    """C21: Slice bound, exhaustive.
+
+    No column that records an instant already reached is after its branch's
+    `slice_at`: `history.sim_time`; a records table's `created_sim_time`,
+    `last_mutation_sim_time`, `deactivated_at` and `lifecycle_entered`
+    columns; a membership table's `joined_sim_time` and `left_sim_time`. NULL
+    passes.
+
+    Args:
+        emit: An open emit.
+
+    Returns:
+        A CheckResult for C21.
+    """
+    messages: list[str] = []
+    skips: list[str] = []
+    catalog_tables = _catalog_tables(emit)
+    branches = emit.sidecar.branches()
+    slices = ", ".join("(?, ?)" for _ in branches)
+
+    for table_spec in emit.sidecar.tables():
+        instants = reached_instants(table_spec)
+        read = ("fork_path", "record_id", *instants)
+        if (
+            not branches
+            or not instants
+            or not _columns_declared(table_spec, read, "C21", messages)
+            or not _catalog_ready(
+                emit, catalog_tables, table_spec.name, read, "C21", skips
+            )
+        ):
+            continue
+        cells = [f"t.{_quote_identifier(column)}" for column in instants]
+        flags = [f"({past_slice_sql(cell, 's.slice_at')})" for cell in cells]
+        rows = emit.query(
+            f'SELECT t."record_id", t."fork_path", s.slice_at, '
+            f"{', '.join(cells + flags)} "
+            f"FROM {_quote_identifier(table_spec.name)} AS t "
+            f"JOIN (VALUES {slices}) AS s(fork_path, slice_at) "
+            f'ON s.fork_path = t."fork_path" '
+            f"WHERE {' OR '.join(flags)} "
+            f'ORDER BY t."fork_path", t."record_id", {", ".join(cells)}',
+            tuple(v for b in branches for v in (b.fork_path, b.slice_at)),
+        )
+        for record_id, fork_path, slice_at, *values in rows:
+            past = values[len(instants) :]
+            messages.extend(
+                _row_message(
+                    "C21",
+                    table_spec.name,
+                    column,
+                    record_id,
+                    f"{value!r} is after slice_at {slice_at} of fork_path "
+                    f"{fork_path!r}",
+                )
+                for column, value, is_past in zip(instants, values, past)
+                if is_past
+            )
+
+    return CheckResult(
+        check="C21",
+        passed=len(messages) == 0,
+        messages=tuple(messages),
+        skips=tuple(skips),
+    )
+
+
+def emptied_properties(tables: "Sequence[TableSpec]") -> list[list[str]]:
+    """The properties a later `history` row may hold NULL for (C22).
+
+    Args:
+        tables: The table entries.
+
+    Returns:
+        `[kind, property]` per records `prop__` column carrying
+        `may_be_emptied`.
+    """
+    return [
+        [table_spec.record_kind, column.name[len(PROP_PREFIX) :]]
+        for table_spec in tables
+        if table_spec.category == "records" and table_spec.record_kind is not None
+        for column in table_spec.columns
+        if column.may_be_emptied is True and column.name.startswith(PROP_PREFIX)
+    ]
+
+
+def series_breaks_sql(history: str) -> str:
+    """The rows that break their `history` series (C22), each with the three
+    clauses as flags: `tied` (it shares its `sim_time` with the row before
+    it), `repeated` (it holds that row's value), `emptied` (it is NULL, is not
+    the first and its property is not marked).
+
+    Args:
+        history: The SQL relation holding whole series.
+
+    Returns:
+        A SELECT of `fork_path`, `kind`, `record_id`, `property`, `sim_time`,
+        `value` and the three flags. Its one bind parameter is
+        `emptied_properties`' result.
+    """
+    return (
+        "SELECT * FROM ("
+        '  SELECT "fork_path", "kind", "record_id", "property", "sim_time", "value", '
+        '    position > 1 AND "sim_time" = previous_time AS tied, '
+        '    position > 1 AND "value" IS NOT DISTINCT FROM previous_value AS repeated, '
+        '    position > 1 AND "value" IS NULL '
+        '      AND NOT list_contains(?::VARCHAR[][], ["kind", "property"]) AS emptied '
+        '  FROM (SELECT "fork_path", "kind", "record_id", "property", "sim_time", '
+        '      "value", ROW_NUMBER() OVER w AS position, '
+        '      LAG("sim_time") OVER w AS previous_time, '
+        '      LAG("value") OVER w AS previous_value '
+        f"    FROM {history} WINDOW w AS ("
+        '      PARTITION BY "fork_path", "kind", "record_id", "property" '
+        '      ORDER BY "sim_time", "value"))'
+        ") WHERE tied OR repeated OR emptied"
+    )
+
+
+def _check_c22(emit: "Emit") -> CheckResult:
+    """C22: History series, exhaustive.
+
+    Within each history series, no two rows share a `sim_time`, each value
+    differs from the one before it, and no row but the first is NULL unless
+    the property's records column carries `may_be_emptied`.
+
+    Args:
+        emit: An open emit.
+
+    Returns:
+        A CheckResult for C22.
+    """
+    messages: list[str] = []
+    skips: list[str] = []
+    catalog_tables = _catalog_tables(emit)
+    tables = emit.sidecar.tables()
+    read = tuple(name for name, _ in _PS_HISTORY_BASE_COLUMNS)
+
+    for table_spec in tables:
+        if (
+            table_spec.name != _PS_HISTORY_TABLE
+            or not _columns_declared(table_spec, read, "C22", messages)
+            or not _catalog_ready(
+                emit, catalog_tables, table_spec.name, read, "C22", skips
+            )
+        ):
+            continue
+        rows = emit.query(
+            f"{series_breaks_sql(_quote_identifier(table_spec.name))} "
+            f'ORDER BY "fork_path", "kind", "record_id", "property", "sim_time"',
+            (emptied_properties(tables),),
+        )
+        for fork_path, kind, record_id, name, sim_time, value, *flags in rows:
+            clauses = (
+                "another row of the series is at that sim_time",
+                f"it repeats the value {value!r} of the row before it",
+                f"it is NULL after the first row and records__{kind}."
+                f"{PROP_PREFIX}{name} carries no may_be_emptied",
+            )
+            reasons = [clause for clause, broken in zip(clauses, flags) if broken]
+            messages.append(
+                _row_message(
+                    "C22",
+                    table_spec.name,
+                    None,
+                    record_id,
+                    f"{kind}.{name} at sim_time {sim_time!r} on fork_path "
+                    f"{fork_path!r}: {'; '.join(reasons)}",
+                )
+            )
+
+    return CheckResult(
+        check="C22",
+        passed=len(messages) == 0,
+        messages=tuple(messages),
+        skips=tuple(skips),
+    )
+
+
+def _check_c23(emit: "Emit") -> CheckResult:
+    """C23: Record order, exhaustive.
+
+    Per records table and fork_path, no two rows share a `record_id`,
+    `record_index` runs 0..n-1, and `created_sim_time` does not decrease as it
+    rises.
+
+    Args:
+        emit: An open emit.
+
+    Returns:
+        A CheckResult for C23.
+    """
+    messages: list[str] = []
+    skips: list[str] = []
+    catalog_tables = _catalog_tables(emit)
+    read = ("fork_path", "record_id", "record_index", "created_sim_time")
+
+    for table_spec in emit.sidecar.tables():
+        if (
+            table_spec.category != "records"
+            or not _columns_declared(table_spec, read, "C23", messages)
+            or not _catalog_ready(
+                emit, catalog_tables, table_spec.name, read, "C23", skips
+            )
+        ):
+            continue
+        messages.extend(
+            _row_message("C23", table_spec.name, None, record_id, reason)
+            for record_id, reason in _order_break_reasons(
+                emit,
+                table_spec.name,
+                ("fork_path",),
+                "record_index",
+                "created_sim_time",
+                'count(*) OVER (PARTITION BY "fork_path", "record_id") > 1',
+            )
+        )
+
+    return CheckResult(
+        check="C23",
         passed=len(messages) == 0,
         messages=tuple(messages),
         skips=tuple(skips),
@@ -4296,6 +4614,9 @@ _CHECKS: dict[str, Callable[["Emit"], CheckResult]] = {
     "C18": _check_c18,
     "C19": _check_c19,
     "C20": _check_c20,
+    "C21": _check_c21,
+    "C22": _check_c22,
+    "C23": _check_c23,
 }
 
 _RECOGNIZED_IDS: tuple[str, ...] = (
@@ -4318,6 +4639,9 @@ _RECOGNIZED_IDS: tuple[str, ...] = (
     "C18",
     "C19",
     "C20",
+    "C21",
+    "C22",
+    "C23",
 )
 
 
@@ -4376,13 +4700,14 @@ def validate(emit: "Emit") -> ConformanceReport:
     """Run the vendored conformance procedure against an opened emit.
 
     Reimplements the base-format conformance procedure independently of the
-    producer's emitters.conformance: nineteen checks, C1 to C13 then C15 to
-    C20 (C14 is vacant). C1 validates base.json against the vendored JSON
+    producer's emitters.conformance: twenty-two checks, C1 to C13 then C15
+    to C23 (C14 is vacant). C1 validates base.json against the vendored JSON
     Schema; C2–C5, C8, C12 and C15 are structural (catalog/sidecar agreement,
     required tables, column shapes, registry consistency, the published
-    surface); C6, C7, C9–C11, C13 and C16–C20 read the rows (round-trip, NULL
+    surface); C6, C7, C9–C11, C13 and C16–C23 read the rows (round-trip, NULL
     groups, pins, membership, SCD class, genesis rows, domain closure,
-    reference resolution, lifecycle state, origins and links, join order).
+    reference resolution, lifecycle state, origins and links, join order,
+    slice bound, history series, record order).
     Every check that tests a stored column for NULL runs with DuckDB's filter
     pushdown off, because 1.3.2 can answer such a test wrongly; C6 and C13
     test none and keep it, because they filter `history` once per property.
@@ -4396,7 +4721,7 @@ def validate(emit: "Emit") -> ConformanceReport:
         emit: An emit already opened — and therefore version-gated — by open_emit.
 
     Returns:
-        A report of nineteen CheckResults, C1 to C13 then C15 to C20.
+        A report of twenty-two CheckResults, C1 to C13 then C15 to C23.
 
     Raises:
         RunDatabaseError: An operational failure reading run.duckdb mid-check.
@@ -4416,7 +4741,7 @@ def run_check(emit: "Emit", check_id: str) -> CheckResult:
 
     Args:
         emit: An opened emit.
-        check_id: One of "C1".."C13", "C15".."C20".
+        check_id: One of "C1".."C13", "C15".."C23".
 
     Returns:
         The CheckResult for that check.

@@ -25,7 +25,7 @@ if TYPE_CHECKING:
 
 CheckCode = Literal[
     "C3", "C6", "C7", "C9", "C10", "C11", "C12", "C13", "C16", "C17", "C18", "C19",
-    "C20",
+    "C20", "C21", "C22", "C23",
 ]  # fmt: skip
 """A conformance check a corrupter can break: the codes an oracle declares."""
 
@@ -38,16 +38,6 @@ class ContractRule(StrEnum):
     stated as the rule that should hold, in table order
     (`docs/architecture/corrupters.md` § The impact vocabulary)."""
 
-    HISTORY_TIME_INCREASES = "history-time-increases"
-    """A series' `sim_time` strictly increases."""
-    HISTORY_VALUE_CHANGES = "history-value-changes"
-    """Consecutive rows of a series differ in value."""
-    HISTORY_WITHIN_SLICE = "history-within-slice"
-    """`history` ends at `slice_at`."""
-    ONE_ROW_PER_RECORD = "one-row-per-record"
-    """One records row per `(fork_path, record_id)`."""
-    RECORD_INDEX_DENSE = "record-index-dense"
-    """`record_index` runs 0..n-1 in creation order."""
     DECLARED_VALUE_HOLDS = "declared-value-holds"
     """A value satisfies its column's `required`, `min` and `max`."""
     ENGINE_COLUMN_HOLDS_TYPE = "engine-column-holds-type"

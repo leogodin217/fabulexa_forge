@@ -106,7 +106,7 @@ def test_canonical_order_compares_impacts_as_sequences() -> None:
     after every code, `contract-only` before `none`."""
     impacts = [["none"], ["C17"], ["C6", "C10"], ["C10"], ["C6"]]
     contract_only = _record(
-        impact=["contract-only"], contract_rules=[ContractRule.HISTORY_VALUE_CHANGES]
+        impact=["contract-only"], contract_rules=[ContractRule.DECLARED_VALUE_HOLDS]
     )
     manifest = _build([contract_only, *(_record(impact=impact) for impact in impacts)])
     assert [d.impact for d in manifest.defects] == [
@@ -191,8 +191,7 @@ def test_orphan_key_is_outside_identity_order_and_counts() -> None:
     deleted = _record(
         **{"class": "deleted_row"},
         rule="m_rule",
-        impact=["contract-only"],
-        contract_rules=[ContractRule.RECORD_INDEX_DENSE],
+        impact=["C23"],
         location=_row_locator(),
     )
 
@@ -214,14 +213,14 @@ def test_contract_rules_are_outside_identity_order_and_counts() -> None:
     records with the member stripped, get the same defect_ids, canonical order
     and counts, two of them apart only by their rules included; the built
     defects carry the rules."""
-    time, value = (
-        (ContractRule.HISTORY_TIME_INCREASES,),
-        (ContractRule.HISTORY_VALUE_CHANGES,),
+    value, interval = (
+        (ContractRule.DECLARED_VALUE_HOLDS,),
+        (ContractRule.INTERVAL_WITHIN_HOLDER,),
     )
     named = [
-        _record(rule="z_rule", contract_rules=time),
+        _record(rule="z_rule", contract_rules=value),
+        _record(rule="m_rule", contract_rules=interval),
         _record(rule="m_rule", contract_rules=value),
-        _record(rule="m_rule", contract_rules=time),
         _record(rule="a_rule"),
     ]
     stripped = [record.model_copy(update={"contract_rules": None}) for record in named]
@@ -234,9 +233,9 @@ def test_contract_rules_are_outside_identity_order_and_counts() -> None:
     assert with_rules.counts == without.counts
     assert [(d.rule, d.contract_rules) for d in with_rules.defects] == [
         ("a_rule", None),
+        ("m_rule", interval),
         ("m_rule", value),
-        ("m_rule", time),
-        ("z_rule", time),
+        ("z_rule", value),
     ]
     assert [(d.rule, d.contract_rules) for d in without.defects] == [
         ("a_rule", None),
@@ -276,8 +275,7 @@ def test_rowref_category_table_mismatch_raises_corrupt_error() -> None:
     its declared category; it is the table's sidecar category that differs."""
     record = _record(
         **{"class": "duplicate_row"},
-        impact=["contract-only"],
-        contract_rules=[ContractRule.ONE_ROW_PER_RECORD],
+        impact=["C23"],
         location={
             "kind": "row",
             "table": "records__patient",
@@ -319,8 +317,7 @@ def test_known_records_table_accepted() -> None:
     cleanly."""
     record = _record(
         **{"class": "duplicate_row"},
-        impact=["contract-only"],
-        contract_rules=[ContractRule.ONE_ROW_PER_RECORD],
+        impact=["C23"],
         location=_row_locator(table="records__patient", category="records"),
     )
     manifest = _build([record])

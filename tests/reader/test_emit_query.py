@@ -15,8 +15,8 @@ from ._emit_helpers import write_minimal_emit
 def _patient_row(
     record_id: str, record_index: int, active: bool, age: int, score: float
 ) -> dict[str, object]:
-    """One listed records__patient row on the trunk; an inactive one ended at 5."""
-    ended_at = None if active else 5
+    """One listed records__patient row on the trunk; an inactive one ended at 0."""
+    ended_at = None if active else 0
     return {
         "fork_path": "trunk",
         "record_id": record_id,

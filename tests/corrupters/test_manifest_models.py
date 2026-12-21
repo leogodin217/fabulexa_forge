@@ -60,14 +60,15 @@ def _defect_record_kwargs(**overrides: object) -> dict[str, object]:
 # ---------------------------------------------------------------------------
 
 
-def test_impact_code_vocabulary_is_the_docs_fifteen_entries() -> None:
+def test_impact_code_vocabulary_is_the_docs_eighteen_entries() -> None:
     """Claim 12: ImpactCode holds exactly C3, C6, C7, C9, C10, C11, C12, C13,
-    C16 to C20, `contract-only` and `none`."""
+    C16 to C23, `contract-only` and `none`."""
     entries = [entry for member in get_args(ImpactCode) for entry in get_args(member)]
     assert sorted(entries) == sorted(
         [
             *("C3", "C6", "C7", "C9", "C10", "C11", "C12", "C13"),
             *("C16", "C17", "C18", "C19", "C20"),
+            *("C21", "C22", "C23"),
             *("contract-only", "none"),
         ]
     )
@@ -135,15 +136,10 @@ def test_defect_record_invalid_impact_code_rejected() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_contract_rule_vocabulary_is_the_eight_published_names() -> None:
-    """ContractRule holds exactly the eight names a manifest can carry, in
+def test_contract_rule_vocabulary_is_the_three_published_names() -> None:
+    """ContractRule holds exactly the three names a manifest can carry, in
     table order."""
     assert [rule.value for rule in ContractRule] == [
-        "history-time-increases",
-        "history-value-changes",
-        "history-within-slice",
-        "one-row-per-record",
-        "record-index-dense",
         "declared-value-holds",
         "engine-column-holds-type",
         "interval-within-holder",
@@ -159,12 +155,12 @@ def test_contract_rules_accepted_beside_contract_only_and_codes(
     record = DefectRecord.model_validate(
         _defect_record_kwargs(
             impact=impact,
-            contract_rules=["record-index-dense", "declared-value-holds"],
+            contract_rules=["declared-value-holds", "interval-within-holder"],
         )
     )
     assert record.contract_rules == (
-        ContractRule.RECORD_INDEX_DENSE,
         ContractRule.DECLARED_VALUE_HOLDS,
+        ContractRule.INTERVAL_WITHIN_HOLDER,
     )
 
 
@@ -187,7 +183,7 @@ def test_none_with_contract_rules_rejected() -> None:
     with pytest.raises(ValidationError, match="cannot carry contract_rules"):
         DefectRecord.model_validate(
             _defect_record_kwargs(
-                impact=["none"], contract_rules=["history-value-changes"]
+                impact=["none"], contract_rules=["declared-value-holds"]
             )
         )
 
@@ -197,8 +193,8 @@ def test_none_with_contract_rules_rejected() -> None:
     "rules",
     [
         pytest.param([], id="empty"),
-        pytest.param(["record-index-dense", "record-index-dense"], id="repeat"),
-        pytest.param(["record-index-dense", "history-value-changes"], id="order"),
+        pytest.param(["declared-value-holds", "declared-value-holds"], id="repeat"),
+        pytest.param(["interval-within-holder", "declared-value-holds"], id="order"),
     ],
 )
 def test_contract_rules_empty_repeated_or_out_of_order_rejected(
@@ -511,7 +507,7 @@ def test_written_manifest_omits_absent_orphan_keys(tmp_path: Path) -> None:
         pytest.param({"plain": None}, id="without"),
         pytest.param(
             {
-                "named": ["history-time-increases", "interval-within-holder"],
+                "named": ["declared-value-holds", "interval-within-holder"],
                 "plain": None,
             },
             id="with",

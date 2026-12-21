@@ -1,7 +1,8 @@
-"""What `corrupt` declares in `contract_rules`, against an independent reader.
+"""What `corrupt` declares in `contract_rules`, and of C21 to C23 in `impact`,
+against an independent reader.
 
-`_contract_checker` works out each defect's broken rules from the bundles and
-the defect's location alone. It must equal the declared `contract_rules` on
+`_contract_checker` works out each defect's broken checks and rules from the
+bundles and the defect's location alone. They must equal the declared ones on
 every one-operation golden case, read from its committed output (which
 `test_golden_output` holds to a fresh run), and on one-operation runs over
 `build_run_intervals`, which break the rules no golden breaks. Those runs also
@@ -195,8 +196,8 @@ _RUNS: tuple[_Run, ...] = (
     _Run(
         "event-past-slice-at",
         _offset("over", 30, 100),
-        ("C6",),
-        ("history-within-slice",),
+        ("C6", "C21"),
+        (),
     ),
     _Run(
         "acuity-above-its-max",

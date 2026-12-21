@@ -445,7 +445,7 @@ def _reference_state(
             (),
             id="spanning-conflicting-copy",
             marks=pytest.mark.nonconformant_emit(
-                checks=frozenset({"C2", "C17"}),
+                checks=frozenset({"C2", "C17", "C23"}),
                 reason="the conflicting-copy spanning emit: a repeated customer "
                 "record_id",
             ),
@@ -509,7 +509,7 @@ def _code_and_message(sink: RecordingNoticeSink, start: int) -> list[tuple[str, 
 
 
 @pytest.mark.nonconformant_emit(
-    checks=frozenset({"C2", "C17"}),
+    checks=frozenset({"C2", "C17", "C23"}),
     reason="the conflicting-copy spanning emit: a repeated customer record_id",
 )
 def test_source_state_notices_equal_the_window_ending_at_t_plus_1(

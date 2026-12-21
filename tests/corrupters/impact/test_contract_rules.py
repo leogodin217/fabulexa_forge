@@ -1,12 +1,11 @@
-"""Decision cases for the contract-rule oracle: the rules over series,
-records and cells.
+"""Decision cases for the contract-rule oracle: the rules over cells.
 
 Each case simulates one operation and resolves its drafts: the result must
 name exactly the drafts whose acts participate in a broken rule's subject
 after the operation, each with exactly the rules it breaks. Each rule has a
-breaking and a non-breaking draft; each rule family also has a case built so
-an over-declaring oracle fails it (another subject of the family already
-broken by an earlier operation, this operation's act landing elsewhere). The
+breaking and a non-breaking draft, and a case built so an over-declaring
+oracle fails it (another cell already broken by an earlier operation, this
+operation's act landing elsewhere). The
 cases run on the spanning fixture (`slice_at` 100) except the declared
 bounds, which the spanning fixture declares on no column: they run on a
 one-record-type emit whose `score` declares `min` 0 and `max` 10.
@@ -41,7 +40,6 @@ _HISTORY = "history"
 _PATIENTS = "records__patient"
 _WARDS = "records__ward"
 _A02 = {"record_id": "a02"}
-_A03 = {"record_id": "a03"}
 _A04 = {"record_id": "a04"}
 _B01 = {"record_id": "b01"}
 
@@ -56,152 +54,6 @@ def _broken(
 def _event(record_id: str, prop: str, sim_time: int) -> dict[str, object]:
     """One patient history row's match."""
     return {"record_id": record_id, "property": prop, "sim_time": sim_time}
-
-
-# ---------------------------------------------------------------------------
-# History series
-# ---------------------------------------------------------------------------
-
-
-def test_tied_sim_time_breaks(working: Working) -> None:
-    """a03's discharge at 22 moved onto 15 ties, and ends its run before the
-    ward hold it took (15 to 22) does; a04's at 25 moved to 26 breaks
-    nothing."""
-    tied = draft(
-        working.write(_HISTORY, _event("a03", "state__care", 22), "sim_time", 15)
-    )
-    moved = draft(
-        working.write(_HISTORY, _event("a04", "state__care", 25), "sim_time", 26)
-    )
-
-    assert _broken(working, tied, moved) == {
-        0: (ContractRule.HISTORY_TIME_INCREASES, ContractRule.INTERVAL_WITHIN_HOLDER)
-    }
-
-
-def test_repeated_value_breaks(working: Working) -> None:
-    """a03's state at 15 written to `waiting` repeats its predecessor's;
-    a04's at 25 written to `admitted` does not."""
-    repeated = draft(
-        working.write(_HISTORY, _event("a03", "state__care", 15), "value", "waiting")
-    )
-    changed = draft(
-        working.write(_HISTORY, _event("a04", "state__care", 25), "value", "admitted")
-    )
-
-    assert _broken(working, repeated, changed) == {
-        0: (ContractRule.HISTORY_VALUE_CHANGES,)
-    }
-
-
-def test_sim_time_past_slice_at_breaks(working: Working) -> None:
-    """a03's state at 30 moved to 150 lies past slice_at; a04's at 25
-    moved onto slice_at itself does not."""
-    past = draft(
-        working.write(_HISTORY, _event("a03", "state__care", 30), "sim_time", 150)
-    )
-    at = draft(
-        working.write(_HISTORY, _event("a04", "state__care", 25), "sim_time", 100)
-    )
-
-    assert _broken(working, past, at) == {0: (ContractRule.HISTORY_WITHIN_SLICE,)}
-
-
-def test_series_touch_off_the_broken_series_is_not_broken(working: Working) -> None:
-    """An earlier operation tied a02's state series; a probe of a03's run
-    series and a write to a02's records state cell (a records act, which
-    reaches no series rule) are not returned."""
-    working.write(_HISTORY, _event("a02", "state__care", 15), "sim_time", 5)
-    working.begin()
-    other = probe(
-        _HISTORY, working.row(_HISTORY, _event("a03", "run__care", 30)), "value"
-    )
-    records = draft(working.write(_PATIENTS, _A02, "prop__state__care", "waiting"))
-
-    assert _broken(working, other, records) == {}
-
-
-def test_no_history_table_returns_no_series_draft(working: Working) -> None:
-    """A working set carrying no `history` table (an engine-invariant edge)
-    reads no series: a02's tracked state written returns nothing, and the
-    other rule families still resolve (a02's required run nulled breaks
-    its declaration and its engine contract)."""
-    del working.state.tables[_HISTORY]
-    working.begin()
-    state = draft(working.write(_PATIENTS, _A02, "prop__state__care", "waiting"))
-    required = draft(working.write(_PATIENTS, _A02, "prop__run__care", None))
-
-    assert _broken(working, state, required) == {
-        1: (ContractRule.DECLARED_VALUE_HOLDS, ContractRule.ENGINE_COLUMN_HOLDS_TYPE)
-    }
-
-
-# ---------------------------------------------------------------------------
-# Records identities and index sequences
-# ---------------------------------------------------------------------------
-
-
-def test_identity_on_two_rows_breaks(working: Working) -> None:
-    """b02 re-keyed as b01 (its index kept; it owns no membership row)
-    duplicates b01's identity; ward b03 appended at the next index and
-    creation time does not."""
-    b02 = working.row(_WARDS, {"record_id": "b02"})
-    rekeyed = draft(working.write(_WARDS, {"record_id": "b02"}, "record_id", "b01"))
-    appended = draft(
-        working.add(
-            _WARDS,
-            {**b02, "record_id": "b03", "record_index": 2, "presentation_id": "W003"},
-            transformed=("record_id", "record_index", "presentation_id"),
-        )
-    )
-
-    assert _broken(working, rekeyed, appended) == {
-        0: (ContractRule.ONE_ROW_PER_RECORD,)
-    }
-
-
-def test_index_gap_breaks(working: Working) -> None:
-    """b01's index written to 5 leaves the ward sequence 1, 5; a04 created
-    later keeps the patient sequence in creation order."""
-    gap = draft(working.write(_WARDS, _B01, "record_index", 5))
-    later = draft(working.write(_PATIENTS, _A04, "created_sim_time", 25))
-
-    assert _broken(working, gap, later) == {0: (ContractRule.RECORD_INDEX_DENSE,)}
-
-
-def test_creation_order_reversed_breaks(working: Working) -> None:
-    """a03 created at 1, before a02 (index 1, created 5), breaks the
-    order."""
-    reversed_order = draft(working.write(_PATIENTS, _A03, "created_sim_time", 1))
-
-    assert _broken(working, reversed_order) == {0: (ContractRule.RECORD_INDEX_DENSE,)}
-
-
-def test_records_touch_off_the_broken_sequence_is_not_broken(
-    working: Working,
-) -> None:
-    """An earlier operation left a gap in the ward sequence; a04 created
-    later and b01's name written touch nothing the identity and index
-    rules read there."""
-    working.write(_WARDS, _B01, "record_index", 5)
-    working.begin()
-    later = draft(working.write(_PATIENTS, _A04, "created_sim_time", 25))
-    name = draft(working.write(_WARDS, _B01, "prop__name", "East"))
-
-    assert _broken(working, later, name) == {}
-
-
-def test_records_touch_off_the_broken_identity_is_not_broken(
-    working: Working,
-) -> None:
-    """An earlier operation copied b01 at the next index (its identity on
-    two rows); re-keying b02 as b05 in the same table touches identities
-    that each hold one row, and no index."""
-    working.add(_WARDS, {**working.row(_WARDS, _B01), "record_index": 2})
-    working.begin()
-    rekeyed = draft(working.write(_WARDS, {"record_id": "b02"}, "record_id", "b05"))
-
-    assert _broken(working, rekeyed) == {}
 
 
 # ---------------------------------------------------------------------------
@@ -329,37 +181,36 @@ def test_engine_column_drifted_with_its_values_is_not_broken(
 
 
 def test_each_draft_names_its_own_rules(working: Working) -> None:
-    """Two drafts breaking different rules around one that breaks none: each
-    breaking draft is named under its own index with its own rule, the other
-    is absent."""
-    repeated = draft(
-        working.write(_HISTORY, _event("a03", "state__care", 15), "value", "waiting")
+    """Two drafts breaking different rules around one that breaks none (a03's
+    discharge at 22 moved onto 15 ends its run before the ward hold it took
+    does): each breaking draft is named under its own index with its own
+    rules, the other is absent."""
+    outlived = draft(
+        working.write(_HISTORY, _event("a03", "state__care", 22), "sim_time", 15)
     )
     name = draft(working.write(_WARDS, _B01, "prop__name", "East"))
-    gap = draft(working.write(_WARDS, _B01, "record_index", 5))
+    nulled = draft(working.write(_WARDS, _B01, "prop__capacity__retiring", None))
 
-    assert _broken(working, repeated, name, gap) == {
-        0: (ContractRule.HISTORY_VALUE_CHANGES,),
-        2: (ContractRule.RECORD_INDEX_DENSE,),
+    assert _broken(working, outlived, name, nulled) == {
+        0: (ContractRule.INTERVAL_WITHIN_HOLDER,),
+        2: (ContractRule.DECLARED_VALUE_HOLDS, ContractRule.ENGINE_COLUMN_HOLDS_TYPE),
     }
 
 
 def test_one_draft_names_its_rules_in_rule_order(working: Working) -> None:
-    """One draft whose acts break four rules, the last of them first, names
+    """One draft whose acts break three rules, the last of them first, names
     each once in ContractRule order."""
     several = draft(
+        working.write(_HISTORY, _event("a03", "state__care", 22), "sim_time", 15),
         working.write(_WARDS, _B01, "prop__capacity__retiring", None),
         working.write(_WARDS, {"record_id": "b02"}, "prop__capacity__retiring", None),
-        working.write(_WARDS, _B01, "record_index", 5),
-        working.write(_HISTORY, _event("a03", "state__care", 30), "sim_time", 150),
     )
 
     assert _broken(working, several) == {
         0: (
-            ContractRule.HISTORY_WITHIN_SLICE,
-            ContractRule.RECORD_INDEX_DENSE,
             ContractRule.DECLARED_VALUE_HOLDS,
             ContractRule.ENGINE_COLUMN_HOLDS_TYPE,
+            ContractRule.INTERVAL_WITHIN_HOLDER,
         )
     }
 

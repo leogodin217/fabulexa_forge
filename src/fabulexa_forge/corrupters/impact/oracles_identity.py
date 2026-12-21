@@ -1,13 +1,15 @@
-"""The oracles for the identity checks: C19 (origin and links) and C20 (join
-order).
+"""The oracles for the identity checks: C19 (origin and links), C20 (join
+order) and C23 (record order).
 
 C19 has two subject shapes: a type row's origin clauses (row-local, a row
 clause over its `origin`, `origin_number` and link cells, a copy counting
 only the cells it transformed) and an origin group `(origin, fork_path,
 origin_number[, link])` (cross-row: every row of the group, so an exact copy
 of a numbered row breaks it). C20's subject is one owner's rows in one
-membership table. Each group subject is evaluated with `validate`'s
-statement restricted to the touched groups (`groups.group_drafts`). See
+membership table. C23 has two: a records identity (a repeated `record_id`)
+and a fork_path's index sequence in one records table. Each group subject is
+evaluated with `validate`'s statement restricted to the touched groups
+(`groups.group_drafts`, `groups.failing_groups`). See
 `docs/architecture/corrupters.md` § The impact
 model.
 """
@@ -20,10 +22,13 @@ from fabulexa_forge._sql import quote_identifier
 from fabulexa_forge.corrupters.impact.groups import (
     GROUP_ROWS,
     dense_order_sql,
+    failing_groups,
     group_drafts,
 )
 from fabulexa_forge.corrupters.impact.oracles_rows import (
+    IDENTITY_COLUMNS,
     RowClause,
+    carries,
     quoted,
     row_clause_drafts,
 )
@@ -50,6 +55,9 @@ _OWNER_KEYS = ("fork_path", "record_id")
 
 _JOIN_ORDER_COLUMNS = frozenset({*_OWNER_KEYS, "join_index", "joined_sim_time"})
 """The membership cells C20 reads."""
+
+_INDEX_COLUMNS = frozenset({"fork_path", "record_index", "created_sim_time"})
+"""The records cells C23's index sequence reads."""
 
 
 def _origins(type_entry: "TypeEntry") -> list["OriginEntry"]:
@@ -256,6 +264,63 @@ def c20_declaring_drafts(scope: "ResolutionScope") -> frozenset[int]:
     return frozenset(declaring)
 
 
+def _record_order_drafts(scope: "ResolutionScope", table: str) -> frozenset[int]:
+    """The drafts declaring C23 on one records table, in one statement: those
+    touching a `record_id` more than one row carries, or a fork_path's index
+    sequence that is broken."""
+    identities, sequences = (
+        act_images(scope, table, added=True, removed=True, columns=columns)
+        for columns in (IDENTITY_COLUMNS, _INDEX_COLUMNS)
+    )
+    failing = set(
+        failing_groups(
+            scope.state,
+            scope.state.tables[table].data,
+            ("fork_path",),
+            [
+                (draft, (image["fork_path"],))
+                for draft, image in (*identities, *sequences)
+            ],
+            f'SELECT "fork_path", "record_id" FROM {GROUP_ROWS}'
+            ' GROUP BY "fork_path", "record_id" HAVING count(*) > 1'
+            ' UNION ALL SELECT "fork_path", NULL FROM ('
+            f"{dense_order_sql(('fork_path',), 'record_index', 'created_sim_time')})",
+            (),
+            "SELECT * FROM {data}",
+        )
+    )
+    return frozenset(
+        [
+            draft
+            for draft, image in identities
+            if (image["fork_path"], image["record_id"]) in failing
+        ]
+        + [draft for draft, image in sequences if (image["fork_path"], None) in failing]
+    )
+
+
+def c23_declaring_drafts(scope: "ResolutionScope") -> frozenset[int]:
+    """The drafts declaring C23 (`_check_c23`): those touching a records
+    identity (a row added or removed, or its record_id or fork_path written)
+    that more than one row carries, or an index sequence (a row added or
+    removed, or its index, creation time or fork_path written) that does not
+    run 0..n-1 in creation order, after the operation.
+
+    Args:
+        scope: The operation's resolution scope.
+
+    Returns:
+        Indices into scope.drafts.
+    """
+    declaring: set[int] = set()
+    for spec in written_specs(scope):
+        if spec.category == "records" and carries(
+            scope.state.tables[spec.name], IDENTITY_COLUMNS | _INDEX_COLUMNS
+        ):
+            declaring |= _record_order_drafts(scope, spec.name)
+    return frozenset(declaring)
+
+
 class C19Oracle:
     """C19: origin and links, per type row and origin group."""
 
@@ -274,3 +339,13 @@ class C20Oracle:
     def declaring_drafts(self, scope: "ResolutionScope") -> frozenset[int]:
         """See `c20_declaring_drafts`."""
         return c20_declaring_drafts(scope)
+
+
+class C23Oracle:
+    """C23: record order, per records identity and index sequence."""
+
+    code: "CheckCode" = "C23"
+
+    def declaring_drafts(self, scope: "ResolutionScope") -> frozenset[int]:
+        """See `c23_declaring_drafts`."""
+        return c23_declaring_drafts(scope)

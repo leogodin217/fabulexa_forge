@@ -54,6 +54,6 @@ def failing_checks(emit_dir: Path) -> set[str]:
         emit_dir: A directory holding `run.duckdb` + `base.json`.
 
     Returns:
-        Each failing check's id ("C1".."C20").
+        Each failing check's id ("C1".."C23").
     """
     return {result.check for result in _failed_results(emit_dir)}

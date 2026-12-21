@@ -598,6 +598,7 @@ SPANNING_VARIANTS: tuple[SpanningVariant, ...] = (
         ),
         "records__engine__decision lacks record_index",
         "C5",
+        "C23",
     ),
     _variant(
         _move_defect(
@@ -714,6 +715,7 @@ SPANNING_VARIANTS: tuple[SpanningVariant, ...] = (
         ),
         "the pinned id a01 has two records__patient rows",
         "C9",
+        "C23",
     ),
     _variant(
         _database_defect(
@@ -725,9 +727,12 @@ SPANNING_VARIANTS: tuple[SpanningVariant, ...] = (
                 "WHERE kind = 'patient' AND record_id = 'a01'",
             ),
         ),
-        "the pinned id a01's row is created after slice_at (its genesis rows "
-        "move with it, so C13 holds and C6 has no pre-slice series to compare)",
+        "the pinned id a01's row is created after slice_at and after the rows "
+        "numbered above it (its genesis rows move with it, so C13 holds and C6 has "
+        "no pre-slice series to compare)",
         "C9",
+        "C21",
+        "C23",
     ),
     _variant(
         _sidecar_defect(

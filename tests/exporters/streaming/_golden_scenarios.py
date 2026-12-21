@@ -262,9 +262,9 @@ def _records() -> dict[str, list[dict[str, object]]]:
         "records__sensor": [
             _sensor("s01", 0, (0, 60, None), "north", "idle", 2.5),
             _sensor("s02", 1, (0, 50, None), "south", "idle", 4.0625),
-            _sensor("s03", 2, (50, 50, None), "north", "idle", 0.5),
-            _sensor("s04", 3, (10, 50, 50), "south", "idle", 7.75),
-            _sensor("s05", 4, (20, 20, None), "north", "active", 9.375),
+            _sensor("s03", 4, (50, 50, None), "north", "idle", 0.5),
+            _sensor("s04", 2, (10, 50, 50), "south", "idle", 7.75),
+            _sensor("s05", 3, (20, 20, None), "north", "active", 9.375),
         ],
         "records__valve": [
             _record("v01", 0, 0, 50, None, prop__site="north", prop__state="open"),

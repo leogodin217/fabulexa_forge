@@ -1,11 +1,12 @@
-"""Decision cases for the identity oracles: C19 and C20.
+"""Decision cases for the identity oracles: C19, C20 and C23.
 
 Each case simulates one operation on the spanning fixture (`Working`) and
 asserts the exact set of declaring drafts against a verdict written out by
 hand. C19 has a row subject (a type row's origin clauses, an engine row's
 `engine` origin) and a group subject (an origin group: every numbered row
 sharing origin, fork_path, origin_number and its own link), which an exact
-copy breaks. C20's subject is one owner's rows of a membership table.
+copy breaks. C20's subject is one owner's rows of a membership table. C23's
+are a records identity and a records table's index sequence.
 
 The spanning fixture: patient a01 is listed (origin_number NULL), a02 is
 `generated:intake` 0, a03 `arrives:walkins` 0, a04 `made_by:patient.deliver`
@@ -17,7 +18,11 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from fabulexa_forge.corrupters.impact.oracles_identity import C19Oracle, C20Oracle
+from fabulexa_forge.corrupters.impact.oracles_identity import (
+    C19Oracle,
+    C20Oracle,
+    C23Oracle,
+)
 
 from ._working import draft, probe
 
@@ -25,6 +30,7 @@ if TYPE_CHECKING:
     from ._working import Working
 
 _PATIENTS = "records__patient"
+_WARDS = "records__ward"
 _QUEUES = "records__engine__queue"
 _HOLDERS = "membership__ward__capacity__holders"
 _CLAIMS = "membership__patient__presence__claims"
@@ -32,6 +38,8 @@ _A01 = {"record_id": "a01"}
 _A02 = {"record_id": "a02"}
 _A03 = {"record_id": "a03"}
 _A04 = {"record_id": "a04"}
+_B01 = {"record_id": "b01"}
+_B02 = {"record_id": "b02"}
 _HOLDER_0 = {"record_id": "b01", "join_index": 0}
 _HOLDER_1 = {"record_id": "b01", "join_index": 1}
 
@@ -214,3 +222,63 @@ def test_c20_touch_off_the_failing_owner_does_not_declare(working: Working) -> N
     later = draft(working.write(_CLAIMS, _A02, "joined_sim_time", 16))
 
     assert working.declared(C20Oracle(), b02_first, later) == frozenset()
+
+
+# ---------------------------------------------------------------------------
+# C23
+# ---------------------------------------------------------------------------
+
+
+def test_c23_identity_on_two_rows_declares(working: Working) -> None:
+    """b02 re-keyed as b01 (its index kept) duplicates b01's identity; ward
+    b03 appended at the next index and creation time does not."""
+    b02 = working.row(_WARDS, _B02)
+    rekeyed = draft(working.write(_WARDS, _B02, "record_id", "b01"))
+    appended = draft(
+        working.add(
+            _WARDS,
+            {**b02, "record_id": "b03", "record_index": 2, "presentation_id": "W003"},
+            transformed=("record_id", "record_index", "presentation_id"),
+        )
+    )
+
+    assert working.declared(C23Oracle(), rekeyed, appended) == {0}
+
+
+def test_c23_index_gap_declares(working: Working) -> None:
+    """b01's index written to 5 leaves the ward sequence 1, 5; a04 created
+    later keeps the patient sequence in creation order."""
+    gap = draft(working.write(_WARDS, _B01, "record_index", 5))
+    later = draft(working.write(_PATIENTS, _A04, "created_sim_time", 25))
+
+    assert working.declared(C23Oracle(), gap, later) == {0}
+
+
+def test_c23_creation_order_reversed_declares(working: Working) -> None:
+    """a03 created at 1, before a02 (index 1, created 5), breaks the
+    order."""
+    reversed_order = draft(working.write(_PATIENTS, _A03, "created_sim_time", 1))
+
+    assert working.declared(C23Oracle(), reversed_order) == {0}
+
+
+def test_c23_touch_off_the_broken_sequence_does_not_declare(working: Working) -> None:
+    """An earlier operation left a gap in the ward sequence; a04 created
+    later and b01's name written touch nothing C23 reads there."""
+    working.write(_WARDS, _B01, "record_index", 5)
+    working.begin()
+    later = draft(working.write(_PATIENTS, _A04, "created_sim_time", 25))
+    name = draft(working.write(_WARDS, _B01, "prop__name", "East"))
+
+    assert working.declared(C23Oracle(), later, name) == frozenset()
+
+
+def test_c23_touch_off_the_broken_identity_does_not_declare(working: Working) -> None:
+    """An earlier operation copied b01 at the next index (its identity on
+    two rows); re-keying b02 as b05 in the same table touches identities
+    that each hold one row, and no index."""
+    working.add(_WARDS, {**working.row(_WARDS, _B01), "record_index": 2})
+    working.begin()
+    rekeyed = draft(working.write(_WARDS, _B02, "record_id", "b05"))
+
+    assert working.declared(C23Oracle(), rekeyed) == frozenset()

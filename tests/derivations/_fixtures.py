@@ -331,7 +331,7 @@ def build_membership_emit(
     `desk`) and `membership__desk__capacity__holders` (owners d1, d2, the
     unit-capacity desks whose `capacity__queue` names q1, q2), with the
     owner and member (`customer`, `staff`) records rows and the desks'
-    creation seeds. With the default intervals the emit passes C1-C20.
+    creation seeds. With the default intervals the emit passes C1-C23.
 
     Args:
         tmp_path: The emit directory.

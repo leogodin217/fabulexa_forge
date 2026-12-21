@@ -403,6 +403,7 @@ def reference_columns(
     *,
     history_tracked: bool,
     temporal_class: TemporalClass,
+    may_be_emptied: Literal[True] | None = None,
     description: str | None = None,
 ) -> tuple[dict[str, object], dict[str, object]]:
     """The `prop__<name>` and `ref_index__<name>` entries of a fixed reference.
@@ -412,13 +413,14 @@ def reference_columns(
         target: The referenced kind.
         history_tracked: The SCD flag.
         temporal_class: The declared class; validated against the flag.
+        may_be_emptied: As `prop_column`'s, on `prop__<name>`.
         description: Optional column prose.
 
     Returns:
         The two column entries, in contract order.
 
     Raises:
-        ValueError: The temporal pair violates the contract's implications.
+        ValueError: As `prop_column`'s.
     """
     return (
         prop_column(
@@ -427,6 +429,7 @@ def reference_columns(
             history_tracked=history_tracked,
             temporal_class=temporal_class,
             references=target,
+            may_be_emptied=may_be_emptied,
             description=description,
         ),
         identity_column(f"ref_index__{name}", "BIGINT"),

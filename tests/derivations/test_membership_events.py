@@ -129,7 +129,7 @@ def _assert_variant(
 
 def test_scaffold_passes_c1_to_c20(tmp_path: Path) -> None:
     """The shared membership scaffold, as every non-variant test builds it,
-    passes C1 to C20."""
+    passes C1 to C23."""
     assert_conformant(build_membership_emit(tmp_path))
 
 

@@ -1081,8 +1081,9 @@ def test_duplicate_then_delete_all_copies_of_pinned_id_declares_c6_each(
 ) -> None:
     """duplicate_rows raises the pinned actor's row count to two; deleting
     both copies (with a bystander phantom keeping the table non-empty)
-    declares C6 and C10 on each of the two deletions -- the actor's history
-    series and the holder row it owns lose their records row -- and never C9 (a deletion leaves no second row
+    declares C6, C10 and C23 on each of the two deletions -- the actor's history
+    series and the holder row it owns lose their records row, and index 0 its
+    row -- and never C9 (a deletion leaves no second row
     of the pinned id)."""
     emit_dir = _history_series_emit(tmp_path)
     out_dir = tmp_path / "out"
@@ -1118,7 +1119,7 @@ def test_duplicate_then_delete_all_copies_of_pinned_id_declares_c6_each(
         d for d in manifest["defects"] if d["rule"] == "delete_all_pinned_copies"
     ]
     assert len(delete_defects) == 2
-    assert all(d["impact"] == ["C6", "C10"] for d in delete_defects)
+    assert all(d["impact"] == ["C6", "C10", "C23"] for d in delete_defects)
 
 
 def test_duplicate_then_delete_some_copies_of_pinned_id_declares_nothing(
@@ -1369,7 +1370,7 @@ def test_family_c_after_delete_rows_orphaned_series_declares_joint_c6(
     """family C still selects a history series whose owning records row an
     earlier delete_rows removed; the C6-mirror oracle fails the round-trip
     (no records row), so the participating family-C operation declares C6
-    beside the delete's own (C6, and C10 for the holder row left with no owner;
+    beside the delete's own (C6, C10 for the holder row left with no owner, C23 for the gap in the index;
     a deletion never declares C9)."""
     emit_dir = _history_series_emit(tmp_path)
     out_dir = tmp_path / "out"
@@ -1404,7 +1405,7 @@ def test_family_c_after_delete_rows_orphaned_series_declares_joint_c6(
     _bystander_outcome, delete_outcome, freeze_outcome = report.outcomes
     (delete_defect,) = delete_outcome.defects
     (freeze_defect,) = freeze_outcome.defects
-    assert delete_defect.impact == ("C6", "C10")
+    assert delete_defect.impact == ("C6", "C10", "C23")
     assert freeze_defect.impact == ("C6",)
 
 

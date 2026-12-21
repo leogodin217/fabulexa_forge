@@ -389,7 +389,7 @@ def _write_colliding_link_emit(dest: Path) -> None:
                 target=rows_where(DECISIONS, record_id="d0"),
                 amount=Amount(count=1),
             ),
-            ["C10", "C18"],
+            ["C10", "C18", "C23"],
             id="decision_deleted",
         ),
         pytest.param(
@@ -411,7 +411,7 @@ def _write_colliding_link_emit(dest: Path) -> None:
                 target=rows_where(_QUEUE, record_id="c01"),
                 amount=Amount(count=1),
             ),
-            ["C17"],
+            ["C17", "C23"],
             id="engine_row_duplicate",
         ),
         pytest.param(

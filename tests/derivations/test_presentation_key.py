@@ -168,6 +168,11 @@ class TestDistinctCollapse:
     two relation rows with distinct values for one record_id are both kept
     — the guard's problem, not the relation's."""
 
+    @pytest.mark.nonconformant_emit(
+        checks={"C23"},
+        reason="r1's records row is doubled: what the relation makes of the copy is "
+        "the subject",
+    )
     def test_duplicate_row_collapses(self, tmp_path: Path) -> None:
         emit_dir = _build_pid_emit(
             tmp_path,
@@ -181,6 +186,11 @@ class TestDistinctCollapse:
         assert rows[0][_REC_ID] == "r1"
         assert rows[0][_PID] == "ALPHA_001"
 
+    @pytest.mark.nonconformant_emit(
+        checks={"C23"},
+        reason="r1's records row is doubled: what the relation makes of the copy is "
+        "the subject",
+    )
     def test_mutated_duplicate_row_kept_both(self, tmp_path: Path) -> None:
         emit_dir = _build_pid_emit(
             tmp_path,
@@ -208,7 +218,7 @@ class TestForkPathFilter:
             tmp_path,
             record_rows=[
                 ("trunk", "r1", "ALPHA_001", 10, True, None, 10, 0, "a"),
-                ("other", "r2", "ALPHA_002", 10, True, None, 10, 1, "a"),
+                ("other", "r2", "ALPHA_002", 10, True, None, 10, 0, "a"),
             ],
         )
         rows = _run_at(emit_dir, "item", horizon_ns=20, fork_path="trunk")

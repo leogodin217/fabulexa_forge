@@ -5,6 +5,7 @@ impact_union:
   - C6
   - C10
   - C17
+  - C23
 
 contains_defects:
   - class: deleted_row
@@ -15,6 +16,6 @@ contains_defects:
 
   - class: deleted_row
     rule: hard_delete_pinned_alice
-    impact: [C6, C10]
+    impact: [C6, C10, C23]
     location.table: records__patient
     location.row.keys: [[fork_path, trunk], [record_id, p001]]

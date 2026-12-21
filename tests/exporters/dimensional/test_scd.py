@@ -293,7 +293,7 @@ def _build_scd2_emit(
 ) -> Path:
     """Build a test emit for SCD-2 tests: one listed dimension type `patient`.
 
-    Asserts the emit passes C1–C20: each record's `created_sim_time` is its
+    Asserts the emit passes C1–C23: each record's `created_sim_time` is its
     first history instant, where the caller's history rows carry a creation
     seed for every tracked property (`status`, `admission_count`).
 
