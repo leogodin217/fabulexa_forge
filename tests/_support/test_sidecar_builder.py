@@ -1254,7 +1254,8 @@ def test_type_collections_and_membership_tables(
     expected: Sequence[tuple[str, str]],
 ) -> None:
     """The derived collections in schema order, each with a membership table:
-    the five-column prefix, then its element columns, and its attributes."""
+    the five-column prefix, then its element columns, and its attributes. A role
+    collection's element columns end with the role's, which the test leaves out."""
     declared = _dimension(
         "desk",
         lifecycles=("visit",),
@@ -1276,7 +1277,19 @@ def test_type_collections_and_membership_tables(
     assert [t["name"] for t in memberships] == [
         f"membership__desk__{name}" for name, _ in expected
     ]
+    role_columns = [
+        ("elem__lifecycle", "VARCHAR"),
+        ("elem__run", "BIGINT"),
+        ("elem__role_name", "VARCHAR"),
+        ("member__bound__kind", "VARCHAR"),
+        ("member__bound__id", "VARCHAR"),
+    ]
     for table, (name, block) in zip(memberships, expected, strict=True):
+        columns = [
+            *_MEMBERSHIP_PREFIX,
+            (f"elem__{name}", "BIGINT"),
+            *(role_columns if block == "roles" else ()),
+        ]
         assert table == {
             "name": f"membership__desk__{name}",
             "category": "membership",
@@ -1285,15 +1298,14 @@ def test_type_collections_and_membership_tables(
             "engine_owned": False,
             "engine_written": block,
             "columns": [
-                *({"name": n, "type": t} for n, t in _MEMBERSHIP_PREFIX),
-                {"name": f"elem__{name}", "type": "BIGINT"},
+                {"name": n, "type": t, "references_kinds": []}
+                if n == "member__bound__kind"
+                else {"name": n, "type": t}
+                for n, t in columns
             ],
             "rows": 0,
         }
-        assert _db_columns(tmp_path, table["name"]) == [
-            *_MEMBERSHIP_PREFIX,
-            (f"elem__{name}", "BIGINT"),
-        ]
+        assert _db_columns(tmp_path, table["name"]) == columns
 
 
 def _enum_type() -> TypeDecl:
@@ -1616,15 +1628,15 @@ def test_bound_kinds_are_the_roles_kinds(tmp_path: Path) -> None:
     [
         (
             "membership__ward__roles__bound",
-            _binding("w0", "porter", elem__lifecycle="stay"),
+            _binding("w0", "porter", elem__lifecycle="stay", elem__run=1),
         ),
         (
             "membership__ward__roles__output",
-            _binding("w0", "carer", elem__lifecycle="stay"),
+            _binding("w0", "carer", elem__lifecycle="stay", elem__run=1),
         ),
         (
             "membership__ward__roles__bound",
-            _binding("w0", "carer", elem__lifecycle="billing"),
+            _binding("w0", "carer", elem__lifecycle="billing", elem__run=1),
         ),
         ("membership__engine__decision__bindings", _binding("d0", "carer")),
     ],

@@ -6,16 +6,15 @@ owner holding one member at `join_index` 0 and 1. Both are written through
 `_support.sidecar_builder.write_emit`, the one fixture authority, and share
 one declaration set:
 
-- `crew`: a zero-record, unit-capacity owner type (its declared fifo queue the
-  schema requires, so a zero-row `engine__queue` is declared); its
-  `capacity__holders` collection carries a nullable `elem__claim` and a
-  `member__worker__*` pair.
+- `crew`: a unit-capacity owner type, one records row per owner of a hold and
+  one `engine__queue` row of the same name; its `capacity__holders` collection
+  carries a nullable `elem__claim` and a `member__subject__*` pair.
 - `worker`: the member type; every member a holder row names is a
   `records__worker` row created before its first join.
 
 `build_run_intervals` is the interval rule's emit: holders and waiters of
 members that each run a lifecycle, over a declaration set of its own (`ward`,
-`patient`, `engine__queue`) whose owners have records rows.
+`patient`, `engine__queue`).
 
 Every interval is closed with `left_sim_time > joined_sim_time` or open
 (NULL), every timing value is at most `slice_at` = 100, and `join_index` is
@@ -24,6 +23,7 @@ dense per owner in join order (contract § Join order).
 
 from __future__ import annotations
 
+from collections import Counter
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
@@ -63,9 +63,10 @@ _CREW = TypeDecl(
     element_columns={
         "capacity__holders": (
             {"name": "elem__claim", "type": "VARCHAR"},
-            *member_columns("worker", ("worker",)),
+            *member_columns("subject", ("worker",)),
         )
     },
+    temporal_overrides={"capacity__allocated": (False, "slice_only")},
 )
 
 _WORKER = TypeDecl(
@@ -114,8 +115,8 @@ def _hold(
         join_index,
         {
             "elem__claim": claim,
-            "member__worker__kind": "worker",
-            "member__worker__id": worker,
+            "member__subject__kind": "worker",
+            "member__subject__id": worker,
         },
     )
 
@@ -126,14 +127,68 @@ _BRANCHES: tuple[dict[str, object], ...] = (
 """The emits' sole trunk branch."""
 
 
+def _capacity_row(
+    owner: str, index: int, units: int, allocated: int
+) -> dict[str, object]:
+    """A unit-capacity owner created at 0, on the queue of its own name and index."""
+    return {
+        **structural_row(owner, index, 0, 0, "listed", None),
+        "prop__capacity__units": units,
+        "prop__capacity__allocated": allocated,
+        "prop__capacity__retiring": False,
+        "prop__capacity__queue": owner,
+        "ref_index__capacity__queue": index,
+    }
+
+
+def _queue_rows(owners: Sequence[str]) -> list[dict[str, object]]:
+    """One queue per owner, of the owner's name and index."""
+    return [
+        structural_row(owner, index, 0, 0, "engine", None)
+        for index, owner in enumerate(owners)
+    ]
+
+
+def _capacity_history(
+    kind: str, owners: Sequence[str], units: int
+) -> list[dict[str, object]]:
+    """The creation seeds of the owners' tracked capacity columns."""
+    return [
+        row
+        for owner in owners
+        for row in (
+            history_row(kind, owner, "capacity__units", 0, str(units)),
+            history_row(kind, owner, "capacity__queue", 0, owner),
+        )
+    ]
+
+
+_CREW_UNITS = 2
+"""Every crew's units: no owner holds more than two workers at one instant."""
+
+
 def _write_intervals(dest: Path, holds: Sequence[dict[str, object]]) -> None:
-    """Write the crew/worker emit with `holds` as its holder intervals."""
+    """Write the crew/worker emit with `holds` as its holder intervals, one crew
+    per owner they name."""
     dest.mkdir(parents=True, exist_ok=True)
+    crews = list(dict.fromkeys(str(hold["record_id"]) for hold in holds))
+    still_held = Counter(
+        hold["record_id"] for hold in holds if hold["left_sim_time"] is None
+    )
     write_emit(
         dest,
         types=(_CREW, _WORKER),
         engine_kinds=(_QUEUE,),
-        rows={"records__worker": _worker_rows(), INTERVAL_TABLE: list(holds)},
+        rows={
+            "records__crew": [
+                _capacity_row(crew, index, _CREW_UNITS, still_held[crew])
+                for index, crew in enumerate(crews)
+            ],
+            "records__worker": _worker_rows(),
+            "records__engine__queue": _queue_rows(crews),
+            INTERVAL_TABLE: list(holds),
+            "history": _capacity_history("crew", crews, _CREW_UNITS),
+        },
         branches=_BRANCHES,
     )
 
@@ -233,16 +288,16 @@ class RunCollection:
 RUN_HOLDERS = RunCollection(
     table="membership__ward__capacity__holders",
     claim="elem__claim",
-    member_kind="member__patient__kind",
-    member_id="member__patient__id",
+    member_kind="member__subject__kind",
+    member_id="member__subject__id",
 )
 """The wards' holders."""
 
 RUN_WAITERS = RunCollection(
     table="membership__engine__queue__waiters",
     claim="elem__on_acquired_rule",
-    member_kind="member__waiter__kind",
-    member_id="member__waiter__id",
+    member_kind="member__subject__kind",
+    member_id="member__subject__id",
 )
 """The queues' waiters."""
 
@@ -258,7 +313,7 @@ _WARD = TypeDecl(
     element_columns={
         "capacity__holders": (
             {"name": RUN_HOLDERS.claim, "type": "VARCHAR"},
-            *member_columns("patient", ("patient",)),
+            *member_columns("subject", ("patient",)),
         )
     },
     temporal_overrides={"capacity__allocated": (False, "slice_only")},
@@ -303,7 +358,7 @@ _WAIT_LINE = EngineKindDecl(
     element_columns={
         "waiters": (
             {"name": RUN_WAITERS.claim, "type": "VARCHAR"},
-            *member_columns("waiter", ("patient",)),
+            *member_columns("subject", ("patient",)),
         )
     },
 )
@@ -410,10 +465,7 @@ def _run_history() -> list[dict[str, object]]:
             history_row("patient", patient, "state__care", at, state)
             for at, state in states
         ]
-    for owner in _RUN_INTERVALS:
-        rows.append(history_row("ward", owner, "capacity__units", 0, "1"))
-        rows.append(history_row("ward", owner, "capacity__queue", 0, owner))
-    return rows
+    return rows + _capacity_history("ward", tuple(_RUN_INTERVALS), 1)
 
 
 def build_run_intervals(dest: Path) -> None:
@@ -441,20 +493,10 @@ def build_run_intervals(dest: Path) -> None:
                 for index, patient in enumerate(RUN_PATIENTS)
             ],
             "records__ward": [
-                {
-                    **structural_row(owner, index, 0, 0, "listed", None),
-                    "prop__capacity__units": 1,
-                    "prop__capacity__allocated": 0,
-                    "prop__capacity__retiring": False,
-                    "prop__capacity__queue": owner,
-                    "ref_index__capacity__queue": index,
-                }
+                _capacity_row(owner, index, 1, 0)
                 for index, owner in enumerate(_RUN_INTERVALS)
             ],
-            "records__engine__queue": [
-                structural_row(owner, index, 0, 0, "engine", None)
-                for index, owner in enumerate(_RUN_INTERVALS)
-            ],
+            "records__engine__queue": _queue_rows(tuple(_RUN_INTERVALS)),
             RUN_HOLDERS.table: _run_rows(RUN_HOLDERS),
             RUN_WAITERS.table: _run_rows(RUN_WAITERS),
             "history": _run_history(),

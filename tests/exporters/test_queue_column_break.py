@@ -152,7 +152,7 @@ content: membership-events
 streams:
   - name: waits
     membership: {kind: engine__queue, property: waiters}
-    fields: [waiter, eligible]
+    fields: [subject, eligible]
 """
 """A stream of the waiters, whose `eligible` ids are of the kind the column
 named."""

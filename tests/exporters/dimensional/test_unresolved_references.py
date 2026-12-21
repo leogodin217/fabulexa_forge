@@ -318,7 +318,7 @@ def test_unrecorded_membership_orphan_draws_one_notice(tmp_path: Path) -> None:
     with duckdb.connect(str(bundle / "run.duckdb")) as conn:
         conn.execute(
             "UPDATE membership__engine__queue__waiters"
-            " SET member__waiter__id = 'k99' WHERE member__waiter__kind = 'customer'"
+            " SET member__subject__id = 'k99' WHERE member__subject__kind = 'customer'"
         )
     config = dimensional_config(
         {"customer": "record_index"},

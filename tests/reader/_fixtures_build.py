@@ -12,6 +12,7 @@ All builder functions are module-level so they can be tested independently.
 
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import TYPE_CHECKING
 
 from _support.emit_rows import (
@@ -98,7 +99,7 @@ def _spanning_types() -> tuple[TypeDecl, ...]:
         presentation_id_type="VARCHAR",
         element_columns={
             "capacity__holders": (
-                *member_columns("holder", ("patient",)),
+                *member_columns("subject", ("patient",)),
                 {"name": "elem__claim", "type": "VARCHAR"},
             ),
         },
@@ -191,7 +192,11 @@ def _spanning_engine_kinds() -> tuple[EngineKindDecl, ...]:
             ),
         ),
         element_columns={
-            "waiters": (*member_columns("waiter", ("patient",)), eligible)
+            "waiters": (
+                *member_columns("subject", ("patient",)),
+                eligible,
+                {"name": "elem__on_acquired_rule", "type": "VARCHAR"},
+            )
         },
     )
     return (decision, queue)
@@ -277,7 +282,7 @@ def _spanning_records() -> dict[str, list[dict[str, object]]]:
                 structural_row("a01", 0, 0, 0, "listed", None), (None, 0, None), None
             ),
             _patient_row(
-                structural_row("a02", 1, 5, 15, "generated:intake", 0),
+                structural_row("a02", 1, 5, 20, "generated:intake", 0),
                 ("admitted", 1, 15),
                 None,
             ),
@@ -312,8 +317,9 @@ def _spanning_records() -> dict[str, list[dict[str, object]]]:
 def _spanning_memberships() -> dict[str, list[dict[str, object]]]:
     """The membership rows; a02 and a03 join b01's holders at one instant (15).
 
-    a03 is bound on its care run 2 and a02 output on its care run 1; a03 waits
-    on c01, eligible for ward b01 only.
+    a03 binds ward b01 as `placement` on its care run 2, and a02's care run 1 puts
+    out its `newborn` a04 at 20, when a04 is made; a03 waits on c01, eligible for
+    ward b01 only.
     """
     return {
         "membership__ward__capacity__holders": [
@@ -323,8 +329,8 @@ def _spanning_memberships() -> dict[str, list[dict[str, object]]]:
                 None,
                 0,
                 {
-                    "member__holder__kind": "patient",
-                    "member__holder__id": "a02",
+                    "member__subject__kind": "patient",
+                    "member__subject__id": "a02",
                     "elem__claim": "care:waiting:admit",
                 },
             ),
@@ -334,20 +340,40 @@ def _spanning_memberships() -> dict[str, list[dict[str, object]]]:
                 22,
                 1,
                 {
-                    "member__holder__kind": "patient",
-                    "member__holder__id": "a03",
+                    "member__subject__kind": "patient",
+                    "member__subject__id": "a03",
                     "elem__claim": "care:waiting:admit",
                 },
             ),
         ],
         "membership__patient__roles__bound": [
             membership_row(
-                "a03", 30, None, 0, {"elem__lifecycle": "care", "elem__run": 2}
+                "a03",
+                30,
+                None,
+                0,
+                {
+                    "elem__lifecycle": "care",
+                    "elem__run": 2,
+                    "elem__role_name": "placement",
+                    "member__bound__kind": "ward",
+                    "member__bound__id": "b01",
+                },
             ),
         ],
         "membership__patient__roles__output": [
             membership_row(
-                "a02", 15, None, 0, {"elem__lifecycle": "care", "elem__run": 1}
+                "a02",
+                20,
+                None,
+                0,
+                {
+                    "elem__lifecycle": "care",
+                    "elem__run": 1,
+                    "elem__role_name": "newborn",
+                    "member__bound__kind": "patient",
+                    "member__bound__id": "a04",
+                },
             ),
         ],
         "membership__patient__presence__claims": [
@@ -361,9 +387,10 @@ def _spanning_memberships() -> dict[str, list[dict[str, object]]]:
                 None,
                 0,
                 {
-                    "member__waiter__kind": "patient",
-                    "member__waiter__id": "a03",
+                    "member__subject__kind": "patient",
+                    "member__subject__id": "a03",
                     "elem__eligible": "b01",
+                    "elem__on_acquired_rule": "care:waiting:admit",
                 },
             ),
         ],
@@ -466,17 +493,61 @@ def build_spanning_variant(dest: Path, variant: SpanningVariant) -> None:
     _write_spanning(dest, variant.defect)
 
 
+def build_spanning_bindings(dest: Path, defect: Defect | None) -> None:
+    """Write the spanning fixture into dest with one more collection,
+    `engine__decision`'s `bindings`: d01 was made with ward b01 as `placement`.
+
+    Apart from `build_spanning`, whose tables the corrupter's goldens hold.
+
+    Args:
+        dest: An existing, empty directory.
+        defect: The named defect to apply, or None.
+    """
+    decision, queue = _spanning_engine_kinds()
+    bindings = (
+        {"name": "elem__role_name", "type": "VARCHAR"},
+        *member_columns("bound", ("patient", "ward")),
+    )
+    binding = {
+        "elem__role_name": "placement",
+        "member__bound__kind": "ward",
+        "member__bound__id": "b01",
+    }
+    _write_spanning_with(
+        dest,
+        (replace(decision, element_columns={"bindings": bindings}), queue),
+        {
+            "membership__engine__decision__bindings": [
+                membership_row("d01", 30, None, 0, binding)
+            ]
+        },
+        defect,
+    )
+
+
 def _write_spanning(dest: Path, defect: Defect | None) -> None:
     """Write the spanning declarations and rows into dest, with `defect` if any."""
+    _write_spanning_with(dest, _spanning_engine_kinds(), {}, defect)
+
+
+def _write_spanning_with(
+    dest: Path,
+    engine_kinds: tuple[EngineKindDecl, ...],
+    further_rows: dict[str, list[dict[str, object]]],
+    defect: Defect | None,
+) -> None:
+    """Write the spanning declarations and rows into dest, with these engine
+    kinds, the rows `further_rows` adds and `defect` if any."""
     write_emit(
         dest,
         types=_spanning_types(),
         lifecycles=(_CARE,),
-        engine_kinds=_spanning_engine_kinds(),
+        engine_kinds=engine_kinds,
         rows={
             "history": _spanning_history(),
             **_spanning_records(),
             **_spanning_memberships(),
+            **further_rows,
         },
         branches=_SPANNING_TRUNK,
         extra=_spanning_extra(),
@@ -504,9 +575,9 @@ def _write_spanning(dest: Path, defect: Defect | None) -> None:
 #   `actor.appointments` becomes `actor`'s `capacity__holders` on a
 #   unit-capacity `actor` (one unit, none allocated, not retiring, a declared
 #   fifo queue the schema requires but no queue row: `capacity__queue` NULL);
-#   its element columns (`elem__slot`, the `member__doctor__*` pair) carry
-#   over verbatim. `capacity__queue` references `engine__queue`, so a zero-row
-#   `engine__queue` is declared.
+#   its `elem__slot` carries over verbatim, its doctor is the contract's
+#   `member__subject__*` pair, and `elem__claim` is NULL. `capacity__queue`
+#   references `engine__queue`, so a zero-row `engine__queue` is declared.
 # - The capacity block's three tracked columns get a creation-seed history row
 #   on a001 at its `created_sim_time` (10): the corrupter refuses a
 #   non-conformant source, so this emit must pass C11 and C13.
@@ -530,10 +601,12 @@ _NO_QUEUE_UNIT: dict[str, object] = {
 
 
 def _doctor_member(slot_column: str) -> tuple[dict[str, object], ...]:
-    """A remapped holder set's element columns: one scalar, then the doctor pair."""
+    """A remapped holder set's element columns: one scalar, the doctor held,
+    then the contract's claim."""
     return (
         {"name": slot_column, "type": "VARCHAR"},
-        *member_columns("doctor", ("doctor",)),
+        *member_columns("subject", ("doctor",)),
+        {"name": "elem__claim", "type": "VARCHAR"},
     )
 
 
@@ -719,14 +792,20 @@ def _doctor_interval(
     join_index: int,
     slot: tuple[str, str | None],
 ) -> dict[str, object]:
-    """One interval holding d001; `slot` is (element column, its value)."""
+    """One interval holding d001; `slot` is (element column, its value). Its claim
+    is NULL: a doctor runs no lifecycle whose transition could have taken it."""
     column, value = slot
     return membership_row(
         record_id,
         joined,
         left,
         join_index,
-        {column: value, "member__doctor__kind": "doctor", "member__doctor__id": "d001"},
+        {
+            column: value,
+            "member__subject__kind": "doctor",
+            "member__subject__id": "d001",
+            "elem__claim": None,
+        },
     )
 
 

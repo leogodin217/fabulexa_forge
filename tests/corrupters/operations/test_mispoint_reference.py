@@ -1303,7 +1303,7 @@ _SPANNING_REFERENCES: dict[str, list[str]] = {
     "records__order": ["prop__customer", "prop__courier"],
     "records__courier": ["prop__capacity__queue"],
     "records__engine__queue": ["prop__courier"],
-    "membership__engine__queue__waiters": ["member__waiter__id"],
+    "membership__engine__queue__waiters": ["member__subject__id"],
 }
 """Each spanning table's reference columns, each mis-pointed at rate 1 under
 `created_after_reference`."""
@@ -1322,7 +1322,7 @@ _ELIGIBLE: dict[str, tuple[str, tuple[tuple[str, str], ...], str, str]] = {
         "r02",
     ),
     "membership__engine__queue__waiters": (
-        "member__waiter__id",
+        "member__subject__id",
         (("fork_path", "trunk"), ("record_id", "q02"), ("join_index", "0")),
         "o03",
         "o02",

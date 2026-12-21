@@ -2,7 +2,7 @@ tables:
   # The render under test: junction, from membership__engine__queue__waiters,
   # its owner column and member pair renamed to domain names.
   bed_waits:
-    columns: [queue_id, joined_at, left_at, join_index, patient_kind, patient_id, priority]
+    columns: [queue_id, joined_at, left_at, join_index, patient_kind, patient_id, priority, on_acquired_rule]
     row_count: 2
     contains_rows:
       # p001 — closed interval: joined then left for bed b001, left_at is set

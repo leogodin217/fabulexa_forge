@@ -38,6 +38,8 @@ _PATIENTS = "records__patient"
 _WARDS = "records__ward"
 _QUEUES = "records__engine__queue"
 _HOLDERS = "membership__ward__capacity__holders"
+_CLAIMS = "membership__patient__presence__claims"
+_OUTPUT = "membership__patient__roles__output"
 _A02 = {"record_id": "a02"}
 _HOLDER_A02 = {"record_id": "b01", "join_index": 0}
 _HOLDER_A03 = {"record_id": "b01", "join_index": 1}
@@ -77,7 +79,7 @@ def test_c7_partial_reference_declares(working: Working) -> None:
 
 def test_c7_partial_member_pair_declares(working: Working) -> None:
     """Nulling a holder's member id beside its set member kind."""
-    partial = draft(working.write(_HOLDERS, _HOLDER_A02, "member__holder__id", None))
+    partial = draft(working.write(_HOLDERS, _HOLDER_A02, "member__subject__id", None))
 
     assert working.declared(C7Oracle(), partial) == {0}
 
@@ -153,6 +155,15 @@ def test_c10_interval_ending_before_it_starts_declares(working: Working) -> None
     assert working.declared(C10Oracle(), backwards, claim, closed) == {0}
 
 
+def test_c10_interval_of_zero_length_declares(working: Working) -> None:
+    """a03's holder interval [15, 15) declares; a02's closed one tick after its
+    join does not."""
+    empty = draft(working.write(_HOLDERS, _HOLDER_A03, "left_sim_time", 15))
+    shortest = draft(working.write(_HOLDERS, _HOLDER_A02, "left_sim_time", 16))
+
+    assert working.declared(C10Oracle(), empty, shortest) == {0}
+
+
 def test_c10_interval_closed_in_order_does_not_declare(working: Working) -> None:
     """Moving a03's holder exit later keeps the interval ordered."""
     later = draft(working.write(_HOLDERS, _HOLDER_A03, "left_sim_time", 40))
@@ -162,7 +173,7 @@ def test_c10_interval_closed_in_order_does_not_declare(working: Working) -> None
 
 def test_c10_member_id_naming_no_record_declares(working: Working) -> None:
     """A holder naming patient a99, which has no records row."""
-    dangling = draft(working.write(_HOLDERS, _HOLDER_A02, "member__holder__id", "a99"))
+    dangling = draft(working.write(_HOLDERS, _HOLDER_A02, "member__subject__id", "a99"))
 
     assert working.declared(C10Oracle(), dangling) == {0}
 
@@ -174,6 +185,47 @@ def test_c10_removed_named_record_declares(working: Working) -> None:
     unnamed = draft(working.remove(_PATIENTS, {"record_id": "a01"}))
 
     assert working.declared(C10Oracle(), named, unnamed) == {0}
+
+
+@pytest.mark.parametrize("act", ["remove", "rekey"])
+def test_c10_removed_or_rekeyed_owner_declares(working: Working, act: str) -> None:
+    """Queue c01 owns the one waiter row and no member pair names it: removing
+    it, or re-keying it, leaves the row with no owner; the same act on c02,
+    which owns none, does not declare."""
+    owner, ownerless = (
+        draft(
+            working.remove(_QUEUES, {"record_id": queue})
+            if act == "remove"
+            else working.write(_QUEUES, {"record_id": queue}, "record_id", f"{queue}x")
+        )
+        for queue in ("c01", "c02")
+    )
+
+    assert working.declared(C10Oracle(), owner, ownerless) == {0}
+
+
+def test_c10_owner_cell_naming_no_record_declares(working: Working) -> None:
+    """a02's claim re-owned by a99 declares; a03's re-owned by a01 does
+    not."""
+    dangling = draft(working.write(_CLAIMS, _A02, "record_id", "a99"))
+    resolving = draft(working.write(_CLAIMS, {"record_id": "a03"}, "record_id", "a01"))
+
+    assert working.declared(C10Oracle(), dangling, resolving) == {0}
+
+
+def test_c10_touch_off_the_ownerless_row_does_not_declare(working: Working) -> None:
+    """An earlier operation re-owned a02's claim by a99; this operation's
+    write to that row's claim cell, write to a03's claim and removal of a04
+    (which owns and is named by nothing once its output role is gone) declare
+    nothing."""
+    working.write(_CLAIMS, _A02, "record_id", "a99")
+    working.remove(_OUTPUT, _A02)
+    working.begin()
+    same_row = draft(working.write(_CLAIMS, {"record_id": "a99"}, "elem__claim", "x"))
+    claim = draft(working.write(_CLAIMS, {"record_id": "a03"}, "elem__claim", "x"))
+    ownerless = draft(working.remove(_PATIENTS, {"record_id": "a04"}))
+
+    assert working.declared(C10Oracle(), same_row, claim, ownerless) == frozenset()
 
 
 # ---------------------------------------------------------------------------

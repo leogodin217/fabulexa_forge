@@ -114,7 +114,7 @@ _DANGLES = {
 
 #: The unrenderable notice's text for the hand-dangled waiter (Claim 8).
 _WAITER_NOTICE = (
-    "table 'waiters' column 'waiter_id': 1 reference(s) name no customer or"
+    "table 'waiters' column 'subject_id': 1 reference(s) name no customer or"
     " order record and no corrupt run recorded a record_index key for them (or"
     " the row names no declared kind); the column's type BIGINT cannot hold"
     " the id, so they render NULL. Elect record_id for customer or order to"
@@ -156,7 +156,7 @@ def _by_id(tables: SourceTables, table: str, column: str) -> dict[object, object
 
 def _waiter(tables: SourceTables, kind: str) -> dict[str, object]:
     """The waiters junction's one row whose member kind is `kind`."""
-    (row,) = [r for r in tables.rows["waiters"] if r["waiter_kind"] == kind]
+    (row,) = [r for r in tables.rows["waiters"] if r["subject_kind"] == kind]
     return row
 
 
@@ -175,15 +175,15 @@ def _entry(
 
 
 def _waiter_join(tables: SourceTables, kind: str) -> list[object] | None:
-    """The `waiter_id` entry of the log's join (`create`) of q02's `kind`
+    """The `subject_id` entry of the log's join (`create`) of q02's `kind`
     waiter."""
     rows = [
         json.loads(str(r["changes"]))
         for r in tables.rows["log"]
         if r["item_type"] == "engine__queue.waiters" and r["event"] == "create"
     ]
-    (changes,) = [c for c in rows if c["waiter_kind"][1] == kind]
-    return changes["waiter_id"]
+    (changes,) = [c for c in rows if c["subject_kind"][1] == kind]
+    return changes["subject_id"]
 
 
 def _notice_heads(tables: SourceTables) -> list[tuple[str, str]]:
@@ -294,7 +294,7 @@ def test_deleted_target_renders_its_old_key(
 
     assert {
         "state": _by_id(tables, "orders", "customer")[o02],
-        "member": _waiter(tables, "customer")["waiter_id"],
+        "member": _waiter(tables, "customer")["subject_id"],
         "owner": _waiter(tables, "customer")["engine__queue_id"],
         "changes": _waiter_join(tables, "customer"),
     } == {
@@ -349,7 +349,7 @@ def test_dangle_renders_its_minted_key(
     assert (
         _by_id(tables, "orders", "customer")[o01],
         _by_id(tables, "orders", "courier")[o01],
-        _waiter(tables, "order")["waiter_id"],
+        _waiter(tables, "order")["subject_id"],
     ) == (customer, courier, waiter)
     if surface == "presentation_id":
         assert tables.types["orders"]["customer"] == "BIGINT"
@@ -372,26 +372,26 @@ def test_unrecorded_waiter_renders_null_with_one_notice(
 ) -> None:
     """Claim 8 (first case): an unmarked bundle whose customer waiter names
     k99, which no record holds and no corrupt run recorded, renders the
-    BIGINT `waiter_id` NULL under `record_index` and draws exactly one
+    BIGINT `subject_id` NULL under `record_index` and draws exactly one
     `reference-unrenderable` notice (the doc's § Notices text, count 1), at
     the one-shot export and at each horizon compile."""
     bundle = presentation_dir(tmp_path / "bundle")
     _hand_edit(
         bundle,
-        "UPDATE membership__engine__queue__waiters SET member__waiter__id = 'k99'"
-        " WHERE member__waiter__kind = 'customer'",
+        "UPDATE membership__engine__queue__waiters SET member__subject__id = 'k99'"
+        " WHERE member__subject__kind = 'customer'",
     )
 
     tables = _read(horizon, tmp_path, bundle, _config(_INDEX))
 
-    assert _waiter(tables, "customer")["waiter_id"] is None
+    assert _waiter(tables, "customer")["subject_id"] is None
     assert [n.message for n in tables.unrenderable] == [_WAITER_NOTICE]
 
 
 def test_nulled_waiter_kinds_render_null_with_one_notice(tmp_path: Path) -> None:
-    """Claim 8 (second case): a `null_cells` on `member__waiter__kind` over
+    """Claim 8 (second case): a `null_cells` on `member__subject__kind` over
     both waiters (targets customer and order, both `record_index`, BIGINT):
-    a row naming no declared kind has no key, so both `waiter_id` cells
+    a row naming no declared kind has no key, so both `subject_id` cells
     render NULL with exactly one notice counting 2."""
     bundle = run_corrupt(
         presentation_dir(tmp_path / "source"),
@@ -400,7 +400,7 @@ def test_nulled_waiter_kinds_render_null_with_one_notice(tmp_path: Path) -> None
                 "kind": "null_cells",
                 "target": {
                     "table": "membership__engine__queue__waiters",
-                    "columns": ["member__waiter__kind"],
+                    "columns": ["member__subject__kind"],
                 },
                 "amount": {"count": 2},
             }
@@ -411,8 +411,8 @@ def test_nulled_waiter_kinds_render_null_with_one_notice(tmp_path: Path) -> None
 
     tables = export_source_tables(bundle, _config(_INDEX), tmp_path / "out.duckdb")
 
-    assert [row["waiter_id"] for row in tables.rows["waiters"]] == [None, None]
-    assert _notice_heads(tables) == [("table 'waiters' column 'waiter_id'", "2")]
+    assert [row["subject_id"] for row in tables.rows["waiters"]] == [None, None]
+    assert _notice_heads(tables) == [("table 'waiters' column 'subject_id'", "2")]
 
 
 @pytest.mark.nonconformant_emit(

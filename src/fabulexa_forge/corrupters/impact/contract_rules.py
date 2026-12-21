@@ -4,13 +4,11 @@ name.
 
 Each rule's subject and read set follow the checks' participation model: a
 history series (its three rules), a records identity, a table's index
-sequence, a cell (a declared value, a never-NULL engine-written column), a
-membership row, an engine-written column entry, or a holders or waiters
-interval (`interval_rule`). Each is evaluated on the post-operation state for
-the subjects the drafts' acts reach, in one statement per table and rule (one
-for the three series rules); no statement when none is reached. See
-`docs/architecture/corrupters.md` § The impact
-vocabulary.
+sequence, a cell (a declared value, a never-NULL engine-written column), or a
+holders or waiters interval (`interval_rule`). Each is evaluated on the
+post-operation state for the subjects the drafts' acts reach, in one statement
+per table and rule (one for the three series rules); no statement when none is
+reached. See `docs/architecture/corrupters.md` § The impact vocabulary.
 """
 
 from __future__ import annotations
@@ -20,7 +18,7 @@ from typing import TYPE_CHECKING
 import pyarrow as pa
 
 from fabulexa_forge._sql import quote_identifier
-from fabulexa_forge.corrupters.impact.drafts import ColumnAct, ContractRule
+from fabulexa_forge.corrupters.impact.drafts import ContractRule
 from fabulexa_forge.corrupters.impact.groups import (
     GROUP_ROWS,
     dense_order_sql,
@@ -30,7 +28,6 @@ from fabulexa_forge.corrupters.impact.groups import (
 from fabulexa_forge.corrupters.impact.interval_rule import interval_rule_drafts
 from fabulexa_forge.corrupters.impact.oracles_rows import (
     IDENTITY_COLUMNS,
-    SAME_FORK,
     RowClause,
     quoted,
     row_clause_drafts,
@@ -44,59 +41,19 @@ from fabulexa_forge.corrupters.impact.touched import (
     act_identities,
     act_images,
     column_is,
-    constant_column,
-    draft_acts,
-    holder_naming,
     series_reach,
     written_specs,
 )
 from fabulexa_forge.reader.conformance import (
-    PS_ENGINE_RUN_COLUMN,
-    PS_LIFECYCLE_ENGINE_KINDS,
-    PS_PARENT_LINK,
-    PS_ROLE_COLLECTIONS,
-    PS_ROLE_RUN_COLUMN,
-    normalize_type,
+    engine_column_contract,
     records_by_kind,
 )
-from fabulexa_forge.reader.records_columns import REF_INDEX_PREFIX
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
 
     from fabulexa_forge.corrupters.impact.drafts import ResolutionScope
-    from fabulexa_forge.reader.sidecar import ColumnSpec, TableSpec
-
-_ENGINE_TAG_CONTRACT: dict[str, tuple[str, bool]] = {
-    "lifecycle_state": ("VARCHAR", False),
-    "lifecycle_run": ("BIGINT", True),
-    "lifecycle_entered": ("BIGINT", False),
-}
-"""§ Engine-written columns: a lifecycle column's type and whether its
-emitted values are never NULL, by its `engine_written` tag (its name carries
-the lifecycle)."""
-
-_ENGINE_COLUMN_CONTRACT: dict[str, tuple[str, bool]] = {
-    "prop__capacity__units": ("BIGINT", True),
-    "prop__capacity__allocated": ("BIGINT", True),
-    "prop__capacity__retiring": ("BOOLEAN", True),
-    "prop__capacity__open": ("BOOLEAN", True),
-    "prop__capacity__queue": ("VARCHAR", True),
-    "ref_index__capacity__queue": ("BIGINT", True),
-    "prop__booking__slot_interval": ("BIGINT", True),
-    "prop__booking__horizon": ("BIGINT", True),
-    "prop__booking__min_lead": ("BIGINT", False),
-    "prop__booking__discipline": ("VARCHAR", True),
-    "prop__booking__window": ("VARCHAR", False),
-    "prop__booking__next_opening": ("BIGINT", True),
-    "prop__booking__retiring": ("BOOLEAN", True),
-}
-"""§ Engine-written columns: each capacity and booking-supply column's type
-and whether its emitted values are never NULL."""
-
-_RUN_KINDS = frozenset(kind for kind, _ in PS_LIFECYCLE_ENGINE_KINDS)
-"""The engine kinds whose `prop__run` names a lifecycle run (C18's run
-cast)."""
+    from fabulexa_forge.reader.sidecar import TableSpec
 
 _INDEX_COLUMNS = frozenset({"fork_path", "record_index", "created_sim_time"})
 """The records cells the index rule reads: the index sequence and the creation order it
@@ -112,47 +69,6 @@ _SERIES_RULES = (
 )
 """The rules of a `history` series, in the order of the series statement's
 flags."""
-
-
-def engine_column_contract(
-    table: "TableSpec", column: "ColumnSpec"
-) -> tuple[str, bool] | None:
-    """The contract type of an engine-written column and whether its values
-    are never NULL (§ Engine-written columns).
-
-    A roles binding's `elem__run` and an `engine__decision` or
-    `engine__waiter` row's `prop__run` carry no `engine_written` tag; each
-    holds a `run__<L>` value (§ Lifecycle columns), so it takes that
-    column's type. Its values are C18's to hold, so no never-NULL contract.
-
-    Args:
-        table: The column's table entry.
-        column: A column entry of `table`.
-
-    Returns:
-        `(type, never NULL)`, or None for a column the table does not cover
-        (an author column, or a renamed capacity or booking column).
-    """
-    run_type = _ENGINE_TAG_CONTRACT["lifecycle_run"][0]
-    if (
-        table.category == "membership"
-        and table.property in PS_ROLE_COLLECTIONS
-        and column.name == PS_ROLE_RUN_COLUMN
-    ) or (
-        table.category == "records"
-        and table.record_kind in _RUN_KINDS
-        and column.name == PS_ENGINE_RUN_COLUMN
-    ):
-        return run_type, False
-    tag = column.engine_written
-    if tag is None:
-        return None
-    if tag in _ENGINE_TAG_CONTRACT:
-        return _ENGINE_TAG_CONTRACT[tag]
-    if tag == PS_PARENT_LINK:
-        linked = "BIGINT" if column.name.startswith(REF_INDEX_PREFIX) else "VARCHAR"
-        return linked, False
-    return _ENGINE_COLUMN_CONTRACT.get(column.name)
 
 
 def _series_drafts(
@@ -302,8 +218,7 @@ def never_null_clauses(spec: "TableSpec") -> tuple[RowClause, ...]:
             reads=(),
         )
         for column in spec.columns
-        if (contract := engine_column_contract(spec, column)) is not None
-        and contract[1]
+        if (contract := engine_column_contract(column)) is not None and contract[1]
     )
 
 
@@ -319,54 +234,6 @@ def _cell_drafts(
         clauses = clauses_of(scope.state.tables[table].spec)
         if clauses:
             declaring |= row_clause_drafts(scope, table, clauses, {})
-    return frozenset(declaring)
-
-
-def _owner_drafts(
-    scope: "ResolutionScope", records: "Mapping[str, TableSpec]"
-) -> frozenset[int]:
-    """The drafts reaching a membership row with no records row of its owner on its
-    fork_path, reached through its owner cells or by an act on the owner's
-    identity (a removed or re-keyed records row)."""
-    declaring: set[int] = set()
-    for spec in written_specs(scope):
-        owner = records.get(str(spec.record_kind))
-        if spec.category != "membership" or owner is None:
-            continue
-        working = scope.state.tables[spec.name]
-        clause = RowClause(
-            columns=tuple(sorted(IDENTITY_COLUMNS)),
-            failing_sql=(
-                f"NOT EXISTS (SELECT 1 FROM {{0}} AS o WHERE"
-                f' {SAME_FORK.format(alias="o")} AND o."record_id" = m."record_id")'
-            ),
-            params=(),
-            reads=(owner.name,),
-        )
-        naming = holder_naming(
-            scope,
-            working,
-            constant_column(str(owner.record_kind), working.data.num_rows),
-            working.data.column("record_id"),
-            IDENTITY_COLUMNS,
-        )
-        declaring |= row_clause_drafts(scope, spec.name, (clause,), naming)
-    return frozenset(declaring)
-
-
-def _retype_drafts(scope: "ResolutionScope") -> frozenset[int]:
-    """The drafts whose column act leaves an engine-written column
-    with a type other than its contract type. Reads the post-operation
-    specs; no statement."""
-    declaring: set[int] = set()
-    for draft, act in draft_acts(scope, ColumnAct):
-        if act.column_after is None:
-            continue
-        spec = scope.state.tables[act.table].spec
-        (column,) = (c for c in spec.columns if c.name == act.column_after)
-        contract = engine_column_contract(spec, column)
-        if contract is not None and normalize_type(column.type) != contract[0]:
-            declaring.add(draft)
     return frozenset(declaring)
 
 
@@ -389,9 +256,7 @@ def contract_rules_broken(
         ContractRule.ONE_ROW_PER_RECORD: _identity_drafts(scope, records),
         ContractRule.RECORD_INDEX_DENSE: _index_drafts(scope, records),
         ContractRule.DECLARED_VALUE_HOLDS: _cell_drafts(scope, declared_value_clauses),
-        ContractRule.MEMBERSHIP_OWNER_EXISTS: _owner_drafts(scope, records),
-        ContractRule.ENGINE_COLUMN_HOLDS_TYPE: _cell_drafts(scope, never_null_clauses)
-        | _retype_drafts(scope),
+        ContractRule.ENGINE_COLUMN_HOLDS_TYPE: _cell_drafts(scope, never_null_clauses),
         ContractRule.INTERVAL_WITHIN_HOLDER: interval_rule_drafts(scope),
     }
     broken: dict[int, tuple[ContractRule, ...]] = {}

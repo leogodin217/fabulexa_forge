@@ -16,7 +16,9 @@ value is still the caller's, with these contract-forced mappings:
   `engine__queue` (or a kind named `queue`) is the engine kind's `waiters`;
   any other owner becomes a unit-capacity type whose collection is
   `capacity__holders` (its rows get one unit, none allocated, not retiring,
-  no queue). The caller's element columns carry over verbatim. `history`
+  no queue). The caller's element columns carry over verbatim; on a
+  collection with rows the claim and the `member__subject__*` pair the
+  caller leaves out follow them, NULL throughout (C26 reads them). `history`
   rows and records rows of a remapped kind follow the rename.
 - `join_index` is derived from the caller's rows: dense per owner, by
   `joined_sim_time`, ties in the order written (contract § Join order).
@@ -42,6 +44,7 @@ from functools import partial
 from typing import TYPE_CHECKING, Any, cast
 from zoneinfo import ZoneInfo
 
+from _support.emit_rows import member_columns
 from _support.sidecar_builder import (
     Defect,
     EngineKindDecl,
@@ -174,6 +177,36 @@ def _with_member_kinds(
     return elements
 
 
+def _with_interval_columns(
+    collection: str,
+    elements: list[dict[str, object]],
+    rows: list[dict[str, object]],
+) -> tuple[list[dict[str, object]], list[dict[str, object]]]:
+    """The elements and rows of a holders or waiters collection, with every
+    column C26 reads that the caller leaves out appended, NULL on each row.
+
+    Args:
+        collection: `WAITERS` or `HOLDERS`.
+        elements: The caller's element columns.
+        rows: The caller's rows; a collection without any is returned as given.
+
+    Returns:
+        The completed element columns and rows.
+    """
+    claim = "elem__on_acquired_rule" if collection == WAITERS else "elem__claim"
+    declared = {column["name"] for column in elements}
+    left_out = [
+        column
+        for column in (
+            {"name": claim, "type": "VARCHAR"},
+            *member_columns("subject", ()),
+        )
+        if rows and column["name"] not in declared
+    ]
+    nulls = {str(column["name"]): None for column in left_out}
+    return [*elements, *left_out], [{**row, **nulls} for row in rows]
+
+
 def _referenced_kinds(columns: Sequence[Mapping[str, object]]) -> list[str]:
     """Every kind a column list names through `references` / `references_kinds`."""
     kinds: list[str] = []
@@ -276,7 +309,10 @@ def write_positional_emit(
         named = _named(columns, row_tuples)
         if not any(column["name"] == "join_index" for column in columns):
             named = _with_join_index(named)
-        owners[kind] = (collection, _with_member_kinds(elements, named), named)
+        elements, named = _with_interval_columns(
+            collection, _with_member_kinds(elements, named), named
+        )
+        owners[kind] = (collection, elements, named)
 
     renamed = {old: collection_of(old)[0] for old, _ in memberships}
     layouts = {renamed.get(kind, kind): pair for kind, pair in records.items()}

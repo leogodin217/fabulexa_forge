@@ -423,6 +423,19 @@ def test_claim_53_delete_of_a_roles_owner_declares_c18(tmp_path: Path) -> None:
     assert "C18" in run.failing
 
 
+def test_delete_of_a_collection_owner_declares_c10(tmp_path: Path) -> None:
+    """Deleting depot d01, which owns a free-list row and which nothing names,
+    declares C10 for that row beside C6 for its series, the two checks
+    `validate` fails."""
+    run = corrupt_and_validate(
+        tmp_path,
+        write_dimensional_spanning,
+        _delete(rows_where("records__depot", record_id="d01")),
+    )
+    assert run.impacts == [["C6", "C10"]]
+    assert run.failing == {"C6", "C10"}
+
+
 def test_claim_53_delete_of_the_governing_queue_declares_c17(tmp_path: Path) -> None:
     """Claim 53: deleting queue c01, which governs a03's waiter row, declares
     C17; validate's C17 failures name the waiter's `elem__eligible` beside the

@@ -14,7 +14,8 @@ The spanning fixture: patients a01..a04 (a04's mother a02; every patient's
 ward b01), wards b01 and b02 (capacity queues c01 and c02), queue c01 heads
 a03 and owns the one waiter row (a03, `elem__eligible` b01, kinds named by
 the queue's `prop__serves`), decision d01 on a03's care run 2, roles__bound
-a03 at run 2 and roles__output a02 at run 1.
+a03 at run 2 and roles__output a02 at run 1. The decisions' bindings, and a
+role kept on its run under another lifecycle, run on `_bindings`' emit.
 """
 
 from __future__ import annotations
@@ -23,17 +24,21 @@ from dataclasses import replace
 from typing import TYPE_CHECKING
 
 import pyarrow as pa
+import pytest
 
 from fabulexa_forge.corrupters.impact.oracles_references import (
     C17Oracle,
     C18Oracle,
 )
 from fabulexa_forge.corrupters.state import WorkingTable
+from fabulexa_forge.reader.emit import open_emit
 
-from ._working import draft, probe
+from .._bindings import BINDINGS, WARD_ROLES, build_decision_bindings
+from ._working import Working, draft, probe
 
 if TYPE_CHECKING:
-    from ._working import Working
+    from collections.abc import Iterator
+    from pathlib import Path
 
 _PATIENTS = "records__patient"
 _WARDS = "records__ward"
@@ -50,6 +55,8 @@ _B02 = {"record_id": "b02"}
 _C01 = {"record_id": "c01"}
 _D01 = {"record_id": "d01"}
 _WAITER = {"record_id": "c01", "join_index": 0}
+_D0 = {"record_id": "d0"}
+_D1 = {"record_id": "d1"}
 
 
 def _add_ward(working: Working, record_id: str, record_index: int) -> None:
@@ -251,9 +258,9 @@ def test_c17_element_skipped_when_its_owner_column_fails_c3(
 def test_c17_member_kind_outside_its_kinds_declares(working: Working) -> None:
     """A waiter's member kind written to ward declares; a holder's member
     kind written back does not."""
-    outside = draft(working.write(_WAITERS, _WAITER, "member__waiter__kind", "ward"))
+    outside = draft(working.write(_WAITERS, _WAITER, "member__subject__kind", "ward"))
     holder = working.row(_HOLDERS, {"record_id": "b01", "join_index": 0})
-    passing = probe(_HOLDERS, holder, "member__holder__kind")
+    passing = probe(_HOLDERS, holder, "member__subject__kind")
 
     assert working.declared(C17Oracle(), outside, passing) == {0}
 
@@ -400,15 +407,157 @@ def test_c18_role_reached_through_a_column_act_on_the_owner_run(
     assert working.declared(C18Oracle(), run, ward) == {0}
 
 
-def test_c18_roles_table_lacking_an_element_column_is_skipped(
+@pytest.mark.parametrize(
+    ("column", "value"),
+    [
+        pytest.param("elem__role_name", "placment", id="role_misspelt"),
+        pytest.param("elem__role_name", None, id="role_emptied"),
+        pytest.param("elem__role_name", "newborn", id="role_of_other_collection"),
+        pytest.param("member__bound__kind", "patient", id="kind_changed"),
+    ],
+)
+def test_c18_undeclared_role_declares(
+    working: Working, column: str, value: str | None
+) -> None:
+    """a03's bound role `placement` (a ward) under a name `care` does not
+    declare in this collection, or of another kind, declares; another ward
+    bound does not."""
+    breaking = draft(working.write(_BOUND, _A03, column, value))
+    other_ward = draft(working.write(_BOUND, _A03, "member__bound__id", "b02"))
+
+    assert working.declared(C18Oracle(), breaking, other_ward) == {0}
+
+
+def test_c18_run_cell_of_an_undeclared_role_does_not_declare(
     working: Working,
 ) -> None:
-    """With `elem__run` dropped, `validate` skips the bound roles: neither
-    the drop nor a lifecycle written outside the type's declares."""
-    dropped = draft(working.drop(_BOUND, "elem__run"))
-    outside = draft(working.write(_BOUND, _A03, "elem__lifecycle", "bogus"))
+    """An earlier operation misspelt a03's bound role; this operation's run
+    written inside its bound touches a clause that holds."""
+    working.write(_BOUND, _A03, "elem__role_name", "placment")
+    working.begin()
+    run = draft(working.write(_BOUND, _A03, "elem__run", 1))
 
-    assert working.declared(C18Oracle(), dropped, outside) == frozenset()
+    assert working.declared(C18Oracle(), run) == frozenset()
+
+
+@pytest.mark.parametrize("column", ["elem__run", "elem__role_name", "elem__lifecycle"])
+def test_c18_roles_entry_lacking_a_read_column_declares(
+    working: Working, column: str
+) -> None:
+    """With a column C18 reads dropped the entry fails, so the drop declares; a
+    member kind written outside the role's, in a row then unread, does not."""
+    dropped = draft(working.drop(_BOUND, column))
+    unread = draft(working.write(_BOUND, _A03, "member__bound__kind", "patient"))
+
+    assert working.declared(C18Oracle(), dropped, unread) == {0}
+
+
+def test_c18_empty_roles_entry_lacking_a_read_column_does_not_declare(
+    working: Working,
+) -> None:
+    """An earlier operation removed the one bound role: no row breaks anything
+    when its table loses `elem__role_name`."""
+    working.remove(_BOUND, _A03)
+    working.begin()
+    renamed = draft(working.rename(_BOUND, "elem__role_name", "elem__role"))
+
+    assert working.declared(C18Oracle(), renamed) == frozenset()
+
+
+# ---------------------------------------------------------------------------
+# C18: decision bindings
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def bindings(tmp_path: Path) -> Iterator[Working]:
+    """The decision-binding emit (`_bindings`) as a fresh working set."""
+    build_decision_bindings(tmp_path)
+    with open_emit(tmp_path) as emit:
+        opened = Working(emit)
+        try:
+            yield opened
+        finally:
+            opened.close()
+
+
+def test_c18_role_moved_to_another_lifecycle_declares(bindings: Working) -> None:
+    """w0's `carer` role moved from `stay` to `billing`, which w0 runs at the
+    same run and which declares no `carer`, declares."""
+    moved = draft(
+        bindings.write(WARD_ROLES, {"record_id": "w0"}, "elem__lifecycle", "billing")
+    )
+
+    assert bindings.declared(C18Oracle(), moved) == {0}
+
+
+@pytest.mark.parametrize(
+    ("column", "value"),
+    [
+        pytest.param("elem__role_name", "payer", id="role_of_other_lifecycle"),
+        pytest.param("elem__role_name", None, id="role_emptied"),
+        pytest.param("member__bound__kind", "ward", id="kind_changed"),
+    ],
+)
+def test_c18_undeclared_binding_role_declares(
+    bindings: Working, column: str, value: str | None
+) -> None:
+    """d0's `carer` binding under a role or kind `stay` does not declare
+    declares; its bound id written does not."""
+    breaking = draft(bindings.write(BINDINGS, _D0, column, value))
+    bound_id = draft(bindings.write(BINDINGS, _D0, "member__bound__id", "n1"))
+
+    assert bindings.declared(C18Oracle(), breaking, bound_id) == {0}
+
+
+def test_c18_binding_reached_through_its_decision_lifecycle(
+    bindings: Working,
+) -> None:
+    """d0 moved to `billing`, which w0 also runs, leaves its `carer` binding
+    undeclared; d1, which binds nothing, moved to `stay` does not declare."""
+    moved = draft(bindings.write(_DECISIONS, _D0, "prop__lifecycle", "billing"))
+    bindingless = draft(bindings.write(_DECISIONS, _D1, "prop__lifecycle", "stay"))
+
+    assert bindings.declared(C18Oracle(), moved, bindingless) == {0}
+
+
+def test_c18_binding_reached_through_its_decision_removed(
+    bindings: Working,
+) -> None:
+    """Removing d0 leaves its binding with no lifecycle; removing d1 does
+    not declare."""
+    decision = draft(bindings.remove(_DECISIONS, _D0))
+    bindingless = draft(bindings.remove(_DECISIONS, _D1))
+
+    assert bindings.declared(C18Oracle(), decision, bindingless) == {0}
+
+
+def test_c18_decision_cell_off_the_broken_binding_does_not_declare(
+    bindings: Working,
+) -> None:
+    """An earlier operation misspelt d0's binding; d0's run written back and
+    its `ref_index__subject` retyped, neither read for a binding, declare
+    nothing; its `prop__lifecycle` retyped does."""
+    bindings.write(BINDINGS, _D0, "elem__role_name", "carrer")
+    bindings.begin()
+    run = probe(_DECISIONS, bindings.row(_DECISIONS, _D0), "prop__run")
+    index = draft(
+        bindings.retype(_DECISIONS, "ref_index__subject", "BIGINT", pa.int64())
+    )
+    lifecycle = draft(
+        bindings.retype(_DECISIONS, "prop__lifecycle", "VARCHAR", pa.string())
+    )
+
+    assert bindings.declared(C18Oracle(), run, index, lifecycle) == {2}
+
+
+def test_c18_bindings_entry_lacking_the_role_column_declares(
+    bindings: Working,
+) -> None:
+    """Dropping the bindings' `elem__role_name` fails the entry."""
+    dropped = draft(bindings.drop(BINDINGS, "elem__role_name"))
+
+    assert bindings.declared(C18Oracle(), dropped) == {0}
 
 
 # ---------------------------------------------------------------------------

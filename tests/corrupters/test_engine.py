@@ -74,7 +74,7 @@ def _four_operation_config(seed: int = 42) -> CorruptConfig:
                 kind="dangle_reference",
                 target=Target(
                     table="membership__actor__capacity__holders",
-                    columns=["member__doctor__id"],
+                    columns=["member__subject__id"],
                 ),
                 amount=Amount(rate=1.0),
             ),
@@ -372,7 +372,7 @@ def _mixed_placement_config(seed: int = 5) -> CorruptConfig:
                 kind="dangle_reference",
                 target=Target(
                     table="membership__actor__capacity__holders",
-                    columns=["member__doctor__id"],
+                    columns=["member__subject__id"],
                 ),
                 amount=Amount(rate=1.0),
                 placement=ClusteredTemporal(
@@ -703,7 +703,7 @@ def test_dangle_reference_then_mispoint_reference_heals_c10(tmp_path: Path) -> N
                 name="dangle_appointment_doctor",
                 target=Target(
                     table="membership__actor__capacity__holders",
-                    columns=["member__doctor__id"],
+                    columns=["member__subject__id"],
                 ),
                 amount=Amount(rate=1.0),
             ),
@@ -712,7 +712,7 @@ def test_dangle_reference_then_mispoint_reference_heals_c10(tmp_path: Path) -> N
                 name="heal_appointment_doctor",
                 target=Target(
                     table="membership__actor__capacity__holders",
-                    columns=["member__doctor__id"],
+                    columns=["member__subject__id"],
                 ),
                 amount=Amount(rate=1.0),
             ),
@@ -734,8 +734,8 @@ def test_dangle_reference_then_mispoint_reference_heals_c10(tmp_path: Path) -> N
 
     with open_emit(out_dir) as corrupted:
         final_id = corrupted.query_typed(
-            "SELECT member__doctor__id FROM membership__actor__capacity__holders", ()
-        ).data.to_pylist()[0]["member__doctor__id"]
+            "SELECT member__subject__id FROM membership__actor__capacity__holders", ()
+        ).data.to_pylist()[0]["member__subject__id"]
         result = conformance.validate(corrupted)
     assert final_id in {"d001", "d002", "d003"}
     c10 = next(check for check in result.results if check.check == "C10")
@@ -757,7 +757,7 @@ def test_null_cells_then_mispoint_reference_filter1_excludes_nulled_id(
                 name="null_member_id",
                 target=Target(
                     table="membership__actor__capacity__holders",
-                    columns=["member__doctor__id"],
+                    columns=["member__subject__id"],
                 ),
                 amount=Amount(rate=1.0),
             ),
@@ -766,7 +766,7 @@ def test_null_cells_then_mispoint_reference_filter1_excludes_nulled_id(
                 name="mispoint_member_id",
                 target=Target(
                     table="membership__actor__capacity__holders",
-                    columns=["member__doctor__id"],
+                    columns=["member__subject__id"],
                 ),
                 amount=Amount(rate=1.0),
             ),
@@ -799,7 +799,7 @@ def test_null_cells_then_mispoint_reference_filter2_excludes_nulled_partner_kind
                 name="null_member_kind",
                 target=Target(
                     table="membership__actor__capacity__holders",
-                    columns=["member__doctor__kind"],
+                    columns=["member__subject__kind"],
                 ),
                 amount=Amount(rate=1.0),
             ),
@@ -808,7 +808,7 @@ def test_null_cells_then_mispoint_reference_filter2_excludes_nulled_partner_kind
                 name="mispoint_member_id",
                 target=Target(
                     table="membership__actor__capacity__holders",
-                    columns=["member__doctor__id"],
+                    columns=["member__subject__id"],
                 ),
                 amount=Amount(rate=1.0),
             ),
@@ -848,7 +848,7 @@ def test_duplicate_rows_then_mispoint_reference_donor_universe_unchanged(
                 name="late_doctor_on_appointment",
                 target=Target(
                     table="membership__actor__capacity__holders",
-                    columns=["member__doctor__id"],
+                    columns=["member__subject__id"],
                 ),
                 amount=Amount(count=1),
                 constraint="created_after_reference",
@@ -868,8 +868,8 @@ def test_duplicate_rows_then_mispoint_reference_donor_universe_unchanged(
             "SELECT record_id FROM records__doctor", ()
         ).data.to_pylist()
         final_id = corrupted.query_typed(
-            "SELECT member__doctor__id FROM membership__actor__capacity__holders", ()
-        ).data.to_pylist()[0]["member__doctor__id"]
+            "SELECT member__subject__id FROM membership__actor__capacity__holders", ()
+        ).data.to_pylist()[0]["member__subject__id"]
     assert [row["record_id"] for row in doctor_rows].count("d001") == 2
     # d003 is the sole donor created strictly after the write anchor (10),
     # whether or not d001 carries a duplicate physical row.
@@ -887,7 +887,8 @@ def test_mispoint_reference_then_mispoint_reference_excludes_prior_donor(
     op = MispointReference(
         kind="mispoint_reference",
         target=Target(
-            table="membership__actor__capacity__holders", columns=["member__doctor__id"]
+            table="membership__actor__capacity__holders",
+            columns=["member__subject__id"],
         ),
         amount=Amount(count=1),
     )
@@ -897,16 +898,16 @@ def test_mispoint_reference_then_mispoint_reference_excludes_prior_donor(
         corrupt_emit(emit, solo_config, tmp_path / "solo")
     with open_emit(tmp_path / "solo") as solo_out:
         first_donor = solo_out.query_typed(
-            "SELECT member__doctor__id FROM membership__actor__capacity__holders", ()
-        ).data.to_pylist()[0]["member__doctor__id"]
+            "SELECT member__subject__id FROM membership__actor__capacity__holders", ()
+        ).data.to_pylist()[0]["member__subject__id"]
 
     twice_config = CorruptConfig(seed=7, operations=[op, op])
     with open_emit(emit_dir) as emit:
         report = corrupt_emit(emit, twice_config, tmp_path / "twice")
     with open_emit(tmp_path / "twice") as twice_out:
         final_id = twice_out.query_typed(
-            "SELECT member__doctor__id FROM membership__actor__capacity__holders", ()
-        ).data.to_pylist()[0]["member__doctor__id"]
+            "SELECT member__subject__id FROM membership__actor__capacity__holders", ()
+        ).data.to_pylist()[0]["member__subject__id"]
 
     assert [o.kind for o in report.outcomes] == [
         "mispoint_reference",
@@ -1080,8 +1081,8 @@ def test_duplicate_then_delete_all_copies_of_pinned_id_declares_c6_each(
 ) -> None:
     """duplicate_rows raises the pinned actor's row count to two; deleting
     both copies (with a bystander phantom keeping the table non-empty)
-    declares C6 on each of the two deletions -- the actor's history series
-    loses its records row -- and never C9 (a deletion leaves no second row
+    declares C6 and C10 on each of the two deletions -- the actor's history
+    series and the holder row it owns lose their records row -- and never C9 (a deletion leaves no second row
     of the pinned id)."""
     emit_dir = _history_series_emit(tmp_path)
     out_dir = tmp_path / "out"
@@ -1117,7 +1118,7 @@ def test_duplicate_then_delete_all_copies_of_pinned_id_declares_c6_each(
         d for d in manifest["defects"] if d["rule"] == "delete_all_pinned_copies"
     ]
     assert len(delete_defects) == 2
-    assert all(d["impact"] == ["C6"] for d in delete_defects)
+    assert all(d["impact"] == ["C6", "C10"] for d in delete_defects)
 
 
 def test_duplicate_then_delete_some_copies_of_pinned_id_declares_nothing(
@@ -1166,7 +1167,8 @@ def test_delete_rows_removes_row_earlier_mutate_cells_declared_c6_against(
     """A row an earlier mutate_cells already declared C6 against (a records-
     surface divergence) is then removed by delete_rows -- the series is now
     unresolved via the missing row rather than the value; both operations'
-    C6 declarations are joint and sound."""
+    C6 declarations are joint and sound. The deletion also declares C10: the
+    actor's holder row loses its owner."""
     emit_dir = _history_series_emit(tmp_path)
     out_dir = tmp_path / "out"
     config = CorruptConfig(
@@ -1195,7 +1197,7 @@ def test_delete_rows_removes_row_earlier_mutate_cells_declared_c6_against(
     (mutate_defect,) = mutate_outcome.defects
     (delete_defect,) = delete_outcome.defects
     assert mutate_defect.impact == ("C6",)
-    assert delete_defect.impact == ("C6",)
+    assert delete_defect.impact == ("C6", "C10")
 
 
 def test_delete_rows_removes_membership_row_earlier_dangle_reference_dangled(
@@ -1215,7 +1217,7 @@ def test_delete_rows_removes_membership_row_earlier_dangle_reference_dangled(
                 name="dangle_appointment_doctor",
                 target=Target(
                     table="membership__actor__capacity__holders",
-                    columns=["member__doctor__id"],
+                    columns=["member__subject__id"],
                 ),
                 amount=Amount(rate=1.0),
             ),
@@ -1367,7 +1369,8 @@ def test_family_c_after_delete_rows_orphaned_series_declares_joint_c6(
     """family C still selects a history series whose owning records row an
     earlier delete_rows removed; the C6-mirror oracle fails the round-trip
     (no records row), so the participating family-C operation declares C6
-    beside the delete's own C6 declaration (a deletion never declares C9)."""
+    beside the delete's own (C6, and C10 for the holder row left with no owner;
+    a deletion never declares C9)."""
     emit_dir = _history_series_emit(tmp_path)
     out_dir = tmp_path / "out"
     config = CorruptConfig(
@@ -1401,7 +1404,7 @@ def test_family_c_after_delete_rows_orphaned_series_declares_joint_c6(
     _bystander_outcome, delete_outcome, freeze_outcome = report.outcomes
     (delete_defect,) = delete_outcome.defects
     (freeze_defect,) = freeze_outcome.defects
-    assert delete_defect.impact == ("C6",)
+    assert delete_defect.impact == ("C6", "C10")
     assert freeze_defect.impact == ("C6",)
 
 

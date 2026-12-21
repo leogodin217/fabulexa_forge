@@ -135,8 +135,8 @@ def test_defect_record_invalid_impact_code_rejected() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_contract_rule_vocabulary_is_the_nine_published_names() -> None:
-    """ContractRule holds exactly the nine names a manifest can carry, in
+def test_contract_rule_vocabulary_is_the_eight_published_names() -> None:
+    """ContractRule holds exactly the eight names a manifest can carry, in
     table order."""
     assert [rule.value for rule in ContractRule] == [
         "history-time-increases",
@@ -145,7 +145,6 @@ def test_contract_rule_vocabulary_is_the_nine_published_names() -> None:
         "one-row-per-record",
         "record-index-dense",
         "declared-value-holds",
-        "membership-owner-exists",
         "engine-column-holds-type",
         "interval-within-holder",
     ]
@@ -160,12 +159,12 @@ def test_contract_rules_accepted_beside_contract_only_and_codes(
     record = DefectRecord.model_validate(
         _defect_record_kwargs(
             impact=impact,
-            contract_rules=["record-index-dense", "membership-owner-exists"],
+            contract_rules=["record-index-dense", "declared-value-holds"],
         )
     )
     assert record.contract_rules == (
         ContractRule.RECORD_INDEX_DENSE,
-        ContractRule.MEMBERSHIP_OWNER_EXISTS,
+        ContractRule.DECLARED_VALUE_HOLDS,
     )
 
 

@@ -187,6 +187,7 @@ _ENGINE_QUEUE = EngineKindDecl(
         "waiters": (
             *member_columns("subject", ("sensor",)),
             {"name": "elem__priority", "type": "VARCHAR"},
+            {"name": "elem__on_acquired_rule", "type": "VARCHAR"},
         )
     },
 )
@@ -308,9 +309,15 @@ def _memberships() -> dict[str, list[dict[str, object]]]:
             _interval("b2", 20, 40, 0, _subject("s02", claim="c")),
         ],
         "membership__engine__queue__waiters": [
-            _interval("q1", 20, 40, 0, _subject("s04", priority="2")),
-            _interval("q1", 20, 30, 1, _subject("s05", priority="2")),
-            _interval("q1", 50, 60, 2, _subject("s03", priority="1")),
+            _interval(
+                "q1", 20, 40, 0, _subject("s04", priority="2", on_acquired_rule="c")
+            ),
+            _interval(
+                "q1", 20, 30, 1, _subject("s05", priority="2", on_acquired_rule="b")
+            ),
+            _interval(
+                "q1", 50, 60, 2, _subject("s03", priority="1", on_acquired_rule="a")
+            ),
         ],
     }
 

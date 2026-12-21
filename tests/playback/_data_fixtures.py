@@ -14,7 +14,8 @@ listed-origin declared type, a `queue`-owned collection the engine kind
 writes no creation seeds (the streaming goldens are its evidence), so this
 builder writes the seeds of the capacity block the adapter declares on each
 collection owner; seeds of author-declared tracked properties are each
-test's scenario data.
+test's scenario data. A membership owner the scenario gives no records row
+gets one (`with_owner_rows`), with its seeds.
 """
 
 from __future__ import annotations
@@ -81,16 +82,19 @@ def build_data_emit(
 
     Args:
         tmp_path: pytest tmp_path — both run.duckdb and base.json land here.
-        records: One entry per records__<kind> table.
+        records: One entry per records__<kind> table; a membership owner
+            without a row in its kind's table gets one.
         memberships: One entry per membership__<owner>__<property> table.
         history_rows: Rows for the shared 'history' table (always created);
-            the capacity block's creation seeds are appended to them.
+            the added owners' seeds and the capacity block's creation seeds
+            are appended to them.
         branches: Sidecar branches list; defaults to a single trunk branch.
         extra: Extra top-level sidecar fields (e.g. enum_domains).
 
     Returns:
         tmp_path, ready for open_emit.
     """
+    records, owner_seeds = with_owner_rows(records, memberships or [])
     return write_positional_emit(
         tmp_path,
         records={record.kind: (record.cols, record.rows) for record in records},
@@ -103,11 +107,69 @@ def build_data_emit(
         },
         history=[
             *(history_rows or []),
+            *owner_seeds,
             *capacity_seed_rows(records, memberships or []),
         ],
         branches=branches,
         extra=extra,
     )
+
+
+def with_owner_rows(
+    records: list[RecordSpec], memberships: list[MembershipSpec]
+) -> tuple[list[RecordSpec], list[tuple[Any, ...]]]:
+    """Give every membership owner lacking a records row one (contract C10).
+
+    An added owner is created at its first join and stays active, its other
+    columns NULL; its `record_index` continues the table's rows, by first join.
+
+    Args:
+        records: The emit's records tables.
+        memberships: The emit's membership tables.
+
+    Returns:
+        The records tables with the owners appended, and the added owners'
+        NULL creation seeds, one `history` row per tracked property.
+    """
+    completed: list[RecordSpec] = []
+    seeds: list[tuple[Any, ...]] = []
+    for record in records:
+        names = [str(column["name"]) for column in record.cols]
+        tracked = [
+            str(column["name"]).removeprefix("prop__")
+            for column in record.cols
+            if column.get("temporal_class") == "tracked"
+        ]
+        present = {
+            (values["fork_path"], values["record_id"])
+            for values in (dict(zip(names, row, strict=True)) for row in record.rows)
+        }
+        joins = sorted(
+            (row[2], position, row[0], row[1])
+            for membership in memberships
+            if membership.owner_kind == record.kind
+            for position, row in enumerate(membership.rows)
+        )
+        rows = list(record.rows)
+        for joined, _, fork_path, record_id in joins:
+            if (fork_path, record_id) in present:
+                continue
+            present.add((fork_path, record_id))
+            owner = {
+                "fork_path": fork_path,
+                "record_id": record_id,
+                "created_sim_time": joined,
+                "active": True,
+                "last_mutation_sim_time": joined,
+                "record_index": len(rows),
+            }
+            rows.append(tuple(owner.get(name) for name in names))
+            seeds.extend(
+                (fork_path, record.kind, record_id, prop, joined, None)
+                for prop in tracked
+            )
+        completed.append(RecordSpec(record.kind, record.cols, rows))
+    return completed, seeds
 
 
 def capacity_seed_rows(

@@ -384,7 +384,7 @@ def test_junction_projects_join_index_bigint_in_member_order(spanning: Path) -> 
     config = source_config(SourceTableDecl(name="holders", membership=_HOLDERS_REF))
     holders = export_tables(spanning, config)["holders"]
     assert holders.types["join_index"] == "BIGINT"
-    assert [(r["join_index"], r["holder_id"]) for r in holders.rows] == [
+    assert [(r["join_index"], r["subject_id"]) for r in holders.rows] == [
         (0, "o02"),
         (1, "o01"),
     ]
@@ -393,8 +393,8 @@ def test_junction_projects_join_index_bigint_in_member_order(spanning: Path) -> 
 @pytest.mark.parametrize(
     ("columns", "rename", "expected"),
     [
-        (("join_index", "member__holder__id"), None, "join_index"),
-        (("member__holder__id",), None, None),
+        (("join_index", "member__subject__id"), None, "join_index"),
+        (("member__subject__id",), None, None),
         (None, {"join_index": "position"}, "position"),
     ],
     ids=["selected", "omitted", "renamed"],

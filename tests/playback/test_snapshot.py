@@ -175,6 +175,9 @@ class TestMembershipStateColumns:
             "joined_sim_time",
             "join_index",
             "elem__role",
+            "elem__claim",
+            "member__subject__kind",
+            "member__subject__id",
             "joined_sim_time_ts",
         ]
         assert "left_sim_time" not in table.column_names
@@ -205,6 +208,10 @@ class TestBoundarySemantics:
         assert before.num_rows == 0
         assert at.column("record_id").to_pylist() == ["w1"]
 
+    @pytest.mark.nonconformant_emit(
+        checks={"C10"},
+        reason="an interval that leaves as it joins: the snapshot must be total on it",
+    )
     def test_zero_width_membership_interval_contains_no_t(self, tmp_path: Path) -> None:
         holder_rows = [("trunk", "p1", 10, 10, "lead")]
         emit_dir = build_data_emit(

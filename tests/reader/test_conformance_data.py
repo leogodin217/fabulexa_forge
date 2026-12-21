@@ -5,24 +5,39 @@ rule, judged on the spanning positive fixture and its negative variants (the
 session-scoped `base_fixtures` mapping). A clause no `SPANNING_VARIANTS` entry
 breaks is exercised by a local `SpanningVariant` of the same spanning fixture,
 built into `tmp_path` with the helpers `test_conformance_structural` judges
-its own variants by. `to_csv_text` is exercised directly.
+its own variants by. A column the sidecar does not declare, and a stored column
+emptied by UPDATE, are judged at the end. `to_csv_text` is exercised directly.
 """
 
 from __future__ import annotations
 
+import json
+from dataclasses import dataclass
 from functools import partial
 from typing import TYPE_CHECKING
 
+import duckdb
 import pytest
 from _support.capacity_origin_worlds import MINUTE, write_rate_per_world
-from _support.sidecar_builder import enum_options
+from _support.emit_rows import history_row, structural_row
+from _support.sidecar_builder import (
+    OriginDecl,
+    TypeDecl,
+    enum_options,
+    prop_column,
+    write_emit,
+)
 
-from fabulexa_forge.reader.conformance import to_csv_text
+from fabulexa_forge.reader import open_emit
+from fabulexa_forge.reader.conformance import _without_filter_pushdown, to_csv_text
 
+from ._fixtures_build import build_spanning_bindings
 from ._spanning_variants import (
     _NURSE_TYPE,
     _database_defect,
+    _drop_column,
     _drop_column_defect,
+    _role_name_defect,
     _set_column,
     _set_path,
     _set_table,
@@ -59,6 +74,15 @@ def _untrack_every_column(sidecar: dict[str, object]) -> dict[str, object]:
             if column.get("history_tracked") is True:
                 column.update({"history_tracked": False, "temporal_class": "constant"})
     return sidecar
+
+
+def _write_bindings(tmp_path: Path, variant: SpanningVariant | None) -> Path:
+    """Build the spanning fixture with a decision's bindings into tmp_path,
+    with the variant's defect if any."""
+    dest = tmp_path / "bindings"
+    dest.mkdir()
+    build_spanning_bindings(dest, None if variant is None else variant.defect)
+    return dest
 
 
 def _assert_passes_clean(emit_dir: Path, check_id: str) -> None:
@@ -236,9 +260,9 @@ _C7_MESSAGE_PARTS: dict[str, tuple[str, ...]] = {
 _C7_MEMBER_PAIR_PARTIAL = _local(
     _database_defect(
         "c7_member_pair_partial",
-        ("UPDATE membership__engine__queue__waiters SET member__waiter__kind = NULL",),
+        ("UPDATE membership__engine__queue__waiters SET member__subject__kind = NULL",),
     ),
-    "a waiters row's member reference pair has member__waiter__id alone non-NULL",
+    "a waiters row's member reference pair has member__subject__id alone non-NULL",
     "C7",
 )
 
@@ -268,7 +292,7 @@ class TestC7:
             "C7",
             (
                 "'membership__engine__queue__waiters'",
-                "['member__waiter__kind', 'member__waiter__id']",
+                "['member__subject__kind', 'member__subject__id']",
             ),
         )
 
@@ -338,7 +362,7 @@ _C10_LOCAL_VARIANTS: dict[str, tuple[SpanningVariant, tuple[str, ...]]] = {
             "a holders interval leaves (10) before it joins (15)",
             "C10",
         ),
-        ("'membership__ward__capacity__holders'", "left_sim_time < joined_sim_time"),
+        ("'membership__ward__capacity__holders'", "left_sim_time <= joined_sim_time"),
     ),
     "c10_dangling_member": (
         _local(
@@ -346,7 +370,7 @@ _C10_LOCAL_VARIANTS: dict[str, tuple[SpanningVariant, tuple[str, ...]]] = {
                 "c10_dangling_member",
                 (
                     "UPDATE membership__engine__queue__waiters "
-                    "SET member__waiter__id = 'a99'",
+                    "SET member__subject__id = 'a99'",
                 ),
             ),
             "a waiter names patient a99, which has no records__patient row",
@@ -361,8 +385,32 @@ _C10_LOCAL_VARIANTS: dict[str, tuple[SpanningVariant, tuple[str, ...]]] = {
 }
 
 
+_C10_MESSAGE_PARTS: dict[str, tuple[str, ...]] = {
+    "c10_owner_without_records_row": (
+        "table 'membership__patient__presence__claims' record_id 'a99'",
+        "owner has no row in 'records__patient'",
+    ),
+    "c10_zero_length_interval": (
+        "table 'membership__ward__capacity__holders' record_id 'b01'",
+        "left_sim_time <= joined_sim_time",
+    ),
+}
+
+_C10_INACTIVE_OWNER = _local(
+    _database_defect(
+        "c10_inactive_owner",
+        (
+            "UPDATE records__ward SET active = false, deactivated_at = 40, "
+            "last_mutation_sim_time = 40 WHERE record_id = 'b01'",
+        ),
+    ),
+    "ward b01, which owns the holders, is deactivated consistently",
+)
+
+
 class TestC10:
-    """C10: intervals do not end before they start; member references resolve."""
+    """C10: the owner has a records row; an interval ends after it starts;
+    member references resolve."""
 
     def test_passes_on_spanning(self, base_fixtures: dict[str, Path]) -> None:
         """C10 passes on spanning (holders joining at one instant)."""
@@ -373,6 +421,23 @@ class TestC10:
         """A backwards interval or a dangling member reference fails C10 alone."""
         variant, parts = _C10_LOCAL_VARIANTS[name]
         _assert_variant(_write_variant(tmp_path, variant), variant, "C10", parts)
+
+    @pytest.mark.parametrize("name", sorted(_C10_MESSAGE_PARTS))
+    def test_variant_fails_naming_table_and_owner(
+        self, name: str, base_fixtures: dict[str, Path]
+    ) -> None:
+        """An owner with no records row, and an interval of no length, each
+        fail C10 alone."""
+        _assert_variant(
+            base_fixtures[name], _by_name(name), "C10", _C10_MESSAGE_PARTS[name]
+        )
+
+    def test_inactive_owner_passes(self, tmp_path: Path) -> None:
+        """An owner whose records row is inactive has a row: C10, and the whole
+        procedure, pass."""
+        emit_dir = _write_variant(tmp_path, _C10_INACTIVE_OWNER)
+        _assert_passes_clean(emit_dir, "C10")
+        assert _failed_checks(emit_dir) == frozenset()
 
 
 # ---------------------------------------------------------------------------
@@ -643,7 +708,7 @@ _C17_MESSAGE_PARTS: dict[str, tuple[str, ...]] = {
         "id 'b09' is no record_id of 'records__ward'",
     ),
     "c17_member_kind_outside_set": (
-        "table 'membership__engine__queue__waiters' column 'member__waiter__kind'",
+        "table 'membership__engine__queue__waiters' column 'member__subject__kind'",
         "member kind 'ward' is not in references_kinds",
     ),
 }
@@ -766,6 +831,62 @@ _C18_DECISION_REASONS: dict[str, str] = {
 }
 
 
+_BOUND = "table 'membership__patient__roles__bound' record_id 'a03'"
+_OUTPUT = "table 'membership__patient__roles__output' record_id 'a02'"
+
+_C18_ROLE_MESSAGE_PARTS: dict[str, tuple[str, ...]] = {
+    "c18_role_undeclared_bound": (
+        _BOUND,
+        "role 'visitor' is not declared by lifecycle 'care'",
+    ),
+    "c18_role_undeclared_output": (
+        _OUTPUT,
+        "role 'visitor' is not declared by lifecycle 'care'",
+    ),
+    "c18_role_other_collection_bound": (
+        _BOUND,
+        "role 'transfer' of lifecycle 'care' is declared in 'roles__output', "
+        "not 'roles__bound'",
+    ),
+    "c18_role_other_collection_output": (
+        _OUTPUT,
+        "role 'escort' of lifecycle 'care' is declared in 'roles__bound', "
+        "not 'roles__output'",
+    ),
+    "c18_role_other_kind_bound": (
+        _BOUND,
+        "role 'escort' of lifecycle 'care' holds 'patient', not 'ward'",
+    ),
+    "c18_role_other_kind_output": (
+        _OUTPUT,
+        "role 'transfer' of lifecycle 'care' holds 'ward', not 'patient'",
+    ),
+}
+
+_C18_BINDING_VARIANTS: dict[str, tuple[SpanningVariant, str]] = {
+    "c18_binding_role_undeclared": (
+        _local(
+            _role_name_defect(
+                "c18_binding_role_undeclared", "engine__decision__bindings", "visitor"
+            ),
+            "decision d01's binding names role visitor, which care does not declare",
+            "C18",
+        ),
+        "role 'visitor' is not declared by lifecycle 'care'",
+    ),
+    "c18_binding_role_other_kind": (
+        _local(
+            _role_name_defect(
+                "c18_binding_role_other_kind", "engine__decision__bindings", "newborn"
+            ),
+            "decision d01's binding holds a ward as newborn, a role of kind patient",
+            "C18",
+        ),
+        "role 'newborn' of lifecycle 'care' holds 'patient', not 'ward'",
+    ),
+}
+
+
 def _list_undeclared_lifecycle(sidecar: dict[str, object]) -> dict[str, object]:
     """Append triage, which the lifecycle registry does not declare, to
     patient's lifecycles."""
@@ -822,6 +943,33 @@ class TestC18:
             _by_name(name),
             "C18",
             _C18_LIFECYCLE_MESSAGE_PARTS[name],
+        )
+
+    @pytest.mark.parametrize("name", sorted(_C18_ROLE_MESSAGE_PARTS))
+    def test_role_clause_fails(self, name: str, base_fixtures: dict[str, Path]) -> None:
+        """A role undeclared, of the other collection or of another kind fails
+        C18 alone on both role tables."""
+        _assert_variant(
+            base_fixtures[name], _by_name(name), "C18", _C18_ROLE_MESSAGE_PARTS[name]
+        )
+
+    def test_decision_binding_passes(self, tmp_path: Path) -> None:
+        """A decision's binding in a role its lifecycle declares, of its kind,
+        conforms."""
+        emit_dir = _write_bindings(tmp_path, None)
+        _assert_passes_clean(emit_dir, "C18")
+        assert _failed_checks(emit_dir) == frozenset()
+
+    @pytest.mark.parametrize("name", sorted(_C18_BINDING_VARIANTS))
+    def test_decision_binding_fails(self, name: str, tmp_path: Path) -> None:
+        """A decision's binding in an undeclared role, or in one of another
+        kind, fails C18 alone."""
+        variant, reason = _C18_BINDING_VARIANTS[name]
+        _assert_variant(
+            _write_bindings(tmp_path, variant),
+            variant,
+            "C18",
+            ("table 'membership__engine__decision__bindings' record_id 'd01'", reason),
         )
 
     @pytest.mark.parametrize("name", sorted(_C18_DECISION_REASONS))
@@ -1116,3 +1264,270 @@ class TestCatalogProbe:
         _assert_variant(
             _write_variant(tmp_path, variant), variant, "C9", ("'patient'", "absent")
         )
+
+
+# ---------------------------------------------------------------------------
+# A column a check reads that the sidecar does not declare
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class _ReadColumn:
+    """One column a data check reads.
+
+    Attributes:
+        check: The check that reads it.
+        table: Its table.
+        column: The column.
+        fails: The checks its absence from a table with rows fails.
+        fails_empty: The checks its absence fails when `emptied` hold no row.
+        emptied: `table`, then the tables whose rows need its rows.
+    """
+
+    check: str
+    table: str
+    column: str
+    fails: frozenset[str]
+    fails_empty: frozenset[str]
+    emptied: tuple[str, ...]
+
+
+_HOLDERS = "membership__ward__capacity__holders"
+_ROLES_BOUND = "membership__patient__roles__bound"
+_DECISIONS = "records__engine__decision"
+_DECISION_BINDINGS = "membership__engine__decision__bindings"
+
+_READ_COLUMNS = (
+    _ReadColumn(
+        "C10",
+        _HOLDERS,
+        "left_sim_time",
+        fails=frozenset({"C4", "C10"}),
+        fails_empty=frozenset({"C4"}),
+        emptied=(_HOLDERS,),
+    ),
+    _ReadColumn(
+        "C10",
+        _HOLDERS,
+        "member__subject__id",
+        fails=frozenset({"C10"}),
+        fails_empty=frozenset(),
+        emptied=(_HOLDERS,),
+    ),
+    _ReadColumn(
+        "C18",
+        _ROLES_BOUND,
+        "elem__role_name",
+        fails=frozenset({"C18"}),
+        fails_empty=frozenset(),
+        emptied=(_ROLES_BOUND,),
+    ),
+    _ReadColumn(
+        "C18",
+        _DECISION_BINDINGS,
+        "elem__role_name",
+        fails=frozenset({"C18"}),
+        fails_empty=frozenset(),
+        emptied=(_DECISION_BINDINGS,),
+    ),
+    _ReadColumn(
+        "C18",
+        _DECISIONS,
+        "prop__run",
+        fails=frozenset({"C18"}),
+        fails_empty=frozenset(),
+        emptied=(_DECISIONS, _DECISION_BINDINGS),
+    ),
+)
+
+
+@pytest.mark.parametrize(
+    "read", _READ_COLUMNS, ids=lambda read: f"{read.table}.{read.column}"
+)
+class TestUndeclaredColumn:
+    """A column a check reads that the sidecar does not declare fails the check
+    on a table with rows and passes on an empty one; a column the sidecar
+    declares and the catalog lacks is C2's, and a skip."""
+
+    def test_table_with_rows_fails_naming_both(
+        self, read: _ReadColumn, tmp_path: Path
+    ) -> None:
+        """Undeclared on a table with rows: the check fails naming both."""
+        variant = _local(
+            _drop_column_defect("undeclared_with_rows", read.table, read.column),
+            f"{read.table} has rows and declares no {read.column}",
+            *read.fails,
+        )
+        _assert_variant(
+            _write_bindings(tmp_path, variant),
+            variant,
+            read.check,
+            (f"table {read.table!r} lacks column {read.column!r}",),
+        )
+
+    def test_empty_table_passes(self, read: _ReadColumn, tmp_path: Path) -> None:
+        """Undeclared on an empty table: the check passes with no skip."""
+        variant = _local(
+            _database_defect(
+                "undeclared_empty",
+                (
+                    *(f'DELETE FROM "{table}"' for table in read.emptied),
+                    f'ALTER TABLE "{read.table}" DROP COLUMN "{read.column}"',
+                ),
+                *(
+                    partial(_set_table, table=table, members={"rows": 0})
+                    for table in read.emptied
+                ),
+                partial(_drop_column, table=read.table, column=read.column),
+            ),
+            f"{read.table} is empty and declares no {read.column}",
+            *read.fails_empty,
+        )
+        emit_dir = _write_bindings(tmp_path, variant)
+        _assert_passes_clean(emit_dir, read.check)
+        assert _failed_checks(emit_dir) == variant.fails
+
+    def test_declared_but_absent_from_catalog_is_skipped(
+        self, read: _ReadColumn, tmp_path: Path
+    ) -> None:
+        """Declared, and absent from the catalog: only C2 fails, and the check
+        passes with a skip naming table and column."""
+        variant = _local(
+            _database_defect(
+                "absent_from_catalog",
+                (f'ALTER TABLE "{read.table}" DROP COLUMN "{read.column}"',),
+            ),
+            f"{read.table}.{read.column} is declared; the catalog lacks it",
+            "C2",
+        )
+        emit_dir = _write_bindings(tmp_path, variant)
+        result = _check(emit_dir, read.check)
+        assert result.passed is True, result.messages
+        assert any(
+            f"table {read.table!r} lacks columns {[read.column]!r}" in s
+            for s in result.skips
+        ), result.skips
+        assert _failed_checks(emit_dir) == variant.fails
+
+
+# ---------------------------------------------------------------------------
+# DuckDB's filter pushdown on a column emptied by UPDATE
+# ---------------------------------------------------------------------------
+
+_THINGS = 40
+"""Enough rows for DuckDB to store `level` run-length encoded."""
+
+_EMPTIED_AT = 50
+
+
+def _write_emptied_world(dest: Path, *, history_emptied: bool) -> Path:
+    """Write one type `thing` whose tracked BIGINT `level` runs long, then empty
+    the stored column with an UPDATE.
+
+    Args:
+        dest: An existing, empty directory.
+        history_emptied: Whether each series ends on a NULL row, so that history
+            agrees with the emptied cells.
+
+    Returns:
+        dest.
+    """
+    ids = [f"t{i:02d}" for i in range(_THINGS)]
+    history = [
+        history_row("thing", record_id, "level", 0, str(i // 20))
+        for i, record_id in enumerate(ids)
+    ]
+    if history_emptied:
+        history += [
+            history_row("thing", record_id, "level", _EMPTIED_AT, None)
+            for record_id in ids
+        ]
+    write_emit(
+        dest,
+        types=(
+            TypeDecl(
+                name="thing",
+                role="dimension",
+                origins=(OriginDecl("listed", "listed"),),
+                properties=(
+                    prop_column(
+                        "prop__level",
+                        "BIGINT",
+                        history_tracked=True,
+                        temporal_class="tracked",
+                        may_be_emptied=True,
+                    ),
+                ),
+            ),
+        ),
+        rows={
+            "history": history,
+            "records__thing": [
+                {
+                    **structural_row(record_id, i, 0, _EMPTIED_AT, "listed", None),
+                    "prop__level": i // 20,
+                }
+                for i, record_id in enumerate(ids)
+            ],
+        },
+        branches=(
+            {"fork_path": "trunk", "parent": None, "slice_at": 100, "replication": ""},
+        ),
+    )
+    with duckdb.connect(str(dest / "run.duckdb")) as conn:
+        conn.execute("UPDATE records__thing SET prop__level = NULL")
+    return dest
+
+
+class TestColumnEmptiedByUpdate:
+    """DuckDB 1.3.2 answers a pushed-down NULL test wrongly on a run-length
+    encoded column emptied by UPDATE; the checks' verdicts hold on one."""
+
+    def test_null_count_is_right_only_without_pushdown(self, tmp_path: Path) -> None:
+        """A plain NULL count over the emptied column is wrong on the connection
+        as opened, and right under the setting the checks run with."""
+        count = "SELECT count(*) FROM records__thing WHERE prop__level IS NULL"
+        with open_emit(_write_emptied_world(tmp_path, history_emptied=True)) as emit:
+            pushed_down = emit.query(count, ())[0][0]
+            with _without_filter_pushdown(emit):
+                assert emit.query(count, ())[0][0] == _THINGS
+        assert pushed_down != _THINGS, (
+            "DuckDB now answers a pushed-down NULL test right: the checks need no "
+            "pushdown setting, and decision 4 of the revendor-20 spec may be dropped"
+        )
+
+    def test_c6_and_c13_pass_when_history_agrees(self, tmp_path: Path) -> None:
+        """Every series ends on NULL, as its emptied cell: C6 and C13, and the
+        whole procedure, pass."""
+        emit_dir = _write_emptied_world(tmp_path, history_emptied=True)
+        _assert_passes_clean(emit_dir, "C6")
+        _assert_passes_clean(emit_dir, "C13")
+        assert _failed_checks(emit_dir) == frozenset()
+
+    @pytest.mark.nonconformant_emit(
+        checks={"C6"}, reason="the cells are emptied and their history is not"
+    )
+    def test_c6_sees_every_emptied_cell(self, tmp_path: Path) -> None:
+        """No series has a NULL row: C6 names each of the emptied cells."""
+        emit_dir = _write_emptied_world(tmp_path, history_emptied=False)
+        messages = _check(emit_dir, "C6").messages
+        assert len(messages) == _THINGS
+        assert all("records cell is NULL" in message for message in messages)
+        assert _failed_checks(emit_dir) == frozenset({"C6"})
+
+    @pytest.mark.nonconformant_emit(
+        checks={"C13"}, reason="one record's genesis row is deleted"
+    )
+    def test_c13_sees_a_missing_genesis_row(self, tmp_path: Path) -> None:
+        """One record of the emptied column lacks its genesis row: C13 names
+        that record alone."""
+        emit_dir = _write_emptied_world(tmp_path, history_emptied=True)
+        with duckdb.connect(str(emit_dir / "run.duckdb")) as conn:
+            conn.execute("DELETE FROM history WHERE record_id = 't07' AND sim_time = 0")
+        sidecar_path = emit_dir / "base.json"
+        sidecar = json.loads(sidecar_path.read_text(encoding="utf-8"))
+        _shift_rows(sidecar, table="history", delta=-1)
+        sidecar_path.write_text(json.dumps(sidecar, sort_keys=True), encoding="utf-8")
+        (message,) = _check(emit_dir, "C13").messages
+        assert "record_id='t07'" in message
+        assert _failed_checks(emit_dir) == frozenset({"C13"})

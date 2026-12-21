@@ -50,11 +50,8 @@ class ContractRule(StrEnum):
     """`record_index` runs 0..n-1 in creation order."""
     DECLARED_VALUE_HOLDS = "declared-value-holds"
     """A value satisfies its column's `required`, `min` and `max`."""
-    MEMBERSHIP_OWNER_EXISTS = "membership-owner-exists"
-    """A membership row's owner has a records row."""
     ENGINE_COLUMN_HOLDS_TYPE = "engine-column-holds-type"
-    """An engine-written column keeps its contract type and is never NULL
-    where the contract says so."""
+    """An engine-written column is never NULL where the contract says so."""
     INTERVAL_WITHIN_HOLDER = "interval-within-holder"
     """A holders or waiters interval ends no later than its holder and its
     run."""

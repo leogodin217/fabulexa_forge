@@ -246,7 +246,7 @@ _QUEUE = EngineKindDecl(
     role="dimension",
     description="An actor's request queue",
     columns=(),
-    element_columns={"waiters": member_columns("waiter", ("team",))},
+    element_columns={"waiters": member_columns("subject", ("team",))},
 )
 
 
@@ -289,7 +289,7 @@ def _actor(*, documented: bool) -> TypeDecl:
         presentation_id_type="VARCHAR",
         element_columns={
             "capacity__holders": (
-                *member_columns("holder", ("team",)),
+                *member_columns("subject", ("team",)),
                 {"name": "elem__claim", "type": "VARCHAR"},
             ),
         },

@@ -56,7 +56,8 @@ story about the patients p001 and p002.
                          p001 priority "2" closed (joined@1*DAY, left@2*DAY,
                          join_index 0), p002 priority "1" open (joined@2*DAY,
                          left NULL, join_index 1). A closed interval yields a
-                         join then a leave, an open one a join only, and the
+                         join then a leave, an open one a join only; both
+                         queue for the claim "inpatient" p001 then holds; the
                          coincident join (p002) / leave (p001) at 2*DAY
                          exercises the join-before-leave order.
   - membership__team__capacity__holders : three intervals -- t001 holds
@@ -104,9 +105,10 @@ q002, ``active`` from 2*DAY when it leaves the queue and takes b001,
 
 Every collection's member pair is ``member__subject__kind`` /
 ``member__subject__id`` -- the engine's own element field name -- with
-``elem__claim`` on the holders and ``elem__priority`` on the waiters, so a
-recipe's ``member_field: subject`` works unchanged on a real emit. Only the
-element fields the recipes read are declared. Both ``slice_only`` capacity
+``elem__claim`` on the holders and, on the waiters, ``elem__priority`` and
+``elem__on_acquired_rule`` (the claim the wait is for), so a recipe's
+``member_field: subject`` works unchanged on a real emit. Only the element
+fields the recipes or the contract's checks read are declared. Both ``slice_only`` capacity
 columns write no history, so the fixture carries no occupancy series the
 holders table already holds. Each ``ref_index__<p>`` holds the referenced
 record's ``record_index``. The trunk is sliced at 3*DAY (the tape's end); C9
@@ -272,6 +274,7 @@ _ENGINE_QUEUE = EngineKindDecl(
         "waiters": (
             *member_columns("subject", ("patient",)),
             {"name": "elem__priority", "type": "VARCHAR"},
+            {"name": "elem__on_acquired_rule", "type": "VARCHAR"},
         )
     },
 )
@@ -443,10 +446,18 @@ def _memberships() -> dict[str, list[dict[str, object]]]:
         # the canonical order places the join before the leave.
         "membership__engine__queue__waiters": [
             membership_row(
-                "q002", DAY, 2 * DAY, 0, _subject("patient", "p001", priority="2")
+                "q002",
+                DAY,
+                2 * DAY,
+                0,
+                _subject("patient", "p001", priority="2", on_acquired_rule="inpatient"),
             ),
             membership_row(
-                "q002", 2 * DAY, None, 1, _subject("patient", "p002", priority="1")
+                "q002",
+                2 * DAY,
+                None,
+                1,
+                _subject("patient", "p002", priority="1", on_acquired_rule="inpatient"),
             ),
         ],
     }

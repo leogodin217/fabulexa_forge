@@ -86,6 +86,17 @@ _LEAD_COLUMNS = (
 )
 
 
+_QUEUE_COLUMNS = (
+    {"name": "fork_path", "type": "VARCHAR"},
+    {"name": "record_id", "type": "VARCHAR"},
+    {"name": "created_sim_time", "type": "BIGINT"},
+    {"name": "active", "type": "BOOLEAN"},
+    {"name": "deactivated_at", "type": "BIGINT"},
+    {"name": "last_mutation_sim_time", "type": "BIGINT"},
+    {"name": "record_index", "type": "BIGINT"},
+)
+
+
 def _config(fields: list[str], rename: dict[str, str] | None = None) -> StreamConfig:
     """One waiters membership stream with the Debezium block."""
     return StreamConfig(
@@ -111,12 +122,18 @@ def pair_dir(tmp_path: Path) -> Path:
 
 
 def build_element_join_index_emit(tmp_path: Path) -> Path:
-    """One waiter whose element schema declares a scalar field `join_index`,
+    """One waiter of queue q1 whose element schema declares a scalar field `join_index`,
     valued "front"; written under `tmp_path / "emit"`."""
     emit_dir = tmp_path / "emit"
     emit_dir.mkdir()
     return write_positional_emit(
         emit_dir,
+        records={
+            QUEUE_KIND: (
+                _QUEUE_COLUMNS,
+                [("trunk", "q1", JOINED, True, None, JOINED, 0)],
+            )
+        },
         memberships={
             (QUEUE_KIND, WAITERS): (
                 (*_LEAD_COLUMNS, {"name": "elem__join_index", "type": "VARCHAR"}),

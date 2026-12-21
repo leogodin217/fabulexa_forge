@@ -206,7 +206,12 @@ _QUEUE = EngineKindDecl(
             "prop__serves", "VARCHAR", history_tracked=False, temporal_class="constant"
         ),
     ),
-    element_columns={WAITERS: _collection_elements("priority")},
+    element_columns={
+        WAITERS: (
+            *_collection_elements("priority"),
+            {"name": "elem__on_acquired_rule", "type": "VARCHAR"},
+        )
+    },
 )
 
 
@@ -218,13 +223,17 @@ def waiter(
     subject: tuple[str, str] | None,
     priority: str | None,
 ) -> dict[str, object]:
-    """One `engine__queue.waiters` interval; `subject` is (kind, id) or None."""
+    """One `engine__queue.waiters` interval; `subject` is (kind, id) or None. It
+    names no claim: no member kind runs a lifecycle that could have queued it."""
     return membership_row(
         record_id,
         joined,
         left,
         join_index,
-        _subject_elements(subject, "priority", priority),
+        {
+            **_subject_elements(subject, "priority", priority),
+            "elem__on_acquired_rule": None,
+        },
     )
 
 
@@ -378,8 +387,8 @@ def zero_width_variant(
     rows: Sequence[dict[str, object]], record_id: str
 ) -> list[dict[str, object]]:
     """`rows` plus a zero-width interval on `record_id`, joined and left at
-    VARIANT_JOINED. Breaks the contract's join-order rule (a member that joins
-    and leaves within one instant has no row); no C1-C20 check flags it."""
+    VARIANT_JOINED. Breaks C10 (left_sim_time <= joined_sim_time: a member that
+    joins and leaves within one instant has no row)."""
     return _with_interval(rows, record_id, VARIANT_JOINED, VARIANT_JOINED)
 
 

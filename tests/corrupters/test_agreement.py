@@ -600,7 +600,7 @@ def _config_mutate_cells_with_every_family() -> CorruptConfig:
                 kind="dangle_reference",
                 target=Target(
                     table="membership__actor__capacity__holders",
-                    columns=["member__doctor__id"],
+                    columns=["member__subject__id"],
                 ),
                 amount=Amount(rate=1.0),
             ),
@@ -682,7 +682,7 @@ def _config_mispoint_unconstrained() -> CorruptConfig:
                 name="mispoint_holder_doctor",
                 target=Target(
                     table="membership__actor__capacity__holders",
-                    columns=["member__doctor__id"],
+                    columns=["member__subject__id"],
                 ),
                 amount=Amount(rate=1.0),
             )
@@ -702,7 +702,7 @@ def _config_mispoint_constrained() -> CorruptConfig:
                 name="late_doctor_on_holder",
                 target=Target(
                     table="membership__actor__capacity__holders",
-                    columns=["member__doctor__id"],
+                    columns=["member__subject__id"],
                 ),
                 amount=Amount(rate=1.0),
                 constraint="created_after_reference",
@@ -730,7 +730,7 @@ def _config_mispoint_mixed_with_every_family() -> CorruptConfig:
                 name="late_doctor_on_holder",
                 target=Target(
                     table="membership__actor__capacity__holders",
-                    columns=["member__doctor__id"],
+                    columns=["member__subject__id"],
                 ),
                 amount=Amount(rate=1.0),
                 constraint="created_after_reference",
@@ -909,7 +909,7 @@ def _config_heal_dangle_then_delete_membership() -> CorruptConfig:
                 name="dangle_membership",
                 target=Target(
                     table="membership__actor__capacity__holders",
-                    columns=["member__doctor__id"],
+                    columns=["member__subject__id"],
                 ),
                 amount=Amount(rate=1.0),
             ),

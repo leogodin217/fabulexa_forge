@@ -22,6 +22,7 @@ from _support.sidecar_builder import (
     key_space,
     partition_key,
 )
+from playback._data_fixtures import MembershipSpec, RecordSpec, build_data_emit
 
 from fabulexa_forge.anchor import EffectiveAnchor
 from fabulexa_forge.config.models import KindStream, MembershipStream, StreamConfig
@@ -1244,21 +1245,22 @@ def _build_single_membership_emit(
 ) -> Path:
     """Build a minimal emit with one membership table.
 
-    Also declares a zero-row records table for `owner_kind` and a records table
-    of the given rows for every kind in `member_records` (a membership reference
-    field's target kind): election resolution requires every kind a membership
-    stream can name to carry one. `history_rows` are those records' seeds.
+    Also declares a records table for `owner_kind`, one row per owner of a
+    membership row, and a records table of the given rows for every kind in
+    `member_records` (a membership reference field's target kind): election
+    resolution requires every kind a membership stream can name to carry one.
+    `history_rows` are the `member_records` rows' seeds.
     """
-    return write_positional_emit(
+    return build_data_emit(
         tmp_path,
-        records={
-            kind: (_RECORD_COLS, rows)
+        records=[
+            RecordSpec(kind, _RECORD_COLS, rows)
             for kind, rows in {owner_kind: [], **(member_records or {})}.items()
-        },
-        memberships={(owner_kind, property_name): (mem_cols, mem_rows)},
-        history=history_rows or [],
+        ],
+        memberships=[MembershipSpec(owner_kind, property_name, mem_cols, mem_rows)],
+        history_rows=history_rows,
+        branches=[{"fork_path": "trunk", "parent": None, "slice_at": slice_at}],
         extra=extra,
-        slice_at=slice_at,
     )
 
 
@@ -1273,18 +1275,18 @@ def _build_two_membership_emit(
     cols_b: list[dict[str, object]],
     rows_b: list[tuple[Any, ...]],
 ) -> Path:
-    """Build a minimal emit with two membership tables and zero-row records
-    tables for their owners."""
-    return write_positional_emit(
+    """Build a minimal emit with two membership tables and their owners'
+    records tables, one row per owner of a membership row."""
+    return build_data_emit(
         tmp_path,
-        records={
-            kind: (_RECORD_COLS, [])
+        records=[
+            RecordSpec(kind, _RECORD_COLS, [])
             for kind in dict.fromkeys((owner_kind_a, owner_kind_b))
-        },
-        memberships={
-            (owner_kind_a, property_a): (cols_a, rows_a),
-            (owner_kind_b, property_b): (cols_b, rows_b),
-        },
+        ],
+        memberships=[
+            MembershipSpec(owner_kind_a, property_a, cols_a, rows_a),
+            MembershipSpec(owner_kind_b, property_b, cols_b, rows_b),
+        ],
     )
 
 

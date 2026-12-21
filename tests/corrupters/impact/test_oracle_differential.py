@@ -15,8 +15,8 @@ skipped silently.
 The six oracles whose subjects include table entries (C3, C12, C17, C18, C19,
 C20) are driven with the whole-emit draft set plus one column probe per
 column (each retyped to its own type), over every spanning variant failing
-one of the six; a check failing through a registry or the table set, which
-no table entry's column list carries, is listed in `REGISTRY_ONLY`. Three
+one of the six; a check failing through a registry, the table set or a column
+attribute no drift changes is listed in `REGISTRY_ONLY`. Three
 base.json edits of the passing fixture reach the oracles' mirrored skips (a
 lifecycle listed but unregistered, a type without origins, an element kind
 without a records table). Since no
@@ -44,6 +44,7 @@ from _support.spanning import write_spanning
 from reader._fixtures_build import build_spanning, build_spanning_variant
 from reader._spanning_variants import SPANNING_VARIANTS, SpanningVariant
 
+from .._bindings import BINDINGS, build_decision_bindings
 from ._working import (
     CODES,
     NEW_CODES,
@@ -100,7 +101,7 @@ _ROW_VARIANTS = (
     ),
     _row_variant(
         "c10_holder_names_no_record",
-        "UPDATE membership__ward__capacity__holders SET member__holder__id = 'a99'"
+        "UPDATE membership__ward__capacity__holders SET member__subject__id = 'a99'"
         " WHERE join_index = 0",
         "C10",
     ),
@@ -249,18 +250,24 @@ REGISTRY_ONLY: dict[str, frozenset[str]] = {
     "c12_deactivates_record_on_non_terminal": frozenset({"C12"}),
     "c12_state_domain_out_of_order": frozenset({"C12"}),
     "c12_engine_kind_engine_written": frozenset({"C12"}),
+    "c12_emptied_on_untracked": frozenset({"C12"}),
+    "c12_emptied_on_engine_written": frozenset({"C12"}),
+    "c12_emptied_on_engine_kind": frozenset({"C12"}),
 }
-"""Variants failing one of the six checks through a registry or the table
-set (a lifecycle's states, an engine kind's entry, a name in two registries,
-a missing or extra table), with the checks so failed: no act reaches them
-(out of scope)."""
+"""Variants failing one of the six checks through a registry, the table set
+(a lifecycle's states, an engine kind's entry, a name in two registries, a
+missing or extra table) or a column attribute no drift changes
+(`may_be_emptied` beside what excludes it: a drift changes a column's name
+and type alone), with the checks so failed: no act reaches them (out of
+scope)."""
 
 _NEW_RELEVANT = tuple(v for v in SPANNING_VARIANTS if v.fails & NEW_CODES)
 
 
 def _unregister_care(raw: dict[str, Any]) -> None:
     """The `care` lifecycle dropped from the registry; patient still lists
-    it, so C12 fails and C18 skips its rows."""
+    it, so C12 fails; C18 skips its lifecycle rows and fails its role rows,
+    whose roles nothing declares."""
     del raw["lifecycles"]["care"]
 
 
@@ -292,12 +299,12 @@ def build_edited_spanning(dest: Path, edit: Callable[[dict[str, Any]], None]) ->
 _SIDECAR_EDITS = (
     pytest.param(
         partial(build_edited_spanning, edit=_unregister_care),
-        frozenset({"C12"}),
+        frozenset({"C12", "C18"}),
         frozenset(),
         marks=pytest.mark.nonconformant_emit(
-            checks={"C12"},
+            checks={"C12", "C18"},
             reason="patient lists a lifecycle no registry entry declares: the oracles' "
-            "skip of its rows is the subject",
+            "skip of its lifecycle rows, and not of its roles, is the subject",
         ),
         id="lifecycle_listed_but_unregistered",
     ),
@@ -340,6 +347,9 @@ checks `validate` fails, the registry-only ones)."""
             frozenset(),
             frozenset(),
             id="dimensional_passing",
+        ),
+        pytest.param(
+            build_decision_bindings, frozenset(), frozenset(), id="bindings_passing"
         ),
         *(
             pytest.param(
@@ -436,8 +446,32 @@ _DRIFTS = (
         frozenset(),
         id="conformance_rename_author_column",
     ),
+    pytest.param(
+        build_spanning,
+        "rename",
+        "membership__patient__roles__bound",
+        "elem__role_name",
+        frozenset({"C18"}),
+        id="conformance_rename_role_name",
+    ),
+    pytest.param(
+        partial(write_spanning, defect=None),
+        "drop",
+        "membership__order__roles__bound",
+        "elem__role_name",
+        frozenset(),
+        id="dimensional_drop_role_name_of_empty_table",
+    ),
+    pytest.param(
+        build_decision_bindings,
+        "drop",
+        BINDINGS,
+        "elem__role_name",
+        frozenset({"C18"}),
+        id="bindings_drop_role_name",
+    ),
 )
-"""Decision 10's drifts, and one breaking nothing: (builder, change, table,
+"""Decision 10's drifts, the role columns', and two breaking nothing: (builder, change, table,
 column, the six checks the written output fails)."""
 
 

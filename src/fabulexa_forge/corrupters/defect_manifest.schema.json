@@ -65,7 +65,6 @@
         "one-row-per-record",
         "record-index-dense",
         "declared-value-holds",
-        "membership-owner-exists",
         "engine-column-holds-type",
         "interval-within-holder"
       ],

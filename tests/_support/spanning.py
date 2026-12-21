@@ -17,7 +17,7 @@ UTC from 2024-01-01. Record ids, names and the rows that witness each input:
 - `courier` (dimension type; unit capacity, fifo queue; author property
   `name`): r01 (`listed`, record_index 0, queue q01) and r02
   (`arrives:agency` number 0, record_index 1, queue q02). r01's
-  `capacity__holders` (member field `holder`, member kind `order`): o02 at
+  `capacity__holders` (member field `subject`, member kind `order`): o02 at
   `join_index` 0 with `elem__claim` `route:west` and o01 at `join_index` 1
   with `route:east`, both joining at 30 (o01 leaves at 60) — `elem__claim`
   sorts against `join_index`, so the old element order and the new disagree.
@@ -43,8 +43,9 @@ UTC from 2024-01-01. Record ids, names and the rows that witness each input:
   tracked any-kind reference `head` over `customer` and `order`): q01 (r01,
   head NULL throughout) and q02 (r02): q02's head history names `order:o03`
   at 20 then `customer:k02` at 60. Its `waiters` collection's member field
-  `waiter` lists the dimension-role `customer` (and `order`): o03 waits on
-  q02 from 20 to 60, k02 from 60, open.
+  `subject` lists the dimension-role `customer` (and `order`): o03 waits on
+  q02 from 20 to 60, with no claim (its lifecycle had not started when it
+  joined); k02 waits from 60, open, claiming `loyalty:member:upgrade`.
 - `engine__pairing` (fact engine kind; no value columns): zero rows. Its
   `pairs` collection's member field `partner` lists `courier`;
   `membership__engine__pairing__pairs` has zero rows too.
@@ -163,7 +164,7 @@ def _spanning_types() -> tuple[TypeDecl, ...]:
         queue={"discipline": "fifo", "on_full": "queue"},
         element_columns={
             "capacity__holders": (
-                *member_columns("holder", ("order",)),
+                *member_columns("subject", ("order",)),
                 {"name": "elem__claim", "type": "VARCHAR"},
             ),
         },
@@ -242,7 +243,12 @@ def _spanning_engine_kinds() -> tuple[EngineKindDecl, ...]:
                 temporal_class="tracked",
             ),
         ),
-        element_columns={"waiters": member_columns("waiter", ("customer", "order"))},
+        element_columns={
+            "waiters": (
+                *member_columns("subject", ("customer", "order")),
+                {"name": "elem__on_acquired_rule", "type": "VARCHAR"},
+            )
+        },
     )
     pairing = EngineKindDecl(
         name="engine__pairing",
@@ -436,8 +442,8 @@ def _spanning_memberships() -> dict[str, list[dict[str, object]]]:
                 None,
                 0,
                 {
-                    "member__holder__kind": "order",
-                    "member__holder__id": "o02",
+                    "member__subject__kind": "order",
+                    "member__subject__id": "o02",
                     "elem__claim": "route:west",
                 },
             ),
@@ -447,8 +453,8 @@ def _spanning_memberships() -> dict[str, list[dict[str, object]]]:
                 60,
                 1,
                 {
-                    "member__holder__kind": "order",
-                    "member__holder__id": "o01",
+                    "member__subject__kind": "order",
+                    "member__subject__id": "o01",
                     "elem__claim": "route:east",
                 },
             ),
@@ -464,14 +470,22 @@ def _spanning_memberships() -> dict[str, list[dict[str, object]]]:
                 20,
                 60,
                 0,
-                {"member__waiter__kind": "order", "member__waiter__id": "o03"},
+                {
+                    "member__subject__kind": "order",
+                    "member__subject__id": "o03",
+                    "elem__on_acquired_rule": None,
+                },
             ),
             membership_row(
                 "q02",
                 60,
                 None,
                 1,
-                {"member__waiter__kind": "customer", "member__waiter__id": "k02"},
+                {
+                    "member__subject__kind": "customer",
+                    "member__subject__id": "k02",
+                    "elem__on_acquired_rule": "loyalty:member:upgrade",
+                },
             ),
         ],
     }
@@ -622,8 +636,8 @@ _REJOIN_HOLDER_ROW = membership_row(
     None,
     2,
     {
-        "member__holder__kind": "order",
-        "member__holder__id": "o01",
+        "member__subject__kind": "order",
+        "member__subject__id": "o01",
         "elem__claim": "route:east",
     },
 )

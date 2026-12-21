@@ -541,7 +541,7 @@ def test_a_kind_without_a_records_table_is_never_drawn(tmp_path: Path) -> None:
     [
         pytest.param(_DECISIONS, "prop__subject", "ref_kind__subject", id="any-kind"),
         pytest.param(
-            _WAITERS, "member__waiter__id", "member__waiter__kind", id="member"
+            _WAITERS, "member__subject__id", "member__subject__kind", id="member"
         ),
     ],
 )
@@ -670,7 +670,7 @@ def test_two_runs_are_byte_identical(
     operations: list[Json] = [
         _mistype("records__order", ["prop__customer"], _TYPO, {"count": 2}),
         _mistype("records__engine__queue", ["prop__head"], _UPPER),
-        _mistype(_WAITERS, ["member__waiter__id"], _TRAILING, {"count": 1}),
+        _mistype(_WAITERS, ["member__subject__id"], _TRAILING, {"count": 1}),
         {"kind": "dangle_reference", "target": order_target, "amount": {"count": 1}},
         {
             "kind": "insert_rows",
@@ -723,7 +723,7 @@ def test_two_runs_are_byte_identical(
         ),
         pytest.param(
             "membership__courier__capacity__holders",
-            "member__holder__id",
+            "member__subject__id",
             ["C10"],
             id="member",
         ),

@@ -54,7 +54,7 @@ def _write_locator_emit(dest: Path) -> None:
 
     - `job` (dimension type, `listed`): j01, j02.
     - `engine` (dimension type, unit capacity, queue q01): e01; its sole
-      collection `capacity__holders` (field `holder` over `job`) holds j01.
+      collection `capacity__holders` (field `subject` over `job`) holds j01.
     - `engine__queue` (dimension engine kind): q01; its sole collection
       `members` — table `membership__engine__queue__members`, which a
       `membership__engine__` prefix match would also take for `engine` —
@@ -77,7 +77,7 @@ def _write_locator_emit(dest: Path) -> None:
                 capacity="units",
                 queue={"discipline": "fifo", "on_full": "queue"},
                 element_columns={
-                    "capacity__holders": member_columns("holder", ("job",))
+                    "capacity__holders": member_columns("subject", ("job",))
                 },
             ),
         ),
@@ -118,7 +118,7 @@ def _write_locator_emit(dest: Path) -> None:
                     0,
                     None,
                     0,
-                    {"member__holder__kind": "job", "member__holder__id": "j01"},
+                    {"member__subject__kind": "job", "member__subject__id": "j01"},
                 ),
             ],
             "membership__engine__queue__members": [
@@ -264,7 +264,7 @@ def test_membership_grain_on_engine_type_reads_its_own_table(
             "columns": [
                 {"name": "engine_id", "from": "record_id"},
                 {"name": "join_index", "from": "join_index"},
-                {"name": "job_id", "from": "member__holder__id"},
+                {"name": "job_id", "from": "member__subject__id"},
             ],
         },
     )
@@ -338,7 +338,7 @@ def test_membership_grain_without_property_refused_at_parse() -> None:
 
 _HOLDERS_UNDECLARED_CUSTOMER = (
     "kind 'customer' is not a declared member kind of"
-    " 'membership__courier__capacity__holders.member__holder__kind' (order)"
+    " 'membership__courier__capacity__holders.member__subject__kind' (order)"
 )
 
 
@@ -460,7 +460,7 @@ def test_point_in_time_fk_member_path_terminal_kind_undeclared_refused(
     assert message == (
         "membership FK 'fact_edge.ref' is unresolvable: kind 'courier' is not a"
         " declared member kind of 'membership__engine__queue__waiters."
-        "member__waiter__kind' (customer, order)"
+        "member__subject__kind' (customer, order)"
     )
 
 

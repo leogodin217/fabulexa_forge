@@ -10,10 +10,11 @@ constant fixed reference `customer` to `customer`), `visit` (fact type running
 the lifecycle `care`, the subject of every decision; it references nothing, so
 it adds no path to a dimension), the engine kind `engine__decision` (constant
 fixed reference `order` to `order`, its `bindings` collection carrying
-`elem__role` and the member field `party` over `customer` / `order`) and, for
+`elem__role`, `elem__role_name` and the member field `bound` over `customer` /
+`order`) and, for
 the point-in-time membership FK, `owner` (dimension type, unit capacity — its
 `capacity__holders` collection holds `customer` members through the field
-`holder`) with its `engine__queue`.
+`subject`) with its `engine__queue`.
 """
 
 from __future__ import annotations
@@ -163,14 +164,18 @@ def _decision_kind(
 ) -> EngineKindDecl:
     """`engine__decision`: its lifecycle, run and visit subject, the given
     reference columns and a `bindings` collection of `elements` plus the member
-    field `party`."""
+    field `bound` and the role's name."""
     return EngineKindDecl(
         name="engine__decision",
         role="fact",
         description="A decision binding parties",
         columns=(*decision_columns(("visit",)), *references),
         element_columns={
-            "bindings": (*elements, *member_columns("party", ("customer", "order")))
+            "bindings": (
+                *elements,
+                *member_columns("bound", ("customer", "order")),
+                {"name": "elem__role_name", "type": "VARCHAR"},
+            )
         },
     )
 
@@ -223,9 +228,14 @@ def _ref(name: str, record_id: str | None, index: int | None) -> dict[str, objec
     return {f"prop__{name}": record_id, f"ref_index__{name}": index}
 
 
-def _party(kind: str, record_id: str) -> dict[str, object]:
-    """The member field `party`'s kind / id values."""
-    return {"member__party__kind": kind, "member__party__id": record_id}
+def _bound(role: str, kind: str, record_id: str) -> dict[str, object]:
+    """One binding's element values: the record bound in `role`."""
+    return {
+        "elem__role": role,
+        "member__bound__kind": kind,
+        "member__bound__id": record_id,
+        "elem__role_name": role,
+    }
 
 
 def _customer_rows(*, presentation_id: bool = False) -> list[dict[str, object]]:
@@ -265,11 +275,9 @@ def _binding_rows() -> list[dict[str, object]]:
             10,
             None,
             0,
-            {"elem__role": "consultant", **_party("customer", "c001")},
+            _bound("consultant", "customer", "c001"),
         ),
-        membership_row(
-            "d002", 20, None, 0, {"elem__role": "nurse", **_party("customer", "c002")}
-        ),
+        membership_row("d002", 20, None, 0, _bound("nurse", "customer", "c002")),
     ]
 
 
@@ -302,14 +310,14 @@ def build_reference_chain_emit(tmp_path: Path) -> Path:
             ],
             "membership__engine__decision__bindings": [
                 *_binding_rows(),
-                # A membership row whose member__party__kind is NOT customer
+                # A membership row whose member__bound__kind is NOT customer
                 # (different kind → NULL); o002's customer is not d001's
                 membership_row(
                     "d001",
                     10,
                     None,
                     1,
-                    {"elem__role": "manager", **_party("order", "o002")},
+                    _bound("manager", "order", "o002"),
                 ),
             ],
         },
@@ -386,22 +394,14 @@ def build_typed_membership_emit(tmp_path: Path) -> Path:
                     10,
                     None,
                     0,
-                    {
-                        "elem__role": "surgeon",
-                        "elem__priority": 1,
-                        **_party("customer", "c001"),
-                    },
+                    {"elem__priority": 1, **_bound("surgeon", "customer", "c001")},
                 ),
                 membership_row(
                     "d002",
                     20,
                     None,
                     0,
-                    {
-                        "elem__role": "nurse",
-                        "elem__priority": 2,
-                        **_party("customer", "c002"),
-                    },
+                    {"elem__priority": 2, **_bound("nurse", "customer", "c002")},
                 ),
             ],
         },
@@ -464,22 +464,14 @@ def build_typed_surrogate_membership_emit(tmp_path: Path) -> Path:
                     10,
                     None,
                     0,
-                    {
-                        "elem__role": "surgeon",
-                        "elem__priority": 1,
-                        **_party("customer", "c001"),
-                    },
+                    {"elem__priority": 1, **_bound("surgeon", "customer", "c001")},
                 ),
                 membership_row(
                     "d002",
                     20,
                     None,
                     0,
-                    {
-                        "elem__role": "nurse",
-                        "elem__priority": 2,
-                        **_party("customer", "c002"),
-                    },
+                    {"elem__priority": 2, **_bound("nurse", "customer", "c002")},
                 ),
             ],
         },
@@ -504,7 +496,7 @@ def build_typed_surrogate_membership_emit(tmp_path: Path) -> Path:
 
 def _owner_type(*elements: dict[str, object]) -> TypeDecl:
     """`owner`: a unit-capacity dimension minting presentation_id; its
-    `capacity__holders` carries the member field `holder` over customer."""
+    `capacity__holders` carries the member field `subject` over customer."""
     return TypeDecl(
         name="owner",
         role="dimension",
@@ -513,7 +505,11 @@ def _owner_type(*elements: dict[str, object]) -> TypeDecl:
         queue={"discipline": "fifo", "on_full": "queue"},
         presentation_id_type="VARCHAR",
         element_columns={
-            "capacity__holders": (*member_columns("holder", ("customer",)), *elements)
+            "capacity__holders": (
+                *member_columns("subject", ("customer",)),
+                *elements,
+                {"name": "elem__claim", "type": "VARCHAR"},
+            )
         },
     )
 
@@ -571,8 +567,11 @@ def _owner_history(
 def _holder(
     owner: str, joined: int, left: int | None, join_index: int, **elements: object
 ) -> dict[str, object]:
-    """One hold of a customer member by `owner`."""
-    return membership_row(owner, joined, left, join_index, dict(elements))
+    """One hold of a customer member by `owner`; its claim is NULL, since a
+    customer runs no lifecycle whose transition could have taken it."""
+    return membership_row(
+        owner, joined, left, join_index, {**elements, "elem__claim": None}
+    )
 
 
 def build_pit_membership_emit(tmp_path: Path) -> Path:
@@ -644,24 +643,24 @@ def build_pit_membership_emit(tmp_path: Path) -> Path:
                     10,
                     30,
                     0,
-                    member__holder__kind="customer",
-                    member__holder__id="c001",
+                    member__subject__kind="customer",
+                    member__subject__id="c001",
                 ),
                 _holder(
                     "ow01",
                     50,
                     None,
                     1,
-                    member__holder__kind="customer",
-                    member__holder__id="c001",
+                    member__subject__kind="customer",
+                    member__subject__id="c001",
                 ),
                 _holder(
                     "ow02",
                     5,
                     None,
                     0,
-                    member__holder__kind="customer",
-                    member__holder__id="c002",
+                    member__subject__kind="customer",
+                    member__subject__id="c002",
                 ),
             ],
         },
@@ -718,8 +717,8 @@ def build_pit_membership_where_emit(tmp_path: Path) -> Path:
                     10,
                     30,
                     0,
-                    member__holder__kind="customer",
-                    member__holder__id="c001",
+                    member__subject__kind="customer",
+                    member__subject__id="c001",
                     elem__role="secondary",
                 ),
                 _holder(
@@ -727,8 +726,8 @@ def build_pit_membership_where_emit(tmp_path: Path) -> Path:
                     12,
                     30,
                     0,
-                    member__holder__kind="customer",
-                    member__holder__id="c001",
+                    member__subject__kind="customer",
+                    member__subject__id="c001",
                     elem__role="primary",
                 ),
             ],
@@ -1136,7 +1135,7 @@ def test_membership_fk_where_list_selects_multiple_roles(tmp_path: Path) -> None
 
 
 def test_membership_null_for_different_member_kind(tmp_path: Path) -> None:
-    """Membership row whose member__party__kind != target kind emits NULL."""
+    """Membership row whose member__bound__kind != target kind emits NULL."""
     emit_dir = build_reference_chain_emit(tmp_path)
     with open_emit(emit_dir) as emit:
         # d001 has two bindings: one customer/c001 (consultant), one order (manager)
@@ -1178,7 +1177,7 @@ def test_membership_null_for_different_member_kind(tmp_path: Path) -> None:
 
 
 def test_membership_on_membership_grain(tmp_path: Path) -> None:
-    """via:membership FK on a membership grain projects member__party__id directly."""
+    """via:membership FK on a membership grain projects member__bound__id directly."""
     emit_dir = build_reference_chain_emit(tmp_path)
     with open_emit(emit_dir) as emit:
         config = DimensionalConfig(
@@ -1636,7 +1635,7 @@ def _pit_fk_col(name: str, to: str, **kwargs: object) -> ColumnDecl:
             to=to,
             via="membership",
             property="capacity__holders",
-            member_field="holder",
+            member_field="subject",
             as_of="last_mutation_sim_time",
             member_path=["prop__order", "prop__customer"],
             **kwargs,
@@ -1814,7 +1813,7 @@ def test_pit_membership_missing_as_of_column_raises(tmp_path: Path) -> None:
                                 to="dim_owner",
                                 via="membership",
                                 property="capacity__holders",
-                                member_field="holder",
+                                member_field="subject",
                                 as_of="nonexistent_column",
                                 member_path=["prop__order", "prop__customer"],
                             ),
@@ -1854,7 +1853,7 @@ def test_pit_membership_unresolvable_member_path_raises(tmp_path: Path) -> None:
                                 to="dim_owner",
                                 via="membership",
                                 property="capacity__holders",
-                                member_field="holder",
+                                member_field="subject",
                                 as_of="last_mutation_sim_time",
                                 # record_id is not a references column
                                 member_path=["record_id"],
@@ -1998,15 +1997,15 @@ def test_pit_membership_where_member_key_admitted(tmp_path: Path) -> None:
     """PIT `where` admits `member__<f>__kind` / `__id` keys beside `elem__`:
     they narrow the membership interval like an element key."""
     # Flipped (row-predicates.md): `fk.where` gains the `member__<f>__...` spellings;
-    # `member__holder__id` was refused as a non-elem__ column.
+    # `member__subject__id` was refused as a non-elem__ column.
     emit_dir = build_pit_membership_where_emit(tmp_path)
     with open_emit(emit_dir) as emit:
         specs = build_query_specs(
             emit,
             _pit_where_decision_config(
                 {
-                    "member__holder__kind": "customer",
-                    "member__holder__id": "c001",
+                    "member__subject__kind": "customer",
+                    "member__subject__id": "c001",
                     "elem__role": "secondary",
                 }
             ),
@@ -2070,7 +2069,7 @@ def test_reference_fk_on_membership_grain_walks_from_owner(tmp_path: Path) -> No
                     "engine__decision",
                     [
                         _from_col("record_id", "record_id"),
-                        _from_col("bound_party_id", "member__party__id"),
+                        _from_col("bound_party_id", "member__bound__id"),
                         _fk_col("patient_id", "dim_customer", "reference"),
                     ],
                     property="bindings",
@@ -2503,7 +2502,7 @@ def test_fk_membership_member_path_hop_refuses_slice_only(tmp_path: Path) -> Non
             to="dim_owner",
             via="membership",
             property="capacity__holders",
-            member_field="holder",
+            member_field="subject",
             as_of="last_mutation_sim_time",
             member_path=["prop__order"],
         ),
@@ -2554,7 +2553,7 @@ def test_fk_membership_as_of_column_refuses_slice_only(tmp_path: Path) -> None:
             to="dim_owner",
             via="membership",
             property="capacity__holders",
-            member_field="holder",
+            member_field="subject",
             as_of="prop__fired_at",
             member_path=["prop__order"],
         ),

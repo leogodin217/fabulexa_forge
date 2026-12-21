@@ -9,7 +9,9 @@ open DuckDB connection.
 
 Table and row names below are the spanning fixture's: types `ward` (b01, b02)
 and `patient` (a01-a04, running lifecycle `care`), engine kinds
-`engine__queue` (c01, c02) and `engine__decision` (d01).
+`engine__queue` (c01, c02) and `engine__decision` (d01). `care` declares the
+roles `placement` (a ward, `roles__bound`) and `newborn` (a patient,
+`roles__output`).
 """
 
 from __future__ import annotations
@@ -41,6 +43,10 @@ class SpanningVariant:
     defect: Defect
     clause: str
     fails: frozenset[str]
+
+
+_CARE_ROLES: tuple[str, ...] = ("lifecycles", "care", "roles")
+"""The path of the lifecycle `care`'s roles in the sidecar."""
 
 
 # ---------------------------------------------------------------------------
@@ -214,6 +220,25 @@ def _move_column(
     return sidecar
 
 
+def _declare_role(
+    sidecar: dict[str, object], *, role: str, kind: str, collection: str
+) -> dict[str, object]:
+    """Declare one more role of `care`, and list its kind on the
+    member__bound__kind column of its collection."""
+    _set_path(
+        sidecar,
+        path=(*_CARE_ROLES, role),
+        value={"kind": kind, "collection": collection},
+    )
+    column = _column(
+        sidecar, f"membership__patient__{collection}", "member__bound__kind"
+    )
+    listed = column["references_kinds"]
+    assert isinstance(listed, list)
+    column["references_kinds"] = sorted({*listed, kind})
+    return sidecar
+
+
 def _chain(
     sidecar: dict[str, object],
     *,
@@ -309,6 +334,20 @@ def _retype_defect(name: str, table: str, column: str, duckdb_type: str) -> Defe
         name,
         (f'ALTER TABLE "{table}" ALTER COLUMN "{column}" SET DATA TYPE {duckdb_type}',),
         partial(_set_column, table=table, column=column, members={"type": duckdb_type}),
+    )
+
+
+def _role_name_defect(
+    name: str,
+    collection: str,
+    role: str,
+    *edits: Callable[[dict[str, object]], dict[str, object]],
+) -> Defect:
+    """Name `role` on every row of membership__<collection>."""
+    return _database_defect(
+        name,
+        (f"UPDATE membership__{collection} SET elem__role_name = '{role}'",),
+        *edits,
     )
 
 
@@ -491,11 +530,11 @@ SPANNING_VARIANTS: tuple[SpanningVariant, ...] = (
             partial(
                 _set_column,
                 table="membership__ward__capacity__holders",
-                column="member__holder__kind",
+                column="member__subject__kind",
                 members={"references_kinds": ["nurse", "patient"]},
             ),
         ),
-        "membership__ward__capacity__holders.member__holder__kind's "
+        "membership__ward__capacity__holders.member__subject__kind's "
         "references_kinds lists nurse, not a kind",
         "C3",
     ),
@@ -658,8 +697,10 @@ SPANNING_VARIANTS: tuple[SpanningVariant, ...] = (
                 "'elsewhere' WHERE record_id = 'a03'",
             ),
         ),
-        "a membership row carries a fork_path other than the sole branch's",
+        "a membership row carries a fork_path other than the sole branch's, "
+        "where its owner has no records row",
         "C8",
+        "C10",
     ),
     # C9 -- pin surface
     _variant(
@@ -695,6 +736,29 @@ SPANNING_VARIANTS: tuple[SpanningVariant, ...] = (
         ),
         "pinned_ids names nurse, which has no records__nurse table",
         "C9",
+    ),
+    # C10 -- membership integrity
+    _variant(
+        _database_defect(
+            "c10_owner_without_records_row",
+            (
+                "UPDATE membership__patient__presence__claims SET record_id = 'a99' "
+                "WHERE record_id = 'a02'",
+            ),
+        ),
+        "a claim's owner a99 has no records__patient row",
+        "C10",
+    ),
+    _variant(
+        _database_defect(
+            "c10_zero_length_interval",
+            (
+                "UPDATE membership__ward__capacity__holders SET left_sim_time = 15 "
+                "WHERE join_index = 1",
+            ),
+        ),
+        "a holders interval leaves at 15, the instant it joins",
+        "C10",
     ),
     # C11 -- SCD class consistency
     _variant(
@@ -951,6 +1015,147 @@ SPANNING_VARIANTS: tuple[SpanningVariant, ...] = (
         "engine_written",
         "C12",
     ),
+    _variant(
+        _retype_defect(
+            "c12_lifecycle_column_wrong_type",
+            "records__patient",
+            "prop__entered__care",
+            "DOUBLE",
+        ),
+        "records__patient.prop__entered__care is DOUBLE, not BIGINT",
+        "C12",
+    ),
+    _variant(
+        _retype_defect(
+            "c12_capacity_column_wrong_type",
+            "records__ward",
+            "prop__capacity__retiring",
+            "VARCHAR",
+        ),
+        "records__ward.prop__capacity__retiring is VARCHAR, not BOOLEAN",
+        "C12",
+    ),
+    _variant(
+        _sidecar_defect(
+            "c12_never_null_column_not_required",
+            partial(
+                _unset_column,
+                table="records__ward",
+                column="prop__capacity__units",
+                member="required",
+            ),
+        ),
+        "records__ward.prop__capacity__units is never NULL but lacks required",
+        "C12",
+    ),
+    _variant(
+        _sidecar_defect(
+            "c12_nullable_column_required",
+            partial(
+                _set_column,
+                table="records__patient",
+                column="prop__state__care",
+                members={"required": True},
+            ),
+        ),
+        "records__patient.prop__state__care may be NULL but carries required",
+        "C12",
+    ),
+    _variant(
+        _sidecar_defect(
+            "c12_optional_link_required",
+            partial(
+                _set_column,
+                table="records__patient",
+                column="prop__mother",
+                members={"required": True},
+            ),
+        ),
+        "records__patient.prop__mother is declared by one of patient's four "
+        "origins but carries required",
+        "C12",
+    ),
+    _variant(
+        _sidecar_defect(
+            "c12_emptied_on_untracked",
+            partial(
+                _set_column,
+                table="records__ward",
+                column="prop__name",
+                members={"may_be_emptied": True},
+            ),
+        ),
+        "records__ward.prop__name is constant but carries may_be_emptied",
+        "C12",
+    ),
+    _variant(
+        _sidecar_defect(
+            "c12_emptied_on_engine_written",
+            partial(
+                _set_column,
+                table="records__patient",
+                column="prop__state__care",
+                members={"may_be_emptied": True},
+            ),
+        ),
+        "records__patient.prop__state__care, tracked and engine-written, carries "
+        "may_be_emptied",
+        "C12",
+    ),
+    _variant(
+        _sidecar_defect(
+            "c12_emptied_on_engine_kind",
+            partial(
+                _set_column,
+                table="records__engine__queue",
+                column="prop__head",
+                members={"may_be_emptied": True},
+            ),
+        ),
+        "records__engine__queue.prop__head, tracked on an engine kind's table, "
+        "carries may_be_emptied",
+        "C12",
+    ),
+    _variant(
+        _sidecar_defect(
+            "c12_role_kind_not_a_kind",
+            partial(
+                _set_path,
+                path=(*_CARE_ROLES, "midwife"),
+                value={"kind": "nurse", "collection": "roles__output"},
+            ),
+        ),
+        "care's role midwife holds nurse, not a kind (listing nurse in "
+        "member__bound__kind would fail C3, so the listing lacks it)",
+        "C12",
+    ),
+    _variant(
+        _sidecar_defect(
+            "c12_bound_kinds_too_few",
+            partial(
+                _set_path,
+                path=(*_CARE_ROLES, "escort"),
+                value={"kind": "patient", "collection": "roles__bound"},
+            ),
+        ),
+        "care's role escort, in roles__bound, holds patient, which the "
+        "collection's member__bound__kind does not list",
+        "C12",
+    ),
+    _variant(
+        _sidecar_defect(
+            "c12_bound_kinds_too_many",
+            partial(
+                _set_column,
+                table="membership__patient__roles__bound",
+                column="member__bound__kind",
+                members={"references_kinds": ["patient", "ward"]},
+            ),
+        ),
+        "roles__bound's member__bound__kind lists patient, which no role of the "
+        "collection holds",
+        "C12",
+    ),
     # C13 -- temporal-class consistency
     _variant(
         _temporal_attributes_defect(
@@ -1121,7 +1326,7 @@ SPANNING_VARIANTS: tuple[SpanningVariant, ...] = (
             "c17_member_kind_outside_set",
             (
                 "UPDATE membership__engine__queue__waiters "
-                "SET member__waiter__kind = 'ward', member__waiter__id = 'b01'",
+                "SET member__subject__kind = 'ward', member__subject__id = 'b01'",
             ),
         ),
         "a waiter's member kind is ward (ward b01 resolves, so C10 holds), "
@@ -1265,6 +1470,82 @@ SPANNING_VARIANTS: tuple[SpanningVariant, ...] = (
         "records__engine__decision lacks prop__run",
         "C18",
     ),
+    _variant(
+        _role_name_defect(
+            "c18_role_undeclared_bound", "patient__roles__bound", "visitor"
+        ),
+        "a03's roles__bound row names role visitor, which care does not declare",
+        "C18",
+    ),
+    _variant(
+        _role_name_defect(
+            "c18_role_undeclared_output", "patient__roles__output", "visitor"
+        ),
+        "a02's roles__output row names role visitor, which care does not declare",
+        "C18",
+    ),
+    _variant(
+        _role_name_defect(
+            "c18_role_other_collection_bound",
+            "patient__roles__bound",
+            "transfer",
+            partial(
+                _declare_role,
+                role="transfer",
+                kind="ward",
+                collection="roles__output",
+            ),
+        ),
+        "a03's roles__bound row names role transfer, of its kind but declared in "
+        "roles__output",
+        "C18",
+    ),
+    _variant(
+        _role_name_defect(
+            "c18_role_other_collection_output",
+            "patient__roles__output",
+            "escort",
+            partial(
+                _declare_role,
+                role="escort",
+                kind="patient",
+                collection="roles__bound",
+            ),
+        ),
+        "a02's roles__output row names role escort, of its kind but declared in "
+        "roles__bound",
+        "C18",
+    ),
+    _variant(
+        _role_name_defect(
+            "c18_role_other_kind_bound",
+            "patient__roles__bound",
+            "escort",
+            partial(
+                _declare_role,
+                role="escort",
+                kind="patient",
+                collection="roles__bound",
+            ),
+        ),
+        "a03's roles__bound row holds a ward as escort, a role of kind patient",
+        "C18",
+    ),
+    _variant(
+        _role_name_defect(
+            "c18_role_other_kind_output",
+            "patient__roles__output",
+            "transfer",
+            partial(
+                _declare_role,
+                role="transfer",
+                kind="ward",
+                collection="roles__output",
+            ),
+        ),
+        "a02's roles__output row holds a patient as transfer, a role of kind ward",
+        "C18",
+    ),
     # C19 -- origin and links
     _variant(
         _database_defect(
@@ -1343,7 +1624,7 @@ SPANNING_VARIANTS: tuple[SpanningVariant, ...] = (
             "c20_join_index_gap",
             (
                 "UPDATE membership__ward__capacity__holders SET join_index = 2 "
-                "WHERE member__holder__id = 'a03'",
+                "WHERE member__subject__id = 'a03'",
             ),
         ),
         "ward b01's holders are numbered 0, 2",
@@ -1354,7 +1635,7 @@ SPANNING_VARIANTS: tuple[SpanningVariant, ...] = (
             "c20_join_index_repeat",
             (
                 "UPDATE membership__ward__capacity__holders SET join_index = 0 "
-                "WHERE member__holder__id = 'a03'",
+                "WHERE member__subject__id = 'a03'",
             ),
         ),
         "ward b01's holders are numbered 0, 0",
@@ -1365,7 +1646,7 @@ SPANNING_VARIANTS: tuple[SpanningVariant, ...] = (
             "c20_joined_time_decreases",
             (
                 "UPDATE membership__ward__capacity__holders SET joined_sim_time = 10 "
-                "WHERE member__holder__id = 'a03'",
+                "WHERE member__subject__id = 'a03'",
             ),
         ),
         "ward b01's holder 1 joined at 10, before holder 0 at 15",

@@ -346,15 +346,15 @@ def test_keys_undeclared_registry_proposes_record_index(tmp_path: Path) -> None:
 #: active order (types by name, then engine kinds by name), each owner's
 #: collections in sidecar order, each with its element fields bare.
 _SPANNING_COLLECTIONS = [
-    ("courier", "capacity__holders", ["holder", "claim"]),
-    ("customer", "roles__bound", ["lifecycle", "run"]),
-    ("customer", "roles__output", ["lifecycle", "run"]),
+    ("courier", "capacity__holders", ["subject", "claim"]),
+    ("customer", "roles__bound", ["lifecycle", "run", "role_name", "bound"]),
+    ("customer", "roles__output", ["lifecycle", "run", "role_name", "bound"]),
     ("depot", "booking__free_list", ["slot_start", "slot_end"]),
     ("depot", "booking__supply_modulations", ["at", "delta"]),
-    ("order", "roles__bound", ["lifecycle", "run"]),
-    ("order", "roles__output", ["lifecycle", "run"]),
+    ("order", "roles__bound", ["lifecycle", "run", "role_name", "bound"]),
+    ("order", "roles__output", ["lifecycle", "run", "role_name", "bound"]),
     ("engine__pairing", "pairs", ["partner"]),
-    (QUEUE_KIND, WAITERS, ["waiter"]),
+    (QUEUE_KIND, WAITERS, ["subject", "on_acquired_rule"]),
 ]
 
 

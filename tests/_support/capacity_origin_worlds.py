@@ -39,8 +39,9 @@ nanoseconds). Record ids and the rows each area test asserts against:
 - `patient` (fact type; `arrives:patients`): p01 (number 0, at 10) and p02
   (number 1, at 20).
 - `engine__queue`: q01 (created 0) with `prop__shared__zone` `north` and
-  `prop__shared__skill` `triage`. Its `waiters` (member field `waiter` over
-  `patient`, `elem__priority`, `elem__acquired_delay`): p01 waits from 10 to
+  `prop__shared__skill` `triage`. Its `waiters` (member field `subject` over
+  `patient`, `elem__priority`, `elem__acquired_delay` and a NULL
+  `elem__on_acquired_rule`): p01 waits from 10 to
   30 with acquired_delay 5 minutes; p02 waits from 20, open, with
   acquired_delay 0.
 """
@@ -154,7 +155,7 @@ def _gated_types() -> tuple[TypeDecl, ...]:
         element_columns={
             "roles__bound": role_elements(),
             "roles__output": role_elements(),
-            "capacity__holders": member_columns("holder", ("job",)),
+            "capacity__holders": member_columns("subject", ("job",)),
         },
     )
     desk = TypeDecl(
@@ -163,7 +164,7 @@ def _gated_types() -> tuple[TypeDecl, ...]:
         origins=(OriginDecl("listed", "listed"),),
         capacity="units",
         queue=_FIFO_QUEUE,
-        element_columns={"capacity__holders": member_columns("holder", ("job",))},
+        element_columns={"capacity__holders": member_columns("subject", ("job",))},
     )
     job = TypeDecl(
         name="job",
@@ -334,7 +335,7 @@ def _shared_member(name: str) -> TypeDecl:
         ),
         capacity="units",
         queue={**_FIFO_QUEUE, "shared_by": ["zone", "skill"]},
-        element_columns={"capacity__holders": member_columns("holder", ("patient",))},
+        element_columns={"capacity__holders": member_columns("subject", ("patient",))},
     )
 
 
@@ -350,17 +351,19 @@ def _shared_member_row(record_id: str) -> dict[str, object]:
 def _waiter(
     joined: int, left: int | None, join_index: int, patient: str, delay: int
 ) -> dict[str, object]:
-    """One q01 waiters interval at priority 0; instants and delay in minutes."""
+    """One q01 waiters interval at priority 0; instants and delay in minutes. It
+    names no claim: a patient runs no lifecycle whose transition queued it."""
     return membership_row(
         "q01",
         joined * MINUTE,
         left * MINUTE if left is not None else None,
         join_index,
         {
-            "member__waiter__kind": "patient",
-            "member__waiter__id": patient,
+            "member__subject__kind": "patient",
+            "member__subject__id": patient,
             "elem__priority": 0,
             "elem__acquired_delay": delay * MINUTE,
+            "elem__on_acquired_rule": None,
         },
     )
 
@@ -385,9 +388,10 @@ def write_shared_queue_world(dest: Path) -> None:
         ),
         element_columns={
             "waiters": (
-                *member_columns("waiter", ("patient",)),
+                *member_columns("subject", ("patient",)),
                 {"name": "elem__priority", "type": "BIGINT"},
                 {"name": "elem__acquired_delay", "type": "BIGINT"},
+                {"name": "elem__on_acquired_rule", "type": "VARCHAR"},
             ),
         },
     )

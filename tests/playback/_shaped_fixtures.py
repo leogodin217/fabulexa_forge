@@ -53,7 +53,12 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from _support.emit_rows import history_row, membership_row, structural_row
+from _support.emit_rows import (
+    history_row,
+    member_columns,
+    membership_row,
+    structural_row,
+)
 from _support.sidecar_builder import (
     Defect,
     EngineKindDecl,
@@ -133,8 +138,21 @@ _WIDGET = TypeDecl(
     ),
     capacity="units",
     queue={"discipline": "fifo", "on_full": "queue"},
-    element_columns={HOLDERS: ({"name": "elem__name", "type": "VARCHAR"},)},
+    element_columns={
+        HOLDERS: (
+            {"name": "elem__name", "type": "VARCHAR"},
+            {"name": "elem__claim", "type": "VARCHAR"},
+            *member_columns("subject", ()),
+        )
+    },
 )
+
+_NO_SUBJECT: dict[str, object] = {
+    "elem__claim": None,
+    "member__subject__kind": None,
+    "member__subject__id": None,
+}
+"""The contract's columns of a hold that names no record and no claim."""
 
 _QUEUE = EngineKindDecl(
     name="engine__queue",
@@ -209,8 +227,8 @@ def build_shaped_test_emit(tmp_path: "Path") -> "Path":
                 *_capacity_seeds(),
             ],
             f"membership__widget__{HOLDERS}": [
-                membership_row("w1", 5, None, 1, {"elem__name": "bolt"}),
-                membership_row("w1", 2, 8, 0, {"elem__name": "nut"}),
+                membership_row("w1", 5, None, 1, {"elem__name": "bolt", **_NO_SUBJECT}),
+                membership_row("w1", 2, 8, 0, {"elem__name": "nut", **_NO_SUBJECT}),
             ],
         },
         branches=[
@@ -600,8 +618,8 @@ def build_state_test_emit(tmp_path: "Path") -> "Path":
                 *_capacity_seeds(),
             ],
             f"membership__widget__{HOLDERS}": [
-                membership_row("w1", 5, None, 1, {"elem__name": "bolt"}),
-                membership_row("w1", 2, 15, 0, {"elem__name": "nut"}),
+                membership_row("w1", 5, None, 1, {"elem__name": "bolt", **_NO_SUBJECT}),
+                membership_row("w1", 2, 15, 0, {"elem__name": "nut", **_NO_SUBJECT}),
             ],
         },
         slice_at=100,

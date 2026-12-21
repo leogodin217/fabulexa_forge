@@ -258,7 +258,7 @@ class TestBuildMembershipEventsSql:
         assert {row[0] for row in _waiter_events(emit_dir)} == {"q1", "q2"}
 
     @pytest.mark.nonconformant_emit(
-        checks={"C8"},
+        checks={"C8", "C10"},
         reason="a row on a fork_path the sidecar does not declare is the row the "
         "fork_path filter must exclude",
     )
@@ -267,14 +267,15 @@ class TestBuildMembershipEventsSql:
 
         Deliberately non-conformant: one waiters row sits on
         `trunk@branch_a`, a fork_path the branches list does not name, which
-        breaks C8 (branch enumeration matches table data).
+        breaks C8 (branch enumeration matches table data) and C10 (its owner has
+        no records row there).
         """
         stray = {
             **waiter("q2", 50, None, 0, None, "stray"),
             "fork_path": "trunk@branch_a",
         }
         emit_dir = build_membership_emit(tmp_path, waiters=[*SCAFFOLD_WAITERS, stray])
-        assert failing_checks(emit_dir) == {"C8"}
+        assert failing_checks(emit_dir) == {"C8", "C10"}
         assert _waiter_events(emit_dir) == _WAITER_EVENTS
 
     def test_unknown_field_raises_export_error(self, tmp_path: Path) -> None:
@@ -336,10 +337,14 @@ class TestDistortionVariants:
             [*_WAITER_EVENTS, leave, _P2_LATE_JOIN],
         )
 
+    @pytest.mark.nonconformant_emit(
+        checks={"C10"},
+        reason="an interval that leaves as it joins: the relation must be total on it",
+    )
     def test_zero_width_interval(self, tmp_path: Path) -> None:
         """Deliberately non-conformant: q1 gains p2 joined and left at 500,
-        which breaks the contract's join-order rule (a member that joins and
-        leaves within one instant has no row); no C1-C20 check flags it. The
+        which breaks C10 (a member that joins and leaves within one instant
+        has no row). The
         events add its join, then its leave, at 500."""
         leave = (
             "q1",
@@ -354,7 +359,7 @@ class TestDistortionVariants:
         _assert_variant(
             tmp_path,
             zero_width_variant(SCAFFOLD_WAITERS, "q1"),
-            set(),
+            {"C10"},
             [*_WAITER_EVENTS, _P2_LATE_JOIN, leave],
         )
 

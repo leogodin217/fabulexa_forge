@@ -24,6 +24,7 @@ from _support.sidecar_builder import Defect
 from fabulexa_forge.reader import (
     CheckResult,
     ConformanceReport,
+    conformance,
     open_emit,
     run_check,
     validate,
@@ -35,7 +36,7 @@ from fabulexa_forge.reader.conformance import (
 )
 from fabulexa_forge.reader.sidecar import ColumnSpec
 
-from ._fixtures_build import build_spanning_variant
+from ._fixtures_build import build_history_series, build_spanning_variant
 from ._spanning_variants import (
     SPANNING_VARIANTS,
     SpanningVariant,
@@ -49,11 +50,14 @@ from ._spanning_variants import (
     _set_column,
     _set_path,
     _sidecar_defect,
+    _unset_column,
 )
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping, Sequence
     from pathlib import Path
+
+    from fabulexa_forge.reader import Emit
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -423,7 +427,7 @@ _C3_MESSAGE_PARTS: dict[str, tuple[str, ...]] = {
     ),
     "c3_references_kinds_not_a_kind": (
         "'membership__ward__capacity__holders'",
-        "'member__holder__kind'",
+        "'member__subject__kind'",
         "references_kinds entry 'nurse'",
     ),
     "c3_references_kind_column_not_next": (
@@ -463,7 +467,30 @@ _C3_LOCAL_VARIANTS: dict[str, tuple[SpanningVariant, tuple[str, ...]]] = {
             "C1",
             "C3",
         ),
-        ("'firings' must not exist",),
+        ("fixed tables are ['firings', 'history'], expected ['history']",),
+    ),
+    "c3_extra_fixed_table": (
+        _local(
+            Defect(
+                name="c3_extra_fixed_table",
+                sidecar=partial(
+                    _append_table,
+                    entry={
+                        "name": "ledger",
+                        "category": "fixed",
+                        "columns": [{"name": "fork_path", "type": "VARCHAR"}],
+                        "rows": 0,
+                    },
+                ),
+                database=partial(
+                    _execute,
+                    statements=('CREATE TABLE "ledger" ("fork_path" VARCHAR)',),
+                ),
+            ),
+            "a second fixed table, ledger, which the schema admits",
+            "C3",
+        ),
+        ("fixed tables are ['history', 'ledger'], expected ['history']",),
     ),
     "c3_history_absent": (
         _local(
@@ -475,7 +502,7 @@ _C3_LOCAL_VARIANTS: dict[str, tuple[SpanningVariant, tuple[str, ...]]] = {
             "the sidecar declares no history table",
             "C3",
         ),
-        ("required table 'history'",),
+        ("fixed tables are [], expected ['history']",),
     ),
 }
 
@@ -501,7 +528,8 @@ class TestC3:
 
     @pytest.mark.parametrize("name", sorted(_C3_LOCAL_VARIANTS))
     def test_local_variant_fails_naming_site(self, name: str, tmp_path: Path) -> None:
-        """A firings table, or no history table, fails C3."""
+        """A firings table, any other second fixed table, or no history table,
+        fails C3."""
         variant, parts = _C3_LOCAL_VARIANTS[name]
         _assert_variant(_write_variant(tmp_path, variant), variant, "C3", parts)
 
@@ -830,6 +858,50 @@ _C12_MESSAGE_PARTS: dict[str, tuple[str, ...]] = {
         "engine kind 'engine__queue'",
         "column 'prop__serves' carries engine_written",
     ),
+    "c12_lifecycle_column_wrong_type": (
+        "type 'patient' table 'records__patient' column 'prop__entered__care'",
+        "type is 'DOUBLE', expected BIGINT",
+    ),
+    "c12_capacity_column_wrong_type": (
+        "type 'ward' table 'records__ward' column 'prop__capacity__retiring'",
+        "type is 'VARCHAR', expected BOOLEAN",
+    ),
+    "c12_never_null_column_not_required": (
+        "type 'ward' table 'records__ward' column 'prop__capacity__units'",
+        "lacks required",
+    ),
+    "c12_nullable_column_required": (
+        "type 'patient' table 'records__patient' column 'prop__state__care'",
+        "carries required",
+    ),
+    "c12_optional_link_required": (
+        "type 'patient' table 'records__patient' column 'prop__mother'",
+        "carries required",
+    ),
+    "c12_emptied_on_untracked": (
+        "table 'records__ward' column 'prop__name'",
+        "carries may_be_emptied but temporal_class is 'constant', not 'tracked'",
+    ),
+    "c12_emptied_on_engine_written": (
+        "table 'records__patient' column 'prop__state__care'",
+        "carries may_be_emptied but it carries engine_written 'lifecycle_state'",
+    ),
+    "c12_emptied_on_engine_kind": (
+        "table 'records__engine__queue' column 'prop__head'",
+        "carries may_be_emptied but record_kind 'engine__queue' is not a type",
+    ),
+    "c12_role_kind_not_a_kind": (
+        "lifecycle 'care'",
+        "'midwife''s kind 'nurse' is not a kind",
+    ),
+    "c12_bound_kinds_too_few": (
+        "table 'membership__patient__roles__bound' column 'member__bound__kind'",
+        "references_kinds is ['ward'], expected the kinds ['patient', 'ward']",
+    ),
+    "c12_bound_kinds_too_many": (
+        "table 'membership__patient__roles__bound' column 'member__bound__kind'",
+        "references_kinds is ['patient', 'ward'], expected the kinds ['ward']",
+    ),
 }
 
 
@@ -901,10 +973,50 @@ _OPEN_ENGINE_WRITTEN = _local(
 )
 
 
+_LINK_NOT_REQUIRED = _local(
+    _sidecar_defect(
+        "c12_link_not_required",
+        partial(
+            _unset_column,
+            table="records__trip",
+            column="prop__rider",
+            member="required",
+        ),
+    ),
+    "a parent link every origin entry declares, without required",
+    "C12",
+)
+_EMPTIED_ALLOWED = _local(
+    _sidecar_defect(
+        "c12_emptied_allowed",
+        partial(
+            _set_column,
+            table="records__actor",
+            column="prop__status",
+            members={"may_be_emptied": True},
+        ),
+    ),
+    "a tracked, optional author property may carry may_be_emptied",
+)
+_EMPTIED_ON_REQUIRED = _local(
+    _sidecar_defect(
+        "c12_emptied_on_required",
+        partial(
+            _set_column,
+            table="records__actor",
+            column="prop__status",
+            members={"may_be_emptied": True, "required": True},
+        ),
+    ),
+    "a tracked, required author property carrying may_be_emptied",
+    "C12",
+)
+
+
 def _write_world_variant(
     tmp_path: Path, write_world: Callable[[Path], None], defect: Defect | None
 ) -> Path:
-    """Write a `capacity_origin_worlds` world into tmp_path, then apply
+    """Write the world `write_world` builds into tmp_path, then apply
     `defect` to its written `base.json` and `run.duckdb`.
 
     Returns:
@@ -993,6 +1105,55 @@ class TestC12CapacityAndOrigins:
         C12's message naming the type, table and prop__capacity__open."""
         dest = _write_world_variant(tmp_path, write_gated_world, variant.defect)
         _assert_variant(dest, variant, "C12", parts)
+
+    @pytest.mark.nonconformant_emit(
+        checks={"C12"}, reason="a link every origin declares is not required"
+    )
+    def test_link_of_every_origin_without_required_fails(self, tmp_path: Path) -> None:
+        """trip's one origin declares the link rider, so prop__rider without
+        `required` fails C12 naming it."""
+        dest = _write_world_variant(
+            tmp_path, write_rate_per_world, _LINK_NOT_REQUIRED.defect
+        )
+        _assert_variant(
+            dest,
+            _LINK_NOT_REQUIRED,
+            "C12",
+            (
+                "type 'trip' table 'records__trip' column 'prop__rider'",
+                "lacks required",
+            ),
+        )
+
+
+class TestC12Emptied:
+    """C12's may_be_emptied clause on the history_series world's tracked author
+    property, where nothing but the mark's own clause can fail."""
+
+    def test_mark_on_optional_tracked_property_passes(self, tmp_path: Path) -> None:
+        """The mark on a tracked, optional property of a type conforms."""
+        dest = _write_world_variant(
+            tmp_path, build_history_series, _EMPTIED_ALLOWED.defect
+        )
+        assert _failed_checks(dest) == frozenset()
+
+    @pytest.mark.nonconformant_emit(
+        checks={"C12"}, reason="a required column carries may_be_emptied"
+    )
+    def test_mark_on_required_property_fails(self, tmp_path: Path) -> None:
+        """The mark beside `required` fails C12 naming table and column."""
+        dest = _write_world_variant(
+            tmp_path, build_history_series, _EMPTIED_ON_REQUIRED.defect
+        )
+        _assert_variant(
+            dest,
+            _EMPTIED_ON_REQUIRED,
+            "C12",
+            (
+                "table 'records__actor' column 'prop__status'",
+                "carries may_be_emptied but it carries required",
+            ),
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -1485,3 +1646,71 @@ class TestRunCheck:
             report = validate(emit)
             singles = tuple(run_check(emit, r.check) for r in report.results)
         assert singles == report.results
+
+
+# ---------------------------------------------------------------------------
+# DuckDB's filter pushdown around each check
+# ---------------------------------------------------------------------------
+
+_FOUND_SETTINGS = ("", "join_order,statistics_propagation")
+"""The `disabled_optimizers` a connection may hold before a check runs."""
+
+
+def _disabled_optimizers(emit: Emit) -> str:
+    """The connection's `disabled_optimizers` setting."""
+    return str(emit.query("SELECT current_setting('disabled_optimizers')", ())[0][0])
+
+
+@pytest.mark.parametrize("found", _FOUND_SETTINGS)
+class TestFilterPushdownSetting:
+    """run_check turns DuckDB's filter pushdown off around every check that
+    tests a stored column for NULL, and restores the setting it found."""
+
+    def test_off_for_every_check_but_c6_and_c13(
+        self, found: str, spanning_emit: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """C6 and C13 run under the setting found; every other check with
+        filter_pushdown added to it. After each check it is as before."""
+        seen: dict[str, set[str]] = {}
+
+        def _record(emit: Emit, *, check_id: str) -> CheckResult:
+            names = _disabled_optimizers(emit).split(",")
+            seen[check_id] = {name for name in names if name}
+            return CheckResult(check=check_id, passed=True, messages=(), skips=())
+
+        for check_id in _VALIDATE_IDS:
+            monkeypatch.setitem(
+                conformance._CHECKS, check_id, partial(_record, check_id=check_id)
+            )
+        with open_emit(spanning_emit) as emit:
+            emit.query(f"SET disabled_optimizers = '{found}'", ())
+            for check_id in _VALIDATE_IDS:
+                run_check(emit, check_id)
+                assert _disabled_optimizers(emit) == found
+        kept = {name for name in found.split(",") if name}
+        assert seen == {
+            check_id: kept if check_id in ("C6", "C13") else kept | {"filter_pushdown"}
+            for check_id in _VALIDATE_IDS
+        }
+
+    def test_restored_after_a_check_raises(
+        self, found: str, spanning_emit: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A check that raises leaves the setting as it was found."""
+
+        def _raise(emit: Emit) -> CheckResult:
+            raise RuntimeError(f"disabled: {_disabled_optimizers(emit)}")
+
+        monkeypatch.setitem(conformance._CHECKS, "C7", _raise)
+        with open_emit(spanning_emit) as emit:
+            emit.query(f"SET disabled_optimizers = '{found}'", ())
+            with pytest.raises(RuntimeError, match="filter_pushdown"):
+                run_check(emit, "C7")
+            assert _disabled_optimizers(emit) == found
+
+    def test_validate_leaves_the_setting(self, found: str, spanning_emit: Path) -> None:
+        """A whole validate leaves the setting as it was found."""
+        with open_emit(spanning_emit) as emit:
+            emit.query(f"SET disabled_optimizers = '{found}'", ())
+            assert validate(emit).ok is True
+            assert _disabled_optimizers(emit) == found

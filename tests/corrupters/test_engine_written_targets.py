@@ -29,6 +29,7 @@ from recipes._recipe_fixture import build_recipe_emit
 from fabulexa_forge.config.models import (
     Amount,
     DangleReference,
+    DeleteRows,
     DuplicateRows,
     MispointReference,
     MutateCells,
@@ -43,6 +44,7 @@ from fabulexa_forge.config.models import (
 )
 from fabulexa_forge.errors import CorruptValidationError
 
+from ._bindings import BINDINGS, DECISIONS, WARD_ROLES, build_decision_bindings
 from ._claims import corrupt_and_validate, rows_where, write_dimensional_spanning
 
 if TYPE_CHECKING:
@@ -132,6 +134,7 @@ _DECISION = "records__engine__decision"
 _SCALE_UP = MutationScale(kind="scale", factor=2.0)
 _TYPO = MutationTypo(kind="typo")
 _OUT_OF_DOMAIN = MutationOutOfDomain(kind="out_of_domain")
+_TO_BILLING = MutationSentinel(kind="sentinel", value="billing")
 
 
 def _child_row(
@@ -327,6 +330,69 @@ def _write_colliding_link_emit(dest: Path) -> None:
             id="roles_elem_lifecycle",
         ),
         pytest.param(
+            build_decision_bindings,
+            _cell(WARD_ROLES, "elem__lifecycle", _TO_BILLING),
+            ["C18"],
+            id="roles_elem_lifecycle_on_the_same_run",
+        ),
+        pytest.param(
+            build_spanning,
+            _cell(_ROLES_BOUND, "elem__role_name", _TYPO),
+            ["C18"],
+            id="roles_elem_role_name",
+        ),
+        pytest.param(
+            build_spanning,
+            _null_cell(_ROLES_BOUND, "elem__role_name"),
+            ["C18"],
+            id="roles_elem_role_name_null",
+        ),
+        pytest.param(
+            build_spanning,
+            _null_cell(_ROLES_BOUND, "member__bound__kind"),
+            ["C7", "C18"],
+            id="roles_member_kind_null",
+        ),
+        pytest.param(
+            build_spanning,
+            _mispoint(_ROLES_BOUND, "member__bound__id"),
+            ["none"],
+            id="roles_member_id_mispoint",
+        ),
+        pytest.param(
+            build_decision_bindings,
+            _cell(BINDINGS, "elem__role_name", _TYPO),
+            ["C18"],
+            id="binding_role_name",
+        ),
+        pytest.param(
+            build_decision_bindings,
+            _cell(DECISIONS, "prop__lifecycle", _TO_BILLING, record_id="d0"),
+            ["C18"],
+            id="decision_lifecycle",
+        ),
+        pytest.param(
+            build_decision_bindings,
+            _cell(
+                DECISIONS,
+                "prop__lifecycle",
+                MutationSentinel(kind="sentinel", value="stay"),
+                record_id="d1",
+            ),
+            ["none"],
+            id="decision_lifecycle_without_bindings",
+        ),
+        pytest.param(
+            build_decision_bindings,
+            DeleteRows(
+                kind="delete_rows",
+                target=rows_where(DECISIONS, record_id="d0"),
+                amount=Amount(count=1),
+            ),
+            ["C10", "C18"],
+            id="decision_deleted",
+        ),
+        pytest.param(
             build_spanning,
             _cell(_WAITERS, "elem__eligible", _TYPO),
             ["C17"],
@@ -372,7 +438,9 @@ def test_claim_20_engine_written_line_declares(
     `subject` names patient a03; queue c01, which ward b01 references
     and whose waiter row carries `elem__eligible`; bed b001 and its tracked
     `capacity__queue`; child x2, whose only link donor collides inside its
-    origin group.
+    origin group; the `carer` binding of ward w0 and of decision d0, both on
+    `stay`, moved to `billing`, which w0 also runs and which has no `carer`;
+    decision d1, which binds nothing.
     """
     run = corrupt_and_validate(tmp_path, build, operation)
     assert run.impacts == [expected]
@@ -439,6 +507,39 @@ def test_claim_21_serves_rename_declares_c3_and_no_c17(tmp_path: Path) -> None:
     assert any("(C3 failure)" in skip for skip in c17.skips)
 
 
+@pytest.mark.parametrize(
+    "change",
+    [
+        pytest.param({"rename_to": {"elem__role_name": "elem__role"}}, id="rename"),
+        pytest.param({"drop": ["elem__role_name"]}, id="drop"),
+    ],
+)
+@pytest.mark.parametrize(
+    ("build", "table", "expected"),
+    [
+        pytest.param(build_spanning, _ROLES_BOUND, ["C18"], id="with_rows"),
+        pytest.param(
+            write_dimensional_spanning,
+            "membership__order__roles__bound",
+            ["none"],
+            id="empty",
+        ),
+    ],
+)
+def test_role_name_drift_declares_c18_on_a_table_with_rows(
+    build: Callable[[Path], None],
+    table: str,
+    expected: list[str],
+    change: dict[str, object],
+    tmp_path: Path,
+) -> None:
+    """A role collection losing `elem__role_name` breaks C18 through its rows;
+    an empty one breaks nothing."""
+    run = corrupt_and_validate(tmp_path, build, _drift(table, **change))
+    assert run.impacts == [expected]
+    assert run.failing == _checks(expected)
+
+
 def test_claim_21_parent_link_stays_drift_ineligible(tmp_path: Path) -> None:
     """Claim 21: a parent link (patient's `prop__mother`, a reference) is
     refused as a drift target."""
@@ -448,18 +549,19 @@ def test_claim_21_parent_link_stays_drift_ineligible(tmp_path: Path) -> None:
         )
 
 
-def test_claim_22_retype_of_capacity_units_to_double_declares_c6(
+def test_claim_22_retype_of_capacity_units_to_double_declares_c6_and_c12(
     tmp_path: Path,
 ) -> None:
     """Claim 22: retyping the bed world's `prop__capacity__units` to DOUBLE
-    succeeds, declares C6, and the output passes C12."""
+    succeeds and declares C6 (its history no longer round-trips) and C12 (its
+    contract type is BIGINT), the two checks `validate` fails."""
     run = corrupt_and_validate(
         tmp_path,
         build_recipe_emit,
         _drift("records__bed", retype_to={"prop__capacity__units": "DOUBLE"}),
     )
-    assert run.impacts == [["C6"]]
-    assert "C12" not in run.failing
+    assert run.impacts == [["C6", "C12"]]
+    assert run.failing == {"C6", "C12"}
 
 
 @pytest.mark.parametrize(
@@ -495,24 +597,25 @@ def test_claim_22_drift_keeps_the_structural_checks(
 
 
 @pytest.mark.parametrize(
-    ("table", "column"),
+    ("table", "column", "expected"),
     [
-        pytest.param(_PATIENT, "prop__run__care", id="lifecycle_run"),
-        pytest.param(_ROLES_BOUND, "elem__run", id="roles_elem_run"),
-        pytest.param("records__engine__decision", "prop__run", id="decision_run"),
+        pytest.param(_PATIENT, "prop__run__care", ["C12"], id="lifecycle_run"),
+        pytest.param(_ROLES_BOUND, "elem__run", ["none"], id="roles_elem_run"),
+        pytest.param(_DECISION, "prop__run", ["none"], id="decision_run"),
     ],
 )
-def test_claim_57_varchar_retype_whose_values_cast_declares_contract_only(
-    table: str, column: str, tmp_path: Path
+def test_claim_57_varchar_retype_whose_values_cast_declares_its_type_alone(
+    table: str, column: str, expected: list[str], tmp_path: Path
 ) -> None:
-    """Claim 57: retyping an engine-written run column to VARCHAR, every value
-    still casting, declares `contract-only` (`engine-column-holds-type`), and
-    `validate` passes."""
+    """Claim 57: retyping a run column to VARCHAR, every value still casting,
+    never declares C18, and declares C12 only where `engine_written` marks the
+    column: the contract holds no type on a roles `elem__run` or a decision
+    `prop__run`."""
     run = corrupt_and_validate(
         tmp_path, build_spanning, _drift(table, retype_to={column: "VARCHAR"})
     )
-    assert run.impacts == [["contract-only"]]
-    assert run.failing == frozenset()
+    assert run.impacts == [expected]
+    assert run.failing == _checks(expected)
 
 
 def test_claim_57_non_casting_value_on_the_retyped_column_declares_c18(

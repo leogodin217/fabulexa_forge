@@ -39,11 +39,11 @@ _Declared = tuple[tuple[str, ...], tuple[ContractRule, ...] | None]
 
 _DELETED: _Declared = (
     ("C6", "C10", "C17", "C18"),
-    (ContractRule.RECORD_INDEX_DENSE, ContractRule.MEMBERSHIP_OWNER_EXISTS),
+    (ContractRule.RECORD_INDEX_DENSE,),
 )
 """What patient a02's deletion declares: its history (C6), the memberships it
 owns and is named by (C10) and the references to it (C17, C18) are orphaned,
-the index sequence has a gap and its claim no owner."""
+and the index sequence has a gap."""
 
 
 def _declared(working: Working, *drafts: DefectDraft) -> list[_Declared]:

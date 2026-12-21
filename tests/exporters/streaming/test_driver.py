@@ -1155,13 +1155,19 @@ def _build_membership_emit(
     The adapter maps them to membership__engine__queue__waiters (elem__priority)
     and membership__team__capacity__holders (no element fields). waiters_rows is (fork_path, record_id, joined_sim_time,
     left_sim_time, elem__priority); members_rows is (fork_path, record_id,
-    joined_sim_time, left_sim_time).
+    joined_sim_time, left_sim_time). Each waiters_rows owner, one row apiece,
+    gets a queue record created at its join.
     """
     tmp_path.mkdir(parents=True, exist_ok=True)
+    queue_rows = [
+        (fork_path, record_id, joined, True, None, joined, index)
+        for index, (fork_path, record_id, joined, *_) in enumerate(waiters_rows)
+    ]
     return write_positional_emit(
         tmp_path,
         records={
-            owner_kind: (_OWNER_RECORD_COLS, []) for owner_kind in ("queue", "team")
+            "queue": (_OWNER_RECORD_COLS, queue_rows),
+            "team": (_OWNER_RECORD_COLS, []),
         },
         memberships={
             ("queue", "waiters"): (_MEMBERSHIP_WAITERS_COLS, waiters_rows),

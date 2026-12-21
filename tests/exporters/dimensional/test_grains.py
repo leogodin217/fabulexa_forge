@@ -389,7 +389,7 @@ def test_membership_grain_one_row_per_binding(spanning_dir: Path) -> None:
             [
                 _from_col("record_id", "record_id"),
                 _from_col("join_index", "join_index"),
-                _from_col("order_id", "member__holder__id"),
+                _from_col("order_id", "member__subject__id"),
                 _from_col("claim", "elem__claim"),
                 _from_col("joined", "joined_sim_time"),
             ],
@@ -422,7 +422,7 @@ def test_membership_grain_where_predicate(spanning_dir: Path) -> None:
             [
                 _from_col("record_id", "record_id"),
                 _from_col("join_index", "join_index"),
-                _from_col("order_id", "member__holder__id"),
+                _from_col("order_id", "member__subject__id"),
             ],
             {"elem__claim": "route:east"},
         ),
@@ -669,8 +669,8 @@ def test_query_spec_order_by_record_id_then_join_index(spanning_dir: Path) -> No
         "fork_path",
         "joined_sim_time",
         "left_sim_time",
-        "member__holder__kind",
-        "member__holder__id",
+        "member__subject__kind",
+        "member__subject__id",
         "elem__claim",
     )
     assert order_clause == 'ORDER BY "_grain"."record_id", "_grain"."join_index"' + (

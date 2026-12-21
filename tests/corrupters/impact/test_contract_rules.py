@@ -1,5 +1,5 @@
-"""Decision cases for the contract-rule oracle: the nine rules over series,
-records, cells, owners and column entries.
+"""Decision cases for the contract-rule oracle: the rules over series,
+records and cells.
 
 Each case simulates one operation and resolves its drafts: the result must
 name exactly the drafts whose acts participate in a broken rule's subject
@@ -22,11 +22,9 @@ from _support.capacity_origin_worlds import write_gated_world
 from _support.emit_rows import structural_row
 from _support.sidecar_builder import OriginDecl, TypeDecl, prop_column, write_emit
 
-from fabulexa_forge.corrupters.impact.contract_rules import (
-    contract_rules_broken,
-    engine_column_contract,
-)
+from fabulexa_forge.corrupters.impact.contract_rules import contract_rules_broken
 from fabulexa_forge.corrupters.impact.drafts import ContractRule
+from fabulexa_forge.reader.conformance import engine_column_contract
 from fabulexa_forge.reader.emit import open_emit
 
 from ._working import StatementCounter, Working, draft, probe
@@ -42,9 +40,6 @@ if TYPE_CHECKING:
 _HISTORY = "history"
 _PATIENTS = "records__patient"
 _WARDS = "records__ward"
-_DECISIONS = "records__engine__decision"
-_CLAIMS = "membership__patient__presence__claims"
-_ROLES_BOUND = "membership__patient__roles__bound"
 _A02 = {"record_id": "a02"}
 _A03 = {"record_id": "a03"}
 _A04 = {"record_id": "a04"}
@@ -312,130 +307,20 @@ def test_cell_touch_off_the_broken_cell_is_not_broken(working: Working) -> None:
     assert _broken(working, ward, retiring) == {}
 
 
-# ---------------------------------------------------------------------------
-# Membership owners
-# ---------------------------------------------------------------------------
-
-
-def test_owner_rekeyed_breaks(working: Working) -> None:
-    """Re-keying a03 (its index kept, so the identity and index rules hold)
-    leaves its roles and claims rows with no owner; removing decision d01, the
-    one row of its table, owns none."""
-    owner = draft(working.write(_PATIENTS, _A03, "record_id", "a09"))
-    ownerless = draft(working.remove(_DECISIONS, {"record_id": "d01"}))
-
-    assert _broken(working, owner, ownerless) == {
-        0: (ContractRule.MEMBERSHIP_OWNER_EXISTS,)
-    }
-
-
-def test_owner_cell_naming_no_record_breaks(working: Working) -> None:
-    """a02's claim re-owned by a99 breaks; a03's re-owned by a01 does
-    not."""
-    dangling = draft(working.write(_CLAIMS, _A02, "record_id", "a99"))
-    resolving = draft(working.write(_CLAIMS, _A03, "record_id", "a01"))
-
-    assert _broken(working, dangling, resolving) == {
-        0: (ContractRule.MEMBERSHIP_OWNER_EXISTS,)
-    }
-
-
-def test_owner_touch_off_the_broken_row_is_not_broken(working: Working) -> None:
-    """An earlier operation re-owned a02's claim by a99; this operation's
-    write to a03's claim cell and removal of a04 (the last index, owning
-    nothing) are not returned."""
-    working.write(_CLAIMS, _A02, "record_id", "a99")
-    working.begin()
-    claim = draft(working.write(_CLAIMS, _A03, "elem__claim", "x"))
-    ownerless = draft(working.remove(_PATIENTS, _A04))
-
-    assert _broken(working, claim, ownerless) == {}
-
-
-# ---------------------------------------------------------------------------
-# Engine-written column entries
-# ---------------------------------------------------------------------------
-
-
-@pytest.mark.parametrize(
-    ("table", "column", "type_name", "arrow_type", "breaks"),
-    [
-        pytest.param(
-            _WARDS, "prop__capacity__units", "VARCHAR", pa.string(), True, id="capacity"
-        ),
-        pytest.param(
-            _PATIENTS,
-            "ref_index__mother",
-            "VARCHAR",
-            pa.string(),
-            True,
-            id="link_index",
-        ),
-        pytest.param(
-            _PATIENTS, "prop__run__care", "VARCHAR", pa.string(), True, id="run"
-        ),
-        pytest.param(
-            _PATIENTS, "prop__mother", "VARCHAR", pa.string(), False, id="link_id"
-        ),
-        pytest.param(
-            _PATIENTS, "prop__state__care", "VARCHAR", pa.string(), False, id="state"
-        ),
-        pytest.param(_WARDS, "prop__name", "VARCHAR", pa.string(), False, id="author"),
-        pytest.param(
-            _ROLES_BOUND, "elem__run", "VARCHAR", pa.string(), True, id="roles_run"
-        ),
-        pytest.param(
-            _DECISIONS, "prop__run", "VARCHAR", pa.string(), True, id="decision_run"
-        ),
-        pytest.param(
-            _ROLES_BOUND,
-            "elem__run",
-            "bigint",
-            pa.int64(),
-            False,
-            id="roles_run_contract_type",
-        ),
-        pytest.param(
-            _DECISIONS,
-            "prop__run",
-            "bigint",
-            pa.int64(),
-            False,
-            id="decision_run_contract_type",
-        ),
-    ],
-)
-def test_engine_column_retyped_off_its_contract_breaks(
+def test_engine_column_drifted_with_its_values_is_not_broken(
     working: Working,
-    table: str,
-    column: str,
-    type_name: str,
-    arrow_type: pa.DataType,
-    breaks: bool,
 ) -> None:
-    """A retype breaks the type rule exactly when it leaves an engine-written column
-    with a type other than its contract type. The run columns no
-    `engine_written` tag marks (a roles `elem__run`, a decision `prop__run`)
-    are covered; retyped to their contract type in another spelling they do
-    not break, so a rule flagging every retype of them fails."""
-    retyped = draft(working.retype(table, column, type_name, arrow_type))
-
-    assert _broken(working, retyped) == (
-        {0: (ContractRule.ENGINE_COLUMN_HOLDS_TYPE,)} if breaks else {}
+    """Retyping, dropping or renaming an engine column empties no cell of it:
+    its type and its presence are C12's."""
+    retyped = draft(
+        working.retype(_WARDS, "prop__capacity__units", "VARCHAR", pa.string())
     )
-
-
-def test_dropped_or_renamed_engine_column_is_not_broken(
-    working: Working,
-) -> None:
-    """A dropped engine column leaves no entry, and a renamed capacity
-    column is outside the contract's table (C12 owns both)."""
-    dropped = draft(working.drop(_WARDS, "prop__capacity__units"))
+    dropped = draft(working.drop(_WARDS, "prop__capacity__queue"))
     renamed = draft(
         working.rename(_WARDS, "prop__capacity__allocated", "prop__capacity__held")
     )
 
-    assert _broken(working, dropped, renamed) == {}
+    assert _broken(working, retyped, dropped, renamed) == {}
 
 
 # ---------------------------------------------------------------------------
@@ -460,12 +345,11 @@ def test_each_draft_names_its_own_rules(working: Working) -> None:
 
 
 def test_one_draft_names_its_rules_in_rule_order(working: Working) -> None:
-    """One draft whose acts break five rules, the last of them first, names
+    """One draft whose acts break four rules, the last of them first, names
     each once in ContractRule order."""
     several = draft(
         working.write(_WARDS, _B01, "prop__capacity__retiring", None),
         working.write(_WARDS, {"record_id": "b02"}, "prop__capacity__retiring", None),
-        working.write(_CLAIMS, _A02, "record_id", "a99"),
         working.write(_WARDS, _B01, "record_index", 5),
         working.write(_HISTORY, _event("a03", "state__care", 30), "sim_time", 150),
     )
@@ -475,7 +359,6 @@ def test_one_draft_names_its_rules_in_rule_order(working: Working) -> None:
             ContractRule.HISTORY_WITHIN_SLICE,
             ContractRule.RECORD_INDEX_DENSE,
             ContractRule.DECLARED_VALUE_HOLDS,
-            ContractRule.MEMBERSHIP_OWNER_EXISTS,
             ContractRule.ENGINE_COLUMN_HOLDS_TYPE,
         )
     }
@@ -503,6 +386,5 @@ def test_gated_open_column_is_a_never_null_boolean(tmp_path: Path) -> None:
     are never NULL (§ Engine-written columns)."""
     write_gated_world(tmp_path)
     with open_emit(tmp_path) as emit:
-        table = emit.sidecar.table("records__server")
         column = emit.sidecar.column("records__server", "prop__capacity__open")
-        assert engine_column_contract(table, column) == ("BOOLEAN", True)
+        assert engine_column_contract(column) == ("BOOLEAN", True)

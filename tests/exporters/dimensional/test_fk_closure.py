@@ -426,8 +426,8 @@ def test_membership_fk_on_membership_grain_closes(spanning_dir: Path) -> None:
         _dim("dim_customer", "customer"),
         _dim("dim_gold", "customer", state=_GOLD),
         _waiters_fact(
-            _fk("all", "dim_customer", "membership", member_field="waiter"),
-            _fk("gold", "dim_gold", "membership", member_field="waiter"),
+            _fk("all", "dim_customer", "membership", member_field="subject"),
+            _fk("gold", "dim_gold", "membership", member_field="subject"),
         ),
     )
 
@@ -444,7 +444,7 @@ def _as_of_fk(name: str, to: str) -> dict[str, object]:
         to,
         "membership",
         property="capacity__holders",
-        member_field="holder",
+        member_field="subject",
         as_of="last_mutation_sim_time",
         member_path=[],
     )

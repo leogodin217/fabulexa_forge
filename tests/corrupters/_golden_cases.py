@@ -874,7 +874,7 @@ def _dangle_reference_cases() -> list[GoldenCase]:
                 op,
                 {
                     "table": "membership__actor__capacity__holders",
-                    "columns": ["member__doctor__id"],
+                    "columns": ["member__subject__id"],
                 },
                 _ALL,
             ),
@@ -940,7 +940,7 @@ def _mistype_reference_cases() -> list[GoldenCase]:
                 op,
                 {
                     "table": "membership__engine__queue__waiters",
-                    "columns": ["member__waiter__id"],
+                    "columns": ["member__subject__id"],
                 },
                 _ALL,
                 mutation={"kind": "whitespace", "where": "trailing"},
@@ -971,7 +971,7 @@ def _mispoint_reference_cases() -> list[GoldenCase]:
     actor_doctor = {**_HS_ACTOR, "columns": ["prop__doctor_id"]}
     holders_doctor = {
         "table": "membership__actor__capacity__holders",
-        "columns": ["member__doctor__id"],
+        "columns": ["member__subject__id"],
     }
     return [
         _mispoint("hs-mispoint-unconstrained", _HS, actor_doctor),

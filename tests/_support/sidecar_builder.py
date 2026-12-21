@@ -76,6 +76,15 @@ _RESERVED_EXTRA = frozenset(
 _ROLE_COLLECTIONS = ("roles__bound", "roles__output")
 """The collections holding a type's role bindings, in schema order."""
 
+_ROLE_ELEMENTS: tuple[tuple[str, str], ...] = (
+    ("elem__lifecycle", "VARCHAR"),
+    ("elem__run", "BIGINT"),
+    ("elem__role_name", "VARCHAR"),
+    ("member__bound__kind", "VARCHAR"),
+    ("member__bound__id", "VARCHAR"),
+)
+"""The element columns C12 and C18 read on every role collection."""
+
 _DECISION_BINDINGS = "membership__engine__decision__bindings"
 """The table holding the bindings a decision fixed."""
 
@@ -1008,16 +1017,19 @@ def _role_kinds(
 def _collection_columns(
     decl: TypeDecl, collection: str, lifecycles: Mapping[str, LifecycleDecl]
 ) -> list[dict[str, object]]:
-    """A type's element columns of one collection as written: in a role collection
-    `member__bound__kind` takes its `references_kinds` from the roles."""
+    """A type's element columns of one collection as written: a role collection
+    gets every column of `_ROLE_ELEMENTS` the declaration leaves out, at the end,
+    and its `member__bound__kind` takes its `references_kinds` from the roles."""
     columns = decl.element_columns[collection]
     if collection not in _ROLE_COLLECTIONS:
         return list(columns)
+    declared = {column["name"] for column in columns}
+    left_out = [element for element in _ROLE_ELEMENTS if element[0] not in declared]
     return [
         {**column, "references_kinds": _role_kinds(decl, collection, lifecycles)}
         if column["name"] == "member__bound__kind"
         else column
-        for column in columns
+        for column in (*columns, *_plain_columns(left_out))
     ]
 
 

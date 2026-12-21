@@ -1,4 +1,4 @@
-"""A second reading of the nine contract rules, in plain Python.
+"""A second reading of the contract rules, in plain Python.
 
 `checked_rules` takes a source bundle, the output of a one-operation corrupt
 run over it and the run's defects, and works out which rules each defect
@@ -8,7 +8,7 @@ the defect's class and location. It shares nothing with
 it.
 
 Each rule has **subjects** (a history series, a records identity, a table's
-index sequence, a cell, a column entry, a membership row). A defect breaks a
+index sequence, a cell, a holders or waiters interval). A defect breaks a
 rule when a subject is broken in the output and the defect touches what that
 subject is judged on. `broken_subjects` finds the broken ones over a whole
 bundle, `_touched_subjects` those a defect touches.
@@ -42,7 +42,6 @@ RULES = (
     "one-row-per-record",
     "record-index-dense",
     "declared-value-holds",
-    "membership-owner-exists",
     "engine-column-holds-type",
     "interval-within-holder",
 )
@@ -68,30 +67,21 @@ _MOVED = {"shifted_event_time", "reordered_event", "tick_collision"}
 """The row-located defect classes, by what happened to the row: a moved
 event's location is where it landed."""
 
-_ENGINE_COLUMNS = {
-    "prop__capacity__units": ("BIGINT", True),
-    "prop__capacity__allocated": ("BIGINT", True),
-    "prop__capacity__retiring": ("BOOLEAN", True),
-    "prop__capacity__open": ("BOOLEAN", True),
-    "prop__capacity__queue": ("VARCHAR", True),
-    "ref_index__capacity__queue": ("BIGINT", True),
-    "prop__booking__slot_interval": ("BIGINT", True),
-    "prop__booking__horizon": ("BIGINT", True),
-    "prop__booking__min_lead": ("BIGINT", False),
-    "prop__booking__discipline": ("VARCHAR", True),
-    "prop__booking__window": ("VARCHAR", False),
-    "prop__booking__next_opening": ("BIGINT", True),
-    "prop__booking__retiring": ("BOOLEAN", True),
+_NEVER_NULL = {
+    "prop__capacity__units",
+    "prop__capacity__allocated",
+    "prop__capacity__retiring",
+    "prop__capacity__open",
+    "prop__capacity__queue",
+    "ref_index__capacity__queue",
+    "prop__booking__slot_interval",
+    "prop__booking__horizon",
+    "prop__booking__discipline",
+    "prop__booking__next_opening",
+    "prop__booking__retiring",
 }
-"""The contract's capacity and booking columns (§ Engine-written columns):
-type, and whether a value is never NULL."""
-
-_LIFECYCLE_COLUMNS = {
-    "lifecycle_state": ("VARCHAR", False),
-    "lifecycle_run": ("BIGINT", True),
-    "lifecycle_entered": ("BIGINT", False),
-}
-"""The same for the lifecycle columns, by `engine_written`."""
+"""The capacity and booking columns the contract says are never NULL
+(§ Engine-written columns); of the lifecycle columns, the run is."""
 
 
 @dataclass(frozen=True)
@@ -233,21 +223,12 @@ def _broken_records(bundle: Bundle) -> Iterator[tuple[str, Subject]]:
                 yield "record-index-dense", (table.name, fork)
 
 
-def _engine_contract(table: Table, column: dict[str, Any]) -> tuple[str, bool] | None:
-    """An engine-written column's contract type and whether it is never NULL;
-    None for a column the contract's table does not list."""
-    name, tag = column["name"], column.get("engine_written")
-    if (table.entry.get("engine_written") == "roles" and name == "elem__run") or (
-        table.entry.get("record_kind") in ("engine__decision", "engine__waiter")
-        and table.category == "records"
-        and name == "prop__run"
-    ):
-        return "BIGINT", False
-    if tag is None:
-        return None
-    if tag == "parent_link":
-        return ("BIGINT" if name.startswith("ref_index__") else "VARCHAR"), False
-    return _LIFECYCLE_COLUMNS.get(tag, _ENGINE_COLUMNS.get(name))
+def _never_null(column: dict[str, Any]) -> bool:
+    """Whether the contract says an engine-written column is never NULL."""
+    tag = column.get("engine_written")
+    return bool(
+        tag == "lifecycle_run" or (tag is not None and column["name"] in _NEVER_NULL)
+    )
 
 
 def _outside_declaration(column: dict[str, Any], value: object) -> bool:
@@ -261,28 +242,16 @@ def _outside_declaration(column: dict[str, Any], value: object) -> bool:
 
 
 def _broken_cells(bundle: Bundle) -> Iterator[tuple[str, Subject]]:
-    """Declared values and engine-written columns."""
+    """Declared values and never-NULL engine-written cells."""
     for table in bundle.tables.values():
         for column in table.entry["columns"]:
             name = column["name"]
-            contract = _engine_contract(table, column)
-            if contract is not None and column["type"].upper() != contract[0]:
-                yield "engine-column-holds-type", (table.name, None, name)
             for row in table.rows:
                 cell = (table.name, table.key(row), name)
                 if _outside_declaration(column, row[name]):
                     yield "declared-value-holds", cell
-                if contract is not None and contract[1] and row[name] is None:
+                if _never_null(column) and row[name] is None:
                     yield "engine-column-holds-type", cell
-
-
-def _broken_owners(bundle: Bundle) -> Iterator[tuple[str, Subject]]:
-    """Membership rows whose owner has no records row."""
-    for table in bundle.of_category("membership"):
-        for row in table.rows:
-            owner = (table.entry["record_kind"], row["fork_path"], row["record_id"])
-            if owner not in bundle.records:
-                yield "membership-owner-exists", (table.name, table.key(row))
 
 
 def _run_number(value: str | None) -> int | None:
@@ -402,7 +371,6 @@ def broken_subjects(bundle: Bundle) -> dict[str, set[Subject]]:
         _broken_series,
         _broken_records,
         _broken_cells,
-        _broken_owners,
         _broken_intervals,
     ):
         for rule, subject in find(bundle):
@@ -475,7 +443,7 @@ def _touched_by_records_row(
     touch: Touch, row: Row, output: Bundle
 ) -> Iterator[tuple[str, Subject]]:
     """The subjects judged on a records row as a whole: its identity, its
-    table's index sequence, the rows it owns and the intervals it holds."""
+    table's index sequence and the intervals it holds."""
     kind, record_id = touch.table.entry["record_kind"], row["record_id"]
     if touch.whole_row:
         yield "one-row-per-record", (kind, row["fork_path"], record_id)
@@ -484,12 +452,6 @@ def _touched_by_records_row(
     for table in output.of_category("membership"):
         for member_row in table.rows:
             subject = (table.name, table.key(member_row))
-            if (
-                touch.whole_row
-                and table.entry["record_kind"] == kind
-                and member_row["record_id"] == record_id
-            ):
-                yield "membership-owner-exists", subject
             if (touch.whole_row or "deactivated_at" in touch.columns) and (
                 (kind, record_id) in _members(member_row)
             ):
@@ -521,8 +483,6 @@ def _touched_subjects(touch: Touch, output: Bundle) -> Iterator[tuple[str, Subje
             cell = (table.name, table.key(written), column)
             yield "declared-value-holds", cell
             yield "engine-column-holds-type", cell
-        if row is None:
-            yield "engine-column-holds-type", (table.name, None, column)
     if row is None:
         return
     if table.category == "records":

@@ -24,12 +24,14 @@ from fabulexa_forge.corrupters.impact.touched import (
     act_cells,
     act_identities,
     column_is,
+    constant_column,
     draft_acts,
     edge_table,
     identity_keys,
     naming_rows,
+    written_specs,
 )
-from fabulexa_forge.reader.conformance import reference_groups
+from fabulexa_forge.reader.conformance import records_by_kind, reference_groups
 from fabulexa_forge.reader.records_columns import PROP_PREFIX
 
 if TYPE_CHECKING:
@@ -37,6 +39,7 @@ if TYPE_CHECKING:
 
     from fabulexa_forge.corrupters.impact.drafts import CheckCode, ResolutionScope
     from fabulexa_forge.corrupters.state import CorruptState, WorkingTable
+    from fabulexa_forge.reader.sidecar import TableSpec
 
 ROW_ALIAS = "m"
 """The alias a row clause's SQL reads its table's row through."""
@@ -52,7 +55,8 @@ _PIN_COLUMNS = frozenset({"fork_path", "record_id", "created_sim_time"})
 """The records cells C9 reads of a pinned id's rows."""
 
 IDENTITY_COLUMNS = frozenset({"fork_path", "record_id"})
-"""The records cells a member pair resolves against (C10)."""
+"""The records cells a member pair and an owner resolve against (C10), and the
+membership cells that name the owner."""
 
 
 @dataclass(frozen=True)
@@ -211,7 +215,8 @@ def _resolvable_kinds(state: "CorruptState") -> list[str]:
 
 
 def c10_clause(working: "WorkingTable", state: "CorruptState") -> RowClause | None:
-    """C10 on one membership row, as `_check_c10`: `left_sim_time` before
+    """C10's interval and reference clauses on one membership row, as
+    `_check_c10_rows` and `_check_c10_member`: `left_sim_time` not after
     `joined_sim_time` (both columns present), or a member pair with a
     non-NULL id whose kind has a resolvable records table but no row of that
     table carries the id on the row's `fork_path`.
@@ -230,7 +235,7 @@ def c10_clause(working: "WorkingTable", state: "CorruptState") -> RowClause | No
     if set(TIMING_COLUMNS) <= names:
         columns.extend(TIMING_COLUMNS)
         joined, left = (quoted(c) for c in TIMING_COLUMNS)
-        failing.append(f"({left} IS NOT NULL AND {left} < {joined})")
+        failing.append(f"({left} IS NOT NULL AND {left} <= {joined})")
     kinds = _resolvable_kinds(state)
     for kind_column, id_column in member_pairs(names):
         columns.extend((kind_column, id_column))
@@ -250,6 +255,21 @@ def c10_clause(working: "WorkingTable", state: "CorruptState") -> RowClause | No
         failing_sql=" OR ".join(failing),
         params=tuple(params),
         reads=tuple(f"records__{kind}" for kind in kinds),
+    )
+
+
+def owner_clause(owner: "TableSpec") -> RowClause:
+    """C10's owner clause on one membership row, as `_check_c10_rows`: no row
+    of `owner`, the owning kind's records table, carries the row's `record_id`
+    on its `fork_path`."""
+    return RowClause(
+        columns=tuple(sorted(IDENTITY_COLUMNS)),
+        failing_sql=(
+            f"NOT EXISTS (SELECT 1 FROM {{0}} AS o WHERE"
+            f' {SAME_FORK.format(alias="o")} AND o."record_id" = m."record_id")'
+        ),
+        params=(),
+        reads=(owner.name,),
     )
 
 
@@ -467,8 +487,9 @@ def c16_declaring_drafts(scope: "ResolutionScope") -> frozenset[int]:
 def _naming_rows(
     working: "WorkingTable", identities: pa.Table
 ) -> dict[tuple[object, ...], set[int]]:
-    """The membership rows a member pair of which names a records identity of
-    `identities` on the row's fork_path, with the drafts touching it.
+    """The membership rows whose owner is, or a member pair of which names, a
+    records identity of `identities` on the row's fork_path, with the drafts
+    touching it.
 
     Args:
         working: A membership-category working-set table.
@@ -479,17 +500,20 @@ def _naming_rows(
     """
     keys = identity_keys(working)
     data = working.data
-    edges = [
+    owner_kind = constant_column(str(working.spec.record_kind), data.num_rows)
+    edges = [edge_table(data, keys, owner_kind, data.column("record_id"))]
+    edges.extend(
         edge_table(data, keys, data.column(kind_column), data.column(id_column))
         for kind_column, id_column in member_pairs(data.schema.names)
-    ]
+    )
     return naming_rows(edges, keys, identities)
 
 
 def c10_declaring_drafts(scope: "ResolutionScope") -> frozenset[int]:
     """The drafts declaring C10: those reaching a membership row that fails
-    on the post-operation state, through its timing or member pair cells, or
-    by removing (or re-keying) a records row one of its member pairs names.
+    on the post-operation state, through its timing, owner or member pair
+    cells, or by removing (or re-keying) the records row of its owner or one
+    that a member pair names.
 
     Args:
         scope: The operation's resolution scope.
@@ -501,6 +525,7 @@ def c10_declaring_drafts(scope: "ResolutionScope") -> frozenset[int]:
     identities = act_identities(
         scope, added=False, removed=True, columns=IDENTITY_COLUMNS
     )
+    records = records_by_kind(written_specs(scope))
     membership = [
         name
         for name, working in sorted(state.tables.items())
@@ -509,11 +534,14 @@ def c10_declaring_drafts(scope: "ResolutionScope") -> frozenset[int]:
     declaring: set[int] = set()
     for table in membership:
         working = state.tables[table]
+        owner = records.get(str(working.spec.record_kind))
+        clauses = [] if owner is None else [owner_clause(owner)]
         clause = c10_clause(working, state)
-        if clause is None:
-            continue
-        naming = _naming_rows(working, identities)
-        declaring |= row_clause_drafts(scope, table, (clause,), naming)
+        if clause is not None:
+            clauses.append(clause)
+        if clauses:
+            naming = _naming_rows(working, identities)
+            declaring |= row_clause_drafts(scope, table, clauses, naming)
     return frozenset(declaring)
 
 

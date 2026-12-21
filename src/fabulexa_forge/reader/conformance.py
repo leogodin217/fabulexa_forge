@@ -9,12 +9,14 @@ Emit.query; never raises on a conformance failure.
 from __future__ import annotations
 
 import re
+from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Callable, get_args
 
 import jsonschema
 
 from fabulexa_forge._sql import quote_identifier as _quote_identifier
+from fabulexa_forge._sql import sql_literal
 from fabulexa_forge.reader._schema import _load_vendored_schema
 from fabulexa_forge.reader.records_columns import (
     PROP_PREFIX,
@@ -25,7 +27,7 @@ from fabulexa_forge.reader.records_columns import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Iterator, Mapping, Sequence
 
     from fabulexa_forge.reader.emit import Emit
     from fabulexa_forge.reader.sidecar import (
@@ -172,6 +174,32 @@ _PS_CAPACITY_FORMS: dict[str, tuple[tuple[str, ...], str, tuple[str, ...]]] = {
     ),
 }
 
+# The type of each lifecycle column and whether it is never NULL, by its
+# engine_written tag (its name carries the lifecycle).
+_PS_LIFECYCLE_COLUMN_CONTRACT: dict[str, tuple[str, bool]] = {
+    "lifecycle_state": ("VARCHAR", False),
+    "lifecycle_run": ("BIGINT", True),
+    "lifecycle_entered": ("BIGINT", False),
+}
+
+# The type of each capacity and booking-supply column and whether it is never
+# NULL, by name.
+_PS_SUPPLY_COLUMN_CONTRACT: dict[str, tuple[str, bool]] = {
+    "prop__capacity__units": ("BIGINT", True),
+    "prop__capacity__allocated": ("BIGINT", True),
+    "prop__capacity__retiring": ("BOOLEAN", True),
+    "prop__capacity__open": ("BOOLEAN", True),
+    "prop__capacity__queue": ("VARCHAR", True),
+    "ref_index__capacity__queue": ("BIGINT", True),
+    "prop__booking__slot_interval": ("BIGINT", True),
+    "prop__booking__horizon": ("BIGINT", True),
+    "prop__booking__min_lead": ("BIGINT", False),
+    "prop__booking__discipline": ("VARCHAR", True),
+    "prop__booking__window": ("VARCHAR", False),
+    "prop__booking__next_opening": ("BIGINT", True),
+    "prop__booking__retiring": ("BOOLEAN", True),
+}
+
 # A gated unit-capacity type's open column, and the units-block column it
 # follows in schema order. The anchor sits only in the units block, so a gated
 # booking type expects no open column.
@@ -204,6 +232,14 @@ _PS_ENGINE_NAME_MARK: str = "__"
 # A role binding's element columns (§ Lifecycle columns).
 PS_ROLE_LIFECYCLE_COLUMN: str = "elem__lifecycle"
 PS_ROLE_RUN_COLUMN: str = "elem__run"
+
+# The role a binding names and the kind of the record it holds, on a role
+# collection and on a decision's bindings (C12, C18).
+PS_ROLE_NAME_COLUMN: str = "elem__role_name"
+PS_ROLE_KIND_COLUMN: str = "member__bound__kind"
+
+# The (record kind, collection) of a decision's bindings (C18).
+PS_DECISION_BINDINGS: tuple[str, str] = ("engine__decision", "bindings")
 
 # The engine kinds whose rows name a lifecycle run of a subject, each with
 # whether only rows carrying a lifecycle are held (C18).
@@ -316,6 +352,32 @@ def _catalog_ready(
         )
         return False
     return True
+
+
+def _columns_declared(
+    table_spec: "TableSpec", columns: tuple[str, ...], check: str, messages: list[str]
+) -> bool:
+    """Whether the sidecar declares every one of `columns` on the table. An
+    undeclared one fails the check on a table with rows; on an empty table no
+    row breaks anything.
+
+    Args:
+        table_spec: The table the caller is about to read.
+        columns: The columns the caller's query reads.
+        check: The calling check's id, for the message.
+        messages: Accumulator for failure messages.
+
+    Returns:
+        True iff every column is declared.
+    """
+    declared = {c.name for c in table_spec.columns}
+    missing = [column for column in columns if column not in declared]
+    if table_spec.rows > 0:
+        messages.extend(
+            f"{check}: table {table_spec.name!r} lacks column {column!r}"
+            for column in missing
+        )
+    return not missing
 
 
 def records_by_kind(tables: tuple["TableSpec", ...]) -> dict[str, "TableSpec"]:
@@ -606,7 +668,7 @@ def check_c3_column(
 def _check_c3(emit: "Emit") -> CheckResult:
     """C3: required tables, registry names and reference targets (sidecar only).
 
-    history exists; no firings table; no name keys both `types` and
+    the fixed-category tables are exactly history; no name keys both `types` and
     `engine_kinds`; every records/membership entry's record_kind is a kind and
     its engine_owned equals membership of engine_kinds; name composition;
     every kind has records__<kind> and exactly its registry `collections` as
@@ -624,12 +686,9 @@ def _check_c3(emit: "Emit") -> CheckResult:
     messages: list[str] = []
     sidecar = emit.sidecar
     tables = sidecar.tables()
-    table_names = {t.name for t in tables}
-
-    if "history" not in table_names:
-        messages.append("C3: required table 'history' not declared in sidecar")
-    if "firings" in table_names:
-        messages.append("C3: table 'firings' must not exist")
+    fixed = sorted(t.name for t in tables if t.category == "fixed")
+    if fixed != ["history"]:
+        messages.append(f"C3: the fixed tables are {fixed!r}, expected ['history']")
 
     types = frozenset(sidecar.types())
     engine_kinds = frozenset(sidecar.engine_kinds())
@@ -1543,12 +1602,164 @@ def _check_c9(emit: "Emit") -> CheckResult:
     )
 
 
+def _check_c10_rows(
+    emit: "Emit",
+    table_spec: "TableSpec",
+    owner: "TableSpec | None",
+    catalog_tables: set[str],
+    messages: list[str],
+    skips: list[str],
+) -> None:
+    """C10's owner and interval clauses over one membership table, one message
+    per owning record and clause.
+
+    Args:
+        emit: An open emit.
+        table_spec: The membership table.
+        owner: The owning kind's records table; None (C3's failure) skips the
+            owner clause.
+        catalog_tables: Pre-fetched set of table names in the catalog.
+        messages: Accumulator for failure messages.
+        skips: Accumulator for skip messages.
+    """
+    tname = table_spec.name
+    columns = ("fork_path", "record_id", "joined_sim_time", "left_sim_time")
+    if not _columns_declared(
+        table_spec, columns, "C10", messages
+    ) or not _catalog_ready(emit, catalog_tables, tname, columns, "C10", skips):
+        return
+    ownerless = "FALSE"
+    if owner is None:
+        skips.append(
+            f"C10: kind {table_spec.record_kind!r} has no records table (C3 "
+            f"failure) — owners of {tname!r} skipped"
+        )
+    elif _catalog_ready(
+        emit, catalog_tables, owner.name, ("fork_path", "record_id"), "C10", skips
+    ):
+        ownerless = (
+            f"NOT EXISTS (SELECT 1 FROM {_quote_identifier(owner.name)} o "
+            f'WHERE o."fork_path" = m."fork_path" AND o."record_id" = m."record_id")'
+        )
+    left, joined = run_sql('m."left_sim_time"'), run_sql('m."joined_sim_time"')
+    rows = emit.query(
+        f"SELECT record_id, fork_path, bool_or(ownerless), "
+        f"  count(*) FILTER (WHERE backwards) "
+        f'FROM (SELECT m."record_id" AS record_id, m."fork_path" AS fork_path, '
+        f"    {ownerless} AS ownerless, {left} <= {joined} AS backwards "
+        f"  FROM {_quote_identifier(tname)} m) "
+        f"GROUP BY record_id, fork_path "
+        f"HAVING bool_or(ownerless) OR bool_or(backwards) "
+        f"ORDER BY record_id, fork_path",
+        (),
+    )
+    for record_id, fork_path, no_owner, backwards in rows:
+        reasons = []
+        if no_owner:
+            reasons.append(
+                f"owner has no row in 'records__{table_spec.record_kind}' on "
+                f"fork_path {fork_path!r}"
+            )
+        if backwards:
+            reasons.append(
+                f"{backwards} row(s) on fork_path {fork_path!r} where "
+                f"left_sim_time <= joined_sim_time"
+            )
+        messages.extend(
+            _row_message("C10", tname, None, record_id, reason) for reason in reasons
+        )
+
+
+def _check_c10_member(
+    emit: "Emit",
+    table_spec: "TableSpec",
+    field: str,
+    catalog_tables: set[str],
+    messages: list[str],
+    skips: list[str],
+) -> None:
+    """C10's reference clause over one reference field of a membership table.
+
+    One anti-join per distinct member kind surfaces the (fork_path, id) pairs
+    that resolve to no records row. Resolution is against record identity: any
+    row for that (fork_path, record_id) satisfies it, whatever its `active`.
+
+    Args:
+        emit: An open emit.
+        table_spec: The membership table.
+        field: The reference field, `<f>` of its member__<f>__kind / __id pair.
+        catalog_tables: Pre-fetched set of table names in the catalog.
+        messages: Accumulator for failure messages.
+        skips: Accumulator for skip messages.
+    """
+    tname = table_spec.name
+    pair = (f"member__{field}__kind", f"member__{field}__id")
+    if not _columns_declared(table_spec, pair, "C10", messages) or not _catalog_ready(
+        emit, catalog_tables, tname, ("fork_path", *pair), "C10", skips
+    ):
+        return
+    tq = _quote_identifier(tname)
+    kq, iq = (_quote_identifier(column) for column in pair)
+    kind_rows = emit.query(
+        f"SELECT DISTINCT {kq} FROM {tq} WHERE {kq} IS NOT NULL AND {iq} IS NOT NULL",
+        (),
+    )
+    # sorted: message and skip order must be deterministic (Determinism invariant).
+    for member_kind in sorted(str(row[0]) for row in kind_rows):
+        member_table = f"records__{member_kind}"
+        if not _catalog_ready(
+            emit, catalog_tables, member_table, ("fork_path", "record_id"), "C10", skips
+        ):
+            continue
+        dangling_rows = emit.query(
+            f"SELECT ref.fp, ref.rid FROM ("
+            f'  SELECT DISTINCT "fork_path" AS fp, {iq} AS rid FROM {tq} '
+            f"  WHERE {kq} = ? AND {iq} IS NOT NULL"
+            f") ref "
+            f"LEFT JOIN {_quote_identifier(member_table)} r "
+            f'  ON r."fork_path" = ref.fp AND r."record_id" = ref.rid '
+            f'WHERE r."record_id" IS NULL '
+            f"ORDER BY ref.fp, ref.rid",
+            (member_kind,),
+        )
+        for fork_path, member_id in dangling_rows:
+            messages.append(
+                f"C10: table {tname!r} member reference "
+                f"(fork_path={str(fork_path)!r}, kind={member_kind!r}, "
+                f"id={str(member_id)!r}) resolves to no row in {member_table!r}"
+            )
+
+
+def _member_fields(table_spec: "TableSpec") -> list[str]:
+    """The reference fields a membership table declares, by either column of
+    their member__<f>__kind / member__<f>__id pair, sorted.
+
+    Args:
+        table_spec: The membership table.
+
+    Returns:
+        Each field `<f>`, once.
+    """
+    return sorted(
+        {
+            col.name[len("member__") : -len(suffix)]
+            for col in table_spec.columns
+            for suffix in ("__kind", "__id")
+            if col.name.startswith("member__") and col.name.endswith(suffix)
+        }
+    )
+
+
 def _check_c10(emit: "Emit") -> CheckResult:
     """C10: Membership integrity.
 
-    - left_sim_time IS NULL OR left_sim_time >= joined_sim_time
+    - The owner has a records row on the row's fork_path, whatever its `active`.
+    - left_sim_time IS NULL OR left_sim_time > joined_sim_time.
     - Each non-NULL member reference resolves to some row in records__<member_kind>
       on the same fork_path (regardless of active).
+
+    A column these read that the sidecar does not declare fails on a table
+    with rows.
 
     Args:
         emit: An open emit.
@@ -1559,115 +1770,22 @@ def _check_c10(emit: "Emit") -> CheckResult:
     messages: list[str] = []
     skips: list[str] = []
     catalog_tables = _catalog_tables(emit)
+    tables = emit.sidecar.tables()
+    records = records_by_kind(tables)
 
-    for table_spec in emit.sidecar.tables():
+    for table_spec in tables:
         if table_spec.category != "membership":
             continue
-
-        tname = table_spec.name
-        if tname not in catalog_tables:
-            skips.append(
-                f"membership table {tname!r} absent from catalog — C10 skipped"
-            )
-            continue
-
-        cat_col_names = {name for name, _ in _catalog_columns(emit, tname)}
-        tq = _quote_identifier(tname)
-
-        # Check left_sim_time >= joined_sim_time
-        if "left_sim_time" in cat_col_names and "joined_sim_time" in cat_col_names:
-            bad_rows = emit.query(
-                f'SELECT count(*) FROM {tq} WHERE "left_sim_time" IS NOT NULL '
-                f'AND "left_sim_time" < "joined_sim_time"',
-                (),
-            )
-            _bad_val2 = bad_rows[0][0]
-            assert isinstance(_bad_val2, (int, str))
-            bad_count = int(_bad_val2)
-            if bad_count > 0:
-                messages.append(
-                    f"C10: table {tname!r} has {bad_count} row(s) where "
-                    f"left_sim_time < joined_sim_time"
-                )
-
-        # Check member reference integrity. Resolved set-based: for each member
-        # reference column, one anti-join per distinct referenced kind surfaces the
-        # (fork_path, id) pairs that resolve to no records row — replacing one count
-        # query per distinct reference. Resolution is against record *identity*: any
-        # row for that (fork_path, record_id) satisfies it regardless of `active`.
-        # sorted: set iteration order is hash-seed-dependent; message/skip order
-        # must be deterministic (Determinism invariant).
-        member_kind_cols = sorted(
-            c
-            for c in cat_col_names
-            if c.startswith("member__") and c.endswith("__kind")
+        _check_c10_rows(
+            emit,
+            table_spec,
+            records.get(str(table_spec.record_kind)),
+            catalog_tables,
+            messages,
+            skips,
         )
-        for kind_col in member_kind_cols:
-            prefix = kind_col[: -len("__kind")]
-            id_col = f"{prefix}__id"
-
-            if id_col not in cat_col_names:
-                skips.append(
-                    f"C10: table {tname!r} has {kind_col!r} but no {id_col!r} — "
-                    f"member reference check skipped"
-                )
-                continue
-
-            kq = _quote_identifier(kind_col)
-            iq = _quote_identifier(id_col)
-
-            # Distinct member kinds referenced by this column.
-            kind_rows = emit.query(
-                f"SELECT DISTINCT {kq} FROM {tq} "
-                f"WHERE {kq} IS NOT NULL AND {iq} IS NOT NULL",
-                (),
-            )
-
-            for kind_row in sorted(str(r[0]) for r in kind_rows):
-                member_kind = kind_row
-                member_table = f"records__{member_kind}"
-
-                if member_table not in catalog_tables:
-                    skips.append(
-                        f"C10: table {tname!r} references {member_table!r} "
-                        f"(kind={member_kind!r}) but that table is absent from the "
-                        f"catalog — skipped"
-                    )
-                    continue
-
-                member_cat_cols = {
-                    name for name, _ in _catalog_columns(emit, member_table)
-                }
-                if (
-                    "record_id" not in member_cat_cols
-                    or "fork_path" not in member_cat_cols
-                ):
-                    skips.append(
-                        f"C10: table {member_table!r} missing record_id/fork_path — "
-                        f"reference resolution skipped"
-                    )
-                    continue
-
-                mtq = _quote_identifier(member_table)
-                dangling_rows = emit.query(
-                    f"SELECT ref.fp, ref.rid FROM ("
-                    f'  SELECT DISTINCT "fork_path" AS fp, {iq} AS rid FROM {tq} '
-                    f"  WHERE {kq} = ? AND {iq} IS NOT NULL"
-                    f") ref "
-                    f'LEFT JOIN {mtq} r ON r."fork_path" = ref.fp '
-                    f'  AND r."record_id" = ref.rid '
-                    f'WHERE r."record_id" IS NULL '
-                    f"ORDER BY ref.fp, ref.rid",
-                    (member_kind,),
-                )
-                for dangling_row in dangling_rows:
-                    member_fork_path = str(dangling_row[0])
-                    member_id = str(dangling_row[1])
-                    messages.append(
-                        f"C10: table {tname!r} member reference "
-                        f"(fork_path={member_fork_path!r}, kind={member_kind!r}, "
-                        f"id={member_id!r}) resolves to no row in {member_table!r}"
-                    )
+        for field in _member_fields(table_spec):
+            _check_c10_member(emit, table_spec, field, catalog_tables, messages, skips)
 
     return CheckResult(
         check="C10",
@@ -1962,6 +2080,148 @@ def _c12_expected_engine_columns(
     return expected
 
 
+def engine_column_contract(column: ColumnSpec) -> tuple[str, bool] | None:
+    """The contract type of an engine-written column and whether it is never
+    NULL (§ Engine-written columns). A parent link reads nullable: whether it
+    is `required` depends on its type's origins (C12).
+
+    Args:
+        column: A column entry of a type's records table.
+
+    Returns:
+        `(type, never NULL)`, or None for a column carrying no
+        `engine_written`, or carrying one under a name the contract does not
+        list.
+    """
+    tag = column.engine_written
+    if tag is None:
+        return None
+    if tag == PS_PARENT_LINK:
+        is_index = column.name.startswith(REF_INDEX_PREFIX)
+        return "BIGINT" if is_index else "VARCHAR", False
+    if tag in _PS_LIFECYCLE_COLUMN_CONTRACT:
+        return _PS_LIFECYCLE_COLUMN_CONTRACT[tag]
+    return _PS_SUPPLY_COLUMN_CONTRACT.get(column.name)
+
+
+def _check_c12_column_contract(
+    type_name: str,
+    table_spec: "TableSpec",
+    origins: list["OriginEntry"],
+    messages: list[str],
+) -> None:
+    """C12's type and `required` clauses for one type's records table.
+
+    Every engine-written column has its contract type; an engine-written
+    prop__ column carries `required` exactly when it is never NULL, a parent
+    link exactly when every origin entry declares it.
+
+    Args:
+        type_name: The type, for messages.
+        table_spec: The type's records table entry.
+        origins: The type's origin entries.
+        messages: Accumulator; failures are appended here.
+    """
+    for col in table_spec.columns:
+        contract = engine_column_contract(col)
+        if contract is None:
+            continue
+        where = f"C12: type {type_name!r} table {table_spec.name!r} column {col.name!r}"
+        contract_type, required = contract
+        if normalize_type(col.type) != contract_type:
+            messages.append(f"{where}: type is {col.type!r}, expected {contract_type}")
+        if not col.name.startswith(PROP_PREFIX):
+            continue
+        if col.engine_written == PS_PARENT_LINK:
+            link = col.name[len(PROP_PREFIX) :]
+            required = all(origin.link == link for origin in origins)
+        if (col.required is True) != required:
+            messages.append(
+                f"{where}: {'lacks' if required else 'carries'} required — an "
+                f"engine-written column carries it exactly when it is never NULL"
+            )
+
+
+def _check_c12_role_kinds(
+    type_entry: "TypeEntry",
+    lifecycles: "Mapping[str, LifecycleEntry]",
+    tables: tuple["TableSpec", ...],
+    messages: list[str],
+) -> None:
+    """C12's member__bound__kind clause: on each role collection of a type
+    with lifecycles its references_kinds are exactly the kinds, sorted, of the
+    roles its lifecycles declare in that collection. An absent table is C3's
+    failure.
+
+    Args:
+        type_entry: The type.
+        lifecycles: The `lifecycles` registry.
+        tables: The sidecar's table entries.
+        messages: Accumulator; failures are appended here.
+    """
+    if not type_entry.lifecycles:
+        return
+    for table_spec in tables:
+        if (
+            table_spec.category != "membership"
+            or table_spec.record_kind != type_entry.name
+            or table_spec.property not in PS_ROLE_COLLECTIONS
+        ):
+            continue
+        kinds = tuple(
+            sorted(
+                {
+                    role.kind
+                    for name in type_entry.lifecycles
+                    if name in lifecycles
+                    for role in lifecycles[name].roles.values()
+                    if role.collection == table_spec.property
+                }
+            )
+        )
+        by_name = {col.name: col for col in table_spec.columns}
+        column = by_name.get(PS_ROLE_KIND_COLUMN)
+        listed = column.references_kinds if column is not None else None
+        if listed != kinds:
+            messages.append(
+                f"C12: type {type_entry.name!r}: table {table_spec.name!r} column "
+                f"{PS_ROLE_KIND_COLUMN!r} references_kinds is "
+                f"{list(listed) if listed is not None else None!r}, expected the "
+                f"kinds {list(kinds)!r} of the collection's roles"
+            )
+
+
+def _check_c12_emptied(
+    table_spec: "TableSpec", types: "Mapping[str, TypeEntry]", messages: list[str]
+) -> None:
+    """C12's may_be_emptied clause for one records table: the mark stands only
+    on a tracked column of a type that carries neither `required` nor
+    `engine_written`.
+
+    Args:
+        table_spec: A records table entry.
+        types: The `types` registry.
+        messages: Accumulator; failures are appended here.
+    """
+    for col in table_spec.columns:
+        if col.may_be_emptied is None:
+            continue
+        reasons = []
+        if table_spec.record_kind not in types:
+            reasons.append(f"record_kind {table_spec.record_kind!r} is not a type")
+        if col.temporal_class != "tracked":
+            reasons.append(f"temporal_class is {col.temporal_class!r}, not 'tracked'")
+        if col.required is not None:
+            reasons.append("it carries required")
+        if col.engine_written is not None:
+            reasons.append(f"it carries engine_written {col.engine_written!r}")
+        if reasons:
+            messages.append(
+                f"C12: table {table_spec.name!r} column {col.name!r}: carries "
+                f"may_be_emptied but {'; '.join(reasons)}"
+            )
+
+
 def _check_c12_type_columns(
     type_name: str,
     table_spec: "TableSpec",
@@ -2024,7 +2284,9 @@ def check_c12_type(
     parent is a type and its link column references the parent; the
     engine-written column block (`_check_c12_type_columns`); `collections`
     equals the expected list in order, each membership entry carrying its
-    engine_written (an absent entry is C3's failure).
+    engine_written (an absent entry is C3's failure); the role collections'
+    member kinds (`_check_c12_role_kinds`); each engine-written column's type
+    and `required` (`_check_c12_column_contract`).
 
     Args:
         type_entry: The type.
@@ -2081,6 +2343,8 @@ def check_c12_type(
                     f"is {table_spec.engine_written!r}, expected {written!r}"
                 )
 
+    _check_c12_role_kinds(type_entry, lifecycles, tables, messages)
+
     records_table = records.get(name)
     if records_table is None:
         messages.append(f"{where}: has no table 'records__{name}'")
@@ -2100,11 +2364,13 @@ def check_c12_type(
         _c12_expected_engine_columns(type_entry, origins),
         messages,
     )
+    _check_c12_column_contract(name, records_table, origins, messages)
 
 
 def _check_c12_lifecycle(
     lifecycle: "LifecycleEntry",
     types: "Mapping[str, TypeEntry]",
+    kinds: frozenset[str],
     enum_domains: "Mapping[str, Mapping[str, tuple[str, ...]]]",
     messages: list[str],
 ) -> None:
@@ -2113,11 +2379,12 @@ def _check_c12_lifecycle(
     Its subject is a type listing it; initial_state is a state; state names
     are distinct; deactivates_record is present exactly on terminal states;
     enum_domains[subject]["state__<L>"] lists exactly the state names, in
-    order.
+    order; every role's kind is a kind.
 
     Args:
         lifecycle: The lifecycle.
         types: The `types` registry.
+        kinds: Every key of `types` and `engine_kinds`.
         enum_domains: The parsed `enum_domains` registry.
         messages: Accumulator; failures are appended here.
     """
@@ -2143,6 +2410,12 @@ def _check_c12_lifecycle(
                 f"{where}: state {state.name!r} (terminal {state.terminal!r}) "
                 f"{'carries' if state.deactivates_record is not None else 'lacks'} "
                 f"deactivates_record — present exactly on terminal states"
+            )
+    for role in lifecycle.roles.values():
+        if role.kind not in kinds:
+            messages.append(
+                f"{where}: role {role.name!r}'s kind {role.kind!r} is not a kind "
+                f"(a key of types or engine_kinds)"
             )
     domain_property = lifecycle_state_property(lifecycle.name)
     domain = enum_domains.get(lifecycle.subject, {}).get(domain_property)
@@ -2196,11 +2469,17 @@ def _check_c12(emit: "Emit") -> CheckResult:
     booking__free_list, booking__supply_modulations (booking),
     presence__claims (an occupying state), each membership entry carrying its
     engine_written; no other column carries engine_written and every `__`
-    property is one of those. Per lifecycle — subject is a type listing it;
-    initial_state is a state; state names distinct; deactivates_record
-    present exactly on terminal states; enum_domains[subject]["state__<L>"]
-    lists exactly the states in order. Per engine kind — no table or column
-    carries engine_written. The role-null-iff-machinery clause is not run:
+    property is one of those; an engine-written column has its contract type,
+    and its prop__ column carries `required` exactly when it is never NULL (a
+    parent link: when every origin entry declares it); member__bound__kind of
+    a role collection lists exactly the kinds of the collection's roles. Per
+    records table — may_be_emptied stands only on a tracked column of a type
+    that carries neither `required` nor engine_written. Per lifecycle —
+    subject is a type listing it; initial_state is a state; state names
+    distinct; deactivates_record present exactly on terminal states;
+    enum_domains[subject]["state__<L>"] lists exactly the states in order; a
+    role's kind is a kind. Per engine kind — no table or column carries
+    engine_written. The role-null-iff-machinery clause is not run:
     C15 holds machinery false, so it reduces to a role, which C1 requires.
 
     Args:
@@ -2218,8 +2497,12 @@ def _check_c12(emit: "Emit") -> CheckResult:
     records = records_by_kind(tables)
     for type_entry in types.values():
         check_c12_type(type_entry, types, lifecycles, tables, records, messages)
+    for table_spec in tables:
+        if table_spec.category == "records":
+            _check_c12_emptied(table_spec, types, messages)
+    kinds = frozenset(types) | frozenset(sidecar.engine_kinds())
     for lifecycle in lifecycles.values():
-        _check_c12_lifecycle(lifecycle, types, sidecar.enum_domains(), messages)
+        _check_c12_lifecycle(lifecycle, types, kinds, sidecar.enum_domains(), messages)
     for kind in sidecar.engine_kinds():
         _check_c12_engine_kind(kind, tables, messages)
 
@@ -3073,6 +3356,91 @@ def run_sql(column_expr: str) -> str:
     return f"TRY_CAST({column_expr} AS BIGINT)"
 
 
+def declared_roles(
+    lifecycles: "Mapping[str, LifecycleEntry]", collection: str | None
+) -> list[tuple[str, str, str]]:
+    """Every role the lifecycles declare.
+
+    Args:
+        lifecycles: The `lifecycles` registry.
+        collection: The role collection to keep; None for both.
+
+    Returns:
+        `(lifecycle, role name, kind)` per role, in registry order.
+    """
+    return [
+        (lifecycle.name, role.name, role.kind)
+        for lifecycle in lifecycles.values()
+        for role in lifecycle.roles.values()
+        if collection is None or role.collection == collection
+    ]
+
+
+def undeclared_role_sql(
+    lifecycle_expr: str,
+    role_expr: str,
+    kind_expr: str,
+    roles: "Sequence[tuple[str, str, str]]",
+) -> tuple[str, tuple[object, ...]]:
+    """Whether a binding is none of the declared `roles` (C18); never NULL.
+
+    Args:
+        lifecycle_expr: The SQL expression of the binding's lifecycle.
+        role_expr: The SQL expression of its role name.
+        kind_expr: The SQL expression of its bound record's kind.
+        roles: `declared_roles`' result.
+
+    Returns:
+        The boolean expression and its bind parameters, in order.
+    """
+    if not roles:
+        return "TRUE", ()
+    declared = " OR ".join(
+        f"(CAST({lifecycle_expr} AS VARCHAR) = ? AND CAST({role_expr} AS VARCHAR) = ? "
+        f"AND CAST({kind_expr} AS VARCHAR) = ?)"
+        for _ in roles
+    )
+    return (
+        f"NOT COALESCE({declared}, FALSE)",
+        tuple(value for role in roles for value in role),
+    )
+
+
+def _c18_role_reason(
+    lifecycles: "Mapping[str, LifecycleEntry]",
+    lifecycle: object,
+    role_name: object,
+    kind: object,
+    collection: str | None,
+) -> str:
+    """Why a binding is no declared role.
+
+    Args:
+        lifecycles: The `lifecycles` registry.
+        lifecycle: The binding's lifecycle.
+        role_name: Its role name.
+        kind: Its bound record's kind.
+        collection: The role collection holding it; None for a decision's
+            bindings.
+
+    Returns:
+        The reason.
+    """
+    entry = lifecycles.get(str(lifecycle))
+    role = entry.roles.get(str(role_name)) if entry is not None else None
+    if role is None:
+        return f"role {role_name!r} is not declared by lifecycle {lifecycle!r}"
+    if collection is not None and role.collection != collection:
+        return (
+            f"role {role_name!r} of lifecycle {lifecycle!r} is declared in "
+            f"{role.collection!r}, not {collection!r}"
+        )
+    return (
+        f"role {role_name!r} of lifecycle {lifecycle!r} holds {role.kind!r}, "
+        f"not {kind!r}"
+    )
+
+
 def _uncast_reason(column: str, raw: object) -> str:
     """Why a non-NULL run value that does not cast to BIGINT fails C18.
 
@@ -3193,22 +3561,11 @@ def _check_c18_lifecycle_rows(
     state_col, run_col, entered_col = (
         prefix + lifecycle.name for prefix, _ in PS_LIFECYCLE_COLUMNS
     )
-    declared = {c.name for c in table_spec.columns}
-    for column in (state_col, run_col, entered_col):
-        if column not in declared:
-            messages.append(
-                f"C18: table {table_spec.name!r} lacks column {column!r} of "
-                f"lifecycle {lifecycle.name!r}"
-            )
-    if not declared.issuperset((state_col, run_col, entered_col)):
-        return
-    if not _catalog_ready(
-        emit,
-        catalog_tables,
-        table_spec.name,
-        ("record_id", state_col, run_col, entered_col),
-        "C18",
-        skips,
+    columns = ("record_id", state_col, run_col, entered_col)
+    if not _columns_declared(
+        table_spec, columns, "C18", messages
+    ) or not _catalog_ready(
+        emit, catalog_tables, table_spec.name, columns, "C18", skips
     ):
         return
     sq, rq, eq = (_quote_identifier(c) for c in (state_col, run_col, entered_col))
@@ -3296,58 +3653,78 @@ def _check_c18_roles(
     membership: "TableSpec",
     owner: "TableSpec",
     type_entry: "TypeEntry",
+    lifecycles: "Mapping[str, LifecycleEntry]",
     catalog_tables: set[str],
     messages: list[str],
     skips: list[str],
 ) -> None:
-    """C18's role clause for one roles__bound / roles__output table.
+    """C18's role clauses for one roles__bound / roles__output table.
 
     elem__lifecycle is in the owner type's lifecycles and 1 <= elem__run <=
-    the owning row's run__<elem__lifecycle>.
+    the owning row's run__<elem__lifecycle>; elem__role_name is a role that
+    lifecycle declares, in this collection and of the kind
+    member__bound__kind.
 
     Args:
         emit: An open emit.
         membership: The roles membership table.
         owner: The owning type's records table.
         type_entry: The owning type.
+        lifecycles: The `lifecycles` registry.
         catalog_tables: Pre-fetched set of table names in the catalog.
         messages: Accumulator for failure messages.
         skips: Accumulator for skip messages.
     """
-    if not _catalog_ready(
-        emit,
-        catalog_tables,
-        membership.name,
-        ("fork_path", "record_id", PS_ROLE_LIFECYCLE_COLUMN, PS_ROLE_RUN_COLUMN),
-        "C18",
-        skips,
+    columns = (
+        PS_ROLE_LIFECYCLE_COLUMN,
+        PS_ROLE_RUN_COLUMN,
+        PS_ROLE_NAME_COLUMN,
+        PS_ROLE_KIND_COLUMN,
+    )
+    read = ("fork_path", "record_id", *columns)
+    if not _columns_declared(membership, read, "C18", messages) or not _catalog_ready(
+        emit, catalog_tables, membership.name, read, "C18", skips
     ):
         return
-    lq = f"m.{_quote_identifier(PS_ROLE_LIFECYCLE_COLUMN)}"
+    lq, run_q, role_q, kind_q = (f"m.{_quote_identifier(c)}" for c in columns)
     bound_expr = _run_bound_sql(emit, catalog_tables, owner, type_entry, "o", lq, skips)
     if bound_expr is None:
         return
     bound_sql, bound_params = bound_expr
-    run_q = f"m.{_quote_identifier(PS_ROLE_RUN_COLUMN)}"
-    rows = emit.query(
-        f"SELECT * FROM ("
-        f'  SELECT m."record_id" AS record_id, {lq} AS lifecycle, '
-        f"    {run_q} AS raw, {run_sql(run_q)} AS run, {bound_sql} AS bound "
-        f"  FROM {_quote_identifier(membership.name)} m "
-        f"  LEFT JOIN {_quote_identifier(owner.name)} o "
-        f'  ON o."fork_path" = m."fork_path" AND o."record_id" = m."record_id"'
-        f") WHERE lifecycle IS NULL OR NOT list_contains(?::VARCHAR[], lifecycle) "
-        f"OR run IS NULL OR bound IS NULL OR run < 1 OR run > bound "
-        f"ORDER BY record_id",
-        bound_params + (list(type_entry.lifecycles),),
+    undeclared_sql, role_params = undeclared_role_sql(
+        "lifecycle",
+        "role_name",
+        "kind",
+        declared_roles(lifecycles, membership.property),
     )
-    for record_id, lifecycle, raw, run, bound in rows:
-        messages.append(
-            _row_message(
-                "C18",
-                membership.name,
-                None,
-                record_id,
+    rows = emit.query(
+        f"SELECT * FROM (SELECT *, lifecycle IS NULL "
+        f"    OR NOT list_contains(?::VARCHAR[], lifecycle) OR run IS NULL "
+        f"    OR bound IS NULL OR run < 1 OR run > bound AS run_fails, "
+        f"    {undeclared_sql} AS role_fails "
+        f'  FROM (SELECT m."record_id" AS record_id, {lq} AS lifecycle, '
+        f"      {run_q} AS raw, {run_sql(run_q)} AS run, {bound_sql} AS bound, "
+        f"      {role_q} AS role_name, {kind_q} AS kind "
+        f"    FROM {_quote_identifier(membership.name)} m "
+        f"    LEFT JOIN {_quote_identifier(owner.name)} o "
+        f'    ON o."fork_path" = m."fork_path" AND o."record_id" = m."record_id")'
+        f") WHERE run_fails OR role_fails ORDER BY ALL",
+        ([*type_entry.lifecycles], *role_params, *bound_params),
+    )
+    for (
+        record_id,
+        lifecycle,
+        raw,
+        run,
+        bound,
+        role,
+        kind,
+        run_fails,
+        role_fails,
+    ) in rows:
+        reasons = []
+        if run_fails:
+            reasons.append(
                 _c18_run_reason(
                     lifecycle,
                     raw,
@@ -3356,7 +3733,72 @@ def _check_c18_roles(
                     type_entry.lifecycles,
                     "owner",
                     PS_ROLE_RUN_COLUMN,
-                ),
+                )
+            )
+        if role_fails:
+            reasons.append(
+                _c18_role_reason(lifecycles, lifecycle, role, kind, membership.property)
+            )
+        messages.append(
+            _row_message("C18", membership.name, None, record_id, "; ".join(reasons))
+        )
+
+
+def _check_c18_bindings(
+    emit: "Emit",
+    bindings: "TableSpec",
+    decisions: "TableSpec",
+    lifecycles: "Mapping[str, LifecycleEntry]",
+    catalog_tables: set[str],
+    messages: list[str],
+    skips: list[str],
+) -> None:
+    """C18's clause over the decisions' bindings: elem__role_name is a role
+    the decision's lifecycle declares, of the kind member__bound__kind.
+
+    Args:
+        emit: An open emit.
+        bindings: The bindings membership table.
+        decisions: The engine__decision records table; when its entry lacks
+            prop__lifecycle, `_check_c18_engine_rows` names it.
+        lifecycles: The `lifecycles` registry.
+        catalog_tables: Pre-fetched set of table names in the catalog.
+        messages: Accumulator for failure messages.
+        skips: Accumulator for skip messages.
+    """
+    keys = ("fork_path", "record_id")
+    read = (*keys, PS_ROLE_NAME_COLUMN, PS_ROLE_KIND_COLUMN)
+    held = (*keys, PS_ENGINE_LIFECYCLE_COLUMN)
+    if (
+        not _columns_declared(bindings, read, "C18", messages)
+        or PS_ENGINE_LIFECYCLE_COLUMN not in {c.name for c in decisions.columns}
+        or not _catalog_ready(emit, catalog_tables, bindings.name, read, "C18", skips)
+        or not _catalog_ready(emit, catalog_tables, decisions.name, held, "C18", skips)
+    ):
+        return
+    undeclared_sql, role_params = undeclared_role_sql(
+        "lifecycle", "role_name", "kind", declared_roles(lifecycles, None)
+    )
+    rows = emit.query(
+        f"SELECT * FROM ("
+        f'  SELECT b."record_id" AS record_id, '
+        f"    d.{_quote_identifier(PS_ENGINE_LIFECYCLE_COLUMN)} AS lifecycle, "
+        f"    b.{_quote_identifier(PS_ROLE_NAME_COLUMN)} AS role_name, "
+        f"    b.{_quote_identifier(PS_ROLE_KIND_COLUMN)} AS kind "
+        f"  FROM {_quote_identifier(bindings.name)} b "
+        f"  LEFT JOIN {_quote_identifier(decisions.name)} d "
+        f'  ON d."fork_path" = b."fork_path" AND d."record_id" = b."record_id"'
+        f") WHERE {undeclared_sql} ORDER BY ALL",
+        role_params,
+    )
+    for record_id, lifecycle, role_name, kind in rows:
+        messages.append(
+            _row_message(
+                "C18",
+                bindings.name,
+                None,
+                record_id,
+                _c18_role_reason(lifecycles, lifecycle, role_name, kind, None),
             )
         )
 
@@ -3376,8 +3818,8 @@ def _check_c18_engine_rows(
     Per row (with a non-NULL prop__lifecycle when `lifecycle_rows_only`): its
     subject kind is a type; the subject row exists on the row's fork_path; the
     lifecycle is run by the subject's type; 1 <= prop__run <= the subject's
-    prop__run__<lifecycle>. A table entry lacking one of the four columns
-    fails naming the table and column.
+    prop__run__<lifecycle>. A table entry with rows that lacks one of the
+    four columns fails naming the table and column.
 
     Args:
         emit: An open emit.
@@ -3395,17 +3837,9 @@ def _check_c18_engine_rows(
         PS_ENGINE_SUBJECT_COLUMN,
         PS_ENGINE_SUBJECT_KIND_COLUMN,
     )
-    declared = {c.name for c in table_spec.columns}
-    missing = [column for column in columns if column not in declared]
-    for column in missing:
-        messages.append(f"C18: table {table_spec.name!r} lacks column {column!r}")
-    if missing or not _catalog_ready(
-        emit,
-        catalog_tables,
-        table_spec.name,
-        ("fork_path", "record_id") + columns,
-        "C18",
-        skips,
+    read = ("fork_path", "record_id", *columns)
+    if not _columns_declared(table_spec, read, "C18", messages) or not _catalog_ready(
+        emit, catalog_tables, table_spec.name, read, "C18", skips
     ):
         return
     lq, rq, sq, kq = (f"w.{_quote_identifier(c)}" for c in columns)
@@ -3488,17 +3922,19 @@ def _check_c18(emit: "Emit") -> CheckResult:
     run == 0, a non-NULL state is a state of L; every non-NULL history
     state__<L> value is a state of L; roles__bound / roles__output rows:
     elem__lifecycle in the owner type's lifecycles and 1 <= elem__run <= the
-    owner row's run__<elem__lifecycle>; every engine__decision row and every
+    owner row's run__<elem__lifecycle>, and elem__role_name a role that
+    lifecycle declares, in this collection and of the kind
+    member__bound__kind; every engine__decision row and every
     engine__waiter row with non-NULL prop__lifecycle: its subject is a type,
     the subject row exists, the subject's type runs the lifecycle, and the
-    run is within 1..the subject's run. A sidecar entry for either engine
-    table lacking prop__lifecycle, prop__run, prop__subject or
-    ref_kind__subject fails naming table and column; a type's records table
-    lacking a lifecycle column fails naming it. Absent engine tables pass
-    with no skip. A lifecycle the registry does not declare is C12's failure
-    and is skipped here. Every run value (prop__run__<L>, a roles elem__run,
-    an engine row's prop__run) is read through TRY_CAST AS BIGINT, whatever
-    the column's type: a value that casts is judged as above; a non-NULL
+    run is within 1..the subject's run; every engine__decision bindings row:
+    elem__role_name is a role its decision's lifecycle declares, of the kind
+    member__bound__kind. A column these read that the sidecar does not declare
+    on a table with rows fails naming table and column; an empty table passes.
+    Absent engine tables pass with no skip. A lifecycle the registry does not
+    declare is C12's failure and is skipped here. Every run value (prop__run__<L>, a
+    roles elem__run, an engine row's prop__run) is read through TRY_CAST AS BIGINT,
+    whatever the column's type: a value that casts is judged as above; a non-NULL
     value that does not cast fails at its row, naming the column.
 
     Args:
@@ -3548,9 +3984,18 @@ def _check_c18(emit: "Emit") -> CheckResult:
                 table_spec,
                 owner,
                 types[str(table_spec.record_kind)],
+                lifecycles,
                 catalog_tables,
                 messages,
                 skips,
+            )
+        elif (
+            table_spec.category == "membership"
+            and (table_spec.record_kind, table_spec.property) == PS_DECISION_BINDINGS
+            and owner is not None
+        ):
+            _check_c18_bindings(
+                emit, table_spec, owner, lifecycles, catalog_tables, messages, skips
             )
 
     for kind, lifecycle_rows_only in PS_LIFECYCLE_ENGINE_KINDS:
@@ -3877,6 +4322,52 @@ _RECOGNIZED_IDS: tuple[str, ...] = (
 
 
 # ---------------------------------------------------------------------------
+# DuckDB's filter pushdown
+# ---------------------------------------------------------------------------
+
+_DISABLED_OPTIMIZERS: str = "disabled_optimizers"
+_FILTER_PUSHDOWN: str = "filter_pushdown"
+
+# The checks that put no NULL test to a stored column and filter `history`
+# once per property: they keep the filter pushdown.
+_PUSHDOWN_CHECKS: frozenset[str] = frozenset({"C6", "C13"})
+
+
+def _set_disabled_optimizers(emit: "Emit", names: str) -> None:
+    """Set the connection's disabled optimizers.
+
+    Args:
+        emit: An open emit.
+        names: The comma-separated optimizer names; "" for none.
+    """
+    emit.query(f"SET {_DISABLED_OPTIMIZERS} = {sql_literal(names)}", ())
+
+
+@contextmanager
+def _without_filter_pushdown(emit: "Emit") -> "Iterator[None]":
+    """Run the body with DuckDB's filter pushdown off, then restore the
+    setting found, on an error too.
+
+    DuckDB 1.3.2 can answer a NULL test on a stored column wrongly when it
+    pushes the test into the scan of a column emptied by UPDATE.
+
+    Args:
+        emit: An open emit.
+
+    Yields:
+        None, with the pushdown off.
+    """
+    rows = emit.query(f"SELECT current_setting('{_DISABLED_OPTIMIZERS}')", ())
+    found = str(rows[0][0])
+    names = {name for name in found.split(",") if name}
+    _set_disabled_optimizers(emit, ",".join(sorted(names | {_FILTER_PUSHDOWN})))
+    try:
+        yield
+    finally:
+        _set_disabled_optimizers(emit, found)
+
+
+# ---------------------------------------------------------------------------
 # Public API
 # ---------------------------------------------------------------------------
 
@@ -3892,6 +4383,10 @@ def validate(emit: "Emit") -> ConformanceReport:
     surface); C6, C7, C9–C11, C13 and C16–C20 read the rows (round-trip, NULL
     groups, pins, membership, SCD class, genesis rows, domain closure,
     reference resolution, lifecycle state, origins and links, join order).
+    Every check that tests a stored column for NULL runs with DuckDB's filter
+    pushdown off, because 1.3.2 can answer such a test wrongly; C6 and C13
+    test none and keep it, because they filter `history` once per property.
+    The setting found is restored, on an error too.
 
     A conformance failure is reported as a failing CheckResult, never raised:
     callers inspect the report and choose an exit code. Operational failures
@@ -3909,7 +4404,7 @@ def validate(emit: "Emit") -> ConformanceReport:
             failure (and a skip on any other check that needed it), not a raised
             error — data-reading checks probe the catalog before querying.
     """
-    results = tuple(_CHECKS[cid](emit) for cid in _RECOGNIZED_IDS)
+    results = tuple(run_check(emit, cid) for cid in _RECOGNIZED_IDS)
     return ConformanceReport(results=results)
 
 
@@ -3917,6 +4412,7 @@ def run_check(emit: "Emit", check_id: str) -> CheckResult:
     """Run a single named conformance check against an emit.
 
     Enables targeted negative-fixture tests that assert a specific check fails.
+    The check runs with DuckDB's filter pushdown as `validate` runs it.
 
     Args:
         emit: An opened emit.
@@ -3933,5 +4429,8 @@ def run_check(emit: "Emit", check_id: str) -> CheckResult:
         raise ValueError(
             f"unrecognized check id {check_id!r}; recognized: {_RECOGNIZED_IDS}"
         )
-    fn = _CHECKS[check_id]
-    return fn(emit)
+    check = _CHECKS[check_id]
+    if check_id in _PUSHDOWN_CHECKS:
+        return check(emit)
+    with _without_filter_pushdown(emit):
+        return check(emit)

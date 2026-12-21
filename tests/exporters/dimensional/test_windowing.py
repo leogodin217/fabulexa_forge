@@ -398,7 +398,7 @@ def test_membership_fk_on_membership_grain_is_invariant(sidecar: Sidecar) -> Non
     table = _membership_fact(
         ColumnDecl(
             name="order_id",
-            fk=FkClause(to="dim_order", via="membership", member_field="holder"),
+            fk=FkClause(to="dim_order", via="membership", member_field="subject"),
         )
     )
     assert _classify(table, sidecar) == "append"
@@ -412,7 +412,7 @@ def test_membership_fk_on_records_grain_varies(sidecar: Sidecar) -> None:
                 to="dim_order",
                 via="membership",
                 property="capacity__holders",
-                member_field="holder",
+                member_field="subject",
             ),
         ),
         kind="courier",
