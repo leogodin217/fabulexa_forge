@@ -1,0 +1,62 @@
+sprint: revendor-20
+parent_branch: revendor-20   # control cut this branch and its worktree from main; the sprint runs in it
+baseline_sha: eab7af85c
+started: 2026-12-21
+current_phase: 1
+tier: standard
+estimate_minutes: 750   # 90, 135, 90, 105, 75, 60, 75, 75, sprint end 45
+capabilities:
+  - reader: [version gate, roles, may_be_emptied]
+  - conformance: [C21 to C26, new clauses of C3 C10 C12 C18]
+  - corrupters: [check codes for every break, defects.json version 5]
+gates:
+  # Every phase. After a fix: `uv run pytest --lf -q`, then this once.
+  tests:
+    - "PYTEST_ADDOPTS=--maxfail=3 ~/.claude/handoffs/control2/gate make check"
+phases:
+  1:
+    status: pending
+    name: "The format"
+    demo: ""   # standard tier: no demos
+    steps:
+      - kind: source
+        summary: "contract, version, roles, may_be_emptied, no key; the builder; base_writer forwards the mark"
+      - kind: author
+        summary: "the builder's, reader's and base writer's new cases"
+        files:
+          - "tests/_support/test_sidecar_builder.py"
+          - "tests/reader/test_registries.py"
+          - "tests/reader/test_sidecar.py"
+          - "tests/corrupters/test_base_writer.py"
+      - kind: migrate
+        tactic: codemod
+        change: "goldens re-recorded; the diff read as parsed JSON against allowed-moves.toml"
+        files: ["tests/corrupters/golden/**"]
+  2:
+    status: pending
+    name: "The clauses the old checks gained"
+    demo: ""
+    steps:
+      - kind: source
+        summary: "clauses of C3, C10, C12, C18 and their oracles; pushdown off where a stored NULL is tested"
+      - kind: migrate
+        tactic: fan-out
+        change: "holder, waiter and role tables carry the columns the contract reads; lifecycles declare their roles"
+        files:   # known today; the phase's first run of the sweep completes the list
+          - "tests/_support/spanning.py"
+          - "tests/recipes/_recipe_fixture.py"
+          - "tests/recipes/_pathway_fixture.py"
+          - "tests/exporters/streaming/_golden_scenarios.py"
+      - kind: author
+        summary: "a breaking fixture per clause; the emptied-by-UPDATE column"
+        files:
+          - "tests/reader/_spanning_variants.py"
+          - "tests/reader/test_conformance_structural.py"
+          - "tests/reader/test_conformance_data.py"
+  3: {status: pending, name: "Instants, series, record order: C21, C22, C23", demo: ""}
+  4: {status: pending, name: "Cell values and presentation keys: C24, C25", demo: ""}
+  5: {status: pending, name: "Holds and waits: C26", demo: ""}
+  6: {status: pending, name: "defects.json version 5", demo: ""}
+  7: {status: pending, name: "The pages this makes false", demo: ""}
+  8: {status: pending, name: "Cleanup", demo: ""}
+handoffs_after: [3, 6]
