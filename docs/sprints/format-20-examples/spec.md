@@ -62,6 +62,8 @@ each trap with a query that a test runs on the pathway recipe world, where a pat
 
 ### Phase 3 (E3): The published pages (1.5 h)
 **Cause:** the emits moved. The rows of nhs, security-logs, saas-billing, ride-sharing and parent-child did not, so their configs change in the header alone (format, commit).
+**Changed since the plan (control, 2026-12-21):** at the final freeze (`65e40fad5`) the invented columns of every projected world but ride-sharing differ too. The session that builds this
+phase first lists which pages of nhs, security-logs, saas-billing and parent-child quote an invented value; the hours below did not count them.
 - retail and ride-sharing-marketplace: every printed result, name and description that quotes a person or product.
 - The four `corrupt.yaml` headers and the pages that quote them: codes by count (`contract-only` is gone), and `docs/examples/retail/README.md:136`, which says `validate` fails C6 alone.
 - The skills' "format 19" and the counts in `corrupters.md` that name 4a284c048.
