@@ -1179,6 +1179,15 @@ stream per state split one `state` per stream; a `MembershipStream` takes no
   since a consumer reads the first id. `init --mode streaming` proposes one stream per kind with
   every property, engine kinds included, and comments out a kind with no rows:
   delete what the feed does not need.
+- **Name the creation instant when the source table has it.** `properties` cannot carry
+  it, because it is no property: a kind stream takes `created_sim_time: <name>`, with
+  the target of the source table's `rename: {created_sim_time: <name>}` (`created_at`
+  when source leaves it unrenamed), and the same `render: {created_sim_time: date}` if
+  source has one. It is in every event that has an after-image (`c`, `u`, `r`; a `d`
+  has none). Leave it out where source does. Do not tell a consumer to take the
+  `ts` of the `c` instead: under a `state` a later `c` is a return. `updated_at` has no
+  field: the event's `ts` is the last change the topic carries. The pattern is
+  `examples/recipes/streaming/stream-created/config.yaml`.
 - **A `u` event is a fact even when its payload is not.** A kind stream emits a
   `u` for every change in its change scope (all audited properties, unless `only`
   / `ignore` narrows it), whatever `properties` projects. Streaming a kind for its

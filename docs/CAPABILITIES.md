@@ -319,7 +319,9 @@ Each mode reads the same emit and writes a different target shape.
   *value* (the envelope `kind` default, member-kind and `<p>_kind` payload entries;
   identity fall-through for anything unmapped) and a per-stream `kind_label` names the
   concept that feed represents. Engine-written columns — lifecycle state, capacity,
-  booking, parent links — are ordinary payload properties. **Identity
+  booking, parent links — are ordinary payload properties. A kind stream's
+  `created_sim_time: <name>` adds when the record was created, under the author's name and
+  with the text source's `created_at` column has. **Identity
   projection:** a per-stream `identity` list declares which gated identity surfaces the
   after-image publishes beside the elected message key (the elected surface alone by
   default), every published surface running the election's gates; a published
