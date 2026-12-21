@@ -58,6 +58,14 @@ cause = "phases 2 to 5: a fixture world that broke C18 or C22 to C26 is correcte
 paths = ["tests/exporters/streaming/golden/*", "tests/playback/golden/*/*", "tests/integration/golden/*", "tests/derivations/golden/*/*"]
 
 [[move]]
+cause = "phase 2 (control, 2026-12-21): the spanning fixture's holders, waiters and roles tables gain the columns the contract reads (role_name, bound, on_acquired_rule) and the member field's one name, subject; seen in init proposals, playback events and snapshots, and three recipe expectations. No exported data file's digest"
+paths = [
+  "tests/integration/golden/clean_identity/spanning.json", "tests/integration/golden/clean_identity/spanning-rejoin.json",
+  "examples/recipes/source/source-domain-vocabulary/expect.yaml", "examples/recipes/source/source-junction-from-membership/expect.yaml",
+  "examples/recipes/source/source-log-only/expect.yaml",
+]
+
+[[move]]
 cause = "composite PR #211 (control, 2026-12-21): invented values are drawn by name, so they change once in every projected world but ride-sharing and cascade: people, companies, products and their addresses, birth dates, emails, and what an export prints of them. The build lists the files and columns after its rehearsal; counts, keys, dates of events, amounts and states do not move"
 paths = [
   "forge-clean-identity/nhs-*/*", "forge-clean-identity/saas-billing-*/*", "forge-clean-identity/security-logs-*/*",

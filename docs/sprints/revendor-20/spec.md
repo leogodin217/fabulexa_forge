@@ -374,6 +374,9 @@ Item C3 and D1 need forge to read format 20, not the new checks. Both can start 
 
 [`allowed-moves.toml`](allowed-moves.toml), to be copied to `~/.claude/handoffs/control2/allowed/revendor-20.toml`.
 
+Control's general ruling for phases 2 to 5 (2026-12-21): a golden or expectation that moves only because a fixture gained a column the contract requires, or took the contract's name for one,
+is within the allowed cause. Compare the data files, name world, file and part in the commit, and list them at the handoff. Anything else stops the phase.
+
 ## Performance
 
 Predicted: `validate` rises by the six checks and the pushdown setting. On Cascade 9.9 s becomes about 12.8 s (+29 %). On nhs
