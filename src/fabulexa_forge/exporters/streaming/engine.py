@@ -19,7 +19,9 @@ payload `instant`) applies at the codec seam — the select list
 of the after-image assembly, through the same `fabulexa_forge._sql` /
 `fabulexa_forge.anchor` rendering authorities the table modes compose, an
 `instant` entry pinned to the writers' temporal text form (design doc
-§ Streaming attach). Naming and vocabulary — after-image output keys,
+§ Streaming attach). A kind stream's `created_sim_time` field publishes the
+event's own records row's creation instant, rendered at the same seam.
+Naming and vocabulary — after-image output keys,
 member-kind values, the envelope `kind` — resolve through `presentation.py`,
 the single naming authority also read by the driver's Debezium value-schema
 builders (design doc § Output-name resolution, § Kind vocabulary). Row
@@ -117,6 +119,7 @@ from fabulexa_forge.exporters.json_keys import (
 from fabulexa_forge.exporters.selection_spine import membership_event_semi_join
 from fabulexa_forge.exporters.slice_only import is_slice_only
 from fabulexa_forge.exporters.streaming.presentation import (
+    CREATED_COLUMN,
     KEY_SURFACE_NAMES,
     IdentityProjection,
     OutputEntry,
@@ -137,6 +140,7 @@ from fabulexa_forge.exporters.streaming.selection import resolve_stream_selectio
 from fabulexa_forge.exporters.streaming.types import StreamEvent
 from fabulexa_forge.notices import (
     CONTRIBUTES_NO_UPDATE,
+    ENTRY_DROPPED,
     OMITTED_FROM_OUTPUT,
     BundleTableSites,
 )
@@ -153,7 +157,7 @@ from fabulexa_forge.reader.sidecar import membership_reference_fields
 if TYPE_CHECKING:
     from collections.abc import Generator, Mapping
 
-    from fabulexa_forge.anchor import EffectiveAnchor
+    from fabulexa_forge.anchor import EffectiveAnchor, TemporalRender
     from fabulexa_forge.config.models import (
         KeySurface,
         PredicateValue,
@@ -183,8 +187,9 @@ _IDX_JOIN_INDEX = len(MEMBERSHIP_EVENT_COLUMNS)
 # prefixes (STATE_AT_COLUMNS, MEMBERSHIP_EVENT_COLUMNS) are equally long.
 _ORDER_TAIL_START = _STATE_AFTER_IMAGE_START
 
-# Index into the state-at fold's row (STATE_AT_COLUMNS): the seek snapshot
-# phase's liveness flag.
+# Indices into the state-at fold's row (STATE_AT_COLUMNS): the record's creation
+# instant and the seek snapshot phase's liveness flag.
+_IDX_STATE_CREATED = 1
 _IDX_STATE_ACTIVE = 2
 
 #: The live phase's per-stream order key (streaming.md § Bounded reading) — a
@@ -380,10 +385,30 @@ def _verify_stream_render_key_in_projection(
         )
 
 
+def _property_elections(stream: "KindStream") -> "dict[str, StreamRenderElection]":
+    """A kind stream's `render` entries that address its properties.
+
+    The other entry a stream may hold is its creation instant's: the one bare
+    rendering the config admits.
+
+    Args:
+        stream: The kind-shaped stream declaration.
+
+    Returns:
+        Bare property name -> election, `render` map order; empty when none.
+    """
+    return {
+        key: election
+        for key, election in (stream.render or {}).items()
+        if not isinstance(election, str)
+    }
+
+
 def _validate_kind_stream_render(
     stream: "KindStream", col_types: dict[str, str]
 ) -> None:
-    """Run the streaming render-map business rules for one kind-shaped stream.
+    """Run the streaming render-map business rules for one kind-shaped
+    stream's property entries (`_property_elections`).
 
     Args:
         stream: The kind-shaped stream declaration.
@@ -395,10 +420,8 @@ def _validate_kind_stream_render(
             JsonKeysSourceIsVarchar: The election's source-type gate
             fails.
     """
-    if not stream.render:
-        return
     properties = frozenset(stream.properties)
-    for key, election in stream.render.items():
+    for key, election in _property_elections(stream).items():
         _verify_stream_render_key_in_projection(
             stream.name, key, properties, "property"
         )
@@ -446,26 +469,36 @@ def _check_stream_render_anchor(
 ) -> None:
     """Enforce TemporalRenderRequiresAnchor's streaming shape.
 
-    An elected rendering never falls back to raw integers (the explicit-
-    election posture) — a stream render map carrying an `instant` entry
-    with no resolved anchor refuses at the eager pass, before any fold
-    materializes. A config with no `instant` entry requires no anchor.
+    A published instant never falls back to raw integers (the explicit-
+    election posture) — a stream with a `created_sim_time` field, or a render
+    map carrying an `instant` entry, refuses at the eager pass with no
+    resolved anchor, before any fold materializes. A config with neither
+    requires no anchor.
 
     Args:
         config: The validated streaming configuration.
         anchor: The resolved effective anchor, or None.
 
     Raises:
-        TemporalRenderRequiresAnchor: An `instant` render entry is declared
-            and `anchor` is None.
+        TemporalRenderRequiresAnchor: `anchor` is None and a stream sets
+            `created_sim_time` or declares an `instant` render entry.
     """
+    if anchor is not None:
+        return
+    for stream in config.streams:
+        if isinstance(stream, KindStream) and stream.created_sim_time is not None:
+            raise TemporalRenderRequiresAnchor(
+                f"created_sim_time on stream '{stream.name}': a wall-clock"
+                " creation instant requires a resolved anchor; this emit"
+                " declares no runtime calendar and none was supplied"
+            )
     instant_entries = [
         (stream.name, key)
         for stream in config.streams
         for key, election in (stream.render or {}).items()
         if isinstance(election, InstantElection)
     ]
-    if instant_entries and anchor is None:
+    if instant_entries:
         name, key = instant_entries[0]
         raise TemporalRenderRequiresAnchor(
             f"render key '{key}' on stream '{name}': temporal rendering"
@@ -486,6 +519,29 @@ def _listed(names: "tuple[str, ...] | None") -> "list[str] | None":
     return None if names is None else list(names)
 
 
+def _present_render_entries(
+    sites: BundleTableSites, stream: "KindStream"
+) -> "dict[str, StreamRenderElection | TemporalRender] | None":
+    """A kind stream's `render` map less its dropped property entries.
+
+    The creation instant's entry is no property's, so it is never dropped: no
+    corrupter operation removes that column.
+
+    Args:
+        sites: The stream's records table and its present property names.
+        stream: The kind-shaped stream declaration.
+
+    Returns:
+        The kept entries, `render` map order; None when the field is absent.
+    """
+    if stream.render is None:
+        return None
+    dropped = sites.drop(_property_elections(stream), "render", ENTRY_DROPPED)
+    return {
+        key: election for key, election in stream.render.items() if key not in dropped
+    }
+
+
 def _resolve_kind_stream_names(
     sites: BundleTableSites, stream: "KindStream"
 ) -> "KindStream":
@@ -494,7 +550,8 @@ def _resolve_kind_stream_names(
     On a bundle `corrupt` marked, each name of `properties` the records table
     lacks is omitted from the after-image, each such `only` / `ignore` entry
     contributes no update, and each such `render` / `rename` key's entry is
-    dropped: one `column_absent_notice` apiece, in that site order. Every
+    dropped (never the creation instant's, `_present_render_entries`): one
+    `column_absent_notice` apiece, in that site order. Every
     other name, and every name on an unmarked bundle, is kept, so the
     stream's own checks then raise for it exactly as before.
 
@@ -519,7 +576,7 @@ def _resolve_kind_stream_names(
             "ignore": _listed(
                 sites.drop_names(stream.ignore, "ignore", CONTRIBUTES_NO_UPDATE)
             ),
-            "render": sites.drop_keys(stream.render, "render"),
+            "render": _present_render_entries(sites, stream),
             "rename": sites.drop_keys(stream.rename, "rename"),
         }
     )
@@ -833,7 +890,8 @@ _KeyedSurface = Literal["record_index", "presentation_id"]
 
 _CELL_PREFIX = "_cell__"
 """A kind stream's own identity cell column: `_cell__<surface>`, carried on the
-stream query beside the fold's columns and never published."""
+stream query beside the fold's columns and never published. The creation
+instant's cell is not prefixed (`_cell_column`)."""
 
 
 @dataclass(frozen=True)
@@ -1071,16 +1129,11 @@ def _stream_json_keys_reads(
         return []
     if isinstance(stream, KindStream):
         source_table = f"{RECORDS_TABLE_PREFIX}{stream.kind}"
-        prefix = PROP_PREFIX
     else:
         ref = stream.membership
         source_table = sidecar.membership_table(ref.kind, ref.property).name
-        prefix = "elem__"
     return render_map_reads(
-        sidecar,
-        stream.name,
-        source_table,
-        [(f"{prefix}{key}", election) for key, election in stream.render.items()],
+        sidecar, stream.name, source_table, _column_elections(stream).items()
     )
 
 
@@ -1130,9 +1183,14 @@ def _indexed_identity_values(
     }
 
 
-def _cell_column(surface: _KeyedSurface) -> str:
-    """The stream query's column carrying a row's own `surface` cell."""
-    return f"{_CELL_PREFIX}{surface}"
+def _cell_column(column: str) -> str:
+    """The stream query's column carrying a row's own `column` cell.
+
+    An identity surface's is prefixed, since the fold may carry the surface
+    itself. The creation instant keeps its own name, which no event fold
+    carries and the seek's state-at row also gives it.
+    """
+    return column if column == CREATED_COLUMN else f"{_CELL_PREFIX}{column}"
 
 
 def _cell_surfaces(published: "Sequence[KeySurface]") -> "tuple[_KeyedSurface, ...]":
@@ -1147,10 +1205,24 @@ def _carried_identity(published: "Sequence[KeySurface]") -> tuple[str, ...]:
     return ("record_index",) if "record_index" in published else ()
 
 
-def _records_cells_sql(
-    fork_path: str, kind: str, surfaces: "Sequence[_KeyedSurface]"
-) -> str:
-    """Each records row's own identity cells, keyed by record_id.
+def _cells_select_sql(row_alias: str, columns: "Sequence[str]") -> str:
+    """The select-list items reading a records row's own cells as VARCHAR.
+
+    Args:
+        row_alias: What qualifies each column, its dot included; "" for none.
+        columns: The records columns to project.
+
+    Returns:
+        One `CAST(... AS VARCHAR) AS "<_cell_column>"` per column.
+    """
+    return ", ".join(
+        f'CAST({row_alias}"{column}" AS VARCHAR) AS "{_cell_column(column)}"'
+        for column in columns
+    )
+
+
+def _records_cells_sql(fork_path: str, kind: str, columns: "Sequence[str]") -> str:
+    """Each records row's own cells, keyed by record_id.
 
     For a kind whose records table repeats no record_id, so the join on
     record_id meets one row.
@@ -1158,15 +1230,12 @@ def _records_cells_sql(
     Args:
         fork_path: The sole branch.
         kind: The records kind.
-        surfaces: The cells to project.
+        columns: The cells to project.
 
     Returns:
-        A SELECT of record_id and one `_cell__<surface>` VARCHAR per surface.
+        A SELECT of record_id and one VARCHAR `_cell_column` per column.
     """
-    cells = ", ".join(
-        f'CAST("{surface}" AS VARCHAR) AS "{_cell_column(surface)}"'
-        for surface in surfaces
-    )
+    cells = _cells_select_sql("", columns)
     return (
         f'SELECT "record_id", {cells} FROM "{RECORDS_TABLE_PREFIX}{kind}"'
         f' WHERE "fork_path" = {sql_literal(fork_path)}'
@@ -1204,10 +1273,7 @@ def _copy_cells_sql(
         sidecar, fork_path, kind, properties, record_identity
     )
     rows_sql = build_records_row_ordinal_sql(sidecar, fork_path, kind, {})
-    cells = ", ".join(
-        f'CAST("_row"."{surface}" AS VARCHAR) AS "{_cell_column(surface)}"'
-        for surface in surfaces
-    )
+    cells = _cells_select_sql('"_row".', surfaces)
     return (
         f'SELECT DISTINCT "_rank"."record_id", "_rank"."{COPY_RANK_COLUMN}", {cells}'
         f' FROM ({rank_sql}) AS "_rank" JOIN ({rows_sql}) AS "_row"'
@@ -1216,28 +1282,58 @@ def _copy_cells_sql(
     )
 
 
-def _with_identity_cells(
+def _row_cells_sql(
+    sidecar: "Sidecar", fork_path: str, kind: str, columns: "Sequence[str]"
+) -> str:
+    """Each records row's own cells, keyed by (record_id, row_ordinal).
+
+    For a repeating kind whose stream publishes the creation instant: copies
+    sharing a copy rank may differ in that cell, which the rank does not read,
+    so only the row ordinal names one copy.
+
+    Args:
+        sidecar: The open emit's sidecar.
+        fork_path: The sole branch.
+        kind: The records kind.
+        columns: The cells to project.
+
+    Returns:
+        A SELECT of record_id, row_ordinal and one VARCHAR `_cell_column` per
+        column.
+    """
+    rows_sql = build_records_row_ordinal_sql(sidecar, fork_path, kind, {})
+    cells = _cells_select_sql('"_row".', columns)
+    return (
+        f'SELECT "_row"."record_id", "_row"."{ROW_ORDINAL_COLUMN}", {cells}'
+        f' FROM ({rows_sql}) AS "_row"'
+    )
+
+
+def _with_records_cells(
     fold: "_StreamFold",
     cells_sql: str,
     join_columns: "Sequence[str]",
-    surfaces: "Sequence[_KeyedSurface]",
+    columns: "Sequence[str]",
 ) -> "_StreamFold":
-    """A kind stream's fold with each event row's own identity cells appended.
+    """A kind stream's fold with each event row's own records cells appended.
 
     A LEFT JOIN on `join_columns` that meets exactly one cells row per fold
     row, so it neither drops nor fans out an event; the cells follow the
-    fold's columns, never enter the order key, and are never published.
+    fold's columns and never enter the order key. An identity cell reaches the
+    after-image only through `_cell_identity_values`; the creation instant is
+    payload, read by its column name.
 
     Args:
         fold: The stream's fold.
-        cells_sql: `_records_cells_sql` or `_copy_cells_sql`.
+        cells_sql: `_records_cells_sql`, `_copy_cells_sql` or
+            `_row_cells_sql`.
         join_columns: The cells relation's key columns.
-        surfaces: The cells to append.
+        columns: The cells to append.
 
     Returns:
         The fold with the cell columns appended to its SQL and column names.
     """
-    names = [_cell_column(surface) for surface in surfaces]
+    names = [_cell_column(column) for column in columns]
     cells = ", ".join(f'"_cell"."{name}"' for name in names)
     on = " AND ".join(f'"_cell"."{col}" = "_ev"."{col}"' for col in join_columns)
     return replace(
@@ -1297,8 +1393,8 @@ def _apply_output_columns(
 
     Args:
         after: The raw after-image dict, keyed by fold column name
-            (record_id, presentation_id when carried, prop__/elem__/member__
-            columns), or None on a delete.
+            (record_id, presentation_id when carried, created_sim_time when
+            published, prop__/elem__/member__ columns), or None on a delete.
         output_columns: The resolved OutputEntry list.
         identity_values: This row's rendered value for every published
             identity surface (`_cell_identity_values` /
@@ -1515,6 +1611,7 @@ def _validate_stream_naming(
                     stream.properties,
                     stream.rename,
                     identity,
+                    stream.created_sim_time,
                 )
             else:
                 resolve_membership_output_columns(
@@ -1595,8 +1692,8 @@ def resolve_streams(
     Args:
         emit: The open emit (reader + connection).
         config: The validated streaming configuration.
-        anchor: The resolved effective anchor, or None — the `instant`
-            render gate's input (`_check_stream_render_anchor`) and the
+        anchor: The resolved effective anchor, or None — the input of the
+            published-instant gate (`_check_stream_render_anchor`) and the
             session-zone pin's; None leaves the session's zone. The same
             anchor the resolved streams are later iterated under.
         notice_sink: The caller-supplied sink the absent-column notices
@@ -1630,8 +1727,8 @@ def resolve_streams(
         StreamKindLabelUnknown: A `kind_labels` key names no sidecar kind.
         StreamKindLabelCollision: A label or a per-stream `kind_label`
             equals a different kind's rendered name.
-        TemporalRenderRequiresAnchor: An `instant` render entry is declared
-            and no anchor resolved.
+        TemporalRenderRequiresAnchor: No anchor resolved, and a stream sets
+            `created_sim_time` or declares an `instant` render entry.
     """
     if anchor is not None:
         pin_session_timezone(emit, anchor)
@@ -1799,10 +1896,57 @@ def _stream_order_by_sql(
     return ", ".join(terms)
 
 
+def _column_elections(
+    stream: "KindStream | MembershipStream",
+) -> "dict[str, StreamRenderElection | TemporalRender]":
+    """A stream's render elections by the fold column each addresses.
+
+    Args:
+        stream: The resolved stream.
+
+    Returns:
+        `prop__<key>` / `elem__<key>` -> its typed election, `render` map
+        order; then, when a kind stream publishes the creation instant,
+        `created_sim_time` -> its bare rendering, `timestamp` when unelected
+        (the structural default every mode renders).
+    """
+    if isinstance(stream, MembershipStream):
+        return {f"elem__{key}": value for key, value in (stream.render or {}).items()}
+    elections: dict[str, StreamRenderElection | TemporalRender] = {
+        f"{PROP_PREFIX}{key}": value
+        for key, value in _property_elections(stream).items()
+    }
+    if stream.created_sim_time is not None:
+        elections[CREATED_COLUMN] = (stream.render or {}).get(
+            CREATED_COLUMN, "timestamp"
+        )
+    return elections
+
+
+def _instant_text_sql(
+    anchor: "EffectiveAnchor", ns_expr: str, render: "TemporalRender"
+) -> str:
+    """A sim-instant as the writers' pinned text of its elected rendering.
+
+    Args:
+        anchor: The resolved effective anchor.
+        ns_expr: The sim-time (ns) expression.
+        render: The elected rendering.
+
+    Returns:
+        A VARCHAR SQL expression.
+    """
+    zone = str(anchor.timezone) if render == "timestamptz" else None
+    return pinned_temporal_text_sql(
+        anchor_temporal_expr(anchor, ns_expr, render),
+        INSTANT_DENOTED_TYPE[render],
+        zone,
+    )
+
+
 def _render_select_list(
     col_names: "Sequence[str]",
-    render: "Mapping[str, StreamRenderElection] | None",
-    prefix: str,
+    elections: "Mapping[str, StreamRenderElection | TemporalRender]",
     stream_name: str,
     anchor: "EffectiveAnchor | None",
 ) -> str:
@@ -1814,34 +1958,35 @@ def _render_select_list(
     place — an `instant` entry through the shared temporal renderer, pinned
     to the writers' temporal text form (the same text the event log's
     `changes` entries carry); a text a `decimal` or `instant` entry's source
-    type cannot hold is shown itself (`election_or_text`); every other column
-    passes through verbatim.
+    type cannot hold is shown itself (`election_or_text`); the creation
+    instant, elected by a bare rendering, renders through the same temporal
+    renderer; every other column passes through verbatim.
 
     Args:
         col_names: The fold row's column names, in emission order (the fixed
             4-column prefix, then the after-image columns); each is read
             from the fold relation `_STREAM_FOLD_ALIAS`.
-        render: The stream's resolved render map (bare name -> election), or
-            None/empty (every column passes through).
-        prefix: The after-image column prefix a render key addresses
-            (`prop__` for a kind stream, `elem__` for a membership stream).
+        elections: The stream's elections by fold column
+            (`_column_elections`); a column without one passes through.
         stream_name: The declaring stream's name, for guard attribution.
-        anchor: The resolved effective anchor — never None when `render`
-            carries an `instant` entry (`_check_stream_render_anchor`'s
-            guarantee).
+        anchor: The resolved effective anchor — never None when `elections`
+            carries an `instant` entry or a bare rendering
+            (`_check_stream_render_anchor`'s guarantee).
 
     Returns:
         The comma-separated select list, one item per fold column, each
         named as its fold column.
     """
-    elections = render or {}
     select_parts: list[str] = []
     for name in col_names:
         qualified = f'"{_STREAM_FOLD_ALIAS}"."{name}"'
-        bare = name[len(prefix) :] if name.startswith(prefix) else None
-        election = elections.get(bare) if bare is not None else None
+        election = elections.get(name)
         if election is None:
             select_parts.append(f'{qualified} AS "{name}"')
+        elif isinstance(election, str):
+            assert anchor is not None, "validated: a creation instant has an anchor"
+            text_expr = _instant_text_sql(anchor, qualified, election)
+            select_parts.append(f'{text_expr} AS "{name}"')
         elif isinstance(election, DecimalElection):
             precision, scale = election.decimal
             double_expr = read_history_value(qualified, "DOUBLE").expr
@@ -1855,14 +2000,10 @@ def _render_select_list(
         elif isinstance(election, InstantElection):
             assert anchor is not None, "validated: instant election has an anchor"
             bigint_expr = read_history_value(qualified, "BIGINT").expr
-            native_expr = anchor_temporal_expr(anchor, bigint_expr, election.instant)
-            zone = str(anchor.timezone) if election.instant == "timestamptz" else None
             text_expr = election_or_text(
                 qualified,
                 "BIGINT",
-                pinned_temporal_text_sql(
-                    native_expr, INSTANT_DENOTED_TYPE[election.instant], zone
-                ),
+                _instant_text_sql(anchor, bigint_expr, election.instant),
             )
             select_parts.append(f'{text_expr} AS "{name}"')
         else:
@@ -1880,8 +2021,7 @@ def _render_select_list(
 def _compose_fold_query(
     fold_sql: str,
     col_names: "Sequence[str]",
-    render: "Mapping[str, StreamRenderElection] | None",
-    prefix: str,
+    elections: "Mapping[str, StreamRenderElection | TemporalRender]",
     stream_name: str,
     anchor: "EffectiveAnchor | None",
     predicates: "Sequence[str]",
@@ -1898,8 +2038,8 @@ def _compose_fold_query(
     Args:
         fold_sql: The fold's own SELECT, without its ORDER BY.
         col_names: The fold row's column names, in emission order.
-        render: The stream's resolved render map, or None/empty.
-        prefix: The after-image column prefix a render key addresses.
+        elections: The stream's elections by fold column
+            (`_column_elections`).
         stream_name: The declaring stream's name, for guard attribution.
         anchor: The resolved effective anchor, or None.
         predicates: Row filters over the fold's columns; none composes no
@@ -1909,7 +2049,7 @@ def _compose_fold_query(
     Returns:
         The single SELECT.
     """
-    select_list = _render_select_list(col_names, render, prefix, stream_name, anchor)
+    select_list = _render_select_list(col_names, elections, stream_name, anchor)
     return (
         f'SELECT {select_list} FROM ({fold_sql}) AS "{_STREAM_FOLD_ALIAS}"'
         f"{_where_sql(predicates)} ORDER BY {order_by}"
@@ -2083,8 +2223,7 @@ def _kind_change_scope(sidecar: "Sidecar", stream: KindStream) -> frozenset[str]
 
 def _compose_stream_query(
     fold: _StreamFold,
-    render: "Mapping[str, StreamRenderElection] | None",
-    prefix: str,
+    elections: "Mapping[str, StreamRenderElection | TemporalRender]",
     stream_name: str,
     anchor: "EffectiveAnchor | None",
     tail: _OrderTail,
@@ -2099,8 +2238,8 @@ def _compose_stream_query(
 
     Args:
         fold: The stream's fold and selection.
-        render: The stream's resolved render map, or None/empty.
-        prefix: The after-image column prefix a render key addresses.
+        elections: The stream's elections by fold column
+            (`_column_elections`).
         stream_name: The declaring stream's name, for guard attribution.
         anchor: The resolved effective anchor, or None.
         tail: What follows the order key (`_stream_order_by_sql`).
@@ -2111,8 +2250,7 @@ def _compose_stream_query(
     return _compose_fold_query(
         fold.sql,
         fold.col_names,
-        render,
-        prefix,
+        elections,
         stream_name,
         anchor,
         fold.predicates,
@@ -2144,7 +2282,7 @@ def _compose_existence_query(fold: _StreamFold) -> str:
 def _compose_snapshot_query(
     state_sql: str,
     col_names: "Sequence[str]",
-    render: "Mapping[str, StreamRenderElection] | None",
+    elections: "Mapping[str, StreamRenderElection | TemporalRender]",
     stream_name: str,
     anchor: "EffectiveAnchor | None",
     selection: "StreamSelection | None",
@@ -2157,7 +2295,9 @@ def _compose_snapshot_query(
     ordered=False), wrapped by the stream's render elections exactly as the
     live fold's are, filtered to the rows active at T, to `record_id IN
     (spine)` and, under a `state` selector, to `record_id IN` the records
-    selected at T, ordered by `_SNAPSHOT_ORDER_KEY` (record_id) and `tail` —
+    selected at T, ordered by `_SNAPSHOT_ORDER_KEY` (record_id) and `tail`,
+    then, under a tail, by the creation instant when it is published (copies
+    may differ in it alone, and it sits before the columns the tail reads) —
     so the 'r' image renders as a 'c'/'u' image does and the snapshot is
     sorted exactly once.
 
@@ -2165,7 +2305,8 @@ def _compose_snapshot_query(
         state_sql: The state-at fold's SELECT, without its ORDER BY.
         col_names: The state-at row's column names (STATE_AT_COLUMNS, then
             the after-image columns).
-        render: The stream's resolved render map, or None/empty.
+        elections: The stream's elections by fold column
+            (`_column_elections`).
         stream_name: The declaring stream's name, for guard attribution.
         anchor: The resolved effective anchor, or None.
         selection: The stream's resolved selection, or None.
@@ -2185,15 +2326,17 @@ def _compose_snapshot_query(
         if state_selected_sql is None
         else (f'{alias}."record_id" IN ({state_selected_sql})',)
     )
+    order_by = _stream_order_by_sql(col_names, _SNAPSHOT_ORDER_KEY, tail)
+    if tail is not None and CREATED_COLUMN in elections:
+        order_by += f', {alias}."{col_names[_IDX_STATE_CREATED]}"'
     return _compose_fold_query(
         state_sql,
         col_names,
-        render,
-        "prop__",
+        elections,
         stream_name,
         anchor,
         (active, *_selection_predicates(selection), *state_selected),
-        _stream_order_by_sql(col_names, _SNAPSHOT_ORDER_KEY, tail),
+        order_by,
     )
 
 
@@ -2294,8 +2437,10 @@ def _build_after_image(
     phase's state-at fold 'r' rows (from `_STATE_AFTER_IMAGE_START`) — both
     column layouts carry record_id first (index 0), then after-image
     columns: presentation_id
-    (when the kind carries one) and all prop__<p> columns, keyed by fold
-    column name. An intermediate value: `_apply_output_columns` re-keys it
+    (when the kind carries one), all prop__<p> columns and, on a live row,
+    its appended records cells (the creation instant among them; the
+    snapshot adds its own), keyed by fold column name. An intermediate
+    value: `_apply_output_columns` re-keys it
     to the published, output-named after-image; an unpublished raw entry
     (presentation_id under a record_id/record_index election) never
     survives that pass. Also adds record_id as the first after-image key.
@@ -2358,9 +2503,11 @@ def _kind_stream_fold(
     record_index when published (`_carried_identity`), then the projected
     current-value properties — so copy_rank orders copies as the
     after-image tail would. When the stream publishes a non-record_id
-    surface, each row's own identity cells are appended
-    (`_with_identity_cells`): keyed by record_id over the records table,
-    or by (record_id, copy_rank) over the copies (`_copy_cells_sql`).
+    surface or the creation instant, each row's own cells are appended
+    (`_with_records_cells`): keyed by record_id over the records table; over
+    the copies, by (record_id, copy_rank) (`_copy_cells_sql`), or by
+    (record_id, row_ordinal) (`_row_cells_sql`) with the creation instant,
+    which the rank does not read.
 
     Args:
         emit: The open emit.
@@ -2376,13 +2523,15 @@ def _kind_stream_fold(
     properties = frozenset(stream.properties)
     published = resolution.identity_by_stream[stream.name].published
     surfaces = _cell_surfaces(published)
+    created = () if stream.created_sim_time is None else (CREATED_COLUMN,)
+    cells = (*surfaces, *created)
     fold = _build_stream_fold(sidecar, stream, resolution)
     repeat = emit.query(build_record_id_repeat_sql(fork_path, kind), ())
     if cast(int, repeat[0][0]) == 0:
-        if not surfaces:
+        if not cells:
             return fold, "tie"
-        cells_sql = _records_cells_sql(fork_path, kind, surfaces)
-        return _with_identity_cells(fold, cells_sql, ("record_id",), surfaces), "tie"
+        cells_sql = _records_cells_sql(fork_path, kind, cells)
+        return _with_records_cells(fold, cells_sql, ("record_id",), cells), "tie"
     record_identity = _carried_identity(published)
     fold = replace(
         fold,
@@ -2401,11 +2550,16 @@ def _kind_stream_fold(
             sidecar, kind, properties, record_identity
         ),
     )
-    if surfaces:
+    if created:
+        cells_sql = _row_cells_sql(sidecar, fork_path, kind, cells)
+        fold = _with_records_cells(
+            fold, cells_sql, ("record_id", ROW_ORDINAL_COLUMN), cells
+        )
+    elif surfaces:
         cells_sql = _copy_cells_sql(
             sidecar, fork_path, kind, properties, record_identity, surfaces
         )
-        fold = _with_identity_cells(
+        fold = _with_records_cells(
             fold, cells_sql, ("record_id", COPY_RANK_COLUMN), surfaces
         )
     return fold, "copy_rank"
@@ -2472,7 +2626,7 @@ def _iter_kind_streams_inner(
         kind = stream.kind
         fold, tail = _kind_stream_fold(emit, stream, resolution)
         sql_by_stream[stream.name] = _compose_stream_query(
-            fold, stream.render, "prop__", stream.name, anchor, tail
+            fold, _column_elections(stream), stream.name, anchor, tail
         )
         col_names_by_stream[stream.name] = fold.col_names
         cell_index_by_stream[stream.name] = {
@@ -2495,6 +2649,7 @@ def _iter_kind_streams_inner(
             stream.properties,
             stream.rename,
             projection,
+            stream.created_sim_time,
         )
         key_output_key_by_stream[stream.name] = resolve_identity_output_key(
             stream.rename, projection.elected
@@ -2618,7 +2773,7 @@ def _iter_membership_streams_inner(
         property_name = stream.membership.property
         fold = _build_stream_fold(sidecar, stream, resolution)
         sql_by_stream[stream.name] = _compose_stream_query(
-            fold, stream.render, "elem__", stream.name, anchor, "after_image"
+            fold, _column_elections(stream), stream.name, anchor, "after_image"
         )
         col_names_by_stream[stream.name] = fold.col_names
         owner_kind_by_stream[stream.name] = owner_kind
@@ -2933,11 +3088,13 @@ def _iter_kind_snapshot_events(
     in SQL to the rows active at T, to the selection spine and, under a
     `state` selector, to the records selected at T
     (`_snapshot_state_selected_sql`), ordered by
-    record_id (the after-image tail only when the kind's one-row repeat
-    check, `build_record_id_repeat_sql`, is positive), read
+    record_id (the after-image tail, then a published creation instant, only
+    when the kind's one-row repeat check, `build_record_id_repeat_sql`, is
+    positive), read
     through Emit.query_batches. The fold carries `record_index` when the
     stream publishes it (`_carried_identity`), so every published identity
-    surface renders the row's own records cell, as a live event's does. Each
+    surface renders the row's own records cell, as a live event's does; the
+    state-at row itself carries the creation instant. Each
     row then runs the same
     reference-translation / output-column / identity-rendering pipeline a
     'c'/'u' after-image runs, so the image is identical to a same-instant
@@ -3005,7 +3162,7 @@ def _iter_kind_snapshot_events(
         sql = _compose_snapshot_query(
             state_sql,
             col_names,
-            stream.render,
+            _column_elections(stream),
             stream.name,
             anchor,
             selection,
@@ -3020,7 +3177,12 @@ def _iter_kind_snapshot_events(
         )
         any_kind_references = kind_any_kind_references(sidecar, kind, stream.properties)
         output_columns = resolve_stream_output_columns(
-            sidecar, kind, stream.properties, stream.rename, projection
+            sidecar,
+            kind,
+            stream.properties,
+            stream.rename,
+            projection,
+            stream.created_sim_time,
         )
         key_output_key = resolve_identity_output_key(stream.rename, projection.elected)
         envelope_kind = resolve_stream_envelope_kind(
@@ -3035,11 +3197,10 @@ def _iter_kind_snapshot_events(
             )
             key_value = identity_values[projection.elected]
 
-            after: dict[str, object] | None = _build_after_image(
-                row, col_names, _STATE_AFTER_IMAGE_START
-            )
+            image = _build_after_image(row, col_names, _STATE_AFTER_IMAGE_START)
+            image[CREATED_COLUMN] = row[_IDX_STATE_CREATED]
             after = _translate_reference_columns(
-                after, reference_targets, election, identity
+                image, reference_targets, election, identity
             )
             after = _translate_any_kind_references(
                 after,
@@ -3091,7 +3252,8 @@ def iter_resolved_snapshot_events(
     to the rows active at T, to the selection spine and, under a `state`
     selector, to the records selected at T, ordered by record_id
     (then, only when the kind's records table repeats a record_id, each
-    after-image column as VARCHAR NULLS FIRST), read through
+    after-image column as VARCHAR NULLS FIRST and a published creation
+    instant), read through
     Emit.query_batches; the `seq` count's cursors are released before the
     first snapshot row is read. membership-events content: yields nothing
     (an append-only fact log has no per-key state), so the head's seek is

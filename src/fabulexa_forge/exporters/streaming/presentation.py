@@ -52,6 +52,10 @@ KEY_SURFACE_NAMES: frozenset[str] = frozenset(
     {"record_id", "record_index", "presentation_id"}
 )
 
+#: The records column a kind stream's `created_sim_time` field publishes: its
+#: `OutputEntry.source`, and the column's name in every row the engine reads.
+CREATED_COLUMN = "created_sim_time"
+
 
 @dataclass(frozen=True)
 class IdentityProjection:
@@ -185,11 +189,13 @@ def resolve_stream_output_columns(
     properties: "Sequence[str]",
     rename: "Mapping[str, str] | None",
     identity: IdentityProjection,
+    created_name: str | None,
 ) -> list[OutputEntry]:
     """Resolve a kind-shaped stream's after-image entries.
 
     The single naming authority. Order: published identity surfaces in
-    sidecar column order, then the selected properties in the column-order
+    sidecar column order, then the creation instant when `created_name` is
+    given, then the selected properties in the column-order
     producer's order. No absorption branch — under a presentation_id
     election the surface is published once, as identity. An any-kind
     `prop__<p>` yields a payload entry `<p>` (or its rename target `<r>`),
@@ -205,6 +211,8 @@ def resolve_stream_output_columns(
         properties: The stream's declared projection, bare names.
         rename: The stream's rename map, or None.
         identity: The stream's resolved, gated identity projection.
+        created_name: The output key of the record's creation instant (the
+            stream's `created_sim_time`), or None when it is not published.
 
     Returns:
         Ordered OutputEntry list — the one list the after-image keying, the
@@ -216,7 +224,7 @@ def resolve_stream_output_columns(
             set only when the key is an unpublished surface name.
         StreamOutputNameCollision: Two output keys collide (an author property
             `<p>_kind` selected beside any-kind `<p>` included), or one
-            collides with a published identity key.
+            collides with a published identity key or with `created_name`.
     """
     fold_columns = resolve_stream_columns(sidecar, kind, frozenset(properties), ())
     selected = frozenset(properties)
@@ -228,6 +236,10 @@ def resolve_stream_output_columns(
         output_key = resolve_identity_output_key(rename, surface)
         _record_output_entry(
             entries, claimed, "identity", surface, output_key, "identity"
+        )
+    if created_name is not None:
+        _record_output_entry(
+            entries, claimed, "payload", CREATED_COLUMN, created_name, CREATED_COLUMN
         )
 
     for fold_column in fold_columns:

@@ -1161,6 +1161,7 @@ class TestFoldColOrder:
                 ["status", "label", "rank"],
                 None,
                 _RECORD_ID_IDENTITY,
+                None,
             )
             events = list(
                 iter_stream_events(emit, config, None, notice_sink=discard_notice_sink)

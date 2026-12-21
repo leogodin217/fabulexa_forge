@@ -57,13 +57,15 @@ streams:
    the record's life, but a `d` publishes no after-image: JSONL writes `after: null`, Debezium the key-only `before`.
    streaming.md records that as the tombstone (§ The Debezium format), and it is what lets a compacted topic drop the key.
    Adding one payload column to it would change that contract and give JSONL and Debezium different contents.
-   A sink deletes, or marks deleted, by key. **Put to control**, because it reads the brief's words narrowly.
+   A sink deletes, or marks deleted, by key. **Control ruled this on 2026-12-21**: a `d` stays as it is, and the docs say the column is in every event that has an after-image (`c`, `u`, `r`).
 6. **Kind streams only, every kind; membership streams refuse the field** (unknown field, at load). Each records row has a creation instant.
    A membership event is about an interval, whose instants are its `join` and `leave`, each its own event's `ts`. Source's junction table has no creation column either.
 7. **No anchor: refused** (`TemporalRenderRequiresAnchor`), with or without a `render` entry. Source refuses too. Raw nanoseconds as text under `placed_at` would read as a wrong value.
 8. **The cell is the event's own records row's**, so each copy of a duplicated record carries its own. On a repeating kind the
    join key becomes `(record_id, row_ordinal)`: copies may differ in this cell alone, which the copy rank does not see.
-9. **`init` does not propose it.** The value is a name, and a name is the author's. The trailing comment lists it with the other fields `init` never proposes.
+9. **`init` does not propose it, and its output does not change.** The value is a name, and a name is the author's. Naming the field in `init`'s
+   trailing comment was built and taken out: the first gate showed that two goldens hold that text (`init-streaming` in the clean-identity goldens,
+   `spanning` and `spanning-rejoin`), and this sprint may move none. Control may allow those two moves; the change is one line.
 10. **Loom's guide**: the section goes in `docs/migrations/loom-base-format-19.md`, the newest on this branch and where the stream head's
     last change is described. `revendor-20-a` creates the format-20 guide as a new file, so the two do not conflict.
 
@@ -71,7 +73,7 @@ streams:
 
 | Where | Condition | Error |
 |---|---|---|
-| load | `created_sim_time` is empty | `ValidationError` |
+| load | `created_sim_time` is empty, or written with no value | `ValidationError` |
 | load | the field is set and `properties` also names `created_sim_time` | `ValidationError`: one name, two columns |
 | load | the field is set and `rename` has the key `created_sim_time` | `ValidationError`: the field already names it |
 | load | a bare rendering (`date`) on any other `render` key, or with the field absent | `ValidationError`, pointing at `{instant: …}` |
@@ -90,7 +92,6 @@ A stream without the field keeps today's meaning for a property that happens to 
 | `exporters/streaming/presentation.py` | `resolve_stream_output_columns` takes `created_name: str \| None` (required) and claims one payload entry, source `created_sim_time`, after the identity entries |
 | `exporters/streaming/engine.py` | the anchor rule; the render gate and the marked-bundle key drop leave the field's `render` entry alone; the live fold's cells join also carries `created_sim_time`; `_render_select_list` renders it; the seek snapshot renders its own `created_sim_time` column, publishes it, and orders a repeated record's copies by it |
 | `playback/stream_render.py` | the Debezium value schema passes the stream's name through |
-| `exporters/streaming/init.py` | the trailing comment |
 
 Three call sites must pass the same name: the live events, the seek and the Debezium schema. They read it from the resolved stream.
 
@@ -105,7 +106,7 @@ On a corrupted bundle the column cannot be absent, because no corrupter operatio
 
 ### Phase 1: the column on the wire
 
-The five source files above, and the tests.
+The four source files above, and the tests.
 
 | Test file | Proves |
 |---|---|
@@ -134,11 +135,10 @@ The five source files above, and the tests.
 - `.claude/skills/export-config/SKILL.md` § Streaming: when to name it, with source's `rename` line beside it.
 - Recipe `examples/recipes/streaming/stream-created/` and its row in `docs/recipes/README.md`.
 - `docs/migrations/loom-base-format-19.md`: the section of decision 10.
-- `init`'s comment and its test.
 
 ## Predicted moves
 
-No golden moves, and no golden is added. The new recipe is a new folder with its own `expect.yaml`. `init --mode streaming` prints one more name in a comment; no golden holds that text.
+No golden moves, and no golden is added. The new recipe is a new folder with its own `expect.yaml`. `init --mode streaming` prints what it printed.
 
 ## Gates
 
