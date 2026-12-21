@@ -715,6 +715,10 @@
         {
           "name": "elem__priority",
           "type": "VARCHAR"
+        },
+        {
+          "name": "elem__on_acquired_rule",
+          "type": "VARCHAR"
         }
       ],
       "engine_owned": true,

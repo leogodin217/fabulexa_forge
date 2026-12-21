@@ -45,7 +45,7 @@
   "forge_corruption": [
     {
       "code_version": "0.0.1",
-      "config_fingerprint": "bab030ca8c1c596b1ae9ffa3fb79d2e29c1234f3819a34bac321b3b5f326c29e",
+      "config_fingerprint": "e819c9b4d7d28a0d0f64f3e8af3dda7c2c6791c18ea56eb8eaa9537381f479eb",
       "orphan_keys": [
         {
           "kind": "doctor",
@@ -365,14 +365,18 @@
           "type": "VARCHAR"
         },
         {
-          "name": "member__doctor__kind",
+          "name": "member__subject__kind",
           "references_kinds": [
             "doctor"
           ],
           "type": "VARCHAR"
         },
         {
-          "name": "member__doctor__id",
+          "name": "member__subject__id",
+          "type": "VARCHAR"
+        },
+        {
+          "name": "elem__claim",
           "type": "VARCHAR"
         }
       ],

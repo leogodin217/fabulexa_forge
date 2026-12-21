@@ -52,17 +52,17 @@
 ["trunk", "p01", 30, true, null, 30, 0, "made_by:order.pack", 0, "o01", 0]
 ["trunk", "p02", 30, true, null, 30, 1, "made_by:order.pack", 0, "o02", 2]
 ["trunk", "p03", 30, true, null, 30, 2, "made_by:order.pack", 1, "__dangling__0", -1]
-{"table": "membership__courier__capacity__holders", "columns": [["fork_path", "string"], ["record_id", "string"], ["joined_sim_time", "int64"], ["left_sim_time", "int64"], ["join_index", "int64"], ["member__holder__kind", "string"], ["member__holder__id", "string"], ["elem__claim", "string"]]}
+{"table": "membership__courier__capacity__holders", "columns": [["fork_path", "string"], ["record_id", "string"], ["joined_sim_time", "int64"], ["left_sim_time", "int64"], ["join_index", "int64"], ["member__subject__kind", "string"], ["member__subject__id", "string"], ["elem__claim", "string"]]}
 ["trunk", "r01", 30, null, 0, "order", "o02", "route:west"]
 ["trunk", "r01", 30, 60, 1, "order", "o01", "route:east"]
-{"table": "membership__customer__roles__bound", "columns": [["fork_path", "string"], ["record_id", "string"], ["joined_sim_time", "int64"], ["left_sim_time", "int64"], ["join_index", "int64"], ["elem__lifecycle", "string"], ["elem__run", "int64"]]}
-{"table": "membership__customer__roles__output", "columns": [["fork_path", "string"], ["record_id", "string"], ["joined_sim_time", "int64"], ["left_sim_time", "int64"], ["join_index", "int64"], ["elem__lifecycle", "string"], ["elem__run", "int64"]]}
+{"table": "membership__customer__roles__bound", "columns": [["fork_path", "string"], ["record_id", "string"], ["joined_sim_time", "int64"], ["left_sim_time", "int64"], ["join_index", "int64"], ["elem__lifecycle", "string"], ["elem__run", "int64"], ["elem__role_name", "string"], ["member__bound__kind", "string"], ["member__bound__id", "string"]]}
+{"table": "membership__customer__roles__output", "columns": [["fork_path", "string"], ["record_id", "string"], ["joined_sim_time", "int64"], ["left_sim_time", "int64"], ["join_index", "int64"], ["elem__lifecycle", "string"], ["elem__run", "int64"], ["elem__role_name", "string"], ["member__bound__kind", "string"], ["member__bound__id", "string"]]}
 {"table": "membership__depot__booking__free_list", "columns": [["fork_path", "string"], ["record_id", "string"], ["joined_sim_time", "int64"], ["left_sim_time", "int64"], ["join_index", "int64"], ["elem__slot_start", "int64"], ["elem__slot_end", "int64"]]}
 ["trunk", "d01", 0, null, 0, 60, 90]
 {"table": "membership__depot__booking__supply_modulations", "columns": [["fork_path", "string"], ["record_id", "string"], ["joined_sim_time", "int64"], ["left_sim_time", "int64"], ["join_index", "int64"], ["elem__at", "int64"], ["elem__delta", "int64"]]}
 {"table": "membership__engine__pairing__pairs", "columns": [["fork_path", "string"], ["record_id", "string"], ["joined_sim_time", "int64"], ["left_sim_time", "int64"], ["join_index", "int64"], ["member__partner__kind", "string"], ["member__partner__id", "string"]]}
-{"table": "membership__engine__queue__waiters", "columns": [["fork_path", "string"], ["record_id", "string"], ["joined_sim_time", "int64"], ["left_sim_time", "int64"], ["join_index", "int64"], ["member__waiter__kind", "string"], ["member__waiter__id", "string"]]}
-["trunk", "q02", 20, 60, 0, "order", "o03"]
-["trunk", "q02", 60, null, 1, "customer", "k02"]
-{"table": "membership__order__roles__bound", "columns": [["fork_path", "string"], ["record_id", "string"], ["joined_sim_time", "int64"], ["left_sim_time", "int64"], ["join_index", "int64"], ["elem__lifecycle", "string"], ["elem__run", "int64"]]}
-{"table": "membership__order__roles__output", "columns": [["fork_path", "string"], ["record_id", "string"], ["joined_sim_time", "int64"], ["left_sim_time", "int64"], ["join_index", "int64"], ["elem__lifecycle", "string"], ["elem__run", "int64"]]}
+{"table": "membership__engine__queue__waiters", "columns": [["fork_path", "string"], ["record_id", "string"], ["joined_sim_time", "int64"], ["left_sim_time", "int64"], ["join_index", "int64"], ["member__subject__kind", "string"], ["member__subject__id", "string"], ["elem__on_acquired_rule", "string"]]}
+["trunk", "q02", 20, 60, 0, "order", "o03", null]
+["trunk", "q02", 60, null, 1, "customer", "k02", "loyalty:member:upgrade"]
+{"table": "membership__order__roles__bound", "columns": [["fork_path", "string"], ["record_id", "string"], ["joined_sim_time", "int64"], ["left_sim_time", "int64"], ["join_index", "int64"], ["elem__lifecycle", "string"], ["elem__run", "int64"], ["elem__role_name", "string"], ["member__bound__kind", "string"], ["member__bound__id", "string"]]}
+{"table": "membership__order__roles__output", "columns": [["fork_path", "string"], ["record_id", "string"], ["joined_sim_time", "int64"], ["left_sim_time", "int64"], ["join_index", "int64"], ["elem__lifecycle", "string"], ["elem__run", "int64"], ["elem__role_name", "string"], ["member__bound__kind", "string"], ["member__bound__id", "string"]]}

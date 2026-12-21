@@ -353,14 +353,18 @@
           "type": "VARCHAR"
         },
         {
-          "name": "member__doctor__kind",
+          "name": "member__subject__kind",
           "references_kinds": [
             "doctor"
           ],
           "type": "VARCHAR"
         },
         {
-          "name": "member__doctor__id",
+          "name": "member__subject__id",
+          "type": "VARCHAR"
+        },
+        {
+          "name": "elem__claim",
           "type": "VARCHAR"
         }
       ],

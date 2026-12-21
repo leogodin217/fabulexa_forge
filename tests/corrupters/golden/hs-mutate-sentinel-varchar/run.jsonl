@@ -24,6 +24,6 @@
 ["trunk", "d002", 6, true, null, 6, 1, "listed", null, "N/A", "77104", "clinic", "radiology"]
 ["trunk", "d003", 50, true, null, 50, 2, "listed", null, "N/A", "90210", "annex", "surgery"]
 {"table": "records__engine__queue", "columns": [["fork_path", "string"], ["record_id", "string"], ["created_sim_time", "int64"], ["active", "bool"], ["deactivated_at", "int64"], ["last_mutation_sim_time", "int64"], ["record_index", "int64"], ["origin", "string"], ["origin_number", "int64"]]}
-{"table": "membership__actor__capacity__holders", "columns": [["fork_path", "string"], ["record_id", "string"], ["joined_sim_time", "int64"], ["left_sim_time", "int64"], ["join_index", "int64"], ["elem__slot", "string"], ["member__doctor__kind", "string"], ["member__doctor__id", "string"]]}
-["trunk", "a001", 10, null, 0, "morning", "doctor", "d001"]
+{"table": "membership__actor__capacity__holders", "columns": [["fork_path", "string"], ["record_id", "string"], ["joined_sim_time", "int64"], ["left_sim_time", "int64"], ["join_index", "int64"], ["elem__slot", "string"], ["member__subject__kind", "string"], ["member__subject__id", "string"], ["elem__claim", "string"]]}
+["trunk", "a001", 10, null, 0, "morning", "doctor", "d001", null]
 {"table": "membership__engine__queue__waiters", "columns": [["fork_path", "string"], ["record_id", "string"], ["joined_sim_time", "int64"], ["left_sim_time", "int64"], ["join_index", "int64"]]}

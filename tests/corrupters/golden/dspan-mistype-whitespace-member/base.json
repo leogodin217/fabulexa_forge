@@ -72,7 +72,7 @@
   "forge_corruption": [
     {
       "code_version": "0.0.1",
-      "config_fingerprint": "722d0e5f96b4f2181bf130f8dd02efc9865e3396e420d83d2f8d1d009829b4e6",
+      "config_fingerprint": "4f83e64e22e568134445f21729835200d25717515b445cb7fc186a9cc2edb416",
       "orphan_keys": [
         {
           "kind": "customer",
@@ -811,14 +811,14 @@
           "type": "BIGINT"
         },
         {
-          "name": "member__holder__kind",
+          "name": "member__subject__kind",
           "references_kinds": [
             "order"
           ],
           "type": "VARCHAR"
         },
         {
-          "name": "member__holder__id",
+          "name": "member__subject__id",
           "type": "VARCHAR"
         },
         {
@@ -863,6 +863,19 @@
         {
           "name": "elem__run",
           "type": "BIGINT"
+        },
+        {
+          "name": "elem__role_name",
+          "type": "VARCHAR"
+        },
+        {
+          "name": "member__bound__kind",
+          "references_kinds": [],
+          "type": "VARCHAR"
+        },
+        {
+          "name": "member__bound__id",
+          "type": "VARCHAR"
         }
       ],
       "engine_owned": false,
@@ -902,6 +915,19 @@
         {
           "name": "elem__run",
           "type": "BIGINT"
+        },
+        {
+          "name": "elem__role_name",
+          "type": "VARCHAR"
+        },
+        {
+          "name": "member__bound__kind",
+          "references_kinds": [],
+          "type": "VARCHAR"
+        },
+        {
+          "name": "member__bound__id",
+          "type": "VARCHAR"
         }
       ],
       "engine_owned": false,
@@ -1054,7 +1080,7 @@
           "type": "BIGINT"
         },
         {
-          "name": "member__waiter__kind",
+          "name": "member__subject__kind",
           "references_kinds": [
             "customer",
             "order"
@@ -1062,7 +1088,11 @@
           "type": "VARCHAR"
         },
         {
-          "name": "member__waiter__id",
+          "name": "member__subject__id",
+          "type": "VARCHAR"
+        },
+        {
+          "name": "elem__on_acquired_rule",
           "type": "VARCHAR"
         }
       ],
@@ -1102,6 +1132,19 @@
         {
           "name": "elem__run",
           "type": "BIGINT"
+        },
+        {
+          "name": "elem__role_name",
+          "type": "VARCHAR"
+        },
+        {
+          "name": "member__bound__kind",
+          "references_kinds": [],
+          "type": "VARCHAR"
+        },
+        {
+          "name": "member__bound__id",
+          "type": "VARCHAR"
         }
       ],
       "engine_owned": false,
@@ -1141,6 +1184,19 @@
         {
           "name": "elem__run",
           "type": "BIGINT"
+        },
+        {
+          "name": "elem__role_name",
+          "type": "VARCHAR"
+        },
+        {
+          "name": "member__bound__kind",
+          "references_kinds": [],
+          "type": "VARCHAR"
+        },
+        {
+          "name": "member__bound__id",
+          "type": "VARCHAR"
         }
       ],
       "engine_owned": false,

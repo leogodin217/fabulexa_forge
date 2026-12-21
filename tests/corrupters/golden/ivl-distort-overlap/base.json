@@ -56,7 +56,7 @@
         }
       ],
       "name": "history",
-      "rows": 0
+      "rows": 14
     },
     {
       "category": "records",
@@ -107,10 +107,10 @@
         },
         {
           "engine_written": "capacity",
-          "history_tracked": true,
+          "history_tracked": false,
           "name": "prop__capacity__allocated",
           "required": true,
-          "temporal_class": "tracked",
+          "temporal_class": "slice_only",
           "type": "BIGINT"
         },
         {
@@ -139,7 +139,7 @@
       "engine_owned": false,
       "name": "records__crew",
       "record_kind": "crew",
-      "rows": 0
+      "rows": 7
     },
     {
       "category": "records",
@@ -185,7 +185,7 @@
       "engine_owned": true,
       "name": "records__engine__queue",
       "record_kind": "engine__queue",
-      "rows": 0
+      "rows": 7
     },
     {
       "category": "records",
@@ -266,14 +266,14 @@
           "type": "VARCHAR"
         },
         {
-          "name": "member__worker__kind",
+          "name": "member__subject__kind",
           "references_kinds": [
             "worker"
           ],
           "type": "VARCHAR"
         },
         {
-          "name": "member__worker__id",
+          "name": "member__subject__id",
           "type": "VARCHAR"
         }
       ],

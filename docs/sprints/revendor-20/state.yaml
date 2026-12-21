@@ -2,7 +2,7 @@ sprint: revendor-20
 parent_branch: revendor-20   # control cut this branch and its worktree from main; the sprint runs in it
 baseline_sha: eab7af85c
 started: 2026-12-21
-current_phase: 2
+current_phase: 3
 tier: standard
 estimate_minutes: 750   # 90, 135, 90, 105, 75, 60, 75, 75, sprint end 45
 capabilities:
@@ -33,7 +33,7 @@ phases:
         change: "goldens re-recorded; the diff read as parsed JSON against allowed-moves.toml"
         files: ["tests/corrupters/golden/**"]
   2:
-    status: pending
+    status: complete
     name: "The clauses the old checks gained"
     demo: ""
     steps:

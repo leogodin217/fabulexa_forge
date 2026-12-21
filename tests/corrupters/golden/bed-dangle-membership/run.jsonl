@@ -42,9 +42,9 @@
 ["trunk", "t002", 172800000000000, true, null, 172800000000000, 1, "listed", null, 1, 0, false, "q001", 0, "Bravo", "nursing", 3, "forming", "day"]
 {"table": "membership__bed__capacity__holders", "columns": [["fork_path", "string"], ["record_id", "string"], ["joined_sim_time", "int64"], ["left_sim_time", "int64"], ["join_index", "int64"], ["member__subject__kind", "string"], ["member__subject__id", "string"], ["elem__claim", "string"]]}
 ["trunk", "b001", 172800000000000, 259200000000000, 0, "patient", "__dangling__0", "inpatient"]
-{"table": "membership__engine__queue__waiters", "columns": [["fork_path", "string"], ["record_id", "string"], ["joined_sim_time", "int64"], ["left_sim_time", "int64"], ["join_index", "int64"], ["member__subject__kind", "string"], ["member__subject__id", "string"], ["elem__priority", "string"]]}
-["trunk", "q002", 86400000000000, 172800000000000, 0, "patient", "p001", "2"]
-["trunk", "q002", 172800000000000, null, 1, "patient", "p002", "1"]
+{"table": "membership__engine__queue__waiters", "columns": [["fork_path", "string"], ["record_id", "string"], ["joined_sim_time", "int64"], ["left_sim_time", "int64"], ["join_index", "int64"], ["member__subject__kind", "string"], ["member__subject__id", "string"], ["elem__priority", "string"], ["elem__on_acquired_rule", "string"]]}
+["trunk", "q002", 86400000000000, 172800000000000, 0, "patient", "p001", "2", "inpatient"]
+["trunk", "q002", 172800000000000, null, 1, "patient", "p002", "1", "inpatient"]
 {"table": "membership__team__capacity__holders", "columns": [["fork_path", "string"], ["record_id", "string"], ["joined_sim_time", "int64"], ["left_sim_time", "int64"], ["join_index", "int64"], ["member__subject__kind", "string"], ["member__subject__id", "string"], ["elem__claim", "string"]]}
 ["trunk", "t001", 86400000000000, null, 0, "staff", "s002", "lead"]
 ["trunk", "t002", 172800000000000, 216000000000000, 0, "staff", "s001", "float"]
