@@ -11,27 +11,31 @@ case.
 Fixtures: the bed world (`recipes._recipe_fixture.build_recipe_emit`), the
 conformance spanning fixture (`reader._fixtures_build.build_spanning`), the
 dimensional spanning fixture (`_support.spanning.write_spanning`) and, for
-claim 16's `required` column, a one-type `write_emit` emit built here.
+claim 16's `required` column, a one-type `write_emit` emit built here. The
+series holding a NULL is `reader._fixtures_build.build_level_series`.
 """
 
 from __future__ import annotations
 
+from functools import partial
 from typing import TYPE_CHECKING, Any
 
 import pytest
 from _support.emit_rows import structural_row
 from _support.sidecar_builder import OriginDecl, TypeDecl, prop_column, write_emit
-from reader._fixtures_build import build_spanning
+from reader._fixtures_build import build_level_series, build_spanning
 from recipes._recipe_fixture import DAY, build_recipe_emit
 
 from fabulexa_forge.config.models import (
     Amount,
     DeleteRows,
     Distribution,
+    DropEvents,
     DuplicateRows,
     FreezeSeries,
     InsertRows,
     MutationTypo,
+    SchemaDrift,
     ShiftCollide,
     ShiftOffset,
     ShiftSimTime,
@@ -180,7 +184,7 @@ def test_claim_13_collide_onto_the_records_value_declares_c22(
         ),
     )
     assert run.impacts == [["C22"]]
-    assert not run.failing & {"C6", "C13"}
+    assert run.failing == {"C22"}
 
 
 def test_claim_14_offset_of_a_non_anchor_past_slice_at_declares_c21(
@@ -208,6 +212,7 @@ def test_claim_14_offset_of_a_non_anchor_past_slice_at_declares_c21(
         ),
     )
     assert run.impacts == [["C21"]]
+    assert run.failing == {"C21"}
 
 
 @pytest.mark.parametrize(
@@ -230,6 +235,7 @@ def test_claim_15_exact_copy_declares(
     a001 declares C23; of the holders row, C20."""
     run = corrupt_and_validate(tmp_path, build_recipe_emit, _exact_copy(target))
     assert run.impacts == [expected]
+    assert run.failing == frozenset(expected)
 
 
 @pytest.mark.parametrize(
@@ -272,6 +278,143 @@ def test_claim_18_delete_of_a_two_row_owners_row_declares(
         ),
     )
     assert run.impacts == [expected]
+
+
+@pytest.mark.parametrize(
+    ("record_id", "expected"),
+    [
+        pytest.param("a002", ["none"], id="highest_index"),
+        pytest.param("a001", ["C23"], id="lower_index"),
+    ],
+)
+def test_delete_of_a_record_declares_c23_only_when_it_leaves_a_gap(
+    record_id: str, expected: list[str], tmp_path: Path
+) -> None:
+    """Admissions a001 and a002, which nothing names, are numbered 0 and 1:
+    deleting a002 breaks nothing, deleting a001 leaves 1 alone."""
+    run = corrupt_and_validate(
+        tmp_path,
+        build_recipe_emit,
+        _delete(rows_where("records__admission", record_id=record_id)),
+    )
+    assert run.impacts == [expected]
+    assert run.failing == frozenset(expected) - {"none"}
+
+
+# ---------------------------------------------------------------------------
+# A NULL in a history series
+# ---------------------------------------------------------------------------
+
+
+def _series(*values: str | None, marked: bool) -> Callable[[Path], None]:
+    """The builder of thing t0's `level` series, `values` at 0, 10, 20..."""
+    return partial(build_level_series, values=values, marked=marked, defect=None)
+
+
+def _shift_creation_row(delta: int) -> ShiftSimTime:
+    """`shift_sim_time` of the history row at 0 by exactly `delta`."""
+    return ShiftSimTime(
+        kind="shift_sim_time",
+        target=rows_where("history", sim_time=0),
+        amount=Amount(count=1),
+        shift=ShiftOffset(
+            kind="offset",
+            distribution=Distribution(shape="uniform", low=delta, high=delta),
+        ),
+    )
+
+
+def _drop_event(sim_time: int) -> DropEvents:
+    """`drop_events` of the history row at `sim_time`."""
+    return DropEvents(
+        kind="drop_events",
+        target=rows_where("history", sim_time=sim_time),
+        amount=Amount(count=1),
+    )
+
+
+def _drift_thing(**change: object) -> SchemaDrift:
+    """`schema_drift` of the things' table: one `rename_to` or `drop`."""
+    return SchemaDrift.model_validate(
+        {"kind": "schema_drift", "target": {"table": "records__thing"}, **change}
+    )
+
+
+_FREEZE_AFTER_FIRST = FreezeSeries(
+    kind="freeze_series",
+    target=Target(table="history"),
+    amount=Amount(count=1),
+    cut="after_first",
+)
+_RENAME_LEVEL = _drift_thing(rename_to={"prop__level": "prop__grade"})
+
+
+@pytest.mark.parametrize(
+    ("build", "operation", "expected"),
+    [
+        pytest.param(
+            _series(None, "low", "high", marked=False),
+            _shift_creation_row(15),
+            [["C13", "C22"]],
+            id="creation_null_shifted_unmarked",
+        ),
+        pytest.param(
+            _series(None, "low", "high", marked=True),
+            _shift_creation_row(15),
+            [["C13"]],
+            id="creation_null_shifted_marked",
+        ),
+        pytest.param(
+            _series("low", None, "high", marked=True),
+            _RENAME_LEVEL,
+            [["C11", "C13", "C22"]],
+            id="marked_column_renamed_late_null",
+        ),
+        pytest.param(
+            _series("low", None, "high", marked=True),
+            _drift_thing(drop=["prop__level"]),
+            [["C11", "C22"]],
+            id="marked_column_dropped_late_null",
+        ),
+        pytest.param(
+            _series("low", "high", marked=True),
+            _RENAME_LEVEL,
+            [["C11", "C13"]],
+            id="marked_column_renamed_no_late_null",
+        ),
+        pytest.param(
+            _series(None, "low", "high", marked=False),
+            _FREEZE_AFTER_FIRST,
+            [["none"], ["C6"]],
+            id="frozen_on_the_creation_null",
+        ),
+        pytest.param(
+            _series(None, "low", None, marked=True),
+            _drop_event(10),
+            [["C22"]],
+            id="event_between_two_nulls_dropped",
+        ),
+        pytest.param(
+            _series("low", None, "low", marked=True),
+            _drop_event(10),
+            [["C22"]],
+            id="null_between_two_equal_values_dropped",
+        ),
+    ],
+)
+def test_operation_beside_a_null_declares(
+    build: Callable[[Path], None],
+    operation: CorruptOperation,
+    expected: list[list[str]],
+    tmp_path: Path,
+) -> None:
+    """An operation declares C22 when it leaves a late NULL in a column with no
+    `may_be_emptied` (the column renamed or dropped loses its mark), or two
+    equal neighbours, NULLs included; a freeze keeps a creation NULL first. The
+    checks `validate` fails are the declared ones."""
+    run = corrupt_and_validate(tmp_path, build, operation)
+    assert sorted(run.impacts) == sorted(expected)
+    assert run.failing == {code for impact in expected for code in impact} - {"none"}
 
 
 # ---------------------------------------------------------------------------

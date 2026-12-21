@@ -1,6 +1,6 @@
 """Tests for the conformance data checks and the CSV-text codec.
 
-C6, C7, C9, C10, C11, C13's genesis clause, C16 to C20 and the catalog-probe
+C6, C7, C9, C10, C11, C13's genesis clause, C16 to C23 and the catalog-probe
 rule, judged on the spanning positive fixture and its negative variants (the
 session-scoped `base_fixtures` mapping). A clause no `SPANNING_VARIANTS` entry
 breaks is exercised by a local `SpanningVariant` of the same spanning fixture,
@@ -21,6 +21,7 @@ import pytest
 from _support.capacity_origin_worlds import MINUTE, write_rate_per_world
 from _support.emit_rows import history_row, structural_row
 from _support.sidecar_builder import (
+    Defect,
     OriginDecl,
     TypeDecl,
     enum_options,
@@ -31,9 +32,10 @@ from _support.sidecar_builder import (
 from fabulexa_forge.reader import open_emit
 from fabulexa_forge.reader.conformance import _without_filter_pushdown, to_csv_text
 
-from ._fixtures_build import build_spanning_bindings
+from ._fixtures_build import build_level_series, build_spanning_bindings
 from ._spanning_variants import (
     _NURSE_TYPE,
+    _append_column,
     _database_defect,
     _drop_column,
     _drop_column_defect,
@@ -1191,6 +1193,283 @@ class TestC20:
 
 
 # ---------------------------------------------------------------------------
+# C21: slice bound
+# ---------------------------------------------------------------------------
+
+_C21_MESSAGE_PARTS: dict[str, tuple[str, ...]] = {
+    "c21_created_after_slice": (
+        "table 'records__engine__decision' column 'created_sim_time' record_id 'd01'",
+        "150 is after slice_at 100",
+    ),
+    "c21_last_mutation_after_slice": (
+        "table 'records__engine__decision' column 'last_mutation_sim_time' "
+        "record_id 'd01'",
+        "150 is after slice_at 100",
+    ),
+    "c21_deactivated_after_slice": (
+        "table 'records__engine__decision' column 'deactivated_at' record_id 'd01'",
+        "150 is after slice_at 100",
+    ),
+    "c21_entered_after_slice": (
+        "table 'records__patient' column 'prop__entered__care' record_id 'a02'",
+        "150 is after slice_at 100",
+    ),
+    "c21_joined_after_slice": (
+        "table 'membership__patient__roles__output' column 'joined_sim_time' "
+        "record_id 'a02'",
+        "150 is after slice_at 100",
+    ),
+    "c21_left_after_slice": (
+        "table 'membership__ward__capacity__holders' column 'left_sim_time' "
+        "record_id 'b01'",
+        "150 is after slice_at 100",
+    ),
+}
+
+_C21_AT_SLICE = _local(
+    _database_defect(
+        "c21_at_slice",
+        (
+            "UPDATE history SET sim_time = 100 WHERE kind = 'patient' "
+            "AND record_id = 'a04' AND sim_time = 25",
+            "UPDATE records__patient SET prop__entered__care = 100, "
+            "last_mutation_sim_time = 100 WHERE record_id = 'a04'",
+            "UPDATE records__engine__decision SET created_sim_time = 100, "
+            "last_mutation_sim_time = 100, active = false, deactivated_at = 100",
+            "UPDATE membership__patient__roles__output SET joined_sim_time = 100",
+            "UPDATE membership__ward__capacity__holders SET left_sim_time = 100 "
+            "WHERE member__subject__id = 'a03'",
+        ),
+    ),
+    "every kind of instant C21 reads stands at slice_at itself",
+)
+
+_C21_LATER_VALUE = _local(
+    _database_defect(
+        "c21_later_value",
+        (
+            'ALTER TABLE "records__ward" ADD COLUMN "prop__next_opening" BIGINT',
+            "UPDATE records__ward SET prop__next_opening = 150",
+        ),
+        partial(
+            _append_column,
+            table="records__ward",
+            entry=prop_column(
+                "prop__next_opening",
+                "BIGINT",
+                history_tracked=False,
+                temporal_class="constant",
+            ),
+        ),
+    ),
+    "a value column names an instant after slice_at",
+)
+
+
+class TestC21:
+    """C21: no instant already reached lies after its branch's slice_at."""
+
+    def test_passes_on_spanning(self, base_fixtures: dict[str, Path]) -> None:
+        """C21 passes on spanning, whose NULL instants are a running record's
+        deactivated_at, an open interval's left_sim_time and a01's entered."""
+        _assert_passes_clean(base_fixtures["spanning"], "C21")
+
+    @pytest.mark.parametrize("name", sorted(_C21_MESSAGE_PARTS))
+    def test_variant_fails_naming_the_instant(
+        self, name: str, base_fixtures: dict[str, Path]
+    ) -> None:
+        """An instant after slice_at fails C21 naming table, column and record."""
+        _assert_variant(
+            base_fixtures[name], _by_name(name), "C21", _C21_MESSAGE_PARTS[name]
+        )
+
+    def test_history_row_after_slice_fails(self, tmp_path: Path) -> None:
+        """A history row after slice_at fails C21 naming table, column and
+        record."""
+        _assert_variant(
+            _write_variant(tmp_path, _C6_POST_SLICE_ROW),
+            _C6_POST_SLICE_ROW,
+            "C21",
+            ("table 'history' column 'sim_time' record_id 'b02'", "150 is after"),
+        )
+
+    @pytest.mark.parametrize(
+        "variant", [_C21_AT_SLICE, _C21_LATER_VALUE], ids=lambda v: v.defect.name
+    )
+    def test_permitted_instant_passes(
+        self, variant: SpanningVariant, tmp_path: Path
+    ) -> None:
+        """An instant equal to slice_at, and a value column naming a later one,
+        pass C21 and the whole procedure."""
+        emit_dir = _write_variant(tmp_path, variant)
+        _assert_passes_clean(emit_dir, "C21")
+        assert _failed_checks(emit_dir) == frozenset()
+
+
+# ---------------------------------------------------------------------------
+# C22: history series
+# ---------------------------------------------------------------------------
+
+_C22_MESSAGE_PARTS: dict[str, tuple[str, ...]] = {
+    "c22_tied_sim_time": (
+        "table 'history' record_id 'a03'",
+        "patient.state__care at sim_time 15",
+        "another row of the series is at that sim_time",
+    ),
+    "c22_repeated_value": (
+        "table 'history' record_id 'a03'",
+        "patient.state__care at sim_time 15",
+        "it repeats the value 'waiting'",
+    ),
+    "c22_late_null_unmarked": (
+        "table 'history' record_id 'c01'",
+        "engine__queue.head at sim_time 40",
+        "records__engine__queue.prop__head carries no may_be_emptied",
+    ),
+}
+
+
+def _write_series(
+    tmp_path: Path, values: tuple[str | None, ...], *, marked: bool
+) -> Path:
+    """`build_level_series` into tmp_path, written as a defect: a series may
+    break C22."""
+    build_level_series(
+        tmp_path, values, marked=marked, defect=Defect(name="level_series")
+    )
+    return tmp_path
+
+
+class TestC22:
+    """C22: a series' instants rise, its neighbouring values differ, and a
+    later NULL stands only in a column marked may_be_emptied."""
+
+    def test_passes_on_spanning(self, base_fixtures: dict[str, Path]) -> None:
+        """C22 passes on spanning (a03's state returns to waiting by way of
+        others; c01's head and a01's state begin NULL, unmarked)."""
+        _assert_passes_clean(base_fixtures["spanning"], "C22")
+
+    @pytest.mark.parametrize("name", sorted(_C22_MESSAGE_PARTS))
+    def test_variant_fails_naming_the_row(
+        self, name: str, base_fixtures: dict[str, Path]
+    ) -> None:
+        """A tie, a repeat or a late NULL in an unmarked column fails C22
+        naming record, series and instant."""
+        _assert_variant(
+            base_fixtures[name], _by_name(name), "C22", _C22_MESSAGE_PARTS[name]
+        )
+
+    @pytest.mark.parametrize(
+        "values",
+        [
+            pytest.param(("low", None), id="late_null"),
+            pytest.param((None, "low", None), id="null_value_null"),
+            pytest.param(("low",), id="sliced_before_the_first_emptying"),
+        ],
+    )
+    def test_marked_column_passes(
+        self, values: tuple[str | None, ...], tmp_path: Path
+    ) -> None:
+        """A marked column's series passes with a late NULL, and without one:
+        the mark permits an emptying and requires none."""
+        emit_dir = _write_series(tmp_path, values, marked=True)
+        _assert_passes_clean(emit_dir, "C22")
+        assert _failed_checks(emit_dir) == frozenset()
+
+    @pytest.mark.parametrize(
+        ("values", "marked", "reason"),
+        [
+            pytest.param(
+                (None, "low", None), False, "carries no may_be_emptied", id="unmarked"
+            ),
+            pytest.param(
+                ("low", None, None), True, "it repeats the value None", id="two_nulls"
+            ),
+        ],
+    )
+    def test_null_that_no_mark_permits_fails(
+        self,
+        values: tuple[str | None, ...],
+        marked: bool,
+        reason: str,
+        tmp_path: Path,
+    ) -> None:
+        """A NULL back after a value fails unmarked, and two NULLs in a row fail
+        even marked; C22 names the one row at 20."""
+        emit_dir = _write_series(tmp_path, values, marked=marked)
+        (message,) = _check(emit_dir, "C22").messages
+        assert "record_id 't0'" in message
+        assert "thing.level at sim_time 20" in message
+        assert reason in message
+        assert _failed_checks(emit_dir) == frozenset({"C22"})
+
+
+# ---------------------------------------------------------------------------
+# C23: record order
+# ---------------------------------------------------------------------------
+
+_C23_MESSAGE_PARTS: dict[str, tuple[str, ...]] = {
+    "c23_repeated_record_id": (
+        "table 'records__engine__decision' record_id 'd01'",
+        "more than one row carries it",
+    ),
+    "c23_record_index_gap": (
+        "table 'records__engine__decision' record_id 'd02'",
+        "record_index 2 at position 1",
+    ),
+    "c23_record_index_repeat": (
+        "table 'records__engine__decision' record_id",
+        "record_index 0 at position 1",
+    ),
+    "c23_created_time_decreases": (
+        "table 'records__engine__decision' record_id 'd02'",
+        "created_sim_time 10 at record_index 1",
+        "decreases from 30",
+    ),
+}
+
+_C23_STORED_IN_REVERSE = _local(
+    _database_defect(
+        "c23_stored_in_reverse",
+        (
+            "CREATE TABLE reversed AS "
+            "SELECT * FROM records__patient ORDER BY record_index DESC",
+            "DROP TABLE records__patient",
+            "ALTER TABLE reversed RENAME TO records__patient",
+        ),
+    ),
+    "the patients are stored last first; their record_index carries the order",
+)
+
+
+class TestC23:
+    """C23: one row per record, record_index dense from 0 in creation order."""
+
+    def test_passes_on_spanning(self, base_fixtures: dict[str, Path]) -> None:
+        """C23 passes on spanning (both wards created at one instant)."""
+        _assert_passes_clean(base_fixtures["spanning"], "C23")
+
+    @pytest.mark.parametrize("name", sorted(_C23_MESSAGE_PARTS))
+    def test_variant_fails_naming_the_record(
+        self, name: str, base_fixtures: dict[str, Path]
+    ) -> None:
+        """A repeated record_id, a gap, a repeated index or a decreasing
+        creation time fails C23 naming table and record."""
+        _assert_variant(
+            base_fixtures[name], _by_name(name), "C23", _C23_MESSAGE_PARTS[name]
+        )
+
+    def test_stored_order_is_not_read(self, tmp_path: Path) -> None:
+        """Rows stored in reverse pass C23 and the whole procedure."""
+        emit_dir = _write_variant(tmp_path, _C23_STORED_IN_REVERSE)
+        with open_emit(emit_dir) as emit:
+            stored = emit.query("SELECT record_id FROM records__patient", ())
+        assert stored == [("a04",), ("a03",), ("a02",), ("a01",)]
+        _assert_passes_clean(emit_dir, "C23")
+        assert _failed_checks(emit_dir) == frozenset()
+
+
+# ---------------------------------------------------------------------------
 # The catalog-probe rule
 # ---------------------------------------------------------------------------
 
@@ -1341,6 +1620,38 @@ _READ_COLUMNS = (
         "prop__run",
         fails=frozenset({"C18"}),
         fails_empty=frozenset(),
+        emptied=(_DECISIONS, _DECISION_BINDINGS),
+    ),
+    _ReadColumn(
+        "C21",
+        _DECISIONS,
+        "deactivated_at",
+        fails=frozenset({"C5", "C21"}),
+        fails_empty=frozenset({"C5"}),
+        emptied=(_DECISIONS, _DECISION_BINDINGS),
+    ),
+    _ReadColumn(
+        "C21",
+        _ROLES_BOUND,
+        "joined_sim_time",
+        fails=frozenset({"C4", "C10", "C21"}),
+        fails_empty=frozenset({"C4"}),
+        emptied=(_ROLES_BOUND,),
+    ),
+    _ReadColumn(
+        "C22",
+        "history",
+        "value",
+        fails=frozenset({"C4", "C22"}),
+        fails_empty=frozenset({"C4", "C11", "C13"}),
+        emptied=("history",),
+    ),
+    _ReadColumn(
+        "C23",
+        _DECISIONS,
+        "record_index",
+        fails=frozenset({"C5", "C23"}),
+        fails_empty=frozenset({"C5"}),
         emptied=(_DECISIONS, _DECISION_BINDINGS),
     ),
 )

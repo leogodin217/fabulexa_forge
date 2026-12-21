@@ -30,6 +30,7 @@ from fabulexa_forge.config.models import (
     Amount,
     DangleReference,
     DeleteRows,
+    Distribution,
     DuplicateRows,
     MispointReference,
     MutateCells,
@@ -135,6 +136,16 @@ _SCALE_UP = MutationScale(kind="scale", factor=2.0)
 _TYPO = MutationTypo(kind="typo")
 _OUT_OF_DOMAIN = MutationOutOfDomain(kind="out_of_domain")
 _TO_BILLING = MutationSentinel(kind="sentinel", value="billing")
+
+
+def _jittered_entered(delta: int) -> DuplicateRows:
+    """A copy of patient a04 whose `prop__entered__care` is `delta` later."""
+    return DuplicateRows(
+        kind="duplicate_rows",
+        target=_column_target(_PATIENT, "prop__entered__care", record_id="a04"),
+        amount=Amount(count=1),
+        jitter=Distribution(shape="uniform", low=delta, high=delta),
+    )
 
 
 def _child_row(
@@ -251,6 +262,29 @@ def _write_colliding_link_emit(dest: Path) -> None:
             _cell(_PATIENT, "prop__entered__care", _SCALE_UP, record_id="a02"),
             ["none"],
             id="entered_mutate",
+        ),
+        pytest.param(
+            build_spanning,
+            _cell(
+                _PATIENT,
+                "prop__entered__care",
+                MutationScale(kind="scale", factor=10.0),
+                record_id="a02",
+            ),
+            ["C21"],
+            id="entered_scaled_past_slice_at",
+        ),
+        pytest.param(
+            build_spanning,
+            _jittered_entered(1),
+            ["C19", "C23"],
+            id="entered_jittered",
+        ),
+        pytest.param(
+            build_spanning,
+            _jittered_entered(100),
+            ["C19", "C21", "C23"],
+            id="entered_jittered_past_slice_at",
         ),
         pytest.param(
             build_recipe_emit,

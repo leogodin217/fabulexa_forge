@@ -266,6 +266,28 @@ def test_spanning_statements_equal_for_one_and_many_drafts(
     assert (at_one > 0) == issues
 
 
+def test_order_and_instant_oracles_issue_one_statement_per_table(
+    working: Working,
+) -> None:
+    """Under the whole-emit draft set, C21 issues one statement per table, C22
+    one (`history`) and C23 one per records table."""
+    counter = _counted(working)
+    drafts = whole_emit_column_drafts(working.state)
+    categories = [table.spec.category for table in working.state.tables.values()]
+
+    issued = {
+        oracle.code: _statements(oracle.declaring_drafts, working, counter, drafts)
+        for oracle in NEW_ORACLES
+        if oracle.code in {"C21", "C22", "C23"}
+    }
+
+    assert issued == {
+        "C21": len(categories),
+        "C22": 1,
+        "C23": categories.count("records"),
+    }
+
+
 @pytest.mark.parametrize(
     "run", [pytest.param(run, id=code) for run, code in _SPANNING_RUNS]
 )

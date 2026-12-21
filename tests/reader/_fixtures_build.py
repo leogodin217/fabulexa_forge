@@ -5,7 +5,8 @@ spanning positive emit through `_support.sidecar_builder.write_emit` only;
 `build_spanning_variant` writes it with one `SpanningVariant`'s defect applied
 and `build_all_fixtures` builds the spanning emit plus every variant.
 `build_history_series` writes the corrupter fixture through the same builder
-and stays out of `build_all_fixtures`.
+and stays out of `build_all_fixtures`, as does `build_level_series`, one
+record's series of given values.
 
 All builder functions are module-level so they can be tested independently.
 """
@@ -859,6 +860,52 @@ def build_history_series(dest: Path) -> None:
         dest: The emit directory; created when absent.
     """
     _write_series(dest)
+
+
+def build_level_series(
+    dest: Path, values: tuple[str | None, ...], *, marked: bool, defect: Defect | None
+) -> None:
+    """Build an emit of one `thing` t0, whose tracked `prop__level` takes
+    `values` at 0, 10, 20..., the last its records cell.
+
+    Args:
+        dest: An existing, empty directory.
+        values: The series.
+        marked: Whether `prop__level` carries `may_be_emptied`.
+        defect: The named defect to write it as, or None.
+    """
+    level = prop_column(
+        "prop__level",
+        "VARCHAR",
+        history_tracked=True,
+        temporal_class="tracked",
+        may_be_emptied=True if marked else None,
+    )
+    thing = TypeDecl(
+        name="thing",
+        role="dimension",
+        origins=(OriginDecl("listed", "listed"),),
+        properties=(level,),
+    )
+    last = 10 * (len(values) - 1)
+    write_emit(
+        dest,
+        types=(thing,),
+        rows={
+            "history": [
+                history_row("thing", "t0", "level", 10 * i, value)
+                for i, value in enumerate(values)
+            ],
+            "records__thing": [
+                {
+                    **structural_row("t0", 0, 0, last, "listed", None),
+                    "prop__level": values[-1],
+                }
+            ],
+        },
+        branches=_SPANNING_TRUNK,
+        defect=defect,
+    )
 
 
 def build_all_fixtures(root: Path) -> dict[str, Path]:

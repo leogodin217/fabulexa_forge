@@ -254,6 +254,15 @@ def test_c23_index_gap_declares(working: Working) -> None:
     assert working.declared(C23Oracle(), gap, later) == {0}
 
 
+def test_c23_removal_declares_only_when_it_leaves_a_gap(working: Working) -> None:
+    """Removing ward b01 leaves index 1 alone (a gap); removing a04, the last
+    patient, leaves 0, 1, 2."""
+    first = draft(working.remove(_WARDS, _B01))
+    last = draft(working.remove(_PATIENTS, _A04))
+
+    assert working.declared(C23Oracle(), first, last) == {0}
+
+
 def test_c23_creation_order_reversed_declares(working: Working) -> None:
     """a03 created at 1, before a02 (index 1, created 5), breaks the
     order."""

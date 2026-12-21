@@ -294,6 +294,27 @@ def test_c21_sim_time_past_slice_at_declares(working: Working) -> None:
     assert working.declared(C21Oracle(), past, at) == {0}
 
 
+def test_c21_entered_past_slice_at_declares(working: Working) -> None:
+    """a02's `entered__care` at 150 lies past slice_at; a03's at slice_at
+    itself and a04's run number 150 (a value, no instant) do not."""
+    entered = "prop__entered__care"
+    past = draft(working.write(_PATIENTS, _patient("a02"), entered, 150))
+    at = draft(working.write(_PATIENTS, _patient("a03"), entered, 100))
+    value = draft(working.write(_PATIENTS, _patient("a04"), "prop__run__care", 150))
+
+    assert working.declared(C21Oracle(), past, at, value) == {0}
+
+
+def test_c21_unread_cell_of_a_failing_row_does_not_declare(working: Working) -> None:
+    """An earlier operation put a02's `entered__care` past slice_at; writing
+    its ward declares nothing."""
+    working.write(_PATIENTS, _patient("a02"), "prop__entered__care", 150)
+    working.begin()
+    unread = draft(working.write(_PATIENTS, _patient("a02"), "prop__ward", "b02"))
+
+    assert working.declared(C21Oracle(), unread) == frozenset()
+
+
 # ---------------------------------------------------------------------------
 # C22
 # ---------------------------------------------------------------------------
@@ -331,6 +352,41 @@ def test_c22_repeated_value_declares(working: Working) -> None:
     )
 
     assert working.declared(C22Oracle(), repeated, changed) == {0}
+
+
+def test_c22_creation_null_moved_behind_another_row_declares(
+    working: Working,
+) -> None:
+    """Queue c01's NULL creation head moved from 0 to 40 follows its head at
+    30, in an unmarked column; c02's, its series' one row, stays the first."""
+    behind = draft(
+        working.write(
+            _HISTORY, _event("engine__queue", "c01", "head", 0), "sim_time", 40
+        )
+    )
+    alone = draft(
+        working.write(
+            _HISTORY, _event("engine__queue", "c02", "head", 0), "sim_time", 40
+        )
+    )
+
+    assert working.declared(C22Oracle(), behind, alone) == {0}
+
+
+def test_c22_column_act_declares_only_through_a_late_null(working: Working) -> None:
+    """Earlier operations moved c01's NULL head behind its other row and tied
+    a02's state series. Renaming the head's column, whose mark the NULL clause
+    reads, declares; renaming the state's, which the tie does not read, does
+    not."""
+    working.write(_HISTORY, _event("engine__queue", "c01", "head", 0), "sim_time", 40)
+    working.write(_HISTORY, _event("patient", "a02", "state__care", 15), "sim_time", 5)
+    working.begin()
+    emptied = draft(
+        working.rename("records__engine__queue", "prop__head", "prop__front")
+    )
+    tied = draft(working.rename(_PATIENTS, "prop__state__care", "prop__stage__care"))
+
+    assert working.declared(C22Oracle(), emptied, tied) == {0}
 
 
 def test_c22_touch_off_the_broken_series_does_not_declare(working: Working) -> None:
