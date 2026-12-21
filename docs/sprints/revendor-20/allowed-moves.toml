@@ -57,6 +57,14 @@ paths = ["forge-real-emit-*/corrupt/every.yaml", "forge-real-emit-*/corrupt/ever
 cause = "phases 2 to 5: a fixture world that broke C18 or C22 to C26 is corrected; a golden built on it moves by the corrected cells and columns alone. The build names each world and its files in the phase's commit before it re-records"
 paths = ["tests/exporters/streaming/golden/*", "tests/playback/golden/*/*", "tests/integration/golden/*", "tests/derivations/golden/*/*"]
 
-# NOT allowed: any data file (CSV, JSONL) of a clean export of nhs, security-logs, saas-billing, ride-sharing or parent-child;
-# in retail and the marketplace any data file not named above (facts, zones, storefronts, dates, every stream of the marketplace);
-# x-packed data files; in the goldens of the last block, any difference that is not a corrected cell or column.
+[[move]]
+cause = "composite PR #211 (control, 2026-12-21): invented values are drawn by name, so they change once in every projected world but ride-sharing and cascade: people, companies, products and their addresses, birth dates, emails, and what an export prints of them. The build lists the files and columns after its rehearsal; counts, keys, dates of events, amounts and states do not move"
+paths = [
+  "forge-clean-identity/nhs-*/*", "forge-clean-identity/saas-billing-*/*", "forge-clean-identity/security-logs-*/*",
+  "forge-clean-identity/parent-child-*/*", "forge-clean-identity/retail-*/*", "forge-clean-identity/ride-sharing-marketplace-*/*",
+  "forge-real-emit-*/x-*/*/*",
+]
+
+# NOT allowed: any column of a clean export that is not an invented person, company, product or place of one, in any world;
+# any data file of ride-sharing; x-packed data files beyond those columns; in the goldens of the fixture block, any difference
+# that is not a corrected cell or column.
