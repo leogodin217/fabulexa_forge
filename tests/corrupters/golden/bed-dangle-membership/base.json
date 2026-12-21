@@ -1,5 +1,5 @@
 {
-  "base_format_version": 19,
+  "base_format_version": 20,
   "branches": [
     {
       "fork_path": "trunk",
@@ -212,6 +212,7 @@
           "engine_written": "capacity",
           "history_tracked": true,
           "name": "prop__capacity__units",
+          "required": true,
           "temporal_class": "tracked",
           "type": "BIGINT"
         },
@@ -219,6 +220,7 @@
           "engine_written": "capacity",
           "history_tracked": false,
           "name": "prop__capacity__allocated",
+          "required": true,
           "temporal_class": "slice_only",
           "type": "BIGINT"
         },
@@ -226,6 +228,7 @@
           "engine_written": "capacity",
           "history_tracked": false,
           "name": "prop__capacity__retiring",
+          "required": true,
           "temporal_class": "slice_only",
           "type": "BOOLEAN"
         },
@@ -234,6 +237,7 @@
           "history_tracked": true,
           "name": "prop__capacity__queue",
           "references": "engine__queue",
+          "required": true,
           "temporal_class": "tracked",
           "type": "VARCHAR"
         },
@@ -553,6 +557,7 @@
           "engine_written": "capacity",
           "history_tracked": true,
           "name": "prop__capacity__units",
+          "required": true,
           "temporal_class": "tracked",
           "type": "BIGINT"
         },
@@ -560,6 +565,7 @@
           "engine_written": "capacity",
           "history_tracked": false,
           "name": "prop__capacity__allocated",
+          "required": true,
           "temporal_class": "slice_only",
           "type": "BIGINT"
         },
@@ -567,6 +573,7 @@
           "engine_written": "capacity",
           "history_tracked": false,
           "name": "prop__capacity__retiring",
+          "required": true,
           "temporal_class": "slice_only",
           "type": "BOOLEAN"
         },
@@ -575,6 +582,7 @@
           "history_tracked": true,
           "name": "prop__capacity__queue",
           "references": "engine__queue",
+          "required": true,
           "temporal_class": "tracked",
           "type": "VARCHAR"
         },
@@ -761,7 +769,6 @@
     "admission": {
       "capacity": null,
       "collections": [],
-      "key": "admission",
       "lifecycles": [],
       "origins": {
         "listed": {
@@ -782,7 +789,6 @@
       "collections": [
         "capacity__holders"
       ],
-      "key": "bed",
       "lifecycles": [],
       "origins": {
         "listed": {
@@ -795,7 +801,6 @@
     "doctor": {
       "capacity": null,
       "collections": [],
-      "key": "doctor",
       "lifecycles": [],
       "origins": {
         "listed": {
@@ -808,7 +813,6 @@
     "patient": {
       "capacity": null,
       "collections": [],
-      "key": "patient",
       "lifecycles": [],
       "origins": {
         "listed": {
@@ -821,7 +825,6 @@
     "staff": {
       "capacity": null,
       "collections": [],
-      "key": "staff",
       "lifecycles": [],
       "origins": {
         "listed": {
@@ -842,7 +845,6 @@
       "collections": [
         "capacity__holders"
       ],
-      "key": "team",
       "lifecycles": [],
       "origins": {
         "listed": {
