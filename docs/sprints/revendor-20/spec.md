@@ -1,7 +1,8 @@
 # Sprint: revendor-20
 
 Forge reads base format 20. Plan `finish`, item C2, first part. Standard tier. Branch `revendor-20`, cut from
-main `eab7af85`. Composite is frozen at tag `base-format-20-freeze` (`a05360ac1`).
+main `eab7af85`. Composite is frozen at tag `base-format-20-freeze-2` (`65e40fad5`; the contract is
+the same, byte for byte, as at the first tag `base-format-20-freeze`, `a05360ac1`, which this was planned from).
 
 The second part is [`format-20-examples`](../format-20-examples/spec.md): role names in `where` and `init`, what the pages say,
 the published worlds. This part lands on main by itself; decision 1 says why.
@@ -36,6 +37,8 @@ nine private rules as check codes; `defects.json` version 5; fixtures and golden
   finds no row and `IS NOT NULL` finds all of them; a partly emptied column of 300,000 rows missed 122,880 (one row group). `IS DISTINCT FROM`
   is wrong too. Equality and range filters, and the values read, were right in every case tried (40 files: automatic and four forced compressions, two types).
   `SET disabled_optimizers = 'filter_pushdown'` cures both. The setting reaches every cursor of the connection, and `RESET` restores it.
+  Measured again in phase 2: the fault needs a run-length-encoded column (BIGINT or DOUBLE with long runs of different values, from about 40 rows; never text or a constant),
+  emptied whole, and a NULL test DuckDB can push down as a plain filter. A test inside an OR is answered right.
 - **`corrupt` cannot make such a file.** Its writer creates every table fresh from Arrow (`corrupters/base_writer.py`), and a fresh all-NULL
   column reads right. Only a bundle someone edits with UPDATE has it. The list's sentence that `null_cells` can make one does not hold.
 - **Cost.** Composite's C21 to C26 on five format-19 emits: 0.3 to 1.3 s together; C26 at most 0.5 s (nhs). On Cascade, the largest emit
@@ -184,7 +187,7 @@ One oracle per new code, each `CheckOracle` as today: it evaluates `validate`'s 
 | `history-time-increases`, `history-value-changes` | C22 | a creation row holding NULL that `shift_sim_time` moves behind another row |
 | `one-row-per-record`, `record-index-dense` | C23 | nothing |
 | `declared-value-holds` | C24 | `history.value` out of bounds or not decodable; NaN; a bounded column that `schema_drift` retypes to text |
-| `engine-column-holds-type` | C12 for the type, C24 for a NULL | nothing |
+| `engine-column-holds-type` | C12 for the type, C24 for a NULL | nothing; the check does not cover a retyped `elem__run` or `prop__run`, which the rule did |
 | `membership-owner-exists` | C10 | nothing |
 | `interval-within-holder` | C26 | a wait past its state; `engine__waiter` rows, whose status, `requested_at` or subject an operation changed |
 | none | C25 | `duplicate_rows`, `insert_rows`, `null_cells`, `mutate_cells` on a kind with a `presentation_id` |
@@ -247,8 +250,8 @@ the two contract sentences in `reader/documentation.py` (`value`; `required` if 
 or role tables with rows and without the columns the contract reads (`elem__role_name`, `elem__claim`, `elem__on_acquired_rule`, `member__subject__*`): they get them here, for C26 too,
 so each file is opened once. A golden built on one moves by those columns alone.
 **Steps:** source, then migrate (fan-out over the fixtures), then author.
-**Tests:** one breaking fixture per clause in the table above; a zero-length interval fails C10; a stored column emptied by UPDATE after close
-(the reproduction) fails C7, and C6 still sees it; the connection's setting is as before, also after a check raised; each operation of the table declares its code and
+**Tests:** one breaking fixture per clause in the table above; a zero-length interval fails C10; the reproduction (above) is answered right with the pushdown off and wrong with it on, C6 still sees a column emptied by UPDATE
+(C7 tests NULL inside an OR, so its verdict never depended on the setting; phase 4 adds the case where one does, C24 on a never-NULL column); the connection's setting is as before, also after a check raised; each operation of the table declares its code and
 `validate` fails exactly the declared ones.
 
 | Action | File |
@@ -349,7 +352,7 @@ between the end of one nightly and 01:20, by control. The kits hold the emit roo
 
 | Step | Who | What |
 |---|---|---|
-| Before | freeze-emits | all worlds under `~/.cache/forge-control/emits/a05360ac1/`, conformant |
+| Before | freeze-emits-2 | all worlds under `~/.cache/forge-control/emits/65e40fad5/`, conformant |
 | Before | this sprint | the kit patch: the emit root, named in one place that the three defaults read, `contract_rules.py` rewritten to read version 5, `CAPTURES.md`; its selftests, one nhs real-emit run and one clean-identity capture of the seven worlds pass on this branch, and the capture moves only what `allowed-moves.toml` names |
 | 1 | control | tag forge main `base-format-19`, as `base-format-15` was |
 | 2 | control | merge the pull request on green CI |
@@ -361,9 +364,9 @@ between the end of one nightly and 01:20, by control. The kits hold the emit roo
 If the merge is reverted, steps 3 and 4 are undone from their backups; the old emits stand until step 6. If the merge comes too late for steps 3
 and 4 before 01:20, hold the merge to the next morning: a half-switched night fails every real-emit check.
 
-**The emits will be made once more** (control, 2026-12-21). The owner ruled that a reworded projection text renaming everybody is a bug; composite fixes it on top of the freeze.
-Invented values in the nine projected worlds except Cascade change again, and the freeze tag and the emits folder get new names, which control gives. Until then: the kit patch holds the
-emit folder's name in one place, nothing written here quotes a person or product from the published copies, and control widens the allowed file. Phases 1 to 6 do not depend on it.
+**The emits were made once more** (control, 2026-12-21). The owner ruled that a reworded projection text renaming everybody is a bug; composite fixed it on top of the freeze. The emits of
+tag `base-format-20-freeze-2` stand in `~/.cache/forge-control/emits/65e40fad5/`, ready when its README.md says so. The kit patch and every real-emit run use that folder, named in one place.
+The invented columns of every projected world but ride-sharing and Cascade differ from the format-19 emits, not only retail's and the marketplace's. No other clean data may move.
 
 Item C3 and D1 need forge to read format 20, not the new checks. Both can start on this branch after phase 1 and re-pin at the landing.
 
@@ -402,6 +405,8 @@ sharing the history scans of C21, C22 and C24. If nhs is still over after that, 
 6. **Fixtures declare their roles.** Lost: *the builder collects them from the rows*: C18 would then hold by construction and test nothing.
 7. **A column a check reads and the sidecar does not declare is a failure on a table with rows, not a skip.** The precedent is C18 on `engine__decision`. So `schema_drift` on `elem__role_name`
    or `elem__claim` declares C18 or C26. Lost: *a skip*: a renamed role column would pass the check about roles. Lost: *a failure on an empty table too*: no row breaks anything.
+   Added in phase 2: *a retyped `elem__run` or `engine__decision.prop__run` breaks no check* when its values still cast. C12 holds the type of `engine_written` columns only, and C18 reads a run
+   through a cast. Forge's rule covered it; the contract does not, so it is `none` (as decision 3). Lost: *a clause of forge's own in C12*: `validate` would fail what the contract allows.
 8. **Rules move to codes in the phase that builds their check.** Lost: *all checks first, the corrupter after*: `corrupt` refuses an output that fails an
    undeclared check, so every phase between would be red.
 9. **Goldens are re-recorded once per phase, by its cause.** 150 cases, one script. Each phase's diff is read as parsed JSON against its row in `allowed-moves.toml`.
@@ -428,7 +433,7 @@ sharing the history scans of C21, C22 and C24. If nhs is still over after that, 
 ## Success criteria
 
 - [ ] `contract/` is byte-identical to the tag's `docs/contract` files.
-- [ ] Forge's `validate` and composite's `check_published_conformance.py` agree on every emit under `a05360ac1` and on every spanning variant.
+- [ ] Forge's `validate` and composite's `check_published_conformance.py` agree on every emit under `65e40fad5` and on every spanning variant.
 - [ ] No source, test or page names `contract_rules` or `contract-only`, save `docs/migrations/` and finished sprints.
 - [ ] Only the paths of `allowed-moves.toml` move.
 - [ ] `gate make check` green on the final tree; CI green.

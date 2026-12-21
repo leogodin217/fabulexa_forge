@@ -68,7 +68,7 @@ each trap with a query that a test runs on the pathway recipe world, where a pat
 **Runs:** nhs, retail, ride-sharing-marketplace and security-logs once each at the end, under `gate --exclusive`, for the pages that quote a run (`readme_sql.py`, `corrupt`). The other three run in the nightly only.
 
 ### Phase 4 (E4): The committed matrix, and cleanup (1.25 h)
-`docs/qa/merge-gate/` regenerated at a05360ac1, with one domain reading per profile that moved. Then the small findings.
+`docs/qa/merge-gate/` regenerated at 65e40fad5, with one domain reading per profile that moved. Then the small findings.
 
 **Sprint end (0.5 h):** the whole-diff review. **Total: 4.75 h.**
 
