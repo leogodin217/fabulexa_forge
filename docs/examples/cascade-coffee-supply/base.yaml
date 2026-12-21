@@ -1,0 +1,2238 @@
+# ExportConfig: Cascade Coffee Supply, base mode (every record)
+# =============================================================================
+# uv run fabulexa-forge export <emit_dir> docs/examples/cascade-coffee-supply/base.yaml <out>.duckdb --fmt duckdb
+#
+# What it is for: checking an answer. One flat table a kind, every column the data
+# carries, at the end of the data, in the words and ids of source.yaml.
+#
+# Author decisions
+# ----------------
+#   EXCLUDE  nothing. The three engine kinds with no rows keep their contract names
+#            and are allowlisted in expected-empty.yaml.
+#   KEYS     source.yaml's elections. A kind that elects record_index has its
+#            `<thing>_key` alone; the five with a presentation_id have both.
+#   RENAME   every table and column takes source.yaml's word, a reference its
+#            `_key` form. What source.yaml leaves out is named here in the same way
+#            (`<lifecycle>_runs`, employees.jobs_in_hand).
+#   RENDER   every instant a timestamp. Lengths of time stay nanoseconds (`_ns`).
+#   Kept that no other shape has: outside_causes, work_queues, origin and
+#   origin_number. A teacher's file, not a learner's: origin says which step made a row.
+# - Times are the emit's own anchor, America/Los_Angeles: no `rebase:`.
+
+title: "Cascade Coffee Supply: every record"
+mode: base
+
+readme_overlay: README-records.md
+
+keys:
+  account: presentation_id
+  contact: record_index
+  prospect: record_index
+  site_card: record_index
+  opportunity: record_index
+  quote: record_index
+  order: presentation_id
+  order_line: record_index
+  shipment: record_index
+  return_request: record_index
+  invoice: presentation_id
+  invoice_line: record_index
+  payment: record_index
+  payment_application: record_index
+  credit_note: record_index
+  statement: record_index
+  dunning_notice: record_index
+  support_case: presentation_id
+  case_touch: record_index
+  channel_thread: record_index
+  thread_member: record_index
+  equipment_unit: record_index
+  service_plan_contract: record_index
+  work_order: record_index
+  visit: record_index
+  part_usage: record_index
+  truck: record_index
+  product: record_index
+  product_category: record_index
+  region: record_index
+  territory: record_index
+  city: record_index
+  place: record_index
+  policy: record_index
+  outside_cause: record_index
+  department: record_index
+  job_role: record_index
+  applicant: record_index
+  employee: presentation_id
+  absence: record_index
+  shift_cover: record_index
+  overtime: record_index
+  payslip: record_index
+  job_requisition: record_index
+  engine__timetable_version: record_index
+  engine__service: record_index
+  engine__occurrence: record_index
+  engine__enrollment: record_index
+  engine__queue: record_index
+  engine__commitment: record_index
+  engine__decision: record_index
+  engine__pairing: record_index
+
+base:
+  render:
+    - table: records__account
+      render:
+        prop__onboarded_on: {instant: timestamp}
+        prop__billing_anchor_on: {instant: timestamp}
+        prop__last_statement_on: {instant: timestamp}
+        prop__last_paid_on: {instant: timestamp}
+    - table: records__site_card
+      render:
+        prop__opened_on: {instant: timestamp}
+    - table: records__quote
+      render:
+        prop__sent_on: {instant: timestamp}
+        prop__valid_until: {instant: timestamp}
+    - table: records__shipment
+      render:
+        prop__promised_by: {instant: timestamp}
+        prop__delivered_at: {instant: timestamp}
+    - table: records__invoice
+      render:
+        prop__issued_on: {instant: timestamp}
+        prop__due_on: {instant: timestamp}
+    - table: records__payment
+      render:
+        prop__received_on: {instant: timestamp}
+        prop__posted_on: {instant: timestamp}
+    - table: records__credit_note
+      render:
+        prop__issued_on: {instant: timestamp}
+    - table: records__statement
+      render:
+        prop__period_start: {instant: timestamp}
+        prop__period_end: {instant: timestamp}
+        prop__sent_on: {instant: timestamp}
+    - table: records__dunning_notice
+      render:
+        prop__sent_on: {instant: timestamp}
+    - table: records__case_touch
+      render:
+        prop__done_at: {instant: timestamp}
+    - table: records__channel_thread
+      render:
+        prop__opened_at: {instant: timestamp}
+        prop__closed_at: {instant: timestamp}
+    - table: records__equipment_unit
+      render:
+        prop__installed_on: {instant: timestamp}
+        prop__retired_on: {instant: timestamp}
+    - table: records__service_plan_contract
+      render:
+        prop__started_on: {instant: timestamp}
+    - table: records__work_order
+      render:
+        prop__promised_by: {instant: timestamp}
+        prop__arrived_at: {instant: timestamp}
+        prop__finished_on: {instant: timestamp}
+    - table: records__visit
+      render:
+        prop__arrived_at: {instant: timestamp}
+        prop__left_at: {instant: timestamp}
+    - table: records__employee
+      render:
+        prop__hired_on: {instant: timestamp}
+        prop__shift_began: {instant: timestamp}
+        prop__shift_ends: {instant: timestamp}
+        prop__left_on: {instant: timestamp}
+    - table: records__absence
+      render:
+        prop__began_on: {instant: timestamp}
+        prop__ended_on: {instant: timestamp}
+    - table: records__shift_cover
+      render:
+        prop__shift_began: {instant: timestamp}
+        prop__shift_ends: {instant: timestamp}
+    - table: records__overtime
+      render:
+        prop__began_on: {instant: timestamp}
+        prop__ended_on: {instant: timestamp}
+    - table: records__payslip
+      render:
+        prop__paid_on: {instant: timestamp}
+    - table: records__engine__timetable_version
+      render:
+        prop__publish_at: {instant: timestamp}
+        prop__operates_from: {instant: timestamp}
+        prop__operates_to: {instant: timestamp}
+    - table: records__engine__occurrence
+      render:
+        prop__planned_start: {instant: timestamp}
+        prop__planned_end: {instant: timestamp}
+    - table: records__engine__enrollment
+      render:
+        prop__established_at: {instant: timestamp}
+
+  rename:
+    - table: records__account
+      name: accounts
+      columns:
+        record_index: account_key
+        presentation_id: account_id
+        created_sim_time: opened_in_books_at
+        prop__state__ownership: owner_status
+        prop__run__ownership: ownership_runs
+        prop__state__account_standing: status
+        prop__run__account_standing: account_standing_runs
+        prop__state__quoted_orders: quoted_orders_status
+        prop__run__quoted_orders: quoted_orders_runs
+        prop__state__tier_review: tier_review_status
+        prop__run__tier_review: tier_review_runs
+        prop__state__billing_cycle: billing_status
+        prop__run__billing_cycle: billing_cycle_runs
+        prop__state__bill_paying: paying_status
+        prop__run__bill_paying: bill_paying_runs
+        ref_index__from_prospect: prospect_key
+        prop__name: name
+        prop__account_type: account_type
+        prop__tier: tier
+        ref_index__in_city: city_key
+        prop__billing_address: billing_address
+        ref_index__won_from: won_by_opportunity_key
+        prop__onboarded_on: opened_at
+        prop__billing_anchor_on: first_statement_at
+        ref_index__located_at: main_site_key
+        prop__account_owner: sales_rep_id
+        ref_index__account_owner: sales_rep_key
+        ref_index__bills_go_to: billing_contact_key
+        ref_index__day_to_day_contact: daily_contact_key
+        prop__ar_balance: balance_cents
+        prop__credit_limit: credit_limit_cents
+        prop__promised_to_settle: promised_to_settle
+        prop__last_statement_on: last_statement_at
+        prop__last_paid_on: last_paid_at
+        prop__payment_day: payment_day
+        prop__pays_by: pays_by
+        ref_index__latest_quote: latest_quote_key
+        ref_index__awaits_hire: awaits_vacancy_key
+      descriptions:
+        record_index: >-
+          The account's running number: the number every account_key joins.
+        presentation_id: >-
+          The account's number.
+        created_sim_time: >-
+          When the account came into these books: 2025-10-01 for every customer from
+          before; opened_at has the real date.
+        prop__state__ownership: >-
+          Whether somebody looks after it: a representative of its own, a colleague
+          minding it, or nobody.
+        prop__run__ownership: >-
+          How many times ownership has begun.
+        prop__state__account_standing: >-
+          How the customer stands with Cascade: trading, overdue, on credit hold, closed.
+        prop__run__account_standing: >-
+          How many times account standing has begun.
+        prop__state__quoted_orders: >-
+          The latest step of quoted orders.
+        prop__run__quoted_orders: >-
+          How many times quoted orders has begun.
+        prop__state__tier_review: >-
+          The latest step of tier review.
+        prop__run__tier_review: >-
+          How many times tier review has begun.
+        prop__state__billing_cycle: >-
+          The latest step of billing cycle.
+        prop__run__billing_cycle: >-
+          How many times billing cycle has begun.
+        prop__state__bill_paying: >-
+          The latest step of bill paying.
+        prop__run__bill_paying: >-
+          How many times bill paying has begun.
+        ref_index__from_prospect: >-
+          The entry on the sales team's list it was; empty on those who were customers
+          before 2025-10-01.
+        ref_index__in_city: >-
+          The city of its main address.
+        ref_index__won_from: >-
+          The opportunity that won it; empty on those who were customers before
+          2025-10-01.
+        prop__onboarded_on: >-
+          When the account was opened.
+        prop__billing_anchor_on: >-
+          The date of its first statement, or for a customer won since the day its account
+          was opened; statements fall on the same day of the month.
+        ref_index__located_at: >-
+          Its main site.
+        prop__account_owner: >-
+          The account representative who looks after it; empty from the day one leaves
+          until a colleague takes the account over, and once the account is closed.
+        ref_index__account_owner: >-
+          The account representative who looks after it, as a running number.
+        ref_index__bills_go_to: >-
+          Who there gets its bills, statements and reminders.
+        ref_index__day_to_day_contact: >-
+          Who runs the place day to day, and gets in touch when a machine fails.
+        prop__last_statement_on: >-
+          When its last statement was cut, or its account was opened if it has had none.
+        prop__last_paid_on: >-
+          When its last payment came in; empty until its first in these books.
+        ref_index__latest_quote: >-
+          The last quote it accepted; empty on a customer who never accepted one.
+        ref_index__awaits_hire: >-
+          The vacancy whose new hire will take the account over from the colleague minding
+          it; empty when no colleague is minding it for one.
+
+    - table: records__contact
+      name: contacts
+      columns:
+        record_index: contact_key
+        created_sim_time: created_at
+        ref_index__from_card: site_card_key
+        ref_index__from_prospect: prospect_key
+        prop__name: name
+        prop__business: business_name
+        prop__role_at_account: role
+        prop__works_for: account_id
+        ref_index__works_for: account_key
+        ref_index__located_at: place_key
+      descriptions:
+        record_index: >-
+          The contact's running number: the number every contact_key joins, and its id in
+          the app database.
+        created_sim_time: >-
+          When it came into these books.
+        ref_index__from_card: >-
+          The old site card the person was copied from; empty on people met since.
+        ref_index__from_prospect: >-
+          The entry on the sales team's list the person was noted down from; empty on the
+          people of customers older than 2025-10-01.
+        prop__works_for: >-
+          The customer they work for; empty while their business is not one.
+        ref_index__works_for: >-
+          The customer they work for, as a running number.
+        ref_index__located_at: >-
+          Where they are to be found.
+
+    - table: records__prospect
+      name: prospects
+      columns:
+        record_index: prospect_key
+        created_sim_time: created_at
+        prop__state__courting: status
+        prop__run__courting: courting_runs
+        prop__name: name
+        prop__account_type: account_type
+        ref_index__in_city: city_key
+        prop__street_address: street_address
+        prop__owner_name: owner_name
+      descriptions:
+        record_index: >-
+          The prospect's running number: the number every prospect_key joins, and its id
+          in the app database.
+        created_sim_time: >-
+          When it came into these books.
+        prop__state__courting: >-
+          How far the talks have come.
+        prop__run__courting: >-
+          How many times courting has begun.
+        ref_index__in_city: >-
+          The city it is in or nearest to.
+
+    - table: records__site_card
+      name: old_site_cards
+      columns:
+        record_index: old_site_card_key
+        created_sim_time: created_at
+        prop__state__books_opening: copying_status
+        prop__run__books_opening: books_opening_runs
+        prop__for_account: account_id
+        ref_index__for_account: account_key
+        prop__site_name: site_name
+        ref_index__in_city: city_key
+        prop__site_address: site_address
+        prop__main_site: main_site
+        prop__opened_on: opened_at
+        prop__owner_name: owner_name
+        prop__manager_name: manager_name
+        prop__bookkeeper_name: bookkeeper_name
+      descriptions:
+        record_index: >-
+          The old site card's running number: the number every old_site_card_key joins,
+          and its id in the app database.
+        created_sim_time: >-
+          When it came into these books.
+        prop__state__books_opening: >-
+          The latest step of books opening.
+        prop__run__books_opening: >-
+          How many times books opening has begun.
+        prop__for_account: >-
+          The customer whose site it is.
+        ref_index__for_account: >-
+          The customer whose site it is, as a running number.
+        ref_index__in_city: >-
+          The city the site is in or nearest to.
+        prop__opened_on: >-
+          When Cascade first supplied the site.
+
+    - table: records__opportunity
+      name: opportunities
+      columns:
+        record_index: opportunity_key
+        created_sim_time: opened_at
+        prop__state__pursuit_owner: owner_status
+        prop__run__pursuit_owner: pursuit_owner_runs
+        prop__state__sales_pursuit: status
+        prop__run__sales_pursuit: sales_pursuit_runs
+        ref_index__prospect: prospect_key
+        prop__raised_for: raised_by_account_id
+        ref_index__raised_for: raised_by_account_key
+        prop__business_name: business_name
+        prop__business_type: business_type
+        ref_index__in_city: city_key
+        prop__for_account: account_id
+        ref_index__for_account: account_key
+        prop__owner_rep: sales_rep_id
+        ref_index__owner_rep: sales_rep_key
+        ref_index__talking_to: contact_key
+        prop__source: source
+        prop__about: about
+        ref_index__wants: product_key
+        ref_index__plan_for: equipment_key
+        prop__how_many: quantity
+        prop__expected_value: expected_value_cents
+        ref_index__quote: latest_quote_key
+        prop__lost_reason: lost_reason
+      descriptions:
+        record_index: >-
+          The opportunity's running number: the number every opportunity_key joins, and
+          its id in the app database.
+        created_sim_time: >-
+          When it came in.
+        prop__state__pursuit_owner: >-
+          Whether somebody looks after it: a representative of its own, a colleague
+          minding it, or nobody.
+        prop__run__pursuit_owner: >-
+          How many times pursuit owner has begun.
+        prop__state__sales_pursuit: >-
+          The stage it is in; a finished one is won, lost or went_quiet.
+        prop__run__sales_pursuit: >-
+          How many times sales pursuit has begun.
+        ref_index__prospect: >-
+          The entry on the sales team's list it came from; empty when a customer of old
+          has something in mind.
+        prop__raised_for: >-
+          The customer who raised it; empty when it came from a business that was not a
+          customer.
+        ref_index__raised_for: >-
+          The customer who raised it, as a running number.
+        ref_index__in_city: >-
+          The city the business is in or nearest to.
+        prop__for_account: >-
+          The customer it is with; for a business that was not one, empty until its
+          account is opened.
+        ref_index__for_account: >-
+          The customer it is with, as a running number.
+        prop__owner_rep: >-
+          The representative whose opportunity it is.
+        ref_index__owner_rep: >-
+          The representative whose opportunity it is, as a running number.
+        ref_index__talking_to: >-
+          The person there the representative talks to; empty until they have talked.
+        ref_index__wants: >-
+          What they want, as the representative understands it; empty until they have
+          talked.
+        ref_index__plan_for: >-
+          The machine without a plan that a service plan is wanted for; empty when it is
+          about something else.
+        ref_index__quote: >-
+          The latest quote; empty until there is one.
+
+    - table: records__quote
+      name: quotes
+      columns:
+        record_index: quote_key
+        created_sim_time: written_at
+        prop__state__quote_standing: status
+        prop__run__quote_standing: quote_standing_runs
+        ref_index__for_opportunity: opportunity_key
+        prop__business_name: business_name
+        prop__for_account: account_id
+        ref_index__for_account: account_key
+        prop__sent_by: sales_rep_id
+        ref_index__sent_by: sales_rep_key
+        ref_index__sent_to: contact_key
+        ref_index__product: product_key
+        prop__quantity: quantity
+        prop__unit_price: unit_price_cents
+        prop__amount: amount_cents
+        prop__sent_on: sent_at
+        prop__valid_until: valid_until
+        ref_index__thread: conversation_key
+      descriptions:
+        record_index: >-
+          The quote's running number: the number every quote_key joins, and its id in the
+          app database.
+        created_sim_time: >-
+          When it was begun.
+        prop__state__quote_standing: >-
+          What became of it.
+        prop__run__quote_standing: >-
+          How many times quote standing has begun.
+        ref_index__for_opportunity: >-
+          The opportunity it was written for.
+        prop__for_account: >-
+          The customer it is for; for a business that was not one, empty until it signs.
+        ref_index__for_account: >-
+          The customer it is for, as a running number.
+        prop__sent_by: >-
+          The representative who wrote it.
+        ref_index__sent_by: >-
+          The representative who wrote it, as a running number.
+        ref_index__sent_to: >-
+          The person it was sent to.
+        ref_index__product: >-
+          What is offered.
+        prop__sent_on: >-
+          When it was sent; empty while it is being written.
+        prop__valid_until: >-
+          When it runs out: the time the sales policy gives from its sending, and then to
+          the end of that evening. 0 while it is being written.
+        ref_index__thread: >-
+          The email it went out in.
+
+    - table: records__order
+      name: orders
+      columns:
+        record_index: order_key
+        presentation_id: order_id
+        created_sim_time: placed_at
+        prop__state__order_fulfillment: status
+        prop__run__order_fulfillment: order_fulfillment_runs
+        prop__for_account: account_id
+        ref_index__for_account: account_key
+        ref_index__from_quote: quote_key
+        prop__sales_rep: sales_rep_id
+        ref_index__sales_rep: sales_rep_key
+        prop__channel: channel
+        prop__pick_priority: pick_priority
+        ref_index__placed_by: placed_by_contact_key
+        ref_index__deliver_to: deliver_to_site_key
+        prop__line_count: line_count
+        prop__amount: amount_cents
+        prop__delivery_charge: delivery_charge_cents
+        prop__invoice: invoice_id
+        ref_index__invoice: invoice_key
+        prop__hold_reason: hold_reason
+        ref_index__located_at: place_key
+        prop__still_to_send: rest_to_follow
+        prop__boxes_packed: boxes_packed
+      descriptions:
+        record_index: >-
+          The order's running number: the number every order_key joins.
+        presentation_id: >-
+          The order's number.
+        created_sim_time: >-
+          When the order was placed.
+        prop__state__order_fulfillment: >-
+          Where the order stands.
+        prop__run__order_fulfillment: >-
+          How many times order fulfillment has begun.
+        prop__for_account: >-
+          The customer who placed it.
+        ref_index__for_account: >-
+          The customer who placed it, as a running number.
+        ref_index__from_quote: >-
+          The accepted quote it was written from, at the quoted price; empty on an
+          everyday order.
+        prop__sales_rep: >-
+          The representative who looked after the customer when the order was placed;
+          empty when nobody did: theirs had left, and no colleague had taken the account
+          over yet.
+        ref_index__sales_rep: >-
+          The representative who looked after the customer when the order was placed, as a
+          running number.
+        ref_index__placed_by: >-
+          Who at the customer placed it.
+        ref_index__deliver_to: >-
+          The site the goods go to.
+        prop__invoice: >-
+          The bill for it; empty until its last box has left.
+        ref_index__invoice: >-
+          The bill for it, as a running number.
+        ref_index__located_at: >-
+          Where the order is: with the sales floor until it is picked, then wherever its
+          latest box is.
+
+    - table: records__order_line
+      name: order_lines
+      columns:
+        record_index: order_line_key
+        created_sim_time: created_at
+        prop__state__pricing: pricing_status
+        prop__run__pricing: pricing_runs
+        prop__state__as_quoted: quoted_status
+        prop__run__as_quoted: as_quoted_runs
+        prop__written_for: written_for_order_id
+        ref_index__written_for: written_for_order_key
+        prop__on_order: order_id
+        ref_index__on_order: order_key
+        prop__line_number: line_number
+        ref_index__product: product_key
+        prop__quantity: quantity
+        prop__unit_price_charged: unit_price_cents
+        prop__line_amount: line_amount_cents
+        prop__back_ordered: back_ordered
+      descriptions:
+        record_index: >-
+          The order line's running number: the number every order_line_key joins, and its
+          id in the app database.
+        created_sim_time: >-
+          When it came into these books.
+        prop__state__pricing: >-
+          The latest step of pricing.
+        prop__run__pricing: >-
+          How many times pricing has begun.
+        prop__state__as_quoted: >-
+          The latest step of as quoted.
+        prop__run__as_quoted: >-
+          How many times as quoted has begun.
+        prop__written_for: >-
+          The order that was being taken down; the same as `order_id`.
+        ref_index__written_for: >-
+          The order that was being taken down, as a running number.
+        prop__on_order: >-
+          The order it is on.
+        ref_index__on_order: >-
+          The order it is on, as a running number.
+        ref_index__product: >-
+          What was ordered.
+
+    - table: records__shipment
+      name: shipments
+      columns:
+        record_index: shipment_key
+        created_sim_time: packed_at
+        prop__state__delivery: status
+        prop__run__delivery: delivery_runs
+        prop__for_order: order_id
+        ref_index__for_order: order_key
+        prop__shipment_number: shipment_number
+        ref_index__deliver_to: deliver_to_site_key
+        ref_index__located_at: place_key
+        prop__carrier: carrier
+        prop__promised_by: promised_by
+        prop__delivered_at: delivered_at
+        prop__sent_again: sent_again
+      descriptions:
+        record_index: >-
+          The shipment's running number: the number every shipment_key joins, and its id
+          in the app database.
+        created_sim_time: >-
+          When it was packed.
+        prop__state__delivery: >-
+          Where the box stands.
+        prop__run__delivery: >-
+          How many times delivery has begun.
+        prop__for_order: >-
+          The order whose goods are in it.
+        ref_index__for_order: >-
+          The order whose goods are in it, as a running number.
+        ref_index__deliver_to: >-
+          The site it goes to.
+        ref_index__located_at: >-
+          Where it is: the dock, a van, the carrier's depot while the carrier has it, the
+          customer's site.
+        prop__promised_by: >-
+          When the customer was told it would be there.
+        prop__delivered_at: >-
+          When it arrived; empty until then.
+
+    - table: records__return_request
+      name: returns
+      columns:
+        record_index: return_key
+        created_sim_time: reported_at
+        prop__state__return_handling: status
+        prop__run__return_handling: return_handling_runs
+        prop__for_order: order_id
+        ref_index__for_order: order_key
+        ref_index__line: order_line_key
+        prop__for_account: account_id
+        ref_index__for_account: account_key
+        prop__invoice: invoice_id
+        ref_index__invoice: invoice_key
+        prop__case: case_id
+        ref_index__case: case_key
+        prop__reason: reason
+        ref_index__located_at: place_key
+      descriptions:
+        record_index: >-
+          The return's running number: the number every return_key joins, and its id in
+          the app database.
+        created_sim_time: >-
+          When the customer reported it.
+        prop__state__return_handling: >-
+          What became of it.
+        prop__run__return_handling: >-
+          How many times return handling has begun.
+        prop__for_order: >-
+          The order it is about.
+        ref_index__for_order: >-
+          The order it is about, as a running number.
+        ref_index__line: >-
+          The line the customer says is wrong.
+        prop__for_account: >-
+          The customer who reported it.
+        ref_index__for_account: >-
+          The customer who reported it, as a running number.
+        prop__invoice: >-
+          The bill for that order.
+        ref_index__invoice: >-
+          The bill for that order, as a running number.
+        prop__case: >-
+          The support case in which it was reported.
+        ref_index__case: >-
+          The support case in which it was reported, as a running number.
+        ref_index__located_at: >-
+          Where the goods are: still with the customer, or back in the returns cage.
+
+    - table: records__invoice
+      name: invoices
+      columns:
+        record_index: invoice_key
+        presentation_id: invoice_id
+        created_sim_time: entered_at
+        prop__state__collection: status
+        prop__run__collection: collection_runs
+        prop__state__aging: aging_status
+        prop__run__aging: aging_runs
+        prop__state__dunning: reminder_status
+        prop__run__dunning: dunning_runs
+        prop__for_order: order_id
+        ref_index__for_order: order_key
+        ref_index__from_card: site_card_key
+        prop__for_account: account_id
+        ref_index__for_account: account_key
+        prop__issued_on: issued_at
+        prop__terms_applied: terms_ns
+        prop__due_on: due_at
+        prop__line_count: line_count
+        prop__delivery_charge: delivery_charge_cents
+        prop__amount: amount_cents
+        prop__amount_outstanding: balance_cents
+        prop__days_past_due: days_past_due
+      descriptions:
+        record_index: >-
+          The invoice's running number: the number every invoice_key joins.
+        presentation_id: >-
+          The invoice's number.
+        created_sim_time: >-
+          When it came into these books.
+        prop__state__collection: >-
+          Where the bill stands.
+        prop__run__collection: >-
+          How many times collection has begun.
+        prop__state__aging: >-
+          Whether it is in its terms, past due or no longer owed.
+        prop__run__aging: >-
+          How many times aging has begun.
+        prop__state__dunning: >-
+          How far the reminders about it have come.
+        prop__run__dunning: >-
+          How many times dunning has begun.
+        prop__for_order: >-
+          The order it bills; empty on a bill carried over from the old books.
+        ref_index__for_order: >-
+          The order it bills, as a running number.
+        ref_index__from_card: >-
+          The old site card it was copied from; empty on every bill raised since.
+        prop__for_account: >-
+          The customer who owes it.
+        ref_index__for_account: >-
+          The customer who owes it, as a running number.
+        prop__issued_on: >-
+          When it was raised.
+        prop__terms_applied: >-
+          How long the customer had to pay it: the terms of its tier when the bill was
+          raised, in nanoseconds: a day is 86,400,000,000,000.
+        prop__due_on: >-
+          When it is due.
+
+    - table: records__invoice_line
+      name: invoice_lines
+      columns:
+        record_index: invoice_line_key
+        created_sim_time: billed_at
+        ref_index__for_line: order_line_key
+        prop__on_invoice: invoice_id
+        ref_index__on_invoice: invoice_key
+        prop__line_number: line_number
+        ref_index__product: product_key
+        prop__quantity: quantity
+        prop__unit_price: unit_price_cents
+        prop__line_amount: line_amount_cents
+      descriptions:
+        record_index: >-
+          The invoice line's running number: the number every invoice_line_key joins, and
+          its id in the app database.
+        created_sim_time: >-
+          When it was billed.
+        ref_index__for_line: >-
+          The order line it bills.
+        prop__on_invoice: >-
+          The bill it is on.
+        ref_index__on_invoice: >-
+          The bill it is on, as a running number.
+        ref_index__product: >-
+          What is billed.
+
+    - table: records__payment
+      name: payments
+      columns:
+        record_index: payment_key
+        created_sim_time: created_at
+        prop__state__posting: status
+        prop__run__posting: posting_runs
+        prop__sent_by: sent_by_account_id
+        ref_index__sent_by: sent_by_account_key
+        prop__paid_by: account_id
+        ref_index__paid_by: account_key
+        prop__method: method
+        prop__received_on: received_at
+        prop__posted_on: posted_at
+        prop__amount: amount_cents
+      descriptions:
+        record_index: >-
+          The payment's running number: the number every payment_key joins, and its id in
+          the app database.
+        created_sim_time: >-
+          When it came into these books.
+        prop__state__posting: >-
+          Whether it has been posted.
+        prop__run__posting: >-
+          How many times posting has begun.
+        prop__sent_by: >-
+          The customer whose payment run it was; the same as `account_id`.
+        ref_index__sent_by: >-
+          The customer whose payment run it was, as a running number.
+        prop__paid_by: >-
+          The customer who paid.
+        ref_index__paid_by: >-
+          The customer who paid, as a running number.
+        prop__received_on: >-
+          When it came in.
+        prop__posted_on: >-
+          When the payment processor posted it and the books changed; empty until then.
+
+    - table: records__payment_application
+      name: payment_applications
+      columns:
+        record_index: payment_application_key
+        created_sim_time: created_at
+        prop__state__applying: status
+        prop__run__applying: applying_runs
+        prop__to_invoice: invoice_id
+        ref_index__to_invoice: invoice_key
+        ref_index__payment: payment_key
+        prop__amount_applied: amount_applied_cents
+      descriptions:
+        record_index: >-
+          The payment application's running number: the number every
+          payment_application_key joins, and its id in the app database.
+        created_sim_time: >-
+          When it came into these books.
+        prop__state__applying: >-
+          Whether it has been booked.
+        prop__run__applying: >-
+          How many times applying has begun.
+        prop__to_invoice: >-
+          The bill it went to.
+        ref_index__to_invoice: >-
+          The bill it went to, as a running number.
+        ref_index__payment: >-
+          The payment it is part of.
+
+    - table: records__credit_note
+      name: credit_notes
+      columns:
+        record_index: credit_note_key
+        created_sim_time: created_at
+        ref_index__for_return: return_key
+        prop__for_order: order_id
+        ref_index__for_order: order_key
+        prop__for_account: account_id
+        ref_index__for_account: account_key
+        prop__for_invoice: invoice_id
+        ref_index__for_invoice: invoice_key
+        prop__amount: amount_cents
+        prop__reason: reason
+        prop__for_case: case_id
+        ref_index__for_case: case_key
+        prop__issued_on: issued_at
+      descriptions:
+        record_index: >-
+          The credit note's running number: the number every credit_note_key joins, and
+          its id in the app database.
+        created_sim_time: >-
+          When it came into these books.
+        ref_index__for_return: >-
+          The return it settles; empty when only the delivery charge was taken off.
+        prop__for_order: >-
+          The order whose delivery charge was taken off; empty when it settles a return.
+        ref_index__for_order: >-
+          The order whose delivery charge was taken off, as a running number.
+        prop__for_account: >-
+          The customer it was given to.
+        ref_index__for_account: >-
+          The customer it was given to, as a running number.
+        prop__for_invoice: >-
+          The bill it comes off.
+        ref_index__for_invoice: >-
+          The bill it comes off, as a running number.
+        prop__for_case: >-
+          The support case in which it was agreed; on a return, the return names the case.
+        ref_index__for_case: >-
+          The support case in which it was agreed, as a running number.
+        prop__issued_on: >-
+          When it was written.
+
+    - table: records__statement
+      name: statements
+      columns:
+        record_index: statement_key
+        created_sim_time: created_at
+        prop__for_account: account_id
+        ref_index__for_account: account_key
+        prop__period_start: period_from
+        prop__period_end: period_to
+        prop__closing_balance: closing_balance_cents
+        prop__sent_on: sent_at
+        ref_index__thread: conversation_key
+      descriptions:
+        record_index: >-
+          The statement's running number: the number every statement_key joins, and its id
+          in the app database.
+        created_sim_time: >-
+          When it came into these books.
+        prop__for_account: >-
+          The customer it went to.
+        ref_index__for_account: >-
+          The customer it went to, as a running number.
+        prop__period_start: >-
+          When the statement before it was cut.
+        prop__period_end: >-
+          When it was cut; it covers everything on the books until then.
+        prop__sent_on: >-
+          When it was emailed.
+        ref_index__thread: >-
+          The email it went out in.
+
+    - table: records__dunning_notice
+      name: reminders
+      columns:
+        record_index: reminder_key
+        created_sim_time: created_at
+        prop__about_invoice: invoice_id
+        ref_index__about_invoice: invoice_key
+        prop__for_account: account_id
+        ref_index__for_account: account_key
+        prop__level: level
+        prop__amount_due: amount_due_cents
+        prop__sent_on: sent_at
+        ref_index__thread: conversation_key
+      descriptions:
+        record_index: >-
+          The reminder's running number: the number every reminder_key joins, and its id
+          in the app database.
+        created_sim_time: >-
+          When it came into these books.
+        prop__about_invoice: >-
+          The bill it is about.
+        ref_index__about_invoice: >-
+          The bill it is about, as a running number.
+        prop__for_account: >-
+          The customer it went to.
+        ref_index__for_account: >-
+          The customer it went to, as a running number.
+        prop__sent_on: >-
+          When it was sent: always during a reminder run of the finance calendar.
+        ref_index__thread: >-
+          The email chain it is in: one a bill.
+
+    - table: records__support_case
+      name: support_cases
+      columns:
+        record_index: case_key
+        presentation_id: case_id
+        created_sim_time: opened_at
+        prop__state__case_handling: status
+        prop__run__case_handling: case_handling_runs
+        prop__from_order: made_by_order_id
+        ref_index__from_order: made_by_order_key
+        ref_index__from_shipment: shipment_key
+        ref_index__about_equipment: equipment_key
+        prop__category: category
+        prop__concerns: concerns
+        prop__pod: pod
+        ref_index__desk: desk_place_key
+        prop__about_order: order_id
+        ref_index__about_order: order_key
+        prop__machine_is: machine_is
+        prop__for_account: account_id
+        ref_index__for_account: account_key
+        ref_index__raised_by: contact_key
+        prop__came_in_by: came_in_by
+        prop__priority: priority
+        prop__queue_rank: queue_rank
+        prop__assigned_agent: assigned_agent_id
+        ref_index__assigned_agent: assigned_agent_key
+        prop__for_anyone: for_anyone
+        ref_index__ticket: conversation_key
+        ref_index__work_order: work_order_key
+        prop__technician: technician_id
+        ref_index__technician: technician_key
+        prop__technician_on_call: on_call_technician_id
+        ref_index__technician_on_call: on_call_technician_key
+        prop__answered: answered
+        prop__seen_to_by: seen_to_by
+        prop__charge_taken_off: delivery_charge_taken_off
+      descriptions:
+        record_index: >-
+          The case's running number: the number every case_key joins.
+        presentation_id: >-
+          The case's number.
+        created_sim_time: >-
+          When it reached support.
+        prop__state__case_handling: >-
+          Where the case stands.
+        prop__run__case_handling: >-
+          How many times case handling has begun.
+        prop__from_order: >-
+          The order that gave rise to it; empty when one of its boxes or a machine did.
+        ref_index__from_order: >-
+          The order that gave rise to it, as a running number.
+        ref_index__from_shipment: >-
+          The box it is about; empty when it is not about a delivery.
+        ref_index__about_equipment: >-
+          The machine it is about; empty on every case about an order.
+        ref_index__desk: >-
+          Where that pod sits.
+        prop__about_order: >-
+          The order it is about; empty when it is about a machine.
+        ref_index__about_order: >-
+          The order it is about, as a running number.
+        prop__for_account: >-
+          The customer whose case it is.
+        ref_index__for_account: >-
+          The customer whose case it is, as a running number.
+        ref_index__raised_by: >-
+          The person at the customer who raised it.
+        prop__assigned_agent: >-
+          Whose case it is: the agent the ticket system dealt it to, and then whoever took
+          it up last.
+        ref_index__assigned_agent: >-
+          Whose case it is: the agent the ticket system dealt it to, and then whoever took
+          it up last, as a running number.
+        ref_index__ticket: >-
+          The conversation it is dealt with in.
+        ref_index__work_order: >-
+          The technician's job it led to, the latest if there were several; empty while
+          there is none.
+        prop__technician: >-
+          The technician who did the job it led to, the latest if there were several;
+          empty until the job is done.
+        ref_index__technician: >-
+          The technician who did the job it led to, the latest if there were several, as a
+          running number.
+        prop__technician_on_call: >-
+          The technician, at work or on call, who rang the customer back because nobody of
+          the pod was in; empty on every other case.
+        ref_index__technician_on_call: >-
+          The technician, at work or on call, who rang the customer back because nobody of
+          the pod was in, as a running number.
+
+    - table: records__case_touch
+      name: case_events
+      columns:
+        record_index: case_event_key
+        created_sim_time: created_at
+        prop__on_case: case_id
+        ref_index__on_case: case_key
+        prop__kind: event
+        prop__by_employee: employee_id
+        ref_index__by_employee: employee_key
+        ref_index__thread: conversation_key
+        prop__done_at: done_at
+      descriptions:
+        record_index: >-
+          The case event's running number: the number every case_event_key joins, and its
+          id in the app database.
+        created_sim_time: >-
+          When it came into these books.
+        prop__on_case: >-
+          The case it was done on.
+        ref_index__on_case: >-
+          The case it was done on, as a running number.
+        prop__by_employee: >-
+          Who did it; on an escalation, whose case it was.
+        ref_index__by_employee: >-
+          Who did it, as a running number.
+        ref_index__thread: >-
+          Where it was done: on the ticket, or on a call.
+        prop__done_at: >-
+          When.
+
+    - table: records__channel_thread
+      name: conversations
+      columns:
+        record_index: conversation_key
+        created_sim_time: created_at
+        prop__state__conversation: status
+        prop__run__conversation: conversation_runs
+        prop__statement_to: statement_to_account_id
+        ref_index__statement_to: statement_to_account_key
+        prop__about_invoice: invoice_id
+        ref_index__about_invoice: invoice_key
+        ref_index__about_quote: quote_key
+        prop__about_case: case_id
+        ref_index__about_case: case_key
+        ref_index__about_job: work_order_key
+        ref_index__news_of: outside_cause_key
+        prop__name: name
+        prop__kind: kind
+        prop__subject: subject
+        prop__opened_at: opened_at
+        prop__closed_at: closed_at
+        prop__customer: account_id
+        ref_index__customer: account_key
+        ref_index__customer_contact: contact_key
+        prop__handled_by: employee_id
+        ref_index__handled_by: employee_key
+      descriptions:
+        record_index: >-
+          The conversation's running number: the number every conversation_key joins, and
+          its id in the app database.
+        created_sim_time: >-
+          When it came into these books.
+        prop__state__conversation: >-
+          Whether it is open or closed.
+        prop__run__conversation: >-
+          How many times conversation has begun.
+        prop__statement_to: >-
+          The customer whose monthly statement it carries; empty on every other
+          conversation.
+        ref_index__statement_to: >-
+          The customer whose monthly statement it carries, as a running number.
+        prop__about_invoice: >-
+          The bill it reminds the customer of; empty on every other conversation.
+        ref_index__about_invoice: >-
+          The bill it reminds the customer of, as a running number.
+        ref_index__about_quote: >-
+          The quote it carries; empty on every other conversation.
+        prop__about_case: >-
+          The support case it is about; empty on every other conversation.
+        ref_index__about_case: >-
+          The support case it is about, as a running number.
+        ref_index__about_job: >-
+          The technician's job it is about; empty on every other conversation.
+        ref_index__news_of: >-
+          What is wrong outside Cascade; empty on every other conversation.
+        prop__opened_at: >-
+          When the conversation began.
+        prop__closed_at: >-
+          When it ended; empty while it is open.
+        prop__customer: >-
+          The customer it is with, or on the radio the one a technician is going to; empty
+          on other conversations among colleagues and on a quote to a business that was
+          not a customer yet.
+        ref_index__customer: >-
+          The customer it is with, or on the radio the one a technician is going to, as a
+          running number.
+        ref_index__customer_contact: >-
+          The person at the customer it is with; empty when it is among colleagues.
+        prop__handled_by: >-
+          The colleague in whose name Cascade writes, whether they are at work that day or
+          not; on a call the agent who rang, on the radio the technician, on an incident
+          the senior who keeps the others posted. Empty on a team's channel and on a
+          ticket, which may pass through several hands.
+        ref_index__handled_by: >-
+          The colleague in whose name Cascade writes, whether they are at work that day or
+          not, as a running number.
+
+    - table: records__thread_member
+      name: conversation_members
+      columns:
+        record_index: conversation_member_key
+        created_sim_time: joined_at
+        prop__state__membership: status
+        prop__run__membership: membership_runs
+        prop__first_day_of: first_day_of_employee_id
+        ref_index__first_day_of: first_day_of_employee_key
+        ref_index__opened_with: opened_with_conversation_key
+        prop__joined_for: joined_for_case_id
+        ref_index__joined_for: joined_for_case_key
+        ref_index__on_the_air_for: on_the_air_for_work_order_key
+        ref_index__told_about: told_about_outside_cause_key
+        ref_index__thread: conversation_key
+        prop__employee: employee_id
+        ref_index__employee: employee_key
+        ref_index__contact: contact_key
+        prop__how: role
+      descriptions:
+        record_index: >-
+          The conversation member's running number: the number every
+          conversation_member_key joins, and its id in the app database.
+        created_sim_time: >-
+          When they joined it.
+        prop__state__membership: >-
+          Whether they are still in it.
+        prop__run__membership: >-
+          How many times membership has begun.
+        prop__first_day_of: >-
+          The colleague who was put in their team's channel on their first day, or on the
+          first day of the new books; empty on every other membership.
+        ref_index__first_day_of: >-
+          The colleague who was put in their team's channel on their first day, or on the
+          first day of the new books, as a running number.
+        ref_index__opened_with: >-
+          The conversation that began with them in it, the same as `conversation_id`;
+          empty if they joined in some other way.
+        prop__joined_for: >-
+          The support case they came into the conversation for, to work on it (handling)
+          or copied in because it is about their team's work (informed); empty on every
+          other row.
+        ref_index__joined_for: >-
+          The support case they came into the conversation for, to work on it (handling)
+          or copied in because it is about their team's work (informed), as a running
+          number.
+        ref_index__on_the_air_for: >-
+          The technician's job they were called on the radio about; empty on every other
+          row.
+        ref_index__told_about: >-
+          What was wrong outside Cascade, for those who were told; empty on every other
+          row.
+        ref_index__thread: >-
+          The conversation.
+        prop__employee: >-
+          The member of staff in it; empty when it is someone at a customer.
+        ref_index__employee: >-
+          The member of staff in it, as a running number.
+        ref_index__contact: >-
+          The person at a customer in it; empty when it is a member of staff.
+
+    - table: records__equipment_unit
+      name: equipment
+      columns:
+        record_index: equipment_key
+        created_sim_time: created_at
+        prop__state__service_life: status
+        prop__run__service_life: service_life_runs
+        prop__state__wearing: use_status
+        prop__run__wearing: wearing_runs
+        prop__state__maintenance_cycle: yearly_check_status
+        prop__run__maintenance_cycle: maintenance_cycle_runs
+        ref_index__from_card: site_card_key
+        ref_index__sold_on_line: order_line_key
+        ref_index__product: product_key
+        prop__lot: lot
+        prop__installed_on: installed_at
+        prop__owned_by: account_id
+        ref_index__owned_by: account_key
+        ref_index__stands_at: site_key
+        ref_index__located_at: place_key
+        prop__condition: condition
+        prop__retired_on: retired_at
+        ref_index__under_plan: service_plan_key
+        prop__plate_number: plate_number
+        prop__serial_number: serial_number
+      descriptions:
+        record_index: >-
+          The equipment's running number: the number every equipment_key joins, and its id
+          in the app database.
+        created_sim_time: >-
+          When it came into these books.
+        prop__state__service_life: >-
+          Where the machine is in its life.
+        prop__run__service_life: >-
+          How many times service life has begun.
+        prop__state__wearing: >-
+          The latest step of wearing.
+        prop__run__wearing: >-
+          How many times wearing has begun.
+        prop__state__maintenance_cycle: >-
+          Where it is between one yearly check and the next.
+        prop__run__maintenance_cycle: >-
+          How many times maintenance cycle has begun.
+        ref_index__from_card: >-
+          The old site card the machine was copied from; empty on machines sold since.
+        ref_index__sold_on_line: >-
+          The order line that sold it; empty on machines that stood there before
+          2025-10-01.
+        ref_index__product: >-
+          The model.
+        prop__installed_on: >-
+          When it was installed. The day it was delivered, while it still waits to be
+          installed.
+        prop__owned_by: >-
+          The customer who owns it.
+        ref_index__owned_by: >-
+          The customer who owns it, as a running number.
+        ref_index__stands_at: >-
+          The customer's site it is at.
+        ref_index__located_at: >-
+          The counter or room it stands in, or the site as long as it is in its crate.
+        prop__retired_on: >-
+          When it was taken out for good; empty while it is in use.
+        ref_index__under_plan: >-
+          The latest service plan on it, in force or run out; empty when there never was
+          one.
+
+    - table: records__service_plan_contract
+      name: service_plans
+      columns:
+        record_index: service_plan_key
+        created_sim_time: created_at
+        prop__state__plan_term: status
+        prop__run__plan_term: plan_term_runs
+        ref_index__noted_for: noted_for_equipment_key
+        ref_index__sold_on_line: order_line_key
+        ref_index__product: product_key
+        ref_index__covers: equipment_key
+        prop__for_account: account_id
+        ref_index__for_account: account_key
+        prop__started_on: started_at
+      descriptions:
+        record_index: >-
+          The service plan's running number: the number every service_plan_key joins, and
+          its id in the app database.
+        created_sim_time: >-
+          When it came into these books.
+        prop__state__plan_term: >-
+          Whether it is in force.
+        prop__run__plan_term: >-
+          How many times plan term has begun.
+        ref_index__noted_for: >-
+          The machine whose plan was copied from the old books; empty on a plan sold
+          since.
+        ref_index__sold_on_line: >-
+          The order line that sold it; empty on a plan from before 2025-10-01.
+        ref_index__product: >-
+          The plan bought.
+        ref_index__covers: >-
+          The machine it covers; empty while the customer has none of that kind without a
+          plan.
+        prop__for_account: >-
+          The customer who took it out.
+        ref_index__for_account: >-
+          The customer who took it out, as a running number.
+        prop__started_on: >-
+          When cover began. It is renewed on the same day of the year.
+
+    - table: records__work_order
+      name: work_orders
+      columns:
+        record_index: work_order_key
+        created_sim_time: logged_at
+        prop__state__service_job: status
+        prop__run__service_job: service_job_runs
+        ref_index__logged_for: logged_for_equipment_key
+        prop__for_case: case_id
+        ref_index__for_case: case_key
+        prop__kind: job_type
+        prop__priority: priority
+        prop__queue_rank: queue_rank
+        ref_index__for_unit: equipment_key
+        prop__for_account: account_id
+        ref_index__for_account: account_key
+        prop__promised_by: promised_by
+        prop__asks_team: asks_team
+        prop__assigned_technician: technician_id
+        ref_index__assigned_technician: technician_key
+        ref_index__truck: truck_key
+        prop__spoke_to: dispatcher_id
+        ref_index__spoke_to: dispatcher_key
+        prop__arrived_at: arrived_at
+        ref_index__needs_part: needs_product_key
+        prop__part_is_in: part_has_come_in
+        prop__finished_on: finished_at
+      descriptions:
+        record_index: >-
+          The work order's running number: the number every work_order_key joins, and its
+          id in the app database.
+        created_sim_time: >-
+          When the job was written up.
+        prop__state__service_job: >-
+          Where the job stands.
+        prop__run__service_job: >-
+          How many times service job has begun.
+        ref_index__logged_for: >-
+          The machine whose delivery or yearly check brought the job about; empty on a
+          repair, which a support case asks for.
+        prop__for_case: >-
+          The support case that asked for it; empty on an install or a yearly check.
+        ref_index__for_case: >-
+          The support case that asked for it, as a running number.
+        ref_index__for_unit: >-
+          The machine it is about.
+        prop__for_account: >-
+          The customer whose machine it is.
+        ref_index__for_account: >-
+          The customer whose machine it is, as a running number.
+        prop__promised_by: >-
+          When the customer was told a technician would be there at the latest: the time
+          the dispatch policy gives, from the day it was written up or the day a missing
+          part came in. Over the mountains every job but a priority one is promised as one
+          that can wait.
+        prop__assigned_technician: >-
+          The technician who has it, or had it last; empty until one gets it.
+        ref_index__assigned_technician: >-
+          The technician who has it, or had it last, as a running number.
+        ref_index__truck: >-
+          The truck it went out on, the technician's own; empty until it goes out.
+        prop__spoke_to: >-
+          The dispatcher the technician last talked to on the radio; empty when nobody has
+          been on the desk.
+        ref_index__spoke_to: >-
+          The dispatcher the technician last talked to on the radio, as a running number.
+        prop__arrived_at: >-
+          When a technician last got to the site; empty until one has.
+        ref_index__needs_part: >-
+          The part that was not on the truck and had to be ordered for a second visit;
+          empty when there was none.
+        prop__finished_on: >-
+          When the work at the customer's was done; empty until then.
+
+    - table: records__visit
+      name: visits
+      columns:
+        record_index: visit_key
+        created_sim_time: created_at
+        ref_index__on_job: work_order_key
+        prop__visit_number: visit_number
+        prop__technician: technician_id
+        ref_index__technician: technician_key
+        ref_index__truck: truck_key
+        prop__arrived_at: arrived_at
+        prop__left_at: left_at
+        prop__outcome: outcome
+      descriptions:
+        record_index: >-
+          The visit's running number: the number every visit_key joins, and its id in the
+          app database.
+        created_sim_time: >-
+          When it came into these books.
+        ref_index__on_job: >-
+          The job it was part of.
+        prop__technician: >-
+          Who went.
+        ref_index__technician: >-
+          Who went, as a running number.
+        ref_index__truck: >-
+          The truck they went in.
+        prop__arrived_at: >-
+          When they got there.
+        prop__left_at: >-
+          When they were done at the site.
+
+    - table: records__part_usage
+      name: parts_used
+      columns:
+        record_index: part_used_key
+        created_sim_time: fitted_at
+        ref_index__on_job: work_order_key
+        ref_index__product: product_key
+        prop__quantity: quantity
+      descriptions:
+        record_index: >-
+          The part used's running number: the number every part_used_key joins, and its id
+          in the app database.
+        created_sim_time: >-
+          When it was written down.
+        ref_index__on_job: >-
+          The job it was fitted on.
+        ref_index__product: >-
+          The part.
+
+    - table: records__truck
+      name: trucks
+      columns:
+        record_index: truck_key
+        created_sim_time: created_at
+        prop__capacity__units: jobs_at_once
+        prop__capacity__allocated: jobs_in_hand
+        prop__capacity__retiring: being_retired
+        ref_index__capacity__queue: queue_key
+        prop__name: name
+        prop__owner: technician_id
+        ref_index__owner: technician_key
+        ref_index__place: place_key
+        ref_index__based_at: based_at_key
+      descriptions:
+        record_index: >-
+          The truck's running number: the number every truck_key joins, and its id in the
+          app database.
+        created_sim_time: >-
+          When it came into these books.
+        prop__capacity__units: >-
+          How many pieces of work it can take at once.
+        prop__capacity__allocated: >-
+          How many it has in hand now.
+        prop__capacity__retiring: >-
+          Whether it is being taken out of use.
+        ref_index__capacity__queue: >-
+          The line of work they take from; join work_queues.
+        prop__owner: >-
+          The technician it is assigned to; when one has left, still that one, until the
+          next is given the keys.
+        ref_index__owner: >-
+          The technician it is assigned to, as a running number.
+        ref_index__place: >-
+          The truck as a place people and parts can be in; that place's `inside` says
+          where the truck is.
+        ref_index__based_at: >-
+          The yard it stands in when it is not out.
+
+    - table: records__product
+      name: products
+      columns:
+        record_index: product_key
+        created_sim_time: created_at
+        prop__name: name
+        ref_index__category: product_category_key
+        prop__maker: maker
+        prop__product_line: product_line
+        ref_index__fits: fits_category_key
+        prop__list_price: list_price_cents
+      descriptions:
+        record_index: >-
+          The product's running number: the number every product_key joins, and its id in
+          the app database.
+        created_sim_time: >-
+          When it came into these books.
+        ref_index__category: >-
+          The catalog section it is in.
+        ref_index__fits: >-
+          The kind of machine a part is for, or a service plan covers; empty on everything
+          else.
+
+    - table: records__product_category
+      name: product_categories
+      columns:
+        record_index: product_category_key
+        created_sim_time: created_at
+        prop__name: name
+        prop__serviceable: serviceable
+        prop__lot_on_shelf: lot_on_shelf
+        prop__cannot_wait: cannot_wait
+        prop__kept_in: kept_in
+      descriptions:
+        record_index: >-
+          The product category's running number: the number every product_category_key
+          joins, and its id in the app database.
+        created_sim_time: >-
+          When it came into these books.
+
+    - table: records__region
+      name: regions
+      columns:
+        record_index: region_key
+        created_sim_time: created_at
+        prop__name: name
+      descriptions:
+        record_index: >-
+          The region's running number: the number every region_key joins, and its id in
+          the app database.
+        created_sim_time: >-
+          When it came into these books.
+
+    - table: records__territory
+      name: territories
+      columns:
+        record_index: territory_key
+        created_sim_time: created_at
+        prop__name: name
+        ref_index__region: region_key
+        prop__field_team: field_team
+        prop__next_team: next_team
+      descriptions:
+        record_index: >-
+          The territory's running number: the number every territory_key joins, and its id
+          in the app database.
+        created_sim_time: >-
+          When it came into these books.
+        ref_index__region: >-
+          The region it is part of.
+
+    - table: records__city
+      name: cities
+      columns:
+        record_index: city_key
+        created_sim_time: created_at
+        prop__name: name
+        prop__state: state
+        prop__delivered_by: delivered_by
+        prop__delivery_time: delivery_time_ns
+        prop__drive: drive
+        ref_index__territory: territory_key
+      descriptions:
+        record_index: >-
+          The city's running number: the number every city_key joins, and its id in the
+          app database.
+        created_sim_time: >-
+          When it came into these books.
+        prop__delivery_time: >-
+          How soon after packing Cascade promises a box will be there, in nanoseconds: a
+          day is 86,400,000,000,000.
+        ref_index__territory: >-
+          The territory the city belongs to.
+
+    - table: records__place
+      name: places
+      columns:
+        record_index: place_key
+        created_sim_time: created_at
+        ref_index__from_card: site_card_key
+        ref_index__from_prospect: prospect_key
+        prop__name: name
+        prop__kind: kind
+        ref_index__in_city: city_key
+        ref_index__inside: inside_place_key
+        prop__operated_by: account_id
+        ref_index__operated_by: account_key
+        prop__operator: operator
+        prop__street_address: street_address
+      descriptions:
+        record_index: >-
+          The place's running number: the number every place_key joins, and its id in the
+          app database.
+        created_sim_time: >-
+          When it came into these books.
+        ref_index__from_card: >-
+          The old site card it was copied from; empty on every place that had none.
+        ref_index__from_prospect: >-
+          The entry on the sales team's list it was noted down from; empty on every place
+          that had none.
+        ref_index__in_city: >-
+          The city it is in; for a truck or van, the city it is based in.
+        ref_index__inside: >-
+          The place it is in now; empty on a place that stands on its own.
+        prop__operated_by: >-
+          The customer whose place it is; empty on Cascade's own and the carrier's, and on
+          a business's that is not a customer.
+        ref_index__operated_by: >-
+          The customer whose place it is, as a running number.
+
+    - table: records__policy
+      name: policies
+      columns:
+        record_index: policy_key
+        created_sim_time: created_at
+        prop__name: name
+        prop__espresso_machines_index: espresso_machines_index
+        prop__grinders_index: grinders_index
+        prop__brewers_index: brewers_index
+        prop__water_filtration_index: water_filtration_index
+        prop__refrigeration_ice_index: refrigeration_ice_index
+        prop__parts_index: parts_index
+        prop__cleaning_index: cleaning_index
+        prop__smallwares_index: smallwares_index
+        prop__service_plans_index: service_plans_index
+        prop__independent_terms: independent_terms_ns
+        prop__partner_terms: partner_terms_ns
+        prop__key_terms: key_terms_ns
+        prop__hold_after_days: hold_after_days
+        prop__low_first_response: low_first_response_ns
+        prop__normal_first_response: normal_first_response_ns
+        prop__priority_first_response: priority_first_response_ns
+        prop__low_resolution: low_resolution_ns
+        prop__normal_resolution: normal_resolution_ns
+        prop__priority_resolution: priority_resolution_ns
+        prop__free_delivery_minimum: free_delivery_minimum_cents
+        prop__delivery_charge: delivery_charge_cents
+        prop__quote_validity: quote_validity_ns
+        prop__low_arrival_window: low_arrival_window_ns
+        prop__normal_arrival_window: normal_arrival_window_ns
+        prop__priority_arrival_window: priority_arrival_window_ns
+        prop__field_shift_hours: field_shift_hours
+      descriptions:
+        record_index: >-
+          The policy's running number: the number every policy_key joins, and its id in
+          the app database.
+        created_sim_time: >-
+          When it came into these books.
+        prop__independent_terms: >-
+          How long an independent account has to pay an invoice, in nanoseconds: a day is
+          86,400,000,000,000.
+        prop__partner_terms: >-
+          How long a partner account has to pay an invoice, in nanoseconds: a day is
+          86,400,000,000,000.
+        prop__key_terms: >-
+          How long a key account has to pay an invoice, in nanoseconds: a day is
+          86,400,000,000,000.
+        prop__low_first_response: >-
+          Target time to the first response on a low-priority case, in nanoseconds: a day
+          is 86,400,000,000,000.
+        prop__normal_first_response: >-
+          Target time to the first response on a normal-priority case, in nanoseconds: a
+          day is 86,400,000,000,000.
+        prop__priority_first_response: >-
+          Target time to the first response on a priority case, in nanoseconds: a day is
+          86,400,000,000,000.
+        prop__low_resolution: >-
+          Target time to resolve a low-priority case, in nanoseconds: a day is
+          86,400,000,000,000.
+        prop__normal_resolution: >-
+          Target time to resolve a normal-priority case, in nanoseconds: a day is
+          86,400,000,000,000.
+        prop__priority_resolution: >-
+          Target time to resolve a priority case, in nanoseconds: a day is
+          86,400,000,000,000.
+        prop__quote_validity: >-
+          How long a quote stays open, in nanoseconds: a day is 86,400,000,000,000.
+        prop__low_arrival_window: >-
+          How soon a technician is promised on a low-priority job, in nanoseconds: a day
+          is 86,400,000,000,000.
+        prop__normal_arrival_window: >-
+          How soon a technician is promised on a normal-priority job, in nanoseconds: a
+          day is 86,400,000,000,000.
+        prop__priority_arrival_window: >-
+          How soon a technician is promised on a priority job, in nanoseconds: a day is
+          86,400,000,000,000.
+
+    - table: records__outside_cause
+      name: outside_causes
+      columns:
+        record_index: outside_cause_key
+        created_sim_time: created_at
+        prop__state__news: news_status
+        prop__run__news: news_runs
+        prop__name: name
+        prop__about: about
+        prop__status: status
+      descriptions:
+        record_index: >-
+          The outside cause's running number: the number every outside_cause_key joins,
+          and its id in the app database.
+        created_sim_time: >-
+          When it came into these books.
+        prop__state__news: >-
+          The latest step of news.
+        prop__run__news: >-
+          How many times news has begun.
+
+    - table: records__department
+      name: departments
+      columns:
+        record_index: department_key
+        created_sim_time: created_at
+        prop__name: name
+      descriptions:
+        record_index: >-
+          The department's running number: the number every department_key joins, and its
+          id in the app database.
+        created_sim_time: >-
+          When it came into these books.
+
+    - table: records__job_role
+      name: job_roles
+      columns:
+        record_index: job_role_key
+        created_sim_time: created_at
+        prop__name: name
+        ref_index__department: department_key
+        prop__starting_grade: starting_grade
+        prop__starting_pay: starting_pay_cents
+      descriptions:
+        record_index: >-
+          The job role's running number: the number every job_role_key joins, and its id
+          in the app database.
+        created_sim_time: >-
+          When it came into these books.
+        ref_index__department: >-
+          The department the job belongs to.
+
+    - table: records__applicant
+      name: applicants
+      columns:
+        record_index: applicant_key
+        created_sim_time: created_at
+        prop__name: name
+        prop__status: status
+      descriptions:
+        record_index: >-
+          The applicant's running number: the number every applicant_key joins, and its id
+          in the app database.
+        created_sim_time: >-
+          When it came into these books.
+
+    - table: records__employee
+      name: employees
+      columns:
+        record_index: employee_key
+        presentation_id: employee_id
+        created_sim_time: created_at
+        prop__state__employment: status
+        prop__run__employment: employment_runs
+        prop__state__roster_line: seat
+        prop__run__roster_line: roster_line_runs
+        prop__state__holiday_plans: holiday_status
+        prop__run__holiday_plans: holiday_plans_runs
+        prop__state__shift_attendance: shift_status
+        prop__run__shift_attendance: shift_attendance_runs
+        prop__state__after_hours: after_hours_status
+        prop__run__after_hours: after_hours_runs
+        prop__state__duty: duty_status
+        prop__run__duty: duty_runs
+        prop__state__payday: payday_status
+        prop__run__payday: payday_runs
+        prop__capacity__units: jobs_at_once
+        prop__capacity__allocated: jobs_in_hand
+        prop__capacity__retiring: being_retired
+        prop__capacity__open: taking_work
+        ref_index__capacity__queue: queue_key
+        ref_index__hired_for: vacancy_key
+        prop__name: name
+        ref_index__job_role: job_role_key
+        ref_index__department: department_key
+        prop__manager: manager_id
+        ref_index__manager: manager_key
+        ref_index__home_territory: territory_key
+        prop__work_queue: work_queue
+        prop__pay_grade: pay_grade
+        prop__hired_on: hired_at
+        ref_index__located_at: place_key
+        ref_index__team_channel: team_conversation_key
+        ref_index__in_thread: in_conversation_key
+        prop__biweekly_pay: biweekly_pay_cents
+        prop__shift_line: shift_line
+        prop__crew: crew
+        prop__available: available
+        prop__rostered: at_work
+        prop__covers_shift: covers_shift
+        prop__stand_in: last_stand_in_id
+        ref_index__stand_in: last_stand_in_key
+        prop__shift_began: shift_began_at
+        prop__shift_ends: shift_ends_at
+        prop__stand_in_pay_due: stand_in_pay_due_cents
+        prop__overtime_pay_due: overtime_pay_due_cents
+        prop__leaving_because: leaving_reason
+        prop__left_on: left_at
+      descriptions:
+        record_index: >-
+          The employee's running number: the number every employee_key joins.
+        presentation_id: >-
+          The employee's number.
+        created_sim_time: >-
+          When it came into these books.
+        prop__state__employment: >-
+          Whether they are working, ill, on leave or gone.
+        prop__run__employment: >-
+          How many times employment has begun.
+        prop__state__roster_line: >-
+          The latest step of roster line.
+        prop__run__roster_line: >-
+          How many times roster line has begun.
+        prop__state__holiday_plans: >-
+          The latest step of holiday plans.
+        prop__run__holiday_plans: >-
+          How many times holiday plans has begun.
+        prop__state__shift_attendance: >-
+          The latest step of shift attendance.
+        prop__run__shift_attendance: >-
+          How many times shift attendance has begun.
+        prop__state__after_hours: >-
+          The latest step of after hours.
+        prop__run__after_hours: >-
+          How many times after hours has begun.
+        prop__state__duty: >-
+          The latest step of duty.
+        prop__run__duty: >-
+          How many times duty has begun.
+        prop__state__payday: >-
+          The latest step of payday.
+        prop__run__payday: >-
+          How many times payday has begun.
+        prop__capacity__units: >-
+          How many pieces of work it can take at once.
+        prop__capacity__allocated: >-
+          How many it has in hand now.
+        prop__capacity__retiring: >-
+          Whether it is being taken out of use.
+        prop__capacity__open: >-
+          Whether they are taking work now: true while they are on duty.
+        ref_index__capacity__queue: >-
+          The line of work they take from; join work_queues.
+        ref_index__hired_for: >-
+          The vacancy they were hired to fill; empty on staff who were here before
+          2025-10-01.
+        ref_index__job_role: >-
+          Their job.
+        ref_index__department: >-
+          Their department.
+        prop__manager: >-
+          Whom they report to; empty for the general manager.
+        ref_index__manager: >-
+          Whom they report to, as a running number.
+        ref_index__home_territory: >-
+          The territory they work.
+        prop__hired_on: >-
+          Their first day.
+        ref_index__located_at: >-
+          Where they work from, or where they are while at work.
+        ref_index__team_channel: >-
+          Their team's standing chat channel.
+        ref_index__in_thread: >-
+          The conversation they are in: their team's channel when nothing else is going
+          on.
+        prop__stand_in: >-
+          The last colleague who stood in for them; empty until somebody has.
+        ref_index__stand_in: >-
+          The last colleague who stood in for them, as a running number.
+        prop__shift_began: >-
+          When the latest shift of their seat was to begin; empty until there is one.
+        prop__shift_ends: >-
+          When that shift was to end; empty before their first.
+        prop__left_on: >-
+          Their last day; empty while they work here.
+
+    - table: records__absence
+      name: absences
+      columns:
+        record_index: absence_key
+        created_sim_time: created_at
+        prop__employee: employee_id
+        ref_index__employee: employee_key
+        prop__kind: kind
+        prop__began_on: began_at
+        prop__ended_on: ended_at
+      descriptions:
+        record_index: >-
+          The absence's running number: the number every absence_key joins, and its id in
+          the app database.
+        created_sim_time: >-
+          When it came into these books.
+        prop__employee: >-
+          Who was away.
+        ref_index__employee: >-
+          Who was away, as a running number.
+        prop__began_on: >-
+          When it began.
+
+    - table: records__shift_cover
+      name: shift_covers
+      columns:
+        record_index: shift_cover_key
+        created_sim_time: created_at
+        prop__absent_person: absent_employee_id
+        ref_index__absent_person: absent_employee_key
+        prop__outcome: outcome
+        prop__stand_in: stand_in_employee_id
+        ref_index__stand_in: stand_in_employee_key
+        prop__shift_line: shift_line
+        prop__shift_began: shift_began_at
+        prop__shift_ends: shift_ends_at
+      descriptions:
+        record_index: >-
+          The shift cover's running number: the number every shift_cover_key joins, and
+          its id in the app database.
+        created_sim_time: >-
+          When it came into these books.
+        prop__absent_person: >-
+          Whose shift it was.
+        ref_index__absent_person: >-
+          Whose shift it was, as a running number.
+        prop__stand_in: >-
+          Who came in; empty when nobody did.
+        ref_index__stand_in: >-
+          Who came in, as a running number.
+        prop__shift_began: >-
+          When the shift was to begin.
+        prop__shift_ends: >-
+          When the shift was to end.
+
+    - table: records__overtime
+      name: overtime
+      columns:
+        record_index: overtime_key
+        created_sim_time: created_at
+        prop__worked_by: employee_id
+        ref_index__worked_by: employee_key
+        prop__reason: reason
+        prop__shift_line: shift_line
+        prop__began_on: began_at
+        prop__ended_on: ended_at
+        prop__hours: hours_paid
+      descriptions:
+        record_index: >-
+          The overtime's running number: the number every overtime_key joins, and its id
+          in the app database.
+        created_sim_time: >-
+          When it came into these books.
+        prop__worked_by: >-
+          Who worked on.
+        ref_index__worked_by: >-
+          Who worked on, as a running number.
+        prop__began_on: >-
+          When their own shift was over.
+        prop__ended_on: >-
+          When they were done; empty until then.
+
+    - table: records__payslip
+      name: payslips
+      columns:
+        record_index: payslip_key
+        created_sim_time: created_at
+        prop__paid_to: employee_id
+        ref_index__paid_to: employee_key
+        prop__base_pay: base_pay_cents
+        prop__stand_in_pay: stand_in_pay_cents
+        prop__overtime_pay: overtime_pay_cents
+        prop__paid_on: paid_at
+      descriptions:
+        record_index: >-
+          The payslip's running number: the number every payslip_key joins, and its id in
+          the app database.
+        created_sim_time: >-
+          When it came into these books.
+        prop__paid_to: >-
+          Whose pay it is.
+        ref_index__paid_to: >-
+          Whose pay it is, as a running number.
+        prop__paid_on: >-
+          When it was paid.
+
+    - table: records__job_requisition
+      name: vacancies
+      columns:
+        record_index: vacancy_key
+        created_sim_time: opened_at
+        prop__state__hiring: status
+        prop__run__hiring: hiring_runs
+        prop__vacated_by: vacated_by_employee_id
+        ref_index__vacated_by: vacated_by_employee_key
+        ref_index__for_role: job_role_key
+        ref_index__department: department_key
+        prop__manager: manager_id
+        ref_index__manager: manager_key
+        ref_index__territory: territory_key
+        prop__work_queue: work_queue
+        ref_index__team_channel: team_conversation_key
+        ref_index__works_from: place_key
+        prop__shift_line: shift_line
+        prop__crew: crew
+        prop__reason: reason
+        ref_index__applicant: applicant_key
+        prop__filled_by: filled_by_employee_id
+        ref_index__filled_by: filled_by_employee_key
+      descriptions:
+        record_index: >-
+          The vacancy's running number: the number every vacancy_key joins, and its id in
+          the app database.
+        created_sim_time: >-
+          When it was opened.
+        prop__state__hiring: >-
+          How far the hiring has come.
+        prop__run__hiring: >-
+          How many times hiring has begun.
+        prop__vacated_by: >-
+          Whose seat it was.
+        ref_index__vacated_by: >-
+          Whose seat it was, as a running number.
+        ref_index__for_role: >-
+          The job to fill.
+        ref_index__department: >-
+          The department it is in.
+        prop__manager: >-
+          Whom the new person will report to.
+        ref_index__manager: >-
+          Whom the new person will report to, as a running number.
+        ref_index__territory: >-
+          The territory the job is in.
+        ref_index__team_channel: >-
+          The team's chat channel.
+        ref_index__works_from: >-
+          Where the job is done from.
+        ref_index__applicant: >-
+          Whom they are talking to about it.
+        prop__filled_by: >-
+          Who got the job; empty until their first day.
+        ref_index__filled_by: >-
+          Who got the job, as a running number.
+
+    - table: records__engine__timetable_version
+      name: rosters
+      description: >-
+        One version of one roster, or of the finance calendar: from when to when it is in
+        force.
+      columns:
+        record_index: roster_key
+        created_sim_time: created_at
+        prop__timetable: name
+        prop__version_name: version_name
+        prop__status: status
+        prop__publish_at: published_at
+        prop__operates_from: in_force_from
+        prop__operates_to: in_force_to
+      descriptions:
+        record_index: >-
+          The roster's running number: the number every roster_key joins, and its id in
+          the app database.
+        created_sim_time: >-
+          When it came into these books.
+        prop__timetable: >-
+          Which roster it is: field, support, warehouse or office, or the finance
+          calendar.
+        prop__version_name: >-
+          What this version is called.
+        prop__status: >-
+          Whether it is in force: published ahead of its day, operating, or expired.
+        prop__publish_at: >-
+          When it was made known.
+        prop__operates_from: >-
+          The first day it is in force.
+        prop__operates_to: >-
+          The day it is no longer in force.
+
+    - table: records__engine__service
+      name: shift_patterns
+      description: >-
+        One seat on a roster and the turn it works, or one kind of run of the finance
+        calendar.
+      columns:
+        record_index: shift_pattern_key
+        created_sim_time: created_at
+        ref_index__version: roster_key
+        prop__name: name
+        prop__operator: operator_id
+        ref_kind__operator: operator_kind
+        prop__team: team
+        prop__pattern: turn
+      descriptions:
+        record_index: >-
+          The shift pattern's running number: the number every shift_pattern_key joins,
+          and its id in the app database.
+        created_sim_time: >-
+          When it came into these books.
+        ref_index__version: >-
+          The version of the roster it is on.
+        prop__name: >-
+          The seat, as in employees.shift_line, with _evenings, _weekend or _saturday
+          after it for those turns; or pay_run, dunning_run or month_end_close.
+        prop__operator: >-
+          Who runs it, where that is written down; empty on every row here.
+        prop__team: >-
+          The team whose seat it is, as in employees.work_queue; empty on the finance
+          calendar.
+        prop__pattern: >-
+          Which turn it is: weekday_shift, saturday_shift, on_call_evening or
+          on_call_weekend; empty on the finance calendar.
+
+    - table: records__engine__occurrence
+      name: shifts
+      description: >-
+        One planned shift of one seat, or one run of the finance calendar. Who holds the
+        seat is in roster_places, and who was missing in shift_covers.
+      columns:
+        record_index: shift_key
+        created_sim_time: created_at
+        ref_index__service: shift_pattern_key
+        prop__planned_start: starts_at
+        prop__planned_end: ends_at
+        prop__status: status
+        prop__operator: operator_id
+        ref_kind__operator: operator_kind
+        prop__covered_by: covered_by_id
+        ref_kind__covered_by: covered_by_kind
+      descriptions:
+        record_index: >-
+          The shift's running number: the number every shift_key joins, and its id in the
+          app database.
+        created_sim_time: >-
+          When it came into these books.
+        ref_index__service: >-
+          The seat, or the kind of run.
+        prop__planned_start: >-
+          When it starts, by the roster.
+        prop__planned_end: >-
+          When it ends, by the roster.
+        prop__status: >-
+          held once its time has come, worked by somebody or not; scheduled on those after
+          the data ends.
+        prop__operator: >-
+          Who runs it, where that is written down; empty on every row here.
+        prop__covered_by: >-
+          Who took it over; empty on every row here: shift_covers has who stood in.
+
+    - table: records__engine__enrollment
+      name: roster_places
+      description: >-
+        One person's place on a roster, or on the pay run, and since when.
+      columns:
+        record_index: roster_place_key
+        created_sim_time: entered_at
+        prop__subject: employee_id
+        ref_index__subject: employee_key
+        ref_kind__subject: employee_kind
+        ref_index__service: shift_pattern_key
+        prop__status: status
+        prop__established_at: assigned_at
+        prop__across_versions: when_the_roster_changes
+        prop__participation_lifecycle: is_for
+        prop__participation_bind_role: bound_as
+        prop__wake_rule: wake_rule
+        ref_index__carried_from: carried_from_key
+      descriptions:
+        record_index: >-
+          The roster place's running number: the number every roster_place_key joins, and
+          its id in the app database.
+        created_sim_time: >-
+          When it came into these books.
+        prop__subject: >-
+          Whose place it is.
+        ref_index__subject: >-
+          Whose place it is, as a running number.
+        ref_index__service: >-
+          The seat, or the pay run.
+        prop__status: >-
+          active while they hold it; ended when the roster was drawn up anew; withdrawn
+          when they left. updated_at says when.
+        prop__established_at: >-
+          When they were put on it.
+        prop__across_versions: >-
+          Whether the place goes over to the next version of the roster.
+        prop__participation_lifecycle: >-
+          shift_attendance for a seat on a roster, payday for a place on the pay run.
+        prop__participation_bind_role: >-
+          The name under which the shift or payday is handed on.
+        prop__wake_rule: >-
+          What starts for the person as the shift or payday comes.
+        ref_index__carried_from: >-
+          The place on the version before it that this one follows; empty on a first one.
+
+    - table: records__engine__queue
+      name: work_queues
+      description: >-
+        One line of work: the people, or the truck, that take the same kind of work from one
+        list.
+      columns:
+        record_index: work_queue_key
+        created_sim_time: created_at
+        prop__serves: made_up_of
+        prop__discipline: discipline
+        prop__on_full: when_all_are_busy
+        prop__shared__work_queue: name
+      descriptions:
+        record_index: >-
+          The work queue's running number: the number every work_queue_key joins, and its
+          id in the app database.
+        created_sim_time: >-
+          When it came into these books.
+        prop__serves: >-
+          Whether employees or a truck take the work.
+        prop__discipline: >-
+          In which order the work is taken: the most urgent first (priority) or as it came
+          (fifo).
+        prop__on_full: >-
+          What becomes of work when everybody is busy: it waits (queue).
+        prop__shared__work_queue: >-
+          The line's name, as in employees.work_queue; empty for a truck.

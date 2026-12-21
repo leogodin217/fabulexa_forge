@@ -4,8 +4,8 @@ Plan `finish`, item C3. Standard tier. Branch `cascade-exports`, from `revendor-
 No source change, no golden moves: new files under `docs/examples/cascade-coffee-supply/`, plus the world's pinned dates in
 `tests/recipes/test_example_configs.py`.
 
-The data is the published copy of the pinned run (`~/.cache/forge-control/emits/a05360ac1/cascade-coffee-supply/bundle`, base
-format 20, 100 tables, 3,412,287 rows). The world's own build papers are its answer key: nothing in a file here says when
+The data is the published copy of the pinned run: first `~/.cache/forge-control/emits/a05360ac1/cascade-coffee-supply/bundle` (base
+format 20, 100 tables, 3,412,287 rows), and since decision 9 the same world with 18 columns tracked, `~/.cache/cascade-tracked/pub`. The world's own build papers are its answer key: nothing in a file here says when
 something out of the ordinary happened, or what a policy change did.
 
 ## The learner, and what each shape teaches
@@ -42,32 +42,33 @@ One person moving from a first `SELECT` to change streams, on one company.
    a hold. The truck's holders repeat the job's.
 7. **Out of the warehouse, in the source or base:** the prospect list, the old site cards, applicants, who was in which conversation,
    outside causes (base only), and `origin` everywhere (owner, 2026-12-19).
-8. **No measure a learner can calculate** (owner, 2026-12-21): a customer's running balance, an order's total and a bill's total are
-   not in the warehouse. A statement's closing balance, a reminder's amount due and a bill's open balance stand on documents and stay.
-9. **Money comes from the bill lines.** Order totals, line quantities and prices, bill totals, due dates, payment amounts, quote prices
-   and promised delivery times are written once, after the record is made, and the emit does not track them: forge exports such
-   a column in no mode (`docs/architecture/slice-only.md`). `fact_invoice_line` has the same quantity and price for all 62,786
-   billed lines; `fact_invoice_balance` opens with the bill's amount on all 18,368 bills; a payment is the sum of its applications on all
-   12,873. Missing: quantity and price of the 398 lines never billed (113 orders), the back-order mark, due and promised times. The fix
-   belongs to the world, which would mark them tracked; asked of control. When it lands: add the columns, and the beginner's
-   seven tables take `fact_order_line` in place of `fact_invoice_line`.
+8. **No measure a learner can calculate** (owner, 2026-12-21): a customer's running balance, days, lateness and counts are not in the
+   warehouse. What stands on a document stays: an order's, a bill's and a payment's amount, a statement's closing balance, a reminder's amount due.
+9. **The money and the dates written once are tracked.** An order's amount, a line's quantity and price, a bill's amount and due date, a
+   payment's amount, a quote's price and a box's promised time were untracked, so no mode could export them
+   (`docs/architecture/slice-only.md`). Found here, asked of control, and settled on 2026-12-21: session `cascade-tracked` marks them tracked
+   and makes the run again with the same draws. The warehouse ships the settled value, not versions (the steps are a
+   customer adding to a small order in its first hour, or a line rewritten in its first seconds); the audit log and the feed carry the steps, and the pages say what they mean.
+10. **One word list for source, base and stream**, and the warehouse's words where it has the column. Lost: the emit's own property names
+   in base (a checker would translate every column).
 
 ## The warehouse, by level
 
 | Level | Tables (grain is the key) |
 |---|---|
-| 1 First queries | `dim_territory`, `dim_city`, `dim_account`, `dim_product_category`, `dim_product`, `dim_order`, `fact_invoice_line` (bill, line); then `fact_order_line` (order, line) |
+| 1 First queries | `dim_territory`, `dim_city`, `dim_account`, `dim_product_category`, `dim_product`, `dim_order`, `fact_order_line` (order, line) |
 | 2 Sales floor | `dim_employee`, `dim_contact`, `dim_opportunity`, `dim_quote`, `fact_opportunity_stage` (opportunity, instant) |
 | 3 Sales mart | `dim_date`, `dim_product_price` and `dim_account_terms` and `dim_policy` (thing, version), `fact_account_owner` (account, instant) |
-| 4 Processes | `fact_order_status`, `fact_shipment` (order, box), `fact_shipment_status`, `fact_return`, `dim_invoice`, `fact_invoice_status`, `fact_invoice_balance`, `dim_payment`, `fact_payment_application` (payment, bill), `fact_credit_note`, `fact_statement` (account, instant), `fact_reminder` (bill, level), `fact_account_standing`, `dim_support_case`, `fact_case_event`, `fact_case_status`, `fact_case_assignment`, `dim_conversation` |
+| 4 Processes | `fact_order_status`, `fact_credit_hold` (order, instant), `fact_shipment` (order, box), `fact_shipment_status`, `fact_return`, `dim_invoice`, `fact_invoice_line` (bill, line), `fact_invoice_status` (bill, process, instant), `dim_payment`, `fact_payment_application` (payment, bill), `fact_credit_note`, `fact_statement` (account, instant), `fact_reminder` (bill, level), `fact_account_standing`, `dim_support_case`, `fact_case_event`, `fact_case_status`, `fact_case_assignment`, `dim_conversation` |
 | 5 The whole company | `dim_equipment`, `fact_equipment_status`, `dim_service_plan`, `dim_work_order`, `fact_work_order_status`, `fact_visit` (job, visit), `fact_part_used`, `fact_job_assignment`, `dim_truck`, `dim_place`, `fact_warehouse_task`, `fact_absence`, `fact_shift_cover`, `fact_overtime`, `fact_payslip`, `fact_vacancy`, `dim_shift_pattern`, `fact_shift`, `fact_roster_assignment`, `fact_finance_run` |
 
 ## Phases
 
-Each ends with `make check` through the gate and a commit.
+Planned as a `make check` and a commit each. Built as one: every phase waited on the run with the money columns, so 1 to 4 share one
+`make check` and one commit.
 
 1. **Warehouse and page**: `dimensional.yaml`, `README-overlay.md`, `README.md`, `expected-empty.yaml`; the world's dates in the example guard.
-2. **App database and answer key**: `source.yaml`, `base.yaml`, `README-overview.md`.
+2. **App database and answer key**: `source.yaml`, `base.yaml`, `README-overview.md`, `README-records.md`.
 3. **Live feed**: `stream.yaml`; the ids and column words of feed and database compared.
 4. **Close**: wall and peak of each export, the QA gates, `readme_sql`, the fresh agent's ten questions, and what it leads to.
 

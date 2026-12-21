@@ -1,0 +1,1478 @@
+# ExportConfig: Cascade Coffee Supply, source mode (the app database)
+# =============================================================================
+# uv run fabulexa-forge export <emit_dir> docs/examples/cascade-coffee-supply/source.yaml <out>.duckdb --fmt duckdb
+#
+# What it teaches: the operational systems the warehouse (dimensional.yaml) is
+# built from. Each thing is a row at its current state, who had what in hand are
+# junctions with a beginning and an end, and `versions` is the one audit log. The
+# first task it sets is a dimensional one: turn the log into history.
+#
+# Decision log
+# ------------
+# - One word a column in every shape. The columns here, in base.yaml and on
+#   stream.yaml's wire have the same names and the same ids, and the warehouse's
+#   names wherever it has the column: orders.sales_rep_id is
+#   dim_order.sales_rep_id. A table's identity is `id`, the app-database idiom.
+# - keys: account, employee, order, invoice and support_case elect the
+#   presentation_id they mint; every other kind elects record_index.
+# - Every type of the world is a table but outside_cause (nobody at Cascade keeps a
+#   table of the weather), and so the two columns that point at it are left out.
+# - A lifecycle's current state is one column, `status` for the one the thing is
+#   about. run__<L> is left out, and so are the lifecycles that are the machinery of a
+#   process the tables already show: the account's billing, paying, tier-review and
+#   quoted-order steps, the opportunity's owner, a line's pricing, a machine's use, the
+#   conversation's (closed_at says it), and on the employee all but employment.
+# - Left out with them: the employee's and the truck's capacity columns, where people and
+#   boxes are at each hour, and queue ranks. Hundreds of changes a person, about
+#   where they stood. base.yaml keeps every one.
+# - active and deactivated_at are left out: nothing in this world is ever
+#   deactivated, and `status` says what has ended.
+# - created_sim_time is named for what it is (placed_at, opened_at, packed_at), and
+#   left out where the thing carries that date itself (invoices.issued_at).
+#   updated_at is left out of the tables whose rows never change.
+# - origin is in no table.
+# - employee.capacity__holders is four junctions, by the work held:
+#   case_assignments, job_assignments, order_picks, order_packs.
+# - engine__timetable_version, engine__service, engine__occurrence and
+#   engine__enrollment are rosters, shift_patterns, shifts and roster_places. The finance calendar is
+#   rows of them, as it is in the engine: a pattern without a turn.
+# - Not shipped: engine__queue and its waiters (the audit log has every wait as a
+#   status), truck.capacity__holders (the job's hold again), presence__claims
+#   (absences), roles__bound (each repeats a column or a hold), and the three
+#   engine kinds with 0 rows.
+# - versions audits the kinds whose rows change, over the columns their tables
+#   ship and under the same names. It carries the emptied values as they are: an update
+#   from a value to null.
+# - Times are the emit's own anchor, America/Los_Angeles: no `rebase:`.
+
+title: "Cascade Coffee Supply: app database"
+mode: source
+
+readme_overlay: README-overview.md
+
+keys:
+  account: presentation_id
+  contact: record_index
+  prospect: record_index
+  site_card: record_index
+  opportunity: record_index
+  quote: record_index
+  order: presentation_id
+  order_line: record_index
+  shipment: record_index
+  return_request: record_index
+  invoice: presentation_id
+  invoice_line: record_index
+  payment: record_index
+  payment_application: record_index
+  credit_note: record_index
+  statement: record_index
+  dunning_notice: record_index
+  support_case: presentation_id
+  case_touch: record_index
+  channel_thread: record_index
+  thread_member: record_index
+  equipment_unit: record_index
+  service_plan_contract: record_index
+  work_order: record_index
+  visit: record_index
+  part_usage: record_index
+  truck: record_index
+  product: record_index
+  product_category: record_index
+  region: record_index
+  territory: record_index
+  city: record_index
+  place: record_index
+  policy: record_index
+  department: record_index
+  job_role: record_index
+  applicant: record_index
+  employee: presentation_id
+  absence: record_index
+  shift_cover: record_index
+  overtime: record_index
+  payslip: record_index
+  job_requisition: record_index
+  engine__timetable_version: record_index
+  engine__service: record_index
+  engine__occurrence: record_index
+  engine__enrollment: record_index
+
+source:
+  kind_labels:
+    site_card: old_site_card
+    return_request: return
+    dunning_notice: reminder
+    support_case: case
+    case_touch: case_event
+    channel_thread: conversation
+    thread_member: conversation_member
+    equipment_unit: equipment
+    service_plan_contract: service_plan
+    part_usage: part_used
+    job_requisition: vacancy
+    engine__timetable_version: roster
+    engine__service: shift_pattern
+    engine__occurrence: shift
+    engine__enrollment: roster_place
+
+  tables:
+    # ---- customers and sales -------------------------------------------------------------
+    - name: accounts
+      kind: account
+      ignore:
+        [created_sim_time, active, deactivated_at, prop__run__ownership,
+         prop__run__account_standing, prop__state__quoted_orders, prop__run__quoted_orders,
+         prop__state__tier_review, prop__run__tier_review, prop__state__billing_cycle,
+         prop__run__billing_cycle, prop__state__bill_paying, prop__run__bill_paying]
+      rename:
+        prop__state__ownership: owner_status
+        prop__state__account_standing: status
+        prop__from_prospect: prospect_id
+        prop__in_city: city_id
+        prop__won_from: won_by_opportunity_id
+        prop__onboarded_on: opened_at
+        prop__billing_anchor_on: first_statement_at
+        prop__located_at: main_site_id
+        prop__account_owner: sales_rep_id
+        prop__bills_go_to: billing_contact_id
+        prop__day_to_day_contact: daily_contact_id
+        prop__ar_balance: balance_cents
+        prop__credit_limit: credit_limit_cents
+        prop__last_statement_on: last_statement_at
+        prop__last_paid_on: last_paid_at
+        prop__latest_quote: latest_quote_id
+        prop__awaits_hire: awaits_vacancy_id
+      render:
+        prop__onboarded_on: {instant: timestamp}
+        prop__billing_anchor_on: {instant: timestamp}
+        prop__last_statement_on: {instant: timestamp}
+        prop__last_paid_on: {instant: timestamp}
+      descriptions:
+        presentation_id: >-
+          The account's number.
+        prop__state__ownership: >-
+          Whether somebody looks after it: a representative of its own, a colleague
+          minding it, or nobody.
+        prop__state__account_standing: >-
+          How the customer stands with Cascade: trading, overdue, on credit hold, closed.
+        prop__onboarded_on: >-
+          When the account was opened.
+        prop__billing_anchor_on: >-
+          The date of its first statement, or for a customer won since the day its account
+          was opened; statements fall on the same day of the month.
+        prop__last_statement_on: >-
+          When its last statement was cut, or its account was opened if it has had none.
+        prop__last_paid_on: >-
+          When its last payment came in; empty until its first in these books.
+
+    - name: contacts
+      kind: contact
+      ignore: [active, deactivated_at]
+      rename:
+        prop__from_card: site_card_id
+        prop__from_prospect: prospect_id
+        prop__business: business_name
+        prop__role_at_account: role
+        prop__works_for: account_id
+        prop__located_at: place_id
+      descriptions:
+        record_index: >-
+          The contact's number.
+        created_sim_time: >-
+          When it came into these books.
+
+    - name: prospects
+      kind: prospect
+      ignore: [active, deactivated_at, prop__run__courting]
+      rename:
+        prop__state__courting: status
+        prop__in_city: city_id
+      descriptions:
+        record_index: >-
+          The prospect's number.
+        created_sim_time: >-
+          When it came into these books.
+        prop__state__courting: >-
+          How far the talks have come.
+
+    - name: old_site_cards
+      kind: site_card
+      ignore:
+        [last_mutation_sim_time, active, deactivated_at, prop__state__books_opening,
+         prop__run__books_opening]
+      rename:
+        prop__for_account: account_id
+        prop__in_city: city_id
+        prop__opened_on: opened_at
+      render:
+        prop__opened_on: {instant: timestamp}
+      descriptions:
+        record_index: >-
+          The old site card's number.
+        created_sim_time: >-
+          When it came into these books.
+        prop__opened_on: >-
+          When Cascade first supplied the site.
+
+    - name: opportunities
+      kind: opportunity
+      ignore:
+        [active, deactivated_at, prop__state__pursuit_owner, prop__run__pursuit_owner,
+         prop__run__sales_pursuit]
+      rename:
+        created_sim_time: opened_at
+        prop__state__sales_pursuit: status
+        prop__prospect: prospect_id
+        prop__raised_for: raised_by_account_id
+        prop__in_city: city_id
+        prop__for_account: account_id
+        prop__owner_rep: sales_rep_id
+        prop__talking_to: contact_id
+        prop__wants: product_id
+        prop__plan_for: equipment_id
+        prop__how_many: quantity
+        prop__expected_value: expected_value_cents
+        prop__quote: latest_quote_id
+      descriptions:
+        record_index: >-
+          The opportunity's number.
+        created_sim_time: >-
+          When it came in.
+        prop__state__sales_pursuit: >-
+          The stage it is in; a finished one is won, lost or went_quiet.
+
+    - name: quotes
+      kind: quote
+      ignore: [active, deactivated_at, prop__run__quote_standing]
+      rename:
+        created_sim_time: written_at
+        prop__state__quote_standing: status
+        prop__for_opportunity: opportunity_id
+        prop__for_account: account_id
+        prop__sent_by: sales_rep_id
+        prop__sent_to: contact_id
+        prop__product: product_id
+        prop__unit_price: unit_price_cents
+        prop__amount: amount_cents
+        prop__sent_on: sent_at
+        prop__thread: conversation_id
+      render:
+        prop__sent_on: {instant: timestamp}
+        prop__valid_until: {instant: timestamp}
+      descriptions:
+        record_index: >-
+          The quote's number.
+        created_sim_time: >-
+          When it was begun.
+        prop__state__quote_standing: >-
+          What became of it.
+        prop__sent_on: >-
+          When it was sent; empty while it is being written.
+        prop__valid_until: >-
+          When it runs out: the time the sales policy gives from its sending, and then to
+          the end of that evening. 0 while it is being written.
+
+
+    # ---- orders --------------------------------------------------------------------------
+    - name: orders
+      kind: order
+      ignore: [active, deactivated_at, prop__run__order_fulfillment, prop__located_at]
+      rename:
+        created_sim_time: placed_at
+        prop__state__order_fulfillment: status
+        prop__for_account: account_id
+        prop__from_quote: quote_id
+        prop__sales_rep: sales_rep_id
+        prop__placed_by: placed_by_contact_id
+        prop__deliver_to: deliver_to_site_id
+        prop__amount: amount_cents
+        prop__delivery_charge: delivery_charge_cents
+        prop__invoice: invoice_id
+        prop__still_to_send: rest_to_follow
+      descriptions:
+        presentation_id: >-
+          The order's number.
+        created_sim_time: >-
+          When the order was placed.
+        prop__state__order_fulfillment: >-
+          Where the order stands.
+
+    - name: order_lines
+      kind: order_line
+      ignore:
+        [active, deactivated_at, prop__state__pricing, prop__run__pricing,
+         prop__state__as_quoted, prop__run__as_quoted, prop__written_for]
+      rename:
+        prop__on_order: order_id
+        prop__product: product_id
+        prop__unit_price_charged: unit_price_cents
+        prop__line_amount: line_amount_cents
+      descriptions:
+        record_index: >-
+          The order line's number.
+        created_sim_time: >-
+          When it came into these books.
+
+    - name: shipments
+      kind: shipment
+      ignore: [active, deactivated_at, prop__run__delivery, prop__located_at]
+      rename:
+        created_sim_time: packed_at
+        prop__state__delivery: status
+        prop__for_order: order_id
+        prop__deliver_to: deliver_to_site_id
+      render:
+        prop__promised_by: {instant: timestamp}
+        prop__delivered_at: {instant: timestamp}
+      descriptions:
+        record_index: >-
+          The shipment's number.
+        created_sim_time: >-
+          When it was packed.
+        prop__state__delivery: >-
+          Where the box stands.
+        prop__promised_by: >-
+          When the customer was told it would be there.
+        prop__delivered_at: >-
+          When it arrived; empty until then.
+
+    - name: returns
+      kind: return_request
+      ignore: [active, deactivated_at, prop__run__return_handling, prop__located_at]
+      rename:
+        created_sim_time: reported_at
+        prop__state__return_handling: status
+        prop__for_order: order_id
+        prop__line: order_line_id
+        prop__for_account: account_id
+        prop__invoice: invoice_id
+        prop__case: case_id
+      descriptions:
+        record_index: >-
+          The return's number.
+        created_sim_time: >-
+          When the customer reported it.
+        prop__state__return_handling: >-
+          What became of it.
+
+
+    # ---- money ---------------------------------------------------------------------------
+    - name: invoices
+      kind: invoice
+      ignore:
+        [created_sim_time, active, deactivated_at, prop__run__collection, prop__run__aging,
+         prop__run__dunning]
+      rename:
+        prop__state__collection: status
+        prop__state__aging: aging_status
+        prop__state__dunning: reminder_status
+        prop__for_order: order_id
+        prop__from_card: site_card_id
+        prop__for_account: account_id
+        prop__issued_on: issued_at
+        prop__terms_applied: terms_ns
+        prop__due_on: due_at
+        prop__delivery_charge: delivery_charge_cents
+        prop__amount: amount_cents
+        prop__amount_outstanding: balance_cents
+      render:
+        prop__issued_on: {instant: timestamp}
+        prop__due_on: {instant: timestamp}
+      descriptions:
+        presentation_id: >-
+          The invoice's number.
+        prop__state__collection: >-
+          Where the bill stands.
+        prop__state__aging: >-
+          Whether it is in its terms, past due or no longer owed.
+        prop__state__dunning: >-
+          How far the reminders about it have come.
+        prop__issued_on: >-
+          When it was raised.
+        prop__terms_applied: >-
+          How long the customer had to pay it: the terms of its tier when the bill was
+          raised, in nanoseconds: a day is 86,400,000,000,000.
+        prop__due_on: >-
+          When it is due.
+
+    - name: invoice_lines
+      kind: invoice_line
+      ignore: [last_mutation_sim_time, active, deactivated_at]
+      rename:
+        created_sim_time: billed_at
+        prop__for_line: order_line_id
+        prop__on_invoice: invoice_id
+        prop__product: product_id
+        prop__unit_price: unit_price_cents
+        prop__line_amount: line_amount_cents
+      descriptions:
+        record_index: >-
+          The invoice line's number.
+        created_sim_time: >-
+          When it was billed.
+
+    - name: payments
+      kind: payment
+      ignore: [created_sim_time, active, deactivated_at, prop__run__posting, prop__sent_by]
+      rename:
+        prop__state__posting: status
+        prop__paid_by: account_id
+        prop__received_on: received_at
+        prop__posted_on: posted_at
+        prop__amount: amount_cents
+      render:
+        prop__received_on: {instant: timestamp}
+        prop__posted_on: {instant: timestamp}
+      descriptions:
+        record_index: >-
+          The payment's number.
+        prop__state__posting: >-
+          Whether it has been posted.
+        prop__received_on: >-
+          When it came in.
+        prop__posted_on: >-
+          When the payment processor posted it and the books changed; empty until then.
+
+    - name: payment_applications
+      kind: payment_application
+      ignore: [active, deactivated_at, prop__run__applying]
+      rename:
+        prop__state__applying: status
+        prop__to_invoice: invoice_id
+        prop__payment: payment_id
+        prop__amount_applied: amount_applied_cents
+      descriptions:
+        record_index: >-
+          The payment application's number.
+        created_sim_time: >-
+          When it came into these books.
+        prop__state__applying: >-
+          Whether it has been booked.
+
+    - name: credit_notes
+      kind: credit_note
+      ignore: [created_sim_time, last_mutation_sim_time, active, deactivated_at]
+      rename:
+        prop__for_return: return_id
+        prop__for_order: order_id
+        prop__for_account: account_id
+        prop__for_invoice: invoice_id
+        prop__amount: amount_cents
+        prop__for_case: case_id
+        prop__issued_on: issued_at
+      render:
+        prop__issued_on: {instant: timestamp}
+      descriptions:
+        record_index: >-
+          The credit note's number.
+        prop__issued_on: >-
+          When it was written.
+
+    - name: statements
+      kind: statement
+      ignore: [created_sim_time, last_mutation_sim_time, active, deactivated_at]
+      rename:
+        prop__for_account: account_id
+        prop__period_start: period_from
+        prop__period_end: period_to
+        prop__closing_balance: closing_balance_cents
+        prop__sent_on: sent_at
+        prop__thread: conversation_id
+      render:
+        prop__period_start: {instant: timestamp}
+        prop__period_end: {instant: timestamp}
+        prop__sent_on: {instant: timestamp}
+      descriptions:
+        record_index: >-
+          The statement's number.
+        prop__period_start: >-
+          When the statement before it was cut.
+        prop__period_end: >-
+          When it was cut; it covers everything on the books until then.
+        prop__sent_on: >-
+          When it was emailed.
+
+    - name: reminders
+      kind: dunning_notice
+      ignore: [created_sim_time, last_mutation_sim_time, active, deactivated_at]
+      rename:
+        prop__about_invoice: invoice_id
+        prop__for_account: account_id
+        prop__amount_due: amount_due_cents
+        prop__sent_on: sent_at
+        prop__thread: conversation_id
+      render:
+        prop__sent_on: {instant: timestamp}
+      descriptions:
+        record_index: >-
+          The reminder's number.
+        prop__sent_on: >-
+          When it was sent: always during a reminder run of the finance calendar.
+
+
+    # ---- support -------------------------------------------------------------------------
+    - name: support_cases
+      kind: support_case
+      ignore:
+        [active, deactivated_at, prop__run__case_handling, prop__from_order, prop__concerns,
+         prop__desk, prop__queue_rank, prop__for_anyone]
+      rename:
+        created_sim_time: opened_at
+        prop__state__case_handling: status
+        prop__from_shipment: shipment_id
+        prop__about_equipment: equipment_id
+        prop__about_order: order_id
+        prop__for_account: account_id
+        prop__raised_by: contact_id
+        prop__assigned_agent: assigned_agent_id
+        prop__ticket: conversation_id
+        prop__work_order: work_order_id
+        prop__technician: technician_id
+        prop__technician_on_call: on_call_technician_id
+        prop__charge_taken_off: delivery_charge_taken_off
+      descriptions:
+        presentation_id: >-
+          The case's number.
+        created_sim_time: >-
+          When it reached support.
+        prop__state__case_handling: >-
+          Where the case stands.
+
+    - name: case_events
+      kind: case_touch
+      ignore: [created_sim_time, last_mutation_sim_time, active, deactivated_at]
+      rename:
+        prop__on_case: case_id
+        prop__kind: event
+        prop__by_employee: employee_id
+        prop__thread: conversation_id
+      render:
+        prop__done_at: {instant: timestamp}
+      descriptions:
+        record_index: >-
+          The case event's number.
+        prop__done_at: >-
+          When.
+
+    - name: conversations
+      kind: channel_thread
+      ignore:
+        [created_sim_time, active, deactivated_at, prop__state__conversation,
+         prop__run__conversation, prop__statement_to, prop__news_of]
+      rename:
+        prop__about_invoice: invoice_id
+        prop__about_quote: quote_id
+        prop__about_case: case_id
+        prop__about_job: work_order_id
+        prop__customer: account_id
+        prop__customer_contact: contact_id
+        prop__handled_by: employee_id
+      render:
+        prop__opened_at: {instant: timestamp}
+        prop__closed_at: {instant: timestamp}
+      descriptions:
+        record_index: >-
+          The conversation's number.
+        prop__opened_at: >-
+          When the conversation began.
+        prop__closed_at: >-
+          When it ended; empty while it is open.
+
+    - name: conversation_members
+      kind: thread_member
+      ignore:
+        [active, deactivated_at, prop__run__membership, prop__first_day_of,
+         prop__opened_with, prop__joined_for, prop__on_the_air_for, prop__told_about]
+      rename:
+        created_sim_time: joined_at
+        prop__state__membership: status
+        prop__thread: conversation_id
+        prop__employee: employee_id
+        prop__contact: contact_id
+        prop__how: role
+      descriptions:
+        record_index: >-
+          The conversation member's number.
+        created_sim_time: >-
+          When they joined it.
+        prop__state__membership: >-
+          Whether they are still in it.
+        prop__how: >-
+          How they come to be there.
+
+
+    # ---- field service -------------------------------------------------------------------
+    - name: equipment
+      kind: equipment_unit
+      ignore:
+        [created_sim_time, active, deactivated_at, prop__run__service_life,
+         prop__state__wearing, prop__run__wearing, prop__run__maintenance_cycle,
+         prop__plate_number]
+      rename:
+        prop__state__service_life: status
+        prop__state__maintenance_cycle: yearly_check_status
+        prop__from_card: site_card_id
+        prop__sold_on_line: order_line_id
+        prop__product: product_id
+        prop__installed_on: installed_at
+        prop__owned_by: account_id
+        prop__stands_at: site_id
+        prop__located_at: place_id
+        prop__retired_on: retired_at
+        prop__under_plan: service_plan_id
+      render:
+        prop__installed_on: {instant: timestamp}
+        prop__retired_on: {instant: timestamp}
+      descriptions:
+        record_index: >-
+          The equipment's number.
+        prop__state__service_life: >-
+          Where the machine is in its life.
+        prop__state__maintenance_cycle: >-
+          Where it is between one yearly check and the next.
+        prop__installed_on: >-
+          When it was installed. The day it was delivered, while it still waits to be
+          installed.
+        prop__retired_on: >-
+          When it was taken out for good; empty while it is in use.
+
+    - name: service_plans
+      kind: service_plan_contract
+      ignore: [created_sim_time, active, deactivated_at, prop__run__plan_term, prop__noted_for]
+      rename:
+        prop__state__plan_term: status
+        prop__sold_on_line: order_line_id
+        prop__product: product_id
+        prop__covers: equipment_id
+        prop__for_account: account_id
+        prop__started_on: started_at
+      render:
+        prop__started_on: {instant: timestamp}
+      descriptions:
+        record_index: >-
+          The service plan's number.
+        prop__state__plan_term: >-
+          Whether it is in force.
+        prop__started_on: >-
+          When cover began. It is renewed on the same day of the year.
+
+    - name: work_orders
+      kind: work_order
+      ignore: [active, deactivated_at, prop__run__service_job, prop__logged_for, prop__queue_rank]
+      rename:
+        created_sim_time: logged_at
+        prop__state__service_job: status
+        prop__for_case: case_id
+        prop__kind: job_type
+        prop__for_unit: equipment_id
+        prop__for_account: account_id
+        prop__assigned_technician: technician_id
+        prop__truck: truck_id
+        prop__spoke_to: dispatcher_id
+        prop__needs_part: needs_product_id
+        prop__part_is_in: part_has_come_in
+        prop__finished_on: finished_at
+      render:
+        prop__promised_by: {instant: timestamp}
+        prop__arrived_at: {instant: timestamp}
+        prop__finished_on: {instant: timestamp}
+      descriptions:
+        record_index: >-
+          The work order's number.
+        created_sim_time: >-
+          When the job was written up.
+        prop__state__service_job: >-
+          Where the job stands.
+        prop__promised_by: >-
+          When the customer was told a technician would be there at the latest: the time
+          the dispatch policy gives, from the day it was written up or the day a missing
+          part came in. Over the mountains every job but a priority one is promised as one
+          that can wait.
+        prop__arrived_at: >-
+          When a technician last got to the site; empty until one has.
+        prop__finished_on: >-
+          When the work at the customer's was done; empty until then.
+
+    - name: visits
+      kind: visit
+      ignore: [created_sim_time, last_mutation_sim_time, active, deactivated_at]
+      rename:
+        prop__on_job: work_order_id
+        prop__technician: technician_id
+        prop__truck: truck_id
+      render:
+        prop__arrived_at: {instant: timestamp}
+        prop__left_at: {instant: timestamp}
+      descriptions:
+        record_index: >-
+          The visit's number.
+        prop__arrived_at: >-
+          When they got there.
+        prop__left_at: >-
+          When they were done at the site.
+
+    - name: parts_used
+      kind: part_usage
+      ignore: [last_mutation_sim_time, active, deactivated_at]
+      rename:
+        created_sim_time: fitted_at
+        prop__on_job: work_order_id
+        prop__product: product_id
+      descriptions:
+        record_index: >-
+          The part used's number.
+        created_sim_time: >-
+          When it was written down.
+
+    - name: trucks
+      kind: truck
+      ignore:
+        [created_sim_time, active, deactivated_at, prop__capacity__units,
+         prop__capacity__allocated, prop__capacity__retiring, prop__capacity__queue]
+      rename:
+        prop__owner: technician_id
+        prop__place: place_id
+        prop__based_at: based_at_id
+      descriptions:
+        record_index: >-
+          The truck's number.
+
+
+    # ---- catalog, places, policies -------------------------------------------------------
+    - name: products
+      kind: product
+      ignore: [created_sim_time, active, deactivated_at]
+      rename:
+        prop__category: product_category_id
+        prop__fits: fits_category_id
+        prop__list_price: list_price_cents
+      descriptions:
+        record_index: >-
+          The product's number.
+
+    - name: product_categories
+      kind: product_category
+      ignore: [created_sim_time, active, deactivated_at]
+      descriptions:
+        record_index: >-
+          The product category's number.
+
+    - name: regions
+      kind: region
+      ignore: [created_sim_time, last_mutation_sim_time, active, deactivated_at]
+      descriptions:
+        record_index: >-
+          The region's number.
+
+    - name: territories
+      kind: territory
+      ignore: [created_sim_time, last_mutation_sim_time, active, deactivated_at]
+      rename:
+        prop__region: region_id
+      descriptions:
+        record_index: >-
+          The territory's number.
+
+    - name: cities
+      kind: city
+      ignore: [created_sim_time, last_mutation_sim_time, active, deactivated_at]
+      rename:
+        prop__delivery_time: delivery_time_ns
+        prop__territory: territory_id
+      descriptions:
+        record_index: >-
+          The city's number.
+        prop__delivery_time: >-
+          How soon after packing Cascade promises a box will be there, in nanoseconds: a
+          day is 86,400,000,000,000.
+
+    - name: places
+      kind: place
+      ignore: [active, deactivated_at]
+      rename:
+        prop__from_card: site_card_id
+        prop__from_prospect: prospect_id
+        prop__in_city: city_id
+        prop__inside: inside_place_id
+        prop__operated_by: account_id
+      descriptions:
+        record_index: >-
+          The place's number.
+        created_sim_time: >-
+          When it came into these books.
+
+    - name: policies
+      kind: policy
+      ignore: [created_sim_time, active, deactivated_at]
+      rename:
+        prop__independent_terms: independent_terms_ns
+        prop__partner_terms: partner_terms_ns
+        prop__key_terms: key_terms_ns
+        prop__low_first_response: low_first_response_ns
+        prop__normal_first_response: normal_first_response_ns
+        prop__priority_first_response: priority_first_response_ns
+        prop__low_resolution: low_resolution_ns
+        prop__normal_resolution: normal_resolution_ns
+        prop__priority_resolution: priority_resolution_ns
+        prop__free_delivery_minimum: free_delivery_minimum_cents
+        prop__delivery_charge: delivery_charge_cents
+        prop__quote_validity: quote_validity_ns
+        prop__low_arrival_window: low_arrival_window_ns
+        prop__normal_arrival_window: normal_arrival_window_ns
+        prop__priority_arrival_window: priority_arrival_window_ns
+      descriptions:
+        record_index: >-
+          The policy's number.
+        prop__independent_terms: >-
+          How long an independent account has to pay an invoice, in nanoseconds: a day is
+          86,400,000,000,000.
+        prop__partner_terms: >-
+          How long a partner account has to pay an invoice, in nanoseconds: a day is
+          86,400,000,000,000.
+        prop__key_terms: >-
+          How long a key account has to pay an invoice, in nanoseconds: a day is
+          86,400,000,000,000.
+        prop__low_first_response: >-
+          Target time to the first response on a low-priority case, in nanoseconds: a day
+          is 86,400,000,000,000.
+        prop__normal_first_response: >-
+          Target time to the first response on a normal-priority case, in nanoseconds: a
+          day is 86,400,000,000,000.
+        prop__priority_first_response: >-
+          Target time to the first response on a priority case, in nanoseconds: a day is
+          86,400,000,000,000.
+        prop__low_resolution: >-
+          Target time to resolve a low-priority case, in nanoseconds: a day is
+          86,400,000,000,000.
+        prop__normal_resolution: >-
+          Target time to resolve a normal-priority case, in nanoseconds: a day is
+          86,400,000,000,000.
+        prop__priority_resolution: >-
+          Target time to resolve a priority case, in nanoseconds: a day is
+          86,400,000,000,000.
+        prop__quote_validity: >-
+          How long a quote stays open, in nanoseconds: a day is 86,400,000,000,000.
+        prop__low_arrival_window: >-
+          How soon a technician is promised on a low-priority job, in nanoseconds: a day
+          is 86,400,000,000,000.
+        prop__normal_arrival_window: >-
+          How soon a technician is promised on a normal-priority job, in nanoseconds: a
+          day is 86,400,000,000,000.
+        prop__priority_arrival_window: >-
+          How soon a technician is promised on a priority job, in nanoseconds: a day is
+          86,400,000,000,000.
+
+
+    # ---- people --------------------------------------------------------------------------
+    - name: departments
+      kind: department
+      ignore: [created_sim_time, last_mutation_sim_time, active, deactivated_at]
+      descriptions:
+        record_index: >-
+          The department's number.
+
+    - name: job_roles
+      kind: job_role
+      ignore: [created_sim_time, last_mutation_sim_time, active, deactivated_at]
+      rename:
+        prop__department: department_id
+        prop__starting_pay: starting_pay_cents
+      descriptions:
+        record_index: >-
+          The job role's number.
+
+    - name: applicants
+      kind: applicant
+      ignore: [created_sim_time, active, deactivated_at]
+      descriptions:
+        record_index: >-
+          The applicant's number.
+
+    - name: employees
+      kind: employee
+      ignore:
+        [created_sim_time, active, deactivated_at, prop__run__employment,
+         prop__state__roster_line, prop__run__roster_line, prop__state__holiday_plans,
+         prop__run__holiday_plans, prop__state__shift_attendance,
+         prop__run__shift_attendance, prop__state__after_hours, prop__run__after_hours,
+         prop__state__duty, prop__run__duty, prop__state__payday, prop__run__payday,
+         prop__capacity__units, prop__capacity__allocated, prop__capacity__retiring,
+         prop__capacity__open, prop__capacity__queue, prop__located_at, prop__in_thread,
+         prop__available, prop__rostered, prop__covers_shift, prop__shift_began,
+         prop__shift_ends]
+      rename:
+        prop__state__employment: status
+        prop__hired_for: vacancy_id
+        prop__job_role: job_role_id
+        prop__department: department_id
+        prop__manager: manager_id
+        prop__home_territory: territory_id
+        prop__hired_on: hired_at
+        prop__team_channel: team_conversation_id
+        prop__biweekly_pay: biweekly_pay_cents
+        prop__stand_in: last_stand_in_id
+        prop__stand_in_pay_due: stand_in_pay_due_cents
+        prop__overtime_pay_due: overtime_pay_due_cents
+        prop__leaving_because: leaving_reason
+        prop__left_on: left_at
+      render:
+        prop__hired_on: {instant: timestamp}
+        prop__left_on: {instant: timestamp}
+      descriptions:
+        presentation_id: >-
+          The employee's number.
+        prop__state__employment: >-
+          Whether they are working, ill, on leave or gone.
+        prop__hired_on: >-
+          Their first day.
+        prop__left_on: >-
+          Their last day; empty while they work here.
+
+    - name: absences
+      kind: absence
+      ignore: [created_sim_time, active, deactivated_at]
+      rename:
+        prop__employee: employee_id
+        prop__began_on: began_at
+        prop__ended_on: ended_at
+      render:
+        prop__began_on: {instant: timestamp}
+        prop__ended_on: {instant: timestamp}
+      descriptions:
+        record_index: >-
+          The absence's number.
+        prop__began_on: >-
+          When it began.
+
+    - name: shift_covers
+      kind: shift_cover
+      ignore: [created_sim_time, last_mutation_sim_time, active, deactivated_at]
+      rename:
+        prop__absent_person: absent_employee_id
+        prop__stand_in: stand_in_employee_id
+        prop__shift_began: shift_began_at
+        prop__shift_ends: shift_ends_at
+      render:
+        prop__shift_began: {instant: timestamp}
+        prop__shift_ends: {instant: timestamp}
+      descriptions:
+        record_index: >-
+          The shift cover's number.
+        prop__shift_began: >-
+          When the shift was to begin.
+        prop__shift_ends: >-
+          When the shift was to end.
+
+    - name: overtime
+      kind: overtime
+      ignore: [created_sim_time, active, deactivated_at]
+      rename:
+        prop__worked_by: employee_id
+        prop__began_on: began_at
+        prop__ended_on: ended_at
+        prop__hours: hours_paid
+      render:
+        prop__began_on: {instant: timestamp}
+        prop__ended_on: {instant: timestamp}
+      descriptions:
+        record_index: >-
+          The overtime's number.
+        prop__began_on: >-
+          When their own shift was over.
+        prop__ended_on: >-
+          When they were done; empty until then.
+
+    - name: payslips
+      kind: payslip
+      ignore: [created_sim_time, last_mutation_sim_time, active, deactivated_at]
+      rename:
+        prop__paid_to: employee_id
+        prop__base_pay: base_pay_cents
+        prop__stand_in_pay: stand_in_pay_cents
+        prop__overtime_pay: overtime_pay_cents
+        prop__paid_on: paid_at
+      render:
+        prop__paid_on: {instant: timestamp}
+      descriptions:
+        record_index: >-
+          The payslip's number.
+        prop__paid_on: >-
+          When it was paid.
+
+    - name: vacancies
+      kind: job_requisition
+      ignore: [active, deactivated_at, prop__run__hiring]
+      rename:
+        created_sim_time: opened_at
+        prop__state__hiring: status
+        prop__vacated_by: vacated_by_employee_id
+        prop__for_role: job_role_id
+        prop__department: department_id
+        prop__manager: manager_id
+        prop__territory: territory_id
+        prop__team_channel: team_conversation_id
+        prop__works_from: place_id
+        prop__applicant: applicant_id
+        prop__filled_by: filled_by_employee_id
+      descriptions:
+        record_index: >-
+          The vacancy's number.
+        created_sim_time: >-
+          When it was opened.
+        prop__state__hiring: >-
+          How far the hiring has come.
+
+
+    # ---- rosters and the finance calendar ------------------------------------------------
+    - name: rosters
+      kind: engine__timetable_version
+      description: >-
+        One version of one roster, or of the finance calendar: from when to when it is in
+        force.
+      ignore: [created_sim_time, active, deactivated_at]
+      rename:
+        prop__timetable: name
+        prop__publish_at: published_at
+        prop__operates_from: in_force_from
+        prop__operates_to: in_force_to
+      render:
+        prop__publish_at: {instant: timestamp}
+        prop__operates_from: {instant: timestamp}
+        prop__operates_to: {instant: timestamp}
+      descriptions:
+        record_index: >-
+          The roster's number.
+        prop__timetable: >-
+          Which roster it is: field, support, warehouse or office, or the finance
+          calendar.
+        prop__version_name: >-
+          What this version is called.
+        prop__status: >-
+          Whether it is in force: published ahead of its day, operating, or expired.
+        prop__publish_at: >-
+          When it was made known.
+        prop__operates_from: >-
+          The first day it is in force.
+        prop__operates_to: >-
+          The day it is no longer in force.
+
+    - name: shift_patterns
+      kind: engine__service
+      description: >-
+        One seat on a roster and the turn it works, or one kind of run of the finance
+        calendar.
+      ignore:
+        [created_sim_time, last_mutation_sim_time, active, deactivated_at, prop__operator,
+         ref_kind__operator]
+      rename:
+        prop__version: roster_id
+        prop__pattern: turn
+      descriptions:
+        record_index: >-
+          The shift pattern's number.
+        prop__version: >-
+          The version of the roster it is on.
+        prop__name: >-
+          The seat, as in employees.shift_line, with _evenings, _weekend or _saturday
+          after it for those turns; or pay_run, dunning_run or month_end_close.
+        prop__team: >-
+          The team whose seat it is, as in employees.work_queue; empty on the finance
+          calendar.
+        prop__pattern: >-
+          Which turn it is: weekday_shift, saturday_shift, on_call_evening or
+          on_call_weekend; empty on the finance calendar.
+
+    - name: shifts
+      kind: engine__occurrence
+      description: >-
+        One planned shift of one seat, or one run of the finance calendar. Who holds the
+        seat is in roster_places, and who was missing in shift_covers.
+      ignore:
+        [created_sim_time, active, deactivated_at, prop__operator, prop__covered_by,
+         ref_kind__operator, ref_kind__covered_by]
+      rename:
+        prop__service: shift_pattern_id
+        prop__planned_start: starts_at
+        prop__planned_end: ends_at
+      render:
+        prop__planned_start: {instant: timestamp}
+        prop__planned_end: {instant: timestamp}
+      descriptions:
+        record_index: >-
+          The shift's number.
+        prop__service: >-
+          The seat, or the kind of run.
+        prop__planned_start: >-
+          When it starts, by the roster.
+        prop__planned_end: >-
+          When it ends, by the roster.
+        prop__status: >-
+          held once its time has come, worked by somebody or not; scheduled on those after
+          the data ends.
+
+    - name: roster_places
+      kind: engine__enrollment
+      description: >-
+        One person's place on a roster, or on the pay run, and since when.
+      ignore:
+        [created_sim_time, active, deactivated_at, prop__across_versions,
+         prop__participation_bind_role, prop__wake_rule, ref_kind__subject]
+      rename:
+        prop__subject: employee_id
+        prop__service: shift_pattern_id
+        prop__established_at: assigned_at
+        prop__participation_lifecycle: is_for
+        prop__carried_from: carried_from_id
+      render:
+        prop__established_at: {instant: timestamp}
+      descriptions:
+        record_index: >-
+          The roster place's number.
+        prop__subject: >-
+          Whose place it is.
+        prop__service: >-
+          The seat, or the pay run.
+        prop__status: >-
+          active while they hold it; ended when the roster was drawn up anew; withdrawn
+          when they left. updated_at says when.
+        prop__established_at: >-
+          When they were put on it.
+        prop__participation_lifecycle: >-
+          shift_attendance for a seat on a roster, payday for a place on the pay run.
+        prop__carried_from: >-
+          The place on the version before it that this one follows; empty on a first one.
+
+    # ---- who had what in hand -------------------------------------------------------
+    - name: case_assignments
+      membership: {kind: employee, property: capacity__holders}
+      where: {member__subject__kind: "support_case"}
+      columns: [joined_sim_time, left_sim_time, member__subject__id]
+      rename:
+        record_id: employee_id
+        joined_sim_time: began_at
+        left_sim_time: ended_at
+        member__subject__id: case_id
+      description: >-
+        One stretch in which one person had one support case in hand. It ends as they settle
+        the case, send it back to the customer with a question, or go home.
+      descriptions:
+        joined_sim_time: >-
+          When they took it up.
+        left_sim_time: >-
+          When they let it go; empty while they have it.
+        member__subject__id: >-
+          The case.
+
+    - name: job_assignments
+      membership: {kind: employee, property: capacity__holders}
+      where: {member__subject__kind: "work_order"}
+      columns: [joined_sim_time, left_sim_time, member__subject__id]
+      rename:
+        record_id: employee_id
+        joined_sim_time: began_at
+        left_sim_time: ended_at
+        member__subject__id: work_order_id
+      description: >-
+        One stretch in which one technician had one job in hand, from taking it to being
+        back in the yard.
+      descriptions:
+        joined_sim_time: >-
+          When they took it up.
+        left_sim_time: >-
+          When they let it go; empty while they have it.
+        member__subject__id: >-
+          The job.
+
+    - name: order_picks
+      membership: {kind: employee, property: capacity__holders}
+      where: {elem__claim: "order_fulfillment:released_to_warehouse:picker_takes_it"}
+      columns: [joined_sim_time, left_sim_time, member__subject__id]
+      rename:
+        record_id: employee_id
+        joined_sim_time: began_at
+        left_sim_time: ended_at
+        member__subject__id: order_id
+      description: >-
+        One order in the hands of one picker.
+      descriptions:
+        joined_sim_time: >-
+          When they took it up.
+        left_sim_time: >-
+          When they let it go; empty while they have it.
+        member__subject__id: >-
+          The order.
+
+    - name: order_packs
+      membership: {kind: employee, property: capacity__holders}
+      where: {elem__claim: "order_fulfillment:picked:packer_takes_it"}
+      columns: [joined_sim_time, left_sim_time, member__subject__id]
+      rename:
+        record_id: employee_id
+        joined_sim_time: began_at
+        left_sim_time: ended_at
+        member__subject__id: order_id
+      description: >-
+        One order in the hands of one packer.
+      descriptions:
+        joined_sim_time: >-
+          When they took it up.
+        left_sim_time: >-
+          When they let it go; empty while they have it.
+        member__subject__id: >-
+          The order.
+
+  # ---- the audit log: every change of the things that change ----------------------------------------
+  events:
+    name: versions
+    sources:
+      - kind: account
+        ignore:
+          [run__ownership, run__account_standing, state__quoted_orders,
+           run__quoted_orders, state__tier_review, run__tier_review, state__billing_cycle,
+           run__billing_cycle, state__bill_paying, run__bill_paying]
+        rename:
+          state__ownership: owner_status
+          state__account_standing: status
+          from_prospect: prospect_id
+          in_city: city_id
+          won_from: won_by_opportunity_id
+          onboarded_on: opened_at
+          billing_anchor_on: first_statement_at
+          located_at: main_site_id
+          account_owner: sales_rep_id
+          bills_go_to: billing_contact_id
+          day_to_day_contact: daily_contact_id
+          ar_balance: balance_cents
+          credit_limit: credit_limit_cents
+          last_statement_on: last_statement_at
+          last_paid_on: last_paid_at
+          latest_quote: latest_quote_id
+          awaits_hire: awaits_vacancy_id
+      - kind: contact
+        rename:
+          from_card: site_card_id
+          from_prospect: prospect_id
+          business: business_name
+          role_at_account: role
+          works_for: account_id
+          located_at: place_id
+      - kind: prospect
+        ignore: [run__courting]
+        rename:
+          state__courting: status
+          in_city: city_id
+      - kind: opportunity
+        ignore: [state__pursuit_owner, run__pursuit_owner, run__sales_pursuit]
+        rename:
+          state__sales_pursuit: status
+          prospect: prospect_id
+          raised_for: raised_by_account_id
+          in_city: city_id
+          for_account: account_id
+          owner_rep: sales_rep_id
+          talking_to: contact_id
+          wants: product_id
+          plan_for: equipment_id
+          how_many: quantity
+          expected_value: expected_value_cents
+          quote: latest_quote_id
+      - kind: quote
+        ignore: [run__quote_standing]
+        rename:
+          state__quote_standing: status
+          for_opportunity: opportunity_id
+          for_account: account_id
+          sent_by: sales_rep_id
+          sent_to: contact_id
+          product: product_id
+          unit_price: unit_price_cents
+          amount: amount_cents
+          sent_on: sent_at
+          thread: conversation_id
+      - kind: order
+        ignore: [run__order_fulfillment, located_at]
+        rename:
+          state__order_fulfillment: status
+          for_account: account_id
+          from_quote: quote_id
+          sales_rep: sales_rep_id
+          placed_by: placed_by_contact_id
+          deliver_to: deliver_to_site_id
+          amount: amount_cents
+          delivery_charge: delivery_charge_cents
+          invoice: invoice_id
+          still_to_send: rest_to_follow
+      - kind: order_line
+        ignore: [state__pricing, run__pricing, state__as_quoted, run__as_quoted, written_for]
+        rename:
+          on_order: order_id
+          product: product_id
+          unit_price_charged: unit_price_cents
+          line_amount: line_amount_cents
+      - kind: shipment
+        ignore: [run__delivery, located_at]
+        rename:
+          state__delivery: status
+          for_order: order_id
+          deliver_to: deliver_to_site_id
+      - kind: return_request
+        ignore: [run__return_handling, located_at]
+        rename:
+          state__return_handling: status
+          for_order: order_id
+          line: order_line_id
+          for_account: account_id
+          invoice: invoice_id
+          case: case_id
+      - kind: invoice
+        ignore: [run__collection, run__aging, run__dunning]
+        rename:
+          state__collection: status
+          state__aging: aging_status
+          state__dunning: reminder_status
+          for_order: order_id
+          from_card: site_card_id
+          for_account: account_id
+          issued_on: issued_at
+          terms_applied: terms_ns
+          due_on: due_at
+          delivery_charge: delivery_charge_cents
+          amount: amount_cents
+          amount_outstanding: balance_cents
+      - kind: payment
+        ignore: [run__posting, sent_by]
+        rename:
+          state__posting: status
+          paid_by: account_id
+          received_on: received_at
+          posted_on: posted_at
+          amount: amount_cents
+      - kind: payment_application
+        ignore: [run__applying]
+        rename:
+          state__applying: status
+          to_invoice: invoice_id
+          payment: payment_id
+          amount_applied: amount_applied_cents
+      - kind: support_case
+        ignore: [run__case_handling, from_order, concerns, desk, queue_rank, for_anyone]
+        rename:
+          state__case_handling: status
+          from_shipment: shipment_id
+          about_equipment: equipment_id
+          about_order: order_id
+          for_account: account_id
+          raised_by: contact_id
+          assigned_agent: assigned_agent_id
+          ticket: conversation_id
+          work_order: work_order_id
+          technician: technician_id
+          technician_on_call: on_call_technician_id
+          charge_taken_off: delivery_charge_taken_off
+      - kind: equipment_unit
+        ignore:
+          [run__service_life, state__wearing, run__wearing, run__maintenance_cycle,
+           plate_number]
+        rename:
+          state__service_life: status
+          state__maintenance_cycle: yearly_check_status
+          from_card: site_card_id
+          sold_on_line: order_line_id
+          product: product_id
+          installed_on: installed_at
+          owned_by: account_id
+          stands_at: site_id
+          located_at: place_id
+          retired_on: retired_at
+          under_plan: service_plan_id
+      - kind: service_plan_contract
+        ignore: [run__plan_term, noted_for]
+        rename:
+          state__plan_term: status
+          sold_on_line: order_line_id
+          product: product_id
+          covers: equipment_id
+          for_account: account_id
+          started_on: started_at
+      - kind: work_order
+        ignore: [run__service_job, logged_for, queue_rank]
+        rename:
+          state__service_job: status
+          for_case: case_id
+          kind: job_type
+          for_unit: equipment_id
+          for_account: account_id
+          assigned_technician: technician_id
+          truck: truck_id
+          spoke_to: dispatcher_id
+          needs_part: needs_product_id
+          part_is_in: part_has_come_in
+          finished_on: finished_at
+      - kind: truck
+        ignore: [capacity__units, capacity__allocated, capacity__retiring, capacity__queue]
+        rename:
+          owner: technician_id
+          place: place_id
+          based_at: based_at_id
+      - kind: product
+        rename:
+          category: product_category_id
+          fits: fits_category_id
+          list_price: list_price_cents
+      - kind: product_category
+      - kind: policy
+        rename:
+          independent_terms: independent_terms_ns
+          partner_terms: partner_terms_ns
+          key_terms: key_terms_ns
+          low_first_response: low_first_response_ns
+          normal_first_response: normal_first_response_ns
+          priority_first_response: priority_first_response_ns
+          low_resolution: low_resolution_ns
+          normal_resolution: normal_resolution_ns
+          priority_resolution: priority_resolution_ns
+          free_delivery_minimum: free_delivery_minimum_cents
+          delivery_charge: delivery_charge_cents
+          quote_validity: quote_validity_ns
+          low_arrival_window: low_arrival_window_ns
+          normal_arrival_window: normal_arrival_window_ns
+          priority_arrival_window: priority_arrival_window_ns
+      - kind: applicant
+      - kind: employee
+        ignore:
+          [run__employment, state__roster_line, run__roster_line, state__holiday_plans,
+           run__holiday_plans, state__shift_attendance, run__shift_attendance,
+           state__after_hours, run__after_hours, state__duty, run__duty, state__payday,
+           run__payday, capacity__units, capacity__allocated, capacity__retiring,
+           capacity__open, capacity__queue, located_at, in_thread, available, rostered,
+           covers_shift, shift_began, shift_ends]
+        rename:
+          state__employment: status
+          hired_for: vacancy_id
+          job_role: job_role_id
+          department: department_id
+          manager: manager_id
+          home_territory: territory_id
+          hired_on: hired_at
+          team_channel: team_conversation_id
+          biweekly_pay: biweekly_pay_cents
+          stand_in: last_stand_in_id
+          stand_in_pay_due: stand_in_pay_due_cents
+          overtime_pay_due: overtime_pay_due_cents
+          leaving_because: leaving_reason
+          left_on: left_at
+      - kind: job_requisition
+        ignore: [run__hiring]
+        rename:
+          state__hiring: status
+          vacated_by: vacated_by_employee_id
+          for_role: job_role_id
+          department: department_id
+          manager: manager_id
+          territory: territory_id
+          team_channel: team_conversation_id
+          works_from: place_id
+          applicant: applicant_id
+          filled_by: filled_by_employee_id

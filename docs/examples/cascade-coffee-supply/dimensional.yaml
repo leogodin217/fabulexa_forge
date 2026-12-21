@@ -1,0 +1,2020 @@
+# ExportConfig: Cascade Coffee Supply, dimensional mode (the data warehouse)
+# =============================================================================
+# uv run fabulexa-forge export <emit_dir> docs/examples/cascade-coffee-supply/dimensional.yaml <out>.duckdb --fmt duckdb
+#
+# What it teaches: one company in one warehouse, for five levels of learner. Seven
+# tables are a tidy star; the rest holds what a plain star does not: a funnel, an
+# order that gathers dates over months, a case worked by several people, a job
+# that needs a person and a truck, a roster. README-overlay.md is the learner's page
+# and lists the tables of each level; the tables stand in that order here.
+#
+# The world (base.json): a wholesaler of coffee equipment in Portland, Oregon. 44
+# types; sales, warehouse, finance, support, field service and people share one set of
+# customers, machines and staff.
+#
+# Decision log
+# ------------
+# - One warehouse for every level, not five configs that repeat each other: a
+#   level is a list of tables on the page, and a column that points ahead of it is
+#   named there.
+# - Roles. A document other tables point at is a `dim_` (order, bill, payment,
+#   opportunity, quote, case, job, machine, plan, conversation): an fk may target
+#   only a table of role dim, and a fact beside a thin dim for each would repeat its key. So
+#   the rule the page teaches: a `dim_` has one row a thing, a `fact_` one row for
+#   something that happened to it.
+# - keys: the five types that mint a presentation_id elect it (C-1001, E-0101,
+#   SO-218301, INV-194601, CS-030501); every other kind elects record_index.
+# - Facts are keyed by what the business would say: order and line number, order and
+#   box number, bill and reminder level, job and visit number, payment and bill, person
+#   and instant. Each was checked unique on the data, local time included.
+# - Processes are the journey grain, one lifecycle a table: order_fulfillment,
+#   sales_pursuit, delivery, account_standing, case_handling, service_life, service_job. The
+#   bill's three (collection, aging, dunning) share fact_invoice_status, as they are one
+#   bill's; `process` tells them apart. The column is `status`, the instants began_at
+#   and ended_at. No snapshot of milestones is shipped: turning the rows is the lesson.
+# - Type 2 only where something changes seldom: dim_product_price (list_price),
+#   dim_account_terms (tier, credit_limit), dim_policy. The current values stay in
+#   dim_product and dim_account, so that a beginner's join never multiplies rows.
+# - fact_account_owner is the interval grain over account.account_owner, with
+#   fk via: value: a version table can carry no fk. The rows with no employee_id
+#   are the periods in which nobody had the account: kept, not filtered.
+# - fact_credit_hold is the interval grain over order.hold_reason, the empty
+#   values left out: a hold that is over has no reason on the order any more.
+# - Amounts are shipped as they settled, with no Type 2 on them: an order's can grow in
+#   its first hour, as a customer adds something to reach free delivery.
+# - Engine tables under business names:
+#     employee.capacity__holders  fact_case_assignment, fact_job_assignment,
+#                                 fact_warehouse_task, by the kind of work held
+#     engine__service             dim_shift_pattern (a pattern filled), and the
+#                                 three services of the finance calendar as
+#                                 fact_finance_run.run_type
+#     engine__occurrence          fact_shift, fact_finance_run
+#     engine__enrollment          fact_roster_assignment (shift_attendance; the
+#                                 enrollments in the pay run say only that staff are paid)
+#   Not shipped: engine__queue and its waiters (the wait is in the status tables,
+#   for everybody and not only for those who queued), truck.capacity__holders
+#   (the job's own hold), employee.presence__claims (fact_absence), every
+#   roles__bound (each repeats a column or a hold), and engine__commitment,
+#   engine__decision and engine__pairing (0 rows).
+# - Not shipped, and in source.yaml: prospects, applicants, the old site cards, who was in
+#   which conversation, regions. In base.yaml alone: outside_cause.
+# - department and job_role are two columns of dim_employee.
+# - origin stays out of every table.
+# - No measure a learner can work out: a customer's running balance, days to pay,
+#   lateness, line counts and boxes an order took are left to the query.
+# - date_dimension: 2025-07-01 .. 2027-03-31. The data runs from 2025-10-01 to
+#   2027-01-01 00:00 local; bills carried over were issued from July 2025 and the last
+#   ones raised fall due in February 2027. Dates that go back years (an account opened, a
+#   machine installed, somebody hired) have no date key.
+# - Times are the emit's own anchor, America/Los_Angeles: no `rebase:`.
+
+title: "Cascade Coffee Supply: data warehouse"
+mode: dimensional
+
+keys:
+  account: presentation_id
+  employee: presentation_id
+  order: presentation_id
+  invoice: presentation_id
+  support_case: presentation_id
+  territory: record_index
+  city: record_index
+  product_category: record_index
+  product: record_index
+  contact: record_index
+  opportunity: record_index
+  quote: record_index
+  payment: record_index
+  channel_thread: record_index
+  equipment_unit: record_index
+  service_plan_contract: record_index
+  work_order: record_index
+  truck: record_index
+  place: record_index
+  policy: record_index
+  engine__service: record_index
+
+date_dimension:
+  from: "2025-07-01"
+  to: "2027-03-31"
+
+readme_overlay: README-overlay.md
+
+dimensional:
+  tables:
+
+    # ---- Level 1: first queries --------------------------------------------------------------------
+    - name: dim_territory
+      role: dim
+      scd: type1
+      description: >-
+        One sales and service territory: two cities and the towns around them, with its own
+        representatives and technicians.
+      source: {grain: records, kind: territory}
+      key: [territory_id]
+      columns:
+        - name: territory_id
+          from: record_index
+          description: >-
+            The territory's number.
+        - {name: name, from: prop__name}
+
+    - name: dim_city
+      role: dim
+      scd: type1
+      description: >-
+        One city Cascade delivers to; customers in nearby towns are counted with the city
+        whose delivery round serves them.
+      source: {grain: records, kind: city}
+      key: [city_id]
+      columns:
+        - name: city_id
+          from: record_index
+          description: >-
+            The city's number.
+        - {name: name, from: prop__name}
+        - {name: state, from: prop__state}
+        - {name: territory_id, fk: {to: dim_territory, via: reference, path: [prop__territory]}}
+        - {name: delivered_by, from: prop__delivered_by}
+        - {name: drive, from: prop__drive}
+
+    - name: dim_account
+      role: dim
+      scd: type1
+      description: >-
+        One customer: a business that buys from Cascade on account. One row a customer, as
+        it stands at the end of the data; `dim_account_terms` and `fact_account_owner` have
+        what changed.
+      source: {grain: records, kind: account}
+      key: [account_id]
+      columns:
+        - name: account_id
+          from: presentation_id
+          description: >-
+            The customer number, C- and four digits.
+        - {name: name, from: prop__name}
+        - {name: account_type, from: prop__account_type}
+        - name: tier
+          from: prop__tier
+          description: >-
+            The customer's standing with Cascade now; it sets payment terms and service
+            priority. Earlier tiers are in `dim_account_terms`.
+        - {name: city_id, fk: {to: dim_city, via: reference, path: [prop__in_city]}}
+        - {name: billing_address, from: prop__billing_address}
+        - name: status
+          from: prop__state__account_standing
+          description: >-
+            Where the account stands now. `fact_account_standing` has every status it
+            went through.
+        - name: opened_at
+          derived: {timestamp: {source: prop__onboarded_on}}
+          description: >-
+            When the account was opened; for most customers, years before the first
+            order in this data.
+        - name: credit_limit_cents
+          from: prop__credit_limit
+          description: >-
+            How much it may owe, in cents, before new orders wait.
+        - {name: pays_by, from: prop__pays_by}
+        - {name: payment_day, from: prop__payment_day}
+        - name: sales_rep_id
+          fk: {to: dim_employee, via: reference, path: [prop__account_owner]}
+          description: >-
+            The representative who looks after the customer now. Empty on a customer
+            nobody looks after: an account that is closed, or one whose representative
+            has left and nobody has taken over yet. An inner join to `dim_employee`
+            drops those customers.
+        - name: won_by_opportunity_id
+          fk: {to: dim_opportunity, via: reference, path: [prop__won_from]}
+          description: >-
+            The opportunity that won the customer; empty on customers from before
+            2025-10-01.
+        - name: billing_contact_id
+          fk: {to: dim_contact, via: reference, path: [prop__bills_go_to]}
+          description: >-
+            Who there gets the bills, statements and reminders.
+        - name: daily_contact_id
+          fk: {to: dim_contact, via: reference, path: [prop__day_to_day_contact]}
+          description: >-
+            Who runs the place day to day, and gets in touch when a machine fails.
+        - name: main_site_id
+          fk: {to: dim_place, via: reference, path: [prop__located_at]}
+          description: >-
+            Its main site.
+
+    - name: dim_product_category
+      role: dim
+      scd: type1
+      description: >-
+        One section of the catalog.
+      source: {grain: records, kind: product_category}
+      key: [product_category_id]
+      columns:
+        - name: product_category_id
+          from: record_index
+          description: >-
+            The section's number.
+        - {name: name, from: prop__name}
+        - {name: serviceable, from: prop__serviceable}
+        - {name: cannot_wait, from: prop__cannot_wait}
+        - {name: kept_in, from: prop__kept_in}
+
+    - name: dim_product
+      role: dim
+      scd: type1
+      description: >-
+        One thing in the catalog: a machine, a part, a case of cups or a service plan.
+      source: {grain: records, kind: product}
+      key: [product_id]
+      columns:
+        - name: product_id
+          from: record_index
+          description: >-
+            The product's number.
+        - {name: name, from: prop__name}
+        - {name: product_category_id, fk: {to: dim_product_category, via: reference, path: [prop__category]}}
+        - {name: maker, from: prop__maker}
+        - {name: product_line, from: prop__product_line}
+        - name: fits_category_id
+          fk: {to: dim_product_category, via: reference, path: [prop__fits]}
+          description: >-
+            The kind of machine a part is for, or a service plan covers; empty on
+            everything else. A second key to the same table: join `dim_product_category`
+            once for each.
+        - name: list_price_cents
+          from: prop__list_price
+          description: >-
+            The catalog price of one now, in cents. Earlier prices are in
+            `dim_product_price`; what a customer paid is on `fact_order_line`.
+
+    - name: dim_order
+      role: dim
+      scd: type1
+      description: >-
+        One order from a customer, as it stands at the end of the data. The goods are on
+        `fact_order_line`, and every status it went through on `fact_order_status`.
+      source: {grain: records, kind: order}
+      key: [order_id]
+      columns:
+        - name: order_id
+          from: presentation_id
+          description: >-
+            The order number, SO- and six digits.
+        - {name: account_id, fk: {to: dim_account, via: reference, path: [prop__for_account]}}
+        - name: placed_at
+          derived: {timestamp: {source: created_sim_time}}
+          description: >-
+            When the order was placed.
+        - {name: placed_date_key, date_ref: {source: created_sim_time}}
+        - {name: channel, from: prop__channel}
+        - name: status
+          from: prop__state__order_fulfillment
+          description: >-
+            Where the order stands now. A customer may still owe money on an order that
+            arrived months ago.
+        - name: amount_cents
+          from: prop__amount
+          description: >-
+            The goods on it, in cents: the sum of its lines.
+        - name: delivery_charge_cents
+          from: prop__delivery_charge
+          description: >-
+            What was charged for delivery, in cents, when the goods came to less than
+            the free-delivery minimum; 0 otherwise.
+        - name: hold_reason
+          from: prop__hold_reason
+          description: >-
+            Why the order is held for credit now. Empty on every other order, those that
+            were held once and went on included: `fact_credit_hold` has every hold there
+            ever was.
+        - {name: pick_priority, from: prop__pick_priority}
+        - name: sales_rep_id
+          fk: {to: dim_employee, via: reference, path: [prop__sales_rep]}
+          description: >-
+            The representative who looked after the customer when the order was placed.
+            Empty when nobody did: theirs had left, and no colleague had taken the
+            customer over yet. It does not change when the customer gets another
+            representative.
+        - name: quote_id
+          fk: {to: dim_quote, via: reference, path: [prop__from_quote]}
+          description: >-
+            The accepted quote the order was written from; empty on an everyday order.
+        - name: placed_by_contact_id
+          fk: {to: dim_contact, via: reference, path: [prop__placed_by]}
+          description: >-
+            Who at the customer placed it.
+        - name: deliver_to_site_id
+          fk: {to: dim_place, via: reference, path: [prop__deliver_to]}
+          description: >-
+            The site the goods go to.
+
+    - name: fact_order_line
+      role: fact
+      description: >-
+        One product on an order: how many, at what price.
+      source: {grain: records, kind: order_line}
+      key: [order_id, line_number]
+      columns:
+        - {name: order_id, fk: {to: dim_order, via: reference, path: [prop__on_order]}}
+        - {name: line_number, from: prop__line_number}
+        - name: account_id
+          fk: {to: dim_account, via: reference, path: [prop__on_order, prop__for_account]}
+          description: >-
+            The customer who ordered.
+        - {name: product_id, fk: {to: dim_product, via: reference, path: [prop__product]}}
+        - {name: quantity, from: prop__quantity}
+        - name: unit_price_cents
+          from: prop__unit_price_charged
+          description: >-
+            The price of one, in cents: the catalog's when it was ordered, or the
+            quote's on an order written from a quote.
+        - name: line_amount_cents
+          from: prop__line_amount
+          description: >-
+            Quantity times price, in cents.
+        - {name: back_ordered, from: prop__back_ordered}
+
+
+    # ---- Level 2: the sales floor ------------------------------------------------------------------
+    - name: dim_employee
+      role: dim
+      scd: type1
+      description: >-
+        One person who works, or has worked, for Cascade.
+      source: {grain: records, kind: employee}
+      key: [employee_id]
+      columns:
+        - name: employee_id
+          from: presentation_id
+          description: >-
+            The staff number, E- and four digits.
+        - {name: name, from: prop__name}
+        - name: job_title
+          lookup: {to: job_role, property: name, path: [prop__job_role]}
+          description: >-
+            The job title.
+        - name: department
+          lookup: {to: department, property: name, path: [prop__department]}
+          description: >-
+            The department's name.
+        - name: manager_id
+          fk: {to: dim_employee, via: reference, path: [prop__manager]}
+          description: >-
+            Whom they report to: a key to this same table. Empty for the general
+            manager.
+        - name: territory_id
+          fk: {to: dim_territory, via: reference, path: [prop__home_territory]}
+          description: >-
+            The territory they work.
+        - name: status
+          from: prop__state__employment
+          description: >-
+            Whether they are working, ill, on leave or gone, now.
+        - name: hired_at
+          derived: {timestamp: {source: prop__hired_on}}
+          description: >-
+            Their first day.
+        - name: left_at
+          derived: {timestamp: {source: prop__left_on}}
+          description: >-
+            Their last day; empty while they work here.
+        - {name: leaving_reason, from: prop__leaving_because}
+        - {name: work_queue, from: prop__work_queue}
+        - name: shift_line
+          from: prop__shift_line
+          description: >-
+            Their seat on the roster. `dim_shift_pattern` has the shifts of each seat.
+        - {name: crew, from: prop__crew}
+        - {name: pay_grade, from: prop__pay_grade}
+        - name: biweekly_pay_cents
+          from: prop__biweekly_pay
+          description: >-
+            Their pay for two weeks, in cents.
+
+    - name: dim_contact
+      role: dim
+      scd: type1
+      description: >-
+        One person at a customer, or at a business sales has talked to.
+      source: {grain: records, kind: contact}
+      key: [contact_id]
+      columns:
+        - name: contact_id
+          from: record_index
+          description: >-
+            The person's number.
+        - {name: name, from: prop__name}
+        - {name: role, from: prop__role_at_account}
+        - {name: business_name, from: prop__business}
+        - name: account_id
+          fk: {to: dim_account, via: reference, path: [prop__works_for]}
+          description: >-
+            The customer they work for; empty while their business is not one.
+
+    - name: dim_opportunity
+      role: dim
+      scd: type1
+      description: >-
+        One chance of a sale, from the first call or message to a yes, a no or silence.
+        `fact_opportunity_stage` has every stage it went through.
+      source: {grain: records, kind: opportunity}
+      key: [opportunity_id]
+      columns:
+        - name: opportunity_id
+          from: record_index
+          description: >-
+            The opportunity's number.
+        - name: opened_at
+          derived: {timestamp: {source: created_sim_time}}
+          description: >-
+            When it came in.
+        - {name: opened_date_key, date_ref: {source: created_sim_time}}
+        - {name: business_name, from: prop__business_name}
+        - {name: business_type, from: prop__business_type}
+        - {name: city_id, fk: {to: dim_city, via: reference, path: [prop__in_city]}}
+        - name: raised_by_account_id
+          fk: {to: dim_account, via: reference, path: [prop__raised_for]}
+          description: >-
+            The customer who raised it; empty when it came from a business that was not
+            a customer yet.
+        - name: account_id
+          fk: {to: dim_account, via: reference, path: [prop__for_account]}
+          description: >-
+            The customer it is with. A business that was not a customer has one only
+            from the day its account was opened, so it is empty where nothing came of
+            it.
+        - name: sales_rep_id
+          fk: {to: dim_employee, via: reference, path: [prop__owner_rep]}
+          description: >-
+            The representative whose opportunity it is.
+        - name: contact_id
+          fk: {to: dim_contact, via: reference, path: [prop__talking_to]}
+          description: >-
+            The person there the representative talks to; empty until they have talked.
+        - {name: source, from: prop__source}
+        - {name: about, from: prop__about}
+        - name: product_id
+          fk: {to: dim_product, via: reference, path: [prop__wants]}
+          description: >-
+            What they want, as the representative understands it; empty until they have
+            talked.
+        - {name: quantity, from: prop__how_many}
+        - name: expected_value_cents
+          from: prop__expected_value
+          description: >-
+            What the sale would bring, in cents: the list price of what they want, and
+            the amount of the quote once there is one. Empty until they have talked.
+        - name: latest_quote_id
+          fk: {to: dim_quote, via: reference, path: [prop__quote]}
+          description: >-
+            The latest quote; empty where none was written.
+        - name: equipment_id
+          fk: {to: dim_equipment, via: reference, path: [prop__plan_for]}
+          description: >-
+            The machine a service plan is wanted for; empty when it is about something
+            else.
+        - name: status
+          from: prop__state__sales_pursuit
+          description: >-
+            The stage it is in now. A finished one is won, lost or went_quiet.
+        - {name: lost_reason, from: prop__lost_reason}
+
+    - name: dim_quote
+      role: dim
+      scd: type1
+      description: >-
+        One offer in writing: so many of one product at the price of the day, good until a
+        date.
+      source: {grain: records, kind: quote}
+      key: [quote_id]
+      columns:
+        - name: quote_id
+          from: record_index
+          description: >-
+            The quote's number.
+        - {name: opportunity_id, fk: {to: dim_opportunity, via: reference, path: [prop__for_opportunity]}}
+        - {name: business_name, from: prop__business_name}
+        - name: account_id
+          fk: {to: dim_account, via: reference, path: [prop__for_account]}
+          description: >-
+            The customer it is for; empty on a business that never became one.
+        - name: sales_rep_id
+          fk: {to: dim_employee, via: reference, path: [prop__sent_by]}
+          description: >-
+            The representative who wrote it.
+        - name: contact_id
+          fk: {to: dim_contact, via: reference, path: [prop__sent_to]}
+          description: >-
+            The person it was sent to.
+        - {name: product_id, fk: {to: dim_product, via: reference, path: [prop__product]}}
+        - {name: quantity, from: prop__quantity}
+        - name: unit_price_cents
+          from: prop__unit_price
+          description: >-
+            The price of one, in cents: the catalog's when the quote was written, and
+            kept for as long as the quote is open.
+        - name: amount_cents
+          from: prop__amount
+          description: >-
+            Quantity times price, in cents.
+        - name: written_at
+          derived: {timestamp: {source: created_sim_time}}
+          description: >-
+            When it was begun.
+        - name: sent_at
+          derived: {timestamp: {source: prop__sent_on}}
+          description: >-
+            When it was sent; empty while it is being written.
+        - {name: sent_date_key, date_ref: {source: prop__sent_on}}
+        - name: valid_until
+          derived: {timestamp: {source: prop__valid_until}}
+          description: >-
+            When it runs out.
+        - name: status
+          from: prop__state__quote_standing
+          description: >-
+            What became of it.
+        - name: conversation_id
+          fk: {to: dim_conversation, via: reference, path: [prop__thread]}
+          description: >-
+            The email it went out in.
+
+    - name: fact_opportunity_stage
+      role: fact
+      description: >-
+        One stage of one opportunity, from its beginning to its end. A stage can come more
+        than once: a customer who wants something else sends the opportunity back.
+      source: {grain: journey, kind: opportunity, lifecycles: [sales_pursuit]}
+      key: [opportunity_id, began_at]
+      columns:
+        - {name: opportunity_id, fk: {to: dim_opportunity, via: reference}}
+        - name: status
+          from: state
+          description: >-
+            The stage.
+        - name: began_at
+          derived: {timestamp: {source: sim_time}}
+          description: >-
+            When this status began.
+        - {name: began_date_key, date_ref: {source: sim_time}}
+        - name: ended_at
+          derived: {timestamp: {source: lead_sim_time}}
+          description: >-
+            When the next status began. Empty while it lasts: nothing came after it
+            before the data ends.
+
+
+    # ---- Level 3: the sales mart -------------------------------------------------------------------
+    - name: dim_product_price
+      role: dim
+      scd: type2
+      description: >-
+        One catalog price of one product, for as long as it stood. A product whose price
+        never changed has one row.
+      source: {grain: records, kind: product}
+      key: [product_id, valid_from]
+      columns:
+        - name: product_id
+          from: record_index
+          description: >-
+            The product's number, as in `dim_product`.
+        - name: list_price_cents
+          from: prop__list_price
+          description: >-
+            The catalog price of one, in cents.
+        - name: valid_from
+          derived: {scd_window: valid_from}
+          description: >-
+            When this price began; the first price of every product begins with the
+            data.
+        - name: valid_to
+          derived: {scd_window: valid_to}
+          description: >-
+            When the next price began; empty on the price that stands now.
+
+    - name: dim_account_terms
+      role: dim
+      scd: type2
+      description: >-
+        One version of a customer's tier and credit limit, for as long as both stood. Most
+        customers have one row.
+      source: {grain: records, kind: account}
+      key: [account_id, valid_from]
+      columns:
+        - name: account_id
+          from: presentation_id
+          description: >-
+            The customer number, as in `dim_account`.
+        - name: tier
+          from: prop__tier
+          description: >-
+            The customer's standing with Cascade in this period.
+        - name: credit_limit_cents
+          from: prop__credit_limit
+          description: >-
+            How much it might owe in this period, in cents, before new orders waited.
+        - name: valid_from
+          derived: {scd_window: valid_from}
+          description: >-
+            When this version began: the start of the data, or the day the account was
+            opened.
+        - name: valid_to
+          derived: {scd_window: valid_to}
+          description: >-
+            When the next version began; empty on the version that stands now.
+
+    - name: fact_account_owner
+      role: fact
+      description: >-
+        Who looked after a customer, and from when to when. A period with no employee_id is
+        one in which nobody did: between a representative who left and the colleague who
+        took over, or after the account was closed.
+      source: {grain: history_interval, kind: account, property: account_owner}
+      key: [account_id, owned_from]
+      columns:
+        - {name: account_id, fk: {to: dim_account, via: reference}}
+        - name: employee_id
+          fk: {to: dim_employee, via: value}
+          description: >-
+            The representative of this period. Empty is an answer here, not a gap in the
+            data: nobody looked after the customer.
+        - name: owned_from
+          derived: {timestamp: {source: sim_time}}
+          description: >-
+            When the period began.
+        - {name: owned_from_date_key, date_ref: {source: sim_time}}
+        - name: owned_to
+          derived: {timestamp: {source: lead_sim_time}}
+          description: >-
+            When the next period began; empty on the period that lasts to the end of the
+            data.
+
+    - name: dim_policy
+      role: dim
+      scd: type2
+      description: >-
+        One version of one company policy, for as long as it stood. Five policies share the
+        table, so a column is empty on the policies it does not belong to. Read a policy as
+        it was on the day of the thing you judge by it.
+      source: {grain: records, kind: policy}
+      key: [policy_id, valid_from]
+      columns:
+        - name: policy_id
+          from: record_index
+          description: >-
+            The policy's number.
+        - name: name
+          from: prop__name
+          description: >-
+            The policy's name: Price book, Credit policy, Support policy, Sales policy
+            or Dispatch policy.
+        - {name: espresso_machines_index, from: prop__espresso_machines_index}
+        - {name: grinders_index, from: prop__grinders_index}
+        - {name: brewers_index, from: prop__brewers_index}
+        - {name: water_filtration_index, from: prop__water_filtration_index}
+        - {name: refrigeration_ice_index, from: prop__refrigeration_ice_index}
+        - {name: parts_index, from: prop__parts_index}
+        - {name: cleaning_index, from: prop__cleaning_index}
+        - {name: smallwares_index, from: prop__smallwares_index}
+        - {name: service_plans_index, from: prop__service_plans_index}
+        - name: independent_terms_ns
+          from: prop__independent_terms
+          description: >-
+            How long an independent account has to pay an invoice, in nanoseconds: a day
+            is 86,400,000,000,000 and an hour 3,600,000,000,000.
+        - name: partner_terms_ns
+          from: prop__partner_terms
+          description: >-
+            How long a partner account has to pay an invoice, in nanoseconds: a day is
+            86,400,000,000,000 and an hour 3,600,000,000,000.
+        - name: key_terms_ns
+          from: prop__key_terms
+          description: >-
+            How long a key account has to pay an invoice, in nanoseconds: a day is
+            86,400,000,000,000 and an hour 3,600,000,000,000.
+        - {name: hold_after_days, from: prop__hold_after_days}
+        - name: low_first_response_ns
+          from: prop__low_first_response
+          description: >-
+            Target time to the first response on a low-priority case, in nanoseconds: a
+            day is 86,400,000,000,000 and an hour 3,600,000,000,000.
+        - name: normal_first_response_ns
+          from: prop__normal_first_response
+          description: >-
+            Target time to the first response on a normal-priority case, in nanoseconds:
+            a day is 86,400,000,000,000 and an hour 3,600,000,000,000.
+        - name: priority_first_response_ns
+          from: prop__priority_first_response
+          description: >-
+            Target time to the first response on a priority case, in nanoseconds: a day
+            is 86,400,000,000,000 and an hour 3,600,000,000,000.
+        - name: low_resolution_ns
+          from: prop__low_resolution
+          description: >-
+            Target time to resolve a low-priority case, in nanoseconds: a day is
+            86,400,000,000,000 and an hour 3,600,000,000,000.
+        - name: normal_resolution_ns
+          from: prop__normal_resolution
+          description: >-
+            Target time to resolve a normal-priority case, in nanoseconds: a day is
+            86,400,000,000,000 and an hour 3,600,000,000,000.
+        - name: priority_resolution_ns
+          from: prop__priority_resolution
+          description: >-
+            Target time to resolve a priority case, in nanoseconds: a day is
+            86,400,000,000,000 and an hour 3,600,000,000,000.
+        - name: free_delivery_minimum_cents
+          from: prop__free_delivery_minimum
+          description: >-
+            Orders of at least this amount, in cents, are delivered free.
+        - name: delivery_charge_cents
+          from: prop__delivery_charge
+          description: >-
+            What the delivery of a smaller order costs the customer, in cents.
+        - name: quote_validity_ns
+          from: prop__quote_validity
+          description: >-
+            How long a quote stays open, in nanoseconds: a day is 86,400,000,000,000 and
+            an hour 3,600,000,000,000.
+        - name: low_arrival_window_ns
+          from: prop__low_arrival_window
+          description: >-
+            How soon a technician is promised on a low-priority job, in nanoseconds: a
+            day is 86,400,000,000,000 and an hour 3,600,000,000,000.
+        - name: normal_arrival_window_ns
+          from: prop__normal_arrival_window
+          description: >-
+            How soon a technician is promised on a normal-priority job, in nanoseconds:
+            a day is 86,400,000,000,000 and an hour 3,600,000,000,000.
+        - name: priority_arrival_window_ns
+          from: prop__priority_arrival_window
+          description: >-
+            How soon a technician is promised on a priority job, in nanoseconds: a day
+            is 86,400,000,000,000 and an hour 3,600,000,000,000.
+        - {name: field_shift_hours, from: prop__field_shift_hours}
+        - name: valid_from
+          derived: {scd_window: valid_from}
+          description: >-
+            When this version came into force; the first version of every policy begins
+            with the data.
+        - name: valid_to
+          derived: {scd_window: valid_to}
+          description: >-
+            When the next version came into force; empty on the version that stands now.
+
+
+    # ---- Level 4: orders on their way, bills and money, support ------------------------------------
+    - name: fact_order_status
+      role: fact
+      description: >-
+        One status of one order, from its beginning to its end: the whole way of every
+        order, one row a step. Turned on its side, with a column for each milestone, it is
+        the accumulating snapshot of order to cash.
+      source: {grain: journey, kind: order, lifecycles: [order_fulfillment]}
+      key: [order_id, began_at]
+      columns:
+        - {name: order_id, fk: {to: dim_order, via: reference}}
+        - name: status
+          from: state
+          description: >-
+            The status. One that took no time has no row: an order that found a picker
+            free never shows as waiting for one.
+        - name: began_at
+          derived: {timestamp: {source: sim_time}}
+          description: >-
+            When this status began.
+        - {name: began_date_key, date_ref: {source: sim_time}}
+        - name: ended_at
+          derived: {timestamp: {source: lead_sim_time}}
+          description: >-
+            When the next status began. Empty while it lasts: nothing came after it
+            before the data ends.
+
+    - name: fact_credit_hold
+      role: fact
+      description: >-
+        One time an order was held for credit, and why. `dim_order.hold_reason` has a reason
+        only while the hold lasts, so the holds that are over are here and not there. An
+        order that was never held has no row.
+      source: {grain: history_interval, kind: order, property: hold_reason, where: {value: {not_in: [null]}}}
+      key: [order_id, held_from]
+      columns:
+        - {name: order_id, fk: {to: dim_order, via: reference}}
+        - name: account_id
+          fk: {to: dim_account, via: reference, path: [prop__for_account]}
+          description: >-
+            The customer whose order was held.
+        - name: reason
+          from: value
+          description: >-
+            Why it was held: overdue (an old bill was not paid) or over_limit (the
+            customer owed as much as it may).
+        - name: held_from
+          derived: {timestamp: {source: sim_time}}
+          description: >-
+            When the hold began.
+        - {name: held_from_date_key, date_ref: {source: sim_time}}
+        - name: held_to
+          derived: {timestamp: {source: lead_sim_time}}
+          description: >-
+            When it ended, the order let go or called off; empty on a hold that lasts to
+            the end of the data.
+
+    - name: fact_shipment
+      role: fact
+      description: >-
+        One box or pallet on its way to a customer. An order with lines out of stock goes in
+        two, and a lost one is sent again.
+      source: {grain: records, kind: shipment}
+      key: [order_id, shipment_number]
+      columns:
+        - {name: order_id, fk: {to: dim_order, via: reference, path: [prop__for_order]}}
+        - {name: shipment_number, from: prop__shipment_number}
+        - name: account_id
+          fk: {to: dim_account, via: reference, path: [prop__for_order, prop__for_account]}
+          description: >-
+            The customer it goes to.
+        - name: deliver_to_site_id
+          fk: {to: dim_place, via: reference, path: [prop__deliver_to]}
+          description: >-
+            The site it goes to.
+        - {name: carrier, from: prop__carrier}
+        - name: status
+          from: prop__state__delivery
+          description: >-
+            Where the box stands now.
+        - name: packed_at
+          derived: {timestamp: {source: created_sim_time}}
+          description: >-
+            When it was packed.
+        - {name: packed_date_key, date_ref: {source: created_sim_time}}
+        - name: promised_by
+          derived: {timestamp: {source: prop__promised_by}}
+          description: >-
+            When the customer was told it would be there.
+        - name: delivered_at
+          derived: {timestamp: {source: prop__delivered_at}}
+          description: >-
+            When it arrived; empty until then.
+        - {name: delivered_date_key, date_ref: {source: prop__delivered_at}}
+        - {name: sent_again, from: prop__sent_again}
+
+    - name: fact_shipment_status
+      role: fact
+      description: >-
+        One status of one box, from its beginning to its end.
+      source: {grain: journey, kind: shipment, lifecycles: [delivery]}
+      key: [order_id, shipment_number, began_at]
+      columns:
+        - {name: order_id, fk: {to: dim_order, via: reference, path: [prop__for_order]}}
+        - name: shipment_number
+          lookup: {property: shipment_number}
+          description: >-
+            Its place among the order's shipments, from 1.
+        - name: status
+          from: state
+          description: >-
+            The status.
+        - name: began_at
+          derived: {timestamp: {source: sim_time}}
+          description: >-
+            When this status began.
+        - {name: began_date_key, date_ref: {source: sim_time}}
+        - name: ended_at
+          derived: {timestamp: {source: lead_sim_time}}
+          description: >-
+            When the next status began. Empty while it lasts: nothing came after it
+            before the data ends.
+
+    - name: fact_return
+      role: fact
+      description: >-
+        A customer's word that something in the box is not what they ordered, and what
+        became of it. `fact_credit_note` has the money, under the same invoice_id.
+      source: {grain: records, kind: return_request}
+      key: [return_id]
+      columns:
+        - name: return_id
+          from: record_index
+          description: >-
+            The return's number.
+        - {name: order_id, fk: {to: dim_order, via: reference, path: [prop__for_order]}}
+        - name: line_number
+          lookup: {to: order_line, property: line_number, path: [prop__line]}
+          description: >-
+            The line of the order the customer says is wrong.
+        - {name: account_id, fk: {to: dim_account, via: reference, path: [prop__for_account]}}
+        - name: invoice_id
+          fk: {to: dim_invoice, via: reference, path: [prop__invoice]}
+          description: >-
+            The bill for that order.
+        - name: case_id
+          fk: {to: dim_support_case, via: reference, path: [prop__case]}
+          description: >-
+            The support case in which it was reported.
+        - {name: reason, from: prop__reason}
+        - name: status
+          from: prop__state__return_handling
+          description: >-
+            What became of it.
+        - name: reported_at
+          derived: {timestamp: {source: created_sim_time}}
+          description: >-
+            When the customer reported it.
+        - {name: reported_date_key, date_ref: {source: created_sim_time}}
+
+    - name: dim_invoice
+      role: dim
+      scd: type1
+      description: >-
+        One bill to a customer, as it stands at the end of the data: for an order, raised as
+        its last box leaves, or carried over from before 2025-10-01 as one sum, without
+        lines. Repairs, yearly checks and the renewal of plans are on none.
+      source: {grain: records, kind: invoice}
+      key: [invoice_id]
+      columns:
+        - name: invoice_id
+          from: presentation_id
+          description: >-
+            The bill's number, INV- and six digits.
+        - name: order_id
+          fk: {to: dim_order, via: reference, path: [prop__for_order]}
+          description: >-
+            The order it bills; empty on a bill carried over from before 2025-10-01.
+        - {name: account_id, fk: {to: dim_account, via: reference, path: [prop__for_account]}}
+        - name: issued_at
+          derived: {timestamp: {source: prop__issued_on}}
+          description: >-
+            When it was raised.
+        - {name: issued_date_key, date_ref: {source: prop__issued_on}}
+        - name: due_at
+          derived: {timestamp: {source: prop__due_on}}
+          description: >-
+            When it is due.
+        - {name: due_date_key, date_ref: {source: prop__due_on}}
+        - name: amount_cents
+          from: prop__amount
+          description: >-
+            What it comes to, in cents: its lines and the delivery charge.
+        - name: delivery_charge_cents
+          from: prop__delivery_charge
+          description: >-
+            What it charges for delivery, in cents, beside its lines.
+        - name: balance_cents
+          from: prop__amount_outstanding
+          description: >-
+            What is still owed on it now, in cents. Falls when a payment is posted, a
+            credit note is written or the bill is written off.
+        - {name: days_past_due, from: prop__days_past_due}
+        - name: status
+          from: prop__state__collection
+          description: >-
+            Where the bill stands now.
+
+    - name: fact_invoice_line
+      role: fact
+      description: >-
+        One product on a bill. An order is on one bill and a line keeps its number, so
+        order_id and line_number find the same line in `fact_order_line`. Orders that were
+        called off, or whose last box has not left, have no bill yet, and bills carried over
+        from before 2025-10-01 have no lines.
+      source: {grain: records, kind: invoice_line}
+      key: [invoice_id, line_number]
+      columns:
+        - {name: invoice_id, fk: {to: dim_invoice, via: reference, path: [prop__on_invoice]}}
+        - {name: line_number, from: prop__line_number}
+        - name: order_id
+          fk: {to: dim_order, via: reference, path: [prop__for_line, prop__on_order]}
+          description: >-
+            The order the bill is for.
+        - name: account_id
+          fk: {to: dim_account, via: reference, path: [prop__on_invoice, prop__for_account]}
+          description: >-
+            The customer who was billed.
+        - {name: product_id, fk: {to: dim_product, via: reference, path: [prop__product]}}
+        - {name: billed_date_key, date_ref: {source: created_sim_time}}
+        - {name: quantity, from: prop__quantity}
+        - name: unit_price_cents
+          from: prop__unit_price
+          description: >-
+            The price of one when it was ordered, in cents.
+        - name: line_amount_cents
+          from: prop__line_amount
+          description: >-
+            Quantity times price, in cents.
+
+    - name: fact_invoice_status
+      role: fact
+      description: >-
+        One status of one bill in one of three processes that run side by side: collection
+        (the money), aging (in its terms or past due) and dunning (the reminders). Keep one
+        process, or a bill is counted three times.
+      source: {grain: journey, kind: invoice, lifecycles: [collection, aging, dunning]}
+      key: [invoice_id, process, began_at]
+      columns:
+        - {name: invoice_id, fk: {to: dim_invoice, via: reference}}
+        - name: process
+          from: lifecycle
+          description: >-
+            Which of the three processes the row belongs to.
+        - name: status
+          from: state
+          description: >-
+            The status in that process. aging turns past_due in the night of the due
+            date.
+        - name: began_at
+          derived: {timestamp: {source: sim_time}}
+          description: >-
+            When this status began.
+        - {name: began_date_key, date_ref: {source: sim_time}}
+        - name: ended_at
+          derived: {timestamp: {source: lead_sim_time}}
+          description: >-
+            When the next status began. Empty while it lasts: nothing came after it
+            before the data ends.
+
+    - name: dim_payment
+      role: dim
+      scd: type1
+      description: >-
+        One payment from a customer: a bank transfer, a card payment or a check. It may
+        cover several bills: `fact_payment_application` says how much went to which.
+      source: {grain: records, kind: payment}
+      key: [payment_id]
+      columns:
+        - name: payment_id
+          from: record_index
+          description: >-
+            The payment's number.
+        - {name: account_id, fk: {to: dim_account, via: reference, path: [prop__paid_by]}}
+        - name: method
+          from: prop__method
+          description: >-
+            How it was paid, as in `dim_account.pays_by`.
+        - name: amount_cents
+          from: prop__amount
+          description: >-
+            What was paid, in cents.
+        - name: received_at
+          derived: {timestamp: {source: prop__received_on}}
+          description: >-
+            When it came in.
+        - {name: received_date_key, date_ref: {source: prop__received_on}}
+        - name: posted_at
+          derived: {timestamp: {source: prop__posted_on}}
+          description: >-
+            When the payment processor posted it and the books changed; empty until
+            then.
+        - {name: posted_date_key, date_ref: {source: prop__posted_on}}
+
+    - name: fact_payment_application
+      role: fact
+      description: >-
+        How much of one payment went to one bill. A payment may cover several bills, and a
+        bill may take two payments.
+      source: {grain: records, kind: payment_application}
+      key: [payment_id, invoice_id]
+      columns:
+        - {name: payment_id, fk: {to: dim_payment, via: reference, path: [prop__payment]}}
+        - {name: invoice_id, fk: {to: dim_invoice, via: reference, path: [prop__to_invoice]}}
+        - name: account_id
+          fk: {to: dim_account, via: reference, path: [prop__payment, prop__paid_by]}
+          description: >-
+            The customer who paid.
+        - name: amount_applied_cents
+          from: prop__amount_applied
+          description: >-
+            How much of the payment went to the bill, in cents.
+
+    - name: fact_credit_note
+      role: fact
+      description: >-
+        Money taken off a bill, because goods came back or because support took the delivery
+        charge off.
+      source: {grain: records, kind: credit_note}
+      key: [credit_note_id]
+      columns:
+        - name: credit_note_id
+          from: record_index
+          description: >-
+            The credit note's number.
+        - {name: invoice_id, fk: {to: dim_invoice, via: reference, path: [prop__for_invoice]}}
+        - {name: account_id, fk: {to: dim_account, via: reference, path: [prop__for_account]}}
+        - name: order_id
+          fk: {to: dim_order, via: reference, path: [prop__for_invoice, prop__for_order]}
+          description: >-
+            The order the bill was for.
+        - name: case_id
+          fk: {to: dim_support_case, via: reference, path: [prop__for_case]}
+          description: >-
+            The support case in which a delivery charge was taken off; empty on a
+            return, whose case is on `fact_return`.
+        - {name: reason, from: prop__reason}
+        - name: amount_cents
+          from: prop__amount
+          description: >-
+            How much, in cents: what the returned line came to, or the delivery charge.
+        - name: issued_at
+          derived: {timestamp: {source: prop__issued_on}}
+          description: >-
+            When it was written.
+        - {name: issued_date_key, date_ref: {source: prop__issued_on}}
+
+    - name: fact_statement
+      role: fact
+      description: >-
+        What a customer owed on one billing day, sent once a month on its own day of the
+        month.
+      source: {grain: records, kind: statement}
+      key: [account_id, sent_at]
+      columns:
+        - {name: account_id, fk: {to: dim_account, via: reference, path: [prop__for_account]}}
+        - name: period_from
+          derived: {timestamp: {source: prop__period_start}}
+          description: >-
+            When the statement before it was cut.
+        - name: sent_at
+          derived: {timestamp: {source: prop__period_end}}
+          description: >-
+            When it was cut and emailed; it covers everything on the books until then.
+        - {name: sent_date_key, date_ref: {source: prop__period_end}}
+        - name: closing_balance_cents
+          from: prop__closing_balance
+          description: >-
+            What the customer owed at that moment, in cents, due or not.
+        - name: conversation_id
+          fk: {to: dim_conversation, via: reference, path: [prop__thread]}
+          description: >-
+            The email it went out in.
+
+    - name: fact_reminder
+      role: fact
+      description: >-
+        One reminder about one bill: a first, a second, and then a final demand.
+      source: {grain: records, kind: dunning_notice}
+      key: [invoice_id, level]
+      columns:
+        - {name: invoice_id, fk: {to: dim_invoice, via: reference, path: [prop__about_invoice]}}
+        - {name: level, from: prop__level}
+        - {name: account_id, fk: {to: dim_account, via: reference, path: [prop__for_account]}}
+        - name: amount_due_cents
+          from: prop__amount_due
+          description: >-
+            What the books said was owed on the bill when it was sent, in cents.
+        - name: sent_at
+          derived: {timestamp: {source: prop__sent_on}}
+          description: >-
+            When it was sent: always during a reminder run of the finance calendar.
+        - {name: sent_date_key, date_ref: {source: prop__sent_on}}
+        - name: conversation_id
+          fk: {to: dim_conversation, via: reference, path: [prop__thread]}
+          description: >-
+            The email chain it is in: one a bill.
+
+    - name: fact_account_standing
+      role: fact
+      description: >-
+        One stretch of time in which a customer stood with Cascade in one way: trading,
+        overdue, on credit hold, closed.
+      source: {grain: journey, kind: account, lifecycles: [account_standing]}
+      key: [account_id, began_at]
+      columns:
+        - {name: account_id, fk: {to: dim_account, via: reference}}
+        - name: status
+          from: state
+          description: >-
+            How the customer stood.
+        - name: began_at
+          derived: {timestamp: {source: sim_time}}
+          description: >-
+            When this status began.
+        - {name: began_date_key, date_ref: {source: sim_time}}
+        - name: ended_at
+          derived: {timestamp: {source: lead_sim_time}}
+          description: >-
+            When the next status began. Empty while it lasts: nothing came after it
+            before the data ends.
+
+    - name: dim_support_case
+      role: dim
+      scd: type1
+      description: >-
+        One thing a customer turned to support about, about an order or about a machine, as
+        it stands at the end of the data. `fact_case_status` has every status it went
+        through and `fact_case_event` what was done on it.
+      source: {grain: records, kind: support_case}
+      key: [case_id]
+      columns:
+        - name: case_id
+          from: presentation_id
+          description: >-
+            The case number, CS- and six digits.
+        - {name: account_id, fk: {to: dim_account, via: reference, path: [prop__for_account]}}
+        - name: contact_id
+          fk: {to: dim_contact, via: reference, path: [prop__raised_by]}
+          description: >-
+            The person at the customer who raised it.
+        - name: opened_at
+          derived: {timestamp: {source: created_sim_time}}
+          description: >-
+            When it reached support.
+        - {name: opened_date_key, date_ref: {source: created_sim_time}}
+        - {name: category, from: prop__category}
+        - {name: came_in_by, from: prop__came_in_by}
+        - {name: priority, from: prop__priority}
+        - name: order_id
+          fk: {to: dim_order, via: reference, path: [prop__about_order]}
+          description: >-
+            The order it is about; empty when it is about a machine.
+        - name: shipment_number
+          lookup: {to: shipment, property: shipment_number, path: [prop__from_shipment]}
+          description: >-
+            The box of that order it is about; empty when it is not about a delivery.
+        - name: equipment_id
+          fk: {to: dim_equipment, via: reference, path: [prop__about_equipment]}
+          description: >-
+            The machine it is about; empty when it is about an order.
+        - {name: machine_is, from: prop__machine_is}
+        - name: pod
+          from: prop__pod
+          description: >-
+            Which pod of the support desk deals with it, as in
+            `dim_employee.work_queue`.
+        - name: assigned_agent_id
+          fk: {to: dim_employee, via: reference, path: [prop__assigned_agent]}
+          description: >-
+            Whose case it is: the agent the ticket system dealt it to, and then whoever
+            took it up last.
+        - name: work_order_id
+          fk: {to: dim_work_order, via: reference, path: [prop__work_order]}
+          description: >-
+            The technician's job it led to, the latest if there were several; empty
+            while there is none.
+        - name: technician_id
+          fk: {to: dim_employee, via: reference, path: [prop__technician]}
+          description: >-
+            The technician who did that job; empty until the job is done.
+        - name: on_call_technician_id
+          fk: {to: dim_employee, via: reference, path: [prop__technician_on_call]}
+          description: >-
+            The technician who rang the customer back because nobody of the pod was in;
+            empty on every other case.
+        - name: conversation_id
+          fk: {to: dim_conversation, via: reference, path: [prop__ticket]}
+          description: >-
+            The conversation it is dealt with in.
+        - {name: delivery_charge_taken_off, from: prop__charge_taken_off}
+        - name: status
+          from: prop__state__case_handling
+          description: >-
+            Where the case stands now.
+
+    - name: fact_case_event
+      role: fact
+      description: >-
+        One thing done on a support case: the first response, a reply, its passing to a
+        senior, its settling. A case nobody has got to yet, or that the customer gave up on,
+        may have none.
+      source: {grain: records, kind: case_touch}
+      key: [case_id, done_at]
+      columns:
+        - {name: case_id, fk: {to: dim_support_case, via: reference, path: [prop__on_case]}}
+        - name: done_at
+          derived: {timestamp: {source: prop__done_at}}
+          description: >-
+            When.
+        - {name: done_date_key, date_ref: {source: prop__done_at}}
+        - {name: event, from: prop__kind}
+        - name: employee_id
+          fk: {to: dim_employee, via: reference, path: [prop__by_employee]}
+          description: >-
+            Who did it; on an escalation, whose case it was.
+        - name: conversation_id
+          fk: {to: dim_conversation, via: reference, path: [prop__thread]}
+          description: >-
+            Where it was done: on the ticket, or on a call.
+
+    - name: fact_case_status
+      role: fact
+      description: >-
+        One status of one support case, from its beginning to its end.
+      source: {grain: journey, kind: support_case, lifecycles: [case_handling]}
+      key: [case_id, began_at]
+      columns:
+        - {name: case_id, fk: {to: dim_support_case, via: reference}}
+        - name: status
+          from: state
+          description: >-
+            The status.
+        - name: began_at
+          derived: {timestamp: {source: sim_time}}
+          description: >-
+            When this status began.
+        - {name: began_date_key, date_ref: {source: sim_time}}
+        - name: ended_at
+          derived: {timestamp: {source: lead_sim_time}}
+          description: >-
+            When the next status began. Empty while it lasts: nothing came after it
+            before the data ends.
+
+    - name: fact_case_assignment
+      role: fact
+      description: >-
+        One stretch in which one person had one support case in hand. It ends as they settle
+        the case, send it back to the customer with a question, or go home; so a case has as
+        many rows as times it was taken up, by one person or several. Jobs and orders people
+        had in hand are in `fact_job_assignment` and `fact_warehouse_task`.
+      source: {grain: membership, kind: employee, property: capacity__holders, where: {member__subject__kind: support_case}}
+      key: [employee_id, began_at]
+      columns:
+        - {name: employee_id, fk: {to: dim_employee, via: reference}}
+        - {name: case_id, fk: {to: dim_support_case, via: membership, property: capacity__holders, member_field: subject}}
+        - name: desk
+          derived: {value_map: {from: elem__claim, map: {"case_handling:waiting_for_agent:agent_picks_up": agent, "case_handling:waiting_for_senior:senior_picks_up": senior}}}
+          description: >-
+            Whether it was taken up at the agents' desk or at the seniors'.
+        - name: began_at
+          derived: {timestamp: {source: joined_sim_time}}
+          description: >-
+            When they took it up.
+        - {name: began_date_key, date_ref: {source: joined_sim_time}}
+        - name: ended_at
+          derived: {timestamp: {source: left_sim_time}}
+          description: >-
+            When they let it go.
+
+    - name: dim_conversation
+      role: dim
+      scd: type1
+      description: >-
+        One conversation and the place it happens: a team's standing chat channel, a chain
+        of emails, a support ticket, a phone call, a word on the radio, or colleagues
+        talking about something wrong outside.
+      source: {grain: records, kind: channel_thread}
+      key: [conversation_id]
+      columns:
+        - name: conversation_id
+          from: record_index
+          description: >-
+            The conversation's number.
+        - {name: kind, from: prop__kind}
+        - {name: name, from: prop__name}
+        - {name: subject, from: prop__subject}
+        - name: account_id
+          fk: {to: dim_account, via: reference, path: [prop__customer]}
+          description: >-
+            The customer it is with, or on the radio the one a technician is going to;
+            empty on other conversations among colleagues and on a quote to a business
+            that was not a customer yet.
+        - name: contact_id
+          fk: {to: dim_contact, via: reference, path: [prop__customer_contact]}
+          description: >-
+            The person at the customer it is with; empty when it is among colleagues.
+        - name: employee_id
+          fk: {to: dim_employee, via: reference, path: [prop__handled_by]}
+          description: >-
+            The colleague in whose name Cascade writes, whether they are at work that
+            day or not; on a call the agent who rang, on the radio the technician, on an
+            incident the senior who keeps the others posted. Empty on a team's channel
+            and on a ticket, which may pass through several hands.
+        - name: case_id
+          fk: {to: dim_support_case, via: reference, path: [prop__about_case]}
+          description: >-
+            The support case it is about; empty on every other conversation.
+        - name: work_order_id
+          fk: {to: dim_work_order, via: reference, path: [prop__about_job]}
+          description: >-
+            The technician's job it is about; empty on every other conversation.
+        - name: invoice_id
+          fk: {to: dim_invoice, via: reference, path: [prop__about_invoice]}
+          description: >-
+            The bill it reminds the customer of; empty on every other conversation.
+        - name: quote_id
+          fk: {to: dim_quote, via: reference, path: [prop__about_quote]}
+          description: >-
+            The quote it carries; empty on every other conversation.
+        - name: opened_at
+          derived: {timestamp: {source: prop__opened_at}}
+          description: >-
+            When the conversation began.
+        - name: closed_at
+          derived: {timestamp: {source: prop__closed_at}}
+          description: >-
+            When it ended; empty while it is open.
+
+
+    # ---- Level 5: the whole company ----------------------------------------------------------------
+    - name: dim_equipment
+      role: dim
+      scd: type1
+      description: >-
+        One machine with its own serial number at a customer's site, in use or still in its
+        crate, as it stands at the end of the data.
+      source: {grain: records, kind: equipment_unit}
+      key: [equipment_id]
+      columns:
+        - name: equipment_id
+          from: record_index
+          description: >-
+            The machine's number in these books.
+        - {name: serial_number, from: prop__serial_number}
+        - name: product_id
+          fk: {to: dim_product, via: reference, path: [prop__product]}
+          description: >-
+            The model.
+        - {name: lot, from: prop__lot}
+        - name: account_id
+          fk: {to: dim_account, via: reference, path: [prop__owned_by]}
+          description: >-
+            The customer who owns it.
+        - name: site_id
+          fk: {to: dim_place, via: reference, path: [prop__stands_at]}
+          description: >-
+            The customer's site it is at.
+        - name: order_id
+          fk: {to: dim_order, via: reference, path: [prop__sold_on_line, prop__on_order]}
+          description: >-
+            The order that sold it; empty on machines that stood there before
+            2025-10-01.
+        - name: line_number
+          lookup: {to: order_line, property: line_number, path: [prop__sold_on_line]}
+          description: >-
+            The line of that order.
+        - name: installed_at
+          derived: {timestamp: {source: prop__installed_on}}
+          description: >-
+            When it was installed. The day it was delivered, while it still waits to be
+            installed.
+        - {name: condition, from: prop__condition}
+        - name: status
+          from: prop__state__service_life
+          description: >-
+            Where the machine is in its life now.
+        - name: retired_at
+          derived: {timestamp: {source: prop__retired_on}}
+          description: >-
+            When it was taken out for good; empty while it is in use.
+        - name: service_plan_id
+          fk: {to: dim_service_plan, via: reference, path: [prop__under_plan]}
+          description: >-
+            The latest service plan on it, in force or run out; empty when there never
+            was one.
+
+    - name: fact_equipment_status
+      role: fact
+      description: >-
+        One status of one machine, from its beginning to its end: working, running poorly,
+        out of service.
+      source: {grain: journey, kind: equipment_unit, lifecycles: [service_life]}
+      key: [equipment_id, began_at]
+      columns:
+        - {name: equipment_id, fk: {to: dim_equipment, via: reference}}
+        - name: status
+          from: state
+          description: >-
+            The status.
+        - name: began_at
+          derived: {timestamp: {source: sim_time}}
+          description: >-
+            When this status began.
+        - {name: began_date_key, date_ref: {source: sim_time}}
+        - name: ended_at
+          derived: {timestamp: {source: lead_sim_time}}
+          description: >-
+            When the next status began. Empty while it lasts: nothing came after it
+            before the data ends.
+
+    - name: dim_service_plan
+      role: dim
+      scd: type1
+      description: >-
+        A service plan a customer took out on one machine. A new plan is sold on an order
+        and billed with it; there is no bill for its renewal.
+      source: {grain: records, kind: service_plan_contract}
+      key: [service_plan_id]
+      columns:
+        - name: service_plan_id
+          from: record_index
+          description: >-
+            The contract's number.
+        - name: product_id
+          fk: {to: dim_product, via: reference, path: [prop__product]}
+          description: >-
+            The plan bought.
+        - {name: account_id, fk: {to: dim_account, via: reference, path: [prop__for_account]}}
+        - name: equipment_id
+          fk: {to: dim_equipment, via: reference, path: [prop__covers]}
+          description: >-
+            The machine it covers; empty while the customer has none of that kind
+            without a plan.
+        - name: order_id
+          fk: {to: dim_order, via: reference, path: [prop__sold_on_line, prop__on_order]}
+          description: >-
+            The order that sold it; empty on a plan from before 2025-10-01.
+        - name: started_at
+          derived: {timestamp: {source: prop__started_on}}
+          description: >-
+            When cover began. It is renewed on the same day of the year.
+        - name: status
+          from: prop__state__plan_term
+          description: >-
+            Whether it is in force now.
+
+    - name: dim_work_order
+      role: dim
+      scd: type1
+      description: >-
+        One job for a technician at a customer's site: putting in a machine, mending one, or
+        its yearly check, as it stands at the end of the data. There is no bill for a job.
+      source: {grain: records, kind: work_order}
+      key: [work_order_id]
+      columns:
+        - name: work_order_id
+          from: record_index
+          description: >-
+            The job's number.
+        - {name: job_type, from: prop__kind}
+        - {name: priority, from: prop__priority}
+        - {name: equipment_id, fk: {to: dim_equipment, via: reference, path: [prop__for_unit]}}
+        - {name: account_id, fk: {to: dim_account, via: reference, path: [prop__for_account]}}
+        - name: case_id
+          fk: {to: dim_support_case, via: reference, path: [prop__for_case]}
+          description: >-
+            The support case that asked for it; empty on an install or a yearly check.
+        - name: logged_at
+          derived: {timestamp: {source: created_sim_time}}
+          description: >-
+            When the job was written up.
+        - {name: logged_date_key, date_ref: {source: created_sim_time}}
+        - name: promised_by
+          derived: {timestamp: {source: prop__promised_by}}
+          description: >-
+            When the customer was told a technician would be there at the latest. It
+            moves when a missing part comes in, so this is the last promise.
+        - name: asks_team
+          from: prop__asks_team
+          description: >-
+            The technicians who are asked to do it, as in `dim_employee.work_queue`:
+            those of the machine's own territory, or of the next one when they cannot
+            get to it in time.
+        - name: technician_id
+          fk: {to: dim_employee, via: reference, path: [prop__assigned_technician]}
+          description: >-
+            The technician who has it, or had it last; empty until one gets it.
+        - name: dispatcher_id
+          fk: {to: dim_employee, via: reference, path: [prop__spoke_to]}
+          description: >-
+            The dispatcher the technician last talked to on the radio; empty when nobody
+            was on the desk.
+        - name: needs_product_id
+          fk: {to: dim_product, via: reference, path: [prop__needs_part]}
+          description: >-
+            The part that was not on the truck and had to be ordered for a second visit;
+            empty when there was none.
+        - name: finished_at
+          derived: {timestamp: {source: prop__finished_on}}
+          description: >-
+            When the work at the customer's was done; empty until then.
+        - {name: finished_date_key, date_ref: {source: prop__finished_on}}
+        - name: status
+          from: prop__state__service_job
+          description: >-
+            Where the job stands now.
+
+    - name: fact_work_order_status
+      role: fact
+      description: >-
+        One status of one job, from its beginning to its end.
+      source: {grain: journey, kind: work_order, lifecycles: [service_job]}
+      key: [work_order_id, began_at]
+      columns:
+        - {name: work_order_id, fk: {to: dim_work_order, via: reference}}
+        - name: status
+          from: state
+          description: >-
+            The status.
+        - name: began_at
+          derived: {timestamp: {source: sim_time}}
+          description: >-
+            When this status began.
+        - {name: began_date_key, date_ref: {source: sim_time}}
+        - name: ended_at
+          derived: {timestamp: {source: lead_sim_time}}
+          description: >-
+            When the next status began. Empty while it lasts: nothing came after it
+            before the data ends.
+
+    - name: fact_visit
+      role: fact
+      description: >-
+        One call of a technician at a customer's site. Most jobs take one; a job that lacked
+        a part, or was cut short, takes another.
+      source: {grain: records, kind: visit}
+      key: [work_order_id, visit_number]
+      columns:
+        - {name: work_order_id, fk: {to: dim_work_order, via: reference, path: [prop__on_job]}}
+        - {name: visit_number, from: prop__visit_number}
+        - name: equipment_id
+          fk: {to: dim_equipment, via: reference, path: [prop__on_job, prop__for_unit]}
+          description: >-
+            The machine.
+        - name: account_id
+          fk: {to: dim_account, via: reference, path: [prop__on_job, prop__for_account]}
+          description: >-
+            The customer.
+        - name: technician_id
+          fk: {to: dim_employee, via: reference, path: [prop__technician]}
+          description: >-
+            Who went.
+        - name: truck_id
+          fk: {to: dim_truck, via: reference, path: [prop__truck]}
+          description: >-
+            The truck they went in.
+        - name: arrived_at
+          derived: {timestamp: {source: prop__arrived_at}}
+          description: >-
+            When they got there.
+        - {name: arrived_date_key, date_ref: {source: prop__arrived_at}}
+        - name: left_at
+          derived: {timestamp: {source: prop__left_at}}
+          description: >-
+            When they were done at the site.
+        - {name: outcome, from: prop__outcome}
+
+    - name: fact_part_used
+      role: fact
+      description: >-
+        One kind of part a technician fitted on a job, and how many of it: the bridge
+        between jobs and products. There is no bill for it.
+      source: {grain: records, kind: part_usage}
+      key: [work_order_id, product_id]
+      columns:
+        - {name: work_order_id, fk: {to: dim_work_order, via: reference, path: [prop__on_job]}}
+        - name: product_id
+          fk: {to: dim_product, via: reference, path: [prop__product]}
+          description: >-
+            The part.
+        - {name: quantity, from: prop__quantity}
+        - name: fitted_at
+          derived: {timestamp: {source: created_sim_time}}
+          description: >-
+            When it was written down.
+        - {name: fitted_date_key, date_ref: {source: created_sim_time}}
+
+    - name: fact_job_assignment
+      role: fact
+      description: >-
+        One stretch in which one technician had one job in hand, from taking it to being
+        back in the yard. Only jobs: cases and orders in hand have tables of their own.
+      source: {grain: membership, kind: employee, property: capacity__holders, where: {member__subject__kind: work_order}}
+      key: [employee_id, began_at]
+      columns:
+        - {name: employee_id, fk: {to: dim_employee, via: reference}}
+        - {name: work_order_id, fk: {to: dim_work_order, via: membership, property: capacity__holders, member_field: subject}}
+        - name: began_at
+          derived: {timestamp: {source: joined_sim_time}}
+          description: >-
+            When they took it.
+        - {name: began_date_key, date_ref: {source: joined_sim_time}}
+        - name: ended_at
+          derived: {timestamp: {source: left_sim_time}}
+          description: >-
+            When they were free again.
+
+    - name: dim_truck
+      role: dim
+      scd: type1
+      description: >-
+        One service truck, driven by one technician.
+      source: {grain: records, kind: truck}
+      key: [truck_id]
+      columns:
+        - name: truck_id
+          from: record_index
+          description: >-
+            The truck's number in these books.
+        - {name: name, from: prop__name}
+        - name: technician_id
+          fk: {to: dim_employee, via: reference, path: [prop__owner]}
+          description: >-
+            The technician it is assigned to now.
+        - name: based_at_id
+          fk: {to: dim_place, via: reference, path: [prop__based_at]}
+          description: >-
+            The yard it stands in when it is not out.
+
+    - name: dim_place
+      role: dim
+      scd: type1
+      description: >-
+        Somewhere a person or a thing can be: a building, a room, a bench, a truck, a
+        customer's site or a counter in it.
+      source: {grain: records, kind: place}
+      key: [place_id]
+      columns:
+        - name: place_id
+          from: record_index
+          description: >-
+            The place's number.
+        - {name: name, from: prop__name}
+        - {name: kind, from: prop__kind}
+        - {name: city_id, fk: {to: dim_city, via: reference, path: [prop__in_city]}}
+        - name: inside_place_id
+          fk: {to: dim_place, via: reference, path: [prop__inside]}
+          description: >-
+            The place it is in now: a key to this same table. Empty on a place that
+            stands on its own.
+        - name: account_id
+          fk: {to: dim_account, via: reference, path: [prop__operated_by]}
+          description: >-
+            The customer whose place it is; empty on Cascade's own and the carrier's,
+            and on a business's that is not a customer.
+        - {name: operator, from: prop__operator}
+        - {name: street_address, from: prop__street_address}
+
+    - name: fact_warehouse_task
+      role: fact
+      description: >-
+        One order in the hands of one picker or one packer, from taking it up to letting it
+        go. A box that is packed twice, or an order in two boxes, has more than one of each.
+        Only orders: cases and jobs in hand have tables of their own.
+      source: {grain: membership, kind: employee, property: capacity__holders, where: {member__subject__kind: order}}
+      key: [employee_id, began_at]
+      columns:
+        - {name: employee_id, fk: {to: dim_employee, via: reference}}
+        - {name: order_id, fk: {to: dim_order, via: membership, property: capacity__holders, member_field: subject}}
+        - name: task
+          derived: {value_map: {from: elem__claim, map: {"order_fulfillment:released_to_warehouse:picker_takes_it": pick, "order_fulfillment:picked:packer_takes_it": pack}}}
+          description: >-
+            pick or pack.
+        - name: began_at
+          derived: {timestamp: {source: joined_sim_time}}
+          description: >-
+            When they took it up.
+        - {name: began_date_key, date_ref: {source: joined_sim_time}}
+        - name: ended_at
+          derived: {timestamp: {source: left_sim_time}}
+          description: >-
+            When they were done with it.
+
+    - name: fact_absence
+      role: fact
+      description: >-
+        One spell of sickness or leave.
+      source: {grain: records, kind: absence}
+      key: [employee_id, began_at]
+      columns:
+        - name: employee_id
+          fk: {to: dim_employee, via: reference, path: [prop__employee]}
+          description: >-
+            Who was away.
+        - {name: kind, from: prop__kind}
+        - name: began_at
+          derived: {timestamp: {source: prop__began_on}}
+          description: >-
+            When it began.
+        - {name: began_date_key, date_ref: {source: prop__began_on}}
+        - name: ended_at
+          derived: {timestamp: {source: prop__ended_on}}
+          description: >-
+            When they were fit or back again; empty while they are away.
+
+    - name: fact_shift_cover
+      role: fact
+      description: >-
+        One shift whose own person was away: who should have worked it and who stood in, if
+        anyone did.
+      source: {grain: records, kind: shift_cover}
+      key: [absent_employee_id, shift_began_at]
+      columns:
+        - name: absent_employee_id
+          fk: {to: dim_employee, via: reference, path: [prop__absent_person]}
+          description: >-
+            Whose shift it was.
+        - name: shift_began_at
+          derived: {timestamp: {source: prop__shift_began}}
+          description: >-
+            When the shift was to begin.
+        - {name: shift_date_key, date_ref: {source: prop__shift_began}}
+        - name: shift_ends_at
+          derived: {timestamp: {source: prop__shift_ends}}
+          description: >-
+            When the shift was to end.
+        - name: shift_line
+          from: prop__shift_line
+          description: >-
+            The seat on the roster. The shift is the one of `fact_shift` that starts at
+            shift_began_at and whose `dim_shift_pattern.name` is the seat, with
+            _evenings, _weekend or _saturday after it for those turns.
+        - {name: outcome, from: prop__outcome}
+        - name: stand_in_employee_id
+          fk: {to: dim_employee, via: reference, path: [prop__stand_in]}
+          description: >-
+            Who came in; empty when nobody did.
+
+    - name: fact_overtime
+      role: fact
+      description: >-
+        One time somebody worked on after their own shift.
+      source: {grain: records, kind: overtime}
+      key: [employee_id, began_at]
+      columns:
+        - name: employee_id
+          fk: {to: dim_employee, via: reference, path: [prop__worked_by]}
+          description: >-
+            Who worked on.
+        - name: began_at
+          derived: {timestamp: {source: prop__began_on}}
+          description: >-
+            When their own shift was over.
+        - {name: began_date_key, date_ref: {source: prop__began_on}}
+        - name: ended_at
+          derived: {timestamp: {source: prop__ended_on}}
+          description: >-
+            When they were done; empty until then.
+        - {name: hours_paid, from: prop__hours}
+        - {name: reason, from: prop__reason}
+
+    - name: fact_payslip
+      role: fact
+      description: >-
+        One person's pay for one two-week pay period.
+      source: {grain: records, kind: payslip}
+      key: [employee_id, paid_at]
+      columns:
+        - name: employee_id
+          fk: {to: dim_employee, via: reference, path: [prop__paid_to]}
+          description: >-
+            Whose pay it is.
+        - name: paid_at
+          derived: {timestamp: {source: prop__paid_on}}
+          description: >-
+            When it was paid.
+        - {name: paid_date_key, date_ref: {source: prop__paid_on}}
+        - name: base_pay_cents
+          from: prop__base_pay
+          description: >-
+            Ordinary pay for the period, in cents; 0 on the last payslip of somebody who
+            left with extra pay still owed.
+        - name: stand_in_pay_cents
+          from: prop__stand_in_pay
+          description: >-
+            Extra for shifts worked in a colleague's place, in cents, at a flat rate a
+            shift.
+        - name: overtime_pay_cents
+          from: prop__overtime_pay
+          description: >-
+            Extra for overtime, in cents, at a flat rate for every hour begun.
+
+    - name: fact_vacancy
+      role: fact
+      description: >-
+        A vacancy a departure opened, from the day the seat fell empty to the new person's
+        first day.
+      source: {grain: records, kind: job_requisition}
+      key: [vacancy_id]
+      columns:
+        - name: vacancy_id
+          from: record_index
+          description: >-
+            The vacancy's number.
+        - name: vacated_by_employee_id
+          fk: {to: dim_employee, via: reference, path: [prop__vacated_by]}
+          description: >-
+            Whose seat it was.
+        - name: filled_by_employee_id
+          fk: {to: dim_employee, via: reference, path: [prop__filled_by]}
+          description: >-
+            Who got the job; empty until their first day.
+        - name: job_title
+          lookup: {to: job_role, property: name, path: [prop__for_role]}
+          description: >-
+            The job title.
+        - name: department
+          lookup: {to: department, property: name, path: [prop__department]}
+          description: >-
+            The department's name.
+        - {name: territory_id, fk: {to: dim_territory, via: reference, path: [prop__territory]}}
+        - {name: shift_line, from: prop__shift_line}
+        - {name: reason, from: prop__reason}
+        - name: opened_at
+          derived: {timestamp: {source: created_sim_time}}
+          description: >-
+            When it was opened.
+        - {name: opened_date_key, date_ref: {source: created_sim_time}}
+        - name: status
+          from: prop__state__hiring
+          description: >-
+            How far the hiring has come.
+
+    - name: dim_shift_pattern
+      role: dim
+      scd: type1
+      description: >-
+        One seat on the roster and the turn it works: weekday shifts, Saturdays, evenings or
+        weekends on call. A roster that was drawn up anew has a row for each version, under
+        the same name. The finance calendar's runs are not seats, and are left out.
+      source: {grain: records, kind: engine__service, where: {prop__pattern: {not_in: [null]}}}
+      key: [shift_pattern_id]
+      columns:
+        - name: shift_pattern_id
+          from: record_index
+          description: >-
+            The pattern's number.
+        - name: name
+          from: prop__name
+          description: >-
+            The seat, as in `dim_employee.shift_line`, with _evenings, _weekend or
+            _saturday after it for those turns. Not unique: a seat has one row in each
+            version of its roster.
+        - name: team
+          from: prop__team
+          description: >-
+            The team whose seat it is, as in `dim_employee.work_queue`.
+        - name: turn
+          from: prop__pattern
+          description: >-
+            Which turn it is: weekday_shift, saturday_shift, on_call_evening or
+            on_call_weekend.
+        - name: roster
+          lookup: {to: engine__timetable_version, property: timetable, path: [prop__version]}
+          description: >-
+            The roster it is on: field, support, warehouse or office.
+        - name: roster_version
+          lookup: {to: engine__timetable_version, property: version_name, path: [prop__version]}
+          description: >-
+            The version of that roster.
+
+    - name: fact_shift
+      role: fact
+      description: >-
+        One planned shift of one seat on the roster. Who holds the seat is in
+        `fact_roster_assignment`, and who was missing from it in `fact_shift_cover`; a shift
+        with no holder and no cover was worked by nobody. The runs of the finance calendar
+        are in `fact_finance_run`.
+      source: {grain: records, kind: engine__occurrence, where: {prop__service: {not_in: [c5dfd3cf5d40416b95400724dea7d7fbbc1fa2c20dfa72ab58de88dc9cfe65c1, f2566a977677908d86de550321c393444c5fb4170ae09a239e14c040431e4c9a, 5db71faf7d3b55089d9465578143566ff365575f5fd97ddc7a2e6c705fad764b]}}}
+      key: [shift_pattern_id, starts_at]
+      columns:
+        - {name: shift_pattern_id, fk: {to: dim_shift_pattern, via: reference, path: [prop__service]}}
+        - name: starts_at
+          derived: {timestamp: {source: prop__planned_start}}
+          description: >-
+            When it starts, by the roster.
+        - {name: starts_date_key, date_ref: {source: prop__planned_start}}
+        - name: ends_at
+          derived: {timestamp: {source: prop__planned_end}}
+          description: >-
+            When it ends, by the roster.
+        - name: status
+          derived: {value_map: {from: prop__status, map: {held: held, scheduled: scheduled, cancelled: cancelled}}}
+          description: >-
+            held once its time has come, whether anybody worked it or not; scheduled on
+            the shifts after the data ends. No shift here was cancelled.
+
+    - name: fact_roster_assignment
+      role: fact
+      description: >-
+        One person's place on the roster: the seat they hold, and since when. Everybody is
+        on the pay run as well, and those places are left out.
+      source: {grain: records, kind: engine__enrollment, where: {prop__participation_lifecycle: shift_attendance}}
+      key: [employee_id, shift_pattern_id]
+      columns:
+        - {name: employee_id, fk: {to: dim_employee, via: reference, path: [prop__subject]}}
+        - {name: shift_pattern_id, fk: {to: dim_shift_pattern, via: reference, path: [prop__service]}}
+        - name: assigned_at
+          derived: {timestamp: {source: prop__established_at}}
+          description: >-
+            When they were put on it. A seat drawn up in advance has its holder before
+            its first shift.
+        - name: status
+          from: prop__status
+          description: >-
+            active while they hold the seat; ended when the roster was drawn up anew;
+            withdrawn when they left.
+        - name: last_changed_at
+          derived: {timestamp: {source: last_mutation_sim_time}}
+          description: >-
+            When the status last changed: on an ended or withdrawn place, when it
+            stopped.
+
+    - name: fact_finance_run
+      role: fact
+      description: >-
+        One run of the finance calendar: a payday, the sending of reminders, or the closing
+        of a month's books.
+      source: {grain: records, kind: engine__occurrence, where: {prop__service: [c5dfd3cf5d40416b95400724dea7d7fbbc1fa2c20dfa72ab58de88dc9cfe65c1, f2566a977677908d86de550321c393444c5fb4170ae09a239e14c040431e4c9a, 5db71faf7d3b55089d9465578143566ff365575f5fd97ddc7a2e6c705fad764b]}}
+      key: [run_type, starts_at]
+      columns:
+        - name: run_type
+          lookup: {to: engine__service, property: name, path: [prop__service]}
+          description: >-
+            pay_run (`fact_payslip`), dunning_run (`fact_reminder`) or month_end_close.
+        - name: starts_at
+          derived: {timestamp: {source: prop__planned_start}}
+          description: >-
+            When it starts.
+        - {name: starts_date_key, date_ref: {source: prop__planned_start}}
+        - name: ends_at
+          derived: {timestamp: {source: prop__planned_end}}
+          description: >-
+            When it is done.
