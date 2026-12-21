@@ -1,0 +1,16 @@
+sprint: stream-created
+parent_branch: revendor-20   # control cut this branch from it at 7a8058cf; it lands after revendor-20-a, with one merge of main
+baseline_sha: 7a8058cf
+started: 2026-12-21
+current_phase: 1
+tier: standard
+estimate_minutes: 75   # two gates at about 12 each, the rest is writing, reviews and fixes
+capabilities:
+  - streaming: [a kind stream carries its record's creation instant under the author's name]
+gates:
+  # Every phase. After a fix: `uv run pytest --lf -q`, then this once.
+  tests:
+    - "PYTEST_ADDOPTS=--maxfail=3 ~/.claude/handoffs/control2/gate make check"
+phases:
+  1: {status: pending, name: "The column on the wire", demo: ""}   # standard tier: no demos
+  2: {status: pending, name: "What authors read", demo: ""}
