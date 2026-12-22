@@ -292,9 +292,10 @@ make check         # lint + typecheck + tests
 ```
 
 CI (`.github/workflows/ci.yml`, on pull requests into main) runs lint and typecheck in
-one job and the suite split across parallel shards, balanced by the per-test seconds in
-`.test_durations`; the job `lint + typecheck + test` is green only when all of them pass
-and the shards ran every collected test exactly once. `make test-durations` rewrites
+one job, the suite split across parallel shards, balanced by the per-test seconds in
+`.test_durations`, and the Kafka rig against a real broker; the job
+`lint + typecheck + test` is green only when all of them pass and the shards ran every
+collected test exactly once. `make test-durations` rewrites
 `.test_durations` from a full local run; commit it when new tests are slow or the shards
 drift apart (a test it does not list is weighted as the average test).
 

@@ -374,6 +374,12 @@ specialty taken waits in that queue, sickest first, and
 (the promotion). Each wait ends at the instant its hold starts: the 7 bed
 waits at their `fact_ward_stay.assigned_at`, the 45 consultant waits at their
 `fact_consultant_allocation.allocated_at`, with the same `seized_by`.
+A wait can also end without a hold, three ways: the patient gives up (their
+patience runs out), is turned away, or leaves the queue on their own (a
+transition of their own, or a discharge or death that ends the record). Such a
+wait's `left_at` is not the start of any stay or allocation, and the patient's
+next state, entered at that instant, tells which. Here none did: every one of
+the 52 waits ends at its hold.
 
 There are only 52 waits in three years, and they are the winter pressure:
 44 of them start between November and March.

@@ -7,6 +7,7 @@
 # ride-sharing-marketplace emit, its ATLAS.md and the export-config skill.
 # Every count below was queried on that emit (the sidecar's row_census, and
 # the feed written once with --fast).
+# Counts checked on composite 65e40fad5 (base format 20): no row moved.
 #
 # What it teaches: the app database going live in the same words, and the
 # market's surge as it happens: each zone's pressures and the pulls they

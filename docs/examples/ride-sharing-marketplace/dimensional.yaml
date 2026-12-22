@@ -6,6 +6,7 @@
 # ride-sharing-marketplace emit, its ATLAS.md and the export-config skill.
 # Every count below was queried on that emit (row_census, or run.duckdb opened
 # read-only).
+# Counts checked on composite 65e40fad5 (base format 20): no row moved.
 #
 # What it teaches: wait and match success by zone and hour; surge, read from
 # the two pressures and acted out by the two pulls on each zone's signups

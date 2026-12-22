@@ -784,7 +784,9 @@ def export_incremental_next(
             raise IncrementalFingerprintMismatch(
                 f"stored fingerprint {cursor.fingerprint!r} does not match"
                 f" the computed fingerprint {fingerprint!r};"
-                " the config, emit, anchor, or format changed mid-drip"
+                " the config, emit, anchor, or format changed mid-drip, or the drip"
+                " began when forge counted wall-clock bounds an hour off across a"
+                " clock change; start it again into a fresh target"
             )
         next_index = cursor.next_window_index
     else:

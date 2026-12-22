@@ -40,6 +40,7 @@ from fabulexa_forge.exporters.source.engine import build_source_query_specs
 from fabulexa_forge.exporters.source.plan import build_source_plan
 from fabulexa_forge.notices import COLUMN_ABSENT_FROM_CORRUPTED_BUNDLE
 from fabulexa_forge.playback.errors import PlaybackError
+from fabulexa_forge.playback.refusal import PlaybackRefused
 from fabulexa_forge.playback.shaped import ShapedTable, open_shaped_playback
 from fabulexa_forge.reader.emit import Emit, open_emit
 
@@ -636,8 +637,9 @@ def test_state_only_shape_never_runs_windowed_business_rules(tmp_path: "Path") -
     emit_dir = build_state_test_emit(tmp_path)
     with open_emit(emit_dir) as emit:
         head = _open_dimensional(emit, state_junction_shape_config())
-        with pytest.raises(ExportError):
+        with pytest.raises(PlaybackRefused) as refused:
             head.window(0, 100)
+        assert isinstance(refused.value.__cause__, ExportError)
         table = _tables_by_name(head.state(100))["mem_widget_parts"]
     assert table.table.num_rows == 2
 

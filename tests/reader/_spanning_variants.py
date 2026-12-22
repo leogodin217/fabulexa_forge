@@ -579,15 +579,17 @@ SPANNING_VARIANTS: tuple[SpanningVariant, ...] = (
             "join_index",
         ),
         "membership__patient__presence__claims lacks join_index at column 5 "
-        "(C24 reads it)",
+        "(C20 and C24 read it)",
         "C4",
+        "C20",
         "C24",
     ),
     # C5 -- records prefix and reference identity columns
     _variant(
         _drop_column_defect("c5_missing_origin", "records__ward", "origin"),
-        "records__ward lacks origin after record_index (C24 reads it)",
+        "records__ward lacks origin after record_index (C19 and C24 read it)",
         "C5",
+        "C19",
         "C24",
     ),
     _variant(

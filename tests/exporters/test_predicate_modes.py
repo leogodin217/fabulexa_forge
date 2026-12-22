@@ -15,6 +15,10 @@ every mode, dimensional at load before any SQL can run.
 
 Claim 9: a `not_in` over a closed domain that excludes every value and NULL
 is refused with `PredicateSelectsNothing` in every mode.
+
+Role names: a misspelt `elem__role_name` over a roles collection is refused
+with its close match in source, streaming, dimensional and a corrupt
+operation's `target.where`; a declared role no row holds selects an empty unit.
 """
 
 from __future__ import annotations
@@ -25,17 +29,21 @@ import pytest
 from _support.dimensional_export import export_dimensional_tables, records_dim
 from _support.notices import discard_notice_sink
 from _support.predicate_emit import (
+    BED,
     DEFECT_WARD,
     OCCURRENCE,
     PATIENT,
+    ROLES_BOUND_TABLE,
     WARDS,
     write_corrupted_copy,
     write_predicate_emit,
 )
 from _support.source_export import export_source_tables
 
-from fabulexa_forge.config.models import ExportConfig, StreamConfig
+from fabulexa_forge.config.models import CorruptConfig, ExportConfig, StreamConfig
+from fabulexa_forge.corrupters.validate import validate_corrupt_config
 from fabulexa_forge.errors import (
+    CorruptValidationError,
     PredicateSelectsNothing,
     PredicateValueOutsideDomain,
     PredicateValueUncastable,
@@ -468,4 +476,142 @@ def test_dimensional_uncastable_refused_at_load_before_any_sql(
     assert str(excinfo.value) == (
         "dimensional.tables[dim_score].source.where.prop__score:"
         " 'x' does not cast to BIGINT"
+    )
+
+
+# ---------------------------------------------------------------------------
+# Role names: a misspelt role refused in every mode
+# ---------------------------------------------------------------------------
+
+_ROLES_REF = {"kind": BED, "property": "roles__bound"}
+"""The `membership:` reference to bed's roles collection."""
+
+_ROLE_TYPO = "carrer"
+_ROLE_REFUSAL = (
+    f"  '{_ROLE_TYPO}' is not a role of bed.roles__bound.\n"
+    "  Declared values: carer.\n"
+    "  Did you mean 'carer'?"
+)
+
+
+def role_junction(emit_dir: Path, role: str, work: Path) -> list[object]:
+    """The rows of a source junction over bed's roles narrowed to `role`."""
+    config = {
+        "title": "Test export",
+        "mode": "source",
+        "source": {
+            "tables": [
+                {
+                    "name": "roles",
+                    "membership": _ROLES_REF,
+                    "where": {"elem__role_name": role},
+                }
+            ]
+        },
+    }
+    return list(
+        export_source_tables(emit_dir, config, work / "roles.duckdb").rows["roles"]
+    )
+
+
+def role_stream(emit_dir: Path, role: str, work: Path) -> list[object]:
+    """The events of a membership stream over bed's roles narrowed to `role`."""
+    del work
+    config = StreamConfig.model_validate(
+        {
+            "content": "membership-events",
+            "streams": [
+                {
+                    "name": "roles",
+                    "membership": _ROLES_REF,
+                    "fields": ["role_name"],
+                    "where": {"elem__role_name": role},
+                }
+            ],
+        }
+    )
+    return list(collect_events(emit_dir, config, discard_notice_sink))
+
+
+def role_fact(emit_dir: Path, role: str, work: Path) -> list[object]:
+    """The rows of a membership-grain fact over bed's roles narrowed to `role`."""
+    del work
+    table = {
+        "name": "roles",
+        "role": "fact",
+        "source": {
+            "grain": "membership",
+            **_ROLES_REF,
+            "where": {"elem__role_name": role},
+        },
+        "key": ["bed_id", "join_index"],
+        "columns": [
+            {"name": "bed_id", "from": "record_id"},
+            {"name": "join_index", "from": "join_index"},
+        ],
+    }
+    config = {
+        "title": "Test export",
+        "mode": "dimensional",
+        "dimensional": {"tables": [table]},
+    }
+    return list(export_dimensional_tables(emit_dir, config).rows["roles"])
+
+
+_ROLE_RUNS = [
+    pytest.param(role_junction, "source.tables[roles].where", id="source"),
+    pytest.param(role_stream, "streams[roles].where", id="streaming"),
+    pytest.param(role_fact, "dimensional.tables[roles].source.where", id="dimensional"),
+]
+
+
+@pytest.mark.parametrize(("run", "where_path"), _ROLE_RUNS)
+def test_misspelt_role_refused_in_every_mode(
+    clean_dir: Path,
+    tmp_path: Path,
+    run: Callable[[Path, str, Path], list[object]],
+    where_path: str,
+) -> None:
+    """A role the lifecycle does not declare is refused at load with the
+    close match, where it once selected nothing."""
+    with pytest.raises(PredicateValueOutsideDomain) as excinfo:
+        run(clean_dir, _ROLE_TYPO, tmp_path)
+
+    assert str(excinfo.value) == (f"{where_path}.elem__role_name:\n{_ROLE_REFUSAL}")
+
+
+@pytest.mark.parametrize(("run", "where_path"), _ROLE_RUNS)
+def test_declared_role_no_row_holds_selects_an_empty_unit(
+    clean_dir: Path,
+    tmp_path: Path,
+    run: Callable[[Path, str, Path], list[object]],
+    where_path: str,
+) -> None:
+    """`carer` is declared and no binding holds it: accepted, and empty."""
+    del where_path
+    assert run(clean_dir, "carer", tmp_path) == []
+
+
+def test_misspelt_role_refused_in_a_corrupt_where(clean_dir: Path) -> None:
+    """A corrupt operation's `target.where` refuses the misspelt role alike."""
+    config = CorruptConfig.model_validate(
+        {
+            "seed": 1,
+            "operations": [
+                {
+                    "kind": "duplicate_rows",
+                    "target": {
+                        "table": ROLES_BOUND_TABLE,
+                        "where": {"elem__role_name": _ROLE_TYPO},
+                    },
+                    "amount": {"rate": 1.0},
+                }
+            ],
+        }
+    )
+    with open_emit(clean_dir) as emit, pytest.raises(CorruptValidationError) as excinfo:
+        validate_corrupt_config(config, emit.sidecar)
+
+    assert str(excinfo.value) == (
+        f"operations[0].target.where.elem__role_name:\n{_ROLE_REFUSAL}"
     )

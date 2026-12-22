@@ -49,6 +49,7 @@ from fabulexa_forge.config.models import ExportConfig, SourceConfig
 from fabulexa_forge.errors import ExportError
 from fabulexa_forge.notices import COLUMN_ABSENT_FROM_CORRUPTED_BUNDLE
 from fabulexa_forge.playback.errors import PlaybackError
+from fabulexa_forge.playback.refusal import PlaybackRefused
 from fabulexa_forge.playback.shaped import ShapedTable, open_shaped_playback
 from fabulexa_forge.reader.emit import open_emit
 
@@ -454,8 +455,9 @@ def test_atomicity_selecting_dup_with_clean_refuses_naming_dup(
     )
     with open_emit(emit_dir) as emit:
         head = _open_dimensional(emit, config)
-        with pytest.raises(ExportError, match="fact_dupkey"):
+        with pytest.raises(PlaybackRefused, match="fact_dupkey") as refused:
             head.window(0, 100, tables={"dim_gadget", "fact_dupkey"})
+    assert isinstance(refused.value.__cause__, ExportError)
 
 
 def test_atomicity_clean_selection_alone_succeeds(tmp_path: "Path") -> None:
@@ -476,8 +478,9 @@ def test_atomicity_dup_selection_alone_refuses(tmp_path: "Path") -> None:
     )
     with open_emit(emit_dir) as emit:
         head = _open_dimensional(emit, config)
-        with pytest.raises(ExportError, match="fact_dupkey"):
+        with pytest.raises(PlaybackRefused, match="fact_dupkey") as refused:
             head.window(0, 100, tables={"fact_dupkey"})
+    assert isinstance(refused.value.__cause__, ExportError)
 
 
 # ---------------------------------------------------------------------------

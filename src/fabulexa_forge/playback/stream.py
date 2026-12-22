@@ -40,6 +40,7 @@ from fabulexa_forge.exporters.streaming.engine import (
     resolve_streams,
 )
 from fabulexa_forge.playback.errors import PlaybackError
+from fabulexa_forge.playback.refusal import refusing_iter
 
 if TYPE_CHECKING:
     from fabulexa_forge.anchor import EffectiveAnchor
@@ -202,10 +203,11 @@ class StreamPlayback:
 
         Raises:
             PlaybackError: start > end, or a negative bound.
-            ElectedKeyDuplicate: From the first pull, as the pre-pass.
+            PlaybackRefused: From a pull forge cannot answer; an
+                ElectedKeyDuplicate from the first pull, as the pre-pass.
         """
         _validate_stream_event_bounds(start, end)
-        return self._live_events(start, end)
+        return refusing_iter(self._live_events(start, end))
 
     def seek(self, at_sim_time: int, end: int | None = None) -> "Iterator[StreamEvent]":
         """Snapshot-then-stream from position T (inclusive) to end (exclusive).
@@ -233,12 +235,15 @@ class StreamPlayback:
 
         Raises:
             PlaybackError: at_sim_time is negative, or end <= at_sim_time.
-            ElectedKeyDuplicate: From the first pull, as the pre-pass.
+            PlaybackRefused: From a pull forge cannot answer; an
+                ElectedKeyDuplicate from the first pull, as the pre-pass.
         """
         _validate_seek_position(at_sim_time, end)
-        return chain(
-            self._snapshot_events(at_sim_time),
-            self._live_events(at_sim_time + 1, end),
+        return refusing_iter(
+            chain(
+                self._snapshot_events(at_sim_time),
+                self._live_events(at_sim_time + 1, end),
+            )
         )
 
 

@@ -7,6 +7,7 @@
 # ride-sharing emit, its ATLAS.md and the export-config skill. Every count
 # below was queried on that emit (run.duckdb opened read-only, and the feed
 # written once with --fast).
+# Counts checked on composite 65e40fad5 (base format 20): no row moved.
 #
 # What it teaches: a CDC feed over a normalized schema carries a record's own
 # fields (the trip's rider rides along) but no link table (its pickup zone

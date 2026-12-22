@@ -4,19 +4,18 @@
 
 | table | rows | columns | distinct first column |
 |---|---:|---:|---:|
-| accounts | 117 | 12 | 117 |
-| engine__pairing | 0 | 13 | 0 |
-| firewall_rules | 9 | 11 | 9 |
-| hosts | 121 | 42 | 121 |
-| security_events | 438499 | 12 | 438499 |
-| servers | 42 | 11 | 42 |
+| accounts | 117 | 10 | 117 |
+| engine__pairing | 0 | 11 | 0 |
+| firewall_rules | 9 | 9 | 9 |
+| hosts | 121 | 40 | 121 |
+| security_events | 438499 | 10 | 438499 |
+| servers | 42 | 9 | 42 |
 
 ## Signatures
 
 - accounts.deactivated_at: 100 % NULL
 - engine__pairing: 0 rows
 - firewall_rules.deactivated_at: 100 % NULL
-- firewall_rules.origin_number: 100 % NULL
 - hosts.deactivated_at: 100 % NULL
 - hosts.session_developer_state: 63.6 % NULL
 - hosts.session_finance_state: 71.1 % NULL
@@ -30,7 +29,6 @@
 - hosts.approach_business_hours_state: 99.2 % NULL
 - security_events.deactivated_at: 100 % NULL
 - servers.deactivated_at: 92.9 % NULL
-- servers.origin_number: 100 % NULL
 
 ## Columns over 30 % NULL
 
@@ -41,7 +39,6 @@
 ### firewall_rules
 
 - deactivated_at (TIMESTAMP): 100.0 %
-- origin_number (BIGINT): 100.0 %
 
 ### hosts
 
@@ -64,4 +61,3 @@
 ### servers
 
 - deactivated_at (TIMESTAMP): 92.9 %
-- origin_number (BIGINT): 100.0 %

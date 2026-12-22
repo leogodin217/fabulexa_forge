@@ -436,10 +436,8 @@ Each mode reads the same emit and writes a different target shape.
   (an NHS "Emergency Care" dataset spanning several decision types) instead of one table
   per value. Every value is checked at load against the column's declared domain
   (`enum_domains`, a numeric range, origin ids, a reference's kinds, a lifecycle's
-  states), and one outside it is refused in every mode with the declared values and the
-  close match. *Gap:* the value check does not yet read the roles the
-  sidecar declares (`lifecycles[L].roles`), so a typo'd `elem__role_name` value selects
-  nothing at exit 0. Each mode adds its own gate on which
+  states, the roles a lifecycle declares for `elem__role_name`), and one outside it is
+  refused in every mode with the declared values and the close match. Each mode adds its own gate on which
   columns are addressable — never a second value grammar. See
   [`architecture/row-predicates.md`](architecture/row-predicates.md),
   [`architecture/selection-spine.md`](architecture/selection-spine.md).

@@ -1,7 +1,8 @@
 """Fingerprint computation for incremental drip identity.
 
 A SHA-256 digest over a canonical JSON document that uniquely identifies a
-drip session: config, anchor, emit, branch, output format, and code version.
+drip session: config, anchor, emit, branch, output format, code version, and,
+for an anchored drip, the rule that turns its wall-clock bounds into offsets.
 Any change to any input yields a different fingerprint.
 """
 
@@ -48,6 +49,14 @@ _FINGERPRINT_EXCLUDE: "dict[str, Any]" = {
     },
 }
 
+#: How an anchored drip's wall-clock bounds become offsets from the anchor:
+#: the elapsed time between two UTC instants. Forge once counted the two wall
+#: clocks instead, an hour off across a clock change; a drip begun under that
+#: rule has no such entry, so its next window refuses (fingerprint mismatch)
+#: rather than leave out or repeat the hour. A sim-time drip converts no wall
+#: clock and carries no entry.
+_ANCHORED_BOUNDS = "utc-elapsed"
+
 
 def _supplement_fingerprint_entry(supplement: "ResolvedSupplement") -> "dict[str, Any]":
     """One supplement's fingerprint-map entry.
@@ -84,7 +93,8 @@ def compute_fingerprint(
     `readme_overlay` and every column- and table-level description-override
     surface excluded — presentation-only fields an author may add, change, or
     remove mid-drip without it counting as a drip-identity change), the resolved anchor
-    (start_instant ISO + IANA key, or null), the base.json digest, the sole
+    (start_instant ISO + IANA key, or null), under an anchor the bound rule
+    (`bounds`, `_ANCHORED_BOUNDS`), the base.json digest, the sole
     branch's fork_path, the fmt, the package version, and `supplements`: a
     map from supplement name to `{"columns": [[name, canonical_type], ...],
     "sha256": hex-or-null}`. Any change to any other input yields a new
@@ -115,6 +125,8 @@ def compute_fingerprint(
             for supplement in supplements
         },
     }
+    if anchor is not None:
+        document["bounds"] = _ANCHORED_BOUNDS
     canonical = json.dumps(
         document,
         sort_keys=True,

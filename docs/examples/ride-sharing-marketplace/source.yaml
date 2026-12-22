@@ -6,6 +6,7 @@
 # ride-sharing-marketplace emit, its ATLAS.md and the export-config skill.
 # Every count below was queried on that emit (row_census, or run.duckdb
 # opened read-only).
+# Counts checked on composite 65e40fad5 (base format 20): no row moved.
 #
 # What it teaches: an app database holds only the horizon; every timeline
 # (each wait, the surge series and its pulls, a rider's loyalty band) is in

@@ -93,4 +93,7 @@ Result:
 - **`old_site_cards`** is what was copied from the system before this one, on
   2025-10-01. Everything that names a card was there before that day.
 
-The live feed, `cascade.order` and the rest, has these tables' names, columns and ids.
+The live feed, `cascade.order` and the rest, has these tables' names, columns and ids, but
+not `updated_at`: an event's `ts` says when. `ts` is the last change the topic carries, and
+can be earlier than the table's `updated_at`, which also counts a change of a column the
+topic leaves out.

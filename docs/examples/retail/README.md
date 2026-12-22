@@ -133,7 +133,7 @@ reads it:
 ```bash
 uv run fabulexa-forge corrupt docs/examples/retail/bundle --config docs/examples/retail/corrupt.yaml --out out/corrupt
 uv run fabulexa-forge export out/corrupt docs/examples/retail/dimensional.yaml out/warehouse-corrupt.duckdb --fmt duckdb
-uv run fabulexa-forge validate out/corrupt    # fails C6, the one check defects.json declares
+uv run fabulexa-forge validate out/corrupt    # fails C6, C22, C23 and C25, the checks defects.json declares
 ```
 
 `out/corrupt/defects.json` lists 977 defects, each with the record it hit and
