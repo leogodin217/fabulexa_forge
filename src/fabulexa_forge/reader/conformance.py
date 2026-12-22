@@ -1,4 +1,4 @@
-"""Conformance checks C1–C13 and C15–C25 for base-layer emits.
+"""Conformance checks C1–C13 and C15–C26 for base-layer emits.
 
 Independent reimplementation of the vendored base-format conformance procedure
 (`contract/base-format.md` § Conformance procedure). Zero imports outside the
@@ -20,6 +20,8 @@ from fabulexa_forge._sql import quote_identifier as _quote_identifier
 from fabulexa_forge._sql import sql_literal
 from fabulexa_forge.reader._schema import _load_vendored_schema
 from fabulexa_forge.reader.records_columns import (
+    LIFECYCLE_RUN_PREFIX,
+    LIFECYCLE_STATE_PREFIX,
     PROP_PREFIX,
     REF_INDEX_PREFIX,
     REF_KIND_PREFIX,
@@ -28,7 +30,7 @@ from fabulexa_forge.reader.records_columns import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator, Mapping, Sequence
+    from collections.abc import Iterable, Iterator, Mapping, Sequence
 
     from fabulexa_forge.reader.emit import Emit
     from fabulexa_forge.reader.sidecar import (
@@ -48,7 +50,7 @@ from fabulexa_forge.reader.sidecar import ColumnSpec, Role, TemporalClass
 
 @dataclass(frozen=True)
 class CheckResult:
-    """Outcome of one conformance check (C1–C13, C15–C25).
+    """Outcome of one conformance check (C1–C13, C15–C26).
 
     `passed` is the authoritative verdict; `messages` and `skips` are diagnostics
     and never decide pass/fail.
@@ -316,6 +318,35 @@ _PS_PRESENTATION_SCOPES: dict[str, tuple[str, ...]] = {
     "emit": ("presentation_id",),
     "branch": ("fork_path", "presentation_id"),
 }
+
+# ---------------------------------------------------------------------------
+# Pinned spec (PS) — the holds and waits C26 reads
+# ---------------------------------------------------------------------------
+
+# A unit-capacity type's holders collection, and the queue's waiters.
+_PS_HOLDERS_PROPERTY: str = "capacity__holders"
+_PS_WAITERS: tuple[str, str] = ("engine__queue", "waiters")
+
+# The engine kind whose rows are waits for a booking.
+_PS_ENGINE_WAITER: str = "engine__waiter"
+
+# The member pair naming a hold's or a wait's record.
+_PS_SUBJECT_KIND: str = "member__subject__kind"
+_PS_SUBJECT_ID: str = "member__subject__id"
+
+# A membership row's instants.
+_PS_JOINED: str = "joined_sim_time"
+_PS_LEFT: str = "left_sim_time"
+
+# The engine__waiter columns C26 reads, its status series and the status of a
+# wait still going on.
+_PS_REQUESTED_AT: str = "prop__requested_at"
+_PS_BOOK_RULE: str = "prop__book_rule"
+PS_WAITER_STATUS: str = "status"
+_PS_WAITING: str = "waiting"
+
+# A records row's end, as C26 reads the record a hold or a wait names.
+_PS_HOLDER_READ: tuple[str, ...] = ("fork_path", "record_id", "deactivated_at")
 
 # ---------------------------------------------------------------------------
 # Catalog-probe helpers
@@ -2987,7 +3018,7 @@ def _check_c16(emit: "Emit") -> CheckResult:
 
 
 # ---------------------------------------------------------------------------
-# Exhaustive semantic checks (C17–C25)
+# Exhaustive semantic checks (C17–C26)
 # ---------------------------------------------------------------------------
 
 
@@ -5101,6 +5132,402 @@ def _check_c25(emit: "Emit") -> CheckResult:
     )
 
 
+@dataclass(frozen=True)
+class HoldTable:
+    """How C26 reads one table of holds or waits.
+
+    Attributes:
+        kind: The column naming the kind of the record held or waiting.
+        subject: The column naming its record_id.
+        claim: The column naming the transition `<L>:<S>:<T>` whose seize
+            took the hold or queued the wait, or the waiter's `book_rule`.
+        joined: The column of the instant the hold or wait began.
+        left: The column of the instant it ended; None on `engine__waiter`,
+            whose wait ends at its first status that is not `waiting`, which
+            no run holds, and which outlives only a deactivation at or after
+            its request.
+        waits: Whether the wait ends when its record leaves the claimed state.
+    """
+
+    kind: str
+    subject: str
+    claim: str
+    joined: str
+    left: str | None
+    waits: bool
+
+    @property
+    def read(self) -> tuple[str, ...]:
+        """The table's columns C26 reads."""
+        instants = (self.joined,) if self.left is None else (self.joined, self.left)
+        return (
+            "fork_path",
+            "record_id",
+            self.kind,
+            self.subject,
+            self.claim,
+            *instants,
+        )
+
+
+_HOLDERS_READ = HoldTable(
+    _PS_SUBJECT_KIND, _PS_SUBJECT_ID, "elem__claim", _PS_JOINED, _PS_LEFT, False
+)
+_WAITERS_READ = HoldTable(
+    _PS_SUBJECT_KIND,
+    _PS_SUBJECT_ID,
+    "elem__on_acquired_rule",
+    _PS_JOINED,
+    _PS_LEFT,
+    True,
+)
+_ENGINE_WAITER_READ = HoldTable(
+    PS_ENGINE_SUBJECT_KIND_COLUMN,
+    PS_ENGINE_SUBJECT_COLUMN,
+    _PS_BOOK_RULE,
+    _PS_REQUESTED_AT,
+    None,
+    True,
+)
+
+
+def hold_table(table_spec: "TableSpec") -> HoldTable | None:
+    """How C26 reads a table: a `capacity__holders` collection, the queue's
+    `waiters`, or the `engine__waiter` records table.
+
+    Args:
+        table_spec: A table entry.
+
+    Returns:
+        Its reading; None for a table C26 does not read.
+    """
+    if table_spec.category == "membership":
+        if table_spec.property == _PS_HOLDERS_PROPERTY:
+            return _HOLDERS_READ
+        if (table_spec.record_kind, table_spec.property) == _PS_WAITERS:
+            return _WAITERS_READ
+    if table_spec.category == "records" and table_spec.record_kind == _PS_ENGINE_WAITER:
+        return _ENGINE_WAITER_READ
+    return None
+
+
+def hold_rows_sql(
+    relation: str, hold: HoldTable, record_kind: str, history: str
+) -> str:
+    """A table's rows as C26 reads them: each row's own columns, then
+    `hold_kind`, `hold_subject`, `hold_claim`, `hold_joined`, `hold_left`
+    (NULL while it goes on), `hold_request` (an `engine__waiter` row) and
+    `hold_waits`.
+
+    Args:
+        relation: The SQL relation of the table's rows.
+        hold: `hold_table`'s reading of it.
+        record_kind: The table's record_kind, whose `history` rows hold an
+            `engine__waiter` row's status.
+        history: The SQL relation of `history`.
+
+    Returns:
+        A parenthesised SELECT, with no bind parameter.
+    """
+    if hold.left is None:
+        left = (
+            "(SELECT min(TRY_CAST(s.sim_time AS BIGINT)) "
+            f"FROM {history} AS s WHERE s.fork_path = t.fork_path "
+            f"AND s.kind = {sql_literal(record_kind)} AND s.record_id = t.record_id "
+            f"AND s.property = {sql_literal(PS_WAITER_STATUS)} "
+            f"AND s.value IS DISTINCT FROM {sql_literal(_PS_WAITING)})"
+        )
+    else:
+        left = f"TRY_CAST(t.{_quote_identifier(hold.left)} AS BIGINT)"
+    return (
+        f"(SELECT t.*, CAST(t.{_quote_identifier(hold.kind)} AS VARCHAR) AS hold_kind, "
+        f"CAST(t.{_quote_identifier(hold.subject)} AS VARCHAR) AS hold_subject, "
+        f"CAST(t.{_quote_identifier(hold.claim)} AS VARCHAR) AS hold_claim, "
+        f"TRY_CAST(t.{_quote_identifier(hold.joined)} AS BIGINT) AS hold_joined, "
+        f"{left} AS hold_left, {hold.left is None} AS hold_request, "
+        f"{hold.waits} AS hold_waits FROM {relation} AS t)"
+    )
+
+
+def holder_records_sql(tables: "Sequence[tuple[str, str]]") -> str:
+    """The records rows a hold or a wait may name, with their kind (C26).
+
+    Args:
+        tables: Each kind with the SQL relation of its records rows; non-empty.
+
+    Returns:
+        A parenthesised UNION of `fork_path`, `kind`, `record_id` and
+        `deactivated_at` as BIGINT.
+    """
+    selects = " UNION ALL ".join(
+        f"SELECT fork_path, {sql_literal(kind)} AS kind, record_id, "
+        f"TRY_CAST(deactivated_at AS BIGINT) AS deactivated_at FROM {relation}"
+        for kind, relation in tables
+    )
+    return f"({selects})"
+
+
+def hold_lifecycles(
+    types: "Mapping[str, TypeEntry]",
+    lifecycles: "Mapping[str, LifecycleEntry]",
+    kinds: "Iterable[str]",
+) -> list[dict[str, object]]:
+    """Each lifecycle the types among `kinds` run, with its terminal states:
+    the bind parameter of `hold_breaks_sql`.
+
+    Args:
+        types: The sidecar's types.
+        lifecycles: The sidecar's lifecycles.
+        kinds: The kinds the holds and waits name.
+
+    Returns:
+        One `{kind, lifecycle, terminal}` per lifecycle the registry holds.
+    """
+    return [
+        {
+            "kind": kind,
+            "lifecycle": name,
+            "terminal": [s.name for s in lifecycles[name].states if s.terminal],
+        }
+        for kind in kinds
+        if kind in types
+        for name in types[kind].lifecycles
+        if name in lifecycles
+    ]
+
+
+def _run_number_sql(value: str) -> str:
+    """A run series value as an integer; NULL for one that is not (the cast
+    alone would round a decimal)."""
+    return (
+        f"CASE WHEN regexp_full_match({value}, '\\s*[+-]?[0-9]+\\s*') "
+        f"THEN {run_sql(value)} END"
+    )
+
+
+def _outlives_sql(end: str) -> str:
+    """Whether the hold or wait of alias `m` ends after `end` (C26)."""
+    return f"({end} IS NOT NULL AND (m.hold_left IS NULL OR m.hold_left > {end}))"
+
+
+def hold_breaks_sql(rows: str, holders: str, history: str) -> str:
+    """The holds and waits that break C26, each with the instant it outlives
+    per clause: `record_end` (its record's `deactivated_at`), `run_end` (the
+    end of the lifecycle run it began in) and `state_end` (its record leaving
+    the claimed state); NULL where it does not.
+
+    The run is the record's latest `run__<L>` row at or before the join (the
+    greatest number of a tie), when it is at least 1; it ends at the first
+    terminal `state__<L>` row at or after that row, or the first later
+    `run__<L>` row of a greater number. The state is left at the first
+    `state__<L>` row of another value, or any `run__<L>` row, after the join.
+    A hold or wait whose record has no row is not judged.
+
+    Args:
+        rows: `hold_rows_sql`'s relation.
+        holders: `holder_records_sql`'s relation.
+        history: The SQL relation of `history`.
+
+    Returns:
+        A SELECT of `rows`' columns and the three instants. Its one bind
+        parameter is `hold_lifecycles`' result.
+    """
+    same = "s.fork_path = c.fork_path AND s.kind = c.kind AND s.record_id = c.record_id"
+    number = _run_number_sql("s.value")
+    return f"""
+        WITH m AS MATERIALIZED (
+            SELECT *, ROW_NUMBER() OVER () AS hold_i,
+                split_part(hold_claim, ':', 1) AS hold_lifecycle,
+                CASE WHEN regexp_matches(hold_claim, '^[^:]*:[^:]*:')
+                    THEN split_part(hold_claim, ':', 2) END AS hold_state
+            FROM {rows}
+        ), held AS MATERIALIZED (
+            SELECT m.hold_i, min(h.deactivated_at) FILTER (
+                WHERE NOT m.hold_request OR h.deactivated_at >= m.hold_joined
+            ) AS ended
+            FROM m JOIN {holders} AS h ON h.fork_path = m.fork_path
+                AND h.kind = m.hold_kind AND h.record_id = m.hold_subject
+            GROUP BY m.hold_i
+        ), lifecycles AS (
+            SELECT l.kind, l.lifecycle, l.terminal FROM (SELECT unnest(
+                ?::STRUCT(kind VARCHAR, lifecycle VARCHAR, terminal VARCHAR[])[]
+            ) AS l)
+        ), claimed AS MATERIALIZED (
+            SELECT m.hold_i, m.fork_path, m.hold_kind AS kind,
+                m.hold_subject AS record_id, m.hold_joined AS joined,
+                m.hold_state, l.terminal,
+                NOT m.hold_request AND l.lifecycle IS NOT NULL AS by_run,
+                m.hold_waits AND m.hold_state IS NOT NULL AS by_state,
+                '{LIFECYCLE_STATE_PREFIX}' || m.hold_lifecycle AS state_series,
+                '{LIFECYCLE_RUN_PREFIX}' || m.hold_lifecycle AS run_series
+            FROM m JOIN held USING (hold_i)
+            LEFT JOIN lifecycles AS l
+                ON l.kind = m.hold_kind AND l.lifecycle = m.hold_lifecycle
+        ), series AS MATERIALIZED (
+            SELECT fork_path, kind, record_id, property,
+                TRY_CAST(sim_time AS BIGINT) AS sim_time, value
+            FROM {history} SEMI JOIN (
+                SELECT fork_path, kind, record_id,
+                    unnest([state_series, run_series]) AS property
+                FROM claimed WHERE by_run OR by_state
+            ) USING (fork_path, kind, record_id, property)
+        ), runs AS (
+            SELECT c.hold_i, max({{'began': s.sim_time,
+                'number': COALESCE({number}, 0)}}) AS run
+            FROM claimed AS c JOIN series AS s ON {same}
+                AND s.property = c.run_series AND s.sim_time <= c.joined
+            WHERE c.by_run
+            GROUP BY c.hold_i
+        ), run_ends AS (
+            SELECT c.hold_i, min(s.sim_time) AS ended
+            FROM claimed AS c JOIN runs USING (hold_i) JOIN series AS s ON {same}
+            WHERE runs.run.number >= 1 AND (
+                (s.property = c.state_series AND s.sim_time >= runs.run.began
+                    AND list_contains(c.terminal, s.value))
+                OR (s.property = c.run_series AND s.sim_time > runs.run.began
+                    AND {number} > runs.run.number))
+            GROUP BY c.hold_i
+        ), state_ends AS (
+            SELECT c.hold_i, min(s.sim_time) AS ended
+            FROM claimed AS c JOIN series AS s ON {same}
+            WHERE c.by_state AND s.sim_time > c.joined AND (
+                (s.property = c.state_series
+                    AND s.value IS DISTINCT FROM c.hold_state)
+                OR s.property = c.run_series)
+            GROUP BY c.hold_i
+        )
+        SELECT m.* EXCLUDE (hold_i, hold_lifecycle, hold_state),
+            CASE WHEN {_outlives_sql("held.ended")} THEN held.ended END
+                AS record_end,
+            CASE WHEN {_outlives_sql("r.ended")} THEN r.ended END AS run_end,
+            CASE WHEN {_outlives_sql("st.ended")} THEN st.ended END AS state_end
+        FROM m JOIN held USING (hold_i)
+        LEFT JOIN run_ends AS r USING (hold_i)
+        LEFT JOIN state_ends AS st USING (hold_i)
+        WHERE {_outlives_sql("held.ended")} OR {_outlives_sql("r.ended")}
+            OR {_outlives_sql("st.ended")}"""
+
+
+def _c26_reason(
+    subject: object, joined: object, left: object, ends: "Sequence[object]"
+) -> str:
+    """Why one hold or wait fails C26: what it outlives, and when."""
+    clauses = (
+        "its record's deactivated_at",
+        "the end of the lifecycle run it began in",
+        "its record leaving the state its claim names",
+    )
+    outlived = "; ".join(
+        f"{clause} at {end!r}"
+        for clause, end in zip(clauses, ends, strict=True)
+        if end is not None
+    )
+    ending = "goes on" if left is None else f"ends at {left!r}"
+    return f"the hold or wait of {subject!r} from {joined!r} {ending}, after {outlived}"
+
+
+def _holder_tables(
+    emit: "Emit",
+    catalog_tables: set[str],
+    kinds: "Iterable[str]",
+    messages: list[str],
+    skips: list[str],
+) -> list[tuple[str, str]]:
+    """The records tables a hold or a wait may name a row of, among `kinds`
+    (C26), each with its SQL relation."""
+    records = records_by_kind(emit.sidecar.tables())
+    return [
+        (kind, _quote_identifier(records[kind].name))
+        for kind in sorted(kinds)
+        if kind in records
+        and _columns_declared(records[kind], _PS_HOLDER_READ, "C26", messages)
+        and _catalog_ready(
+            emit, catalog_tables, records[kind].name, _PS_HOLDER_READ, "C26", skips
+        )
+    ]
+
+
+def _check_c26(emit: "Emit") -> CheckResult:
+    """C26: Holder intervals, exhaustive.
+
+    No holders or waiters interval outlives its record or the lifecycle run
+    that took it. No waiters interval outlives its record's stay in the state
+    its claim names. No `engine__waiter` row waits past its subject's end or,
+    with a `prop__book_rule`, past its subject's stay in that rule's state.
+
+    Args:
+        emit: An open emit.
+
+    Returns:
+        A CheckResult for C26.
+    """
+    messages: list[str] = []
+    skips: list[str] = []
+    catalog_tables = _catalog_tables(emit)
+    tables = emit.sidecar.tables()
+    read = [(spec, hold) for spec in tables if (hold := hold_table(spec)) is not None]
+    history_read = tuple(name for name, _ in _PS_HISTORY_BASE_COLUMNS)
+    history = [spec for spec in tables if spec.name == _PS_HISTORY_TABLE]
+    history_ready = bool(
+        read
+        and history
+        and _columns_declared(history[0], history_read, "C26", messages)
+        and _catalog_ready(
+            emit, catalog_tables, _PS_HISTORY_TABLE, history_read, "C26", skips
+        )
+    )
+    history_relation = _quote_identifier(_PS_HISTORY_TABLE)
+
+    for table_spec, hold in read if history_ready else []:
+        if not _columns_declared(
+            table_spec, hold.read, "C26", messages
+        ) or not _catalog_ready(
+            emit, catalog_tables, table_spec.name, hold.read, "C26", skips
+        ):
+            continue
+        relation = _quote_identifier(table_spec.name)
+        kinds = {
+            str(kind)
+            for (kind,) in emit.query(
+                f"SELECT DISTINCT {_quote_identifier(hold.kind)} FROM {relation}", ()
+            )
+            if kind is not None
+        }
+        holders = _holder_tables(emit, catalog_tables, kinds, messages, skips)
+        if not holders:
+            continue
+        rows = hold_rows_sql(
+            relation, hold, str(table_spec.record_kind), history_relation
+        )
+        breaks = hold_breaks_sql(rows, holder_records_sql(holders), history_relation)
+        found = emit.query(
+            "SELECT record_id, hold_subject, hold_joined, hold_left, record_end, "
+            f"run_end, state_end FROM ({breaks}) ORDER BY ALL",
+            (
+                hold_lifecycles(
+                    emit.sidecar.types(), emit.sidecar.lifecycles(), sorted(kinds)
+                ),
+            ),
+        )
+        messages.extend(
+            _row_message(
+                "C26",
+                table_spec.name,
+                None,
+                record_id,
+                _c26_reason(subject, joined, left, ends),
+            )
+            for record_id, subject, joined, left, *ends in found
+        )
+
+    return CheckResult(
+        check="C26",
+        passed=len(messages) == 0,
+        messages=tuple(messages),
+        skips=tuple(skips),
+    )
+
+
 # ---------------------------------------------------------------------------
 # Check registry
 # ---------------------------------------------------------------------------
@@ -5130,6 +5557,7 @@ _CHECKS: dict[str, Callable[["Emit"], CheckResult]] = {
     "C23": _check_c23,
     "C24": _check_c24,
     "C25": _check_c25,
+    "C26": _check_c26,
 }
 
 _RECOGNIZED_IDS: tuple[str, ...] = (
@@ -5157,6 +5585,7 @@ _RECOGNIZED_IDS: tuple[str, ...] = (
     "C23",
     "C24",
     "C25",
+    "C26",
 )
 
 
@@ -5215,15 +5644,15 @@ def validate(emit: "Emit") -> ConformanceReport:
     """Run the vendored conformance procedure against an opened emit.
 
     Reimplements the base-format conformance procedure independently of the
-    producer's emitters.conformance: twenty-four checks, C1 to C13 then C15
-    to C25 (C14 is vacant). C1 validates base.json against the vendored JSON
+    producer's emitters.conformance: twenty-five checks, C1 to C13 then C15
+    to C26 (C14 is vacant). C1 validates base.json against the vendored JSON
     Schema; C2–C5, C8, C12 and C15 are structural (catalog/sidecar agreement,
     required tables, column shapes, registry consistency, the published
-    surface); C6, C7, C9–C11, C13 and C16–C25 read the rows (round-trip, NULL
+    surface); C6, C7, C9–C11, C13 and C16–C26 read the rows (round-trip, NULL
     groups, pins, membership, SCD class, genesis rows, domain closure,
     reference resolution, lifecycle state, origins and links, join order,
     slice bound, history series, record order, column values, presentation
-    keys).
+    keys, holds and waits).
     Every check that tests a stored column for NULL runs with DuckDB's filter
     pushdown off, because 1.3.2 can answer such a test wrongly; C6 and C13
     test none and keep it, because they filter `history` once per property.
@@ -5237,7 +5666,7 @@ def validate(emit: "Emit") -> ConformanceReport:
         emit: An emit already opened — and therefore version-gated — by open_emit.
 
     Returns:
-        A report of twenty-four CheckResults, C1 to C13 then C15 to C25.
+        A report of twenty-five CheckResults, C1 to C13 then C15 to C26.
 
     Raises:
         RunDatabaseError: An operational failure reading run.duckdb mid-check.
@@ -5257,7 +5686,7 @@ def run_check(emit: "Emit", check_id: str) -> CheckResult:
 
     Args:
         emit: An opened emit.
-        check_id: One of "C1".."C13", "C15".."C25".
+        check_id: One of "C1".."C13", "C15".."C26".
 
     Returns:
         The CheckResult for that check.

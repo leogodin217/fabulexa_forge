@@ -25,7 +25,7 @@ if TYPE_CHECKING:
 
 CheckCode = Literal[
     "C3", "C6", "C7", "C9", "C10", "C11", "C12", "C13", "C16", "C17", "C18", "C19",
-    "C20", "C21", "C22", "C23", "C24", "C25",
+    "C20", "C21", "C22", "C23", "C24", "C25", "C26",
 ]  # fmt: skip
 """A conformance check a corrupter can break: the codes an oracle declares."""
 
@@ -36,11 +36,8 @@ Sentinel = Literal["contract-only", "none"]
 class ContractRule(StrEnum):
     """Forge's names for the contract rules no conformance check reads, each
     stated as the rule that should hold, in table order
-    (`docs/architecture/corrupters.md` § The impact vocabulary)."""
-
-    INTERVAL_WITHIN_HOLDER = "interval-within-holder"
-    """A holders or waiters interval ends no later than its holder and its
-    run."""
+    (`docs/architecture/corrupters.md` § The impact vocabulary). Every rule
+    it named is a check now, so it names none."""
 
 
 @dataclass(frozen=True)

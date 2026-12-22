@@ -8,8 +8,8 @@ whose one untracked cell no oracle reads. C10 reads membership rows, which
 the synthetic emit lacks: it is counted on the spanning fixture's holders.
 C9 reads in Arrow and issues no statement at all.
 
-The oracles of C3, C12 and C17 to C23, and `contract_rules_broken` over
-its rules, are counted on the spanning fixture, which carries every read
+The oracles of C3, C12, C17 to C23 and C26 are counted on the spanning
+fixture, which carries every read
 set they have: one draft carrying every act of the
 whole-emit draft set with its column probes, against 1,000 drafts (that one
 and the first 999 of the set, cycled), and one draft writing ward
@@ -32,7 +32,7 @@ from _support.sidecar_builder import (
     write_emit,
 )
 
-from fabulexa_forge.corrupters.impact.contract_rules import contract_rules_broken
+from fabulexa_forge.corrupters.impact.interval_rule import C26Oracle
 from fabulexa_forge.corrupters.impact.oracles_rows import C10Oracle
 from fabulexa_forge.reader.emit import open_emit
 
@@ -237,7 +237,7 @@ _SPEC_ONLY = frozenset({"C3", "C12"})
 
 _SPANNING_RUNS: tuple[tuple[Callable[[ResolutionScope], object], str], ...] = (
     *((o.declaring_drafts, o.code) for o in NEW_ORACLES),
-    (contract_rules_broken, "contract_rules"),
+    (C26Oracle().declaring_drafts, "C26"),
 )
 """(the resolution counted, its label)."""
 

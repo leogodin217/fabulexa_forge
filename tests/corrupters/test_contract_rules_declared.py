@@ -34,6 +34,7 @@ from ._contract_checker import (
 )
 from ._golden_cases import GOLDEN_CASES, GoldenCase, build_fixture_emits
 from ._intervals import (
+    REQUESTS_TABLE,
     RUN_HOLDERS,
     RUN_PATIENTS,
     RUN_SPREAD,
@@ -46,7 +47,7 @@ if TYPE_CHECKING:
     from collections.abc import Mapping
     from pathlib import Path
 
-_INTERVAL = "interval-within-holder"
+_C26 = ("C26",)
 _CONTRACT_ONLY = ("contract-only",)
 _NONE = ("none",)
 
@@ -96,8 +97,8 @@ def _collection_runs(label: str, collection: RunCollection) -> list[_Run]:
             (
                 "overlap-across-two-runs",
                 _distorted(collection, "two_runs", "overlap"),
-                _CONTRACT_ONLY,
-                (_INTERVAL,),
+                _C26,
+                (),
             ),
             (
                 "overlap-in-one-run",
@@ -108,20 +109,20 @@ def _collection_runs(label: str, collection: RunCollection) -> list[_Run]:
             (
                 "opened-run-restarted",
                 _opened(collection, "restart_first"),
-                _CONTRACT_ONLY,
-                (_INTERVAL,),
+                _C26,
+                (),
             ),
             (
                 "opened-run-ended",
                 _opened(collection, "over_held"),
-                _CONTRACT_ONLY,
-                (_INTERVAL,),
+                _C26,
+                (),
             ),
             (
                 "opened-holder-ended",
                 _opened(collection, "ended_held"),
-                _CONTRACT_ONLY,
-                (_INTERVAL,),
+                _C26,
+                (),
             ),
             ("opened-run-going-on", _opened(collection, "steady_after"), _NONE, ()),
             (
@@ -158,6 +159,18 @@ def _event(patient: str, series: str, sim_time: int) -> dict[str, object]:
     }
 
 
+def _status_event(request: str, sim_time: int) -> dict[str, object]:
+    """The `history` target of one request's status row."""
+    return {
+        "table": "history",
+        "where": {
+            "record_id": request,
+            "property": "status",
+            "sim_time": str(sim_time),
+        },
+    }
+
+
 def _offset(patient: str, sim_time: int, delta: int) -> dict[str, object]:
     """A shift of one state event by exactly `delta`."""
     return _operation(
@@ -176,8 +189,44 @@ _RUNS: tuple[_Run, ...] = (
     _Run(
         "run-end-shifted-earlier",
         _offset("over", 30, -5),
-        _CONTRACT_ONLY,
-        (_INTERVAL,),
+        _C26,
+        (),
+    ),
+    _Run(
+        "status-shifted-past-the-state",
+        _operation(
+            "shift_sim_time",
+            _status_event("r_met", 30),
+            shift={
+                "kind": "offset",
+                "distribution": {"shape": "uniform", "low": 5, "high": 5},
+            },
+        ),
+        _C26,
+        (),
+    ),
+    _Run(
+        "status-rewritten-to-waiting",
+        _operation(
+            "mutate_cells",
+            {**_status_event("r_met", 30), "columns": ["value"]},
+            mutation={"kind": "sentinel", "value": "waiting"},
+        ),
+        ("C6", "C22", "C26"),
+        (),
+    ),
+    _Run(
+        "request-mispointed",
+        _operation(
+            "mispoint_reference",
+            {
+                "table": REQUESTS_TABLE,
+                "columns": ["prop__subject"],
+                "where": {"record_id": "r_open"},
+            },
+        ),
+        _C26,
+        (),
     ),
     _Run(
         "terminal-event-dropped",
@@ -190,8 +239,8 @@ _RUNS: tuple[_Run, ...] = (
         _operation(
             "shift_sim_time", _event("over", "state__care", 30), shift={"kind": "swap"}
         ),
-        ("C6",),
-        (_INTERVAL,),
+        ("C6", "C26"),
+        (),
     ),
     _Run(
         "event-past-slice-at",
@@ -341,8 +390,8 @@ def test_mispointed_member_declares_by_its_new_holder(
     declared: dict[str, set[tuple[str, ...]]] = defaultdict(set)
     for defect in defects:
         (row,) = table.located(defect["location"])
-        declared[row[collection.member_id]].add(tuple(defect.get("contract_rules", ())))
-    broken, kept = {(_INTERVAL,)}, {()}
+        declared[row[collection.member_id]].add(tuple(defect["impact"]))
+    broken, kept = {_C26}, {_NONE}
     assert declared == {
         "restart": broken,
         "over": broken,

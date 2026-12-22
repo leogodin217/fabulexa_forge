@@ -2,10 +2,9 @@
 
 Each case simulates one operation on the spanning fixture and resolves its
 drafts: a draft some oracle returns declares those checks sorted by number;
-a draft no oracle returns declares `contract-only` when a contract rule
-breaks, else `none`; the rules a draft breaks are named beside either; every
-oracle runs once per operation, its statements
-independent of the number of drafts.
+a draft no oracle returns declares `none`, as no contract rule is left to
+break; every oracle runs once per operation, its statements independent of
+the number of drafts.
 """
 
 from __future__ import annotations
@@ -51,9 +50,9 @@ def _declared(working: Working, *drafts: DefectDraft) -> list[_Declared]:
     ]
 
 
-_OUTLIVED: _Declared = (("contract-only",), (ContractRule.INTERVAL_WITHIN_HOLDER,))
+_OUTLIVED: _Declared = (("C26",), None)
 """What a03's discharge moved from 22 to 20 declares: the ward hold it took
-(left at 22) outlives its run, and no check fires."""
+(left at 22) outlives its run (C26), and no contract rule is left."""
 
 
 def _nulled_flag(working: Working) -> DefectDraft:
@@ -114,9 +113,8 @@ def test_codes_alone_carry_no_contract_rules(working: Working) -> None:
     assert _declared(working, dangling) == [(("C17",), None)]
 
 
-def test_contract_rule_alone_declares_contract_only(working: Working) -> None:
-    """A hold outliving its run breaks a contract rule and no check:
-    `contract-only`, the rule named."""
+def test_hold_outliving_its_run_declares_c26(working: Working) -> None:
+    """A hold outliving its run declares C26 and names no contract rule."""
     assert _declared(working, _outlived_hold(working)) == [_OUTLIVED]
 
 

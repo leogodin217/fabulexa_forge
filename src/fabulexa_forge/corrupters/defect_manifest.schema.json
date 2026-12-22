@@ -56,14 +56,6 @@
       "title": "ColumnLocator",
       "type": "object"
     },
-    "ContractRule": {
-      "description": "Forge's names for the contract rules no conformance check reads, each\nstated as the rule that should hold, in table order\n(`docs/architecture/corrupters.md` \u00a7 The impact vocabulary).",
-      "enum": [
-        "interval-within-holder"
-      ],
-      "title": "ContractRule",
-      "type": "string"
-    },
     "DefectCounts": {
       "additionalProperties": false,
       "description": "Derived summary; must equal the aggregation of `defects`.\n\nby_class partitions defects -- each defect has exactly one class, so\nsum(by_class.values()) == len(defects). by_impact counts code\noccurrences: a defect with a multi-code impact (e.g. [\"C6\", \"C7\"]) adds +1\nto each code it names, so sum(by_impact.values()) >= len(defects).",
@@ -122,7 +114,9 @@
           "anyOf": [
             {
               "items": {
-                "$ref": "#/$defs/ContractRule"
+                "description": "Forge's names for the contract rules no conformance check reads, each\nstated as the rule that should hold, in table order\n(`docs/architecture/corrupters.md` \u00a7 The impact vocabulary). Every rule\nit named is a check now, so it names none.",
+                "enum": [],
+                "title": "ContractRule"
               },
               "type": "array"
             },
@@ -159,7 +153,8 @@
                   "C22",
                   "C23",
                   "C24",
-                  "C25"
+                  "C25",
+                  "C26"
                 ],
                 "type": "string"
               },

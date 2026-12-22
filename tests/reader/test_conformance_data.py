@@ -1,6 +1,6 @@
 """Tests for the conformance data checks and the CSV-text codec.
 
-C6, C7, C9, C10, C11, C13's genesis clause, C16 to C23 and the catalog-probe
+C6, C7, C9, C10, C11, C13's genesis clause, C16 to C26 and the catalog-probe
 rule, judged on the spanning positive fixture and its negative variants (the
 session-scoped `base_fixtures` mapping). A clause no `SPANNING_VARIANTS` entry
 breaks is exercised by a local `SpanningVariant` of the same spanning fixture,
@@ -33,7 +33,13 @@ from _support.sidecar_builder import (
 
 from fabulexa_forge.reader import open_emit
 from fabulexa_forge.reader.conformance import (
+    _ENGINE_WAITER_READ,
+    _HOLDERS_READ,
+    _WAITERS_READ,
     _without_filter_pushdown,
+    hold_breaks_sql,
+    hold_rows_sql,
+    holder_records_sql,
     presentation_breaks_sql,
     presentation_key_scope,
     to_csv_text,
@@ -488,11 +494,12 @@ _C13_CATALOG_SKIPS: dict[str, tuple[SpanningVariant, str]] = {
         _local(
             _drop_column_defect("c13_history_column_absent", "history", "sim_time"),
             "history lacks sim_time in the sidecar and the catalog (C4 requires "
-            "it, so C4 fails; C21, C22 and C24 read it)",
+            "it, so C4 fails; C21, C22, C24 and C26 read it)",
             "C4",
             "C21",
             "C22",
             "C24",
+            "C26",
         ),
         "history table missing columns ['sim_time']",
     ),
@@ -1252,7 +1259,7 @@ _C21_AT_SLICE = _local(
             "last_mutation_sim_time = 100, active = false, deactivated_at = 100",
             "UPDATE membership__patient__roles__output SET joined_sim_time = 100",
             "UPDATE membership__ward__capacity__holders SET left_sim_time = 100 "
-            "WHERE member__subject__id = 'a03'",
+            "WHERE member__subject__id = 'a02'",
         ),
     ),
     "every kind of instant C21 reads stands at slice_at itself",
@@ -1327,7 +1334,7 @@ class TestC21:
 _C22_MESSAGE_PARTS: dict[str, tuple[str, ...]] = {
     "c22_tied_sim_time": (
         "table 'history' record_id 'a03'",
-        "patient.state__care at sim_time 15",
+        "patient.state__care at sim_time 8",
         "another row of the series is at that sim_time",
     ),
     "c22_repeated_value": (
@@ -1848,6 +1855,218 @@ class TestC25:
 
 
 # ---------------------------------------------------------------------------
+# C26: holds and waits
+# ---------------------------------------------------------------------------
+
+_C26_MESSAGE_PARTS: dict[str, tuple[str, ...]] = {
+    "c26_hold_outlives_record": (
+        "table 'membership__ward__capacity__holders' record_id 'b01'",
+        "of 'a02' from 15 goes on, after its record's deactivated_at at 20",
+    ),
+    "c26_hold_outlives_run": (
+        "table 'membership__ward__capacity__holders' record_id 'b01'",
+        "of 'a03' from 15 ends at 23, after the end of the lifecycle run it began "
+        "in at 22",
+    ),
+    "c26_wait_outlives_state": (
+        "table 'membership__engine__queue__waiters' record_id 'c01'",
+        "of 'a02' from 10 goes on, after its record leaving the state its claim "
+        "names at 15",
+    ),
+}
+
+_C26_HISTORY = (
+    ("state__care", 0, "waiting"),
+    ("run__care", 0, "1"),
+    ("state__care", 40, "admitted"),
+    ("state__care", 60, "discharged"),
+)
+"""Patient p's series: `waiting` in run 1 from 0, admitted at 40, the run
+ended by its terminal state at 60."""
+
+_C26_TABLES = {
+    "hold": (_HOLDERS_READ, "care:waiting:admit"),
+    "wait": (_WAITERS_READ, "care:waiting:admit"),
+    "request": (_ENGINE_WAITER_READ, "care:waiting:book"),
+}
+"""Each reading C26 makes, with the claim its row names."""
+
+_C26_LIFECYCLES = [{"kind": "patient", "lifecycle": "care", "terminal": ["discharged"]}]
+
+
+def _c26_ends(
+    table: str,
+    joined: int,
+    left: int | None,
+    *,
+    deactivated: int | None = None,
+    claimed: bool = True,
+) -> tuple[object, ...] | None:
+    """C26's verdict on one row of `table` naming patient p: the instants it
+    outlives (record, run, state), or None when it passes. A request's `left`
+    is the first value of its status series other than `waiting`."""
+    hold, rule = _C26_TABLES[table]
+    columns: dict[str, object] = {
+        "fork_path": "trunk",
+        "record_id": "x",
+        hold.kind: "patient",
+        hold.subject: "p",
+        hold.claim: rule if claimed else None,
+        hold.joined: joined,
+    }
+    history = [("patient", "p", *row) for row in _C26_HISTORY]
+    if hold.left is None:
+        history.append(("engine__waiter", "x", "status", joined, "waiting"))
+        if left is not None:
+            history.append(("engine__waiter", "x", "status", left, "booked"))
+    else:
+        columns[hold.left] = left
+    with duckdb.connect() as conn:
+        conn.execute(
+            "CREATE TABLE h (fork_path VARCHAR, kind VARCHAR, record_id VARCHAR, "
+            "property VARCHAR, sim_time BIGINT, value VARCHAR)"
+        )
+        conn.executemany(
+            "INSERT INTO h VALUES ('trunk', ?, ?, ?, ?, ?)", [list(r) for r in history]
+        )
+        conn.execute(
+            "CREATE TABLE r AS SELECT 'trunk' AS fork_path, 'p' AS record_id, "
+            "?::BIGINT AS deactivated_at",
+            [deactivated],
+        )
+        names = ", ".join(f'"{name}"' for name in columns)
+        conn.execute(
+            f"CREATE TABLE t AS SELECT * FROM (VALUES ({', '.join('?' * len(columns))}"
+            f")) AS v({names})",
+            list(columns.values()),
+        )
+        rows = hold_rows_sql("t", hold, "engine__waiter", "h")
+        breaks = hold_breaks_sql(rows, holder_records_sql([("patient", "r")]), "h")
+        found = conn.execute(
+            f"SELECT record_end, run_end, state_end FROM ({breaks})",
+            [_C26_LIFECYCLES],
+        ).fetchall()
+    return found[0] if found else None
+
+
+class TestC26:
+    """C26: no hold or wait outlives its record or the run that took it; no
+    wait outlives its record's stay in the state its claim names; no request
+    waits past its subject's end or, with a `book_rule`, its stay in that
+    rule's state."""
+
+    def test_passes_on_spanning(self, base_fixtures: dict[str, Path]) -> None:
+        """C26 passes on spanning: a03 leaves ward b01 at 22 as its run ends,
+        and waits on c01 from 30, the instant of its state and run rows."""
+        _assert_passes_clean(base_fixtures["spanning"], "C26")
+
+    @pytest.mark.parametrize("name", sorted(_C26_MESSAGE_PARTS))
+    def test_variant_fails_naming_the_row(
+        self, name: str, base_fixtures: dict[str, Path]
+    ) -> None:
+        """A hold past its record's end or its run's, and a wait past its
+        state, each fail C26 naming table, owner, record and instant."""
+        _assert_variant(
+            base_fixtures[name], _by_name(name), "C26", _C26_MESSAGE_PARTS[name]
+        )
+
+    @pytest.mark.parametrize("table", ["hold", "wait"])
+    @pytest.mark.parametrize(
+        ("left", "ends"),
+        [
+            pytest.param(50, None, id="at_the_record_end"),
+            pytest.param(51, (50, None, None), id="past_the_record_end"),
+        ],
+    )
+    def test_record_clause(
+        self, table: str, left: int, ends: tuple[object, ...] | None
+    ) -> None:
+        """A hold or wait from 40, its patient deactivated at 50: ending at 50
+        passes, at 51 fails (the admission at 40 is at the join instant)."""
+        assert _c26_ends(table, 40, left, deactivated=50) == ends
+
+    @pytest.mark.parametrize(
+        ("left", "ends"),
+        [
+            pytest.param(60, None, id="at_the_runs_end"),
+            pytest.param(61, (None, 60, None), id="past_the_runs_end"),
+            pytest.param(None, (None, 60, None), id="open"),
+        ],
+    )
+    def test_run_clause(
+        self, left: int | None, ends: tuple[object, ...] | None
+    ) -> None:
+        """A hold from 10 in run 1, over at 60: kept across the admission at
+        40, it fails only past 60."""
+        assert _c26_ends("hold", 10, left) == ends
+
+    @pytest.mark.parametrize(
+        ("left", "ends"),
+        [
+            pytest.param(40, None, id="at_the_state_end"),
+            pytest.param(41, (None, None, 40), id="past_the_state_end"),
+            pytest.param(None, (None, 60, 40), id="open_after_the_state_was_left"),
+        ],
+    )
+    def test_state_clause(
+        self, left: int | None, ends: tuple[object, ...] | None
+    ) -> None:
+        """A wait from 10 for `care:waiting`, its patient admitted at 40: it
+        fails past 40, and an open one fails beside the run clause."""
+        assert _c26_ends("wait", 10, left) == ends
+
+    @pytest.mark.parametrize(
+        ("joined", "ends"),
+        [
+            pytest.param(40, None, id="joined_at_the_state_row"),
+            pytest.param(39, (None, None, 40), id="joined_before_it"),
+        ],
+    )
+    def test_state_row_at_the_join_is_not_counted(
+        self, joined: int, ends: tuple[object, ...] | None
+    ) -> None:
+        """A wait to 59: the admission at its join instant may have come
+        before the join, so only a later row ends the stay."""
+        assert _c26_ends("wait", joined, 59) == ends
+
+    @pytest.mark.parametrize(
+        ("left", "claimed", "ends"),
+        [
+            pytest.param(40, True, None, id="booked_as_the_state_is_left"),
+            pytest.param(41, True, (None, None, 40), id="booked_after_it"),
+            pytest.param(None, True, (None, None, 40), id="still_waiting"),
+            pytest.param(None, False, None, id="no_book_rule"),
+        ],
+    )
+    def test_request_state_clause(
+        self, left: int | None, claimed: bool, ends: tuple[object, ...] | None
+    ) -> None:
+        """A request from 10: with a `book_rule` it stops waiting by the
+        admission at 40; with none it is held to its subject alone, and no
+        run holds it."""
+        assert _c26_ends("request", 10, left, claimed=claimed) == ends
+
+    @pytest.mark.parametrize(
+        ("requested", "left", "ends"),
+        [
+            pytest.param(45, 50, None, id="stops_at_the_end"),
+            pytest.param(45, 51, (50, None, None), id="stops_after_it"),
+            pytest.param(50, None, (50, None, None), id="requested_at_the_end"),
+            pytest.param(51, None, None, id="requested_after_the_end"),
+        ],
+    )
+    def test_request_record_clause(
+        self, requested: int, left: int | None, ends: tuple[object, ...] | None
+    ) -> None:
+        """A request with no `book_rule` on a patient deactivated at 50: one
+        waiting past 50 fails; a subject that ended before the request binds
+        nothing."""
+        assert (
+            _c26_ends("request", requested, left, deactivated=50, claimed=False) == ends
+        )
+
+
+# ---------------------------------------------------------------------------
 # The catalog-probe rule
 # ---------------------------------------------------------------------------
 
@@ -1964,7 +2183,7 @@ _READ_COLUMNS = (
         "C10",
         _HOLDERS,
         "left_sim_time",
-        fails=frozenset({"C4", "C10", "C21"}),
+        fails=frozenset({"C4", "C10", "C21", "C26"}),
         fails_empty=frozenset({"C4"}),
         emptied=(_HOLDERS,),
     ),
@@ -1972,7 +2191,7 @@ _READ_COLUMNS = (
         "C10",
         _HOLDERS,
         "member__subject__id",
-        fails=frozenset({"C10"}),
+        fails=frozenset({"C10", "C26"}),
         fails_empty=frozenset(),
         emptied=(_HOLDERS,),
     ),
@@ -2020,7 +2239,7 @@ _READ_COLUMNS = (
         "C22",
         "history",
         "value",
-        fails=frozenset({"C4", "C22"}),
+        fails=frozenset({"C4", "C22", "C26"}),
         fails_empty=frozenset({"C4", "C11", "C13"}),
         emptied=("history",),
     ),

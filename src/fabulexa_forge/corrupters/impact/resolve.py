@@ -14,6 +14,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from fabulexa_forge.corrupters.impact.contract_rules import contract_rules_broken
+from fabulexa_forge.corrupters.impact.interval_rule import C26Oracle
 from fabulexa_forge.corrupters.impact.oracles_history import (
     C6Oracle,
     C11Oracle,
@@ -67,6 +68,7 @@ CHECK_ORACLES: tuple[CheckOracle, ...] = (
     C23Oracle(),
     C24Oracle(),
     C25Oracle(),
+    C26Oracle(),
 )
 """One oracle per CheckCode, in check-number order."""
 

@@ -72,7 +72,7 @@ def _sidecar_sha256(emit: "Emit") -> str:
 
 
 def _check_source_conformant(emit: "Emit") -> None:
-    """Refuse a source emit that fails any C1-C25 check.
+    """Refuse a source emit that fails any C1-C26 check.
 
     Args:
         emit: The open source emit.
@@ -84,7 +84,7 @@ def _check_source_conformant(emit: "Emit") -> None:
     failing = [result.check for result in report.results if not result.passed]
     if failing:
         raise CorruptValidationError(
-            f"source emit is not C1-C25 conformant; failing checks: {failing}"
+            f"source emit is not C1-C26 conformant; failing checks: {failing}"
         )
 
 
@@ -220,7 +220,7 @@ def corrupt_emit(
 
     Guards single-branch, reads the source's forge_corruption marks (a
     malformed member refuses before any other work), verifies the source emit
-    is C1-C25 conformant
+    is C1-C26 conformant
     (conformance.validate; a corrupter refuses to interpret a non-conformant input --
     the agreement invariant's precondition), runs the emit-dependent business rules,
     materializes every source table into a CorruptState, threads the operations in
@@ -270,7 +270,7 @@ def corrupt_emit(
         SidecarStructureError: The source's forge_corruption member is
             malformed or records conflicting orphan keys (before out_dir is
             touched).
-        CorruptValidationError: The source emit fails a C1-C25 check, a business
+        CorruptValidationError: The source emit fails a C1-C26 check, a business
             rule fails (checked against the per-operation evolved schema), a
             retype cast is impossible, or out_dir already holds an emit.
         RunDatabaseError: Reading a source table via Emit.query_typed fails (the

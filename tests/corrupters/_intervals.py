@@ -12,9 +12,9 @@ one declaration set:
 - `worker`: the member type; every member a holder row names is a
   `records__worker` row created before its first join.
 
-`build_run_intervals` is the interval rule's emit: holders and waiters of
-members that each run a lifecycle, over a declaration set of its own (`ward`,
-`patient`, `engine__queue`).
+`build_run_intervals` is C26's emit: holders, waiters and `engine__waiter`
+requests of members that each run a lifecycle, over a declaration set of its
+own (`ward`, `patient`, `engine__queue`, `engine__waiter`).
 
 Every interval is closed with `left_sim_time > joined_sim_time` or open
 (NULL), every timing value is at most `slice_at` = 100, and `join_index` is
@@ -40,6 +40,7 @@ from _support.sidecar_builder import (
     OriginDecl,
     StateDecl,
     TypeDecl,
+    any_kind_reference_columns,
     prop_column,
     write_emit,
 )
@@ -363,6 +364,62 @@ _WAIT_LINE = EngineKindDecl(
     },
 )
 
+REQUESTS_TABLE = "records__engine__waiter"
+"""The `engine__waiter` requests' table."""
+
+REQUEST_RULE = "care:waiting:book"
+"""The `book_rule` of every request that names one."""
+
+_REQUEST = EngineKindDecl(
+    name="engine__waiter",
+    role="fact",
+    description="A request waiting for a booking.",
+    columns=(
+        prop_column(
+            "prop__lifecycle",
+            "VARCHAR",
+            history_tracked=False,
+            temporal_class="constant",
+        ),
+        prop_column(
+            "prop__run", "BIGINT", history_tracked=False, temporal_class="constant"
+        ),
+        *any_kind_reference_columns(
+            "subject", ("patient",), history_tracked=False, temporal_class="constant"
+        ),
+        prop_column(
+            "prop__requested_at",
+            "BIGINT",
+            history_tracked=False,
+            temporal_class="constant",
+        ),
+        prop_column(
+            "prop__book_rule",
+            "VARCHAR",
+            history_tracked=False,
+            temporal_class="constant",
+        ),
+        prop_column(
+            "prop__status", "VARCHAR", history_tracked=True, temporal_class="tracked"
+        ),
+    ),
+)
+
+_REQUESTS: dict[str, tuple[str, int, bool, tuple[tuple[int, str], ...]]] = {
+    "r_open": ("steady", 10, True, ((10, "waiting"),)),
+    "r_met": ("over", 10, True, ((10, "waiting"), (30, "booked"))),
+    "r_ended": ("ended", 10, True, ((10, "waiting"), (55, "cancelled"))),
+    "r_cut": ("restart", 60, False, ((60, "waiting"), (95, "booked"))),
+}
+"""Each request's (patient, `requested_at`, whether it names `REQUEST_RULE`,
+`status` series as (sim_time, value)): `r_open` still waits on a patient who
+never leaves `waiting`; `r_met` is booked as `over` is discharged; `r_ended`
+is cancelled as `ended` is deactivated; `r_cut` names no rule and waits
+across `restart`'s discharge at 90."""
+
+REQUEST_IDS: tuple[str, ...] = tuple(_REQUESTS)
+"""Every request, in `record_index` order."""
+
 _PATIENT_SERIES: dict[
     str, tuple[tuple[tuple[int, int], ...], tuple[tuple[int, str | None], ...]]
 ] = {
@@ -453,9 +510,38 @@ def _run_rows(collection: RunCollection) -> list[dict[str, object]]:
     ]
 
 
-def _run_history() -> list[dict[str, object]]:
-    """The patients' lifecycle series and the wards' capacity genesis rows."""
+def _request_rows() -> list[dict[str, object]]:
+    """The `engine__waiter` rows, each made when it was requested."""
     rows = []
+    for index, (request, (patient, requested, ruled, statuses)) in enumerate(
+        _REQUESTS.items()
+    ):
+        rows.append(
+            {
+                **structural_row(
+                    request, index, requested, statuses[-1][0], "engine", None
+                ),
+                "prop__lifecycle": None,
+                "prop__run": None,
+                "prop__subject": patient,
+                "ref_kind__subject": "patient",
+                "ref_index__subject": RUN_PATIENTS.index(patient),
+                "prop__requested_at": requested,
+                "prop__book_rule": REQUEST_RULE if ruled else None,
+                "prop__status": statuses[-1][1],
+            }
+        )
+    return rows
+
+
+def _run_history() -> list[dict[str, object]]:
+    """The patients' lifecycle series, the requests' status series and the
+    wards' capacity genesis rows."""
+    rows = [
+        history_row("engine__waiter", request, "status", at, status)
+        for request, (_patient, _requested, _ruled, statuses) in _REQUESTS.items()
+        for at, status in statuses
+    ]
     for patient, (runs, states) in _PATIENT_SERIES.items():
         rows += [
             history_row("patient", patient, "run__care", at, str(number))
@@ -473,10 +559,11 @@ def build_run_intervals(dest: Path) -> None:
     held by wards and waiting in queues.
 
     Every interval of `_RUN_INTERVALS` is written twice, once in each
-    `RunCollection`, under a ward and a queue of the owner's name. As written,
-    each ends no later than its patient's record and the run that took it, so
-    the emit passes `validate` and breaks no contract rule; one act on an
-    interval, a patient or a series makes a case of the rule.
+    `RunCollection`, under a ward and a queue of the owner's name, and each
+    request of `_REQUESTS` once. As written, each ends no later than its
+    patient's record, the run that took it and, for a wait, the patient's
+    stay in `waiting`, so the emit passes `validate`; one act on an interval,
+    a request, a patient or a series makes a case of C26.
 
     Args:
         dest: The emit directory; created when absent.
@@ -486,7 +573,7 @@ def build_run_intervals(dest: Path) -> None:
         dest,
         types=(_PATIENT, _WARD),
         lifecycles=(_CARE,),
-        engine_kinds=(_WAIT_LINE,),
+        engine_kinds=(_WAIT_LINE, _REQUEST),
         rows={
             "records__patient": [
                 _run_patient_row(index, patient)
@@ -499,6 +586,7 @@ def build_run_intervals(dest: Path) -> None:
             "records__engine__queue": _queue_rows(tuple(_RUN_INTERVALS)),
             RUN_HOLDERS.table: _run_rows(RUN_HOLDERS),
             RUN_WAITERS.table: _run_rows(RUN_WAITERS),
+            REQUESTS_TABLE: _request_rows(),
             "history": _run_history(),
         },
         branches=_BRANCHES,

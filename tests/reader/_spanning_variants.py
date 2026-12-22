@@ -1716,10 +1716,10 @@ SPANNING_VARIANTS: tuple[SpanningVariant, ...] = (
             "c21_left_after_slice",
             (
                 "UPDATE membership__ward__capacity__holders SET left_sim_time = 150 "
-                "WHERE member__subject__id = 'a03'",
+                "WHERE member__subject__id = 'a02'",
             ),
         ),
-        "ward b01's holder a03 leaves at 150, after slice_at 100",
+        "ward b01's holder a02 leaves at 150, after slice_at 100",
         "C21",
     ),
     # C22 -- history series
@@ -1727,11 +1727,11 @@ SPANNING_VARIANTS: tuple[SpanningVariant, ...] = (
         _database_defect(
             "c22_tied_sim_time",
             (
-                "UPDATE history SET sim_time = 15 WHERE kind = 'patient' "
-                "AND record_id = 'a03' AND property = 'state__care' AND sim_time = 22",
+                "UPDATE history SET sim_time = 8 WHERE kind = 'patient' "
+                "AND record_id = 'a03' AND property = 'state__care' AND sim_time = 15",
             ),
         ),
-        "patient a03's state series has two rows at 15",
+        "patient a03's state series has two rows at 8",
         "C22",
     ),
     _variant(
@@ -1811,6 +1811,40 @@ SPANNING_VARIANTS: tuple[SpanningVariant, ...] = (
         ),
         "decision 1 is created at 10, before decision 0 at 30",
         "C23",
+    ),
+    # C26 -- holds and waits
+    _variant(
+        _database_defect(
+            "c26_hold_outlives_record",
+            (
+                "UPDATE records__patient SET active = FALSE, deactivated_at = 20 "
+                "WHERE record_id = 'a02'",
+            ),
+        ),
+        "a02 is deactivated at 20 and still holds ward b01",
+        "C26",
+    ),
+    _variant(
+        _database_defect(
+            "c26_hold_outlives_run",
+            (
+                "UPDATE membership__ward__capacity__holders SET left_sim_time = 23 "
+                "WHERE member__subject__id = 'a03'",
+            ),
+        ),
+        "a03 holds ward b01 to 23, after its care run 1 ended at 22",
+        "C26",
+    ),
+    _variant(
+        _database_defect(
+            "c26_wait_outlives_state",
+            (
+                "UPDATE membership__engine__queue__waiters "
+                "SET member__subject__id = 'a02', joined_sim_time = 10",
+            ),
+        ),
+        "a02 waits on c01 from 10 for `care:waiting`, admitted at 15, and still waits",
+        "C26",
     ),
 )
 """Every negative variant, in check order."""
