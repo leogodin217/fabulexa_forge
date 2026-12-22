@@ -52,7 +52,7 @@ Off, the two names are outside the table: a `rename.columns`, `rename.descriptio
 - `config/models.py`: the field. `errors.py`: `BaseOriginNotIncluded`.
 - `exporters/base/plan.py`: `BaseTableSpec.include_origin`; the two identities join the table's column set only when on; the refusal in the one key check that `columns`, `descriptions` and `render` share.
 - `exporters/base/renders.py`: off, no origin columns and no origin join. The order stays the same: copies of one record carry one origin, so it never decided a tie.
-- README, manifest, dictionary, `compare`, windows and the QA gates read the plan or the written table, so they follow. A drip begun before this change is refused as begun under another config (the config dump is in its fingerprint), not continued with other columns.
+- README, manifest, dictionary, `compare`, windows and the QA gates read the plan or the written table, so they follow. A drip begun under an earlier forge version is refused by its fingerprint (the package version is in it); the setting left absent does not change the fingerprint of a config.
 - `exporters/init_annotations.py`: the sentence, once. Dimensional, on a type with several origin entries, in place of the active column:
 
 ```yaml
@@ -73,7 +73,7 @@ Off, the two names are outside the table: a `rename.columns`, `rename.descriptio
   The comment that `where: {origin: ...}` splits the table stays: it shows no column.
 - One recipe turns the setting on: `base/base-include-origin`. The six other base recipes expect neither column.
 
-**Tests.** Every base table, both ways, at the tape's end and sliced; a drip, a corrupted bundle, the dictionary and the README both ways; the refusal on all three keys and on a marked bundle; an author property `origin` renamed to `origin` beside the setting off, and colliding when on; every commented `init` line uncommented, loaded and exported in both modes; streaming's proposal names no origin; `where: {origin: ...}` still selects.
+**Tests.** Every base table, both ways, at the tape's end and sliced, rows and order equal but for the two columns; a duplicated row; the drip, the README and manifest by the goldens; the refusal on all three keys; an author property `origin` renamed to `origin` beside the setting off, and colliding when on; every commented `init` line uncommented, loaded and exported in both modes; streaming's proposal names no origin; `where: {origin: ...}` still selects.
 
 ### Phase 2: the published worlds and the pages
 **Cause:** the ruling, in what we publish.
@@ -100,7 +100,7 @@ No config's `key:` used either column.
 
 ## Predicted moves
 
-- `tests/integration/golden/clean_identity/*.json`: `init-dimensional`, `init-source`; `export-dimensional` (it exports the proposal: `dim_customer`, `dim_courier` and the companions); `export-base`, `export-base-slice-50`, `drip-base`, cursor included. Nothing else.
+- `tests/integration/golden/clean_identity/*.json`: `init-dimensional`, `init-source`; `export-dimensional` (it exports the proposal: `dim_customer`, `dim_courier`, `fact_order` and the companions); `export-base`, `export-base-slice-50`, `drip-base` (its cursor does not move). Nothing else.
 - The seven worlds' exports named above, and their READMEs and manifests.
 - No streaming, corrupter, playback or derivations golden.
 

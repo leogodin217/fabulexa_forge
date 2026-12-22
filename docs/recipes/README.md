@@ -458,7 +458,7 @@ a check, no operation whose defect the reader's skip-guards silently swallow).
 
 `mode: base` has no declared-table grammar — every records kind exports as one
 flat table by default. These recipes exercise `base:`'s escape hatches
-(`exclude` / `rename` / `slice_at` / `render`).
+(`exclude` / `rename` / `slice_at` / `render` / `include_origin`).
 
 | Recipe | What it teaches |
 |---|---|
@@ -468,6 +468,7 @@ flat table by default. These recipes exercise `base:`'s escape hatches
 | [`base/base-slice-at`](../../examples/recipes/base/base-slice-at/config.yaml) | `base: {slice_at: T}` reconstructs every table as of an inclusive point-in-time horizon instead of the tape's end — a tracked property's value as-of T, not its final value |
 | [`base/base-render-election`](../../examples/recipes/base/base-render-election/config.yaml) | `base: {render: [...]}` elects a lifecycle-instant's rendering and declares a payload VARCHAR column a date string, per table — the mode's mirror of `rename`'s per-table structure, keyed on the same pre-default column identities |
 | [`base/base-rename-descriptions`](../../examples/recipes/base/base-rename-descriptions/config.yaml) | A rename entry's `description` and `descriptions` map replace the forwarded/inherited prose in the companion README and manifest; a description-only entry is legal (it counts toward the entry's at-least-one-field rule) and renames nothing. Documentation-inert (the dataset is byte-identical) |
+| [`base/base-include-origin`](../../examples/recipes/base/base-include-origin/config.yaml) | `base: {include_origin: true}` brings back `origin` and `origin_number`, which every base table leaves out by default: which step of the simulation made each row, and its number within that step. For a teacher's file only: they can give away a planted cause ([`origin-columns.md`](../architecture/origin-columns.md)) |
 
 ### Streaming
 

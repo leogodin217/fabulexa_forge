@@ -15,10 +15,11 @@ text the type cannot hold is NULL there — except a
 `prop__<p>` column named in `spec.render`, which is that typed value in its
 elected rendering (§ `_render_elected_column` — `date_parse` / `instant` /
 `decimal` / `json_keys`); `record_id` / `active` pass through verbatim
-(the state-at derivation's own native columns). `origin` / `origin_number`
-read the origin relation — the distinct `(record_id, origin,
-origin_number)` of the kind's records rows on the branch — LEFT JOINed on
-`record_id` (one row per record, so the join adds no rows). The self key
+(the state-at derivation's own native columns). `origin` / `origin_number`,
+rendered only under `spec.include_origin`, read the origin relation — the
+distinct `(record_id, origin, origin_number)` of the kind's records rows on
+the branch — LEFT JOINed on `record_id` (one row per record, so the join adds
+no rows). The self key
 (ahead of `id`) and an elected self `presentation_id` read the row's own
 cells, so a duplicated record's copies each keep their own. Each
 `spec.reference_keys` entry's `prop__<p>` value and `<p>_key` render through
@@ -178,7 +179,7 @@ def _state_at_column_order(
     contract column name, absent under `record_index`), then
     `STATE_AT_COLUMNS[1:]`, then `presentation_id` when the kind carries it
     and it is not absorbed into the self slot, then `origin` and
-    `origin_number`, then one `prop__<p>` per
+    `origin_number` under `spec.include_origin`, then one `prop__<p>` per
     selected property in sidecar column-declaration order (`spec.properties`
     is an unordered frozenset; order is derived here, not stored on the
     plan). Unlike `plan._state_at_identities`'s validation-domain view, a
@@ -202,7 +203,8 @@ def _state_at_column_order(
     identities.extend(STATE_AT_COLUMNS[1:])
     if spec.has_presentation_id and spec.identity_surface != "presentation_id":
         identities.append("presentation_id")
-    identities.extend(ORIGIN_COLUMNS)
+    if spec.include_origin:
+        identities.extend(ORIGIN_COLUMNS)
     table_name = f"{_RECORDS_PREFIX}{spec.kind}"
     for col in sidecar.columns(table_name):
         if not col.name.startswith(_PROP_PREFIX):
@@ -639,9 +641,10 @@ def build_base_render_sql(
     renders, per row, the elected surface of the declared target the row
     names, typed by the rendered-type rule (§ `_reference_render` — takes
     priority over a `render` entry, mirroring source's precedent).
-    `origin` / `origin_number` read the origin relation (one row per
-    record) and an any-kind reference's `ref_kind__<p>` reads state-at's
-    kind column, each cast to its sidecar type. The self key `<kind>_key` is
+    Under `spec.include_origin`, `origin` / `origin_number` read the origin
+    relation (one row per record), joined only then; an any-kind
+    reference's `ref_kind__<p>` reads state-at's kind column, each cast to
+    its sidecar type. The self key `<kind>_key` is
     the row's own `record_index` cell. Each reference's always-on `<p>_key`
     renders in BIGINT under `record_index` for every target, and its
     `prop__<p>` under each target's elected surface, both through the shared
@@ -668,9 +671,10 @@ def build_base_render_sql(
 
     Returns:
         A complete SELECT producing the flat table (self key, self id-space
-        slot, lifecycle, `presentation_id` when carried, `origin`,
-        `origin_number`, then per property `prop__<p>`, an any-kind
-        reference's `ref_kind__<p>` and a reference's `<p>_key`), ordered by
+        slot, lifecycle, `presentation_id` when carried, `origin` and
+        `origin_number` under `include_origin`, then per property
+        `prop__<p>`, an any-kind reference's `ref_kind__<p>` and a
+        reference's `<p>_key`), ordered by
         `(created_sim_time, record_id)` (raw, never a rendered timestamp),
         then every output column in output order, ASC NULLS FIRST
         (`records_render_order_by_sql`: a duplicated record's copies in one
@@ -763,14 +767,15 @@ def build_base_render_sql(
             select_parts.append(f'{render.key.expr} AS "{key_out}"')
 
     select_list = ", ".join(select_parts)
-    joins_sql = " ".join(
-        [
+    joins = _render_joins(renders)
+    if spec.include_origin:
+        joins.insert(
+            0,
             f"LEFT JOIN ({_origin_relation_sql(fork_path, spec.kind)})"
             f' AS "{_ORIGIN_ALIAS}"'
             f' ON "_base"."record_id" = "{_ORIGIN_ALIAS}"."record_id"',
-            *_render_joins(renders),
-        ]
-    )
+        )
+    joins_sql = " ".join(joins)
     return (
         f'SELECT {select_list} FROM ({state_at_sql}) AS "_base" {joins_sql}'
         + records_render_order_by_sql(

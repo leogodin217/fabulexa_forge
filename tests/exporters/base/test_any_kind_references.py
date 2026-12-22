@@ -106,7 +106,7 @@ def test_any_kind_reference_ships_pair_then_key(tmp_path: Path) -> None:
     types, rows = _queue_render(tmp_path, _HEAD_COLUMNS)
 
     names = list(types)
-    assert names[names.index("origin_number") + 1 :] == [
+    assert names[names.index("deactivated_at") + 1 :] == [
         *_HEAD_COLUMNS,
         "prop__idle",
         "ref_kind__idle",

@@ -390,6 +390,11 @@ class BaseRenameSliceOnly(ExportError):
     `slice_only` policy — the rename is unsatisfiable rather than silently ignored."""
 
 
+class BaseOriginNotIncluded(ExportError):
+    """A `rename` or `render` key names `origin` or `origin_number` while
+    `base.include_origin` is not on, so the export has neither column."""
+
+
 class BaseNameCollision(ExportError):
     """Two resolved base output tables share a name, or two columns of one output
     table do, after presentation defaults and `base.rename`. Never suffixed."""

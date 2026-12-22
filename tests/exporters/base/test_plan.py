@@ -7,6 +7,7 @@ building reads only the sidecar), keeping each fixture minimal and focused.
 
 from __future__ import annotations
 
+import re
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING
 from zoneinfo import ZoneInfo
@@ -26,6 +27,7 @@ from fabulexa_forge.config.models import (
 from fabulexa_forge.errors import (
     BaseExcludeUnresolved,
     BaseNameCollision,
+    BaseOriginNotIncluded,
     BaseRenameSliceOnly,
     BaseRenameUnresolved,
     DateParseSourceColumn,
@@ -648,20 +650,79 @@ def test_excluded_target_kind_reference_key_still_present() -> None:
 
 
 def test_rename_accepts_origin_and_any_kind_identities() -> None:
-    """Claim 65: rename accepts `origin`, `origin_number`, `ref_kind__<p>` and
-    an any-kind `ref_index__<p>`."""
+    """Claim 65: under `include_origin` rename accepts `origin`,
+    `origin_number`, `ref_kind__<p>` and an any-kind `ref_index__<p>`."""
     renames = {
         "origin": "made_by",
         "origin_number": "made_nth",
         "ref_kind__subject": "subject_kind",
         "ref_index__subject": "subject_sk",
     }
-    config = BaseConfig(rename=[RenameEntry(table="records__actor", columns=renames)])
+    config = BaseConfig(
+        include_origin=True,
+        rename=[RenameEntry(table="records__actor", columns=renames)],
+    )
     plan = build_base_plan(
         _any_kind_sidecar(["alpha", "beta"]), config, discard_notice_sink
     )
     spec = next(t for t in plan.tables if t.kind == "actor")
     assert {k: spec.column_renames[k] for k in renames} == renames
+
+
+@pytest.mark.parametrize("column", ["origin", "origin_number"])
+@pytest.mark.parametrize("field", ["columns", "descriptions", "render"])
+def test_origin_key_without_include_origin_names_the_setting(
+    column: str, field: str
+) -> None:
+    """A `rename.columns`, `rename.descriptions` or `render` key naming an
+    origin column is refused by name while `include_origin` is off."""
+    if field == "render":
+        config = BaseConfig(
+            render=[BaseRenderDecl(table="records__actor", render={column: "date"})]
+        )
+    else:
+        entry = {"table": "records__actor", field: {column: "x"}}
+        config = BaseConfig(rename=[RenameEntry.model_validate(entry)])
+    expected = (
+        f"table 'records__actor': column '{column}' is not in this export: base"
+        " leaves origin and origin_number out unless the config sets"
+        " base.include_origin: true"
+    )
+    sidecar = _any_kind_sidecar(["alpha", "beta"])
+    with pytest.raises(BaseOriginNotIncluded, match=f"^{re.escape(expected)}$"):
+        build_base_plan(sidecar, config, discard_notice_sink, anchor=_ANCHOR)
+
+
+@pytest.mark.parametrize(
+    ("include_origin", "columns"),
+    [(None, ["origin"]), (True, ["origin", "origin_number"])],
+    ids=["left-out", "included"],
+)
+def test_origin_columns_in_the_table_only_under_include_origin(
+    include_origin: bool | None, columns: list[str]
+) -> None:
+    """A column renamed `origin` is free while the origin columns are left
+    out, and collides with the contract's `origin` under `include_origin`."""
+    config = BaseConfig(
+        include_origin=include_origin,
+        rename=[
+            RenameEntry(table="records__actor", columns={"ref_kind__subject": "origin"})
+        ],
+    )
+    sidecar = _any_kind_sidecar(["alpha", "beta"])
+    if include_origin:
+        with pytest.raises(BaseNameCollision, match="'origin'"):
+            build_base_plan(sidecar, config, discard_notice_sink)
+        return
+    spec = next(
+        t
+        for t in build_base_plan(sidecar, config, discard_notice_sink).tables
+        if t.kind == "actor"
+    )
+    assert not spec.include_origin
+    assert [
+        out for out in spec.provenance if out in ("origin", "origin_number")
+    ] == columns
 
 
 @pytest.mark.parametrize("identity", ["ref_kind__subject", "ref_index__subject"])

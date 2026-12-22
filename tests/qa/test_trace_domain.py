@@ -107,6 +107,7 @@ title: Test export
 mode: base
 base:
   exclude: [engine__pairing]
+  include_origin: true
 """
 
 _BASE_SLICED_CONFIG = """

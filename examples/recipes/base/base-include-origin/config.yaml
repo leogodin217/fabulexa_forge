@@ -1,0 +1,20 @@
+# Recipe: base-include-origin
+# ============================================================
+# `base: {include_origin: true}` brings back the two columns base leaves out
+# by default: `origin`, which step of the simulation made each row, and
+# `origin_number`, the row's number within that step. They can give away a
+# cause the scenario planted, so they are for a teacher's file (an answer key),
+# never for the copy a learner gets (docs/architecture/origin-columns.md).
+#
+# They stand on every table right after `deactivated_at`, with these names;
+# `rename` and `descriptions` may address them by these names (without the
+# setting, either is refused by name). A row the author listed reads origin
+# `listed` and origin_number NULL; an engine kind's row reads `engine`.
+#
+# Output: the seven tables of base-current-state, each with the two columns.
+
+title: "Riverside Hospital: every record, with how each was made"
+mode: base
+
+base:
+  include_origin: true

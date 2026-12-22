@@ -18,7 +18,10 @@ as an `ignore:` entry on the kind's state table (`prop__<p>`, plus
 and saying to delete the entry when that table is uncommented; so the unedited
 proposal ships no reference into a table it comments out.
 Absent `columns` / `where` propose the full classified default (source's own
-absent-selection rule), so no column enumeration is needed here; `slice_only`
+absent-selection rule), so no column enumeration is active; a type with more
+than one origin entry carries one commented `columns:` line adding `origin`
+and `origin_number` to that default (docs/architecture/origin-columns.md).
+`slice_only`
 columns are never proposed and each gets one 'slice-only-column-omitted'
 notice.
 
@@ -33,18 +36,21 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Final
 
 from fabulexa_forge.exporters.init_annotations import (
+    ORIGIN_LEFT_OUT,
     origin_comment,
     propose_title,
     scenario_comment_lines,
 )
 from fabulexa_forge.exporters.keys_init import propose_key_election, render_keys_block
 from fabulexa_forge.exporters.slice_only import is_slice_only
+from fabulexa_forge.exporters.source.plan import default_column_names
 from fabulexa_forge.notices import Notice
 from fabulexa_forge.reader.records_columns import PROP_PREFIX, RECORDS_TABLE_PREFIX
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
+    from fabulexa_forge.config.models import KeySurface
     from fabulexa_forge.notices import NoticeSink
     from fabulexa_forge.reader.emit import Emit
     from fabulexa_forge.reader.sidecar import OriginEntry, Sidecar
@@ -274,10 +280,49 @@ def _collision_note(name: str) -> str:
     )
 
 
+def _origin_columns_lines(
+    sidecar: Sidecar,
+    proposal: _KindProposal,
+    unshipped: tuple[_UnshippedReference, ...],
+    identity_surface: KeySurface,
+) -> list[str]:
+    """The commented `columns:` line that adds `origin` and `origin_number`.
+
+    `columns` states a table's whole projection, so the line names the two and
+    then every column the entry ships without it: the default set less the
+    entry's own `ignore:`.
+
+    Args:
+        sidecar: The open emit's sidecar.
+        proposal: The kind's proposal.
+        unshipped: The kind's unshipped references, which `ignore:` names.
+        identity_surface: The kind's proposed key election.
+
+    Returns:
+        The sentence saying why they are left out, then the line; `[]` for a
+        kind with fewer than two origin entries.
+    """
+    if len(proposal.origins) < 2:
+        return []
+    ignored = {column for ref in unshipped for column in ref.columns}
+    shipped = [
+        column
+        for column in default_column_names(sidecar, proposal.kind, identity_surface)
+        if column not in ignored
+    ]
+    instead = "; uncomment in place of `ignore`" if ignored else ""
+    indent = f"{_ENTRY_INDENT}  "
+    return [
+        f"{indent}# {ORIGIN_LEFT_OUT}{instead}",
+        f"{indent}# columns: [{', '.join(['origin', 'origin_number', *shipped])}]",
+    ]
+
+
 def _state_stub(
     sidecar: Sidecar,
     proposal: _KindProposal,
     unshipped: tuple[_UnshippedReference, ...],
+    identity_surface: KeySurface,
 ) -> list[str]:
     """One kind's `state` stub: active, or commented under the collision note.
 
@@ -286,10 +331,12 @@ def _state_stub(
         proposal: The kind's proposal.
         unshipped: The kind's unshipped references (`_unshipped_references`);
             () for an inactive proposal.
+        identity_surface: The kind's proposed key election.
 
     Returns:
         The stub's lines: its comments, then `- name: <name>` / `kind: <kind>`
-        (commented when the proposal is inactive), then the per-property
+        (commented when the proposal is inactive), then the commented origin
+        `columns:` line (`_origin_columns_lines`), then the per-property
         comment lines and the `ignore:` line when `unshipped` is non-empty.
     """
     lines: list[str] = []
@@ -300,14 +347,15 @@ def _state_stub(
     if len(proposal.origins) > 1:
         lines.append(f"{_ENTRY_INDENT}# {origin_comment(proposal.origins)}")
         lines.append(
-            f"{_ENTRY_INDENT}# `columns` and `where` can read `origin`"
-            " (e.g. to split this table by origin)"
+            f"{_ENTRY_INDENT}# `where: {{origin: <id>}}` splits this table by"
+            " origin and shows no column"
         )
     if sidecar.table(f"{RECORDS_TABLE_PREFIX}{proposal.kind}").rows == 0:
         lines.append(f"{_ENTRY_INDENT}# {proposal.kind} has no rows in this emit")
     marker = "" if proposal.active else "# "
     lines.append(f"{_ENTRY_INDENT}{marker}- name: {proposal.name}")
     lines.append(f"{_ENTRY_INDENT}{marker}  kind: {proposal.kind}")
+    lines.extend(_origin_columns_lines(sidecar, proposal, unshipped, identity_surface))
     lines.extend(
         _ignore_lines(
             f"{_ENTRY_INDENT}  ",
@@ -364,6 +412,7 @@ def _tables_block(
     sidecar: Sidecar,
     proposals: tuple[_KindProposal, ...],
     unshipped: dict[str, tuple[_UnshippedReference, ...]],
+    election: Mapping[str, KeySurface],
 ) -> list[str]:
     """The `source.tables` proposal: kind stubs, then junction stubs.
 
@@ -371,6 +420,7 @@ def _tables_block(
         sidecar: The open emit's sidecar.
         proposals: Every records kind's proposal (`_kind_proposals`).
         unshipped: Each active proposal's kind's unshipped references.
+        election: The proposed key election, per kind.
 
     Returns:
         The block's lines; `[]` when the emit declares no type, engine kind
@@ -380,7 +430,12 @@ def _tables_block(
         *(
             line
             for proposal in proposals
-            for line in _state_stub(sidecar, proposal, unshipped.get(proposal.kind, ()))
+            for line in _state_stub(
+                sidecar,
+                proposal,
+                unshipped.get(proposal.kind, ()),
+                election[proposal.kind],
+            )
         ),
         *(
             line
@@ -516,11 +571,12 @@ def generate_source_init_config(emit: Emit, notice_sink: NoticeSink) -> str:
        contract's engine namespace removed (`engine__decision` ->
        `decision`); `kind: <kind>`; comments: the registry description when
        present; on a type with more than one origin entry
-       `origin_comment(...)` plus a note that `columns` and `where` can read
-       `origin`; on a kind whose records table has zero rows a note saying
-       so. A proposed name equal to an earlier active proposal's (an engine
-       kind whose short name equals a type's) is written commented under the
-       collision note;
+       `origin_comment(...)`, a note that `where` can split by `origin`, and
+       a commented `columns:` line that ships `origin` and `origin_number`
+       under the sentence saying why they are left out; on a kind whose
+       records table has zero rows a note saying so. A proposed name equal
+       to an earlier active proposal's (an engine kind whose short name
+       equals a type's) is written commented under the collision note;
     2. one commented junction stub per collection: owners in the order of
        1, each owner's collections in registry order
        (`TypeEntry.collections` / `EngineKindEntry.collections`), each located
@@ -541,8 +597,8 @@ def generate_source_init_config(emit: Emit, notice_sink: NoticeSink) -> str:
     listing `<p>`, sidecar column order, each line preceded per property by
     a comment naming the property, its target kinds, that their table is
     proposed commented out, and that the entry is deleted when that table is
-    uncommented; a reference with a shipped target is kept. Never proposes
-    `where` or `columns`. One `slice-only-column-omitted` notice per
+    uncommented; a reference with a shipped target is kept. Never proposes an
+    active `where` or `columns`. One `slice-only-column-omitted` notice per
     `slice_only` `prop__` column of every kind, types then engine kinds.
     Never composes a membership table name.
 
@@ -581,7 +637,7 @@ def generate_source_init_config(emit: Emit, notice_sink: NoticeSink) -> str:
         "",
         *render_keys_block(keys_proposal),
         "source:",
-        *_tables_block(sidecar, proposals, unshipped),
+        *_tables_block(sidecar, proposals, unshipped, keys_proposal.active),
         *_events_block(sidecar, proposals, unshipped),
     ]
     return "".join(f"{line}\n" for line in lines)

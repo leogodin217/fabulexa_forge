@@ -21,6 +21,7 @@ from fabulexa_forge.exporters.dimensional.fk import (
     reference_fields,
 )
 from fabulexa_forge.exporters.init_annotations import (
+    ORIGIN_LEFT_OUT,
     column_doc_text,
     comment_out,
     origin_comment,
@@ -271,6 +272,30 @@ def _column_line(entry: str) -> str:
 def _candidate_line(entry: str, note: str) -> str:
     """One commented candidate column entry, uncommentable into the stub."""
     return f"{_COLUMN_INDENT}# - {entry}  # candidate: {note}"
+
+
+def _origin_lines(origins: Mapping[str, OriginEntry]) -> list[str]:
+    """The commented `origin` and `origin_number` columns of a type's stub.
+
+    Never active: the sentence saying what they are and why they are left out
+    heads them. Each column line, uncommented, is a column its stub takes,
+    type-1, type-2 or fact.
+
+    Args:
+        origins: The kind's origin registry; empty for an engine kind.
+
+    Returns:
+        The commented lines; `[]` for a kind with fewer than two origin
+        entries, whose `origin` is one value on every row.
+    """
+    if len(origins) < 2:
+        return []
+    return [
+        f"{_COLUMN_INDENT}# {ORIGIN_LEFT_OUT}",
+        f"{_COLUMN_INDENT}# - {{name: origin, from: origin}}"
+        f"  # {origin_comment(origins)}",
+        f"{_COLUMN_INDENT}# - {{name: origin_number, from: origin_number}}",
+    ]
 
 
 def _supply_candidates(sidecar: Sidecar, kind: str) -> list[str]:
@@ -524,11 +549,7 @@ def _records_stub(
     lines.append("      columns:")
     id_suffix = _column_entry_suffix([column_doc_text(sidecar, table_name, id_surface)])
     lines.append(_column_line(f"{{name: id, from: {id_surface}}}{id_suffix}"))
-    if len(origins) > 1:
-        origin_suffix = _column_entry_suffix(
-            [origin_comment(origins), column_doc_text(sidecar, table_name, "origin")]
-        )
-        lines.append(_column_line(f"{{name: origin, from: origin}}{origin_suffix}"))
+    lines += _origin_lines(origins)
     for col in proposed:
         short = col.name.removeprefix(PROP_PREFIX)
         tracked_fragment = (
@@ -755,9 +776,10 @@ def generate_init_config(emit: Emit, notice_sink: NoticeSink) -> str:
     `capacity` / `booking_supply`: commented candidates with their
     versions-per-record evidence, on type-1 and type-2 stubs alike); each
     as `{name: <p>, from: prop__<p>}` (a presentation column keeps its name).
-    Identity columns are never proposed except `id` and, on a type with more
-    than one origin entry, `{name: origin, from: origin}` whose comment lists
-    each origin id with its form and name. A type-2 stub's tracked column
+    Identity columns are never proposed except `id`; on a type with more than
+    one origin entry, `origin` (its comment listing each origin id with its
+    form and name) and `origin_number` are commented lines under the sentence
+    saying why they are left out (`_origin_lines`). A type-2 stub's tracked column
     carries its versions-per-record evidence; a documented column carries its
     description (unit appended).
 
