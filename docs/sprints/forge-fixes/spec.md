@@ -70,6 +70,12 @@ replaced tables equal the whole export's.
 
 **Predicted moves.** None.
 
+**Found building it.** All three paths agree cell for cell. One difference of another kind: a range or drip orders a
+delivered table by its columns in declared order (`compose_window_delta_sql`), a whole export orders a type-2
+dimension by record and version start, so where a later version holds a smaller value the two list the same rows in
+different orders. Not a rendering difference; changing either order moves every dimensional range and drip. Proposed
+as a finding, not fixed here; the test compares rows as multisets and says why.
+
 **Open, for control (not built here).** A log-only config cannot render an instant inside `changes`: the
 election lives only on a declared table. Loom's trimmed config met this. Whether a log source should take
 its own `render` is a grammar question.

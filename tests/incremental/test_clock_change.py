@@ -14,6 +14,7 @@ import json
 from typing import TYPE_CHECKING
 
 import pytest
+from _support.clock_change_world import SOURCE_CONFIG as SOURCE
 from _support.clock_change_world import write_clock_change_world
 from _support.duckdb_introspect import canonical_tables
 from _support.notices import discard_notice_sink
@@ -28,26 +29,6 @@ from fabulexa_forge.reader.emit import open_emit
 
 if TYPE_CHECKING:
     from pathlib import Path
-
-SOURCE: dict[str, object] = {
-    "title": "Test export",
-    "mode": "source",
-    "source": {
-        "tables": [
-            {
-                "name": "invoices",
-                "kind": "invoice",
-                "rename": {"prop__issued_on": "issued_at"},
-                "render": {"prop__issued_on": {"instant": "timestamp"}},
-            }
-        ],
-        "events": {
-            "name": "versions",
-            "sources": [{"kind": "invoice", "rename": {"issued_on": "issued_at"}}],
-        },
-    },
-}
-"""The invoices as they stand, and their audit log."""
 
 
 @pytest.fixture(scope="module")

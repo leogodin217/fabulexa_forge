@@ -141,3 +141,100 @@ def write_clock_change_world(dest: Path) -> Path:
         },
     )
     return dest
+
+
+SOURCE_CONFIG: dict[str, object] = {
+    "title": "Test export",
+    "mode": "source",
+    "source": {
+        "tables": [
+            {
+                "name": "invoices",
+                "kind": "invoice",
+                "rename": {"prop__issued_on": "issued_at"},
+                "render": {"prop__issued_on": {"instant": "timestamp"}},
+            }
+        ],
+        "events": {
+            "name": "versions",
+            "sources": [{"kind": "invoice", "rename": {"issued_on": "issued_at"}}],
+        },
+    },
+}
+"""The invoices as they stand, and their audit log, whose `changes` carry
+`issued_at` as the `invoices` table elects it."""
+
+_OFFSET_BOUND = {"as": "timestamptz"}
+
+DIMENSIONAL_CONFIG: dict[str, object] = {
+    "title": "Test export",
+    "mode": "dimensional",
+    "dimensional": {
+        "tables": [
+            {
+                "name": "dim_invoice",
+                "role": "dim",
+                "scd": "type2",
+                "source": {"grain": "records", "kind": "invoice"},
+                "key": ["invoice_id", "valid_from"],
+                "columns": [
+                    {"name": "invoice_id", "from": "record_id"},
+                    {"name": "amount", "from": "prop__amount"},
+                    {
+                        "name": "raised_at",
+                        "derived": {"timestamp": {"source": "created_sim_time"}},
+                    },
+                    {
+                        "name": "valid_from",
+                        "derived": {
+                            "scd_window": {"bound": "valid_from", **_OFFSET_BOUND}
+                        },
+                    },
+                    {
+                        "name": "valid_to",
+                        "derived": {
+                            "scd_window": {"bound": "valid_to", **_OFFSET_BOUND}
+                        },
+                    },
+                ],
+            },
+            {
+                "name": "fact_amount_change",
+                "role": "fact",
+                "source": {
+                    "grain": "history_point",
+                    "kind": "invoice",
+                    "property": "amount",
+                },
+                "key": ["invoice_id", "changed_at"],
+                "columns": [
+                    {"name": "invoice_id", "from": "record_id"},
+                    {"name": "amount", "from": "value"},
+                    {
+                        "name": "changed_at",
+                        "derived": {
+                            "timestamp": {"source": "sim_time", **_OFFSET_BOUND}
+                        },
+                    },
+                ],
+            },
+        ]
+    },
+}
+"""A type-2 dimension of the invoices' amounts and a fact of each change,
+keyed on instants with their offsets: the two 01:30s of 2 November are two
+keys, where a wall clock alone would make them one."""
+
+BASE_CONFIG: dict[str, object] = {
+    "title": "Test export",
+    "mode": "base",
+    "base": {
+        "render": [
+            {
+                "table": "records__invoice",
+                "render": {"prop__issued_on": {"instant": "timestamp"}},
+            }
+        ]
+    },
+}
+"""The base layer, `issued_on` shown as a wall clock."""
