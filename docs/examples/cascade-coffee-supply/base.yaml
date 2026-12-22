@@ -17,8 +17,9 @@
 #   Whoever teaches with this world reads all of it in the published emit
 #   (run.duckdb, base.json). No page a learner gets says that something is left out.
 # - mode: source, where the other worlds' base.yaml is mode: base. Base mode ships
-#   every column of a kind it ships: it can leave out a kind, never origin or any one
-#   column. Source mode can. What changes with it: a table's identity is `id` as in
+#   every column of a kind it ships but origin and origin_number, which it leaves out
+#   by default: it can leave out a kind, never any other one column (here
+#   conversations.news_of). Source mode can. What changes with it: a table's identity is `id` as in
 #   source.yaml, references are `_id`, and there are no `_key` columns.
 # - No audit log and no junctions: those are source.yaml's.
 # - The three engine kinds with 0 rows (commitment, decision, pairing) are not
