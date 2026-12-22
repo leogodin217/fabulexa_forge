@@ -1,15 +1,14 @@
-"""A second reading of the nine contract rules, in plain Python.
+"""A second reading of C21 to C24 and C26, in plain Python.
 
-`checked_rules` takes a source bundle, the output of a one-operation corrupt
-run over it and the run's defects, and works out which rules each defect
+`checked_codes` takes a source bundle, the output of a one-operation corrupt
+run over it and the run's defects, and works out which of them each defect
 breaks, from three things only: the two bundles' rows, their sidecars, and
 the defect's class and location. It shares nothing with
-`fabulexa_forge.corrupters.impact`, whose `contract_rules` the tests hold to
-it.
+`fabulexa_forge.corrupters.impact`, whose declarations the tests hold to it.
 
-Each rule has **subjects** (a history series, a records identity, a table's
-index sequence, a cell, a column entry, a membership row). A defect breaks a
-rule when a subject is broken in the output and the defect touches what that
+Each check has **subjects** (a history series, a records identity, a table's
+index sequence, an instant, a cell, a hold or a wait). A defect breaks a
+check when a subject is broken in the output and the defect touches what that
 subject is judged on. `broken_subjects` finds the broken ones over a whole
 bundle, `_touched_subjects` those a defect touches.
 """
@@ -17,6 +16,7 @@ bundle, `_touched_subjects` those a defect touches.
 from __future__ import annotations
 
 import json
+import math
 import re
 from collections import defaultdict
 from dataclasses import dataclass
@@ -35,18 +35,16 @@ if TYPE_CHECKING:
 Row = dict[str, Any]
 Subject = tuple[object, ...]
 
-RULES = (
-    "history-time-increases",
-    "history-value-changes",
-    "history-within-slice",
-    "one-row-per-record",
-    "record-index-dense",
-    "declared-value-holds",
-    "membership-owner-exists",
-    "engine-column-holds-type",
-    "interval-within-holder",
-)
-"""The rules' names, in the order a defect lists them."""
+CODES = ("C21", "C22", "C23", "C24", "C26")
+"""The checks read here, in the order a defect's `impact` lists them."""
+
+_INSTANTS = {
+    "fixed": ("sim_time",),
+    "records": ("created_sim_time", "last_mutation_sim_time", "deactivated_at"),
+    "membership": ("joined_sim_time", "left_sim_time"),
+}
+"""The columns that record an instant already reached, per table category; a
+`lifecycle_entered` column is one too."""
 
 _SERIES = ("fork_path", "kind", "record_id", "property")
 
@@ -68,30 +66,21 @@ _MOVED = {"shifted_event_time", "reordered_event", "tick_collision"}
 """The row-located defect classes, by what happened to the row: a moved
 event's location is where it landed."""
 
-_ENGINE_COLUMNS = {
-    "prop__capacity__units": ("BIGINT", True),
-    "prop__capacity__allocated": ("BIGINT", True),
-    "prop__capacity__retiring": ("BOOLEAN", True),
-    "prop__capacity__open": ("BOOLEAN", True),
-    "prop__capacity__queue": ("VARCHAR", True),
-    "ref_index__capacity__queue": ("BIGINT", True),
-    "prop__booking__slot_interval": ("BIGINT", True),
-    "prop__booking__horizon": ("BIGINT", True),
-    "prop__booking__min_lead": ("BIGINT", False),
-    "prop__booking__discipline": ("VARCHAR", True),
-    "prop__booking__window": ("VARCHAR", False),
-    "prop__booking__next_opening": ("BIGINT", True),
-    "prop__booking__retiring": ("BOOLEAN", True),
+_NEVER_NULL = {
+    "prop__capacity__units",
+    "prop__capacity__allocated",
+    "prop__capacity__retiring",
+    "prop__capacity__open",
+    "prop__capacity__queue",
+    "ref_index__capacity__queue",
+    "prop__booking__slot_interval",
+    "prop__booking__horizon",
+    "prop__booking__discipline",
+    "prop__booking__next_opening",
+    "prop__booking__retiring",
 }
-"""The contract's capacity and booking columns (§ Engine-written columns):
-type, and whether a value is never NULL."""
-
-_LIFECYCLE_COLUMNS = {
-    "lifecycle_state": ("VARCHAR", False),
-    "lifecycle_run": ("BIGINT", True),
-    "lifecycle_entered": ("BIGINT", False),
-}
-"""The same for the lifecycle columns, by `engine_written`."""
+"""The capacity and booking columns the contract says are never NULL
+(§ Engine-written columns); of the lifecycle columns, the run is."""
 
 
 @dataclass(frozen=True)
@@ -205,15 +194,40 @@ def read_golden(golden_dir: Path) -> Bundle:
 
 
 def _broken_series(bundle: Bundle) -> Iterator[tuple[str, Subject]]:
-    """The three rules of a series."""
+    """Series with two rows at one instant, a value repeated, or a NULL after
+    the first row of a property not marked `may_be_emptied`."""
+    marked = {
+        (table.entry["record_kind"], column["name"].removeprefix("prop__"))
+        for table in bundle.of_category("records")
+        for column in table.entry["columns"]
+        if column.get("may_be_emptied")
+    }
     for key, rows in bundle.series.items():
-        neighbours = list(zip(rows, rows[1:]))
-        if any(a["sim_time"] == b["sim_time"] for a, b in neighbours):
-            yield "history-time-increases", key
-        if any(a["value"] == b["value"] for a, b in neighbours):
-            yield "history-value-changes", key
-        if any(row["sim_time"] > bundle.slice_at for row in rows):
-            yield "history-within-slice", key
+        _fork, kind, _record_id, name = key
+        if any(
+            before["sim_time"] == after["sim_time"]
+            or before["value"] == after["value"]
+            or (after["value"] is None and (kind, name) not in marked)
+            for before, after in zip(rows, rows[1:])
+        ):
+            yield "C22", key
+
+
+def _broken_instants(bundle: Bundle) -> Iterator[tuple[str, Subject]]:
+    """Instants already reached that lie past the slice."""
+    for table in bundle.tables.values():
+        instants = [
+            *_INSTANTS[table.category],
+            *(
+                column["name"]
+                for column in table.entry["columns"]
+                if column.get("engine_written") == "lifecycle_entered"
+            ),
+        ]
+        for row in table.rows:
+            for name in instants:
+                if row[name] is not None and row[name] > bundle.slice_at:
+                    yield "C21", (table.name, table.key(row), name)
 
 
 def _broken_records(bundle: Bundle) -> Iterator[tuple[str, Subject]]:
@@ -221,7 +235,7 @@ def _broken_records(bundle: Bundle) -> Iterator[tuple[str, Subject]]:
     or a creation time going back."""
     for key, rows in bundle.records.items():
         if len(rows) > 1:
-            yield "one-row-per-record", key
+            yield "C23", key
     for table in bundle.of_category("records"):
         for fork in {row["fork_path"] for row in table.rows}:
             rows = [row for row in table.rows if row["fork_path"] == fork]
@@ -230,59 +244,59 @@ def _broken_records(bundle: Bundle) -> Iterator[tuple[str, Subject]]:
             if [row["record_index"] for row in rows] != list(
                 range(len(rows))
             ) or created != sorted(created):
-                yield "record-index-dense", (table.name, fork)
+                yield "C23", (table.name, fork)
 
 
-def _engine_contract(table: Table, column: dict[str, Any]) -> tuple[str, bool] | None:
-    """An engine-written column's contract type and whether it is never NULL;
-    None for a column the contract's table does not list."""
-    name, tag = column["name"], column.get("engine_written")
-    if (table.entry.get("engine_written") == "roles" and name == "elem__run") or (
-        table.entry.get("record_kind") in ("engine__decision", "engine__waiter")
-        and table.category == "records"
-        and name == "prop__run"
-    ):
-        return "BIGINT", False
-    if tag is None:
-        return None
-    if tag == "parent_link":
-        return ("BIGINT" if name.startswith("ref_index__") else "VARCHAR"), False
-    return _LIFECYCLE_COLUMNS.get(tag, _ENGINE_COLUMNS.get(name))
+def _never_null(column: dict[str, Any]) -> bool:
+    """Whether no value of a column may be NULL: it carries `required`, or the
+    contract says the engine-written column is never NULL."""
+    tag = column.get("engine_written")
+    return bool(
+        column.get("required") is True
+        or tag == "lifecycle_run"
+        or (tag is not None and column["name"] in _NEVER_NULL)
+    )
 
 
-def _outside_declaration(column: dict[str, Any], value: object) -> bool:
-    """Whether `value` breaks the column's `required`, `min` or `max`."""
+def _outside_declaration(column: dict[str, Any], value: object, text: bool) -> bool:
+    """Whether `value` breaks the column's never-NULL, `min` or `max`; `text`
+    for a `history` value, which must decode as the column's type."""
     if value is None:
-        return column.get("required") is True
+        return _never_null(column)
     if "min" not in column and "max" not in column:
         return False
-    number = float(str(value))
-    return number < column.get("min", number) or number > column.get("max", number)
+    if text and column["type"] == "BIGINT" and not re.fullmatch(r"-?\d+", str(value)):
+        return True
+    try:
+        number = float(str(value))
+    except ValueError:
+        return True
+    return (
+        math.isnan(number)
+        or number < column.get("min", number)
+        or number > column.get("max", number)
+    )
 
 
 def _broken_cells(bundle: Bundle) -> Iterator[tuple[str, Subject]]:
-    """Declared values and engine-written columns."""
+    """Declared values and never-NULL engine-written cells, and the `history`
+    values of a tracked column so declared."""
+    tracked: dict[tuple[str, str], dict[str, Any]] = {}
     for table in bundle.tables.values():
         for column in table.entry["columns"]:
             name = column["name"]
-            contract = _engine_contract(table, column)
-            if contract is not None and column["type"].upper() != contract[0]:
-                yield "engine-column-holds-type", (table.name, None, name)
+            if table.category == "records" and column.get("history_tracked"):
+                tracked[(table.entry["record_kind"], name.removeprefix("prop__"))] = (
+                    column
+                )
             for row in table.rows:
-                cell = (table.name, table.key(row), name)
-                if _outside_declaration(column, row[name]):
-                    yield "declared-value-holds", cell
-                if contract is not None and contract[1] and row[name] is None:
-                    yield "engine-column-holds-type", cell
-
-
-def _broken_owners(bundle: Bundle) -> Iterator[tuple[str, Subject]]:
-    """Membership rows whose owner has no records row."""
-    for table in bundle.of_category("membership"):
-        for row in table.rows:
-            owner = (table.entry["record_kind"], row["fork_path"], row["record_id"])
-            if owner not in bundle.records:
-                yield "membership-owner-exists", (table.name, table.key(row))
+                if _outside_declaration(column, row[name], False):
+                    yield "C24", (table.name, table.key(row), name)
+    history = bundle.tables["history"]
+    for row in history.rows:
+        column = tracked.get((row["kind"], row["property"]))
+        if column is not None and _outside_declaration(column, row["value"], True):
+            yield "C24", (history.name, history.key(row), "value")
 
 
 def _run_number(value: str | None) -> int | None:
@@ -292,31 +306,78 @@ def _run_number(value: str | None) -> int | None:
     return int(value)
 
 
-def _claim_column(table: Table) -> str | None:
-    """The claim column of a holders or waiters table; None for another."""
+@dataclass(frozen=True)
+class _Hold:
+    """How a table of holds or waits names its record, claim and instants."""
+
+    kind: str
+    subject: str
+    claim: str
+    joined: str
+    left: str | None
+    """None on `engine__waiter`, whose wait ends at its first status other
+    than `waiting`."""
+    waits: bool
+
+
+_MEMBER_PAIR = ("member__subject__kind", "member__subject__id")
+_TIMING = ("joined_sim_time", "left_sim_time")
+
+
+def _hold(table: Table) -> _Hold | None:
+    """How C26 reads a holders, waiters or `engine__waiter` table; None for
+    another."""
     owner, collection = table.entry.get("record_kind"), table.entry.get("property")
-    if table.category != "membership":
-        return None
-    if collection == "capacity__holders":
-        return "elem__claim"
-    if (owner, collection) == ("engine__queue", "waiters"):
-        return "elem__on_acquired_rule"
+    if table.category == "membership" and collection == "capacity__holders":
+        return _Hold(*_MEMBER_PAIR, "elem__claim", *_TIMING, waits=False)
+    if table.category == "membership" and (owner, collection) == (
+        "engine__queue",
+        "waiters",
+    ):
+        return _Hold(*_MEMBER_PAIR, "elem__on_acquired_rule", *_TIMING, waits=True)
+    if table.category == "records" and owner == "engine__waiter":
+        return _Hold(
+            "ref_kind__subject",
+            "prop__subject",
+            "prop__book_rule",
+            "prop__requested_at",
+            None,
+            waits=True,
+        )
     return None
 
 
-def _claimed_lifecycle(table: Table, row: Row) -> str | None:
-    """The lifecycle an interval's claim names; None without a claim."""
-    claim = row.get(_claim_column(table) or "")
+def _hold_read(hold: _Hold) -> frozenset[str]:
+    """The columns C26 reads of a hold's table."""
+    instants = (hold.joined,) if hold.left is None else (hold.joined, hold.left)
+    return frozenset(
+        {"fork_path", "record_id", hold.kind, hold.subject, hold.claim, *instants}
+    )
+
+
+def _entry_columns(table: Table) -> set[str]:
+    """The columns a table's sidecar entry declares."""
+    return {column["name"] for column in table.entry["columns"]}
+
+
+def _hold_tables(bundle: Bundle) -> Iterator[tuple[Table, _Hold, bool]]:
+    """Every table C26 reads, with its reading and whether its entry
+    declares every column C26 reads."""
+    for table in bundle.tables.values():
+        hold = _hold(table)
+        if hold is not None:
+            yield table, hold, _hold_read(hold) <= _entry_columns(table)
+
+
+def _claimed_lifecycle(hold: _Hold, row: Row) -> str | None:
+    """The lifecycle a row's claim names; None without a claim."""
+    claim = row.get(hold.claim)
     return None if claim is None else str(claim).split(":")[0]
 
 
-def _members(row: Row) -> list[tuple[str, str]]:
-    """The (kind, id) each member pair of a membership row names."""
-    return [
-        (row[name], row[f"{name.removesuffix('__kind')}__id"])
-        for name in row
-        if name.startswith("member__") and name.endswith("__kind")
-    ]
+def _series(bundle: Bundle, fork: str, kind: str, member: str, name: str) -> list[Row]:
+    """One series of `history`, in time order."""
+    return bundle.series.get((fork, kind, member, name), [])
 
 
 def _run_end(
@@ -325,13 +386,7 @@ def _run_end(
     """When the run the member was in at `joined` ended; None when it was in
     none, or the run goes on."""
     run_rows, state_rows = (
-        [
-            row
-            for row in bundle.series.get(
-                (fork, kind, member, f"{series}__{lifecycle}"), []
-            )
-            if row["sim_time"] <= bundle.slice_at
-        ]
+        _series(bundle, fork, kind, member, f"{series}__{lifecycle}")
         for series in ("run", "state")
     )
     begun = [row["sim_time"] for row in run_rows if row["sim_time"] <= joined]
@@ -360,53 +415,97 @@ def _run_end(
     return min(ends, default=None)
 
 
-def _outlives(bundle: Bundle, table: Table, row: Row) -> bool:
-    """Whether an interval ends after its holder's record or run does."""
-    fork, lifecycle = row["fork_path"], _claimed_lifecycle(table, row)
-    ends: list[int] = []
-    for kind, member in _members(row):
-        holders = bundle.records.get((kind, fork, member), [])
-        if not holders or kind not in bundle.sidecar["types"]:
-            continue
-        ends += [
-            holder["deactivated_at"]
-            for holder in holders
-            if holder["deactivated_at"] is not None
-        ]
-        if lifecycle in bundle.sidecar["types"][kind]["lifecycles"]:
-            assert lifecycle is not None
-            run_end = _run_end(
-                bundle, fork, kind, member, lifecycle, row["joined_sim_time"]
-            )
-            ends += [] if run_end is None else [run_end]
-    if not ends:
+def _state_end(
+    bundle: Bundle, fork: str, kind: str, member: str, claim: str, joined: int
+) -> int | None:
+    """When the member left the state a claim `<L>:<S>:...` names, after
+    `joined`; None while it stays, or for a claim of another form."""
+    parts = claim.split(":")
+    if len(parts) < 3:
+        return None
+    lifecycle, state = parts[0], parts[1]
+    ends = [
+        row["sim_time"]
+        for row in _series(bundle, fork, kind, member, f"state__{lifecycle}")
+        if row["sim_time"] > joined and row["value"] != state
+    ] + [
+        row["sim_time"]
+        for row in _series(bundle, fork, kind, member, f"run__{lifecycle}")
+        if row["sim_time"] > joined
+    ]
+    return min(ends, default=None)
+
+
+def _status_end(bundle: Bundle, fork: str, request: str) -> int | None:
+    """When an `engine__waiter` row stopped waiting; None while it waits."""
+    return min(
+        (
+            row["sim_time"]
+            for row in _series(bundle, fork, "engine__waiter", request, "status")
+            if row["value"] != "waiting"
+        ),
+        default=None,
+    )
+
+
+def _outlives(bundle: Bundle, hold: _Hold, row: Row) -> bool:
+    """Whether a hold or a wait ends after its record, its run or, a wait,
+    its record's stay in the claimed state."""
+    fork, kind, member = row["fork_path"], row[hold.kind], row[hold.subject]
+    records = bundle.records.get((kind, fork, member), [])
+    if not records:
         return False
-    left = row["left_sim_time"]
-    return min(ends) <= bundle.slice_at if left is None else left > min(ends)
+    joined, claim = row[hold.joined], row[hold.claim]
+    left = (
+        _status_end(bundle, fork, row["record_id"])
+        if hold.left is None
+        else row[hold.left]
+    )
+    ends = [
+        holder["deactivated_at"]
+        for holder in records
+        if holder["deactivated_at"] is not None
+        and (hold.left is not None or holder["deactivated_at"] >= joined)
+    ]
+    lifecycle = _claimed_lifecycle(hold, row)
+    types = bundle.sidecar["types"]
+    if (
+        hold.left is not None
+        and lifecycle is not None
+        and lifecycle in types.get(kind, {}).get("lifecycles", ())
+    ):
+        ends.append(_run_end(bundle, fork, kind, member, lifecycle, joined))
+    if hold.waits and claim is not None and joined is not None:
+        ends.append(_state_end(bundle, fork, kind, member, str(claim), joined))
+    return any(end is not None and (left is None or left > end) for end in ends)
 
 
 def _broken_intervals(bundle: Bundle) -> Iterator[tuple[str, Subject]]:
-    """Holders and waiters intervals outliving their holder or its run."""
-    for table in bundle.of_category("membership"):
-        if _claim_column(table) is not None:
-            for row in table.rows:
-                if _outlives(bundle, table, row):
-                    yield "interval-within-holder", (table.name, table.key(row))
+    """Holds and waits outliving their record, its run or their state; a
+    table with rows that lacks a column C26 reads, as a table."""
+    for table, hold, readable in _hold_tables(bundle):
+        if not readable:
+            if table.rows:
+                yield "C26", (table.name,)
+            continue
+        for row in table.rows:
+            if _outlives(bundle, hold, row):
+                yield "C26", (table.name, table.key(row))
 
 
 def broken_subjects(bundle: Bundle) -> dict[str, set[Subject]]:
-    """Every rule's broken subjects over the whole bundle; a rule that holds
+    """Every check's broken subjects over the whole bundle; one that holds
     everywhere is absent."""
     broken: dict[str, set[Subject]] = defaultdict(set)
     for find in (
         _broken_series,
+        _broken_instants,
         _broken_records,
         _broken_cells,
-        _broken_owners,
         _broken_intervals,
     ):
-        for rule, subject in find(bundle):
-            broken[rule].add(subject)
+        for code, subject in find(bundle):
+            broken[code].add(subject)
     return dict(broken)
 
 
@@ -425,7 +524,7 @@ class Touch:
     columns: frozenset[str]
     """The cells it wrote; of an added row, those that differ from its source
     (a phantom's is the source row nearest to it); of a column change, the
-    column."""
+    column, and the names the entry no longer declares."""
     whole_row: bool
     """Whether it added or removed the row."""
 
@@ -447,7 +546,8 @@ def _touch(defect: dict[str, Any], source: Bundle, output: Bundle) -> Touch:
     location, defect_class = defect["location"], defect["class"]
     before, after = (b.tables[location["table"]] for b in (source, output))
     if location["kind"] == "column":
-        return Touch(after, None, frozenset({location["column"]}), False)
+        gone = _entry_columns(before) - _entry_columns(after)
+        return Touch(after, None, frozenset({location["column"], *gone}), False)
     if defect_class in _REMOVED:
         return Touch(after, before.located(location)[0], frozenset(), True)
     rows = after.located(location)
@@ -471,45 +571,54 @@ def _touch(defect: dict[str, Any], source: Bundle, output: Bundle) -> Touch:
     return Touch(after, row, written, False)
 
 
+def _holding(output: Bundle, kind: str, record_id: str) -> Iterator[Subject]:
+    """The holds and waits naming one record."""
+    for table, hold, readable in _hold_tables(output):
+        if readable:
+            for held in table.rows:
+                if (held[hold.kind], held[hold.subject]) == (kind, record_id):
+                    yield table.name, table.key(held)
+
+
 def _touched_by_records_row(
     touch: Touch, row: Row, output: Bundle
 ) -> Iterator[tuple[str, Subject]]:
     """The subjects judged on a records row as a whole: its identity, its
-    table's index sequence, the rows it owns and the intervals it holds."""
+    table's index sequence, the holds and waits naming it and, a request,
+    the row itself."""
     kind, record_id = touch.table.entry["record_kind"], row["record_id"]
     if touch.whole_row:
-        yield "one-row-per-record", (kind, row["fork_path"], record_id)
+        yield "C23", (kind, row["fork_path"], record_id)
     if touch.whole_row or touch.columns & {"record_index", "created_sim_time"}:
-        yield "record-index-dense", (touch.table.name, row["fork_path"])
-    for table in output.of_category("membership"):
-        for member_row in table.rows:
-            subject = (table.name, table.key(member_row))
-            if (
-                touch.whole_row
-                and table.entry["record_kind"] == kind
-                and member_row["record_id"] == record_id
-            ):
-                yield "membership-owner-exists", subject
-            if (touch.whole_row or "deactivated_at" in touch.columns) and (
-                (kind, record_id) in _members(member_row)
-            ):
-                yield "interval-within-holder", subject
+        yield "C23", (touch.table.name, row["fork_path"])
+    if touch.whole_row or "deactivated_at" in touch.columns:
+        for subject in _holding(output, kind, record_id):
+            yield "C26", subject
+    hold = _hold(touch.table)
+    if hold is not None and (touch.whole_row or touch.columns & _hold_read(hold)):
+        yield "C26", (touch.table.name, touch.table.key(row))
 
 
 def _touched_by_event(row: Row, output: Bundle) -> Iterator[tuple[str, Subject]]:
-    """The subjects judged on a `history` row: its series, and the intervals
-    whose claim names the lifecycle the series belongs to."""
-    for rule in RULES[:3]:
-        yield rule, tuple(row[column] for column in _SERIES)
-    for table in output.of_category("membership"):
-        if _claim_column(table) is None:
-            continue
-        for interval in table.rows:
-            lifecycle = _claimed_lifecycle(table, interval)
-            if (row["kind"], row["record_id"]) in _members(interval) and row[
-                "property"
-            ] in (f"state__{lifecycle}", f"run__{lifecycle}"):
-                yield "interval-within-holder", (table.name, table.key(interval))
+    """The subjects judged on a `history` row: its series, the holds and
+    waits whose claim names the lifecycle the series belongs to, and the
+    request whose status it is."""
+    yield "C22", tuple(row[column] for column in _SERIES)
+    for table, hold, readable in _hold_tables(output):
+        for held in table.rows if readable else ():
+            lifecycle = _claimed_lifecycle(hold, held)
+            names = (held.get(hold.kind), held.get(hold.subject))
+            if names == (row["kind"], row["record_id"]) and row["property"] in (
+                f"state__{lifecycle}",
+                f"run__{lifecycle}",
+            ):
+                yield "C26", (table.name, table.key(held))
+            if (
+                hold.left is None
+                and (row["kind"], row["property"]) == ("engine__waiter", "status")
+                and held["record_id"] == row["record_id"]
+            ):
+                yield "C26", (table.name, table.key(held))
 
 
 def _touched_subjects(touch: Touch, output: Bundle) -> Iterator[tuple[str, Subject]]:
@@ -519,29 +628,27 @@ def _touched_subjects(touch: Touch, output: Bundle) -> Iterator[tuple[str, Subje
         rows = table.rows if row is None else [row]
         for written in rows:
             cell = (table.name, table.key(written), column)
-            yield "declared-value-holds", cell
-            yield "engine-column-holds-type", cell
-        if row is None:
-            yield "engine-column-holds-type", (table.name, None, column)
+            yield "C21", cell
+            yield "C24", cell
+    hold = _hold(table)
     if row is None:
+        if hold is not None and touch.columns & _hold_read(hold):
+            yield "C26", (table.name,)
+            for written in table.rows:
+                yield "C26", (table.name, table.key(written))
         return
     if table.category == "records":
         yield from _touched_by_records_row(touch, row, output)
     elif table.category == "fixed":
         yield from _touched_by_event(row, output)
-    elif touch.columns & {
-        "joined_sim_time",
-        "left_sim_time",
-        _claim_column(table),
-        *(name for name in row if name.startswith("member__")),
-    }:
-        yield "interval-within-holder", (table.name, table.key(row))
+    elif hold is not None and touch.columns & _hold_read(hold) - {"record_id"}:
+        yield "C26", (table.name, table.key(row))
 
 
-def checked_rules(
+def checked_codes(
     source: Bundle, output: Bundle, defects: list[dict[str, Any]]
 ) -> dict[str, tuple[str, ...]]:
-    """The contract rules each defect of a one-operation run breaks.
+    """The checks of `CODES` each defect of a one-operation run breaks.
 
     Args:
         source: The bundle the run read.
@@ -549,18 +656,18 @@ def checked_rules(
         defects: The run's defects, as `defects.json` holds them.
 
     Returns:
-        `defect_id` -> the rules' names in `RULES` order, empty for none.
+        `defect_id` -> the codes in `CODES` order; empty for none.
     """
     broken = broken_subjects(output)
     checked: dict[str, tuple[str, ...]] = {}
     for defect in defects:
         touch = _touch(defect, source, output)
         hit = {
-            rule
-            for rule, subject in _touched_subjects(touch, output)
-            if subject in broken.get(rule, set())
+            code
+            for code, subject in _touched_subjects(touch, output)
+            if subject in broken.get(code, set())
         }
-        checked[defect["defect_id"]] = tuple(rule for rule in RULES if rule in hit)
+        checked[defect["defect_id"]] = tuple(code for code in CODES if code in hit)
     return checked
 
 
@@ -571,10 +678,9 @@ def read_defects(directory: Path) -> list[dict[str, Any]]:
     return defects
 
 
-def declared_rules(defects: list[dict[str, Any]]) -> dict[str, tuple[str, ...]]:
-    """`defect_id` -> the `contract_rules` each defect declares, empty when it
-    has no such member."""
+def declared_codes(defects: list[dict[str, Any]]) -> dict[str, tuple[str, ...]]:
+    """`defect_id` -> the checks of `CODES` in each defect's `impact`."""
     return {
-        defect["defect_id"]: tuple(defect.get("contract_rules", ()))
+        defect["defect_id"]: tuple(code for code in defect["impact"] if code in CODES)
         for defect in defects
     }

@@ -72,7 +72,7 @@ _CLINIC = TypeDecl(
     origins=(OriginDecl("listed", "listed"),),
     capacity="units",
     queue={"discipline": "fifo", "on_full": "queue"},
-    element_columns={"capacity__holders": member_columns("doctor", ("doctor",))},
+    element_columns={"capacity__holders": member_columns("subject", ("doctor",))},
 )
 
 _DOCTOR = TypeDecl(
@@ -345,8 +345,8 @@ def _holder_row(**overrides: object) -> dict[str, object]:
         "joined_sim_time": 0,
         "left_sim_time": None,
         "join_index": 0,
-        "member__doctor__kind": "doctor",
-        "member__doctor__id": "d1",
+        "member__subject__kind": "doctor",
+        "member__subject__id": "d1",
     }
     row.update(overrides)
     return row
@@ -358,12 +358,12 @@ def _state_with_membership(sc: Sidecar) -> CorruptState:
 
 def test_member_kind_null_with_populated_partner_declares_c7(sc: Sidecar) -> None:
     state = _state_with_membership(sc)
-    outcome = _apply(sc, state, _HOLDERS, ["member__doctor__kind"], count=1)
-    assert _only_cell_act(outcome).column == "member__doctor__kind"
+    outcome = _apply(sc, state, _HOLDERS, ["member__subject__kind"], count=1)
+    assert _only_cell_act(outcome).column == "member__subject__kind"
     assert _impacts(sc, state, outcome) == [("C7",)]
     mutated = state.tables[_HOLDERS].data
-    assert mutated.column("member__doctor__kind").to_pylist() == [None]
-    assert mutated.column("member__doctor__id").to_pylist() == ["d1"]
+    assert mutated.column("member__subject__kind").to_pylist() == [None]
+    assert mutated.column("member__subject__id").to_pylist() == ["d1"]
 
 
 def test_member_pair_both_nulled_same_operation_heals_to_none(
@@ -374,12 +374,12 @@ def test_member_pair_both_nulled_same_operation_heals_to_none(
         sc,
         state,
         _HOLDERS,
-        ["member__doctor__kind", "member__doctor__id"],
+        ["member__subject__kind", "member__subject__id"],
         count=2,
     )
     assert [[act.column for act in d.acts] for d in outcome.drafts] == [  # type: ignore[union-attr]
-        ["member__doctor__kind"],
-        ["member__doctor__id"],
+        ["member__subject__kind"],
+        ["member__subject__id"],
     ]
     # Impact resolves on the post-operation state: the pair is all-NULL
     # together once both halves are written, so neither half declares C7.
@@ -390,10 +390,10 @@ def test_member_pair_second_half_nulled_later_operation_heals_to_none(
     sc: Sidecar,
 ) -> None:
     state = _state_with_membership(sc)
-    first = _apply(sc, state, _HOLDERS, ["member__doctor__kind"], count=1)
+    first = _apply(sc, state, _HOLDERS, ["member__subject__kind"], count=1)
     assert _impacts(sc, state, first) == [("C7",)]
-    second = _apply(sc, state, _HOLDERS, ["member__doctor__id"], count=1)
-    assert _only_cell_act(second).column == "member__doctor__id"
+    second = _apply(sc, state, _HOLDERS, ["member__subject__id"], count=1)
+    assert _only_cell_act(second).column == "member__subject__id"
     assert _impacts(sc, state, second) == [("none",)]
 
 
@@ -493,11 +493,11 @@ def test_any_kind_reference_cell_conulls_its_kind_and_index_one_act_each(
 
 def test_membership_member_id_cell_null_has_no_sibling_write(sc: Sidecar) -> None:
     state = _state_with_membership(sc)
-    outcome = _apply(sc, state, _HOLDERS, ["member__doctor__id"], count=1)
+    outcome = _apply(sc, state, _HOLDERS, ["member__subject__id"], count=1)
     assert outcome.units_affected == 1
-    assert _only_cell_act(outcome).column == "member__doctor__id"
+    assert _only_cell_act(outcome).column == "member__subject__id"
     mutated = state.tables[_HOLDERS].data
-    assert mutated.column("member__doctor__id").to_pylist() == [None]
+    assert mutated.column("member__subject__id").to_pylist() == [None]
 
 
 # ---------------------------------------------------------------------------

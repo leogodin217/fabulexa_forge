@@ -8,8 +8,9 @@ twin without the left-out keys, and one config per mode that publishes them.
   creation's.
 - `prop__bytes` (constant BIGINT) holds no JSON.
 - `engine__queue` q1's `waiters` has one interval per session, never closed:
-  `elem__session` names it, `elem__payload` (VARCHAR) holds the payload and
-  `elem__wait` is a BIGINT.
+  `elem__session` and the member field `subject` name it, `elem__payload`
+  (VARCHAR) holds the payload, `elem__wait` is a BIGINT and
+  `elem__on_acquired_rule` is NULL (a session runs no lifecycle).
 
 `write_twin` writes one declaration of payloads twice, with and without the
 keys `KEEP` leaves out. The two bundles differ in nothing else.
@@ -42,6 +43,7 @@ from _support.corrupt_runs import (
 )
 from _support.emit_rows import (
     history_row,
+    member_columns,
     membership_row,
     role_elements,
     structural_row,
@@ -111,6 +113,9 @@ def write_sessions(dest: Path, payloads: Mapping[str, str | None]) -> Path:
             "elem__session": session,
             "elem__payload": payload,
             "elem__wait": index,
+            "elem__on_acquired_rule": None,
+            "member__subject__kind": SESSION,
+            "member__subject__id": session,
         }
         waits.append(membership_row("q1", index, None, index, elements))
     queue = structural_row("q1", 0, 0, 0, "engine", None)
@@ -139,6 +144,8 @@ def write_sessions(dest: Path, payloads: Mapping[str, str | None]) -> Path:
                         {"name": "elem__session", "type": "VARCHAR"},
                         {"name": "elem__payload", "type": "VARCHAR"},
                         {"name": "elem__wait", "type": "BIGINT"},
+                        {"name": "elem__on_acquired_rule", "type": "VARCHAR"},
+                        *member_columns("subject", (SESSION,)),
                     )
                 },
             ),

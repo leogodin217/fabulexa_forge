@@ -69,8 +69,8 @@ class RecipeExpectationError(Exception):
 # ---------------------------------------------------------------------------
 
 IMPACT_SENTINELS: frozenset[str] = frozenset(get_args(Sentinel))
-"""The impact sentinels ('contract-only', 'none'): a defect's impact when no
-check fires, so never part of an impact union."""
+"""The impact sentinel ('none'): a defect's impact when no check fires, so
+never part of an impact union."""
 
 _STRUCTURAL_CHECKS_NEVER_BROKEN: frozenset[str] = frozenset(
     {"C1", "C2", "C4", "C5", "C8", "C15"}

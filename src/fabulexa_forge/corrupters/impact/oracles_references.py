@@ -2,14 +2,16 @@
 (reference resolution) and C18 (lifecycle state).
 
 Each subject is one row: a referencing cell (C17), a lifecycle row, a
-`state__<L>` history row, a roles row or an engine row (C18). Each evaluates
+`state__<L>` history row, a roles row, an engine row or a decision's binding
+(C18). Each evaluates
 `validate`'s predicate for its subject as a row clause (`oracles_rows`), one
 statement per table and clause family, on the rows the acts reach: through
 the subject's own cells (a copy counting only the cells it transformed),
 through the identity of a row the predicate resolves to (a target, owner or
 subject record: `naming_rows`), or through a column act on a column it reads
-there. A sidecar-level C18 failure (a table entry lacking a column C18
-reads) is a table-entry subject that any column act on the table reaches.
+there. A sidecar-level C18 failure (a table with rows whose entry lacks a
+column C18 reads) is a table-entry subject that any column act on the table
+reaches.
 
 The working set carries exactly its specs' columns, so the catalog probes
 `validate` makes before reading a table (`_catalog_ready`) skip only where a
@@ -47,6 +49,7 @@ from fabulexa_forge.corrupters.impact.touched import (
     written_specs,
 )
 from fabulexa_forge.reader.conformance import (
+    PS_DECISION_BINDINGS,
     PS_ENGINE_LIFECYCLE_COLUMN,
     PS_ENGINE_RUN_COLUMN,
     PS_ENGINE_SUBJECT_COLUMN,
@@ -54,11 +57,15 @@ from fabulexa_forge.reader.conformance import (
     PS_LIFECYCLE_COLUMNS,
     PS_LIFECYCLE_ENGINE_KINDS,
     PS_ROLE_COLLECTIONS,
+    PS_ROLE_KIND_COLUMN,
     PS_ROLE_LIFECYCLE_COLUMN,
+    PS_ROLE_NAME_COLUMN,
     PS_ROLE_RUN_COLUMN,
     PS_RUN_PREFIX,
+    declared_roles,
     records_by_kind,
     run_sql,
+    undeclared_role_sql,
 )
 from fabulexa_forge.reader.records_columns import (
     PROP_PREFIX,
@@ -503,13 +510,24 @@ def history_state_clause(kind: str, lifecycle: "LifecycleEntry") -> RowClause:
     )
 
 
+def _undeclared_column_drafts(
+    scope: "ResolutionScope", working: "WorkingTable"
+) -> frozenset[int]:
+    """The drafts reaching a table entry that lacks a column C18 reads
+    (`_columns_declared`): any column act on a table with rows; none on an
+    empty one, which passes."""
+    if working.data.num_rows == 0:
+        return frozenset()
+    return column_act_drafts(scope, working.spec.name, None)
+
+
 def _lifecycle_drafts(
     scope: "ResolutionScope", records: "Mapping[str, TableSpec]"
 ) -> set[int]:
     """C18's lifecycle and history clauses, per type and lifecycle the
     registry declares: a records table entry lacking a lifecycle column
-    fails as a table entry (any column act on it reaches it), else its rows
-    are held to `lifecycle_clause`; every `history` row to
+    fails as a table entry (`_undeclared_column_drafts`), else its rows are
+    held to `lifecycle_clause`; every `history` row to
     `history_state_clause`."""
     types = scope.sidecar.types()
     lifecycles = scope.sidecar.lifecycles()
@@ -529,7 +547,9 @@ def _lifecycle_drafts(
             if declared.issuperset(block):
                 clauses.append(lifecycle_clause(lifecycle))
             else:
-                declaring |= column_act_drafts(scope, spec.name, None)
+                declaring |= _undeclared_column_drafts(
+                    scope, scope.state.tables[spec.name]
+                )
             history.append(history_state_clause(kind, lifecycle))
         if clauses:
             declaring |= row_clause_drafts(scope, spec.name, clauses, {})
@@ -543,14 +563,17 @@ def _roles_drafts(
     tables: "Sequence[TableSpec]",
     records: "Mapping[str, TableSpec]",
 ) -> set[int]:
-    """C18's role clause on each roles__bound / roles__output table of a
-    type with a records table: reached through the row's lifecycle and run
-    cells, its owning record, or a column act on the owner's run columns.
-    A table lacking either element column is skipped, as `validate` skips
-    it."""
+    """C18's role clauses on each roles__bound / roles__output table of a
+    type with a records table: the run bound, reached through the row's
+    lifecycle and run cells, its owning record, or a column act on the
+    owner's run columns; and the declared role, through the row's lifecycle,
+    role name and member kind cells. A table lacking one of those columns
+    fails as a table entry (`_undeclared_column_drafts`)."""
     types = scope.sidecar.types()
+    lifecycles = scope.sidecar.lifecycles()
     declaring: set[int] = set()
-    columns = ("fork_path", "record_id", PS_ROLE_LIFECYCLE_COLUMN, PS_ROLE_RUN_COLUMN)
+    run_cells = (PS_ROLE_LIFECYCLE_COLUMN, PS_ROLE_RUN_COLUMN)
+    role_cells = (PS_ROLE_LIFECYCLE_COLUMN, PS_ROLE_NAME_COLUMN, PS_ROLE_KIND_COLUMN)
     for spec in tables:
         owner = records.get(str(spec.record_kind))
         if (
@@ -561,7 +584,8 @@ def _roles_drafts(
         ):
             continue
         working = scope.state.tables[spec.name]
-        if not carries(working, columns):
+        if not carries(working, (*run_cells, *role_cells)):
+            declaring |= _undeclared_column_drafts(scope, working)
             continue
         type_entry = types[str(spec.record_kind)]
         sql, params = _held_run_sql(
@@ -572,6 +596,12 @@ def _roles_drafts(
             type_entry,
             PS_ROLE_LIFECYCLE_COLUMN,
             PS_ROLE_RUN_COLUMN,
+        )
+        undeclared, role_params = undeclared_role_sql(
+            quoted(PS_ROLE_LIFECYCLE_COLUMN),
+            quoted(PS_ROLE_NAME_COLUMN),
+            quoted(PS_ROLE_KIND_COLUMN),
+            declared_roles(lifecycles, spec.property),
         )
         run_columns = _run_columns(type_entry)
         naming = holder_naming(
@@ -584,11 +614,78 @@ def _roles_drafts(
         declaring |= row_clause_drafts(
             scope,
             spec.name,
-            (RowClause(columns[2:], sql, params, (owner.name,)),),
+            (
+                RowClause(run_cells, sql, params, (owner.name,)),
+                RowClause(role_cells, undeclared, role_params, ()),
+            ),
             naming,
             column_act_drafts(scope, owner.name, run_columns),
         )
     return declaring
+
+
+def _bindings_drafts(
+    scope: "ResolutionScope",
+    tables: "Sequence[TableSpec]",
+    records: "Mapping[str, TableSpec]",
+) -> frozenset[int]:
+    """C18's clause on the decisions' bindings (`_check_c18_bindings`): the
+    role and kind a row holds are none its decision's lifecycle declares, or
+    it has no decision. Reached through the row's role name and member kind
+    cells, its decision's identity or lifecycle cell, or a column act on that
+    lifecycle column; a bindings entry lacking a column fails as a table
+    entry, and a decision entry lacking its lifecycle is `_engine_drafts`'."""
+    kind, _property = PS_DECISION_BINDINGS
+    decisions = records.get(kind)
+    spec = next(
+        (
+            spec
+            for spec in tables
+            if spec.category == "membership"
+            and (spec.record_kind, spec.property) == PS_DECISION_BINDINGS
+        ),
+        None,
+    )
+    if spec is None or decisions is None:
+        return frozenset()
+    working = scope.state.tables[spec.name]
+    cells = (PS_ROLE_NAME_COLUMN, PS_ROLE_KIND_COLUMN)
+    if not carries(working, cells):
+        return _undeclared_column_drafts(scope, working)
+    if not carries(scope.state.tables[decisions.name], (PS_ENGINE_LIFECYCLE_COLUMN,)):
+        return frozenset()
+    undeclared, params = undeclared_role_sql(
+        f"d.{quote_identifier(PS_ENGINE_LIFECYCLE_COLUMN)}",
+        quoted(PS_ROLE_NAME_COLUMN),
+        quoted(PS_ROLE_KIND_COLUMN),
+        declared_roles(scope.sidecar.lifecycles(), None),
+    )
+    held = (
+        f"FROM {{0}} AS d WHERE {SAME_FORK.format(alias='d')}"
+        f' AND d."record_id" = m."record_id"'
+    )
+    clause = RowClause(
+        columns=cells,
+        failing_sql=(
+            f"NOT EXISTS (SELECT 1 {held}) OR EXISTS (SELECT 1 {held} AND {undeclared})"
+        ),
+        params=params,
+        reads=(decisions.name,),
+    )
+    naming = holder_naming(
+        scope,
+        working,
+        constant_column(kind, working.data.num_rows),
+        working.data.column("record_id"),
+        IDENTITY_COLUMNS | {PS_ENGINE_LIFECYCLE_COLUMN},
+    )
+    return row_clause_drafts(
+        scope,
+        spec.name,
+        (clause,),
+        naming,
+        column_act_drafts(scope, decisions.name, {PS_ENGINE_LIFECYCLE_COLUMN}),
+    )
 
 
 _ENGINE_COLUMNS = (
@@ -652,7 +749,8 @@ def _engine_drafts(
     scope: "ResolutionScope", records: "Mapping[str, TableSpec]"
 ) -> set[int]:
     """C18's engine clause on each engine__decision / engine__waiter table:
-    a table entry lacking a column C18 reads fails as a table entry; else
+    a table entry lacking a column C18 reads fails as a table entry
+    (`_undeclared_column_drafts`); else
     its rows are reached through the cells C18 reads, the subject record, or
     a column act on a subject type's run columns."""
     types = scope.sidecar.types()
@@ -661,10 +759,10 @@ def _engine_drafts(
         spec = records.get(kind)
         if spec is None:
             continue
-        if not {c.name for c in spec.columns}.issuperset(_ENGINE_COLUMNS):
-            declaring |= column_act_drafts(scope, spec.name, None)
-            continue
         working = scope.state.tables[spec.name]
+        if not carries(working, _ENGINE_COLUMNS):
+            declaring |= _undeclared_column_drafts(scope, working)
+            continue
         run_columns = frozenset().union(*map(_run_columns, types.values()))
         naming = holder_naming(
             scope,
@@ -693,9 +791,10 @@ def _engine_drafts(
 def c18_declaring_drafts(scope: "ResolutionScope") -> frozenset[int]:
     """The drafts declaring C18 (`_check_c18`): those reaching a row C18
     reads that fails on the post-operation state (a lifecycle row, a
-    `state__<L>` history row, a roles row, an engine row), or a table entry
-    lacking a column C18 reads. Every run value is read through the reader's
-    run cast (`run_sql`), so a value that does not cast fails at its row.
+    `state__<L>` history row, a roles row, an engine row, a decision's
+    binding), or a table with rows whose entry lacks a column C18 reads.
+    Every run value is read through the reader's run cast (`run_sql`), so a
+    value that does not cast fails at its row.
 
     Args:
         scope: The operation's resolution scope.
@@ -709,6 +808,7 @@ def c18_declaring_drafts(scope: "ResolutionScope") -> frozenset[int]:
         _lifecycle_drafts(scope, records)
         | _roles_drafts(scope, tables, records)
         | _engine_drafts(scope, records)
+        | _bindings_drafts(scope, tables, records)
     )
 
 

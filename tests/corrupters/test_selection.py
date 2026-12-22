@@ -458,7 +458,7 @@ _ACTOR = TypeDecl(
     queue={"discipline": "fifo", "on_full": "queue"},
     element_columns={
         "capacity__holders": (
-            *member_columns("holder", ("doctor",)),
+            *member_columns("subject", ("doctor",)),
             {"name": "elem__slot", "type": "VARCHAR"},
         ),
     },

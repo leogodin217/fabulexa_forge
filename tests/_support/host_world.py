@@ -11,6 +11,8 @@ from _support.emit_rows import structural_row
 from _support.sidecar_builder import (
     OriginDecl,
     TypeDecl,
+    key_space,
+    partition_key,
     reference_columns,
     write_emit,
 )
@@ -51,6 +53,17 @@ def host_decls(key_type: str) -> tuple[TypeDecl, TypeDecl]:
     )
 
 
+def host_presentation_keys(key_type: str) -> dict[str, object]:
+    """The `presentation_keys` block of the host world keyed by `key_type`: a
+    `uuid` key space for a UUID key, an unprefixed counter for any other."""
+    space = (
+        key_space("uuid")
+        if key_type == "UUID"
+        else key_space("counter", prefix="", width=0, start=1)
+    )
+    return {"host": {"key": partition_key(space)}}
+
+
 def write_hosts_emit(
     dest: Path, key_type: str, hosts: Sequence[Host], named: Sequence[int]
 ) -> Path:
@@ -87,5 +100,6 @@ def write_hosts_emit(
                 for index, position in enumerate(named)
             ],
         },
+        extra={"presentation_keys": host_presentation_keys(key_type)},
     )
     return dest

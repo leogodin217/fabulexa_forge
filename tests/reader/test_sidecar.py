@@ -1057,14 +1057,15 @@ def test_membership_tables_empty_for_a_kind_owning_no_collection(
 def test_membership_reference_fields_of_the_holders_table(
     spanning_sidecar: Sidecar,
 ) -> None:
-    """The holders table's one reference field is `holder`."""
+    """The holders table's one reference field is `subject`."""
     table = spanning_sidecar.membership_table("courier", "capacity__holders")
-    assert membership_reference_fields(table) == ("holder",)
+    assert membership_reference_fields(table) == ("subject",)
 
 
-def test_membership_reference_fields_of_a_roles_table_is_empty(
+def test_membership_reference_fields_of_scalar_elements_is_empty(
     spanning_sidecar: Sidecar,
 ) -> None:
-    """A roles__* table carries no reference field."""
-    table = spanning_sidecar.membership_table("customer", "roles__bound")
+    """A table whose elements are scalars alone, a depot's free list, carries no
+    reference field."""
+    table = spanning_sidecar.membership_table("depot", "booking__free_list")
     assert membership_reference_fields(table) == ()

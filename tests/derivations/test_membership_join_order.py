@@ -84,7 +84,7 @@ def same_instant_dir(tmp_path: Path) -> Path:
 
 
 def test_same_instant_pair_is_conformant(same_instant_dir: Path) -> None:
-    """The same-instant pair passes C1 to C20: the order is the engine's."""
+    """The same-instant pair passes C1 to C23: the order is the engine's."""
     assert_conformant(same_instant_dir)
 
 

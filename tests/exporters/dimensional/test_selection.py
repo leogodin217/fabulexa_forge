@@ -572,6 +572,10 @@ def test_horizon_economy_append_sibling_delivers_dim_notice_once(
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.nonconformant_emit(
+    checks={"C25"},
+    reason="the duplicated presentation_id is the guard's subject",
+)
 def test_dim_side_leg_guard_runs_when_fact_selected_dim_is_not(tmp_path: Path) -> None:
     emit_dir = build_star_emit(tmp_path, duplicate_presentation_id=True)
     with open_emit(emit_dir) as emit:
@@ -588,6 +592,10 @@ def test_dim_side_leg_guard_runs_when_fact_selected_dim_is_not(tmp_path: Path) -
             )
 
 
+@pytest.mark.nonconformant_emit(
+    checks={"C25"},
+    reason="the duplicated presentation_id is the guard's subject",
+)
 def test_dim_side_leg_guard_skipped_when_dim_selected_alone(tmp_path: Path) -> None:
     emit_dir = build_star_emit(tmp_path, duplicate_presentation_id=True)
     with open_emit(emit_dir) as emit:

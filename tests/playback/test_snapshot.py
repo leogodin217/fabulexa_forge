@@ -24,7 +24,12 @@ from fabulexa_forge.playback import (
 )
 from fabulexa_forge.reader.emit import open_emit
 
-from ._data_fixtures import MembershipSpec, RecordSpec, build_data_emit
+from ._data_fixtures import (
+    MembershipSpec,
+    RecordSpec,
+    build_data_emit,
+    counter_keys,
+)
 from ._scenario import (
     ROOM_COLS,
     ROOM_HOLDERS_COLS,
@@ -104,7 +109,11 @@ class TestRecordStateColumns:
             ),
         ]
         rows = [("trunk", "g1", 5001, 10, True, None, 10, 0, "Alice")]
-        emit_dir = build_data_emit(tmp_path, records=[RecordSpec("guest", cols, rows)])
+        emit_dir = build_data_emit(
+            tmp_path,
+            records=[RecordSpec("guest", cols, rows)],
+            extra=counter_keys("guest"),
+        )
         selection = PlaybackSelection(
             records=(
                 RecordAtomSelection(kind="guest", properties=None, record_ids=None),
@@ -138,7 +147,11 @@ class TestRecordStateColumns:
             ),
         ]
         rows = [("trunk", "g1", 5001, 10, True, None, 10, 0, "Alice")]
-        emit_dir = build_data_emit(tmp_path, records=[RecordSpec("guest", cols, rows)])
+        emit_dir = build_data_emit(
+            tmp_path,
+            records=[RecordSpec("guest", cols, rows)],
+            extra=counter_keys("guest"),
+        )
         selection = PlaybackSelection(
             records=(
                 RecordAtomSelection(
@@ -175,6 +188,9 @@ class TestMembershipStateColumns:
             "joined_sim_time",
             "join_index",
             "elem__role",
+            "elem__claim",
+            "member__subject__kind",
+            "member__subject__id",
             "joined_sim_time_ts",
         ]
         assert "left_sim_time" not in table.column_names
@@ -205,6 +221,10 @@ class TestBoundarySemantics:
         assert before.num_rows == 0
         assert at.column("record_id").to_pylist() == ["w1"]
 
+    @pytest.mark.nonconformant_emit(
+        checks={"C10"},
+        reason="an interval that leaves as it joins: the snapshot must be total on it",
+    )
     def test_zero_width_membership_interval_contains_no_t(self, tmp_path: Path) -> None:
         holder_rows = [("trunk", "p1", 10, 10, "lead")]
         emit_dir = build_data_emit(

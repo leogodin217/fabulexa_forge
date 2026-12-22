@@ -15,6 +15,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 import pyarrow as pa
+import pytest
 
 from fabulexa_forge.corrupters.impact.oracles_structural import C3Oracle, C12Oracle
 
@@ -26,6 +27,8 @@ if TYPE_CHECKING:
 _PATIENTS = "records__patient"
 _WARDS = "records__ward"
 _QUEUES = "records__engine__queue"
+_DECISIONS = "records__engine__decision"
+_ROLES_BOUND = "membership__patient__roles__bound"
 
 
 # ---------------------------------------------------------------------------
@@ -121,6 +124,64 @@ def test_c12_dropped_capacity_column_declares(working: Working) -> None:
     dropped = draft(working.drop(_WARDS, "prop__capacity__units"))
 
     assert working.declared(C12Oracle(), dropped) == {0}
+
+
+@pytest.mark.parametrize(
+    ("table", "column", "type_name", "arrow_type", "breaks"),
+    [
+        pytest.param(
+            _WARDS, "prop__capacity__units", "VARCHAR", pa.string(), True, id="capacity"
+        ),
+        pytest.param(
+            _PATIENTS,
+            "ref_index__mother",
+            "VARCHAR",
+            pa.string(),
+            True,
+            id="link_index",
+        ),
+        pytest.param(
+            _PATIENTS, "prop__run__care", "VARCHAR", pa.string(), True, id="run"
+        ),
+        pytest.param(
+            _PATIENTS, "prop__mother", "VARCHAR", pa.string(), False, id="link_id"
+        ),
+        pytest.param(
+            _PATIENTS, "prop__state__care", "VARCHAR", pa.string(), False, id="state"
+        ),
+        pytest.param(
+            _WARDS,
+            "prop__capacity__units",
+            "bigint",
+            pa.int64(),
+            False,
+            id="contract_type_respelt",
+        ),
+        pytest.param(
+            _PATIENTS, "ref_index__ward", "VARCHAR", pa.string(), False, id="author"
+        ),
+        pytest.param(
+            _ROLES_BOUND, "elem__run", "VARCHAR", pa.string(), False, id="roles_run"
+        ),
+        pytest.param(
+            _DECISIONS, "prop__run", "VARCHAR", pa.string(), False, id="decision_run"
+        ),
+    ],
+)
+def test_c12_engine_column_retyped_off_its_contract_declares(
+    working: Working,
+    table: str,
+    column: str,
+    type_name: str,
+    arrow_type: pa.DataType,
+    breaks: bool,
+) -> None:
+    """A retype declares exactly when it leaves an `engine_written` column with
+    a type other than its contract type. The run columns no tag marks (a roles
+    `elem__run`, a decision `prop__run`) are not C12's."""
+    retyped = draft(working.retype(table, column, type_name, arrow_type))
+
+    assert working.declared(C12Oracle(), retyped) == ({0} if breaks else frozenset())
 
 
 def test_c12_author_column_renamed_with_double_underscore_declares(

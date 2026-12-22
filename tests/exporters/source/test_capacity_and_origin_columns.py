@@ -113,19 +113,20 @@ def test_shared_columns_reach_the_state_table(shared_export: Path) -> None:
 
 
 def test_waiters_junction_carries_every_element_column(shared_export: Path) -> None:
-    """`waits` keeps the waiter reference, `priority` and `acquired_delay`,
-    in element-schema order."""
+    """`waits` keeps the subject reference, `priority`, `acquired_delay`
+    and `on_acquired_rule`, in element-schema order."""
     columns = _rows(
         shared_export,
         "SELECT column_name FROM information_schema.columns"
         " WHERE table_name = 'waits' ORDER BY ordinal_position",
     )
 
-    assert [c[0] for c in columns][-4:] == [
-        "waiter_kind",
-        "waiter_id",
+    assert [c[0] for c in columns][-5:] == [
+        "subject_kind",
+        "subject_id",
         "priority",
         "acquired_delay",
+        "on_acquired_rule",
     ]
 
 
@@ -133,5 +134,5 @@ def test_waiters_junction_carries_both_acquired_delays(shared_export: Path) -> N
     """p01 waited with a 5-minute acquired delay, p02 with 0."""
     assert _rows(
         shared_export,
-        "SELECT waiter_id, priority, acquired_delay FROM waits ORDER BY join_index",
+        "SELECT subject_id, priority, acquired_delay FROM waits ORDER BY join_index",
     ) == [("p01", 0, 5 * MINUTE), ("p02", 0, 0)]

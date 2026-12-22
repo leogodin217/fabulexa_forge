@@ -340,7 +340,7 @@
       "engine_owned": true,
       "name": "records__engine__queue",
       "record_kind": "engine__queue",
-      "rows": 0
+      "rows": 1
     },
     {
       "category": "membership",
@@ -370,14 +370,18 @@
           "type": "VARCHAR"
         },
         {
-          "name": "member__doctor__kind",
+          "name": "member__subject__kind",
           "references_kinds": [
             "doctor"
           ],
           "type": "VARCHAR"
         },
         {
-          "name": "member__doctor__id",
+          "name": "member__subject__id",
+          "type": "VARCHAR"
+        },
+        {
+          "name": "elem__claim",
           "type": "VARCHAR"
         }
       ],

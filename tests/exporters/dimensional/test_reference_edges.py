@@ -104,7 +104,7 @@ def _member_path_fk(member_path: list[object]) -> dict[str, object]:
             "to": "dim_queue",
             "via": "membership",
             "property": "waiters",
-            "member_field": "waiter",
+            "member_field": "subject",
             "as_of": "last_mutation_sim_time",
             "member_path": member_path,
         },

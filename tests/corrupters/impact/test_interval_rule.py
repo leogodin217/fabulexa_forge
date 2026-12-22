@@ -1,11 +1,14 @@
-"""Decision cases for the interval rule: no holders or waiters interval
-outlives its holder or the lifecycle run that took it.
+"""Decision cases for the C26 oracle: no hold or wait outlives its record or
+the lifecycle run that took it, and no wait outlives its record's stay in the
+state its claim names.
 
-Every case runs on `build_run_intervals`, once per collection: the other
-collection's table leaves the working set, so a verdict is the named
-collection's own. A case states the interval it starts from, what an earlier
-operation had already done to the bundle, and the one act under test; the
-draft is declared exactly when the interval it leaves outlives an end.
+Every interval case runs on `build_run_intervals`, once per collection: the
+other collections' tables leave the working set, so a verdict is the named
+collection's own; a hold is held to its run, a wait to its run and its state.
+The `engine__waiter` cases keep only the requests. A case states the row it
+starts from, what an earlier operation had already done to the bundle, and the
+one act under test; the draft is declared exactly when the row it leaves
+outlives an end.
 """
 
 from __future__ import annotations
@@ -16,10 +19,11 @@ from typing import TYPE_CHECKING, cast
 import pytest
 from _support.emit_rows import history_row
 
-from fabulexa_forge.corrupters.impact.interval_rule import interval_rule_drafts
+from fabulexa_forge.corrupters.impact.interval_rule import c26_declaring_drafts
 from fabulexa_forge.reader.emit import open_emit
 
 from .._intervals import (
+    REQUESTS_TABLE,
     RUN_HOLDERS,
     RUN_PATIENTS,
     RUN_WAITERS,
@@ -69,7 +73,7 @@ class _Event:
 
 @pytest.fixture(scope="module")
 def run_dir(tmp_path_factory: pytest.TempPathFactory) -> Path:
-    """The interval rule's emit, built once."""
+    """The run-interval emit (`build_run_intervals`), built once."""
     dest = tmp_path_factory.mktemp("run_intervals")
     build_run_intervals(dest)
     return dest
@@ -83,18 +87,33 @@ def collection(request: pytest.FixtureRequest) -> RunCollection:
     return cast("RunCollection", request.param)
 
 
-@pytest.fixture
-def intervals(run_dir: Path, collection: RunCollection) -> Iterator[Working]:
-    """The emit as a fresh working set, the other collection's table gone."""
+_HOLD_TABLES = (RUN_HOLDERS.table, RUN_WAITERS.table, REQUESTS_TABLE)
+"""The emit's tables C26 reads."""
+
+
+def _working(run_dir: Path, kept: str) -> Iterator[Working]:
+    """The emit as a fresh working set, every table C26 reads but `kept`
+    gone."""
     with open_emit(run_dir) as emit:
         opened = Working(emit)
-        (other,) = {RUN_HOLDERS.table, RUN_WAITERS.table} - {collection.table}
-        del opened.state.tables[other]
+        for other in set(_HOLD_TABLES) - {kept}:
+            del opened.state.tables[other]
         opened.begin()
         try:
             yield opened
         finally:
             opened.close()
+
+
+@pytest.fixture
+def intervals(run_dir: Path, collection: RunCollection) -> Iterator[Working]:
+    """The emit as a fresh working set of the collection under test."""
+    yield from _working(run_dir, collection.table)
+
+
+def _expected(collection: RunCollection, holds: bool, waits: bool) -> set[int]:
+    """The one draft declared, or none, for the collection under test."""
+    return {0} if (waits if collection is RUN_WAITERS else holds) else set()
 
 
 def _interval(owner: str, join_index: int = 0) -> dict[str, object]:
@@ -121,8 +140,8 @@ def _rewrite(
 
 
 def _declared(working: Working, *drafts: DefectDraft) -> frozenset[int]:
-    """The drafts the interval rule declares."""
-    return interval_rule_drafts(working.scope(*drafts))
+    """The drafts declaring C26."""
+    return c26_declaring_drafts(working.scope(*drafts))
 
 
 # ---------------------------------------------------------------------------
@@ -131,38 +150,60 @@ def _declared(working: Working, *drafts: DefectDraft) -> frozenset[int]:
 
 
 @pytest.mark.parametrize(
-    ("owner", "cells", "breaks"),
+    ("owner", "cells", "holds", "waits"),
     [
         pytest.param(
-            "restart_first", {_LEFT: 50}, False, id="released_when_run_1_ended"
+            "restart_first", {_LEFT: 50}, False, False, id="released_when_run_1_ended"
         ),
         pytest.param(
             "restart_first",
             {_LEFT: 60},
             True,
+            True,
             id="outlives_a_run_restarted_in_one_instant",
         ),
         pytest.param(
-            "restart_second", {_JOINED: 50}, False, id="taken_by_run_2_at_the_restart"
+            "restart_second",
+            {_JOINED: 50},
+            False,
+            False,
+            id="taken_by_run_2_at_the_restart",
         ),
         pytest.param(
-            "steady_after", {_MEMBER: "over"}, True, id="run_over_before_the_join"
+            "steady_after", {_MEMBER: "over"}, True, True, id="run_over_before_the_join"
         ),
-        pytest.param("steady_at", {_MEMBER: "over"}, True, id="run_over_at_the_join"),
-        pytest.param("over_held", {_LEFT: None}, True, id="open_past_the_runs_end"),
         pytest.param(
-            "steady_long", {_MEMBER: "never"}, False, id="in_no_run_at_the_join"
+            "steady_at", {_MEMBER: "over"}, True, True, id="run_over_at_the_join"
         ),
-        pytest.param("ten_ninth", {_LEFT: 20}, False, id="released_when_run_9_ended"),
-        pytest.param("ten_ninth", {_LEFT: 45}, True, id="outlives_run_9_into_run_10"),
-        pytest.param("ten_tenth", {_LEFT: 60}, False, id="run_9_is_not_after_run_10"),
+        pytest.param(
+            "over_held", {_LEFT: None}, True, True, id="open_past_the_runs_end"
+        ),
+        pytest.param(
+            "steady_long",
+            {_MEMBER: "never"},
+            False,
+            True,
+            id="in_no_run_at_the_join_and_leaving_waiting_at_70",
+        ),
+        pytest.param(
+            "ten_ninth", {_LEFT: 20}, False, False, id="released_when_run_9_ended"
+        ),
+        pytest.param(
+            "ten_ninth", {_LEFT: 45}, True, True, id="outlives_run_9_into_run_10"
+        ),
+        pytest.param(
+            "ten_tenth", {_LEFT: 60}, False, False, id="run_9_is_not_after_run_10"
+        ),
         pytest.param(
             "over_held",
             {_JOINED: 30, _LEFT: 10},
             False,
+            False,
             id="left_before_join_at_the_runs_end",
         ),
-        pytest.param("steady_open", {_JOINED: 20}, False, id="open_in_a_run_going_on"),
+        pytest.param(
+            "steady_open", {_JOINED: 20}, False, False, id="open_in_a_run_going_on"
+        ),
     ],
 )
 def test_interval_against_its_run(
@@ -170,14 +211,16 @@ def test_interval_against_its_run(
     collection: RunCollection,
     owner: str,
     cells: dict[str, object],
-    breaks: bool,
+    holds: bool,
+    waits: bool,
 ) -> None:
-    """One act on an interval breaks the rule exactly when the interval then
-    ends after the run it began in: the latest run number at or before the
-    join, over at its first terminal state or at a greater number."""
+    """One act on an interval declares C26 exactly when the interval then
+    ends after the run it began in (the latest run number at or before the
+    join, over at its first terminal state or at a greater number), or, a
+    wait, after its patient leaves `waiting`: `never` starts a run at 70."""
     rewritten = _rewrite(intervals, collection, owner, cells)
 
-    assert _declared(intervals, rewritten) == ({0} if breaks else set())
+    assert _declared(intervals, rewritten) == _expected(collection, holds, waits)
 
 
 def test_dropped_restart_row_leaves_run_2_its_own_end(
@@ -217,13 +260,14 @@ def test_interval_outliving_run_2_whose_restart_row_is_dropped(
 def test_run_number_that_is_no_integer_is_no_run(
     intervals: Working, collection: RunCollection, number: str | None, breaks: bool
 ) -> None:
-    """`unread`'s run number rewritten by an earlier operation: the interval
-    stretched to 90 outlives a run only when the number is an integer."""
+    """`unread`'s run number rewritten by an earlier operation: the hold
+    stretched to 90 outlives a run only when the number is an integer; the
+    wait outlives `unread`'s discharge at 60 whatever the number."""
     intervals.write(_HISTORY, _Event("unread", _RUN, 0).match, "value", number)
     intervals.begin()
     stretched = _rewrite(intervals, collection, "unread_held", {_LEFT: 90})
 
-    assert _declared(intervals, stretched) == ({0} if breaks else set())
+    assert _declared(intervals, stretched) == _expected(collection, breaks, True)
 
 
 @pytest.mark.parametrize(
@@ -237,13 +281,14 @@ def test_run_number_that_is_no_integer_is_no_run(
 def test_only_a_greater_integer_ends_a_run(
     intervals: Working, collection: RunCollection, number: str, breaks: bool
 ) -> None:
-    """A later `run` row added at 50 ends `steady`'s run 1, under intervals
-    reaching past 50, only when its number is a greater integer."""
+    """A later `run` row added at 50 ends `steady`'s run 1, under holds
+    reaching past 50, only when its number is a greater integer; any `run`
+    row ends the waits' stay in `waiting`."""
     added = draft(
         intervals.add(_HISTORY, history_row("patient", "steady", _RUN, 50, number))
     )
 
-    assert _declared(intervals, added) == ({0} if breaks else set())
+    assert _declared(intervals, added) == _expected(collection, breaks, True)
 
 
 @pytest.mark.parametrize(
@@ -263,8 +308,9 @@ def test_tied_run_rows_read_as_the_greatest_number(
 ) -> None:
     """Earlier operations tied `steady`'s run 1 at 0 with other numbers and
     added a run row at 50: the run is the greatest tied number, so it ends at
-    50, under the interval stretched to 85, only when the later is greater.
-    The least number would give the opposite verdict in each case."""
+    50, under the hold stretched to 85, only when the later is greater. The
+    least number would give the opposite verdict in each case. The row at 50
+    ends the wait's stay in `waiting` in each."""
     for sim_time, number in (*((0, number) for number in tied), (50, later)):
         intervals.add(
             _HISTORY, history_row("patient", "steady", _RUN, sim_time, number)
@@ -272,7 +318,7 @@ def test_tied_run_rows_read_as_the_greatest_number(
     intervals.begin()
     stretched = _rewrite(intervals, collection, "steady_long", {_LEFT: 85})
 
-    assert _declared(intervals, stretched) == ({0} if breaks else set())
+    assert _declared(intervals, stretched) == _expected(collection, breaks, True)
 
 
 # ---------------------------------------------------------------------------
@@ -288,26 +334,25 @@ def test_tied_run_rows_read_as_the_greatest_number(
     ],
 )
 @pytest.mark.parametrize(
-    ("sim_time", "breaks"),
-    [pytest.param(100, True, id="at_slice"), pytest.param(101, False, id="past_slice")],
+    "sim_time",
+    [pytest.param(100, id="at_slice"), pytest.param(101, id="past_slice")],
 )
-def test_history_past_slice_at_ends_no_run(
+def test_history_at_or_past_slice_at_ends_a_run(
     intervals: Working,
     collection: RunCollection,
     series: str,
     value: str,
     sim_time: int,
-    breaks: bool,
 ) -> None:
-    """`steady`'s run ending at `slice_at` breaks its open interval; a row
-    past `slice_at` is not read."""
+    """`steady`'s run ending at `slice_at` breaks its open interval, and so
+    does a row past `slice_at`: C26 reads every row, and C21 holds the slice."""
     added = draft(
         intervals.add(
             _HISTORY, history_row("patient", "steady", series, sim_time, value)
         )
     )
 
-    assert _declared(intervals, added) == ({0} if breaks else set())
+    assert _declared(intervals, added) == {0}
 
 
 @pytest.mark.parametrize(
@@ -427,17 +472,175 @@ def test_claim_naming_no_lifecycle_of_the_holder_has_no_run(
     assert _declared(intervals, unclaimed) == frozenset()
 
 
-def test_dropped_claim_column_leaves_the_record_clause(
+def test_dropped_claim_column_fails_the_entry(
     intervals: Working, collection: RunCollection
 ) -> None:
-    """With the claim column gone no interval has a run, and the holder's
-    deactivation still ends one."""
-    intervals.drop(collection.table, collection.claim)
+    """Dropping the claim column of a table with rows declares C26: the
+    entry lacks a column C26 reads. A write to the table after that adds no
+    break of its own."""
+    dropped = draft(intervals.drop(collection.table, collection.claim))
+
+    assert _declared(intervals, dropped) == {0}
+
     intervals.begin()
-    past_run = _rewrite(intervals, collection, "restart_first", {_LEFT: 60})
     past_record = _rewrite(intervals, collection, "ended_held", {_LEFT: 60})
 
-    assert _declared(intervals, past_run, past_record) == {1}
+    assert _declared(intervals, past_record) == frozenset()
+
+
+# ---------------------------------------------------------------------------
+# The state a wait was queued in
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("sim_time", "waits"),
+    [pytest.param(10, False, id="at_the_join"), pytest.param(11, True, id="after")],
+)
+def test_run_row_at_the_join_is_not_counted(
+    intervals: Working, collection: RunCollection, sim_time: int, waits: bool
+) -> None:
+    """A `run` row of the same number added to `unread` at the join of its
+    one interval, at 10, may have come before the join, so it ends no stay;
+    one an instant later ends the wait's, and no hold's."""
+    added = draft(
+        intervals.add(_HISTORY, history_row("patient", "unread", _RUN, sim_time, "1"))
+    )
+
+    assert _declared(intervals, added) == _expected(collection, False, waits)
+
+
+# ---------------------------------------------------------------------------
+# engine__waiter requests
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def requests(run_dir: Path) -> Iterator[Working]:
+    """The emit as a fresh working set of the requests alone."""
+    yield from _working(run_dir, REQUESTS_TABLE)
+
+
+def _status(request: str, sim_time: int) -> dict[str, object]:
+    """One request's status row's match."""
+    return {
+        "kind": "engine__waiter",
+        "record_id": request,
+        "property": "status",
+        "sim_time": sim_time,
+    }
+
+
+def _request(request: str) -> dict[str, object]:
+    """One request's match."""
+    return {"record_id": request}
+
+
+@pytest.mark.parametrize(
+    ("sim_time", "breaks"),
+    [
+        pytest.param(30, False, id="as_the_state_is_left"),
+        pytest.param(31, True, id="after"),
+    ],
+)
+def test_shifted_booking(requests: Working, sim_time: int, breaks: bool) -> None:
+    """`r_met`'s booking moved past `over`'s discharge at 30 outlives its
+    stay in `waiting`."""
+    shifted = draft(
+        requests.write(_HISTORY, _status("r_met", 30), "sim_time", sim_time)
+    )
+
+    assert _declared(requests, shifted) == ({0} if breaks else set())
+
+
+def test_rewritten_status_keeps_the_request_waiting(requests: Working) -> None:
+    """`r_met`'s booking rewritten to `waiting` waits past the discharge;
+    dropping it does too; rewriting `r_open`'s first status does not end a
+    wait whose patient stays."""
+    rewritten = draft(
+        requests.write(_HISTORY, _status("r_met", 30), "value", "waiting")
+    )
+    unended = draft(requests.write(_HISTORY, _status("r_open", 10), "value", "booked"))
+
+    assert _declared(requests, rewritten, unended) == {0}
+
+
+def test_dropped_booking(requests: Working) -> None:
+    """`r_met` with its booking dropped still waits."""
+    dropped = draft(requests.remove(_HISTORY, _status("r_met", 30)))
+
+    assert _declared(requests, dropped) == {0}
+
+
+@pytest.mark.parametrize(
+    ("subject", "breaks"),
+    [
+        pytest.param("over", True, id="discharged"),
+        pytest.param("ended", True, id="deactivated"),
+        pytest.param("never", True, id="run_started"),
+        pytest.param("restart", True, id="restarted"),
+    ],
+)
+def test_mispointed_subject(requests: Working, subject: str, breaks: bool) -> None:
+    """`r_open`, still waiting since 10 on `steady`, pointed at another
+    patient outlives a discharge (`over`), a deactivation (`ended`), a run
+    starting (`never` at 70) or a restart (`restart` at 50)."""
+    mispointed = draft(
+        requests.write(REQUESTS_TABLE, _request("r_open"), "prop__subject", subject)
+    )
+
+    assert _declared(requests, mispointed) == ({0} if breaks else set())
+
+
+@pytest.mark.parametrize(
+    ("requested", "breaks"),
+    [
+        pytest.param(55, True, id="at_the_end"),
+        pytest.param(56, False, id="after_the_end"),
+    ],
+)
+def test_subject_ended_before_the_request_binds_nothing(
+    requests: Working, requested: int, breaks: bool
+) -> None:
+    """`r_ended`'s cancellation dropped: requested at `ended`'s deactivation
+    at 55 it waits past it; requested after, the record binds nothing."""
+    requests.remove(_HISTORY, _status("r_ended", 55))
+    requests.begin()
+    moved = draft(
+        requests.write(
+            REQUESTS_TABLE, _request("r_ended"), "prop__requested_at", requested
+        )
+    )
+
+    assert _declared(requests, moved) == ({0} if breaks else set())
+
+
+def test_written_deactivation_ends_a_request(requests: Working) -> None:
+    """`ended` deactivated at 50 ends before `r_ended` is cancelled at 55."""
+    early = draft(
+        requests.write(_PATIENTS, {"record_id": "ended"}, "deactivated_at", 50)
+    )
+
+    assert _declared(requests, early) == {0}
+
+
+@pytest.mark.parametrize(
+    ("rule", "breaks"),
+    [
+        pytest.param(None, False, id="no_book_rule"),
+        pytest.param("care:waiting:book", True, id="book_rule"),
+    ],
+)
+def test_request_with_no_book_rule_is_held_to_its_subject(
+    requests: Working, rule: str | None, breaks: bool
+) -> None:
+    """`r_cut` waits across `restart`'s discharge at 90: with no `book_rule`
+    it is held to its record alone; given one, it outlives the stay."""
+    written = draft(
+        requests.write(REQUESTS_TABLE, _request("r_cut"), "prop__book_rule", rule)
+    )
+
+    assert _declared(requests, written) == ({0} if breaks else set())
 
 
 # ---------------------------------------------------------------------------
@@ -508,10 +711,10 @@ def test_acts_off_the_broken_interval_take_no_part(
 
 
 def _statements(working: Working, drafts: tuple[DefectDraft, ...]) -> int:
-    """The statements the rule issues resolving `drafts`."""
+    """The statements the oracle issues resolving `drafts`."""
     counter = StatementCounter(working.state.connection)
     working.state.connection = cast("duckdb.DuckDBPyConnection", counter)
-    interval_rule_drafts(working.scope(*drafts))
+    c26_declaring_drafts(working.scope(*drafts))
     return counter.count
 
 

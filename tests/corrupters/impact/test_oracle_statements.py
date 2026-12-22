@@ -8,8 +8,8 @@ whose one untracked cell no oracle reads. C10 reads membership rows, which
 the synthetic emit lacks: it is counted on the spanning fixture's holders.
 C9 reads in Arrow and issues no statement at all.
 
-The six oracles of C3, C12 and C17 to C20, and `contract_rules_broken` over
-its nine rules, are counted on the spanning fixture, which carries every read
+The oracles of C3, C12, C17 to C23 and C26 are counted on the spanning
+fixture, which carries every read
 set they have: one draft carrying every act of the
 whole-emit draft set with its column probes, against 1,000 drafts (that one
 and the first 999 of the set, cycled), and one draft writing ward
@@ -32,7 +32,7 @@ from _support.sidecar_builder import (
     write_emit,
 )
 
-from fabulexa_forge.corrupters.impact.contract_rules import contract_rules_broken
+from fabulexa_forge.corrupters.impact.interval_rule import C26Oracle
 from fabulexa_forge.corrupters.impact.oracles_rows import C10Oracle
 from fabulexa_forge.reader.emit import open_emit
 
@@ -237,7 +237,7 @@ _SPEC_ONLY = frozenset({"C3", "C12"})
 
 _SPANNING_RUNS: tuple[tuple[Callable[[ResolutionScope], object], str], ...] = (
     *((o.declaring_drafts, o.code) for o in NEW_ORACLES),
-    (contract_rules_broken, "contract_rules"),
+    (C26Oracle().declaring_drafts, "C26"),
 )
 """(the resolution counted, its label)."""
 
@@ -264,6 +264,28 @@ def test_spanning_statements_equal_for_one_and_many_drafts(
 
     assert at_one == at_many
     assert (at_one > 0) == issues
+
+
+def test_order_and_instant_oracles_issue_one_statement_per_table(
+    working: Working,
+) -> None:
+    """Under the whole-emit draft set, C21 issues one statement per table, C22
+    one (`history`) and C23 one per records table."""
+    counter = _counted(working)
+    drafts = whole_emit_column_drafts(working.state)
+    categories = [table.spec.category for table in working.state.tables.values()]
+
+    issued = {
+        oracle.code: _statements(oracle.declaring_drafts, working, counter, drafts)
+        for oracle in NEW_ORACLES
+        if oracle.code in {"C21", "C22", "C23"}
+    }
+
+    assert issued == {
+        "C21": len(categories),
+        "C22": 1,
+        "C23": categories.count("records"),
+    }
 
 
 @pytest.mark.parametrize(

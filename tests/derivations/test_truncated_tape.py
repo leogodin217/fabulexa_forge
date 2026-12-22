@@ -385,7 +385,7 @@ class TestBuildTruncatedMembershipSql:
         ]
 
     @pytest.mark.nonconformant_emit(
-        checks={"C8"},
+        checks={"C8", "C10"},
         reason="a row on a fork_path the sidecar does not declare is the row the "
         "fork_path filter must exclude",
     )
@@ -394,14 +394,15 @@ class TestBuildTruncatedMembershipSql:
 
         Deliberately non-conformant: one waiters row sits on
         `trunk@branch_a`, a fork_path the branches list does not name, which
-        breaks C8 (branch enumeration matches table data).
+        breaks C8 (branch enumeration matches table data) and C10 (its owner has
+        no records row there).
         """
         stray = {
             **waiter("q2", 50, None, 0, None, "stray"),
             "fork_path": OTHER_FORK_PATH,
         }
         emit_dir = build_membership_emit(tmp_path, waiters=[*SCAFFOLD_WAITERS, stray])
-        assert failing_checks(emit_dir) == {"C8"}
+        assert failing_checks(emit_dir) == {"C8", "C10"}
         assert _waiters_at(emit_dir, 150) == [
             _left_masked(_Q1_P1),
             _left_masked(_Q2_P3),
@@ -446,11 +447,14 @@ class TestTruncatedMembershipDistortionVariants:
             },
         )
 
+    @pytest.mark.nonconformant_emit(
+        checks={"C10"},
+        reason="an interval that leaves as it joins: the relation must be total on it",
+    )
     def test_zero_width_interval(self, tmp_path: Path) -> None:
         """Deliberately non-conformant: d2 gains p2 joined and left at 500,
-        which breaks the contract's join-order rule (a member that joins and
-        leaves within one instant has no row); no C1-C20 check flags it.
-        Before the instant it is absent; at it, it is kept, left 500."""
+        which breaks C10 (a member that joins and leaves within one instant
+        has no row). Before the instant it is absent; at it, it is kept, left 500."""
         zero_width = {
             **_D2_P2,
             "joined_sim_time": VARIANT_JOINED,
@@ -460,7 +464,7 @@ class TestTruncatedMembershipDistortionVariants:
         _assert_holders_variant(
             tmp_path,
             zero_width_variant(SCAFFOLD_HOLDERS, "d2"),
-            set(),
+            {"C10"},
             {
                 VARIANT_JOINED - 1: [_D1_P1, _D1_E1, _D2_P2],
                 VARIANT_JOINED: [_D1_P1, _D1_E1, _D2_P2, zero_width],

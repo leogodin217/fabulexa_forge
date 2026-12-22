@@ -227,7 +227,7 @@ class TestShapeAndOrder:
         ]
 
     @pytest.mark.nonconformant_emit(
-        checks={"C8"},
+        checks={"C8", "C10"},
         reason="a row on a fork_path the sidecar does not declare is the row the "
         "fork_path filter must exclude",
     )
@@ -236,14 +236,15 @@ class TestShapeAndOrder:
 
         Deliberately non-conformant: one holders row sits on
         `trunk@branch_a`, a fork_path the branches list does not name, which
-        breaks C8 (branch enumeration matches table data).
+        breaks C8 (branch enumeration matches table data) and C10 (its owner has
+        no records row there).
         """
         stray = {
             **holder("d2", 50, None, 0, None, "stray"),
             "fork_path": "trunk@branch_a",
         }
         emit_dir = build_membership_emit(tmp_path, holders=[*SCAFFOLD_HOLDERS, stray])
-        assert failing_checks(emit_dir) == {"C8"}
+        assert failing_checks(emit_dir) == {"C8", "C10"}
         assert _holders_at(emit_dir, 251) == [_P2, _E1]
 
 
@@ -300,15 +301,19 @@ class TestDistortionVariants:
             },
         )
 
+    @pytest.mark.nonconformant_emit(
+        checks={"C10"},
+        reason="an interval that leaves as it joins: the relation must be total on it",
+    )
     def test_zero_width_interval(self, tmp_path: Path) -> None:
         """Deliberately non-conformant: d2 gains p2 joined and left at 500,
-        which breaks the contract's join-order rule (a member that joins and
-        leaves within one instant has no row); no C1-C20 check flags it. It
+        which breaks C10 (a member that joins and leaves within one instant
+        has no row). It
         is contained at no horizon: at and after the instant only e1 holds."""
         _assert_variant(
             tmp_path,
             zero_width_variant(SCAFFOLD_HOLDERS, "d2"),
-            set(),
+            {"C10"},
             {VARIANT_JOINED: [_E1], VARIANT_JOINED + 1: [_E1]},
         )
 

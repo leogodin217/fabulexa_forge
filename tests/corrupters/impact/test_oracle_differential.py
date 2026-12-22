@@ -12,11 +12,10 @@ A variant whose defect edits `base.json` alone writes no row an act can
 reach: it is out of every oracle's domain and listed in `SIDECAR_ONLY`, never
 skipped silently.
 
-The six oracles whose subjects include table entries (C3, C12, C17, C18, C19,
-C20) are driven with the whole-emit draft set plus one column probe per
+The nine oracles of the other checks (C3, C12, C17 to C23) are driven with the whole-emit draft set plus one column probe per
 column (each retyped to its own type), over every spanning variant failing
-one of the six; a check failing through a registry or the table set, which
-no table entry's column list carries, is listed in `REGISTRY_ONLY`. Three
+one of the nine; a check failing through a registry, the table set or a column
+attribute no drift changes is listed in `REGISTRY_ONLY`. Three
 base.json edits of the passing fixture reach the oracles' mirrored skips (a
 lifecycle listed but unregistered, a type without origins, an element kind
 without a records table). Since no
@@ -44,6 +43,7 @@ from _support.spanning import write_spanning
 from reader._fixtures_build import build_spanning, build_spanning_variant
 from reader._spanning_variants import SPANNING_VARIANTS, SpanningVariant
 
+from .._bindings import BINDINGS, build_decision_bindings
 from ._working import (
     CODES,
     NEW_CODES,
@@ -100,7 +100,7 @@ _ROW_VARIANTS = (
     ),
     _row_variant(
         "c10_holder_names_no_record",
-        "UPDATE membership__ward__capacity__holders SET member__holder__id = 'a99'"
+        "UPDATE membership__ward__capacity__holders SET member__subject__id = 'a99'"
         " WHERE join_index = 0",
         "C10",
     ),
@@ -132,7 +132,8 @@ def build_tied_series(
     dest: Path, *, values: Sequence[str | None], records: str | None
 ) -> None:
     """One `item` record whose `status` series holds `values` all at its
-    genesis tick 0, its records cell `records`."""
+    genesis tick 0, its records cell `records`; written as a defect, for a tie
+    breaks C22 and a cell off the tie-break's value C6."""
     write_emit(
         dest,
         types=(_item_type(),),
@@ -145,6 +146,7 @@ def build_tied_series(
             ],
             "history": [history_row("item", "i0", "status", 0, v) for v in values],
         },
+        defect=Defect(name="tied_series"),
     )
 
 
@@ -157,16 +159,27 @@ _TIED_SERIES: tuple[tuple[str, Sequence[str | None], str | None], ...] = (
 )
 """(name, the tied values at tick 0, the records cell)."""
 
-_TIES_BREAKING_C6 = frozenset(
-    {"tie_null_records_null", "tie_null_records_other", "null_only_records_value"}
-)
-"""The tied series whose records cell is not the value the tie-break picks."""
+_TIED_CHECKS: dict[str, frozenset[str]] = {
+    "tie_null_records_value": frozenset({"C22"}),
+    "tie_null_records_null": frozenset({"C6", "C22"}),
+    "tie_null_records_other": frozenset({"C6", "C22"}),
+    "null_only_records_value": frozenset({"C6"}),
+}
+"""The checks each failing tied series breaks: C22 by the tie, C6 where the
+records cell is not the value the tie-break picks."""
 
-_breaks_c6 = pytest.mark.nonconformant_emit(
-    checks={"C6"},
-    reason="the records cell disagrees with the tied series' last value: the C6 "
-    "failure the oracle must declare too",
-)
+
+def _tied_marks(name: str) -> tuple[pytest.MarkDecorator, ...]:
+    """The marker of a tied series that breaks a check."""
+    if name not in _TIED_CHECKS:
+        return ()
+    return (
+        pytest.mark.nonconformant_emit(
+            checks=_TIED_CHECKS[name],
+            reason="tied rows, or a records cell off the value the tie-break picks: "
+            "the verdict the oracles must share",
+        ),
+    )
 
 
 def _cases() -> list[object]:
@@ -187,7 +200,7 @@ def _cases() -> list[object]:
         pytest.param(
             partial(build_tied_series, values=values, records=records),
             None,
-            marks=(_breaks_c6,) if name in _TIES_BREAKING_C6 else (),
+            marks=_tied_marks(name),
             id=name,
         )
         for name, values, records in _TIED_SERIES
@@ -212,7 +225,6 @@ def test_oracle_verdict_equals_validate(
         assert failing == expected
 
 
-@_breaks_c6
 def test_tied_series_cover_both_c6_verdicts(tmp_path: Path) -> None:
     """The tied-NULL series include a C6 pass and a C6 fail under validate."""
     c6_verdicts = set()
@@ -235,7 +247,7 @@ def test_sidecar_only_variants_are_exactly_those_no_act_reaches() -> None:
 
 
 # ---------------------------------------------------------------------------
-# The six oracles whose subjects include table entries
+# The nine oracles of the other checks
 # ---------------------------------------------------------------------------
 
 REGISTRY_ONLY: dict[str, frozenset[str]] = {
@@ -244,23 +256,31 @@ REGISTRY_ONLY: dict[str, frozenset[str]] = {
     "c3_engine_owned_mismatch": frozenset({"C3"}),
     "c3_kind_without_records_table": frozenset({"C3", "C12"}),
     "c3_membership_not_collections": frozenset({"C3"}),
+    "c5_missing_record_index": frozenset({"C23"}),
     "c12_initial_state_not_a_state": frozenset({"C12"}),
     "c12_duplicate_state_names": frozenset({"C12"}),
     "c12_deactivates_record_on_non_terminal": frozenset({"C12"}),
     "c12_state_domain_out_of_order": frozenset({"C12"}),
     "c12_engine_kind_engine_written": frozenset({"C12"}),
+    "c12_emptied_on_untracked": frozenset({"C12"}),
+    "c12_emptied_on_engine_written": frozenset({"C12"}),
+    "c12_emptied_on_engine_kind": frozenset({"C12"}),
 }
-"""Variants failing one of the six checks through a registry or the table
-set (a lifecycle's states, an engine kind's entry, a name in two registries,
-a missing or extra table), with the checks so failed: no act reaches them
-(out of scope)."""
+"""Variants failing one of the nine checks through a registry, the table set
+(a lifecycle's states, an engine kind's entry, a name in two registries, a
+missing or extra table), a structural column no drift reaches or a column
+attribute no drift changes
+(`may_be_emptied` beside what excludes it: a drift changes a column's name
+and type alone), with the checks so failed: no act reaches them (out of
+scope)."""
 
 _NEW_RELEVANT = tuple(v for v in SPANNING_VARIANTS if v.fails & NEW_CODES)
 
 
 def _unregister_care(raw: dict[str, Any]) -> None:
     """The `care` lifecycle dropped from the registry; patient still lists
-    it, so C12 fails and C18 skips its rows."""
+    it, so C12 fails; C18 skips its lifecycle rows and fails its role rows,
+    whose roles nothing declares."""
     del raw["lifecycles"]["care"]
 
 
@@ -292,12 +312,12 @@ def build_edited_spanning(dest: Path, edit: Callable[[dict[str, Any]], None]) ->
 _SIDECAR_EDITS = (
     pytest.param(
         partial(build_edited_spanning, edit=_unregister_care),
-        frozenset({"C12"}),
+        frozenset({"C12", "C18"}),
         frozenset(),
         marks=pytest.mark.nonconformant_emit(
-            checks={"C12"},
+            checks={"C12", "C18"},
             reason="patient lists a lifecycle no registry entry declares: the oracles' "
-            "skip of its rows is the subject",
+            "skip of its lifecycle rows, and not of its roles, is the subject",
         ),
         id="lifecycle_listed_but_unregistered",
     ),
@@ -325,7 +345,7 @@ _SIDECAR_EDITS = (
         id="element_kind_without_records_table",
     ),
 )
-"""Sidecar edits reaching the oracles' mirrored skips: (builder, the six
+"""Sidecar edits reaching the oracles' mirrored skips: (builder, the nine
 checks `validate` fails, the registry-only ones)."""
 
 
@@ -340,6 +360,9 @@ checks `validate` fails, the registry-only ones)."""
             frozenset(),
             frozenset(),
             id="dimensional_passing",
+        ),
+        pytest.param(
+            build_decision_bindings, frozenset(), frozenset(), id="bindings_passing"
         ),
         *(
             pytest.param(
@@ -359,7 +382,7 @@ def test_new_oracle_verdict_equals_validate(
     expected: frozenset[str],
     unreachable: frozenset[str],
 ) -> None:
-    """The six oracles declare exactly the six checks `validate` fails, but
+    """The nine oracles declare exactly the nine checks `validate` fails, but
     for a variant's registry-only checks; a variant fails its named checks,
     so failing verdicts are decided too."""
     build(tmp_path)
@@ -436,9 +459,33 @@ _DRIFTS = (
         frozenset(),
         id="conformance_rename_author_column",
     ),
+    pytest.param(
+        build_spanning,
+        "rename",
+        "membership__patient__roles__bound",
+        "elem__role_name",
+        frozenset({"C18"}),
+        id="conformance_rename_role_name",
+    ),
+    pytest.param(
+        partial(write_spanning, defect=None),
+        "drop",
+        "membership__order__roles__bound",
+        "elem__role_name",
+        frozenset(),
+        id="dimensional_drop_role_name_of_empty_table",
+    ),
+    pytest.param(
+        build_decision_bindings,
+        "drop",
+        BINDINGS,
+        "elem__role_name",
+        frozenset({"C18"}),
+        id="bindings_drop_role_name",
+    ),
 )
-"""Decision 10's drifts, and one breaking nothing: (builder, change, table,
-column, the six checks the written output fails)."""
+"""Decision 10's drifts, the role columns', and two breaking nothing: (builder, change, table,
+column, the nine checks the written output fails)."""
 
 
 @pytest.mark.parametrize(("build", "change", "table", "column", "expected"), _DRIFTS)

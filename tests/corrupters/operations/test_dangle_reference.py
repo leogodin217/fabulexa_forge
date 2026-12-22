@@ -80,7 +80,7 @@ _CLINIC = TypeDecl(
     capacity="units",
     queue={"discipline": "fifo", "on_full": "queue"},
     element_columns={
-        "capacity__holders": member_columns("doctor", ("doctor", "nurse"))
+        "capacity__holders": member_columns("subject", ("doctor", "nurse"))
     },
 )
 
@@ -162,8 +162,8 @@ def _membership_state(sc: Sidecar, pre_existing_sentinel: bool = False) -> Corru
                 "record_id": "p1",
                 "joined_sim_time": 5,
                 "join_index": 0,
-                "member__doctor__kind": "doctor",
-                "member__doctor__id": "d1",
+                "member__subject__kind": "doctor",
+                "member__subject__id": "d1",
             }
         ],
     )
@@ -190,24 +190,24 @@ def _membership_state(sc: Sidecar, pre_existing_sentinel: bool = False) -> Corru
 
 def test_membership_id_dangled_declares_c10_with_sentinel(sc: Sidecar) -> None:
     state = _membership_state(sc)
-    outcome = _apply(sc, state, _HOLDERS, ["member__doctor__id"], count=1)
+    outcome = _apply(sc, state, _HOLDERS, ["member__subject__id"], count=1)
     assert outcome.units_selected == 1
     assert outcome.units_affected == 1
     draft = outcome.drafts[0]
     assert draft.defect_class == "dangling_reference"
     assert _impacts(sc, state, outcome) == [("C10",)]
     mutated = state.tables[_HOLDERS].data
-    assert mutated.column("member__doctor__id").to_pylist() == [
+    assert mutated.column("member__subject__id").to_pylist() == [
         f"{DANGLING_ID_PREFIX}0"
     ]
-    assert mutated.column("member__doctor__kind").to_pylist() == ["doctor"]
+    assert mutated.column("member__subject__kind").to_pylist() == ["doctor"]
 
 
 def test_sentinel_uses_smallest_absent_suffix(sc: Sidecar) -> None:
     state = _membership_state(sc, pre_existing_sentinel=True)
-    _apply(sc, state, _HOLDERS, ["member__doctor__id"], count=1)
+    _apply(sc, state, _HOLDERS, ["member__subject__id"], count=1)
     mutated = state.tables[_HOLDERS].data
-    assert mutated.column("member__doctor__id").to_pylist() == [
+    assert mutated.column("member__subject__id").to_pylist() == [
         f"{DANGLING_ID_PREFIX}1"
     ]
 
@@ -226,8 +226,8 @@ def test_null_id_row_excluded_from_population(sc: Sidecar) -> None:
                 "record_id": "p1",
                 "joined_sim_time": 5,
                 "join_index": 0,
-                "member__doctor__kind": "doctor",
-                "member__doctor__id": None,
+                "member__subject__kind": "doctor",
+                "member__subject__id": None,
             }
         ],
     )
@@ -241,7 +241,7 @@ def test_null_id_row_excluded_from_population(sc: Sidecar) -> None:
             "records__doctor": doctors,
         }
     )
-    outcome = _apply(sc, state, _HOLDERS, ["member__doctor__id"], count=1)
+    outcome = _apply(sc, state, _HOLDERS, ["member__subject__id"], count=1)
     assert outcome.units_selected == 0
     assert outcome.units_affected == 0
     assert outcome.drafts == ()
@@ -256,8 +256,8 @@ def test_null_partner_kind_excludes_row_from_population(sc: Sidecar) -> None:
                 "record_id": "p1",
                 "joined_sim_time": 5,
                 "join_index": 0,
-                "member__doctor__kind": None,
-                "member__doctor__id": "d1",
+                "member__subject__kind": None,
+                "member__subject__id": "d1",
             }
         ],
     )
@@ -271,7 +271,7 @@ def test_null_partner_kind_excludes_row_from_population(sc: Sidecar) -> None:
             "records__doctor": doctors,
         }
     )
-    outcome = _apply(sc, state, _HOLDERS, ["member__doctor__id"], count=1)
+    outcome = _apply(sc, state, _HOLDERS, ["member__subject__id"], count=1)
     assert outcome.units_selected == 0
     assert outcome.drafts == ()
 
@@ -287,13 +287,13 @@ def test_absent_target_records_table_excludes_row_all_excluded_is_noop(
                 "record_id": "p1",
                 "joined_sim_time": 5,
                 "join_index": 0,
-                "member__doctor__kind": "doctor",
-                "member__doctor__id": "d1",
+                "member__subject__kind": "doctor",
+                "member__subject__id": "d1",
             }
         ],
     )
     state = CorruptState(tables={_HOLDERS: membership})
-    outcome = _apply(sc, state, _HOLDERS, ["member__doctor__id"], count=1)
+    outcome = _apply(sc, state, _HOLDERS, ["member__subject__id"], count=1)
     assert outcome.units_selected == 0
     assert outcome.units_affected == 0
     assert outcome.drafts == ()
@@ -301,7 +301,7 @@ def test_absent_target_records_table_excludes_row_all_excluded_is_noop(
 
 def test_units_selected_equals_units_affected(sc: Sidecar) -> None:
     state = _membership_state(sc)
-    outcome = _apply(sc, state, _HOLDERS, ["member__doctor__id"], count=1)
+    outcome = _apply(sc, state, _HOLDERS, ["member__subject__id"], count=1)
     assert outcome.units_selected == outcome.units_affected
 
 
@@ -433,10 +433,10 @@ def test_membership_member_id_dangle_has_no_sibling_write(sc: Sidecar) -> None:
     """No `ref_index__` analog on membership reference pairs -- the write
     stays scoped to the id column, exactly as today."""
     state = _membership_state(sc)
-    outcome = _apply(sc, state, _HOLDERS, ["member__doctor__id"], count=1)
+    outcome = _apply(sc, state, _HOLDERS, ["member__subject__id"], count=1)
     assert outcome.units_affected == 1
     mutated = state.tables[_HOLDERS].data
-    assert mutated.column("member__doctor__id").to_pylist() == [
+    assert mutated.column("member__subject__id").to_pylist() == [
         f"{DANGLING_ID_PREFIX}0"
     ]
 
@@ -455,16 +455,16 @@ def test_mixed_kind_rows_dangle_against_different_records_tables(sc: Sidecar) ->
                 "record_id": "p1",
                 "joined_sim_time": 5,
                 "join_index": 0,
-                "member__doctor__kind": "doctor",
-                "member__doctor__id": "d1",
+                "member__subject__kind": "doctor",
+                "member__subject__id": "d1",
             },
             {
                 "fork_path": _FORK_PATH,
                 "record_id": "p2",
                 "joined_sim_time": 6,
                 "join_index": 0,
-                "member__doctor__kind": "nurse",
-                "member__doctor__id": "n1",
+                "member__subject__kind": "nurse",
+                "member__subject__id": "n1",
             },
         ],
     )
@@ -483,12 +483,12 @@ def test_mixed_kind_rows_dangle_against_different_records_tables(sc: Sidecar) ->
             "records__nurse": nurses,
         }
     )
-    outcome = _apply(sc, state, _HOLDERS, ["member__doctor__id"], count=2)
+    outcome = _apply(sc, state, _HOLDERS, ["member__subject__id"], count=2)
     assert outcome.units_selected == 2
     mutated = state.tables[_HOLDERS].data
-    ids = mutated.column("member__doctor__id").to_pylist()
+    ids = mutated.column("member__subject__id").to_pylist()
     assert set(ids) == {f"{DANGLING_ID_PREFIX}0"}
-    kinds = mutated.column("member__doctor__kind").to_pylist()
+    kinds = mutated.column("member__subject__kind").to_pylist()
     assert kinds == ["doctor", "nurse"]
 
 
@@ -630,15 +630,15 @@ def test_any_kind_row_with_unresolvable_kind_excluded_from_population(
 def test_only_target_table_entry_replaced(sc: Sidecar) -> None:
     state = _membership_state(sc)
     other = state.tables["records__doctor"]
-    _apply(sc, state, _HOLDERS, ["member__doctor__id"], count=1)
+    _apply(sc, state, _HOLDERS, ["member__subject__id"], count=1)
     assert state.tables["records__doctor"] is other
 
 
 def test_rerun_with_same_seed_is_identical(sc: Sidecar) -> None:
     state_a = _membership_state(sc)
     state_b = _membership_state(sc)
-    outcome_a = _apply(sc, state_a, _HOLDERS, ["member__doctor__id"], count=1, seed=9)
-    outcome_b = _apply(sc, state_b, _HOLDERS, ["member__doctor__id"], count=1, seed=9)
+    outcome_a = _apply(sc, state_a, _HOLDERS, ["member__subject__id"], count=1, seed=9)
+    outcome_b = _apply(sc, state_b, _HOLDERS, ["member__subject__id"], count=1, seed=9)
     assert outcome_a.drafts == outcome_b.drafts
     assert state_a.tables[_HOLDERS].data.equals(state_b.tables[_HOLDERS].data)
 
@@ -673,8 +673,8 @@ def test_pooled_dangle_over_two_tables_per_table_exclusions_still_apply(
                 "record_id": "p1",
                 "joined_sim_time": 5,
                 "join_index": 0,
-                "member__doctor__kind": "doctor",
-                "member__doctor__id": "d1",
+                "member__subject__kind": "doctor",
+                "member__subject__id": "d1",
             }
         ],
     )
@@ -694,7 +694,7 @@ def test_pooled_dangle_over_two_tables_per_table_exclusions_still_apply(
         target=Target(
             tables=[_HOLDERS, "records__patient"],
             columns=[
-                "member__doctor__id",
+                "member__subject__id",
                 "prop__doctor_id",
                 "prop__untracked_doctor_id",
             ],
@@ -727,32 +727,32 @@ def test_clustered_temporal_dangled_rows_within_width_of_drawn_center(
                 "record_id": "p1",
                 "joined_sim_time": 10,
                 "join_index": 0,
-                "member__doctor__kind": "doctor",
-                "member__doctor__id": "d1",
+                "member__subject__kind": "doctor",
+                "member__subject__id": "d1",
             },
             {
                 "fork_path": _FORK_PATH,
                 "record_id": "p2",
                 "joined_sim_time": 12,
                 "join_index": 0,
-                "member__doctor__kind": "doctor",
-                "member__doctor__id": "d1",
+                "member__subject__kind": "doctor",
+                "member__subject__id": "d1",
             },
             {
                 "fork_path": _FORK_PATH,
                 "record_id": "p3",
                 "joined_sim_time": 50,
                 "join_index": 0,
-                "member__doctor__kind": "doctor",
-                "member__doctor__id": "d1",
+                "member__subject__kind": "doctor",
+                "member__subject__id": "d1",
             },
             {
                 "fork_path": _FORK_PATH,
                 "record_id": "p4",
                 "joined_sim_time": 100,
                 "join_index": 0,
-                "member__doctor__kind": "doctor",
-                "member__doctor__id": "d1",
+                "member__subject__kind": "doctor",
+                "member__subject__id": "d1",
             },
         ],
     )
@@ -768,7 +768,7 @@ def test_clustered_temporal_dangled_rows_within_width_of_drawn_center(
     )
     op = DangleReference(
         kind="dangle_reference",
-        target=Target(table=_HOLDERS, columns=["member__doctor__id"]),
+        target=Target(table=_HOLDERS, columns=["member__subject__id"]),
         amount=Amount(count=2),
         placement=ClusteredTemporal(
             kind="clustered_temporal", column="joined_sim_time", clusters=1, width=5

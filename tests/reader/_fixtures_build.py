@@ -5,13 +5,15 @@ spanning positive emit through `_support.sidecar_builder.write_emit` only;
 `build_spanning_variant` writes it with one `SpanningVariant`'s defect applied
 and `build_all_fixtures` builds the spanning emit plus every variant.
 `build_history_series` writes the corrupter fixture through the same builder
-and stays out of `build_all_fixtures`.
+and stays out of `build_all_fixtures`, as does `build_level_series`, one
+record's series of given values.
 
 All builder functions are module-level so they can be tested independently.
 """
 
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import TYPE_CHECKING
 
 from _support.emit_rows import (
@@ -98,7 +100,7 @@ def _spanning_types() -> tuple[TypeDecl, ...]:
         presentation_id_type="VARCHAR",
         element_columns={
             "capacity__holders": (
-                *member_columns("holder", ("patient",)),
+                *member_columns("subject", ("patient",)),
                 {"name": "elem__claim", "type": "VARCHAR"},
             ),
         },
@@ -191,7 +193,11 @@ def _spanning_engine_kinds() -> tuple[EngineKindDecl, ...]:
             ),
         ),
         element_columns={
-            "waiters": (*member_columns("waiter", ("patient",)), eligible)
+            "waiters": (
+                *member_columns("subject", ("patient",)),
+                eligible,
+                {"name": "elem__on_acquired_rule", "type": "VARCHAR"},
+            )
         },
     )
     return (decision, queue)
@@ -277,7 +283,7 @@ def _spanning_records() -> dict[str, list[dict[str, object]]]:
                 structural_row("a01", 0, 0, 0, "listed", None), (None, 0, None), None
             ),
             _patient_row(
-                structural_row("a02", 1, 5, 15, "generated:intake", 0),
+                structural_row("a02", 1, 5, 20, "generated:intake", 0),
                 ("admitted", 1, 15),
                 None,
             ),
@@ -312,8 +318,9 @@ def _spanning_records() -> dict[str, list[dict[str, object]]]:
 def _spanning_memberships() -> dict[str, list[dict[str, object]]]:
     """The membership rows; a02 and a03 join b01's holders at one instant (15).
 
-    a03 is bound on its care run 2 and a02 output on its care run 1; a03 waits
-    on c01, eligible for ward b01 only.
+    a03 binds ward b01 as `placement` on its care run 2, and a02's care run 1 puts
+    out its `newborn` a04 at 20, when a04 is made; a03 waits on c01, eligible for
+    ward b01 only.
     """
     return {
         "membership__ward__capacity__holders": [
@@ -323,8 +330,8 @@ def _spanning_memberships() -> dict[str, list[dict[str, object]]]:
                 None,
                 0,
                 {
-                    "member__holder__kind": "patient",
-                    "member__holder__id": "a02",
+                    "member__subject__kind": "patient",
+                    "member__subject__id": "a02",
                     "elem__claim": "care:waiting:admit",
                 },
             ),
@@ -334,20 +341,40 @@ def _spanning_memberships() -> dict[str, list[dict[str, object]]]:
                 22,
                 1,
                 {
-                    "member__holder__kind": "patient",
-                    "member__holder__id": "a03",
+                    "member__subject__kind": "patient",
+                    "member__subject__id": "a03",
                     "elem__claim": "care:waiting:admit",
                 },
             ),
         ],
         "membership__patient__roles__bound": [
             membership_row(
-                "a03", 30, None, 0, {"elem__lifecycle": "care", "elem__run": 2}
+                "a03",
+                30,
+                None,
+                0,
+                {
+                    "elem__lifecycle": "care",
+                    "elem__run": 2,
+                    "elem__role_name": "placement",
+                    "member__bound__kind": "ward",
+                    "member__bound__id": "b01",
+                },
             ),
         ],
         "membership__patient__roles__output": [
             membership_row(
-                "a02", 15, None, 0, {"elem__lifecycle": "care", "elem__run": 1}
+                "a02",
+                20,
+                None,
+                0,
+                {
+                    "elem__lifecycle": "care",
+                    "elem__run": 1,
+                    "elem__role_name": "newborn",
+                    "member__bound__kind": "patient",
+                    "member__bound__id": "a04",
+                },
             ),
         ],
         "membership__patient__presence__claims": [
@@ -361,9 +388,10 @@ def _spanning_memberships() -> dict[str, list[dict[str, object]]]:
                 None,
                 0,
                 {
-                    "member__waiter__kind": "patient",
-                    "member__waiter__id": "a03",
+                    "member__subject__kind": "patient",
+                    "member__subject__id": "a03",
                     "elem__eligible": "b01",
+                    "elem__on_acquired_rule": "care:waiting:admit",
                 },
             ),
         ],
@@ -430,22 +458,22 @@ def build_spanning(dest: Path) -> None:
     """Build the spanning positive fixture into dest, through
     `_support.sidecar_builder.write_emit` only (no literal writes).
 
-    Covers, with live rows, every input the doc's § The fixture builder →
-    "The spanning fixture" lists: a dimension type (`ward`) and a fact type
+    Covers, with live rows, every input the doc's § The fixture builder → "The
+    spanning fixture" lists: a dimension type (`ward`) and a fact type
     (`patient`); the `care` lifecycle with a terminal, a non-terminal and an
-    occupying state and a role in each collection, one record never started (a01) and one re-started (a03);
-    `patient`'s made_by origin, its parent link `mother` and a copies map
-    beside listed, generated and arrives entries; the unit-capacity `ward`
-    with its queue and holders; a `roles__bound` row (a03, care run 2) and a
-    `roles__output` row (a02, care run 1); `engine__queue` with a fixed
-    reference, an any-kind tracked reference, `prop__serves` and a waiters
-    `elem__eligible` column carrying `ids_of_kind_in`; `engine__decision`
-    with an any-kind subject, a lifecycle and a run, one row on a03's care
-    run 2; author enum_domains for `engine__queue.serves` and
+    occupying state and a role in each collection, one record never started
+    (a01) and one re-started (a03); `patient`'s made_by origin, its parent link
+    `mother` and a copies map beside listed, generated and arrives entries; the
+    unit-capacity `ward` with its queue and holders; a `roles__bound` row (a03,
+    care run 2) and a `roles__output` row (a02, care run 1); `engine__queue`
+    with a fixed reference, an any-kind tracked reference, `prop__serves` and a
+    waiters `elem__eligible` column carrying `ids_of_kind_in`;
+    `engine__decision` with an any-kind subject, a lifecycle and a run, one row
+    on a03's care run 2; author enum_domains for `engine__queue.serves` and
     `engine__decision.lifecycle`; holders joining at one instant; pinned_ids
     including a listed id with no row (a0f); presentation_keys for `ward`.
-    Deterministic: building twice writes byte-identical base.json and
-    identical row sets.
+    Deterministic: building twice writes byte-identical base.json and identical
+    row sets.
 
     Args:
         dest: An existing, empty directory.
@@ -466,17 +494,129 @@ def build_spanning_variant(dest: Path, variant: SpanningVariant) -> None:
     _write_spanning(dest, variant.defect)
 
 
+def _bindings_declared() -> tuple[
+    tuple[EngineKindDecl, ...], dict[str, list[dict[str, object]]]
+]:
+    """The spanning engine kinds with `engine__decision`'s `bindings`, and the
+    one binding row: d01 was made with ward b01 as `placement`."""
+    decision, queue = _spanning_engine_kinds()
+    bindings = (
+        {"name": "elem__role_name", "type": "VARCHAR"},
+        *member_columns("bound", ("patient", "ward")),
+    )
+    binding = {
+        "elem__role_name": "placement",
+        "member__bound__kind": "ward",
+        "member__bound__id": "b01",
+    }
+    return (
+        (replace(decision, element_columns={"bindings": bindings}), queue),
+        {
+            "membership__engine__decision__bindings": [
+                membership_row("d01", 30, None, 0, binding)
+            ]
+        },
+    )
+
+
+def build_spanning_bindings(dest: Path, defect: Defect | None) -> None:
+    """Write the spanning fixture into dest with one more collection,
+    `engine__decision`'s `bindings`: d01 was made with ward b01 as `placement`.
+
+    Apart from `build_spanning`, whose tables the corrupter's goldens hold.
+
+    Args:
+        dest: An existing, empty directory.
+        defect: The named defect to apply, or None.
+    """
+    _write_spanning_with(dest, *_bindings_declared(), defect)
+
+
+def build_spanning_requests(dest: Path, defect: Defect | None) -> None:
+    """Write `build_spanning_bindings`'s emit into dest with one more engine
+    kind, `engine__waiter`: e01, made at 30 with no lifecycle, has waited
+    since for a03 to be booked out of `waiting` by `care:waiting:admit`.
+
+    Args:
+        dest: An existing, empty directory.
+        defect: The named defect to apply, or None.
+    """
+    kinds, rows = _bindings_declared()
+    request = EngineKindDecl(
+        name="engine__waiter",
+        role="fact",
+        description="A request waiting for a booking",
+        columns=(
+            *kinds[0].columns,
+            prop_column(
+                "prop__requested_at",
+                "BIGINT",
+                history_tracked=False,
+                temporal_class="constant",
+            ),
+            prop_column(
+                "prop__book_rule",
+                "VARCHAR",
+                history_tracked=False,
+                temporal_class="constant",
+            ),
+            prop_column(
+                "prop__status",
+                "VARCHAR",
+                history_tracked=True,
+                temporal_class="tracked",
+            ),
+        ),
+    )
+    row = {
+        **structural_row("e01", 0, 30, 30, "engine", None),
+        "prop__lifecycle": None,
+        "prop__run": None,
+        "prop__subject": "a03",
+        "ref_kind__subject": "patient",
+        "ref_index__subject": 2,
+        "prop__requested_at": 30,
+        "prop__book_rule": "care:waiting:admit",
+        "prop__status": "waiting",
+    }
+    _write_spanning_with(
+        dest,
+        (*kinds, request),
+        {
+            **rows,
+            "records__engine__waiter": [row],
+            "history": [
+                *_spanning_history(),
+                history_row("engine__waiter", "e01", "status", 30, "waiting"),
+            ],
+        },
+        defect,
+    )
+
+
 def _write_spanning(dest: Path, defect: Defect | None) -> None:
     """Write the spanning declarations and rows into dest, with `defect` if any."""
+    _write_spanning_with(dest, _spanning_engine_kinds(), {}, defect)
+
+
+def _write_spanning_with(
+    dest: Path,
+    engine_kinds: tuple[EngineKindDecl, ...],
+    further_rows: dict[str, list[dict[str, object]]],
+    defect: Defect | None,
+) -> None:
+    """Write the spanning declarations and rows into dest, with these engine
+    kinds, the rows `further_rows` adds and `defect` if any."""
     write_emit(
         dest,
         types=_spanning_types(),
         lifecycles=(_CARE,),
-        engine_kinds=_spanning_engine_kinds(),
+        engine_kinds=engine_kinds,
         rows={
             "history": _spanning_history(),
             **_spanning_records(),
             **_spanning_memberships(),
+            **further_rows,
         },
         branches=_SPANNING_TRUNK,
         extra=_spanning_extra(),
@@ -504,9 +644,9 @@ def _write_spanning(dest: Path, defect: Defect | None) -> None:
 #   `actor.appointments` becomes `actor`'s `capacity__holders` on a
 #   unit-capacity `actor` (one unit, none allocated, not retiring, a declared
 #   fifo queue the schema requires but no queue row: `capacity__queue` NULL);
-#   its element columns (`elem__slot`, the `member__doctor__*` pair) carry
-#   over verbatim. `capacity__queue` references `engine__queue`, so a zero-row
-#   `engine__queue` is declared.
+#   its `elem__slot` carries over verbatim, its doctor is the contract's
+#   `member__subject__*` pair, and `elem__claim` is NULL. `capacity__queue`
+#   references `engine__queue`, so a zero-row `engine__queue` is declared.
 # - The capacity block's three tracked columns get a creation-seed history row
 #   on a001 at its `created_sim_time` (10): the corrupter refuses a
 #   non-conformant source, so this emit must pass C11 and C13.
@@ -519,21 +659,24 @@ _ACTOR_TYPES = ("nurse", "patient")
 _FIFO = {"discipline": "fifo", "on_full": "queue"}
 """The queue the schema requires of a unit-capacity type (as the Doc 5 adapter)."""
 
-_NO_QUEUE_UNIT: dict[str, object] = {
+_SERIES_UNIT: dict[str, object] = {
     "prop__capacity__units": 1,
     "prop__capacity__allocated": 0,
     "prop__capacity__retiring": False,
-    "prop__capacity__queue": None,
-    "ref_index__capacity__queue": None,
+    "prop__capacity__queue": "q001",
+    "ref_index__capacity__queue": 0,
 }
-"""The capacity block of a remapped owner: one unit, none allocated, no queue."""
+"""The capacity block of a remapped owner: one unit, none allocated, its
+queue q001 (never NULL, C24)."""
 
 
 def _doctor_member(slot_column: str) -> tuple[dict[str, object], ...]:
-    """A remapped holder set's element columns: one scalar, then the doctor pair."""
+    """A remapped holder set's element columns: one scalar, the doctor held,
+    then the contract's claim."""
     return (
         {"name": slot_column, "type": "VARCHAR"},
-        *member_columns("doctor", ("doctor",)),
+        *member_columns("subject", ("doctor",)),
+        {"name": "elem__claim", "type": "VARCHAR"},
     )
 
 
@@ -664,7 +807,7 @@ def _series_history() -> list[dict[str, object]]:
         history_row("actor", "a001", "temperature_c", 55, "37.256"),
         history_row("actor", "a001", "capacity__units", 10, "1"),
         history_row("actor", "a001", "capacity__allocated", 10, "0"),
-        history_row("actor", "a001", "capacity__queue", 10, None),
+        history_row("actor", "a001", "capacity__queue", 10, "q001"),
         history_row("doctor", "d001", "specialty", 5, "cardiology"),
         history_row("doctor", "d002", "specialty", 6, "radiology"),
         history_row("doctor", "d003", "specialty", 50, "surgery"),
@@ -686,15 +829,15 @@ def _doctor_row(
 
 
 def _series_records() -> dict[str, list[dict[str, object]]]:
-    """a001, and three doctors: d001 (referenced), d002 (an ordinary donor) and
-    d003 (created at 50, after every reference's write anchor and before
-    slice_at, so `mispoint_reference`'s `created_after_reference` pool is
-    non-empty)."""
+    """a001, its queue q001, and three doctors: d001 (referenced), d002 (an
+    ordinary donor) and d003 (created at 50, after every reference's write
+    anchor and before slice_at, so `mispoint_reference`'s
+    `created_after_reference` pool is non-empty)."""
     return {
         "records__actor": [
             {
                 **structural_row("a001", 0, 10, 10, "listed", None),
-                **_NO_QUEUE_UNIT,
+                **_SERIES_UNIT,
                 "prop__name": "Alice",
                 "prop__status": "active",
                 "prop__doctor_id": "d001",
@@ -709,6 +852,7 @@ def _series_records() -> dict[str, list[dict[str, object]]]:
             _doctor_row("d002", 1, 6, ("Dr. Jones", "77104", "clinic", "radiology")),
             _doctor_row("d003", 2, 50, ("Dr. Patel", "90210", "annex", "surgery")),
         ],
+        "records__engine__queue": [structural_row("q001", 0, 10, 10, "engine", None)],
     }
 
 
@@ -719,14 +863,20 @@ def _doctor_interval(
     join_index: int,
     slot: tuple[str, str | None],
 ) -> dict[str, object]:
-    """One interval holding d001; `slot` is (element column, its value)."""
+    """One interval holding d001; `slot` is (element column, its value). Its claim
+    is NULL: a doctor runs no lifecycle whose transition could have taken it."""
     column, value = slot
     return membership_row(
         record_id,
         joined,
         left,
         join_index,
-        {column: value, "member__doctor__kind": "doctor", "member__doctor__id": "d001"},
+        {
+            column: value,
+            "member__subject__kind": "doctor",
+            "member__subject__id": "d001",
+            "elem__claim": None,
+        },
     )
 
 
@@ -780,6 +930,52 @@ def build_history_series(dest: Path) -> None:
         dest: The emit directory; created when absent.
     """
     _write_series(dest)
+
+
+def build_level_series(
+    dest: Path, values: tuple[str | None, ...], *, marked: bool, defect: Defect | None
+) -> None:
+    """Build an emit of one `thing` t0, whose tracked `prop__level` takes
+    `values` at 0, 10, 20..., the last its records cell.
+
+    Args:
+        dest: An existing, empty directory.
+        values: The series.
+        marked: Whether `prop__level` carries `may_be_emptied`.
+        defect: The named defect to write it as, or None.
+    """
+    level = prop_column(
+        "prop__level",
+        "VARCHAR",
+        history_tracked=True,
+        temporal_class="tracked",
+        may_be_emptied=True if marked else None,
+    )
+    thing = TypeDecl(
+        name="thing",
+        role="dimension",
+        origins=(OriginDecl("listed", "listed"),),
+        properties=(level,),
+    )
+    last = 10 * (len(values) - 1)
+    write_emit(
+        dest,
+        types=(thing,),
+        rows={
+            "history": [
+                history_row("thing", "t0", "level", 10 * i, value)
+                for i, value in enumerate(values)
+            ],
+            "records__thing": [
+                {
+                    **structural_row("t0", 0, 0, last, "listed", None),
+                    "prop__level": values[-1],
+                }
+            ],
+        },
+        branches=_SPANNING_TRUNK,
+        defect=defect,
+    )
 
 
 def build_all_fixtures(root: Path) -> dict[str, Path]:

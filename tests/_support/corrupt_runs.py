@@ -239,14 +239,14 @@ def mispoint_order_reference(record_id: str, column: str) -> dict[str, object]:
 
 
 def dangle_waiter(member_kind: str) -> dict[str, object]:
-    """A dangle_reference operation on one `member__waiter__id` cell of the
+    """A dangle_reference operation on one `member__subject__id` cell of the
     queue waiters whose member kind is `member_kind`."""
     return {
         "kind": "dangle_reference",
         "target": {
             "table": "membership__engine__queue__waiters",
-            "where": {"member__waiter__kind": member_kind},
-            "columns": ["member__waiter__id"],
+            "where": {"member__subject__kind": member_kind},
+            "columns": ["member__subject__id"],
         },
         "amount": {"count": 1},
     }

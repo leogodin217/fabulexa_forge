@@ -182,8 +182,21 @@ def _units_type(
         properties=properties,
         capacity="units",
         queue=_FIFO_QUEUE,
-        element_columns={"capacity__holders": member_columns("holder", (holder,))},
+        element_columns={
+            "capacity__holders": (
+                *member_columns("subject", (holder,)),
+                {"name": "elem__claim", "type": "VARCHAR"},
+            )
+        },
     )
+
+
+_VISIT1_HOLDS: dict[str, object] = {
+    "member__subject__kind": "visit",
+    "member__subject__id": "visit1",
+    "elem__claim": None,
+}
+"""A hold of visit1, which runs no lifecycle whose transition could claim it."""
 
 
 def _units_cells(allocated: int, queue: tuple[str, int]) -> dict[str, object]:
@@ -330,7 +343,7 @@ def write_supply_emit(dest: Path) -> None:
                     10 * _S,
                     30 * _S,
                     0,
-                    {"member__holder__kind": "visit", "member__holder__id": "visit1"},
+                    _VISIT1_HOLDS,
                 )
             ],
             "membership__nurse__capacity__holders": [
@@ -339,7 +352,7 @@ def write_supply_emit(dest: Path) -> None:
                     40 * _S,
                     None,
                     0,
-                    {"member__holder__kind": "visit", "member__holder__id": "visit1"},
+                    _VISIT1_HOLDS,
                 )
             ],
         },
@@ -378,7 +391,7 @@ def write_roles_emit(dest: Path) -> None:
                 *role_elements(),
             ),
             "roles__output": role_elements(),
-            "capacity__holders": member_columns("holder", ("region",)),
+            "capacity__holders": member_columns("subject", ("region",)),
         },
     )
     region = TypeDecl(
@@ -703,12 +716,12 @@ def test_dimension_tracked_only_through_a_reference_is_type1_with_candidates(
         {"name": "head_id", "correlation": "prop__head"},
         {"name": "head_kind", "from": "ref_kind__head"},
         {
-            "name": "waiter_customer_id",
+            "name": "subject_customer_id",
             "fk": {
                 "to": "dim_customer",
                 "via": "membership",
                 "property": "waiters",
-                "member_field": "waiter",
+                "member_field": "subject",
             },
         },
     ]

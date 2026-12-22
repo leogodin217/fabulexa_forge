@@ -778,7 +778,7 @@ def _holders_config(where: dict[str, PredicateValue]) -> StreamConfig:
             MembershipStream(
                 name="selected",
                 membership={"kind": "courier", "property": "capacity__holders"},
-                fields=["holder"],
+                fields=["subject"],
                 where=where,
             )
         ],
@@ -869,7 +869,7 @@ class TestSpanningKeyRefusals:
     # Flipped (row-predicates.md): the `elem__claim` case moved to
     # test_element_column_key_admitted_on_membership_stream; a structural
     # membership column takes its place among the refusals.
-    @pytest.mark.parametrize("key", ["claim", "holder", "join_index"])
+    @pytest.mark.parametrize("key", ["claim", "subject", "join_index"])
     def test_element_field_key_unresolved_on_membership_stream(
         self, spanning: Path, key: str
     ) -> None:

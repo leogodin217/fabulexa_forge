@@ -20,8 +20,8 @@ column (the `_ts` siblings excluded). Its repeat check runs once, when the
 table is first materialized — not at `snapshot()`, not on a cached call.
 
 Every emit here is a negative fixture by design: each test writes its own and
-carries `nonconformant_emit` naming the checks its defect breaks (C2, C17 for
-the repeat; C6 too where the copy's tracked records cell is the subject).
+carries `nonconformant_emit` naming the checks its defect breaks (C2, C17 and
+C23 for the repeat; C6 too where the copy's tracked records cell is the subject).
 """
 
 from __future__ import annotations
@@ -94,20 +94,20 @@ TRACKED_CELL_K01_COPY = Defect(
 """A copy of k01 whose tracked prop__state__loyalty records cell differs."""
 
 REPEATED_K01 = pytest.mark.nonconformant_emit(
-    checks=frozenset({"C2", "C17"}),
+    checks=frozenset({"C2", "C17", "C23"}),
     reason="customer k01's records row repeats its record_id: the copies' order "
     "is the subject",
 )
-"""A repeated k01: two records rows over one record id (C2), so a reference
+"""A repeated k01: two records rows over one record id (C2, C23), so a reference
 to k01 resolves to more than one row (C17)."""
 
 DIVERGING_TRACKED_CELL = pytest.mark.nonconformant_emit(
-    checks=frozenset({"C2", "C6", "C17"}),
+    checks=frozenset({"C2", "C6", "C17", "C23"}),
     reason="customer k01 repeats and its copy's tracked prop__state__loyalty "
     "records cell diverges from history: that the fold reads history is the "
     "subject",
 )
-"""A repeated k01 (C2, C17) whose copy's tracked records cell is not its
+"""A repeated k01 (C2, C17, C23) whose copy's tracked records cell is not its
 latest history value (C6)."""
 
 COPIES: dict[str, tuple[Defect, int, int, pytest.MarkDecorator]] = {

@@ -106,10 +106,10 @@ def _build_widget_scenario(tmp_path: "Path") -> "Path":
     Each records cell holds the record's latest history value (C6).
     """
     record_rows = [
-        ("trunk", "w1", 10, True, None, 25, 0, "active"),
-        ("trunk", "w2", 15, False, 20, 20, 1, "temp"),
-        ("trunk", "w3", 35, True, None, 35, 2, "fresh"),
-        ("trunk", "w5", 5, False, 40, 40, 3, "b"),
+        ("trunk", "w1", 10, True, None, 25, 1, "active"),
+        ("trunk", "w2", 15, False, 20, 20, 2, "temp"),
+        ("trunk", "w3", 35, True, None, 35, 3, "fresh"),
+        ("trunk", "w5", 5, False, 40, 40, 0, "b"),
     ]
     history_rows = [
         ("trunk", "widget", "w1", "status", 10, "new"),
@@ -577,7 +577,7 @@ def test_seek_r_image_renders_as_the_c_image(tmp_path: Path) -> None:
 
 
 @pytest.mark.nonconformant_emit(
-    checks=frozenset({"C17"}),
+    checks=frozenset({"C17", "C23"}),
     reason="s001 repeated in records__staff is the subject; p001's staff ref "
     "resolves to two rows",
 )

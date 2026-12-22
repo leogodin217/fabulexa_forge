@@ -25,7 +25,7 @@ config.
 | `examples/recipes/corrupt/<name>/config.yaml` | **The primary copy-adapt source.** 29 recipes, all on the bed world. Each `config.yaml` opens with a four-part header: **Teaches** (the defect in the bed world's story), **validate** (the checks that fail, or why none can), **defects.json** (classes, counts, the record and impact that carry the lesson), **In an export** (the command and the row where you see it). `expect.yaml` states the same lesson as assertions. | Pick from § The recipes below, read its header, copy its operations. |
 | `src/fabulexa_forge/config/models.py` | Every config type: fields, required/optional, cross-field rules. `Target`, `Amount`, `Distribution`, the three placements (`EntityScoped`, `ClusteredTemporal`, `Correlated`), the thirteen operation models, `MutationSpec` (eleven mutation kinds) and `ShiftSpec` (`offset` / `collide` / `swap`). | cclsp ONLY: `find_definition` / `get_hover` on the class name. Attribute docstrings carry field meaning; `@model_validator` docstrings carry the cross-field rules. **Never read the whole file to find one field.** |
 | `fabulexa-forge corrupt <emit_dir> --config <cfg> --out <out_dir>` | The authoritative gate: the YAML load, the emit-dependent rules (checked before any row is read), the run, and the self-check. | Run until exit 0, then read `defects.json` (§ Run-iterate). There is no config-only check verb. |
-| `fabulexa-forge validate <emit_dir>` | The contract's conformance checks (C1–C20) on any bundle. | Cross-check a corrupted bundle against its `defects.json`. |
+| `fabulexa-forge validate <emit_dir>` | The contract's conformance checks (C1–C13, C15–C26) on any bundle. | Cross-check a corrupted bundle against its `defects.json`. |
 
 ## The one envelope
 
@@ -89,13 +89,13 @@ series long enough for every `history` operation. Pick by the lesson:
 | `mutate-out-of-domain` | closed domains on author and engine columns | C6, C16 |
 | `mutate-numeric-scale` | a unit error on a tracked number, caught because the history disagrees | C6 |
 | `mutate-history-value` | a history value that no longer matches its record | C6 |
-| `mutate-resample` | a plausible wrong value: caught on an anchor, `contract-only` where it repeats its neighbour, invisible elsewhere | C6 |
-| `duplicate-rows-near-duplicate` | a near-duplicate whose jittered count disagrees with its history | C6 |
-| `split-brain-duplicates` | two rows for one pinned id | C9 |
-| `drift-and-duplicates` | the two defects `validate` cannot see: a duplicate (`contract-only`) and an untracked rename (`none`) | nothing |
+| `mutate-resample` | a plausible wrong value: caught on an anchor (C6) and where it repeats its neighbour (C22), invisible elsewhere | C6, C22 |
+| `duplicate-rows-near-duplicate` | a near-duplicate whose jittered count disagrees with its history | C6, C23 |
+| `split-brain-duplicates` | two rows for one pinned id | C9, C23 |
+| `drift-and-duplicates` | a duplicate `validate` catches (C23) beside an untracked rename it cannot see (`none`) | C23 |
 | `schema-drift-retype-and-drop` | a retype changes how values encode; a dropped tracked column orphans its history | C6, C11 |
-| `phantom-ghost-records` | a ghost that passes every check and rule; only `defects.json` knows | nothing |
-| `hard-deleted-parents` | what a hard delete trips; why the pin check stays silent | C6, C10, C17 |
+| `phantom-ghost-records` | a ghost that passes every check; only `defects.json` knows | nothing |
+| `hard-deleted-parents` | what a hard delete trips; why the pin check stays silent | C6, C10, C17, C23 |
 | `null-and-dangle` | a missing name breaks nothing; a dangling waiter fails membership integrity | C10 |
 | `half-null-pair` | a half-present member pair | C7 |
 | `mispoint-reference` | a waiter pointing at the wrong patient, invisible to `validate` | nothing |
@@ -108,7 +108,7 @@ series long enough for every `history` operation. Pick by the lesson:
 | `outage-across-series` | `where` with a list: one outage, one draw over three tracked properties | C6, C13 |
 | `frozen-status-series` | a stuck feed: the record moved on, its history did not | C6 |
 | `shift-sim-time-swap` | reordered events: the latest value is now the wrong one | C6 |
-| `clock-skew-and-collisions` | two clock defects `validate` cannot see (`contract-only`) | nothing |
+| `clock-skew-and-collisions` | two clock defects: a row past the slice (C21) and a tick collision (C22) | C21, C22 |
 
 Several lessons only show in an export once one line of the source proposal is
 uncommented (a membership junction such as the bed holders or the queue waiters); the
@@ -120,36 +120,40 @@ column at all.
 
 ## Impact: what `defects.json` declares
 
-Every defect carries an `impact`: either a non-empty set of check codes, or exactly one
-of two sentinels. A sentinel never joins a code.
+Every defect carries an `impact`: either a non-empty set of check codes, or exactly
+`none`, which never joins a code.
 
 | `impact` | Meaning | `validate` sees it |
 |---|---|---|
-| `C3`, `C12` (structural); `C6`, `C7`, `C9`, `C10`, `C11`, `C13`, `C16`, `C17`, `C18`, `C19`, `C20` (semantic) | this defect makes that check fail | yes |
-| `contract-only` | no check fails, but the defect breaks a rule the contract states and its conformance procedure does not check | no |
-| `none` | no check fails and no contract rule breaks: the stored values are legal and wrong | no |
+| `C3`, `C12` (structural); `C6`, `C7`, `C9`, `C10`, `C11`, `C13`, `C16` to `C26` (semantic) | this defect makes that check fail | yes |
+| `none` | no check fails: the stored values are legal and wrong | no |
 
-`contract-only` against `none`, by example: in `clock-skew-and-collisions` the shifted
-event lands after the slice end and the collided one shares an instant with its
-predecessor; both are legal-looking rows the contract forbids, so a careful reader of
-the contract could catch them (`contract-only`). In `phantom-ghost-records` the ghost
-staff row breaks nothing the contract says; only domain knowledge, or the answer key,
-catches it (`none`).
+`defects.json` is version 5: one vocabulary, the check numbers. A student who finds a
+duplicate with `validate` and a grader with the answer key use one word for it, C23. In
+`clock-skew-and-collisions` the shifted event lands after the slice end (C21) and the
+collided one shares an instant with its predecessor (C22). In `phantom-ghost-records` the
+ghost staff row breaks nothing the contract says; only domain knowledge, or the answer
+key, catches it (`none`).
 
-A defect names each contract rule it breaks in `contract_rules`, beside check codes too, and
-always under `contract-only`:
+What the newer checks catch, by the operation that breaks them:
 
-| Rule | Contract text | Broken by |
+| Check | What it holds | Broken by |
 |---|---|---|
-| `history-time-increases` | a series' `sim_time` strictly increases | `shift_sim_time` `collide`, or an `offset` onto an existing tick; `duplicate_rows` on `history` |
-| `history-value-changes` | consecutive rows of a series differ in value | `drop_events` bringing two equal values together; a `mutate_cells` rewrite or a `swap` that makes neighbours equal; `duplicate_rows` on `history` |
-| `history-within-slice` | `history` is bounded by `slice_at` | a `shift_sim_time` offset past `slice_at` |
-| `one-row-per-record` | one records row per record id | `duplicate_rows` on a records table |
-| `record-index-dense` | `record_index` is dense and follows creation order | `duplicate_rows`, `delete_rows` (unless it removed the highest index), `insert_rows` |
-| `declared-value-holds` | a value declaration (`required`, `min`, `max`) holds | `null_cells` on a `required` column; a value pushed past a declared `min` or `max` |
-| `membership-owner-exists` | a membership row's owner has a records row | `delete_rows` of a records row that owns membership rows |
-| `engine-column-holds-type` | an engine-written column holds its contract type and, where the contract says so, a value | `null_cells` on a never-NULL engine-written column no check reads; a `schema_drift` retype of an engine-written column away from its contract type |
-| `interval-within-holder` | a hold or a queue wait ends no later than its holder and the holder's lifecycle run | `null_cells` on `left_sim_time`; `distort_intervals` `overlap` across two runs; `mispoint_reference` on a member id; a shifted or rewritten state or run row |
+| C21 | no row or instant lies past `slice_at` | a `shift_sim_time` offset past `slice_at`; scaling or jittering `prop__entered__<L>` past it |
+| C22 | a series' `sim_time` strictly increases, consecutive values differ, and a row after the first is NULL only in a `may_be_emptied` column | `shift_sim_time` `collide`, or an `offset` onto an existing tick; `drop_events` bringing two equal values together; a `mutate_cells` rewrite or a `swap` that makes neighbours equal; `duplicate_rows` on `history` |
+| C23 | one records row per record id; `record_index` dense, in creation order | `duplicate_rows` on a records table; `delete_rows` (unless it removed the highest index); `insert_rows` (a phantom whose index outranks a later record) |
+| C24 | `required` and never-NULL columns hold a value; `min` / `max` hold, in `history` too | `null_cells` on a `required` or never-NULL engine-written column; a value pushed past a declared `min` or `max`; a bounded column retyped to text |
+| C25 | presentation keys are present and unique | `duplicate_rows`, `insert_rows` (a phantom keeping its donor's key), `null_cells`, `mutate_cells` on a kind with a `presentation_id` |
+| C26 | a hold or wait ends no later than its holder, the holder's lifecycle run, and, for a wait, its stay in the claim's state | `null_cells` on `left_sim_time`; `distort_intervals` `overlap` across two runs; `mispoint_reference` on a member id or a waiter's subject; a shifted or rewritten state, run or waiter `status` row |
+
+C10 also fails a membership row whose owner was deleted, C12 an engine-written column
+retyped off its contract type, and C18 a misspelt or emptied role name.
+
+**A planted NULL or a real one.** `null_cells` touches the records cell only. On a
+tracked column of a type C6 round-trips (BIGINT, DOUBLE, BOOLEAN, VARCHAR) the history
+still ends on a value, so C6 fails and `defects.json` lists
+the cell; a real emptying (a column marked `may_be_emptied`) has NULL in both and passes.
+In an export without its bundle, only the answer key tells them apart.
 
 A defect's impact is decided by forge from the corrupted state, per defect, not by the
 operation's kind: the same `null_cells` is `C6` on a tracked column and `none` on an
@@ -168,17 +172,17 @@ on the fixtures (each line assumes a clean source and no earlier operation; your
 | Target | Operation | Declares |
 |---|---|---|
 | `prop__capacity__units` (tracked) | `mutate_cells` `scale` | C6 |
-| `prop__capacity__retiring` and the other never-NULL untracked engine-written columns | `null_cells` | `contract-only` (`engine-column-holds-type`) |
-| `prop__capacity__open` (a gated type's never-NULL tracked BOOLEAN) | `null_cells` | the same contract-rule breakage (`engine-column-holds-type`) as nulling `prop__capacity__retiring`, plus C6 because the column is tracked — the declaration `prop__capacity__allocated` gets |
+| `prop__capacity__retiring` and the other never-NULL untracked engine-written columns | `null_cells` | C24 |
+| `prop__capacity__open` (a gated type's never-NULL tracked BOOLEAN) | `null_cells` | C24 as for `prop__capacity__retiring`, plus C6 because the column is tracked — the declaration `prop__capacity__allocated` gets |
 | `prop__capacity__queue` (tracked reference to `engine__queue`) | `dangle_reference` | C6, C17 |
 | `prop__capacity__queue` | `mispoint_reference` | C6 |
 | `records__engine__queue.prop__serves` (enum-domained) | `mutate_cells` `out_of_domain` | C16, plus C17 for each waiter whose non-NULL `elem__eligible` it governs |
-| a row of an engine kind | `duplicate_rows` | C17 when another row references it, else `contract-only` |
+| a row of an engine kind | `duplicate_rows` | C23, plus C17 when another row references it |
 | `prop__state__<L>` (tracked lifecycle state) | `mutate_cells` to a value outside L's states | C6, C16, C18 |
 | `prop__state__<L>` | `mutate_cells` `resample` to another state | C6 |
-| `prop__entered__<L>` (untracked) | `mutate_cells` | `none` |
+| `prop__entered__<L>` (untracked) | `mutate_cells` | `none`, or C21 when the new instant lies past `slice_at` |
 | `records__engine__decision.prop__subject` (any-kind reference) | `dangle_reference` | C17, C18 |
-| an engine-written column | `schema_drift` retype away from its contract type, values still casting | `contract-only` (`engine-column-holds-type`) |
+| an engine-written column | `schema_drift` retype away from its contract type, values still casting | C12 (a roles `elem__run` or a decision's `prop__run` carries no `engine_written`: `none`) |
 | an engine-written column | `schema_drift` rename or drop | C12, plus what the vanished column carried: C11 for a tracked one, C13 too on a rename of a round-trippable tracked one (a drop leaves C13 nothing to check), C18 for a lifecycle state or run column |
 
 ## Structural breaks are declared, not avoided
@@ -187,8 +191,8 @@ Corrupters break conformance on purpose, structural checks included, and every b
 declared. Only `schema_drift` can break a structural check, and only two:
 
 - **C12**: renaming or dropping an engine-written column (the type no longer carries
-  the column under its contract name), or renaming any column to a name whose property
-  part contains `__`. Renaming `records__bed.prop__capacity__units` on the bed world
+  the column under its contract name), retyping one away from its contract type, or
+  renaming any column to a name whose property part contains `__`. Renaming `records__bed.prop__capacity__units` on the bed world
   declares one `column_rename` with impact C11, C12, C13, and `validate` fails exactly
   those three.
 - **C3**: renaming or dropping a column an `ids_of_kind_in` names
@@ -215,7 +219,7 @@ choosing it, and say in the header where a student sees the defect:
   shows nothing of a lost middle event. One `drop_events` operation declares a mix
   of impacts, decided per lost row: `none` for a middle row, C13 for a series'
   first row (written at the record's creation), C6 for its last row (the records
-  row no longer matches its history), `contract-only` (`history-value-changes`) where the loss brings
+  row no longer matches its history), C22 where the loss brings
   two equal values together. Read `counts.by_impact` and say the mix in the
   header; do not promise one impact per operation.
 - `null_cells` on a history-tracked column changes the records row, not its history: a
@@ -261,8 +265,8 @@ all keeps its own message (`… matches no <kind>-eligible column in any resolve
    `row_census` block (rows per table and per history series), the population your
    `target` draws from, so a `rate` or `count` can be chosen against a real
    denominator. Two per-column declarations bound the edit: `min` / `max` are the value
-   domain the producer enforces, so a value pushed past them breaks `declared-value-holds` (`contract-only`
-   unless a check also fires), and a `required` column is one a real run never leaves NULL. Breaking either
+   domain the producer enforces, so a value pushed past them breaks C24, and a `required`
+   column is one a real run never leaves NULL (C24 again). Breaking either
    is often the point; make it a choice.
 
 2. **Look up only the types you change** (assistant step). For a block you edit
@@ -284,15 +288,17 @@ all keeps its own message (`… matches no <kind>-eligible column in any resolve
    `mutate_cells` of the config writes that column): exit 0, `units_selected=0`, and a
    `defects.json` whose `defects` list is empty. Check `counts.by_class` and each
    defect's `impact` against your intent. Then `validate`'s failing checks must be
-   exactly the check codes the manifest declares (the sentinels never fail a check).
+   exactly the check codes the manifest declares (`none` never fails a check).
 
    A non-zero exit names what failed:
    - a `ConfigError`: a bad, unknown or missing field, or a violated cross-field rule;
    - a `CorruptValidationError`: a rule the emit decides (an unknown table, column or
      `where` key, a `where` or placement value outside its column's declared ones, a `history`-only operation aimed elsewhere, the reference refusal, an
      output directory that already holds an emit) or a source emit that is not
-     conformant. A corrupted bundle that fails a check cannot be corrupted again, so
-     chain defects as operations in one config;
+     conformant: a source must pass every check `validate` runs, as it always had to. A
+     corrupted bundle that fails a check (one duplicate, one deleted record, one tied
+     event is enough) cannot be corrupted again, so chain defects as operations in one
+     config;
    - a `CorruptError` saying the corrupted emit fails a check `defects.json` would not
      declare and that "this is a forge defect": forge's self-check found a break no
      defect declares. That is a bug in forge to report (with the config and the
@@ -332,7 +338,7 @@ While authoring, flag (a `note` finding, or fix in passing):
   that world's rows (do not invent counts; Principle #7).
 - `config.yaml` opens with the four-part header (**Teaches**, **validate**,
   **defects.json**, **In an export**); each operation carries a one-line comment.
-- `expect.yaml`: exact `defect_counts` and `impact_union` (the non-sentinel codes), and
+- `expect.yaml`: exact `defect_counts` and `impact_union` (the check codes, never `none`), and
   `contains_defects` naming the lesson's records by `location.row.keys` with their
   `impact`. Curate it so every declared code fires on `validate` and no undeclared one
   does: the gate asserts `validate`'s failing set equals the union.

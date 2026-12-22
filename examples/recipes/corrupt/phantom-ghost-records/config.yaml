@@ -2,7 +2,7 @@
 # ============================================================
 # Teaches: A ghost: a staff row that never existed (s010), built from s001's
 #   row (a nurse) with a name borrowed from s002 (Owen Reed). It passes every
-#   check and every contract rule; only the answer key, defects.json, knows.
+#   check; only the answer key, defects.json, knows.
 #
 # validate: nothing fails. Staff has no tracked property and nothing
 #   references the ghost.

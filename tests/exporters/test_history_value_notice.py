@@ -129,6 +129,13 @@ _UNREADABLE = pytest.mark.nonconformant_emit(
 )
 """The marker of a test whose emit breaks nothing but by unreadable texts."""
 
+_UNREADABLE_COPY = pytest.mark.nonconformant_emit(
+    checks={"C6", "C23"},
+    reason="history texts their property's type cannot hold, of a record whose row is "
+    "doubled, are what the notice counts",
+)
+"""`_UNREADABLE` where `duplicate_g0` doubled a record."""
+
 
 @pytest.fixture
 def damaged(tmp_path: Path) -> Path:
@@ -663,7 +670,7 @@ def test_history_fact_whose_selection_leaves_the_rows_out_draws_none(
     assert delivered_notices(lines) == []
 
 
-@_UNREADABLE
+@_UNREADABLE_COPY
 @pytest.mark.parametrize(
     ("config", "runs", "table", "column"),
     [
@@ -700,7 +707,7 @@ def test_duplicated_record_counts_both_rows(
     assert (table, column, len(nulls)) in notices
 
 
-@_UNREADABLE
+@_UNREADABLE_COPY
 def test_duplicated_record_counts_both_rows_of_a_type1_answer(tmp_path: Path) -> None:
     """The same in a `state(T)` ask's type-1 table."""
     bundle = duplicate_g0(write_world(tmp_path / "bundle", TWO_QTY))
@@ -940,6 +947,11 @@ def test_window_counts_its_end_horizon_once(
     week, g1 since the change only at its end: one notice counting both."""
     texts: Texts = {("g0", "qty", 3 * DAY_NS): "twelve", **TWO_QTY}
     bundle = write_world(tmp_path / "bundle", texts)
+    execute_recounted(
+        bundle,
+        "DELETE FROM history WHERE property = 'qty' AND record_id = 'g0'"
+        f" AND sim_time = {CHANGED_AT}",
+    )
     out, drip = tmp_path / "out", dripped(config)
 
     first = delivered_notices(export(bundle, drip, out, (("--next",),), capsys))

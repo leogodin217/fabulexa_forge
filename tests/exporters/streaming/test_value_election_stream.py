@@ -160,8 +160,8 @@ _MEMBERSHIP_RENDER_COLS: list[dict[str, object]] = [
     {"name": "elem__amount", "type": "DOUBLE"},
     {"name": "elem__payload", "type": "VARCHAR"},
     {"name": "elem__stamped", "type": "BIGINT"},
-    {"name": "member__owner__kind", "type": "VARCHAR"},
-    {"name": "member__owner__id", "type": "VARCHAR"},
+    {"name": "member__subject__kind", "type": "VARCHAR"},
+    {"name": "member__subject__id", "type": "VARCHAR"},
 ]
 
 _OWNER_RECORD_COLS: list[dict[str, object]] = [
@@ -424,8 +424,8 @@ class TestMembershipStreamRenderValidation:
             [
                 _membership_stream_render(
                     "waiters",
-                    ["owner"],
-                    render={"owner": DecimalElection(decimal=(6, 3))},
+                    ["subject"],
+                    render={"subject": DecimalElection(decimal=(6, 3))},
                 )
             ]
         )

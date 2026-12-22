@@ -545,7 +545,7 @@ _SCENARIOS: dict[str, list[dict[str, object]]] = {
         _delete("records__courier", None, {"count": 1}),
         _dangle("records__order", _ORDER_REFERENCES, {"rate": 0.5}),
         _dangle("records__engine__decision", ["prop__subject"], _ONE),
-        _dangle("membership__engine__queue__waiters", ["member__waiter__id"], _ONE),
+        _dangle("membership__engine__queue__waiters", ["member__subject__id"], _ONE),
     ],
     "copy-insert-null-mispoint": [
         _operation("duplicate_rows", {"table": "records__order"}, {"count": 2}),
@@ -658,7 +658,7 @@ _MANIFEST_RUN: list[dict[str, object]] = [
     _delete("records__customer", {"record_id": "k01"}, _ONE),
     _dangle("records__order", ["prop__customer"], _ONE),
     _dangle("records__order", ["prop__courier"], _ONE),
-    _dangle("membership__engine__queue__waiters", ["member__waiter__id"], _ONE),
+    _dangle("membership__engine__queue__waiters", ["member__subject__id"], _ONE),
     _operation(
         "duplicate_rows",
         {"table": "records__order", "where": {"record_id": "o01"}},
@@ -676,7 +676,7 @@ membership row deleted."""
 _DANGLED_KINDS = {
     "prop__customer": {"customer"},
     "prop__courier": {"courier"},
-    "member__waiter__id": {"customer", "order"},
+    "member__subject__id": {"customer", "order"},
 }
 """The kinds each dangled column of `_MANIFEST_RUN` can reference (a waiter
 is a customer or an order)."""
@@ -705,7 +705,7 @@ def test_manifest_orphan_keys_equal_the_run_entry(tmp_path: Path) -> None:
         (key["kind"], key["record_id"]): key for key in _marks(out)[-1]["orphan_keys"]
     }
     manifest = json.loads((out / "defects.json").read_text(encoding="utf-8"))
-    assert manifest["defect_manifest_version"] == 4
+    assert manifest["defect_manifest_version"] == 5
 
     carried: dict[tuple[str, str], list[object]] = {}
     unkeyed: list[str] = []

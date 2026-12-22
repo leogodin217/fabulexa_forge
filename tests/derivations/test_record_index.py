@@ -136,6 +136,11 @@ class TestVerbatimProjection:
 class TestDistinctCollapse:
     """A duplicated row carrying the identical pair yields one relation row."""
 
+    @pytest.mark.nonconformant_emit(
+        checks={"C23"},
+        reason="r1's records row is doubled: what the relation makes of the copy is "
+        "the subject",
+    )
     def test_duplicate_row_collapses(self, tmp_path: Path) -> None:
         emit_dir = _build_emit(
             tmp_path,
@@ -164,7 +169,7 @@ class TestForkPathFilter:
             tmp_path,
             record_rows=[
                 ("trunk", "r1", 10, True, None, 10, 0, "a", "1"),
-                ("other", "r2", 10, True, None, 10, 1, "a", "2"),
+                ("other", "r2", 10, True, None, 10, 0, "a", "2"),
             ],
             history_rows=[
                 _status_seed("r1", 10),

@@ -108,7 +108,7 @@ def _k99_bundle(tmp_path: Path) -> Path:
     with duckdb.connect(str(bundle / "run.duckdb")) as conn:
         conn.execute(
             "UPDATE membership__engine__queue__waiters"
-            " SET member__waiter__id = 'k99' WHERE member__waiter__kind = 'customer'"
+            " SET member__subject__id = 'k99' WHERE member__subject__kind = 'customer'"
         )
     return bundle
 
@@ -134,7 +134,7 @@ def test_source_shape_renders_orphan_keys(marked: Path, ask: str) -> None:
     """A source shape's `state(60)` and `window(30, 61)` render the orphan
     keys at translated sites: the orders' `customer` 0 (o01's k01), -1 (o03's
     dangle, its recorded index) and 1 (o02's deleted k02, its old index); the
-    waiters' `waiter_id` -1 (the dangled order) and 1 (k02); no notice."""
+    waiters' `subject_id` -1 (the dangled order) and 1 (k02); no notice."""
     tables, unrenderable = _ask_shape(marked, _SOURCE_SHAPE, ask)
 
     assert {row["id"]: row["customer"] for row in tables["orders"]} == {
@@ -142,7 +142,7 @@ def test_source_shape_renders_orphan_keys(marked: Path, ask: str) -> None:
         1: -1,
         2: 1,
     }
-    assert {row["waiter_kind"]: row["waiter_id"] for row in tables["waiters"]} == {
+    assert {row["subject_kind"]: row["subject_id"] for row in tables["waiters"]} == {
         "order": -1,
         "customer": 1,
     }
@@ -157,14 +157,14 @@ def test_source_shape_renders_orphan_keys(marked: Path, ask: str) -> None:
 @pytest.mark.parametrize("ask", _ASKS)
 def test_source_shape_delivers_unrenderable_notice(tmp_path: Path, ask: str) -> None:
     """An unrecorded orphan (q02's customer waiter hand-pointed at k99)
-    renders the BIGINT `waiter_id` NULL, and the ask delivers exactly one
+    renders the BIGINT `subject_id` NULL, and the ask delivers exactly one
     `reference-unrenderable` notice for it through the shaped notice sink."""
     tables, unrenderable = _ask_shape(_k99_bundle(tmp_path), _SOURCE_SHAPE, ask)
 
-    (k99,) = [row for row in tables["waiters"] if row["waiter_kind"] == "customer"]
-    assert k99["waiter_id"] is None
+    (k99,) = [row for row in tables["waiters"] if row["subject_kind"] == "customer"]
+    assert k99["subject_id"] is None
     assert [message.split(":", 1)[0] for message in unrenderable] == [
-        "table 'waiters' column 'waiter_id'"
+        "table 'waiters' column 'subject_id'"
     ]
     assert " 1 reference(s) " in unrenderable[0]
 

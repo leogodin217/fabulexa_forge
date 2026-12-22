@@ -346,15 +346,15 @@ def test_keys_undeclared_registry_proposes_record_index(tmp_path: Path) -> None:
 #: active order (types by name, then engine kinds by name), each owner's
 #: collections in sidecar order, each with its element fields bare.
 _SPANNING_COLLECTIONS = [
-    ("courier", "capacity__holders", ["holder", "claim"]),
-    ("customer", "roles__bound", ["lifecycle", "run"]),
-    ("customer", "roles__output", ["lifecycle", "run"]),
+    ("courier", "capacity__holders", ["subject", "claim"]),
+    ("customer", "roles__bound", ["lifecycle", "run", "role_name", "bound"]),
+    ("customer", "roles__output", ["lifecycle", "run", "role_name", "bound"]),
     ("depot", "booking__free_list", ["slot_start", "slot_end"]),
     ("depot", "booking__supply_modulations", ["at", "delta"]),
-    ("order", "roles__bound", ["lifecycle", "run"]),
-    ("order", "roles__output", ["lifecycle", "run"]),
+    ("order", "roles__bound", ["lifecycle", "run", "role_name", "bound"]),
+    ("order", "roles__output", ["lifecycle", "run", "role_name", "bound"]),
     ("engine__pairing", "pairs", ["partner"]),
-    (QUEUE_KIND, WAITERS, ["waiter"]),
+    (QUEUE_KIND, WAITERS, ["subject", "on_acquired_rule"]),
 ]
 
 
@@ -856,18 +856,19 @@ def test_every_collection_empty_offers_no_alternative_to_uncomment(
 
 def test_documented_proposal_streams_clean(tmp_path: Path) -> None:
     """Claim 31: a collection with no element fields (the adapter's
-    `engine__queue` `waiters`) is proposed `fields: []` and its fieldless
-    owner `properties: []`, both withheld for having no rows; the proposal and
-    the alternative uncommented and named load and stream clean, unedited and
-    with the withheld entries uncommented."""
+    `engine__queue` `waiters`) is proposed `fields: []`, withheld for having
+    no rows, and its fieldless owner `properties: []` (live: the queue the
+    vehicles name is its row); the proposal and the alternative uncommented
+    and named load and stream clean, unedited and with the withheld entries
+    uncommented."""
     _build_documented_streaming_emit(
         tmp_path, scenario_description="A city fleet simulation."
     )
     content = _generate(tmp_path)
     assert (
-        f"    # - name: {QUEUE_KIND}\n"
-        f"    #   kind: {QUEUE_KIND}\n"
-        "    #   properties: []\n" in content
+        f"    - name: {QUEUE_KIND}\n"
+        f"      kind: {QUEUE_KIND}\n"
+        "      properties: []\n" in content
     )
     assert (
         f"#   #   membership: {{kind: {QUEUE_KIND}, property: {WAITERS}}}\n"

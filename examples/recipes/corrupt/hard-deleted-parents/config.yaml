@@ -7,10 +7,11 @@
 #   row, not one.
 #
 # validate: C6 (p001's status history has no record), C10 (the bed stay names
-#   a patient that does not exist) and C17 (a reference resolves to exactly
-#   one record) fail; C9 (the pin) passes.
+#   a patient that does not exist), C17 (a reference resolves to exactly one
+#   record) and C23 (`record_index` runs from 0: Bob's 1 is left alone) fail;
+#   C9 (the pin) passes.
 #
-# defects.json: deleted_row x2: d001, impact C17; p001, impact C6 and C10.
+# defects.json: deleted_row x2: d001, impact C17; p001, impact C6, C10 and C23.
 #
 # In an export: Run `fabulexa-forge init --mode source` on the corrupted
 #   bundle, then `fabulexa-forge export --fmt csv` with the proposal unedited.

@@ -58,7 +58,7 @@ def test_waiter_joins_carry_acquired_delay(tmp_path: Path) -> None:
             MembershipStream(
                 name="waits",
                 membership={"kind": "engine__queue", "property": "waiters"},
-                fields=["waiter", "priority", "acquired_delay"],
+                fields=["subject", "priority", "acquired_delay"],
             )
         ],
     )
@@ -69,16 +69,16 @@ def test_waiter_joins_carry_acquired_delay(tmp_path: Path) -> None:
         {
             "record_id": "q01",
             "join_index": "0",
-            "waiter_kind": "patient",
-            "waiter_id": "p01",
+            "subject_kind": "patient",
+            "subject_id": "p01",
             "priority": "0",
             "acquired_delay": str(5 * MINUTE),
         },
         {
             "record_id": "q01",
             "join_index": "1",
-            "waiter_kind": "patient",
-            "waiter_id": "p02",
+            "subject_kind": "patient",
+            "subject_id": "p02",
             "priority": "0",
             "acquired_delay": "0",
         },

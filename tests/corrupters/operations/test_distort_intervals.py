@@ -84,7 +84,7 @@ _TEAM_HOLDERS = "membership__team__capacity__holders"
 
 _HOLDER_ELEMENTS = (
     {"name": "elem__tag", "type": "VARCHAR"},
-    *member_columns("doctor", ("doctor",)),
+    *member_columns("subject", ("doctor",)),
 )
 _ACTOR = TypeDecl(
     name="actor",
@@ -150,8 +150,8 @@ def _row(
         "joined_sim_time": joined,
         "left_sim_time": left,
         "elem__tag": tag,
-        "member__doctor__kind": "doctor",
-        "member__doctor__id": doctor_id,
+        "member__subject__kind": "doctor",
+        "member__subject__id": doctor_id,
     }
 
 
@@ -900,7 +900,7 @@ def test_interval_locality_only_timing_cells_of_counted_rows_change() -> None:
     assert table.spec is original_spec
     assert table.data.num_rows == 2
     assert table.data.column("elem__tag").to_pylist() == ["keep", "keep"]
-    assert table.data.column("member__doctor__id").to_pylist() == ["d1", "d1"]
+    assert table.data.column("member__subject__id").to_pylist() == ["d1", "d1"]
     assert table.data.column("joined_sim_time").to_pylist() == [10, 25]
 
 

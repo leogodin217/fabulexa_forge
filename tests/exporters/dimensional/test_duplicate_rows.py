@@ -116,7 +116,7 @@ _OPERATIONS = {
     name: dup_hold
     target:
       table: membership__courier__capacity__holders
-      where: {member__holder__id: o02}
+      where: {member__subject__id: o02}
     amount: {count: 1}
 """,
     "dangle": _DUPLICATE_ORDER

@@ -17,9 +17,19 @@ from typing import TYPE_CHECKING
 
 import duckdb
 import pytest
-from _support.corrupt_runs import delete_record, presentation_dir, run_corrupt
+from _support.corrupt_runs import (
+    delete_record,
+    null_cell,
+    presentation_dir,
+    run_corrupt,
+)
 from _support.emit_rows import structural_row
-from _support.host_world import Host, host_decls, write_hosts_emit
+from _support.host_world import (
+    Host,
+    host_decls,
+    host_presentation_keys,
+    write_hosts_emit,
+)
 
 from fabulexa_forge.config.models import Amount, DangleReference, Target
 from fabulexa_forge.corrupters.operations.dangle_reference import (
@@ -354,21 +364,30 @@ def test_a_key_whose_every_exchange_is_held_takes_two(tmp_path: Path) -> None:
     assert key["presentation_id"] in _read_as("DATE", twice) - once - {own}
 
 
-@pytest.mark.parametrize(
-    ("key_type", "keys"),
-    [
-        pytest.param(
-            "TINYINT", [str(value) for value in range(-128, 128)], id="every-value-held"
-        ),
-        pytest.param("VARCHAR", [None, "H-1"], id="null-target-key"),
-    ],
-)
-def test_a_key_with_no_slip_is_not_recorded(
-    tmp_path: Path, key_type: str, keys: list[str | None]
-) -> None:
-    """The orphan has an index and no `presentation_id`."""
-    key = _one_orphan(tmp_path, key_type, keys, _TYPO)
+def test_a_key_with_no_slip_is_not_recorded(tmp_path: Path) -> None:
+    """Every TINYINT is a host's key: the orphan has an index and no
+    `presentation_id`."""
+    key = _one_orphan(tmp_path, "TINYINT", [str(v) for v in range(-128, 128)], _TYPO)
 
+    assert set(key) == {"kind", "record_id", "record_index"}
+
+
+def test_a_null_target_key_is_not_recorded(tmp_path: Path) -> None:
+    """The log's host has had its key nulled earlier in the run: the orphan
+    has an index and no `presentation_id`."""
+    hosts = [Host("Host-000", "H-0"), Host("Host-001", "H-1")]
+    source = write_hosts_emit(tmp_path / "src", "VARCHAR", hosts, [0])
+    out = run_corrupt(
+        source,
+        [
+            null_cell("records__host", "Host-000", "presentation_id"),
+            mistype("records__log", ["prop__host"], _TYPO),
+        ],
+        tmp_path / "out",
+        3,
+    )
+
+    (key,) = _recorded(out).values()
     assert set(key) == {"kind", "record_id", "record_index"}
 
 
@@ -489,7 +508,7 @@ def test_a_dangle_moves_past_a_misspellings_index(tmp_path: Path) -> None:
         types=host_decls("VARCHAR"),
         lifecycles=(),
         engine_kinds=(),
-        extra=None,
+        extra={"presentation_keys": host_presentation_keys("VARCHAR")},
         slice_at=0,
     )
     rows: dict[str, list[dict[str, object]]] = {

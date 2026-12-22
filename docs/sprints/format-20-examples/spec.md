@@ -1,7 +1,8 @@
 # Sprint: format-20-examples
 
 Plan `finish`, item C2, second part. Standard tier. Runs on its own branch `format-20-examples`, cut from main after
-[`revendor-20`](../revendor-20/spec.md) has landed and the kits have switched. No file of C3 (Cascade's configs) is touched here, so both can run at once; H1 can start too.
+the sprint `revendor-20` has landed and the kits have switched (what it changed for readers: [`loom-base-format-20.md`](../../migrations/loom-base-format-20.md), [`defects-json-5.md`](../../migrations/defects-json-5.md)). No file of C3 (Cascade's configs) is touched here, so both can run at once; H1 can start too.
+The items part 1 assigned to this sprint's phases: [`carried-items.md`](carried-items.md).
 
 ## Purpose
 
@@ -56,19 +57,21 @@ With it: `selection-spine.md` (the domain row; the forward constraint closes), `
 `the-contract-does-not-list-a-roles-collection-s-role-names-…` closes.
 
 ### Phase 2 (E2): What an empty value and an ended wait mean (0.75 h)
-**Cause:** format 20 lets a value be emptied and a wait end for a third reason. **Delivers:** the text of `../revendor-20/downstream.md` § What a learner sees, in `dimensional.md`, `source.md`, `streaming.md` and the export-config skill,
+**Cause:** format 20 lets a value be emptied and a wait end for a third reason. **Delivers:** the text of [`emptied-values.md`](emptied-values.md), in `dimensional.md`, `source.md`, `streaming.md` and the export-config skill,
 each trap with a query that a test runs on the pathway recipe world, where a patient leaves her ward and so already has an emptied value; how a wait ended (gave up, turned away, left: the record's next state tells) in the skill.
 **Tests:** the skill's queries on an emptied fixture, one row inside the gap each; `json_keys.keep` over a decision's `context` with a null key.
 
 ### Phase 3 (E3): The published pages (1.5 h)
 **Cause:** the emits moved. The rows of nhs, security-logs, saas-billing, ride-sharing and parent-child did not, so their configs change in the header alone (format, commit).
+**Changed since the plan (control, 2026-12-21):** at the final freeze (`65e40fad5`) the invented columns of every projected world but ride-sharing differ too. The session that builds this
+phase first lists which pages of nhs, security-logs, saas-billing and parent-child quote an invented value; the hours below did not count them.
 - retail and ride-sharing-marketplace: every printed result, name and description that quotes a person or product.
 - The four `corrupt.yaml` headers and the pages that quote them: codes by count (`contract-only` is gone), and `docs/examples/retail/README.md:136`, which says `validate` fails C6 alone.
 - The skills' "format 19" and the counts in `corrupters.md` that name 4a284c048.
 **Runs:** nhs, retail, ride-sharing-marketplace and security-logs once each at the end, under `gate --exclusive`, for the pages that quote a run (`readme_sql.py`, `corrupt`). The other three run in the nightly only.
 
 ### Phase 4 (E4): The committed matrix, and cleanup (1.25 h)
-`docs/qa/merge-gate/` regenerated at a05360ac1, with one domain reading per profile that moved. Then the small findings.
+`docs/qa/merge-gate/` regenerated at 65e40fad5, with one domain reading per profile that moved. Then the small findings.
 
 **Sprint end (0.5 h):** the whole-diff review. **Total: 4.75 h.**
 

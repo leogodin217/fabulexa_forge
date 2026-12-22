@@ -1,1 +1,1 @@
-[["record_id","string"],["joined_sim_time","int64"],["join_index","int64"],["member__waiter__kind","string"],["member__waiter__id","string"],["joined_sim_time_ts","string"]]
+[["record_id","string"],["joined_sim_time","int64"],["join_index","int64"],["member__subject__kind","string"],["member__subject__id","string"],["elem__on_acquired_rule","string"],["joined_sim_time_ts","string"]]

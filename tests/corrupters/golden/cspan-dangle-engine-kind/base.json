@@ -534,14 +534,14 @@
           "type": "BIGINT"
         },
         {
-          "name": "member__waiter__kind",
+          "name": "member__subject__kind",
           "references_kinds": [
             "patient"
           ],
           "type": "VARCHAR"
         },
         {
-          "name": "member__waiter__id",
+          "name": "member__subject__id",
           "type": "VARCHAR"
         },
         {
@@ -550,6 +550,10 @@
           "references_kinds": [
             "ward"
           ],
+          "type": "VARCHAR"
+        },
+        {
+          "name": "elem__on_acquired_rule",
           "type": "VARCHAR"
         }
       ],
@@ -589,6 +593,21 @@
         {
           "name": "elem__run",
           "type": "BIGINT"
+        },
+        {
+          "name": "elem__role_name",
+          "type": "VARCHAR"
+        },
+        {
+          "name": "member__bound__kind",
+          "references_kinds": [
+            "ward"
+          ],
+          "type": "VARCHAR"
+        },
+        {
+          "name": "member__bound__id",
+          "type": "VARCHAR"
         }
       ],
       "engine_owned": false,
@@ -628,6 +647,21 @@
         {
           "name": "elem__run",
           "type": "BIGINT"
+        },
+        {
+          "name": "elem__role_name",
+          "type": "VARCHAR"
+        },
+        {
+          "name": "member__bound__kind",
+          "references_kinds": [
+            "patient"
+          ],
+          "type": "VARCHAR"
+        },
+        {
+          "name": "member__bound__id",
+          "type": "VARCHAR"
         }
       ],
       "engine_owned": false,
@@ -696,14 +730,14 @@
           "type": "BIGINT"
         },
         {
-          "name": "member__holder__kind",
+          "name": "member__subject__kind",
           "references_kinds": [
             "patient"
           ],
           "type": "VARCHAR"
         },
         {
-          "name": "member__holder__id",
+          "name": "member__subject__id",
           "type": "VARCHAR"
         },
         {

@@ -18,7 +18,8 @@ Where the base-format contract forces a difference in the records scaffold:
   positional layout of the callers' row tuples.
 - Every records row carries `origin` (`listed`) and `origin_number` (NULL).
 - A `presentation_id` column in the column list declares the type's
-  `presentation_id` at that column's type.
+  `presentation_id` at that column's type, and the caller gives its
+  `presentation_keys` entry.
 - The trunk entry carries `replication` (the schema requires it).
 - The builder adds no creation seed: the callers' history rows are the
   scenario, and a caller writes one row per tracked property and record there,
@@ -112,12 +113,15 @@ def _build_emit(
     history_rows: list[tuple[Any, ...]],
     kind: str = "item",
     record_cols: list[dict[str, object]] | None = None,
+    presentation_key: dict[str, object] | None = None,
 ) -> Path:
     """Build a minimal emit with records__<kind> and history tables.
 
     Each record row tuple follows `record_cols` (default `_RECORD_COLS`);
     each history row tuple is (fork_path, kind, record_id, property,
     sim_time, value), the creation seeds of the tracked columns included.
+    `presentation_key` is the `key` claim of the kind's `presentation_keys`
+    entry, given iff `record_cols` carries a `presentation_id`.
     """
     if record_cols is None:
         record_cols = _RECORD_COLS
@@ -131,6 +135,11 @@ def _build_emit(
         branches=[
             {"fork_path": "trunk", "parent": None, "slice_at": 9999, "replication": ""}
         ],
+        extra=(
+            {"presentation_keys": {kind: {"key": presentation_key}}}
+            if presentation_key is not None
+            else None
+        ),
     )
     return tmp_path
 
@@ -206,7 +215,12 @@ _QUEUE = EngineKindDecl(
             "prop__serves", "VARCHAR", history_tracked=False, temporal_class="constant"
         ),
     ),
-    element_columns={WAITERS: _collection_elements("priority")},
+    element_columns={
+        WAITERS: (
+            *_collection_elements("priority"),
+            {"name": "elem__on_acquired_rule", "type": "VARCHAR"},
+        )
+    },
 )
 
 
@@ -218,13 +232,17 @@ def waiter(
     subject: tuple[str, str] | None,
     priority: str | None,
 ) -> dict[str, object]:
-    """One `engine__queue.waiters` interval; `subject` is (kind, id) or None."""
+    """One `engine__queue.waiters` interval; `subject` is (kind, id) or None. It
+    names no claim: no member kind runs a lifecycle that could have queued it."""
     return membership_row(
         record_id,
         joined,
         left,
         join_index,
-        _subject_elements(subject, "priority", priority),
+        {
+            **_subject_elements(subject, "priority", priority),
+            "elem__on_acquired_rule": None,
+        },
     )
 
 
@@ -322,7 +340,7 @@ def build_membership_emit(
     `desk`) and `membership__desk__capacity__holders` (owners d1, d2, the
     unit-capacity desks whose `capacity__queue` names q1, q2), with the
     owner and member (`customer`, `staff`) records rows and the desks'
-    creation seeds. With the default intervals the emit passes C1-C20.
+    creation seeds. With the default intervals the emit passes C1-C25.
 
     Args:
         tmp_path: The emit directory.
@@ -378,8 +396,8 @@ def zero_width_variant(
     rows: Sequence[dict[str, object]], record_id: str
 ) -> list[dict[str, object]]:
     """`rows` plus a zero-width interval on `record_id`, joined and left at
-    VARIANT_JOINED. Breaks the contract's join-order rule (a member that joins
-    and leaves within one instant has no row); no C1-C20 check flags it."""
+    VARIANT_JOINED. Breaks C10 (left_sim_time <= joined_sim_time: a member that
+    joins and leaves within one instant has no row)."""
     return _with_interval(rows, record_id, VARIANT_JOINED, VARIANT_JOINED)
 
 

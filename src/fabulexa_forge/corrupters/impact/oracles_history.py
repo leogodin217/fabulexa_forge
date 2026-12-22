@@ -1,8 +1,12 @@
-"""The oracles for the `history`-series checks: C6, C11 and C13.
+"""The oracles for the `history`-series checks, C6, C11, C13 and C22, and for
+the slice bound, C21.
 
-Each oracle takes the series the drafts' acts reach (`touched.series_reach`),
-asks the check-exact mirror (`corrupters/mirrors.py`) which of them fail on the
-post-operation state, and returns the drafts that participate in a failing
+C21 is row-local: each instant an act writes is held to `slice_at`
+(`oracles_rows.row_clause_drafts`). C22 evaluates `validate`'s own statement
+over the touched series. Each other oracle takes the series the drafts' acts
+reach (`touched.series_reach`), asks the check-exact mirror
+(`corrupters/mirrors.py`) which of them fail on the post-operation state, and
+returns the drafts that participate in a failing
 subject, per the check's read set. See
 `docs/architecture/corrupters.md` § The impact
 model.
@@ -15,18 +19,27 @@ from typing import TYPE_CHECKING
 import numpy as np
 import pyarrow as pa
 
+from fabulexa_forge._sql import quote_identifier
 from fabulexa_forge.corrupters._shapes import is_round_trippable_type
+from fabulexa_forge.corrupters.impact.oracles_rows import (
+    RowClause,
+    quoted,
+    row_clause_drafts,
+    touched_tables,
+)
 from fabulexa_forge.corrupters.impact.touched import (
     HISTORY_TABLE,
     PHASE_END,
     PHASE_START,
     REACH_CELL,
+    REACH_COLUMN,
     REACH_HISTORY,
     REACH_ROW,
     SERIES_KEYS,
     act_identities,
     column_is,
     series_reach,
+    written_specs,
 )
 from fabulexa_forge.corrupters.mirrors import (
     c6_failures,
@@ -35,6 +48,12 @@ from fabulexa_forge.corrupters.mirrors import (
     pair_table,
     pairs_present,
     series_anchors,
+)
+from fabulexa_forge.reader.conformance import (
+    emptied_properties,
+    past_slice_sql,
+    reached_instants,
+    series_breaks_sql,
 )
 from fabulexa_forge.reader.records_columns import PROP_PREFIX
 
@@ -294,6 +313,89 @@ def c13_declaring_drafts(scope: "ResolutionScope") -> frozenset[int]:
     return _declaring(joined.filter(pa.array(at_genesis)))
 
 
+def c21_declaring_drafts(scope: "ResolutionScope") -> frozenset[int]:
+    """The drafts declaring C21 (`_check_c21`): those writing an instant
+    already reached that lies past `slice_at` after the operation, or changing
+    the column of one.
+
+    Args:
+        scope: The operation's resolution scope.
+
+    Returns:
+        Indices into scope.drafts.
+    """
+    declaring: set[int] = set()
+    for table in touched_tables(scope):
+        clauses = [
+            RowClause(
+                columns=(column,),
+                failing_sql=past_slice_sql(quoted(column), "?"),
+                params=(scope.slice_at,),
+                reads=(),
+            )
+            for column in reached_instants(scope.state.tables[table].spec)
+        ]
+        if clauses:
+            declaring |= row_clause_drafts(scope, table, clauses, {})
+    return frozenset(declaring)
+
+
+def _broken_series(scope: "ResolutionScope", series: pa.Table) -> pa.Table:
+    """The series of `series` that `_check_c22` fails after the operation,
+    with whether each holds an unmarked late NULL (`emptied`); one
+    statement."""
+    state = scope.state
+    keys = ", ".join(quote_identifier(key) for key in SERIES_KEYS)
+    with (
+        state.register_relation(state.tables[HISTORY_TABLE].data) as history,
+        state.register_relation(series) as touched,
+    ):
+        rows = (
+            f'(SELECT "fork_path", {keys}, "sim_time", "value" FROM {history} '
+            f"SEMI JOIN {touched} USING ({keys}))"
+        )
+        broken: pa.Table = state.connection.execute(
+            f"SELECT {keys}, bool_or(emptied) AS emptied"
+            f" FROM ({series_breaks_sql(rows)}) GROUP BY {keys}",
+            [emptied_properties(written_specs(scope))],
+        ).fetch_arrow_table()
+    return broken
+
+
+def c22_declaring_drafts(scope: "ResolutionScope") -> frozenset[int]:
+    """The drafts declaring C22 (`_check_c22`): those touching a `history` row
+    of a series that breaks a clause after the operation, or changing the
+    records column of a series with a late NULL, whose `may_be_emptied` that
+    clause reads.
+
+    Args:
+        scope: The operation's resolution scope.
+
+    Returns:
+        Indices into scope.drafts.
+    """
+    reach = series_reach(scope)
+    on_history = column_is(reach, "reach", REACH_HISTORY)
+    on_column = column_is(reach, "reach", REACH_COLUMN)
+    read = reach.filter(pa.array(on_history | on_column))
+    if read.num_rows == 0 or HISTORY_TABLE not in scope.state.tables:
+        return frozenset()
+    broken = _broken_series(scope, _distinct_series(read))
+    emptied = broken.filter(broken.column("emptied"))
+    return frozenset().union(
+        *(
+            _declaring(
+                reach.filter(pa.array(mask)).join(
+                    failing.select(list(SERIES_KEYS)),
+                    keys=list(SERIES_KEYS),
+                    join_type="left semi",
+                )
+            )
+            for mask, failing in ((on_history, broken), (on_column, emptied))
+        )
+    )
+
+
 class C6Oracle:
     """C6: the history round-trip, per series, with the anchor refinement."""
 
@@ -322,3 +424,23 @@ class C13Oracle:
     def declaring_drafts(self, scope: "ResolutionScope") -> frozenset[int]:
         """See `c13_declaring_drafts`."""
         return c13_declaring_drafts(scope)
+
+
+class C21Oracle:
+    """C21: the slice bound, per instant already reached."""
+
+    code: "CheckCode" = "C21"
+
+    def declaring_drafts(self, scope: "ResolutionScope") -> frozenset[int]:
+        """See `c21_declaring_drafts`."""
+        return c21_declaring_drafts(scope)
+
+
+class C22Oracle:
+    """C22: the history series, per series."""
+
+    code: "CheckCode" = "C22"
+
+    def declaring_drafts(self, scope: "ResolutionScope") -> frozenset[int]:
+        """See `c22_declaring_drafts`."""
+        return c22_declaring_drafts(scope)

@@ -1,7 +1,7 @@
 """Group subjects: a predicate over every row sharing a key (an origin group,
-an owner's join order, a history series, a records identity, a table's index
-sequence), evaluated on the post-operation state for the keys the acts
-touched, in one statement per table.
+an owner's join order, a table's record order), evaluated on the
+post-operation state for the keys the acts touched, in one statement per
+table.
 
 See `docs/architecture/corrupters.md` § The impact
 model.
@@ -26,9 +26,9 @@ GROUP_ROWS = "g"
 
 
 def dense_order_sql(group: "Sequence[str]", index_column: str, time_column: str) -> str:
-    """The failing groups of a dense ordinal (C20's statement): within each
-    `group`, `index_column` runs 0..n-1 with no gap or repeat and
-    `time_column` does not decrease as it rises.
+    """The failing groups of a dense ordinal (C20, C23): within each `group`,
+    `index_column` runs 0..n-1 with no gap or repeat and `time_column` does not
+    decrease as it rises.
 
     Args:
         group: The group's key columns.

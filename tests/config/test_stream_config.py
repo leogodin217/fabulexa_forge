@@ -27,8 +27,8 @@ from fabulexa_forge.config.models import (
 from fabulexa_forge.errors import ConfigError
 
 #: The two unified-map temporal forms still unrepresentable on a stream's
-#: `render` map — the bare structural-instant shorthand and `date_parse`
-#: (`StreamRenderElection` excludes them; design doc § Streaming attach).
+#: `render` map at a property or field — the bare structural-instant shorthand
+#: and `date_parse` (`StreamRenderElection` excludes them; design doc § Streaming attach).
 #: The payload `instant` form attaches: it changes value text only.
 _TEMPORAL_RENDER_FORMS: list[object] = [
     "date",
@@ -315,10 +315,128 @@ def test_kind_stream_render_empty_map_rejected() -> None:
 
 @pytest.mark.parametrize("temporal_form", _TEMPORAL_RENDER_FORMS)
 def test_kind_stream_render_temporal_form_rejected(temporal_form: object) -> None:
-    """The bare literal shorthand and date_parse stay unrepresentable on a
-    stream's render map — streaming's remaining temporal exclusion."""
+    """The bare literal shorthand and date_parse are refused on a property's
+    render entry — streaming's remaining temporal exclusion."""
     with pytest.raises(ValidationError):
         KindStream.model_validate(_make_kind_stream(render={"status": temporal_form}))
+
+
+# ---------------------------------------------------------------------------
+# KindStream.created_sim_time
+# ---------------------------------------------------------------------------
+
+
+def test_kind_stream_created_sim_time_absent_is_none() -> None:
+    """Omitting `created_sim_time` -> None (the column is not published)."""
+    assert KindStream.model_validate(_make_kind_stream()).created_sim_time is None
+
+
+@pytest.mark.parametrize("form", ["timestamp", "date", "time", "timestamptz"])
+def test_kind_stream_created_sim_time_and_bare_render_parse(
+    tmp_path: Path, form: str
+) -> None:
+    """The field and its bare rendering load from YAML, beside a property's
+    typed election."""
+    path = _write_config(
+        tmp_path,
+        textwrap.dedent(f"""
+            content: state-changes
+            streams:
+              - name: orders
+                kind: order
+                created_sim_time: placed_at
+                properties: [due]
+                render: {{created_sim_time: {form}, due: {{instant: date}}}}
+            """),
+    )
+    (stream,) = load_stream_config(path).streams
+    assert isinstance(stream, KindStream)
+    assert stream.created_sim_time == "placed_at"
+    assert stream.render == {
+        "created_sim_time": form,
+        "due": InstantElection(instant="date"),
+    }
+
+
+@pytest.mark.parametrize(
+    ("overrides", "message"),
+    [
+        pytest.param({"created_sim_time": ""}, "must be non-empty", id="empty"),
+        pytest.param({"created_sim_time": None}, "has no value", id="no-value"),
+        pytest.param(
+            {
+                "created_sim_time": "placed_at",
+                "properties": ["status", "created_sim_time"],
+            },
+            "properties also names 'created_sim_time'",
+            id="also-a-property",
+        ),
+        pytest.param(
+            {
+                "created_sim_time": "placed_at",
+                "rename": {"created_sim_time": "born_at"},
+            },
+            "rename names 'created_sim_time'",
+            id="also-renamed",
+        ),
+        pytest.param(
+            {"created_sim_time": "placed_at", "render": {"status": "date"}},
+            r"render key 'status'.*\{instant: date\}",
+            id="bare-on-a-property",
+        ),
+        pytest.param(
+            {"render": {"created_sim_time": "date"}},
+            r"render key 'created_sim_time'.*\{instant: date\}",
+            id="bare-without-the-field",
+        ),
+        pytest.param(
+            {
+                "created_sim_time": "placed_at",
+                "render": {"created_sim_time": {"instant": "date"}},
+            },
+            "render.created_sim_time takes a bare rendering",
+            id="typed-instant",
+        ),
+        pytest.param(
+            {
+                "created_sim_time": "placed_at",
+                "render": {"created_sim_time": {"decimal": [6, 3]}},
+            },
+            "render.created_sim_time takes a bare rendering",
+            id="typed-decimal",
+        ),
+    ],
+)
+def test_kind_stream_created_sim_time_refusals(
+    overrides: dict[str, object], message: str
+) -> None:
+    """Each load refusal of the field and of its rendering."""
+    with pytest.raises(ValidationError, match=message):
+        KindStream.model_validate(_make_kind_stream(**overrides))
+
+
+def test_property_named_created_sim_time_works_without_the_field() -> None:
+    """Without the field, `created_sim_time` in `properties`, `rename` and
+    `render` is an author property of that name."""
+    ks = KindStream.model_validate(
+        _make_kind_stream(
+            properties=["created_sim_time"],
+            rename={"created_sim_time": "born_at"},
+            render={"created_sim_time": {"instant": "date"}},
+        )
+    )
+    assert ks.created_sim_time is None
+    assert ks.properties == ["created_sim_time"]
+    assert ks.rename == {"created_sim_time": "born_at"}
+    assert ks.render == {"created_sim_time": InstantElection(instant="date")}
+
+
+def test_membership_stream_refuses_created_sim_time() -> None:
+    """A membership stream has no `created_sim_time`: an unknown field."""
+    with pytest.raises(ValidationError, match=r"(?s)created_sim_time.*Extra inputs"):
+        MembershipStream.model_validate(
+            _make_membership_stream(created_sim_time="placed_at")
+        )
 
 
 # ---------------------------------------------------------------------------
