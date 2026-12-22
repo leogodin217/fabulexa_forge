@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 from _support.emit_rows import history_row
+from _support.sidecar_builder import Defect
 
 from fabulexa_forge.derivations.properties import build_tie_counts_sql
 from fabulexa_forge.derivations.tape_end import build_tape_end_disagreement_sql
@@ -89,7 +90,8 @@ def _last_text(series: Series) -> str | None:
 def _write_records(
     dest: Path, records: Mapping[str, Mapping[str, Series]], properties: Sequence[str]
 ) -> Path:
-    """One widget per entry, with each property's series and the cell it ends on."""
+    """One widget per entry, with each property's series and the cell it ends on;
+    written as a defect, for tied and repeated texts are the subject (C22)."""
     return write_fold_emit(
         dest,
         fold_type(KIND, [tracked(prop) for prop in properties]),
@@ -109,6 +111,7 @@ def _write_records(
             for prop, rows in series.items()
             for instant, text in rows
         ],
+        defect=Defect("tied or repeated texts"),
     )
 
 

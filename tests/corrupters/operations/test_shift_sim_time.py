@@ -311,7 +311,7 @@ def test_offset_shift_past_slice_at_removing_anchor_declares_c6(
     outcome = _apply(
         state, sidecar, _offset(160.0, 160.0), count=1, where={"sim_time": "40"}
     )
-    assert _impacts(state, outcome, sidecar) == [("C6",)]
+    assert _impacts(state, outcome, sidecar) == [("C6", "C21")]
 
 
 def test_offset_non_anchor_shifted_above_anchor_declares_c6_and_c13(
@@ -520,17 +520,17 @@ def test_chained_collide_run_declares_tick_collision_only_on_shared_ticks(
     assert rows == [(5, "dispatched"), (5, "placed"), (60, "delivered")]
 
 
-def test_collide_non_anchor_declares_contract_only(sidecar: Sidecar) -> None:
+def test_collide_non_anchor_declares_c22(sidecar: Sidecar) -> None:
     """Anchor is (40, "active"); colliding the non-anchor (20, "mid") onto
     its predecessor (10) leaves the anchor untouched -- the canonical tick
-    collision, a broken contract rule but not C6."""
+    collision (C22), but not C6."""
     state = _state(
         sidecar,
         [_row(10, "old"), _row(20, "mid"), _row(40, "active")],
         records_rows=[_records_row("active", last_mutation_sim_time=40)],
     )
     outcome = _apply(state, sidecar, _COLLIDE, count=1, where={"sim_time": "20"})
-    assert _impacts(state, outcome, sidecar) == [("contract-only",)]
+    assert _impacts(state, outcome, sidecar) == [("C22",)]
 
 
 def test_collide_anchor_onto_differing_predecessor_declares_c6(
@@ -545,24 +545,24 @@ def test_collide_anchor_onto_differing_predecessor_declares_c6(
         records_rows=[_records_row("active", last_mutation_sim_time=40)],
     )
     outcome = _apply(state, sidecar, _COLLIDE, count=1, where={"sim_time": "40"})
-    assert _impacts(state, outcome, sidecar) == [("C6",)]
+    assert _impacts(state, outcome, sidecar) == [("C6", "C22")]
 
 
-def test_collide_anchor_onto_equal_resolved_value_declares_contract_only(
+def test_collide_anchor_onto_equal_resolved_value_declares_c22(
     sidecar: Sidecar,
 ) -> None:
     """Anchor (40, "same") collides onto predecessor tick 10, whose value is
     identical: the tie-break resolves to "same" either way, which still
     round-trips against the records cell -- the actual-divergence stance
-    declares no check, only the tick collision's broken contract rule,
-    despite anchor participation."""
+    declares no C6, only the tick collision (C22), despite anchor
+    participation."""
     state = _state(
         sidecar,
         [_row(10, "same"), _row(40, "same")],
         records_rows=[_records_row("same", last_mutation_sim_time=40)],
     )
     outcome = _apply(state, sidecar, _COLLIDE, count=1, where={"sim_time": "40"})
-    assert _impacts(state, outcome, sidecar) == [("contract-only",)]
+    assert _impacts(state, outcome, sidecar) == [("C22",)]
 
 
 # ---------------------------------------------------------------------------
@@ -628,7 +628,7 @@ def test_swap_not_involving_anchor_declares_none_on_both(
 ) -> None:
     """Anchor is (90, "Alice"); swapping the two older, non-anchor rows
     leaves the anchor untouched, and both ticks stay occupied (the genesis
-    tick included) -- no check fires and no contract rule breaks."""
+    tick included) -- no check fires."""
     state = _state(
         sidecar,
         [_row(10, "v0"), _row(30, "v1"), _row(90, "Alice")],

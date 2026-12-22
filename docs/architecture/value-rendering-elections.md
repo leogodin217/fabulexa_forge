@@ -195,9 +195,10 @@ entries publish, which is what its `u` events are decided on
 
 An `instant` entry requires a resolved anchor — the eager pass refuses an
 anchorless invocation (`TemporalRenderRequiresAnchor`), never falls back
-to raw integers. The
-remaining temporal spellings (`date_parse`, the bare structural
-shorthand) do not attach to streaming (§ Boundaries).
+to raw integers. `date_parse` does not attach to streaming (§ Boundaries). The bare
+structural shorthand attaches at one key: `created_sim_time`, on a kind stream that
+publishes the record's creation instant ([`streaming.md`](streaming.md) § The record's
+creation instant), rendered and pinned as an `instant` entry is.
 
 ### Event-log and after-image reach (source mode)
 
@@ -402,9 +403,10 @@ change value *text*, which is exactly what a codec surface can carry —
 `decimal`, `json_keys`, and the payload `instant` all qualify,
 because the `changes` entries already pin an elected instant to a text
 form and the streaming after-image carries that same pinned text. What
-stays excluded is what the codec cannot carry or already owns: a
-structural instant's rendering is `ts`'s separate contract (the bare
-shorthand has no payload column to address), and `date_parse` re-reads a
+stays excluded is what the codec cannot carry or already owns: the
+event instant's rendering is `ts`'s separate contract (the bare
+shorthand addresses the record's creation instant and nothing else on a
+stream), and `date_parse` re-reads a
 producer string convention the wire has no reason to re-interpret — the
 temporal family's own boundary
 ([`temporal-elections.md`](temporal-elections.md) § Boundaries).
@@ -434,9 +436,9 @@ contract is external and vendored, and this surface reads it as-is.
   `changes` text. Elections ride table declarations (§ Rationale); the
   agreement gate states what a log-side declaration surface would have
   to satisfy.
-- **No streaming `date_parse` or structural shorthand** — the payload
-  `instant` election attaches per stream (§ Streaming attach); the other
-  temporal spellings remain the temporal family's exclusion
+- **No streaming `date_parse`** — the payload `instant` election attaches per
+  stream, and the structural shorthand at `created_sim_time` alone (§ Streaming
+  attach); the rest remains the temporal family's exclusion
   ([`temporal-elections.md`](temporal-elections.md) § Boundaries).
 - **No corrupter change** — `schema_drift.retype_to` remains the only
   type-breaking surface; a corrupted payload that is no JSON object, or

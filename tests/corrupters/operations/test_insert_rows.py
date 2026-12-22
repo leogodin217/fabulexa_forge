@@ -11,6 +11,8 @@ from _support.sidecar_builder import (
     EngineKindDecl,
     OriginDecl,
     TypeDecl,
+    key_space,
+    partition_key,
     prop_column,
     reference_columns,
 )
@@ -111,13 +113,16 @@ _WARD = TypeDecl(
     element_columns={
         "capacity__holders": (
             {"name": "elem__slot", "type": "VARCHAR"},
-            *member_columns("consultant", ("doctor",)),
+            *member_columns("subject", ("doctor",)),
         )
     },
 )
 _QUEUE = EngineKindDecl(
     name="engine__queue", role="dimension", description="A wait line.", columns=()
 )
+_PRESENTATION_KEYS = {
+    kind: {"key": partition_key(key_space("uuid"))} for kind in ("doctor", "patient")
+}
 
 
 def _declared(
@@ -125,13 +130,16 @@ def _declared(
 ) -> Sidecar:
     """The declaration-backed sidecar: patient (a doctor reference), doctor,
     ward (a unit-capacity type whose `capacity__holders` collection carries
-    an `elem__slot` and a doctor `consultant` member), and its queue."""
+    an `elem__slot` and a doctor `subject` member), and its queue."""
     return declared_sidecar(
         dest,
         types=(_PATIENT, _DOCTOR, _WARD),
         lifecycles=(),
         engine_kinds=(_QUEUE,),
-        extra=None if pinned_ids is None else {"pinned_ids": pinned_ids},
+        extra={
+            "presentation_keys": _PRESENTATION_KEYS,
+            **({} if pinned_ids is None else {"pinned_ids": pinned_ids}),
+        },
         slice_at=_SLICE_AT,
     )
 
@@ -191,9 +199,7 @@ def _history_row(
     }
 
 
-def _ward_row(
-    record_id: str, consultant_kind: str, consultant_id: str
-) -> dict[str, object]:
+def _ward_row(record_id: str, subject_kind: str, subject_id: str) -> dict[str, object]:
     return {
         "fork_path": _FORK_PATH,
         "record_id": record_id,
@@ -201,8 +207,8 @@ def _ward_row(
         "left_sim_time": None,
         "join_index": 0,
         "elem__slot": "morning",
-        "member__consultant__kind": consultant_kind,
-        "member__consultant__id": consultant_id,
+        "member__subject__kind": subject_kind,
+        "member__subject__id": subject_id,
     }
 
 
@@ -860,7 +866,7 @@ def test_phantom_ref_index_cell_clones_donor_verbatim(sc: Sidecar) -> None:
 
 
 def test_defect_class_acts_and_post_corruption_locator(sc: Sidecar) -> None:
-    state = _state(sc, doctors=[_doctor_row("d1")])
+    state = _state(sc, doctors=[_doctor_row("d1", presentation_id="D-1")])
     outcome = _apply(
         state, _op("records__doctor", Amount(count=1)), sc, random.Random(1)
     )
@@ -875,9 +881,9 @@ def test_defect_class_acts_and_post_corruption_locator(sc: Sidecar) -> None:
     assert draft.location.table == "records__doctor"
     keys = dict(draft.location.row.keys)
     assert keys["record_id"] != "d1"  # the fresh phantom id, not the donor's
-    # A ghost on a type with no tracked property passes every check and
-    # every contract rule.
-    assert _impacts(state, outcome, sc) == [("none",)]
+    # A ghost on a type with no tracked property passes every check but C25:
+    # it keeps its donor's presentation_id, which then repeats.
+    assert _impacts(state, outcome, sc) == [("C25",)]
 
 
 # ---------------------------------------------------------------------------

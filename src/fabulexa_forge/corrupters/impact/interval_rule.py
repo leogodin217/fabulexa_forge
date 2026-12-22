@@ -1,13 +1,12 @@
-"""The interval rule: no holders or waiters interval outlives its holder or
-its run.
+"""The C26 oracle: no hold or wait outlives its record, the lifecycle run
+that took it, or, for a wait, its record's stay in the state its claim names.
 
-The subject is one row of a type's `capacity__holders` collection or of
-`engine__queue`'s `waiters`, whose member pair names a live record of a
-declared type, the holder. The interval ends at `left_sim_time`, or is open
-when that is NULL. It breaks the rule when it outlives the holder's
-`deactivated_at`, or the end of the lifecycle run that took the hold or
-queued the wait. See `docs/architecture/corrupters.md` § The impact
-vocabulary.
+The subjects are the rows of each type's `capacity__holders` collection, of
+`engine__queue`'s `waiters` and of `engine__waiter`, read as `validate` reads
+them (`reader.conformance.hold_table`). Each is evaluated on the
+post-operation state for the rows the drafts' acts reach, with `validate`'s
+statement (`hold_breaks_sql`); a table lacking a column C26 reads fails as a
+table entry. See `docs/architecture/corrupters.md` § The impact vocabulary.
 """
 
 from __future__ import annotations
@@ -18,108 +17,82 @@ from typing import TYPE_CHECKING
 import pyarrow as pa
 
 from fabulexa_forge._sql import quote_identifier
+from fabulexa_forge.corrupters.impact.drafts import ColumnAct
 from fabulexa_forge.corrupters.impact.oracles_rows import (
-    TIMING_COLUMNS,
+    carries,
     cell_touches,
     identity_table,
-    member_pairs,
-    quoted,
 )
 from fabulexa_forge.corrupters.impact.touched import (
     HISTORY_TABLE,
     IDENTITY_SCHEMA,
     act_identities,
     act_images,
+    column_act_drafts,
+    draft_acts,
     edge_table,
     identity_keys,
     naming_rows,
     written_specs,
 )
 from fabulexa_forge.corrupters.manifest import ROW_REF_KEYS
-from fabulexa_forge.reader.conformance import records_by_kind, run_sql
+from fabulexa_forge.reader.conformance import (
+    PS_WAITER_STATUS,
+    hold_breaks_sql,
+    hold_lifecycles,
+    hold_rows_sql,
+    hold_table,
+    holder_records_sql,
+    records_by_kind,
+)
 from fabulexa_forge.reader.records_columns import (
     LIFECYCLE_RUN_PREFIX,
     LIFECYCLE_STATE_PREFIX,
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Mapping
+    from collections.abc import Mapping
 
-    from fabulexa_forge.corrupters.impact.drafts import ResolutionScope
+    from fabulexa_forge.corrupters.impact.drafts import CheckCode, ResolutionScope
     from fabulexa_forge.corrupters.state import WorkingTable
-    from fabulexa_forge.reader.sidecar import TableSpec
-
-_HOLDERS_PROPERTY = "capacity__holders"
-"""A unit-capacity type's holders collection."""
-
-_WAITERS = ("engine__queue", "waiters")
-"""The queue's (record kind, collection) of waiters."""
-
-_HOLDER_CLAIM = "elem__claim"
-"""The holder cell naming the transition whose seize took the hold."""
-
-_WAITER_CLAIM = "elem__on_acquired_rule"
-"""The waiter cell naming the transition whose seize queued the wait."""
+    from fabulexa_forge.reader.conformance import HoldTable
 
 _HISTORY_COLUMNS = frozenset({*ROW_REF_KEYS["history"], "value"})
 """Every `history` cell: a write to any of them rewrites a series row."""
 
-_LIFECYCLE_SCHEMA = pa.schema(
-    [
-        ("kind", pa.string()),
-        ("lifecycle", pa.string()),
-        ("terminal", pa.list_(pa.string())),
-    ]
-)
-"""Each lifecycle a kind runs, with its terminal states."""
 
-_RUN_NUMBER = (
-    "CASE WHEN regexp_full_match(s.value, '\\s*[+-]?[0-9]+\\s*')"
-    f" THEN {run_sql('s.value')} END"
-)
-"""A run series value as an integer; NULL for one that is not (the cast alone
-would round a decimal)."""
-
-_SAME_SERIES = (
-    "s.fork_path = c.fork_path AND s.kind = c.kind AND s.record_id = c.member"
-)
-"""A series row of the claimed interval's holder."""
+def _touches(rows: list[dict[str, object]]) -> pa.Table:
+    """`IDENTITY_SCHEMA` rows as a table."""
+    return pa.Table.from_pylist(rows, schema=IDENTITY_SCHEMA)
 
 
-def _claim_column(spec: "TableSpec") -> str | None:
-    """The claim column of a holders or waiters table; None for any other."""
-    if spec.category != "membership":
-        return None
-    if spec.property == _HOLDERS_PROPERTY:
-        return _HOLDER_CLAIM
-    if (spec.record_kind, spec.property) == _WAITERS:
-        return _WAITER_CLAIM
-    return None
-
-
-def _series_touches(scope: "ResolutionScope") -> dict[str, pa.Table]:
-    """The holders whose `state__<L>` or `run__<L>` series an act adds,
-    removes or rewrites a row of, per lifecycle L, as `IDENTITY_SCHEMA`
-    rows."""
-    touches: dict[str, list[dict[str, object]]] = {}
+def _series_touches(
+    scope: "ResolutionScope",
+) -> tuple[dict[str, pa.Table], pa.Table]:
+    """The records whose `history` an act adds, removes or rewrites a row
+    of, as `IDENTITY_SCHEMA` rows: per lifecycle L, those of a `state__<L>`
+    or `run__<L>` series; and those of a `status` series."""
+    lifecycles: dict[str, list[dict[str, object]]] = {}
+    statuses: list[dict[str, object]] = []
     for draft, image in act_images(
         scope, HISTORY_TABLE, added=True, removed=True, columns=_HISTORY_COLUMNS
     ):
+        identity = {
+            "draft": draft,
+            "kind": image["kind"],
+            "fork_path": image["fork_path"],
+            "record_id": image["record_id"],
+        }
         series = str(image["property"])
+        if series == PS_WAITER_STATUS:
+            statuses.append(identity)
         for prefix in (LIFECYCLE_STATE_PREFIX, LIFECYCLE_RUN_PREFIX):
             if series.startswith(prefix):
-                touches.setdefault(series[len(prefix) :], []).append(
-                    {
-                        "draft": draft,
-                        "kind": image["kind"],
-                        "fork_path": image["fork_path"],
-                        "record_id": image["record_id"],
-                    }
-                )
-    return {
-        lifecycle: pa.Table.from_pylist(rows, schema=IDENTITY_SCHEMA)
-        for lifecycle, rows in touches.items()
-    }
+                lifecycles.setdefault(series[len(prefix) :], []).append(identity)
+    return (
+        {lifecycle: _touches(rows) for lifecycle, rows in lifecycles.items()},
+        _touches(statuses),
+    )
 
 
 def _claiming_rows(data: pa.Table, claim: str) -> dict[str, list[int]]:
@@ -131,236 +104,157 @@ def _claiming_rows(data: pa.Table, claim: str) -> dict[str, list[int]]:
     return positions
 
 
-def _interval_reach(
+def _hold_reach(
     scope: "ResolutionScope",
     working: "WorkingTable",
-    claim: str,
-    pair: tuple[str, str],
+    hold: "HoldTable",
     records_touched: pa.Table,
-    series_touched: "Mapping[str, pa.Table]",
+    series_touched: "tuple[Mapping[str, pa.Table], pa.Table]",
 ) -> dict[tuple[object, ...], set[int]]:
-    """The intervals of one table the acts reach, with the drafts reaching
-    each; no statement.
+    """The rows of one table the acts reach, with the drafts reaching each;
+    no statement.
 
     Args:
         scope: The operation's resolution scope.
-        working: A holders or waiters working-set table.
-        claim: Its claim column, which an earlier drift may have removed.
-        pair: Its member pair's kind and id columns.
-        records_touched: The holders whose `deactivated_at` an act writes, or
-            whose records row it adds (`act_identities` rows).
+        working: A holders, waiters or `engine__waiter` working-set table
+            carrying every column C26 reads.
+        hold: Its reading.
+        records_touched: The records whose `deactivated_at` an act writes,
+            or whose records row it adds (`act_identities` rows).
         series_touched: `_series_touches`' result.
 
     Returns:
         Each reached row's RowRef identity -> the drafts reaching it.
     """
     reach: dict[tuple[object, ...], set[int]] = {}
-    for draft, identity, _column in cell_touches(
-        scope, working.spec.name, {*TIMING_COLUMNS, *pair, claim}
-    ):
+    for draft, identity, _column in cell_touches(scope, working.spec.name, hold.read):
         reach.setdefault(identity, set()).add(draft)
-    keys = identity_keys(working)
-    touched = [(working.data, records_touched)]
-    if series_touched and claim in working.data.schema.names:
-        claiming = _claiming_rows(working.data, claim)
-        touched.extend(
-            (working.data.take(claiming[lifecycle]), holders)
-            for lifecycle, holders in series_touched.items()
-            if lifecycle in claiming
+    data, keys = working.data, identity_keys(working)
+    lifecycles, statuses = series_touched
+    claiming = _claiming_rows(data, hold.claim)
+    named = [(data, records_touched)] + [
+        (data.take(claiming[lifecycle]), records)
+        for lifecycle, records in lifecycles.items()
+        if lifecycle in claiming
+    ]
+    edges = [
+        (edge_table(rows, keys, rows.column(hold.kind), rows.column(hold.subject)), ids)
+        for rows, ids in named
+    ]
+    if hold.left is None:
+        own_kind = pa.array([working.spec.record_kind] * data.num_rows, pa.string())
+        edges.append(
+            (edge_table(data, keys, own_kind, data.column("record_id")), statuses)
         )
-    kind_column, id_column = pair
-    for rows, holders in touched:
-        edges = edge_table(rows, keys, rows.column(kind_column), rows.column(id_column))
-        for identity, drafts in naming_rows([edges], keys, holders).items():
+    for edge, ids in edges:
+        for identity, drafts in naming_rows([edge], keys, ids).items():
             reach.setdefault(identity, set()).update(drafts)
     return reach
 
 
-def _lifecycle_rows(scope: "ResolutionScope", kinds: "Iterable[str]") -> pa.Table:
-    """Each lifecycle the declared types `kinds` run, as `_LIFECYCLE_SCHEMA`
-    rows."""
-    types, lifecycles = scope.sidecar.types(), scope.sidecar.lifecycles()
-    return pa.Table.from_pylist(
-        [
-            {
-                "kind": kind,
-                "lifecycle": name,
-                "terminal": [s.name for s in lifecycles[name].states if s.terminal],
-            }
-            for kind in kinds
-            for name in types[kind].lifecycles
-            if name in lifecycles
-        ],
-        schema=_LIFECYCLE_SCHEMA,
-    )
-
-
-def _broken_sql(
-    keys: "Iterable[str]",
-    pair: tuple[str, str],
-    lifecycle: str,
-    relations: "Mapping[str, str]",
-    holders: "Iterable[str]",
-) -> str:
-    """The statement returning the RowRef identity of each reached interval
-    that outlives its holder or its run.
-
-    A run is the holder's latest `run__<L>` row at or before the join, when
-    its number is at least 1. It ends at the earlier of the first terminal
-    `state__<L>` row at or after that row and the first later `run__<L>` row
-    of a greater number. The search starts at the run's own row, so a run
-    already over at the join has ended. `history` is cut to the claimed
-    members' two series before any join on it.
-
-    Args:
-        keys: The table's RowRef identity columns.
-        pair: Its member pair's kind and id columns.
-        lifecycle: The SQL of the lifecycle a row's claim names.
-        relations: The registered names of `intervals`, `touched`, `history`
-            and `lifecycles`.
-        holders: The registered name of each holder kind's records table.
-
-    Returns:
-        The SELECT. Its parameters are each holder kind, then `slice_at`
-        twice.
-    """
-    columns = [quote_identifier(key) for key in keys]
-    key_list = ", ".join(columns)
-    match = " AND ".join(f"t.{column} = m.{column}" for column in columns)
-    records = " UNION ALL ".join(
-        f"SELECT fork_path, ?::VARCHAR AS kind, record_id, deactivated_at FROM {name}"
-        for name in holders
-    )
-    kind, member = (quoted(column) for column in pair)
-    return f"""
-        WITH reached AS MATERIALIZED (
-            SELECT {", ".join(f"m.{column}" for column in columns)},
-                ROW_NUMBER() OVER () AS i, {kind} AS kind, {member} AS member,
-                {lifecycle} AS lifecycle, m.joined_sim_time AS joined,
-                m.left_sim_time AS departed
-            FROM {relations["intervals"]} AS m
-            WHERE EXISTS (SELECT 1 FROM {relations["touched"]} AS t WHERE {match})
-        ), held AS MATERIALIZED (
-            SELECT r.i, min(h.deactivated_at) AS ended
-            FROM reached AS r JOIN ({records}) AS h ON h.fork_path = r.fork_path
-                AND h.kind = r.kind AND h.record_id = r.member
-            GROUP BY r.i
-        ), claimed AS MATERIALIZED (
-            SELECT r.i, r.fork_path, r.kind, r.member, r.joined, l.terminal,
-                '{LIFECYCLE_STATE_PREFIX}' || l.lifecycle AS state_series,
-                '{LIFECYCLE_RUN_PREFIX}' || l.lifecycle AS run_series
-            FROM reached AS r JOIN held USING (i)
-            JOIN {relations["lifecycles"]} AS l
-                ON l.kind = r.kind AND l.lifecycle = r.lifecycle
-        ), series AS MATERIALIZED (
-            SELECT fork_path, kind, record_id, property, sim_time, value
-            FROM {relations["history"]} SEMI JOIN (
-                SELECT fork_path, kind, member AS record_id,
-                    unnest([state_series, run_series]) AS property
-                FROM claimed
-            ) USING (fork_path, kind, record_id, property)
-            WHERE sim_time <= ?
-        ), runs AS (
-            SELECT c.i, max({{'began': s.sim_time,
-                'number': COALESCE({_RUN_NUMBER}, 0)}}) AS run
-            FROM claimed AS c JOIN series AS s ON {_SAME_SERIES}
-                AND s.property = c.run_series AND s.sim_time <= c.joined
-            GROUP BY c.i
-        ), run_ends AS (
-            SELECT c.i, min(s.sim_time) AS ended
-            FROM claimed AS c JOIN runs USING (i) JOIN series AS s ON {_SAME_SERIES}
-            WHERE run.number >= 1 AND (
-                (s.property = c.state_series AND s.sim_time >= run.began
-                    AND list_contains(c.terminal, s.value))
-                OR (s.property = c.run_series AND s.sim_time > run.began
-                    AND {_RUN_NUMBER} > run.number))
-            GROUP BY c.i
-        )
-        SELECT DISTINCT {key_list}
-        FROM reached JOIN held USING (i) LEFT JOIN run_ends USING (i)
-        WHERE CASE WHEN departed IS NULL
-            THEN LEAST(held.ended, run_ends.ended) <= ?
-            ELSE departed > LEAST(held.ended, run_ends.ended) END"""
-
-
-def _broken_intervals(
+def _broken_holds(
     scope: "ResolutionScope",
     working: "WorkingTable",
-    claim: str,
-    pair: tuple[str, str],
-    reached: "Iterable[tuple[object, ...]]",
+    hold: "HoldTable",
+    reached: "Mapping[tuple[object, ...], set[int]] | None",
 ) -> set[tuple[object, ...]]:
-    """The `reached` rows of one table that outlive their holder or run after
-    the operation, in one statement.
+    """The rows of one table that break C26 after the operation, in one
+    statement.
 
     Args:
         scope: The operation's resolution scope.
-        working: A holders or waiters working-set table.
-        claim: Its claim column; absent, no row has a run.
-        pair: Its member pair's kind and id columns.
-        reached: RowRef identities of the rows to evaluate.
+        working: A working-set table `hold` reads.
+        hold: Its reading.
+        reached: RowRef identities of the rows to evaluate; None for every
+            row.
 
     Returns:
         The broken rows' RowRef identities.
     """
     state = scope.state
     records = records_by_kind(written_specs(scope))
-    named = set(working.data.column(pair[0]).unique().to_pylist())
-    kinds = [kind for kind in scope.sidecar.types() if kind in named & records.keys()]
+    named = {
+        str(kind)
+        for kind in working.data.column(hold.kind).unique().to_pylist()
+        if kind is not None
+    }
+    kinds = sorted(named & records.keys())
     if not kinds:
         return set()
-    lifecycle = (
-        f"split_part(CAST({quoted(claim)} AS VARCHAR), ':', 1)"
-        if claim in working.data.schema.names
-        else "NULL::VARCHAR"
-    )
+    keys = [quote_identifier(key) for key in identity_keys(working)]
     with ExitStack() as stack:
-        relations = {
-            name: stack.enter_context(state.register_relation(data))
-            for name, data in (
-                ("intervals", working.data),
-                ("touched", identity_table(working, reached)),
-                ("history", state.tables[HISTORY_TABLE].data),
-                ("lifecycles", _lifecycle_rows(scope, kinds)),
+        intervals, history = (
+            stack.enter_context(state.register_relation(data))
+            for data in (working.data, state.tables[HISTORY_TABLE].data)
+        )
+        holders = holder_records_sql(
+            [
+                (
+                    kind,
+                    stack.enter_context(
+                        state.register_relation(state.tables[records[kind].name].data)
+                    ),
+                )
+                for kind in kinds
+            ]
+        )
+        relation = intervals
+        if reached is not None:
+            touched = stack.enter_context(
+                state.register_relation(identity_table(working, reached))
             )
-        }
-        holders = [
-            stack.enter_context(
-                state.register_relation(state.tables[records[kind].name].data)
+            match = " AND ".join(f"r.{key} = m.{key}" for key in keys)
+            relation = (
+                f"(SELECT * FROM {intervals} AS m WHERE EXISTS "
+                f"(SELECT 1 FROM {touched} AS r WHERE {match}))"
             )
-            for kind in kinds
-        ]
-        rows = state.connection.execute(
-            _broken_sql(identity_keys(working), pair, lifecycle, relations, holders),
-            [*kinds, scope.slice_at, scope.slice_at],
+        rows = hold_rows_sql(relation, hold, str(working.spec.record_kind), history)
+        found = state.connection.execute(
+            f"SELECT DISTINCT {', '.join(keys)} "
+            f"FROM ({hold_breaks_sql(rows, holders, history)})",
+            [hold_lifecycles(scope.sidecar.types(), scope.sidecar.lifecycles(), kinds)],
         ).fetchall()
-    return {tuple(row) for row in rows}
+    return {tuple(row) for row in found}
 
 
-def interval_rule_drafts(scope: "ResolutionScope") -> frozenset[int]:
-    """The drafts that leave a holders or waiters interval outliving its
-    holder or its run.
+def _retyping_drafts(
+    scope: "ResolutionScope", table: str, hold: "HoldTable"
+) -> set[int]:
+    """The drafts retyping a column C26 reads on `table`: they reach every
+    row, whose cells are read through a cast."""
+    return {
+        draft
+        for draft, act in draft_acts(scope, ColumnAct)
+        if act.table == table
+        and act.change == "retype"
+        and act.column_after in hold.read
+    }
 
-    Reads, on the post-operation state: each `capacity__holders` collection's
-    and `engine__queue`'s `waiters` rows, their holders' `deactivated_at`,
-    and the holders' `state__<L>` and `run__<L>` rows of `history` at or
-    before `slice_at`, L from the claim column. A draft takes part when an
-    act writes the interval's timing, member or claim cells (in a copy, only
-    the cells the operation transformed), writes the holder's
-    `deactivated_at` or adds its records row, or adds, removes or rewrites a
-    row of those two series.
+
+def c26_declaring_drafts(scope: "ResolutionScope") -> frozenset[int]:
+    """The drafts declaring C26 (`_check_c26`).
+
+    Reads, on the post-operation state: each holders, waiters and
+    `engine__waiter` row, the `deactivated_at` of the record it names, that
+    record's `state__<L>` and `run__<L>` series (L from the claim), and an
+    `engine__waiter` row's `status` series. A draft takes part when an act
+    writes a cell C26 reads of a row that breaks it (in a copy, only the
+    cells the operation transformed), retypes such a column, writes the
+    record's `deactivated_at` or adds its records row, or adds, removes or
+    rewrites a row of those series. A table with rows lacking a column C26
+    reads fails as an entry: every column act on such a column takes part.
 
     Args:
         scope: The operation's resolution scope.
 
     Returns:
-        Indices into scope.drafts. No statement when no act reaches an
-        interval; otherwise one per such table, whatever the draft count.
+        Indices into scope.drafts. No statement when no act reaches a hold
+        or a wait; otherwise one per such table, whatever the draft count.
     """
     tables = [
-        (spec, claim)
+        (spec, hold)
         for spec in written_specs(scope)
-        if (claim := _claim_column(spec)) is not None
+        if (hold := hold_table(spec)) is not None
     ]
     if not tables:
         return frozenset()
@@ -369,13 +263,29 @@ def interval_rule_drafts(scope: "ResolutionScope") -> frozenset[int]:
     )
     series_touched = _series_touches(scope)
     declaring: set[int] = set()
-    for spec, claim in tables:
+    for spec, hold in tables:
         working = scope.state.tables[spec.name]
-        for pair in member_pairs(working.data.schema.names):
-            reach = _interval_reach(
-                scope, working, claim, pair, records_touched, series_touched
-            )
-            if reach:
-                for identity in _broken_intervals(scope, working, claim, pair, reach):
-                    declaring |= reach[identity]
+        if not carries(working, hold.read):
+            if working.data.num_rows > 0:
+                declaring |= column_act_drafts(scope, spec.name, hold.read)
+            continue
+        retyping = _retyping_drafts(scope, spec.name, hold)
+        reach = _hold_reach(scope, working, hold, records_touched, series_touched)
+        if not retyping and not reach:
+            continue
+        broken = _broken_holds(scope, working, hold, None if retyping else reach)
+        if broken:
+            declaring |= retyping
+        for identity in broken:
+            declaring |= reach.get(identity, set())
     return frozenset(declaring)
+
+
+class C26Oracle:
+    """C26: holder intervals, per hold or wait."""
+
+    code: "CheckCode" = "C26"
+
+    def declaring_drafts(self, scope: "ResolutionScope") -> frozenset[int]:
+        """See `c26_declaring_drafts`."""
+        return c26_declaring_drafts(scope)

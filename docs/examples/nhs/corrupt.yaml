@@ -26,10 +26,10 @@
 #      emergencies, against their 43% share of patients.
 #   2. Missing GP practice codes: 2% of patients (309), drawn uniformly.
 #      Both columns are declared required, so each loss breaks the
-#      declaration (`contract-only`); no conformance check reads them.
+#      declaration, which C24 checks (a required column holds a value).
 #   3. Double-keyed appointments: 26 booking records copied verbatim (about
 #      0.27% of 9,668), the clinic clerk keying one referral twice. Each copy
-#      shares its original's record id (`contract-only`: one row per id).
+#      shares its original's record id (C23: one row per id).
 #   4. An ADT feed outage: one feed, one outage, nine journeys. The
 #      admission/discharge/transfer interface was down twice, about two days
 #      each (two windows of a one-day half-width, 16-18 March 2023 and 9-11
@@ -43,8 +43,8 @@
 #      leaves the history disagreeing with the record (C6, 45); a lost
 #      creation row breaks the creation-row census (C13, 603: the nine
 #      creation rows of each of the 67 patients created inside a window); a
-#      loss that leaves two equal neighbours breaks a contract rule no check
-#      reads (`contract-only`, 9).
+#      loss that leaves two equal neighbours breaks C22 (a series' neighbouring
+#      values differ, 9).
 #
 # In the dimensional export above: `dim_patient` rows with an empty
 # `ethnic_category`; `fact_booking` (one row per booking, its status at the

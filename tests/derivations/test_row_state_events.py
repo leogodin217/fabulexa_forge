@@ -9,12 +9,14 @@ presentation_id, column order, change_scope, and the error conditions.
 from __future__ import annotations
 
 import random
+from operator import itemgetter
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import pytest
 from _support.conformant import assert_conformant, failing_checks
 from _support.emit_rows import history_row
+from _support.sidecar_builder import Defect
 
 from fabulexa_forge.derivations.row_state_events import (
     EVENT_CLASS_CREATE,
@@ -63,7 +65,13 @@ def _write_checked_emit(
     A conformant emit (`failing` empty) passes `assert_conformant`; a
     deliberately non-conformant one fails exactly the checks in `failing`.
     """
-    write_fold_emit(dest, decl, records, history)
+    write_fold_emit(
+        dest,
+        decl,
+        records,
+        history,
+        defect=Defect("the rows of `failing`") if failing else None,
+    )
     if failing:
         assert failing_checks(dest) == failing
     else:
@@ -1526,7 +1534,8 @@ def _write_oracle_emit(dest: Path) -> Path:
 
     Some series seed a genesis NULL; every fourth record deactivates after its
     last change, and r03 deactivates at the instant of its last change (an
-    update and a deactivation sharing an instant).
+    update and a deactivation sharing an instant). `record_index` follows the
+    creation order.
     """
     rng = random.Random(20261203)
     records: list[dict[str, object]] = []
@@ -1566,6 +1575,8 @@ def _write_oracle_emit(dest: Path) -> Path:
                 presentation_id=1000 + index,
             )
         )
+    for place, row in enumerate(sorted(records, key=itemgetter("created_sim_time"))):
+        row["record_index"] = place
     return _write_checked_emit(
         dest,
         fold_type(_ORACLE_KIND, _ORACLE_PROPS, presentation_id_type="BIGINT"),
@@ -1719,22 +1730,17 @@ class TestSameInstantTies:
     every tied row is NULL), whatever the write order. A tied series's records
     cell is the value written last; where that differs from the value C6's
     own tie-break reads as the series' latest, the emit breaks C6's
-    round-trip, which each tie test pins per write order.
+    round-trip beside the tie's C22, which each tie test pins per write order.
     """
 
-    @pytest.mark.nonconformant_emit(
-        checks={"C6"},
-        reason="the write order is the subject: in one of the two the records cell, "
-        "the value written last, is not the one C6 reads as the latest of the tie",
-    )
     def test_tie_plays_in_tie_order_independent_of_write_order(
         self, tmp_path: Path
     ) -> None:
         """`b` and `a` at 5, written in both orders, read `b` then `a` at 5
         (§ Mechanism 2: values descending, the least last), `a` at 6."""
         for order, failing in (
-            (("b", "a"), frozenset({"C6"})),
-            (("a", "b"), frozenset()),
+            (("b", "a"), frozenset({"C6", "C22"})),
+            (("a", "b"), frozenset({"C22"})),
         ):
             images = _alpha_after_images(
                 tmp_path / "".join(order),
@@ -1743,17 +1749,12 @@ class TestSameInstantTies:
             )
             assert images == [(0, "seed"), (5, "b"), (5, "a"), (6, "a")], order
 
-    @pytest.mark.nonconformant_emit(
-        checks={"C6"},
-        reason="the write order is the subject: in one of the two the records cell, "
-        "the value written last, is not the one C6 reads as the latest of the tie",
-    )
     def test_null_plays_before_the_value(self, tmp_path: Path) -> None:
         """NULL and `x` at 5, written in both orders, read NULL then `x` at 5
         (§ Mechanism 2: NULLs first, the winner last), `x` at 6."""
         for name, tied, failing in (
-            ("null-first", (None, "x"), frozenset()),
-            ("x-first", ("x", None), frozenset({"C6"})),
+            ("null-first", (None, "x"), frozenset({"C22"})),
+            ("x-first", ("x", None), frozenset({"C6", "C22"})),
         ):
             images = _alpha_after_images(
                 tmp_path / name,
@@ -1765,7 +1766,11 @@ class TestSameInstantTies:
     def test_all_null_tie_reads_null_twice(self, tmp_path: Path) -> None:
         """Two NULLs at 5 are two sub-events reading NULL (§ Mechanism 2:
         byte-identical rows are interchangeable, each its own sub-event)."""
-        images = _alpha_after_images(tmp_path, [(0, "seed"), (5, None), (5, None)])
+        images = _alpha_after_images(
+            tmp_path,
+            [(0, "seed"), (5, None), (5, None)],
+            failing=frozenset({"C22"}),
+        )
         assert images == [(0, "seed"), (5, None), (5, None), (6, None)]
 
 

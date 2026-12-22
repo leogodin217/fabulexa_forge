@@ -83,8 +83,14 @@ _VALIDATE_IDS = (
     "C18",
     "C19",
     "C20",
+    "C21",
+    "C22",
+    "C23",
+    "C24",
+    "C25",
+    "C26",
 )
-"""The check ids `validate` returns, in order: C1 to C13, then C15 to C20."""
+"""The check ids `validate` returns, in order: C1 to C13, then C15 to C26."""
 
 
 def _check(emit_dir: Path, check_id: str) -> CheckResult:
@@ -955,8 +961,10 @@ _OPEN_ON_UNGATED = _local(
             "temporal_class": "slice_only",
         },
     ),
-    "an ungated unit-capacity type carrying prop__capacity__open",
+    "an ungated unit-capacity type carrying prop__capacity__open, NULL on its "
+    "rows though never NULL (C24)",
     "C12",
+    "C24",
 )
 _OPEN_ENGINE_WRITTEN = _local(
     _sidecar_defect(
@@ -1079,7 +1087,7 @@ class TestC12CapacityAndOrigins:
                 ),
                 id="on_ungated",
                 marks=pytest.mark.nonconformant_emit(
-                    checks={"C12"},
+                    checks={"C12", "C24"},
                     reason="an ungated type carries the open column",
                 ),
             ),
@@ -1589,14 +1597,14 @@ class TestValidate:
             report = validate(emit)
         assert tuple(r.check for r in report.results) == _VALIDATE_IDS
 
-    def test_returns_nineteen_results_c1_to_c20_without_c14(
+    def test_returns_twenty_five_results_c1_to_c26_without_c14(
         self, base_fixtures: dict[str, Path]
     ) -> None:
-        """validate returns nineteen results: C1 to C13, then C15 to C20."""
+        """validate returns twenty-five results: C1 to C13, then C15 to C26."""
         with open_emit(base_fixtures["spanning"]) as emit:
             ids = [r.check for r in validate(emit).results]
-        assert len(ids) == 19
-        assert ids == [f"C{n}" for n in range(1, 21) if n != 14]
+        assert len(ids) == 25
+        assert ids == [f"C{n}" for n in range(1, 27) if n != 14]
 
     def test_spanning_is_ok(self, base_fixtures: dict[str, Path]) -> None:
         """The spanning fixture's report is ok."""
@@ -1664,7 +1672,11 @@ def _disabled_optimizers(emit: Emit) -> str:
 @pytest.mark.parametrize("found", _FOUND_SETTINGS)
 class TestFilterPushdownSetting:
     """run_check turns DuckDB's filter pushdown off around every check that
-    tests a stored column for NULL, and restores the setting it found."""
+    tests a stored column for NULL, and restores the setting it found.
+
+    A test that stands a check in ends the stand-in within its body: the
+    conformance sweep validates the session emit after the body, with the
+    checks then in `_CHECKS`, when the test is the one that built it."""
 
     def test_off_for_every_check_but_c6_and_c13(
         self, found: str, spanning_emit: Path, monkeypatch: pytest.MonkeyPatch
@@ -1678,11 +1690,11 @@ class TestFilterPushdownSetting:
             seen[check_id] = {name for name in names if name}
             return CheckResult(check=check_id, passed=True, messages=(), skips=())
 
-        for check_id in _VALIDATE_IDS:
-            monkeypatch.setitem(
-                conformance._CHECKS, check_id, partial(_record, check_id=check_id)
-            )
-        with open_emit(spanning_emit) as emit:
+        with monkeypatch.context() as patch, open_emit(spanning_emit) as emit:
+            for check_id in _VALIDATE_IDS:
+                patch.setitem(
+                    conformance._CHECKS, check_id, partial(_record, check_id=check_id)
+                )
             emit.query(f"SET disabled_optimizers = '{found}'", ())
             for check_id in _VALIDATE_IDS:
                 run_check(emit, check_id)
@@ -1701,8 +1713,8 @@ class TestFilterPushdownSetting:
         def _raise(emit: Emit) -> CheckResult:
             raise RuntimeError(f"disabled: {_disabled_optimizers(emit)}")
 
-        monkeypatch.setitem(conformance._CHECKS, "C7", _raise)
-        with open_emit(spanning_emit) as emit:
+        with monkeypatch.context() as patch, open_emit(spanning_emit) as emit:
+            patch.setitem(conformance._CHECKS, "C7", _raise)
             emit.query(f"SET disabled_optimizers = '{found}'", ())
             with pytest.raises(RuntimeError, match="filter_pushdown"):
                 run_check(emit, "C7")

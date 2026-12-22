@@ -53,7 +53,8 @@ REGISTRY = ("ed", "ward")
 _FORK = "trunk"
 _SEED = 5
 _ORIGIN = "arrives:walk_in"
-_IDS = ("p1", "p2", "p3", "p4", "p5", "p6")
+_IDS = ("p1", "p2", "p3", "p4", "p6", "p5")
+"""Every patient in creation order."""
 
 _ED = LifecycleDecl(
     name="ed",

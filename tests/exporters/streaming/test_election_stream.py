@@ -109,7 +109,7 @@ class TestDefaultByteIdentity:
         self, tmp_path: Path
     ) -> None:
         """key_column == 'record_id' and key_value == record_id on every event."""
-        emit_dir = build_election_emit(tmp_path)
+        emit_dir = build_election_emit(tmp_path, presentation_keys=FULL_REGISTRY)
         config = _kind_config("widgets", "widget", ["status"])
         with open_emit(emit_dir) as emit:
             events = list(
@@ -125,7 +125,7 @@ class TestDefaultByteIdentity:
         """The rendered JSONL objects carry only the elected identity
         (record_id, absent `keys`) and selected properties — the kind's own
         presentation_id column never auto-publishes."""
-        emit_dir = build_election_emit(tmp_path)
+        emit_dir = build_election_emit(tmp_path, presentation_keys=FULL_REGISTRY)
         config = _kind_config("widgets", "widget", ["status"])
         with open_emit(emit_dir) as emit:
             events = list(
@@ -712,6 +712,10 @@ class TestGates:
 class TestElectedKeyDuplicateGuard:
     """A duplicated/mutated presentation_id emit fails ElectedKeyDuplicate."""
 
+    @pytest.mark.nonconformant_emit(
+        checks={"C25"},
+        reason="w1b repeating w1's W_001 is the guard's subject",
+    )
     def test_duplicated_presentation_id_raises(self, tmp_path: Path) -> None:
         emit_dir = build_election_emit(
             tmp_path,
@@ -897,6 +901,10 @@ class TestElectedKeyDuplicateOnPublishedNonElectedSurface:
     record_index is elected — the surface's own failure, not the
     election's."""
 
+    @pytest.mark.nonconformant_emit(
+        checks={"C25"},
+        reason="w1b repeating w1's W_001 is the guard's subject",
+    )
     def test_duplicated_presentation_id_raises_under_record_index_election(
         self, tmp_path: Path
     ) -> None:

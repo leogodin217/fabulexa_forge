@@ -1,0 +1,75 @@
+# Loom on base format 20: what the re-pin adds
+
+What loom meets when it pins a forge built on base format 20, beside
+[`loom-base-format-19.md`](loom-base-format-19.md) and
+[`loom-base-format-15.md`](loom-base-format-15.md), which still state the playback seam
+and the stream head. Loom's first half is on its branch `loom-port`, pinned at
+`5bb1fa2d`; this note says only what the second half meets. No call on the playback
+surface changes beyond the one the 19 note gives (a shaped head resolves its own
+supplements). What moves is the packs, a value that can now be emptied, the answer
+key, the fixture builder, and some values that read differently.
+
+Loom's re-pin is loom's own step. Nothing here is a forge task.
+
+## Pin and packs
+
+`open_emit` refuses every `base_format_version` but the supported one, so a format-19
+pack does not open. No pack is published yet for base format 20; the next dataset
+release carries one, so loom main moves with that release, as planned.
+`fabulexa-forge datasets list` shows no entries and says why.
+
+## An empty value can come later in a series
+
+A `history` row after a series' first may now hold NULL: the property was emptied at
+that instant, and holds no value until a later row fills it again. Only a column whose
+sidecar entry carries `may_be_emptied: true` has one; among the published worlds only
+Cascade does. The mark says "may", not "does": a marked column need never be emptied.
+
+- `events` and `window` deliver an update whose value is null, and `state` and
+  `snapshot` show the cell empty from then on, until the next value.
+- Loom must not read null as "no change", nor keep the last value on a board.
+- Debezium value fields are optional already, so the stream head's schema does not
+  change.
+- **A tracked reference can become empty.** A strip keyed or joined on it needs a place
+  for "nobody".
+
+## When a record was created, on a stream
+
+A kind stream can now name its record's creation instant (`created_sim_time: placed_at`),
+so a table built from the topic has the column the source export has. It is opt-in: a
+stream config without the field gives the bytes it gave. What the stream head delivers is
+in [`loom-base-format-19.md`](loom-base-format-19.md) § When a record was created, on a
+stream.
+
+## The answer key is version 5
+
+`defects.json` carries `defect_manifest_version` 5. The second vocabulary is gone:
+`impact` holds check codes, C3 to C26, or `none`, and no member names a rule beside
+them. A loom check that pins version 4 fails; what changed for a reader is in
+[`defects-json-5.md`](defects-json-5.md). The headless run over a corrupted tape still
+ends at `slice_at`.
+
+## The fixture builder
+
+`build_fixture_emit.py` uses forge's `tests/_support/sidecar_builder.py`:
+
+- `key` is gone from `TypeDecl` and `LifecycleDecl`; `LifecycleDecl.roles` is new, a
+  tuple of `RoleDecl(name, kind, collection)`, `()` for none.
+- A binding row that names an undeclared role is refused.
+- A holder or waiter field is named `subject`.
+- C21 to C26 now judge the fixture: no instant past the slice, no tie or repeated value
+  in a series, `record_index` in creation order, `required` and never-NULL columns
+  filled, a presentation key for every kind with a `presentation_id`, and no hold or
+  wait outliving its record, run or state.
+
+## Values that read differently
+
+- **`origin` of a made row** is `made_by:<lifecycle>.<state>.<step>`, where it was
+  `made_by:<type>.<step>`; streams and named entries show names. Compare it, never
+  parse it.
+- **Identity.** The emits were made again after the format froze, and the invented
+  values were drawn again, once, in every projected world but ride-sharing and Cascade:
+  the names of people, companies and products, their addresses, birth dates and emails.
+  A board text or test that quotes one is stale. Ids, counts, keys, event dates, amounts
+  and states did not change. From these emits on, rewording a projection's description
+  renames nobody.

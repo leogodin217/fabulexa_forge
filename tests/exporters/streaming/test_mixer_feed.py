@@ -475,6 +475,10 @@ def test_fill_run_database_error_fails_the_run(
     assert server.should_exit
 
 
+@pytest.mark.nonconformant_emit(
+    checks={"C25"},
+    reason="the repeated elected key is the guard's subject",
+)
 def test_elected_key_duplicate_fails_the_run_before_any_event_is_released(
     tmp_path: Path,
 ) -> None:

@@ -10,7 +10,7 @@ Scenario:
   - widget: prop__label (constant), prop__count (tracked),
       prop__internal (slice_only).
   - device: mints presentation_id; prop__serial (constant).
-  - patient's collection: elem__role (scalar), member__lead (reference).
+  - patient's collection: elem__role (scalar), member__subject (reference).
   - widget's collection: elem__tag (scalar).
 
 A pre-format-15 scenario, rewritten onto declarations with the Doc 4-6 triage
@@ -26,8 +26,10 @@ scenario's; what the contract forced is:
   engine-written capacity block (`prop__capacity__units` / `allocated` /
   `retiring` / `queue`). `capacity__queue` references `engine__queue`, so a
   zero-row `engine__queue` is declared.
-- `member__lead__kind` must declare its kinds; the old scenario named none,
-  so it declares `patient` (the owner kind) as the one kind a lead may be.
+- The old scenario's reference field `lead` is the contract's holder field
+  `subject`. Its `member__subject__kind` must declare its kinds; the old
+  scenario named none, so it declares `patient` (the owner kind) as the one
+  kind a holder may be.
 """
 
 from __future__ import annotations
@@ -72,7 +74,7 @@ _PATIENT = TypeDecl(
     element_columns={
         HOLDERS: (
             {"name": "elem__role", "type": "VARCHAR"},
-            *member_columns("lead", ("patient",)),
+            *member_columns("subject", ("patient",)),
         )
     },
 )

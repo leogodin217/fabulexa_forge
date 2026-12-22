@@ -329,7 +329,7 @@
       "engine_owned": true,
       "name": "records__engine__queue",
       "record_kind": "engine__queue",
-      "rows": 0
+      "rows": 1
     },
     {
       "category": "membership",

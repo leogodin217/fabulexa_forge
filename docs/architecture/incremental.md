@@ -256,7 +256,7 @@ bundle):
 
 The drip's final state equals the one-shot export on every corrupted bundle. An
 unmarked bundle with the same repetition refuses, a tied bundle included: a tie
-passes C1–C20, so an unmarked emit carrying one refuses to drip an SCD-2 dimension
+fails C22, and an unmarked emit carrying one refuses to drip an SCD-2 dimension
 keyed `[id, valid_from]` (§ Rationale).
 
 **Corrupted bundles and the tape's end.** A drip never carries an `r` event: the drip

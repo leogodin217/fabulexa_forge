@@ -1,0 +1,42 @@
+# Recipe: streaming / stream-created
+# ============================================================
+# Put when the record was created in every event that has an after-image
+# (`c`, `u`, `r`), via `created_sim_time:`.
+#
+# What a consumer sees:
+#   - `created_sim_time: registered_at` adds one column to the payload. The
+#     value on the right is your name for it. It comes after the id and
+#     before the properties.
+#   - It is the column a source table has as `created_at`, with the same text
+#     as in CSV: the wall clock, no offset. In a source config the same
+#     line sits under `rename:`. `render: {created_sim_time: date}` publishes
+#     the day alone, here as there.
+#   - It never moves, and it is not always the `ts` of the `c`. This topic holds
+#     a patient while they are in the emergency department, so Bob gets a second
+#     `c` when he comes back on 2024-01-04. His registered_at stays 2024-01-02.
+#   - A `d` has `after: null`, so it carries no column at all. Delete by key.
+#
+# Leave the field out and the topic has no such column. A property cannot
+# stand in for it: `properties` lists what the author of the world declared.
+#
+# Fixture world (pathway emit):
+#   p001 Alice and p003 Cara arrive on 2024-01-02 at 00:00, p002 Bob at 12:00;
+#   Alice and Cara are admitted, Bob is sent home and is back on 2024-01-04
+#
+# Output (ed_patients.jsonl, 10 events):
+#   seq  1  c p001  registered 2024-01-02 00:00:00  waiting
+#   seq  4  c p002  registered 2024-01-02 12:00:00  waiting
+#   seq  7  u p002  registered 2024-01-02 12:00:00  in_treatment
+#   seq  9  d p002                                  sent home
+#   seq 10  c p002  registered 2024-01-02 12:00:00  waiting, back on 2024-01-04
+
+content: state-changes
+
+streams:
+  - name: ed_patients
+    kind: patient
+    created_sim_time: registered_at
+    properties: [name, state__ed_visit]
+    only: [state__ed_visit]
+    state:
+      ed_visit: [waiting, in_treatment]

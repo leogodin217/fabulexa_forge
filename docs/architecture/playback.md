@@ -1211,7 +1211,7 @@ any id.
   § Forward constraints, is where that work starts), or a measured published call
   that takes the tightest place.
 - **The conformance sweep is opt-in.** Every emit a test writes is checked against
-  C1–C20 only in suites that opt in (§ Inputs and fixtures in
+  C1–C26 only in suites that opt in (§ Inputs and fixtures in
   [`README.md`](README.md)): `tests/playback` and the four point-in-time
   reconstruction files (`tests/derivations/test_state_at.py`, `test_state_at_end.py`,
   `test_truncated_records.py`, `tests/exporters/dimensional/test_windowing.py`). Every

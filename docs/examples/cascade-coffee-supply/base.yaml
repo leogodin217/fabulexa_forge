@@ -1,0 +1,1373 @@
+# ExportConfig: Cascade Coffee Supply, the flat records (base.yaml)
+# =============================================================================
+# uv run fabulexa-forge export <emit_dir> docs/examples/cascade-coffee-supply/base.yaml <out>.duckdb --fmt duckdb
+#
+# What it is for: checking an answer. One flat table a kind, as it stands at the end
+# of the data, under source.yaml's names and ids, with the columns source.yaml leaves
+# out: the steps of every lifecycle and how often each has begun, people's and
+# trucks' work in hand, where things are at the end, the lines of work.
+#
+# Author decisions
+# ----------------
+# - A learner downloads this file beside the others, so it keeps to what a learner may see.
+#   Left out, on purpose:
+#     origin, origin_number   which step made a row, on every table
+#     outside_cause           the type, conversations.news_of and
+#                             conversation_members.told_about, which point at it
+#   Whoever teaches with this world reads all of it in the published emit
+#   (run.duckdb, base.json). No page a learner gets says that something is left out.
+# - mode: source, where the other worlds' base.yaml is mode: base. Base mode ships
+#   every column of a kind it ships: it can leave out a kind, never origin or any one
+#   column. Source mode can. What changes with it: a table's identity is `id` as in
+#   source.yaml, references are `_id`, and there are no `_key` columns.
+# - No audit log and no junctions: those are source.yaml's.
+# - The three engine kinds with 0 rows (commitment, decision, pairing) are not
+#   declared.
+# - Every instant is a timestamp; lengths of time stay nanoseconds (`_ns`).
+# - Times are the emit's own anchor, America/Los_Angeles: no `rebase:`.
+
+title: "Cascade Coffee Supply: flat records"
+mode: source
+
+readme_overlay: README-records.md
+
+keys:
+  account: presentation_id
+  contact: record_index
+  prospect: record_index
+  site_card: record_index
+  opportunity: record_index
+  quote: record_index
+  order: presentation_id
+  order_line: record_index
+  shipment: record_index
+  return_request: record_index
+  invoice: presentation_id
+  invoice_line: record_index
+  payment: record_index
+  payment_application: record_index
+  credit_note: record_index
+  statement: record_index
+  dunning_notice: record_index
+  support_case: presentation_id
+  case_touch: record_index
+  channel_thread: record_index
+  thread_member: record_index
+  equipment_unit: record_index
+  service_plan_contract: record_index
+  work_order: record_index
+  visit: record_index
+  part_usage: record_index
+  truck: record_index
+  product: record_index
+  product_category: record_index
+  region: record_index
+  territory: record_index
+  city: record_index
+  place: record_index
+  policy: record_index
+  department: record_index
+  job_role: record_index
+  applicant: record_index
+  employee: presentation_id
+  absence: record_index
+  shift_cover: record_index
+  overtime: record_index
+  payslip: record_index
+  job_requisition: record_index
+  engine__timetable_version: record_index
+  engine__service: record_index
+  engine__occurrence: record_index
+  engine__enrollment: record_index
+  engine__queue: record_index
+
+source:
+  kind_labels:
+    site_card: old_site_card
+    return_request: return
+    dunning_notice: reminder
+    support_case: case
+    case_touch: case_event
+    channel_thread: conversation
+    thread_member: conversation_member
+    equipment_unit: equipment
+    service_plan_contract: service_plan
+    part_usage: part_used
+    job_requisition: vacancy
+    engine__timetable_version: roster
+    engine__service: shift_pattern
+    engine__occurrence: shift
+    engine__enrollment: roster_place
+    engine__queue: work_queue
+
+  tables:
+    # ---- customers and sales -------------------------------------------------------------
+    - name: accounts
+      kind: account
+      rename:
+        created_sim_time: opened_in_books_at
+        prop__state__ownership: owner_status
+        prop__run__ownership: ownership_runs
+        prop__state__account_standing: status
+        prop__run__account_standing: account_standing_runs
+        prop__state__quoted_orders: quoted_orders_status
+        prop__run__quoted_orders: quoted_orders_runs
+        prop__state__tier_review: tier_review_status
+        prop__run__tier_review: tier_review_runs
+        prop__state__billing_cycle: billing_status
+        prop__run__billing_cycle: billing_cycle_runs
+        prop__state__bill_paying: paying_status
+        prop__run__bill_paying: bill_paying_runs
+        prop__from_prospect: prospect_id
+        prop__in_city: city_id
+        prop__won_from: won_by_opportunity_id
+        prop__onboarded_on: opened_at
+        prop__billing_anchor_on: first_statement_at
+        prop__located_at: main_site_id
+        prop__account_owner: sales_rep_id
+        prop__bills_go_to: billing_contact_id
+        prop__day_to_day_contact: daily_contact_id
+        prop__ar_balance: balance_cents
+        prop__credit_limit: credit_limit_cents
+        prop__last_statement_on: last_statement_at
+        prop__last_paid_on: last_paid_at
+        prop__latest_quote: latest_quote_id
+        prop__awaits_hire: awaits_vacancy_id
+      render:
+        prop__onboarded_on: {instant: timestamp}
+        prop__billing_anchor_on: {instant: timestamp}
+        prop__last_statement_on: {instant: timestamp}
+        prop__last_paid_on: {instant: timestamp}
+      descriptions:
+        presentation_id: >-
+          The account's number.
+        created_sim_time: >-
+          When the account came into these books: 2025-10-01 for every customer from
+          before; opened_at has the real date.
+        prop__state__ownership: >-
+          Whether somebody looks after it: a representative of its own, a colleague
+          minding it, or nobody.
+        prop__run__ownership: >-
+          How many times ownership has begun.
+        prop__state__account_standing: >-
+          How the customer stands with Cascade: trading, overdue, on credit hold, closed.
+        prop__run__account_standing: >-
+          How many times account standing has begun.
+        prop__state__quoted_orders: >-
+          The latest step of quoted orders.
+        prop__run__quoted_orders: >-
+          How many times quoted orders has begun.
+        prop__state__tier_review: >-
+          The latest step of tier review.
+        prop__run__tier_review: >-
+          How many times tier review has begun.
+        prop__state__billing_cycle: >-
+          The latest step of billing cycle.
+        prop__run__billing_cycle: >-
+          How many times billing cycle has begun.
+        prop__state__bill_paying: >-
+          The latest step of bill paying.
+        prop__run__bill_paying: >-
+          How many times bill paying has begun.
+        prop__onboarded_on: >-
+          When the account was opened.
+        prop__billing_anchor_on: >-
+          The date of its first statement, or for a customer won since the day its account
+          was opened; statements fall on the same day of the month.
+        prop__last_statement_on: >-
+          When its last statement was cut, or its account was opened if it has had none.
+        prop__last_paid_on: >-
+          When its last payment came in; empty until its first in these books.
+
+    - name: contacts
+      kind: contact
+      rename:
+        prop__from_card: site_card_id
+        prop__from_prospect: prospect_id
+        prop__business: business_name
+        prop__role_at_account: role
+        prop__works_for: account_id
+        prop__located_at: place_id
+      descriptions:
+        record_index: >-
+          The contact's number.
+        created_sim_time: >-
+          When it came into these books.
+
+    - name: prospects
+      kind: prospect
+      rename:
+        prop__state__courting: status
+        prop__run__courting: courting_runs
+        prop__in_city: city_id
+      descriptions:
+        record_index: >-
+          The prospect's number.
+        created_sim_time: >-
+          When it came into these books.
+        prop__state__courting: >-
+          How far the talks have come.
+        prop__run__courting: >-
+          How many times courting has begun.
+
+    - name: old_site_cards
+      kind: site_card
+      rename:
+        prop__state__books_opening: copying_status
+        prop__run__books_opening: books_opening_runs
+        prop__for_account: account_id
+        prop__in_city: city_id
+        prop__opened_on: opened_at
+      render:
+        prop__opened_on: {instant: timestamp}
+      descriptions:
+        record_index: >-
+          The old site card's number.
+        created_sim_time: >-
+          When it came into these books.
+        prop__state__books_opening: >-
+          The latest step of books opening.
+        prop__run__books_opening: >-
+          How many times books opening has begun.
+        prop__opened_on: >-
+          When Cascade first supplied the site.
+
+    - name: opportunities
+      kind: opportunity
+      rename:
+        created_sim_time: opened_at
+        prop__state__pursuit_owner: owner_status
+        prop__run__pursuit_owner: pursuit_owner_runs
+        prop__state__sales_pursuit: status
+        prop__run__sales_pursuit: sales_pursuit_runs
+        prop__prospect: prospect_id
+        prop__raised_for: raised_by_account_id
+        prop__in_city: city_id
+        prop__for_account: account_id
+        prop__owner_rep: sales_rep_id
+        prop__talking_to: contact_id
+        prop__wants: product_id
+        prop__plan_for: equipment_id
+        prop__how_many: quantity
+        prop__expected_value: expected_value_cents
+        prop__quote: latest_quote_id
+      descriptions:
+        record_index: >-
+          The opportunity's number.
+        created_sim_time: >-
+          When it came in.
+        prop__state__pursuit_owner: >-
+          Whether somebody looks after it: a representative of its own, a colleague
+          minding it, or nobody.
+        prop__run__pursuit_owner: >-
+          How many times pursuit owner has begun.
+        prop__state__sales_pursuit: >-
+          The stage it is in; a finished one is won, lost or went_quiet.
+        prop__run__sales_pursuit: >-
+          How many times sales pursuit has begun.
+
+    - name: quotes
+      kind: quote
+      rename:
+        created_sim_time: written_at
+        prop__state__quote_standing: status
+        prop__run__quote_standing: quote_standing_runs
+        prop__for_opportunity: opportunity_id
+        prop__for_account: account_id
+        prop__sent_by: sales_rep_id
+        prop__sent_to: contact_id
+        prop__product: product_id
+        prop__unit_price: unit_price_cents
+        prop__amount: amount_cents
+        prop__sent_on: sent_at
+        prop__thread: conversation_id
+      render:
+        prop__sent_on: {instant: timestamp}
+        prop__valid_until: {instant: timestamp}
+      descriptions:
+        record_index: >-
+          The quote's number.
+        created_sim_time: >-
+          When it was begun.
+        prop__state__quote_standing: >-
+          What became of it.
+        prop__run__quote_standing: >-
+          How many times quote standing has begun.
+        prop__sent_on: >-
+          When it was sent; empty while it is being written.
+        prop__valid_until: >-
+          When it runs out: the time the sales policy gives from its sending, and then to
+          the end of that evening. 0 while it is being written.
+
+
+    # ---- orders --------------------------------------------------------------------------
+    - name: orders
+      kind: order
+      rename:
+        created_sim_time: placed_at
+        prop__state__order_fulfillment: status
+        prop__run__order_fulfillment: order_fulfillment_runs
+        prop__for_account: account_id
+        prop__from_quote: quote_id
+        prop__sales_rep: sales_rep_id
+        prop__placed_by: placed_by_contact_id
+        prop__deliver_to: deliver_to_site_id
+        prop__amount: amount_cents
+        prop__delivery_charge: delivery_charge_cents
+        prop__invoice: invoice_id
+        prop__located_at: place_id
+        prop__still_to_send: rest_to_follow
+      descriptions:
+        presentation_id: >-
+          The order's number.
+        created_sim_time: >-
+          When the order was placed.
+        prop__state__order_fulfillment: >-
+          Where the order stands.
+        prop__run__order_fulfillment: >-
+          How many times order fulfillment has begun.
+
+    - name: order_lines
+      kind: order_line
+      rename:
+        prop__state__pricing: pricing_status
+        prop__run__pricing: pricing_runs
+        prop__state__as_quoted: quoted_status
+        prop__run__as_quoted: as_quoted_runs
+        prop__written_for: written_for_order_id
+        prop__on_order: order_id
+        prop__product: product_id
+        prop__unit_price_charged: unit_price_cents
+        prop__line_amount: line_amount_cents
+      descriptions:
+        record_index: >-
+          The order line's number.
+        created_sim_time: >-
+          When it came into these books.
+        prop__state__pricing: >-
+          The latest step of pricing.
+        prop__run__pricing: >-
+          How many times pricing has begun.
+        prop__state__as_quoted: >-
+          The latest step of as quoted.
+        prop__run__as_quoted: >-
+          How many times as quoted has begun.
+        prop__written_for: >-
+          The order that was being taken down; the same as `order_id`.
+
+    - name: shipments
+      kind: shipment
+      rename:
+        created_sim_time: packed_at
+        prop__state__delivery: status
+        prop__run__delivery: delivery_runs
+        prop__for_order: order_id
+        prop__deliver_to: deliver_to_site_id
+        prop__located_at: place_id
+      render:
+        prop__promised_by: {instant: timestamp}
+        prop__delivered_at: {instant: timestamp}
+      descriptions:
+        record_index: >-
+          The shipment's number.
+        created_sim_time: >-
+          When it was packed.
+        prop__state__delivery: >-
+          Where the box stands.
+        prop__run__delivery: >-
+          How many times delivery has begun.
+        prop__promised_by: >-
+          When the customer was told it would be there.
+        prop__delivered_at: >-
+          When it arrived; empty until then.
+
+    - name: returns
+      kind: return_request
+      rename:
+        created_sim_time: reported_at
+        prop__state__return_handling: status
+        prop__run__return_handling: return_handling_runs
+        prop__for_order: order_id
+        prop__line: order_line_id
+        prop__for_account: account_id
+        prop__invoice: invoice_id
+        prop__case: case_id
+        prop__located_at: place_id
+      descriptions:
+        record_index: >-
+          The return's number.
+        created_sim_time: >-
+          When the customer reported it.
+        prop__state__return_handling: >-
+          What became of it.
+        prop__run__return_handling: >-
+          How many times return handling has begun.
+
+
+    # ---- money ---------------------------------------------------------------------------
+    - name: invoices
+      kind: invoice
+      rename:
+        created_sim_time: entered_at
+        prop__state__collection: status
+        prop__run__collection: collection_runs
+        prop__state__aging: aging_status
+        prop__run__aging: aging_runs
+        prop__state__dunning: reminder_status
+        prop__run__dunning: dunning_runs
+        prop__for_order: order_id
+        prop__from_card: site_card_id
+        prop__for_account: account_id
+        prop__issued_on: issued_at
+        prop__terms_applied: terms_ns
+        prop__due_on: due_at
+        prop__delivery_charge: delivery_charge_cents
+        prop__amount: amount_cents
+        prop__amount_outstanding: balance_cents
+      render:
+        prop__issued_on: {instant: timestamp}
+        prop__due_on: {instant: timestamp}
+      descriptions:
+        presentation_id: >-
+          The invoice's number.
+        created_sim_time: >-
+          When it came into these books.
+        prop__state__collection: >-
+          Where the bill stands.
+        prop__run__collection: >-
+          How many times collection has begun.
+        prop__state__aging: >-
+          Whether it is in its terms, past due or no longer owed.
+        prop__run__aging: >-
+          How many times aging has begun.
+        prop__state__dunning: >-
+          How far the reminders about it have come.
+        prop__run__dunning: >-
+          How many times dunning has begun.
+        prop__issued_on: >-
+          When it was raised.
+        prop__terms_applied: >-
+          How long the customer had to pay it: the terms of its tier when the bill was
+          raised, in nanoseconds: a day is 86,400,000,000,000.
+        prop__due_on: >-
+          When it is due.
+
+    - name: invoice_lines
+      kind: invoice_line
+      rename:
+        created_sim_time: billed_at
+        prop__for_line: order_line_id
+        prop__on_invoice: invoice_id
+        prop__product: product_id
+        prop__unit_price: unit_price_cents
+        prop__line_amount: line_amount_cents
+      descriptions:
+        record_index: >-
+          The invoice line's number.
+        created_sim_time: >-
+          When it was billed.
+
+    - name: payments
+      kind: payment
+      rename:
+        prop__state__posting: status
+        prop__run__posting: posting_runs
+        prop__sent_by: sent_by_account_id
+        prop__paid_by: account_id
+        prop__received_on: received_at
+        prop__posted_on: posted_at
+        prop__amount: amount_cents
+      render:
+        prop__received_on: {instant: timestamp}
+        prop__posted_on: {instant: timestamp}
+      descriptions:
+        record_index: >-
+          The payment's number.
+        created_sim_time: >-
+          When it came into these books.
+        prop__state__posting: >-
+          Whether it has been posted.
+        prop__run__posting: >-
+          How many times posting has begun.
+        prop__sent_by: >-
+          The customer whose payment run it was; the same as `account_id`.
+        prop__received_on: >-
+          When it came in.
+        prop__posted_on: >-
+          When the payment processor posted it and the books changed; empty until then.
+
+    - name: payment_applications
+      kind: payment_application
+      rename:
+        prop__state__applying: status
+        prop__run__applying: applying_runs
+        prop__to_invoice: invoice_id
+        prop__payment: payment_id
+        prop__amount_applied: amount_applied_cents
+      descriptions:
+        record_index: >-
+          The payment application's number.
+        created_sim_time: >-
+          When it came into these books.
+        prop__state__applying: >-
+          Whether it has been booked.
+        prop__run__applying: >-
+          How many times applying has begun.
+
+    - name: credit_notes
+      kind: credit_note
+      rename:
+        prop__for_return: return_id
+        prop__for_order: order_id
+        prop__for_account: account_id
+        prop__for_invoice: invoice_id
+        prop__amount: amount_cents
+        prop__for_case: case_id
+        prop__issued_on: issued_at
+      render:
+        prop__issued_on: {instant: timestamp}
+      descriptions:
+        record_index: >-
+          The credit note's number.
+        created_sim_time: >-
+          When it came into these books.
+        prop__issued_on: >-
+          When it was written.
+
+    - name: statements
+      kind: statement
+      rename:
+        prop__for_account: account_id
+        prop__period_start: period_from
+        prop__period_end: period_to
+        prop__closing_balance: closing_balance_cents
+        prop__sent_on: sent_at
+        prop__thread: conversation_id
+      render:
+        prop__period_start: {instant: timestamp}
+        prop__period_end: {instant: timestamp}
+        prop__sent_on: {instant: timestamp}
+      descriptions:
+        record_index: >-
+          The statement's number.
+        created_sim_time: >-
+          When it came into these books.
+        prop__period_start: >-
+          When the statement before it was cut.
+        prop__period_end: >-
+          When it was cut; it covers everything on the books until then.
+        prop__sent_on: >-
+          When it was emailed.
+
+    - name: reminders
+      kind: dunning_notice
+      rename:
+        prop__about_invoice: invoice_id
+        prop__for_account: account_id
+        prop__amount_due: amount_due_cents
+        prop__sent_on: sent_at
+        prop__thread: conversation_id
+      render:
+        prop__sent_on: {instant: timestamp}
+      descriptions:
+        record_index: >-
+          The reminder's number.
+        created_sim_time: >-
+          When it came into these books.
+        prop__sent_on: >-
+          When it was sent: always during a reminder run of the finance calendar.
+
+
+    # ---- support -------------------------------------------------------------------------
+    - name: support_cases
+      kind: support_case
+      rename:
+        created_sim_time: opened_at
+        prop__state__case_handling: status
+        prop__run__case_handling: case_handling_runs
+        prop__from_order: made_by_order_id
+        prop__from_shipment: shipment_id
+        prop__about_equipment: equipment_id
+        prop__desk: desk_place_id
+        prop__about_order: order_id
+        prop__for_account: account_id
+        prop__raised_by: contact_id
+        prop__assigned_agent: assigned_agent_id
+        prop__ticket: conversation_id
+        prop__work_order: work_order_id
+        prop__technician: technician_id
+        prop__technician_on_call: on_call_technician_id
+        prop__charge_taken_off: delivery_charge_taken_off
+      descriptions:
+        presentation_id: >-
+          The case's number.
+        created_sim_time: >-
+          When it reached support.
+        prop__state__case_handling: >-
+          Where the case stands.
+        prop__run__case_handling: >-
+          How many times case handling has begun.
+
+    - name: case_events
+      kind: case_touch
+      rename:
+        prop__on_case: case_id
+        prop__kind: event
+        prop__by_employee: employee_id
+        prop__thread: conversation_id
+      render:
+        prop__done_at: {instant: timestamp}
+      descriptions:
+        record_index: >-
+          The case event's number.
+        created_sim_time: >-
+          When it came into these books.
+        prop__done_at: >-
+          When.
+
+    - name: conversations
+      kind: channel_thread
+      ignore: [prop__news_of]
+      rename:
+        prop__state__conversation: status
+        prop__run__conversation: conversation_runs
+        prop__statement_to: statement_to_account_id
+        prop__about_invoice: invoice_id
+        prop__about_quote: quote_id
+        prop__about_case: case_id
+        prop__about_job: work_order_id
+        prop__customer: account_id
+        prop__customer_contact: contact_id
+        prop__handled_by: employee_id
+      render:
+        prop__opened_at: {instant: timestamp}
+        prop__closed_at: {instant: timestamp}
+      descriptions:
+        record_index: >-
+          The conversation's number.
+        created_sim_time: >-
+          When it came into these books.
+        prop__state__conversation: >-
+          Whether it is open or closed.
+        prop__run__conversation: >-
+          How many times conversation has begun.
+        prop__opened_at: >-
+          When the conversation began.
+        prop__closed_at: >-
+          When it ended; empty while it is open.
+
+    - name: conversation_members
+      kind: thread_member
+      ignore: [prop__told_about]
+      rename:
+        created_sim_time: joined_at
+        prop__state__membership: status
+        prop__run__membership: membership_runs
+        prop__first_day_of: first_day_of_employee_id
+        prop__opened_with: opened_with_conversation_id
+        prop__joined_for: joined_for_case_id
+        prop__on_the_air_for: on_the_air_for_work_order_id
+        prop__thread: conversation_id
+        prop__employee: employee_id
+        prop__contact: contact_id
+        prop__how: role
+      descriptions:
+        record_index: >-
+          The conversation member's number.
+        created_sim_time: >-
+          When they joined it.
+        prop__state__membership: >-
+          Whether they are still in it.
+        prop__run__membership: >-
+          How many times membership has begun.
+        prop__opened_with: >-
+          The conversation that began with them in it, the same as `conversation_id`;
+          empty if they joined in some other way.
+        prop__how: >-
+          How they come to be there.
+
+
+    # ---- field service -------------------------------------------------------------------
+    - name: equipment
+      kind: equipment_unit
+      rename:
+        prop__state__service_life: status
+        prop__run__service_life: service_life_runs
+        prop__state__wearing: use_status
+        prop__run__wearing: wearing_runs
+        prop__state__maintenance_cycle: yearly_check_status
+        prop__run__maintenance_cycle: maintenance_cycle_runs
+        prop__from_card: site_card_id
+        prop__sold_on_line: order_line_id
+        prop__product: product_id
+        prop__installed_on: installed_at
+        prop__owned_by: account_id
+        prop__stands_at: site_id
+        prop__located_at: place_id
+        prop__retired_on: retired_at
+        prop__under_plan: service_plan_id
+      render:
+        prop__installed_on: {instant: timestamp}
+        prop__retired_on: {instant: timestamp}
+      descriptions:
+        record_index: >-
+          The equipment's number.
+        created_sim_time: >-
+          When it came into these books.
+        prop__state__service_life: >-
+          Where the machine is in its life.
+        prop__run__service_life: >-
+          How many times service life has begun.
+        prop__state__wearing: >-
+          The latest step of wearing.
+        prop__run__wearing: >-
+          How many times wearing has begun.
+        prop__state__maintenance_cycle: >-
+          Where it is between one yearly check and the next.
+        prop__run__maintenance_cycle: >-
+          How many times maintenance cycle has begun.
+        prop__installed_on: >-
+          When it was installed. The day it was delivered, while it still waits to be
+          installed.
+        prop__retired_on: >-
+          When it was taken out for good; empty while it is in use.
+
+    - name: service_plans
+      kind: service_plan_contract
+      rename:
+        prop__state__plan_term: status
+        prop__run__plan_term: plan_term_runs
+        prop__noted_for: noted_for_equipment_id
+        prop__sold_on_line: order_line_id
+        prop__product: product_id
+        prop__covers: equipment_id
+        prop__for_account: account_id
+        prop__started_on: started_at
+      render:
+        prop__started_on: {instant: timestamp}
+      descriptions:
+        record_index: >-
+          The service plan's number.
+        created_sim_time: >-
+          When it came into these books.
+        prop__state__plan_term: >-
+          Whether it is in force.
+        prop__run__plan_term: >-
+          How many times plan term has begun.
+        prop__started_on: >-
+          When cover began. It is renewed on the same day of the year.
+
+    - name: work_orders
+      kind: work_order
+      rename:
+        created_sim_time: logged_at
+        prop__state__service_job: status
+        prop__run__service_job: service_job_runs
+        prop__logged_for: logged_for_equipment_id
+        prop__for_case: case_id
+        prop__kind: job_type
+        prop__for_unit: equipment_id
+        prop__for_account: account_id
+        prop__assigned_technician: technician_id
+        prop__truck: truck_id
+        prop__spoke_to: dispatcher_id
+        prop__needs_part: needs_product_id
+        prop__part_is_in: part_has_come_in
+        prop__finished_on: finished_at
+      render:
+        prop__promised_by: {instant: timestamp}
+        prop__arrived_at: {instant: timestamp}
+        prop__finished_on: {instant: timestamp}
+      descriptions:
+        record_index: >-
+          The work order's number.
+        created_sim_time: >-
+          When the job was written up.
+        prop__state__service_job: >-
+          Where the job stands.
+        prop__run__service_job: >-
+          How many times service job has begun.
+        prop__promised_by: >-
+          When the customer was told a technician would be there at the latest: the time
+          the dispatch policy gives, from the day it was written up or the day a missing
+          part came in. Over the mountains every job but a priority one is promised as one
+          that can wait.
+        prop__arrived_at: >-
+          When a technician last got to the site; empty until one has.
+        prop__finished_on: >-
+          When the work at the customer's was done; empty until then.
+
+    - name: visits
+      kind: visit
+      rename:
+        prop__on_job: work_order_id
+        prop__technician: technician_id
+        prop__truck: truck_id
+      render:
+        prop__arrived_at: {instant: timestamp}
+        prop__left_at: {instant: timestamp}
+      descriptions:
+        record_index: >-
+          The visit's number.
+        created_sim_time: >-
+          When it came into these books.
+        prop__arrived_at: >-
+          When they got there.
+        prop__left_at: >-
+          When they were done at the site.
+
+    - name: parts_used
+      kind: part_usage
+      rename:
+        created_sim_time: fitted_at
+        prop__on_job: work_order_id
+        prop__product: product_id
+      descriptions:
+        record_index: >-
+          The part used's number.
+        created_sim_time: >-
+          When it was written down.
+
+    - name: trucks
+      kind: truck
+      rename:
+        prop__capacity__units: jobs_at_once
+        prop__capacity__allocated: jobs_in_hand
+        prop__capacity__retiring: being_retired
+        prop__capacity__queue: queue_id
+        prop__owner: technician_id
+        prop__place: place_id
+        prop__based_at: based_at_id
+      descriptions:
+        record_index: >-
+          The truck's number.
+        created_sim_time: >-
+          When it came into these books.
+        prop__capacity__units: >-
+          How many pieces of work it can take at once.
+        prop__capacity__allocated: >-
+          How many it has in hand now.
+        prop__capacity__retiring: >-
+          Whether it is being taken out of use.
+        prop__capacity__queue: >-
+          The line of work they take from; join work_queues.
+
+
+    # ---- catalog, places, policies -------------------------------------------------------
+    - name: products
+      kind: product
+      rename:
+        prop__category: product_category_id
+        prop__fits: fits_category_id
+        prop__list_price: list_price_cents
+      descriptions:
+        record_index: >-
+          The product's number.
+        created_sim_time: >-
+          When it came into these books.
+
+    - name: product_categories
+      kind: product_category
+      descriptions:
+        record_index: >-
+          The product category's number.
+        created_sim_time: >-
+          When it came into these books.
+
+    - name: regions
+      kind: region
+      descriptions:
+        record_index: >-
+          The region's number.
+        created_sim_time: >-
+          When it came into these books.
+
+    - name: territories
+      kind: territory
+      rename:
+        prop__region: region_id
+      descriptions:
+        record_index: >-
+          The territory's number.
+        created_sim_time: >-
+          When it came into these books.
+
+    - name: cities
+      kind: city
+      rename:
+        prop__delivery_time: delivery_time_ns
+        prop__territory: territory_id
+      descriptions:
+        record_index: >-
+          The city's number.
+        created_sim_time: >-
+          When it came into these books.
+        prop__delivery_time: >-
+          How soon after packing Cascade promises a box will be there, in nanoseconds: a
+          day is 86,400,000,000,000.
+
+    - name: places
+      kind: place
+      rename:
+        prop__from_card: site_card_id
+        prop__from_prospect: prospect_id
+        prop__in_city: city_id
+        prop__inside: inside_place_id
+        prop__operated_by: account_id
+      descriptions:
+        record_index: >-
+          The place's number.
+        created_sim_time: >-
+          When it came into these books.
+
+    - name: policies
+      kind: policy
+      rename:
+        prop__independent_terms: independent_terms_ns
+        prop__partner_terms: partner_terms_ns
+        prop__key_terms: key_terms_ns
+        prop__low_first_response: low_first_response_ns
+        prop__normal_first_response: normal_first_response_ns
+        prop__priority_first_response: priority_first_response_ns
+        prop__low_resolution: low_resolution_ns
+        prop__normal_resolution: normal_resolution_ns
+        prop__priority_resolution: priority_resolution_ns
+        prop__free_delivery_minimum: free_delivery_minimum_cents
+        prop__delivery_charge: delivery_charge_cents
+        prop__quote_validity: quote_validity_ns
+        prop__low_arrival_window: low_arrival_window_ns
+        prop__normal_arrival_window: normal_arrival_window_ns
+        prop__priority_arrival_window: priority_arrival_window_ns
+      descriptions:
+        record_index: >-
+          The policy's number.
+        created_sim_time: >-
+          When it came into these books.
+        prop__independent_terms: >-
+          How long an independent account has to pay an invoice, in nanoseconds: a day is
+          86,400,000,000,000.
+        prop__partner_terms: >-
+          How long a partner account has to pay an invoice, in nanoseconds: a day is
+          86,400,000,000,000.
+        prop__key_terms: >-
+          How long a key account has to pay an invoice, in nanoseconds: a day is
+          86,400,000,000,000.
+        prop__low_first_response: >-
+          Target time to the first response on a low-priority case, in nanoseconds: a day
+          is 86,400,000,000,000.
+        prop__normal_first_response: >-
+          Target time to the first response on a normal-priority case, in nanoseconds: a
+          day is 86,400,000,000,000.
+        prop__priority_first_response: >-
+          Target time to the first response on a priority case, in nanoseconds: a day is
+          86,400,000,000,000.
+        prop__low_resolution: >-
+          Target time to resolve a low-priority case, in nanoseconds: a day is
+          86,400,000,000,000.
+        prop__normal_resolution: >-
+          Target time to resolve a normal-priority case, in nanoseconds: a day is
+          86,400,000,000,000.
+        prop__priority_resolution: >-
+          Target time to resolve a priority case, in nanoseconds: a day is
+          86,400,000,000,000.
+        prop__quote_validity: >-
+          How long a quote stays open, in nanoseconds: a day is 86,400,000,000,000.
+        prop__low_arrival_window: >-
+          How soon a technician is promised on a low-priority job, in nanoseconds: a day
+          is 86,400,000,000,000.
+        prop__normal_arrival_window: >-
+          How soon a technician is promised on a normal-priority job, in nanoseconds: a
+          day is 86,400,000,000,000.
+        prop__priority_arrival_window: >-
+          How soon a technician is promised on a priority job, in nanoseconds: a day is
+          86,400,000,000,000.
+
+
+    # ---- people --------------------------------------------------------------------------
+    - name: departments
+      kind: department
+      descriptions:
+        record_index: >-
+          The department's number.
+        created_sim_time: >-
+          When it came into these books.
+
+    - name: job_roles
+      kind: job_role
+      rename:
+        prop__department: department_id
+        prop__starting_pay: starting_pay_cents
+      descriptions:
+        record_index: >-
+          The job role's number.
+        created_sim_time: >-
+          When it came into these books.
+
+    - name: applicants
+      kind: applicant
+      descriptions:
+        record_index: >-
+          The applicant's number.
+        created_sim_time: >-
+          When it came into these books.
+
+    - name: employees
+      kind: employee
+      rename:
+        prop__state__employment: status
+        prop__run__employment: employment_runs
+        prop__state__roster_line: seat
+        prop__run__roster_line: roster_line_runs
+        prop__state__holiday_plans: holiday_status
+        prop__run__holiday_plans: holiday_plans_runs
+        prop__state__shift_attendance: shift_status
+        prop__run__shift_attendance: shift_attendance_runs
+        prop__state__after_hours: after_hours_status
+        prop__run__after_hours: after_hours_runs
+        prop__state__duty: duty_status
+        prop__run__duty: duty_runs
+        prop__state__payday: payday_status
+        prop__run__payday: payday_runs
+        prop__capacity__units: jobs_at_once
+        prop__capacity__allocated: jobs_in_hand
+        prop__capacity__retiring: being_retired
+        prop__capacity__open: taking_work
+        prop__capacity__queue: queue_id
+        prop__hired_for: vacancy_id
+        prop__job_role: job_role_id
+        prop__department: department_id
+        prop__manager: manager_id
+        prop__home_territory: territory_id
+        prop__hired_on: hired_at
+        prop__located_at: place_id
+        prop__team_channel: team_conversation_id
+        prop__in_thread: in_conversation_id
+        prop__biweekly_pay: biweekly_pay_cents
+        prop__rostered: at_work
+        prop__stand_in: last_stand_in_id
+        prop__shift_began: shift_began_at
+        prop__shift_ends: shift_ends_at
+        prop__stand_in_pay_due: stand_in_pay_due_cents
+        prop__overtime_pay_due: overtime_pay_due_cents
+        prop__leaving_because: leaving_reason
+        prop__left_on: left_at
+      render:
+        prop__hired_on: {instant: timestamp}
+        prop__shift_began: {instant: timestamp}
+        prop__shift_ends: {instant: timestamp}
+        prop__left_on: {instant: timestamp}
+      descriptions:
+        presentation_id: >-
+          The employee's number.
+        created_sim_time: >-
+          When it came into these books.
+        prop__state__employment: >-
+          Whether they are working, ill, on leave or gone.
+        prop__run__employment: >-
+          How many times employment has begun.
+        prop__state__roster_line: >-
+          The latest step of roster line.
+        prop__run__roster_line: >-
+          How many times roster line has begun.
+        prop__state__holiday_plans: >-
+          The latest step of holiday plans.
+        prop__run__holiday_plans: >-
+          How many times holiday plans has begun.
+        prop__state__shift_attendance: >-
+          The latest step of shift attendance.
+        prop__run__shift_attendance: >-
+          How many times shift attendance has begun.
+        prop__state__after_hours: >-
+          The latest step of after hours.
+        prop__run__after_hours: >-
+          How many times after hours has begun.
+        prop__state__duty: >-
+          The latest step of duty.
+        prop__run__duty: >-
+          How many times duty has begun.
+        prop__state__payday: >-
+          The latest step of payday.
+        prop__run__payday: >-
+          How many times payday has begun.
+        prop__capacity__units: >-
+          How many pieces of work it can take at once.
+        prop__capacity__allocated: >-
+          How many it has in hand now.
+        prop__capacity__retiring: >-
+          Whether it is being taken out of use.
+        prop__capacity__open: >-
+          Whether they are taking work now: true while they are on duty.
+        prop__capacity__queue: >-
+          The line of work they take from; join work_queues.
+        prop__hired_on: >-
+          Their first day.
+        prop__shift_began: >-
+          When the latest shift of their seat was to begin; empty until there is one.
+        prop__shift_ends: >-
+          When that shift was to end; empty before their first.
+        prop__left_on: >-
+          Their last day; empty while they work here.
+
+    - name: absences
+      kind: absence
+      rename:
+        prop__employee: employee_id
+        prop__began_on: began_at
+        prop__ended_on: ended_at
+      render:
+        prop__began_on: {instant: timestamp}
+        prop__ended_on: {instant: timestamp}
+      descriptions:
+        record_index: >-
+          The absence's number.
+        created_sim_time: >-
+          When it came into these books.
+        prop__began_on: >-
+          When it began.
+
+    - name: shift_covers
+      kind: shift_cover
+      rename:
+        prop__absent_person: absent_employee_id
+        prop__stand_in: stand_in_employee_id
+        prop__shift_began: shift_began_at
+        prop__shift_ends: shift_ends_at
+      render:
+        prop__shift_began: {instant: timestamp}
+        prop__shift_ends: {instant: timestamp}
+      descriptions:
+        record_index: >-
+          The shift cover's number.
+        created_sim_time: >-
+          When it came into these books.
+        prop__shift_began: >-
+          When the shift was to begin.
+        prop__shift_ends: >-
+          When the shift was to end.
+
+    - name: overtime
+      kind: overtime
+      rename:
+        prop__worked_by: employee_id
+        prop__began_on: began_at
+        prop__ended_on: ended_at
+        prop__hours: hours_paid
+      render:
+        prop__began_on: {instant: timestamp}
+        prop__ended_on: {instant: timestamp}
+      descriptions:
+        record_index: >-
+          The overtime's number.
+        created_sim_time: >-
+          When it came into these books.
+        prop__began_on: >-
+          When their own shift was over.
+        prop__ended_on: >-
+          When they were done; empty until then.
+
+    - name: payslips
+      kind: payslip
+      rename:
+        prop__paid_to: employee_id
+        prop__base_pay: base_pay_cents
+        prop__stand_in_pay: stand_in_pay_cents
+        prop__overtime_pay: overtime_pay_cents
+        prop__paid_on: paid_at
+      render:
+        prop__paid_on: {instant: timestamp}
+      descriptions:
+        record_index: >-
+          The payslip's number.
+        created_sim_time: >-
+          When it came into these books.
+        prop__paid_on: >-
+          When it was paid.
+
+    - name: vacancies
+      kind: job_requisition
+      rename:
+        created_sim_time: opened_at
+        prop__state__hiring: status
+        prop__run__hiring: hiring_runs
+        prop__vacated_by: vacated_by_employee_id
+        prop__for_role: job_role_id
+        prop__department: department_id
+        prop__manager: manager_id
+        prop__territory: territory_id
+        prop__team_channel: team_conversation_id
+        prop__works_from: place_id
+        prop__applicant: applicant_id
+        prop__filled_by: filled_by_employee_id
+      descriptions:
+        record_index: >-
+          The vacancy's number.
+        created_sim_time: >-
+          When it was opened.
+        prop__state__hiring: >-
+          How far the hiring has come.
+        prop__run__hiring: >-
+          How many times hiring has begun.
+
+
+    # ---- rosters and the finance calendar ------------------------------------------------
+    - name: rosters
+      kind: engine__timetable_version
+      description: >-
+        One version of one roster, or of the finance calendar: from when to when it is in
+        force.
+      rename:
+        prop__timetable: name
+        prop__publish_at: published_at
+        prop__operates_from: in_force_from
+        prop__operates_to: in_force_to
+      render:
+        prop__publish_at: {instant: timestamp}
+        prop__operates_from: {instant: timestamp}
+        prop__operates_to: {instant: timestamp}
+      descriptions:
+        record_index: >-
+          The roster's number.
+        created_sim_time: >-
+          When it came into these books.
+        prop__timetable: >-
+          Which roster it is: field, support, warehouse or office, or the finance
+          calendar.
+        prop__version_name: >-
+          What this version is called.
+        prop__status: >-
+          Whether it is in force: published ahead of its day, operating, or expired.
+        prop__publish_at: >-
+          When it was made known.
+        prop__operates_from: >-
+          The first day it is in force.
+        prop__operates_to: >-
+          The day it is no longer in force.
+
+    - name: shift_patterns
+      kind: engine__service
+      description: >-
+        One seat on a roster and the turn it works, or one kind of run of the finance
+        calendar.
+      rename:
+        prop__version: roster_id
+        prop__operator: operator_id
+        ref_kind__operator: operator_kind
+        prop__pattern: turn
+      descriptions:
+        record_index: >-
+          The shift pattern's number.
+        created_sim_time: >-
+          When it came into these books.
+        prop__version: >-
+          The version of the roster it is on.
+        prop__name: >-
+          The seat, as in employees.shift_line, with _evenings, _weekend or _saturday
+          after it for those turns; or pay_run, dunning_run or month_end_close.
+        prop__operator: >-
+          Who runs it, where that is written down; empty on every row here.
+        prop__team: >-
+          The team whose seat it is, as in employees.work_queue; empty on the finance
+          calendar.
+        prop__pattern: >-
+          Which turn it is: weekday_shift, saturday_shift, on_call_evening or
+          on_call_weekend; empty on the finance calendar.
+
+    - name: shifts
+      kind: engine__occurrence
+      description: >-
+        One planned shift of one seat, or one run of the finance calendar. Who holds the
+        seat is in roster_places, and who was missing in shift_covers.
+      rename:
+        prop__service: shift_pattern_id
+        prop__planned_start: starts_at
+        prop__planned_end: ends_at
+        prop__operator: operator_id
+        ref_kind__operator: operator_kind
+        prop__covered_by: covered_by_id
+        ref_kind__covered_by: covered_by_kind
+      render:
+        prop__planned_start: {instant: timestamp}
+        prop__planned_end: {instant: timestamp}
+      descriptions:
+        record_index: >-
+          The shift's number.
+        created_sim_time: >-
+          When it came into these books.
+        prop__service: >-
+          The seat, or the kind of run.
+        prop__planned_start: >-
+          When it starts, by the roster.
+        prop__planned_end: >-
+          When it ends, by the roster.
+        prop__status: >-
+          held once its time has come, worked by somebody or not; scheduled on those after
+          the data ends.
+        prop__operator: >-
+          Who runs it, where that is written down; empty on every row here.
+        prop__covered_by: >-
+          Who took it over; empty on every row here: shift_covers has who stood in.
+
+    - name: roster_places
+      kind: engine__enrollment
+      description: >-
+        One person's place on a roster, or on the pay run, and since when.
+      rename:
+        created_sim_time: entered_at
+        prop__subject: employee_id
+        ref_kind__subject: employee_kind
+        prop__service: shift_pattern_id
+        prop__established_at: assigned_at
+        prop__across_versions: when_the_roster_changes
+        prop__participation_lifecycle: is_for
+        prop__participation_bind_role: bound_as
+        prop__carried_from: carried_from_id
+      render:
+        prop__established_at: {instant: timestamp}
+      descriptions:
+        record_index: >-
+          The roster place's number.
+        created_sim_time: >-
+          When it came into these books.
+        prop__subject: >-
+          Whose place it is.
+        prop__service: >-
+          The seat, or the pay run.
+        prop__status: >-
+          active while they hold it; ended when the roster was drawn up anew; withdrawn
+          when they left. updated_at says when.
+        prop__established_at: >-
+          When they were put on it.
+        prop__across_versions: >-
+          Whether the place goes over to the next version of the roster.
+        prop__participation_lifecycle: >-
+          shift_attendance for a seat on a roster, payday for a place on the pay run.
+        prop__participation_bind_role: >-
+          The name under which the shift or payday is handed on.
+        prop__wake_rule: >-
+          What starts for the person as the shift or payday comes.
+        prop__carried_from: >-
+          The place on the version before it that this one follows; empty on a first one.
+
+    - name: work_queues
+      kind: engine__queue
+      description: >-
+        One line of work: the people, or the truck, that take the same kind of work from one
+        list.
+      rename:
+        prop__serves: made_up_of
+        prop__on_full: when_all_are_busy
+        prop__shared__work_queue: name
+      descriptions:
+        record_index: >-
+          The work queue's number.
+        created_sim_time: >-
+          When it came into these books.
+        prop__serves: >-
+          Whether employees or a truck take the work.
+        prop__discipline: >-
+          In which order the work is taken: the most urgent first (priority) or as it came
+          (fifo).
+        prop__on_full: >-
+          What becomes of work when everybody is busy: it waits (queue).
+        prop__shared__work_queue: >-
+          The line's name, as in employees.work_queue; empty for a truck.

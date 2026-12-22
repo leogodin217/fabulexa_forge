@@ -321,6 +321,19 @@ def test_non_root_branch_without_forked_at_raises(tmp_path: Path) -> None:
         write_emit(tmp_path, types=(), rows={}, branches=[branch])
 
 
+def test_presentation_id_without_its_entry_raises(tmp_path: Path) -> None:
+    """A type minting a presentation_id that presentation_keys gives no entry is
+    refused naming the type: the builder never guesses a key (C25)."""
+    keyed = TypeDecl(
+        name="ward",
+        role="dimension",
+        origins=(OriginDecl("listed", "listed"),),
+        presentation_id_type="VARCHAR",
+    )
+    with pytest.raises(ValueError, match="'ward'.*presentation_keys"):
+        write_emit(tmp_path, types=(keyed,), rows={})
+
+
 def test_root_branch_without_forked_at_is_written_null(tmp_path: Path) -> None:
     """A root branch passed without forked_at is written with forked_at null,
     the one value the contract allows a root branch."""
@@ -487,8 +500,11 @@ def test_records_columns_follow_contract_schema_order(tmp_path: Path) -> None:
 def test_presentation_id_takes_slot_three(tmp_path: Path) -> None:
     """`presentation_id_type` puts `presentation_id` between `record_id` and
     `created_sim_time`, with the declared type."""
+    entry = partition_key(key_space("record_id"))
     sidecar = _write(
-        tmp_path, types=[_dimension("ward", presentation_id_type="VARCHAR")]
+        tmp_path,
+        types=[_dimension("ward", presentation_id_type="VARCHAR")],
+        extra={"presentation_keys": {"ward": {"key": entry}}},
     )
 
     table = _table(sidecar, "records__ward")
@@ -1061,7 +1077,7 @@ def test_decision_cells_are_null_unless_given() -> None:
 
 def test_decision_declared_with_the_helpers_conforms(tmp_path: Path) -> None:
     """An `engine__decision` row on a type's lifecycle run, declared and filled
-    through the two helpers, passes C1-C20 (C18 among them)."""
+    through the two helpers, passes C1-C25 (C18 among them)."""
     write_emit(
         tmp_path,
         types=[
@@ -1367,7 +1383,7 @@ def test_extra_blocks_carried_verbatim(tmp_path: Path) -> None:
     )
     sidecar = _write(
         tmp_path,
-        types=[_dimension("ward")],
+        types=[_dimension("ward", presentation_id_type="VARCHAR")],
         extra={"presentation_keys": {"ward": {"key": entry}}},
     )
 
@@ -1380,7 +1396,7 @@ def test_extra_blocks_carried_verbatim(tmp_path: Path) -> None:
 
 
 @pytest.mark.nonconformant_emit(
-    checks={"C11", "C17", "C19"},
+    checks={"C11", "C17", "C19", "C21", "C23"},
     reason="values the builder must not correct: an untracked property's history, a "
     "reference to no ward, an origin the type does not declare",
 )

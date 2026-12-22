@@ -54,9 +54,8 @@
 #
 # defects.json declares 585 defects: missing_value 217 (impact C6: the
 # card and the agent are written into history at signup, so the record no
-# longer matches its history), duplicate_row 13 (contract-only: one records
-# row per id is a rule the contract states and its conformance checks do
-# not test, and nothing references a match) and dropped_event 355. Of the
+# longer matches its history), duplicate_row 13 (impact C23: one records
+# row per id; nothing references a match) and dropped_event 355. Of the
 # lost steps, 316 declare none (a lost middle step leaves a legal series),
 # 38 declare C13 (the lost step was the rider's first, written at signup,
 # so the series no longer starts at the record's creation) and 1 declares C6

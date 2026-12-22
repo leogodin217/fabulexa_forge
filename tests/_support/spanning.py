@@ -650,7 +650,7 @@ def write_spanning_rejoin(dest: Path) -> None:
     `capacity__holders` holds order o01 in two rows (join_index 1, leaving at 60;
     join_index 2, rejoining at 70), so a `via: membership` FK over r01 fans out by
     one row, as it does today on a conformant emit (contract § Join order). Every
-    other row is `write_spanning(dest, None)`'s. Passes C1-C20 and keeps the
+    other row is `write_spanning(dest, None)`'s. Passes C1-C25 and keeps the
     contract's § history statements (no tie, nothing past slice_at).
 
     Its `history` rows are written in reverse (a physical order the contract
@@ -692,7 +692,7 @@ def write_spanning_presentation(
     (prefix `courier_prefix`, width `courier_width`, start `courier_start`:
     r01 the start, r02 the next, rendered). The presentation_keys block
     declares both. Every other row, and the spanning fixture itself, is
-    unchanged. Passes C1-C20.
+    unchanged. Passes C1-C25.
 
     Sprint 3 reads it with (1001, "CR-", 2, 1). The absence-domain tests pass
     keys that make a record already hold a dangle's mint: customer_start -1
@@ -767,7 +767,7 @@ def write_spanning_presentation_typed(
     start 1001), k01 1001, k02 1002. UUID: a `uuid` key space, k01
     '00000000-0000-4000-8000-000000000001', k02 '...-000000000002'. No other
     kind carries one; every other row is `write_spanning(dest, None)`'s.
-    Passes C1-C20 (verified at planning for both types, together with a
+    Passes C1-C25 (verified at planning for both types, together with a
     `corrupt` run deleting k02 and dangling `records__order.prop__customer`).
 
     Args:

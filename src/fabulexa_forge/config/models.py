@@ -330,10 +330,10 @@ shorthand) or one typed election object. Source identity -> RenderElection."""
 StreamRenderElection = DecimalElection | JsonKeysElection | InstantElection
 """A stream `render`-map value: the typed elections that change value *text*
 only — `decimal`, `json_keys`, and the payload `instant` declaration
-(rendered to the pinned temporal text form at the codec seam). Streaming's
-temporal exclusion still admits no bare structural shorthand (structural
-instants are `ts`'s separate contract) and no `date_parse` (design doc
-§ Streaming attach)."""
+(rendered to the pinned temporal text form at the codec seam). It holds no
+bare structural shorthand, which `KindStream.render` admits beside it for the
+creation instant alone (an event's own instant is `ts`'s separate contract),
+and no `date_parse` (design doc § Streaming attach)."""
 
 
 # ---------------------------------------------------------------------------
@@ -2792,12 +2792,19 @@ class KindStream(StrictBaseModel):
     `prop__`-prefixed; duplicate-free. An any-kind reference `<p>` publishes
     `<p>` then `<p>_kind`, adjacent: the id in the elected surface of the
     kind its row names, then that kind (through `kind_labels`)."""
-    render: "dict[str, StreamRenderElection] | None" = None
+    created_sim_time: str | None = None
+    """The output name of the record's creation instant (its records row's
+    `created_sim_time`, as wall-clock text), after the identity entries and
+    before the properties, in every event with an after-image. Requires a
+    resolved anchor (business pass); neither `properties` nor `rename` may then
+    name `created_sim_time`. Absent = not published."""
+    render: "dict[str, StreamRenderElection | TemporalRender] | None" = None
     """Per-property value rendering election, keyed by bare property name
     (a member of `properties`). `decimal` / `json_keys` / `instant` —
-    the text-only typed elections; the bare structural shorthand and
-    `date_parse` do not attach to streaming (design doc § Streaming attach).
-    Absent = default rendering."""
+    the text-only typed elections; `date_parse` does not attach (design doc
+    § Streaming attach). With the `created_sim_time` field set, that key, and
+    no other, takes a bare temporal rendering.
+    Absent = default rendering (`timestamp` there)."""
 
     where: dict[str, PredicateValue] | None = None
     """Row predicate over the declared kind, keyed by a base column of its
@@ -2861,6 +2868,68 @@ class KindStream(StrictBaseModel):
         _require_dict_entries_nonempty(self.rename, f"stream {self.name!r}: rename")
         if self.kind_label is not None:
             _require_nonempty_str(self.kind_label, f"stream {self.name!r}: kind_label")
+        return self
+
+    @field_validator("created_sim_time", mode="before")
+    @classmethod
+    def refuse_null_created_sim_time(cls, value: object) -> object:
+        """Refuse `created_sim_time:` written with no value.
+
+        Read as absent, it would silently leave the column out.
+
+        Args:
+            value: The field's raw value.
+
+        Returns:
+            The value unchanged.
+
+        Raises:
+            ValueError: The value is None.
+        """
+        if value is None:
+            raise ValueError(
+                "created_sim_time has no value: name its output column,"
+                " or remove the field"
+            )
+        return value
+
+    @model_validator(mode="after")
+    def created_sim_time_well_formed(self) -> Self:
+        """created_sim_time non-empty when present, and then named by neither
+        properties nor rename; a bare temporal rendering only at
+        render.created_sim_time with the field set, which takes no typed form.
+
+        Raises:
+            ValueError: Any of the above.
+        """
+        label = f"stream {self.name!r}"
+        key = "created_sim_time"
+        if self.created_sim_time is not None:
+            _require_nonempty_str(self.created_sim_time, f"{label}: {key}")
+            if key in self.properties:
+                raise ValueError(
+                    f"{label}: {key} is set and properties also names {key!r};"
+                    " one name cannot mean two columns"
+                )
+            if self.rename is not None and key in self.rename:
+                raise ValueError(
+                    f"{label}: rename names {key!r}, but the {key} field already"
+                    " names that column"
+                )
+        for name, election in (self.render or {}).items():
+            bare = isinstance(election, str)
+            if self.created_sim_time is not None and name == key:
+                if not bare:
+                    raise ValueError(
+                        f"{label}: render.{key} takes a bare rendering"
+                        " (timestamp, date, time or timestamptz)"
+                    )
+            elif bare:
+                raise ValueError(
+                    f"{label}: render key {name!r}: the bare rendering"
+                    f" {election!r} applies only to a declared {key} field;"
+                    f" a property holding a sim-instant takes {{instant: {election}}}"
+                )
         return self
 
 

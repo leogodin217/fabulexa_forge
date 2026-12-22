@@ -2,12 +2,13 @@ defect_counts:
   duplicate_row: 1
   column_rename: 1
 
-impact_union: []
+impact_union:
+  - C23
 
 contains_defects:
   - class: duplicate_row
     rule: duplicate_bob
-    impact: [contract-only]
+    impact: [C23]
     location.table: records__patient
     location.row.keys: [[fork_path, trunk], [record_id, p002]]
 

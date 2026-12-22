@@ -27,8 +27,8 @@ def check_output_against_manifest(out_dir: "Path", manifest: "DefectManifest") -
     """The self-check: validate the written emit against the manifest's declarations.
 
     Opens out_dir through open_emit, runs validate, and compares its failing check
-    codes with the union of every defect's declared impact. The sentinels
-    (`contract-only`, `none`) declare no check, so they cover no failure.
+    codes with the union of every defect's declared impact. The sentinel `none`
+    declares no check, so it covers no failure.
 
     Args:
         out_dir: The directory holding the written run.duckdb and base.json.

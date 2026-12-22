@@ -403,6 +403,7 @@ def reference_columns(
     *,
     history_tracked: bool,
     temporal_class: TemporalClass,
+    may_be_emptied: Literal[True] | None = None,
     description: str | None = None,
 ) -> tuple[dict[str, object], dict[str, object]]:
     """The `prop__<name>` and `ref_index__<name>` entries of a fixed reference.
@@ -412,13 +413,14 @@ def reference_columns(
         target: The referenced kind.
         history_tracked: The SCD flag.
         temporal_class: The declared class; validated against the flag.
+        may_be_emptied: As `prop_column`'s, on `prop__<name>`.
         description: Optional column prose.
 
     Returns:
         The two column entries, in contract order.
 
     Raises:
-        ValueError: The temporal pair violates the contract's implications.
+        ValueError: As `prop_column`'s.
     """
     return (
         prop_column(
@@ -427,6 +429,7 @@ def reference_columns(
             history_tracked=history_tracked,
             temporal_class=temporal_class,
             references=target,
+            may_be_emptied=may_be_emptied,
             description=description,
         ),
         identity_column(f"ref_index__{name}", "BIGINT"),
@@ -1314,6 +1317,22 @@ def _check_role_bindings(
         )
 
 
+def _check_presentation_keys(
+    types: Sequence[TypeDecl], extra: Mapping[str, object]
+) -> None:
+    """Refuse a type minting a `presentation_id` that `extra`'s
+    `presentation_keys` gives no entry (C25: the block names exactly the
+    minting kinds, and no fixture's key is guessed)."""
+    block = extra.get("presentation_keys", {})
+    assert isinstance(block, dict)
+    for decl in types:
+        if decl.presentation_id_type is not None and decl.name not in block:
+            raise ValueError(
+                f"type {decl.name!r}: a presentation_id without its "
+                "presentation_keys entry"
+            )
+
+
 def _enum_domains(
     lifecycles: Sequence[LifecycleDecl],
     subjects: Mapping[str, str],
@@ -1516,7 +1535,8 @@ def write_emit(
             lifecycle does not declare; a non-root branch omits
             forked_at; open_when without on_close or the reverse, or either on
             a type whose capacity is not "units"; rate_while or scale_by on an
-            origin whose form is not rate_per.
+            origin whose form is not rate_per; a type mints a presentation_id
+            that `extra` gives no presentation_keys entry.
         jsonschema.ValidationError: The written sidecar fails the vendored
             schema and the defect did not declare schema_valid=False.
     """
@@ -1543,6 +1563,7 @@ def write_emit(
     )
     _check_rows(tables, rows)
     _check_role_bindings(types, lifecycles, rows)
+    _check_presentation_keys(types, extra)
     for table in tables:
         table["rows"] = len(rows.get(str(table["name"]), ()))
 

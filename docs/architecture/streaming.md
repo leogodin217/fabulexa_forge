@@ -66,7 +66,7 @@ format: jsonl {seq, op, ts, kind, key:{<elected>}, after}
 
 | Module | Owns |
 |---|---|
-| [`config/models.py`](../../src/fabulexa_forge/config/models.py) | `StreamConfig` (the `content` axis, the `streams` declaration list, and the cross-mode `keys` election block), the `StreamDeclaration` union — `KindStream` (name / kind / `identity` / `properties`) and `MembershipStream` (name / `MembershipRef` / `identity` / `fields`), discriminated on which of `kind` / `membership` an entry carries so a shape-mixing declaration is unrepresentable — the optional `DebeziumConfig` (home of `table_identity`) / `DebeziumSourceIdentity` block, and the optional `KafkaConfig` connection block — the top-level streaming envelope and its parse-time validators |
+| [`config/models.py`](../../src/fabulexa_forge/config/models.py) | `StreamConfig` (the `content` axis, the `streams` declaration list, and the cross-mode `keys` election block), the `StreamDeclaration` union — `KindStream` (name / kind / `identity` / `created_sim_time` / `properties`) and `MembershipStream` (name / `MembershipRef` / `identity` / `fields`), discriminated on which of `kind` / `membership` an entry carries so a shape-mixing declaration is unrepresentable — the optional `DebeziumConfig` (home of `table_identity`) / `DebeziumSourceIdentity` block, and the optional `KafkaConfig` connection block — the top-level streaming envelope and its parse-time validators |
 | [`config/loader.py`](../../src/fabulexa_forge/config/loader.py) | `load_stream_config` — YAML → validated `StreamConfig`, hard-bound (no mode dispatch) |
 | [`exporters/streaming/types.py`](../../src/fabulexa_forge/exporters/streaming/types.py) | `StreamEvent` (one format-agnostic change event — `op` admits `c`/`u`/`d`, `join`/`leave`, and the snapshot-read `r` — a seek's ([`stream-playback.md`](stream-playback.md) § Seek) or a whole-tape play's closing `r` (§ Per-stream folds and after-images); carries `topic`, `route_table`, and the rendered `key_column` / `key_value` pair) and `StreamOutcome` (run counts) |
 | [`exporters/streaming/engine.py`](../../src/fabulexa_forge/exporters/streaming/engine.py) | `iter_stream_events` — the up-front business-rule pass (per-stream resolvability, the vocabulary / naming / selection / change-scope gates, the election gates), then per-stream query composition (kind-shaped: the row-state-events fold with change scope = the stream's declared audited set and projection = the declared `properties`; membership-shaped: the membership-events fold over the located table and `fields`; each built unordered, wrapped by its render elections and its `where` semi-join, and ordered by the stream's order key at the outermost `SELECT`), batched reads through `Emit.query_batches`, the lazy cross-stream k-way merge, `seq` stamping, per-event `topic` / `route_table` stamping, identity-projection resolution and gating (`resolve_identity_projection` / `resolve_stream_identities` — the per-stream gated published-surface set), elected-key rendering, output-key assembly, and Python-side `ts` rendering; `resolve_streams` — the eager pass factored as a standalone resolution (`StreamResolution`, a pure function of sidecar and config that reads no row) the playback surfaces run at open; `iter_resolved_stream_events` — the bounded post-pass iterator (pure row selection, entry-point-invariant `seq`, reading stopped at `end`) and `iter_resolved_snapshot_events` — the seek `r` phase, both promoted by the stream head ([`stream-playback.md`](stream-playback.md)); `streams_with_events` — the declared streams with at least one event, one `SELECT EXISTS` per stream over its fold and selection, no event row read (the mixer's `--consumer` gating set, [`mixer-control-plane.md`](mixer-control-plane.md)); `build_topic_set` — the run's topic set (the declared names, declaration order) |
@@ -245,7 +245,7 @@ stream is an independent feed, exactly as its real-world counterpart would be.
 |---|---|
 | `state-changes` stream | One row-state-events fold over the kind, `u` rows at the change points of the stream's change scope, classified against the stream's `state` when it has one, composed with its `where` as a semi-join on `record_id` (§ Row selection) |
 | `membership-events` stream | One membership-events fold over the located table and `fields`, composed with the stream's `where` as semi-joins: owner keys on the owner `record_id`, element and member keys on the row key `(record_id, join_index)` |
-| After-image column set | Per stream: the published identity surfaces (§ Identity projection), then the stream's declared `properties` resolved in the kind's column order — the single column-order producer (`resolve_stream_columns`) is consulted per stream. The fold's own column list is complete by definition (it always carries `record_id`, and the kind's `presentation_id` where minted — [`key-election.md`](key-election.md) § Identity publication); the publication projection applies above the fold, never inside it. Each entry's **output key** is resolved beside it by the single naming authority (§ Output names and `rename`), so the Debezium value schema and the rendered rows are the same list, under the same names, by construction |
+| After-image column set | Per stream: the published identity surfaces (§ Identity projection), then the record's creation instant when the stream names it (§ The record's creation instant), then the stream's declared `properties` resolved in the kind's column order — the single column-order producer (`resolve_stream_columns`) is consulted per stream. The fold's own column list is complete by definition (it always carries `record_id`, and the kind's `presentation_id` where minted — [`key-election.md`](key-election.md) § Identity publication); the publication projection applies above the fold, never inside it. Each entry's **output key** is resolved beside it by the single naming authority (§ Output names and `rename`), so the Debezium value schema and the rendered rows are the same list, under the same names, by construction |
 | After-image identity | One entry per published identity surface (§ Identity projection), in the kind's sidecar column order, ahead of the payload entries. Identity is never read from an after-image — every published non-`record_id` surface rides the fold's `record_id` and renders through its identity join (§ Message key) |
 
 The payload-independence of the event set is realized **in the shared fold, not by
@@ -313,7 +313,7 @@ property names, audited by their temporal class, and proposed by `init` unless
 **Value elections on after-images.** A declared stream's optional `render:` map
 carries `decimal`, `json_keys`, and payload `instant` entries keyed by
 the stream's bare property (or membership field) names; an elected property's
-after-image entry (`c` / `u`, `join` / `leave`) carries the elected text form
+after-image entry (`c` / `u` / `r`, `join` / `leave`) carries the elected text form
 — the decimal string with `s` fraction digits, the payload's published keys, or
 the pinned temporal text of the anchor-rendered instant — in place of the raw
 codec string. The `d` tombstone, the Debezium value schema (elected entries
@@ -323,8 +323,8 @@ SELECT that assembles after-images — the fold's values stay raw, and the
 elected text is identical to the table modes' render of the same value
 ([`value-rendering-elections.md`](value-rendering-elections.md) § Streaming
 attach). An `instant` entry requires a resolved anchor
-(`TemporalRenderRequiresAnchor` at the eager pass); `date_parse` and the bare structural shorthand do not attach
-(§ Boundaries).
+(`TemporalRenderRequiresAnchor` at the eager pass); `date_parse` does not attach, and the bare
+structural shorthand attaches at one key, `created_sim_time` (§ The record's creation instant).
 
 **A zoned value prints in the anchor's zone.** The eager pass pins the resolved anchor's zone
 on the emit whatever the stream elects, so every zoned entry of an after-image, and a `where`
@@ -411,7 +411,7 @@ against the payload namespace:
 | `properties` / `fields` slice-only refusal | Its keys resolve to `prop__<p>` / `elem__<f>` columns; identity columns carry no `temporal_class` (the contract omits it on all three), so the question is not askable of them — and, with identity out of the property namespace, is never asked |
 | `only` / `ignore` change scope | Genesis-minted or creation-constant, never re-minted, never in `history` — not in any kind's audited set. Naming one is `StreamChangeScopeUnresolvable` |
 | `where` predicates | Keyed on four base column forms of the subject kind (§ Row selection); an identity column is not one of them (`StreamWhereColumnUnresolved`) |
-| `render` value elections | Keyed on the stream's declared `properties` / `fields`; an identity surface fails as a non-member (`RenderKeyResolves`, not a type mismatch) |
+| `render` value elections | Keyed on the stream's declared `properties` / `fields`, and on `created_sim_time` when the stream names the creation instant; an identity surface fails as a non-member (`RenderKeyResolves`, not a type mismatch) |
 
 A membership stream's after-image carries the published **owner** identity
 surfaces (in the owner kind's sidecar column order, after the leading Debezium
@@ -432,6 +432,7 @@ reader plumbing and do not reach the wire.
 | Membership scalar element field `elem__<f>` | `<f>` | `<f>: <target>` → `<target>` |
 | Membership reference field `member__<f>__kind` / `member__<f>__id` | `<f>_kind` / `<f>_id` — the event log's `changes` pair convention | `<f>: <target>` → `<target>_kind` / `<target>_id`, renamed in place as a pair |
 | A published identity surface (§ Identity projection), the membership owner identity entries included | The surface's contract column name | `<surface>: <target>` → `<target>` — the surface's contract column name is a legal `rename` key exactly when the stream publishes it |
+| The record's creation instant (§ The record's creation instant) | None: the `created_sim_time` field's value is its name | Not a `rename` key: the field already names it |
 | Debezium membership `event` | `event`, fixed | Not addressable |
 
 The grammar is source's `rename` grammar — keys are *source* identities, never
@@ -507,6 +508,46 @@ pre-resolved key, because the published set is what decides which rename keys ar
 legal and which names are reserved. Naming applies where after-image maps are
 assembled, never in SQL: the fold's own column names are the base-derived ones
 throughout.
+
+### The record's creation instant
+
+A kind stream can carry when its record was created. The optional `created_sim_time` field takes
+the author's name for the column; without it the stream publishes nothing for it, and its bytes are
+those of a config that predates the field.
+
+```yaml
+- name: clinic.patient
+  kind: patient
+  created_sim_time: registered_at     # the output name
+  properties: [status, name]
+  render:
+    created_sim_time: date            # optional; absent = timestamp
+```
+
+This is the column source's `state` table publishes as `created_at`
+([`source.md`](source.md) § The `state` render), under the same base name, so source's
+`rename: {created_sim_time: registered_at}` becomes the field's line. A sink that builds the table
+from the after-images then has the column.
+
+| Fact | Result |
+|---|---|
+| Value | The event's own records row's `created_sim_time`, rendered through the anchor and pinned to the writers' temporal text, so it equals the text source's column has in CSV: `2026-01-05 08:00:00`, a wall clock with no offset, where `ts` carries one |
+| `render.created_sim_time` | Source's bare rendering: `timestamp` (the default), `date`, `time` or `timestamptz`. `rebase.grain` applies as it does to every rendered instant |
+| Events | The same value in every event of the record that has an after-image: `c`, `u` and `r`, a seek's `r` and the closing `r` included. A `d` has none (`after: null`, and Debezium's `before` is the key alone), so it does not carry the column; a consumer has the value from the `c` or `r` |
+| Under a `state` | The creation, not the entry: a record that comes back gets a second `c` whose `ts` is the return and whose creation instant has not moved |
+| Position | After the identity entries, before the properties |
+| Debezium value schema | An optional string field at that position, as every after-image column |
+| Event set, order, `seq`, `ts`, message key | Unchanged: it is payload |
+| A repeated records row (a corrupted emit) | Each copy's events carry that copy's own cell |
+
+| Condition | Result |
+|---|---|
+| No anchor resolves | Refused (`TemporalRenderRequiresAnchor`), with or without a `render` entry: raw nanoseconds under a name like `registered_at` would read as a wrong value |
+| The name equals another output key | Refused (`StreamOutputNameCollision`) |
+| The field is set and `properties` names a property called `created_sim_time`, or `rename` has that key | Refused at load. Without the field, such a property is an ordinary one |
+| A bare rendering on any other `render` key | Refused at load; a property that holds an instant takes `{instant: <rendering>}` |
+| A typed form on `render.created_sim_time` while the field is set | Refused at load |
+| The field on a membership stream | Refused at load: its events are an interval's `join` and `leave`, and each one's instant is its `ts` |
 
 ### Kind vocabulary
 
@@ -782,13 +823,14 @@ carrying `record_index` when the stream publishes it) and sorts on `copy_rank`, 
 records row ordinal and the tie ordinal after the three columns. The row ordinal
 numbers a repeated record's rows over their full content, tracked cells included,
 so copies that tie on `copy_rank` still come in one order: their `c`/`u`/`d` events
-are byte-identical, and their closing `r` events, which carry each copy's own
+are byte-identical unless the stream publishes a creation instant they differ in, and
+those events, like their closing `r` events, which carry each copy's own
 tracked cells, keep one order across runs and physical row orders. A conflicting
 copy's events sort by their after-image values. The rank is that order computed once per
 records row rather than as after-image sort keys on every event: at full projection on
 security-logs with 19 duplicated hosts the after-image tail peaked at 4.30 GiB, the
 rank at 2.92 GiB, output byte-identical. The seek snapshot orders its one row per live
-record by the after-image columns themselves ([`stream-playback.md`](stream-playback.md)
+record by the creation instant when the stream names it, then by the after-image columns themselves ([`stream-playback.md`](stream-playback.md)
 § Seek). How many events a repeated records row yields is the
 fold's, and does not depend on the projection (§ Per-stream folds and after-images). The
 check runs at the first pull, not at open, so opening a stream head reads no row.
@@ -1356,7 +1398,8 @@ follow stream declaration order, per stream `properties` / `fields`, `only`,
 `ignore`, `render`, `rename`, `where`, `state`. Strict on every bundle: the stream's kind or membership table, the stream
 key, every identity surface name (`record_id`, `record_index`, `presentation_id`)
 at any site, and `keys:` — a stream is built on an election surface no corrupter
-operation removes, so no stream is omitted. A retyped column is present, and its
+operation removes, so no stream is omitted. `created_sim_time` is as safe: no operation drops or
+renames a structural column, so the field and its `render` entry draw no notice. A retyped column is present, and its
 sidecar type is read as for any column. The playback seam's stream head and seek
 resolve the stream the same way ([`stream-playback.md`](stream-playback.md)). An
 absent column is omitted rather than published as `null`, since a `null` entry
@@ -1374,7 +1417,7 @@ table):
 |---|---|
 | A reference whose target was deleted or dangled | the orphan key the corrupter recorded under the target's surface (`"-1"` for a dangle under `record_index`, the deleted record's old index or key), under `record_id` the id; an id no corrupt run recorded streams raw (§ Message key) |
 | A records cell of a tracked column nulled, mutated or dangled; a phantom's cloned cells; a tracked column renamed by `schema_drift` | a closing `r` at `slice_at` carrying the cell, for a live record (§ Per-stream folds and after-images); a deactivated record's delivered `d` leaves no state to reconcile, so the stream shows none |
-| A `history` defect (`drop_events`, `freeze_series`, `shift_sim_time`, a nulled or mutated `history.value`) | the `u` events as the damaged series states them; a closing `r` restoring the cell where the series' last value changed |
+| A `history` defect (`drop_events`, `freeze_series`, `shift_sim_time`, a mutated `history.value`) | the `u` events as the damaged series states them; a closing `r` restoring the cell where the series' last value changed |
 | A same-instant tie (`tick_collision`, a duplicated `history` row) | one `u` per tied state at that instant, consecutive `seq` |
 | A duplicated records row | each copy's events, in copy order; each copy's own message key |
 | A nulled, mutated or duplicated elected key | the `elected-key-duplicate` notice; each row keys by its own cell |
@@ -1425,6 +1468,7 @@ until it is named.
 | `debezium` block | Shown commented: `debezium:` with `source:` and its five keys (`connector`, `name`, `db`, `schema`, `version`) empty, headed by a comment that `--fmt debezium` requires it and that the source identity is the author's to name. The unedited proposal streams in JSONL; under `--fmt debezium` it is refused with the message naming `source` and its keys; the block uncommented but unfilled is refused at load, naming its empty keys; filled, it streams |
 | `rebase` / `clock` / `kafka` blocks | Never proposed — delivery and environment knobs, not emit-derived (no invented endpoints); one trailing comment names them and where they would go |
 | `identity` / `rename` / `kind_label` / `kind_labels` / `where` / `only` / `ignore` | Never proposed — an identity projection, a rename target, a label, a predicate, and a change scope are each author intent with no sidecar-derived value, and proposing one would be invention (Principle #7). They join the same trailing comment naming the never-proposed surfaces and where they would go. The consequence for `identity` is the intended default: a generated streaming config publishes each topic's elected surface alone |
+| `created_sim_time` | Never proposed, for the same reason: its value is a name, and what a creation means (placed, packed, opened) is the author's to say. The trailing comment does not list it |
 
 Every empty list is written `[]`, in the commented alternative too: a bare
 `properties:` reads as YAML `null`, which the loader refuses. A placeholder name such as
@@ -1465,8 +1509,8 @@ message with a non-zero exit.
 5. **Declaration-determined event set.** A stream's event set is a function of its
    declared row scope (the kind × `where` × `state`) and its change scope
    (`only` / `ignore`), less the writes that change only keys a projected property's
-   `json_keys.keep` leaves out — never of `properties` / `fields`, `rename`, `kind_label`,
-   or any rendering. Two streams over one kind with equal scopes and equal `keep` lists carry
+   `json_keys.keep` leaves out — never of `properties` / `fields`, `created_sim_time`, `rename`,
+   `kind_label`, or any rendering. Two streams over one kind with equal scopes and equal `keep` lists carry
    identical event sets, whatever else they project or however they name it.
 6. **Presentation invariance.** For a fixed declaration, adding or changing `rename` /
    `kind_labels` / `kind_label` changes output key strings and `kind` / member-kind
@@ -1573,6 +1617,10 @@ message with a non-zero exit.
     one `u` per tied state with the as-of winner last. On a conformant emit neither
     occurs, and the stream is the clean stream byte for byte. Under a `state` the closing
     `r` is classified like any event: an `r`, a `c`, a `d` or nothing.
+28. **The creation instant agrees with source.** Where a stream names `created_sim_time`, every
+    after-image of a records row carries one text, and it is the text source's `created_sim_time` column
+    has for that row under the same anchor and rendering. The published name reaches the live
+    events, a seek and the Debezium value schema through the one naming authority.
 
 ## Validation Rules
 
@@ -1585,6 +1633,8 @@ neither or both fails parse with a message naming the two shapes, so the illegal
 are unrepresentable rather than validated away. `kind_stream_well_formed` requires the
 stream `name` to match the topic-name rule (`^[A-Za-z0-9._-]+$` and not `.` or `..`),
 `properties` entries bare (no `prop__` prefix) and duplicate-free;
+a present `created_sim_time` is a non-empty name (the key with no value is refused), beside which `properties` and `rename` may not
+name `created_sim_time`, and it is the one `render` key that takes the bare rendering form, and only that form;
 `membership_stream_well_formed` applies the same name rule and requires `fields` entries
 bare (no `elem__` / `member__` prefix) and duplicate-free.
 On both shapes `identity` is optional with no default — non-empty and duplicate-free
@@ -1659,8 +1709,9 @@ and dropped. The mixer discards its render pass's notices likewise.
 | `StreamIdentityMissingElected` | a declared `identity` contains the stream's elected surface — a topic must publish its own key | `"stream '{name}': identity omits the elected surface '{surface}'; a topic must publish its own key"` |
 | `StreamIdentityUnavailable` | `presentation_id` is published only on a kind that mints a surrogate | `"stream '{name}': the kind '{kind}' mints no presentation_id"` |
 | `StreamRenameUnresolvable` | every `rename` key names a selected property (field) of its stream, or a published identity surface's contract column name; an any-kind pair's `<p>_kind` is not a key — the pair renames through `<p>` | `"stream '{name}': rename key '{key}' names no selected property"` (field-variant for a membership stream) — with `"; this stream publishes {surfaces}"` appended only when the key is an unpublished surface name (a plain property-name typo does not advertise identity surfaces) |
-| `StreamOutputNameCollision` | per stream, output keys pairwise distinct and disjoint from the reserved names — each published identity surface's **resolved** output key, and the membership `event`; an any-kind pair claims `<p>_kind` (or `<r>_kind`) like any key | `"stream '{name}': output name '{key}' collides with '{other}'"` |
+| `StreamOutputNameCollision` | per stream, output keys, the creation instant's name included, pairwise distinct and disjoint from the reserved names — each published identity surface's **resolved** output key, and the membership `event`; an any-kind pair claims `<p>_kind` (or `<r>_kind`) like any key | `"stream '{name}': output name '{key}' collides with '{other}'"` |
 | `column-absent-from-corrupted-bundle` (notice, marked bundle only) | a `properties`, `fields`, `only`, `ignore`, `render`, `rename`, `where` or `state` name the bundle's table lacks, on a marked bundle, is dropped with its site's result (§ Over a corrupted bundle) in place of `StreamPropertyResolvable`, `MembershipFieldResolvable`, `StreamChangeScopeUnresolvable`, `StreamRenameUnresolvable`, the render-key rule or `StreamWhereColumnUnresolved`, which an unmarked bundle raises; an identity surface name is strict | A per-site **notice**, never an error: `table '{bundle table}': column '{column}' is named by stream '{name}' ({field}) but is absent from this corrupted bundle …; {result}` |
+| Creation instant anchor | a stream that names `created_sim_time` has a resolved anchor, whether or not `render` elects its form | `TemporalRenderRequiresAnchor`, naming the stream and the field |
 | `StreamKindLabelUnknown` | every `kind_labels` key names a sidecar kind | `"kind_labels: '{kind}' is not a kind in this emit"` |
 | `StreamKindLabelCollision` | no label, and no per-stream `kind_label`, equals a **different** kind's rendered name over the emit's whole kind universe. Two streams sharing one `kind_label` is legal — the rule is the masquerade refusal, not cross-stream uniqueness | `"stream '{name}': kind_label '{label}' collides with kind '{kind}'"`; the config-level variant carries no stream prefix |
 | `StreamWhereNotConstant` | a `prop__<p>` key's class is `constant`, and a `ref_kind__<p>` key's `<p>` is `constant` (tracked and `slice_only` refused) | `"stream '{name}': where key '{key}' is not creation-constant ({class})"` |
@@ -1959,6 +2010,17 @@ engine and the writers also assert the sink/out pairing defensively
   its payload, so leaving the columns out of `properties` while the default change scope
   audits them would emit `u` events whose after-image shows no change, and leaving them
   out of both would need `init` to propose `ignore` — author intent `init` never proposes.
+- **The creation instant is a field of its own.** `properties` holds bare author names, and an author may
+  have a property called `created_sim_time`, so listing the column there would leave one of the two
+  unreachable; `origin` stays out of `properties` for the same reason (below). `rename` relabels what is published and never adds a
+  column. The field's value is the name because the column has no default worth inventing: what a
+  creation means (placed, packed, opened) is the author's to say.
+- **`ts` does not stand in for it.** Under a `state` a record's later `c` events are returns, and a
+  consumer that joins at a seek never sees the first one.
+- **`updated_at` is not offered.** On a `c` or a `u` it would repeat `ts`. Source's column counts a write
+  to any tracked property, and a stream with `only` or `ignore` has no event for the writes it leaves
+  out, so the feed's last value would be older than the table's. On an `r` it is not the event's instant
+  at all. A sink that wants the column takes `ts`, and then it means the last change the topic carries.
 - **Provenance selects a feed; it does not ride every event.** A stream's after-image is
   the record's property state. `where: {origin: …}` gives one topic per origin; publishing
   `origin` / `origin_number` on every event would need a second addressing form in
@@ -2012,6 +2074,9 @@ What the streaming exporter deliberately does not own:
   property named `record_id`, `record_index`, or `presentation_id` is unaddressable
   on a stream (§ Identity projection) — on the wire an identity name means
   identity.
+- **The other lifecycle columns.** `deactivated_at` and `active` are not payload: a `d` says both, its
+  `ts` being the deactivation instant, and every other event is of an active record. Under a `state` a
+  `d` can also mean the record left the selection, and the event does not say which of the two it was.
 - **Reordering.** `rename` relabels; it never reorders. After-image order is the single
   column-order producer's, and no author surface moves a column within it.
 - **Row selection over changing values other than a lifecycle's state.** `where` reaches
@@ -2027,8 +2092,9 @@ What the streaming exporter deliberately does not own:
   carries the text-only value elections — `decimal`, `json_keys`, and the
   payload `instant`
   ([`value-rendering-elections.md`](value-rendering-elections.md) § Streaming
-  attach). The bare structural shorthand and `date_parse` do not attach —
-  structural instants are `ts`'s separate contract, and a producer string
+  attach). The bare structural shorthand attaches only to the record's creation
+  instant, the one structural instant a payload can carry; the event's own is
+  `ts`'s separate contract. `date_parse` does not attach: a producer string
   rides the wire as-is ([`temporal-elections.md`](temporal-elections.md)
   § Boundaries).
 - **Member-kind / per-field partitioning of memberships.** A membership stream feeds

@@ -1,0 +1,11 @@
+# Zero-row allowlist for the cascade-coffee-supply exports (tools/qa/zero_rows.py):
+# mode -> {table: reason}. A table named here may export empty; every other
+# empty table fails the zero-row gate.
+#
+# None is expected. The census (base.json row_census) counts 0 rows in three of the 52
+# records tables, all the engine's (records__engine__commitment, records__engine__decision,
+# records__engine__pairing), and no config declares a table over them. The sections stay,
+# empty, so that every world's gate run reads the same convention.
+dimensional: {}
+source: {}
+base: {}
