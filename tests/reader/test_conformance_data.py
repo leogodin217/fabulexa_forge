@@ -31,7 +31,7 @@ from _support.sidecar_builder import (
     write_emit,
 )
 
-from fabulexa_forge.reader import open_emit
+from fabulexa_forge.reader import conformance, open_emit
 from fabulexa_forge.reader.conformance import (
     _ENGINE_WAITER_READ,
     _HOLDERS_READ,
@@ -1369,6 +1369,25 @@ def _write_series(
     return tmp_path
 
 
+_C22_BREAKS_OUT_OF_ORDER = _local(
+    _database_defect(
+        "c22_breaks_out_of_order",
+        (
+            "INSERT INTO history VALUES "
+            "('trunk', 'patient', 'z1', 'state__care', 1, 'a'), "
+            "('trunk', 'patient', 'z1', 'state__care', 5, 'b'), "
+            "('trunk', 'patient', 'z1', 'state__care', 5, 'a'), "
+            "('trunk', 'patient', 'z0', 'state__care', 7, 'y'), "
+            "('trunk', 'patient', 'z0', 'state__care', 7, 'x')",
+        ),
+        partial(_shift_rows, table="history", delta=5),
+    ),
+    "two series stored after spanning's, z1 before z0, each with two rows at "
+    "one sim_time stored out of value order",
+    "C22",
+)
+
+
 class TestC22:
     """C22: a series' instants rise, its neighbouring values differ, and a
     later NULL stands only in a column marked may_be_emptied."""
@@ -1387,6 +1406,37 @@ class TestC22:
         _assert_variant(
             base_fixtures[name], _by_name(name), "C22", _C22_MESSAGE_PARTS[name]
         )
+
+    @pytest.mark.parametrize("name", sorted(_C22_MESSAGE_PARTS))
+    def test_one_pass_per_row_reports_the_same(
+        self,
+        name: str,
+        base_fixtures: dict[str, Path],
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """Cut into as many passes as `history` has rows, C22 reports what one
+        pass does, in the same order: no pass splits a series."""
+        one_pass = _check(base_fixtures[name], "C22").messages
+        monkeypatch.setattr(conformance, "_C22_ROWS_PER_PASS", 1)
+        assert _check(base_fixtures[name], "C22").messages == one_pass
+
+    @pytest.mark.parametrize("rows_per_pass", [conformance._C22_ROWS_PER_PASS, 1])
+    def test_breaks_report_in_series_time_value_order(
+        self, rows_per_pass: int, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """C22 reports its breaks by series, then sim_time, then value, however
+        the rows are stored and however many passes cut the series."""
+        emit_dir = _write_variant(tmp_path, _C22_BREAKS_OUT_OF_ORDER)
+        monkeypatch.setattr(conformance, "_C22_ROWS_PER_PASS", rows_per_pass)
+        messages = _check(emit_dir, "C22").messages
+        expected = (
+            ("record_id 'z0'", "at sim_time 7", "another row of the series"),
+            ("record_id 'z1'", "at sim_time 5", "it repeats the value 'a'"),
+            ("record_id 'z1'", "at sim_time 5", "another row of the series"),
+        )
+        assert len(messages) == len(expected), messages
+        for message, parts in zip(messages, expected, strict=True):
+            assert all(part in message for part in parts), messages
 
     @pytest.mark.parametrize(
         "values",

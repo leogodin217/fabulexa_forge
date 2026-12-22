@@ -350,7 +350,10 @@ def _broken_series(scope: "ResolutionScope", series: pa.Table) -> pa.Table:
         state.register_relation(state.tables[HISTORY_TABLE].data) as history,
         state.register_relation(series) as touched,
     ):
-        rows = f"(SELECT h.* FROM {history} AS h SEMI JOIN {touched} USING ({keys}))"
+        rows = (
+            f'(SELECT "fork_path", {keys}, "sim_time", "value" FROM {history} '
+            f"SEMI JOIN {touched} USING ({keys}))"
+        )
         broken: pa.Table = state.connection.execute(
             f"SELECT {keys}, bool_or(emptied) AS emptied"
             f" FROM ({series_breaks_sql(rows)}) GROUP BY {keys}",

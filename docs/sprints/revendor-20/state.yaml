@@ -2,7 +2,7 @@ sprint: revendor-20
 parent_branch: revendor-20   # control cut this branch and its worktree from main; the sprint runs in it
 baseline_sha: eab7af85c
 started: 2026-12-21
-current_phase: 9
+current_phase: 10
 tier: standard
 estimate_minutes: 750   # 90, 135, 90, 105, 75, 60, 75, 75, sprint end 45
 capabilities:
@@ -60,4 +60,5 @@ phases:
   7: {status: complete, name: "The pages this makes false", demo: ""}
   8: {status: complete, name: "Cleanup", demo: ""}
   9: {status: complete, name: "C26's cost (validate over 50 % at the sprint end)", demo: ""}
+  10: {status: complete, name: "C22's memory (validate peak over 50 % at the sprint end)", demo: ""}
 handoffs_after: [3, 6]

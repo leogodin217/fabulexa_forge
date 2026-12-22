@@ -4556,28 +4556,82 @@ def series_breaks_sql(history: str) -> str:
     the first and its property is not marked).
 
     Args:
-        history: The SQL relation holding whole series.
+        history: The SQL relation holding whole series: `fork_path`, `kind`,
+            `record_id`, `property`, `sim_time`, `value`, and any column the
+            caller carries through.
 
     Returns:
-        A SELECT of `fork_path`, `kind`, `record_id`, `property`, `sim_time`,
-        `value` and the three flags. Its one bind parameter is
-        `emptied_properties`' result.
+        A SELECT of every column of `history` and the three flags. Its one
+        bind parameter is `emptied_properties`' result.
     """
     return (
         "SELECT * FROM ("
-        '  SELECT "fork_path", "kind", "record_id", "property", "sim_time", "value", '
+        "  SELECT * EXCLUDE (position, previous_time, previous_value), "
         '    position > 1 AND "sim_time" = previous_time AS tied, '
         '    position > 1 AND "value" IS NOT DISTINCT FROM previous_value AS repeated, '
         '    position > 1 AND "value" IS NULL '
         '      AND NOT list_contains(?::VARCHAR[][], ["kind", "property"]) AS emptied '
-        '  FROM (SELECT "fork_path", "kind", "record_id", "property", "sim_time", '
-        '      "value", ROW_NUMBER() OVER w AS position, '
+        "  FROM (SELECT *, ROW_NUMBER() OVER w AS position, "
         '      LAG("sim_time") OVER w AS previous_time, '
         '      LAG("value") OVER w AS previous_value '
         f"    FROM {history} WINDOW w AS ("
         '      PARTITION BY "fork_path", "kind", "record_id", "property" '
         '      ORDER BY "sim_time", "value"))'
         ") WHERE tied OR repeated OR emptied"
+    )
+
+
+# About the most `history` rows one C22 window holds. DuckDB holds a window's
+# whole input in memory, so C22 cuts the series into passes by `record_id`.
+_C22_ROWS_PER_PASS: int = 150_000
+
+
+def _series_breaks(
+    emit: "Emit", table_name: str, columns: str, properties: list[list[str]]
+) -> list[tuple[object, ...]]:
+    """The rows of `table` that break their series (C22), ordered by series,
+    `sim_time` and `value` (the window's order), then flags.
+
+    The window runs once per pass, over the series whose `record_id` falls in
+    one hash bucket, and keeps each break's rowid and flags; one statement
+    then reads the breaks' rows back in order.
+
+    Args:
+        emit: An open emit.
+        table_name: The `history` table name.
+        columns: The quoted, comma-separated columns `series_breaks_sql` reads.
+        properties: `emptied_properties`' result.
+
+    Returns:
+        Each break's `columns`, then its three flags.
+    """
+    table = _quote_identifier(table_name)
+    rows = _catalog_row_count(emit, table_name)
+    passes = max(1, math.ceil(rows / _C22_ROWS_PER_PASS))
+    breaks: list[tuple[object, ...]] = []
+    for bucket in range(passes):
+        series = (
+            f'(SELECT rowid AS "history_rowid", {columns} FROM {table} '
+            f'WHERE hash("record_id") % {passes} = {bucket})'
+        )
+        breaks.extend(
+            emit.query(
+                'SELECT "history_rowid", tied, repeated, emptied '
+                f"FROM ({series_breaks_sql(series)})",
+                (properties,),
+            )
+        )
+    if not breaks:
+        return []
+    return emit.query(
+        f"SELECT {columns}, b.tied, b.repeated, b.emptied FROM {table} "
+        'JOIN (SELECT unnest(?::BIGINT[]) AS "history_rowid", '
+        "unnest(?::BOOLEAN[]) AS tied, unnest(?::BOOLEAN[]) AS repeated, "
+        "unnest(?::BOOLEAN[]) AS emptied) AS b "
+        f'ON {table}.rowid = b."history_rowid" '
+        'ORDER BY "fork_path", "kind", "record_id", "property", "sim_time", '
+        '"value", b.tied, b.repeated, b.emptied',
+        tuple(list(column) for column in zip(*breaks)),
     )
 
 
@@ -4609,10 +4663,11 @@ def _check_c22(emit: "Emit") -> CheckResult:
             )
         ):
             continue
-        rows = emit.query(
-            f"{series_breaks_sql(_quote_identifier(table_spec.name))} "
-            f'ORDER BY "fork_path", "kind", "record_id", "property", "sim_time"',
-            (emptied_properties(tables),),
+        rows = _series_breaks(
+            emit,
+            table_spec.name,
+            ", ".join(_quote_identifier(column) for column in read),
+            emptied_properties(tables),
         )
         for fork_path, kind, record_id, name, sim_time, value, *flags in rows:
             clauses = (
