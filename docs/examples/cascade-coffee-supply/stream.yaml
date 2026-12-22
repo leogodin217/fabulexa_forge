@@ -22,8 +22,10 @@
 # - An order's first event has the amount as it was first written down. A customer
 #   short of free delivery may add to it, so one order in five grows in its first
 #   hour; the last amount is the order's. A line can be rewritten in its first seconds.
-# - When a row came into being is the ts of its `c`: the source table's placed_at,
-#   packed_at, opened_at, logged_at and created_at are not in the payload.
+# - The six topics whose source table has a creation time carry it under the same
+#   name: placed_at, created_at (order lines, payment applications), packed_at, opened_at,
+#   logged_at. account, invoice and payment carry their own dates as properties, as
+#   their tables do (opened_at, issued_at, received_at).
 # - Not streamed: bill lines (they repeat the order's), and the things a consumer
 #   looks up (products, contacts, staff, places), which it takes from the source
 #   export under the same ids. Who had what in hand is a collection: a config
@@ -99,6 +101,7 @@ streams:
 
   - name: cascade.order
     kind: order
+    created_sim_time: placed_at
     properties:
       [state__order_fulfillment, for_account, from_quote, sales_rep, channel, pick_priority,
        placed_by, deliver_to, line_count, amount, delivery_charge, invoice, hold_reason,
@@ -119,6 +122,7 @@ streams:
 
   - name: cascade.order_line
     kind: order_line
+    created_sim_time: created_at
     properties:
       [on_order, line_number, product, quantity, unit_price_charged, line_amount,
        back_ordered]
@@ -132,6 +136,7 @@ streams:
 
   - name: cascade.shipment
     kind: shipment
+    created_sim_time: packed_at
     properties:
       [state__delivery, for_order, shipment_number, deliver_to, carrier, promised_by,
        delivered_at, sent_again]
@@ -187,6 +192,7 @@ streams:
 
   - name: cascade.payment_application
     kind: payment_application
+    created_sim_time: created_at
     properties: [state__applying, to_invoice, payment, amount_applied]
     ignore: [run__applying]
     rename:
@@ -198,6 +204,7 @@ streams:
 
   - name: cascade.support_case
     kind: support_case
+    created_sim_time: opened_at
     properties:
       [state__case_handling, from_shipment, about_equipment, category, pod, about_order,
        machine_is, for_account, raised_by, came_in_by, priority, assigned_agent, ticket,
@@ -220,6 +227,7 @@ streams:
 
   - name: cascade.work_order
     kind: work_order
+    created_sim_time: logged_at
     properties:
       [state__service_job, for_case, kind, priority, for_unit, for_account, promised_by,
        asks_team, assigned_technician, truck, spoke_to, arrived_at, needs_part, part_is_in,
