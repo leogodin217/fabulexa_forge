@@ -163,6 +163,10 @@ Recommendation recorded in the finding: 1 if a later board needs sub-second roun
 longer than Cascade's; nothing before.
 
 
+## Prototypes and data
+
+Every prototype's diff against main's source is in `~/.cache/forge-perf-plan/prototypes/` (`horizon-logsplit-guard.patch`: phases 1-3, env-gated hacks at the reader to measure, not to copy; `validate.patch`; `marked.patch`: phase 5 under `MP_B`, phase 7's streaming under `MP_D1`/`MP_D3`; `corrupt.patch`; `csv-rendering.patch`; `duckdb-writers.patch`), with the measuring kit (`kit/`). Every row's log, time file and output: `~/.cache/forge-perf-plan/`.
+
 ## Scope
 
 **Capabilities touched** (`docs/CAPABILITIES.md`): the reader (a staged-relation surface on the
@@ -449,7 +453,7 @@ stdout, stderr and exit identical on the four clean emits and three corrupted bu
 | Create | `tests/reader/test_conformance_sql_compare.py` (C6/C22: every DuckDB type, a DOUBLE left to the codec, a failing row's message unchanged) |
 | Create | `docs/sprints/forge-perf/demos/phase_4_validate.py` |
 
-Prototype: `/tmp/claude-1000/s/495055556443/scratchpad/vh/proto-validate.patch` (also in `~/.cache/forge-perf-plan/`).
+Prototype: `~/.cache/forge-perf-plan/prototypes/validate.patch`.
 
 ### Phase 5: Base mode orders copies only where a record has copies — 3 h
 **Cause:** S5 sprint 4's total copy order runs on every records table of every bundle. **Purpose:**
