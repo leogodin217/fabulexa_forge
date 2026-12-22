@@ -59,8 +59,7 @@ SAME_FORK = '{alias}."fork_path" = m."fork_path"'
 """A row of alias `{alias}` on the clause row's fork_path."""
 
 TIMING_COLUMNS = ("joined_sim_time", "left_sim_time")
-"""A membership row's timing cells, which C10's interval clause and the
-interval rule read."""
+"""A membership row's timing cells, which C10's interval clause reads."""
 
 _PIN_COLUMNS = frozenset({"fork_path", "record_id", "created_sim_time"})
 """The records cells C9 reads of a pinned id's rows."""

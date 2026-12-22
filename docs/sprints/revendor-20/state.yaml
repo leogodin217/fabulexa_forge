@@ -58,5 +58,5 @@ phases:
   5: {status: complete, name: "Holds and waits: C26", demo: ""}
   6: {status: complete, name: "defects.json version 5", demo: ""}
   7: {status: complete, name: "The pages this makes false", demo: ""}
-  8: {status: pending, name: "Cleanup", demo: ""}
+  8: {status: complete, name: "Cleanup", demo: ""}
 handoffs_after: [3, 6]

@@ -80,7 +80,7 @@ _PATIENT = TypeDecl(
     ),
     capacity="units",
     queue={"discipline": "fifo", "on_full": "queue"},
-    element_columns={"capacity__holders": member_columns("doctor", ("doctor",))},
+    element_columns={"capacity__holders": member_columns("subject", ("doctor",))},
 )
 
 _DOCTOR = TypeDecl(
@@ -208,8 +208,8 @@ def _membership_row(
         "record_id": record_id,
         "joined_sim_time": joined_sim_time,
         "join_index": 0,
-        "member__doctor__kind": kind,
-        "member__doctor__id": id_,
+        "member__subject__kind": kind,
+        "member__subject__id": id_,
     }
 
 
@@ -385,7 +385,7 @@ def test_write_anchor_membership_id_uses_joined_sim_time() -> None:
     anchor = _write_anchor(
         state,
         _membership_spec(),
-        _column(_membership_spec(), "member__doctor__id"),
+        _column(_membership_spec(), "member__subject__id"),
         row,
     )
     assert anchor == 42
@@ -534,13 +534,13 @@ def test_write_anchor_membership_missing_joined_sim_time_raises_corrupt_error() 
     row = {
         "fork_path": _FORK_PATH,
         "record_id": "p1",
-        "member__doctor__kind": "doctor",
-        "member__doctor__id": "d1",
+        "member__subject__kind": "doctor",
+        "member__subject__id": "d1",
         # joined_sim_time deliberately omitted.
     }
     with pytest.raises(CorruptError, match="joined_sim_time"):
         resolve_reference_write_anchor(
-            _column(_membership_spec(), "member__doctor__id"), row, None
+            _column(_membership_spec(), "member__subject__id"), row, None
         )
 
 
@@ -557,7 +557,7 @@ def test_null_id_row_excluded_from_population() -> None:
             "records__doctor": _doctors(["d1", "d2"]),
         }
     )
-    outcome = _apply(state, _MEMBERSHIP, ["member__doctor__id"], count=1)
+    outcome = _apply(state, _MEMBERSHIP, ["member__subject__id"], count=1)
     assert outcome.units_selected == 0
     assert outcome.units_affected == 0
     assert outcome.drafts == ()
@@ -573,7 +573,7 @@ def test_null_partner_kind_excludes_row_from_population() -> None:
             "records__doctor": _doctors(["d1", "d2"]),
         }
     )
-    outcome = _apply(state, _MEMBERSHIP, ["member__doctor__id"], count=1)
+    outcome = _apply(state, _MEMBERSHIP, ["member__subject__id"], count=1)
     assert outcome.units_selected == 0
     assert outcome.drafts == ()
 
@@ -581,7 +581,7 @@ def test_null_partner_kind_excludes_row_from_population() -> None:
 def test_absent_target_records_table_excludes_row_all_excluded_is_noop() -> None:
     membership = working_table(_membership_spec(), [_membership_row("p1", id_="d1")])
     state = CorruptState(tables={_MEMBERSHIP: membership})
-    outcome = _apply(state, _MEMBERSHIP, ["member__doctor__id"], count=1)
+    outcome = _apply(state, _MEMBERSHIP, ["member__subject__id"], count=1)
     assert outcome.units_selected == 0
     assert outcome.units_affected == 0
     assert outcome.drafts == ()
@@ -597,7 +597,7 @@ def test_no_other_donor_excludes_row_new_filter() -> None:
             "records__doctor": _doctors(["d1"]),
         }
     )
-    outcome = _apply(state, _MEMBERSHIP, ["member__doctor__id"], count=1)
+    outcome = _apply(state, _MEMBERSHIP, ["member__subject__id"], count=1)
     assert outcome.units_selected == 0
     assert outcome.units_affected == 0
     assert outcome.drafts == ()
@@ -621,7 +621,7 @@ def test_all_units_filtered_out_across_all_four_filters_is_noop() -> None:
             "records__doctor": _doctors(["d1"]),
         }
     )
-    outcome = _apply(state, _MEMBERSHIP, ["member__doctor__id"], count=4)
+    outcome = _apply(state, _MEMBERSHIP, ["member__subject__id"], count=4)
     assert outcome.units_selected == 0
     assert outcome.units_affected == 0
     assert outcome.drafts == ()
@@ -645,7 +645,7 @@ def test_slot_three_one_randrange_per_selected_unit_after_unit_draw() -> None:
     )
     op = MispointReference(
         kind="mispoint_reference",
-        target=Target(table=_MEMBERSHIP, columns=["member__doctor__id"]),
+        target=Target(table=_MEMBERSHIP, columns=["member__subject__id"]),
         amount=Amount(count=2),
     )
     rng = CallOrderRandom(seed=3)
@@ -673,10 +673,10 @@ def test_only_id_cell_rewritten_kind_partner_untouched() -> None:
             "records__doctor": _doctors(["d1", "d2"]),
         }
     )
-    _apply(state, _MEMBERSHIP, ["member__doctor__id"], count=1)
+    _apply(state, _MEMBERSHIP, ["member__subject__id"], count=1)
     mutated = state.tables[_MEMBERSHIP].data
-    assert mutated.column("member__doctor__id").to_pylist() == ["d2"]
-    assert mutated.column("member__doctor__kind").to_pylist() == ["doctor"]
+    assert mutated.column("member__subject__id").to_pylist() == ["d2"]
+    assert mutated.column("member__subject__kind").to_pylist() == ["doctor"]
 
 
 def test_rewritten_id_resolves_in_working_target_table() -> None:
@@ -687,11 +687,11 @@ def test_rewritten_id_resolves_in_working_target_table() -> None:
             "records__doctor": _doctors(["d1", "d2", "d3"]),
         }
     )
-    outcome = _apply(state, _MEMBERSHIP, ["member__doctor__id"], count=1)
+    outcome = _apply(state, _MEMBERSHIP, ["member__subject__id"], count=1)
     donor_ids = set(
         state.tables["records__doctor"].data.column("record_id").to_pylist()
     )
-    rewritten = state.tables[_MEMBERSHIP].data.column("member__doctor__id")[0].as_py()
+    rewritten = state.tables[_MEMBERSHIP].data.column("member__subject__id")[0].as_py()
     assert rewritten in donor_ids
     assert outcome.units_affected == 1
 
@@ -759,10 +759,10 @@ def test_membership_member_id_mispoint_has_no_sibling_write() -> None:
             "records__doctor": _doctors(["d1", "d2"]),
         }
     )
-    outcome = _apply(state, _MEMBERSHIP, ["member__doctor__id"], count=1)
+    outcome = _apply(state, _MEMBERSHIP, ["member__subject__id"], count=1)
     assert outcome.units_affected == 1
     mutated = state.tables[_MEMBERSHIP].data
-    assert mutated.column("member__doctor__id").to_pylist() == ["d2"]
+    assert mutated.column("member__subject__id").to_pylist() == ["d2"]
 
 
 def test_two_selected_cells_may_draw_the_same_donor_not_shrunk_by_sibling() -> None:
@@ -778,12 +778,12 @@ def test_two_selected_cells_may_draw_the_same_donor_not_shrunk_by_sibling() -> N
             "records__doctor": _doctors(["d1", "d2"]),
         }
     )
-    outcome = _apply(state, _MEMBERSHIP, ["member__doctor__id"], count=2)
+    outcome = _apply(state, _MEMBERSHIP, ["member__subject__id"], count=2)
     assert outcome.units_selected == 2
     assert outcome.units_affected == 2
     assert len(outcome.drafts) == 2
     mutated = state.tables[_MEMBERSHIP].data
-    assert mutated.column("member__doctor__id").to_pylist() == ["d2", "d2"]
+    assert mutated.column("member__subject__id").to_pylist() == ["d2", "d2"]
 
 
 # ---------------------------------------------------------------------------
@@ -962,7 +962,7 @@ def test_units_affected_equals_units_selected_equals_len_defects() -> None:
             "records__doctor": _doctors(["d1", "d2"]),
         }
     )
-    outcome = _apply(state, _MEMBERSHIP, ["member__doctor__id"], count=1)
+    outcome = _apply(state, _MEMBERSHIP, ["member__subject__id"], count=1)
     assert outcome.units_selected == outcome.units_affected == len(outcome.drafts)
 
 
@@ -980,8 +980,8 @@ def test_rerun_with_same_seed_is_identical() -> None:
         )
 
     state_a, state_b = _state(), _state()
-    outcome_a = _apply(state_a, _MEMBERSHIP, ["member__doctor__id"], count=2, seed=9)
-    outcome_b = _apply(state_b, _MEMBERSHIP, ["member__doctor__id"], count=2, seed=9)
+    outcome_a = _apply(state_a, _MEMBERSHIP, ["member__subject__id"], count=2, seed=9)
+    outcome_b = _apply(state_b, _MEMBERSHIP, ["member__subject__id"], count=2, seed=9)
     assert outcome_a.drafts == outcome_b.drafts
     assert state_a.tables[_MEMBERSHIP].data.equals(state_b.tables[_MEMBERSHIP].data)
 
@@ -1057,7 +1057,7 @@ def test_where_narrows_the_population() -> None:
         kind="mispoint_reference",
         target=Target(
             table=_MEMBERSHIP,
-            columns=["member__doctor__id"],
+            columns=["member__subject__id"],
             where={"record_id": "p1"},
         ),
         amount=Amount(count=1),
@@ -1072,7 +1072,7 @@ def test_where_narrows_the_population() -> None:
     ids = dict(
         zip(
             mutated.column("record_id").to_pylist(),
-            mutated.column("member__doctor__id").to_pylist(),
+            mutated.column("member__subject__id").to_pylist(),
         )
     )
     assert ids == {"p1": "d2", "p2": "d1"}
@@ -1088,12 +1088,12 @@ def test_membership_locator_is_cell_kind_row_ref_category_membership_excludes_me
             "records__doctor": _doctors(["d1", "d2"]),
         }
     )
-    outcome = _apply(state, _MEMBERSHIP, ["member__doctor__id"], count=1)
+    outcome = _apply(state, _MEMBERSHIP, ["member__subject__id"], count=1)
     defect = outcome.drafts[0]
     assert defect.defect_class == "mispointed_reference"
     assert defect.location.kind == "cell"
     assert defect.location.table == _MEMBERSHIP
-    assert defect.location.column == "member__doctor__id"
+    assert defect.location.column == "member__subject__id"
     assert defect.location.row.category == "membership"
     key_names = {name for name, _ in defect.location.row.keys}
     assert key_names == {"fork_path", "record_id", "join_index"}
@@ -1118,7 +1118,7 @@ def test_constrained_empty_pool_filters_unit_noop() -> None:
     )
     op = MispointReference(
         kind="mispoint_reference",
-        target=Target(table=_MEMBERSHIP, columns=["member__doctor__id"]),
+        target=Target(table=_MEMBERSHIP, columns=["member__subject__id"]),
         amount=Amount(count=1),
         constraint="created_after_reference",
     )
@@ -1147,7 +1147,7 @@ def test_constrained_membership_mispoint_declares_point_in_time_class_and_none()
     )
     op = MispointReference(
         kind="mispoint_reference",
-        target=Target(table=_MEMBERSHIP, columns=["member__doctor__id"]),
+        target=Target(table=_MEMBERSHIP, columns=["member__subject__id"]),
         amount=Amount(count=1),
         constraint="created_after_reference",
     )
@@ -1158,7 +1158,7 @@ def test_constrained_membership_mispoint_declares_point_in_time_class_and_none()
     defect = outcome.drafts[0]
     assert defect.defect_class == "point_in_time_dangling_reference"
     assert _impacts(state, outcome) == [("none",)]
-    rewritten = state.tables[_MEMBERSHIP].data.column("member__doctor__id")[0].as_py()
+    rewritten = state.tables[_MEMBERSHIP].data.column("member__subject__id")[0].as_py()
     assert rewritten == "d2"
 
 
@@ -1232,7 +1232,7 @@ def test_constraint_does_not_change_slot_three_rng_order() -> None:
     )
     op = MispointReference(
         kind="mispoint_reference",
-        target=Target(table=_MEMBERSHIP, columns=["member__doctor__id"]),
+        target=Target(table=_MEMBERSHIP, columns=["member__subject__id"]),
         amount=Amount(count=2),
         constraint="created_after_reference",
     )
@@ -1266,7 +1266,7 @@ def test_rerun_with_mixed_constrained_and_unconstrained_operations_is_identical(
             kind="mispoint_reference",
             target=Target(
                 table=_MEMBERSHIP,
-                columns=["member__doctor__id"],
+                columns=["member__subject__id"],
                 where={"record_id": "p1"},
             ),
             amount=Amount(count=1),
@@ -1275,7 +1275,7 @@ def test_rerun_with_mixed_constrained_and_unconstrained_operations_is_identical(
             kind="mispoint_reference",
             target=Target(
                 table=_MEMBERSHIP,
-                columns=["member__doctor__id"],
+                columns=["member__subject__id"],
                 where={"record_id": "p2"},
             ),
             amount=Amount(count=1),

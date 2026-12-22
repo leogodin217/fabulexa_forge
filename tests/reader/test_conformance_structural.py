@@ -1672,7 +1672,11 @@ def _disabled_optimizers(emit: Emit) -> str:
 @pytest.mark.parametrize("found", _FOUND_SETTINGS)
 class TestFilterPushdownSetting:
     """run_check turns DuckDB's filter pushdown off around every check that
-    tests a stored column for NULL, and restores the setting it found."""
+    tests a stored column for NULL, and restores the setting it found.
+
+    A test that stands a check in ends the stand-in within its body: the
+    conformance sweep validates the session emit after the body, with the
+    checks then in `_CHECKS`, when the test is the one that built it."""
 
     def test_off_for_every_check_but_c6_and_c13(
         self, found: str, spanning_emit: Path, monkeypatch: pytest.MonkeyPatch
@@ -1686,11 +1690,11 @@ class TestFilterPushdownSetting:
             seen[check_id] = {name for name in names if name}
             return CheckResult(check=check_id, passed=True, messages=(), skips=())
 
-        for check_id in _VALIDATE_IDS:
-            monkeypatch.setitem(
-                conformance._CHECKS, check_id, partial(_record, check_id=check_id)
-            )
-        with open_emit(spanning_emit) as emit:
+        with monkeypatch.context() as patch, open_emit(spanning_emit) as emit:
+            for check_id in _VALIDATE_IDS:
+                patch.setitem(
+                    conformance._CHECKS, check_id, partial(_record, check_id=check_id)
+                )
             emit.query(f"SET disabled_optimizers = '{found}'", ())
             for check_id in _VALIDATE_IDS:
                 run_check(emit, check_id)
@@ -1709,8 +1713,8 @@ class TestFilterPushdownSetting:
         def _raise(emit: Emit) -> CheckResult:
             raise RuntimeError(f"disabled: {_disabled_optimizers(emit)}")
 
-        monkeypatch.setitem(conformance._CHECKS, "C7", _raise)
-        with open_emit(spanning_emit) as emit:
+        with monkeypatch.context() as patch, open_emit(spanning_emit) as emit:
+            patch.setitem(conformance._CHECKS, "C7", _raise)
             emit.query(f"SET disabled_optimizers = '{found}'", ())
             with pytest.raises(RuntimeError, match="filter_pushdown"):
                 run_check(emit, "C7")

@@ -43,9 +43,14 @@ from fabulexa_forge.reader.conformance import (
     presentation_breaks_sql,
     presentation_key_scope,
     to_csv_text,
+    validate,
 )
 
-from ._fixtures_build import build_level_series, build_spanning_bindings
+from ._fixtures_build import (
+    build_level_series,
+    build_spanning_bindings,
+    build_spanning_requests,
+)
 from ._spanning_variants import (
     _NURSE_TYPE,
     _append_column,
@@ -72,6 +77,8 @@ from .test_conformance_structural import (
 
 if TYPE_CHECKING:
     from pathlib import Path
+
+    from fabulexa_forge.reader.conformance import CheckResult
 
     from ._spanning_variants import SpanningVariant
 
@@ -494,8 +501,9 @@ _C13_CATALOG_SKIPS: dict[str, tuple[SpanningVariant, str]] = {
         _local(
             _drop_column_defect("c13_history_column_absent", "history", "sim_time"),
             "history lacks sim_time in the sidecar and the catalog (C4 requires "
-            "it, so C4 fails; C21, C22, C24 and C26 read it)",
+            "it, so C4 fails; C18, C21, C22, C24 and C26 read it)",
             "C4",
+            "C18",
             "C21",
             "C22",
             "C24",
@@ -1814,6 +1822,54 @@ _C25_SPANNING: dict[str, tuple[SpanningVariant, tuple[str, ...]]] = {
 }
 
 
+_KEYED_OFF_BRANCH_CHECKS = {"C8"}
+"""What a row on an undeclared fork_path breaks besides C25's subject: the
+schema pins `branches` to one entry, so a second branch's rows can only be
+written off the declared one."""
+
+
+def _write_keyed_world(dest: Path, keys: list[tuple[str, str, str]]) -> Path:
+    """Write one type `item` minting a `presentation_id` unique within a
+    branch (a `record_id` key space), with one records row per key.
+
+    Args:
+        dest: An existing, empty directory.
+        keys: (fork_path, record_id, presentation_id) per row, in creation
+            order within each fork_path.
+
+    Returns:
+        dest.
+    """
+    rows: list[dict[str, object]] = []
+    for fork_path, record_id, presentation_id in keys:
+        index = sum(row["fork_path"] == fork_path for row in rows)
+        rows.append(
+            {
+                **structural_row(record_id, index, 0, 0, "listed", None),
+                "fork_path": fork_path,
+                "presentation_id": presentation_id,
+            }
+        )
+    write_emit(
+        dest,
+        types=(
+            TypeDecl(
+                name="item",
+                role="dimension",
+                origins=(OriginDecl("listed", "listed"),),
+                presentation_id_type="VARCHAR",
+            ),
+        ),
+        rows={_ITEM: rows},
+        extra={
+            "presentation_keys": {
+                "item": {"key": partition_key(key_space("record_id"))}
+            }
+        },
+    )
+    return dest
+
+
 class TestC25:
     """C25: presentation_keys names exactly the kinds that mint a
     presentation_id; none is NULL; none repeats within `unique_within`."""
@@ -1852,6 +1908,34 @@ class TestC25:
             ).fetchall()
         assert [row[1] for row in broken if row[4]] == repeated
         assert [row[1] for row in broken if row[3]] == ["k3"]
+
+    @pytest.mark.nonconformant_emit(
+        checks={"C25"}, reason="two items of the trunk share one branch-unique key"
+    )
+    def test_key_repeated_within_a_branch_fails(self, tmp_path: Path) -> None:
+        """Under `unique_within: branch`, two rows of one fork_path sharing a
+        key fail C25, naming both."""
+        emit_dir = _write_keyed_world(
+            tmp_path, [("trunk", "i0", "K1"), ("trunk", "i1", "K1")]
+        )
+        assert _check(emit_dir, "C25").messages == tuple(
+            f"C25: table 'records__item' column 'presentation_id' record_id "
+            f"{record_id!r}: presentation_id 'K1' repeats within 'branch' on "
+            "fork_path 'trunk'"
+            for record_id in ("i0", "i1")
+        )
+
+    @pytest.mark.nonconformant_emit(
+        checks=_KEYED_OFF_BRANCH_CHECKS,
+        reason="item i0 has a row on trunk@b, a branch the sidecar does not declare",
+    )
+    def test_key_repeated_across_branches_passes(self, tmp_path: Path) -> None:
+        """Under `unique_within: branch`, one key on two fork_paths repeats
+        within the emit but within no branch, so C25 passes."""
+        emit_dir = _write_keyed_world(
+            tmp_path, [("trunk", "i0", "K1"), ("trunk@b", "i0", "K1")]
+        )
+        _assert_passes_clean(emit_dir, "C25")
 
 
 # ---------------------------------------------------------------------------
@@ -2154,173 +2238,350 @@ class TestCatalogProbe:
 
 @dataclass(frozen=True)
 class _ReadColumn:
-    """One column a data check reads.
+    """One column the data checks read, on one table of the requests fixture
+    (`build_spanning_requests`).
 
     Attributes:
-        check: The check that reads it.
         table: Its table.
         column: The column.
-        fails: The checks its absence from a table with rows fails.
-        fails_empty: The checks its absence fails when `emptied` hold no row.
-        emptied: `table`, then the tables whose rows need its rows.
+        checks: The checks that read it.
+        also: The further checks its absence from a table with rows fails.
+        also_empty: The checks its absence fails when `_EMPTIED[table]` hold
+            no row.
     """
 
-    check: str
     table: str
     column: str
-    fails: frozenset[str]
-    fails_empty: frozenset[str]
-    emptied: tuple[str, ...]
+    checks: frozenset[str]
+    also: frozenset[str]
+    also_empty: frozenset[str]
 
 
 _HOLDERS = "membership__ward__capacity__holders"
+_WAITERS = "membership__engine__queue__waiters"
 _ROLES_BOUND = "membership__patient__roles__bound"
 _DECISIONS = "records__engine__decision"
 _DECISION_BINDINGS = "membership__engine__decision__bindings"
+_REQUESTS = "records__engine__waiter"
+_PATIENTS = "records__patient"
+_WARDS = "records__ward"
+_QUEUES = "records__engine__queue"
+
+_EMPTIED: dict[str, tuple[str, ...]] = {
+    _HOLDERS: (_HOLDERS,),
+    _WAITERS: (_WAITERS,),
+    _ROLES_BOUND: (_ROLES_BOUND,),
+    _DECISIONS: (_DECISIONS, _DECISION_BINDINGS),
+    _DECISION_BINDINGS: (_DECISION_BINDINGS,),
+    _REQUESTS: (_REQUESTS,),
+    _PATIENTS: (
+        _PATIENTS,
+        _ROLES_BOUND,
+        "membership__patient__roles__output",
+        "membership__patient__presence__claims",
+        _HOLDERS,
+        _WAITERS,
+        _DECISIONS,
+        _DECISION_BINDINGS,
+        _REQUESTS,
+    ),
+    _WARDS: (_WARDS, _HOLDERS, _QUEUES, _WAITERS),
+    _QUEUES: (_QUEUES, _WAITERS),
+    "history": ("history",),
+}
+"""Each table, then the tables whose rows need its rows."""
+
+
+def _reads(
+    table: str,
+    columns: tuple[str, ...],
+    checks: set[str],
+    also: frozenset[str] = frozenset(),
+    also_empty: frozenset[str] = frozenset(),
+) -> tuple[_ReadColumn, ...]:
+    """One `_ReadColumn` per column of `columns`, all read by `checks`."""
+    return tuple(
+        _ReadColumn(table, column, frozenset(checks), also, also_empty)
+        for column in columns
+    )
+
+
+_C4 = frozenset({"C4"})
+_C5 = frozenset({"C5"})
 
 _READ_COLUMNS = (
-    _ReadColumn(
-        "C10",
+    *_reads(
         _HOLDERS,
-        "left_sim_time",
-        fails=frozenset({"C4", "C10", "C21", "C26"}),
-        fails_empty=frozenset({"C4"}),
-        emptied=(_HOLDERS,),
+        ("fork_path", "record_id", "joined_sim_time"),
+        {"C10", "C21", "C24", "C26"},
+        _C4,
+        _C4,
     ),
-    _ReadColumn(
-        "C10",
-        _HOLDERS,
-        "member__subject__id",
-        fails=frozenset({"C10", "C26"}),
-        fails_empty=frozenset(),
-        emptied=(_HOLDERS,),
+    *_reads(_HOLDERS, ("left_sim_time",), {"C10", "C21", "C26"}, _C4, _C4),
+    *_reads(_HOLDERS, ("join_index",), {"C24"}, _C4, _C4),
+    *_reads(_HOLDERS, ("member__subject__kind", "member__subject__id"), {"C10", "C26"}),
+    *_reads(_HOLDERS, ("elem__claim",), {"C26"}),
+    *_reads(
+        _WAITERS,
+        ("fork_path", "record_id", "joined_sim_time"),
+        {"C10", "C21", "C24", "C26"},
+        _C4,
+        _C4,
     ),
-    _ReadColumn(
-        "C18",
+    *_reads(_WAITERS, ("left_sim_time",), {"C10", "C21", "C26"}, _C4, _C4),
+    *_reads(_WAITERS, ("member__subject__kind", "member__subject__id"), {"C10", "C26"}),
+    *_reads(_WAITERS, ("elem__on_acquired_rule",), {"C26"}),
+    *_reads(
+        _REQUESTS,
+        ("fork_path", "record_id"),
+        {"C18", "C21", "C23", "C24", "C26"},
+        _C5,
+        _C5,
+    ),
+    *_reads(
+        _REQUESTS,
+        ("prop__lifecycle", "prop__run"),
+        {"C18"},
+        also_empty=frozenset({"C6"}),
+    ),
+    *_reads(
+        _REQUESTS, ("prop__subject",), {"C18", "C26"}, _C5, frozenset({"C5", "C6"})
+    ),
+    *_reads(
+        _REQUESTS,
+        ("ref_kind__subject",),
+        {"C18", "C26"},
+        frozenset({"C3", "C5"}),
+        frozenset({"C3", "C5", "C6"}),
+    ),
+    *_reads(
+        _REQUESTS,
+        ("prop__requested_at", "prop__book_rule"),
+        {"C26"},
+        also_empty=frozenset({"C6"}),
+    ),
+    *_reads(
+        _PATIENTS,
+        ("fork_path", "record_id"),
+        {"C10", "C18", "C21", "C23", "C24", "C26"},
+        _C5,
+        frozenset({"C5", "C6"}),
+    ),
+    *_reads(
+        _PATIENTS,
+        ("deactivated_at",),
+        {"C21", "C26"},
+        _C5,
+        frozenset({"C5", "C6", "C17"}),
+    ),
+    *_reads(
+        _PATIENTS,
+        ("prop__state__care", "prop__run__care"),
+        {"C18"},
+        frozenset({"C11", "C12"}),
+        frozenset({"C6", "C11", "C12", "C17"}),
+    ),
+    *_reads(
+        _PATIENTS,
+        ("prop__entered__care",),
+        {"C18"},
+        frozenset({"C12"}),
+        frozenset({"C6", "C12", "C17"}),
+    ),
+    *_reads(
+        _DECISIONS,
+        ("fork_path", "record_id"),
+        {"C10", "C18", "C21", "C23", "C24"},
+        _C5,
+        _C5,
+    ),
+    *_reads(_DECISIONS, ("created_sim_time",), {"C21", "C23", "C24"}, _C5, _C5),
+    *_reads(_DECISIONS, ("active", "origin"), {"C24"}, _C5, _C5),
+    *_reads(_DECISIONS, ("deactivated_at",), {"C21"}, _C5, _C5),
+    *_reads(_DECISIONS, ("last_mutation_sim_time",), {"C21", "C24"}, _C5, _C5),
+    *_reads(_DECISIONS, ("record_index",), {"C23", "C24"}, _C5, _C5),
+    *_reads(_DECISIONS, ("prop__lifecycle", "prop__run"), {"C18"}),
+    *_reads(_DECISIONS, ("prop__subject",), {"C18"}, _C5, _C5),
+    *_reads(
+        _DECISIONS,
+        ("ref_kind__subject",),
+        {"C18"},
+        frozenset({"C3", "C5"}),
+        frozenset({"C3", "C5"}),
+    ),
+    *_reads(
         _ROLES_BOUND,
-        "elem__role_name",
-        fails=frozenset({"C18"}),
-        fails_empty=frozenset(),
-        emptied=(_ROLES_BOUND,),
+        ("fork_path", "record_id"),
+        {"C10", "C18", "C21", "C24"},
+        _C4,
+        _C4,
     ),
-    _ReadColumn(
-        "C18",
+    *_reads(_ROLES_BOUND, ("joined_sim_time",), {"C10", "C21", "C24"}, _C4, _C4),
+    *_reads(_ROLES_BOUND, ("elem__lifecycle", "elem__run", "elem__role_name"), {"C18"}),
+    *_reads(
+        _ROLES_BOUND,
+        ("member__bound__kind",),
+        {"C10", "C18"},
+        frozenset({"C12"}),
+        frozenset({"C12"}),
+    ),
+    *_reads(
         _DECISION_BINDINGS,
-        "elem__role_name",
-        fails=frozenset({"C18"}),
-        fails_empty=frozenset(),
-        emptied=(_DECISION_BINDINGS,),
+        ("fork_path", "record_id"),
+        {"C10", "C18", "C21", "C24"},
+        _C4,
+        _C4,
     ),
-    _ReadColumn(
-        "C18",
-        _DECISIONS,
-        "prop__run",
-        fails=frozenset({"C18"}),
-        fails_empty=frozenset(),
-        emptied=(_DECISIONS, _DECISION_BINDINGS),
-    ),
-    _ReadColumn(
-        "C21",
-        _DECISIONS,
-        "deactivated_at",
-        fails=frozenset({"C5", "C21"}),
-        fails_empty=frozenset({"C5"}),
-        emptied=(_DECISIONS, _DECISION_BINDINGS),
-    ),
-    _ReadColumn(
-        "C21",
-        _ROLES_BOUND,
-        "joined_sim_time",
-        fails=frozenset({"C4", "C10", "C21", "C24"}),
-        fails_empty=frozenset({"C4"}),
-        emptied=(_ROLES_BOUND,),
-    ),
-    _ReadColumn(
-        "C22",
+    *_reads(_DECISION_BINDINGS, ("elem__role_name",), {"C18"}),
+    *_reads(_DECISION_BINDINGS, ("member__bound__kind",), {"C10", "C18"}),
+    *_reads(
         "history",
-        "value",
-        fails=frozenset({"C4", "C22", "C26"}),
-        fails_empty=frozenset({"C4", "C11", "C13"}),
-        emptied=("history",),
+        ("fork_path",),
+        {"C21", "C22", "C24", "C26"},
+        _C4,
+        frozenset({"C4", "C11", "C13"}),
     ),
-    _ReadColumn(
-        "C23",
-        _DECISIONS,
-        "record_index",
-        fails=frozenset({"C5", "C23", "C24"}),
-        fails_empty=frozenset({"C5"}),
-        emptied=(_DECISIONS, _DECISION_BINDINGS),
+    *_reads("history", ("kind", "property"), {"C18", "C22", "C24", "C26"}, _C4, _C4),
+    *_reads(
+        "history",
+        ("record_id", "sim_time"),
+        {"C18", "C21", "C22", "C24", "C26"},
+        _C4,
+        frozenset({"C4", "C11"}),
+    ),
+    *_reads(
+        "history",
+        ("value",),
+        {"C18", "C22", "C24", "C26"},
+        _C4,
+        frozenset({"C4", "C11", "C13"}),
+    ),
+    *_reads(
+        _WARDS,
+        ("fork_path", "record_id"),
+        {"C10", "C21", "C23", "C24", "C25"},
+        _C5,
+        frozenset({"C5", "C6"}),
+    ),
+    *_reads(
+        _QUEUES, ("fork_path", "record_id"), {"C10", "C21", "C23", "C24"}, _C5, _C5
     ),
 )
+"""Every column C10, C18 and C21 to C26 read through the sidecar's
+declaration, on each table of the fixture that one of them reads it on: C10's
+membership and member-pair columns and the identity of the records rows an
+owner or a member pair names; C18's lifecycle columns of a records table, its
+history states, its role, binding and engine-row columns and the identity of
+the records rows they join; C21's instants; C22's history
+series; C23's record order; C24's structural never-NULL columns; C25's
+presentation key read; C26's holds, waits, requests, their records and their
+history. The further checks are the table's own structural check (C4, C5),
+those the column's declaration answers to, and on an empty table those the
+rows left behind answer to."""
 
 
-@pytest.mark.parametrize(
-    "read", _READ_COLUMNS, ids=lambda read: f"{read.table}.{read.column}"
-)
+def _read_id(read: _ReadColumn) -> str:
+    """A test id naming the column's table and name."""
+    return f"{read.table}.{read.column}"
+
+
+def _write_requests(tmp_path: Path, defect: Defect) -> dict[str, CheckResult]:
+    """Build the requests fixture with `defect` into tmp_path and validate it.
+
+    Returns:
+        Each check id -> its result.
+    """
+    dest = tmp_path / defect.name
+    dest.mkdir()
+    build_spanning_requests(dest, defect)
+    with open_emit(dest) as emit:
+        return {result.check: result for result in validate(emit).results}
+
+
+def _failed(results: dict[str, CheckResult]) -> frozenset[str]:
+    """The ids of the checks that fail among `results`."""
+    return frozenset(check for check, result in results.items() if not result.passed)
+
+
+def _column_skips(results: dict[str, CheckResult], read: _ReadColumn) -> list[str]:
+    """Every skip of a check that reads `read` for a column of `read.table`
+    the catalog lacks."""
+    return [
+        skip
+        for check in sorted(read.checks)
+        for skip in results[check].skips
+        if f"table {read.table!r} lacks columns" in skip
+    ]
+
+
 class TestUndeclaredColumn:
     """A column a check reads that the sidecar does not declare fails the check
-    on a table with rows and passes on an empty one; a column the sidecar
-    declares and the catalog lacks is C2's, and a skip."""
+    on a table with rows and passes on an empty one, a skip in neither; a
+    column the sidecar declares and the catalog lacks is C2's, and a skip."""
 
+    @pytest.mark.parametrize("read", _READ_COLUMNS, ids=_read_id)
     def test_table_with_rows_fails_naming_both(
         self, read: _ReadColumn, tmp_path: Path
     ) -> None:
-        """Undeclared on a table with rows: the check fails naming both."""
-        variant = _local(
+        """Undeclared on a table with rows: every check that reads it fails
+        naming both."""
+        results = _write_requests(
+            tmp_path,
             _drop_column_defect("undeclared_with_rows", read.table, read.column),
-            f"{read.table} has rows and declares no {read.column}",
-            *read.fails,
         )
-        _assert_variant(
-            _write_bindings(tmp_path, variant),
-            variant,
-            read.check,
-            (f"table {read.table!r} lacks column {read.column!r}",),
-        )
+        assert _failed(results) == read.checks | read.also
+        for check in read.checks:
+            assert (
+                f"{check}: table {read.table!r} lacks column {read.column!r}"
+                in results[check].messages
+            ), results[check].messages
+        assert _column_skips(results, read) == []
 
+    @pytest.mark.parametrize("read", _READ_COLUMNS, ids=_read_id)
     def test_empty_table_passes(self, read: _ReadColumn, tmp_path: Path) -> None:
-        """Undeclared on an empty table: the check passes with no skip."""
-        variant = _local(
+        """Undeclared on an empty table: every check that reads it passes with
+        no message and no skip."""
+        emptied = _EMPTIED[read.table]
+        results = _write_requests(
+            tmp_path,
             _database_defect(
                 "undeclared_empty",
                 (
-                    *(f'DELETE FROM "{table}"' for table in read.emptied),
+                    *(f'DELETE FROM "{table}"' for table in emptied),
                     f'ALTER TABLE "{read.table}" DROP COLUMN "{read.column}"',
                 ),
                 *(
                     partial(_set_table, table=table, members={"rows": 0})
-                    for table in read.emptied
+                    for table in emptied
                 ),
                 partial(_drop_column, table=read.table, column=read.column),
             ),
-            f"{read.table} is empty and declares no {read.column}",
-            *read.fails_empty,
         )
-        emit_dir = _write_bindings(tmp_path, variant)
-        _assert_passes_clean(emit_dir, read.check)
-        assert _failed_checks(emit_dir) == variant.fails
+        assert _failed(results) == read.also_empty
+        for check in read.checks:
+            assert results[check].messages == (), results[check].messages
+        assert _column_skips(results, read) == []
 
+    @pytest.mark.parametrize("read", _READ_COLUMNS, ids=_read_id)
     def test_declared_but_absent_from_catalog_is_skipped(
         self, read: _ReadColumn, tmp_path: Path
     ) -> None:
-        """Declared, and absent from the catalog: only C2 fails, and the check
-        passes with a skip naming table and column."""
-        variant = _local(
+        """Declared, and absent from the catalog: only C2 fails, and every
+        check that reads it passes with a skip naming table and column."""
+        results = _write_requests(
+            tmp_path,
             _database_defect(
                 "absent_from_catalog",
                 (f'ALTER TABLE "{read.table}" DROP COLUMN "{read.column}"',),
             ),
-            f"{read.table}.{read.column} is declared; the catalog lacks it",
-            "C2",
         )
-        emit_dir = _write_bindings(tmp_path, variant)
-        result = _check(emit_dir, read.check)
-        assert result.passed is True, result.messages
-        assert any(
-            f"table {read.table!r} lacks columns {[read.column]!r}" in s
-            for s in result.skips
-        ), result.skips
-        assert _failed_checks(emit_dir) == variant.fails
+        assert _failed(results) == {"C2"}
+        for check in read.checks:
+            assert any(
+                f"{check}: table {read.table!r} lacks columns" in skip
+                and repr(read.column) in skip
+                for skip in results[check].skips
+            ), results[check].skips
 
 
 # ---------------------------------------------------------------------------

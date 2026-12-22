@@ -73,7 +73,7 @@ class _Event:
 
 @pytest.fixture(scope="module")
 def run_dir(tmp_path_factory: pytest.TempPathFactory) -> Path:
-    """The interval rule's emit, built once."""
+    """The run-interval emit (`build_run_intervals`), built once."""
     dest = tmp_path_factory.mktemp("run_intervals")
     build_run_intervals(dest)
     return dest

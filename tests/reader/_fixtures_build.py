@@ -458,22 +458,22 @@ def build_spanning(dest: Path) -> None:
     """Build the spanning positive fixture into dest, through
     `_support.sidecar_builder.write_emit` only (no literal writes).
 
-    Covers, with live rows, every input the doc's § The fixture builder →
-    "The spanning fixture" lists: a dimension type (`ward`) and a fact type
+    Covers, with live rows, every input the doc's § The fixture builder → "The
+    spanning fixture" lists: a dimension type (`ward`) and a fact type
     (`patient`); the `care` lifecycle with a terminal, a non-terminal and an
-    occupying state and a role in each collection, one record never started (a01) and one re-started (a03);
-    `patient`'s made_by origin, its parent link `mother` and a copies map
-    beside listed, generated and arrives entries; the unit-capacity `ward`
-    with its queue and holders; a `roles__bound` row (a03, care run 2) and a
-    `roles__output` row (a02, care run 1); `engine__queue` with a fixed
-    reference, an any-kind tracked reference, `prop__serves` and a waiters
-    `elem__eligible` column carrying `ids_of_kind_in`; `engine__decision`
-    with an any-kind subject, a lifecycle and a run, one row on a03's care
-    run 2; author enum_domains for `engine__queue.serves` and
+    occupying state and a role in each collection, one record never started
+    (a01) and one re-started (a03); `patient`'s made_by origin, its parent link
+    `mother` and a copies map beside listed, generated and arrives entries; the
+    unit-capacity `ward` with its queue and holders; a `roles__bound` row (a03,
+    care run 2) and a `roles__output` row (a02, care run 1); `engine__queue`
+    with a fixed reference, an any-kind tracked reference, `prop__serves` and a
+    waiters `elem__eligible` column carrying `ids_of_kind_in`;
+    `engine__decision` with an any-kind subject, a lifecycle and a run, one row
+    on a03's care run 2; author enum_domains for `engine__queue.serves` and
     `engine__decision.lifecycle`; holders joining at one instant; pinned_ids
     including a listed id with no row (a0f); presentation_keys for `ward`.
-    Deterministic: building twice writes byte-identical base.json and
-    identical row sets.
+    Deterministic: building twice writes byte-identical base.json and identical
+    row sets.
 
     Args:
         dest: An existing, empty directory.
@@ -494,16 +494,11 @@ def build_spanning_variant(dest: Path, variant: SpanningVariant) -> None:
     _write_spanning(dest, variant.defect)
 
 
-def build_spanning_bindings(dest: Path, defect: Defect | None) -> None:
-    """Write the spanning fixture into dest with one more collection,
-    `engine__decision`'s `bindings`: d01 was made with ward b01 as `placement`.
-
-    Apart from `build_spanning`, whose tables the corrupter's goldens hold.
-
-    Args:
-        dest: An existing, empty directory.
-        defect: The named defect to apply, or None.
-    """
+def _bindings_declared() -> tuple[
+    tuple[EngineKindDecl, ...], dict[str, list[dict[str, object]]]
+]:
+    """The spanning engine kinds with `engine__decision`'s `bindings`, and the
+    one binding row: d01 was made with ward b01 as `placement`."""
     decision, queue = _spanning_engine_kinds()
     bindings = (
         {"name": "elem__role_name", "type": "VARCHAR"},
@@ -514,13 +509,86 @@ def build_spanning_bindings(dest: Path, defect: Defect | None) -> None:
         "member__bound__kind": "ward",
         "member__bound__id": "b01",
     }
-    _write_spanning_with(
-        dest,
+    return (
         (replace(decision, element_columns={"bindings": bindings}), queue),
         {
             "membership__engine__decision__bindings": [
                 membership_row("d01", 30, None, 0, binding)
             ]
+        },
+    )
+
+
+def build_spanning_bindings(dest: Path, defect: Defect | None) -> None:
+    """Write the spanning fixture into dest with one more collection,
+    `engine__decision`'s `bindings`: d01 was made with ward b01 as `placement`.
+
+    Apart from `build_spanning`, whose tables the corrupter's goldens hold.
+
+    Args:
+        dest: An existing, empty directory.
+        defect: The named defect to apply, or None.
+    """
+    _write_spanning_with(dest, *_bindings_declared(), defect)
+
+
+def build_spanning_requests(dest: Path, defect: Defect | None) -> None:
+    """Write `build_spanning_bindings`'s emit into dest with one more engine
+    kind, `engine__waiter`: e01, made at 30 with no lifecycle, has waited
+    since for a03 to be booked out of `waiting` by `care:waiting:admit`.
+
+    Args:
+        dest: An existing, empty directory.
+        defect: The named defect to apply, or None.
+    """
+    kinds, rows = _bindings_declared()
+    request = EngineKindDecl(
+        name="engine__waiter",
+        role="fact",
+        description="A request waiting for a booking",
+        columns=(
+            *kinds[0].columns,
+            prop_column(
+                "prop__requested_at",
+                "BIGINT",
+                history_tracked=False,
+                temporal_class="constant",
+            ),
+            prop_column(
+                "prop__book_rule",
+                "VARCHAR",
+                history_tracked=False,
+                temporal_class="constant",
+            ),
+            prop_column(
+                "prop__status",
+                "VARCHAR",
+                history_tracked=True,
+                temporal_class="tracked",
+            ),
+        ),
+    )
+    row = {
+        **structural_row("e01", 0, 30, 30, "engine", None),
+        "prop__lifecycle": None,
+        "prop__run": None,
+        "prop__subject": "a03",
+        "ref_kind__subject": "patient",
+        "ref_index__subject": 2,
+        "prop__requested_at": 30,
+        "prop__book_rule": "care:waiting:admit",
+        "prop__status": "waiting",
+    }
+    _write_spanning_with(
+        dest,
+        (*kinds, request),
+        {
+            **rows,
+            "records__engine__waiter": [row],
+            "history": [
+                *_spanning_history(),
+                history_row("engine__waiter", "e01", "status", 30, "waiting"),
+            ],
         },
         defect,
     )

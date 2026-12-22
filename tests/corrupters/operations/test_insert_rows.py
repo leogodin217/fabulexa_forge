@@ -113,7 +113,7 @@ _WARD = TypeDecl(
     element_columns={
         "capacity__holders": (
             {"name": "elem__slot", "type": "VARCHAR"},
-            *member_columns("consultant", ("doctor",)),
+            *member_columns("subject", ("doctor",)),
         )
     },
 )
@@ -130,7 +130,7 @@ def _declared(
 ) -> Sidecar:
     """The declaration-backed sidecar: patient (a doctor reference), doctor,
     ward (a unit-capacity type whose `capacity__holders` collection carries
-    an `elem__slot` and a doctor `consultant` member), and its queue."""
+    an `elem__slot` and a doctor `subject` member), and its queue."""
     return declared_sidecar(
         dest,
         types=(_PATIENT, _DOCTOR, _WARD),
@@ -199,9 +199,7 @@ def _history_row(
     }
 
 
-def _ward_row(
-    record_id: str, consultant_kind: str, consultant_id: str
-) -> dict[str, object]:
+def _ward_row(record_id: str, subject_kind: str, subject_id: str) -> dict[str, object]:
     return {
         "fork_path": _FORK_PATH,
         "record_id": record_id,
@@ -209,8 +207,8 @@ def _ward_row(
         "left_sim_time": None,
         "join_index": 0,
         "elem__slot": "morning",
-        "member__consultant__kind": consultant_kind,
-        "member__consultant__id": consultant_id,
+        "member__subject__kind": subject_kind,
+        "member__subject__id": subject_id,
     }
 
 

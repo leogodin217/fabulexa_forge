@@ -150,7 +150,8 @@ C10 also fails a membership row whose owner was deleted, C12 an engine-written c
 retyped off its contract type, and C18 a misspelt or emptied role name.
 
 **A planted NULL or a real one.** `null_cells` touches the records cell only. On a
-tracked column the history still ends on a value, so C6 fails and `defects.json` lists
+tracked column of a type C6 round-trips (BIGINT, DOUBLE, BOOLEAN, VARCHAR) the history
+still ends on a value, so C6 fails and `defects.json` lists
 the cell; a real emptying (a column marked `may_be_emptied`) has NULL in both and passes.
 In an export without its bundle, only the answer key tells them apart.
 

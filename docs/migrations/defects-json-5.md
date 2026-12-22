@@ -46,6 +46,7 @@ code. `defect_id`, `class`, `rule`, the locators and `orphan_key` keep their mea
   `where: {origin: made_by:<type>.<step>}` is refused, listing the new ids, which read
   `made_by:<lifecycle>.<state>.<step>`.
 - **A planted NULL and a real one.** `null_cells` touches the records cell only, so on a
-  tracked column the bundle fails C6 and `defects.json` lists the cell. A real emptying,
+  tracked column of a type C6 round-trips (BIGINT, DOUBLE, BOOLEAN, VARCHAR) the bundle
+  fails C6 and `defects.json` lists the cell. A real emptying,
   in a column marked `may_be_emptied`, is NULL in the cell and in its history and passes.
   In an export without its bundle, only the answer key tells them apart.

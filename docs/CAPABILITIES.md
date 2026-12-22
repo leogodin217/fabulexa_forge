@@ -849,7 +849,8 @@ operations in one config. See [`architecture/corrupters.md`](architecture/corrup
   one oracle per breakable check mirrors `validate` over the touched subjects, so a defect
   names the checks it breaks — a tick collision C22, an exact duplicate C23, a never-NULL
   engine column nulled C24, a hold that outlives its holder or its run C26 — or `none`
-  (legal and wrong — a misspelt name). A planted NULL on a tracked column fails C6; a real
+  (legal and wrong — a misspelt name). A planted NULL on a tracked column of a type C6 round-trips (BIGINT, DOUBLE, BOOLEAN,
+  VARCHAR) fails C6; a real
   emptying in a `may_be_emptied` column passes, so in an export without its bundle only the
   answer key tells them apart.
 - ✓ **`defects.json` version 5** — locators name tables verbatim from `base.json`

@@ -711,8 +711,8 @@ def test_fields_none_resolves_full_element_schema_field_set(sidecar: "Sidecar") 
         PlaybackSelection(records=(), memberships=(_membership(fields=None),)),
         discard_notice_sink,
     )
-    assert resolved.memberships[0].fields == ("role", "lead")
-    assert resolved.memberships[0].full_fields == ("role", "lead")
+    assert resolved.memberships[0].fields == ("role", "subject")
+    assert resolved.memberships[0].full_fields == ("role", "subject")
 
 
 def test_unknown_record_ids_pass_resolution(sidecar: "Sidecar") -> None:

@@ -267,8 +267,8 @@ promise to a grader is the table above plus five rules:
    - no `reference-unrenderable`, `history-value-uncastable` or `window-key-duplicate`
      notice.
 5. A NULL cell in an export may be planted or real. `null_cells` touches the records
-   cell only: on a tracked column the series still ends on a value, so the bundle fails
-   C6 and `defects.json` lists the cell, while a real emptying — a later NULL `history`
+   cell only: on a tracked column of a type C6 round-trips (BIGINT, DOUBLE, BOOLEAN,
+   VARCHAR) the series still ends on a value, so the bundle fails C6 and `defects.json` lists the cell, while a real emptying — a later NULL `history`
    row in a column marked `may_be_emptied` — has NULL in both and passes. In an export
    without its bundle, only the answer key tells the two apart, as for an untracked
    column.

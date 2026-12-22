@@ -70,7 +70,7 @@ _PATIENT = TypeDecl(
         "capacity__holders": (
             {"name": "elem__slot", "type": "VARCHAR"},
             {"name": "elem__weight", "type": "BIGINT"},
-            *member_columns("consultant", ("doctor",)),
+            *member_columns("subject", ("doctor",)),
         )
     },
 )
@@ -524,7 +524,7 @@ def test_reference_columns_glob_excludes_non_reference_columns(sc: Sidecar) -> N
 def test_reference_columns_accepts_membership_member_id(sc: Sidecar) -> None:
     config = _config(
         _dangle_reference(
-            "membership__patient__capacity__holders", ["member__consultant__id"]
+            "membership__patient__capacity__holders", ["member__subject__id"]
         )
     )
     validate_corrupt_config(config, sc)  # does not raise
@@ -565,7 +565,7 @@ def test_reference_columns_accepts_membership_member_id_for_mispoint_reference(
 ) -> None:
     config = _config(
         _mispoint_reference(
-            "membership__patient__capacity__holders", ["member__consultant__id"]
+            "membership__patient__capacity__holders", ["member__subject__id"]
         )
     )
     validate_corrupt_config(config, sc)  # does not raise
@@ -619,7 +619,7 @@ def test_mistype_reference_refuses_an_entry_matching_no_reference(
     [
         ("records__patient", "prop__doctor_id"),
         ("records__patient", "prop__*"),
-        ("membership__patient__capacity__holders", "member__consultant__id"),
+        ("membership__patient__capacity__holders", "member__subject__id"),
         ("membership__patient__capacity__holders", "member__*"),
     ],
 )
@@ -1917,7 +1917,7 @@ def test_fully_valid_multi_operation_config_returns_none(sc: Sidecar) -> None:
         _duplicate_rows_exact("membership__patient__capacity__holders"),
         _schema_drift("records__patient", rename_to={"prop__name": "prop__full_name"}),
         _dangle_reference(
-            "membership__patient__capacity__holders", ["member__consultant__id"]
+            "membership__patient__capacity__holders", ["member__subject__id"]
         ),
         _drop_events({"table": "history"}),
         _freeze_series({"table": "history"}),

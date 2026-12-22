@@ -31,23 +31,24 @@
 #   attack is not in defects.json.
 #
 # The answer key is `<corrupt_dir>/defects.json`: one entry per injected
-#   defect (57,409 here), each naming its operation (`rule`), its class, the
-#   row or cell it touched, and the conformance checks it breaks (`impact`).
+#   defect (57,409 in a version-4 run on the format-19 emit), each naming
+#   its operation (`rule`), its class, the row or cell it touched, and the
+#   conformance checks it breaks (`impact`).
 #   `corrupt` refuses (exit 1) an output that fails a check it did not
 #   declare, so the declared impacts are exactly what breaks.
 #
-# Checks it breaks (counts.by_impact): C6 history round-trip 101, C9 pinned
-#   ids 2, C10 membership integrity 3,237, C13 temporal class 79, C16 enum
-#   domain 1, C17 reference resolution 9,292, C18 lifecycle state 14,962,
-#   C19 origin 16, C20 join order 6,475; 23,286 more that defects.json
-#   version 4 counted apart (duplicate decisions, collided and most shifted
-#   ticks), which now name their checks: C23 for a duplicate decision, C22
-#   for a collided tick, C21 or C22 for a shifted one; and none 12,367 (the
-#   typos, most dropped events and gaps, the 8 overlaps). Counted under
-#   version 4; a run of version 5 splits the 23,286 among those codes. No healing operation is composed, so the declared codes are
-#   the validate failing set. Sizing: counts on the small tables
-#   (records__host 121 rows, records__account 117), rates on the large ones
-#   (history 903,617; roles__bound 325,792; engine__decision 438,499). A
+# Checks it breaks (counts.by_impact): C6 history round-trip, C9 pinned
+#   ids, C10 membership integrity, C13 temporal class, C16 enum domain,
+#   C17 reference resolution, C18 lifecycle state, C19 origin, C20 join
+#   order, and the checks defects.json version 4 counted apart: C23 for a
+#   duplicate decision, C22 for a collided tick, C21 or C22 for a shifted
+#   one; the typos, most dropped events and gaps declare none. Per-check
+#   counts are not quoted: the last counted run was version 4's, and
+#   version 5 splits them differently. No healing operation is composed,
+#   so the declared codes are the validate failing set. Sizing: counts on
+#   the small tables (records__host 121 rows, records__account 117), rates
+#   on the large ones (history 903,617; roles__bound 325,792;
+#   engine__decision 438,499). A
 #   second `duplicate_rows` names ws01 (`pinned_ids.host.ws01`) by record_id
 #   because all 17 pinned hosts are listed-origin and a 12-host draw misses
 #   every one of them 14.8 % of the time. The retype runs last so no later

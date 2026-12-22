@@ -555,7 +555,7 @@ def _run_history() -> list[dict[str, object]]:
 
 
 def build_run_intervals(dest: Path) -> None:
-    """Build the interval rule's emit: patients running the lifecycle `care`,
+    """Build the run-interval emit: patients running the lifecycle `care`,
     held by wards and waiting in queues.
 
     Every interval of `_RUN_INTERVALS` is written twice, once in each

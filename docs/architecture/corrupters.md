@@ -889,8 +889,8 @@ columns only, and C18 reads a run through a cast). A zero-length membership inte
 would fail C10, but no operation writes one (§ Invariants).
 
 **A planted NULL or a real one.** `null_cells` touches the records cell only; it cannot
-target `history.value`, and no mutation yields NULL. On a tracked column the series still
-ends on a value, so C6 fails and `defects.json` lists the cell. A real emptying — a later
+target `history.value`, and no mutation yields NULL. On a tracked column of a type C6
+round-trips (BIGINT, DOUBLE, BOOLEAN, VARCHAR) the series still ends on a value, so C6 fails and `defects.json` lists the cell. A real emptying — a later
 `history` row holding NULL, in a column the sidecar marks `may_be_emptied` — has NULL in
 both and passes: a NULL after creation is no defect in a marked column, and still breaks
 C22 in an unmarked one. On an untracked column a planted NULL is `none`, unless the column
@@ -1867,7 +1867,7 @@ heal occurs the earlier label is a sound over-declaration, not a containment bre
 | `validate`'s whole failing set ⊆ declared codes | every test config |
 | failing set = declared codes | every curated recipe, and every agreement case built without healing |
 | each oracle finds a failing subject exactly when `validate` fails its check | each conformance-spanning-fixture variant that fails that check, and the passing fixture; the sixteen variants that fail only through `base.json` or a registry, which no act can reach, are excluded by name |
-| each defect's codes among C21–C24 and C26 are exactly the checks it breaks, subject by subject | a test-side checker written independently of the corrupter's oracles ([`tests/corrupters/_contract_checker.py`](../../tests/corrupters/_contract_checker.py)), on every recipe and golden case |
+| each defect's codes among C21–C24 and C26 are exactly the checks it breaks, subject by subject | a test-side checker written independently of the corrupter's oracles ([`tests/corrupters/_contract_checker.py`](../../tests/corrupters/_contract_checker.py)), on every one-operation golden case and on one-operation runs built over the run-interval fixture ([`tests/corrupters/test_declared_codes.py`](../../tests/corrupters/test_declared_codes.py)) |
 
 ### Determinism, canonical ordering, and the config fingerprint
 
