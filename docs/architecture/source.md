@@ -1218,7 +1218,7 @@ untouched. The required `title` is proposed from the emit's scenario name
 
 | Emit condition | Proposal |
 |---|---|
-| Each type, in type-name order | One **active** state table: `name: <type>`, `kind: <type>`, with the type's description as a comment; on a multi-origin type, a comment listing each origin id with its form and name and noting that `columns` and `where` can read `origin`; on a zero-row type, a comment saying it has no rows in this emit |
+| Each type, in type-name order | One **active** state table: `name: <type>`, `kind: <type>`, with the type's description as a comment; on a multi-origin type, a comment listing each origin id with its form and name and noting that `where` can split by `origin`, then, under the stub, the sentence saying why `origin` and `origin_number` are left out and a commented `columns:` line naming them and the default projection (less what the stub's `ignore:` drops), which loads uncommented ([`origin-columns.md`](origin-columns.md)); on a zero-row type, a comment saying it has no rows in this emit |
 | Each engine kind, in name order, after the types | One **active** state table named for the kind without the contract's engine namespace (`engine__decision` → `name: decision`, `kind: engine__decision`: every engine kind's name is `engine__` plus its name), headed by the kind's registry description; on a zero-row kind, the no-rows comment |
 | Each collection — owners in the order above (types, then engine kinds), each owner's collections in registry order | One junction table, **commented out**, its `name` left for the author, the table's description beside it (every collection is engine-written) |
 | ≥ 1 kind with an active table and a class-`tracked` property | One `events` stub named `versions`, one active source entry per such kind — types, then engine kinds — an engine kind's carrying `item_type: <its table name>`; untracked kinds, collision-commented engine kinds and membership sources as commented-out entries (an engine kind's with its `item_type` line) |
@@ -1642,9 +1642,10 @@ writer semantics, CSV posture, and incremental gating are owned by
   already uses.
 - **`origin` and `origin_number` are opt-in.** Identity columns are never
   auto-projected by a publishing layer that states what it publishes
-  ([`key-election.md`](key-election.md) § Identity publication), and on a
-  one-origin type `origin` is the same value on every row. `init` comments a
-  multi-origin type's origin ids rather than writing a `columns` list.
+  ([`key-election.md`](key-election.md) § Identity publication), they can give away
+  a planted cause ([`origin-columns.md`](origin-columns.md)), and on a one-origin type `origin` is the same value on every
+  row. `init` writes a multi-origin type's `columns:` line naming them commented,
+  never active.
 - **Engine-written columns are payload under their property names.** `state__<L>`,
   `run__<L>`, `entered__<L>`, capacity, booking and parent-link columns project as
   `<p>`, audit by their class and render by their declared type; an author name

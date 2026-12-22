@@ -125,10 +125,8 @@ of the inherited query should be able to say which one it implements.
   `dim_account_terms` are version histories of the same company. Join an
   account to its status or terms as of a date, never on the id alone, or
   every version fans out.
-- `dim_user.seat_number` is the seat's place in its own company's arrival
-  order, 0 for the first and restarting at 0 in every company. It is not a
-  user key: 473 seats are number 0. A seat's billing start is its status
-  history, not its number.
+- A seat's billing start is its status history (`dim_user_status`), not its
+  place among its company's seats.
 - `Workflow` (`SKU-007`) launched mid-run (2028-06-01) and has no
   `dim_rate_tier` rows. An inner join to the ladder silently drops every
   Workflow session (18,640 of them).

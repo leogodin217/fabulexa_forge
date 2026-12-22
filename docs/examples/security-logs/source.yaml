@@ -28,8 +28,9 @@
 #            bulk-provisioned workstations, ws11 up). managed_hosts and
 #            fleet_hosts split the type by `origin`, and the events block
 #            splits the host audit the same way into two disjoint sources.
-#            fleet_hosts carries `origin_number` (the provisioning ordinal,
-#            0..103) as fleet_number: the fleet's natural key beside the id.
+#            The split reads origin and ships it nowhere
+#            (docs/architecture/origin-columns.md); hostname is each table's
+#            natural key beside the id.
 #   EVENTS   security_events is the decision kind (438,499 rows), one
 #            immutable row per collected event: when, which host, which event
 #            type (destination_chosen 111,565, firewall_evaluated 111,565,
@@ -150,10 +151,8 @@ source:
       kind: host
       where: {origin: generated}
       columns: [created_sim_time, active, deactivated_at, last_mutation_sim_time,
-                origin_number, prop__name, prop__ip_address, prop__zone,
-                prop__subnet]
+                prop__name, prop__ip_address, prop__zone, prop__subnet]
       rename:
-        origin_number: fleet_number
         prop__name: hostname
       description: >-
         One workstation of the bulk-provisioned fleet.
@@ -161,8 +160,6 @@ source:
         record_index: >-
           Surrogate key for the workstation; join target of
           accounts.owner_host_id and security_events.subject_id.
-        origin_number: >-
-          The workstation's provisioning ordinal within the fleet, from 0.
 
     - name: accounts
       kind: account

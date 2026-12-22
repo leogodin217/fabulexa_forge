@@ -150,7 +150,8 @@ Each mode reads the same emit and writes a different target shape.
   reference that resolves to nothing. Every reference resolves over its declared
   targets: an **any-kind reference** ships its id, its `ref_kind__<p>` kind and a
   per-row `<p>_key` into the kind it names, a tracked one's `<kind>:<id>` history value
-  split correctly at every horizon. `origin` and `origin_number` ship on every table.
+  split correctly at every horizon. `origin` and `origin_number` ship on every table
+  only under `include_origin` ([`architecture/origin-columns.md`](architecture/origin-columns.md)).
   It composes the shipped state-at derivation for values, the record-index derivation
   for keys and the origin relation for the creation-constant labels as its
   *whole* engine (no new point-in-time
@@ -389,7 +390,8 @@ Each mode reads the same emit and writes a different target shape.
   and is type-2 only when a column it proposes can change over the run), each followed by one
   active journey fact over all its lifecycles when it runs any (`fact_<T>_journey`); then one commented-out stub per engine kind, its name left to the author
   beside the kind's description, so no active table is named for the base layer's
-  vocabulary. `origin` is proposed on a multi-origin type. A fact stub's constant
+  vocabulary. `origin` and `origin_number` are commented lines on a multi-origin type,
+  never active (source writes a commented `columns:` line naming them). A fact stub's constant
   fixed references to other types are proposed **active**, following the target's
   declared role — an `fk` to a dimension, a correlation key to a fact — so the
   unedited proposal's facts join their dimensions. Every other reference edge (on a

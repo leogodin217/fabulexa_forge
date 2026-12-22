@@ -30,7 +30,7 @@ commands at any ride-sharing-marketplace emit.
 |---|---|---|
 | `dimensional.yaml` | The analytics star: `dim_rider`, `dim_driver`, `dim_zone` (with each zone's shares), `dim_date`, `fact_match`, the two journeys (`fact_rider_journey`, `fact_driver_journey`), where each driver was (`fact_driver_zone`), the two surge signals (`fact_zone_demand_pressure`, `fact_zone_supply_pressure`), the surge's two pulls (`fact_zone_rider_pull`, `fact_zone_driver_pull`) and `fact_rider_loyalty` | Wait and match success by zone and hour, surge and its response, supply deserts and where their drivers go, loyalty churn |
 | `source.yaml` | The platform's app database: `riders`, `drivers`, `zones`, `matches` and the `versions` audit log | The state tables show each row as it stood at the end of the data; every timeline is in the audit log |
-| `base.yaml` | The answer key: one table per kind, every column, the same ids as `source.yaml` (`riders`, `drivers`, `zones`, `matches`, and the empty `engine__decision`) | Checking a student's answer row by row |
+| `base.yaml` | The answer key: one table per kind, every column but `origin` and `origin_number`, the same ids as `source.yaml` (`riders`, `drivers`, `zones`, `matches`, and the empty `engine__decision`) | Checking a student's answer row by row |
 | `stream.yaml` | The live feed: `marketplace.rider`, `marketplace.driver`, `marketplace.zone` and `marketplace.match` | The app database going live, in the same words |
 | `demo.yaml` | The mixer preset beside `stream.yaml` | Demand against supply against the surge signal, live |
 | `corrupt.yaml` | Missing rider data, double-recorded matches, a telemetry outage | Finding the defects clean data never has |

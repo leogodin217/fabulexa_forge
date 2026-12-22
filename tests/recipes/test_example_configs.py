@@ -31,6 +31,10 @@ returns `[]`):
   no rows, or prints its result in a table under `Result:`. A result printed for
   the corrupted extract stands beside that answer, never in its place, and only
   in a world with a `corrupt.yaml`. The numbers are compared where the SQL runs.
+- R9 no export or stream config ships `origin` or `origin_number`, under any
+  name: neither is named anywhere in it outside a `where` (which selects rows
+  and shows no column), and no base config sets `include_origin`
+  (docs/architecture/origin-columns.md).
 
 Each rule has a negative test that builds one violation in a copy of a real
 world under tmp_path, so every run proves the rule non-vacuous.
@@ -436,6 +440,43 @@ def check_queries_state_their_answer(world: Path) -> list[str]:
     return violations
 
 
+#: The contract's columns saying which step of the simulation made a row.
+_ORIGIN_COLUMNS = frozenset({"origin", "origin_number"})
+
+
+def origin_mentions(node: object, at: str) -> Iterator[str]:
+    """Every place in a parsed config that names an origin column, outside a
+    `where`: a key, or a scalar (a `from:`, a `columns` entry), as its path."""
+    if isinstance(node, dict):
+        for key, value in node.items():
+            if key == "where":
+                continue
+            if key in _ORIGIN_COLUMNS:
+                yield f"{at}.{key}"
+            yield from origin_mentions(value, f"{at}.{key}")
+    elif isinstance(node, list):
+        for index, value in enumerate(node):
+            yield from origin_mentions(value, f"{at}[{index}]")
+    elif node in _ORIGIN_COLUMNS:
+        yield at
+
+
+def check_ships_no_origin(world: Path) -> list[str]:
+    """R9: no export or stream config ships an origin column under any name."""
+    violations: list[str] = []
+    for path in config_files(world):
+        if config_shapes(path) not in (["mode"], ["streams"]):
+            continue
+        document = yaml.safe_load(path.read_text(encoding="utf-8"))
+        violations += [
+            f"{_label(path)}: names {where.lstrip('.')}, an origin column"
+            for where in origin_mentions(document, "")
+        ]
+        if (document.get("base") or {}).get("include_origin"):
+            violations.append(f"{_label(path)}: sets base.include_origin")
+    return violations
+
+
 RULES: dict[str, Callable[[Path], list[str]]] = {
     "R1": check_known_shapes_load,
     "R2": check_no_kind_vocabulary_names,
@@ -445,6 +486,7 @@ RULES: dict[str, Callable[[Path], list[str]]] = {
     "R6": check_readme_names,
     "R7": check_readme_prose,
     "R8": check_queries_state_their_answer,
+    "R9": check_ships_no_origin,
 }
 
 
@@ -828,4 +870,36 @@ def test_queries_refuse_a_corrupted_result_in_a_world_that_corrupts_nothing(
     assert violations == [
         f"{where}: sql block prints a result on the corrupted extract, but the"
         " world has no corrupt.yaml"
+    ]
+
+
+def test_ships_no_origin_refuses_every_way_to_ship_it(tmp_path: Path) -> None:
+    """R9: a dimensional column reading `origin_number`, a source `columns`
+    entry and `rename` key naming it, and base's `include_origin` are each
+    refused by place; security-logs' `where: {origin: ...}` splits are not."""
+    world = copy_world("security-logs", tmp_path)
+
+    def widen_dim_host(doc: dict[str, Any]) -> None:
+        table = next(t for t in doc["dimensional"]["tables"] if t["name"] == "dim_host")
+        table["columns"].append({"name": "fleet_number", "from": "origin_number"})
+
+    def widen_fleet_hosts(doc: dict[str, Any]) -> None:
+        table = next(t for t in doc["source"]["tables"] if t["name"] == "fleet_hosts")
+        table["columns"].append("origin_number")
+        table["rename"]["origin_number"] = "fleet_number"
+
+    edit_yaml(world / "dimensional.yaml", widen_dim_host)
+    edit_yaml(world / "source.yaml", widen_fleet_hosts)
+    edit_yaml(world / "base.yaml", lambda doc: doc["base"].update(include_origin=True))
+
+    violations = check_ships_no_origin(world)
+
+    assert violations == [
+        "security-logs/base.yaml: sets base.include_origin",
+        "security-logs/dimensional.yaml: names dimensional.tables[0].columns[6].from,"
+        " an origin column",
+        "security-logs/source.yaml: names source.tables[1].columns[8], an origin"
+        " column",
+        "security-logs/source.yaml: names source.tables[1].rename.origin_number,"
+        " an origin column",
     ]

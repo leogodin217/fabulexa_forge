@@ -56,9 +56,10 @@
 #   KEEP     engine__decision and engine__pairing under their contract names
 #            and columns: base is kind-shaped, and an empty kind has no domain
 #            meaning to name. The structural columns keep the bundle's names
-#            on every table (created_sim_time, active, deactivated_at, origin,
-#            origin_number): origin tells a generated group from a founded one,
-#            and a member_arrivals member from a solo one.
+#            on every table (created_sim_time, active, deactivated_at).
+#            origin and origin_number are left out, as base does by default
+#            (docs/architecture/origin-columns.md): a founded group tells
+#            itself by its created_sim_time after the start.
 #   KEYS     no `keys:` block. Every table presents both identity surfaces the
 #            bundle carries: the id-space record_id (64-hex-digit strings, so
 #            ids are visibly opaque, never ordinals) and the record_index key

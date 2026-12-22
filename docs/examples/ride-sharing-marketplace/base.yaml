@@ -62,14 +62,15 @@
 #            rider_pull, driver_pull); created_sim_time is the
 #            row's creation instant under the table's own word; each table's
 #            identity and integer key take domain names.
+#   ORIGIN   origin and origin_number are left out, as base does by default
+#            (docs/architecture/origin-columns.md).
 #   RENDER   date_of_birth is a %Y-%m-%d string on every rider and driver:
 #            rendered a DATE, as source does.
 #   KEEP     the columns the extract drops: the rider's propensity and the
 #            driver's strategy (the generator's behaviour classes),
 #            home_subdivision (equal to home_state on every rider),
 #            full_name, the driver journey's run (1 on every driver), the
-#            zone's dest_weight, origin and origin_number (on a rider or
-#            driver, its number in its zone's chain, from 0), active, and the
+#            zone's dest_weight, active, and the
 #            matches' kind columns (rider and driver on every row) and
 #            match_type (ride_match on every row).
 #

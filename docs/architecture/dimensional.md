@@ -260,7 +260,7 @@ column mode; none has a mode of its own:
 
 | Column | Presentation |
 |---|---|
-| `origin` | projectable, a `where` key (domain-checked), relabelled by `derived: value_map`; never parsed |
+| `origin` | projectable, a `where` key (domain-checked), relabelled by `derived: value_map`; never parsed. A published config never projects it ([`origin-columns.md`](origin-columns.md)) |
 | `origin_number` | projectable; key-eligible (set once at creation) |
 | `record_index` | projectable; key-eligible; the key `init` proposes for a dimension |
 | `ref_kind__<name>` | projectable, a `where` key (domain-checked); key-eligible iff its sibling `prop__<name>` is `constant`; refused on a type-2 table when its sibling is tracked |
@@ -1361,8 +1361,10 @@ notice each), reference columns (a `prop__` column carrying `references` or
 `references_kinds`), which become active fact edges or candidates, and — on a dimension stub — the type's
 lifecycle columns (those the sidecar marks `engine_written` `lifecycle_state`,
 `lifecycle_run` or `lifecycle_entered`) and its supply timelines (below). On a type with more than one origin entry,
-`{name: origin, from: origin}` is proposed, its comment listing each origin id with its
-form and name.
+`{name: origin, from: origin}` (its comment listing each origin id with its form and
+name) and `{name: origin_number, from: origin_number}` follow `id` as commented lines,
+under the sentence saying why they are left out; uncommented, each is a column the stub
+takes ([`origin-columns.md`](origin-columns.md)).
 
 **Active fact edges.** On a fact-role type's records stub, after the proposed columns,
 each fixed (single-target) reference `prop__<p>` of `temporal_class: constant` whose
@@ -1443,8 +1445,8 @@ records column through the reader's records-column taxonomy
 ([`reader.md`](reader.md) § The records-column taxonomy) and proposes **payload
 and presentation columns only**. Identity columns (`fork_path`, `record_id`,
 `record_index`, `origin`, `origin_number`, `ref_kind__<name>`, `ref_index__<name>`)
-are never proposed, save `record_index` as a dimension's key and `origin` on a
-multi-origin type; the structural lifecycle columns (`created_sim_time`, `active`,
+are never proposed, save `record_index` as a dimension's key (`origin` and
+`origin_number` are commented lines on a multi-origin type); the structural lifecycle columns (`created_sim_time`, `active`,
 `deactivated_at`, `last_mutation_sim_time`) are never proposed either — the SCD-2
 stub's `valid_from` / `valid_to` are `history`-derived. Engine-written `prop__`
 columns are payload, proposed like any other save a dimension stub's lifecycle
@@ -1516,8 +1518,8 @@ a non-zero exit.
     is read from the type and engine-kind registries; reference topology influences no
     role or exclusion decision.
 11. **`init` column proposals are role-scoped.** Only payload and presentation
-    columns are proposed (plus `record_index` as a dimension's key and `origin` on a
-    multi-origin type); other identity columns, structural lifecycle columns, a
+    columns are proposed (plus `record_index` as a dimension's key; `origin` and
+    `origin_number` only as commented lines on a multi-origin type); other identity columns, structural lifecycle columns, a
     dimension stub's lifecycle columns, and `slice_only` columns never are.
     Explicit author projection remains the path to any base column — except a
     `slice_only` column, which `SliceOnlyColumnRefused` rejects. The active part of

@@ -13,6 +13,6 @@ phases:
     name: "The setting and init"
     demo: ""   # standard tier: no demos
   2:
-    status: pending
+    status: complete
     name: "The published worlds and the pages"
     demo: ""

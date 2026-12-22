@@ -8,7 +8,7 @@
 #
 # What it teaches: how long riders wait for a driver, and when, read against
 # the fleet's supply; and a per-parent arrival: each rider makes their own
-# trips, so a trip carries its rider and its number in that rider's chain.
+# trips, so a trip carries its rider.
 #
 # The world (ATLAS.md): one week in one region. Each of twelve riders requests
 # trips through the day at a per-rider rate; a fleet of six drivers picks them
@@ -23,8 +23,7 @@
 #   trip    1,454 records (completed 1,246, cancelled 205; 3 still underway at
 #           the horizon: 2 en_route, 1 on_trip). Origin rate_per:trip_requests
 #           on every trip: its rider made it. prop__rider is the link to that
-#           rider, and origin_number numbers the trip within the rider's chain
-#           (0 to 137; 106 to 138 trips per rider). The pickup zone and driver
+#           rider (106 to 138 trips per rider). The pickup zone and driver
 #           are not columns: trip.roles__bound holds them, 2,908 rows, one per
 #           role per trip.
 #   rider   12 (gold, silver, bronze: 4 each)
@@ -57,8 +56,10 @@
 #   every trip fact carries (a fact's id is record_id-space; the election
 #   reaches only dims), and trip_number is the world's presentation_id beside
 #   it. rider_id is the fk init proposed over the trip's own rider link
-#   (via reference, path prop__rider). rider_trip_number is origin_number:
-#   the trip's place in its rider's chain, from 0, unique only with rider_id.
+#   (via reference, path prop__rider). A trip's place in its rider's chain is
+#   not shipped: it is origin_number, which says how the data was made
+#   (docs/architecture/origin-columns.md), and a learner numbers the chain
+#   with ROW_NUMBER over rider_id and requested_at.
 #   pickup_zone_id and driver_id are membership fks over trip.roles__bound,
 #   each narrowed by its role (`where: elem__role_name`). surge_tier is
 #   slice_only (refused here) and run__trip is 1 on every trip: neither ships.
@@ -176,9 +177,6 @@ dimensional:
         - name: rider_id
           fk: {to: dim_rider, via: reference, path: [prop__rider]}
           description: "The rider who requested the trip, the trip's own link to its rider; joins dim_rider.rider_id."
-        - name: rider_trip_number
-          from: origin_number
-          description: "The trip's place in its rider's chain of requests, from 0. Unique only together with rider_id: every rider's chain starts at 0."
         - name: pickup_zone_id
           fk: {to: dim_zone, via: membership, property: roles__bound, member_field: bound, where: {elem__role_name: pickup_zone}}
           description: "The zone the trip was picked up in; joins dim_zone.zone_id."

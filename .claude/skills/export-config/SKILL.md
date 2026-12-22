@@ -129,7 +129,7 @@ copying a recipe and, when you change a block, reading that model class via ccls
 |---|---|---|---|---|
 | Dimensional (star schema) | `ExportConfig` | `mode: dimensional` | required `title`; `dimensional:` (`tables`, optional `exclude`); optional top-level `keys`, `rebase`, `incremental`, `date_dimension`, `supplements`, `readme_overlay` | `uv run fabulexa-forge export <emit> <config> <out> --fmt <csv\|duckdb>` |
 | Source (operational app database) | `ExportConfig` | `mode: source` | required `title` and `source:` (`tables`, `events`, `declare_keys`, `kind_labels`) | same |
-| Base (flat kind-shaped answer key) | `ExportConfig` | `mode: base` | required `title`; optional `base:` (`exclude`, `rename`, `render`, `slice_at`, `declare_keys`) | same |
+| Base (flat kind-shaped answer key) | `ExportConfig` | `mode: base` | required `title`; optional `base:` (`exclude`, `rename`, `render`, `include_origin`, `slice_at`, `declare_keys`) | same |
 | Event stream | `StreamConfig` | `content: state-changes` or `membership-events` | `streams:` (a list of `KindStream` or `MembershipStream`); optional `keys`, `rebase`, `debezium`, `clock`, `kafka`, `kind_labels` | `uv run fabulexa-forge stream <emit> <config> --fmt <jsonl\|debezium> --sink <stdout\|file\|kafka> [--out <dir>]` |
 
 The three `ExportConfig` modes are one discriminated envelope: the named mode's
@@ -230,7 +230,7 @@ keys (§ Per mode, Dimensional).
    The structural columns are half the surface a records grain exposes: `record_id`
    (the opaque engine id), `presentation_id` (when the type mints one), `record_index`
    (dense, 0-based, creation order), `created_sim_time`, `deactivated_at`, `active`,
-   `origin`. They are where keys come from, and `created_sim_time` / `deactivated_at`
+   `origin` (read it to choose rows; never ship it, § Decision rules). They are where keys come from, and `created_sim_time` / `deactivated_at`
    are the record's start and end: both work as a `derived: {timestamp: {source: ...}}`
    source, as do `sim_time` / `lead_sim_time` on a history grain and
    `joined_sim_time` / `left_sim_time` on a membership grain.
@@ -918,17 +918,16 @@ before you rely on it.
   row's own record. Two `from:` columns of the elected surface carry the same
   values, but the reference gate cannot tell which one is the key, and every fk
   into that dim reads UNGATED.
-- **`origin_number` is a per-cause counter, not a key.** On a `rate_per` or
-  `made_by` row it numbers the row within its parent's chain, from 0 and
-  restarting under every parent; the contract does not make it dense. Ship it
-  `from: origin_number` as a within-parent ordinal beside the parent's `fk`, and
-  say in its `description` that it is unique only together with the parent.
-  In source mode it is opt-in: name `origin_number` in the state table's
-  `columns` (it is not in the default set), beside the parent link's
-  `prop__<link>`. A state-changes stream cannot carry it: a stream's identity
-  is `record_id`, `record_index` or `presentation_id` and its payload is
-  properties, so say in the stream header that the number stays in the
-  extract.
+- **Never ship `origin` or `origin_number`, under any name, in a learner's
+  file.** They say which step of the simulation made each row, and where a
+  scenario plants a cause they name it. Every mode leaves them out by default
+  (base included; `init` writes them commented). Turn them on only for a
+  teacher's file: `base: {include_origin: true}`, or name them in a source
+  table's `columns` or a dimensional column's `from`. Selecting rows with
+  `where: {origin: ...}` is fine: it shows no column. A per-parent counter
+  built from `origin_number` (a rider's trip number) is the learner's
+  `ROW_NUMBER()`, not a column. The rule and its reason:
+  `docs/architecture/origin-columns.md`.
 - **A duration element column ships as its integer.** A membership element the
   sidecar declares with a `unit` (a queue waiter's `elem__acquired_delay`,
   `unit: nanoseconds`) is a span, not an instant: `timestamp` would misread it

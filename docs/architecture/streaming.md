@@ -2021,7 +2021,7 @@ What the streaming exporter deliberately does not own:
 - **`state` on a membership stream.** A membership row has no lifecycle, and selecting by
   its owner's state would need `join` and `leave` events at instants no binding changed.
 - **Provenance on the wire.** A stream publishes neither `origin` nor `origin_number`
-  (§ Rationale). A membership row's `join_index` is published, always (§ Membership-events
+  (§ Rationale; [`origin-columns.md`](origin-columns.md)). A membership row's `join_index` is published, always (§ Membership-events
   content).
 - **Structural temporal elections and `date_parse`.** A stream `render:` map
   carries the text-only value elections — `decimal`, `json_keys`, and the

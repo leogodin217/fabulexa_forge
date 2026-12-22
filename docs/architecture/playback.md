@@ -226,7 +226,9 @@ row's identity surfaces: `record_id`, `presentation_id` (a minting kind only),
 cause: `listed`, `generated…`, `arrives:<stream>`, `made_by:<type>.<step>`,
 `engine`) and `origin_number` (its number within that cause; `NULL` for a listed
 row or an engine kind named by the engine). Each is a column of the records row
-itself, so tier 1 sources it without composing an election. A surface is
+itself, so tier 1 sources it without composing an election. Tier 1 is a player's raw
+view of the bundle, not an export, so it keeps `origin` / `origin_number`, which every
+export leaves out by default ([`origin-columns.md`](origin-columns.md)). A surface is
 available when the kind's `records__<kind>` declares it — every conformant table
 declares the last three; a hand-edited bundle may not. `None` resolves to every
 available surface — the seam's established absence convention (`None` = the
