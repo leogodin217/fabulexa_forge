@@ -157,9 +157,9 @@ def test_duplicated_record_with_a_renamed_tracked_column_exports_two_rows(
     `schema_drift`: `customer` exports k01 twice, the renamed column its
     records cell (the tape's-end rule; it has no `history` series).
 
-    Mutant: the drifted column read through `history`
-    (`state_at.build_state_at_end_sql` keeping its `history` join) renders
-    it NULL."""
+    Guards against: the drifted column read through `history`
+    (`state_at.build_state_at_end_sql` keeping its `history` join), which
+    renders it NULL."""
     rows = _export_rows(bundles["renamed"], "customer", tmp_path)
 
     assert sorted((row["id"], row[_RENAMED]) for row in rows) == [
@@ -201,9 +201,9 @@ def test_copies_export_identically_whatever_the_physical_order(
     its physically reversed twin each export twice on 4-thread connections
     to the same bytes in every file, `team.csv` included.
 
-    Mutant: the records render's ORDER BY `(created_sim_time, record_id)`
-    alone (`records_render_order_by_sql`) -- the typo twin's `team.csv`
-    then lists `Alpha` before `Alpah`."""
+    Guards against: the records render ordered by `(created_sim_time,
+    record_id)` alone (`records_render_order_by_sql`) -- the typo twin's
+    `team.csv` then lists `Alpha` before `Alpah`."""
     differing = copy_order_differences(
         copy_bundles, name, _export_csv, tmp_path, monkeypatch
     )

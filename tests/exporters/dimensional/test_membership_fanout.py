@@ -69,7 +69,8 @@ def test_one_row_per_owner_member(tables: DimensionalTables) -> None:
     """One edge: 8 -> 6 (t01 2 -> 1, t03 3 -> 2); two edges: 10 -> 6, the
     product shrinking (t01 4 -> 1, t03 3 -> 2).
 
-    Mutants: one row per owner (4 and 4); no collapse (8 and 10)."""
+    Guards against: one row per owner (4 and 4 rows); no collapse per member (8
+    and 10)."""
     counts = (len(tables.rows["fact_lead"]), len(tables.rows["fact_lead_coach"]))
     assert (len(_ONE_PER_ROW_LEAD), len(_ONE_PER_ROW_LEAD_COACH)) == (8, 10)
     assert counts == (6, 6)
@@ -139,7 +140,7 @@ def test_two_repeating_edges_yield_the_distinct_product(tmp_path: Path) -> None:
     the distinct members multiply to 2 x 2 = 4, each lead in first-join order
     crossed with each coach in first-join order.
 
-    Mutant: no collapse (9)."""
+    Guards against: no collapse per member (the 9 rows of the product)."""
     write_fanout_emit(tmp_path, PRODUCT_MEMBERS, PRODUCT_TEAMS)
     tables = export_dimensional_tables(tmp_path, yaml.safe_load(FANOUT_CONFIG))
     rows = _values(tables, "fact_lead_coach")

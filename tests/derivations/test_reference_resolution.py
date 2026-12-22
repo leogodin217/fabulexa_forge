@@ -739,7 +739,8 @@ def test_per_anchor_row_reads_each_copys_own_first_hop(tmp_path: Path) -> None:
     customer its own `prop__customer` names (with its own `ref_index__`
     cell), keyed by its row ordinal.
 
-    Mutant: the anchor read one row per record_id (least copy, ordinal 1)."""
+    Guards against: the anchor read one row per record_id (the least copy,
+    ordinal 1), which loses the second copy's own first hop."""
     emit_dir = _graph_with(tmp_path, _ORDER_R01_TO_CUSTOMER_R01)
 
     relation = _path_relation(
@@ -765,7 +766,8 @@ def test_per_record_id_reads_the_least_next_hop_id(tmp_path: Path) -> None:
     """Per record_id, order r01's disagreeing copies are one row: the copy whose
     `prop__customer` is least, r01, with that copy's `ref_index__` cell.
 
-    Mutant: every anchor copy read (no least-copy QUALIFY)."""
+    Guards against: every anchor copy read (no least-copy QUALIFY), which
+    resolves r01 to one row per copy."""
     emit_dir = _graph_with(tmp_path, _ORDER_R01_TO_CUSTOMER_R01)
 
     assert _resolved(
@@ -781,7 +783,8 @@ def test_duplicated_hop_target_adds_no_row(tmp_path: Path) -> None:
     """Over `subject` -> `order`, `customer`, an exact second copy of order r01
     (x02's hop target) leaves one row per booking.
 
-    Mutant: every hop-target copy read (no least-copy QUALIFY)."""
+    Guards against: every hop-target copy read (no least-copy QUALIFY), which
+    adds a row for the copied order."""
     emit_dir = _graph_with(tmp_path, _copy_row("records__order", "r01", None))
     hint: list[str | HopHint] = [
         PathHop(column="prop__subject", kind="order"),
@@ -814,7 +817,8 @@ def test_resolved_index_one_hop_is_the_anchor_rows_cell(tmp_path: Path) -> None:
     """One hop: order r01's `resolved_index` is its own `ref_index__customer`
     cell (7), not its target customer r02's record_index (1).
 
-    Mutant: the index read from the target row."""
+    Guards against: the index read from the target row (its record_index)
+    instead of the referring row's cell."""
     emit_dir = _graph_with(tmp_path, _ORDER_R01_CELL_7)
 
     assert _resolved(
@@ -830,7 +834,8 @@ def test_resolved_index_per_anchor_row_is_each_copys_own_cell(tmp_path: Path) ->
     """Per anchor row, order r01's two copies each carry their own cell: the
     original 7, the copy 5, though both name customer r02 (record_index 1).
 
-    Mutant: the index read from the target row."""
+    Guards against: the index read from the target row (its record_index)
+    instead of each copy's own cell."""
     emit_dir = _graph_with(
         tmp_path,
         _ORDER_R01_CELL_7,
@@ -858,7 +863,8 @@ def test_resolved_index_two_hops_is_the_last_hop_rows_cell(tmp_path: Path) -> No
     cell on the row holding the last reference (order r01's 7), not the
     anchor's `ref_index__subject` (0) nor customer r02's record_index (1).
 
-    Mutant: the index read from the target row."""
+    Guards against: the index read from the target row (its record_index)
+    instead of the cell on the row holding the last reference."""
     emit_dir = _graph_with(tmp_path, _ORDER_R01_CELL_7)
     hint: list[str | HopHint] = [
         PathHop(column="prop__subject", kind="order"),
@@ -903,7 +909,8 @@ def test_resolved_exists_whether_the_target_is_a_record(
     and on a deleted target; `resolved` and `resolved_index` are the cells
     either way.
 
-    Mutant: exists from `resolved IS NOT NULL`."""
+    Guards against: `resolved_exists` computed as `resolved IS NOT NULL`, TRUE
+    on a dangled or deleted target."""
     emit_dir = _graph_with(tmp_path, *(() if statement is None else (statement,)))
 
     assert _resolved(
@@ -918,7 +925,8 @@ def test_resolved_exists_false_when_the_kind_cell_names_another_kind(
     `subject` -> `customer` hop, `resolved_exists` is FALSE although a
     customer r01 exists.
 
-    Mutant: the existence join on the raw id cell (kind condition dropped)."""
+    Guards against: the existence join on the raw id cell, the kind condition
+    dropped (customer r01 then counts as the target)."""
     rows = _resolved(graph_emit, _BOOKING, ["prop__subject"], "customer", "record_id")
 
     assert rows[1] == ("x02", None, None, False)
@@ -943,7 +951,8 @@ def test_lookup_terminal_least_over_conflicting_copies(
     `prop__customer` -> `prop__name` lookup is one row carrying the least
     name, a NULL copy read only when every copy is NULL.
 
-    Mutant: every hop-target copy read (no least-copy QUALIFY)."""
+    Guards against: every hop-target copy read (no least-copy QUALIFY), one row
+    per copy of r02."""
     emit_dir = _graph_with(
         tmp_path, _copy_row("records__customer", "r02", f'{copy_name} AS "prop__name"')
     )
@@ -974,7 +983,8 @@ def test_zero_hop_per_anchor_row_projects_each_copys_own_terminal(
     """Zero hops per anchor row: customer r01's two copies are two rows, each
     projecting its own name.
 
-    Mutant: the anchor read one row per record_id (least copy, ordinal 1)."""
+    Guards against: the anchor read one row per record_id (the least copy,
+    ordinal 1), one row for r01's two copies."""
     emit_dir = _graph_with(tmp_path, _CUSTOMER_R01_AARON)
 
     relation = _path_relation(
@@ -993,7 +1003,8 @@ def test_zero_hop_per_record_id_projects_the_least_terminal(tmp_path: Path) -> N
     """Zero hops per record_id: customer r01's copies are one row, the least
     name.
 
-    Mutant: every anchor copy read (no least-copy QUALIFY)."""
+    Guards against: every anchor copy read (no least-copy QUALIFY), one row per
+    copy."""
     emit_dir = _graph_with(tmp_path, _CUSTOMER_R01_AARON)
 
     assert _resolved(emit_dir, "customer", [], "customer", "prop__name") == [
@@ -1250,7 +1261,8 @@ def test_build_membership_edge_sql_one_row_per_row_key(tmp_path: Path) -> None:
     """An exact second copy of the row at join_index 0 adds no row: one row per
     (owner, join_index).
 
-    Mutant: the edge read every membership row (today's plain SELECT)."""
+    Guards against: the edge reading every membership row (a plain SELECT, no
+    least-copy collapse), so the exact copy adds a row."""
     result = _repeated_team_edge(
         tmp_path,
         [_member("person", "p001", "lead", 1), _member("person", "p002", "member", 2)],
@@ -1282,7 +1294,8 @@ def test_build_membership_edge_sql_least_member_among_passing_copies(
     member, its least join_index); under `elem__role: lead` key 0 reads p002,
     the least among the copies that pass, and key 1 passes no row.
 
-    Mutant: the edge read every membership row (today's plain SELECT)."""
+    Guards against: the edge reading every membership row (a plain SELECT, no
+    least-copy collapse)."""
     result = _repeated_team_edge(
         tmp_path,
         [_member("person", "p003", "lead", 1), _member("person", "p001", "member", 2)],
@@ -1298,7 +1311,8 @@ def test_build_membership_edge_sql_one_member_in_two_rows_is_one_row(
     """t01 holding p002 at join_index 0 and p001 at 1 and again at 2 (a clean
     rejoin) is one row per member: p001 once, carrying its least join_index 1.
 
-    Mutant: no collapse (one row per (owner, join_index)) — three rows."""
+    Guards against: no collapse per member (one row per (owner, join_index)):
+    three rows."""
     result = _repeated_team_edge(
         tmp_path,
         [

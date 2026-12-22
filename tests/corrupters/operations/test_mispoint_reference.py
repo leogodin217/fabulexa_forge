@@ -1396,8 +1396,8 @@ def test_constrained_spanning_order_references_select_nothing(
     order's write anchor (its last mutation, 30-60): no `records__order`
     reference cell has an eligible donor, so none is mis-pointed.
 
-    Mutant: the write anchor read as the row's `created_sim_time`
-    (`resolve_reference_write_anchor`) -- o01 (created 5) gains k02 / r02
+    Guards against: the write anchor read as the row's `created_sim_time`
+    (`resolve_reference_write_anchor`) -- o01 (created 5) then gains k02 / r02
     and `records__order` draws defects."""
     assert _defect_sites(constrained_spanning[seed], "records__order") == []
 

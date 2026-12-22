@@ -104,8 +104,8 @@ def test_each_stay_carries_the_zone_it_was_in(
     102 again; driver 502 with no zone, then in 101. Zones and drivers are
     their presentation ids; each driver's last stay is open.
 
-    Mutant: `via: value` read as the driver's records cell (501's second stay
-    renders 102, the zone it ends the run in)."""
+    Guards against: `via: value` read as the driver's records cell (501's
+    second stay then renders 102, the zone it ends the run in)."""
     assert stay_rows == [
         {
             "driver_id": 501,
@@ -155,8 +155,8 @@ def test_declared_key_is_unique(
 ) -> None:
     """The declared key repeats no value over the five stays.
 
-    Mutant: the published key on (driver_id, zone_id), which repeats when
-    driver 501 comes back to zone 102."""
+    Guards against: the published key on (driver_id, zone_id), which repeats
+    when driver 501 comes back to zone 102."""
     keys = Counter(tuple(row[c] for c in declared["key"]) for row in stay_rows)
 
     assert len(stay_rows) == 5

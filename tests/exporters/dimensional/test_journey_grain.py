@@ -571,10 +571,10 @@ def test_journey_rows_follow_the_registry_order(
     re-entry makes no row, the restart opens a run-2 row, p1 has no `ward`
     row.
 
-    Mutant (killed under `[ward, ed]`): the parts concatenated in the
-    config's list order (`journey_lifecycles` returning `source.lifecycles`
-    as listed), delivering p2's `ward` rows first. The record-major order is
-    killed by the nhs pathway test (`test_nhs_pathway_state.py`), whose
+    Guards against: the parts concatenated in the config's list order
+    (`journey_lifecycles` returning `source.lifecycles` as listed), which under
+    `[ward, ed]` delivers p2's `ward` rows first. A record-major order is
+    caught by the nhs pathway test (`test_nhs_pathway_state.py`), whose
     patients both run two lifecycles."""
     rows = _journey_rows(journey_dir, _journey_table(lifecycles=lifecycles))
 
@@ -591,8 +591,8 @@ def test_journey_rows_order_by_run_before_sim_time(
     at 0, 10 and 20. (No `corrupt` operation rewrites a run; the edit is by
     hand.)
 
-    Mutant: `run` and `sim_time` swapped in `_JOURNEY_ORDER_BY`, delivering
-    p1's run-3 rows first."""
+    Guards against: `run` and `sim_time` swapped in `_JOURNEY_ORDER_BY`, which
+    delivers p1's run-3 rows first."""
     bundle = hand_edited(
         journey_dir,
         tmp_path / "run-rewritten",
@@ -623,9 +623,9 @@ def test_journey_tie_follows_the_tie_breakers(
     one that runs on to 50 (`admitted`, last by `lead_sim_time` though first
     by state).
 
-    Mutants: the `lead_sim_time` tie-breaker dropped (`admitted` first); the
-    `state` tie-breaker dropped, or both (`triaged` before `discharged`, the
-    derivation's own order)."""
+    Guards against: the `lead_sim_time` tie-breaker dropped (`admitted` first);
+    the `state` tie-breaker dropped, or both (`triaged` before `discharged`,
+    the derivation's own order)."""
     bundle = hand_edited(
         journey_dir,
         tmp_path / "tie",
@@ -833,8 +833,9 @@ def test_fk_into_a_journey_dim_refused(journey_dir: Path) -> None:
     instead: its population would plan every lifecycle's intervals inside
     the referring table's one query.
 
-    Mutant: `check_fk_target_is_dim` without the journey refusal, which
-    compiles (`fk_destination_population_sql`'s property assertion fails)."""
+    Guards against: `check_fk_target_is_dim` without the journey refusal: the
+    export then compiles and fails on `fk_destination_population_sql`'s
+    property assertion instead of this refusal."""
     ward_stay = {
         "name": "dim_ward_stay",
         "role": "dim",
@@ -882,8 +883,8 @@ def test_journey_notice_counts_journey_rows(tmp_path: Path) -> None:
     o01's three `fulfilment` journey rows render no presentation key, and
     the one notice counts three references, not o01's one record.
 
-    Mutant: the journey arm of `build_grain_count_sql` counted over
-    `_records_query` (one per record)."""
+    Guards against: the journey arm of `build_grain_count_sql` counting over
+    `_records_query` (one per record, so the notice counts o01's one record)."""
     source = tmp_path / "source"
     source.mkdir()
     write_spanning_presentation_typed(source, "UBIGINT")
@@ -1094,7 +1095,8 @@ def test_a_key_repeated_across_parts_is_refused_at_the_window(
     both `ed` and `ward`, so the window refuses the upsert on the unmarked
     bundle.
 
-    Mutant: the multi-part count summed each part's own repeats (0)."""
+    Guards against: the multi-part count summing each part's own repeats (0, so
+    no refusal)."""
     columns = [*_projection()]
     table = _journey_table(key=["patient_id", "state", "run"], columns=columns)
     window = Window(index=0, start_ns=0, end_ns=101, label="all")
