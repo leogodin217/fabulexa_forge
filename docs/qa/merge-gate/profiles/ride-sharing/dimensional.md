@@ -11,7 +11,7 @@
 | fact_driver_assignment | 1454 | 6 | 6 |
 | fact_driver_busy | 1083 | 5 | 6 |
 | fact_match_wait | 914 | 5 | 914 |
-| fact_trip | 1454 | 11 | 1454 |
+| fact_trip | 1454 | 10 | 1454 |
 | fact_trip_state | 6520 | 5 | 1454 |
 
 ## Signatures

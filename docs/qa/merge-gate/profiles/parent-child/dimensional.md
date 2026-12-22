@@ -4,8 +4,8 @@
 
 | table | rows | columns | distinct first column |
 |---|---:|---:|---:|
-| dim_group | 12 | 5 | 12 |
-| fact_member | 27 | 9 | 27 |
+| dim_group | 12 | 4 | 12 |
+| fact_member | 27 | 8 | 27 |
 | fact_member_journey | 27 | 7 | 27 |
 
 ## Signatures

@@ -13,9 +13,12 @@
 # here is ever deactivated, so there is no `d`.
 #
 # - A topic is cascade.<the source table's word, singular>; its columns are that
-#   table's, with the same names and the same ids (cascade.order's order_id is
-#   orders.id). The columns source.yaml leaves out are not in the payload, and a change
-#   of one alone makes no event: they are under `ignore`.
+#   table's but updated_at, with the same names and the same ids (cascade.order's
+#   order_id is orders.id). The columns source.yaml leaves out are not in the payload,
+#   and a change of one alone makes no event: they are under `ignore`.
+# - No topic has updated_at: the event's `ts` says when. `ts` is the last change the
+#   topic carries, which can be earlier than the table's updated_at: that also counts
+#   a change of an ignored column, which makes no event.
 # - An emptied value is an event like any other: order.hold_reason and
 #   account.sales_rep_id go from a value to null. A consumer that reads null as "no
 #   change" keeps the old value for good.

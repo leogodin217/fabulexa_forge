@@ -7,7 +7,7 @@
 | accounts | 117 | 11 | 117 |
 | event_entities | 325939 | 4 | 325939 |
 | firewall_rules | 9 | 10 | 9 |
-| fleet_hosts | 104 | 10 | 104 |
+| fleet_hosts | 104 | 9 | 104 |
 | managed_hosts | 17 | 9 | 17 |
 | security_events | 438499 | 6 | 438499 |
 | servers | 42 | 10 | 42 |

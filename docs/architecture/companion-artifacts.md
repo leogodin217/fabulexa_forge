@@ -283,7 +283,10 @@ the table's heading.
   line leaves the clause out.
 - **Selected rows.** A table whose `where` or `state` selects rows says that it leaves some
   records out. The change log says so when any one of its sources is filtered, not only when
-  all are: otherwise it would hide that records are missing.
+  all are: otherwise it would hide that records are missing. The line is left out where the
+  author describes the table: it names no condition, and a condition put into words from the
+  plan would name the emit's columns and ids (`prop__service` is not `c5dfd3…`), where the
+  author's description says which records the table holds in the domain's words.
 - **The paragraphs.** Only the mode's opening sentences are the same for every export of the
   mode, so they may speak of fact tables or of a "joins" mark that this export has none of.
   After them, no form, column or delivery the export lacks is mentioned. The paragraph on

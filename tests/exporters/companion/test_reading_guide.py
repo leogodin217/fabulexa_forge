@@ -75,6 +75,7 @@ def _table(
     start: str | None = None,
     end: str | None = None,
     selected: bool = False,
+    author_table_description: str | None = None,
     write_mode: WriteMode = "create",
     upsert_key: tuple[str, ...] | None = None,
     references: dict[str, tuple[ColumnReference, ...]] | None = None,
@@ -91,7 +92,7 @@ def _table(
         provenance={},
         kind_values={},
         author_descriptions={},
-        author_table_description=None,
+        author_table_description=author_table_description,
         supplement=None,
         calendar=(
             CalendarSource(from_=date(2024, 1, 1), to=date(2024, 12, 31))
@@ -622,12 +623,20 @@ def test_calendar_line_gives_its_dates() -> None:
 
 @pytest.mark.parametrize("form", ["fact", "dimension", "current_records", "link"])
 def test_a_table_that_selects_rows_says_so(form: TableForm) -> None:
-    """The line is there exactly when the table selects rows."""
+    """The line is there exactly when an undescribed table selects rows."""
     assert shape_lines(_table(form, selected=True), "csv", None) == (
         "This table leaves some records out: it keeps only those that meet a"
         " condition.",
     )
     assert shape_lines(_table(form), "csv", None) == ()
+
+
+def test_a_selecting_table_the_author_describes_leaves_the_line_out() -> None:
+    """The author's description says which records the table keeps; the line,
+    which names no condition, is not printed beside it."""
+    table = _table("fact", selected=True, author_table_description="Held orders.")
+
+    assert shape_lines(table, "csv", None) == ()
 
 
 @pytest.mark.parametrize(

@@ -12,4 +12,4 @@ phases:
   1: {status: complete, name: "Role names", demo: ""}
   2: {status: complete, name: "What an empty value and an ended wait mean", demo: ""}
   3: {status: complete, name: "The published pages", demo: ""}
-  4: {status: pending, name: "The committed matrix, and cleanup", demo: ""}
+  4: {status: complete, name: "The committed matrix, and cleanup", demo: ""}

@@ -4,10 +4,10 @@
 
 | table | rows | columns | distinct first column |
 |---|---:|---:|---:|
-| engine__decision | 0 | 14 | 0 |
-| engine__pairing | 0 | 14 | 0 |
-| groups | 12 | 10 | 12 |
-| members | 27 | 15 | 27 |
+| engine__decision | 0 | 12 | 0 |
+| engine__pairing | 0 | 12 | 0 |
+| groups | 12 | 8 | 12 |
+| members | 27 | 13 | 27 |
 
 ## Signatures
 

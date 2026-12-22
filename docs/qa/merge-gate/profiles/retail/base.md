@@ -4,11 +4,11 @@
 
 | table | rows | columns | distinct first column |
 |---|---:|---:|---:|
-| customer_actions | 123565 | 15 | 123565 |
-| customers | 11447 | 30 | 11447 |
-| engine__pairing | 0 | 13 | 0 |
-| products | 199 | 17 | 199 |
-| storefront_hosts | 1 | 13 | 1 |
+| customer_actions | 123565 | 13 | 123565 |
+| customers | 11447 | 28 | 11447 |
+| engine__pairing | 0 | 11 | 0 |
+| products | 199 | 15 | 199 |
+| storefront_hosts | 1 | 11 | 1 |
 
 ## Signatures
 
@@ -17,7 +17,6 @@
 - engine__pairing: 0 rows
 - products.retired_at: 94.0 % NULL
 - storefront_hosts.deactivated_at: 100 % NULL
-- storefront_hosts.origin_number: 100 % NULL
 
 ## Columns over 30 % NULL
 
@@ -36,4 +35,3 @@
 ### storefront_hosts
 
 - deactivated_at (TIMESTAMP): 100.0 %
-- origin_number (BIGINT): 100.0 %

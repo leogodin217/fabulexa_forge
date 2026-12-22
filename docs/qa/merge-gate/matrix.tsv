@@ -1,54 +1,54 @@
 world	row	config_kind	config	exit	peak_GiB	gates_peak_GiB	seconds	gates_seconds	THP	gates	label	profile	args	notes	clean	causes
-nhs	validate	none	-	0	0.266	-	2.5	-	madvise	-	-	-	-	notices: 0	yes	-
-nhs	dimensional	curated	nhs/dimensional.yaml	0	0.452	0.439	5.2	12.4	madvise	scd2=PASS refs=PASS trace=PASS zero=PASS determinism=PASS profile=PASS readme=PASS	-	profiles/nhs/dimensional.md	-	notices: 0	yes	-
-nhs	source	curated	nhs/source.yaml	0	1.343	1.321	2.8	6.7	madvise	scd2=PASS(none-declared) refs=PASS trace=PASS zero=PASS determinism=PASS profile=PASS readme=PASS	-	profiles/nhs/source.md	-	notices: 20	yes	-
-nhs	base	curated	nhs/base.yaml	0	0.487	0.513	1.3	3.6	madvise	scd2=PASS(none-declared) refs=PASS trace=PASS zero=PASS determinism=PASS profile=PASS readme=PASS	-	profiles/nhs/base.md	-	notices: 10	yes	-
-nhs	stream	curated	nhs/stream.yaml	0	1.173	-	7.5	-	madvise	profile=PASS	-	profiles/nhs/stream.md	-	notices: 0	yes	-
-nhs	corrupt	curated	nhs/corrupt.yaml	0	1.753	-	8.1	-	madvise	-	-	-	-	notices: 0; defects declared: 2499	yes	-
-nhs	corrupt-every-op	generated	configs/nhs/corrupt-every-op.yaml	0	2.388	-	15.9	-	madvise	-	-	-	-	notices: 0; defects declared: 6407; coverage: 13/13 injected (13 targeted)	yes	-
-nhs	corrupted-source	curated	nhs/source.yaml	0	1.341	1.339	2.8	6.7	madvise	scd2=info:PASS(none-declared) refs=info:FAIL trace=PASS zero=PASS determinism=PASS profile=PASS	-	profiles/nhs/corrupted-source.md	-	notices: 23	yes	-
-parent-child	validate	none	-	0	0.106	-	0.6	-	madvise	-	-	-	-	notices: 0	yes	-
-parent-child	dimensional	init	configs/parent-child/dimensional.yaml	0	0.150	0.149	0.6	1.6	madvise	scd2=PASS(none-declared) refs=PASS trace=PASS zero=PASS determinism=PASS profile=PASS	-	profiles/parent-child/dimensional.md	-	notices: 0	yes	-
-parent-child	source	init	configs/parent-child/source.yaml	0	0.167	0.166	0.6	1.8	madvise	scd2=PASS(none-declared) refs=PASS trace=PASS zero=PASS determinism=PASS profile=PASS	-	profiles/parent-child/source.md	-	notices: 2	yes	-
-parent-child	base	curated	parent-child/base.yaml	0	0.144	0.145	0.6	1.6	madvise	scd2=PASS(none-declared) refs=PASS trace=PASS zero=PASS determinism=PASS profile=PASS readme=PASS	-	profiles/parent-child/base.md	-	notices: 1	yes	-
-parent-child	stream	init	configs/parent-child/stream.yaml	0	0.148	-	0.5	-	madvise	profile=PASS	-	profiles/parent-child/stream.md	-	notices: 0	yes	-
-parent-child	corrupt-every-op	generated	configs/parent-child/corrupt-every-op.yaml	0	0.173	-	1.7	-	madvise	-	-	-	-	notices: 0; defects declared: 12; coverage: 10/13 injected (12 targeted); no defects: freeze_series, shift_sim_time	yes	-
-parent-child	corrupted-source	init	configs/parent-child/source.yaml	0	0.167	0.168	0.6	1.8	madvise	scd2=info:PASS(none-declared) refs=info:FAIL trace=PASS zero=PASS determinism=PASS profile=PASS	-	profiles/parent-child/corrupted-source.md	-	notices: 2	yes	-
-retail	validate	none	-	0	0.323	-	1.6	-	madvise	-	-	-	-	notices: 0	yes	-
-retail	dimensional	curated	retail/dimensional.yaml	0	0.531	0.516	1.4	3.7	madvise	scd2=PASS refs=PASS trace=PASS zero=PASS determinism=PASS profile=PASS readme=PASS	-	profiles/retail/dimensional.md	-	notices: 0	yes	-
-retail	source	curated	retail/source.yaml	0	0.487	0.501	1.3	3.3	madvise	scd2=PASS(none-declared) refs=PASS trace=PASS zero=PASS determinism=PASS profile=PASS readme=PASS	-	profiles/retail/source.md	-	notices: 4	yes	-
-retail	base	curated	retail/base.yaml	0	0.550	0.547	1.1	2.9	madvise	scd2=PASS(none-declared) refs=PASS trace=PASS zero=PASS determinism=PASS profile=PASS readme=PASS	-	profiles/retail/base.md	-	notices: 2	yes	-
-retail	stream	curated	retail/stream.yaml	0	0.562	-	2.6	-	madvise	profile=PASS	-	profiles/retail/stream.md	-	notices: 0	yes	-
-retail	corrupt	curated	retail/corrupt.yaml	0	1.935	-	6.2	-	madvise	readme=PASS	-	-	-	notices: 0; defects declared: 977	yes	-
-retail	corrupt-every-op	generated	configs/retail/corrupt-every-op.yaml	0	2.302	-	14.8	-	madvise	-	-	-	-	notices: 0; defects declared: 10190; coverage: 13/13 injected (13 targeted)	yes	-
-retail	corrupted-source	curated	retail/source.yaml	0	0.577	0.542	1.4	3.4	madvise	scd2=info:PASS(none-declared) refs=info:FAIL trace=PASS zero=PASS determinism=PASS profile=PASS	-	profiles/retail/corrupted-source.md	-	notices: 5	yes	-
-ride-sharing	validate	none	-	0	0.117	-	0.8	-	madvise	-	-	-	-	notices: 0	yes	-
-ride-sharing	dimensional	curated	ride-sharing/dimensional.yaml	0	0.191	0.190	0.8	2.2	madvise	scd2=PASS(none-declared) refs=PASS trace=PASS zero=PASS determinism=PASS profile=PASS readme=PASS	-	profiles/ride-sharing/dimensional.md	-	notices: 0	yes	-
-ride-sharing	source	curated	ride-sharing/source.yaml	0	0.221	0.223	0.7	2.0	madvise	scd2=PASS(none-declared) refs=PASS trace=PASS zero=PASS determinism=PASS profile=PASS readme=PASS	-	profiles/ride-sharing/source.md	-	notices: 4	yes	-
-ride-sharing	base	curated	ride-sharing/base.yaml	0	0.160	0.159	0.6	1.7	madvise	scd2=PASS(none-declared) refs=PASS trace=PASS zero=PASS determinism=PASS profile=PASS readme=PASS	-	profiles/ride-sharing/base.md	-	notices: 2	yes	-
-ride-sharing	stream	curated	ride-sharing/stream.yaml	0	0.175	-	0.6	-	madvise	profile=PASS	-	profiles/ride-sharing/stream.md	-	notices: 0	yes	-
-ride-sharing	corrupt-every-op	generated	configs/ride-sharing/corrupt-every-op.yaml	0	0.237	-	2.4	-	madvise	-	-	-	-	notices: 0; defects declared: 285; coverage: 13/13 injected (13 targeted)	yes	-
-ride-sharing	corrupted-source	curated	ride-sharing/source.yaml	0	0.221	0.221	0.7	2.0	madvise	scd2=info:PASS(none-declared) refs=info:PASS trace=PASS zero=PASS determinism=PASS profile=PASS	-	profiles/ride-sharing/corrupted-source.md	-	notices: 4	yes	-
-ride-sharing-marketplace	validate	none	-	0	0.140	-	1.1	-	madvise	-	-	-	-	notices: 0	yes	-
-ride-sharing-marketplace	dimensional	curated	ride-sharing-marketplace/dimensional.yaml	0	0.264	0.268	1.3	3.4	madvise	scd2=PASS(none-declared) refs=PASS trace=PASS zero=PASS determinism=PASS profile=PASS readme=PASS	-	profiles/ride-sharing-marketplace/dimensional.md	-	notices: 0	yes	-
-ride-sharing-marketplace	source	curated	ride-sharing-marketplace/source.yaml	0	0.513	0.558	1.1	2.8	madvise	scd2=PASS(none-declared) refs=PASS trace=PASS zero=PASS determinism=PASS profile=PASS readme=PASS	-	profiles/ride-sharing-marketplace/source.md	-	notices: 4	yes	-
-ride-sharing-marketplace	base	curated	ride-sharing-marketplace/base.yaml	0	0.198	0.196	0.7	2.0	madvise	scd2=PASS(none-declared) refs=PASS trace=PASS zero=PASS determinism=PASS profile=PASS readme=PASS	-	profiles/ride-sharing-marketplace/base.md	-	notices: 2	yes	-
-ride-sharing-marketplace	stream	curated	ride-sharing-marketplace/stream.yaml	0	0.268	-	1.2	-	madvise	profile=PASS	-	profiles/ride-sharing-marketplace/stream.md	-	notices: 0	yes	-
-ride-sharing-marketplace	corrupt	curated	ride-sharing-marketplace/corrupt.yaml	0	0.529	-	3.0	-	madvise	readme=PASS	-	-	-	notices: 0; defects declared: 585	yes	-
-ride-sharing-marketplace	corrupt-every-op	generated	configs/ride-sharing-marketplace/corrupt-every-op.yaml	0	0.731	-	4.2	-	madvise	-	-	-	-	notices: 0; defects declared: 2584; coverage: 12/13 injected (12 targeted)	yes	-
-ride-sharing-marketplace	corrupted-source	curated	ride-sharing-marketplace/source.yaml	0	0.533	0.507	1.1	2.8	madvise	scd2=info:PASS(none-declared) refs=info:FAIL trace=PASS zero=PASS determinism=PASS profile=PASS	-	profiles/ride-sharing-marketplace/corrupted-source.md	-	notices: 4	yes	-
-saas-billing	validate	none	-	0	0.592	-	1.8	-	madvise	-	-	-	-	notices: 0	yes	-
-saas-billing	dimensional	curated	saas-billing/dimensional.yaml	0	1.211	1.237	4.3	10.1	madvise	scd2=PASS refs=PASS trace=PASS zero=PASS determinism=PASS profile=PASS readme=PASS	-	profiles/saas-billing/dimensional.md	-	notices: 0	yes	-
-saas-billing	source	init	configs/saas-billing/source.yaml	0	2.291	2.226	4.2	9.4	madvise	scd2=PASS(none-declared) refs=PASS trace=PASS zero=PASS determinism=PASS profile=PASS	-	profiles/saas-billing/source.md	-	notices: 4	yes	-
-saas-billing	base	bare	configs/saas-billing/base.yaml	0	1.042	1.440	1.9	5.0	madvise	scd2=PASS(none-declared) refs=PASS trace=PASS zero=PASS determinism=PASS profile=PASS	-	profiles/saas-billing/base.md	-	notices: 2	yes	-
-saas-billing	stream	init	configs/saas-billing/stream.yaml	0	2.030	-	19.4	-	madvise	profile=PASS	-	profiles/saas-billing/stream.md	-	notices: 0	yes	-
-saas-billing	corrupt-every-op	generated	configs/saas-billing/corrupt-every-op.yaml	0	3.242	-	30.4	-	madvise	-	-	-	-	notices: 0; defects declared: 21044; coverage: 13/13 injected (13 targeted)	yes	-
-saas-billing	corrupted-source	init	configs/saas-billing/source.yaml	0	2.060	2.100	4.2	9.3	madvise	scd2=info:PASS(none-declared) refs=info:FAIL trace=PASS zero=PASS determinism=PASS profile=PASS	-	profiles/saas-billing/corrupted-source.md	-	notices: 4	yes	-
-security-logs	validate	none	-	0	0.526	-	1.9	-	madvise	-	-	-	-	notices: 0	yes	-
-security-logs	dimensional	curated	security-logs/dimensional.yaml	0	1.022	1.056	4.1	8.9	madvise	scd2=PASS refs=PASS trace=PASS zero=PASS determinism=PASS profile=PASS readme=PASS	-	profiles/security-logs/dimensional.md	-	notices: 0	yes	-
-security-logs	source	curated	security-logs/source.yaml	0	0.770	0.776	2.5	5.5	madvise	scd2=PASS(none-declared) refs=PASS trace=PASS zero=PASS determinism=PASS profile=PASS readme=PASS	PASS	profiles/security-logs/source.md	-	notices: 44	yes	-
-security-logs	base	curated	security-logs/base.yaml	0	0.920	0.889	1.4	3.3	madvise	scd2=PASS(none-declared) refs=PASS trace=PASS zero=PASS determinism=PASS profile=PASS readme=PASS	-	profiles/security-logs/base.md	-	notices: 11	yes	-
-security-logs	stream	curated	security-logs/stream.yaml	0	0.782	-	6.3	-	madvise	profile=PASS	PASS	profiles/security-logs/stream.md	-	notices: 0	yes	-
-security-logs	corrupt	curated	security-logs/corrupt.yaml	0	3.218	-	40.0	-	madvise	-	-	-	-	notices: 0; defects declared: 57409	yes	-
-security-logs	corrupt-every-op	generated	configs/security-logs/corrupt-every-op.yaml	0	3.023	-	30.0	-	madvise	-	-	-	-	notices: 0; defects declared: 17854; coverage: 13/13 injected (13 targeted)	yes	-
-security-logs	corrupted-source	curated	security-logs/source.yaml	0	0.768	0.822	2.5	5.7	madvise	scd2=info:PASS(none-declared) refs=info:FAIL trace=PASS zero=PASS determinism=PASS profile=PASS	-	profiles/security-logs/corrupted-source.md	-	notices: 44	yes	-
+nhs	validate	none	-	0	0.270	-	3.0	-	madvise	-	-	-	-	notices: 0	yes	-
+nhs	dimensional	curated	nhs/dimensional.yaml	0	0.459	0.444	4.5	11.1	madvise	scd2=PASS refs=PASS trace=PASS zero=PASS determinism=PASS profile=PASS readme=PASS	-	profiles/nhs/dimensional.md	-	notices: 0	yes	-
+nhs	source	curated	nhs/source.yaml	0	1.406	1.252	2.8	6.4	madvise	scd2=PASS(none-declared) refs=PASS trace=PASS zero=PASS determinism=PASS profile=PASS readme=PASS	-	profiles/nhs/source.md	-	notices: 20	yes	-
+nhs	base	curated	nhs/base.yaml	0	0.374	0.430	1.2	3.1	madvise	scd2=PASS(none-declared) refs=PASS trace=PASS zero=PASS determinism=PASS profile=PASS readme=PASS	-	profiles/nhs/base.md	-	notices: 10	yes	-
+nhs	stream	curated	nhs/stream.yaml	0	1.116	-	7.5	-	madvise	profile=PASS	-	profiles/nhs/stream.md	-	notices: 0	yes	-
+nhs	corrupt	curated	nhs/corrupt.yaml	0	1.835	-	9.8	-	madvise	-	-	-	-	notices: 0; defects declared: 2499	yes	-
+nhs	corrupt-every-op	generated	configs/nhs/corrupt-every-op.yaml	0	2.365	-	18.2	-	madvise	-	-	-	-	notices: 0; defects declared: 6407; coverage: 13/13 injected (13 targeted)	yes	-
+nhs	corrupted-source	curated	nhs/source.yaml	0	1.398	1.357	2.8	6.5	madvise	scd2=info:PASS(none-declared) refs=info:FAIL trace=PASS zero=PASS determinism=PASS profile=PASS	-	profiles/nhs/corrupted-source.md	-	notices: 23	yes	-
+parent-child	validate	none	-	0	0.110	-	0.7	-	madvise	-	-	-	-	notices: 0	yes	-
+parent-child	dimensional	init	configs/parent-child/dimensional.yaml	0	0.151	0.151	0.6	1.7	madvise	scd2=PASS(none-declared) refs=PASS trace=PASS zero=PASS determinism=PASS profile=PASS	-	profiles/parent-child/dimensional.md	-	notices: 0	yes	-
+parent-child	source	init	configs/parent-child/source.yaml	0	0.167	0.167	0.6	2.1	madvise	scd2=PASS(none-declared) refs=PASS trace=PASS zero=PASS determinism=PASS profile=PASS	-	profiles/parent-child/source.md	-	notices: 2	yes	-
+parent-child	base	curated	parent-child/base.yaml	0	0.143	0.143	0.7	1.7	madvise	scd2=PASS(none-declared) refs=PASS trace=PASS zero=PASS determinism=PASS profile=PASS readme=PASS	-	profiles/parent-child/base.md	-	notices: 1	yes	-
+parent-child	stream	init	configs/parent-child/stream.yaml	0	0.151	-	0.5	-	madvise	profile=PASS	-	profiles/parent-child/stream.md	-	notices: 0	yes	-
+parent-child	corrupt-every-op	generated	configs/parent-child/corrupt-every-op.yaml	0	0.180	-	1.9	-	madvise	-	-	-	-	notices: 0; defects declared: 12; coverage: 10/13 injected (12 targeted); no defects: freeze_series, shift_sim_time	yes	-
+parent-child	corrupted-source	init	configs/parent-child/source.yaml	0	0.168	0.170	0.6	1.8	madvise	scd2=info:PASS(none-declared) refs=info:FAIL trace=PASS zero=PASS determinism=PASS profile=PASS	-	profiles/parent-child/corrupted-source.md	-	notices: 2	yes	-
+retail	validate	none	-	0	0.317	-	2.0	-	madvise	-	-	-	-	notices: 0	yes	-
+retail	dimensional	curated	retail/dimensional.yaml	0	0.514	0.535	1.4	3.6	madvise	scd2=PASS refs=PASS trace=PASS zero=PASS determinism=PASS profile=PASS readme=PASS	-	profiles/retail/dimensional.md	-	notices: 0	yes	-
+retail	source	curated	retail/source.yaml	0	0.485	0.500	1.3	3.3	madvise	scd2=PASS(none-declared) refs=PASS trace=PASS zero=PASS determinism=PASS profile=PASS readme=PASS	-	profiles/retail/source.md	-	notices: 4	yes	-
+retail	base	curated	retail/base.yaml	0	0.475	0.529	1.0	2.8	madvise	scd2=PASS(none-declared) refs=PASS trace=PASS zero=PASS determinism=PASS profile=PASS readme=PASS	-	profiles/retail/base.md	-	notices: 2	yes	-
+retail	stream	curated	retail/stream.yaml	0	0.606	-	2.5	-	madvise	profile=PASS	-	profiles/retail/stream.md	-	notices: 0	yes	-
+retail	corrupt	curated	retail/corrupt.yaml	0	1.815	-	7.2	-	madvise	readme=PASS	-	-	-	notices: 0; defects declared: 977	yes	-
+retail	corrupt-every-op	generated	configs/retail/corrupt-every-op.yaml	0	2.343	-	16.4	-	madvise	-	-	-	-	notices: 0; defects declared: 10190; coverage: 13/13 injected (13 targeted)	yes	-
+retail	corrupted-source	curated	retail/source.yaml	0	0.542	0.512	1.4	3.3	madvise	scd2=info:PASS(none-declared) refs=info:FAIL trace=PASS zero=PASS determinism=PASS profile=PASS	-	profiles/retail/corrupted-source.md	-	notices: 5	yes	-
+ride-sharing	validate	none	-	0	0.131	-	1.0	-	madvise	-	-	-	-	notices: 0	yes	-
+ride-sharing	dimensional	curated	ride-sharing/dimensional.yaml	0	0.189	0.190	0.8	2.3	madvise	scd2=PASS(none-declared) refs=PASS trace=PASS zero=PASS determinism=PASS profile=PASS readme=PASS	-	profiles/ride-sharing/dimensional.md	-	notices: 0	yes	-
+ride-sharing	source	curated	ride-sharing/source.yaml	0	0.225	0.221	0.7	2.0	madvise	scd2=PASS(none-declared) refs=PASS trace=PASS zero=PASS determinism=PASS profile=PASS readme=PASS	-	profiles/ride-sharing/source.md	-	notices: 4	yes	-
+ride-sharing	base	curated	ride-sharing/base.yaml	0	0.155	0.157	0.6	1.7	madvise	scd2=PASS(none-declared) refs=PASS trace=PASS zero=PASS determinism=PASS profile=PASS readme=PASS	-	profiles/ride-sharing/base.md	-	notices: 2	yes	-
+ride-sharing	stream	curated	ride-sharing/stream.yaml	0	0.178	-	0.6	-	madvise	profile=PASS	-	profiles/ride-sharing/stream.md	-	notices: 0	yes	-
+ride-sharing	corrupt-every-op	generated	configs/ride-sharing/corrupt-every-op.yaml	0	0.244	-	3.0	-	madvise	-	-	-	-	notices: 0; defects declared: 285; coverage: 13/13 injected (13 targeted)	yes	-
+ride-sharing	corrupted-source	curated	ride-sharing/source.yaml	0	0.223	0.222	0.8	2.1	madvise	scd2=info:PASS(none-declared) refs=info:PASS trace=PASS zero=PASS determinism=PASS profile=PASS	-	profiles/ride-sharing/corrupted-source.md	-	notices: 4	yes	-
+ride-sharing-marketplace	validate	none	-	0	0.176	-	1.3	-	madvise	-	-	-	-	notices: 0	yes	-
+ride-sharing-marketplace	dimensional	curated	ride-sharing-marketplace/dimensional.yaml	0	0.269	0.267	1.2	3.3	madvise	scd2=PASS(none-declared) refs=PASS trace=PASS zero=PASS determinism=PASS profile=PASS readme=PASS	-	profiles/ride-sharing-marketplace/dimensional.md	-	notices: 0	yes	-
+ride-sharing-marketplace	source	curated	ride-sharing-marketplace/source.yaml	0	0.540	0.515	1.1	2.8	madvise	scd2=PASS(none-declared) refs=PASS trace=PASS zero=PASS determinism=PASS profile=PASS readme=PASS	-	profiles/ride-sharing-marketplace/source.md	-	notices: 4	yes	-
+ride-sharing-marketplace	base	curated	ride-sharing-marketplace/base.yaml	0	0.194	0.193	0.7	1.9	madvise	scd2=PASS(none-declared) refs=PASS trace=PASS zero=PASS determinism=PASS profile=PASS readme=PASS	-	profiles/ride-sharing-marketplace/base.md	-	notices: 2	yes	-
+ride-sharing-marketplace	stream	curated	ride-sharing-marketplace/stream.yaml	0	0.276	-	1.2	-	madvise	profile=PASS	-	profiles/ride-sharing-marketplace/stream.md	-	notices: 0	yes	-
+ride-sharing-marketplace	corrupt	curated	ride-sharing-marketplace/corrupt.yaml	0	0.520	-	3.5	-	madvise	readme=PASS	-	-	-	notices: 0; defects declared: 585	yes	-
+ride-sharing-marketplace	corrupt-every-op	generated	configs/ride-sharing-marketplace/corrupt-every-op.yaml	0	0.797	-	5.1	-	madvise	-	-	-	-	notices: 0; defects declared: 2584; coverage: 12/13 injected (12 targeted)	yes	-
+ride-sharing-marketplace	corrupted-source	curated	ride-sharing-marketplace/source.yaml	0	0.526	0.516	1.1	2.8	madvise	scd2=info:PASS(none-declared) refs=info:FAIL trace=PASS zero=PASS determinism=PASS profile=PASS	-	profiles/ride-sharing-marketplace/corrupted-source.md	-	notices: 4	yes	-
+saas-billing	validate	none	-	0	0.599	-	2.5	-	madvise	-	-	-	-	notices: 0	yes	-
+saas-billing	dimensional	curated	saas-billing/dimensional.yaml	0	1.205	1.200	4.2	9.8	madvise	scd2=PASS refs=PASS trace=PASS zero=PASS determinism=PASS profile=PASS readme=PASS	-	profiles/saas-billing/dimensional.md	-	notices: 0	yes	-
+saas-billing	source	init	configs/saas-billing/source.yaml	0	2.035	2.101	4.1	9.4	madvise	scd2=PASS(none-declared) refs=PASS trace=PASS zero=PASS determinism=PASS profile=PASS	-	profiles/saas-billing/source.md	-	notices: 4	yes	-
+saas-billing	base	bare	configs/saas-billing/base.yaml	0	0.974	0.979	1.7	4.5	madvise	scd2=PASS(none-declared) refs=PASS trace=PASS zero=PASS determinism=PASS profile=PASS	-	profiles/saas-billing/base.md	-	notices: 2	yes	-
+saas-billing	stream	init	configs/saas-billing/stream.yaml	0	1.999	-	18.8	-	madvise	profile=PASS	-	profiles/saas-billing/stream.md	-	notices: 0	yes	-
+saas-billing	corrupt-every-op	generated	configs/saas-billing/corrupt-every-op.yaml	0	3.103	-	38.0	-	madvise	-	-	-	-	notices: 0; defects declared: 21044; coverage: 13/13 injected (13 targeted)	yes	-
+saas-billing	corrupted-source	init	configs/saas-billing/source.yaml	0	2.173	2.065	4.1	9.2	madvise	scd2=info:PASS(none-declared) refs=info:FAIL trace=PASS zero=PASS determinism=PASS profile=PASS	-	profiles/saas-billing/corrupted-source.md	-	notices: 4	yes	-
+security-logs	validate	none	-	0	0.546	-	2.5	-	madvise	-	-	-	-	notices: 0	yes	-
+security-logs	dimensional	curated	security-logs/dimensional.yaml	0	1.109	1.186	3.6	8.4	madvise	scd2=PASS refs=PASS trace=PASS zero=PASS determinism=PASS profile=PASS readme=PASS	-	profiles/security-logs/dimensional.md	-	notices: 0	yes	-
+security-logs	source	curated	security-logs/source.yaml	0	0.755	0.776	2.4	5.5	madvise	scd2=PASS(none-declared) refs=PASS trace=PASS zero=PASS determinism=PASS profile=PASS readme=PASS	PASS	profiles/security-logs/source.md	-	notices: 44	yes	-
+security-logs	base	curated	security-logs/base.yaml	0	0.827	0.867	1.2	3.0	madvise	scd2=PASS(none-declared) refs=PASS trace=PASS zero=PASS determinism=PASS profile=PASS readme=PASS	-	profiles/security-logs/base.md	-	notices: 11	yes	-
+security-logs	stream	curated	security-logs/stream.yaml	0	0.809	-	6.2	-	madvise	profile=PASS	PASS	profiles/security-logs/stream.md	-	notices: 0	yes	-
+security-logs	corrupt	curated	security-logs/corrupt.yaml	0	3.288	-	45.6	-	madvise	-	-	-	-	notices: 0; defects declared: 57409	yes	-
+security-logs	corrupt-every-op	generated	configs/security-logs/corrupt-every-op.yaml	0	3.048	-	34.3	-	madvise	-	-	-	-	notices: 0; defects declared: 17854; coverage: 13/13 injected (13 targeted)	yes	-
+security-logs	corrupted-source	curated	security-logs/source.yaml	0	0.758	0.768	2.5	5.6	madvise	scd2=info:PASS(none-declared) refs=info:FAIL trace=PASS zero=PASS determinism=PASS profile=PASS	-	profiles/security-logs/corrupted-source.md	-	notices: 44	yes	-

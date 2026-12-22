@@ -269,8 +269,6 @@ def test_table_section_gives_note_description_lines_then_columns(
         "\n\n### actor_state\n\n"
         "A note.\n\n"
         "Custom prose.\n\n"
-        "This table leaves some records out: it keeps only those that meet a"
-        " condition.\n\n"
         "Each folder holds this table whole: use the newest one.\n\n"
         "- `full_name` (VARCHAR): Staff member's full legal name.\n"
     ) in text
