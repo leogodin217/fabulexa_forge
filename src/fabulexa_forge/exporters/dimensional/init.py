@@ -33,10 +33,10 @@ from fabulexa_forge.exporters.init_annotations import (
 from fabulexa_forge.exporters.keys_init import propose_key_election, render_keys_block
 from fabulexa_forge.exporters.slice_only import is_slice_only
 from fabulexa_forge.notices import Notice
-from fabulexa_forge.predicate_values import (
-    ELEM_LIFECYCLE_COLUMN,
-    ELEM_ROLE_NAME_COLUMN,
-    ROLES_ENGINE_WRITTEN,
+from fabulexa_forge.predicate_values import ROLES_ENGINE_WRITTEN
+from fabulexa_forge.reader.conformance import (
+    PS_ROLE_LIFECYCLE_COLUMN,
+    PS_ROLE_NAME_COLUMN,
 )
 from fabulexa_forge.reader.records_columns import (
     PROP_PREFIX,
@@ -510,8 +510,13 @@ def _role_candidates(sidecar: Sidecar, kind: str, collection: str) -> list[str]:
     <target's stub name>, via: membership, property: <collection>,
     member_field: bound, where: {elem__role_name: <role>}}}`. A role name two
     of the type's lifecycles declare in the collection adds `elem__lifecycle:
-    <L>` to the `where`, which then picks one lifecycle's bindings. A role no
-    row holds is proposed too, and the comment says so.
+    <L>` to the `where`, which then picks one lifecycle's bindings. The
+    comment says the edge is bound by role, not by run, so a record binding
+    the role again (another run) repeats its row; that a role no row holds is
+    proposed too; and, when the type's lifecycles give `<role>_id` to more
+    than one candidate (two lifecycles, or both roles collections), to rename
+    one before uncommenting both: two columns of one name are refused at
+    load.
 
     Args:
         sidecar: The open emit's sidecar.
@@ -529,22 +534,39 @@ def _role_candidates(sidecar: Sidecar, kind: str, collection: str) -> list[str]:
         if role.collection == collection
     ]
     declared_by = Counter(role.name for _lifecycle, role in roles)
+    # Candidates of every roles collection of the type share one column-name
+    # space in its stub.
+    named = Counter(
+        role.name
+        for lifecycle in sidecar.types()[kind].lifecycles
+        for role in registry[lifecycle].roles.values()
+        if sidecar.role_of(role.kind) == "dimension"
+    )
     lines: list[str] = []
     for lifecycle, role in roles:
         if sidecar.role_of(role.kind) != "dimension":
             continue
-        where = f"{ELEM_ROLE_NAME_COLUMN}: {role.name}"
+        where = f"{PS_ROLE_NAME_COLUMN}: {role.name}"
         if declared_by[role.name] > 1:
-            where = f"{ELEM_LIFECYCLE_COLUMN}: {lifecycle}, {where}"
+            where = f"{PS_ROLE_LIFECYCLE_COLUMN}: {lifecycle}, {where}"
+        note = (
+            f"role '{role.name}' of lifecycle '{lifecycle}', dimension-role"
+            f" '{role.kind}'; bound by role, not by run: a record binding it"
+            " again (another run) repeats its row; declared, so proposed whether"
+            " or not a row holds it"
+        )
+        if named[role.name] > 1:
+            note += (
+                f"; {named[role.name]} candidates are named {role.name}_id:"
+                " rename one before uncommenting both"
+            )
         lines.append(
             _candidate_line(
                 f"{{name: {role.name}_id, fk: {{to:"
                 f" {_target_stub_name(sidecar, role.kind)}, via: membership,"
                 f" property: {collection}, member_field: {_ROLE_MEMBER_FIELD},"
                 f" where: {{{where}}}}}}}",
-                f"role '{role.name}' of lifecycle '{lifecycle}', dimension-role"
-                f" '{role.kind}'; declared, so proposed whether or not a row holds"
-                " it",
+                note,
             )
         )
     return lines

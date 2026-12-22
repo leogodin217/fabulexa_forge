@@ -5,8 +5,9 @@ bounds, castability, the refusal's message, and the complement that selects
 nothing.
 
 Every case reads the predicate fixture emit (`_support.predicate_emit`)'s
-sidecar but the role-name domain's own, which read the shared-role emit (a
-role name two lifecycles declare, and a decision's bindings); the
+sidecar but the role-name domain's roles and bindings cases, which read the
+shared-role emit (a role name two lifecycles declare, and a decision's
+bindings); the
 declared-value-no-row-holds case also exports it in source mode.
 """
 
@@ -28,12 +29,11 @@ from _support.predicate_emit import (
 )
 from _support.sidecar_builder import (
     EngineKindDecl,
-    LifecycleDecl,
     OriginDecl,
     RoleDecl,
-    StateDecl,
     TypeDecl,
     decision_columns,
+    one_state_lifecycle,
     write_emit,
 )
 from _support.source_export import export_source_tables
@@ -426,13 +426,6 @@ _WARD_OUTPUT = "membership__ward__roles__output"
 _BINDINGS = "membership__engine__decision__bindings"
 
 
-def _one_state(name: str, roles: tuple[RoleDecl, ...]) -> LifecycleDecl:
-    """A one-state lifecycle of the shared-role emit's `ward`."""
-    return LifecycleDecl(
-        name=name, initial_state="open", states=(StateDecl("open"),), roles=roles
-    )
-
-
 @pytest.fixture(scope="module")
 def shared_role_dir(tmp_path_factory: pytest.TempPathFactory) -> Path:
     """A rowless emit whose `ward` runs `stay` (role `carer`) and `billing`
@@ -456,8 +449,8 @@ def shared_role_dir(tmp_path_factory: pytest.TempPathFactory) -> Path:
             ),
         ),
         lifecycles=(
-            _one_state("stay", (RoleDecl("carer", "nurse", "roles__bound"),)),
-            _one_state(
+            one_state_lifecycle("stay", (RoleDecl("carer", "nurse", "roles__bound"),)),
+            one_state_lifecycle(
                 "billing",
                 (
                     RoleDecl("carer", "nurse", "roles__bound"),
@@ -510,6 +503,17 @@ def test_role_name_domain_lists_a_name_two_lifecycles_declare_once(
         )
     assert domain is not None
     assert (domain.values, domain.described_as) == (values, described_as)
+
+
+def test_role_name_on_another_membership_table_has_no_domain(
+    emit_dir: Path,
+) -> None:
+    """`elem__role_name` on a membership table that is neither a roles
+    collection nor a decision's bindings (an engine kind's `attendees`) has
+    no declared domain."""
+    with open_emit(emit_dir) as emit:
+        spec = emit.sidecar.table(ATTENDEES_TABLE)
+        assert declared_domain(emit.sidecar, spec, "elem__role_name") is None
 
 
 def test_misspelt_binding_role_refused_with_close_match(shared_role_dir: Path) -> None:

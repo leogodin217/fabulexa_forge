@@ -534,10 +534,11 @@ def shape_lines(
 ) -> tuple[str, ...]:
     """The lines under one table's heading
     (`docs/architecture/companion-artifacts.md` § Table shapes): its form's line,
-    the "leaves some records out" line when it selects rows and the author
-    gave it no description of its own (an author who writes the table's
-    description says which records it holds, in the domain's words), its
-    delivery line.
+    the "leaves some records out" line when it selects rows and is the change
+    log (one of its sources is filtered, which its description rarely says)
+    or the author gave it no description of its own (an author who writes
+    the table's description says which records it holds, in the domain's
+    words), its delivery line.
 
     Args:
         table: The table's report.
@@ -551,7 +552,11 @@ def shape_lines(
         _form_line(table),
         (
             _SELECTED_LINE
-            if table.shape.selected and table.author_table_description is None
+            if table.shape.selected
+            and (
+                table.shape.form == "change_log"
+                or table.author_table_description is None
+            )
             else None
         ),
         _delivery_line(table, fmt, windowed),

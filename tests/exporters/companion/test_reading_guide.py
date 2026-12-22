@@ -639,6 +639,23 @@ def test_a_selecting_table_the_author_describes_leaves_the_line_out() -> None:
     assert shape_lines(table, "csv", None) == ()
 
 
+@pytest.mark.parametrize("description", [None, "Every change to an order."])
+def test_a_filtered_change_log_says_so_described_or_not(
+    description: str | None,
+) -> None:
+    """A change log one of whose sources is filtered keeps the line beside the
+    author's description, which rarely says which source is short; unfiltered,
+    it has none."""
+    line = (
+        "This table leaves some records out: it keeps only those that meet a condition."
+    )
+    filtered = _table("change_log", selected=True, author_table_description=description)
+    unfiltered = _table("change_log", author_table_description=description)
+
+    assert line in shape_lines(filtered, "csv", None)
+    assert line not in shape_lines(unfiltered, "csv", None)
+
+
 @pytest.mark.parametrize(
     ("fmt", "windowed", "write_mode", "upsert_key", "expected"),
     [

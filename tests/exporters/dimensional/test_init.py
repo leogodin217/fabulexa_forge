@@ -42,6 +42,7 @@ from _support.sidecar_builder import (
     StateDecl,
     TypeDecl,
     any_kind_reference_columns,
+    one_state_lifecycle,
     prop_column,
     reference_columns,
     write_emit,
@@ -1328,18 +1329,12 @@ def test_role_collection_candidate_is_bound_by_its_role(tmp_path: Path) -> None:
     }
     assert role.endswith(
         "  # candidate: role 'desk' of lifecycle 'triage', dimension-role 'region';"
-        " declared, so proposed whether or not a row holds it"
+        " bound by role, not by run: a record binding it again (another run)"
+        " repeats its row; declared, so proposed whether or not a row holds it"
     )
     assert "add where" not in "\n".join(stub.lines)
     assert capacity.endswith(
         "  # candidate: member of 'capacity__holders' of dimension-role 'region'"
-    )
-
-
-def _role_lifecycle(name: str, roles: tuple[RoleDecl, ...]) -> LifecycleDecl:
-    """A one-state lifecycle of the role-edges emit's `ticket`."""
-    return LifecycleDecl(
-        name=name, initial_state="open", states=(StateDecl("open"),), roles=roles
     )
 
 
@@ -1377,7 +1372,7 @@ def write_role_edges_emit(dest: Path) -> None:
             TypeDecl(name="region", role="dimension", origins=listed),
         ),
         lifecycles=(
-            _role_lifecycle(
+            one_state_lifecycle(
                 "triage",
                 (
                     RoleDecl("desk", "region", "roles__bound"),
@@ -1385,7 +1380,7 @@ def write_role_edges_emit(dest: Path) -> None:
                     RoleDecl("auditor", "ticket", "roles__bound"),
                 ),
             ),
-            _role_lifecycle(
+            one_state_lifecycle(
                 "billing",
                 (
                     RoleDecl("desk", "region", "roles__bound"),
@@ -1488,6 +1483,68 @@ def test_one_role_candidate_per_declared_dimension_role(role_edges_dir: Path) ->
             "fk": _role_fk("roles__output", {"elem__role_name": "receipt"}),
         },
     ]
+
+
+_RENAME_ONE_DESK = (
+    "; 2 candidates are named desk_id: rename one before uncommenting both"
+)
+"""The tail of a role candidate whose `<role>_id` another candidate shares."""
+
+
+def test_role_candidates_sharing_a_name_say_to_rename_one(
+    role_edges_dir: Path,
+) -> None:
+    """`desk`, declared by both lifecycles, gives two `desk_id` candidates,
+    each saying to rename one; `backup` and `receipt`, once each, do not."""
+    stub = stub_named(propose(role_edges_dir), "fact_ticket")
+    renames = {
+        parse_candidate(line)["name"]: line.endswith(_RENAME_ONE_DESK)
+        for line in stub.lines
+        if "role '" in line
+    }
+    assert [
+        line.endswith(_RENAME_ONE_DESK) for line in stub.lines if "role 'desk'" in line
+    ] == [True, True]
+    assert renames == {"backup_id": False, "desk_id": True, "receipt_id": False}
+
+
+def test_role_name_in_both_collections_says_to_rename_one(tmp_path: Path) -> None:
+    """One role name declared in `roles__bound` by one lifecycle and in
+    `roles__output` by another gives two `desk_id` candidates, each saying to
+    rename one."""
+    listed = (OriginDecl("listed", "listed"),)
+    write_emit(
+        tmp_path,
+        types=(
+            TypeDecl(
+                name="ticket",
+                role="fact",
+                origins=listed,
+                lifecycles=("triage", "billing"),
+                element_columns={
+                    "roles__bound": role_elements(),
+                    "roles__output": role_elements(),
+                },
+            ),
+            TypeDecl(name="region", role="dimension", origins=listed),
+        ),
+        lifecycles=(
+            one_state_lifecycle(
+                "triage", (RoleDecl("desk", "region", "roles__bound"),)
+            ),
+            one_state_lifecycle(
+                "billing", (RoleDecl("desk", "region", "roles__output"),)
+            ),
+        ),
+        rows={},
+    )
+    stub = stub_named(propose(tmp_path), "fact_ticket")
+    desk = [line for line in stub.lines if "role 'desk'" in line]
+    assert [parse_candidate(line)["fk"] for line in desk] == [
+        _role_fk("roles__bound", {"elem__role_name": "desk"}),
+        _role_fk("roles__output", {"elem__role_name": "desk"}),
+    ]
+    assert all(line.endswith(_RENAME_ONE_DESK) for line in desk)
 
 
 def _uncomment_role_candidates(text: str, lifecycles: Sequence[str]) -> str:
