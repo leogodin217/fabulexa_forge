@@ -1,0 +1,252 @@
+# StreamConfig: Cascade Coffee Supply, the live feed
+# =============================================================================
+# uv run fabulexa-forge stream <emit_dir> docs/examples/cascade-coffee-supply/stream.yaml --fmt jsonl --sink file --out <dir> --fast
+# uv run fabulexa-forge stream <emit_dir> docs/examples/cascade-coffee-supply/stream.yaml --fmt debezium --sink kafka
+#
+# What it teaches: the app database (source.yaml) going live, as change data
+# capture. The nine topics are order to cash and what it sets off: a customer orders, the
+# order is packed and sent in boxes, billed and paid, and what goes wrong becomes a
+# case and perhaps a technician's job.
+#
+# content: state-changes. Each event is the row as it stands after the change: `c`
+# as it comes into being, `u` at each change of a column the topic carries. Nothing
+# here is ever deactivated, so there is no `d`.
+#
+# - A topic is cascade.<the source table's word, singular>; its columns are that
+#   table's, with the same names and the same ids (cascade.order's order_id is
+#   orders.id). The columns source.yaml leaves out are not in the payload, and a change
+#   of one alone makes no event: they are under `ignore`.
+# - An emptied value is an event like any other: order.hold_reason and
+#   account.sales_rep_id go from a value to null. A consumer that reads null as "no
+#   change" keeps the old value for good.
+# - An order's first event has the amount as it was first written down. A customer
+#   short of free delivery may add to it, so one order in five grows in its first
+#   hour; the last amount is the order's. A line can be rewritten in its first seconds.
+# - The six topics whose source table has a creation time carry it under the same
+#   name: placed_at, created_at (order lines, payment applications), packed_at, opened_at,
+#   logged_at. account, invoice and payment carry their own dates as properties, as
+#   their tables do (opened_at, issued_at, received_at).
+# - Not streamed: bill lines (they repeat the order's), and the things a consumer
+#   looks up (products, contacts, staff, places), which it takes from the source
+#   export under the same ids. Who had what in hand is a collection: a config
+#   carries one `content`, and source.yaml has those four tables.
+# - Times are the emit's own anchor, America/Los_Angeles: no `rebase:`.
+
+content: state-changes
+
+kind_labels:
+  support_case: case
+
+keys:
+  account: presentation_id
+  contact: record_index
+  prospect: record_index
+  site_card: record_index
+  opportunity: record_index
+  quote: record_index
+  order: presentation_id
+  order_line: record_index
+  shipment: record_index
+  invoice: presentation_id
+  payment: record_index
+  payment_application: record_index
+  support_case: presentation_id
+  channel_thread: record_index
+  equipment_unit: record_index
+  work_order: record_index
+  truck: record_index
+  product: record_index
+  city: record_index
+  place: record_index
+  employee: presentation_id
+  job_requisition: record_index
+
+streams:
+  - name: cascade.account
+    kind: account
+    properties:
+      [state__ownership, state__account_standing, from_prospect, name, account_type, tier,
+       in_city, billing_address, won_from, onboarded_on, billing_anchor_on, located_at,
+       account_owner, bills_go_to, day_to_day_contact, ar_balance, credit_limit,
+       promised_to_settle, last_statement_on, last_paid_on, payment_day, pays_by,
+       latest_quote, awaits_hire]
+    ignore:
+      [run__ownership, run__account_standing, state__quoted_orders, run__quoted_orders,
+       state__tier_review, run__tier_review, state__billing_cycle, run__billing_cycle,
+       state__bill_paying, run__bill_paying]
+    rename:
+      presentation_id: account_id
+      state__ownership: owner_status
+      state__account_standing: status
+      from_prospect: prospect_id
+      in_city: city_id
+      won_from: won_by_opportunity_id
+      onboarded_on: opened_at
+      billing_anchor_on: first_statement_at
+      located_at: main_site_id
+      account_owner: sales_rep_id
+      bills_go_to: billing_contact_id
+      day_to_day_contact: daily_contact_id
+      ar_balance: balance_cents
+      credit_limit: credit_limit_cents
+      last_statement_on: last_statement_at
+      last_paid_on: last_paid_at
+      latest_quote: latest_quote_id
+      awaits_hire: awaits_vacancy_id
+    render:
+      onboarded_on: {instant: timestamp}
+      billing_anchor_on: {instant: timestamp}
+      last_statement_on: {instant: timestamp}
+      last_paid_on: {instant: timestamp}
+
+  - name: cascade.order
+    kind: order
+    created_sim_time: placed_at
+    properties:
+      [state__order_fulfillment, for_account, from_quote, sales_rep, channel, pick_priority,
+       placed_by, deliver_to, line_count, amount, delivery_charge, invoice, hold_reason,
+       still_to_send, boxes_packed]
+    ignore: [run__order_fulfillment, located_at]
+    rename:
+      presentation_id: order_id
+      state__order_fulfillment: status
+      for_account: account_id
+      from_quote: quote_id
+      sales_rep: sales_rep_id
+      placed_by: placed_by_contact_id
+      deliver_to: deliver_to_site_id
+      amount: amount_cents
+      delivery_charge: delivery_charge_cents
+      invoice: invoice_id
+      still_to_send: rest_to_follow
+
+  - name: cascade.order_line
+    kind: order_line
+    created_sim_time: created_at
+    properties:
+      [on_order, line_number, product, quantity, unit_price_charged, line_amount,
+       back_ordered]
+    ignore: [state__pricing, run__pricing, state__as_quoted, run__as_quoted]
+    rename:
+      record_index: order_line_id
+      on_order: order_id
+      product: product_id
+      unit_price_charged: unit_price_cents
+      line_amount: line_amount_cents
+
+  - name: cascade.shipment
+    kind: shipment
+    created_sim_time: packed_at
+    properties:
+      [state__delivery, for_order, shipment_number, deliver_to, carrier, promised_by,
+       delivered_at, sent_again]
+    ignore: [run__delivery, located_at]
+    rename:
+      record_index: shipment_id
+      state__delivery: status
+      for_order: order_id
+      deliver_to: deliver_to_site_id
+    render:
+      promised_by: {instant: timestamp}
+      delivered_at: {instant: timestamp}
+
+  - name: cascade.invoice
+    kind: invoice
+    properties:
+      [state__collection, state__aging, state__dunning, for_order, from_card, for_account,
+       issued_on, terms_applied, due_on, line_count, delivery_charge, amount,
+       amount_outstanding, days_past_due]
+    ignore: [run__collection, run__aging, run__dunning]
+    rename:
+      presentation_id: invoice_id
+      state__collection: status
+      state__aging: aging_status
+      state__dunning: reminder_status
+      for_order: order_id
+      from_card: site_card_id
+      for_account: account_id
+      issued_on: issued_at
+      terms_applied: terms_ns
+      due_on: due_at
+      delivery_charge: delivery_charge_cents
+      amount: amount_cents
+      amount_outstanding: balance_cents
+    render:
+      issued_on: {instant: timestamp}
+      due_on: {instant: timestamp}
+
+  - name: cascade.payment
+    kind: payment
+    properties: [state__posting, paid_by, method, received_on, posted_on, amount]
+    ignore: [run__posting]
+    rename:
+      record_index: payment_id
+      state__posting: status
+      paid_by: account_id
+      received_on: received_at
+      posted_on: posted_at
+      amount: amount_cents
+    render:
+      received_on: {instant: timestamp}
+      posted_on: {instant: timestamp}
+
+  - name: cascade.payment_application
+    kind: payment_application
+    created_sim_time: created_at
+    properties: [state__applying, to_invoice, payment, amount_applied]
+    ignore: [run__applying]
+    rename:
+      record_index: payment_application_id
+      state__applying: status
+      to_invoice: invoice_id
+      payment: payment_id
+      amount_applied: amount_applied_cents
+
+  - name: cascade.support_case
+    kind: support_case
+    created_sim_time: opened_at
+    properties:
+      [state__case_handling, from_shipment, about_equipment, category, pod, about_order,
+       machine_is, for_account, raised_by, came_in_by, priority, assigned_agent, ticket,
+       work_order, technician, technician_on_call, answered, seen_to_by, charge_taken_off]
+    ignore: [run__case_handling, queue_rank, for_anyone]
+    rename:
+      presentation_id: case_id
+      state__case_handling: status
+      from_shipment: shipment_id
+      about_equipment: equipment_id
+      about_order: order_id
+      for_account: account_id
+      raised_by: contact_id
+      assigned_agent: assigned_agent_id
+      ticket: conversation_id
+      work_order: work_order_id
+      technician: technician_id
+      technician_on_call: on_call_technician_id
+      charge_taken_off: delivery_charge_taken_off
+
+  - name: cascade.work_order
+    kind: work_order
+    created_sim_time: logged_at
+    properties:
+      [state__service_job, for_case, kind, priority, for_unit, for_account, promised_by,
+       asks_team, assigned_technician, truck, spoke_to, arrived_at, needs_part, part_is_in,
+       finished_on]
+    ignore: [run__service_job, queue_rank]
+    rename:
+      record_index: work_order_id
+      state__service_job: status
+      for_case: case_id
+      kind: job_type
+      for_unit: equipment_id
+      for_account: account_id
+      assigned_technician: technician_id
+      truck: truck_id
+      spoke_to: dispatcher_id
+      needs_part: needs_product_id
+      part_is_in: part_has_come_in
+      finished_on: finished_at
+    render:
+      promised_by: {instant: timestamp}
+      arrived_at: {instant: timestamp}
+      finished_on: {instant: timestamp}
