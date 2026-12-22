@@ -267,7 +267,7 @@ elections ([`value-rendering-elections.md`](value-rendering-elections.md)
 | source | declared table (`state` / `junction`) | unified `render:` map — bare shorthand (structural instant) / `{date_parse: …}` entry (payload) | [`source.md`](source.md) § Wallclock timestamps |
 | source | event log | `render:` map, keyed on the log's one instant column `event_sim_time` — a constant of the log's published contract, not a reader question | [`source.md`](source.md) § The event log |
 | base | per-table render declaration | unified `render:` map keyed on the same pre-default column identities the mode's `rename` uses | [`base.md`](base.md) § Presentation, typing, and ordering |
-| streaming | declared stream | per-stream `render:` map keyed by bare property / element-field names — the payload `{instant: …}` form only, rendered to pinned text at the codec seam | [`value-rendering-elections.md`](value-rendering-elections.md) § Streaming attach |
+| streaming | declared stream | per-stream `render:` map keyed by bare property / element-field names — the payload `{instant: …}` form, rendered to pinned text at the codec seam; and the bare shorthand at the key `created_sim_time`, when the kind stream publishes the record's creation instant ([`streaming.md`](streaming.md) § The record's creation instant) | [`value-rendering-elections.md`](value-rendering-elections.md) § Streaming attach |
 
 Which columns are legal `render` keys on a declared table or base entry is
 the reader's answer — an instant-carrying structural column of the table's
@@ -403,11 +403,12 @@ byte-identically for the same election.
 
 ## Boundaries
 
-- **Streaming carries no structural-column temporal election and no
+- **Streaming carries one structural-column temporal election and no
   `date_parse`.** The streaming mode's payloads are string-typed by codec
   (JSONL / Debezium carry no SQL type surface) and its `ts` rendering is a
   separate Python-side contract ([`streaming.md`](streaming.md)), so the
-  bare structural shorthand has nothing to attach to and `date_parse`
+  bare structural shorthand attaches only to the one structural instant a
+  stream can publish, the record's creation, and `date_parse`
   re-reads a producer string the wire carries as-is. The elections that do
   attach per stream are the ones that change value *text* only: the
   numeric value elections and the payload `instant` declaration, rendered

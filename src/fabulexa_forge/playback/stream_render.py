@@ -103,7 +103,12 @@ def _build_schema_map_kinds(
         columns = [
             entry.output_key
             for entry in resolve_stream_output_columns(
-                emit.sidecar, stream.kind, stream.properties, stream.rename, identity
+                emit.sidecar,
+                stream.kind,
+                stream.properties,
+                stream.rename,
+                identity,
+                stream.created_sim_time,
             )
         ]
         leaf = (

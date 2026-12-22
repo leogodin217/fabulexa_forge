@@ -674,8 +674,8 @@ rows differ, and each consumer states the published order at its own outermost
 copies by `(copy_rank, row_ordinal, tie_ordinal)` — `row_ordinal` between, so copies
 equal on `copy_rank` never interleave their sub-events
 ([`playback.md`](playback.md) § Canonical total order,
-[`streaming.md`](streaming.md) § Bounded reading); the streaming seek snapshot by its
-after-image columns ([`stream-playback.md`](stream-playback.md) § Seek); source's
+[`streaming.md`](streaming.md) § Bounded reading); the streaming seek snapshot by the
+creation instant when the stream names it, then its after-image columns ([`stream-playback.md`](stream-playback.md) § Seek); source's
 event log by row ordinal. At `r` a copy's own tracked cells enter the after-image, and
 `row_ordinal`, numbered over the row's full content (tracked cells included), orders
 the copies there: two copies whose `r` events differ never tie.

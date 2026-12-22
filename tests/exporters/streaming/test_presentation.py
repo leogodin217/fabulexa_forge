@@ -212,19 +212,72 @@ class TestResolveStreamOutputColumns:
         emit_dir = _write_records_sidecar(tmp_path, {"item": _RECORD_COLS_PID})
         with open_emit(emit_dir) as emit:
             entries = resolve_stream_output_columns(
-                emit.sidecar, "item", ["status"], None, _RECORD_ID_IDENTITY
+                emit.sidecar, "item", ["status"], None, _RECORD_ID_IDENTITY, None
             )
         assert [(e.source_kind, e.source, e.output_key) for e in entries] == [
             ("identity", "record_id", "record_id"),
             ("payload", "prop__status", "status"),
         ]
 
+    def test_created_entry_between_identity_and_properties(
+        self, tmp_path: Path
+    ) -> None:
+        """The creation instant is one payload entry under the author's name,
+        after every identity entry and before every property."""
+        emit_dir = _write_records_sidecar(tmp_path, {"item": _RECORD_COLS})
+        identity = IdentityProjection(
+            elected="record_id", published=("record_id", "record_index")
+        )
+        with open_emit(emit_dir) as emit:
+            entries = resolve_stream_output_columns(
+                emit.sidecar, "item", ["status", "label"], None, identity, "placed_at"
+            )
+        assert [(e.source_kind, e.source, e.output_key) for e in entries] == [
+            ("identity", "record_id", "record_id"),
+            ("identity", "record_index", "record_index"),
+            ("payload", "created_sim_time", "placed_at"),
+            ("payload", "prop__status", "status"),
+            ("payload", "prop__label", "label"),
+        ]
+
+    @pytest.mark.parametrize(
+        ("rename", "created_name"),
+        [
+            pytest.param(None, "status", id="property"),
+            pytest.param({"status": "state"}, "state", id="renamed-property"),
+            pytest.param(None, "record_id", id="identity-key"),
+            pytest.param({"record_id": "id"}, "id", id="renamed-identity-key"),
+        ],
+    )
+    def test_created_name_collisions(
+        self, rename: dict[str, str] | None, created_name: str, tmp_path: Path
+    ) -> None:
+        """The creation instant's name is claimed as every output key is."""
+        emit_dir = _write_records_sidecar(tmp_path, {"item": _RECORD_COLS})
+        with open_emit(emit_dir) as emit:
+            with pytest.raises(
+                StreamOutputNameCollision, match=f"output name '{created_name}'"
+            ):
+                resolve_stream_output_columns(
+                    emit.sidecar,
+                    "item",
+                    ["status"],
+                    rename,
+                    _RECORD_ID_IDENTITY,
+                    created_name,
+                )
+
     def test_bare_defaults_no_rename(self, tmp_path: Path) -> None:
         """Absent rename: every property's output key is its bare name."""
         emit_dir = _write_records_sidecar(tmp_path, {"item": _RECORD_COLS})
         with open_emit(emit_dir) as emit:
             entries = resolve_stream_output_columns(
-                emit.sidecar, "item", ["status", "label"], None, _RECORD_ID_IDENTITY
+                emit.sidecar,
+                "item",
+                ["status", "label"],
+                None,
+                _RECORD_ID_IDENTITY,
+                None,
             )
         assert {e.output_key: e.source for e in entries} == {
             "record_id": "record_id",
@@ -242,6 +295,7 @@ class TestResolveStreamOutputColumns:
                 ["status", "label"],
                 {"status": "state"},
                 _RECORD_ID_IDENTITY,
+                None,
             )
         assert [e.output_key for e in entries] == ["record_id", "state", "label"]
 
@@ -255,7 +309,7 @@ class TestResolveStreamOutputColumns:
         )
         with open_emit(emit_dir) as emit:
             entries = resolve_stream_output_columns(
-                emit.sidecar, "item", ["status"], None, identity
+                emit.sidecar, "item", ["status"], None, identity, None
             )
         assert [(e.source_kind, e.output_key) for e in entries] == [
             ("identity", "presentation_id"),
@@ -274,7 +328,7 @@ class TestResolveStreamOutputColumns:
         )
         with open_emit(emit_dir) as emit:
             entries = resolve_stream_output_columns(
-                emit.sidecar, "item", ["status"], None, identity
+                emit.sidecar, "item", ["status"], None, identity, None
             )
         assert [e.output_key for e in entries] == ["record_index", "status"]
 
@@ -288,7 +342,7 @@ class TestResolveStreamOutputColumns:
         )
         with open_emit(emit_dir) as emit:
             entries = resolve_stream_output_columns(
-                emit.sidecar, "item", ["status"], {"record_index": "id"}, identity
+                emit.sidecar, "item", ["status"], {"record_index": "id"}, identity, None
             )
         assert [(e.source_kind, e.output_key) for e in entries] == [
             ("identity", "id"),
@@ -307,6 +361,7 @@ class TestResolveStreamOutputColumns:
                     ["status"],
                     {"bogus": "x"},
                     _RECORD_ID_IDENTITY,
+                    None,
                 )
         assert "published" not in str(excinfo.value)
 
@@ -327,6 +382,7 @@ class TestResolveStreamOutputColumns:
                     ["status"],
                     {"presentation_id": "pid"},
                     identity,
+                    None,
                 )
         assert "record_index" in str(excinfo.value)
 
@@ -341,6 +397,7 @@ class TestResolveStreamOutputColumns:
                     ["status", "label"],
                     {"status": "x", "label": "x"},
                     _RECORD_ID_IDENTITY,
+                    None,
                 )
 
     def test_rename_target_vs_bare_default_collides(self, tmp_path: Path) -> None:
@@ -354,6 +411,7 @@ class TestResolveStreamOutputColumns:
                     ["status", "label"],
                     {"status": "label"},
                     _RECORD_ID_IDENTITY,
+                    None,
                 )
 
     def test_output_key_equals_identity_raises(self, tmp_path: Path) -> None:
@@ -367,6 +425,7 @@ class TestResolveStreamOutputColumns:
                     ["status"],
                     {"status": "record_id"},
                     _RECORD_ID_IDENTITY,
+                    None,
                 )
 
     def test_reserved_name_follows_resolved_key_collision(self, tmp_path: Path) -> None:
@@ -385,6 +444,7 @@ class TestResolveStreamOutputColumns:
                     ["status"],
                     {"record_index": "status"},
                     identity,
+                    None,
                 )
 
     def test_reserved_name_legal_when_surface_unpublished(self, tmp_path: Path) -> None:
@@ -402,6 +462,7 @@ class TestResolveStreamOutputColumns:
                 ["status"],
                 {"status": "record_index"},
                 identity,
+                None,
             )
         assert [(e.source_kind, e.output_key) for e in entries] == [
             ("identity", "presentation_id"),
@@ -421,7 +482,7 @@ class TestResolveStreamOutputColumns:
         )
         with open_emit(emit_dir) as emit:
             entries = resolve_stream_output_columns(
-                emit.sidecar, "item", ["status"], None, identity
+                emit.sidecar, "item", ["status"], None, identity, None
             )
         assert [(e.source_kind, e.source, e.output_key) for e in entries] == [
             ("identity", "record_id", "record_id"),
@@ -448,6 +509,7 @@ class TestResolveStreamOutputColumns:
                 ["status"],
                 {"presentation_id": "nhs_number"},
                 identity,
+                None,
             )
         assert [(e.source_kind, e.output_key) for e in entries] == [
             ("identity", "nhs_number"),
@@ -869,6 +931,7 @@ class TestDebeziumSchemaMatchesResolver:
                     ["status", "label"],
                     {"status": "state"},
                     _RECORD_ID_IDENTITY,
+                    None,
                 )
             ]
 

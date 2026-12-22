@@ -117,8 +117,9 @@ that record and stream, and:
   closing `r` events at `slice_at` ([`streaming.md`](streaming.md) § Per-stream
   folds and after-images).
 - `after` — the record's full published after-image reconstructed at T:
-  identity entries per the stream's identity projection, then the declared
-  `properties` — the same naming authority, renames, vocabulary, `render`
+  identity entries per the stream's identity projection, then the record's creation
+  instant when the stream names it ([`streaming.md`](streaming.md) § The record's creation
+  instant), then the declared `properties` — the same naming authority, renames, vocabulary, `render`
   elections, any-kind pairs and codec (`str`-or-`null`) as a `c`/`u`
   after-image, so an `r` image equals a `c`/`u` image of the same state.
   Reconstruction invokes the state fold over the kind's full tracked +
@@ -137,8 +138,8 @@ T, ordered by `record_id`, and read
 in batches. DuckDB compares `VARCHAR` bytewise and UTF-8 byte order is
 code-point order, so this is the order of the record id strings. For a kind
 whose records table repeats a `record_id` (a corrupted emit), the order
-continues by each after-image column as `VARCHAR`, `NULLS FIRST` — the live
-phase's tail — so repeated `r` events order deterministically.
+continues by the creation instant when the stream names it, then by each after-image
+column as `VARCHAR`, `NULLS FIRST` — the live phase's tail — so repeated `r` events order deterministically.
 
 Phase ordering is the canonical order restricted to one instant and one
 class: `(stream_name ASC, record_id ASC)` — deterministic, merge-compatible,

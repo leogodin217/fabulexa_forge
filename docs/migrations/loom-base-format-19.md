@@ -95,6 +95,30 @@ sprint small-builds):
   renames it; it cannot be dropped. Same-instant events of one owner follow
   `join_index`, the same order as tier 1.
 
+## When a record was created, on a stream
+
+A kind stream may name its record's creation instant, so a table built from a topic can have the
+column the source export has. It is opt-in: a stream config without the field gives the bytes it gave.
+
+```yaml
+- name: shop.order
+  kind: order
+  created_sim_time: placed_at      # source.yaml: rename: {created_sim_time: placed_at}
+  properties: [status, amount]
+```
+
+- `after` gains one entry under that name, after the identity entries and before the properties, in
+  every event that has an after-image: `c`, `u` and `r`, a seek's `r` included. The Debezium value schema declares it there as an
+  optional string.
+- It never changes for a record, and it is not always the `ts` of the `c`: a stream with a `state`
+  writes a `c` each time a record comes back.
+- The value is text, the anchor's wall clock with no offset (`2026-01-05 08:00:00`), equal to the
+  source export's column in CSV. Cast it to the type the source table has: `TIMESTAMP` by default,
+  or what `render: {created_sim_time: date}` elects, given to both configs.
+- A `d` still has `after: null`, so it does not carry the column. A sink deletes by key.
+- Source's `updated_at` has no such field. `ts` says when the topic last changed the record; the
+  source column also counts writes the stream leaves out through `only` or `ignore`.
+
 ## Packs
 
 `open_emit` refuses every `base_format_version` but the supported one, so a base

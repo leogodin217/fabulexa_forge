@@ -33,6 +33,14 @@ Cascade does. The mark says "may", not "does": a marked column need never be emp
 - **A tracked reference can become empty.** A strip keyed or joined on it needs a place
   for "nobody".
 
+## When a record was created, on a stream
+
+A kind stream can now name its record's creation instant (`created_sim_time: placed_at`),
+so a table built from the topic has the column the source export has. It is opt-in: a
+stream config without the field gives the bytes it gave. What the stream head delivers is
+in [`loom-base-format-19.md`](loom-base-format-19.md) § When a record was created, on a
+stream.
+
 ## The answer key is version 5
 
 `defects.json` carries `defect_manifest_version` 5. The second vocabulary is gone:
