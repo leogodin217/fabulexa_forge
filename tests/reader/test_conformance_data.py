@@ -2377,7 +2377,8 @@ class _ReadColumn:
         checks: The checks that read it.
         also: The further checks its absence from a table with rows fails.
         also_empty: The checks its absence fails when `_EMPTIED[table]` hold
-            no row.
+            no row (C17 among them where a table left with rows names a row
+            of the emptied one).
     """
 
     table: str
@@ -2533,7 +2534,7 @@ _READ_COLUMNS = (
         ("fork_path", "record_id"),
         {"C10", "C18", "C21", "C23", "C24", "C26"},
         _C5,
-        frozenset({"C5", "C6"}),
+        frozenset({"C5", "C6", "C17"}),
     ),
     *_reads(
         _PATIENTS,
@@ -2629,10 +2630,14 @@ _READ_COLUMNS = (
         ("fork_path", "record_id"),
         {"C10", "C21", "C23", "C24", "C25"},
         _C5,
-        frozenset({"C5", "C6"}),
+        frozenset({"C5", "C6", "C17"}),
     ),
     *_reads(
-        _QUEUES, ("fork_path", "record_id"), {"C10", "C21", "C23", "C24"}, _C5, _C5
+        _QUEUES,
+        ("fork_path", "record_id"),
+        {"C10", "C21", "C23", "C24"},
+        _C5,
+        frozenset({"C5", "C17"}),
     ),
 )
 """Every column C10, C18 and C21 to C26 read through the sidecar's
@@ -2727,7 +2732,13 @@ class TestUndeclaredColumn:
         )
         assert _failed(results) == read.also_empty
         for check in read.checks:
-            assert results[check].messages == (), results[check].messages
+            messages = results[check].messages
+            if check in read.also_empty:
+                # It fails for what the emptying broke elsewhere, never for
+                # the column.
+                assert not any(repr(read.column) in m for m in messages), messages
+            else:
+                assert messages == (), messages
         assert _column_skips(results, read) == []
 
     @pytest.mark.parametrize("read", _READ_COLUMNS, ids=_read_id)
