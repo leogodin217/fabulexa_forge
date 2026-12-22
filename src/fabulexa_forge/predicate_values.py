@@ -10,7 +10,7 @@ domain a predicate over `history.value` is read in.
 See selection-spine.md.
 
 Layer-direction invariant: imports `fabulexa_forge._sql`,
-`fabulexa_forge.errors` and the reader's column naming. Never imports
+`fabulexa_forge.errors` and the reader's column naming and pinned spec. Never imports
 `exporters.*` or `corrupters.*`; both import this module.
 """
 
@@ -33,6 +33,11 @@ from fabulexa_forge.errors import (
     PredicateValueOutsideDomain,
     PredicateValueUncastable,
 )
+from fabulexa_forge.reader.conformance import (
+    PS_DECISION_BINDINGS,
+    PS_ROLE_LIFECYCLE_COLUMN,
+    PS_ROLE_NAME_COLUMN,
+)
 from fabulexa_forge.reader.records_columns import (
     PROP_PREFIX,
     RECORDS_TABLE_PREFIX,
@@ -47,11 +52,8 @@ _ENGINE_ORIGIN = "engine"
 #: `member__<f>__kind` (the contract's membership column naming).
 MEMBER_PREFIX = "member__"
 MEMBER_KIND_SUFFIX = "__kind"
-#: The element column a roles collection binds to its owner type's
-#: lifecycles (C18), and the `engine_written` value marking a roles
-#: collection's membership table.
-_ELEM_LIFECYCLE_COLUMN = "elem__lifecycle"
-_ROLES_ENGINE_WRITTEN = "roles"
+#: The `engine_written` value marking a roles collection's membership table.
+ROLES_ENGINE_WRITTEN = "roles"
 #: How many declared values an outside-domain refusal lists (selection-spine.md).
 _LISTED_DOMAIN_VALUES = 40
 
@@ -283,8 +285,9 @@ def declared_domain(
 ) -> DeclaredDomain | None:
     """The declared domain of one column of a records or membership table:
     `prop__<p>` (enum_domains, numeric min/max), `origin`, `ref_kind__<p>`,
-    `member__<f>__kind`, a roles collection's `elem__lifecycle`. None for a
-    column with no declaration. Reads the sidecar only, never rows.
+    `member__<f>__kind`, a roles collection's `elem__lifecycle`, a role
+    binding's `elem__role_name`. None for a column with no declaration.
+    Reads the sidecar only, never rows.
 
     Args:
         sidecar: The open emit's sidecar.
@@ -470,8 +473,8 @@ def _membership_column_domain(
     sidecar: Sidecar, table: TableSpec, kind: str, column: str
 ) -> DeclaredDomain | None:
     """A membership column's domain: `member__<f>__kind`'s `references_kinds`,
-    a roles collection's `elem__lifecycle` (its owner type's lifecycles), or
-    None.
+    a roles collection's `elem__lifecycle` (its owner type's lifecycles), a
+    role binding's `elem__role_name` (`_role_name_domain`), or None.
 
     Args:
         sidecar: The open emit's sidecar.
@@ -491,8 +494,8 @@ def _membership_column_domain(
             kinds, None, None, f"a kind {kind}.{table.property}.{field} can reference"
         )
     if (
-        column == _ELEM_LIFECYCLE_COLUMN
-        and table.engine_written == _ROLES_ENGINE_WRITTEN
+        column == PS_ROLE_LIFECYCLE_COLUMN
+        and table.engine_written == ROLES_ENGINE_WRITTEN
     ):
         type_entry = sidecar.types().get(kind)
         if type_entry is None:
@@ -500,7 +503,47 @@ def _membership_column_domain(
         return DeclaredDomain(
             type_entry.lifecycles, None, None, f"a lifecycle of type {kind}"
         )
+    if column == PS_ROLE_NAME_COLUMN:
+        return _role_name_domain(sidecar, table, kind)
     return None
+
+
+def _role_name_domain(
+    sidecar: Sidecar, table: TableSpec, kind: str
+) -> DeclaredDomain | None:
+    """The role names `elem__role_name` can hold on one membership table.
+
+    On a roles collection: the roles of the owner type's lifecycles in that
+    collection. On `engine__decision`'s bindings: the roles of every
+    lifecycle. Sorted, each once. None on any other table.
+
+    Args:
+        sidecar: The open emit's sidecar.
+        table: The membership table.
+        kind: Its owner kind.
+
+    Returns:
+        The domain, its subject "a role of <type>.<collection>" or "a role of a
+        lifecycle"; None when the column has no declared domain.
+    """
+    lifecycles = sidecar.lifecycles()
+    if table.engine_written == ROLES_ENGINE_WRITTEN:
+        type_entry = sidecar.types().get(kind)
+        if type_entry is None:
+            return None
+        names = {
+            role.name
+            for lifecycle in type_entry.lifecycles
+            for role in lifecycles[lifecycle].roles.values()
+            if role.collection == table.property
+        }
+        described_as = f"a role of {kind}.{table.property}"
+    elif (kind, table.property) == PS_DECISION_BINDINGS:
+        names = {name for lifecycle in lifecycles.values() for name in lifecycle.roles}
+        described_as = "a role of a lifecycle"
+    else:
+        return None
+    return DeclaredDomain(tuple(sorted(names)), None, None, described_as)
 
 
 def _origin_domain(sidecar: Sidecar, kind: str) -> DeclaredDomain | None:

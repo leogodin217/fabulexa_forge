@@ -1,21 +1,30 @@
 # Merge-gate domain reading
 
 Every export and stream profile in `profiles/`, read against its world's `ATLAS.md`
-(the emit's own description of its world), the emit's facts page
-(`docs/sprints/format-19-examples/facts/<world>.md`: the sidecar's row census, types and
-membership tables), the config's header comment and the world's `expected-empty.yaml`.
-The profiles come from one real run of 2026-12-16 on the seven named worlds at composite
-4a284c048, recorded in `matrix.md`: 53 rows, every row clean, every peak under 4 GiB, THP
-`madvise`. Of the 35 profiles, 23 are what the runs of 2026-12-11 to 2026-12-15 wrote.
-Twelve moved, and their entries below are re-read:
+(the emit's own description of its world), the emit's sidecar (`base.json`: the row
+census, quoted in the header of the world's `expected-empty.yaml`, types and membership
+tables), the config's header comment and the world's `expected-empty.yaml`.
+The profiles come from one real run of 2026-12-22 on the seven named worlds at composite
+65e40fad5 (base format 20), recorded in `matrix.md`: 53 rows, every row clean, every peak
+under 4 GiB, THP `madvise`. Every row count, notice count and declared-defect count is
+the run of 2026-12-16's (composite 4a284c048, format 19). Of the 35 profiles, 19 are what
+that run wrote. Sixteen moved, by columns only, and their entries below are re-read:
 
 | Profile | What moved it |
 |---|---|
-| every `corrupted-source` | The every-operation config injects `mistype_reference`, the thirteenth operation, and narrows `drop_events` and `freeze_series` to a few properties (#124); the audit log keeps an entry for a change that collided (#97); a deleted record's key stays readable where it is named (#96) |
-| parent-child `source` (and its `corrupted-source`) | Source `init` proposes every engine kind (#92) |
-| parent-child `dimensional` | `init` proposes the journey grain (#106), and Type 2 only for a tracked column (#114) |
-| parent-child and saas-billing `stream` | Streaming `init` leaves out a kind with no rows (#114) |
-| security-logs `source` (and its `corrupted-source`) | `security_events` publishes `details`, reduced to one key (#119) |
+| every `base` (seven) | `origin` and `origin_number` leave every base table unless the config sets `base.include_origin`, which no published base config does (origin-off, #135) |
+| parent-child `dimensional` | Dimensional `init` writes `origin` and `origin_number` as commented columns, so dim_group and fact_member lose `origin` (origin-off, #135) |
+| ride-sharing `dimensional` and `source` (and its `corrupted-source`) | rider_trip_number, read from `origin_number`, leaves fact_trip and trips (origin-off, #135) |
+| saas-billing `dimensional` | seat_number, read from `origin_number`, leaves dim_user (origin-off, #135) |
+| security-logs `dimensional` | provisioning, read from `origin`, leaves dim_host (origin-off, #135) |
+| security-logs `source` (and its `corrupted-source`) | fleet_number, read from `origin_number`, leaves fleet_hosts (origin-off, #135) |
+| nhs `dimensional` | fact_surgical_pathway gains theatre_id and procedure_id, its two role-bound links (forge-prep, #130) |
+
+The configs this matrix generates moved too, in comments only: every `corrupt-every-op.yaml`
+names the new emit's `base.json` digest; parent-child's `init` configs and saas-billing's
+source and stream `init` configs carry the 65e40fad5 emit's descriptions, and parent-child's
+dimensional and source proposals leave `origin` and `origin_number` commented, each under one
+sentence saying why (origin-off, #135). None of them moved a profile but those above.
 
 Each entry states four things:
 
@@ -77,6 +86,8 @@ teacher should show it as winter pressure, not as a standing backlog.
 
 Config: curated `docs/examples/nhs/dimensional.yaml`. Gates: scd2, refs, trace, zero, determinism and profile all PASS.
 
+Moved since 2026-12-16: fact_surgical_pathway gained theatre_id and procedure_id (forge-prep, #130), read from the decision's bindings by role (`surgery_theatre`, `surgery_procedure`). The table now says which theatre an operation used and which procedure was picked or performed. Nothing else moved.
+
 1. **Names.** All domain words. Twelve dims: patient, consultant, ward, theatre, diagnostic_test, procedure, medication, the three clinic diaries (outpatient_clinic, cancer_clinic, operating_list), specialty_queue and date. The facts are named for NHS care processes: emergency_care, admitted_care, outpatient, diagnostics, cancer_pathway, surgical_pathway, post_discharge, fft, fft_response, waiting_list_deterioration, booking, ward_stay, specialty_queue_wait, consultant_allocation/caseload, the catalogue bridges (medication_administration, diagnostic_test, procedure, theatre_session), hai_status, patient_status and `fact_pathway_state`, one journey table over the nine patient pathways (`pathway_type`, `episode_number`). The header's name table keeps 29 legacy warehouse names, renames 2 and adds dim_specialty_queue and fact_specialty_queue_wait.
 2. **Populations.** All counts match the census. dim_patient has 55,298 Type-2 versions over 15,481 distinct patient_id (records__patient 15,481). Consultant 30, ward 10, theatre 5, diagnostic_test 12, procedure 30, medication 10 and each clinic diary 5 equal their records__ counts; dim_specialty_queue is 11 (records__engine__queue: 6 consultant specialties, 5 ward specialties). The care facts split engine__decision (119,968) by decision type, as the header's name table lists. fact_booking 9,668 = records__engine__booking. fact_consultant_allocation 12,979 = membership__consultant__capacity__holders. fact_ward_stay 2,864 = membership__ward__capacity__holders. fact_specialty_queue_wait 52 = membership__engine__queue__waiters. The four bridges sum to the decision bindings: 5,844 + 10,641 + 3,371 + 1,486 = 21,342. fact_consultant_caseload 25,808, fact_hai_status 19,914 and fact_patient_status 46,325 equal their history series (the header's counts). dim_date has 1,096 rows: 1,095 days to the horizon plus 1.
 3. **Occupancy and correspondence.** The overlay's three `-- expect: no rows` blocks return nothing on this row's export (`readme_sql.py` over `README-overlay.md`: 7 blocks run, 4 with an expectation, 3 printed results compared, 0 findings). No ward holds more patients than its `total_beds` at any instant. Every one of the 2,864 stays has its spell's `ward_assignment` milestone in fact_admitted_care (same patient, `assigned_at = occurred_at`), and every one of the 2,864 milestones has its stay.
@@ -84,6 +95,7 @@ Config: curated `docs/examples/nhs/dimensional.yaml`. Gates: scd2, refs, trace, 
    - fact_booking has three per-diary fks and each row fills exactly one of them: outpatient_clinic_id 44.0 %, cancer_clinic_id 75.4 % and operating_list_id 80.6 % NULL sum to 200 %, two NULLs per row.
    - fact_pathway_state carries no NULL state: a pathway's rows start when it first starts (`episode_number` 1-9, never 0). `exited_at` is NULL on the 42,334 open intervals at the horizon (42,334 / 187,301 = 22.6 %, under the flag line).
    - The same open interval explains fact_hai_status.exited_at (15,481 / 19,914 = 77.7 %) and fact_patient_status.exited_at (15,481 / 46,325 = 33.4 %).
+   - fact_surgical_pathway.theatre_id 85.3 % and procedure_id 66.7 % NULL: an operation and a pre-op assessment are two rows each, and the two links tell them apart (the table's description). theatre_id is filled on the 1,486 theatre rows (= fact_theatre_session) and procedure_id on the 3,371 rows that pick or perform a procedure (= fact_procedure); no row fills both. A learner who counts operations counts the theatre rows, not the milestones.
    - Rows greater than the distinct first column:
      - dim_patient: Type 2.
      - The state, hai and status facts: long-form intervals keyed by patient_id.
@@ -113,11 +125,12 @@ Config: curated `docs/examples/nhs/source.yaml`. All gates PASS, with 20 notices
 
 Config: curated `docs/examples/nhs/base.yaml`. All gates PASS, with 10 `slice_only` notices.
 
+Moved since 2026-12-16: `origin` and `origin_number` left every table (origin-off, #135); a learner meets neither, so no column says which step of the simulation made a row. Nothing else moved.
+
 1. **Names.** Base mode is kind-shaped by definition, but this config renames every populated kind to source's nouns: engine__decision ships as clinical_events, engine__booking as appointments, engine__queue as specialty_queues. engine__pairing and engine__waiter keep their contract names: they are empty, and the names say which engine surface this world never uses.
 2. **Populations.** All match: patients 15,481, clinical_events 119,968, appointments 9,668, specialty_queues 11, and the catalogue and diary counts as in source. Base writes no membership table, so stays, holds and waits are not in this export.
 3. **Flags.** All explained.
    - `deactivated_at` is 100 % NULL on everything except patients (84 deaths, 99.5 %): appointments and clinical_events are never deactivated, and neither is any fixed record.
-   - `origin_number` is 100 % NULL on the catalogues, the diaries, wards, consultants and specialty_queues: the contract makes it NULL on a listed row or a record the engine declared by name.
    - rebooked_from_key, rebooked_to, rebooked_to_kind and rebooked_to_key are 100 % NULL on appointments: no booking was rebooked (the dimensional header's census: rebooked_from NULL on every row; every diary's supply_modulations collection is 0 rows).
    - The min_lead_ns, working_window and patients `state__` flags are the same as in source.
 4. **Empty tables.** engine__pairing 0 rows (census records__engine__pairing 0: the world declares no match) and engine__waiter 0 rows (census records__engine__waiter 0: no booking demand ever went unmet). Both are allowlisted in `expected-empty.yaml` with these census lines.
@@ -175,6 +188,8 @@ Counts and names show that every population, interval and flag traces to the cen
 
 Unedited `init` proposal (`docs/qa/merge-gate/configs/parent-child/dimensional.yaml`). All gates PASS.
 
+Moved since 2026-12-16: dim_group and fact_member lost `origin`, which `init` now writes commented, under one sentence on why (origin-off, #135). The rest of the profile is unchanged.
+
 1. **Names.** Kind-shaped, as `init` proposes: dim_group, fact_member (the member as a fact) and fact_member_journey (the membered journey). The world's types are group and member, so the names are already its words.
 2. **Populations.** All match: dim_group 12 (records__group: 5 at the start, 7 founded mid-run), fact_member 27 (records__member: 23 with a group, 4 solo), fact_member_journey 27 (one interval per member, `lifecycle` and `run` beside its state). No dim_date: the proposal declares none.
 3. **Flags.** All explained.
@@ -197,6 +212,8 @@ Unedited `init` proposal (`docs/qa/merge-gate/configs/parent-child/source.yaml`)
 ## parent-child / base
 
 Curated `docs/examples/parent-child/base.yaml`. All gates PASS, with 1 `slice_only` notice.
+
+Moved since 2026-12-16: `origin` and `origin_number` left every table (origin-off, #135); a learner meets neither, so no column says which step of the simulation made a row. Nothing else moved.
 
 1. **Names.** Kind-shaped by definition; the config names the two types' tables groups and members.
 2. **Populations.** groups 12 and members 27 match the census.
@@ -261,11 +278,12 @@ Config: curated `docs/examples/retail/source.yaml`. All gates PASS, with 4 `slic
 
 Config: curated `docs/examples/retail/base.yaml`. All gates PASS, with 2 `slice_only` notices.
 
+Moved since 2026-12-16: `origin` and `origin_number` left every table (origin-off, #135); a learner meets neither, so no column says which step of the simulation made a row. Nothing else moved.
+
 1. **Names.** Kind-shaped by definition, renamed to source's nouns: customers, products, storefront_hosts, customer_actions; engine__pairing keeps its contract name.
 2. **Populations.** As in source: 11,447 / 199 / 1 / 123,565.
 3. **Flags.** All explained.
    - customers.deactivated_at, customer_actions.deactivated_at and storefront_hosts.deactivated_at 100 % NULL: no customer is deactivated, a decision is never deactivated, and the host stays up.
-   - storefront_hosts.origin_number 100 % NULL: a listed record.
    - products.retired_at 94.0 %: as in dimensional.
 4. **Empty tables.** engine__pairing 0 rows: census records__engine__pairing 0 (the world declares no match), allowlisted in `expected-empty.yaml` with that line.
 
@@ -305,14 +323,18 @@ Look for the seasonal calendar (weekend lifts, Black Friday and Cyber Monday spi
 
 Config: curated `docs/examples/ride-sharing/dimensional.yaml`. All gates PASS.
 
+Moved since 2026-12-16: fact_trip lost rider_trip_number, read from `origin_number` (origin-off, #135). A rider's trips are still ordered by requested_at. Nothing else moved.
+
 1. **Names.** Domain words: dim_rider, dim_zone, dim_driver, dim_date, fact_trip, fact_trip_state, fact_match_wait, fact_driver_assignment, fact_driver_busy.
-2. **Populations.** dim_rider 12, dim_zone 5, dim_driver 6 equal the census. fact_trip 1,454 = records__trip, each with its rider fk (the trip's own `prop__rider` link) and rider_trip_number. fact_trip_state 6,520 state intervals. fact_match_wait 914 = engine__queue.waiters. fact_driver_assignment 1,454 = driver.capacity__holders. fact_driver_busy 1,083 = driver.capacity__allocated history. dim_date 8 = the 7-day run plus 1.
+2. **Populations.** dim_rider 12, dim_zone 5, dim_driver 6 equal the census. fact_trip 1,454 = records__trip, each with its rider fk (the trip's own `prop__rider` link). fact_trip_state 6,520 state intervals. fact_match_wait 914 = engine__queue.waiters. fact_driver_assignment 1,454 = driver.capacity__holders. fact_driver_busy 1,083 = driver.capacity__allocated history. dim_date 8 = the 7-day run plus 1.
 3. **Flags.** All explained: the interval and hold facts have many rows per driver (6) or trip (1,454). No column passes 30 % NULL.
 4. **Empty tables.** None. engine__pairing and trip.roles__output (0 rows each) are read by no declared table.
 
 ## ride-sharing / source
 
 Config: curated `docs/examples/ride-sharing/source.yaml`. All gates PASS, with 4 `slice_only` notices (entered__trip and surge_tier).
+
+Moved since 2026-12-16: trips lost rider_trip_number, read from `origin_number` (origin-off, #135). Nothing else moved.
 
 1. **Names.** The ride platform's nouns: trips, riders, zones, drivers, trip_parties, driver_assignments, dispatch_queues, dispatch_queue_waits, versions.
 2. **Populations.** trips 1,454, riders 12, zones 5, drivers 6, trip_parties 2,908 (trip.roles__bound: pickup zone and driver per trip), driver_assignments 1,454, dispatch_queues 1, dispatch_queue_waits 914. versions 9,054 = trip 1,454 creates + 6,517 updates (5,066 state and status changes, 1,451 trip ends) + driver 6 + 1,077.
@@ -325,11 +347,12 @@ Config: curated `docs/examples/ride-sharing/source.yaml`. All gates PASS, with 4
 
 Config: curated `docs/examples/ride-sharing/base.yaml`. All gates PASS, with 2 `slice_only` notices.
 
+Moved since 2026-12-16: `origin` and `origin_number` left every table (origin-off, #135); a learner meets neither, so no column says which step of the simulation made a row. Nothing else moved.
+
 1. **Names.** Kind-shaped, renamed to source's nouns; engine__decision ships as pickup_assignments (its decisions are pickup_assigned) and engine__queue as dispatch_queues. engine__pairing keeps its contract name.
 2. **Populations.** trips 1,454, pickup_assignments 1,454, riders 12, zones 5, drivers 6, dispatch_queues 1.
 3. **Flags.** All explained.
    - `deactivated_at` 100 % NULL on dispatch_queues, drivers, riders, zones and pickup_assignments: no fixed record is deactivated and a decision never is. trips are deactivated when they end (1,451 of 1,454), so theirs is not flagged.
-   - `origin_number` 100 % NULL on dispatch_queues, drivers, riders and zones: listed records. trips carry it (their place in the rider's chain).
 4. **Empty tables.** engine__pairing 0 rows: census 0 (no match declared), allowlisted with that line.
 
 ## ride-sharing / stream
@@ -344,6 +367,8 @@ Config: curated `docs/examples/ride-sharing/stream.yaml`. profile PASS.
 ## ride-sharing / corrupted-source
 
 The bundle was built by `docs/qa/merge-gate/configs/ride-sharing/corrupt-every-op.yaml`: 285 defects, coverage `13/13 injected (13 targeted)`. Exported with the curated source config. trace, zero, determinism and profile PASS; scd2 reads `info:PASS(none-declared)` and refs `info:PASS`: no orphaned reference is in a table this config ships. 4 notices, as clean.
+
+Moved since 2026-12-16: trips lost rider_trip_number, as in source (origin-off, #135). No defect count moved.
 
 1. **Names.** As in source.
 2. **Populations versus the clean source.** Every state and junction table keeps its row count. versions has 9,118 rows instead of 9,054: trip updates 6,517 → 6,581. trips is identical to clean; trip_parties differs on 3 rows.
@@ -384,11 +409,12 @@ Config: curated `docs/examples/ride-sharing-marketplace/source.yaml`. All gates 
 
 Config: curated `docs/examples/ride-sharing-marketplace/base.yaml`. All gates PASS, with 2 `slice_only` notices.
 
+Moved since 2026-12-16: `origin` and `origin_number` left every table (origin-off, #135); a learner meets neither, so no column says which step of the simulation made a row. Nothing else moved.
+
 1. **Names.** Kind-shaped, renamed to source's nouns (engine__pairing ships as matches, zone_market as zones). engine__decision keeps its contract name.
 2. **Populations.** riders 2,421, drivers 2,073, zones 3, matches 6,520.
 3. **Flags.** All explained.
    - riders.deactivated_at and zones.deactivated_at 100 % NULL: every rider is still active at the horizon, and zones are fixed. 2,060 of 2,073 drivers logged off for good, so drivers' is not flagged.
-   - zones.origin_number 100 % NULL: listed records.
 4. **Empty tables.** engine__decision 0 rows: census 0 (the world makes no decisions; its events are the matches), allowlisted with that line.
 
 ## ride-sharing-marketplace / stream
@@ -425,6 +451,8 @@ Look for weekend_evening_demand (Friday and Saturday evenings) and the concert_l
 
 Config: curated `docs/examples/saas-billing/dimensional.yaml`. All gates PASS.
 
+Moved since 2026-12-16: dim_user lost seat_number, read from `origin_number` (origin-off, #135). A seat's company and its creation time stay. Nothing else moved.
+
 1. **Names.** The billing track's twelve complex_queries names (dim_company, dim_account, dim_account_terms, dim_plan_terms, dim_sku, dim_rate_tier, dim_promotion, dim_user, dim_user_status, fact_credit, fact_usage_event, fact_lifecycle_interval), plus custom_tier, fact_seat_lifecycle_interval, fact_account_engagement and dim_date: 16 tables, the config's set. The header explains each: dim_account, dim_account_terms and fact_account_engagement read the company record, the one commercial entity, and account_id carries its CMP- id.
 2. **Populations.** dim_account 533 = records__company. dim_company 1,350 = company.status history. dim_account_terms 3,089 = the company's term versions. dim_user 10,132 = records__user; dim_user_status 24,043 = user.status history. fact_credit 370 = records__credit. dim_plan_terms 3, dim_promotion 5, dim_rate_tier 10 and dim_sku 7 equal their kinds. fact_usage_event 425,794 = records__engine__decision. fact_lifecycle_interval 7,085, fact_seat_lifecycle_interval 879,411 (= the stream's `user` events) and fact_account_engagement 10,245 equal their series. custom_tier 28 = the supplement CSV. dim_date 2,222 = 2025-12-01..2031-12-31.
 3. **No two tables are one-to-one copies.** The 16 tables have 16 distinct row counts. The three that read the company differ in grain: dim_account 533 (one row per company), dim_account_terms 3,089 (term versions) and dim_company 1,350 (status versions), with disjoint attribute columns.
@@ -453,11 +481,12 @@ Unedited `init` proposal (`docs/qa/merge-gate/configs/saas-billing/source.yaml`)
 
 Bare `mode: base` config (`docs/qa/merge-gate/configs/saas-billing/base.yaml`). All gates PASS, with 2 `slice_only` notices.
 
+Moved since 2026-12-16: `origin` and `origin_number` left every table (origin-off, #135); a learner meets neither, so no column says which step of the simulation made a row. Nothing else moved.
+
 1. **Names.** Kind-shaped by definition: company, credit, engine__decision, engine__pairing, plan_terms, promotion, rate_tier, sku, user. A bare config renames nothing.
 2. **Populations.** Every table equals its census kind, engine__decision 425,794 included.
 3. **Flags.** All explained.
    - `deactivated_at` 100 % NULL: as in source, plus engine__decision, whose decisions are never deactivated. promotion's is not flagged: all 5 campaigns end.
-   - `origin_number` 100 % NULL on plan_terms, promotion, rate_tier and sku: listed catalogue rows.
    - prop__allowance_override 87.1 %, prop__to_units 40 % and prop__flat_fee 71.4 %: as under source.
 4. **Empty tables.** engine__pairing 0 rows: census records__engine__pairing 0 (the world declares no match). The bare config ships every kind, and `docs/examples/saas-billing/expected-empty.yaml` allowlists it under `base:` with that census line.
 
@@ -495,6 +524,8 @@ Look for invite_only_launch (near-empty early accounts), the spring_push fortnig
 
 Config: curated `docs/examples/security-logs/dimensional.yaml` (the labeled tier). All gates PASS.
 
+Moved since 2026-12-16: dim_host lost provisioning, read from `origin` (origin-off, #135). A host of the generated fleet still has its row in dim_fleet_host. Nothing else moved.
+
 1. **Names.** SIEM words: dim_host, dim_fleet_host, dim_account, dim_server, dim_firewall_rule, dim_date, fact_security_event and one fact_host_<lifecycle> journey per lifecycle (dispatch, the session_ and weekend_ lifecycles, and the three approach_ walks). The labeled tier keeps the approach names by design (header).
 2. **Populations.** dim_host 121 (117 internal, 4 external), dim_fleet_host 104 (the generated fleet), dim_account 117, dim_firewall_rule 9, dim_server 48 versions over 42 servers. fact_security_event 438,499 = records__engine__decision. dim_date 120 = the declared 2026-01-01..2026-04-30 (see the header gap in Findings).
 3. **Flags.** All explained.
@@ -509,6 +540,8 @@ Config: curated `docs/examples/security-logs/dimensional.yaml` (the labeled tier
 
 Config: curated `docs/examples/security-logs/source.yaml` (the unlabeled tier). All gates PASS, label PASS, with 44 `slice_only` notices (the eleven lifecycles' `entered__` columns on both host tables and in two host audit sources).
 
+Moved since 2026-12-16: fleet_hosts lost fleet_number, read from `origin_number` (origin-off, #135). Nothing else moved.
+
 1. **Names.** A SIEM's backing store: managed_hosts, fleet_hosts, accounts, servers, firewall_rules, security_events, event_entities, versions. No name carries a label.
 2. **Populations.** managed_hosts 17 + fleet_hosts 104 = 121 hosts; accounts 117, servers 42, firewall_rules 9, security_events 438,499, event_entities 325,939 (the decision bindings, at most one per event). security_events carries `details`, the event's JSON payload reduced to `bytes_transferred`, which the 98,290 session_opened events have; the other 340,209 rows read `{}` (header). versions 172 = 121 host creates + 42 server creates + 6 port changes + 3 decommissions.
 3. **Flags.** All explained.
@@ -520,11 +553,12 @@ Config: curated `docs/examples/security-logs/source.yaml` (the unlabeled tier). 
 
 Config: curated `docs/examples/security-logs/base.yaml` (the answer key). All gates PASS, with 11 `slice_only` notices.
 
+Moved since 2026-12-16: `origin` and `origin_number` left every table (origin-off, #135); a learner meets neither, so no column says which step of the simulation made a row. Nothing else moved.
+
 1. **Names.** Kind-shaped, renamed: hosts, accounts, servers, firewall_rules, security_events; engine__pairing keeps its contract name. The lifecycle state columns are named for their lifecycle.
 2. **Populations.** hosts 121, accounts 117, servers 42, firewall_rules 9, security_events 438,499.
 3. **Flags.** All explained.
    - `deactivated_at` 100 % NULL on accounts, firewall_rules, hosts and security_events; servers 92.9 % (the 3 decommissions).
-   - `origin_number` 100 % NULL on firewall_rules and servers: listed records.
    - The hosts' lifecycle states are the current state, NULL where the host does not run that lifecycle: session_developer and weekend_developer 63.6 % (44 developer hosts), the finance and kiosk lifecycles 71.1 % (35 hosts each), session_service_account 97.5 % (3 hosts). Those sum to the 117 internal hosts. The approach walks run only on the 4 external hosts: 2, 1 and 1 are in a walk's state at the horizon (98.3 %, 99.2 %, 99.2 %).
 4. **Empty tables.** engine__pairing 0 rows: census 0 (no match declared), allowlisted with that line.
 
@@ -540,6 +574,8 @@ Config: curated `docs/examples/security-logs/stream.yaml` (unlabeled). profile P
 ## security-logs / corrupted-source
 
 The bundle was built by `docs/qa/merge-gate/configs/security-logs/corrupt-every-op.yaml`: 17,854 defects, coverage `13/13 injected (13 targeted)`. Exported with the curated source config. trace, zero, determinism and profile PASS; scd2 reads `info:PASS(none-declared)` and refs `info:FAIL`, the orphaned references below. 44 notices, as clean.
+
+Moved since 2026-12-16: fleet_hosts lost fleet_number, as in source (origin-off, #135). No defect count moved.
 
 1. **Names.** As in source.
 2. **Populations versus the clean source.**

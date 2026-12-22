@@ -2,9 +2,10 @@
 # ============================================================
 # `fabulexa-forge export <emit_dir> docs/examples/parent-child/base.yaml <out> --fmt duckdb`
 #
-# Base format 19. Every count below was queried on the emit built at
-# composite 4a284c048 (world parent-child): its sidecar's row_census first,
-# then read-only SELECTs against run.duckdb.
+# Every count below was queried on the emit built at composite 4a284c048
+# (world parent-child, base format 19): its sidecar's row_census first, then
+# read-only SELECTs against run.duckdb.
+# Counts checked on composite 65e40fad5 (base format 20): no row moved.
 #
 # WHAT THIS SHOWS: the bundle's own shape. parent-child is the smallest world,
 # built for learning how a membership reference reads in the base layer: five

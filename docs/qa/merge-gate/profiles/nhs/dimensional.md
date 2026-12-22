@@ -35,7 +35,7 @@
 | fact_post_discharge | 2760 | 6 | 2760 |
 | fact_procedure | 3371 | 6 | 3371 |
 | fact_specialty_queue_wait | 52 | 9 | 2 |
-| fact_surgical_pathway | 10112 | 6 | 10112 |
+| fact_surgical_pathway | 10112 | 8 | 10112 |
 | fact_theatre_session | 1486 | 6 | 1486 |
 | fact_waiting_list_deterioration | 1111 | 6 | 1111 |
 | fact_ward_stay | 2864 | 7 | 10 |
@@ -56,6 +56,8 @@
 - fact_patient_status.exited_at: 33.4 % NULL
 - fact_patient_status: 46325 rows over 15481 distinct patient_id
 - fact_specialty_queue_wait: 52 rows over 2 distinct specialty_queue_id
+- fact_surgical_pathway.theatre_id: 85.3 % NULL
+- fact_surgical_pathway.procedure_id: 66.7 % NULL
 - fact_ward_stay: 2864 rows over 10 distinct ward_id
 
 ## Columns over 30 % NULL
@@ -73,3 +75,8 @@
 ### fact_patient_status
 
 - exited_at (TIMESTAMP): 33.4 %
+
+### fact_surgical_pathway
+
+- theatre_id (VARCHAR): 85.3 %
+- procedure_id (VARCHAR): 66.7 %

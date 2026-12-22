@@ -65,6 +65,7 @@ every non-null element to the column's declared type, checks it against the colu
 | `ref_kind__<p>` | the kinds `<p>` can reference; an empty list is a declared, empty domain | the sibling column's `references_kinds` |
 | `member__<f>__kind` | the kinds the field can reference | the column's `references_kinds` |
 | `elem__lifecycle` of a roles collection (`roles__bound`, `roles__output`) | the owner type's lifecycles | `types[T].lifecycles` |
+| `elem__role_name` of a roles collection; of `engine__decision`'s `bindings` | the roles the owner type's lifecycles declare in that collection; the roles of every lifecycle. Sorted, each once: two lifecycles may declare one name | `lifecycles[L].roles` (`collection`) |
 | a lifecycle L in `state` | L's states | `lifecycles[L].states` |
 | `value` of `history` rows of one property: a history grain's, or an `elapsed`'s `other_where` that leaves one property | that property's own domain (its enum entry, or its range) | as `prop__<p>` |
 | a journey grain's `lifecycle` / `state` | the grain's `lifecycles`; the union of their states | the config, itself checked against the registry |
@@ -208,17 +209,6 @@ unit's columns, no row. On an unmarked bundle the mode refuses the name.
   author's vocabulary. The small duplication of the gate walk is the price of that.
 - **`None` rather than a tautology.** Returning a `WHERE TRUE` spine would make every
   export pay a join to express "no selection".
-
-## Forward constraints
-
-- **A role name has no declared domain.** The contract lists no role names for a roles
-  collection, so `where: {elem__role_name: drivr}` passes the value check and selects no
-  row at exit 0, the one silent typo this check leaves open on the split it is most
-  written for. Reading the names from rows is not an option (§ Rationale), and forge
-  invents no list. Retirement trigger: the contract declares each roles collection's role
-  names (vault finding
-  `the-contract-does-not-list-a-roles-collection-s-role-names-so-a-consumer-cannot-check-a-role-name-predicate`,
-  composite's); the domain table then gains one row and nothing else changes.
 
 ## Boundaries
 

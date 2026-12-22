@@ -5,6 +5,7 @@
 # Written from `fabulexa-forge init --mode dimensional` on the 4a284c048
 # ride-sharing emit, its ATLAS.md and the export-config skill. Every count below
 # was queried on that emit (row_census, or run.duckdb opened read-only).
+# Counts checked on composite 65e40fad5 (base format 20): no row moved.
 #
 # What it teaches: how long riders wait for a driver, and when, read against
 # the fleet's supply; and a per-parent arrival: each rider makes their own

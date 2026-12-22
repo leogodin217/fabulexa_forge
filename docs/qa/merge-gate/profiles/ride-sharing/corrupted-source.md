@@ -10,7 +10,7 @@
 | drivers | 6 | 7 | 6 |
 | riders | 12 | 3 | 12 |
 | trip_parties | 2908 | 7 | 1454 |
-| trips | 1454 | 7 | 1454 |
+| trips | 1454 | 6 | 1454 |
 | versions | 9118 | 6 | 9118 |
 | zones | 5 | 3 | 5 |
 

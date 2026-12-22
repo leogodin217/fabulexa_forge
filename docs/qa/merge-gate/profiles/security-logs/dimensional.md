@@ -8,7 +8,7 @@
 | dim_date | 120 | 13 | 120 |
 | dim_firewall_rule | 9 | 6 | 9 |
 | dim_fleet_host | 104 | 5 | 104 |
-| dim_host | 121 | 7 | 121 |
+| dim_host | 121 | 6 | 121 |
 | dim_server | 48 | 10 | 42 |
 | fact_host_approach_anytime | 437 | 5 | 121 |
 | fact_host_approach_burst | 3411 | 5 | 121 |

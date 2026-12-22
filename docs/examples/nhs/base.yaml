@@ -7,9 +7,10 @@
 # ids and words as the extract, including what the extract and the warehouse
 # leave out on purpose (the pathway dice rolled at arrival).
 #
-# Written for base format 19 from the nhs emit built at composite 4a284c048:
+# Written from the nhs emit built at composite 4a284c048 (base format 19):
 # its sidecar, its ATLAS.md and the export-config skill. Every count below was
 # queried on that emit (row_census, or run.duckdb opened read-only).
+# Counts checked on composite 65e40fad5 (base format 20): no row moved.
 #
 # Base mode reconstructs one flat table per records kind at the tape's end:
 # every tracked property carries its LATEST history value. No row filtering, no

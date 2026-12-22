@@ -18,7 +18,8 @@
 # The dose (sized against the nhs emit built at composite 4a284c048: 15,481
 # patients, of whom 6,614 arrived as emergencies; 9,668 bookings; nine
 # journeys per patient, each a `state__<journey>` series in `history` that
-# opens with a creation row):
+# opens with a creation row). The counts below are those `corrupt` wrote over
+# the emit built at composite 65e40fad5 (base format 20), whose rows these are:
 #   1. Incomplete demographics, missing not at random: ethnicity coding is
 #      famously patchy, and patchiest for emergency arrivals. 6% of patients
 #      (928) lose `ethnic_category`, the draw weighted 3x toward

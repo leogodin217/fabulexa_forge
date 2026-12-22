@@ -561,6 +561,13 @@ class LifecycleDecl:
     description: str | None = None
 
 
+def one_state_lifecycle(name: str, roles: tuple[RoleDecl, ...]) -> LifecycleDecl:
+    """A lifecycle of one state, `open`, binding `roles`."""
+    return LifecycleDecl(
+        name=name, initial_state="open", states=(StateDecl("open"),), roles=roles
+    )
+
+
 @dataclass(frozen=True)
 class OriginDecl:
     """An origin entry. `origin_id` is a value the test writes, as it writes each

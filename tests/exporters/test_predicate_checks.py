@@ -5,7 +5,10 @@ bounds, castability, the refusal's message, and the complement that selects
 nothing.
 
 Every case reads the predicate fixture emit (`_support.predicate_emit`)'s
-sidecar; the declared-value-no-row-holds case also exports it in source mode.
+sidecar but the role-name domain's roles and bindings cases, which read the
+shared-role emit (a role name two lifecycles declare, and a decision's
+bindings); the
+declared-value-no-row-holds case also exports it in source mode.
 """
 
 from __future__ import annotations
@@ -14,13 +17,24 @@ from dataclasses import replace
 from typing import TYPE_CHECKING
 
 import pytest
+from _support.emit_rows import member_columns, role_elements
 from _support.predicate_emit import (
     ATTENDEES_TABLE,
     CODES,
     OCCURRENCES_TABLE,
     PATIENTS_TABLE,
     ROLES_BOUND_TABLE,
+    ROLES_OUTPUT_TABLE,
     write_predicate_emit,
+)
+from _support.sidecar_builder import (
+    EngineKindDecl,
+    OriginDecl,
+    RoleDecl,
+    TypeDecl,
+    decision_columns,
+    one_state_lifecycle,
+    write_emit,
 )
 from _support.source_export import export_source_tables
 from pydantic import TypeAdapter
@@ -99,6 +113,10 @@ _DOMAIN_COLUMNS = [
     ),
     pytest.param(ATTENDEES_TABLE, "member__who__kind", "bed", "patient", id="member"),
     pytest.param(ROLES_BOUND_TABLE, "elem__lifecycle", "stya", "stay", id="lifecycle"),
+    pytest.param(ROLES_BOUND_TABLE, "elem__role_name", "carrer", "carer", id="role"),
+    pytest.param(
+        ROLES_OUTPUT_TABLE, "elem__role_name", "carer", "porter", id="role-output"
+    ),
 ]
 """(table, column, an element outside its domain, one inside) for each
 declared-domain column of § 4 sprint 1 owns."""
@@ -165,6 +183,7 @@ def test_element_inside_declared_domain_accepted(
         (PATIENTS_TABLE, "prop__score"),
         (ATTENDEES_TABLE, "member__who__kind"),
         (ROLES_BOUND_TABLE, "elem__lifecycle"),
+        (ROLES_BOUND_TABLE, "elem__role_name"),
     ],
 )
 def test_null_never_refused(emit_dir: Path, table: str, column: str) -> None:
@@ -274,6 +293,12 @@ def test_message_names_values_and_close_match(emit_dir: Path) -> None:
         "  Declared values: stay.\n"
         "  Did you mean 'stay'?"
     )
+    assert refusal(emit_dir, ROLES_BOUND_TABLE, "elem__role_name", "carrer") == (
+        f"{_LOCATION}:\n"
+        "  'carrer' is not a role of bed.roles__bound.\n"
+        "  Declared values: carer.\n"
+        "  Did you mean 'carer'?"
+    )
 
 
 def test_message_lists_first_40_values_counts_the_rest_no_close_match(
@@ -378,6 +403,7 @@ def _without_column(column: str) -> Callable[[TableSpec], TableSpec]:
         pytest.param(
             ROLES_BOUND_TABLE, "elem__lifecycle", _unlisted_kind, id="lifecycle"
         ),
+        pytest.param(ROLES_BOUND_TABLE, "elem__role_name", _unlisted_kind, id="role"),
         pytest.param(PATIENTS_TABLE, "origin", _unlisted_kind, id="origin"),
     ],
 )
@@ -393,3 +419,108 @@ def test_column_without_its_declaration_has_no_domain(
     with open_emit(emit_dir) as emit:
         spec = rewrite(emit.sidecar.table(table))
         assert declared_domain(emit.sidecar, spec, column) is None
+
+
+_WARD_ROLES = "membership__ward__roles__bound"
+_WARD_OUTPUT = "membership__ward__roles__output"
+_BINDINGS = "membership__engine__decision__bindings"
+
+
+@pytest.fixture(scope="module")
+def shared_role_dir(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """A rowless emit whose `ward` runs `stay` (role `carer`) and `billing`
+    (role `carer` too, and `payer` in `roles__output`), each a nurse, and
+    whose `engine__decision` binds roles."""
+    dest = tmp_path_factory.mktemp("shared_role")
+    listed = (OriginDecl("listed", "listed"),)
+    write_emit(
+        dest,
+        types=(
+            TypeDecl(name="nurse", role="dimension", origins=listed),
+            TypeDecl(
+                name="ward",
+                role="dimension",
+                origins=listed,
+                lifecycles=("stay", "billing"),
+                element_columns={
+                    "roles__bound": role_elements(),
+                    "roles__output": role_elements(),
+                },
+            ),
+        ),
+        lifecycles=(
+            one_state_lifecycle("stay", (RoleDecl("carer", "nurse", "roles__bound"),)),
+            one_state_lifecycle(
+                "billing",
+                (
+                    RoleDecl("carer", "nurse", "roles__bound"),
+                    RoleDecl("payer", "nurse", "roles__output"),
+                ),
+            ),
+        ),
+        engine_kinds=(
+            EngineKindDecl(
+                name="engine__decision",
+                role="fact",
+                description="A decision made on a ward's lifecycle run",
+                columns=decision_columns(("ward",)),
+                element_columns={
+                    "bindings": (
+                        *member_columns("bound", ("nurse",)),
+                        {"name": "elem__role_name", "type": "VARCHAR"},
+                    )
+                },
+            ),
+        ),
+        rows={},
+    )
+    return dest
+
+
+@pytest.mark.parametrize(
+    ("table", "values", "described_as"),
+    [
+        pytest.param(
+            _WARD_ROLES, ("carer",), "a role of ward.roles__bound", id="bound"
+        ),
+        pytest.param(
+            _WARD_OUTPUT, ("payer",), "a role of ward.roles__output", id="output"
+        ),
+        pytest.param(
+            _BINDINGS, ("carer", "payer"), "a role of a lifecycle", id="bindings"
+        ),
+    ],
+)
+def test_role_name_domain_lists_a_name_two_lifecycles_declare_once(
+    shared_role_dir: Path, table: str, values: tuple[str, ...], described_as: str
+) -> None:
+    """`carer`, declared by both lifecycles, is one value of the roles
+    collection's domain; a decision's bindings hold the roles of every
+    lifecycle, sorted, each once."""
+    with open_emit(shared_role_dir) as emit:
+        domain = declared_domain(
+            emit.sidecar, emit.sidecar.table(table), "elem__role_name"
+        )
+    assert domain is not None
+    assert (domain.values, domain.described_as) == (values, described_as)
+
+
+def test_role_name_on_another_membership_table_has_no_domain(
+    emit_dir: Path,
+) -> None:
+    """`elem__role_name` on a membership table that is neither a roles
+    collection nor a decision's bindings (an engine kind's `attendees`) has
+    no declared domain."""
+    with open_emit(emit_dir) as emit:
+        spec = emit.sidecar.table(ATTENDEES_TABLE)
+        assert declared_domain(emit.sidecar, spec, "elem__role_name") is None
+
+
+def test_misspelt_binding_role_refused_with_close_match(shared_role_dir: Path) -> None:
+    """A decision binding's misspelt role is refused, naming the close match."""
+    assert refusal(shared_role_dir, _BINDINGS, "elem__role_name", "payr") == (
+        f"{_LOCATION}:\n"
+        "  'payr' is not a role of a lifecycle.\n"
+        "  Declared values: carer, payer.\n"
+        "  Did you mean 'payer'?"
+    )

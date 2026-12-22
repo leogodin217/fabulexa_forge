@@ -88,6 +88,17 @@ Result:
 |---:|---:|
 | 914 | 21.9 |
 
+A wait can also end without a driver, three ways: the rider gives up (their
+patience runs out), the trip is turned away, or it leaves the line on its own (a
+transition of its own, such as a cancellation, or the trip's record ends). The
+wait's row then closes at that instant all the same, so `matched_at` is when the
+trip left the queue, not proof of a match. The trip's next state tells which: in
+`fact_trip_state`, the row whose `fact_trip_state.entered_at` is the wait's end is
+`en_route` after a match, and anything else is a wait that ended without one.
+In this world none did: the drivers' capacity holds number 1,454, one per
+trip (the decision log of [`dimensional.yaml`](dimensional.yaml)), so every one
+of the 914 waits ended in a match and `matched_at` is its instant.
+
 When do they wait? Demand peaks at the morning and evening rush, the waits
 pile up there, and they grow longest late in each rush, as the queue backs
 up.

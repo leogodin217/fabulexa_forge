@@ -5,6 +5,7 @@
 # Written from the 4a284c048 ride-sharing emit's sidecar, its ATLAS.md and the
 # export-config skill. Every count below was queried on that emit (row_census,
 # or run.duckdb opened read-only).
+# Counts checked on composite 65e40fad5 (base format 20): no row moved.
 #
 # What it teaches: the answer key. Base mode reconstructs one flat table per
 # records kind at the tape's end: every tracked property carries its LATEST

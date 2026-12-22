@@ -14,7 +14,8 @@
 # contain. The warehouse (dimensional) and the answer key (base) are the
 # labeled tier: they carry these tokens on purpose and are not checked.
 #
-# Every token is queried from base.json of the 4a284c048 emit:
+# Every token is queried from base.json of the 4a284c048 emit (base format 19)
+# and is still declared on 65e40fad5 (base format 20):
 #   - the 11 lifecycle names `lifecycles` declares: the three approach_* walks
 #     are the four external hosts' intrusion, and a column that names any
 #     session's lifecycle sorts every event into attack or benign;

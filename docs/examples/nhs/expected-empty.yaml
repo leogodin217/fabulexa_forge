@@ -2,7 +2,7 @@
 # mode -> {table: reason}. A table named here may export empty; every other
 # empty table fails the zero-row gate.
 #
-# Census of the nhs emit built at composite 4a284c048 (base.json row_census):
+# Census of the nhs emit built at composite 65e40fad5 (base.json row_census):
 # nine tables are empty. Two are records tables, records__engine__pairing (the
 # world declares no match) and records__engine__waiter (no booking demand ever
 # went unmet). Seven are membership tables:

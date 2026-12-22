@@ -13,7 +13,7 @@
 | dim_promotion | 5 | 8 | 5 |
 | dim_rate_tier | 10 | 10 | 10 |
 | dim_sku | 7 | 7 | 7 |
-| dim_user | 10132 | 10 | 10132 |
+| dim_user | 10132 | 9 | 10132 |
 | dim_user_status | 24043 | 6 | 10132 |
 | fact_account_engagement | 10245 | 5 | 533 |
 | fact_credit | 370 | 6 | 370 |

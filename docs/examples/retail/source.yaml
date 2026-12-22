@@ -5,6 +5,7 @@
 # Written from `fabulexa-forge init --mode source` on the 4a284c048 retail emit,
 # its ATLAS.md and the export-config skill. Every count below was queried on
 # that emit (row_census, or run.duckdb opened read-only).
+# Counts checked on composite 65e40fad5 (base format 20): no row moved.
 #
 # The world (ATLAS.md): TechMart Electronics, an online consumer-electronics
 # shop, from 2022-03-01 to 2025-01-01. Each customer visit is one shopping

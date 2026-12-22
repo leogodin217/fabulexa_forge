@@ -3,9 +3,10 @@
 # uv run fabulexa-forge stream <emit_dir> docs/examples/security-logs/stream.yaml --fmt jsonl --sink file --out <dir> [--fast]
 # uv run fabulexa-forge mixer  <emit_dir> docs/examples/security-logs/stream.yaml --fmt debezium --bootstrap-servers localhost:9092
 #
-# Base format 19. Written from `fabulexa-forge init --mode streaming` on the
-# emit built at composite 4a284c048 (world security-logs) and its
+# Written from `fabulexa-forge init --mode streaming` on the emit built at
+# composite 4a284c048 (world security-logs, base format 19) and its
 # ATLAS.md; every count below was queried on that emit.
+# Counts checked on composite 65e40fad5 (base format 20): no row moved.
 #
 # The UNLABELED tier, live: the feed students watch, like the source
 # database (source.yaml) they hunt in. No event names the attack, a session

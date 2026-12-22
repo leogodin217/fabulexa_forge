@@ -9,10 +9,11 @@
 # bed board: every bed taken or freed is a `u` on its ward), and the clinical
 # events land, each joinable against the source export by the same ids.
 #
-# Written for base format 19 from `fabulexa-forge init --mode streaming` on the
-# nhs emit built at composite 4a284c048, its ATLAS.md and the export-config
+# Written from `fabulexa-forge init --mode streaming` on the nhs emit built at
+# composite 4a284c048 (base format 19), its ATLAS.md and the export-config
 # skill. Every count below was queried on that emit (run.duckdb opened
 # read-only).
+# Counts checked on composite 65e40fad5 (base format 20): no row moved.
 #
 #   content: state-changes — the tape replayed as an ordered c/u/d CDC stream.
 #
