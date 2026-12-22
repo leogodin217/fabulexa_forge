@@ -42,9 +42,14 @@ class Window:
 
 
 def _instant_to_ns_offset(instant: datetime, start_instant: datetime) -> int:
-    """Convert a tz-aware datetime to a physical-ns offset from start_instant."""
-    delta = instant - start_instant
-    return int(delta.total_seconds() * 1_000_000_000)
+    """Convert a tz-aware datetime to a physical-ns offset from start_instant.
+
+    Both are taken to UTC first: Python subtracts two datetimes sharing one
+    tzinfo on their wall clocks, which counts an hour too few or too many
+    across a clock change between them.
+    """
+    elapsed = instant.astimezone(timezone.utc) - start_instant.astimezone(timezone.utc)
+    return elapsed // timedelta(microseconds=1) * 1_000
 
 
 def _localize_fold0(naive: datetime, tz: tzinfo) -> datetime:
@@ -323,8 +328,9 @@ def _localize_strict(naive: datetime, tz: tzinfo) -> datetime:
     utc1 = aware_fold1.astimezone(timezone.utc)
 
     # Check if the naive time is in a DST gap:
-    # A gap means fold=0 jumps forward — verify by round-tripping
-    roundtrip = aware_fold0.astimezone(tz).replace(tzinfo=None)
+    # A gap means fold=0 jumps forward — verify by round-tripping through UTC
+    # (astimezone to the instant's own tzinfo returns it unchanged)
+    roundtrip = utc0.astimezone(tz).replace(tzinfo=None)
     if roundtrip != naive:
         raise IncrementalRangeInvalid(
             f"{naive.isoformat()!r} does not exist in {tz!r} (DST gap)"

@@ -6,7 +6,7 @@ own EffectiveAnchor and IncrementalConfig from literals.
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -376,3 +376,112 @@ def test_parse_range_index_is_none() -> None:
     anchor = _anchor("2020-03-01T00:00:00+00:00", "UTC")
     w = parse_range("2020-03-01", "2020-03-02", anchor)
     assert w.index is None
+
+
+# ---------------------------------------------------------------------------
+# Bounds across a clock change, anchored as forge anchors (the start instant
+# in the zone's own tzinfo, `resolve_effective_anchor`'s `astimezone(zone)`)
+# ---------------------------------------------------------------------------
+
+_PORTLAND = ZoneInfo("America/Los_Angeles")
+
+
+def _zoned_anchor(start_iso: str, zone: ZoneInfo) -> EffectiveAnchor:
+    """An anchor whose start carries `zone` itself, as a sidecar's runtime
+    resolves: bounds and start then share one tzinfo object."""
+    return EffectiveAnchor(
+        start_instant=datetime.fromisoformat(start_iso).astimezone(zone),
+        timezone=zone,
+    )
+
+
+def _elapsed_ns(utc_iso: str, start_utc_iso: str) -> int:
+    """The ns between two UTC instants, read independently of the zone."""
+    elapsed = datetime.fromisoformat(utc_iso) - datetime.fromisoformat(start_utc_iso)
+    return elapsed // timedelta(microseconds=1) * 1_000
+
+
+def test_parse_range_after_the_november_change_ends_at_the_zones_midnight() -> None:
+    """From a PDT start, `--to 2025-12-07T00:00:00` is Portland's midnight,
+    08:00Z, not an hour earlier (23:00 PST on the 6th)."""
+    anchor = _zoned_anchor("2025-10-01T00:00:00-07:00", _PORTLAND)
+    w = parse_range("2025-12-05T00:00:00", "2025-12-07T00:00:00", anchor)
+    start = "2025-10-01T07:00:00+00:00"
+    assert w.start_ns == _elapsed_ns("2025-12-05T08:00:00+00:00", start)
+    assert w.end_ns == _elapsed_ns("2025-12-07T08:00:00+00:00", start)
+
+
+def test_parse_range_over_the_march_change_is_23_hours() -> None:
+    """From a PST start, the day of the March change runs 23 hours, from
+    Portland's midnight in PST to its midnight in PDT."""
+    anchor = _zoned_anchor("2025-12-01T00:00:00-08:00", _PORTLAND)
+    w = parse_range("2026-03-08", "2026-03-09", anchor)
+    start = "2025-12-01T08:00:00+00:00"
+    assert w.start_ns == _elapsed_ns("2026-03-08T08:00:00+00:00", start)
+    assert w.end_ns == _elapsed_ns("2026-03-09T07:00:00+00:00", start)
+    assert w.end_ns - w.start_ns == 23 * _NS_PER_HOUR
+
+
+@pytest.mark.parametrize(
+    ("bound", "reason"),
+    [("2025-11-02T01:30:00", "ambiguous"), ("2026-03-08T02:30:00", "does not exist")],
+)
+def test_parse_range_refuses_a_bound_in_a_doubled_or_skipped_hour(
+    bound: str, reason: str
+) -> None:
+    """01:30 on 2025-11-02 happens twice in Portland and 02:30 on 2026-03-08
+    never happens: neither names one instant, so the range is refused."""
+    anchor = _zoned_anchor("2025-10-30T00:00:00-07:00", _PORTLAND)
+    with pytest.raises(IncrementalRangeInvalid, match=reason):
+        parse_range(bound, "2026-03-10", anchor)
+
+
+def test_daily_windows_through_both_changes_start_at_each_local_midnight() -> None:
+    """Every daily window from 2025-10-30 to 2026-03-12 starts at that day's
+    Portland midnight in elapsed time, the windows tile, and the two change
+    days run 25 and 23 hours."""
+    anchor = _zoned_anchor("2025-10-30T00:00:00-07:00", _PORTLAND)
+    start = anchor.start_instant
+    lengths = {}
+    previous_end = 0
+    for k in range(133):
+        w = derive_window(k, _day_cfg(), anchor)
+        day = (start + timedelta(days=k)).date()
+        midnight = datetime(day.year, day.month, day.day, tzinfo=_PORTLAND)
+        assert (
+            w.start_ns
+            == (midnight - start.astimezone(UTC)) // timedelta(microseconds=1) * 1_000
+        ), day
+        assert w.start_ns == previous_end
+        previous_end = w.end_ns
+        lengths[day.isoformat()] = (w.end_ns - w.start_ns) // _NS_PER_HOUR
+    assert lengths["2025-11-02"] == 25
+    assert lengths["2026-03-08"] == 23
+    assert set(lengths.values()) == {23, 24, 25}
+
+
+def test_monthly_windows_after_november_end_at_pst_midnight() -> None:
+    """A monthly window from a PDT start ends at 1 December's midnight in PST."""
+    anchor = _zoned_anchor("2025-10-30T00:00:00-07:00", _PORTLAND)
+    w = derive_window(1, _month_cfg(), anchor)
+    start = "2025-10-30T07:00:00+00:00"
+    assert w.start_ns == _elapsed_ns("2025-11-01T07:00:00+00:00", start)
+    assert w.end_ns == _elapsed_ns("2025-12-01T08:00:00+00:00", start)
+
+
+def test_havana_midnights_resolve_to_the_first_instant_at_or_after_them() -> None:
+    """Havana changes its clocks at midnight. 2025-03-09's midnight never
+    happens: its window starts when the clocks show 01:00 CDT (05:00Z), the
+    end of the skipped hour, and runs 23 hours. 2025-11-02's midnight happens
+    twice: its window starts at the first (04:00Z) and runs 25 hours."""
+    havana = ZoneInfo("America/Havana")
+    anchor = _zoned_anchor("2025-03-01T00:00:00-05:00", havana)
+    start = "2025-03-01T05:00:00+00:00"
+    spring = derive_window(8, _day_cfg(), anchor)
+    assert spring.label == "w00008_2025-03-09"
+    assert spring.start_ns == _elapsed_ns("2025-03-09T05:00:00+00:00", start)
+    assert spring.end_ns - spring.start_ns == 23 * _NS_PER_HOUR
+    autumn = derive_window(246, _day_cfg(), anchor)
+    assert autumn.label == "w00246_2025-11-02"
+    assert autumn.start_ns == _elapsed_ns("2025-11-02T04:00:00+00:00", start)
+    assert autumn.end_ns - autumn.start_ns == 25 * _NS_PER_HOUR
