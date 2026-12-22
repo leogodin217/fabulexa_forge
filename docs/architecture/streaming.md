@@ -1374,7 +1374,7 @@ table):
 |---|---|
 | A reference whose target was deleted or dangled | the orphan key the corrupter recorded under the target's surface (`"-1"` for a dangle under `record_index`, the deleted record's old index or key), under `record_id` the id; an id no corrupt run recorded streams raw (§ Message key) |
 | A records cell of a tracked column nulled, mutated or dangled; a phantom's cloned cells; a tracked column renamed by `schema_drift` | a closing `r` at `slice_at` carrying the cell, for a live record (§ Per-stream folds and after-images); a deactivated record's delivered `d` leaves no state to reconcile, so the stream shows none |
-| A `history` defect (`drop_events`, `freeze_series`, `shift_sim_time`, a nulled or mutated `history.value`) | the `u` events as the damaged series states them; a closing `r` restoring the cell where the series' last value changed |
+| A `history` defect (`drop_events`, `freeze_series`, `shift_sim_time`, a mutated `history.value`) | the `u` events as the damaged series states them; a closing `r` restoring the cell where the series' last value changed |
 | A same-instant tie (`tick_collision`, a duplicated `history` row) | one `u` per tied state at that instant, consecutive `seq` |
 | A duplicated records row | each copy's events, in copy order; each copy's own message key |
 | A nulled, mutated or duplicated elected key | the `elected-key-duplicate` notice; each row keys by its own cell |

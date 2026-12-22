@@ -322,6 +322,11 @@ Consequences:
 - A NULL-valued `history` row means the value was genuinely NULL at that time (NULL
   is a legal history-entry value — `contract/base-format.md` § `history`); it
   round-trips through C6 as NULL-against-NULL.
+- A NULL row after the first means the property was **emptied** at that instant: it
+  held no value from then on, until a later row fills it again. Only a column the
+  sidecar marks `may_be_emptied` carries one (C22); the mark says "may", not "does".
+  Every mode and playback read it as the value it is — an update to NULL, an empty
+  cell from that instant — never as "no change".
 - Zero `history` rows for a flagged column of a kind with extant records is a
   conformance violation (C11's converse clause — see
   [`conformance.md`](conformance.md)).
@@ -515,6 +520,13 @@ declared type and `temporal_class`.
   tables.
 - **Several `shared__` columns.** A shared queue declares `shared_by` as a list, so
   an `engine__queue` row carries one `prop__shared__<p>` per listed property.
+- **An `engine__waiter` `status` of `exited`.** The record left the line without an
+  opening and before its patience ran out: by its record's end, or by a transition of
+  its own — a book state's `cancels` exit or `wait` way out taken while it waits, or a
+  `preempted:` edge out of a book state. `exited` is not "the record ended"; compare
+  the subject's `deactivated_at` to tell the two apart, and read the record's next
+  state from `history` for the reason. The sidecar's value gloss says so; the value
+  list is unchanged.
 
 ---
 
@@ -524,6 +536,6 @@ declared type and `temporal_class`.
 |---|---|
 | [`../../contract/base-format.md`](../../contract/base-format.md) + `.schema.json` | The normative emit shape this doc deliberately does not restate |
 | [`reader.md`](reader.md) | The one read path; typed sidecar accessors incl. the `types` / `lifecycles` / `engine_kinds` registries and `role_of` |
-| [`conformance.md`](conformance.md) | C1–C13, C15–C20 and their boundaries (what validate does *not* prove) |
+| [`conformance.md`](conformance.md) | C1–C13, C15–C26 and their boundaries (what validate does *not* prove) |
 | [`anchor.md`](anchor.md) | Effective-anchor resolution; time rebasing |
 | [`../../CLAUDE.md`](../../CLAUDE.md) | Boundary, principles, vocabulary |

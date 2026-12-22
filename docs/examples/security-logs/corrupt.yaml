@@ -39,10 +39,12 @@
 # Checks it breaks (counts.by_impact): C6 history round-trip 101, C9 pinned
 #   ids 2, C10 membership integrity 3,237, C13 temporal class 79, C16 enum
 #   domain 1, C17 reference resolution 9,292, C18 lifecycle state 14,962,
-#   C19 origin 16, C20 join order 6,475; contract-only 23,286 (a contract
-#   rule no check reads: duplicate decisions, collided and most shifted
-#   ticks) and none 12,367 (the typos, most dropped events and gaps, the 8
-#   overlaps). No healing operation is composed, so the declared codes are
+#   C19 origin 16, C20 join order 6,475; 23,286 more that defects.json
+#   version 4 counted apart (duplicate decisions, collided and most shifted
+#   ticks), which now name their checks: C23 for a duplicate decision, C22
+#   for a collided tick, C21 or C22 for a shifted one; and none 12,367 (the
+#   typos, most dropped events and gaps, the 8 overlaps). Counted under
+#   version 4; a run of version 5 splits the 23,286 among those codes. No healing operation is composed, so the declared codes are
 #   the validate failing set. Sizing: counts on the small tables
 #   (records__host 121 rows, records__account 117), rates on the large ones
 #   (history 903,617; roles__bound 325,792; engine__decision 438,499). A

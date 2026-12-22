@@ -162,11 +162,14 @@ exclusive per the reader's bound), the **as-of value** is the `value` of the lat
 | No row at or before *T* | `NULL` (the record did not exist yet, or has no row for *p*) |
 
 The answer is a function of the `history` row multiset: row order in the emit never
-changes it. A conformant emit never ties (a series strictly increases in `sim_time`)
-and never writes `NULL` after creation, so there the rule reduces to "the latest row's
-value"; the tie and `NULL` cases are what keep every reconstruction total and in
-agreement on a corrupted emit — `duplicate_rows` or `null_cells` on `history`, or a
-`shift_sim_time` collide, the corrupt-then-export teaching path.
+changes it. A conformant emit never ties (a series strictly increases in `sim_time`,
+C22), so there the rule reduces to "the latest row's value". A `NULL` row after a
+series' first is conformant in a column marked `may_be_emptied`: the property was
+emptied at that instant, and the as-of value is `NULL` from then until the series'
+next row — the rule never reaches back past it to the value before. The tie cases are
+what keep every reconstruction total and in agreement on a corrupted emit —
+`duplicate_rows` on `history`, or a `shift_sim_time` collide, the corrupt-then-export
+teaching path.
 
 **The tie order.** The rows of one series at one instant have one fixed order, a
 function of the `history` row multiset: `NULL` values first, then non-`NULL` values in
@@ -1344,9 +1347,9 @@ The derivation depends on base-layer invariants it does not re-check: `sim_time`
 strictly increases within a `(fork_path, kind, record_id, property)` series;
 `deactivated_at` is `NULL` iff `active`; `last_mutation_sim_time` bounds every
 content change including deactivation; the sole branch's `slice_at` bounds all data
-`sim_time`s. C1–C20 enforce neither the first nor the last, and C6 samples, so a
-bundle can pass every check and still tie, carry `history` past `slice_at`, or
-disagree with its cells; the folds are total there: a tie expands (§ Same-instant
+`sim_time`s. C22 and C21 enforce the first and the last, so a conformant bundle carries
+no tie and no `history` past `slice_at`; a corrupted bundle can tie, carry `history`
+past `slice_at`, or disagree with its cells, and the folds are total there: a tie expands (§ Same-instant
 ties), a post-slice row is an event past the tape's end that no snapshot absorbs, and
 a disagreement reconciles (§ The tape's end and reconciliation). Row-state-events additionally relies on `created_sim_time` being present
 and non-null on every record; no selected-property history row preceding

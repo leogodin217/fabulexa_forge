@@ -1,7 +1,7 @@
 # Sprint: format-20-examples
 
 Plan `finish`, item C2, second part. Standard tier. Runs on its own branch `format-20-examples`, cut from main after
-[`revendor-20`](../revendor-20/spec.md) has landed and the kits have switched. No file of C3 (Cascade's configs) is touched here, so both can run at once; H1 can start too.
+the sprint `revendor-20` has landed and the kits have switched (what it changed for readers: [`loom-base-format-20.md`](../../migrations/loom-base-format-20.md), [`defects-json-5.md`](../../migrations/defects-json-5.md)). No file of C3 (Cascade's configs) is touched here, so both can run at once; H1 can start too.
 
 ## Purpose
 
@@ -56,7 +56,7 @@ With it: `selection-spine.md` (the domain row; the forward constraint closes), `
 `the-contract-does-not-list-a-roles-collection-s-role-names-…` closes.
 
 ### Phase 2 (E2): What an empty value and an ended wait mean (0.75 h)
-**Cause:** format 20 lets a value be emptied and a wait end for a third reason. **Delivers:** the text of `../revendor-20/downstream.md` § What a learner sees, in `dimensional.md`, `source.md`, `streaming.md` and the export-config skill,
+**Cause:** format 20 lets a value be emptied and a wait end for a third reason. **Delivers:** the text of [`emptied-values.md`](emptied-values.md), in `dimensional.md`, `source.md`, `streaming.md` and the export-config skill,
 each trap with a query that a test runs on the pathway recipe world, where a patient leaves her ward and so already has an emptied value; how a wait ended (gave up, turned away, left: the record's next state tells) in the skill.
 **Tests:** the skill's queries on an emptied fixture, one row inside the gap each; `json_keys.keep` over a decision's `context` with a null key.
 

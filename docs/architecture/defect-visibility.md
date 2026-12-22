@@ -68,15 +68,14 @@ row whose `record_index` equals its `ref_index__` cell. A corrupt run breaks the
 statements on purpose and declares each break. Where they disagree, each rule below
 decides which statement an output renders.
 
-**Conformant means the contract's text, not only C1–C20.** No check enforces
-strictly increasing `sim_time` or `history` at or before `slice_at`,
-so an emit can pass every check and still carry a tie or post-slice `history`. The
-rules render such an emit's ties and disagreements like a corrupted bundle's: it
-gains sub-events, `r` events or closing versions. No published world is such an
-emit; forge's own test fixtures must keep the two statements in agreement (tracked
-cells equal to `history`'s as-of at `slice_at`, `slice_at` at or after the last
-`history` row; [`README.md`](README.md) § Fixture invariants). In this doc
-"conformant" means an emit that passes C1–C20 and keeps those statements.
+**Conformant means C1–C13 and C15–C26.** C22 holds a series' `sim_time` strictly
+increasing and C21 every `history` row at or before `slice_at`, so an emit that passes
+every check carries no tie and no post-slice `history`. A corrupted bundle can; the
+rules render its ties and disagreements as sub-events, `r` events or closing versions.
+Forge's own test fixtures keep the two statements in agreement (tracked cells equal to
+`history`'s as-of at `slice_at`; [`README.md`](README.md) § Fixture invariants). An
+emptied value is no disagreement: a later NULL `history` row in a column marked
+`may_be_emptied` and a NULL cell agree, and every mode renders the NULL.
 
 ### Visibility, defined
 
@@ -165,7 +164,7 @@ stamped times, and no snapshot absorbs them. What the rule shows, per defect fam
 |---|---|---|---|
 | `null_cells` / `mutate_cells` on a tracked records cell | the corrupted cell | the clean trail | `r` / closing version carrying the corrupted cell |
 | `dangle_reference` / `mistype_reference` / `mispoint_reference` on a tracked reference | the dangled / mistyped / mis-pointed cell | the clean trail | `r` / closing version with the cell |
-| `drop_events` / `freeze_series` of a series' tail; `null_cells` / `mutate_cells` on `history.value` of the latest row | the clean cell | the damaged trail | `r` / closing version restoring the cell: the "late correction" |
+| `drop_events` / `freeze_series` of a series' tail; `mutate_cells` on `history.value` of the latest row | the clean cell | the damaged trail | `r` / closing version restoring the cell: the "late correction" |
 | `insert_rows` phantom (cells, no `history`) | the phantom's cloned cells | `c` with NULL tracked values | `r` / closing version with the cloned cells |
 | a tracked column renamed by `schema_drift` | the cell under its drifted name | NULL (no series) | `r` / closing version with the cell |
 
@@ -211,7 +210,7 @@ outside the lifecycle's own lands only in a `not_in` split
 |---|---|---|---|---|---|
 | `null_cells` / `mutate_cells`, records, untracked column | state row | records-grain row, type-1 dim | every horizon | every `c`/`u` after-image | events, snapshot |
 | `null_cells` / `mutate_cells`, records, tracked column | state row at the tape's end (log: scope) | records-grain row; SCD-2 closing version | tape's end | closing `r` (a deactivated record: scope) | closing `r`; `snapshot(T ≥ slice_at)` |
-| `null_cells` / `mutate_cells`, `history.value` | log entry at that event; state at a horizon after it, until the series' next row | SCD-2 version; history and journey facts | horizons after it, until the series' next row (never the tape's end, which reads cells) | `u` after-image; closing `r` restoring the cell when it was the latest | events; `snapshot` before `slice_at` |
+| `mutate_cells`, `history.value` | log entry at that event; state at a horizon after it, until the series' next row | SCD-2 version; history and journey facts | horizons after it, until the series' next row (never the tape's end, which reads cells) | `u` after-image; closing `r` restoring the cell when it was the latest | events; `snapshot` before `slice_at` |
 | `mutate_cells`, `history.value`, a value the property's type cannot read | log: the text; state at a horizon: NULL | SCD-2 version: NULL; history fact: the text | NULL at horizons after it | the text | the text |
 | `mutate_cells`, `history.value` of a reference, naming no record | log: the recorded key, or the id under `record_id`; state at a horizon likewise | SCD-2 version and `via: value` key: the recorded key | `<p>_key` the recorded index at horizons after it | the recorded key | raw text |
 | `null_cells` / `mutate_cells`, membership `elem__` | junction row; log join/leave entry | membership-grain row | (scope) | membership event | membership event and snapshot |
@@ -239,10 +238,10 @@ so every declared `tick_collision` names a tick holding two or more rows ([`corr
 
 ### What `defects.json` promises a grader
 
-`defects.json` is version 4 ([`corrupters.md`](corrupters.md) § `defects.json`: what a
+`defects.json` is version 5 ([`corrupters.md`](corrupters.md) § `defects.json`: what a
 consumer reads). Its `orphan_key` field names, on every defect that orphans an id, the key
 every integer- or presentation-surface reference to that orphan renders. Forge's
-promise to a grader is the table above plus four rules:
+promise to a grader is the table above plus five rules:
 
 1. Every declared defect is visible, by § Visibility, defined, in each mode cell of
    the table not marked (scope), provided the export declares the damaged table or
@@ -267,6 +266,12 @@ promise to a grader is the table above plus four rules:
    - no unresolved reference and no orphan key;
    - no `reference-unrenderable`, `history-value-uncastable` or `window-key-duplicate`
      notice.
+5. A NULL cell in an export may be planted or real. `null_cells` touches the records
+   cell only: on a tracked column the series still ends on a value, so the bundle fails
+   C6 and `defects.json` lists the cell, while a real emptying — a later NULL `history`
+   row in a column marked `may_be_emptied` — has NULL in both and passes. In an export
+   without its bundle, only the answer key tells the two apart, as for an untracked
+   column.
 
 **What a misspelt key teaches depends on the key style elected for its kind.** For a patient
 `PAT_000018` with index 17:
@@ -443,4 +448,5 @@ highest peak is the tier-1 play's 3.59 GiB.
 | [`notices.md`](notices.md) | The notice codes |
 | [`migrations/corrupted-bundle-exports.md`](../migrations/corrupted-bundle-exports.md) | What loom, workshop and complex_queries read on corrupted-bundle exports |
 | [`migrations/typed-values-and-defects-json-4.md`](../migrations/typed-values-and-defects-json-4.md) | The same, for `defects.json` version 4, mistyped references and typed values |
+| [`migrations/defects-json-5.md`](../migrations/defects-json-5.md) | What a reader of `defects.json` meets in version 5 |
 | [`declared-types.md`](declared-types.md) | What an unreadable `history` value renders |

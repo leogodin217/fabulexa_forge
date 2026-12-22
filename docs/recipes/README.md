@@ -173,7 +173,7 @@ declaring zero (or fewer) defects than intended. Check `defects.json`'s
 same check `expect.yaml`'s `defect_counts` / `impact_union` encode (§ The expect.yaml
 schema). `fabulexa-forge validate /tmp/corrupt-out` cross-checks independently: its failing
 checks should union to the same impact codes the manifest declares (minus the
-`contract-only` and `none` sentinels).
+`none` sentinel).
 
 ---
 
@@ -347,10 +347,10 @@ defect_counts:
                             # exact count — no partial declarations
 impact_union:
   - C6                      # every check code the manifest's defects union to
-                            # (order-insensitive); the sentinels 'contract-only'
-                            # and 'none' are excluded (a recipe whose defects all
-                            # carry a sentinel, e.g. phantom-ghost-records,
-                            # declares impact_union: [])
+                            # (order-insensitive); the sentinel 'none' is
+                            # excluded (a recipe whose defects all carry it,
+                            # e.g. phantom-ghost-records, declares
+                            # impact_union: [])
 contains_defects:                       # optional; each entry must match ≥1 defect
   - class: missing_value                # defect's top-level `class` field
     rule: null_patient_name             # the operation's `name`, echoed as `rule`
@@ -543,18 +543,18 @@ where the defect shows in an export. Authoring guidance: [`corrupt-config` skill
 | [`corrupt/mutate-typo-mnar-placement`](../../examples/recipes/corrupt/mutate-typo-mnar-placement/config.yaml) | A typo correlated with status that no check can see | nothing |
 | [`corrupt/mutate-numeric-scale`](../../examples/recipes/corrupt/mutate-numeric-scale/config.yaml) | A unit error on a tracked number, caught because the history disagrees | C6 |
 | [`corrupt/mutate-string-dirt`](../../examples/recipes/corrupt/mutate-string-dirt/config.yaml) | The same whitespace dirt, invisible on free text and caught twice on a tracked closed-domain column | C6, C16 |
-| [`corrupt/mutate-resample`](../../examples/recipes/corrupt/mutate-resample/config.yaml) | A plausible wrong value: caught on a series' latest row, `contract-only` where it repeats its neighbour, invisible elsewhere | C6 |
+| [`corrupt/mutate-resample`](../../examples/recipes/corrupt/mutate-resample/config.yaml) | A plausible wrong value: caught on a series' latest row (C6) and where it repeats its neighbour (C22), invisible elsewhere | C6, C22 |
 
 **Row & schema defects**
 
 | Recipe | What it teaches | `validate` fails |
 |---|---|---|
-| [`corrupt/drift-and-duplicates`](../../examples/recipes/corrupt/drift-and-duplicates/config.yaml) | The two defects `validate` cannot see: an exact duplicate (`contract-only`) and an untracked rename (`none`) | nothing |
+| [`corrupt/drift-and-duplicates`](../../examples/recipes/corrupt/drift-and-duplicates/config.yaml) | An exact duplicate `validate` catches (C23) beside an untracked rename it cannot see (`none`) | C23 |
 | [`corrupt/schema-drift-retype-and-drop`](../../examples/recipes/corrupt/schema-drift-retype-and-drop/config.yaml) | A retype changes how values encode; a dropped tracked column orphans its history | C6, C11 |
-| [`corrupt/duplicate-rows-near-duplicate`](../../examples/recipes/corrupt/duplicate-rows-near-duplicate/config.yaml) | A near-duplicate whose jittered count disagrees with its history | C6 |
-| [`corrupt/hard-deleted-parents`](../../examples/recipes/corrupt/hard-deleted-parents/config.yaml) | What a hard delete trips, and why the pin check stays silent | C6, C10, C17 |
-| [`corrupt/phantom-ghost-records`](../../examples/recipes/corrupt/phantom-ghost-records/config.yaml) | `insert_rows`: a ghost that passes every check and rule; only `defects.json` knows | nothing |
-| [`corrupt/split-brain-duplicates`](../../examples/recipes/corrupt/split-brain-duplicates/config.yaml) | Two rows for one pinned id, one with a typo of the name | C9 |
+| [`corrupt/duplicate-rows-near-duplicate`](../../examples/recipes/corrupt/duplicate-rows-near-duplicate/config.yaml) | A near-duplicate whose jittered count disagrees with its history | C6, C23 |
+| [`corrupt/hard-deleted-parents`](../../examples/recipes/corrupt/hard-deleted-parents/config.yaml) | What a hard delete trips, and why the pin check stays silent | C6, C10, C17, C23 |
+| [`corrupt/phantom-ghost-records`](../../examples/recipes/corrupt/phantom-ghost-records/config.yaml) | `insert_rows`: a ghost that passes every check; only `defects.json` knows | nothing |
+| [`corrupt/split-brain-duplicates`](../../examples/recipes/corrupt/split-brain-duplicates/config.yaml) | Two rows for one pinned id, one with a typo of the name | C9, C23 |
 
 **`history`'s temporal dimension**
 
@@ -563,7 +563,7 @@ where the defect shows in an export. Authoring guidance: [`corrupt-config` skill
 | [`corrupt/frozen-status-series`](../../examples/recipes/corrupt/frozen-status-series/config.yaml) | `freeze_series`: a stuck feed, the record moved on and its history did not | C6 |
 | [`corrupt/event-outage-window`](../../examples/recipes/corrupt/event-outage-window/config.yaml) | `drop_events`: a CDC outage, one loss invisible, one caught by the round-trip, two by the creation-row check | C6, C13 |
 | [`corrupt/outage-across-series`](../../examples/recipes/corrupt/outage-across-series/config.yaml) | `where` with a list: one outage, one draw over three tracked properties, each defect naming its own | C6, C13 |
-| [`corrupt/clock-skew-and-collisions`](../../examples/recipes/corrupt/clock-skew-and-collisions/config.yaml) | `shift_sim_time` `offset` and `collide`: two clock defects `validate` cannot see (`contract-only`) | nothing |
+| [`corrupt/clock-skew-and-collisions`](../../examples/recipes/corrupt/clock-skew-and-collisions/config.yaml) | `shift_sim_time` `offset` and `collide`: a row past the slice (C21) and a tick collision (C22) | C21, C22 |
 | [`corrupt/shift-sim-time-swap`](../../examples/recipes/corrupt/shift-sim-time-swap/config.yaml) | `shift_sim_time` `swap`: reordered events, so the latest value is the wrong one | C6 |
 
 **Membership intervals (`distort_intervals`)**

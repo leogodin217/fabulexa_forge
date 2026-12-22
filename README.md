@@ -87,7 +87,7 @@ directory holding `run.duckdb` + `base.json` — except `compare` and `datasets`
 
 | Verb | What it does |
 |---|---|
-| `validate` | Run the C1–C13 and C15–C20 conformance checks against an emit. |
+| `validate` | Run the C1–C13 and C15–C26 conformance checks against an emit. |
 | `export`   | Reshape an emit per an export config (`mode: dimensional` / `source` / `base`) to CSV or DuckDB. |
 | `init`     | Propose a candidate config (dimensional, source, or streaming) from the sidecar. |
 | `stream`   | Replay the base layer as a CDC event stream to stdout, files, or Kafka. |

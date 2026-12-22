@@ -16,7 +16,7 @@ coupling. The sidecar declares the scenario's record types, lifecycles and engin
 kinds in three registries, and every records table belongs to exactly one kind — a
 declared type or an engine kind. The reader exposes those registries verbatim, so a
 kind's warehouse role, its origins and its lifecycle states are read, never inferred
-from names or data. Conformance assessment (C1–C13, C15–C20) is a separate surface
+from names or data. Conformance assessment (C1–C13, C15–C26) is a separate surface
 that reads through this one — see [`conformance.md`](conformance.md).
 
 ```
@@ -109,11 +109,13 @@ presence alone (absent → `None`) and leaves the correspondence to C1 (schema) 
 
 The floor extends to the three registries by the same rule. `types`, `lifecycles`
 and `engine_kinds` must each be present as a JSON object of JSON-object entries,
-and each entry must carry the members a frozen descriptor needs: a type's `key`,
+and each entry must carry the members a frozen descriptor needs: a type's
 `role`, `lifecycles`, `collections`, `origins` (each origin entry's `form` and
 `position`) and `capacity` (null, or an object with a `form` and, when present, a
-`queue` with `discipline` and `on_full`); a lifecycle's `key`, `subject`,
-`initial_state` and `states` (each state's `name`, `terminal`, `occupies`); an
+`queue` with `discipline` and `on_full`); a lifecycle's `subject`,
+`initial_state`, `states` (each state's `name`, `terminal`, `occupies`) and `roles`
+(each role's `kind` and `collection`; an absent `roles` or `kind` is refused by
+name); an
 engine kind's `role`, `description`, `machinery` and `collections`. A sidecar below
 the floor raises `SidecarStructureError` naming the registry, entry and member.
 Everything above it — names matching the author pattern, enum membership,
@@ -286,8 +288,8 @@ The reader exposes each as a typed, frozen view, in name order:
 
 | Question | Answered by |
 |---|---|
-| Which types does the scenario declare, and how is each read? | `Sidecar.types()` — `{name: TypeEntry}`: the type's stable `key`, declared `role`, its lifecycles in listed order, its collections, its `origins`, its `capacity` |
-| Which lifecycles exist, with what states, run by which type? | `Sidecar.lifecycles()` — `{name: LifecycleEntry}`: `subject`, `initial_state`, the states in declared order (`terminal`, `occupies`, `deactivates_record`); `{}` when none |
+| Which types does the scenario declare, and how is each read? | `Sidecar.types()` — `{name: TypeEntry}`: the type's declared `role`, its lifecycles in listed order, its collections, its `origins`, its `capacity` |
+| Which lifecycles exist, with what states, run by which type? | `Sidecar.lifecycles()` — `{name: LifecycleEntry}`: `subject`, `initial_state`, the states in declared order (`terminal`, `occupies`, `deactivates_record`), and the roles its steps bind (`roles` → `RoleEntry`: `name`, `kind`, `collection`, in the sidecar's order); `{}` when none |
 | Which engine kinds does this emit carry? | `Sidecar.engine_kinds()` — `{name: EngineKindEntry}` (`engine__<name>`); `{}` when none |
 | Is kind K a dimension or a fact? | `Sidecar.role_of(K)` |
 | Which origin entry made a row? | `TypeEntry.origins[row.origin]` — the row's `origin` value is the key, opaque and never parsed |
@@ -670,6 +672,12 @@ Every value-carrying records column declares a pair of temporal attributes
   conformance judges — C13's enum clause must be able to *see* an out-of-enum
   declared value, and `validate` reads through the reader, so a parse-time rejection
   (or a coerce-to-`None`) would hide the very defect `validate` exists to report.
+- `ColumnSpec.may_be_emptied` — `True` when a `history` row of the property after a
+  series' first may hold NULL: the property can be emptied and filled again
+  ([`bundle.md`](bundle.md) § Column temporal classes). Absent → `None`. The reader
+  carries it and judges nothing; C22 admits a late NULL only where it stands, and C12
+  holds where it may stand. `corrupt`'s writer forwards it, so a corrupted bundle keeps
+  the mark its source carried.
 
 The narrowing from the verbatim string to the typed `TemporalClass` literal
 (`"constant" | "tracked" | "slice_only"`) happens in exactly one place:
@@ -1074,7 +1082,7 @@ What the reader deliberately does not own:
 - **Timestamp rebasing.** The reader exposes `RuntimeAnchor`; mapping `sim_time`
   through the anchor to wallclock is a downstream exporter concern.
 - **Conformance assessment.** The reader *opens*; assessing whether an emit conforms
-  (C1–C13, C15–C20) is [`conformance.md`](conformance.md)'s surface, which reads through the
+  (C1–C13, C15–C26) is [`conformance.md`](conformance.md)'s surface, which reads through the
   `Emit` this reader produces.
 - **Presentation-column detection.** The reader classifies columns by contract
   family, never by origin. The emit carries no marker distinguishing a
@@ -1102,7 +1110,7 @@ What the reader deliberately does not own:
 | Document | Why |
 |---|---|
 | [`declared-types.md`](declared-types.md) | The rule for producer-declared types: the cast, carriage out of DuckDB, and what prints in the session's zone |
-| [`conformance.md`](conformance.md) | The C1–C13, C15–C20 conformance contract that reads through this reader |
+| [`conformance.md`](conformance.md) | The C1–C13, C15–C26 conformance contract that reads through this reader |
 | [`bundle.md`](bundle.md) | Consumer-side orientation to the format — the column temporal classes and the genesis guarantee the temporal accessors surface |
 | [`source.md`](source.md) | The audited-set resolution — the first consumer of `Sidecar.temporal_class` |
 | [`derivations.md`](derivations.md) | The interpretive layer that composes the faithful-read builders — the home for reads that reconstruct versions or resolve references |
