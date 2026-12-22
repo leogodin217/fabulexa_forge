@@ -274,7 +274,17 @@ attribute no drift changes
 and type alone), with the checks so failed: no act reaches them (out of
 scope)."""
 
-_NEW_RELEVANT = tuple(v for v in SPANNING_VARIANTS if v.fails & NEW_CODES)
+NO_ROW_IDENTITY = frozenset({"c4_membership_without_join_index"})
+"""Variants whose membership rows lack `join_index`, a column of the row
+identity every act and oracle addresses a membership row by: no oracle can
+be driven over them (out of scope; `corrupt` refuses any source failing a
+check, so none reaches the oracles)."""
+
+_NEW_RELEVANT = tuple(
+    v
+    for v in SPANNING_VARIANTS
+    if v.fails & NEW_CODES and v.defect.name not in NO_ROW_IDENTITY
+)
 
 
 def _unregister_care(raw: dict[str, Any]) -> None:

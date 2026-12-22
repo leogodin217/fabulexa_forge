@@ -118,7 +118,9 @@ A clause that ranges over the rows of a table the emit does not carry — C18's
 table with rows, a column the contract makes a check read — C10's owner and member
 columns, C18's role and decision columns, C26's `elem__claim`, `elem__on_acquired_rule`,
 `member__subject__*` and `engine__waiter`'s `prop__subject`, `ref_kind__subject`,
-`prop__book_rule` and `prop__requested_at` — that the sidecar's entry lacks is
+`prop__book_rule` and `prop__requested_at`, the identity columns C17 (a reference's
+source and target), C19 (a type's origins) and C20 (a membership's join order) read —
+that the sidecar's entry lacks is
 a failure of that check, naming table and column; an empty table passes, because no
 row breaks anything. A column the sidecar declares and the catalog lacks stays a skip,
 because C2 owns it. So a renamed role column fails the check about roles, not passes

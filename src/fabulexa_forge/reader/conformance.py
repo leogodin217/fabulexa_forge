@@ -3117,7 +3117,9 @@ def _c17_resolve(
     target_columns = ("fork_path", "record_id") + (
         ("record_index",) if ref_index is not None else ()
     )
-    if not _catalog_ready(
+    if not _columns_declared(
+        target, target_columns, "C17", messages
+    ) or not _catalog_ready(
         emit, catalog_tables, target.name, target_columns, "C17", skips
     ):
         return
@@ -3181,7 +3183,9 @@ def _check_c17_reference(
     )
     if col.references_kind_column is None:
         assert col.references is not None
-        if _catalog_ready(emit, catalog_tables, source.name, needed, "C17", skips):
+        if _columns_declared(source, needed, "C17", messages) and _catalog_ready(
+            emit, catalog_tables, source.name, needed, "C17", skips
+        ):
             _c17_resolve(
                 emit,
                 source,
@@ -3197,7 +3201,9 @@ def _check_c17_reference(
         return
 
     kind_column = REF_KIND_PREFIX + suffix
-    if not _catalog_ready(
+    if not _columns_declared(
+        source, needed + (kind_column,), "C17", messages
+    ) or not _catalog_ready(
         emit, catalog_tables, source.name, needed + (kind_column,), "C17", skips
     ):
         return
@@ -3273,20 +3279,17 @@ def _check_c17_ids_of_kind_in(
             f"names no column of the owning records table (C3 failure) — skipped"
         )
         return
-    if not _catalog_ready(
-        emit,
-        catalog_tables,
-        membership.name,
-        ("fork_path", "record_id", col.name),
-        "C17",
-        skips,
-    ) or not _catalog_ready(
-        emit,
-        catalog_tables,
-        owner.name,
-        ("fork_path", "record_id", kind_column),
-        "C17",
-        skips,
+    member_read = ("fork_path", "record_id", col.name)
+    owner_read = ("fork_path", "record_id", kind_column)
+    if (
+        not _columns_declared(membership, member_read, "C17", messages)
+        or not _columns_declared(owner, owner_read, "C17", messages)
+        or not _catalog_ready(
+            emit, catalog_tables, membership.name, member_read, "C17", skips
+        )
+        or not _catalog_ready(
+            emit, catalog_tables, owner.name, owner_read, "C17", skips
+        )
     ):
         return
     eq = _quote_identifier(col.name)
@@ -3328,7 +3331,9 @@ def _check_c17_ids_of_kind_in(
                 f"name kind {kind!r}, which has no records table"
             )
             continue
-        if not _catalog_ready(
+        if not _columns_declared(
+            target, ("fork_path", "record_id"), "C17", messages
+        ) or not _catalog_ready(
             emit, catalog_tables, target.name, ("fork_path", "record_id"), "C17", skips
         ):
             continue
@@ -3373,8 +3378,9 @@ def _check_c17_member_kind(
         messages: Accumulator for failure messages.
         skips: Accumulator for skip messages.
     """
-    if not _catalog_ready(
-        emit, catalog_tables, membership.name, ("record_id", col.name), "C17", skips
+    read = ("record_id", col.name)
+    if not _columns_declared(membership, read, "C17", messages) or not _catalog_ready(
+        emit, catalog_tables, membership.name, read, "C17", skips
     ):
         return
     kq = _quote_identifier(col.name)
@@ -3406,7 +3412,8 @@ def _check_c17(emit: "Emit") -> CheckResult:
     it; an any-kind row's ref_kind__<n> is in references_kinds; every id of an
     ids_of_kind_in element resolves in the table its owning row names; every
     member__<f>__kind value is in its references_kinds. Messages name table,
-    column, record_id and reason.
+    column, record_id and reason. An identity column a clause reads that a
+    table's entry does not declare fails C17 on a table with rows.
 
     Args:
         emit: An open emit.
@@ -4198,13 +4205,9 @@ def _check_c19_type(
             if origin.link is not None and PROP_PREFIX + origin.link in declared
         )
     )
-    if not _catalog_ready(
-        emit,
-        catalog_tables,
-        table_spec.name,
-        ("fork_path", "record_id", "origin", "origin_number") + links,
-        "C19",
-        skips,
+    read = ("fork_path", "record_id", "origin", "origin_number") + links
+    if not _columns_declared(table_spec, read, "C19", messages) or not _catalog_ready(
+        emit, catalog_tables, table_spec.name, read, "C19", skips
     ):
         return
     tq = _quote_identifier(table_spec.name)
@@ -4266,7 +4269,9 @@ def _check_c19(emit: "Emit") -> CheckResult:
     non-NULL exactly on its declaring entry's rows; origin_number NULL exactly
     on listed rows; (origin, origin_number[, link]) unique per entry on the
     branch. Every engine-owned row (its record_kind an engine kind) carries
-    origin == "engine"; its origin_number is not constrained.
+    origin == "engine"; its origin_number is not constrained. A column it
+    reads that the table's entry does not declare fails C19 on a table with
+    rows.
 
     Args:
         emit: An open emit.
@@ -4286,13 +4291,17 @@ def _check_c19(emit: "Emit") -> CheckResult:
             _check_c19_type(
                 emit, table_spec, types[kind], catalog_tables, messages, skips
             )
-        elif kind in engine_kinds and _catalog_ready(
-            emit,
-            catalog_tables,
-            table_spec.name,
-            ("record_id", "origin"),
-            "C19",
-            skips,
+        elif (
+            kind in engine_kinds
+            and _columns_declared(table_spec, ("record_id", "origin"), "C19", messages)
+            and _catalog_ready(
+                emit,
+                catalog_tables,
+                table_spec.name,
+                ("record_id", "origin"),
+                "C19",
+                skips,
+            )
         ):
             rows = emit.query(
                 f'SELECT "record_id", "origin" '
@@ -4387,7 +4396,8 @@ def _check_c20(emit: "Emit") -> CheckResult:
 
     Per membership table, fork_path and owning record_id: join_index is
     0..n-1 with no gap or repeat, and joined_sim_time does not decrease as
-    join_index rises.
+    join_index rises. A column it reads that the table's entry does not
+    declare fails C20 on a table with rows.
 
     Args:
         emit: An open emit.
@@ -4399,14 +4409,14 @@ def _check_c20(emit: "Emit") -> CheckResult:
     skips: list[str] = []
     catalog_tables = _catalog_tables(emit)
 
+    read = ("fork_path", "record_id", "joined_sim_time", "join_index")
     for table_spec in emit.sidecar.tables():
-        if table_spec.category != "membership" or not _catalog_ready(
-            emit,
-            catalog_tables,
-            table_spec.name,
-            ("fork_path", "record_id", "joined_sim_time", "join_index"),
-            "C20",
-            skips,
+        if (
+            table_spec.category != "membership"
+            or not _columns_declared(table_spec, read, "C20", messages)
+            or not _catalog_ready(
+                emit, catalog_tables, table_spec.name, read, "C20", skips
+            )
         ):
             continue
         messages.extend(
@@ -4812,8 +4822,10 @@ def _double_literal(value: float) -> str:
 def _bound_literal(bound: float, duckdb_type: str, lower: bool) -> str:
     """A bound as a SQL literal that a value of `duckdb_type` compares with
     exactly as with the bound itself: for BIGINT the least integer at or
-    above a lower bound, the greatest at or below an upper one; for DOUBLE the
-    nearest double on the same side of an integer no double holds.
+    above a lower bound, the greatest at or below an upper one, held to one
+    past the BIGINT range so a bound beyond it keeps every BIGINT on its far
+    side; for DOUBLE the nearest double on the same side of an integer no
+    double holds.
 
     Args:
         bound: The entry's `min` (lower) or `max`.
@@ -4827,7 +4839,7 @@ def _bound_literal(bound: float, duckdb_type: str, lower: bool) -> str:
         return _double_literal(bound)
     if duckdb_type == "BIGINT":
         whole = math.ceil(bound) if lower else math.floor(bound)
-        return str(min(max(whole, -_PS_BIGINT_SPAN), _PS_BIGINT_SPAN))
+        return str(min(max(whole, -_PS_BIGINT_SPAN - 1), _PS_BIGINT_SPAN))
     if isinstance(bound, float):
         return _double_literal(bound)
     try:

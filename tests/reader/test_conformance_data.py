@@ -1751,6 +1751,25 @@ class TestC24:
         assert _check(emit_dir, "C24").passed is passes
 
     @pytest.mark.parametrize(
+        ("bounds", "value"),
+        [
+            pytest.param({"max": -1e19}, -(2**63), id="least_bigint_above_max"),
+            pytest.param({"max": -1e19}, -(2**63) + 1, id="next_bigint_above_max"),
+            pytest.param({"min": 1e19}, 2**63 - 1, id="greatest_bigint_below_min"),
+        ],
+    )
+    @pytest.mark.nonconformant_emit(checks={"C24"}, reason=_OUT_OF_BOUNDS)
+    def test_bigint_bound_beyond_every_bigint(
+        self, bounds: dict[str, float], value: int, tmp_path: Path
+    ) -> None:
+        """A `max` below every BIGINT holds no BIGINT within it, the least
+        included; nor does a `min` above every BIGINT: cell and history fail."""
+        emit_dir = _write_bounded_world(tmp_path, _bounded("BIGINT", **bounds), value)
+        result = _check(emit_dir, "C24")
+        assert result.passed is False
+        assert len(result.messages) == 2, result.messages
+
+    @pytest.mark.parametrize(
         ("value", "passes"),
         [
             pytest.param(
@@ -2349,15 +2368,53 @@ def _reads(
     also: frozenset[str] = frozenset(),
     also_empty: frozenset[str] = frozenset(),
 ) -> tuple[_ReadColumn, ...]:
-    """One `_ReadColumn` per column of `columns`, all read by `checks`."""
+    """One `_ReadColumn` per column of `columns`, all read by `checks` and by
+    the identity checks `_IDENTITY_READS` names for it."""
     return tuple(
-        _ReadColumn(table, column, frozenset(checks), also, also_empty)
+        _ReadColumn(
+            table,
+            column,
+            frozenset(checks) | _IDENTITY_READS.get((table, column), frozenset()),
+            also,
+            also_empty,
+        )
         for column in columns
     )
 
 
 _C4 = frozenset({"C4"})
 _C5 = frozenset({"C5"})
+
+_C17 = frozenset({"C17"})
+_C20 = frozenset({"C20"})
+_C17_C19 = frozenset({"C17", "C19"})
+_C17_C20 = frozenset({"C17", "C20"})
+
+_IDENTITY_READS: dict[tuple[str, str], frozenset[str]] = {
+    **{(_HOLDERS, column): _C20 for column in ("fork_path", "joined_sim_time")},
+    (_HOLDERS, "join_index"): _C20,
+    (_HOLDERS, "record_id"): _C17_C20,
+    (_WAITERS, "fork_path"): _C17_C20,
+    (_WAITERS, "record_id"): _C17_C20,
+    (_WAITERS, "joined_sim_time"): _C20,
+    **{(_ROLES_BOUND, column): _C20 for column in ("fork_path", "joined_sim_time")},
+    (_ROLES_BOUND, "record_id"): _C17_C20,
+    (_DECISION_BINDINGS, "fork_path"): _C20,
+    (_DECISION_BINDINGS, "record_id"): _C17_C20,
+    **{(table, "fork_path"): _C17 for table in (_REQUESTS, _DECISIONS, _QUEUES)},
+    **{(table, "record_id"): _C17_C19 for table in (_REQUESTS, _DECISIONS, _QUEUES)},
+    **{(table, "ref_kind__subject"): _C17 for table in (_REQUESTS, _DECISIONS)},
+    (_DECISIONS, "origin"): frozenset({"C19"}),
+    **{
+        (table, column): _C17_C19
+        for table in (_PATIENTS, _WARDS)
+        for column in ("fork_path", "record_id")
+    },
+}
+"""The columns C17 (a reference's source and target, an `ids_of_kind_in`
+element's membership and owner, a member kind), C19 (a type's or engine kind's
+origins) and C20 (a membership's join order) read, by table, beyond the checks
+`_READ_COLUMNS` lists with them."""
 
 _READ_COLUMNS = (
     *_reads(

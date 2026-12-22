@@ -502,6 +502,30 @@ def column_act_drafts(
     )
 
 
+def undeclared_column_drafts(
+    scope: "ResolutionScope", spec: "TableSpec", read: "Collection[str]"
+) -> frozenset[int] | None:
+    """The drafts reaching a table entry that lacks a column a check reads
+    (`conformance._columns_declared`), or None when it declares every one: on
+    a table with rows any column act on it; on an empty one none, for it
+    passes.
+
+    Args:
+        scope: The operation's resolution scope.
+        spec: The table entry after the operation.
+        read: The columns the check reads of it.
+
+    Returns:
+        Indices into scope.drafts, or None.
+    """
+    declared = {column.name for column in spec.columns}
+    if declared.issuperset(read):
+        return None
+    if scope.state.tables[spec.name].data.num_rows == 0:
+        return frozenset()
+    return column_act_drafts(scope, spec.name, None)
+
+
 def edge_table(
     rows: pa.Table,
     keys: "Sequence[str]",
