@@ -1,4 +1,5 @@
 # Allowed moves for sprint revendor-20 (plan finish, C2 part 1). Control copies it to control2/allowed/revendor-20.toml.
+# Widened at the sprint end (revendor-20-c, kit rehearsal 2026-12-22): the packed copy's sidecar and the tier-1 snapshots.
 # Two groups: forge's own goldens (this branch), and the nightly's exports once the kits read the format-20 emits.
 sprint = "revendor-20"
 repo = "forge"
@@ -26,6 +27,7 @@ paths = [
   "forge-clean-identity/*/*-manifest.json", "forge-clean-identity/*/*-readme.md",
   "forge-real-emit-*/x-*/*/*-manifest.json", "forge-real-emit-*/x-*/*/*-readme.md",
   "merge-gate/*/*/*-manifest.json", "merge-gate/*/*/*-readme.md",
+  "forge-real-emit-*/corrupt/packed/base.json",
 ]
 
 [[move]]
@@ -70,7 +72,7 @@ cause = "composite PR #211 (control, 2026-12-21): invented values are drawn by n
 paths = [
   "forge-clean-identity/nhs-*/*", "forge-clean-identity/saas-billing-*/*", "forge-clean-identity/security-logs-*/*",
   "forge-clean-identity/parent-child-*/*", "forge-clean-identity/retail-*/*", "forge-clean-identity/ride-sharing-marketplace-*/*",
-  "forge-real-emit-*/x-*/*/*",
+  "forge-real-emit-*/x-*/*/*", "forge-real-emit-*/x-*/tier1/snapshot/*",
 ]
 
 # NOT allowed: any column of a clean export that is not an invented person, company, product or place of one, in any world;
