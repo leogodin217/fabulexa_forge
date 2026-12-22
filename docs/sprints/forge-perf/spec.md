@@ -168,7 +168,7 @@ longer than Cascade's; nothing before.
 **Capabilities touched** (`docs/CAPABILITIES.md`): the reader (a staged-relation surface on the
 emit connection), derivations (the truncated tape presented through staged relations), playback
 tier 2 and the incremental driver (both read the tape), the source exporter (the event log), the
-dimensional exporter (the date-range guard), ⟨writers⟩, ⟨others by § 2⟩.
+dimensional exporter (the date-range guard), the writers (CSV streaming and rendering, DuckDB writers' settings), conformance (`validate`), the base exporter (copy order) and the corrupters (memory).
 
 **Not included**
 - A literal per-window ask cost (§ 3, options 1 and 2): filed as a large finding.
@@ -186,8 +186,8 @@ normative algorithm) is rewritten after the sprint to say the replacing relation
 
 ## Success criteria
 
-- [ ] Every phase's named rows gain what its section says, measured on the real emits at the
-      phase's end (median of two; three when within 5 points of a line), or the phase is reverted.
+- [ ] Every phase's gain check is recorded (its named rows before and after on the real emits) and no
+      § 1 row is more than 50 % worse; a gain far from its prediction is explained in the phase note.
 - [ ] Every output byte-identical (§ 4): no golden under `tests/**/golden/**` moves; the
       clean-identity kit's `compare` matches on every published config (Cascade's included);
       the answer digests of § 4 match; drips and corrupted bundles equal.
@@ -347,15 +347,16 @@ Gates, every phase (policy § Verification budget, forge; control 2026-12-22): `
 failing run stops early; after a fix the failed tests first, then `make check` once. Each phase
 ends with its **gain check** on the real emits: its named rows, before (the phase's base commit)
 and after, one exclusive run at a time, batched, letting waiting suites through after about ten
-minutes of exclusive time. A phase that does not gain what it names is reverted and filed with its
-numbers. The byte-identity check of § 4 for the rows it touches runs in the same batch.
+minutes of exclusive time. The check confirms the predicted gain and that no row of § 1 got more than
+50 % worse (the policy's gate: fixed in the same phase). A phase is reverted only if its output moves
+or it makes the code worse without the gain that was its reason (owner, 2026-12-22). The byte-identity check of § 4 for the rows it touches runs in the same batch.
 
 ### Phase 0: The cost kit in forge — 2 h
 **Cause:** the round's gains (above all the playback asks) are measured by nothing in the repo or
 the nightly, so neither the gain checks below nor a later loss can be read. **Purpose:** a forge
 tool that runs § 1's rows and § 3's ask rounds and prints wall, peak, CPU seconds, THP and refused
 asks, so every phase's gain check and the nightly use one command.
-**Keep if:** it reproduces § 1's and § 3's figures on main within ±15 % (policy § Tuning tolerance).
+**Gain check:** it reproduces § 1's and § 3's figures on main within ±15 % (policy § Tuning tolerance).
 **Steps:** none.
 
 | Action | File |
@@ -371,7 +372,7 @@ truncated relation materialized once per horizon on the emit's connection (`read
 reads and its `MATERIALIZED` flag gone. Callers that compile on a tape register it: the dimensional
 horizon compile, the source horizon compile, shaped `state`; the dimensional fk guard and the source
 elected-key check read through the same wrap.
-**Keep if** (gain check, Cascade and nhs): the board's app round (window 4 h, mid) −10 % wall or
+**Gain check** (Cascade and nhs): the board's app round (window 4 h, mid) −10 % wall or
 more (prototype −75 %); the nhs drip −10 % wall (prototype −77 %); every ask of § 3's rounds
 answers at 3 GB; Cascade's drip runs. Peaks no higher than today on any § 1 row.
 **Steps:** `source → migrate (fan-out, 5 files) → author (2 files)`.
@@ -399,8 +400,8 @@ tests/exporters` passed but for the migrated files above.
 (§ 1 cause 2). **Purpose:** `_build_numbered_log_sql` stages its arms one at a time into a
 single-read relation and numbers over it (contract above); the source export, the windowed source
 compile and shaped source asks all take it.
-**Keep if:** Cascade's source export −20 % peak or more (stage alone 2.68 → 1.5 GiB; whole export
-⟨L⟩); no § 1 source row slower by more than 10 %.
+**Gain check:** Cascade's source export peak (stage alone 2.68 → 1.5 GiB; whole export
+whole export measured in the build first); every § 1 source row, wall and peak.
 **Steps:** none.
 
 | Action | File |
@@ -410,16 +411,35 @@ compile and shaped source asks all take it.
 | Create | `tests/exporters/source/test_event_log_staged.py` (arms staged = one statement, rows and ids in order, on the spanning fixture, a membership source, a same-instant tie on a marked bundle, a window) |
 | Create | `docs/sprints/forge-perf/demos/phase_2_event_log_staged.py` |
 
-### Phase 3: ⟨GUARD PHASE⟩
+### Phase 3: The date-range guard reads a staged result — 3 h
+**Cause:** `check_date_refs_in_range` runs each guarded fact query a second time for MIN/MAX
+(1.5 s of nhs dimensional's 6.6 s; where nhs drip's peak climbed). **Purpose:** each guarded part is
+staged once as a single-read relation (`stage_guarded_specs`); the guard aggregates the staged rows,
+the writers and the shaped asks read them; the fact query runs once; "refuse before any write" holds
+(every guarded spec is staged and checked before the first write).
+**Gain check:** nhs dimensional and nhs drip wall and peak, Cascade's drip; ⟨G⟩.
+**Steps:** none.
 
-**Handoff after phase 3** (`~/.claude/handoffs/forge-perf/HANDOFF.md`, "Control session: HANDOFF READY").
+| Action | File |
+|---|---|
+| Modify | `src/fabulexa_forge/exporters/date_dimension.py` |
+| Modify | `src/fabulexa_forge/exporters/dimensional/engine.py` (the full-export entry stages before guarding) |
+| Modify | `src/fabulexa_forge/incremental/driver.py` (each window's write) |
+| Modify | `src/fabulexa_forge/playback/shaped.py` (`window`, `state`) |
+| Create | `tests/exporters/dimensional/test_guard_staged.py` (a violation still refuses before any file exists; written rows equal the part's, in order; a duckdb and a csv write; a window; a shaped ask) |
+| Create | `docs/sprints/forge-perf/demos/phase_3_guard_staged.py` |
+
+Prototype: scratch branch `proto-horizon`, commit `range guard reads a staged relation`; the
+date-dimension, incremental, playback and recipe tests passed (but for phase 1's migrated files).
+
+**Handoff after phase 2** (`~/.claude/handoffs/forge-perf/HANDOFF.md`, "Control session: HANDOFF READY").
 
 ### Phase 4: validate reads the catalog once and compares cells in SQL — 4 h
 **Cause:** each check re-reads the catalog, and C6 (and C22) render every cell in Python to
 compare it (finding `validate-on-cascade-43-at-base-format-20`). **Purpose:** one catalog snapshot
 per run; C6 and C22 compare in SQL and send only the rows that may fail to the codec, so every
-message is the codec's as today. C1's cached validator is **not** part of it (dropped, § 2).
-**Keep if:** Cascade `validate` −10 % wall (prototype −40 %); its first check is `validate`'s
+message is the codec's as today. C1's validator is built and schema-checked once per process, its `SchemaError` path kept inside C1.
+**Gain check:** Cascade and nhs `validate` wall (prototype −40 %, −30 %); its first check is `validate`'s
 stdout, stderr and exit identical on the four clean emits and three corrupted bundles.
 **Steps:** none.
 
@@ -429,12 +449,12 @@ stdout, stderr and exit identical on the four clean emits and three corrupted bu
 | Create | `tests/reader/test_conformance_sql_compare.py` (C6/C22: every DuckDB type, a DOUBLE left to the codec, a failing row's message unchanged) |
 | Create | `docs/sprints/forge-perf/demos/phase_4_validate.py` |
 
-Prototype: `~/.../scratchpad/vh/proto-validate.patch` (drop its `_schema.py` part).
+Prototype: `/tmp/claude-1000/s/495055556443/scratchpad/vh/proto-validate.patch` (also in `~/.cache/forge-perf-plan/`).
 
 ### Phase 5: Base mode orders copies only where a record has copies — 3 h
 **Cause:** S5 sprint 4's total copy order runs on every records table of every bundle. **Purpose:**
 the total order only where a record is copied (a marked bundle, or a duplicated `record_id`).
-**Keep if:** security-logs base −20 % peak (prototype −24 %, medians of 3).
+**Gain check:** security-logs and retail base peak (prototype −24 %, −10 %, medians of 3).
 **Steps:** none. Same files as origin-off (`exporters/base/renders.py`), already on main.
 
 | Action | File |
@@ -448,21 +468,54 @@ the total order only where a record is copied (a marked bundle, or a duplicated 
 freed buffers, and the base writer sorts into a second Arrow copy. **Purpose:** drop each
 operation's kept tables once its impacts resolve; sort straight into the output DuckDB; lower
 DuckDB's allocator flush thresholds on corrupt's own connections (not process-wide).
-**Keep if:** security-logs corrupt −20 % peak, **median of three** (prototype −21 % on one run:
-reverted and filed if the median misses).
+**Gain check:** security-logs and Cascade corrupt, wall and peak, median of three (prototype:
+3.40 → 2.69 GiB on one run). Kept on identical output even if the gain is smaller: the design is better.
 **Steps:** none.
 
 | Action | File |
 |---|---|
 | Modify | `src/fabulexa_forge/corrupters/engine.py`, `src/fabulexa_forge/corrupters/base_writer.py`, `src/fabulexa_forge/corrupters/state.py` |
-| Modify | `tests/corrupters/test_base_writer.py` (the two tests that patch `_canonical_rows`), the spy test of typed projections |
+| Modify | `tests/corrupters/test_base_writer.py`, `tests/corrupters/test_working_connection.py` (the tests that patch `_canonical_rows`), and the spy test of typed projections |
 | Create | `docs/sprints/forge-perf/demos/phase_6_corrupt_memory.py` |
 
-**Handoff after phase 6.**
+**Handoff after phase 5** (`HANDOFF.md`, "HANDOFF READY").
 
-### Phase 7: ⟨CSV PHASE⟩
+### Phase 7: The CSV writer streams, writes and renders by column — 5 h
+**Cause:** `write_csv` materializes a whole part as Arrow, renders every cell in Python
+(`to_pylist`, a round-trip check per temporal column) and buffers the table's whole CSV text before
+writing it. **Purpose:** read the part as DuckDB record batches (`fetch_record_batch` on the emit's
+connection), write each batch straight to the file, and render the six common types (string,
+integer, boolean, date, timestamptz at µs, nothing else) as Arrow compute does it, byte for byte as
+`csv.writer` would; every other type keeps today's Python path.
+**Gain check:** security-logs dimensional and Cascade source wall and peak (streaming and direct
+write: 1.23 → 0.99 GiB on security-logs, medians of 3); the Arrow rendering ⟨C⟩.
+**Steps:** none.
 
-### Phase 8: Cleanup — 6 h (15 % of the estimate)
+| Action | File |
+|---|---|
+| Modify | `src/fabulexa_forge/writers/csv.py` |
+| Modify | `src/fabulexa_forge/reader/carriage.py` (a batched form of `carry_query`) |
+| Create | `tests/writers/test_csv_rendering_parity.py` (per rendered type: NULL, quoting of `,` `"` `\r` `\n`, a lone empty field, DST offsets, pre-1970 instants, floats left to Python; byte-equal to `csv.writer` over `_format_column`) |
+| Create | `docs/sprints/forge-perf/demos/phase_7_csv_writer.py` |
+
+Prototypes: `forge-csv` (rendering) and the marked agent's `MP_D1`/`MP_D3` (streaming, direct write).
+
+### Phase 8: The DuckDB writers open under the reader's settings — 1 h
+**Cause:** `writers/duckdb.py` (two sites) and `incremental/cursor.py` call `duckdb.connect` directly,
+taking the host's cores and memory instead of the 4-thread cap, 3 GB limit and spill directory.
+**Purpose:** `connect_configured` at each site. **Gain check:** security-logs dimensional `--fmt duckdb`
+wall and peak no worse (⟨W⟩); the reason to build is the design.
+**Steps:** none.
+
+| Action | File |
+|---|---|
+| Modify | `src/fabulexa_forge/writers/duckdb.py`, `src/fabulexa_forge/incremental/cursor.py` |
+| Modify | `tests/reader/test_connect_configured.py` (the writers' connections carry the settings) |
+| Create | `docs/sprints/forge-perf/demos/phase_8_duckdb_writers.py` |
+
+**Handoff after phase 8.**
+
+### Phase 9: Cleanup — 6 h (15 % of the estimate)
 The small findings of the touched code and the phase reviews; the clean-identity compare and the
 answer digests once more over the final tree; `docs/architecture` (`playback.md` § Realization and
 § Real-scale bounds, `derivations.md` § The truncated-tape surface, `reader.md`, `source.md`
@@ -504,7 +557,7 @@ in the order a phase meets it:
    `base.json` byte-identical and every table equal both ways (EXCEPT ALL); `validate`'s stdout,
    stderr and exit identical on the four clean emits and on the three corrupted bundles of item 4.
 
-The prototypes passed 1, 2 (with the named test migrations), 4 and 5 where run: ⟨IDENT⟩.
+What the prototypes passed: 1 and 2 with the named test migrations (phases 1 to 3); 4 for the nhs drip (37 files), nhs and security-logs one-shot dimensional, security-logs and retail base clean and marked (phase 5), the corrupted bundles of security-logs and Cascade (phase 6), `validate` on three corrupted bundles (phase 4); 5 for 306 Cascade source answers (none different, 6 newly answered). Not yet run, so the build runs them first: the dimensional answer digests, `validate` on the clean emits, phase 6's final code on security-logs.
 
 ## 5. Phases: see § Phases above.
 
@@ -523,13 +576,13 @@ Not measured anywhere, so a loss of this round's gains would not show:
 1. **The playback asks.** Add a nightly check `asks` that runs a fixed round on Cascade through
    forge's own API: the board's app tables (window 4 h at ½, state at 0), its warehouse tables
    (window 24 h at ½, state at ½), every dimensional table's state at ½, with wall, peak and the
-   number of refused asks. The driver belongs in forge (`tools/qa/asks_cost.py`, phase ⟨n⟩), the
+   number of refused asks. The driver belongs in forge (`tools/qa/asks_cost.py`, phase 0), the
    check line in factory.toml (control's). Flag: any refused ask; wall or peak drift as configured.
 2. **Cascade's drip** in `drip-timings` (`peaks.sh <tree> night nhs security-logs cascade-coffee-supply`):
    it is refused today, so add it only after phase 1 lands (it would fail tonight).
 3. **validate** and **corrupt** wall and peak as rows of their own for Cascade (the largest emit):
    `validate` is timed nowhere; corrupt on Cascade (6.98 GiB today, over the 4 GiB bound) is not run.
-   ⟨depends on § 2 items 3, 12⟩
+   Both are built in this round (phases 4 and 6), so both need a row to hold their gain.
 4. The source export of Cascade is in clean-identity from tonight (2.65 GiB today): no new check.
 
 Tonight's nightly runs on main 0d7aa9dc, i.e. this plan's baseline: its figures become the
@@ -560,9 +613,9 @@ Tonight's nightly runs on main 0d7aa9dc, i.e. this plan's baseline: its figures 
    the same rule.
 6. **Phase 0 first**: the build needs § 3's rounds as a repo command for its own gain checks;
    the nightly takes the same command.
-7. **Dropped under the line, not stretched**: four items within 1 to 6 points of their line (the
-   S5 rises at −15 %, −19.5 %, −4 %; C1 at 3 %) are dropped, not combined into one phase to clear
-   the line together: the policy reads per item, and combining would hide which change costs memory.
+7. **Ranked by worth, not by a line** (owner, 2026-12-22): built where the gain or the design pays for
+   the effort (C1's cache, the DuckDB writers and corrupt's memory carry themselves on design); left where
+   the change adds a branch for a small gain (tie ranking, marked-only closing versions).
 8. **The CSV writer**, which no finding names, is planned because the measurement found it ⟨C⟩
    (policy § Deciding: adding scope is allowed with notice; this is the notice).
 
@@ -617,9 +670,10 @@ Tonight's nightly runs on main 0d7aa9dc, i.e. this plan's baseline: its figures 
 | `src/fabulexa_forge/exporters/source/engine.py` | registers the tape (1) and the log's arms (2) |
 | `src/fabulexa_forge/playback/shaped.py` | registers the tape for `state` (1) |
 | `src/fabulexa_forge/exporters/source/events.py` | the log's arms staged (2) |
-| ⟨guard files⟩ | (3) |
+| `src/fabulexa_forge/exporters/date_dimension.py`, `incremental/driver.py` | guarded parts staged once (3) |
 | `src/fabulexa_forge/reader/conformance.py` | one catalog snapshot; C6/C22 compare in SQL (4) |
 | `src/fabulexa_forge/exporters/base/engine.py`, `renders.py` | total copy order only where copied (5) |
 | `src/fabulexa_forge/corrupters/engine.py`, `base_writer.py`, `state.py` | drop kept tables; write without the Arrow copy; allocator thresholds (6) |
-| ⟨csv files⟩ | (7) |
+| `src/fabulexa_forge/writers/csv.py`, `reader/carriage.py` | streamed batches, direct write, Arrow rendering (7) |
+| `src/fabulexa_forge/writers/duckdb.py`, `incremental/cursor.py` | `connect_configured` (8) |
 | tests and demos | as each phase's table |
