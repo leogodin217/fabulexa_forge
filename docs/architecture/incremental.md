@@ -133,7 +133,11 @@ midnight Monday (ISO-8601); month → midnight on the 1st. `B_1` is the first bo
 **strictly after** `start_instant`, so window 0 is partial when the anchor starts
 mid-period (an 08:00 anchor gives an `[08:00, midnight)` day-0 window) and full when
 the anchor sits on a boundary. Window widths are physical durations between boundary
-instants — a DST-crossing day is 23 or 25 hours of physical ns, faithfully.
+instants — a DST-crossing day is 23 or 25 hours of physical ns, faithfully. The
+offset of a boundary (or a range bound) is the elapsed time between two UTC instants:
+the start and the bound share the anchor's tzinfo, and Python subtracts two such
+datetimes on their wall clocks, which would put every bound between a zone's two
+clock changes an hour off.
 
 A civil boundary that is nonexistent (DST gap) or ambiguous (fold) resolves to the
 **earliest valid instant at or after the civil time** (`fold=0`; a gap shifts the
@@ -422,10 +426,15 @@ manifest's embedded config keeps the fields —
 [`companion-artifacts.md`](companion-artifacts.md) § The manifest), the
 resolved anchor (`start_instant` ISO + IANA key, plus `grain` when elected, or
 null), the SHA-256 of `base.json`'s
-bytes, the sole branch's `fork_path`, the `fmt`, and the package version. `--next`
-recomputes it and refuses on mismatch (`IncrementalFingerprintMismatch`): changed
-config, changed rebase flags, a different emit, or a code upgrade mid-drip all halt
-rather than splice an inconsistent seam.
+bytes, the sole branch's `fork_path`, the `fmt`, the package version, and, when an
+anchor resolves, the bound rule (`bounds: utc-elapsed`, the elapsed-time offset
+above). `--next` recomputes it and refuses on mismatch
+(`IncrementalFingerprintMismatch`): changed config, changed rebase flags, a different
+emit, or a code upgrade mid-drip all halt rather than splice an inconsistent seam. An
+anchored drip begun when forge counted wall clocks (its bounds an hour early or late
+between two clock changes) carries no bound rule, so its next window refuses rather
+than leave out or repeat that hour; the author starts it again into a fresh target. A
+sim-time drip converts no wall clock and carries none.
 
 The document also carries, under the key `supplements`, a map from supplement
 name to `{"columns": [[name, canonical type], …], "sha256": <hex or null>}`

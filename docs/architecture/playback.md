@@ -603,8 +603,8 @@ selection naming no declared table materializes it without opening a horizon
 or a truncated tape, and its answer is identical at every `T` and every
 window. The range guard is data-dependent and so runs per ask, over the ask's
 materialized tables, after the selection gates and `WindowKeyDuplicate` and
-before the ask returns; a violation raises `DateRefOutOfRange` from the ask —
-the one way a `date_ref`-bearing ask refuses after open.
+before the ask returns; a violation refuses the ask (`PlaybackRefused`, chained
+from `DateRefOutOfRange`) — the one way a `date_ref`-bearing ask refuses after open.
 
 **Table selection.** `tables` is any non-empty collection of the names
 `tables()` reports (a singleton included), or `None` for the whole shape. Set
@@ -838,7 +838,7 @@ zero events and zero-row typed tables (declared atoms always answer).
 Selection-resolvability failure raises `PlaybackError` at open, before any data
 read — except a `properties` / `fields` name absent on a marked bundle, which
 becomes a notice at open (§ Over a marked bundle); a statement that fails during
-a pull raises `RunDatabaseError` from the pull that ran it; a source shape with
+a pull (DuckDB's memory limit included) refuses the pull that ran it; a source shape with
 `anchor=None` raises at `open_shaped_playback`; a
 tier-2 table selection that is a bare `str`, empty, or names an undeclared
 table raises `PlaybackError` before any compile; a dimensional shape's data
@@ -846,9 +846,18 @@ guards (`WindowKeyDuplicate` / `ElectedKeyDuplicate`) raise on an unmarked
 bundle's ask whose selection runs them and refuse that ask whole, and on a marked
 bundle deliver their notices and answer, while a source shape's elected-key
 check notices and answers on any bundle; `window(T, T)` (the empty tape
-at both horizons for `T = 0`) answers empty deltas and whole snapshots. Upstream guard/reader
-errors (`ExportError`, `TableNotFoundError`, the version gate) pass through
-untouched.
+at both horizons for `T = 0`) answers empty deltas and whole snapshots.
+
+Two exception types leave the seam. `PlaybackError` is the caller's contract
+violation. `PlaybackRefused` (`playback.refusal`) is an ask forge cannot answer:
+every ask — tier 1's `events`, `snapshot` tables and `seek` halves, tier 2's
+`window` / `state`, a stream head's `events` / `seek` — turns a reader or exporter
+error raised while answering (a failed statement, a data guard that refuses the ask)
+into `PlaybackRefused`, with that error's message and notes and the error itself as
+`__cause__`; a lazy ask raises it from the pull. It is an `ExporterError`, so the
+`stream` command, which plays a stream head, reports it as any export failure.
+Opening a head is not an ask: its errors (`ExportError`, `TableNotFoundError`, the
+version gate) pass through untouched.
 
 ### Real-scale bounds
 

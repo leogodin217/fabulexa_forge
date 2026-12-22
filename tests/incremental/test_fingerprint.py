@@ -5,12 +5,17 @@ All tests are pure: no IO, no DuckDB, no emit.
 
 from __future__ import annotations
 
+import hashlib
+import json
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
-from fabulexa_forge.anchor import EffectiveAnchor
+from fabulexa_forge.anchor import EffectiveAnchor, anchor_to_json
 from fabulexa_forge.config.models import ExportConfig
-from fabulexa_forge.incremental.fingerprint import compute_fingerprint
+from fabulexa_forge.incremental.fingerprint import (
+    _FINGERPRINT_EXCLUDE,
+    compute_fingerprint,
+)
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -465,3 +470,31 @@ def test_fingerprint_changes_on_config() -> None:
         }
     )
     assert _fp(config=cfg_a) != _fp(config=cfg_b)
+
+
+def _fingerprint_before_the_bound_rule(anchor: EffectiveAnchor | None) -> str:
+    """`_fp()`'s inputs digested as forge did before an anchored drip's
+    fingerprint named its bound rule: the same document without `bounds`."""
+    document = {
+        "anchor": anchor_to_json(anchor),
+        "config": _config().model_dump(mode="json", exclude=_FINGERPRINT_EXCLUDE),
+        "fmt": "duckdb",
+        "fork_path": "root",
+        "package_version": "1.0.0",
+        "sidecar_sha256": "a" * 64,
+        "supplements": {},
+    }
+    canonical = json.dumps(document, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+def test_an_anchored_drip_begun_before_the_bound_rule_no_longer_matches() -> None:
+    """An anchored drip's fingerprint names how its wall-clock bounds become
+    offsets, so one stored before that rule differs and its drip halts."""
+    anchor = _anchor("America/Los_Angeles")
+    assert _fp(anchor=anchor) != _fingerprint_before_the_bound_rule(anchor)
+
+
+def test_a_sim_time_drips_fingerprint_is_unchanged_by_the_bound_rule() -> None:
+    """A sim-time drip converts no wall clock: its fingerprint is as before."""
+    assert _fp(anchor=None) == _fingerprint_before_the_bound_rule(None)

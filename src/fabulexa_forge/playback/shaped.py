@@ -85,6 +85,7 @@ from fabulexa_forge.exporters.supplements import (
 )
 from fabulexa_forge.incremental.windows import Window
 from fabulexa_forge.playback.errors import PlaybackError
+from fabulexa_forge.playback.refusal import refuses
 from fabulexa_forge.reader.emit import Emit, pin_session_timezone
 
 if TYPE_CHECKING:
@@ -506,9 +507,10 @@ def _open_source(
 
     Open validates the FULL-export shape. A config whose `columns` /
     `rename` names `last_mutation_sim_time` therefore opens and serves
-    `state()`; its first `window()` ask raises `SourceColumnUnresolved` from
-    the windowed plan build — the source mode's one windowed refusal,
-    surfaced as a plan-time error rather than a decl field (the refusal is
+    `state()`; its first `window()` ask refuses with `PlaybackRefused`,
+    chained from the windowed plan build's `SourceColumnUnresolved` — the
+    source mode's one windowed refusal, surfaced as a plan-time error
+    rather than a decl field (the refusal is
     per-column, not per-table-class; a dimensional decl's class is never a
     refusal).
 
@@ -601,6 +603,7 @@ class ShapedPlayback:
         """
         return self._table_decls
 
+    @refuses
     def window(
         self,
         start_sim_time: int,
@@ -643,18 +646,20 @@ class ShapedPlayback:
             PlaybackError: Negative bounds or start > end; `tables` a bare
                 str, or empty; a name tables() does not report. All before
                 any compile.
-            ExportError: WindowKeyDuplicate for a selected 'upsert' table at
-                the end horizon, on an unmarked bundle (on a marked bundle
-                the table is delivered 'snapshot' with one
-                `window-key-duplicate` notice); ElectedKeyDuplicate on a
-                selected table's guarded edge or a dim it reaches
-                (dimensional); a source
-                business rule for a plan at an opened horizon (source). The
-                ask is atomic: any of these refuses every selected table.
-            TemporalClassUnavailableError: A consulted column's temporal pair
-                is absent or out of enum (non-conformant emit).
-            DateRefOutOfRange: A selected table's `date_ref` value lies
-                outside the declared `date_dimension` range.
+            PlaybackRefused: Forge cannot answer the ask, chained from
+                the reader's or exporters' error: WindowKeyDuplicate for a
+                selected 'upsert' table at the end horizon, on an unmarked
+                bundle (on a marked bundle the table is delivered
+                'snapshot' with one `window-key-duplicate` notice);
+                ElectedKeyDuplicate on a selected table's guarded edge or a
+                dim it reaches (dimensional); a source business rule for a
+                plan at an opened horizon (source); a consulted column's
+                temporal pair absent or out of enum
+                (TemporalClassUnavailableError, non-conformant emit); a
+                selected table's `date_ref` value outside the declared
+                `date_dimension` range (DateRefOutOfRange); a statement
+                that failed (RunDatabaseError). The ask is atomic: any of
+                these refuses every selected table.
         """
         if start_sim_time < 0 or end_sim_time < start_sim_time:
             raise PlaybackError(
@@ -697,6 +702,7 @@ class ShapedPlayback:
         )
         return dimensional_tables + static_tables
 
+    @refuses
     def state(
         self,
         at_sim_time: int,
@@ -743,14 +749,16 @@ class ShapedPlayback:
                 every openable plan binds against the truncated tape.
                 last_mutation_sim_time reads bind against the recorded
                 trail the view presents, honest at T.
-            ExportError: ElectedKeyDuplicate on a selected table's guarded
-                edge or a dim it reaches (dimensional); a source business
-                rule for the plan at T (source). The ask
-                is atomic: any of these refuses every selected table.
-            TemporalClassUnavailableError: A consulted column's temporal pair
-                is absent or out of enum (non-conformant emit).
-            DateRefOutOfRange: A selected table's `date_ref` value lies
-                outside the declared `date_dimension` range.
+            PlaybackRefused: Forge cannot answer the ask, chained from
+                the reader's or exporters' error: ElectedKeyDuplicate on a
+                selected table's guarded edge or a dim it reaches
+                (dimensional); a source business rule for the plan at T
+                (source); a consulted column's temporal pair absent or out
+                of enum (TemporalClassUnavailableError, non-conformant
+                emit); a selected table's `date_ref` value outside the
+                declared `date_dimension` range (DateRefOutOfRange); a
+                statement that failed (RunDatabaseError). The ask is
+                atomic: any of these refuses every selected table.
         """
         if at_sim_time < 0:
             raise PlaybackError(_STATE_TIME_INVALID_MSG.format(at_sim_time=at_sim_time))
@@ -821,8 +829,8 @@ def open_shaped_playback(
     last_mutation_sim_time by the mode's reserved output-name check (the
     presentation-name posture). After open, the only ask-time refusals are
     the data guards (WindowKeyDuplicate on an unmarked bundle,
-    ElectedKeyDuplicate, a source business rule) and the selection gates
-    (`PlaybackError`). The shape is the config's mode + mode
+    ElectedKeyDuplicate, a source business rule), each as `PlaybackRefused`,
+    and the selection gates (`PlaybackError`). The shape is the config's mode + mode
     section + shared exporter features; the config's rebase block is not
     read (the caller resolves the anchor) and its incremental block is not
     read (cadence-boundary sequences are the caller's job — the seam speaks

@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING, Iterator
 from fabulexa_forge.derivations.guard import require_single_branch
 from fabulexa_forge.playback.errors import PlaybackError
 from fabulexa_forge.playback.events import PlaybackEvent, iter_playback_events
+from fabulexa_forge.playback.refusal import refusing_iter
 from fabulexa_forge.playback.selection import resolve_selection
 from fabulexa_forge.playback.snapshot import PlaybackPosition, PlaybackSnapshot
 from fabulexa_forge.reader.emit import pin_session_timezone
@@ -107,15 +108,18 @@ class Playback:
 
         Raises:
             PlaybackError: start_sim_time > end_sim_time, or a negative bound.
+            PlaybackRefused: From a pull forge cannot answer.
         """
         _validate_event_bounds(start_sim_time, end_sim_time)
-        return iter_playback_events(
-            self._emit,
-            self._resolved,
-            self._anchor,
-            self._fork_path,
-            start_sim_time,
-            end_sim_time,
+        return refusing_iter(
+            iter_playback_events(
+                self._emit,
+                self._resolved,
+                self._anchor,
+                self._fork_path,
+                start_sim_time,
+                end_sim_time,
+            )
         )
 
     def snapshot(self, at_sim_time: int) -> PlaybackSnapshot:
