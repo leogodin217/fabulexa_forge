@@ -3,8 +3,8 @@
 # Teaches: A plausible wrong value. `resample` replaces each status in history
 #   with one drawn from the same column, so every value is one the data really
 #   uses. It is caught on a series' latest row, which must equal the record's
-#   current value, and where it repeats the row before it, because
-#   consecutive values must differ. Elsewhere it is invisible.
+#   current value (C6), and where it repeats the row before it (C22),
+#   because consecutive values must differ. Elsewhere no check reads it.
 #
 # validate: C6 (the history round-trip) and C22 (a series' values change)
 #   fail.

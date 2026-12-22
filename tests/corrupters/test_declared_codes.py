@@ -1,13 +1,13 @@
-"""What `corrupt` declares in `contract_rules`, and of C21 to C24 in `impact`,
-against an independent reader.
+"""What `corrupt` declares of C21 to C24 and C26 in `impact`, against an
+independent reader.
 
-`_contract_checker` works out each defect's broken checks and rules from the
-bundles and the defect's location alone. They must equal the declared ones on
-every one-operation golden case, read from its committed output (which
+`_contract_checker` works out each defect's broken checks from the bundles and
+the defect's location alone. They must equal the declared ones on every
+one-operation golden case, read from its committed output (which
 `test_golden_output` holds to a fresh run), and on one-operation runs over
-`build_run_intervals`, which break the rules no golden breaks. Those runs also
-state their declaration outright, so an error the two readings shared would
-still fail.
+`build_run_intervals`, which break what no golden breaks. Those runs also state
+their declaration outright, so an error the two readings shared would still
+fail.
 """
 
 from __future__ import annotations
@@ -19,15 +19,13 @@ from typing import TYPE_CHECKING, Any
 import pytest
 from _support.corrupt_runs import run_corrupt
 
-from fabulexa_forge.corrupters import ContractRule
 from fabulexa_forge.reader import open_emit, validate
 
 from ._contract_checker import (
-    RULES,
     Bundle,
     broken_subjects,
-    checked_rules,
-    declared_rules,
+    checked_codes,
+    declared_codes,
     read_bundle,
     read_defects,
     read_golden,
@@ -48,7 +46,6 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 _C26 = ("C26",)
-_CONTRACT_ONLY = ("contract-only",)
 _NONE = ("none",)
 
 _ONE_OPERATION = [case for case in GOLDEN_CASES if len(case.operations) == 1]
@@ -63,7 +60,6 @@ class _Run:
     name: str
     operation: Mapping[str, object]
     impact: tuple[str, ...]
-    rules: tuple[str, ...]
 
 
 def _operation(
@@ -92,56 +88,48 @@ def _distorted(collection: RunCollection, owner: str, mode: str) -> dict[str, ob
 def _collection_runs(label: str, collection: RunCollection) -> list[_Run]:
     """The runs that act on the intervals of one collection."""
     return [
-        _Run(f"{label}-{name}", operation, impact, rules)
-        for name, operation, impact, rules in (
+        _Run(f"{label}-{name}", operation, impact)
+        for name, operation, impact in (
             (
                 "overlap-across-two-runs",
                 _distorted(collection, "two_runs", "overlap"),
                 _C26,
-                (),
             ),
             (
                 "overlap-in-one-run",
                 _distorted(collection, "one_run", "overlap"),
                 _NONE,
-                (),
             ),
             (
                 "opened-run-restarted",
                 _opened(collection, "restart_first"),
                 _C26,
-                (),
             ),
             (
                 "opened-run-ended",
                 _opened(collection, "over_held"),
                 _C26,
-                (),
             ),
             (
                 "opened-holder-ended",
                 _opened(collection, "ended_held"),
                 _C26,
-                (),
             ),
-            ("opened-run-going-on", _opened(collection, "steady_after"), _NONE, ()),
+            ("opened-run-going-on", _opened(collection, "steady_after"), _NONE),
             (
                 "gap",
                 _distorted(collection, "over_held", "gap"),
                 _NONE,
-                (),
             ),
             (
                 "left-before-join",
                 _distorted(collection, "over_held", "left_before_join"),
                 ("C10",),
-                (),
             ),
             (
                 "exact-copy",
                 _operation("duplicate_rows", _intervals_of(collection, "over_held")),
                 ("C20",),
-                (),
             ),
         )
     ]
@@ -190,7 +178,6 @@ _RUNS: tuple[_Run, ...] = (
         "run-end-shifted-earlier",
         _offset("over", 30, -5),
         _C26,
-        (),
     ),
     _Run(
         "status-shifted-past-the-state",
@@ -203,7 +190,6 @@ _RUNS: tuple[_Run, ...] = (
             },
         ),
         _C26,
-        (),
     ),
     _Run(
         "status-rewritten-to-waiting",
@@ -213,7 +199,6 @@ _RUNS: tuple[_Run, ...] = (
             mutation={"kind": "sentinel", "value": "waiting"},
         ),
         ("C6", "C22", "C26"),
-        (),
     ),
     _Run(
         "request-mispointed",
@@ -226,13 +211,11 @@ _RUNS: tuple[_Run, ...] = (
             },
         ),
         _C26,
-        (),
     ),
     _Run(
         "terminal-event-dropped",
         _operation("drop_events", _event("over", "state__care", 30)),
         ("C6",),
-        (),
     ),
     _Run(
         "states-swapped",
@@ -240,13 +223,11 @@ _RUNS: tuple[_Run, ...] = (
             "shift_sim_time", _event("over", "state__care", 30), shift={"kind": "swap"}
         ),
         ("C6", "C26"),
-        (),
     ),
     _Run(
         "event-past-slice-at",
         _offset("over", 30, 100),
         ("C6", "C21"),
-        (),
     ),
     _Run(
         "acuity-above-its-max",
@@ -260,7 +241,6 @@ _RUNS: tuple[_Run, ...] = (
             mutation={"kind": "sentinel", "value": 99},
         ),
         ("C24",),
-        (),
     ),
     _Run(
         "run-number-nulled",
@@ -273,7 +253,6 @@ _RUNS: tuple[_Run, ...] = (
             },
         ),
         ("C6", "C18", "C24"),
-        (),
     ),
     _Run(
         "retiring-flag-nulled",
@@ -286,7 +265,6 @@ _RUNS: tuple[_Run, ...] = (
             },
         ),
         ("C24",),
-        (),
     ),
 )
 """Every run whose defects all declare the same."""
@@ -310,29 +288,15 @@ def run_source(tmp_path_factory: pytest.TempPathFactory) -> Path:
 def _assert_checker_agrees(
     source: Bundle, output: Bundle, defects: list[dict[str, Any]]
 ) -> None:
-    """Each defect declares what the checker finds, and its `impact` agrees:
-    a rule is named whenever it is `contract-only`, and none when it is
-    `none`."""
-    assert declared_rules(defects) == checked_rules(source, output, defects)
-    for defect in defects:
-        rules = defect.get("contract_rules")
-        assert rules != []
-        if defect["impact"] == ["contract-only"]:
-            assert rules is not None
-        if defect["impact"] == ["none"]:
-            assert rules is None
-
-
-def test_checker_names_the_rules_forge_names() -> None:
-    """The checker's names are `ContractRule`'s, in its order."""
-    assert RULES == tuple(ContractRule)
+    """Each defect declares the codes the checker finds."""
+    assert declared_codes(defects) == checked_codes(source, output, defects)
 
 
 @pytest.mark.parametrize("case", _ONE_OPERATION, ids=lambda case: case.name)
 def test_golden_declares_what_the_checker_finds(
     case: GoldenCase, golden_sources: dict[str, Bundle]
 ) -> None:
-    """A golden case's declared rules are the ones its output shows."""
+    """A golden case's declared codes are the ones its output shows."""
     _assert_checker_agrees(
         golden_sources[case.fixture],
         read_golden(case.golden_dir),
@@ -341,8 +305,7 @@ def test_golden_declares_what_the_checker_finds(
 
 
 def test_run_interval_emit_is_clean(run_source: Path) -> None:
-    """The emit passes `validate` and breaks no contract rule, the interval
-    rule included."""
+    """The emit passes `validate`, and the checker finds nothing broken."""
     with open_emit(run_source) as emit:
         failing = [r.check for r in validate(emit).results if not r.passed]
 
@@ -351,15 +314,13 @@ def test_run_interval_emit_is_clean(run_source: Path) -> None:
 
 
 @pytest.mark.parametrize("run", _RUNS, ids=lambda run: run.name)
-def test_run_declares_its_rules(run: _Run, run_source: Path, tmp_path: Path) -> None:
-    """Every defect of the run declares the stated impact and rules, and the
-    checker finds the same."""
+def test_run_declares_its_codes(run: _Run, run_source: Path, tmp_path: Path) -> None:
+    """Every defect of the run declares the stated impact, and the checker
+    finds the same."""
     out = run_corrupt(run_source, [run.operation], tmp_path / "out", seed=1)
     defects = read_defects(out)
 
-    assert {
-        (tuple(d["impact"]), tuple(d.get("contract_rules", ()))) for d in defects
-    } == {(run.impact, run.rules)}
+    assert {tuple(d["impact"]) for d in defects} == {run.impact}
     _assert_checker_agrees(read_bundle(run_source), read_bundle(out), defects)
 
 
@@ -403,21 +364,3 @@ def test_mispointed_member_declares_by_its_new_holder(
     }
     assert declared.keys() == set(RUN_PATIENTS) - {"steady"}
     _assert_checker_agrees(read_bundle(run_source), output, defects)
-
-
-def test_every_rule_is_declared_beside_a_check() -> None:
-    """Over the goldens and the runs above, each rule appears in a defect
-    that also breaks a conformance check."""
-    declarations = [
-        (tuple(defect["impact"]), tuple(defect.get("contract_rules", ())))
-        for case in _ONE_OPERATION
-        for defect in read_defects(case.golden_dir)
-    ] + [(run.impact, run.rules) for run in _RUNS]
-    beside = {
-        rule
-        for impact, rules in declarations
-        for rule in rules
-        if impact != _CONTRACT_ONLY
-    }
-
-    assert beside == set(ContractRule)

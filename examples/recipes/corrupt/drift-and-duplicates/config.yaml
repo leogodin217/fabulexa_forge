@@ -1,9 +1,9 @@
 # Recipe: drift-and-duplicates
 # ============================================================
 # Teaches: One defect `validate` sees and one it cannot. An exact copy of
-#   Bob's row (p002) breaks the contract's one-row-per-record rule. Renaming
-#   the untracked `prop__name` to `prop__full_name` breaks nothing: nothing
-#   tracks, constrains or references the name.
+#   Bob's row (p002) is caught: C23 holds a record to one row. Renaming the
+#   untracked `prop__name` to `prop__full_name` is not: nothing tracks,
+#   constrains or references the name, so no check reads it.
 #
 # validate: C23 (a record has one row, and `record_index` no repeat) fails.
 #

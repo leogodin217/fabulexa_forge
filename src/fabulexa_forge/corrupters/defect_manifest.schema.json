@@ -110,23 +110,6 @@
           "title": "Class",
           "type": "string"
         },
-        "contract_rules": {
-          "anyOf": [
-            {
-              "items": {
-                "description": "Forge's names for the contract rules no conformance check reads, each\nstated as the rule that should hold, in table order\n(`docs/architecture/corrupters.md` \u00a7 The impact vocabulary). Every rule\nit named is a check now, so it names none.",
-                "enum": [],
-                "title": "ContractRule"
-              },
-              "type": "array"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "title": "Contract Rules"
-        },
         "defect_id": {
           "title": "Defect Id",
           "type": "string"
@@ -159,10 +142,7 @@
                 "type": "string"
               },
               {
-                "enum": [
-                  "contract-only",
-                  "none"
-                ],
+                "const": "none",
                 "type": "string"
               }
             ]

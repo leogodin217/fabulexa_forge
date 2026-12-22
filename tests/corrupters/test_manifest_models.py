@@ -11,7 +11,6 @@ import pytest
 from pydantic import ValidationError
 
 from fabulexa_forge import SUPPORTED_BASE_FORMAT_VERSION
-from fabulexa_forge.corrupters.impact.drafts import ContractRule
 from fabulexa_forge.corrupters.manifest import (
     DEFECT_MANIFEST_VERSION,
     DefectCounts,
@@ -60,16 +59,16 @@ def _defect_record_kwargs(**overrides: object) -> dict[str, object]:
 # ---------------------------------------------------------------------------
 
 
-def test_impact_code_vocabulary_is_the_docs_twenty_one_entries() -> None:
+def test_impact_code_vocabulary_is_the_docs_twenty_entries() -> None:
     """Claim 12: ImpactCode holds exactly C3, C6, C7, C9, C10, C11, C12, C13,
-    C16 to C26, `contract-only` and `none`."""
+    C16 to C26, and `none`."""
     entries = [entry for member in get_args(ImpactCode) for entry in get_args(member)]
     assert sorted(entries) == sorted(
         [
             *("C3", "C6", "C7", "C9", "C10", "C11", "C12", "C13"),
             *("C16", "C17", "C18", "C19", "C20"),
             *("C21", "C22", "C23", "C24", "C25", "C26"),
-            *("contract-only", "none"),
+            "none",
         ]
     )
 
@@ -85,10 +84,9 @@ def test_normalize_impact_sorts_and_dedups() -> None:
     assert normalize_impact(["C7", "C6", "C6"]) == ("C6", "C7")
 
 
-@pytest.mark.parametrize("sentinel", ["contract-only", "none"])
-def test_normalize_impact_lone_sentinel_accepted(sentinel: str) -> None:
-    """A single sentinel is a whole impact."""
-    assert normalize_impact([sentinel]) == (sentinel,)
+def test_normalize_impact_lone_none_accepted() -> None:
+    """`none` alone is a whole impact."""
+    assert normalize_impact(["none"]) == ("none",)
 
 
 def test_normalize_impact_empty_rejected() -> None:
@@ -97,22 +95,16 @@ def test_normalize_impact_empty_rejected() -> None:
         normalize_impact([])
 
 
-@pytest.mark.parametrize(
-    "impact",
-    [["none", "C6"], ["contract-only", "C6"], ["none", "contract-only"]],
-)
-def test_normalize_impact_sentinel_never_joins_another_entry(
-    impact: list[str],
-) -> None:
-    """Claim 12: a sentinel never joins a check code or the other sentinel."""
+def test_normalize_impact_none_never_joins_a_code() -> None:
+    """Claim 12: `none` never joins a check code."""
     with pytest.raises(ValueError, match="cannot mix"):
-        normalize_impact(impact)
+        normalize_impact(["none", "C6"])
 
 
-@pytest.mark.parametrize("entry", ["beyond-c1-c12", "C1", "C8"])
+@pytest.mark.parametrize("entry", ["beyond-c1-c12", "contract-only", "C1", "C8"])
 def test_normalize_impact_rejects_entries_outside_the_vocabulary(entry: str) -> None:
-    """Version 1's sentinel and checks no operation can break are not
-    ImpactCode entries."""
+    """Version 1's and version 4's sentinels and checks no operation can break
+    are not ImpactCode entries."""
     with pytest.raises(ValueError, match="not ImpactCode"):
         normalize_impact([entry])
 
@@ -129,47 +121,6 @@ def test_defect_record_invalid_impact_code_rejected() -> None:
     """An impact code outside the ImpactCode literal is rejected."""
     with pytest.raises(ValidationError):
         DefectRecord.model_validate(_defect_record_kwargs(impact=["C1"]))
-
-
-# ---------------------------------------------------------------------------
-# contract_rules
-# ---------------------------------------------------------------------------
-
-
-def test_contract_rule_vocabulary_is_empty() -> None:
-    """ContractRule names no rule: every rule it named is a check now."""
-    assert list(ContractRule) == []
-
-
-@pytest.mark.parametrize("impact", [["none"], ["C6"]])
-def test_contract_rules_absent_beside_none_and_codes(impact: list[str]) -> None:
-    """A record that breaks no contract rule carries no member."""
-    record = DefectRecord.model_validate(_defect_record_kwargs(impact=impact))
-    assert record.contract_rules is None
-
-
-def test_contract_only_without_contract_rules_rejected() -> None:
-    """`contract-only` says a contract rule is broken: the record must name
-    it."""
-    with pytest.raises(ValidationError, match="requires contract_rules"):
-        DefectRecord.model_validate(_defect_record_kwargs(impact=["contract-only"]))
-
-
-@pytest.mark.parametrize("impact", [["contract-only"], ["C6"]])
-def test_contract_rules_empty_rejected(impact: list[str]) -> None:
-    """An empty tuple is refused, not normalized."""
-    with pytest.raises(ValidationError, match="must be non-empty, in ContractRule"):
-        DefectRecord.model_validate(
-            _defect_record_kwargs(impact=impact, contract_rules=[])
-        )
-
-
-def test_unknown_contract_rule_rejected() -> None:
-    """A name outside ContractRule is refused."""
-    with pytest.raises(ValidationError, match="contract_rules"):
-        DefectRecord.model_validate(
-            _defect_record_kwargs(contract_rules=["history-is-tidy"])
-        )
 
 
 # ---------------------------------------------------------------------------
@@ -402,12 +353,56 @@ def _build_manifest(records: list[DefectRecord]) -> DefectManifest:
     )
 
 
-def test_built_manifest_is_version_four() -> None:
-    """build_defect_manifest stamps defect_manifest_version 4, the version
-    that carries `contract_rules`."""
+def test_built_manifest_is_version_five() -> None:
+    """build_defect_manifest stamps defect_manifest_version 5, the version
+    whose impact is check codes or `none`."""
     manifest = _build_manifest([DefectRecord.model_validate(_defect_record_kwargs())])
-    assert DEFECT_MANIFEST_VERSION == 4
-    assert manifest.defect_manifest_version == 4
+    assert DEFECT_MANIFEST_VERSION == 5
+    assert manifest.defect_manifest_version == 5
+
+
+def _written_manifest(tmp_path: Path) -> dict[str, object]:
+    """A written one-defect manifest, parsed."""
+    manifest = _build_manifest([DefectRecord.model_validate(_defect_record_kwargs())])
+    text = write_defect_manifest(manifest, tmp_path).read_text(encoding="utf-8")
+    written: dict[str, object] = json.loads(text)
+    return written
+
+
+@pytest.mark.parametrize(
+    "defect_edit",
+    [
+        {"contract_rules": ["history-within-slice"]},
+        {"impact": ["contract-only"]},
+    ],
+    ids=["contract_rules", "contract-only"],
+)
+def test_version_four_manifest_refused(
+    tmp_path: Path, defect_edit: dict[str, object]
+) -> None:
+    """A manifest carrying `contract_rules` or `contract-only` is refused by
+    the models and by the checked-in schema; the written one is accepted by
+    both."""
+    written = _written_manifest(tmp_path)
+    schema = jsonschema.Draft202012Validator(
+        json.loads(_SCHEMA_PATH.read_text(encoding="utf-8"))
+    )
+    schema.validate(written)
+    DefectManifest.model_validate(written)
+
+    defects = written["defects"]
+    assert isinstance(defects, list)
+    defects[0].update(defect_edit)
+    if "impact" in defect_edit:
+        written["counts"] = {
+            "by_class": {"missing_value": 1},
+            "by_impact": {"contract-only": 1},
+        }
+
+    with pytest.raises(ValidationError):
+        DefectManifest.model_validate(written)
+    with pytest.raises(jsonschema.ValidationError):
+        schema.validate(written)
 
 
 @pytest.mark.parametrize(
@@ -457,32 +452,6 @@ def test_written_manifest_omits_absent_orphan_keys(tmp_path: Path) -> None:
     assert by_rule == {"keyed": key, "plain": None}
 
 
-def test_written_manifest_carries_no_contract_rules(tmp_path: Path) -> None:
-    """A written manifest of a defect breaking no rule carries no
-    `contract_rules` and no `null`; it validates against the checked-in
-    schema and reads back equal."""
-    rules: dict[str, list[str] | None] = {"plain": None}
-    manifest = _build_manifest(
-        [
-            DefectRecord.model_validate(
-                _defect_record_kwargs(rule=rule, contract_rules=names)
-            )
-            for rule, names in rules.items()
-        ]
-    )
-
-    text = write_defect_manifest(manifest, tmp_path).read_text(encoding="utf-8")
-
-    written = json.loads(text)
-    assert "null" not in text
-    assert {
-        defect["rule"]: defect.get("contract_rules") for defect in written["defects"]
-    } == rules
-    schema = json.loads(_SCHEMA_PATH.read_text(encoding="utf-8"))
-    jsonschema.Draft202012Validator(schema).validate(written)
-    assert DefectManifest.model_validate_json(text) == manifest
-
-
 def test_schema_drift_guard() -> None:
     """The checked-in defect_manifest.schema.json equals a fresh regeneration
     from the models. If this fails, regenerate it: run
@@ -522,14 +491,3 @@ def test_schema_names_orphan_key_as_optional() -> None:
         "record_id",
         "record_index",
     ]
-
-
-def test_schema_names_contract_rules_as_optional() -> None:
-    """The checked-in schema names `contract_rules` on a manifest defect, does
-    not require it, and lists the rule names it may hold: none."""
-    schema = json.loads(_SCHEMA_PATH.read_text(encoding="utf-8"))
-    defect = schema["$defs"]["ManifestDefect"]
-    assert "contract_rules" in defect["properties"]
-    assert "contract_rules" not in defect["required"]
-    (names, _null) = defect["properties"]["contract_rules"]["anyOf"]
-    assert names["items"]["enum"] == [r.value for r in ContractRule]

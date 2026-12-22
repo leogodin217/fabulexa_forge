@@ -5,9 +5,9 @@
 #   slice end (2024-01-04); the contract bounds history by the slice. A
 #   collision: t001's shift change to `night` (2024-01-04) lands on the
 #   instant of its first shift row (`day`, 2024-01-02), two values at one
-#   time; the contract says a series' times strictly increase. C6 breaks
-#   the tie by reading the larger value, `night`, which matches the record, so
-#   C6 alone would hide the collision.
+#   time; C22 catches it, as a series' times must strictly increase. C6
+#   breaks the tie by reading the larger value, `night`, which matches the
+#   record, so C6 alone would hide the collision.
 #
 # validate: C21 (no instant lies past the slice) and C22 (a series' times
 #   rise) fail. C13 (a tracked property's creation row) still passes on t001,

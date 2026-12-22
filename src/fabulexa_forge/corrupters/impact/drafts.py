@@ -11,7 +11,6 @@ model and § Surface.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from enum import StrEnum
 from typing import TYPE_CHECKING, Literal, Protocol
 
 if TYPE_CHECKING:
@@ -29,15 +28,8 @@ CheckCode = Literal[
 ]  # fmt: skip
 """A conformance check a corrupter can break: the codes an oracle declares."""
 
-Sentinel = Literal["contract-only", "none"]
-"""A defect's impact when no check fires: a broken contract rule, or none."""
-
-
-class ContractRule(StrEnum):
-    """Forge's names for the contract rules no conformance check reads, each
-    stated as the rule that should hold, in table order
-    (`docs/architecture/corrupters.md` § The impact vocabulary). Every rule
-    it named is a check now, so it names none."""
+Sentinel = Literal["none"]
+"""A defect's impact when no check fires."""
 
 
 @dataclass(frozen=True)

@@ -1,14 +1,14 @@
 """A second reading of C21 to C24 and C26, in plain Python.
 
-`checked_rules` takes a source bundle, the output of a one-operation corrupt
+`checked_codes` takes a source bundle, the output of a one-operation corrupt
 run over it and the run's defects, and works out which of them each defect
 breaks, from three things only: the two bundles' rows, their sidecars, and
 the defect's class and location. It shares nothing with
 `fabulexa_forge.corrupters.impact`, whose declarations the tests hold to it.
 
-Each rule has **subjects** (a history series, a records identity, a table's
+Each check has **subjects** (a history series, a records identity, a table's
 index sequence, an instant, a cell, a hold or a wait). A defect breaks a
-rule when a subject is broken in the output and the defect touches what that
+check when a subject is broken in the output and the defect touches what that
 subject is judged on. `broken_subjects` finds the broken ones over a whole
 bundle, `_touched_subjects` those a defect touches.
 """
@@ -37,9 +37,6 @@ Subject = tuple[object, ...]
 
 CODES = ("C21", "C22", "C23", "C24", "C26")
 """The checks read here, in the order a defect's `impact` lists them."""
-
-RULES: tuple[str, ...] = ()
-"""The rules' names, in the order a defect's `contract_rules` lists them."""
 
 _INSTANTS = {
     "fixed": ("sim_time",),
@@ -497,8 +494,8 @@ def _broken_intervals(bundle: Bundle) -> Iterator[tuple[str, Subject]]:
 
 
 def broken_subjects(bundle: Bundle) -> dict[str, set[Subject]]:
-    """Every check's and rule's broken subjects over the whole bundle; one that
-    holds everywhere is absent."""
+    """Every check's broken subjects over the whole bundle; one that holds
+    everywhere is absent."""
     broken: dict[str, set[Subject]] = defaultdict(set)
     for find in (
         _broken_series,
@@ -507,8 +504,8 @@ def broken_subjects(bundle: Bundle) -> dict[str, set[Subject]]:
         _broken_cells,
         _broken_intervals,
     ):
-        for rule, subject in find(bundle):
-            broken[rule].add(subject)
+        for code, subject in find(bundle):
+            broken[code].add(subject)
     return dict(broken)
 
 
@@ -648,11 +645,10 @@ def _touched_subjects(touch: Touch, output: Bundle) -> Iterator[tuple[str, Subje
         yield "C26", (table.name, table.key(row))
 
 
-def checked_rules(
+def checked_codes(
     source: Bundle, output: Bundle, defects: list[dict[str, Any]]
 ) -> dict[str, tuple[str, ...]]:
-    """The checks of `CODES` and the contract rules each defect of a
-    one-operation run breaks.
+    """The checks of `CODES` each defect of a one-operation run breaks.
 
     Args:
         source: The bundle the run read.
@@ -660,21 +656,18 @@ def checked_rules(
         defects: The run's defects, as `defects.json` holds them.
 
     Returns:
-        `defect_id` -> the codes in `CODES` order, then the rules' names in
-        `RULES` order; empty for none.
+        `defect_id` -> the codes in `CODES` order; empty for none.
     """
     broken = broken_subjects(output)
     checked: dict[str, tuple[str, ...]] = {}
     for defect in defects:
         touch = _touch(defect, source, output)
         hit = {
-            rule
-            for rule, subject in _touched_subjects(touch, output)
-            if subject in broken.get(rule, set())
+            code
+            for code, subject in _touched_subjects(touch, output)
+            if subject in broken.get(code, set())
         }
-        checked[defect["defect_id"]] = tuple(
-            name for name in (*CODES, *RULES) if name in hit
-        )
+        checked[defect["defect_id"]] = tuple(code for code in CODES if code in hit)
     return checked
 
 
@@ -685,13 +678,9 @@ def read_defects(directory: Path) -> list[dict[str, Any]]:
     return defects
 
 
-def declared_rules(defects: list[dict[str, Any]]) -> dict[str, tuple[str, ...]]:
-    """`defect_id` -> the checks of `CODES` in each defect's `impact`, then its
-    `contract_rules`, none when it has no such member."""
+def declared_codes(defects: list[dict[str, Any]]) -> dict[str, tuple[str, ...]]:
+    """`defect_id` -> the checks of `CODES` in each defect's `impact`."""
     return {
-        defect["defect_id"]: (
-            *(code for code in defect["impact"] if code in CODES),
-            *defect.get("contract_rules", ()),
-        )
+        defect["defect_id"]: tuple(code for code in defect["impact"] if code in CODES)
         for defect in defects
     }

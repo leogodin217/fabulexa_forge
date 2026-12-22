@@ -126,7 +126,7 @@ def test_corrupt_emit_end_to_end(tmp_path: Path) -> None:
         code
         for defect in manifest["defects"]
         for code in defect["impact"]
-        if code not in {"contract-only", "none"}
+        if code != "none"
     }
     assert failing <= impact_union  # soundness: containment holds
 

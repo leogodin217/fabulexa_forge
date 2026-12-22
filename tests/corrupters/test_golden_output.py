@@ -1,7 +1,9 @@
 """The corrupter goldens: every golden case's `corrupt_emit` capture
 (`run.jsonl`, `base.json`, `defects.json`) equals its committed files
 (`golden/<case>/`), byte for byte, and capturing a case twice in one process
-gives identical output, so a later flake is never read as a change.
+gives identical output, so a later flake is never read as a change. On every
+case but a heal, `validate`'s failing checks on the output equal its declared
+codes.
 
 Regenerating a golden is explicit and never passes: see `_support.golden`.
 """
@@ -12,6 +14,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 from _support.golden import assert_matches_golden_dir
+from recipes._harness import IMPACT_SENTINELS, failing_and_declared
 
 from ._golden_cases import (
     GOLDEN_CASES,
@@ -23,6 +26,10 @@ from ._golden_cases import (
 
 if TYPE_CHECKING:
     from pathlib import Path
+
+_HEALS = frozenset({"hs-composed-heal"})
+"""The cases where a later operation repairs what an earlier one declared: only
+containment holds there."""
 
 
 class _FirstCaptures:
@@ -45,6 +52,11 @@ class _FirstCaptures:
             work_dir.mkdir()
             self._captures[case.name] = self.capture(case, work_dir)
         return self._captures[case.name]
+
+    def out_dir(self, case: GoldenCase) -> Path:
+        """The output emit of the case's first capture."""
+        self.first(case)
+        return self._root / case.name / "out"
 
 
 @pytest.fixture(scope="module")
@@ -85,3 +97,17 @@ def test_output_is_deterministic(
 ) -> None:
     """Capturing the case again in the same process gives identical output."""
     assert first_captures.capture(case, tmp_path) == first_captures.first(case)
+
+
+@pytest.mark.parametrize("case", GOLDEN_CASES, ids=_case_id)
+def test_failing_checks_equal_declared_codes(
+    case: GoldenCase, first_captures: _FirstCaptures
+) -> None:
+    """`validate`'s failing checks on the case's output equal the codes its
+    defects declare; on a heal they are contained in them."""
+    failing, declared = failing_and_declared(first_captures.out_dir(case))
+    codes = declared - IMPACT_SENTINELS
+    if case.name in _HEALS:
+        assert failing < codes
+    else:
+        assert failing == codes

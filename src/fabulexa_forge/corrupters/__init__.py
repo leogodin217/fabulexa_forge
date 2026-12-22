@@ -12,7 +12,6 @@ from __future__ import annotations
 from fabulexa_forge.corrupters.base_writer import write_base_emit
 from fabulexa_forge.corrupters.engine import corrupt_emit
 from fabulexa_forge.corrupters.fingerprint import fingerprint_config
-from fabulexa_forge.corrupters.impact.drafts import ContractRule
 from fabulexa_forge.corrupters.manifest import (
     DEFECT_MANIFEST_VERSION,
     CellLocator,
@@ -48,7 +47,6 @@ __all__ = [
     "DEFECT_MANIFEST_VERSION",
     "CellLocator",
     "ColumnLocator",
-    "ContractRule",
     "Corrupter",
     "CorruptReport",
     "CorruptState",

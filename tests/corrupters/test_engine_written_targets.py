@@ -54,9 +54,6 @@ if TYPE_CHECKING:
 
     from fabulexa_forge.config.models import CorruptOperation, MutationSpec
 
-_SENTINELS = frozenset({"none", "contract-only"})
-"""The impact entries that name no check."""
-
 _STRUCTURAL_CHECKS = frozenset({"C1", "C2", "C4", "C5", "C8", "C15"})
 """The structural checks no drift may break (claim 22), C13's structural clauses
 aside."""
@@ -123,7 +120,7 @@ def _drift(table: str, **change: object) -> SchemaDrift:
 
 def _checks(impact: list[str]) -> frozenset[str]:
     """The check codes of an impact, its sentinels dropped."""
-    return frozenset(impact) - _SENTINELS
+    return frozenset(impact) - {"none"}
 
 
 _PATIENT = "records__patient"

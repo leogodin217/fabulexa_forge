@@ -41,13 +41,12 @@ def _c24_declared_by_null(emit_dir: Path, column: str) -> frozenset[int]:
 
 def _declaration(defect: dict[str, Any]) -> dict[str, Any]:
     """A defect's declaration apart from the column it names: its class,
-    rule, impact, contract rules and row (the defect id hashes the column, so it goes too)."""
+    rule, impact and row (the defect id hashes the column, so it goes too)."""
     location = {k: v for k, v in defect["location"].items() if k != "column"}
     return {
         "class": defect["class"],
         "rule": defect["rule"],
         "impact": defect["impact"],
-        "contract_rules": defect.get("contract_rules"),
         "location": location,
     }
 
