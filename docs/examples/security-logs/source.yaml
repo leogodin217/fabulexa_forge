@@ -2,8 +2,9 @@
 # ============================================================
 # `uv run fabulexa-forge export <emit_dir> docs/examples/security-logs/source.yaml <out>.duckdb --fmt duckdb`
 #
-# Base format 19. Every count below was queried on the emit built at
-# composite 4a284c048 (world security-logs).
+# Every count below was queried on the emit built at composite 4a284c048
+# (world security-logs, base format 19).
+# Counts checked on composite 65e40fad5 (base format 20): no row moved.
 #
 # The UNLABELED tier. This is the database students hunt in: no row names the
 # attack, a session or the generator's intent for one (labels.yaml lists

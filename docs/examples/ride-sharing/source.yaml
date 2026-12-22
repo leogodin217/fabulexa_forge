@@ -5,6 +5,7 @@
 # Written from `fabulexa-forge init --mode source` on the 4a284c048 ride-sharing
 # emit, its ATLAS.md and the export-config skill. Every count below was queried
 # on that emit (row_census, or run.duckdb opened read-only).
+# Counts checked on composite 65e40fad5 (base format 20): no row moved.
 #
 # What it teaches: a normalized app schema. The trip's own rider is a column
 # (each rider makes their own trips, numbered per rider), the pickup zone and

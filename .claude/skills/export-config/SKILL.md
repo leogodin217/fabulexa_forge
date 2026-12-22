@@ -1,6 +1,6 @@
 ---
 name: export-config
-description: Author or edit a Fabulexa export config YAML against a base-format-19 emit — read the bundle's atlas and sidecar (declared types, engine kinds, collections, lifecycles, row census) to learn what the scenario's types mean in the domain, pick the envelope (ExportConfig — mode dimensional / source / base — or streaming StreamConfig), adapt the nearest known-good recipe, look up only the config types you change in the models via cclsp, then run-iterate to a clean export, profile the output, and gate it before shipping. Use when writing or modifying an export or streaming config.
+description: Author or edit a Fabulexa export config YAML against a base-format-20 emit — read the bundle's atlas and sidecar (declared types, engine kinds, collections, lifecycles, row census) to learn what the scenario's types mean in the domain, pick the envelope (ExportConfig — mode dimensional / source / base — or streaming StreamConfig), adapt the nearest known-good recipe, look up only the config types you change in the models via cclsp, then run-iterate to a clean export, profile the output, and gate it before shipping. Use when writing or modifying an export or streaming config.
 argument-hint: [what the export should produce]
 ---
 
