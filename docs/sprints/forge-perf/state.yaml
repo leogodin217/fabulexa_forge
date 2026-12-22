@@ -1,0 +1,79 @@
+sprint: forge-perf
+# The build is cut from forge main 0d7aa9dc (or later main) by control after the plan is accepted;
+# create-sprint steps 10-11 (worktree, baseline gates) were skipped on purpose (spec § Decisions 4).
+parent_branch: forge-perf
+baseline_sha: 0d7aa9dc
+started: 2026-12-22
+current_phase: 0
+tier: standard
+capabilities:
+  - reader: [staged-relations]
+  - derivations: [truncated-tape-staged]
+  - playback: [shaped-asks-share-horizons]
+  - incremental: [drip-over-staged-horizons]
+  - source: [event-log-staged-arms]
+  - conformance: [catalog-snapshot, sql-cell-compare]
+  - base: [copy-order-where-copied]
+  - corrupters: [release-kept-tables]
+gates:
+  tests:
+    # Control 2026-12-22: every forge make check takes the suite lock first, outside the gate;
+    # queue for it, never drop to 6 workers.
+    - "flock -o ~/.claude/handoffs/control2/forge-suite.lock ~/.claude/handoffs/control2/gate make check"
+  # Each phase also runs its gain check (spec § Phases, "Keep if") on the real emits through
+  # `~/.claude/handoffs/control2/gate --exclusive`, one run at a time, batched (about ten minutes of
+  # exclusive time, then let waiting suites through); a phase that misses its gain is reverted.
+phases:
+  0:
+    status: pending
+    name: "The cost kit in forge"
+    demo: "docs/sprints/forge-perf/demos/phase_0_cost_kit.py"
+  1:
+    status: pending
+    name: "The horizon store"
+    demo: "docs/sprints/forge-perf/demos/phase_1_horizon_store.py"
+    steps:
+      - kind: source
+        summary: "reader/staging.py, Emit.register_staged, TruncatedTape.staged, the pruned wrap, the three registering callers"
+      - kind: migrate
+        tactic: fan-out
+        change: "the wrap reads only the names it uses and declares no MATERIALIZED; compiled SQL over a tape reads staged temp tables, so it runs only through an Emit that registered them"
+        files:
+          - "tests/exporters/test_base_relations.py"
+          - "tests/_support/query_peak.py"
+          - "tests/exporters/dimensional/test_windowed_compile.py"
+          - "tests/exporters/source/test_windowed_event_log.py"
+          - "tests/playback/test_shaped_state.py"
+      - kind: author
+        summary: "the staging surface's tests and the staged-vs-recipe comparison of every truncated relation"
+        files:
+          - "tests/reader/test_staged_relations.py"
+          - "tests/derivations/test_horizon_store.py"
+  2:
+    status: pending
+    name: "The event log staged arm by arm"
+    demo: "docs/sprints/forge-perf/demos/phase_2_event_log_staged.py"
+  3:
+    status: pending
+    name: "PHASE3NAME"
+    demo: "docs/sprints/forge-perf/demos/phase_3_DEMO3.py"
+  4:
+    status: pending
+    name: "validate reads the catalog once and compares cells in SQL"
+    demo: "docs/sprints/forge-perf/demos/phase_4_validate.py"
+  5:
+    status: pending
+    name: "Base mode orders copies only where a record has copies"
+    demo: "docs/sprints/forge-perf/demos/phase_5_base_copy_order.py"
+  6:
+    status: pending
+    name: "corrupt lets go of what it no longer needs"
+    demo: "docs/sprints/forge-perf/demos/phase_6_corrupt_memory.py"
+  7:
+    status: pending
+    name: "PHASE7NAME"
+    demo: "docs/sprints/forge-perf/demos/phase_7_DEMO7.py"
+  8:
+    status: pending
+    name: "Cleanup"
+    demo: "docs/sprints/forge-perf/demos/phase_8_cleanup.py"
