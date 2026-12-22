@@ -2,7 +2,7 @@ sprint: revendor-20
 parent_branch: revendor-20   # control cut this branch and its worktree from main; the sprint runs in it
 baseline_sha: eab7af85c
 started: 2026-12-21
-current_phase: 5
+current_phase: 6
 tier: standard
 estimate_minutes: 750   # 90, 135, 90, 105, 75, 60, 75, 75, sprint end 45
 capabilities:
@@ -55,7 +55,7 @@ phases:
           - "tests/reader/test_conformance_data.py"
   3: {status: complete, name: "Instants, series, record order: C21, C22, C23", demo: ""}
   4: {status: complete, name: "Cell values and presentation keys: C24, C25", demo: ""}
-  5: {status: pending, name: "Holds and waits: C26", demo: ""}
+  5: {status: complete, name: "Holds and waits: C26", demo: ""}
   6: {status: pending, name: "defects.json version 5", demo: ""}
   7: {status: pending, name: "The pages this makes false", demo: ""}
   8: {status: pending, name: "Cleanup", demo: ""}
