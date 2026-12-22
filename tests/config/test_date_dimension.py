@@ -84,6 +84,19 @@ def test_date_dimension_config_integer_bound_refused() -> None:
         DateDimensionConfig.model_validate({"from": "2024-01-01", "to": 1735689600})
 
 
+@pytest.mark.parametrize(
+    "bound", ["86400", "0", "20240101", "2024-01-01T00:00:00Z", " 2024-01-01"]
+)
+def test_date_dimension_config_string_that_is_not_an_iso_date_refused(
+    bound: str,
+) -> None:
+    """A quoted bound that is not `YYYY-MM-DD` is refused by the same rule:
+    Pydantic's `date` would read `'86400'` as 1970-01-02 and a datetime as its
+    day."""
+    with pytest.raises(ValidationError, match="quoted ISO date string"):
+        DateDimensionConfig.model_validate({"from": bound, "to": "2030-12-31"})
+
+
 def test_date_dimension_config_to_before_from_refused() -> None:
     """`to` before `from_` is refused."""
     with pytest.raises(ValidationError, match="before"):
