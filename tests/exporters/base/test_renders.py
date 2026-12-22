@@ -48,8 +48,8 @@ from ._base_emits import (
 # Fixed emission order for the fixture's default (unrenamed) plan: the self key
 # (record_index -> patient_key; the fixture's `patient` kind has no reference
 # property, so no edge key appears), STATE_AT_COLUMNS (record_id -> id),
-# presentation_id, origin, origin_number, then prop__<p> in sidecar declaration
-# order (prop__status, prop__age).
+# presentation_id, then prop__<p> in sidecar declaration order (prop__status,
+# prop__age); no origin columns (the mode's default).
 _COLUMN_ORDER = (
     "patient_key",
     "id",
@@ -57,8 +57,6 @@ _COLUMN_ORDER = (
     "active",
     "deactivated_at",
     "presentation_id",
-    "origin",
-    "origin_number",
     "prop__status",
     "prop__age",
 )
@@ -97,8 +95,6 @@ _ELECTION_COLUMN_ORDER = (
     "active",
     "deactivated_at",
     "presentation_id",
-    "origin",
-    "origin_number",
     "prop__status",
     "prop__signup_date",
 )
@@ -313,9 +309,30 @@ def test_empty_property_set_renders_identity_and_lifecycle_only(
         )
         rows = emit.query(sql, ())
     # patient_key, id, created_sim_time, active, deactivated_at,
-    # presentation_id, origin, origin_number — no prop__.
-    assert all(len(row) == 8 for row in rows)
+    # presentation_id — no origin column, no prop__.
+    assert all(len(row) == 6 for row in rows)
     assert "prop__" not in sql
+
+
+@pytest.mark.parametrize("include_origin", [False, True])
+def test_origin_relation_joined_only_under_include_origin(
+    tmp_path: Path, include_origin: bool
+) -> None:
+    """The origin relation is joined exactly when the spec ships its columns,
+    which then follow `presentation_id`."""
+    with _patient_emit(tmp_path) as (emit, spec, fork_path):
+        anchor = resolve_effective_anchor(emit.sidecar.runtime(), None, None, None)
+        sql = build_base_render_sql(
+            emit.sidecar,
+            fork_path,
+            replace(spec, include_origin=include_origin),
+            anchor,
+            None,
+        )
+        columns = [column[0] for column in emit.query(f"DESCRIBE {sql}", ())]
+    assert ('AS "_origin"' in sql) is include_origin
+    origin = ["origin", "origin_number"] if include_origin else []
+    assert columns == [*_COLUMN_ORDER[:6], *origin, *_COLUMN_ORDER[6:]]
 
 
 # ---------------------------------------------------------------------------
@@ -373,8 +390,6 @@ _TIME_PARSE_COLUMN_ORDER = (
     "active",
     "deactivated_at",
     "presentation_id",
-    "origin",
-    "origin_number",
     "prop__meeting_time",
 )
 

@@ -7,8 +7,8 @@ Covers:
   type-name order, then per engine kind named for it without the engine
   namespace, headed by its registry description; every junction stub
   commented with its name left for the author.
-- Claim 71: a multi-origin type's origin-id comment and `columns` / `where`
-  note; a zero-row kind's no-rows note; a declared type description.
+- Claim 71: a multi-origin type's origin-id comment, `where` note and the
+  commented `columns:` line that adds `origin` and `origin_number`; a zero-row kind's no-rows note; a declared type description.
 - Claim 72: the `versions` stub's active sources are the tracked kinds, an
   engine kind's under its short name as `item_type`; untracked kinds and
   membership sources commented; the stub fully commented when no kind has a
@@ -27,7 +27,7 @@ Covers:
   under a comment naming the property and its targets; a reference with a
   shipped target, or a `slice_only` one, is not; the unedited proposal ships
   no edge into an unshipped kind.
-- Kept rules: no `where` / `columns` proposed; `slice_only` columns never
+- Kept rules: no active `where` / `columns` proposed; `slice_only` columns never
   proposed, one notice each; the keys proposal and the incoherent
   `presentation_keys` raise; the scenario comment iff declared; a type named
   `versions` comments the events stub with the collision note.
@@ -390,16 +390,25 @@ def test_never_composes_a_membership_table_name(spanning: Path) -> None:
 
 def test_multi_origin_type_carries_origin_comment_and_note(spanning: Path) -> None:
     """`customer` (origins `listed`, `arrives:signup`) carries the origin-id
-    comment and the `columns` / `where` note; single-origin `depot` carries
-    neither (claim 71)."""
+    comment, the `where` note and, under the sentence saying why they are left
+    out, a commented `columns:` line: the two origin columns, then the default
+    projection less the elected identity; single-origin `depot` carries none
+    (claim 71)."""
     lines = _generate(spanning).splitlines()
     assert _stub(lines, "customer") == [
         "    # origin ids: listed (form listed);"
         " arrives:signup (form arrives, name signup)",
-        "    # `columns` and `where` can read `origin`"
-        " (e.g. to split this table by origin)",
+        "    # `where: {origin: <id>}` splits this table by origin and shows no column",
         "    - name: customer",
         "      kind: customer",
+    ]
+    end = lines.index("      kind: customer")
+    assert lines[end + 1 : end + 3] == [
+        "      # origin and origin_number say which step of the simulation made"
+        " the row; they are left out because they can give away planted causes",
+        "      # columns: [origin, origin_number, created_sim_time, active,"
+        " deactivated_at, last_mutation_sim_time, prop__state__loyalty,"
+        " prop__run__loyalty, prop__segment]",
     ]
     assert _stub(lines, "depot") == ["    - name: depot", "      kind: depot"]
 
@@ -603,10 +612,13 @@ def test_unedited_proposal_ships_engine_kind_rows(
 
 
 def test_never_proposes_where_or_columns(spanning: Path) -> None:
-    """No `where` or `columns` key is proposed, active or commented — the
-    origin note names them in prose only."""
+    """No `where` key is proposed, active or commented, and no active
+    `columns`: the one commented `columns:` line per multi-origin type adds
+    the origin columns."""
     lines = _generate(spanning).splitlines()
-    assert [line for line in lines if _PROPOSED_SELECTION_KEY.match(line)] == []
+    assert [
+        line.split(":")[0] for line in lines if _PROPOSED_SELECTION_KEY.match(line)
+    ] == ["      # columns"] * 3
 
 
 def test_slice_only_type_columns_never_proposed_one_notice_each(

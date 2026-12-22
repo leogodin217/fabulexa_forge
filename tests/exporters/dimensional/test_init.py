@@ -688,7 +688,7 @@ def test_dimension_tracked_only_through_a_lifecycle_is_type1(
     `loyalty`, is a type-1 dim keyed on `[id]`, with no window columns."""
     table = stub_named(spanning_text, "dim_customer").table
     assert (table["role"], table["scd"], table["key"]) == ("dim", "type1", ["id"])
-    assert column_names(table) == ["id", "origin", "segment"]
+    assert column_names(table) == ["id", "segment"]
 
 
 def test_dimension_tracked_only_through_a_reference_is_type1_with_candidates(
@@ -963,10 +963,10 @@ def test_slice_only_columns_each_notice_once_in_sidecar_order(
 # ---------------------------------------------------------------------------
 
 
-def _origin_line(stub: Stub) -> str:
-    """The stub's `origin` column line."""
-    (line,) = (line for line in stub.lines if "{name: origin, from: origin}" in line)
-    return line
+_ORIGIN_LEFT_OUT = (
+    "        # origin and origin_number say which step of the simulation made the"
+    " row; they are left out because they can give away planted causes"
+)
 
 
 @pytest.mark.parametrize(
@@ -982,24 +982,33 @@ def _origin_line(stub: Stub) -> str:
         ),
     ],
 )
-def test_type_with_two_origins_proposes_origin_listing_each(
+def test_type_with_two_origins_offers_origin_commented(
     spanning_text: str, name: str, origins: list[str]
 ) -> None:
-    """Claim 58: a type with two origin entries carries
-    `{name: origin, from: origin}`, whose comment lists each origin id with
-    its form and name."""
+    """Claim 58: a type with two origin entries carries `origin` and
+    `origin_number` as commented lines after `id`, under the sentence saying
+    why they are left out; `origin`'s comment lists each origin id with its
+    form and name, and no active column reads either."""
     stub = stub_named(spanning_text, name)
-    assert {"name": "origin", "from": "origin"} in columns_of(stub.table)
-    comment = _origin_line(stub).split("#", 1)[1]
-    for origin in origins:
-        assert origin in comment
+    at = stub.lines.index(_ORIGIN_LEFT_OUT)
+    assert stub.lines[at - 1].startswith("        - {name: id, from: record_index}")
+    assert stub.lines[at + 1] == (
+        "        # - {name: origin, from: origin}  # origin ids: " + "; ".join(origins)
+    )
+    assert stub.lines[at + 2] == (
+        "        # - {name: origin_number, from: origin_number}"
+    )
+    assert {"origin", "origin_number"}.isdisjoint(
+        str(column.get("from")) for column in columns_of(stub.table)
+    )
 
 
-def test_type_with_one_origin_proposes_no_origin_column(spanning_text: str) -> None:
-    """Claim 58: `dim_depot` (one origin) has no `origin` column."""
-    table = stub_named(spanning_text, "dim_depot").table
-    assert "origin" not in column_names(table)
-    assert "origin" not in {c.get("from") for c in columns_of(table)}
+def test_type_with_one_origin_offers_no_origin_line(spanning_text: str) -> None:
+    """Claim 58: `dim_depot` (one origin) has no origin line, active or
+    commented."""
+    assert not any(
+        "origin" in line for line in stub_named(spanning_text, "dim_depot").lines
+    )
 
 
 # ---------------------------------------------------------------------------

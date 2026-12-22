@@ -68,14 +68,15 @@
 #            row's creation instant under the table's own word; each table's
 #            identity takes a domain name (customer_id, product_id,
 #            storefront_host_id, action_id; pairing_key).
+#   ORIGIN   origin and origin_number are left out, as base does by default
+#            (docs/architecture/origin-columns.md).
 #   RENDER   birth_date is a %Y-%m-%d string on every customer: rendered a
 #            DATE, as source does.
 #   KEEP     the columns the extract drops: the shopping-session state (each
 #            customer's last session step: browse_stop, consider_stop,
 #            checkout_stop or session_complete) and run (the visit count),
 #            the host's health state (equal to status) and run, the naming
-#            machinery (naming_style, designator), origin and origin_number,
-#            active, and the actions' subject_kind (customer) and lifecycle
+#            machinery (naming_style, designator), active, and the actions' subject_kind (customer) and lifecycle
 #            (shopping_session).
 #
 # Columns dropped, but not by us: a `temporal_class: slice_only` column is

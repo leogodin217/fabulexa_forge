@@ -3,32 +3,32 @@
     "exit": 0,
     "files": {
       ".fabulexa-forge-cursor.json": "ee48b4c997a5de050ac27d07c753d269bd4f09e3ace84fc6f52fccec8296c539",
-      "base-manifest.json": "9d58cf95e7299ed4cad68c29a69cf4b50a2162d96767c2b54bac62e8b24f56b0",
-      "base-readme.md": "73e7ac8c13d833400f098222da0687e31618c259570520d182955b79407ac1dd",
-      "w00000_ns0/courier.csv": "080ea235cb8f58113b9d102afd0061db95398835222facf49e0986ba28296060",
-      "w00000_ns0/customer.csv": "b65d69d5e1f11bec2ebf4cdb06a430b777bb94a993c6ca26e57dfe6664768c53",
-      "w00000_ns0/depot.csv": "e22ecb674c34aa506ce5396bddee900f2c758e9dbd6ef16e554603c8d10da918",
-      "w00000_ns0/engine__decision.csv": "f81c92d26747d163504e0e354e4beb052217beeb79af5b90d952c0bb8ac4691f",
-      "w00000_ns0/engine__pairing.csv": "0ed020dba0dc92fbc0cf48444e0656c374199f661ee413819eb6f14c8cfa2cb1",
-      "w00000_ns0/engine__queue.csv": "7200320f980dc0a37c6620255b07ad80195f998a17d48c30a43424101adcfaa8",
-      "w00000_ns0/order.csv": "0477d5aee23ef1cbe2ef3a502a468f0a8a91181a61c5127bd42d80e6d0a86f62",
-      "w00000_ns0/parcel.csv": "534de2a8555d83198789fd689386b95d4b34d29d9c1432a5328d4ccd35f50dbc",
-      "w00001_ns40/courier.csv": "1565c49e57f50f48423bf351c087daf00379bec99a439b6462cf1f79fdf773d3",
-      "w00001_ns40/customer.csv": "0fd6b2326362c7f6c6d55feaf481e587d9770d6e75138c2614c6facf9815001f",
-      "w00001_ns40/depot.csv": "25bb2fec455d7c4d24eebc6051a7deeae9e922d5541c4c46adf402bf301c0950",
-      "w00001_ns40/engine__decision.csv": "4d184fcf767c703694ecad99ec8ae4e61ca8752c1d40e54cb761085964921b32",
-      "w00001_ns40/engine__pairing.csv": "0ed020dba0dc92fbc0cf48444e0656c374199f661ee413819eb6f14c8cfa2cb1",
-      "w00001_ns40/engine__queue.csv": "4579b735a9818f226637c41f0c982dbea2e1cc73eb0b0853f810714ed8b24a89",
-      "w00001_ns40/order.csv": "039fd649aac8d68de0984d5407e8f606a7460a43b7acbc5557661275af6be706",
-      "w00001_ns40/parcel.csv": "534de2a8555d83198789fd689386b95d4b34d29d9c1432a5328d4ccd35f50dbc",
-      "w00002_ns80/courier.csv": "1565c49e57f50f48423bf351c087daf00379bec99a439b6462cf1f79fdf773d3",
-      "w00002_ns80/customer.csv": "0fd6b2326362c7f6c6d55feaf481e587d9770d6e75138c2614c6facf9815001f",
-      "w00002_ns80/depot.csv": "25bb2fec455d7c4d24eebc6051a7deeae9e922d5541c4c46adf402bf301c0950",
-      "w00002_ns80/engine__decision.csv": "4d184fcf767c703694ecad99ec8ae4e61ca8752c1d40e54cb761085964921b32",
-      "w00002_ns80/engine__pairing.csv": "0ed020dba0dc92fbc0cf48444e0656c374199f661ee413819eb6f14c8cfa2cb1",
-      "w00002_ns80/engine__queue.csv": "4579b735a9818f226637c41f0c982dbea2e1cc73eb0b0853f810714ed8b24a89",
-      "w00002_ns80/order.csv": "039fd649aac8d68de0984d5407e8f606a7460a43b7acbc5557661275af6be706",
-      "w00002_ns80/parcel.csv": "534de2a8555d83198789fd689386b95d4b34d29d9c1432a5328d4ccd35f50dbc"
+      "base-manifest.json": "3f006b4429a59cc271391cb9b5bc02c555a07b8eb7e1a0ea7e91b564c86c0f97",
+      "base-readme.md": "f33e10efeea9cb1414fc6f3ae7d140c15e4ab6d69790a7bb70b7eec3e90c8cb7",
+      "w00000_ns0/courier.csv": "e14884eb8aba085e14458ed454d92d1f9476f5f5d866d0ff8cc8501820e67797",
+      "w00000_ns0/customer.csv": "624d3e795fa12988446575990cbe7f5945d92bc947df813afe826b8c813f1e56",
+      "w00000_ns0/depot.csv": "c77c743ed5690b525aaf9da8d37cf10024a5fd216fa18b66a3157a53d5424b51",
+      "w00000_ns0/engine__decision.csv": "37a8d2703b49d455b73590404e1784ce8585b5cc525d345ffedbb8c35e8591ee",
+      "w00000_ns0/engine__pairing.csv": "973562050322067ad9b67780e2c6dd6bb41ff260d15ac6f3615c11fcbb9acd01",
+      "w00000_ns0/engine__queue.csv": "225e3741bef7dad85cef8026020aaca5df65da1311240a0319e54c8d24ee196b",
+      "w00000_ns0/order.csv": "fb3bfadb9ad569ae7eca66c440b685ee8e621acffa5a5484ed05ba1168838bc7",
+      "w00000_ns0/parcel.csv": "fa5f29d9da90e4d5ceee872addf77618bcdfa73b8c0e78f743bbac7054c200f5",
+      "w00001_ns40/courier.csv": "7a554b21b1cb880143a67bb98bab343efd0c63354c61e5916489c5f2ed4b0813",
+      "w00001_ns40/customer.csv": "641f7d836f699a3fe9b9f7702c7c0f77eee86b9276b99ca946dfec650cb2c240",
+      "w00001_ns40/depot.csv": "8fa785963e317b90e6f15d74a5b16aef66b097af98c267e324552bf2aa7f38b4",
+      "w00001_ns40/engine__decision.csv": "3a31ce8d71fd6478a48cd8fab2a7b435f3bc423fa8ce6eec956ebb827f1424df",
+      "w00001_ns40/engine__pairing.csv": "973562050322067ad9b67780e2c6dd6bb41ff260d15ac6f3615c11fcbb9acd01",
+      "w00001_ns40/engine__queue.csv": "3e6649d59d55a02afd18afcbe29347093220b23228b571505277d25367d50242",
+      "w00001_ns40/order.csv": "70d02a0d591f722a1e3953b6293151732dcd68b938f801e1155378b277decf75",
+      "w00001_ns40/parcel.csv": "fa5f29d9da90e4d5ceee872addf77618bcdfa73b8c0e78f743bbac7054c200f5",
+      "w00002_ns80/courier.csv": "7a554b21b1cb880143a67bb98bab343efd0c63354c61e5916489c5f2ed4b0813",
+      "w00002_ns80/customer.csv": "641f7d836f699a3fe9b9f7702c7c0f77eee86b9276b99ca946dfec650cb2c240",
+      "w00002_ns80/depot.csv": "8fa785963e317b90e6f15d74a5b16aef66b097af98c267e324552bf2aa7f38b4",
+      "w00002_ns80/engine__decision.csv": "3a31ce8d71fd6478a48cd8fab2a7b435f3bc423fa8ce6eec956ebb827f1424df",
+      "w00002_ns80/engine__pairing.csv": "973562050322067ad9b67780e2c6dd6bb41ff260d15ac6f3615c11fcbb9acd01",
+      "w00002_ns80/engine__queue.csv": "3e6649d59d55a02afd18afcbe29347093220b23228b571505277d25367d50242",
+      "w00002_ns80/order.csv": "70d02a0d591f722a1e3953b6293151732dcd68b938f801e1155378b277decf75",
+      "w00002_ns80/parcel.csv": "fa5f29d9da90e4d5ceee872addf77618bcdfa73b8c0e78f743bbac7054c200f5"
     },
     "notices": [
       "notice: kind 'courier': column 'prop__capacity__retiring' is temporal_class: slice_only; omitted from the base export",
@@ -108,16 +108,16 @@
   "export-base": {
     "exit": 0,
     "files": {
-      "base-manifest.json": "38bc701c39e6b479cb7e1df01bd9598dfaffd8bf7bea18f06ad4a7380d4ec3e6",
-      "base-readme.md": "aa5c4e28c9a7cf4699b5eb484994e9c02bb79921e95e26103b368b600c3de4f5",
-      "courier.csv": "4c7b931e81a57db46826e07de2a24d22e427430f42ae0b01d2331297311ae4ea",
-      "customer.csv": "06652326efe00adf1464fca9d171a5356084903c01b603adbabb31ef5533b048",
-      "depot.csv": "7f4a7847fcc692a70119fc94727189047a158163d746cf3d1db13d5afaf4df28",
-      "engine__decision.csv": "8273f423ee4469b1af723e15a115d5f84160da11cbd7b19f26ea4c04dd1425e0",
-      "engine__pairing.csv": "0ed020dba0dc92fbc0cf48444e0656c374199f661ee413819eb6f14c8cfa2cb1",
-      "engine__queue.csv": "c84e671f9750fbd97719984521cdcdc1a2dee8fe5d0d4ef2a47cf6b99d6a8cf0",
-      "order.csv": "187f6539b8878828c983be7cd04e27d22d5845e2d039c1762f84122df1bd21f9",
-      "parcel.csv": "1694a0bcd7c904fd5cb8a921746ce2a7dad829c5ac9bbe20badb14529deda426"
+      "base-manifest.json": "df812825206855461147e3efc456e406712cfb5d232a9a0d528f97ad425a42f5",
+      "base-readme.md": "ee544a347e3ca65c05227077633611483b796ca03ec0f3b016c876d524561c83",
+      "courier.csv": "cf2eacfcfe728fa6288f1bcbeeb152becca4ec0f6b44ae1cd63fc9ab8d2f8655",
+      "customer.csv": "34989d76f63609c1e3f1c2f307ee04533266941a8e84d9f5545ab99c2a6e27e5",
+      "depot.csv": "adbbfa8ff3f598e1fbeb1538aff8102e1b295469260e54c972f0a2b122891397",
+      "engine__decision.csv": "c2bfb574b44e69563b9b2767509e41a4ba0098658db5c4b9f3b7a5de61a4da13",
+      "engine__pairing.csv": "973562050322067ad9b67780e2c6dd6bb41ff260d15ac6f3615c11fcbb9acd01",
+      "engine__queue.csv": "896980a6273af91912466ca80cb801ecff4e2a3aad734b1737d289cb82a20504",
+      "order.csv": "3c567fb90e5c73bee0c1f060cdd295021bcc43d57d83fc997cd81d56cd125c81",
+      "parcel.csv": "70050641251ff8a42e24bbeff66efa77ca5077f947a5c3ebfcfc00ff60b9cbaa"
     },
     "notices": [
       "notice: kind 'courier': column 'prop__capacity__retiring' is temporal_class: slice_only; omitted from the base export",
@@ -134,16 +134,16 @@
   "export-base-slice-50": {
     "exit": 0,
     "files": {
-      "base-manifest.json": "b25453b4fae57f808dfd725ac64c60e8e6c0b1a7f9cb8a4550df89dee7f97098",
-      "base-readme.md": "aa5c4e28c9a7cf4699b5eb484994e9c02bb79921e95e26103b368b600c3de4f5",
-      "courier.csv": "fd875afe7ea8f2ed1b7a88aed01b8e8a4ac7ede7854220c955b5e9b792b07162",
-      "customer.csv": "06652326efe00adf1464fca9d171a5356084903c01b603adbabb31ef5533b048",
-      "depot.csv": "7f4a7847fcc692a70119fc94727189047a158163d746cf3d1db13d5afaf4df28",
-      "engine__decision.csv": "8273f423ee4469b1af723e15a115d5f84160da11cbd7b19f26ea4c04dd1425e0",
-      "engine__pairing.csv": "0ed020dba0dc92fbc0cf48444e0656c374199f661ee413819eb6f14c8cfa2cb1",
-      "engine__queue.csv": "cc3cc7e5496f2178d78b5391e7eb903497d910d8ea3d660b4594e9ca10dd3bbd",
-      "order.csv": "2f16556c7506321f02f0f7bb6a9624c0f9c8794aba3ce518d163d5e10661023c",
-      "parcel.csv": "1694a0bcd7c904fd5cb8a921746ce2a7dad829c5ac9bbe20badb14529deda426"
+      "base-manifest.json": "0e9f87df6fdcbf94820000acc99334a66730b7c019debb8acd125160f3648c24",
+      "base-readme.md": "ee544a347e3ca65c05227077633611483b796ca03ec0f3b016c876d524561c83",
+      "courier.csv": "5ee5f48a6f0502e205ce0ae52b9500c03bd3243601363183b16e7cab686f7f0e",
+      "customer.csv": "34989d76f63609c1e3f1c2f307ee04533266941a8e84d9f5545ab99c2a6e27e5",
+      "depot.csv": "adbbfa8ff3f598e1fbeb1538aff8102e1b295469260e54c972f0a2b122891397",
+      "engine__decision.csv": "c2bfb574b44e69563b9b2767509e41a4ba0098658db5c4b9f3b7a5de61a4da13",
+      "engine__pairing.csv": "973562050322067ad9b67780e2c6dd6bb41ff260d15ac6f3615c11fcbb9acd01",
+      "engine__queue.csv": "612374cbe3b935121f268e3ddd0f4afe59c205f2d45abe51f9f12260a525e00f",
+      "order.csv": "cf6026273afd4b309ad2030b0bfe3463624260b0291b87aaa046437b7ac6eb7f",
+      "parcel.csv": "70050641251ff8a42e24bbeff66efa77ca5077f947a5c3ebfcfc00ff60b9cbaa"
     },
     "notices": [
       "notice: kind 'courier': column 'prop__capacity__retiring' is temporal_class: slice_only; omitted from the base export",
@@ -160,13 +160,13 @@
   "export-dimensional": {
     "exit": 0,
     "files": {
-      "dim_courier.csv": "e48efe10125b1e88da375a019b7f61dc497bc436fb5c1d208550ec1c0b00a2fc",
-      "dim_customer.csv": "0b84b7fd528f24017588093a33ab200762a3e7ecb17e0c6597545d009bafe072",
+      "dim_courier.csv": "50588f980706ce11acd07772fd34c9d4c1e6dcf0d8fb4309b001716c3999bfb6",
+      "dim_customer.csv": "1ea6da9844c8ee1866981ebd0c840c450089e6ac1b2051f411cd9e8dce16245c",
       "dim_depot.csv": "e70f25650d8a5a7e388212fe913d062af74e25f44f1344c658d84be47cf811d0",
-      "dimensional-manifest.json": "8e2c45a17eb709825b7613e69d61569100382600410771e927322b86081a46fc",
-      "dimensional-readme.md": "9d91ea25a696e56703dabd5e0f8b22f7ec4794e7a68ae16fbf5c7bdd875599c6",
+      "dimensional-manifest.json": "cc0f6d9871b04f2f8c9a995dc642633fbc9d374c60097ccc8cd346d000c72473",
+      "dimensional-readme.md": "07ca5ba0b9d65195bf747822bf22ffd8c3c8c79283d97e9f603c5070c19baf33",
       "fact_customer_journey.csv": "0e2db038afc2aa90a2594ea4d0f7cd3eff5253c2142aad508540a34afdd315a3",
-      "fact_order.csv": "ba05425ae0a6091d3e84538f73459c0734e473d2b1a46acfcb0d7aad10d67535",
+      "fact_order.csv": "0b29ad20605e0286aa662aa1277c35badc6ab7300d770db39e48e62c0939b143",
       "fact_order_journey.csv": "824ace4ba394c5ecb78a36df974e3481ce3678bf25021892a3e4648e03e7f56f",
       "fact_parcel.csv": "1a2148825e64c7ce18e2f80579229ba3d6a9eead6468d13063bf191dbf5bf7db"
     },
@@ -225,7 +225,7 @@
   "init-dimensional": {
     "exit": 0,
     "files": {
-      "dimensional.yaml": "6563cc555a2122a87c5cd0e812179976cf39e956a19b175e09d71a1c5166e2ed"
+      "dimensional.yaml": "d02d4b721325915927a009c96bf22d9088431991980725cebfc62cc4a79505e3"
     },
     "notices": [
       "notice: kind 'courier': column 'prop__capacity__retiring' is temporal_class: slice_only; omitted from the stub's column proposal",
@@ -242,7 +242,7 @@
   "init-source": {
     "exit": 0,
     "files": {
-      "source.yaml": "e8d573ba9e0b1b026277d62a34f46abf4b7b3a782adc70d8eaf66a444f6d340d"
+      "source.yaml": "18d1e44c5a2cae79c364cd29d943a5416e143cf2f198a90cc379a28742fbe085"
     },
     "notices": [
       "notice: kind 'courier': column 'prop__capacity__retiring' is temporal_class: slice_only; omitted from the source init proposal",

@@ -105,7 +105,9 @@
 #            suspicious_finding, surgical_indicated, procedure_code) and
 #            fft_invited: they say which pathways the simulation rolled for
 #            each patient at arrival. Also kept: subject_kind (patient on every
-#            row), clinical_events.context, and origin / origin_number.
+#            row) and clinical_events.context. origin and origin_number are
+#            left out, as base does by default
+#            (docs/architecture/origin-columns.md).
 #   RENDER   appointments' requested_at and appointment_at and the three
 #            diaries' next_opening_at are sim instants stored as BIGINT
 #            nanoseconds: elected `instant: timestamp`, as source.yaml does.

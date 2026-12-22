@@ -24,9 +24,9 @@ ride-sharing emit.
 
 | Config | Shape | What it teaches |
 |---|---|---|
-| `dimensional.yaml` | The analytics star: `dim_rider`, `dim_zone`, `dim_driver`, `dim_date`, `fact_trip` (with its rider and the trip's number in that rider's chain), `fact_trip_state` (the trip's journey), `fact_match_wait` (one row per wait), `fact_driver_assignment` and `fact_driver_busy` (the fleet's busy timeline) | How long riders wait for a driver, and when; the waits read against supply; each rider's own chain of trips |
-| `source.yaml` | The platform's app database: `trips` (with `rider_id` and `rider_trip_number`), `riders`, `zones`, `drivers`, `trip_parties` (from where, with whom), `driver_assignments`, `dispatch_queues`, `dispatch_queue_waits` and the `versions` audit log | A normalized schema: the trip's own rider is a column, its pickup zone and driver live in a link table, the wait in the queue's |
-| `base.yaml` | The answer key: one table per kind, every column, the same ids as `source.yaml` (`trips`, `riders`, `zones`, `drivers`, `pickup_assignments`, `dispatch_queues`, `engine__pairing`) | Checking a student's answer row by row |
+| `dimensional.yaml` | The analytics star: `dim_rider`, `dim_zone`, `dim_driver`, `dim_date`, `fact_trip` (with its rider), `fact_trip_state` (the trip's journey), `fact_match_wait` (one row per wait), `fact_driver_assignment` and `fact_driver_busy` (the fleet's busy timeline) | How long riders wait for a driver, and when; the waits read against supply; each rider's own chain of trips |
+| `source.yaml` | The platform's app database: `trips` (with `rider_id`), `riders`, `zones`, `drivers`, `trip_parties` (from where, with whom), `driver_assignments`, `dispatch_queues`, `dispatch_queue_waits` and the `versions` audit log | A normalized schema: the trip's own rider is a column, its pickup zone and driver live in a link table, the wait in the queue's |
+| `base.yaml` | The answer key: one table per kind, every column but `origin` and `origin_number` (see `docs/architecture/origin-columns.md`), the same ids as `source.yaml` (`trips`, `riders`, `zones`, `drivers`, `pickup_assignments`, `dispatch_queues`, `engine__pairing`) | Checking a student's answer row by row |
 | `stream.yaml` | The live feed: `rides.trip` (its rider, status and state changes) and `rides.driver` (busy flips) | A CDC feed of a normalized schema carries a record's own fields but no link table |
 | `demo.yaml` | The mixer preset beside `stream.yaml`: two strips, no joins | Demand against supply, live |
 
@@ -162,19 +162,13 @@ pooling every driver in region `metro`.
 ## Each rider's own trips
 
 A trip is made by its rider: each rider's requests arrive on that rider's
-own schedule, so the trip record carries its rider (`fact_trip.rider_id`)
-and its place in that rider's chain (`fact_trip.rider_trip_number`, from 0).
-The number restarts at 0 for every rider, so it is a key only together with
-the rider:
+own schedule, so the trip record carries its rider (`fact_trip.rider_id`).
+A trip is keyed by `fact_trip.trip_id` alone (`fact_trip.trip_number` is the
+same trip in request order).
 
-```sql
--- expect: no rows
--- on the dimensional.yaml export: no two trips share a rider and a number
-select rider_id, rider_trip_number, count(*) as trips
-from fact_trip
-group by all
-having count(*) > 1;
-```
+Exercise: find each rider's third trip. Number every rider's trips in the
+order they were requested, starting again for each rider, and keep the third.
+Which riders made their third request on the first day?
 
 Who rides, and who waits? Each loyalty tier is four riders:
 

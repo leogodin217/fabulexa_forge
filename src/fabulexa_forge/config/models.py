@@ -1942,11 +1942,16 @@ class BaseConfig(StrictBaseModel):
     rename: list[RenameEntry] | None = None
     """Per-table (`name`) / per-column (`columns`) overrides, keyed on the sidecar
     `records__<kind>` name. `columns` keys are contract column names
-    (`record_id`, `presentation_id`, lifecycle, `origin`, `origin_number`,
-    `prop__<p>`, `ref_kind__<p>`) and key identities (`record_index`,
-    `ref_index__<p>`). `table` targets disjoint."""
+    (`record_id`, `presentation_id`, lifecycle, `prop__<p>`, `ref_kind__<p>`;
+    under `include_origin`, `origin` and `origin_number`) and key identities
+    (`record_index`, `ref_index__<p>`). `table` targets disjoint."""
     render: list[BaseRenderDecl] | None = None
     """Per-table rendering elections; entries' `table` targets disjoint."""
+    include_origin: bool | None = None
+    """Ship `origin` and `origin_number` on every table: which step of the
+    simulation made the row, and the row's number within that step. Absent or
+    False -> neither column (a semantic default 'off', as `declare_keys`): they
+    can give away planted causes, so they are for a teacher's file."""
     slice_at: int | None = None
     """Inclusive point-in-time horizon (sim-time ns). Absent -> tape's end.
     Mutually exclusive with `incremental` (enforced on ExportConfig)."""
@@ -1960,7 +1965,7 @@ class BaseConfig(StrictBaseModel):
     @model_validator(mode="after")
     def at_least_one_field(self) -> Self:
         """A present `base` section sets at least one of
-        exclude/rename/render/slice_at/declare_keys.
+        exclude/rename/render/include_origin/slice_at/declare_keys.
 
         Raises:
             ValueError: An empty `base: {}` block; omit the section instead.
@@ -1968,8 +1973,9 @@ class BaseConfig(StrictBaseModel):
         if not self.model_fields_set:
             raise ValueError(
                 "base section must set at least one of exclude / rename /"
-                " render / slice_at / declare_keys (an empty base: {} block is"
-                " not meaningful; omit the section for a bare current-state dump)"
+                " render / include_origin / slice_at / declare_keys (an empty"
+                " base: {} block is not meaningful; omit the section for a bare"
+                " current-state dump)"
             )
         return self
 

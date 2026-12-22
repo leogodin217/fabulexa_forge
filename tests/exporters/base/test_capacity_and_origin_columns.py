@@ -4,7 +4,8 @@ Base renders each records kind as one flat state-at table and emits no
 membership table (docs/architecture/base.md § Boundaries), so these tests
 assert what base writes: the gated server's `prop__capacity__open` at three
 horizons (its history reaching the output), `engine__queue`'s two `shared__`
-columns, and `trip`'s `prop__rider` link with its per-rider `origin_number`.
+columns, and `trip`'s `prop__rider` link with its per-rider `origin_number`
+under `include_origin`.
 Each world is `_support.capacity_origin_worlds`'; every export runs through
 the `export` CLI verb into a DuckDB file.
 """
@@ -117,10 +118,15 @@ def test_engine_queue_keeps_both_shared_columns(tmp_path: Path) -> None:
 
 
 def test_trip_carries_rider_link_and_origin_number(tmp_path: Path) -> None:
-    """Every trip keeps its `rate_per` origin, its `prop__rider` link and
-    its `origin_number`, which restarts per rider."""
+    """Under `include_origin` every trip keeps its `rate_per` origin, its
+    `prop__rider` link and its `origin_number`, which restarts per rider."""
     rate_per = _world(tmp_path / "rate_per", write_rate_per_world)
-    db = _export(rate_per, tmp_path, "base", "title: Test export\nmode: base\n")
+    db = _export(
+        rate_per,
+        tmp_path,
+        "base",
+        "title: Test export\nmode: base\nbase:\n  include_origin: true\n",
+    )
 
     assert _rows(
         db, "SELECT id, origin, prop__rider, origin_number FROM trip ORDER BY id"

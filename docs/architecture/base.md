@@ -24,8 +24,9 @@ hands over a reconstructed star, base hands over the already-merged answer: the 
 current-truth table an incremental-ETL author is building. It reads the same emit as the other
 modes and composes three things as its whole engine — the state-at resident for every
 reconstructed value and the row's own key cells, the shared edge render for every
-reference column, and the origin relation for the creation-constant labels `origin` /
-`origin_number` — and introduces no point-in-time reconstruction of its own.
+reference column, and, under `include_origin`, the origin relation for the
+creation-constant labels `origin` / `origin_number` — and introduces no point-in-time
+reconstruction of its own.
 
 Each table presents both encodings of every identity the base layer carries: the
 id-space `record_id` and reference id it has always emitted, and the index-space
@@ -40,7 +41,8 @@ history          ─┼─▶  state-at resident  ─▶  values + own key cells
                  │      window end_ns (incremental → per-window)       │   (one row/records row)
                  └─────────────────────────────────────────────        │
 records__<kind>  ───▶  origin relation ─▶ origin, origin_number ──────┤
-                       (LEFT JOIN on record_id, horizon-free)         │
+                       (include_origin only; LEFT JOIN on record_id,  │
+                        horizon-free)                                 │
 records__<target>───▶  shared edge render ─▶ prop__<p>, <p>_key ──────┘
  + orphan_keys          (cell site at the tape's end; translated
                          order at an earlier horizon)
@@ -90,7 +92,8 @@ There is no declared-table grammar and no membership, junction, event-log, or fa
 table; a kind is a key of the sidecar's `types` or `engine_kinds` registry. A kind's
 table opens with its self key, then carries the `STATE_AT_COLUMNS` prefix
 (`record_id`, `created_sim_time`, `active`, `deactivated_at`), then `presentation_id`
-when the kind carries it, then `origin` and `origin_number`, then one `prop__<p>` per
+when the kind carries it, then `origin` and `origin_number` under `include_origin`,
+then one `prop__<p>` per
 surviving property in sidecar column-declaration order — a fixed reference followed by
 its edge key `<p>_key`, an any-kind reference by `ref_kind__<p>` then `<p>_key`
 (§ Record-index key columns). Each value column other than `origin` /
@@ -106,7 +109,10 @@ history value split at its first colon ([`derivations.md`](derivations.md) § Th
 state-at derivation). Engine-written columns (`state__<L>`, `run__<L>`,
 `entered__<L>`, capacity, booking, parent links) are properties like any other.
 
-**`origin` and `origin_number`** come from the **origin relation** — the distinct
+**`origin` and `origin_number`** ship only under `base: {include_origin: true}`:
+by default no table has either, and a `rename`, `descriptions` or `render` key naming
+one is refused (`BaseOriginNotIncluded`); the rule and its reason are [`origin-columns.md`](origin-columns.md)'s. When on,
+they come from the **origin relation** — the distinct
 `(record_id, origin, origin_number)` of the kind's records rows on the branch,
 `LEFT JOIN`ed on `record_id`, one row per record — not from state-at. They are
 creation-constant, so they need no horizon: identical at every horizon at which the
@@ -502,7 +508,8 @@ No output file carries `forge_corruption`. One example line, a `rename` for
 2. **Three compositions are the whole engine.** Every reconstructed base value is a
    state-at reconstruction at some horizon (tape's end, `T + 1`, or a window end),
    every reference column is a shared edge render at that same horizon, and the
-   creation-constant labels `origin` / `origin_number` come from the origin relation;
+   creation-constant labels `origin` / `origin_number`, under `include_origin`, come
+   from the origin relation;
    base writes no independent point-in-time path.
 3. **One inclusive horizon per full export.** `slice_at: T` reflects every event with
    `sim_time ≤ T` and nothing after; the exclusive state-at horizon is `T + 1`.
@@ -594,6 +601,7 @@ each raises an `ExportError` subclass surfaced through the CLI's existing error 
 | `column-absent-from-corrupted-bundle` (notice, marked bundle only) | A `rename[].columns`, `rename[].descriptions` or `render[].render` key naming a column the kind's records table lacks: on a marked bundle the entry is dropped and the rest of the map applies (§ Over a corrupted bundle), in place of `BaseRenameUnresolved` or the render rule an unmarked bundle raises. Through the [notice channel](notices.md) |
 | `ElectedKeyDuplicate` / `elected-key-duplicate` (notice) | Before any write, each table electing a non-`record_id` surface has a self identity relation that is a bijection on `record_id` with no `NULL` value. On an unmarked bundle a breach raises `ElectedKeyDuplicate`; on a marked bundle it is one notice per table and the export proceeds (§ Elected identity surfaces) |
 | `reference-unrenderable` (notice) | A reference column renders `NULL` for an id no step of the translated order resolves and the column's type cannot hold; one notice per (table, column) with the count, per compile, after the compile and before any write; never changes output or exit status (§ Over a corrupted bundle) |
+| `BaseOriginNotIncluded` | No `rename` `columns` or `descriptions` key, and no `render` key, names `origin` or `origin_number` unless `include_origin` is on: the export leaves them out, so the key is unsatisfiable. The message names the setting. Strict on a marked bundle too: the bundle holds the column; the config left it out ({R}) |
 | `BaseRenameSliceOnly` | No `rename` `columns` key names a `slice_only` column or its `ref_kind__` / `ref_index__` shadow — the column is policy-omitted, so the rename is unsatisfiable |
 | `BaseNameCollision` | All output table names are unique, and within each table all output column names are unique, after presentation defaults and `rename` — the key identities participating in the same domain as the state-at ones |
 | Reserved-name check (`ExportError`) | No resolved output table name is `_export_meta` / `_export_windows`, and no output column name — key columns included — is `last_mutation_sim_time` — enforced always-on via `exporters/reserved_names.py` |
@@ -612,6 +620,10 @@ shape.
 `slice-only-column-omitted` notice, emitted per surviving kind × omitted column before
 any data is written. The key columns add no config fields: they are the capability, and a
 toggle for a demand nobody has expressed is scaffolding (Principle #8).
+
+`include_origin` (`BaseConfig`, optional boolean, no cross-field rule; absent or
+false is off) puts `origin` and `origin_number` on every table, where they stand
+before `prop__<p>`, under their own names and rename keys ([`origin-columns.md`](origin-columns.md)).
 
 `declare_keys` (`BaseConfig`, optional boolean, no cross-field rule) is the one
 key-*declaration* config field: opt-in declared key metadata on every flat table —
@@ -664,10 +676,13 @@ gating are owned by [`declared-keys.md`](declared-keys.md).
   bundle names, which no index reproduces, and on a corrupted bundle the two encodings of
   one edge can disagree. Dropping the id would discard information the base layer
   carries (Principle #3). The pair is the deliverable, not a transition state.
-- **`origin` and `origin_number` ship, by a join.** Base is the faithful flat landing of
-  what a record carries: `origin` is its declared cause and the one per-row provenance
-  the format adds, and with `origin_number` it forms the contract's natural key for
-  non-listed rows. They are read by a join onto the origin relation rather than by
+- **`origin` and `origin_number` are left out unless asked for.** They name the step of
+  the simulation that made each row, a planted cause included, so a learner's file must
+  not carry them ([`origin-columns.md`](origin-columns.md)); a teacher's answer key may, through `include_origin`. One
+  setting for both columns and every table: the answer key wants the whole provenance,
+  and `origin_number` means nothing without `origin`. When shipped, they are read by a
+  join, never by state-at.
+- **The origin columns ship by a join.** They are read by a join onto the origin relation rather than by
   widening state-at, whose tuple other consumers read; a creation-constant column needs
   no horizon.
 - **Every joined relation is one row per `record_id`.** The identity relations a

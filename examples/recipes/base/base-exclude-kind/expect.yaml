@@ -10,8 +10,6 @@ tables:
         created_sim_time,
         active,
         deactivated_at,
-        origin,
-        origin_number,
         prop__status,
         prop__name,
         prop__dob,
@@ -40,8 +38,6 @@ tables:
         created_sim_time,
         active,
         deactivated_at,
-        origin,
-        origin_number,
         prop__name,
       ]
     row_count: 1
@@ -53,8 +49,6 @@ tables:
         created_sim_time,
         active,
         deactivated_at,
-        origin,
-        origin_number,
         prop__name,
         prop__staff_type,
       ]
@@ -67,8 +61,6 @@ tables:
         created_sim_time,
         active,
         deactivated_at,
-        origin,
-        origin_number,
         prop__ward,
       ]
     row_count: 2
@@ -90,8 +82,6 @@ tables:
         created_sim_time,
         active,
         deactivated_at,
-        origin,
-        origin_number,
         prop__capacity__units,
         prop__capacity__queue,
         capacity__queue_key,
@@ -116,8 +106,6 @@ tables:
         created_sim_time,
         active,
         deactivated_at,
-        origin,
-        origin_number,
         prop__capacity__units,
         prop__capacity__queue,
         capacity__queue_key,

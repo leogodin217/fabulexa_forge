@@ -55,22 +55,27 @@ def spanning(tmp_path_factory: pytest.TempPathFactory) -> Path:
     return dest
 
 
-def _base_config(slice_at: int | None) -> ExportConfig:
-    """`mode: base`, sliced at `slice_at` when not None."""
-    if slice_at is None:
+def _base_config(slice_at: int | None, include_origin: bool = False) -> ExportConfig:
+    """`mode: base`, sliced at `slice_at` when not None, with the origin
+    columns under `include_origin`."""
+    if slice_at is None and not include_origin:
         return ExportConfig(title="Test export", mode="base")
     return ExportConfig(
-        title="Test export", mode="base", base=BaseConfig(slice_at=slice_at)
+        title="Test export",
+        mode="base",
+        base=BaseConfig(slice_at=slice_at, include_origin=include_origin or None),
     )
 
 
-def _export_duckdb(emit_dir: Path, out: Path, slice_at: int | None) -> Path:
+def _export_duckdb(
+    emit_dir: Path, out: Path, slice_at: int | None, include_origin: bool = False
+) -> Path:
     """Export `emit_dir` in base mode to the DuckDB file `out`."""
     with open_emit(emit_dir) as emit:
         anchor = resolve_effective_anchor(emit.sidecar.runtime(), None, None, None)
         export_base(
             emit,
-            _base_config(slice_at),
+            _base_config(slice_at, include_origin),
             out,
             "duckdb",
             anchor,
@@ -117,10 +122,10 @@ def _records_origins(emit_dir: Path, kind: str) -> dict[object, tuple[object, ..
 def test_origin_columns_follow_deactivated_at_equal_records(
     spanning: Path, tmp_path: Path, kind: str, slice_at: int | None
 ) -> None:
-    """Claim 56: every base table carries `origin` then `origin_number`
-    immediately after `deactivated_at`, equal to the records values, at the
-    tape's end and under `slice_at`."""
-    dataset = _export_duckdb(spanning, tmp_path / "base.duckdb", slice_at)
+    """Claim 56: under `include_origin` every base table carries `origin` then
+    `origin_number` immediately after `deactivated_at`, equal to the records
+    values, at the tape's end and under `slice_at`."""
+    dataset = _export_duckdb(spanning, tmp_path / "base.duckdb", slice_at, True)
 
     names = _column_names(dataset, kind)
     after = names.index("deactivated_at") + 1
@@ -131,6 +136,26 @@ def test_origin_columns_follow_deactivated_at_equal_records(
     }
     records = _records_origins(spanning, kind)
     assert exported == {rid: records[rid] for rid in exported}
+
+
+@pytest.mark.parametrize("slice_at", [None, _SLICE_AT], ids=["end", "sliced"])
+@pytest.mark.parametrize("kind", _KINDS)
+def test_without_include_origin_only_the_origin_columns_leave(
+    spanning: Path, tmp_path: Path, kind: str, slice_at: int | None
+) -> None:
+    """By default no table has `origin` or `origin_number`, and every other
+    column and row is the export under `include_origin` without them, in the
+    same order."""
+    shown = _export_duckdb(spanning, tmp_path / "on.duckdb", slice_at, True)
+    left_out = _export_duckdb(spanning, tmp_path / "off.duckdb", slice_at)
+
+    kept = tuple(
+        name
+        for name in _column_names(shown, kind)
+        if name not in ("origin", "origin_number")
+    )
+    assert _column_names(left_out, kind) == list(kept)
+    assert _read_table(left_out, kind, kept) == _read_table(shown, kind, kept)
 
 
 def test_duplicated_row_carried_as_often_as_state_at(tmp_path: Path) -> None:
@@ -151,12 +176,14 @@ def test_duplicated_row_carried_as_often_as_state_at(tmp_path: Path) -> None:
         state_at = emit.query(
             f"SELECT count(*) FROM ({sql}) WHERE \"record_id\" = 'k01'", ()
         )[0][0]
-    dataset = _export_duckdb(emit_dir, tmp_path / "base.duckdb", None)
-
-    exported = [
-        row for row in _read_table(dataset, "customer", ("id",)) if row[0] == "k01"
-    ]
-    assert len(exported) == state_at
+    for include_origin in (False, True):
+        dataset = _export_duckdb(
+            emit_dir, tmp_path / f"base-{include_origin}.duckdb", None, include_origin
+        )
+        exported = [
+            row for row in _read_table(dataset, "customer", ("id",)) if row[0] == "k01"
+        ]
+        assert len(exported) == state_at
 
 
 @pytest.mark.parametrize(

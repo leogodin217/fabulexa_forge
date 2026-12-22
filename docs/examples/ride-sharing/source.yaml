@@ -56,13 +56,13 @@
 #   versions               9,054  the audit log (below)
 #
 # - trips: one row per ride request: rider_id (the rider who requested it,
-#   the trip's own link, fixed at creation), rider_trip_number (origin_number:
-#   the trip's place in that rider's chain of requests, from 0, unique only
-#   with rider_id), requested_at, ended_at, status (the app's status:
-#   completed or cancelled, or en_route / on_trip on the 3 trips underway at
-#   the horizon) and state (the trip lifecycle's current state). Not shipped:
-#   run__trip (1 on every trip: a trip runs its lifecycle once), origin (the
-#   request stream on every row), and updated_at (equal to ended_at on every
+#   the trip's own link, fixed at creation), requested_at, ended_at, status
+#   (the app's status: completed or cancelled, or en_route / on_trip on the 3
+#   trips underway at the horizon) and state (the trip lifecycle's current
+#   state). Not shipped: run__trip (1 on every trip: a trip runs its
+#   lifecycle once), origin and origin_number (which step of the simulation
+#   made the row; docs/architecture/origin-columns.md: a trip's place in its
+#   rider's chain is the learner's ROW_NUMBER), and updated_at (equal to ended_at on every
 #   ended trip: nothing changes a trip after it ends). surge_tier and
 #   entered__trip are slice_only: source omits them with a notice.
 # - riders, zones: lookups, name and loyalty tier, name and zone type.
@@ -142,11 +142,10 @@ source:
     # ---- trips and the people and places they bind -------------------------
     - name: trips
       kind: trip
-      columns: [prop__rider, origin_number, created_sim_time, deactivated_at,
-                prop__status, prop__state__trip]
+      columns: [prop__rider, created_sim_time, deactivated_at, prop__status,
+                prop__state__trip]
       rename:
         prop__rider: rider_id
-        origin_number: rider_trip_number
         created_sim_time: requested_at
         deactivated_at: ended_at
         prop__status: status
@@ -159,9 +158,6 @@ source:
           The trip's number in request order, from 1; join target of every
           trip_id.
         prop__rider: The rider who requested the trip; join to riders.id.
-        origin_number: >-
-          The trip's place in its rider's chain of requests, from 0. Unique
-          only together with rider_id: every rider's chain starts at 0.
         created_sim_time: When the rider requested the trip.
         deactivated_at: When the trip completed or was cancelled.
         prop__status: >-

@@ -700,6 +700,34 @@ def _state_table_candidate_columns(
     return tuple(candidates)
 
 
+def default_column_names(
+    sidecar: "Sidecar", kind: str, identity_surface: "KeySurface"
+) -> tuple[str, ...]:
+    """The `columns` entries that state a kind's default projection.
+
+    Args:
+        sidecar: The open emit's sidecar.
+        kind: The record kind.
+        identity_surface: The kind's elected identity surface, which `columns`
+            never names (it always projects).
+
+    Returns:
+        Source column names, sidecar column order.
+
+    Raises:
+        SourceUnclassifiedColumn: A column matches no records-column taxonomy
+            role.
+    """
+    candidates = _state_table_candidate_columns(
+        sidecar, kind, identity_surface, kind, lambda _notice: None
+    )
+    return tuple(
+        source
+        for source, _output, default in candidates
+        if default and source != identity_surface
+    )
+
+
 def _kind_column_sibling_slice_only(
     sidecar: "Sidecar", kind: str, kind_column: str
 ) -> bool:

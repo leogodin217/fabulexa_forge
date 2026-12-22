@@ -54,8 +54,11 @@
 #   SPLIT    host has two origin entries: `listed` (17 hand-authored hosts:
 #            ws01-ws10, dmz01-dmz03, ext01-ext04) and `generated` (104 bulk-
 #            provisioned workstations, ws11 up). dim_fleet_host keeps the
-#            generated fleet only; dim_account carries an FK into it, NULL on
-#            the 13 accounts owned by a listed host.
+#            generated fleet only (its fleet_host_id is the host's host_id, so
+#            a join to it tells the fleet from the managed hosts; dim_host
+#            ships no origin column, docs/architecture/origin-columns.md);
+#            dim_account carries an FK into it, NULL on the 13 accounts owned
+#            by a managed host.
 #   DROPPED  host generator internals no device logs (breadth,
 #            auth_reliability, home_service, stale_service, subnet_octet,
 #            failed_attempts, pending_dst_zone, pending_dst_port, last_octet)
@@ -117,11 +120,6 @@ dimensional:
         - {name: zone, from: prop__zone}
         - {name: subnet, from: prop__subnet}
         - {name: host_role, from: prop__host_role}
-        - name: provisioning
-          from: origin
-          description: >-
-            How the host entered the inventory: listed (hand-authored) or
-            generated (the bulk-provisioned workstation fleet).
 
     # --- dim: the bulk-provisioned workstation fleet (origin generated) ---
     - name: dim_fleet_host
@@ -172,7 +170,8 @@ dimensional:
           fk: {to: dim_fleet_host, via: reference, path: [prop__owner]}
           description: >-
             The owning host when it is a fleet workstation; join to
-            dim_fleet_host.fleet_host_id. NULL when the owner is a listed host.
+            dim_fleet_host.fleet_host_id. NULL when the owner is a managed
+            host, not one of the fleet.
         - name: owner_hostname
           from: prop__owner_host
           description: >-

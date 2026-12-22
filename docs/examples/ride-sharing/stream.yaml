@@ -34,9 +34,7 @@
 #   changes no status, so a consumer watching status sees a trip go from
 #   requested to en_route and never sees it wait. The `d` is the trip's end
 #   (completed or cancelled). run__trip (1 on every trip) is not projected
-#   and never changes, so it spawns no `u`. trips.rider_trip_number does not
-#   ride: a feed's identity is record_id, record_index or presentation_id, and
-#   its payload is properties, so origin_number has no place on the wire.
+#   and never changes, so it spawns no `u`.
 # - rides.driver: the drivers row: name, region, trip_capacity, busy, retiring
 #   and dispatch_queue_id (the source extract's dispatch_queues.id). busy is
 #   the field that moves: 1 when the driver is matched to a trip, 0 when the

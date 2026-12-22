@@ -73,6 +73,17 @@ def test_empty_base_block_rejected() -> None:
         BaseConfig.model_validate({})
 
 
+@pytest.mark.parametrize("value", [True, False])
+def test_include_origin_alone_is_a_section(value: bool) -> None:
+    """`base: {include_origin: ...}` sets a field, so it is a section of its own."""
+    assert BaseConfig.model_validate({"include_origin": value}).include_origin is value
+
+
+def test_include_origin_absent_is_none() -> None:
+    """Absent, `include_origin` is None: the origin columns are left out."""
+    assert BaseConfig.model_validate({"slice_at": 0}).include_origin is None
+
+
 def test_slice_at_zero_is_valid() -> None:
     """base: {slice_at: 0} loads — zero is a valid horizon, not 'unset'."""
     cfg = BaseConfig.model_validate({"slice_at": 0})

@@ -7,7 +7,8 @@ and the stream head. Loom's first half is on its branch `loom-port`, pinned at
 `5bb1fa2d`; this note says only what the second half meets. No call on the playback
 surface changes beyond the one the 19 note gives (a shaped head resolves its own
 supplements). What moves is the packs, a value that can now be emptied, the answer
-key, the fixture builder, and some values that read differently.
+key, the fixture builder, the origin columns in exports, and some values that read
+differently.
 
 Loom's re-pin is loom's own step. Nothing here is a forge task.
 
@@ -40,6 +41,17 @@ so a table built from the topic has the column the source export has. It is opt-
 stream config without the field gives the bytes it gave. What the stream head delivers is
 in [`loom-base-format-19.md`](loom-base-format-19.md) § When a record was created, on a
 stream.
+
+## Origin leaves the exports
+
+`origin` and `origin_number` say which step of the simulation made a row, and can give
+away a planted cause, so forge's exports leave them out unless the author asks
+([`origin-columns.md`](../architecture/origin-columns.md)). Tier-1 playback is unchanged:
+`identity` still offers both, and `None` still includes them. A shaped head over a
+published world's config loses these columns: ride-sharing's `rider_trip_number`,
+saas-billing's `seat_number`, security-logs' `fleet_number` and `provisioning`. A base
+export (which no head opens) drops both from every table unless its config sets
+`base: {include_origin: true}`, which is for a teacher's file only.
 
 ## The answer key is version 5
 

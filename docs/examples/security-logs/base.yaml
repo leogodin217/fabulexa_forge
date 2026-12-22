@@ -38,15 +38,15 @@
 #            same rows, so a teacher grading a student's query meets the
 #            table names the student used: host -> hosts, account ->
 #            accounts, server -> servers, fw_rule -> firewall_rules,
-#            engine__decision -> security_events. (Source splits the hosts by
-#            origin into managed_hosts and fleet_hosts; base keeps one hosts
-#            table, origin a column.) Columns lose the prop__ prefix;
+#            engine__decision -> security_events. (Source splits the hosts
+#            into managed_hosts and fleet_hosts; base keeps one hosts table.)
+#            Columns lose the prop__ prefix;
 #            created_sim_time -> created_at; each lifecycle's engine-written
 #            state and run columns become <lifecycle>_state / <lifecycle>_run.
-#   KEEP     origin / origin_number on every table: host and account each
-#            have two origins (listed: hand-authored; generated: the
-#            bulk-provisioned fleet and its accounts), and origin_number is
-#            the fleet's provisioning ordinal. Decisions carry origin 'engine'.
+#   ORIGIN   left out, as base does by default: origin and origin_number
+#            say which step of the simulation made each row
+#            (docs/architecture/origin-columns.md). The fleet is source's
+#            fleet_hosts and the warehouse's dim_fleet_host.
 #   EXCLUDE  nothing. engine__pairing ships empty (the world declares no match;
 #            0 rows) under its contract name: it has no rows to name, the name
 #            says exactly which engine surface this world never uses, and
@@ -127,12 +127,6 @@ base:
           Compact integer key for this host; join target of
           accounts.owner_key and security_events.subject_key.
         created_sim_time: Time the row was created.
-        origin: >-
-          How the host entered the inventory: listed (hand-authored) or
-          generated (the bulk-provisioned workstation fleet).
-        origin_number: >-
-          The generated workstation's provisioning ordinal, from 0; NULL on a
-          listed host.
         prop__host_role: >-
           The host's role; 'external' marks the four intrusion hosts. Ground
           truth the unlabeled exports (source and stream) hide.

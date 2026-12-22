@@ -17,7 +17,7 @@ block), never a placeholder.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Final
 
 import yaml
 
@@ -26,6 +26,13 @@ if TYPE_CHECKING:
 
     from fabulexa_forge.reader.documentation import ColumnDoc
     from fabulexa_forge.reader.sidecar import OriginEntry, Sidecar
+
+#: What `init` says above the commented lines that would ship the origin columns
+#: (docs/architecture/origin-columns.md).
+ORIGIN_LEFT_OUT: Final[str] = (
+    "origin and origin_number say which step of the simulation made the row;"
+    " they are left out because they can give away planted causes"
+)
 
 
 def comment_out(lines: "Sequence[str]", indent: str) -> list[str]:

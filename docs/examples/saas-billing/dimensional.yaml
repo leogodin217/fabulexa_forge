@@ -8,9 +8,8 @@
 # or applied credit is stored, so computing them is the exercise
 # (README-overlay.md carries the billing spec and its traps). It also shows
 # one record read three ways (the company as a commercial entity, as status
-# versions and as term versions), a per-parent arrival counter
-# (dim_user.seat_number) and an author-supplied side table that nothing
-# checks (custom_tier).
+# versions and as term versions) and an author-supplied side table that
+# nothing checks (custom_tier).
 #
 # Written for base format 19 from `fabulexa-forge init --mode dimensional` on
 # the saas-billing emit built at composite 4a284c048, its ATLAS.md and the
@@ -38,7 +37,7 @@
 #   dim_sku                   kept             7  records__sku
 #   dim_rate_tier             kept            10  records__rate_tier
 #   dim_promotion             kept             5  records__promotion
-#   dim_user                  kept        10,132  records__user (gains seat_number)
+#   dim_user                  kept        10,132  records__user
 #   dim_user_status           kept        24,043  user.status history
 #   fact_credit               kept           370  records__credit
 #   fact_usage_event          kept       425,794  engine__decision (usage_event)
@@ -104,11 +103,11 @@
 #            and the seat lifecycle (879,411: provisioned 10,132, active
 #            435,867, using 425,794, offboarding 3,830, offboarded 3,788;
 #            86.8x per user; 42 seats are still offboarding at the end).
-#   SEATS    users arrive per company (origin rate_per:user_arrivals), so
-#            each carries its company's arrival counter: dim_user.seat_number
-#            is origin_number, 0 for a company's first seat and restarting
-#            at 0 in every company (CMP-00311's last is 820). It orders seats
-#            within a company; it is not unique across them.
+#   SEATS    users arrive per company. A seat's place in its company's
+#            arrival order is not shipped: it is origin_number, which says
+#            how the data was made (docs/architecture/origin-columns.md), and
+#            a learner numbers a company's seats with ROW_NUMBER over
+#            account_id and created_at.
 #   USAGE    engine__decision: 425,794 rows, every one a user_lifecycle
 #            usage_event (its declared domain has one value), each with
 #            exactly one `sku` binding (425,794 bindings). One row per usage
@@ -473,12 +472,6 @@ dimensional:
           description: >-
             The company (CMP-#####) this seat belongs to; join to
             dim_account.account_id.
-        - name: seat_number
-          from: origin_number
-          description: >-
-            The seat's place in its company's arrival order, counted from 0
-            in every company. Orders seats within one company; unique only
-            together with account_id.
         - {name: first_name, from: prop__first_name}
         - {name: last_name, from: prop__last_name}
         - {name: email, from: prop__email}

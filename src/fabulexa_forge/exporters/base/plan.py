@@ -12,8 +12,8 @@ an any-kind reference's `references_kinds`) each with its elected surface
 operational presentation defaults (prefix-stripped table name, the elected
 self identity's contract column name `-> id`, `record_index -> <kind>_key`,
 and per surviving reference `ref_index__<p> -> <p>_key`); (5) `rename`,
-whose key domain also holds `origin`, `origin_number` and an any-kind
-reference's `ref_kind__<p>`;
+whose key domain also holds an any-kind reference's `ref_kind__<p>` and,
+under `include_origin`, `origin` and `origin_number`;
 (6) `render` — the unified per-table rendering-election map, keyed on the
 same pre-default column identities `rename` shares: the bare shorthand form
 elects a lifecycle instant, the typed forms (`date_parse` / `instant` /
@@ -78,6 +78,7 @@ from fabulexa_forge.derivations.state_at import STATE_AT_COLUMNS
 from fabulexa_forge.errors import (
     BaseExcludeUnresolved,
     BaseNameCollision,
+    BaseOriginNotIncluded,
     BaseRenameSliceOnly,
     BaseRenameUnresolved,
     DateParseSourceColumn,
@@ -114,8 +115,9 @@ _RECORDS_PREFIX = "records__"
 #: A reference's index-space key identity prefix (`ref_index__<p>`).
 REF_INDEX_PREFIX = "ref_index__"
 
-#: The contract's creation-constant origin columns every base table carries,
-#: in emission order, right after the identity/lifecycle prefix.
+#: The contract's creation-constant origin columns, which every base table
+#: carries under `include_origin` and none otherwise, in emission order, right
+#: after the identity/lifecycle prefix.
 ORIGIN_COLUMNS: tuple[str, ...] = ("origin", "origin_number")
 
 
@@ -219,7 +221,7 @@ class BaseTableSpec:
     provenance: "Mapping[str, ColumnProvenance]" = field(default_factory=dict)
     """Output column name -> its faithfully carried `(records__<kind>,
     source column)` provenance, one entry per carried identity — the
-    state-at columns, `origin`, `origin_number` and each `ref_kind__<p>`
+    state-at columns, the origin columns when shipped and each `ref_kind__<p>`
     (`build_carried_provenance` over `_state_at_identities` +
     `column_renames`) — projection, rename, and cast-back all carry; a
     column under `json_keys.keep` names its published keys. The
@@ -246,6 +248,9 @@ class BaseTableSpec:
     rename entry matches this kind, or the matched entry declares no
     `description`. Defaults to None for the same reason `author_descriptions`
     defaults to empty; `_resolve_specs` always stamps it."""
+    include_origin: bool = False
+    """Whether the table ships `ORIGIN_COLUMNS` (`base.include_origin`); the
+    default is the mode's own."""
 
 
 @dataclass(frozen=True)
@@ -405,6 +410,7 @@ def _state_at_identities(
     has_pid: bool,
     identity_surface: "KeySurface",
     reference_keys: tuple[ReferenceKey, ...],
+    include_origin: bool,
 ) -> tuple[str, ...]:
     """The full set of carried column identities a kind's table carries.
 
@@ -419,14 +425,16 @@ def _state_at_identities(
         reference_keys: The kind's resolved surviving reference edges (drive
             which `prop__<p>` reference columns the election drops, and each
             any-kind reference's `ref_kind__<p>`).
+        include_origin: Whether the export ships the origin columns.
 
     Returns:
         The self identity (§ `_self_identity`, absent under record_index),
         then `STATE_AT_COLUMNS[1:]`, then `presentation_id` when carried and
-        not absorbed into the self slot, then `origin` and `origin_number`,
-        then one `prop__<p>` per surviving, non-dropped property (sorted for
-        determinism — order carries no meaning here; emission order is
-        derived at render), then each any-kind reference's `ref_kind__<p>`.
+        not absorbed into the self slot, then `origin` and `origin_number`
+        under `include_origin`, then one `prop__<p>` per surviving,
+        non-dropped property (sorted for determinism — order carries no
+        meaning here; emission order is derived at render), then each
+        any-kind reference's `ref_kind__<p>`.
     """
     identities: list[str] = []
     self_identity = _self_identity(identity_surface)
@@ -435,7 +443,8 @@ def _state_at_identities(
     identities.extend(STATE_AT_COLUMNS[1:])
     if has_pid and identity_surface != "presentation_id":
         identities.append("presentation_id")
-    identities.extend(ORIGIN_COLUMNS)
+    if include_origin:
+        identities.extend(ORIGIN_COLUMNS)
     dropped = _dropped_reference_value_props(reference_keys)
     identities.extend(
         f"{_PROP_PREFIX}{p}" for p in sorted(properties) if p not in dropped
@@ -620,6 +629,8 @@ def _check_column_domain(
         table_name: The kind's `records__<kind>` table, for the error.
 
     Raises:
+        BaseOriginNotIncluded: `key` is `origin` or `origin_number` and the
+            export does not ship them.
         BaseRenameSliceOnly: `key` names a column the slice_only policy omits.
         BaseRenameUnresolved: `key` is not a state-at or key column identity
             this emit produces (including one an election absorbed or
@@ -628,6 +639,12 @@ def _check_column_domain(
     if key in omitted:
         raise BaseRenameSliceOnly(
             f"table {table_name!r}: column {key!r} is omitted by the slice_only policy"
+        )
+    if key in ORIGIN_COLUMNS and key not in valid_identities:
+        raise BaseOriginNotIncluded(
+            f"table {table_name!r}: column {key!r} is not in this export: base"
+            " leaves origin and origin_number out unless the config sets"
+            " base.include_origin: true"
         )
     if key not in valid_identities:
         raise BaseRenameUnresolved(
@@ -1011,6 +1028,7 @@ def _resolve_specs(
     kinds: tuple[str, ...],
     rename: "list[RenameEntry] | None",
     render: "list[BaseRenderDecl] | None",
+    include_origin: bool,
     anchor: "EffectiveAnchor | None",
     notice_sink: "NoticeSink",
 ) -> tuple[BaseTableSpec, ...]:
@@ -1028,6 +1046,7 @@ def _resolve_specs(
         kinds: The classified, exclude-filtered kinds.
         rename: The base.rename entries, or None.
         render: The base.render entries, or None.
+        include_origin: Whether every table ships the origin columns.
         anchor: The resolved effective anchor, or None.
         notice_sink: Receiver for slice-only-column-omitted notices, and on a
             marked bundle the column-absent notices of the `rename` /
@@ -1037,6 +1056,8 @@ def _resolve_specs(
         One BaseTableSpec per kind, in kind order.
 
     Raises:
+        BaseOriginNotIncluded: A rename or render key names an origin column
+            the export does not ship.
         BaseRenameSliceOnly: A rename or render entry's key names a
             policy-omitted slice_only column or its ref_index__ /
             ref_kind__ shadow.
@@ -1083,7 +1104,7 @@ def _resolve_specs(
         identity_surface = election.surface_for(kind)
         reference_keys = _resolve_reference_keys(sidecar, election, kind, properties)
         state_at_ids = _state_at_identities(
-            properties, has_pid, identity_surface, reference_keys
+            properties, has_pid, identity_surface, reference_keys, include_origin
         )
         valid_identities = frozenset(state_at_ids) | frozenset(
             _key_identities(reference_keys)
@@ -1163,6 +1184,7 @@ def _resolve_specs(
                 description=(
                     matched_entry.description if matched_entry is not None else None
                 ),
+                include_origin=include_origin,
             )
         )
 
@@ -1206,6 +1228,7 @@ def _output_columns(spec: BaseTableSpec) -> tuple[str, ...]:
         spec.has_presentation_id,
         spec.identity_surface,
         spec.reference_keys,
+        spec.include_origin,
     ) + _key_identities(spec.reference_keys)
     return tuple(spec.column_renames.get(identity, identity) for identity in identities)
 
@@ -1363,7 +1386,8 @@ def build_base_plan(
     exactly one table whose columns are the kind's STATE_AT_COLUMNS with `slice_only`
     properties omitted (one `slice-only-column-omitted` notice each) and presentation
     names applied. Each kind's elected surface stamps `BaseTableSpec.identity_surface`.
-    Every table also carries the contract's `origin` / `origin_number`. Also resolves
+    Under `include_origin` every table also carries the contract's `origin` /
+    `origin_number` (docs/architecture/origin-columns.md). Also resolves
     each kind's surviving reference properties (fixed or any-kind) to `ReferenceKey`
     entries over their declared targets, each target stamped with its elected surface,
     with `prop__<p>` shipping and the rendered-type rule's type; an any-kind reference
@@ -1395,11 +1419,13 @@ def build_base_plan(
         column-rename map, resolved render elections), ready for
         `build_base_render_sql` to render at a caller-chosen horizon. Column
         emission order is fixed (self identity, STATE_AT_COLUMNS[1:],
-        presentation_id, `origin`, `origin_number`, then `prop__<p>` in sidecar
+        presentation_id, the origin columns when shipped, then `prop__<p>` in sidecar
         declaration order, `ref_kind__<p>` and key columns interleaved at
         render), so it is derived, not stored.
 
     Raises:
+        BaseOriginNotIncluded: A `rename` or `render` key names `origin` or
+            `origin_number` without `include_origin`.
         BaseRenameSliceOnly: A `rename` or `render` entry names an omitted
             `slice_only` column or its `ref_index__` / `ref_kind__` shadow
             identity.
@@ -1442,8 +1468,16 @@ def build_base_plan(
 
     rename = config.rename if config is not None else None
     render = config.render if config is not None else None
+    include_origin = config is not None and config.include_origin is True
     specs = _resolve_specs(
-        sidecar, resolved_election, kinds, rename, render, anchor, notice_sink
+        sidecar,
+        resolved_election,
+        kinds,
+        rename,
+        render,
+        include_origin,
+        anchor,
+        notice_sink,
     )
 
     _check_collisions(specs)
