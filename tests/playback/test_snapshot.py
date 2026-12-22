@@ -24,7 +24,12 @@ from fabulexa_forge.playback import (
 )
 from fabulexa_forge.reader.emit import open_emit
 
-from ._data_fixtures import MembershipSpec, RecordSpec, build_data_emit
+from ._data_fixtures import (
+    MembershipSpec,
+    RecordSpec,
+    build_data_emit,
+    counter_keys,
+)
 from ._scenario import (
     ROOM_COLS,
     ROOM_HOLDERS_COLS,
@@ -104,7 +109,11 @@ class TestRecordStateColumns:
             ),
         ]
         rows = [("trunk", "g1", 5001, 10, True, None, 10, 0, "Alice")]
-        emit_dir = build_data_emit(tmp_path, records=[RecordSpec("guest", cols, rows)])
+        emit_dir = build_data_emit(
+            tmp_path,
+            records=[RecordSpec("guest", cols, rows)],
+            extra=counter_keys("guest"),
+        )
         selection = PlaybackSelection(
             records=(
                 RecordAtomSelection(kind="guest", properties=None, record_ids=None),
@@ -138,7 +147,11 @@ class TestRecordStateColumns:
             ),
         ]
         rows = [("trunk", "g1", 5001, 10, True, None, 10, 0, "Alice")]
-        emit_dir = build_data_emit(tmp_path, records=[RecordSpec("guest", cols, rows)])
+        emit_dir = build_data_emit(
+            tmp_path,
+            records=[RecordSpec("guest", cols, rows)],
+            extra=counter_keys("guest"),
+        )
         selection = PlaybackSelection(
             records=(
                 RecordAtomSelection(

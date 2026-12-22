@@ -22,8 +22,11 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
+from _support.sidecar_builder import key_space, partition_key
+
 from exporters.streaming._helpers import (
     QUEUE_KIND,
+    UNIT_QUEUE,
     collection_of,
     write_positional_emit,
 )
@@ -33,14 +36,25 @@ if TYPE_CHECKING:
 
 FORK_PATH = "trunk"
 
-CAPACITY_SEEDS: tuple[tuple[str, str | None], ...] = (
+CAPACITY_SEEDS: tuple[tuple[str, str], ...] = (
     ("capacity__units", "1"),
     ("capacity__allocated", "0"),
-    ("capacity__queue", None),
 )
-"""The creation values of the capacity block's tracked columns, as the adapter
-declares the block (one unit, none allocated, no queue), in `history`'s
-property naming."""
+"""The creation values of the capacity block's tracked columns but the queue,
+as the adapter declares the block (one unit, none allocated), in `history`'s
+property naming. The queue's seed is the branch's queue (`unit_queues`)."""
+
+
+def counter_keys(kind: str) -> dict[str, object]:
+    """The `presentation_keys` extra declaring `kind`'s `presentation_id` an
+    unprefixed counter, distinct across the emit (C25)."""
+    return {
+        "presentation_keys": {
+            kind: {
+                "key": partition_key(key_space("counter", prefix="", width=0, start=1))
+            }
+        }
+    }
 
 
 class RecordSpec:
@@ -179,7 +193,8 @@ def capacity_seed_rows(
 
     The adapter gives each owner of a collection other than the queue's
     `waiters` the unit-capacity block; each of that owner's records gets one
-    `history` row per tracked capacity column at its own `created_sim_time`.
+    `history` row per tracked capacity column at its own `created_sim_time`,
+    the queue's naming its branch's queue (`unit_queues`).
 
     Args:
         records: The emit's records tables.
@@ -187,8 +202,9 @@ def capacity_seed_rows(
 
     Returns:
         `(fork_path, kind, record_id, property, sim_time, value)` rows, by
-        records table, then row, then `CAPACITY_SEEDS`.
+        records table, then row, then `CAPACITY_SEEDS`, then the queue.
     """
+    queues = unit_queues(records)
     owners = [
         membership.owner_kind
         for membership in memberships
@@ -210,6 +226,34 @@ def capacity_seed_rows(
                     values["created_sim_time"],
                     value,
                 )
-                for prop, value in CAPACITY_SEEDS
+                for prop, value in (
+                    *CAPACITY_SEEDS,
+                    ("capacity__queue", queues.get(values["fork_path"], UNIT_QUEUE)),
+                )
             )
     return seeds
+
+
+def unit_queues(records: list[RecordSpec]) -> dict[object, str]:
+    """The queue the adapter points each branch's unit-capacity rows at: the
+    branch's `engine__queue` row of least `record_index`; a branch absent here
+    gets the adapter's added `UNIT_QUEUE` row.
+
+    Args:
+        records: The emit's records tables.
+
+    Returns:
+        The queue's record id by fork_path, for each branch with a queue row.
+    """
+    queues: dict[object, tuple[int, str]] = {}
+    for record in records:
+        if collection_of(record.kind)[0] != QUEUE_KIND:
+            continue
+        names = [str(column["name"]) for column in record.cols]
+        for row in record.rows:
+            values = dict(zip(names, row, strict=True))
+            index = int(values["record_index"])
+            least = queues.get(values["fork_path"])
+            if least is None or index < least[0]:
+                queues[values["fork_path"]] = (index, str(values["record_id"]))
+    return {fork_path: record_id for fork_path, (_, record_id) in queues.items()}

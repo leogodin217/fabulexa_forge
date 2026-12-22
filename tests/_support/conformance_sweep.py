@@ -133,7 +133,7 @@ def pytest_configure(config: pytest.Config) -> None:
     config.addinivalue_line(
         "markers",
         f"{_NONCONFORMANT}(checks, reason): the test's subject is an emit whose "
-        f"defect breaks exactly `checks` (C1-C20, or {UNREADABLE!r}); `reason` names "
+        f"defect breaks exactly `checks` (C1-C25, or {UNREADABLE!r}); `reason` names "
         "the defect.",
     )
 

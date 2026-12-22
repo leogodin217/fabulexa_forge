@@ -20,6 +20,8 @@ from _support.sidecar_builder import (
     Defect,
     OriginDecl,
     TypeDecl,
+    key_space,
+    partition_key,
     prop_column,
     write_emit,
 )
@@ -48,11 +50,20 @@ _CAPACITY_BLOCK: dict[str, object] = {
     "prop__capacity__units": 1,
     "prop__capacity__allocated": 0,
     "prop__capacity__retiring": False,
-    "prop__capacity__queue": None,
-    "ref_index__capacity__queue": None,
+    "prop__capacity__queue": "q1",
+    "ref_index__capacity__queue": 0,
 }
-"""A unit-capacity owner's block at creation: one unit, none allocated, no
-queue."""
+"""A unit-capacity owner's block at creation: one unit, none allocated, waiting
+on the one queue `q1` (C24: the queue is never NULL)."""
+
+_DEVICE_KEYS: dict[str, object] = {
+    "presentation_keys": {
+        "device": {
+            "key": partition_key(key_space("counter", prefix="DEV-", width=1, start=1))
+        }
+    }
+}
+"""`device`'s `presentation_keys` entry: the `DEV-1`-shaped counter (C25)."""
 
 
 def _fixture_rows() -> dict[str, list[dict[str, object]]]:
@@ -91,7 +102,7 @@ def _fixture_rows() -> dict[str, list[dict[str, object]]]:
             *(
                 history_row(kind, record_id, prop, 0, value)
                 for kind, record_id in (("patient", "p1"), ("widget", "w1"))
-                for prop, value in CAPACITY_SEEDS
+                for prop, value in (*CAPACITY_SEEDS, ("capacity__queue", "q1"))
             ),
         ],
     }
@@ -114,6 +125,7 @@ def sidecar(tmp_path: Path) -> "Sidecar":
                 "replication": "",
             }
         ],
+        extra=_DEVICE_KEYS,
     )
     with open_emit(tmp_path) as emit:
         return emit.sidecar
@@ -699,8 +711,8 @@ def test_fields_none_resolves_full_element_schema_field_set(sidecar: "Sidecar") 
         PlaybackSelection(records=(), memberships=(_membership(fields=None),)),
         discard_notice_sink,
     )
-    assert resolved.memberships[0].fields == ("role", "lead")
-    assert resolved.memberships[0].full_fields == ("role", "lead")
+    assert resolved.memberships[0].fields == ("role", "subject")
+    assert resolved.memberships[0].full_fields == ("role", "subject")
 
 
 def test_unknown_record_ids_pass_resolution(sidecar: "Sidecar") -> None:

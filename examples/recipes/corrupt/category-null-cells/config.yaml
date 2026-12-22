@@ -10,8 +10,8 @@
 # validate: nothing fails. A name is free text: no history tracks it, no
 #   closed domain lists its values, nothing references it.
 #
-# defects.json: missing_value x7, each with impact `none` (no check fails and
-#   no contract rule breaks): the `prop__name` of d001, p001, p002, s001,
+# defects.json: missing_value x7, each with impact `none` (no check fails):
+#   the `prop__name` of d001, p001, p002, s001,
 #   s002, t001 and t002.
 #
 # In an export: Run `fabulexa-forge init --mode source` on the corrupted

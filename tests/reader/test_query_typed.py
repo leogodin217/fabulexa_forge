@@ -39,7 +39,7 @@ def _emit_with_data(tmp_path: Path) -> Path:
                     "created_sim_time": 0,
                     "active": True,
                     "deactivated_at": None,
-                    "last_mutation_sim_time": None,
+                    "last_mutation_sim_time": 0,
                     "record_index": 0,
                     "origin": "listed",
                     "origin_number": None,

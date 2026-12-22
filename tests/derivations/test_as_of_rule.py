@@ -44,6 +44,12 @@ if TYPE_CHECKING:
 
     from fabulexa_forge.reader.emit import Emit
 
+pytestmark = pytest.mark.nonconformant_emit(
+    checks={"C22"},
+    reason="r1's rows on `a` and `b` tie at t1: how each reader breaks a tie is "
+    "the subject",
+)
+
 _KIND = "item"
 _PROPS = frozenset({"a", "b"})
 _FORK = "trunk"
@@ -56,7 +62,11 @@ _ITEM = TypeDecl(
     origins=(OriginDecl("listed", "listed"),),
     properties=(
         prop_column(
-            "prop__a", "VARCHAR", history_tracked=True, temporal_class="tracked"
+            "prop__a",
+            "VARCHAR",
+            history_tracked=True,
+            temporal_class="tracked",
+            may_be_emptied=True,
         ),
         prop_column(
             "prop__b", "VARCHAR", history_tracked=True, temporal_class="tracked"
@@ -148,9 +158,9 @@ def write_tied_emit(emit_dir: Path, tied: list[dict[str, object]]) -> Path:
     """The doc's tied emit, its tied rows written in the given insertion order.
 
     Deliberately non-conformant: the contract gives one history row per record,
-    property and instant, and r1 carries two on `a` and two on `b` at t1; and
-    r1's `a` takes a non-NULL -> NULL write at t2, after creation. No C1–C20
-    conformance check detects either, so `validate` passes this emit.
+    property and instant, and r1 carries two on `a` and two on `b` at t1 (C22).
+    r1's `a` also takes a non-NULL -> NULL write at t2, which its
+    `may_be_emptied` allows.
     """
     return _write(
         emit_dir, [*_SEEDS, *tied, _R2_AT_M, _R1_NULL_AT_T2], (None, "q"), _T2

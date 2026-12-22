@@ -3,10 +3,11 @@ defect_counts:
 
 impact_union:
   - C9
+  - C23
 
 contains_defects:
   - class: conflicting_duplicate_row
     rule: split_brain_alice_name
-    impact: [C9]
+    impact: [C9, C23]
     location.table: records__patient
     location.row.keys: [[fork_path, trunk], [record_id, p001]]

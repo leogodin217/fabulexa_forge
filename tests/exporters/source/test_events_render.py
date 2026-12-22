@@ -614,6 +614,11 @@ class TestEventLogId:
         ids = [r["id"] for r in rows]
         assert ids == list(range(1, len(rows) + 1))
 
+    @pytest.mark.nonconformant_emit(
+        checks={"C22"},
+        reason="t600's status is written again at its own value: the empty update is "
+        "the subject",
+    )
     def test_empty_update_takes_its_own_id_density_holds(self, tmp_path: Path) -> None:
         """A reasserted-at-its-current-value update renders with empty
         `changes` and its own `id`, and every row's `id` stays consecutive

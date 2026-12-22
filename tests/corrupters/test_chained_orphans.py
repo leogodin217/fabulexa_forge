@@ -10,7 +10,7 @@ from __future__ import annotations
 import json
 import random
 import shutil
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import duckdb
 import jsonschema
@@ -305,13 +305,46 @@ def _random_operations(rng: random.Random, *, pairs: bool) -> list[dict[str, obj
     return [_random_operation(rng, pairs=pairs) for _ in range(rng.randint(2, 4))]
 
 
+def _renumber(
+    connection: duckdb.DuckDBPyConnection,
+    sidecar: dict[str, Any],
+    *,
+    pairs: bool,
+) -> None:
+    """Number the live rows of each kind 0..n-1 in their present order, the
+    gadgets' owner index with them, and move every recorded orphan whose index
+    a live row now holds past every index held."""
+    orphans = [
+        key for mark in sidecar["forge_corruption"] for key in mark["orphan_keys"]
+    ]
+    for kind in ("owner", "gadget", *(["engine__pairing"] if pairs else [])):
+        connection.execute(
+            f"UPDATE records__{kind} AS r SET record_index = n.place FROM"
+            " (SELECT record_id, row_number() OVER (ORDER BY record_index) - 1"
+            f" AS place FROM records__{kind}) AS n WHERE n.record_id = r.record_id"
+        )
+        live = connection.execute(f"SELECT count(*) FROM records__{kind}").fetchall()
+        held = [key for key in orphans if key["kind"] == kind]
+        free = max([live[0][0] - 1, *(key["record_index"] for key in held)]) + 1
+        for key in held:
+            if 0 <= key["record_index"] < live[0][0]:
+                key["record_index"] = free
+                free += 1
+    connection.execute(
+        "UPDATE records__gadget SET ref_index__owner = o.record_index"
+        " FROM records__owner AS o WHERE o.record_id = prop__owner"
+    )
+
+
 def _healed(source: Path, corrupted: Path, out: Path, *, pairs: bool) -> Path:
     """A conformant copy of `corrupted`, a run over the typed world `source`,
     keeping its mark, its deletions and its phantom owners and pairings.
 
     A reference naming no record takes a live one, in its cell and its trail;
     the rows of a deleted record go with it; a phantom gadget, which has no
-    trail, goes too; a phantom owner takes a presentation key of its own.
+    trail, goes too; a phantom owner takes a presentation key of its own. The
+    live rows of a kind are renumbered without a gap, and a deleted record whose
+    recorded index one of them takes moves past every index held.
 
     Returns:
         `out`.
@@ -363,6 +396,10 @@ def _healed(source: Path, corrupted: Path, out: Path, *, pairs: bool) -> Path:
             " WHERE g.record_id = history.record_id) END"
             " WHERE property = 'owner'"
         )
+        connection.execute(
+            "DELETE FROM history WHERE property = 'owner' AND sim_time > 0"
+            " AND value = (SELECT min(record_id) FROM records__owner)"
+        )
         if pairs:
             connection.execute(
                 f"DELETE FROM {_PAIRS} WHERE record_id NOT IN"
@@ -376,6 +413,7 @@ def _healed(source: Path, corrupted: Path, out: Path, *, pairs: bool) -> Path:
             )
         path = out / "base.json"
         sidecar = json.loads(path.read_text(encoding="utf-8"))
+        _renumber(connection, sidecar, pairs=pairs)
         for table in sidecar["tables"]:
             table["rows"] = connection.execute(
                 f'SELECT count(*) FROM "{table["name"]}"'

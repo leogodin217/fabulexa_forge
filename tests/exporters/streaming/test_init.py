@@ -856,18 +856,19 @@ def test_every_collection_empty_offers_no_alternative_to_uncomment(
 
 def test_documented_proposal_streams_clean(tmp_path: Path) -> None:
     """Claim 31: a collection with no element fields (the adapter's
-    `engine__queue` `waiters`) is proposed `fields: []` and its fieldless
-    owner `properties: []`, both withheld for having no rows; the proposal and
-    the alternative uncommented and named load and stream clean, unedited and
-    with the withheld entries uncommented."""
+    `engine__queue` `waiters`) is proposed `fields: []`, withheld for having
+    no rows, and its fieldless owner `properties: []` (live: the queue the
+    vehicles name is its row); the proposal and the alternative uncommented
+    and named load and stream clean, unedited and with the withheld entries
+    uncommented."""
     _build_documented_streaming_emit(
         tmp_path, scenario_description="A city fleet simulation."
     )
     content = _generate(tmp_path)
     assert (
-        f"    # - name: {QUEUE_KIND}\n"
-        f"    #   kind: {QUEUE_KIND}\n"
-        "    #   properties: []\n" in content
+        f"    - name: {QUEUE_KIND}\n"
+        f"      kind: {QUEUE_KIND}\n"
+        "      properties: []\n" in content
     )
     assert (
         f"#   #   membership: {{kind: {QUEUE_KIND}, property: {WAITERS}}}\n"

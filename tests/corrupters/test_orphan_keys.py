@@ -705,7 +705,7 @@ def test_manifest_orphan_keys_equal_the_run_entry(tmp_path: Path) -> None:
         (key["kind"], key["record_id"]): key for key in _marks(out)[-1]["orphan_keys"]
     }
     manifest = json.loads((out / "defects.json").read_text(encoding="utf-8"))
-    assert manifest["defect_manifest_version"] == 4
+    assert manifest["defect_manifest_version"] == 5
 
     carried: dict[tuple[str, str], list[object]] = {}
     unkeyed: list[str] = []

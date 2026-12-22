@@ -765,6 +765,20 @@ def test_written_history_value_is_selected_by_a_later_where(
     assert _units_selected(bed_dir, operations, tmp_path / "out") == [2, 2]
 
 
+def test_number_written_past_its_bounds_is_selected_by_a_later_where(
+    predicate_dir: Path, tmp_path: Path
+) -> None:
+    """A number past a column's bounds is selectable once an earlier operation
+    wrote it: the two north patients' score `11`. Alone, the `where` is
+    refused."""
+    north = {**_PATIENTS, "where": {"prop__ward": "north"}}
+    past = _duplicate(_PATIENTS, {"prop__score": "11"})
+    operations = [_write(north, ["prop__score"], _sentinel("11")), past]
+
+    assert _units_selected(predicate_dir, operations, tmp_path / "out") == [2, 2]
+    assert "above the declared maximum 10" in _refusal_over(predicate_dir, [past])
+
+
 def test_jitter_frees_a_column_from_its_bounds(predicate_dir: Path) -> None:
     """A near-duplicate's jitter may carry a number past its bounds."""
     jittered = {
@@ -941,24 +955,6 @@ def test_history_value_an_earlier_run_wrote_is_selected(
     undeclared = "'N/A' is not a declared value of patient.status."
     assert undeclared in _refusal_over(marked, [over_records])
     assert undeclared in _refusal_over(bed_dir, [over_history])
-
-
-def test_number_an_earlier_run_wrote_past_its_bounds_is_selected(
-    predicate_dir: Path, tmp_path: Path
-) -> None:
-    """On a marked source a bounded column may hold a number past its bounds;
-    the clean source refuses it."""
-    north = {**_PATIENTS, "where": {"prop__ward": "north"}}
-    marked = run_corrupt(
-        predicate_dir,
-        [_write(north, ["prop__score"], _sentinel("11"))],
-        tmp_path / "marked",
-        1,
-    )
-    past = _duplicate(_PATIENTS, {"prop__score": "11"})
-
-    assert _units_selected(marked, [past], tmp_path / "again") == [2]
-    assert "above the declared maximum 10" in _refusal_over(predicate_dir, [past])
 
 
 def _gadget_duplicate(prop: object) -> dict[str, object]:
@@ -1234,18 +1230,17 @@ def test_placement_value_an_earlier_operation_wrote_is_accepted(
     )
 
 
-def test_placement_value_an_earlier_run_wrote_is_accepted(
+def test_placement_value_past_the_maximum_is_refused_on_a_marked_source(
     predicate_dir: Path, tmp_path: Path
 ) -> None:
-    """On a marked source a bounded column may hold a number past its bounds;
-    the clean source refuses it."""
+    """A marked source still holds every bound (C24): a number past the
+    maximum is refused there as on the clean source."""
     north = {**_PATIENTS, "where": {"prop__ward": "north"}}
-    write = _write(north, ["prop__score"], _sentinel("11"))
+    write = _write(north, ["prop__score"], _sentinel("10"))
     marked = run_corrupt(predicate_dir, [write], tmp_path / "marked", 1)
     past = _placed(_PATIENTS, "prop__score", "11")
 
-    _accept(marked, [past])
-    assert "above the declared maximum 10" in _refusal_over(predicate_dir, [past])
+    assert "above the declared maximum 10" in _refusal_over(marked, [past])
 
 
 @pytest.mark.parametrize(

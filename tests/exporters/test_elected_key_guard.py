@@ -223,10 +223,11 @@ def marked(tmp_path_factory: pytest.TempPathFactory) -> Path:
     )
 
 
-@pytest.fixture(scope="module")
-def unmarked(tmp_path_factory: pytest.TempPathFactory) -> Path:
-    """The unmarked copy: the marked bundle's two cells, hand-edited."""
-    emit_dir = presentation_dir(tmp_path_factory.mktemp("unmarked") / "bundle")
+@pytest.fixture
+def unmarked(tmp_path: Path) -> Path:
+    """The unmarked copy: the marked bundle's two cells, hand-edited. Built per
+    test, so each mode's test judges the copy it reads."""
+    emit_dir = presentation_dir(tmp_path / "bundle")
     with duckdb.connect(str(emit_dir / "run.duckdb")) as con:
         con.execute(
             "UPDATE records__customer SET presentation_id = 10010"
@@ -263,6 +264,10 @@ def test_marked_bundle_exports_with_one_notice(marked: Path, mode: str) -> None:
     assert _duplicates(notices) == [_notice_text(_LABELS[mode])]
 
 
+@pytest.mark.nonconformant_emit(
+    checks={"C25"},
+    reason="k02's hand-NULLed presentation_id is the guard's subject",
+)
 @pytest.mark.parametrize("mode", list(_EXPORTS))
 def test_unmarked_copy_refuses_with_todays_message(unmarked: Path, mode: str) -> None:
     """Claim 11: the unmarked copy of the same cells still refuses with

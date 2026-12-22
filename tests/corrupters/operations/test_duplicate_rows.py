@@ -266,21 +266,21 @@ def test_exact_duplicate_of_pinned_records_row_declares_c9(tmp_path: Path) -> No
     assert outcome.units_affected == 1
     assert outcome.drafts[0].defect_class == "duplicate_row"
     assert _act(outcome).transformed == ()
-    assert _impacts(state, outcome, sc) == [("C9",)]
+    assert _impacts(state, outcome, sc) == [("C9", "C23")]
     assert state.tables["records__patient"].data.num_rows == 2
 
 
-def test_exact_duplicate_of_non_pinned_row_declares_contract_only(
+def test_exact_duplicate_of_non_pinned_row_declares_c23(
     tmp_path: Path,
 ) -> None:
     sc = _declared(tmp_path, _PATIENT, pinned_ids=_PINNED)
     state = _state(sc, [_patient_row("p2", 40, 2.5)])
     op = _op("records__patient", Amount(count=1))
     outcome = _apply(state, op, sc)
-    assert _impacts(state, outcome, sc) == [("contract-only",)]
+    assert _impacts(state, outcome, sc) == [("C23",)]
 
 
-def test_exact_duplicate_of_history_row_declares_contract_only(
+def test_exact_duplicate_of_history_row_declares_c22(
     tmp_path: Path,
 ) -> None:
     sc = _declared(tmp_path, _PATIENT, pinned_ids=_PINNED)
@@ -288,7 +288,7 @@ def test_exact_duplicate_of_history_row_declares_contract_only(
     op = _op("history", Amount(count=1), where={"property": "age"})
     outcome = _apply(state, op, sc)
     assert outcome.drafts[0].defect_class == "duplicate_row"
-    assert _impacts(state, outcome, sc) == [("contract-only",)]
+    assert _impacts(state, outcome, sc) == [("C22",)]
 
 
 def test_count_exceeding_identical_rows_produces_multiplicity_at_one_row_locator(
@@ -337,7 +337,7 @@ def test_jitter_double_stores_value_plus_delta(tmp_path: Path) -> None:
     ]
     assert outcome.drafts[0].defect_class == "near_duplicate_row"
     assert _act(outcome).transformed == ("prop__score",)
-    assert _impacts(state, outcome, sc) == [("C6",)]
+    assert _impacts(state, outcome, sc) == [("C6", "C23")]
 
 
 def test_jitter_bigint_rounds_half_to_even_and_keeps_type(tmp_path: Path) -> None:
@@ -350,7 +350,7 @@ def test_jitter_bigint_rounds_half_to_even_and_keeps_type(tmp_path: Path) -> Non
     assert mutated.column("prop__age").to_pylist() == [30, 34]  # round(34.5) -> 34
     assert mutated.schema.field("prop__age").type.equals(pa.int64())
     assert _act(outcome).transformed == ("prop__age",)
-    assert _impacts(state, outcome, sc) == [("C6",)]
+    assert _impacts(state, outcome, sc) == [("C6", "C23")]
 
 
 def test_jitter_null_cell_stays_null_and_consumes_no_delta(tmp_path: Path) -> None:
@@ -374,7 +374,7 @@ def test_jitter_null_cell_stays_null_and_consumes_no_delta(tmp_path: Path) -> No
     expected_delta = expected_rng.uniform(0.0, 10.0)
     assert mutated.column("prop__score").to_pylist() == [1.5, 1.5 + expected_delta]
     assert _act(outcome).transformed == ("prop__score",)
-    assert _impacts(state, outcome, sc) == [("C6",)]
+    assert _impacts(state, outcome, sc) == [("C6", "C23")]
 
 
 def test_jitter_vanishing_delta_still_injects_copy_without_c6(tmp_path: Path) -> None:
@@ -388,7 +388,7 @@ def test_jitter_vanishing_delta_still_injects_copy_without_c6(tmp_path: Path) ->
     assert outcome.units_affected == 1
     assert len(outcome.drafts) == 1
     assert _act(outcome).transformed == ()
-    assert _impacts(state, outcome, sc) == [("contract-only",)]
+    assert _impacts(state, outcome, sc) == [("C23",)]
 
 
 def test_jitter_deltas_drawn_canonical_row_then_column_order(tmp_path: Path) -> None:
@@ -425,7 +425,7 @@ def test_jitter_c9_recomputed_not_inherited_from_exact(tmp_path: Path) -> None:
     jitter = Distribution(shape="uniform", low=0.0, high=0.0)
     op = _op("records__patient", Amount(count=1), columns=["prop__age"], jitter=jitter)
     outcome = _apply(state, op, sc, seed=3)
-    assert _impacts(state, outcome, sc) == [("C9",)]
+    assert _impacts(state, outcome, sc) == [("C9", "C23")]
 
 
 def test_jitter_excludes_reference_prop_column_regardless_of_duckdb_type(
@@ -738,7 +738,7 @@ def test_mutation_resample_donor_pool_excludes_source_value(tmp_path: Path) -> N
     assert names[2] == "Bob"  # the only donor once "Alice" is excluded
     # the copy's resampled name disagrees with p1's tracked series
     assert _act(outcome).transformed == ("prop__name",)
-    assert _impacts(state, outcome, sc) == [("C6",)]
+    assert _impacts(state, outcome, sc) == [("C6", "C23")]
 
 
 def test_mutation_null_cell_stays_null(tmp_path: Path) -> None:
@@ -753,7 +753,7 @@ def test_mutation_null_cell_stays_null(tmp_path: Path) -> None:
     names = state.tables["records__patient"].data.column("prop__name").to_pylist()
     assert names == [None, None]
     assert _act(outcome).transformed == ()
-    assert _impacts(state, outcome, sc) == [("contract-only",)]
+    assert _impacts(state, outcome, sc) == [("C23",)]
 
 
 def test_mutation_all_no_mutation_degenerates_to_exact_copy_still_injected(
@@ -774,7 +774,7 @@ def test_mutation_all_no_mutation_degenerates_to_exact_copy_still_injected(
     names = state.tables["records__patient"].data.column("prop__name").to_pylist()
     assert names == ["ALICE", "ALICE"]
     assert _act(outcome).transformed == ()
-    assert _impacts(state, outcome, sc) == [("contract-only",)]
+    assert _impacts(state, outcome, sc) == [("C23",)]
 
 
 def test_mutation_sentinel_unrepresentable_literal_names_duplicate_rows(
@@ -810,7 +810,7 @@ def test_mutation_c9_fires_when_pinned_untracked_column_mutated(
     )
     outcome = _apply(state, op, sc, seed=1)
     assert _act(outcome).transformed == ("prop__code",)
-    assert _impacts(state, outcome, sc) == [("C9",)]
+    assert _impacts(state, outcome, sc) == [("C9", "C23")]
 
 
 def test_mutation_c6_fires_for_round_trippable_tracked_column_with_divergence(
@@ -822,7 +822,7 @@ def test_mutation_c6_fires_for_round_trippable_tracked_column_with_divergence(
     )
     op = _mutation_op("records__patient", ["prop__name"], MutationTypo(kind="typo"))
     outcome = _apply(state, op, sc, seed=3)
-    assert _impacts(state, outcome, sc) == [("C6",)]
+    assert _impacts(state, outcome, sc) == [("C6", "C23")]
 
 
 def test_mutation_c6_skipped_for_non_round_trippable_tracked_column(
@@ -849,7 +849,7 @@ def test_mutation_c6_skipped_for_non_round_trippable_tracked_column(
     assert dobs[2] == "1990-01-01"  # the only donor once p1's own value excluded
     assert dobs[2] != dobs[0]
     assert _act(outcome).transformed == ("prop__dob",)
-    assert _impacts(state, outcome, sc) == [("contract-only",)]
+    assert _impacts(state, outcome, sc) == [("C23",)]
 
 
 _TITLE_DOMAIN = {"actor": {"title": enum_options("doctor", "nurse")}}
@@ -899,7 +899,7 @@ def test_mutation_c16_enum_domained_cell_out_of_domain(tmp_path: Path) -> None:
         MutationSentinel(kind="sentinel", value="ghost"),
         enum_domains=_TITLE_DOMAIN,
     )
-    assert impact == ("C16",)
+    assert impact == ("C16", "C23")
 
 
 def test_mutation_c16_joins_c6_union(tmp_path: Path) -> None:
@@ -909,7 +909,7 @@ def test_mutation_c16_joins_c6_union(tmp_path: Path) -> None:
         enum_domains=_TITLE_DOMAIN,
         tracked=True,
     )
-    assert set(impact) == {"C6", "C16"}
+    assert set(impact) == {"C6", "C16", "C23"}
 
 
 def test_mutation_declared_value_on_enum_domained_cell_declares_no_c16(
@@ -920,14 +920,14 @@ def test_mutation_declared_value_on_enum_domained_cell_declares_no_c16(
         MutationSentinel(kind="sentinel", value="nurse"),
         enum_domains=_TITLE_DOMAIN,
     )
-    assert impact == ("contract-only",)
+    assert impact == ("C23",)
 
 
 def test_mutation_without_registry_declares_no_c16(tmp_path: Path) -> None:
     impact = _actor_mutation_impact(
         tmp_path, MutationSentinel(kind="sentinel", value="ghost"), enum_domains=None
     )
-    assert impact == ("contract-only",)
+    assert impact == ("C23",)
 
 
 def test_mutation_out_of_domain_rewrites_each_copy_outside_the_declared_domain(
@@ -936,7 +936,7 @@ def test_mutation_out_of_domain_rewrites_each_copy_outside_the_declared_domain(
     """`out_of_domain` on an enum-domained `prop__` (the per-(table, column)
     domain cache): each copy's non-null cell leaves the declared domain, a null
     stays null; C16 for every out-of-domain copy, joined by C6 against the
-    record's tracked series. Values pinned to the pre-sprint implementation's
+    record's tracked series, and C23 for every copy. Values pinned to the pre-sprint implementation's
     output for this seed."""
     state, sc = _actor(
         tmp_path,
@@ -962,9 +962,9 @@ def test_mutation_out_of_domain_rewrites_each_copy_outside_the_declared_domain(
         None,
     ]
     assert _impacts(state, outcome, sc) == [
-        ("C6", "C16"),
-        ("C6", "C16"),
-        ("contract-only",),
+        ("C6", "C16", "C23"),
+        ("C6", "C16", "C23"),
+        ("C23",),
     ]
     assert (outcome.units_selected, outcome.units_affected) == (3, 3)
 

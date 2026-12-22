@@ -337,7 +337,7 @@ def test_history_interval_destination_nulls_a_target_outside_it(
             ],
             "records__reading": [
                 {
-                    **structural_row(f"x{n}", n - 1, 10, 10, "listed", None),
+                    **structural_row(f"x{n}", n - 1, 0, 0, "listed", None),
                     "prop__gauge": f"g{n}",
                     "ref_index__gauge": n - 1,
                 }
@@ -558,6 +558,10 @@ def test_every_surface_is_null_where_record_id_is(tmp_path: Path) -> None:
     assert _by_id(rows, "by_pid") == {"b1": "ENT_001", "b2": None, "b3": None}
 
 
+@pytest.mark.nonconformant_emit(
+    checks={"C25"},
+    reason="e2 and e3 sharing ENT_002 is the guard's subject",
+)
 def test_elected_key_duplicate_outside_where_still_raises(tmp_path: Path) -> None:
     """Claim 23: an elected `presentation_id` duplicated only on e2/e3, both
     outside the destination's `where`, still raises ElectedKeyDuplicate on

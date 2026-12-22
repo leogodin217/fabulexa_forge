@@ -121,7 +121,8 @@ def test_readable_null_and_text_values_are_no_pair(tmp_path: Path) -> None:
     )
     execute(
         bundle,
-        "UPDATE history SET value = NULL WHERE property = 'price' AND record_id = 'g1'",
+        "UPDATE history SET value = NULL WHERE property = 'price'"
+        f" AND record_id = 'g1' AND sim_time = {CHANGED_AT}",
     )
 
     assert unreadable_in(bundle) == frozenset()
@@ -240,7 +241,7 @@ def test_ids_are_the_records_whose_value_in_force_is_unreadable(
 
 
 @pytest.mark.nonconformant_emit(
-    checks={"C6"},
+    checks={"C6", "C23"},
     reason="a second copy of a record whose last value is unreadable",
 )
 def test_duplicated_record_is_one_id(tmp_path: Path) -> None:

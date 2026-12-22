@@ -30,7 +30,12 @@ from fabulexa_forge.playback import (
 )
 from fabulexa_forge.reader.emit import open_emit
 
-from ._data_fixtures import MembershipSpec, RecordSpec, build_data_emit
+from ._data_fixtures import (
+    MembershipSpec,
+    RecordSpec,
+    build_data_emit,
+    counter_keys,
+)
 from ._golden_cases import (
     EVERY_ATOM,
     FIXTURES,
@@ -517,7 +522,9 @@ class TestIdentityProjection:
     ) -> None:
         rows = [("trunk", "g1", "5001", 10, True, None, 10, 0, "Alice")]
         emit_dir = build_data_emit(
-            tmp_path, records=[RecordSpec("guest", _GUEST_COLS, rows)]
+            tmp_path,
+            records=[RecordSpec("guest", _GUEST_COLS, rows)],
+            extra=counter_keys("guest"),
         )
         selection = PlaybackSelection(
             records=(
@@ -544,7 +551,9 @@ class TestIdentityProjection:
     ) -> None:
         rows = [("trunk", "g1", "5001", 10, True, None, 10, 0, "Alice")]
         emit_dir = build_data_emit(
-            tmp_path, records=[RecordSpec("guest", _GUEST_COLS, rows)]
+            tmp_path,
+            records=[RecordSpec("guest", _GUEST_COLS, rows)],
+            extra=counter_keys("guest"),
         )
         selection = PlaybackSelection(
             records=(
@@ -567,7 +576,9 @@ class TestIdentityProjection:
     def test_seq_invariant_under_identity_selection(self, tmp_path: Path) -> None:
         rows = [("trunk", "g1", "5001", 10, True, None, 10, 0, "Alice")]
         emit_dir = build_data_emit(
-            tmp_path, records=[RecordSpec("guest", _GUEST_COLS, rows)]
+            tmp_path,
+            records=[RecordSpec("guest", _GUEST_COLS, rows)],
+            extra=counter_keys("guest"),
         )
         full = PlaybackSelection(
             records=(
@@ -825,13 +836,20 @@ class TestCorruptedTapes:
 
         assert events == []
 
+    @pytest.mark.nonconformant_emit(
+        checks=frozenset({"C25"}),
+        reason="g1 and g2 share a presentation_id under an emit-wide key: the "
+        "collision playback delivers verbatim is the subject",
+    )
     def test_colliding_presentation_id_delivered_verbatim(self, tmp_path: Path) -> None:
         rows = [
             ("trunk", "g1", "collide", 10, True, None, 10, 0, "Alice"),
             ("trunk", "g2", "collide", 11, True, None, 11, 1, "Bob"),
         ]
         emit_dir = build_data_emit(
-            tmp_path, records=[RecordSpec("guest", _GUEST_COLS, rows)]
+            tmp_path,
+            records=[RecordSpec("guest", _GUEST_COLS, rows)],
+            extra=counter_keys("guest"),
         )
         selection = PlaybackSelection(
             records=(

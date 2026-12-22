@@ -86,12 +86,18 @@ See [`architecture/reader.md`](architecture/reader.md) and
   floor field like `parent`), `runtime` anchor, `pinned_ids`,
   `enum_domains`, per-column `references`, and the per-column temporal pair
   (`history_tracked` + the `Sidecar.temporal_class` narrowing accessor — verbatim
-  carry, never inferred) — all read from the sidecar, never hard-coded.
-- ✓ **Conformance C1–C13, C15–C20** — the contract's nineteen checks (it defines no
+  carry, never inferred), `may_be_emptied` on a column whose property can be emptied
+  and filled again, and each lifecycle's declared roles (`LifecycleEntry.roles`: name,
+  kind, collection) — all read from the sidecar, never hard-coded.
+- ✓ **Conformance C1–C13, C15–C26** — the contract's twenty-five checks (it defines no
   C14), reimplemented independently of the producer (`fabulexa-forge validate
   <emit_dir>`), every one exhaustive: the registry-consistency check (C12), reference
-  resolution (C17), lifecycle state (C18), origin and links (C19), and join order
-  (C20) among them. C8 holds each branch's start against its parent and its slice
+  resolution (C17), lifecycle state and role bindings (C18), origin and links (C19), join
+  order (C20), the slice bound (C21), history series — ties, repeated values, a late NULL
+  outside a `may_be_emptied` column (C22), record order (C23), column values — `required`,
+  never-NULL, `min` / `max` (C24), presentation keys (C25) and holds and waits (C26) among
+  them. Every check that tests a stored column for NULL runs with DuckDB's filter pushdown
+  off, because DuckDB 1.3.2 can answer such a test wrongly on a column emptied by `UPDATE`. C8 holds each branch's start against its parent and its slice
   (`forked_at` null exactly on a root branch, never past `slice_at`), and passes an emit with
   no row; C12 holds
   `prop__capacity__open` exactly on a gated unit-capacity type, by presence and
@@ -429,8 +435,9 @@ Each mode reads the same emit and writes a different target shape.
   per value. Every value is checked at load against the column's declared domain
   (`enum_domains`, a numeric range, origin ids, a reference's kinds, a lifecycle's
   states), and one outside it is refused in every mode with the declared values and the
-  close match. *Gap:* the contract declares no role names, so a typo'd
-  `elem__role_name` value selects nothing at exit 0. Each mode adds its own gate on which
+  close match. *Gap:* the value check does not yet read the roles the
+  sidecar declares (`lifecycles[L].roles`), so a typo'd `elem__role_name` value selects
+  nothing at exit 0. Each mode adds its own gate on which
   columns are addressable — never a second value grammar. See
   [`architecture/row-predicates.md`](architecture/row-predicates.md),
   [`architecture/selection-spine.md`](architecture/selection-spine.md).
@@ -507,7 +514,8 @@ Each mode reads the same emit and writes a different target shape.
   the surface, with every figure, is
   [`migrations/loom-base-format-15.md`](migrations/loom-base-format-15.md), with
   what base format 19 adds in
-  [`migrations/loom-base-format-19.md`](migrations/loom-base-format-19.md).
+  [`migrations/loom-base-format-19.md`](migrations/loom-base-format-19.md) and what base
+  format 20 adds in [`migrations/loom-base-format-20.md`](migrations/loom-base-format-20.md).
   *Teaches: CDC replay, point-in-time reconstruction, feeding a live consumer
   from a finished run at its own cadence, reading a corrupted feed.*
 - ✓ **Timestamp rebasing** *(Stage 2)* — map `sim_time` (ns offset) to wallclock
@@ -755,13 +763,15 @@ these are out of reach until the contract restores multi-branch / provenance:
 ## Corrupters *(Stage 4)*
 
 Read base, write base. Break conformance on purpose — the semantic checks (C6, C7,
-C9–C11, C13's genesis clause, C16–C20) and, through `schema_drift`, the structural C3 and
+C9–C11, C13's genesis clause, C16–C26) and, through `schema_drift`, the structural C3 and
 C12 — and declare every break; every exporter runs downstream of a corrupter, best-effort
 on what the bundle lacks. A `CorruptConfig` YAML envelope (sibling of `ExportConfig` /
 `StreamConfig`) declares a seed and an ordered list of operations over a shared
 selector/distribution/placement grammar; every run also writes `defects.json`, a
-deterministic, label-grade defect manifest naming every injected defect and the guarantee
-it breaks. See [`architecture/corrupters.md`](architecture/corrupters.md).
+deterministic, label-grade defect manifest naming every injected defect and the check
+it breaks. `corrupt` refuses a source that fails `validate`, as it always has: a bundle
+with one duplicate, one deleted record or one tied event is refused, and defects chain as
+operations in one config. See [`architecture/corrupters.md`](architecture/corrupters.md).
 
 - ✓ **Missing values** (`null_cells`) — null sampled value cells.
 - ✓ **Wrong values** (`mutate_cells`) — eleven type-preserving transforms over records/
@@ -780,17 +790,19 @@ it breaks. See [`architecture/corrupters.md`](architecture/corrupters.md).
   tables, declaring the referential and history wake the removal trips: an orphaned
   `history` series (C6), a dangling membership reference (C10), an unresolved reference
   (C17), an ownerless roles row or subjectless decision (C18), a gap in a member's join
-  order (C20), or a contract-only break (`record_index` gap, ownerless membership). A
+  order (C20), a gap in `record_index` (C23), or an ownerless membership row (C10). A
   deletion never trips the pin check (C9 holds a pinned id to at most one row).
 - ✓ **Phantom-row injection** (`insert_rows`) — clone sampled donor rows under a fresh,
   plausible `record_id` guaranteed absent from the kind's id universe; optionally
   resample matched payload columns so the ghost record doesn't mirror its donor. A phantom
   keeps its donor's cause (`origin`, `origin_number`), so a `generated` / `arrives` /
-  `made_by` phantom is caught by its cause key (C19), and one on a tracked kind by its
-  missing genesis row (C13).
+  `made_by` phantom is caught by its cause key (C19), one on a tracked kind by its
+  missing genesis row (C13), and one that keeps its donor's presentation key by C25.
 - ✓ **Schema drift** (`schema_drift`) — rename/retype/drop payload columns,
   engine-written and enum-domained columns included; a rename or drop of an engine-written
-  column is a declared structural break (C12), of a column an `ids_of_kind_in` names C3.
+  column is a declared structural break (C12), of a column an `ids_of_kind_in` names C3; a
+  retype of an engine-written column off its contract type breaks C12, of a bounded
+  column to text C24.
 - ✓ **Referential breakage** (`dangle_reference`) — rewrite sampled reference ids to a
   guaranteed-absent sentinel (C10 on a member pair, C17 on a records reference), fixed,
   any-kind and engine-written references alike, every encoding of the edge in one defect.
@@ -809,13 +821,15 @@ it breaks. See [`architecture/corrupters.md`](architecture/corrupters.md).
   `shift_sim_time`) — suppress a change series' tail so its value sticks, drop sampled
   events (lost CDC messages), or skew/collide/reorder event timestamps. Each defect
   declares `C6`, `C11` or `C13` where C6's round-trip, C11's converse or C13's genesis
-  clause fails, `contract-only` for a tick collision, a non-increasing or post-slice tick
-  or two equal neighbours, and `none` otherwise.
+  clause fails, `C21` for a tick past the slice, `C22` for a tick collision, a
+  non-increasing tick or two equal neighbours, `C26` where a moved state or run row ends a
+  hold or wait sooner, and `none` otherwise.
 - ✓ **Interval defects over membership timelines** (family E: `distort_intervals`) —
   overlap an adjacent interval pair, shrink a closed interval into a coverage gap, or
   invert a closed interval's `joined_sim_time`/`left_sim_time`. `overlap`/`gap` declare
-  `none` (C10 and C20 cannot fire); `left_before_join` declares `C10`, and `C20` when the
-  raised join passes the member's next join.
+  `none` (C10 and C20 cannot fire), and `overlap` across two runs of one holder `C26`;
+  `left_before_join` declares `C10`, and `C20` when the raised join passes the member's
+  next join.
 - ✓ **Multi-table class targeting** — a five-way table selector (`table` / `tables` /
   `glob` / `category` / `record_kind`) with exact-or-pattern `columns` entries; one
   operation, one pooled `amount`, over a whole class of tables — emit-portable
@@ -834,21 +848,23 @@ it breaks. See [`architecture/corrupters.md`](architecture/corrupters.md).
   decision log are corruptible, each defect declaring what the oracles find (C16 and C18
   on a state, C17 on a queue or waiter, C6 on a tracked capacity column, …).
 - ✓ **Impact resolved by check oracles** — each operation reports what it did (its acts);
-  one oracle per breakable check mirrors `validate` over the touched subjects, and a
-  contract-rule oracle names what no check reads, nine rules in all, a hold that outlives its
-  holder or its run among them: `contract-only` (the contract forbids
-  it — a tick collision, an exact duplicate, a never-NULL engine column nulled) against
-  `none` (legal and wrong — a misspelt name).
-- ✓ **`defects.json` version 4** — locators name tables verbatim from `base.json`
+  one oracle per breakable check mirrors `validate` over the touched subjects, so a defect
+  names the checks it breaks — a tick collision C22, an exact duplicate C23, a never-NULL
+  engine column nulled C24, a hold that outlives its holder or its run C26 — or `none`
+  (legal and wrong — a misspelt name). A planted NULL on a tracked column of a type C6 round-trips (BIGINT, DOUBLE, BOOLEAN,
+  VARCHAR) fails C6; a real
+  emptying in a `may_be_emptied` column passes, so in an export without its bundle only the
+  answer key tells them apart.
+- ✓ **`defects.json` version 5** — locators name tables verbatim from `base.json`
   (engine kinds and `membership__<K>__<p>` included), membership rows are keyed on
-  `join_index`, impact codes are C3, C6, C7, C9–C13, C16–C20 sorted by number, or one of
-  the sentinels `contract-only` / `none`. `contract_rules` names each contract rule the
-  defect breaks that no check reads, beside check codes too. Every defect that orphans an id
-  carries `orphan_key` (the keys every reference to the orphan renders), equal to the
-  `orphan_keys` entry in the bundle's `forge_corruption` marker. Breaking for a version-3
-  reader. See
+  `join_index`, impact codes are C3, C6, C7, C9–C13, C16–C26 sorted by number, or the one
+  sentinel `none`: a student who finds a duplicate with `validate` and a grader with the
+  key use one word for it, C23. Every defect that orphans an id carries `orphan_key` (the
+  keys every reference to the orphan renders), equal to the `orphan_keys` entry in the
+  bundle's `forge_corruption` marker. Breaking for a version-4 reader. See
   [`architecture/corrupters.md`](architecture/corrupters.md) § `defects.json`: what a
   consumer reads; consumers' view:
+  [`migrations/defects-json-5.md`](migrations/defects-json-5.md), and before it
   [`migrations/typed-values-and-defects-json-4.md`](migrations/typed-values-and-defects-json-4.md).
 - ✓ **Every declared defect visible in each export mode** — an export of a corrupted
   bundle renders what the bundle states, where it states it: a dangling reference its
@@ -937,7 +953,7 @@ it breaks. See [`architecture/corrupters.md`](architecture/corrupters.md).
   reader opens. Packs are built by a deterministic repo-side builder
   (`tools/build_dataset_pack.py`) that loads every packed config — export,
   stream or corrupt — through its own loader. The shipped catalog is empty: no pack is
-  published yet for base format 19, and the next dataset release carries one. It
+  published yet for base format 20, and the next dataset release carries one. It
   declares an `empty_reason` that `list` shows and `get <name>` names in its error
   (exit 1); the `datasets-v11` release holds the base format 15 packs, for forge
   commits before the re-vendor (tag `base-format-15`). See
@@ -945,7 +961,7 @@ it breaks. See [`architecture/corrupters.md`](architecture/corrupters.md).
 
 ## CLI
 
-- ✓ `fabulexa-forge validate` *(Stage 1)* — run C1–C13, C15–C20 against an emit.
+- ✓ `fabulexa-forge validate` *(Stage 1)* — run C1–C13, C15–C26 against an emit.
 - ✓ `fabulexa-forge export` *(Stage 2)* — run an export config against an emit,
   dispatching on `config.mode` to the dimensional, source, or base engine;
   `--fmt csv|duckdb` selects delivery; a full export creates missing directories and

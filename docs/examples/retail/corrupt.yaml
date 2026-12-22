@@ -52,9 +52,10 @@
 #
 # defects.json declares 977 defects: missing_value 685 (impact C6: phone and
 # street address are written into history at creation, so the record no
-# longer matches its history), duplicate_row 247 and dropped_event 45 (both
-# contract-only: each breaks a rule the contract states and its conformance
-# checks do not test, one records row per id for the copies).
+# longer matches its history), duplicate_row 247 (impact C23 and C25: one
+# records row per id, and engine__decision is keyed in presentation_keys,
+# so each copy repeats its key) and dropped_event 45 (impact C22: each loss
+# leaves two equal neighbours in its series).
 # Exporting the corrupted output with dimensional.yaml exits 0.
 
 seed: 1101

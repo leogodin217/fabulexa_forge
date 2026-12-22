@@ -119,9 +119,13 @@ def test_seedless(tmp_path):
 @pytest.mark.parametrize(
     ("builder", "checks", "outcome"),
     [
-        ("write_spanning(tmp_path, CONFLICTING_K01_ROW)", '{"C2", "C17"}', "passed"),
+        (
+            "write_spanning(tmp_path, CONFLICTING_K01_ROW)",
+            '{"C2", "C17", "C23"}',
+            "passed",
+        ),
         ("write_spanning(tmp_path, CONFLICTING_K01_ROW)", '{"C2"}', "failed"),
-        ("write_spanning(tmp_path, None)", '{"C2", "C17"}', "failed"),
+        ("write_spanning(tmp_path, None)", '{"C2", "C17", "C23"}', "failed"),
     ],
     ids=["exact-checks", "other-checks", "stale-marker"],
 )
@@ -144,7 +148,7 @@ def test_marker_missing_reason_fails(pytester: pytest.Pytester) -> None:
     result = _run(
         pytester,
         """
-@pytest.mark.nonconformant_emit(checks={"C2", "C17"})
+@pytest.mark.nonconformant_emit(checks={"C2", "C17", "C23"})
 def test_negative(tmp_path):
     write_spanning(tmp_path, CONFLICTING_K01_ROW)
 """,
@@ -359,7 +363,7 @@ def test_defect_verdict_is_neither_kept_nor_taken(
         pytester,
         """
 _CONFLICT = pytest.mark.nonconformant_emit(
-    checks={"C2", "C17"}, reason="a conflicting k01 copy"
+    checks={"C2", "C17", "C23"}, reason="a conflicting k01 copy"
 )
 
 

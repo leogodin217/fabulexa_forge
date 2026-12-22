@@ -578,14 +578,17 @@ SPANNING_VARIANTS: tuple[SpanningVariant, ...] = (
             "membership__patient__presence__claims",
             "join_index",
         ),
-        "membership__patient__presence__claims lacks join_index at column 5",
+        "membership__patient__presence__claims lacks join_index at column 5 "
+        "(C24 reads it)",
         "C4",
+        "C24",
     ),
     # C5 -- records prefix and reference identity columns
     _variant(
         _drop_column_defect("c5_missing_origin", "records__ward", "origin"),
-        "records__ward lacks origin after record_index",
+        "records__ward lacks origin after record_index (C24 reads it)",
         "C5",
+        "C24",
     ),
     _variant(
         _move_defect("c5_origin_misplaced", "records__ward", "origin", "origin_number"),
@@ -598,6 +601,8 @@ SPANNING_VARIANTS: tuple[SpanningVariant, ...] = (
         ),
         "records__engine__decision lacks record_index",
         "C5",
+        "C23",
+        "C24",
     ),
     _variant(
         _move_defect(
@@ -714,6 +719,7 @@ SPANNING_VARIANTS: tuple[SpanningVariant, ...] = (
         ),
         "the pinned id a01 has two records__patient rows",
         "C9",
+        "C23",
     ),
     _variant(
         _database_defect(
@@ -725,9 +731,12 @@ SPANNING_VARIANTS: tuple[SpanningVariant, ...] = (
                 "WHERE kind = 'patient' AND record_id = 'a01'",
             ),
         ),
-        "the pinned id a01's row is created after slice_at (its genesis rows "
-        "move with it, so C13 holds and C6 has no pre-slice series to compare)",
+        "the pinned id a01's row is created after slice_at and after the rows "
+        "numbered above it (its genesis rows move with it, so C13 holds and C6 has "
+        "no pre-slice series to compare)",
         "C9",
+        "C21",
+        "C23",
     ),
     _variant(
         _sidecar_defect(
@@ -1058,8 +1067,10 @@ SPANNING_VARIANTS: tuple[SpanningVariant, ...] = (
                 members={"required": True},
             ),
         ),
-        "records__patient.prop__state__care may be NULL but carries required",
+        "records__patient.prop__state__care may be NULL but carries required, "
+        "and a01's is NULL (C24)",
         "C12",
+        "C24",
     ),
     _variant(
         _sidecar_defect(
@@ -1072,8 +1083,9 @@ SPANNING_VARIANTS: tuple[SpanningVariant, ...] = (
             ),
         ),
         "records__patient.prop__mother is declared by one of patient's four "
-        "origins but carries required",
+        "origins but carries required, and the others' rows hold NULL (C24)",
         "C12",
+        "C24",
     ),
     _variant(
         _sidecar_defect(
@@ -1651,6 +1663,188 @@ SPANNING_VARIANTS: tuple[SpanningVariant, ...] = (
         ),
         "ward b01's holder 1 joined at 10, before holder 0 at 15",
         "C20",
+    ),
+    # C21 -- slice bound
+    _variant(
+        _database_defect(
+            "c21_created_after_slice",
+            ("UPDATE records__engine__decision SET created_sim_time = 150",),
+        ),
+        "decision d01 is created at 150, after slice_at 100",
+        "C21",
+    ),
+    _variant(
+        _database_defect(
+            "c21_last_mutation_after_slice",
+            ("UPDATE records__engine__decision SET last_mutation_sim_time = 150",),
+        ),
+        "decision d01 last changes at 150, after slice_at 100",
+        "C21",
+    ),
+    _variant(
+        _database_defect(
+            "c21_deactivated_after_slice",
+            (
+                "UPDATE records__engine__decision SET active = false, "
+                "deactivated_at = 150",
+            ),
+        ),
+        "decision d01 is deactivated at 150, after slice_at 100",
+        "C21",
+    ),
+    _variant(
+        _database_defect(
+            "c21_entered_after_slice",
+            (
+                "UPDATE records__patient SET prop__entered__care = 150 "
+                "WHERE record_id = 'a02'",
+            ),
+        ),
+        "patient a02 entered its state at 150, after slice_at 100",
+        "C21",
+    ),
+    _variant(
+        _database_defect(
+            "c21_joined_after_slice",
+            ("UPDATE membership__patient__roles__output SET joined_sim_time = 150",),
+        ),
+        "patient a02's role output is joined at 150, after slice_at 100",
+        "C21",
+    ),
+    _variant(
+        _database_defect(
+            "c21_left_after_slice",
+            (
+                "UPDATE membership__ward__capacity__holders SET left_sim_time = 150 "
+                "WHERE member__subject__id = 'a02'",
+            ),
+        ),
+        "ward b01's holder a02 leaves at 150, after slice_at 100",
+        "C21",
+    ),
+    # C22 -- history series
+    _variant(
+        _database_defect(
+            "c22_tied_sim_time",
+            (
+                "UPDATE history SET sim_time = 8 WHERE kind = 'patient' "
+                "AND record_id = 'a03' AND property = 'state__care' AND sim_time = 15",
+            ),
+        ),
+        "patient a03's state series has two rows at 8",
+        "C22",
+    ),
+    _variant(
+        _database_defect(
+            "c22_repeated_value",
+            (
+                "UPDATE history SET value = 'waiting' WHERE kind = 'patient' "
+                "AND record_id = 'a03' AND property = 'state__care' AND sim_time = 15",
+            ),
+        ),
+        "patient a03's state series holds waiting at 8 and again at 15",
+        "C22",
+    ),
+    _variant(
+        _database_defect(
+            "c22_late_null_unmarked",
+            (
+                "INSERT INTO history VALUES "
+                "('trunk', 'engine__queue', 'c01', 'head', 40, NULL)",
+                "UPDATE records__engine__queue SET prop__head = NULL, "
+                "ref_kind__head = NULL, ref_index__head = NULL "
+                "WHERE record_id = 'c01'",
+            ),
+            partial(_shift_rows, table="history", delta=1),
+        ),
+        "queue c01's head is emptied at 40 (its cell with it), and the column "
+        "carries no may_be_emptied",
+        "C22",
+    ),
+    # C23 -- record order
+    _variant(
+        _database_defect(
+            "c23_repeated_record_id",
+            (
+                "INSERT INTO records__engine__decision SELECT * REPLACE "
+                "(1 AS record_index) FROM records__engine__decision",
+            ),
+            partial(_shift_rows, table="records__engine__decision", delta=1),
+        ),
+        "two decisions carry record_id d01, numbered 0, 1",
+        "C23",
+    ),
+    _variant(
+        _database_defect(
+            "c23_record_index_gap",
+            (
+                "INSERT INTO records__engine__decision SELECT * REPLACE "
+                "('d02' AS record_id, 2 AS record_index) "
+                "FROM records__engine__decision",
+            ),
+            partial(_shift_rows, table="records__engine__decision", delta=1),
+        ),
+        "decisions d01 and d02 are numbered 0, 2",
+        "C23",
+    ),
+    _variant(
+        _database_defect(
+            "c23_record_index_repeat",
+            (
+                "INSERT INTO records__engine__decision SELECT * REPLACE "
+                "('d02' AS record_id) FROM records__engine__decision",
+            ),
+            partial(_shift_rows, table="records__engine__decision", delta=1),
+        ),
+        "decisions d01 and d02 are both numbered 0",
+        "C23",
+    ),
+    _variant(
+        _database_defect(
+            "c23_created_time_decreases",
+            (
+                "INSERT INTO records__engine__decision SELECT * REPLACE "
+                "('d02' AS record_id, 1 AS record_index, 10 AS created_sim_time) "
+                "FROM records__engine__decision",
+            ),
+            partial(_shift_rows, table="records__engine__decision", delta=1),
+        ),
+        "decision 1 is created at 10, before decision 0 at 30",
+        "C23",
+    ),
+    # C26 -- holds and waits
+    _variant(
+        _database_defect(
+            "c26_hold_outlives_record",
+            (
+                "UPDATE records__patient SET active = FALSE, deactivated_at = 20 "
+                "WHERE record_id = 'a02'",
+            ),
+        ),
+        "a02 is deactivated at 20 and still holds ward b01",
+        "C26",
+    ),
+    _variant(
+        _database_defect(
+            "c26_hold_outlives_run",
+            (
+                "UPDATE membership__ward__capacity__holders SET left_sim_time = 23 "
+                "WHERE member__subject__id = 'a03'",
+            ),
+        ),
+        "a03 holds ward b01 to 23, after its care run 1 ended at 22",
+        "C26",
+    ),
+    _variant(
+        _database_defect(
+            "c26_wait_outlives_state",
+            (
+                "UPDATE membership__engine__queue__waiters "
+                "SET member__subject__id = 'a02', joined_sim_time = 10",
+            ),
+        ),
+        "a02 waits on c01 from 10 for `care:waiting`, admitted at 15, and still waits",
+        "C26",
     ),
 )
 """Every negative variant, in check order."""

@@ -163,6 +163,12 @@ def _honest_rows(
     return honest
 
 
+def _without_presentation_keys(sidecar: dict[str, object]) -> dict[str, object]:
+    """The sidecar with its `presentation_keys` block left out."""
+    del sidecar["presentation_keys"]
+    return sidecar
+
+
 def _build_single_kind_emit(
     tmp_path: Path,
     kind: str,
@@ -172,10 +178,13 @@ def _build_single_kind_emit(
     n_branches: int = 1,
     extra: dict[str, object] | None = None,
     slice_at: int = 9999,
+    defect: Defect | None = None,
 ) -> Path:
     """Build a minimal emit with one kind and optional multi-branch support.
 
     Tracked cells are re-based onto ``history`` (see ``_honest_rows``).
+    `defect` is the one-branch emit's named defect; two branches carry their
+    own.
     """
     branches: list[dict[str, object]] = [
         {"fork_path": "trunk", "parent": None, "forked_at": None, "slice_at": slice_at}
@@ -201,7 +210,7 @@ def _build_single_kind_emit(
         extra=extra,
         # The vendored schema pins branches to exactly one entry; the
         # multi-branch guard fixture is schema-invalid by construction.
-        defect=None
+        defect=defect
         if n_branches == 1
         else Defect(name="two-branches", schema_valid=False),
     )
@@ -572,6 +581,7 @@ class TestRecordIdentity:
             record_rows=[("trunk", "r1", 1001, 10, True, None, 10, 0, "Alice")],
             history_rows=[("trunk", "item", "r1", "name", 10, "Alice")],
             record_cols=_RECORD_COLS_WITH_PID,
+            extra={"presentation_keys": _ITEM_PRESENTATION_KEYS},
         )
         config = _single_kind_config("item", [])
         with open_emit(emit_dir) as emit:
@@ -2015,6 +2025,11 @@ class TestResolveIdentityProjection:
                     election,
                 )
 
+    @pytest.mark.nonconformant_emit(
+        checks={"C25"},
+        reason="item's presentation_id without its presentation_keys entry is the "
+        "gate's subject",
+    )
     def test_published_non_elected_presentation_id_undeclared_raises(
         self, tmp_path: Path
     ) -> None:
@@ -2029,6 +2044,11 @@ class TestResolveIdentityProjection:
             record_rows=[("trunk", "r1", 1001, 10, True, None, 10, 0, "Alice")],
             history_rows=[("trunk", "item", "r1", "name", 10, "Alice")],
             record_cols=_RECORD_COLS_WITH_PID,
+            extra={"presentation_keys": _ITEM_PRESENTATION_KEYS},
+            defect=Defect(
+                name="presentation_keys entry dropped",
+                sidecar=_without_presentation_keys,
+            ),
         )
         with open_emit(emit_dir) as emit:
             election = resolve_election(emit.sidecar, None)

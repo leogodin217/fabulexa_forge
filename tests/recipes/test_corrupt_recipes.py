@@ -15,8 +15,8 @@ Five gates:
 3. corpus guard   : corpus is non-empty; every folder contains exactly the two
                     expected files.
 4. set equality   : validate's whole failing set, structural checks included,
-                    == manifest impact union minus the sentinels ('contract-only',
-                    'none') -- the recipes are curated so every declared code fires
+                    == manifest impact union minus the sentinel 'none' -- the
+                    recipes are curated so every declared code fires
                     (no heals, no skip-guard cases), and no structural check but
                     C3 and C12 may fail. Containment alone is asserted more broadly
                     in tests/corrupters/test_agreement.py.

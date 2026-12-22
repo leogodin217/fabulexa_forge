@@ -972,13 +972,14 @@ def test_rowset_containment_holds(name: str, tmp_path: Path) -> None:
 
 def test_insert_rows_declares_c13_genesis_gap(tmp_path: Path) -> None:
     """insert_rows into a tracked kind: the phantom has no genesis history row,
-    so the manifest declares C13 and validate agrees (C13 is the only break --
-    the phantom is otherwise isolated by construction)."""
+    and its created_sim_time is its donor's, before the last row's: the manifest
+    declares C13 and C23 and validate agrees (the only breaks -- the phantom is
+    otherwise isolated by construction)."""
     failing, declared = _agreement(
         _config_insert_rows_c13(), tmp_path, build_history_series
     )
-    assert declared == {"C13"}
-    assert failing == {"C13"}
+    assert declared == {"C13", "C23"}
+    assert failing == {"C13", "C23"}
 
 
 def test_heal_dangle_then_delete_membership_demonstrates_sound_overapproximation(

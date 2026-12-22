@@ -33,9 +33,9 @@ old scenario's; what the contract forced is:
 - Authors can no longer declare collections. The author collection
   `widget.parts` becomes `widget`'s `capacity__holders` on a unit-capacity
   `widget` (one unit, none allocated, not retiring, a declared fifo queue the
-  schema requires but no queue row: `capacity__queue` NULL); its element
-  column `elem__name` carries over verbatim. `capacity__queue` references
-  `engine__queue`, so a zero-row `engine__queue` is declared.
+  schema requires); its element column `elem__name` carries over verbatim.
+  `capacity__queue` is never NULL (C24), so one `engine__queue` row `q0`,
+  created with w1 at 0, is the queue it names.
 - The capacity block's three tracked columns get a creation-seed history row
   on w1 at its `created_sim_time` (0), so both emits pass conformance.
   `prop__capacity__retiring` is slice_only: the truncated tape drops it,
@@ -166,10 +166,13 @@ _UNIT: dict[str, object] = {
     "prop__capacity__units": 1,
     "prop__capacity__allocated": 0,
     "prop__capacity__retiring": False,
-    "prop__capacity__queue": None,
-    "ref_index__capacity__queue": None,
+    "prop__capacity__queue": "q0",
+    "ref_index__capacity__queue": 0,
 }
-"""w1's capacity block: one unit, none allocated, no queue."""
+"""w1's capacity block: one unit, none allocated, waiting on `q0`."""
+
+_QUEUE_ROWS = [structural_row("q0", 0, 0, 0, "engine", None)]
+"""The one queue w1's capacity block names."""
 
 _SLICE_ONLY_COLUMN = "prop__capacity__retiring"
 """The emit's one slice_only column, which the truncated tape drops."""
@@ -195,7 +198,7 @@ def _capacity_seeds() -> list[dict[str, object]]:
     return [
         history_row("widget", "w1", "capacity__units", 0, "1"),
         history_row("widget", "w1", "capacity__allocated", 0, "0"),
-        history_row("widget", "w1", "capacity__queue", 0, None),
+        history_row("widget", "w1", "capacity__queue", 0, "q0"),
     ]
 
 
@@ -221,6 +224,7 @@ def build_shaped_test_emit(tmp_path: "Path") -> "Path":
             "records__widget": [
                 _listed("w1", 0, 10, prop__status="assembled", **_UNIT)
             ],
+            "records__engine__queue": _QUEUE_ROWS,
             "history": [
                 history_row("widget", "w1", "status", 0, "new"),
                 history_row("widget", "w1", "status", 10, "assembled"),
@@ -611,6 +615,7 @@ def build_state_test_emit(tmp_path: "Path") -> "Path":
             "records__gadget": [_listed("g1", 0, 0, prop__name="Widget-A")],
             "records__shipment": [_listed("s1", 0, 0, prop__amount="100")],
             "records__widget": [_listed("w1", 0, 20, prop__status="shipped", **_UNIT)],
+            "records__engine__queue": _QUEUE_ROWS,
             "history": [
                 history_row("widget", "w1", "status", 0, "new"),
                 history_row("widget", "w1", "status", 10, "assembled"),

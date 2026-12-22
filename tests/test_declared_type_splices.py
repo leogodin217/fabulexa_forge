@@ -44,6 +44,11 @@ _NOT_PRODUCER_TYPED: dict[Splice, str] = {
         "target_type",
     ): "the author's `retype_to`, gated by the allow-list",
     (
+        "reader/conformance.py",
+        "value_breaks_sql",
+        "duckdb_type",
+    ): "BIGINT or DOUBLE, the only types a `min` or `max` stands on (C24)",
+    (
         "derivations/row_state_events.py",
         "_selection_states_sql",
         "STATE_SQL_TYPE",

@@ -30,6 +30,7 @@ from fabulexa_forge.config.models import (
     Amount,
     DangleReference,
     DeleteRows,
+    Distribution,
     DuplicateRows,
     MispointReference,
     MutateCells,
@@ -52,9 +53,6 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from fabulexa_forge.config.models import CorruptOperation, MutationSpec
-
-_SENTINELS = frozenset({"none", "contract-only"})
-"""The impact entries that name no check."""
 
 _STRUCTURAL_CHECKS = frozenset({"C1", "C2", "C4", "C5", "C8", "C15"})
 """The structural checks no drift may break (claim 22), C13's structural clauses
@@ -122,7 +120,7 @@ def _drift(table: str, **change: object) -> SchemaDrift:
 
 def _checks(impact: list[str]) -> frozenset[str]:
     """The check codes of an impact, its sentinels dropped."""
-    return frozenset(impact) - _SENTINELS
+    return frozenset(impact) - {"none"}
 
 
 _PATIENT = "records__patient"
@@ -135,6 +133,16 @@ _SCALE_UP = MutationScale(kind="scale", factor=2.0)
 _TYPO = MutationTypo(kind="typo")
 _OUT_OF_DOMAIN = MutationOutOfDomain(kind="out_of_domain")
 _TO_BILLING = MutationSentinel(kind="sentinel", value="billing")
+
+
+def _jittered_entered(delta: int) -> DuplicateRows:
+    """A copy of patient a04 whose `prop__entered__care` is `delta` later."""
+    return DuplicateRows(
+        kind="duplicate_rows",
+        target=_column_target(_PATIENT, "prop__entered__care", record_id="a04"),
+        amount=Amount(count=1),
+        jitter=Distribution(shape="uniform", low=delta, high=delta),
+    )
 
 
 def _child_row(
@@ -251,6 +259,29 @@ def _write_colliding_link_emit(dest: Path) -> None:
             _cell(_PATIENT, "prop__entered__care", _SCALE_UP, record_id="a02"),
             ["none"],
             id="entered_mutate",
+        ),
+        pytest.param(
+            build_spanning,
+            _cell(
+                _PATIENT,
+                "prop__entered__care",
+                MutationScale(kind="scale", factor=10.0),
+                record_id="a02",
+            ),
+            ["C21"],
+            id="entered_scaled_past_slice_at",
+        ),
+        pytest.param(
+            build_spanning,
+            _jittered_entered(1),
+            ["C19", "C23"],
+            id="entered_jittered",
+        ),
+        pytest.param(
+            build_spanning,
+            _jittered_entered(100),
+            ["C19", "C21", "C23"],
+            id="entered_jittered_past_slice_at",
         ),
         pytest.param(
             build_recipe_emit,
@@ -389,7 +420,7 @@ def _write_colliding_link_emit(dest: Path) -> None:
                 target=rows_where(DECISIONS, record_id="d0"),
                 amount=Amount(count=1),
             ),
-            ["C10", "C18"],
+            ["C10", "C18", "C23"],
             id="decision_deleted",
         ),
         pytest.param(
@@ -411,13 +442,13 @@ def _write_colliding_link_emit(dest: Path) -> None:
                 target=rows_where(_QUEUE, record_id="c01"),
                 amount=Amount(count=1),
             ),
-            ["C17"],
+            ["C17", "C23"],
             id="engine_row_duplicate",
         ),
         pytest.param(
             write_dimensional_spanning,
             _null_cell("records__depot", "prop__booking__horizon"),
-            ["contract-only"],
+            ["C24"],
             id="never_null_engine_written",
         ),
     ],
