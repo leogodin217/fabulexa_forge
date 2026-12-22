@@ -19,57 +19,17 @@ from typing import Any
 
 import pytest
 import yaml
-from _support.sidecar_builder import identity_column, prop_column
-from _support.spanning import write_spanning
 
-from exporters._corrupted_bundles import SPANNING_DRIFTS, write_drifted_bundle
-from exporters.streaming._helpers import write_positional_emit
 from fabulexa_forge.cli import cmd_stream
 from fabulexa_forge.notices import (
     OMITTED_FROM_OUTPUT,
     column_absent_notice,
 )
 
+from ._emits import build_emit, build_units_dropped_bundle
 from ._harness import bootstrap_servers, consume, delete_topic, skip_reason
 
 pytestmark = pytest.mark.kafka
-
-_DAY = 86_400_000_000_000
-
-_RECORD_COLS: list[dict[str, object]] = [
-    identity_column("fork_path", "VARCHAR"),
-    identity_column("record_id", "VARCHAR"),
-    {"name": "created_sim_time", "type": "BIGINT"},
-    {"name": "active", "type": "BOOLEAN"},
-    {"name": "deactivated_at", "type": "BIGINT"},
-    {"name": "last_mutation_sim_time", "type": "BIGINT"},
-    identity_column("record_index", "BIGINT"),
-    prop_column(
-        "prop__status", "VARCHAR", history_tracked=True, temporal_class="tracked"
-    ),
-]
-
-
-def _build_emit(tmp_path: Path, kind: str) -> Path:
-    """Build a minimal emit with two records and multiple history rows."""
-    tmp_path.mkdir(parents=True, exist_ok=True)
-    return write_positional_emit(
-        tmp_path,
-        records={
-            kind: (
-                _RECORD_COLS,
-                [
-                    ("trunk", "r001", 1 * _DAY, True, None, 2 * _DAY, 0, "active"),
-                    ("trunk", "r002", 2 * _DAY, True, None, 2 * _DAY, 1, "pending"),
-                ],
-            )
-        },
-        history=[
-            ("trunk", kind, "r001", "status", 1 * _DAY, "initial"),
-            ("trunk", kind, "r001", "status", 2 * _DAY, "active"),
-            ("trunk", kind, "r002", "status", 2 * _DAY, "pending"),
-        ],
-    )
 
 
 def _write_jsonl_kafka_config(config_path: Path, kind: str, topic: str) -> None:
@@ -119,19 +79,6 @@ def _write_units_kafka_config(config_path: Path, topic: str) -> None:
     config_path.write_text(yaml.dump(doc), encoding="utf-8")
 
 
-def _build_units_dropped_bundle(root: Path) -> Path:
-    """The spanning fixture with `records__courier.prop__capacity__units`
-    dropped by a real `corrupt` run (a marked bundle), under `root`."""
-    clean = root / "clean"
-    clean.mkdir(parents=True)
-    write_spanning(clean, None)
-    return write_drifted_bundle(
-        clean,
-        SPANNING_DRIFTS["courier_capacity_units_dropped"],
-        root / "courier_capacity_units_dropped",
-    )
-
-
 @pytest.fixture(scope="session")
 def kafka_bootstrap() -> str:
     """Resolve bootstrap and skip if broker is unreachable."""
@@ -170,7 +117,7 @@ class TestKafkaCliJsonl:
     ) -> None:
         """cmd_stream jsonl kafka delivers all events; keys have record_id; seq ordered."""
         topic = fresh_topic()
-        emit_dir = _build_emit(tmp_path / "emit", "item")
+        emit_dir = build_emit(tmp_path / "emit", "item")
         config_path = tmp_path / "stream.yaml"
         _write_jsonl_kafka_config(config_path, "item", topic)
 
@@ -215,7 +162,7 @@ class TestKafkaCliDebezium:
     ) -> None:
         """cmd_stream debezium kafka delivers all events with correct structure."""
         topic = fresh_topic()
-        emit_dir = _build_emit(tmp_path / "emit", "item")
+        emit_dir = build_emit(tmp_path / "emit", "item")
         config_path = tmp_path / "stream.yaml"
         _write_debezium_kafka_config(config_path, "item", topic)
 
@@ -261,7 +208,7 @@ class TestKafkaCliMarkedBundle:
         """The units-drop bundle streams to Kafka exactly as to stdout, no value
         carries `capacity__units`, and stderr carries its one notice."""
         topic = fresh_topic()
-        bundle = _build_units_dropped_bundle(tmp_path / "bundles")
+        bundle = build_units_dropped_bundle(tmp_path / "bundles")
         config_path = tmp_path / "stream.yaml"
         _write_units_kafka_config(config_path, topic)
         stream_args: dict[str, Any] = {
