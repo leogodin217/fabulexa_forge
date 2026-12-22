@@ -1,8 +1,9 @@
 sprint: forge-perf
-# The build is cut from forge main 0d7aa9dc (or later main) by control after the plan is accepted;
-# create-sprint steps 10-11 (worktree, baseline gates) were skipped on purpose (spec § Decisions 4).
+# Phases 0-2 of the plan control accepted at 44d25521 (2026-12-22). Control's amendments (spec
+# § Control's amendments): built on the merge of forge main abd59363, b0b1992a; phases 3-9 moved to
+# docs/sprints/forge-perf-2/; this part lands by itself after phase 2.
 parent_branch: forge-perf
-baseline_sha: 0d7aa9dc
+baseline_sha: b0b1992a
 started: 2026-12-22
 current_phase: 0
 tier: standard
@@ -12,27 +13,24 @@ capabilities:
   - playback: [shaped-asks-share-horizons]
   - incremental: [drip-over-staged-horizons]
   - source: [event-log-staged-arms]
-  - conformance: [catalog-snapshot, sql-cell-compare]
-  - base: [copy-order-where-copied]
-  - corrupters: [release-kept-tables]
-  - writers: [csv-streamed-batches, csv-arrow-rendering, duckdb-writers-configured]
 gates:
   tests:
     # Control 2026-12-22: every forge make check takes the suite lock first, outside the gate;
     # queue for it, never drop to 6 workers.
     - "flock -o ~/.claude/handoffs/control2/forge-suite.lock ~/.claude/handoffs/control2/gate make check"
-  # Each phase also runs its gain check (spec § Phases, "Keep if") on the real emits through
+  # Each phase also runs its gain check (spec § Phases) on the real emits through
   # `~/.claude/handoffs/control2/gate --exclusive`, one run at a time, batched (about ten minutes of
-  # exclusive time, then let waiting suites through); a phase that misses its gain is reverted.
+  # exclusive time, then let waiting suites through). A phase is reverted only if its output moves,
+  # or if it makes the code worse without the gain that was its reason (owner, 2026-12-22); a run
+  # more than 50 % worse in wall or peak is fixed in the same phase.
+# No demo files (control 2026-12-22, standard tier): each phase's tests are its evidence.
 phases:
   0:
     status: pending
     name: "The cost kit in forge"
-    demo: "docs/sprints/forge-perf/demos/phase_0_cost_kit.py"
   1:
     status: pending
     name: "The horizon store"
-    demo: "docs/sprints/forge-perf/demos/phase_1_horizon_store.py"
     steps:
       - kind: source
         summary: "reader/staging.py, Emit.register_staged, TruncatedTape.staged, the pruned wrap, the three registering callers"
@@ -53,32 +51,3 @@ phases:
   2:
     status: pending
     name: "The event log staged arm by arm"
-    demo: "docs/sprints/forge-perf/demos/phase_2_event_log_staged.py"
-  3:
-    status: pending
-    name: "The date-range guard reads a staged result"
-    demo: "docs/sprints/forge-perf/demos/phase_3_guard_staged.py"
-  4:
-    status: pending
-    name: "validate reads the catalog once and compares cells in SQL"
-    demo: "docs/sprints/forge-perf/demos/phase_4_validate.py"
-  5:
-    status: pending
-    name: "Base mode orders copies only where a record has copies"
-    demo: "docs/sprints/forge-perf/demos/phase_5_base_copy_order.py"
-  6:
-    status: pending
-    name: "corrupt lets go of what it no longer needs"
-    demo: "docs/sprints/forge-perf/demos/phase_6_corrupt_memory.py"
-  7:
-    status: pending
-    name: "The CSV writer streams, writes and renders by column"
-    demo: "docs/sprints/forge-perf/demos/phase_7_csv_writer.py"
-  8:
-    status: pending
-    name: "The DuckDB writers open under the reader's settings"
-    demo: "docs/sprints/forge-perf/demos/phase_8_duckdb_writers.py"
-  9:
-    status: pending
-    name: "Cleanup"
-    demo: "docs/sprints/forge-perf/demos/phase_9_cleanup.py"

@@ -7,9 +7,33 @@ byte-identical, so that QA (plan items E1 to E3) runs on the final, faster code 
 Cascade board (G2) can play the whole tape: a playback ask should cost about the tables it
 returns, not a whole re-derivation of the tape up to its instant.
 
-Standard tier (plan note). Built from forge main **0d7aa9dc** (stream-created, cascade-exports
-and origin-off are in); the build takes its final baseline there. This plan changes no source:
-every figure below is from prototypes in a scratch clone (`proto*` branches, thrown away).
+Standard tier (plan note). This plan changes no source: every figure below is from prototypes in
+a scratch clone (`proto*` branches, thrown away).
+
+## Control's amendments (2026-12-22, at acceptance)
+
+1. **Base.** Built on the merge of forge main **abd59363** into the plan branch, **b0b1992a** (not
+   0d7aa9dc). forge-fixes landed after the plan and changed files this sprint edits
+   (`playback/shaped.py`) and what some exports hold (a range or drip whose bounds cross a clock
+   change; every anchored drip's cursor fingerprint); format-20-examples (pages, init, predicate
+   values) touches none of its source files.
+2. **Baselines retaken.** The captures on 787458a0 are no proof of identity on the new base: every
+   "before" of § 4 (items 3 to 6) is taken again on b0b1992a before phase 1, into
+   `~/.cache/forge-perf-build/` (frozen tree `base-tree` at b0b1992a). A difference between the old
+   and new captures is forge-fixes' (on main), not this sprint's.
+3. **Split.** This sprint is phases 0, 1 and 2 and lands by itself, because loom's whole-tape play
+   (G2) waits only on it. It ends as a sprint: the small findings of these phases fixed, one
+   whole-diff review, `make check` on the final commit. Phases 3 to 9 moved to
+   `docs/sprints/forge-perf-2/` (spec.md and state.yaml, complete by themselves).
+4. **No fixed percentages** (owner): a phase is reverted only if its output moves, or if it makes the
+   code worse without the gain that was its reason. The 50 % gate stays.
+5. **No demo files** (standard tier): the phases' tests are the evidence.
+6. **One more gain row** (from forge-fixes): Cascade's two-day range of main's `source.yaml` over the
+   first-100-days bundle (`~/.cache/cascade-tracked/window/bundle`, `--from 2025-12-05T00:00:00
+   --to 2025-12-07T00:00:00`) runs out of memory at the default 3 GiB while writing `versions`. It
+   should run after phase 2; if it does not, the report says why.
+7. **Run first** what the plan left unmeasured for these phases: the dimensional answer digests, and
+   Cascade's stream export and pull on main's `stream.yaml` (with `created_sim_time`).
 
 ## How it was measured
 
@@ -171,10 +195,12 @@ Every prototype's diff against main's source is in `~/.cache/forge-perf-plan/pro
 
 **Capabilities touched** (`docs/CAPABILITIES.md`): the reader (a staged-relation surface on the
 emit connection), derivations (the truncated tape presented through staged relations), playback
-tier 2 and the incremental driver (both read the tape), the source exporter (the event log), the
-dimensional exporter (the date-range guard), the writers (CSV streaming and rendering, DuckDB writers' settings), conformance (`validate`), the base exporter (copy order) and the corrupters (memory).
+tier 2 and the incremental driver (both read the tape), the source exporter (the event log) and
+the dimensional exporter (its horizon compile).
 
 **Not included**
+- Phases 3 to 9 of the plan (the date-range guard, `validate`, base copy order, `corrupt`'s memory,
+  the CSV writer, the DuckDB writers, their cleanup): `docs/sprints/forge-perf-2/` (amendment 3).
 - A literal per-window ask cost (§ 3, options 1 and 2): filed as a large finding.
 - The streaming engine and tier-1 playback: they read physical tables through batched cursors
   (`Emit.query_batches`), never a truncated tape; their profiles showed nothing worth a change (the stream rank item, § 2).
@@ -195,7 +221,10 @@ normative algorithm) is rewritten after the sprint to say the replacing relation
 - [ ] Every output byte-identical (§ 4): no golden under `tests/**/golden/**` moves; the
       clean-identity kit's `compare` matches on every published config (Cascade's included);
       the answer digests of § 4 match; drips and corrupted bundles equal.
-- [ ] Every ask of § 3's rounds answers at DuckDB's default 3 GB; Cascade's drip of its last day runs.
+- [ ] Every ask of § 3's rounds answers at DuckDB's default 3 GB; Cascade's drip of its last day runs;
+      Cascade's two-day source range (amendment 6) runs after phase 2.
+- [ ] The sprint ends with its small findings fixed, one whole-diff review and `make check` on the
+      final commit.
 - [ ] `make check` green at every phase (`flock -o ~/.claude/handoffs/control2/forge-suite.lock ~/.claude/handoffs/control2/gate make check`).
 
 ## Contracts
@@ -332,15 +361,6 @@ def build_event_log_sql(...) -> "EventLogSql":
     register. The numbered rows and their order are today's: ROW_NUMBER over the same order
     key, over the same rows."""
 
-
-# src/fabulexa_forge/exporters/date_dimension.py  (modified; phase 3 if kept)
-
-def stage_guarded_specs(emit: "Emit", specs: "Sequence[QuerySpec]") -> "list[QuerySpec]":
-    """Stage each part of every spec the range guard probes, and return the specs with those
-    parts replaced by `staged_reference(...)` of their single-read relation (the others
-    unchanged). `check_date_refs_in_range` and the writers then read the staged rows: the
-    fact query runs once, the guard still refuses before any write, and the rows written are
-    the staged rows in their staged order."""
 ```
 
 ## Phases
@@ -367,7 +387,6 @@ asks, so every phase's gain check and the nightly use one command.
 |---|---|
 | Create | `tools/qa/asks_cost.py` (a round of asks through `open_shaped_playback`, one table per ask, `--hash` digests) |
 | Create | `tests/qa/test_asks_cost.py` (the spanning fixture: a round answers, digests stable across two runs, a refused ask is a line not a crash) |
-| Create | `docs/sprints/forge-perf/demos/phase_0_cost_kit.py` |
 
 ### Phase 1: The horizon store — 8 h
 **Cause:** every statement re-derives the truncated tape inline (§ 1 cause 1). **Purpose:** each
@@ -376,9 +395,9 @@ truncated relation materialized once per horizon on the emit's connection (`read
 reads and its `MATERIALIZED` flag gone. Callers that compile on a tape register it: the dimensional
 horizon compile, the source horizon compile, shaped `state`; the dimensional fk guard and the source
 elected-key check read through the same wrap.
-**Gain check** (Cascade and nhs): the board's app round (window 4 h, mid) −10 % wall or
-more (prototype −75 %); the nhs drip −10 % wall (prototype −77 %); every ask of § 3's rounds
-answers at 3 GB; Cascade's drip runs. Peaks no higher than today on any § 1 row.
+**Gain check** (Cascade and nhs): the board's app round (window 4 h, mid) and the nhs drip, wall
+and peak (prototype −75 % and −77 % wall); every ask of § 3's rounds answers at 3 GB; Cascade's
+drip runs; no § 1 row more than 50 % worse in wall or peak.
 **Steps:** `source → migrate (fan-out, 5 files) → author (2 files)`.
 
 | Action | File |
@@ -393,7 +412,6 @@ answers at 3 GB; Cascade's drip runs. Peaks no higher than today on any § 1 row
 | Modify (migrate) | `tests/exporters/test_base_relations.py`, `tests/_support/query_peak.py`, `tests/exporters/dimensional/test_windowed_compile.py`, `tests/exporters/source/test_windowed_event_log.py`, `tests/playback/test_shaped_state.py` |
 | Create | `tests/reader/test_staged_relations.py` (build on first read, shared by `with_sidecar` views, two-horizon eviction never dropping what the running statement reads, refusal on `query_batches`, rows and order equal to the recipe) |
 | Create | `tests/derivations/test_horizon_store.py` (every truncated relation staged vs recipe at several T, spanning fixture and a marked bundle) |
-| Create | `docs/sprints/forge-perf/demos/phase_1_horizon_store.py` |
 
 Prototype: scratch branch `proto-horizon` (commits `PROTOTYPE horizon cache` … `never evict a
 horizon the statement reads`); tests of `tests/playback tests/derivations tests/incremental
@@ -404,8 +422,9 @@ tests/exporters` passed but for the migrated files above.
 (§ 1 cause 2). **Purpose:** `_build_numbered_log_sql` stages its arms one at a time into a
 single-read relation and numbers over it (contract above); the source export, the windowed source
 compile and shaped source asks all take it.
-**Gain check:** Cascade's source export peak (stage alone 2.68 → 1.5 GiB; whole export
-whole export measured in the build first); every § 1 source row, wall and peak.
+**Gain check:** Cascade's source export peak (stage alone 2.68 → 1.5 GiB; the whole export
+measured in the build first); every § 1 source row, wall and peak; Cascade's two-day source range
+(amendment 6), out of memory today, runs.
 **Steps:** none.
 
 | Action | File |
@@ -413,123 +432,16 @@ whole export measured in the build first); every § 1 source row, wall and peak.
 | Modify | `src/fabulexa_forge/exporters/source/events.py` |
 | Modify | `src/fabulexa_forge/exporters/source/engine.py` |
 | Create | `tests/exporters/source/test_event_log_staged.py` (arms staged = one statement, rows and ids in order, on the spanning fixture, a membership source, a same-instant tie on a marked bundle, a window) |
-| Create | `docs/sprints/forge-perf/demos/phase_2_event_log_staged.py` |
 
-### Phase 3: The date-range guard reads a staged result — 3 h
-**Cause:** `check_date_refs_in_range` runs each guarded fact query a second time for MIN/MAX
-(1.5 s of nhs dimensional's 6.6 s; where nhs drip's peak climbed). **Purpose:** each guarded part is
-staged once as a single-read relation (`stage_guarded_specs`); the guard aggregates the staged rows,
-the writers and the shaped asks read them; the fact query runs once; "refuse before any write" holds
-(every guarded spec is staged and checked before the first write).
-**Gain check:** nhs dimensional and nhs drip wall, CPU seconds and peak, Cascade's drip (prototype nhs dimensional 15.2 → 10.9 CPU-s, 0.45 → 0.38 GiB).
-**Steps:** none.
+### Sprint end (after phase 2)
 
-| Action | File |
-|---|---|
-| Modify | `src/fabulexa_forge/exporters/date_dimension.py` |
-| Modify | `src/fabulexa_forge/exporters/dimensional/engine.py` (the full-export entry stages before guarding) |
-| Modify | `src/fabulexa_forge/incremental/driver.py` (each window's write) |
-| Modify | `src/fabulexa_forge/playback/shaped.py` (`window`, `state`) |
-| Create | `tests/exporters/dimensional/test_guard_staged.py` (a violation still refuses before any file exists; written rows equal the part's, in order; a duckdb and a csv write; a window; a shaped ask) |
-| Create | `docs/sprints/forge-perf/demos/phase_3_guard_staged.py` |
+The small findings of phases 0 to 2 (their phase reviews and the touched code) fixed in a closing
+pass, one whole-diff review, `make check` on the final commit; then "Control session: READY FOR
+ACCEPT". Phases 3 to 9 are `docs/sprints/forge-perf-2/` (amendment 3).
 
-Prototype: scratch branch `proto-horizon`, commit `range guard reads a staged relation`; the
-date-dimension, incremental, playback and recipe tests passed (but for phase 1's migrated files).
+**Total: 14 h** (phases 0-2).
 
-**Handoff after phase 2** (`~/.claude/handoffs/forge-perf/HANDOFF.md`, "Control session: HANDOFF READY").
-
-### Phase 4: validate reads the catalog once and compares cells in SQL — 4 h
-**Cause:** each check re-reads the catalog, and C6 (and C22) render every cell in Python to
-compare it (finding `validate-on-cascade-43-at-base-format-20`). **Purpose:** one catalog snapshot
-per run; C6 and C22 compare in SQL and send only the rows that may fail to the codec, so every
-message is the codec's as today. C1's validator is built and schema-checked once per process, its `SchemaError` path kept inside C1.
-**Gain check:** Cascade and nhs `validate` wall (prototype −40 %, −30 %); its first check is `validate`'s
-stdout, stderr and exit identical on the four clean emits and three corrupted bundles.
-**Steps:** none.
-
-| Action | File |
-|---|---|
-| Modify | `src/fabulexa_forge/reader/conformance.py` |
-| Create | `tests/reader/test_conformance_sql_compare.py` (C6/C22: every DuckDB type, a DOUBLE left to the codec, a failing row's message unchanged) |
-| Create | `docs/sprints/forge-perf/demos/phase_4_validate.py` |
-
-Prototype: `~/.cache/forge-perf-plan/prototypes/validate.patch`.
-
-### Phase 5: Base mode orders copies only where a record has copies — 3 h
-**Cause:** S5 sprint 4's total copy order runs on every records table of every bundle. **Purpose:**
-the total order only where a record is copied (a marked bundle, or a duplicated `record_id`).
-**Gain check:** security-logs and retail base peak (prototype −24 %, −10 %, medians of 3).
-**Steps:** none. Same files as origin-off (`exporters/base/renders.py`), already on main.
-
-| Action | File |
-|---|---|
-| Modify | `src/fabulexa_forge/exporters/base/engine.py`, `src/fabulexa_forge/exporters/base/renders.py` |
-| Modify | `tests/exporters/base/test_renders.py` (add: a clean table takes the plain order; the existing copied-record test unchanged) |
-| Create | `docs/sprints/forge-perf/demos/phase_5_base_copy_order.py` |
-
-### Phase 6: corrupt lets go of what it no longer needs — 5 h
-**Cause:** `corrupt_emit` keeps every operation's pre-operation tables to the end, DuckDB keeps its
-freed buffers, and the base writer sorts into a second Arrow copy. **Purpose:** drop each
-operation's kept tables once its impacts resolve; sort straight into the output DuckDB; lower
-DuckDB's allocator flush thresholds on corrupt's own connections (not process-wide).
-**Gain check:** security-logs and Cascade corrupt, wall and peak, median of three (prototype:
-3.40 → 2.69 GiB on one run). Kept on identical output even if the gain is smaller: the design is better.
-**Steps:** none.
-
-| Action | File |
-|---|---|
-| Modify | `src/fabulexa_forge/corrupters/engine.py`, `src/fabulexa_forge/corrupters/base_writer.py`, `src/fabulexa_forge/corrupters/state.py` |
-| Modify | `tests/corrupters/test_base_writer.py`, `tests/corrupters/test_working_connection.py` (the tests that patch `_canonical_rows`), and the spy test of typed projections |
-| Create | `docs/sprints/forge-perf/demos/phase_6_corrupt_memory.py` |
-
-**Handoff after phase 5** (`HANDOFF.md`, "HANDOFF READY").
-
-### Phase 7: The CSV writer streams, writes and renders by column — 5 h
-**Cause:** `write_csv` materializes a whole part as Arrow, renders every cell in Python
-(`to_pylist`, a round-trip check per temporal column) and buffers the table's whole CSV text before
-writing it. **Purpose:** read the part as DuckDB record batches (`fetch_record_batch` on the emit's
-connection), write each batch straight to the file, and render the six common types (string,
-integer, boolean, date, timestamptz at µs, nothing else) as Arrow compute does it, byte for byte as
-`csv.writer` would; every other type keeps today's Python path.
-**Gain check:** security-logs dimensional and Cascade source wall and peak (streaming and direct
-write: 1.23 → 0.99 GiB on security-logs, medians of 3); the Arrow rendering is measured first, on its own, against `_converted_at_once` + `writerows` (≈ 6 s of security-logs dimensional's 9 s): kept if it takes most of that, left out otherwise.
-**Steps:** none.
-
-| Action | File |
-|---|---|
-| Modify | `src/fabulexa_forge/writers/csv.py` |
-| Modify | `src/fabulexa_forge/reader/carriage.py` (a batched form of `carry_query`) |
-| Create | `tests/writers/test_csv_rendering_parity.py` (per rendered type: NULL, quoting of `,` `"` `\r` `\n`, a lone empty field, DST offsets, pre-1970 instants, floats left to Python; byte-equal to `csv.writer` over `_format_column`) |
-| Create | `docs/sprints/forge-perf/demos/phase_7_csv_writer.py` |
-
-Prototypes: `forge-csv` (rendering) and the marked agent's `MP_D1`/`MP_D3` (streaming, direct write).
-
-### Phase 8: The DuckDB writers open under the reader's settings — 1 h
-**Cause:** `writers/duckdb.py` (two sites) and `incremental/cursor.py` call `duckdb.connect` directly,
-taking the host's cores and memory instead of the 4-thread cap, 3 GB limit and spill directory.
-**Purpose:** `connect_configured` at each site. **Gain check:** security-logs dimensional `--fmt duckdb`
-wall and peak no worse than the base figures in § 2 rank 8; the reason to build is the design.
-**Steps:** none.
-
-| Action | File |
-|---|---|
-| Modify | `src/fabulexa_forge/writers/duckdb.py`, `src/fabulexa_forge/incremental/cursor.py` |
-| Modify | `tests/reader/test_connect_configured.py` (the writers' connections carry the settings) |
-| Create | `docs/sprints/forge-perf/demos/phase_8_duckdb_writers.py` |
-
-**Handoff after phase 8.**
-
-### Phase 9: Cleanup — 6 h (15 % of the estimate)
-The small findings of the touched code and the phase reviews; the clean-identity compare and the
-answer digests once more over the final tree; `docs/architecture` (`playback.md` § Realization and
-§ Real-scale bounds, `derivations.md` § The truncated-tape surface, `reader.md`, `source.md`
-§ Forward constraints, `corrupters.md` § Forward constraints) after the sprint, not in a phase.
-Files: those the small findings name. Demo: `docs/sprints/forge-perf/demos/phase_9_cleanup.py` (the
-clean-identity compare and the digest check, as one script).
-
-**Total: 41 h** (phases 0-8: 35 h; cleanup 6 h). Handoffs after phases 2, 5 and 8.
-
-### Where the phases meet the three branches that landed in main
+### Where the phases meet the branches that landed in main
 
 - **origin-off** changed `exporters/base/plan.py`, `exporters/base/renders.py`, `exporters/source/plan.py`
   and the `init` modules: phase 5 edits `exporters/base/renders.py` after it (already merged in the
@@ -538,6 +450,11 @@ clean-identity compare and the digest check, as one script).
   and `config/models.py`: no phase touches them.
 - **cascade-exports** added Cascade's configs and pages: no phase edits them; they are measured rows
   (§ 1, § 3) and, from tonight, clean-identity captures.
+- **forge-fixes** (after the plan) changed `playback/shaped.py` (phase 1 edits it after it),
+  `incremental/driver.py` and `reader/conformance.py` (forge-perf-2's phases), and what a range or
+  drip crossing a clock change and an anchored drip's cursor fingerprint hold: the baselines are
+  retaken on b0b1992a (amendment 2).
+- **format-20-examples** (pages, init, predicate values): no phase touches its files.
 
 
 ## 4. How byte-identical output is proven
@@ -557,12 +474,12 @@ in the order a phase meets it:
    The existing consistency algebra (`tests/playback`, `tests/incremental` horizon acceptance:
    `window` deltas reconcile to `state`, `state(slice_at)` equals the export) runs unchanged.
 3. **The clean-identity kit** (`~/.claude/handoffs/s5-design/clean-identity`, read by the nightly):
-   `run_all.sh capture` on main 0d7aa9dc before phase 1 into the sprint's own baseline directory,
+   `run_all.sh capture` on b0b1992a before phase 1 into the sprint's own baseline directory,
    then `run_all.sh compare` after each phase whose rows it covers (every published world and config,
    Cascade's four now that main carries them): every line `match`, exit 0.
-4. **The real-emit captures this plan made** (`~/.cache/forge-perf-plan/base1/out/`: every mode,
-   the drips and the corrupted bundles of nhs, security-logs, retail and Cascade on 787458a0, the
-   same src as main): `diff -r` of each phase's outputs, drips included (the nhs and security-logs
+4. **The real-emit captures** (`~/.cache/forge-perf-build/before0/out/`: every mode, the drips and
+   the corrupted bundles of nhs, security-logs, retail and Cascade, retaken on b0b1992a; the plan's
+   on 787458a0 are no proof on the new base, amendment 2): `diff -r` of each phase's outputs, drips included (the nhs and security-logs
    drips are the horizon store's one-shot evidence). Cascade's drip has no baseline (it is refused
    today); its proof is the fixture algebra plus `state(T)` = export at the tape's end.
 5. **Answer digests of playback asks** (`asks.py --hash`: per table its name, delivery class, Arrow
@@ -571,11 +488,13 @@ in the order a phase meets it:
    and dimensional windows at ¼ and ¾, dimensional states at ½ and end. Every ask that answers on
    main must give the same digest; an ask refused on main has no digest to hold (its answer is held
    by 2 and by the bridging theorem at the end).
-6. **Corrupt and validate** (if their phases are kept): the corrupted bundle's `defects.json` and
+6. **Corrupt and validate** (their phases are forge-perf-2's; the "before" is taken here all the same,
+   and the clean emits' `validate` and the corrupted bundles are compared after phase 2, since every
+   query of both goes through the changed `Emit.query`): the corrupted bundle's `defects.json` and
    `base.json` byte-identical and every table equal both ways (EXCEPT ALL); `validate`'s stdout,
    stderr and exit identical on the four clean emits and on the three corrupted bundles of item 4.
 
-What the prototypes passed: 1 and 2 with the named test migrations (phases 1 to 3); 4 for the nhs drip (37 files), nhs and security-logs one-shot dimensional, security-logs and retail base clean and marked (phase 5), the corrupted bundles of security-logs and Cascade (phase 6), `validate` on three corrupted bundles (phase 4); 5 for 306 Cascade source answers (none different, 6 newly answered). Not yet run, so the build runs them first: the dimensional answer digests, `validate` on the clean emits, phase 6's final code on security-logs.
+What the prototypes passed: 1 and 2 with the named test migrations (phases 1 to 3); 4 for the nhs drip (37 files), nhs and security-logs one-shot dimensional, security-logs and retail base clean and marked (phase 5), the corrupted bundles of security-logs and Cascade (phase 6), `validate` on three corrupted bundles (phase 4); 5 for 306 Cascade source answers (none different, 6 newly answered). Not yet run, so the build runs them first (amendment 7): the dimensional answer digests, Cascade's stream export and pull on main's `stream.yaml`, `validate` on the clean emits.
 
 ## 5. Phases: see § Phases above.
 
@@ -603,8 +522,8 @@ Not measured anywhere, so a loss of this round's gains would not show:
    Both are built in this round (phases 4 and 6), so both need a row to hold their gain.
 4. The source export of Cascade is in clean-identity from tonight (2.65 GiB today): no new check.
 
-Tonight's nightly runs on main 0d7aa9dc, i.e. this plan's baseline: its figures become the
-"before" the build's gain checks can be read against.
+The build's "before" figures are its own, taken on b0b1992a under the gate (amendment 2); the
+nightly's on main are read beside them.
 
 ## Decisions (recorded; none needs control)
 
@@ -657,7 +576,8 @@ Tonight's nightly runs on main 0d7aa9dc, i.e. this plan's baseline: its figures 
   byte-identical (§ 4). No config key, CLI flag or table changes.
 - **Refusals that go away**: playback asks refused today with DuckDB's out-of-memory error at the
   default 3 GB (Cascade: `versions`, most dimensions' `state`, `fact_shift`, `fact_roster_assignment`)
-  answer; Cascade's dimensional drip (`export ... --from/--to`), refused today, runs.
+  answer; Cascade's dimensional drip (`export ... --from/--to`), refused today, runs; Cascade's
+  two-day source range (amendment 6), out of memory today, runs after phase 2.
 - **One new internal refusal**: a statement over a staged relation through `Emit.query_batches`
   (no shipped caller; a library user of the reader could meet it only by composing a truncated tape
   themselves).
@@ -687,10 +607,4 @@ Tonight's nightly runs on main 0d7aa9dc, i.e. this plan's baseline: its figures 
 | `src/fabulexa_forge/exporters/source/engine.py` | registers the tape (1) and the log's arms (2) |
 | `src/fabulexa_forge/playback/shaped.py` | registers the tape for `state` (1) |
 | `src/fabulexa_forge/exporters/source/events.py` | the log's arms staged (2) |
-| `src/fabulexa_forge/exporters/date_dimension.py`, `incremental/driver.py` | guarded parts staged once (3) |
-| `src/fabulexa_forge/reader/conformance.py` | one catalog snapshot; C6/C22 compare in SQL (4) |
-| `src/fabulexa_forge/exporters/base/engine.py`, `renders.py` | total copy order only where copied (5) |
-| `src/fabulexa_forge/corrupters/engine.py`, `base_writer.py`, `state.py` | drop kept tables; write without the Arrow copy; allocator thresholds (6) |
-| `src/fabulexa_forge/writers/csv.py`, `reader/carriage.py` | streamed batches, direct write, Arrow rendering (7) |
-| `src/fabulexa_forge/writers/duckdb.py`, `incremental/cursor.py` | `connect_configured` (8) |
-| tests and demos | as each phase's table |
+| tests | as each phase's table (phases 3 to 9: `docs/sprints/forge-perf-2/`) |
