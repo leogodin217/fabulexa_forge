@@ -591,14 +591,15 @@ _ACTOR_TYPES = ("nurse", "patient")
 _FIFO = {"discipline": "fifo", "on_full": "queue"}
 """The queue the schema requires of a unit-capacity type (as the Doc 5 adapter)."""
 
-_NO_QUEUE_UNIT: dict[str, object] = {
+_SERIES_UNIT: dict[str, object] = {
     "prop__capacity__units": 1,
     "prop__capacity__allocated": 0,
     "prop__capacity__retiring": False,
-    "prop__capacity__queue": None,
-    "ref_index__capacity__queue": None,
+    "prop__capacity__queue": "q001",
+    "ref_index__capacity__queue": 0,
 }
-"""The capacity block of a remapped owner: one unit, none allocated, no queue."""
+"""The capacity block of a remapped owner: one unit, none allocated, its
+queue q001 (never NULL, C24)."""
 
 
 def _doctor_member(slot_column: str) -> tuple[dict[str, object], ...]:
@@ -738,7 +739,7 @@ def _series_history() -> list[dict[str, object]]:
         history_row("actor", "a001", "temperature_c", 55, "37.256"),
         history_row("actor", "a001", "capacity__units", 10, "1"),
         history_row("actor", "a001", "capacity__allocated", 10, "0"),
-        history_row("actor", "a001", "capacity__queue", 10, None),
+        history_row("actor", "a001", "capacity__queue", 10, "q001"),
         history_row("doctor", "d001", "specialty", 5, "cardiology"),
         history_row("doctor", "d002", "specialty", 6, "radiology"),
         history_row("doctor", "d003", "specialty", 50, "surgery"),
@@ -760,15 +761,15 @@ def _doctor_row(
 
 
 def _series_records() -> dict[str, list[dict[str, object]]]:
-    """a001, and three doctors: d001 (referenced), d002 (an ordinary donor) and
-    d003 (created at 50, after every reference's write anchor and before
-    slice_at, so `mispoint_reference`'s `created_after_reference` pool is
-    non-empty)."""
+    """a001, its queue q001, and three doctors: d001 (referenced), d002 (an
+    ordinary donor) and d003 (created at 50, after every reference's write
+    anchor and before slice_at, so `mispoint_reference`'s
+    `created_after_reference` pool is non-empty)."""
     return {
         "records__actor": [
             {
                 **structural_row("a001", 0, 10, 10, "listed", None),
-                **_NO_QUEUE_UNIT,
+                **_SERIES_UNIT,
                 "prop__name": "Alice",
                 "prop__status": "active",
                 "prop__doctor_id": "d001",
@@ -783,6 +784,7 @@ def _series_records() -> dict[str, list[dict[str, object]]]:
             _doctor_row("d002", 1, 6, ("Dr. Jones", "77104", "clinic", "radiology")),
             _doctor_row("d003", 2, 50, ("Dr. Patel", "90210", "annex", "surgery")),
         ],
+        "records__engine__queue": [structural_row("q001", 0, 10, 10, "engine", None)],
     }
 
 

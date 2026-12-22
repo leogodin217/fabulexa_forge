@@ -39,8 +39,8 @@ class TestSpanningConformance:
         assert report.ok
         assert failing == []
 
-    def test_report_spans_c1_to_c23(self, base_fixtures: dict[str, Path]) -> None:
-        """validate(spanning) reports exactly C1..C13 then C15..C23, all passed."""
+    def test_report_spans_c1_to_c25(self, base_fixtures: dict[str, Path]) -> None:
+        """validate(spanning) reports exactly C1..C13 then C15..C25, all passed."""
         with open_emit(base_fixtures["spanning"]) as emit:
             report = conformance.validate(emit)
         assert tuple(r.check for r in report.results) == _VALIDATE_IDS

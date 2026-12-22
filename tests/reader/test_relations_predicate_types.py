@@ -41,7 +41,7 @@ def _records_row(record_id: str, record_index: int, count: int) -> dict[str, obj
         "created_sim_time": 0,
         "active": True,
         "deactivated_at": None,
-        "last_mutation_sim_time": None,
+        "last_mutation_sim_time": 0,
         "record_index": record_index,
         "origin": "listed",
         "origin_number": None,

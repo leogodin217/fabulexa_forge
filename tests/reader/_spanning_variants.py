@@ -578,14 +578,17 @@ SPANNING_VARIANTS: tuple[SpanningVariant, ...] = (
             "membership__patient__presence__claims",
             "join_index",
         ),
-        "membership__patient__presence__claims lacks join_index at column 5",
+        "membership__patient__presence__claims lacks join_index at column 5 "
+        "(C24 reads it)",
         "C4",
+        "C24",
     ),
     # C5 -- records prefix and reference identity columns
     _variant(
         _drop_column_defect("c5_missing_origin", "records__ward", "origin"),
-        "records__ward lacks origin after record_index",
+        "records__ward lacks origin after record_index (C24 reads it)",
         "C5",
+        "C24",
     ),
     _variant(
         _move_defect("c5_origin_misplaced", "records__ward", "origin", "origin_number"),
@@ -599,6 +602,7 @@ SPANNING_VARIANTS: tuple[SpanningVariant, ...] = (
         "records__engine__decision lacks record_index",
         "C5",
         "C23",
+        "C24",
     ),
     _variant(
         _move_defect(
@@ -1063,8 +1067,10 @@ SPANNING_VARIANTS: tuple[SpanningVariant, ...] = (
                 members={"required": True},
             ),
         ),
-        "records__patient.prop__state__care may be NULL but carries required",
+        "records__patient.prop__state__care may be NULL but carries required, "
+        "and a01's is NULL (C24)",
         "C12",
+        "C24",
     ),
     _variant(
         _sidecar_defect(
@@ -1077,8 +1083,9 @@ SPANNING_VARIANTS: tuple[SpanningVariant, ...] = (
             ),
         ),
         "records__patient.prop__mother is declared by one of patient's four "
-        "origins but carries required",
+        "origins but carries required, and the others' rows hold NULL (C24)",
         "C12",
+        "C24",
     ),
     _variant(
         _sidecar_defect(

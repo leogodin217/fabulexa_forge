@@ -511,7 +511,7 @@ def test_every_case_matches_its_golden(input_name: str, tmp_path: Path) -> None:
 
 
 def test_rejoin_variant_passes_conformance(tmp_path: Path) -> None:
-    """The rejoin variant passes C1-C23 (`validate` exits 0)."""
+    """The rejoin variant passes C1-C25 (`validate` exits 0)."""
     emit = write_input("spanning-rejoin", tmp_path)
 
     exit_code, _ = run_captured(lambda: main(["validate", str(emit)]))

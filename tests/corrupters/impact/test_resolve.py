@@ -51,18 +51,21 @@ def _declared(working: Working, *drafts: DefectDraft) -> list[_Declared]:
     ]
 
 
-_NEVER_NULL = (
-    ContractRule.DECLARED_VALUE_HOLDS,
-    ContractRule.ENGINE_COLUMN_HOLDS_TYPE,
-)
-"""The rules a NULL in a `required`, never-NULL engine-written cell breaks."""
+_OUTLIVED: _Declared = (("contract-only",), (ContractRule.INTERVAL_WITHIN_HOLDER,))
+"""What a03's discharge moved from 22 to 20 declares: the ward hold it took
+(left at 22) outlives its run, and no check fires."""
 
 
 def _nulled_flag(working: Working) -> DefectDraft:
-    """b01's retiring flag nulled: the cell breaks its declaration and its
-    engine contract, and no check fires."""
+    """b01's retiring flag nulled: the never-NULL cell fails C24."""
     match = {"record_id": "b01"}
     return draft(working.write(_WARDS, match, "prop__capacity__retiring", None))
+
+
+def _outlived_hold(working: Working) -> DefectDraft:
+    """a03's discharge moved from 22 to 20, before its ward hold ends."""
+    match = {"record_id": "a03", "property": "state__care", "sim_time": 22}
+    return draft(working.write("history", match, "sim_time", 20))
 
 
 class _CountingOracle:
@@ -112,11 +115,14 @@ def test_codes_alone_carry_no_contract_rules(working: Working) -> None:
 
 
 def test_contract_rule_alone_declares_contract_only(working: Working) -> None:
-    """A never-NULL flag nulled breaks contract rules and no check:
-    `contract-only`, the rules named."""
-    assert _declared(working, _nulled_flag(working)) == [
-        (("contract-only",), _NEVER_NULL)
-    ]
+    """A hold outliving its run breaks a contract rule and no check:
+    `contract-only`, the rule named."""
+    assert _declared(working, _outlived_hold(working)) == [_OUTLIVED]
+
+
+def test_never_null_cell_nulled_declares_c24(working: Working) -> None:
+    """A never-NULL flag nulled declares C24 and names no contract rule."""
+    assert _declared(working, _nulled_flag(working)) == [(("C24",), None)]
 
 
 def test_nothing_broken_declares_none(working: Working) -> None:
@@ -128,12 +134,12 @@ def test_nothing_broken_declares_none(working: Working) -> None:
 
 
 def test_one_record_per_draft_in_draft_order(working: Working) -> None:
-    """A probe, a nulled flag and a deleted patient resolve to
-    one record each, in draft order, each carrying its draft's class, rule
-    and locator."""
+    """A probe, an outlived hold and a deleted patient resolve to one record
+    each, in draft order, each carrying its draft's class, rule and
+    locator."""
     drafts = (
         probe(_PATIENTS, working.row(_PATIENTS, _A03), "prop__state__care"),
-        _nulled_flag(working),
+        _outlived_hold(working),
         draft(working.remove(_PATIENTS, _A02)),
     )
 
@@ -141,7 +147,7 @@ def test_one_record_per_draft_in_draft_order(working: Working) -> None:
 
     assert [(record.impact, record.contract_rules) for record in records] == [
         (("none",), None),
-        (("contract-only",), _NEVER_NULL),
+        _OUTLIVED,
         _DELETED,
     ]
     assert [

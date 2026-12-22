@@ -558,6 +558,10 @@ def test_every_surface_is_null_where_record_id_is(tmp_path: Path) -> None:
     assert _by_id(rows, "by_pid") == {"b1": "ENT_001", "b2": None, "b3": None}
 
 
+@pytest.mark.nonconformant_emit(
+    checks={"C25"},
+    reason="e2 and e3 sharing ENT_002 is the guard's subject",
+)
 def test_elected_key_duplicate_outside_where_still_raises(tmp_path: Path) -> None:
     """Claim 23: an elected `presentation_id` duplicated only on e2/e3, both
     outside the destination's `where`, still raises ElectedKeyDuplicate on

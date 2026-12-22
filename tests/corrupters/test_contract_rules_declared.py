@@ -1,4 +1,4 @@
-"""What `corrupt` declares in `contract_rules`, and of C21 to C23 in `impact`,
+"""What `corrupt` declares in `contract_rules`, and of C21 to C24 in `impact`,
 against an independent reader.
 
 `_contract_checker` works out each defect's broken checks and rules from the
@@ -210,8 +210,8 @@ _RUNS: tuple[_Run, ...] = (
             },
             mutation={"kind": "sentinel", "value": 99},
         ),
-        _CONTRACT_ONLY,
-        ("declared-value-holds",),
+        ("C24",),
+        (),
     ),
     _Run(
         "run-number-nulled",
@@ -223,8 +223,8 @@ _RUNS: tuple[_Run, ...] = (
                 "where": {"record_id": "over"},
             },
         ),
-        ("C6", "C18"),
-        ("declared-value-holds", "engine-column-holds-type"),
+        ("C6", "C18", "C24"),
+        (),
     ),
     _Run(
         "retiring-flag-nulled",
@@ -236,8 +236,8 @@ _RUNS: tuple[_Run, ...] = (
                 "where": {"record_id": "over_held"},
             },
         ),
-        _CONTRACT_ONLY,
-        ("declared-value-holds", "engine-column-holds-type"),
+        ("C24",),
+        (),
     ),
 )
 """Every run whose defects all declare the same."""

@@ -106,7 +106,7 @@ def test_canonical_order_compares_impacts_as_sequences() -> None:
     after every code, `contract-only` before `none`."""
     impacts = [["none"], ["C17"], ["C6", "C10"], ["C10"], ["C6"]]
     contract_only = _record(
-        impact=["contract-only"], contract_rules=[ContractRule.DECLARED_VALUE_HOLDS]
+        impact=["contract-only"], contract_rules=[ContractRule.INTERVAL_WITHIN_HOLDER]
     )
     manifest = _build([contract_only, *(_record(impact=impact) for impact in impacts)])
     assert [d.impact for d in manifest.defects] == [
@@ -211,16 +211,13 @@ def test_orphan_key_is_outside_identity_order_and_counts() -> None:
 def test_contract_rules_are_outside_identity_order_and_counts() -> None:
     """Records that name contract rules beside their codes, and the same
     records with the member stripped, get the same defect_ids, canonical order
-    and counts, two of them apart only by their rules included; the built
+    and counts, two of them apart only by the rule one carries; the built
     defects carry the rules."""
-    value, interval = (
-        (ContractRule.DECLARED_VALUE_HOLDS,),
-        (ContractRule.INTERVAL_WITHIN_HOLDER,),
-    )
+    interval = (ContractRule.INTERVAL_WITHIN_HOLDER,)
     named = [
-        _record(rule="z_rule", contract_rules=value),
+        _record(rule="z_rule", contract_rules=interval),
         _record(rule="m_rule", contract_rules=interval),
-        _record(rule="m_rule", contract_rules=value),
+        _record(rule="m_rule"),
         _record(rule="a_rule"),
     ]
     stripped = [record.model_copy(update={"contract_rules": None}) for record in named]
@@ -234,8 +231,8 @@ def test_contract_rules_are_outside_identity_order_and_counts() -> None:
     assert [(d.rule, d.contract_rules) for d in with_rules.defects] == [
         ("a_rule", None),
         ("m_rule", interval),
-        ("m_rule", value),
-        ("z_rule", value),
+        ("m_rule", None),
+        ("z_rule", interval),
     ]
     assert [(d.rule, d.contract_rules) for d in without.defects] == [
         ("a_rule", None),

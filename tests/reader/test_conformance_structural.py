@@ -86,8 +86,10 @@ _VALIDATE_IDS = (
     "C21",
     "C22",
     "C23",
+    "C24",
+    "C25",
 )
-"""The check ids `validate` returns, in order: C1 to C13, then C15 to C23."""
+"""The check ids `validate` returns, in order: C1 to C13, then C15 to C25."""
 
 
 def _check(emit_dir: Path, check_id: str) -> CheckResult:
@@ -958,8 +960,10 @@ _OPEN_ON_UNGATED = _local(
             "temporal_class": "slice_only",
         },
     ),
-    "an ungated unit-capacity type carrying prop__capacity__open",
+    "an ungated unit-capacity type carrying prop__capacity__open, NULL on its "
+    "rows though never NULL (C24)",
     "C12",
+    "C24",
 )
 _OPEN_ENGINE_WRITTEN = _local(
     _sidecar_defect(
@@ -1082,7 +1086,7 @@ class TestC12CapacityAndOrigins:
                 ),
                 id="on_ungated",
                 marks=pytest.mark.nonconformant_emit(
-                    checks={"C12"},
+                    checks={"C12", "C24"},
                     reason="an ungated type carries the open column",
                 ),
             ),
@@ -1592,14 +1596,14 @@ class TestValidate:
             report = validate(emit)
         assert tuple(r.check for r in report.results) == _VALIDATE_IDS
 
-    def test_returns_twenty_two_results_c1_to_c23_without_c14(
+    def test_returns_twenty_four_results_c1_to_c25_without_c14(
         self, base_fixtures: dict[str, Path]
     ) -> None:
-        """validate returns twenty-two results: C1 to C13, then C15 to C23."""
+        """validate returns twenty-four results: C1 to C13, then C15 to C25."""
         with open_emit(base_fixtures["spanning"]) as emit:
             ids = [r.check for r in validate(emit).results]
-        assert len(ids) == 22
-        assert ids == [f"C{n}" for n in range(1, 24) if n != 14]
+        assert len(ids) == 24
+        assert ids == [f"C{n}" for n in range(1, 26) if n != 14]
 
     def test_spanning_is_ok(self, base_fixtures: dict[str, Path]) -> None:
         """The spanning fixture's report is ok."""

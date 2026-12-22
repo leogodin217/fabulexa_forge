@@ -24,7 +24,14 @@ from typing import TYPE_CHECKING, Any
 
 import duckdb
 from _support.emit_rows import history_row
-from _support.sidecar_builder import OriginDecl, TypeDecl, prop_column, write_emit
+from _support.sidecar_builder import (
+    OriginDecl,
+    TypeDecl,
+    key_space,
+    partition_key,
+    prop_column,
+    write_emit,
+)
 
 from fabulexa_forge.derivations.row_state_events import build_row_state_events_sql
 from fabulexa_forge.reader.emit import open_emit
@@ -40,6 +47,10 @@ _TRUNK: tuple[dict[str, object], ...] = (
 )
 
 _LISTED = OriginDecl("listed", "listed")
+
+_COUNTER_KEY = partition_key(key_space("counter", prefix="", width=0, start=1))
+"""The `presentation_keys` entry of a `fold_type` that mints a `presentation_id`:
+an unprefixed counter, so every value is distinct across the table (C25)."""
 
 
 def tracked(name: str) -> dict[str, object]:
@@ -199,6 +210,11 @@ def write_fold_emit(
         rows={f"records__{decl.name}": records, "history": history},
         branches=_TRUNK,
         defect=defect,
+        extra=(
+            {"presentation_keys": {decl.name: {"key": _COUNTER_KEY}}}
+            if decl.presentation_id_type is not None
+            else None
+        ),
     )
     return dest
 

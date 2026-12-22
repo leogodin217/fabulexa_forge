@@ -14,6 +14,8 @@ from _support.sidecar_builder import (
     OriginDecl,
     TypeDecl,
     enum_options,
+    key_space,
+    partition_key,
     prop_column,
     reference_columns,
     write_emit,
@@ -97,7 +99,8 @@ def _declared(dest: Path) -> Sidecar:
         extra={
             "enum_domains": {
                 "patient": {"patient_type": enum_options("adult", "minor")}
-            }
+            },
+            "presentation_keys": {"patient": {"key": partition_key(key_space("uuid"))}},
         },
         slice_at=0,
     )

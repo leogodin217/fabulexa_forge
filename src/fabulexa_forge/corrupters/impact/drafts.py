@@ -25,7 +25,7 @@ if TYPE_CHECKING:
 
 CheckCode = Literal[
     "C3", "C6", "C7", "C9", "C10", "C11", "C12", "C13", "C16", "C17", "C18", "C19",
-    "C20", "C21", "C22", "C23",
+    "C20", "C21", "C22", "C23", "C24", "C25",
 ]  # fmt: skip
 """A conformance check a corrupter can break: the codes an oracle declares."""
 
@@ -38,10 +38,6 @@ class ContractRule(StrEnum):
     stated as the rule that should hold, in table order
     (`docs/architecture/corrupters.md` § The impact vocabulary)."""
 
-    DECLARED_VALUE_HOLDS = "declared-value-holds"
-    """A value satisfies its column's `required`, `min` and `max`."""
-    ENGINE_COLUMN_HOLDS_TYPE = "engine-column-holds-type"
-    """An engine-written column is never NULL where the contract says so."""
     INTERVAL_WITHIN_HOLDER = "interval-within-holder"
     """A holders or waiters interval ends no later than its holder and its
     run."""

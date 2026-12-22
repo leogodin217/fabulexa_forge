@@ -59,8 +59,6 @@
     "ContractRule": {
       "description": "Forge's names for the contract rules no conformance check reads, each\nstated as the rule that should hold, in table order\n(`docs/architecture/corrupters.md` \u00a7 The impact vocabulary).",
       "enum": [
-        "declared-value-holds",
-        "engine-column-holds-type",
         "interval-within-holder"
       ],
       "title": "ContractRule",
@@ -159,7 +157,9 @@
                   "C20",
                   "C21",
                   "C22",
-                  "C23"
+                  "C23",
+                  "C24",
+                  "C25"
                 ],
                 "type": "string"
               },

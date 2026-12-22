@@ -25,6 +25,7 @@ from fabulexa_forge.corrupters.impact.oracles_identity import (
     C19Oracle,
     C20Oracle,
     C23Oracle,
+    C25Oracle,
 )
 from fabulexa_forge.corrupters.impact.oracles_references import (
     C17Oracle,
@@ -35,6 +36,7 @@ from fabulexa_forge.corrupters.impact.oracles_rows import (
     C9Oracle,
     C10Oracle,
     C16Oracle,
+    C24Oracle,
 )
 from fabulexa_forge.corrupters.impact.oracles_structural import C3Oracle, C12Oracle
 from fabulexa_forge.corrupters.manifest import DefectRecord
@@ -63,6 +65,8 @@ CHECK_ORACLES: tuple[CheckOracle, ...] = (
     C21Oracle(),
     C22Oracle(),
     C23Oracle(),
+    C24Oracle(),
+    C25Oracle(),
 )
 """One oracle per CheckCode, in check-number order."""
 

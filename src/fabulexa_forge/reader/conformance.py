@@ -1,4 +1,4 @@
-"""Conformance checks C1–C13 and C15–C23 for base-layer emits.
+"""Conformance checks C1–C13 and C15–C25 for base-layer emits.
 
 Independent reimplementation of the vendored base-format conformance procedure
 (`contract/base-format.md` § Conformance procedure). Zero imports outside the
@@ -8,6 +8,7 @@ Emit.query; never raises on a conformance failure.
 
 from __future__ import annotations
 
+import math
 import re
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -47,7 +48,7 @@ from fabulexa_forge.reader.sidecar import ColumnSpec, Role, TemporalClass
 
 @dataclass(frozen=True)
 class CheckResult:
-    """Outcome of one conformance check (C1–C13, C15–C23).
+    """Outcome of one conformance check (C1–C13, C15–C25).
 
     `passed` is the authoritative verdict; `messages` and `skips` are diagnostics
     and never decide pass/fail.
@@ -272,6 +273,49 @@ _PS_REACHED_INSTANTS: dict[str, tuple[str, ...]] = {
     "membership": ("joined_sim_time", "left_sim_time"),
 }
 _PS_HISTORY_INSTANTS: tuple[str, ...] = ("sim_time",)
+
+# ---------------------------------------------------------------------------
+# Pinned spec (PS) — the cells C24 and C25 hold
+# ---------------------------------------------------------------------------
+
+# The structural columns the contract lists as never NULL (C24).
+_PS_HISTORY_NEVER_NULL: tuple[str, ...] = (
+    "fork_path",
+    "kind",
+    "record_id",
+    "property",
+    "sim_time",
+)
+_PS_NEVER_NULL: dict[str, tuple[str, ...]] = {
+    "records": (
+        "fork_path",
+        "record_id",
+        "created_sim_time",
+        "active",
+        "last_mutation_sim_time",
+        "record_index",
+        "origin",
+    ),
+    "membership": ("fork_path", "record_id", "joined_sim_time", "join_index"),
+}
+
+# A history row's value, and the cells a failing one is named by (C24).
+_PS_HISTORY_VALUE: str = "value"
+_PS_HISTORY_CONTEXT: tuple[str, ...] = ("kind", "property", "sim_time")
+
+# The types a `min` or `max` may stand on, and the span of a BIGINT a bound
+# is clamped to (C24).
+_PS_BOUNDED_TYPES: frozenset[str] = frozenset({"BIGINT", "DOUBLE"})
+_PS_BIGINT_SPAN: int = 2**63
+
+# The presentation column, the cells C25 reads, and the columns each
+# `unique_within` keeps a value unique within.
+_PS_PRESENTATION_ID: str = "presentation_id"
+_PS_PRESENTATION_READ: tuple[str, ...] = ("fork_path", "record_id", "presentation_id")
+_PS_PRESENTATION_SCOPES: dict[str, tuple[str, ...]] = {
+    "emit": ("presentation_id",),
+    "branch": ("fork_path", "presentation_id"),
+}
 
 # ---------------------------------------------------------------------------
 # Catalog-probe helpers
@@ -2943,7 +2987,7 @@ def _check_c16(emit: "Emit") -> CheckResult:
 
 
 # ---------------------------------------------------------------------------
-# Exhaustive semantic checks (C17–C23)
+# Exhaustive semantic checks (C17–C25)
 # ---------------------------------------------------------------------------
 
 
@@ -4590,6 +4634,473 @@ def _check_c23(emit: "Emit") -> CheckResult:
     )
 
 
+def _structural_never_null(table_spec: "TableSpec") -> tuple[str, ...]:
+    """The structural columns of a table the contract lists as never NULL
+    (C24); none for a table of no listed category."""
+    if table_spec.name == _PS_HISTORY_TABLE:
+        return _PS_HISTORY_NEVER_NULL
+    return _PS_NEVER_NULL.get(table_spec.category, ())
+
+
+def never_null_columns(table_spec: "TableSpec") -> tuple[str, ...]:
+    """The columns of a table no cell of which may be NULL (C24).
+
+    Args:
+        table_spec: A table entry.
+
+    Returns:
+        The table's structural never-NULL columns the contract lists, then,
+        on a records table, each further column that carries `required` or
+        that § Engine-written columns marks never NULL.
+    """
+    structural = _structural_never_null(table_spec)
+    if table_spec.category != "records":
+        return structural
+    return structural + tuple(
+        column.name
+        for column in table_spec.columns
+        if column.name not in structural and column_never_null(column)
+    )
+
+
+def column_never_null(column: ColumnSpec) -> bool:
+    """Whether a records column's entry says no value of it is NULL (C24): it
+    carries `required`, or § Engine-written columns marks it never NULL.
+
+    Args:
+        column: A column entry of a records table.
+
+    Returns:
+        True iff no value of the column, nor of its history, may be NULL.
+    """
+    contract = engine_column_contract(column)
+    return column.required is True or (contract is not None and contract[1])
+
+
+def _is_bounded(column: ColumnSpec) -> bool:
+    """Whether a column's entry carries `min` or `max`."""
+    return column.min is not None or column.max is not None
+
+
+def bound_misplaced(column: ColumnSpec) -> bool:
+    """Whether a column carries `min` or `max` on a type that is neither
+    BIGINT nor DOUBLE, which fails C24 whatever its values.
+
+    Args:
+        column: A column entry.
+
+    Returns:
+        True iff the column's bound cannot stand.
+    """
+    return _is_bounded(column) and normalize_type(column.type) not in _PS_BOUNDED_TYPES
+
+
+def _double_literal(value: float) -> str:
+    """A DOUBLE as an exact SQL literal."""
+    return f"CAST({sql_literal(repr(value))} AS DOUBLE)"
+
+
+def _bound_literal(bound: float, duckdb_type: str, lower: bool) -> str:
+    """A bound as a SQL literal that a value of `duckdb_type` compares with
+    exactly as with the bound itself: for BIGINT the least integer at or
+    above a lower bound, the greatest at or below an upper one; for DOUBLE the
+    nearest double on the same side of an integer no double holds.
+
+    Args:
+        bound: The entry's `min` (lower) or `max`.
+        duckdb_type: BIGINT or DOUBLE.
+        lower: Whether `bound` is a `min`.
+
+    Returns:
+        The SQL literal.
+    """
+    if isinstance(bound, float) and not math.isfinite(bound):
+        return _double_literal(bound)
+    if duckdb_type == "BIGINT":
+        whole = math.ceil(bound) if lower else math.floor(bound)
+        return str(min(max(whole, -_PS_BIGINT_SPAN), _PS_BIGINT_SPAN))
+    if isinstance(bound, float):
+        return _double_literal(bound)
+    try:
+        nearest = float(bound)
+    except OverflowError:
+        nearest = math.inf if bound > 0 else -math.inf
+    if lower and nearest < bound:
+        nearest = math.nextafter(nearest, math.inf)
+    elif not lower and nearest > bound:
+        nearest = math.nextafter(nearest, -math.inf)
+    return _double_literal(nearest)
+
+
+def value_breaks_sql(
+    value_expr: str, column: ColumnSpec, *, never_null: bool, encoded: bool
+) -> str | None:
+    """C24's clauses on one value of a column: it is NULL where none may be,
+    or, under a `min` or `max` on a BIGINT or DOUBLE column, it does not
+    decode as the type, is NaN, or lies outside the bounds.
+
+    Args:
+        value_expr: The SQL expression of the value.
+        column: The column entry the value belongs to.
+        never_null: Whether the value may not be NULL.
+        encoded: Whether the value is `history.value` text, decoded by the
+            codec's form: a BIGINT is an optional minus and digits.
+
+    Returns:
+        A boolean SQL expression, TRUE when the value fails; None when no
+        clause applies.
+    """
+    terms = [f"{value_expr} IS NULL"] if never_null else []
+    duckdb_type = normalize_type(column.type)
+    if _is_bounded(column) and duckdb_type in _PS_BOUNDED_TYPES:
+        decoded = f"TRY_CAST({value_expr} AS {duckdb_type})"
+        if encoded and duckdb_type == "BIGINT":
+            decoded = (
+                f"CASE WHEN regexp_full_match({value_expr}, '-?[0-9]+') "
+                f"THEN {decoded} END"
+            )
+        failing = [f"{decoded} IS NULL"]
+        if duckdb_type == "DOUBLE":
+            failing.append(f"isnan({decoded})")
+        for bound, operator, lower in (
+            (column.min, "<", True),
+            (column.max, ">", False),
+        ):
+            if bound is not None:
+                failing.append(
+                    f"{decoded} {operator} {_bound_literal(bound, duckdb_type, lower)}"
+                )
+        terms.append(f"({value_expr} IS NOT NULL AND ({' OR '.join(failing)}))")
+    return f"({' OR '.join(terms)})" if terms else None
+
+
+HistoryRule = tuple[str, str, ColumnSpec]
+"""`(kind, property, column)`: a records column whose history C24 holds."""
+
+
+def history_value_rules(tables: "Sequence[TableSpec]") -> list[HistoryRule]:
+    """The history-tracked records columns whose `history` values C24 holds:
+    one that is never NULL, or bounded on BIGINT or DOUBLE.
+
+    Args:
+        tables: The table entries.
+
+    Returns:
+        `(kind, property, column)` per such `prop__` column.
+    """
+    return [
+        (table_spec.record_kind, column.name[len(PROP_PREFIX) :], column)
+        for table_spec in tables
+        if table_spec.category == "records" and table_spec.record_kind is not None
+        for column in table_spec.columns
+        if column.history_tracked is True
+        and column.name.startswith(PROP_PREFIX)
+        and (
+            column_never_null(column)
+            or (_is_bounded(column) and not bound_misplaced(column))
+        )
+    ]
+
+
+def history_rule_sql(
+    kind_expr: str,
+    property_expr: str,
+    value_expr: str,
+    rule: HistoryRule,
+) -> str:
+    """C24 on one `history` row of a rule's property (`history_value_rules`).
+
+    Args:
+        kind_expr: The SQL expression of the row's kind.
+        property_expr: The SQL expression of the row's property.
+        value_expr: The SQL expression of the row's value.
+        rule: The rule.
+
+    Returns:
+        A boolean SQL expression, TRUE when the row is of the rule's property
+        and its value fails.
+    """
+    kind, name, column = rule
+    breaks = value_breaks_sql(
+        value_expr, column, never_null=column_never_null(column), encoded=True
+    )
+    return (
+        f"({kind_expr} = {sql_literal(kind)} AND {property_expr} = "
+        f"{sql_literal(name)} AND {breaks})"
+    )
+
+
+def _c24_reason(column: ColumnSpec, value: object) -> str:
+    """Why one value fails C24."""
+    if value is None:
+        return "NULL in a column no value of which may be NULL"
+    bounds = " and ".join(
+        f"{name} {bound!r}"
+        for name, bound in (("min", column.min), ("max", column.max))
+        if bound is not None
+    )
+    return (
+        f"{value!r} is no {normalize_type(column.type)} within {bounds} (NaN is "
+        f"within no bound)"
+    )
+
+
+def _c24_failures(
+    emit: "Emit",
+    table_name: str,
+    clauses: dict[str, str],
+    context: tuple[str, ...],
+) -> list[tuple[object, tuple[object, ...], str, object]]:
+    """The cells of one table that fail C24, in one statement.
+
+    Args:
+        emit: An open emit.
+        table_name: The table.
+        clauses: Column -> its failing expression (`value_breaks_sql`).
+        context: Further columns each failing row is named by.
+
+    Returns:
+        `(record_id, context values, column, value)` per failing cell, in
+        order.
+    """
+    columns = list(clauses)
+    selected = [
+        '"record_id" AS r',
+        *(f"{_quote_identifier(name)} AS c{i}" for i, name in enumerate(context)),
+        *(f"{_quote_identifier(name)} AS v{i}" for i, name in enumerate(columns)),
+        *(
+            f"COALESCE({clauses[name]}, FALSE) AS f{i}"
+            for i, name in enumerate(columns)
+        ),
+    ]
+    rows = emit.query(
+        f"SELECT * FROM (SELECT {', '.join(selected)} "
+        f"FROM {_quote_identifier(table_name)}) "
+        f"WHERE {' OR '.join(f'f{i}' for i in range(len(columns)))} ORDER BY ALL",
+        (),
+    )
+    width, named = len(columns), len(context) + 1
+    return [
+        (row[0], tuple(row[1:named]), column, value)
+        for row in rows
+        for column, value, fails in zip(
+            columns, row[named : named + width], row[named + width :]
+        )
+        if fails
+    ]
+
+
+def _check_c24(emit: "Emit") -> CheckResult:
+    """C24: Column values, exhaustive.
+
+    No NULL in a structural column the contract lists, in a `required` or
+    never-NULL engine-written column, or in the history of such a column.
+    Every value of a column with `min` or `max`, and every history value of
+    it, decodes as its type and is within them. NaN is within none. A bound on
+    a column that is neither BIGINT nor DOUBLE fails.
+
+    Args:
+        emit: An open emit.
+
+    Returns:
+        A CheckResult for C24.
+    """
+    messages: list[str] = []
+    skips: list[str] = []
+    catalog_tables = _catalog_tables(emit)
+    tables = emit.sidecar.tables()
+    rules = {(kind, name): column for kind, name, column in history_value_rules(tables)}
+
+    for table_spec in tables:
+        messages.extend(
+            f"C24: table {table_spec.name!r} column {column.name!r} carries min or "
+            f"max on type {column.type!r}; a bound stands only on BIGINT or DOUBLE"
+            for column in table_spec.columns
+            if bound_misplaced(column)
+        )
+        never_null = never_null_columns(table_spec)
+        if not _columns_declared(
+            table_spec, _structural_never_null(table_spec), "C24", messages
+        ):
+            continue
+        clauses = {
+            column.name: sql
+            for column in table_spec.columns
+            if (
+                sql := value_breaks_sql(
+                    _quote_identifier(column.name),
+                    column,
+                    never_null=column.name in never_null,
+                    encoded=False,
+                )
+            )
+            is not None
+        }
+        context: tuple[str, ...] = ()
+        if table_spec.name == _PS_HISTORY_TABLE and rules:
+            context = _PS_HISTORY_CONTEXT
+            clauses[_PS_HISTORY_VALUE] = " OR ".join(
+                history_rule_sql('"kind"', '"property"', '"value"', (*key, column))
+                for key, column in rules.items()
+            )
+        if not clauses or not _catalog_ready(
+            emit,
+            catalog_tables,
+            table_spec.name,
+            (*context, *clauses, "record_id"),
+            "C24",
+            skips,
+        ):
+            continue
+        by_name = {column.name: column for column in table_spec.columns}
+        for record_id, named, column_name, value in _c24_failures(
+            emit, table_spec.name, clauses, context
+        ):
+            if context and column_name == _PS_HISTORY_VALUE:
+                kind, name, sim_time = named
+                column = rules[(str(kind), str(name))]
+                reason = (
+                    f"{kind}.{name} at sim_time {sim_time!r}: "
+                    f"{_c24_reason(column, value)}"
+                )
+            else:
+                reason = _c24_reason(by_name[column_name], value)
+            messages.append(
+                _row_message("C24", table_spec.name, column_name, record_id, reason)
+            )
+
+    return CheckResult(
+        check="C24",
+        passed=len(messages) == 0,
+        messages=tuple(messages),
+        skips=tuple(skips),
+    )
+
+
+def presentation_key_entries(raw: "Mapping[str, object]") -> dict[str, object]:
+    """The sidecar's `presentation_keys` kinds, each with its `unique_within`
+    as written (C25); none when the block is absent. A malformed block or
+    entry is C1's: its kinds count, an unreadable `unique_within` is None.
+
+    Args:
+        raw: The raw sidecar.
+
+    Returns:
+        Kind -> its entry's `unique_within`, verbatim.
+    """
+    block = raw.get("presentation_keys")
+    if not isinstance(block, dict):
+        return {}
+    entries: dict[str, object] = {}
+    for kind, entry in block.items():
+        key = entry.get("key") if isinstance(entry, dict) else None
+        entries[str(kind)] = key.get("unique_within") if isinstance(key, dict) else None
+    return entries
+
+
+def presentation_key_scope(unique_within: object) -> tuple[str, ...]:
+    """The columns within which no two `presentation_id`s may repeat (C25).
+
+    Args:
+        unique_within: A `presentation_keys` entry's `unique_within`.
+
+    Returns:
+        `presentation_id` alone for "emit", with `fork_path` for "branch";
+        empty for any other value, which C1 holds.
+    """
+    return _PS_PRESENTATION_SCOPES.get(str(unique_within), ())
+
+
+def presentation_breaks_sql(relation: str, scope: "Sequence[str]") -> str:
+    """The rows of a records table that break C25: a NULL `presentation_id`
+    (`missing`), or one another row of `scope` shares (`repeated`).
+
+    Args:
+        relation: The SQL relation of the table's rows.
+        scope: `presentation_key_scope`'s columns; empty for none.
+
+    Returns:
+        A SELECT of `fork_path`, `record_id`, `presentation_id` and the two
+        flags.
+    """
+    repeated = (
+        f'"presentation_id" IS NOT NULL AND count(*) OVER (PARTITION BY '
+        f"{', '.join(_quote_identifier(column) for column in scope)}) > 1"
+        if scope
+        else "FALSE"
+    )
+    return (
+        'SELECT * FROM (SELECT "fork_path", "record_id", "presentation_id", '
+        f'"presentation_id" IS NULL AS missing, {repeated} AS repeated '
+        f"FROM {relation}) WHERE missing OR repeated"
+    )
+
+
+def _check_c25(emit: "Emit") -> CheckResult:
+    """C25: Presentation keys, exhaustive.
+
+    The `presentation_keys` kinds are exactly those whose records table has a
+    `presentation_id`; none is NULL; none repeats within `unique_within`.
+
+    Args:
+        emit: An open emit.
+
+    Returns:
+        A CheckResult for C25.
+    """
+    messages: list[str] = []
+    skips: list[str] = []
+    catalog_tables = _catalog_tables(emit)
+    entries = presentation_key_entries(emit.sidecar.raw)
+    minting = {
+        kind: table_spec
+        for kind, table_spec in records_by_kind(emit.sidecar.tables()).items()
+        if any(column.name == _PS_PRESENTATION_ID for column in table_spec.columns)
+    }
+    messages.extend(
+        f"C25: presentation_keys names kind {kind!r}, whose records table has no "
+        f"presentation_id column"
+        for kind in sorted(entries.keys() - minting.keys())
+    )
+    messages.extend(
+        f"C25: table {minting[kind].name!r} has a presentation_id column and "
+        f"presentation_keys no entry for kind {kind!r}"
+        for kind in sorted(minting.keys() - entries.keys())
+    )
+    for kind in sorted(entries.keys() & minting.keys()):
+        table_spec = minting[kind]
+        if not _columns_declared(
+            table_spec, _PS_PRESENTATION_READ, "C25", messages
+        ) or not _catalog_ready(
+            emit, catalog_tables, table_spec.name, _PS_PRESENTATION_READ, "C25", skips
+        ):
+            continue
+        unique_within = entries[kind]
+        breaks = presentation_breaks_sql(
+            _quote_identifier(table_spec.name), presentation_key_scope(unique_within)
+        )
+        rows = emit.query(f"{breaks} ORDER BY ALL", ())
+        for fork_path, record_id, presentation_id, missing, _repeated in rows:
+            reason = (
+                "presentation_id is NULL"
+                if missing
+                else f"presentation_id {presentation_id!r} repeats within "
+                f"{unique_within!r} on fork_path {fork_path!r}"
+            )
+            messages.append(
+                _row_message(
+                    "C25", table_spec.name, _PS_PRESENTATION_ID, record_id, reason
+                )
+            )
+
+    return CheckResult(
+        check="C25",
+        passed=len(messages) == 0,
+        messages=tuple(messages),
+        skips=tuple(skips),
+    )
+
+
 # ---------------------------------------------------------------------------
 # Check registry
 # ---------------------------------------------------------------------------
@@ -4617,6 +5128,8 @@ _CHECKS: dict[str, Callable[["Emit"], CheckResult]] = {
     "C21": _check_c21,
     "C22": _check_c22,
     "C23": _check_c23,
+    "C24": _check_c24,
+    "C25": _check_c25,
 }
 
 _RECOGNIZED_IDS: tuple[str, ...] = (
@@ -4642,6 +5155,8 @@ _RECOGNIZED_IDS: tuple[str, ...] = (
     "C21",
     "C22",
     "C23",
+    "C24",
+    "C25",
 )
 
 
@@ -4700,14 +5215,15 @@ def validate(emit: "Emit") -> ConformanceReport:
     """Run the vendored conformance procedure against an opened emit.
 
     Reimplements the base-format conformance procedure independently of the
-    producer's emitters.conformance: twenty-two checks, C1 to C13 then C15
-    to C23 (C14 is vacant). C1 validates base.json against the vendored JSON
+    producer's emitters.conformance: twenty-four checks, C1 to C13 then C15
+    to C25 (C14 is vacant). C1 validates base.json against the vendored JSON
     Schema; C2–C5, C8, C12 and C15 are structural (catalog/sidecar agreement,
     required tables, column shapes, registry consistency, the published
-    surface); C6, C7, C9–C11, C13 and C16–C23 read the rows (round-trip, NULL
+    surface); C6, C7, C9–C11, C13 and C16–C25 read the rows (round-trip, NULL
     groups, pins, membership, SCD class, genesis rows, domain closure,
     reference resolution, lifecycle state, origins and links, join order,
-    slice bound, history series, record order).
+    slice bound, history series, record order, column values, presentation
+    keys).
     Every check that tests a stored column for NULL runs with DuckDB's filter
     pushdown off, because 1.3.2 can answer such a test wrongly; C6 and C13
     test none and keep it, because they filter `history` once per property.
@@ -4721,7 +5237,7 @@ def validate(emit: "Emit") -> ConformanceReport:
         emit: An emit already opened — and therefore version-gated — by open_emit.
 
     Returns:
-        A report of twenty-two CheckResults, C1 to C13 then C15 to C23.
+        A report of twenty-four CheckResults, C1 to C13 then C15 to C25.
 
     Raises:
         RunDatabaseError: An operational failure reading run.duckdb mid-check.
@@ -4741,7 +5257,7 @@ def run_check(emit: "Emit", check_id: str) -> CheckResult:
 
     Args:
         emit: An opened emit.
-        check_id: One of "C1".."C13", "C15".."C23".
+        check_id: One of "C1".."C13", "C15".."C25".
 
     Returns:
         The CheckResult for that check.

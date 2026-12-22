@@ -80,7 +80,7 @@ def _build_customer_emit(
     history_rows: list[dict[str, object]],
 ) -> Path:
     """Build a records__customer + history emit for one rendering scenario,
-    asserted to pass C1–C23.
+    asserted to pass C1–C25.
 
     Args:
         tmp_path: Directory to write the emit artifacts into.

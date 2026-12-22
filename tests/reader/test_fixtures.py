@@ -240,7 +240,7 @@ class TestSpanningPresentation:
     def test_passes_every_check_and_declares_both_kinds(
         self, tmp_path: Path, keys: tuple[int, str, int, int]
     ) -> None:
-        """The variant passes C1-C23 under the key-space parameters the
+        """The variant passes C1-C25 under the key-space parameters the
         corrupter tests use; its presentation_keys block declares `courier`
         and `customer`, whose presentation_id columns are VARCHAR and
         BIGINT."""
@@ -268,7 +268,7 @@ class TestSpanningPresentationTyped:
     def test_passes_every_check_and_declares_customer_alone(
         self, tmp_path: Path, customer_type: Literal["UBIGINT", "UUID"]
     ) -> None:
-        """The variant passes C1-C23; its presentation_keys block declares
+        """The variant passes C1-C25; its presentation_keys block declares
         `customer` only, whose presentation_id column carries `customer_type`
         and is the only one."""
         write_spanning_presentation_typed(tmp_path, customer_type)

@@ -19,7 +19,8 @@ translation, the presentation-claim gate) need to be exercised against:
 
 `presentation_keys` is caller-supplied (test-owned, mirroring
 `tests/exporters/base/_base_fixtures.py`) so each test declares exactly the
-registry entries its scenario needs.
+registry entries its scenario needs. Without it no kind mints a
+`presentation_id` (C25: the block names exactly the kinds that carry one).
 """
 
 from __future__ import annotations
@@ -34,7 +35,7 @@ from _support.sidecar_builder import (
     prop_column,
 )
 
-from ._helpers import HOLDERS, write_positional_emit
+from ._helpers import HOLDERS, UNIT_QUEUE, write_positional_emit
 
 DAY_NS = 86_400 * 1_000_000_000  # one civil day, in sim-time nanoseconds
 
@@ -118,6 +119,20 @@ FULL_REGISTRY: dict[str, object] = {
 }
 
 
+def _without_presentation_id(
+    columns: list[dict[str, object]], rows: list[tuple[object, ...]]
+) -> tuple[list[dict[str, object]], list[tuple[object, ...]]]:
+    """A records layout and its rows with the `presentation_id` column left out."""
+    names = [column["name"] for column in columns]
+    if "presentation_id" not in names:
+        return columns, rows
+    at = names.index("presentation_id")
+    return (
+        [*columns[:at], *columns[at + 1 :]],
+        [(*row[:at], *row[at + 1 :]) for row in rows],
+    )
+
+
 def build_election_emit(
     tmp_path: Path,
     *,
@@ -129,7 +144,8 @@ def build_election_emit(
     Args:
         tmp_path: Directory to write the emit artifacts into.
         presentation_keys: The sidecar `presentation_keys` block; omitted
-            (the default) leaves every population registry-undeclared.
+            (the default) leaves every population registry-undeclared, and
+            then no kind carries a `presentation_id` column.
         duplicate_widget_presentation_id: When True, adds a third widget
             record ("w1b") sharing w1's "W_001" presentation_id — the
             elected-key uniqueness guard's target
@@ -152,7 +168,7 @@ def build_election_emit(
         ("trunk", "person", "p1", "capacity__units", 0, "1"),
         ("trunk", "person", "p1", "capacity__allocated", 0, "1"),
         ("trunk", "person", "p1", "capacity__allocated", 300, "0"),
-        ("trunk", "person", "p1", "capacity__queue", 0, None),
+        ("trunk", "person", "p1", "capacity__queue", 0, UNIT_QUEUE),
     ]
     if duplicate_widget_presentation_id:
         history.append(("trunk", "widget", "w1b", "status", 0, "new"))
@@ -163,23 +179,29 @@ def build_election_emit(
             "start_datetime": "2024-01-01T00:00:00+00:00",
         },
     }
+    records: dict[str, tuple[list[dict[str, object]], list[tuple[object, ...]]]] = {
+        "widget": (_WIDGET_COLS, widget_rows),
+        "gadget": (
+            _GADGET_COLS,
+            [
+                ("trunk", "g1", 0, True, None, 0, 0, "w1", 0),
+                ("trunk", "g2", 0, True, None, 0, 1, "w2", 1),
+            ],
+        ),
+        "person": (_PERSON_COLS, [("trunk", "p1", "P_001", 0, True, None, 300, 0)]),
+        "pet": (_PET_COLS, [("trunk", "q1", "PET_001", 0, True, None, 0, 0)]),
+    }
     if presentation_keys is not None:
         extra["presentation_keys"] = presentation_keys
+    else:
+        records = {
+            kind: _without_presentation_id(columns, rows)
+            for kind, (columns, rows) in records.items()
+        }
 
     return write_positional_emit(
         tmp_path,
-        records={
-            "widget": (_WIDGET_COLS, widget_rows),
-            "gadget": (
-                _GADGET_COLS,
-                [
-                    ("trunk", "g1", 0, True, None, 0, 0, "w1", 0),
-                    ("trunk", "g2", 0, True, None, 0, 1, "w2", 1),
-                ],
-            ),
-            "person": (_PERSON_COLS, [("trunk", "p1", "P_001", 0, True, None, 300, 0)]),
-            "pet": (_PET_COLS, [("trunk", "q1", "PET_001", 0, True, None, 0, 0)]),
-        },
+        records=records,
         memberships={
             ("person", HOLDERS): (
                 _HOLDERS_COLS,

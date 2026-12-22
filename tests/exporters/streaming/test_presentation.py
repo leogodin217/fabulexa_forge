@@ -135,13 +135,30 @@ _MEMBERSHIP_REF_AND_SCALAR_COLS: list[dict[str, object]] = [
 _RECORD_ID_IDENTITY = IdentityProjection(elected="record_id", published=("record_id",))
 
 
+_COUNTER_KEY: dict[str, object] = {
+    "key": partition_key(key_space("counter", prefix="I_", width=3, start=1))
+}
+"""A kind's `presentation_keys` entry over a counter key space."""
+
+
 def _write_records_sidecar(
     tmp_path: Path,
     kinds: dict[str, list[dict[str, object]]],
 ) -> Path:
-    """Write a minimal 0-row multi-kind records emit, for direct resolver tests."""
+    """Write a minimal 0-row multi-kind records emit, for direct resolver tests.
+    A kind whose columns carry a `presentation_id` gets its `presentation_keys`
+    entry (C25)."""
+    keyed = [
+        kind
+        for kind, cols in kinds.items()
+        if any(column["name"] == "presentation_id" for column in cols)
+    ]
     return write_positional_emit(
-        tmp_path, records={kind: (cols, []) for kind, cols in kinds.items()}
+        tmp_path,
+        records={kind: (cols, []) for kind, cols in kinds.items()},
+        extra={"presentation_keys": {kind: _COUNTER_KEY for kind in keyed}}
+        if keyed
+        else None,
     )
 
 
@@ -872,15 +889,7 @@ class TestDebeziumSchemaMatchesResolver:
             record_rows=[("trunk", "r1", 1001, 10, True, None, 10, 0, "a")],
             history_rows=[("trunk", "item", "r1", "status", 10, "a")],
             record_cols=_RECORD_COLS_PID,
-            extra={
-                "presentation_keys": {
-                    "item": {
-                        "key": partition_key(
-                            key_space("counter", prefix="I_", width=3, start=1)
-                        )
-                    }
-                }
-            },
+            extra={"presentation_keys": {"item": _COUNTER_KEY}},
         )
         config = StreamConfig(
             content="state-changes",

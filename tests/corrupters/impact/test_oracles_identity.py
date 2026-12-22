@@ -1,4 +1,4 @@
-"""Decision cases for the identity oracles: C19, C20 and C23.
+"""Decision cases for the identity oracles: C19, C20, C23 and C25.
 
 Each case simulates one operation on the spanning fixture (`Working`) and
 asserts the exact set of declaring drafts against a verdict written out by
@@ -6,27 +6,36 @@ hand. C19 has a row subject (a type row's origin clauses, an engine row's
 `engine` origin) and a group subject (an origin group: every numbered row
 sharing origin, fork_path, origin_number and its own link), which an exact
 copy breaks. C20's subject is one owner's rows of a membership table. C23's
-are a records identity and a records table's index sequence.
+are a records identity and a records table's index sequence. C25's is a key
+group: the rows sharing a `presentation_id` within `unique_within`.
 
 The spanning fixture: patient a01 is listed (origin_number NULL), a02 is
 `generated:intake` 0, a03 `arrives:walkins` 0, a04 `made_by:patient.deliver`
 0 linked to mother a02; ward b01 holds a02 (join_index 0, joined 15) and a03
-(join_index 1, joined 15).
+(join_index 1, joined 15). Wards b01 and b02 are keyed W001 and W002, unique
+within the emit; patients have no `presentation_id`.
 """
 
 from __future__ import annotations
 
+import json
 from typing import TYPE_CHECKING
+
+from _support.corrupt_runs import insert_phantom, run_corrupt
+from _support.typed_world import write_typed_emit
 
 from fabulexa_forge.corrupters.impact.oracles_identity import (
     C19Oracle,
     C20Oracle,
     C23Oracle,
+    C25Oracle,
 )
 
 from ._working import draft, probe
 
 if TYPE_CHECKING:
+    from pathlib import Path
+
     from ._working import Working
 
 _PATIENTS = "records__patient"
@@ -291,3 +300,72 @@ def test_c23_touch_off_the_broken_identity_does_not_declare(working: Working) ->
     rekeyed = draft(working.write(_WARDS, _B02, "record_id", "b05"))
 
     assert working.declared(C23Oracle(), rekeyed) == frozenset()
+
+
+# ---------------------------------------------------------------------------
+# C25
+# ---------------------------------------------------------------------------
+
+
+def test_c25_copy_of_a_keyed_row_declares(working: Working) -> None:
+    """An exact copy of ward b01 repeats W001; an exact copy of patient a02,
+    whose kind is unkeyed, does not declare."""
+    keyed = draft(working.add(_WARDS, working.row(_WARDS, _B01)))
+    unkeyed = draft(working.add(_PATIENTS, working.row(_PATIENTS, _A02)))
+
+    assert working.declared(C25Oracle(), keyed, unkeyed) == {0}
+
+
+def test_c25_phantom_keeping_its_donors_key_declares(working: Working) -> None:
+    """A phantom of b01 under a fresh id keeping W001 declares; one with an
+    unused key W009 does not."""
+    donor = working.row(_WARDS, _B01)
+    kept = draft(
+        working.add(
+            _WARDS,
+            {**donor, "record_id": "b08", "record_index": 2},
+            ("record_id", "record_index"),
+        )
+    )
+    fresh = draft(
+        working.add(
+            _WARDS,
+            {**donor, "record_id": "b09", "record_index": 3, "presentation_id": "W009"},
+            ("record_id", "record_index", "presentation_id"),
+        )
+    )
+
+    assert working.declared(C25Oracle(), kept, fresh) == {0}
+
+
+def test_c25_key_nulled_declares(working: Working) -> None:
+    """b01's key nulled declares; b02's key written to itself does not."""
+    nulled = draft(working.write(_WARDS, _B01, "presentation_id", None))
+    same = probe(_WARDS, working.row(_WARDS, _B02), "presentation_id")
+
+    assert working.declared(C25Oracle(), nulled, same) == {0}
+
+
+def test_c25_key_written_onto_another_declares(working: Working) -> None:
+    """b02's key written to W001 repeats b01's; b01's name written does not
+    declare."""
+    repeated = draft(working.write(_WARDS, _B02, "presentation_id", "W001"))
+    name = draft(working.write(_WARDS, _B01, "prop__name", "East"))
+
+    assert working.declared(C25Oracle(), repeated, name) == {0}
+
+
+def test_c25_phantom_keeping_a_uuid_key_declares(tmp_path: Path) -> None:
+    """A UUID key is carried as text: a phantom of owner own01 keeping its
+    UUID repeats it, and defects.json declares C25 (the run would refuse its
+    own output otherwise)."""
+    source = tmp_path / "src"
+    source.mkdir()
+    write_typed_emit(source, presentation_id_type="UUID", history_texts={})
+
+    out = run_corrupt(
+        source, [insert_phantom("records__owner", "own01")], tmp_path / "out", 0
+    )
+
+    manifest = json.loads((out / "defects.json").read_text(encoding="utf-8"))
+    assert [defect["impact"] for defect in manifest["defects"]] == [["C25"]]

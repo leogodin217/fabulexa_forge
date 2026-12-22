@@ -25,12 +25,19 @@ from _support.sidecar_builder import (
     OriginDecl,
     TypeDecl,
     enum_options,
+    key_space,
+    partition_key,
     prop_column,
     write_emit,
 )
 
 from fabulexa_forge.reader import open_emit
-from fabulexa_forge.reader.conformance import _without_filter_pushdown, to_csv_text
+from fabulexa_forge.reader.conformance import (
+    _without_filter_pushdown,
+    presentation_breaks_sql,
+    presentation_key_scope,
+    to_csv_text,
+)
 
 from ._fixtures_build import build_level_series, build_spanning_bindings
 from ._spanning_variants import (
@@ -170,8 +177,10 @@ _C6_LOCAL_VARIANTS: dict[str, tuple[SpanningVariant, tuple[str, ...]]] = {
                     "WHERE record_id = 'b02'",
                 ),
             ),
-            "ward b02's BIGINT capacity__units cell is NULL; its history reads 1",
+            "ward b02's BIGINT capacity__units cell is NULL; its history reads 1 "
+            "(the column is never NULL: C24)",
             "C6",
+            "C24",
         ),
         ("record_id='b02'", "property='capacity__units'", "records cell is NULL"),
     ),
@@ -184,8 +193,10 @@ _C6_LOCAL_VARIANTS: dict[str, tuple[SpanningVariant, tuple[str, ...]]] = {
                     "AND record_id = 'b02' AND property = 'capacity__units'",
                 ),
             ),
-            "ward b02's latest capacity__units history value is NULL; its cell 1",
+            "ward b02's latest capacity__units history value is NULL; its cell 1 "
+            "(the column is never NULL, in history too: C24)",
             "C6",
+            "C24",
         ),
         ("record_id='b02'", "history.value is NULL != encoded='1'"),
     ),
@@ -477,10 +488,11 @@ _C13_CATALOG_SKIPS: dict[str, tuple[SpanningVariant, str]] = {
         _local(
             _drop_column_defect("c13_history_column_absent", "history", "sim_time"),
             "history lacks sim_time in the sidecar and the catalog (C4 requires "
-            "it, so C4 fails; C21 and C22 read it)",
+            "it, so C4 fails; C21, C22 and C24 read it)",
             "C4",
             "C21",
             "C22",
+            "C24",
         ),
         "history table missing columns ['sim_time']",
     ),
@@ -490,10 +502,11 @@ _C13_CATALOG_SKIPS: dict[str, tuple[SpanningVariant, str]] = {
                 "c13_records_column_absent", "records__ward", "created_sim_time"
             ),
             "records__ward lacks created_sim_time in the sidecar and the catalog "
-            "(C5 requires it, so C5 fails; C21 and C23 read it)",
+            "(C5 requires it, so C5 fails; C21, C23 and C24 read it)",
             "C5",
             "C21",
             "C23",
+            "C24",
         ),
         "table 'records__ward' missing record_id/created_sim_time",
     ),
@@ -1102,8 +1115,9 @@ _RATE_PER_LINK_NULL = _local(
             "WHERE record_id = 't05'",
         ),
     ),
-    "a rate_per row whose parent link is NULL",
+    "a rate_per row whose parent link, required, is NULL",
     "C19",
+    "C24",
 )
 
 
@@ -1138,7 +1152,7 @@ class TestC19RatePer:
                 ("table 'records__trip' record_id 't05'", "prop__rider None"),
                 id="link_null",
                 marks=pytest.mark.nonconformant_emit(
-                    checks={"C19"},
+                    checks={"C19", "C24"},
                     reason="a rate_per trip has a NULL parent link",
                 ),
             ),
@@ -1470,6 +1484,370 @@ class TestC23:
 
 
 # ---------------------------------------------------------------------------
+# C24
+# ---------------------------------------------------------------------------
+
+_C24_SPANNING: dict[str, tuple[SpanningVariant, tuple[str, ...]]] = {
+    "structural": (
+        _local(
+            _database_defect(
+                "c24_structural_null",
+                (
+                    "UPDATE records__ward SET last_mutation_sim_time = NULL "
+                    "WHERE record_id = 'b02'",
+                ),
+            ),
+            "ward b02's last_mutation_sim_time, a structural column, is NULL",
+            "C24",
+        ),
+        (
+            "table 'records__ward' column 'last_mutation_sim_time' record_id 'b02'",
+            "NULL",
+        ),
+    ),
+    "engine_never_null": (
+        _local(
+            _database_defect(
+                "c24_engine_never_null",
+                (
+                    "UPDATE records__ward SET prop__capacity__retiring = NULL "
+                    "WHERE record_id = 'b02'",
+                ),
+            ),
+            "ward b02's retiring flag, never NULL, is NULL",
+            "C24",
+        ),
+        (
+            "table 'records__ward' column 'prop__capacity__retiring' record_id 'b02'",
+            "NULL",
+        ),
+    ),
+    "history_never_null": (
+        _C6_LOCAL_VARIANTS["c6_null_history_against_cell"][0],
+        (
+            "table 'history' column 'value' record_id 'b02'",
+            "ward.capacity__units at sim_time 0",
+            "NULL",
+        ),
+    ),
+}
+
+_ITEM = "records__item"
+
+
+def _write_bounded_world(dest: Path, column: dict[str, object], value: object) -> Path:
+    """Write one type `item` whose one tracked property `column` holds `value`
+    on i0 since its creation at 0.
+
+    Args:
+        dest: An existing, empty directory.
+        column: The property's column entry (`prop_column`).
+        value: Its value; its history row holds the codec text.
+
+    Returns:
+        dest.
+    """
+    name = str(column["name"])
+    write_emit(
+        dest,
+        types=(
+            TypeDecl(
+                name="item",
+                role="dimension",
+                origins=(OriginDecl("listed", "listed"),),
+                properties=(column,),
+            ),
+        ),
+        rows={
+            "history": [
+                history_row(
+                    "item",
+                    "i0",
+                    name.removeprefix("prop__"),
+                    0,
+                    to_csv_text(value, str(column["type"])),
+                )
+            ],
+            _ITEM: [{**structural_row("i0", 0, 0, 0, "listed", None), name: value}],
+        },
+        branches=(
+            {"fork_path": "trunk", "parent": None, "slice_at": 100, "replication": ""},
+        ),
+    )
+    return dest
+
+
+def _bounded(
+    type_name: str, *, min: float | None = None, max: float | None = None
+) -> dict[str, object]:
+    """A tracked `prop__score` of `type_name` with bounds `min` and `max`."""
+    return prop_column(
+        "prop__score",
+        type_name,
+        history_tracked=True,
+        temporal_class="tracked",
+        min=min,
+        max=max,
+    )
+
+
+_OUT_OF_BOUNDS = "a bounded cell and its history value lie outside the bounds"
+
+
+def _set_history_value(emit_dir: Path, value: str) -> None:
+    """Rewrite i0's one `score` history value; its cell keeps its own."""
+    with duckdb.connect(str(emit_dir / "run.duckdb")) as conn:
+        conn.execute("UPDATE history SET value = ?", [value])
+
+
+class TestC24:
+    """C24: no NULL where the contract or `required` forbids one, in history
+    too; every value of a bounded column, and of its history, decodes and is
+    within its bounds; a bound stands on BIGINT or DOUBLE alone."""
+
+    def test_passes_on_spanning(self, base_fixtures: dict[str, Path]) -> None:
+        """C24 passes on spanning."""
+        _assert_passes_clean(base_fixtures["spanning"], "C24")
+
+    @pytest.mark.parametrize("name", sorted(_C24_SPANNING))
+    def test_null_fails_naming_the_cell(self, name: str, tmp_path: Path) -> None:
+        """A NULL in a structural column, in a never-NULL engine column, and in
+        the history of one fails C24 naming table, column and record."""
+        variant, parts = _C24_SPANNING[name]
+        _assert_variant(_write_variant(tmp_path, variant), variant, "C24", parts)
+
+    @pytest.mark.parametrize(
+        ("value", "passes"),
+        [
+            pytest.param(0, True, id="at_min"),
+            pytest.param(10, True, id="at_max"),
+            pytest.param(
+                -1,
+                False,
+                id="below_min",
+                marks=pytest.mark.nonconformant_emit(
+                    checks={"C24"}, reason=_OUT_OF_BOUNDS
+                ),
+            ),
+            pytest.param(
+                11,
+                False,
+                id="above_max",
+                marks=pytest.mark.nonconformant_emit(
+                    checks={"C24"}, reason=_OUT_OF_BOUNDS
+                ),
+            ),
+        ],
+    )
+    def test_bigint_cell_within_its_bounds(
+        self, value: int, passes: bool, tmp_path: Path
+    ) -> None:
+        """A BIGINT cell, and its history, within [0, 10] passes; outside fails."""
+        emit_dir = _write_bounded_world(
+            tmp_path, _bounded("BIGINT", min=0, max=10), value
+        )
+        result = _check(emit_dir, "C24")
+        assert result.passed is passes, result.messages
+        if not passes:
+            assert len(result.messages) == 2
+            assert _failed_checks(emit_dir) == frozenset({"C24"})
+
+    @pytest.mark.parametrize(
+        ("bounds", "value", "passes"),
+        [
+            pytest.param(
+                {"min": 0.5},
+                0,
+                False,
+                id="below_a_fractional_min",
+                marks=pytest.mark.nonconformant_emit(
+                    checks={"C24"}, reason=_OUT_OF_BOUNDS
+                ),
+            ),
+            pytest.param({"min": 0.5}, 1, True, id="above_a_fractional_min"),
+            pytest.param(
+                {"max": 9.5},
+                10,
+                False,
+                id="above_a_fractional_max",
+                marks=pytest.mark.nonconformant_emit(
+                    checks={"C24"}, reason=_OUT_OF_BOUNDS
+                ),
+            ),
+            pytest.param({"max": 9.5}, 9, True, id="below_a_fractional_max"),
+        ],
+    )
+    def test_bigint_bound_between_integers(
+        self, bounds: dict[str, float], value: int, passes: bool, tmp_path: Path
+    ) -> None:
+        """A bound between two integers holds a BIGINT to the integers on its
+        side of it."""
+        emit_dir = _write_bounded_world(tmp_path, _bounded("BIGINT", **bounds), value)
+        assert _check(emit_dir, "C24").passed is passes
+
+    @pytest.mark.parametrize(
+        ("value", "passes"),
+        [
+            pytest.param(
+                float(2**53),
+                False,
+                id="the_double_below",
+                marks=pytest.mark.nonconformant_emit(
+                    checks={"C24"}, reason=_OUT_OF_BOUNDS
+                ),
+            ),
+            pytest.param(float(2**53 + 2), True, id="the_double_above"),
+        ],
+    )
+    def test_double_bound_no_double_holds(
+        self, value: float, passes: bool, tmp_path: Path
+    ) -> None:
+        """`min` 2**53 + 1 is no DOUBLE: 2**53, which a cast of the bound to
+        DOUBLE would equal, lies below it."""
+        emit_dir = _write_bounded_world(
+            tmp_path, _bounded("DOUBLE", min=2**53 + 1), value
+        )
+        assert _check(emit_dir, "C24").passed is passes
+
+    @pytest.mark.nonconformant_emit(
+        checks={"C24"}, reason="a bounded DOUBLE cell and its history hold NaN"
+    )
+    def test_nan_is_within_no_bound(self, tmp_path: Path) -> None:
+        """NaN in a bounded DOUBLE cell, and as its history value, fails."""
+        emit_dir = _write_bounded_world(
+            tmp_path, _bounded("DOUBLE", min=0, max=1), float("nan")
+        )
+        messages = _check(emit_dir, "C24").messages
+        assert len(messages) == 2
+        assert all("nan" in message for message in messages)
+
+    @pytest.mark.parametrize("text", ["1.5", "five", "1e3"])
+    @pytest.mark.nonconformant_emit(
+        checks={"C6", "C24"}, reason="a bounded BIGINT's history value is no BIGINT"
+    )
+    def test_history_value_that_is_no_bigint_fails(
+        self, text: str, tmp_path: Path
+    ) -> None:
+        """A bounded BIGINT's history value `1.5` (which DuckDB's cast rounds
+        to 2), a word, or an exponent fails as no BIGINT."""
+        emit_dir = _write_bounded_world(tmp_path, _bounded("BIGINT", min=0, max=10), 2)
+        _set_history_value(emit_dir, text)
+        (message,) = _check(emit_dir, "C24").messages
+        assert "table 'history' column 'value' record_id 'i0'" in message
+        assert f"{text!r} is no BIGINT" in message
+
+    @pytest.mark.nonconformant_emit(
+        checks={"C24"}, reason="a VARCHAR column carries a bound"
+    )
+    def test_bound_on_a_type_that_is_no_number_fails(self, tmp_path: Path) -> None:
+        """`min` on a VARCHAR column fails C24 whatever its values."""
+        emit_dir = _write_bounded_world(tmp_path, _bounded("VARCHAR", min=0), "a")
+        (message,) = _check(emit_dir, "C24").messages
+        assert "column 'prop__score' carries min or max on type 'VARCHAR'" in message
+
+
+# ---------------------------------------------------------------------------
+# C25
+# ---------------------------------------------------------------------------
+
+_C25_SPANNING: dict[str, tuple[SpanningVariant, tuple[str, ...]]] = {
+    "null": (
+        _local(
+            _database_defect(
+                "c25_key_null",
+                (
+                    "UPDATE records__ward SET presentation_id = NULL "
+                    "WHERE record_id = 'b02'",
+                ),
+            ),
+            "ward b02's presentation_id is NULL",
+            "C25",
+        ),
+        ("table 'records__ward' column 'presentation_id' record_id 'b02'", "NULL"),
+    ),
+    "repeated": (
+        _local(
+            _database_defect(
+                "c25_key_repeated",
+                (
+                    "UPDATE records__ward SET presentation_id = 'W001' "
+                    "WHERE record_id = 'b02'",
+                ),
+            ),
+            "wards b01 and b02 share W001, unique within the emit",
+            "C25",
+        ),
+        ("record_id 'b02'", "'W001' repeats within 'emit'"),
+    ),
+    "entry_absent": (
+        _local(
+            _sidecar_defect(
+                "c25_entry_absent", partial(_drop_member, member="presentation_keys")
+            ),
+            "records__ward carries presentation_id; presentation_keys is absent",
+            "C25",
+        ),
+        ("table 'records__ward' has a presentation_id column",),
+    ),
+    "entry_unminted": (
+        _local(
+            _sidecar_defect(
+                "c25_entry_unminted",
+                partial(
+                    _set_path,
+                    path=("presentation_keys", "patient"),
+                    value={"key": partition_key(key_space("record_id"))},
+                ),
+            ),
+            "presentation_keys names patient, whose table has no presentation_id",
+            "C25",
+        ),
+        ("names kind 'patient'",),
+    ),
+}
+
+
+class TestC25:
+    """C25: presentation_keys names exactly the kinds that mint a
+    presentation_id; none is NULL; none repeats within `unique_within`."""
+
+    def test_passes_on_spanning(self, base_fixtures: dict[str, Path]) -> None:
+        """C25 passes on spanning (wards W001 and W002)."""
+        _assert_passes_clean(base_fixtures["spanning"], "C25")
+
+    @pytest.mark.parametrize("name", sorted(_C25_SPANNING))
+    def test_variant_fails_naming_the_site(self, name: str, tmp_path: Path) -> None:
+        """A NULL key, a repeated key, a minting kind without an entry, and an
+        entry without a minting kind each fail C25."""
+        variant, parts = _C25_SPANNING[name]
+        _assert_variant(_write_variant(tmp_path, variant), variant, "C25", parts)
+
+    @pytest.mark.parametrize(
+        ("unique_within", "repeated"),
+        [
+            pytest.param("branch", [], id="branch"),
+            pytest.param("emit", ["k1", "k2"], id="emit"),
+        ],
+    )
+    def test_unique_within_scopes_the_repeat(
+        self, unique_within: str, repeated: list[str]
+    ) -> None:
+        """One key on two branches repeats within the emit, not within a
+        branch; a NULL fails under either."""
+        rows = (
+            "(VALUES ('trunk', 'k1', 'P1'), ('trunk@b', 'k2', 'P1'), "
+            "('trunk', 'k3', NULL)) AS t(fork_path, record_id, presentation_id)"
+        )
+        with duckdb.connect() as conn:
+            broken = conn.execute(
+                f"{presentation_breaks_sql(rows, presentation_key_scope(unique_within))}"
+                " ORDER BY record_id"
+            ).fetchall()
+        assert [row[1] for row in broken if row[4]] == repeated
+        assert [row[1] for row in broken if row[3]] == ["k3"]
+
+
+# ---------------------------------------------------------------------------
 # The catalog-probe rule
 # ---------------------------------------------------------------------------
 
@@ -1634,7 +2012,7 @@ _READ_COLUMNS = (
         "C21",
         _ROLES_BOUND,
         "joined_sim_time",
-        fails=frozenset({"C4", "C10", "C21"}),
+        fails=frozenset({"C4", "C10", "C21", "C24"}),
         fails_empty=frozenset({"C4"}),
         emptied=(_ROLES_BOUND,),
     ),
@@ -1650,7 +2028,7 @@ _READ_COLUMNS = (
         "C23",
         _DECISIONS,
         "record_index",
-        fails=frozenset({"C5", "C23"}),
+        fails=frozenset({"C5", "C23", "C24"}),
         fails_empty=frozenset({"C5"}),
         emptied=(_DECISIONS, _DECISION_BINDINGS),
     ),
@@ -1736,7 +2114,9 @@ _THINGS = 40
 _EMPTIED_AT = 50
 
 
-def _write_emptied_world(dest: Path, *, history_emptied: bool) -> Path:
+def _write_emptied_world(
+    dest: Path, *, history_emptied: bool, required: bool = False
+) -> Path:
     """Write one type `thing` whose tracked BIGINT `level` runs long, then empty
     the stored column with an UPDATE.
 
@@ -1744,6 +2124,8 @@ def _write_emptied_world(dest: Path, *, history_emptied: bool) -> Path:
         dest: An existing, empty directory.
         history_emptied: Whether each series ends on a NULL row, so that history
             agrees with the emptied cells.
+        required: Whether `level` carries `required` (never NULL) rather than
+            `may_be_emptied`.
 
     Returns:
         dest.
@@ -1771,7 +2153,8 @@ def _write_emptied_world(dest: Path, *, history_emptied: bool) -> Path:
                         "BIGINT",
                         history_tracked=True,
                         temporal_class="tracked",
-                        may_be_emptied=True,
+                        required=True if required else None,
+                        may_be_emptied=None if required else True,
                     ),
                 ),
             ),
@@ -1830,6 +2213,18 @@ class TestColumnEmptiedByUpdate:
         assert len(messages) == _THINGS
         assert all("records cell is NULL" in message for message in messages)
         assert _failed_checks(emit_dir) == frozenset({"C6"})
+
+    @pytest.mark.nonconformant_emit(
+        checks={"C6", "C24"},
+        reason="a required column is emptied and its history is not",
+    )
+    def test_c24_sees_every_emptied_never_null_cell(self, tmp_path: Path) -> None:
+        """`level` is `required`: C24 names each of the emptied cells."""
+        emit_dir = _write_emptied_world(tmp_path, history_emptied=False, required=True)
+        messages = _check(emit_dir, "C24").messages
+        assert len(messages) == _THINGS
+        assert all("column 'prop__level'" in message for message in messages)
+        assert _failed_checks(emit_dir) == frozenset({"C6", "C24"})
 
     @pytest.mark.nonconformant_emit(
         checks={"C13"}, reason="one record's genesis row is deleted"

@@ -1,7 +1,7 @@
 """Tests for derivations.versioned_intervals.build_versioned_intervals_sql.
 
 Each condition from the design doc's condition table gets a test. Every emit
-`_build_emit` writes passes C1–C23 (it asserts so): each record's
+`_build_emit` writes passes C1–C25 (it asserts so): each record's
 `created_sim_time` is its first history instant, and each test's history
 rows carry a creation seed per tracked property there (the property's value
 then, NULL if absent). A test whose subject is a defect writes through
@@ -95,7 +95,7 @@ def _build_emit(
     record_rows: list[tuple[Any, ...]] | None = None,
     kind: str = "item",
 ) -> Path:
-    """`_write_item_emit`, then assert the emit passes C1–C23."""
+    """`_write_item_emit`, then assert the emit passes C1–C25."""
     emit_dir = _write_item_emit(tmp_path, history_rows, record_cols, record_rows, kind)
     assert_conformant(emit_dir)
     return emit_dir

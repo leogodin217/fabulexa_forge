@@ -451,7 +451,7 @@ def _write_colliding_link_emit(dest: Path) -> None:
         pytest.param(
             write_dimensional_spanning,
             _null_cell("records__depot", "prop__booking__horizon"),
-            ["contract-only"],
+            ["C24"],
             id="never_null_engine_written",
         ),
     ],

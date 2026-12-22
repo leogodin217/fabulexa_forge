@@ -60,15 +60,15 @@ def _defect_record_kwargs(**overrides: object) -> dict[str, object]:
 # ---------------------------------------------------------------------------
 
 
-def test_impact_code_vocabulary_is_the_docs_eighteen_entries() -> None:
+def test_impact_code_vocabulary_is_the_docs_twenty_entries() -> None:
     """Claim 12: ImpactCode holds exactly C3, C6, C7, C9, C10, C11, C12, C13,
-    C16 to C23, `contract-only` and `none`."""
+    C16 to C25, `contract-only` and `none`."""
     entries = [entry for member in get_args(ImpactCode) for entry in get_args(member)]
     assert sorted(entries) == sorted(
         [
             *("C3", "C6", "C7", "C9", "C10", "C11", "C12", "C13"),
             *("C16", "C17", "C18", "C19", "C20"),
-            *("C21", "C22", "C23"),
+            *("C21", "C22", "C23", "C24", "C25"),
             *("contract-only", "none"),
         ]
     )
@@ -136,32 +136,21 @@ def test_defect_record_invalid_impact_code_rejected() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_contract_rule_vocabulary_is_the_three_published_names() -> None:
-    """ContractRule holds exactly the three names a manifest can carry, in
-    table order."""
-    assert [rule.value for rule in ContractRule] == [
-        "declared-value-holds",
-        "engine-column-holds-type",
-        "interval-within-holder",
-    ]
+def test_contract_rule_vocabulary_is_the_one_published_name() -> None:
+    """ContractRule holds exactly the one name a manifest can carry."""
+    assert [rule.value for rule in ContractRule] == ["interval-within-holder"]
 
 
 @pytest.mark.parametrize("impact", [["contract-only"], ["C6"], ["C6", "C17"]])
 def test_contract_rules_accepted_beside_contract_only_and_codes(
     impact: list[str],
 ) -> None:
-    """Names in rule order are read beside `contract-only` and beside check
+    """A rule's name is read beside `contract-only` and beside check
     codes."""
     record = DefectRecord.model_validate(
-        _defect_record_kwargs(
-            impact=impact,
-            contract_rules=["declared-value-holds", "interval-within-holder"],
-        )
+        _defect_record_kwargs(impact=impact, contract_rules=["interval-within-holder"])
     )
-    assert record.contract_rules == (
-        ContractRule.DECLARED_VALUE_HOLDS,
-        ContractRule.INTERVAL_WITHIN_HOLDER,
-    )
+    assert record.contract_rules == (ContractRule.INTERVAL_WITHIN_HOLDER,)
 
 
 @pytest.mark.parametrize("impact", [["none"], ["C6"]])
@@ -183,7 +172,7 @@ def test_none_with_contract_rules_rejected() -> None:
     with pytest.raises(ValidationError, match="cannot carry contract_rules"):
         DefectRecord.model_validate(
             _defect_record_kwargs(
-                impact=["none"], contract_rules=["declared-value-holds"]
+                impact=["none"], contract_rules=["interval-within-holder"]
             )
         )
 
@@ -193,15 +182,13 @@ def test_none_with_contract_rules_rejected() -> None:
     "rules",
     [
         pytest.param([], id="empty"),
-        pytest.param(["declared-value-holds", "declared-value-holds"], id="repeat"),
-        pytest.param(["interval-within-holder", "declared-value-holds"], id="order"),
+        pytest.param(["interval-within-holder", "interval-within-holder"], id="repeat"),
     ],
 )
 def test_contract_rules_empty_repeated_or_out_of_order_rejected(
     impact: list[str], rules: list[str]
 ) -> None:
-    """An empty tuple, a repeated name and names out of rule order are
-    refused, not normalized."""
+    """An empty tuple and a repeated name are refused, not normalized."""
     with pytest.raises(ValidationError, match="must be non-empty, in ContractRule"):
         DefectRecord.model_validate(
             _defect_record_kwargs(impact=impact, contract_rules=rules)
@@ -507,7 +494,7 @@ def test_written_manifest_omits_absent_orphan_keys(tmp_path: Path) -> None:
         pytest.param({"plain": None}, id="without"),
         pytest.param(
             {
-                "named": ["declared-value-holds", "interval-within-holder"],
+                "named": ["interval-within-holder"],
                 "plain": None,
             },
             id="with",

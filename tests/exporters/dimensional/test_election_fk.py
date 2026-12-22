@@ -357,6 +357,10 @@ def test_dim_key_agreement_explicit_target_key_escapes(tmp_path: Path) -> None:
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.nonconformant_emit(
+    checks={"C25"},
+    reason="the duplicated presentation_id is the guard's subject",
+)
 def test_guard_catches_genuine_duplicate_within_population(tmp_path: Path) -> None:
     """A genuine elected-key duplicate within the kind fails — the guard
     covers the FK relation and the dim-side leg (dim_entity

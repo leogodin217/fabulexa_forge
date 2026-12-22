@@ -924,7 +924,7 @@ def test_mispoint_reference_then_mispoint_reference_excludes_prior_donor(
 def _total_erasure_config(seed: int = 1) -> CorruptConfig:
     """delete_rows on every populated records/membership table plus
     drop_events on history -- empties every table in the history_series
-    fixture (its engine-queue tables are empty from the start)."""
+    fixture (its queue's waiters table is empty from the start)."""
     return CorruptConfig(
         seed=seed,
         operations=[
@@ -941,6 +941,11 @@ def _total_erasure_config(seed: int = 1) -> CorruptConfig:
             DeleteRows(
                 kind="delete_rows",
                 target=Target(table="membership__actor__capacity__holders"),
+                amount=Amount(rate=1.0),
+            ),
+            DeleteRows(
+                kind="delete_rows",
+                target=Target(table="records__engine__queue"),
                 amount=Amount(rate=1.0),
             ),
             DropEvents(

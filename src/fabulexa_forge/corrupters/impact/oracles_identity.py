@@ -1,5 +1,5 @@
 """The oracles for the identity checks: C19 (origin and links), C20 (join
-order) and C23 (record order).
+order), C23 (record order) and C25 (presentation keys).
 
 C19 has two subject shapes: a type row's origin clauses (row-local, a row
 clause over its `origin`, `origin_number` and link cells, a copy counting
@@ -7,7 +7,8 @@ only the cells it transformed) and an origin group `(origin, fork_path,
 origin_number[, link])` (cross-row: every row of the group, so an exact copy
 of a numbered row breaks it). C20's subject is one owner's rows in one
 membership table. C23 has two: a records identity (a repeated `record_id`)
-and a fork_path's index sequence in one records table. Each group subject is
+and a fork_path's index sequence in one records table. C25's is a key group:
+the rows sharing a `presentation_id` within its `unique_within`. Each group subject is
 evaluated with `validate`'s statement restricted to the touched groups
 (`groups.group_drafts`, `groups.failing_groups`). See
 `docs/architecture/corrupters.md` § The impact
@@ -33,9 +34,13 @@ from fabulexa_forge.corrupters.impact.oracles_rows import (
     row_clause_drafts,
 )
 from fabulexa_forge.corrupters.impact.touched import act_images, written_specs
+from fabulexa_forge.reader.carriage import is_text_carried
 from fabulexa_forge.reader.conformance import (
     PS_ENGINE_ORIGIN,
     PS_LISTED_FORM,
+    presentation_breaks_sql,
+    presentation_key_entries,
+    presentation_key_scope,
     records_by_kind,
 )
 from fabulexa_forge.reader.records_columns import PROP_PREFIX
@@ -58,6 +63,11 @@ _JOIN_ORDER_COLUMNS = frozenset({*_OWNER_KEYS, "join_index", "joined_sim_time"})
 
 _INDEX_COLUMNS = frozenset({"fork_path", "record_index", "created_sim_time"})
 """The records cells C23's index sequence reads."""
+
+_PRESENTATION_ID = "presentation_id"
+_PRESENTATION_COLUMNS = frozenset({"fork_path", "record_id", _PRESENTATION_ID})
+"""The records cells C25 reads; a write to `fork_path` or `presentation_id`
+moves a row between key groups."""
 
 
 def _origins(type_entry: "TypeEntry") -> list["OriginEntry"]:
@@ -321,6 +331,57 @@ def c23_declaring_drafts(scope: "ResolutionScope") -> frozenset[int]:
     return frozenset(declaring)
 
 
+def c25_declaring_drafts(scope: "ResolutionScope") -> frozenset[int]:
+    """The drafts declaring C25 (`_check_c25`): those touching a key group of
+    a kind in `presentation_keys` (a row added, or its `presentation_id` or
+    fork_path written) in which, after the operation, a `presentation_id` is
+    NULL or repeats within its entry's `unique_within`. A text-carried key
+    (a UUID) is read back as the text its row image holds.
+
+    Args:
+        scope: The operation's resolution scope.
+
+    Returns:
+        Indices into scope.drafts.
+    """
+    records = records_by_kind(written_specs(scope))
+    declaring: set[int] = set()
+    for kind, unique_within in presentation_key_entries(scope.sidecar.raw).items():
+        spec = records.get(kind)
+        if spec is None or not carries(
+            scope.state.tables[spec.name], _PRESENTATION_COLUMNS
+        ):
+            continue
+        data = scope.state.tables[spec.name].data
+        within = presentation_key_scope(unique_within)
+        keys = within or (_PRESENTATION_ID,)
+        touches = [
+            (draft, tuple(image[key] for key in keys))
+            for draft, image in act_images(
+                scope,
+                spec.name,
+                added=True,
+                removed=False,
+                columns=_PRESENTATION_COLUMNS - {"record_id"},
+            )
+        ]
+        listed = ", ".join(
+            f"CAST({quote_identifier(key)} AS VARCHAR)"
+            if is_text_carried(data.schema.field(key))
+            else quote_identifier(key)
+            for key in keys
+        )
+        breaks = presentation_breaks_sql(GROUP_ROWS, within)
+        declaring |= group_drafts(
+            scope.state,
+            data,
+            keys,
+            touches,
+            f"SELECT DISTINCT {listed} FROM ({breaks})",
+        )
+    return frozenset(declaring)
+
+
 class C19Oracle:
     """C19: origin and links, per type row and origin group."""
 
@@ -349,3 +410,13 @@ class C23Oracle:
     def declaring_drafts(self, scope: "ResolutionScope") -> frozenset[int]:
         """See `c23_declaring_drafts`."""
         return c23_declaring_drafts(scope)
+
+
+class C25Oracle:
+    """C25: presentation keys, per key group."""
+
+    code: "CheckCode" = "C25"
+
+    def declaring_drafts(self, scope: "ResolutionScope") -> frozenset[int]:
+        """See `c25_declaring_drafts`."""
+        return c25_declaring_drafts(scope)

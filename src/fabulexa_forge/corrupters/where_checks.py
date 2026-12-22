@@ -154,7 +154,7 @@ def _check_column_value(
         else:
             domain = declared_domain(sidecar, spec, column)
         if domain is not None and _may_hold_any_value(
-            spec.name, column, domain, sidecar, written
+            spec.name, column, sidecar, written
         ):
             domain = None
         columns.append((spec.name, sql_type, domain))
@@ -171,7 +171,6 @@ def _check_column_value(
 def _may_hold_any_value(
     table: str,
     column: str,
-    domain: DeclaredDomain,
     sidecar: "Sidecar",
     written: frozenset[tuple[str, str]],
 ) -> bool:
@@ -180,19 +179,17 @@ def _may_hold_any_value(
     Args:
         table: The table's name.
         column: The column's current name.
-        domain: Its declared domain.
         sidecar: The source's sidecar.
         written: The pairs earlier operations of the config may have written.
 
     Returns:
         True for a written pair; on a marked source, whose earlier run may have
-        written it, also for `history.value` and a column with `min` / `max`.
-        A conformant marked source still holds every other closed list (C16).
+        written it, also for `history.value`. A conformant marked source still
+        holds every other closed list (C16) and every `min` / `max` (C24).
     """
     if (table, column) in written:
         return True
-    unheld = (table, column) == ("history", "value") or domain.values is None
-    return unheld and bool(sidecar.forge_corruption)
+    return (table, column) == ("history", "value") and bool(sidecar.forge_corruption)
 
 
 def written_columns(

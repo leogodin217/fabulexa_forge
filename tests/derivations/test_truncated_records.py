@@ -11,7 +11,7 @@ tracked (`focus`) and never fillable (`spare`, empty `references_kinds`). The
 spanning fixture supplies the any-kind witnesses of claims 24 and 25
 (`engine__decision.subject`, `engine__queue.head`).
 
-Every emit conforms (C1-C23, under the sweep) but the two whose defect is the
+Every emit conforms (C1-C25, under the sweep) but the two whose defect is the
 test's subject: the spanning fixture's row-duplicated customer target (C2,
 C17) and the widget emit's corrupted variant, whose tracked series end on a
 value that does not round-trip to its records cell (C6). The widget emit's

@@ -96,7 +96,7 @@ def _person_row(
 
 def _build_split_emit(tmp_path: Path) -> Path:
     """Emit with a patient (a001, 2 status versions) and a staff (s001, 1);
-    asserted to pass C1–C23."""
+    asserted to pass C1–C25."""
     write_emit(
         tmp_path,
         types=[_PERSON],
@@ -120,7 +120,7 @@ def _build_split_emit(tmp_path: Path) -> Path:
 def _build_three_category_emit(tmp_path: Path) -> Path:
     """Emit with three person_type values: patient (2 versions), staff (1),
     visitor (1) — for list-`where` semi-join restriction tests; asserted to
-    pass C1–C23."""
+    pass C1–C25."""
     write_emit(
         tmp_path,
         types=[_PERSON],

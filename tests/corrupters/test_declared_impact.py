@@ -94,6 +94,35 @@ def _write_required_name_emit(dest: Path) -> None:
     )
 
 
+def _write_bounded_score_emit(dest: Path) -> None:
+    """A one-type emit whose untracked BIGINT `prop__score` declares `min` 0 and
+    `max` 10; `item` i1 holds 5."""
+    item = TypeDecl(
+        name="item",
+        role="dimension",
+        origins=(OriginDecl("listed", "listed"),),
+        properties=(
+            prop_column(
+                "prop__score",
+                "BIGINT",
+                history_tracked=False,
+                temporal_class="constant",
+                min=0,
+                max=10,
+            ),
+        ),
+    )
+    write_emit(
+        dest,
+        types=(item,),
+        rows={
+            "records__item": [
+                {**structural_row("i1", 0, 0, 0, "listed", None), "prop__score": 5}
+            ],
+        },
+    )
+
+
 def _delete(target: Target) -> DeleteRows:
     """`delete_rows` of one row of `target`."""
     return DeleteRows(kind="delete_rows", target=target, amount=Amount(count=1))
@@ -243,7 +272,7 @@ def test_claim_15_exact_copy_declares(
     [
         pytest.param(build_recipe_emit, "records__patient", "none", id="untracked"),
         pytest.param(
-            _write_required_name_emit, "records__person", "contract-only", id="required"
+            _write_required_name_emit, "records__person", "C24", id="required"
         ),
     ],
 )
@@ -252,7 +281,7 @@ def test_claim_16_null_of_an_untracked_author_column_declares(
 ) -> None:
     """Claim 16: nulling the untracked, not-`required` patient.prop__name
     declares `none`; the same column declared `required: true` declares
-    `contract-only`."""
+    C24."""
     run = corrupt_and_validate(tmp_path, build, null_every(table, "prop__name"))
     assert run.impacts
     assert all(impact == [expected] for impact in run.impacts)
@@ -618,16 +647,70 @@ def test_claim_54_insert_rows_declares_c13_exactly_on_a_tracked_type(
 # ---------------------------------------------------------------------------
 
 
-def test_claim_58_null_of_capacity_retiring_declares_contract_only(
-    tmp_path: Path,
-) -> None:
-    """Claim 58: nulling bed.prop__capacity__retiring breaks only
-    `engine-column-holds-type` (`contract-only`), and validate passes."""
+def test_claim_58_null_of_capacity_retiring_declares_c24(tmp_path: Path) -> None:
+    """Claim 58: nulling bed.prop__capacity__retiring, never NULL, declares
+    C24, and validate fails C24 alone."""
     run = corrupt_and_validate(
         tmp_path,
         build_recipe_emit,
         null_every("records__bed", "prop__capacity__retiring"),
     )
     assert run.impacts
-    assert all(impact == ["contract-only"] for impact in run.impacts)
-    assert run.failing == frozenset()
+    assert all(impact == ["C24"] for impact in run.impacts)
+    assert run.failing == frozenset({"C24"})
+
+
+# ---------------------------------------------------------------------------
+# Cell values and presentation keys (C24, C25)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("type_name", "expected"),
+    [
+        pytest.param("VARCHAR", ["C24"], id="varchar"),
+        pytest.param("DOUBLE", ["none"], id="double"),
+    ],
+)
+def test_bounded_column_retyped_declares_c24_off_a_number(
+    type_name: str, expected: list[str], tmp_path: Path
+) -> None:
+    """A bound stands on BIGINT or DOUBLE alone: `score` retyped to VARCHAR
+    declares C24, retyped to DOUBLE breaks nothing."""
+    drift = SchemaDrift(
+        kind="schema_drift",
+        target=Target(table="records__item"),
+        retype_to={"prop__score": type_name},
+    )
+    run = corrupt_and_validate(tmp_path, _write_bounded_score_emit, drift)
+    assert run.impacts == [expected]
+    assert run.failing == frozenset(expected) - {"none"}
+
+
+@pytest.mark.parametrize(
+    ("target", "keyed"),
+    [
+        pytest.param(rows_where("records__ward", record_id="b02"), True, id="keyed"),
+        pytest.param(
+            rows_where("records__patient", record_id="a03"), False, id="unkeyed"
+        ),
+    ],
+)
+def test_duplicate_rows_declares_c25_on_a_keyed_kind(
+    target: Target, keyed: bool, tmp_path: Path
+) -> None:
+    """An exact copy of ward b02 repeats its presentation_id W002 and declares
+    C25; a copy of patient a03, whose kind mints none, does not."""
+    run = corrupt_and_validate(tmp_path, build_spanning, _exact_copy(target))
+    (impact,) = run.impacts
+    assert ("C25" in impact) is keyed
+    assert run.failing == frozenset(impact)
+
+
+def test_null_presentation_id_declares_c25(tmp_path: Path) -> None:
+    """Nulling every ward's presentation_id declares C25 on each."""
+    run = corrupt_and_validate(
+        tmp_path, build_spanning, null_every("records__ward", "presentation_id")
+    )
+    assert run.impacts == [["C25"], ["C25"]]
+    assert run.failing == frozenset({"C25"})

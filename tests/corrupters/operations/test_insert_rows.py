@@ -11,6 +11,8 @@ from _support.sidecar_builder import (
     EngineKindDecl,
     OriginDecl,
     TypeDecl,
+    key_space,
+    partition_key,
     prop_column,
     reference_columns,
 )
@@ -118,6 +120,9 @@ _WARD = TypeDecl(
 _QUEUE = EngineKindDecl(
     name="engine__queue", role="dimension", description="A wait line.", columns=()
 )
+_PRESENTATION_KEYS = {
+    kind: {"key": partition_key(key_space("uuid"))} for kind in ("doctor", "patient")
+}
 
 
 def _declared(
@@ -131,7 +136,10 @@ def _declared(
         types=(_PATIENT, _DOCTOR, _WARD),
         lifecycles=(),
         engine_kinds=(_QUEUE,),
-        extra=None if pinned_ids is None else {"pinned_ids": pinned_ids},
+        extra={
+            "presentation_keys": _PRESENTATION_KEYS,
+            **({} if pinned_ids is None else {"pinned_ids": pinned_ids}),
+        },
         slice_at=_SLICE_AT,
     )
 
@@ -860,7 +868,7 @@ def test_phantom_ref_index_cell_clones_donor_verbatim(sc: Sidecar) -> None:
 
 
 def test_defect_class_acts_and_post_corruption_locator(sc: Sidecar) -> None:
-    state = _state(sc, doctors=[_doctor_row("d1")])
+    state = _state(sc, doctors=[_doctor_row("d1", presentation_id="D-1")])
     outcome = _apply(
         state, _op("records__doctor", Amount(count=1)), sc, random.Random(1)
     )
@@ -875,9 +883,9 @@ def test_defect_class_acts_and_post_corruption_locator(sc: Sidecar) -> None:
     assert draft.location.table == "records__doctor"
     keys = dict(draft.location.row.keys)
     assert keys["record_id"] != "d1"  # the fresh phantom id, not the donor's
-    # A ghost on a type with no tracked property passes every check and
-    # every contract rule.
-    assert _impacts(state, outcome, sc) == [("none",)]
+    # A ghost on a type with no tracked property passes every check but C25:
+    # it keeps its donor's presentation_id, which then repeats.
+    assert _impacts(state, outcome, sc) == [("C25",)]
 
 
 # ---------------------------------------------------------------------------

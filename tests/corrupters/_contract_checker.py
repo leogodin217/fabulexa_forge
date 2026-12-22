@@ -1,4 +1,4 @@
-"""A second reading of the contract rules and of C21 to C23, in plain Python.
+"""A second reading of the contract rule and of C21 to C24, in plain Python.
 
 `checked_rules` takes a source bundle, the output of a one-operation corrupt
 run over it and the run's defects, and works out which of them each defect
@@ -16,6 +16,7 @@ bundle, `_touched_subjects` those a defect touches.
 from __future__ import annotations
 
 import json
+import math
 import re
 from collections import defaultdict
 from dataclasses import dataclass
@@ -34,14 +35,10 @@ if TYPE_CHECKING:
 Row = dict[str, Any]
 Subject = tuple[object, ...]
 
-CODES = ("C21", "C22", "C23")
+CODES = ("C21", "C22", "C23", "C24")
 """The checks read here, in the order a defect's `impact` lists them."""
 
-RULES = (
-    "declared-value-holds",
-    "engine-column-holds-type",
-    "interval-within-holder",
-)
+RULES = ("interval-within-holder",)
 """The rules' names, in the order a defect's `contract_rules` lists them."""
 
 _INSTANTS = {
@@ -254,34 +251,55 @@ def _broken_records(bundle: Bundle) -> Iterator[tuple[str, Subject]]:
 
 
 def _never_null(column: dict[str, Any]) -> bool:
-    """Whether the contract says an engine-written column is never NULL."""
+    """Whether no value of a column may be NULL: it carries `required`, or the
+    contract says the engine-written column is never NULL."""
     tag = column.get("engine_written")
     return bool(
-        tag == "lifecycle_run" or (tag is not None and column["name"] in _NEVER_NULL)
+        column.get("required") is True
+        or tag == "lifecycle_run"
+        or (tag is not None and column["name"] in _NEVER_NULL)
     )
 
 
-def _outside_declaration(column: dict[str, Any], value: object) -> bool:
-    """Whether `value` breaks the column's `required`, `min` or `max`."""
+def _outside_declaration(column: dict[str, Any], value: object, text: bool) -> bool:
+    """Whether `value` breaks the column's never-NULL, `min` or `max`; `text`
+    for a `history` value, which must decode as the column's type."""
     if value is None:
-        return column.get("required") is True
+        return _never_null(column)
     if "min" not in column and "max" not in column:
         return False
-    number = float(str(value))
-    return number < column.get("min", number) or number > column.get("max", number)
+    if text and column["type"] == "BIGINT" and not re.fullmatch(r"-?\d+", str(value)):
+        return True
+    try:
+        number = float(str(value))
+    except ValueError:
+        return True
+    return (
+        math.isnan(number)
+        or number < column.get("min", number)
+        or number > column.get("max", number)
+    )
 
 
 def _broken_cells(bundle: Bundle) -> Iterator[tuple[str, Subject]]:
-    """Declared values and never-NULL engine-written cells."""
+    """Declared values and never-NULL engine-written cells, and the `history`
+    values of a tracked column so declared."""
+    tracked: dict[tuple[str, str], dict[str, Any]] = {}
     for table in bundle.tables.values():
         for column in table.entry["columns"]:
             name = column["name"]
+            if table.category == "records" and column.get("history_tracked"):
+                tracked[(table.entry["record_kind"], name.removeprefix("prop__"))] = (
+                    column
+                )
             for row in table.rows:
-                cell = (table.name, table.key(row), name)
-                if _outside_declaration(column, row[name]):
-                    yield "declared-value-holds", cell
-                if _never_null(column) and row[name] is None:
-                    yield "engine-column-holds-type", cell
+                if _outside_declaration(column, row[name], False):
+                    yield "C24", (table.name, table.key(row), name)
+    history = bundle.tables["history"]
+    for row in history.rows:
+        column = tracked.get((row["kind"], row["property"]))
+        if column is not None and _outside_declaration(column, row["value"], True):
+            yield "C24", (history.name, history.key(row), "value")
 
 
 def _run_number(value: str | None) -> int | None:
@@ -512,8 +530,7 @@ def _touched_subjects(touch: Touch, output: Bundle) -> Iterator[tuple[str, Subje
         for written in rows:
             cell = (table.name, table.key(written), column)
             yield "C21", cell
-            yield "declared-value-holds", cell
-            yield "engine-column-holds-type", cell
+            yield "C24", cell
     if row is None:
         return
     if table.category == "records":
