@@ -314,6 +314,27 @@ def test_empty_property_set_renders_identity_and_lifecycle_only(
     assert "prop__" not in sql
 
 
+@pytest.mark.parametrize("include_origin", [False, True])
+def test_origin_relation_joined_only_under_include_origin(
+    tmp_path: Path, include_origin: bool
+) -> None:
+    """The origin relation is joined exactly when the spec ships its columns,
+    which then follow `presentation_id`."""
+    with _patient_emit(tmp_path) as (emit, spec, fork_path):
+        anchor = resolve_effective_anchor(emit.sidecar.runtime(), None, None, None)
+        sql = build_base_render_sql(
+            emit.sidecar,
+            fork_path,
+            replace(spec, include_origin=include_origin),
+            anchor,
+            None,
+        )
+        columns = [column[0] for column in emit.query(f"DESCRIBE {sql}", ())]
+    assert ('AS "_origin"' in sql) is include_origin
+    origin = ["origin", "origin_number"] if include_origin else []
+    assert columns == [*_COLUMN_ORDER[:6], *origin, *_COLUMN_ORDER[6:]]
+
+
 # ---------------------------------------------------------------------------
 # `render`: temporal rendering elections (bare shorthand + `date_parse` form)
 # ---------------------------------------------------------------------------

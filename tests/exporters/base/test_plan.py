@@ -693,36 +693,37 @@ def test_origin_key_without_include_origin_names_the_setting(
         build_base_plan(sidecar, config, discard_notice_sink, anchor=_ANCHOR)
 
 
-@pytest.mark.parametrize(
-    ("include_origin", "columns"),
-    [(None, ["origin"]), (True, ["origin", "origin_number"])],
-    ids=["left-out", "included"],
-)
-def test_origin_columns_in_the_table_only_under_include_origin(
-    include_origin: bool | None, columns: list[str]
-) -> None:
-    """A column renamed `origin` is free while the origin columns are left
-    out, and collides with the contract's `origin` under `include_origin`."""
+def test_a_column_may_take_the_name_origin_while_left_out() -> None:
+    """With the origin columns left out, another column may be renamed
+    `origin`: the table's `origin` is that column, and no origin column ships."""
     config = BaseConfig(
-        include_origin=include_origin,
         rename=[
             RenameEntry(table="records__actor", columns={"ref_kind__subject": "origin"})
         ],
     )
     sidecar = _any_kind_sidecar(["alpha", "beta"])
-    if include_origin:
-        with pytest.raises(BaseNameCollision, match="'origin'"):
-            build_base_plan(sidecar, config, discard_notice_sink)
-        return
     spec = next(
         t
         for t in build_base_plan(sidecar, config, discard_notice_sink).tables
         if t.kind == "actor"
     )
     assert not spec.include_origin
-    assert [
-        out for out in spec.provenance if out in ("origin", "origin_number")
-    ] == columns
+    assert spec.provenance["origin"].source_column == "ref_kind__subject"
+    assert "origin_number" not in spec.provenance
+
+
+def test_a_column_named_origin_collides_under_include_origin() -> None:
+    """Under `include_origin`, a column renamed `origin` collides with the
+    contract's `origin`."""
+    config = BaseConfig(
+        include_origin=True,
+        rename=[
+            RenameEntry(table="records__actor", columns={"ref_kind__subject": "origin"})
+        ],
+    )
+    sidecar = _any_kind_sidecar(["alpha", "beta"])
+    with pytest.raises(BaseNameCollision, match="'origin'"):
+        build_base_plan(sidecar, config, discard_notice_sink)
 
 
 @pytest.mark.parametrize("identity", ["ref_kind__subject", "ref_index__subject"])
