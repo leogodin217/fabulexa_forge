@@ -2722,7 +2722,8 @@ class TestColumnEmptiedByUpdate:
                 assert emit.query(count, ())[0][0] == _THINGS
         assert pushed_down != _THINGS, (
             "DuckDB now answers a pushed-down NULL test right: the checks need no "
-            "pushdown setting, and decision 4 of the revendor-20 spec may be dropped"
+            "pushdown setting, and conformance.md § DuckDB's filter pushdown is off "
+            "for the NULL tests may be dropped"
         )
 
     def test_c6_and_c13_pass_when_history_agrees(self, tmp_path: Path) -> None:

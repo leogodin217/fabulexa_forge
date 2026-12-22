@@ -2,6 +2,7 @@
 
 Plan `finish`, item C2, second part. Standard tier. Runs on its own branch `format-20-examples`, cut from main after
 the sprint `revendor-20` has landed and the kits have switched (what it changed for readers: [`loom-base-format-20.md`](../../migrations/loom-base-format-20.md), [`defects-json-5.md`](../../migrations/defects-json-5.md)). No file of C3 (Cascade's configs) is touched here, so both can run at once; H1 can start too.
+The items part 1 assigned to this sprint's phases: [`carried-items.md`](carried-items.md).
 
 ## Purpose
 
