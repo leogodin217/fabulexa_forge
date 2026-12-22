@@ -763,14 +763,15 @@ _UNDECLARED_ORIGIN_NUMBER = Defect(
 
 
 _UNDECLARED_ORIGIN_NUMBER_MARK = pytest.mark.nonconformant_emit(
-    checks=frozenset({"C2", "C5"}),
+    checks=frozenset({"C2", "C5", "C19"}),
     reason=(
         "the subject is records__badge's sidecar entry not declaring the "
         "origin_number its table carries"
     ),
 )
 """The checks `_UNDECLARED_ORIGIN_NUMBER` breaks: the catalog's surplus column
-(C2) and the shifted column order (C5)."""
+(C2), the shifted column order (C5), and the origin_number C19 reads on a
+table with rows (C19)."""
 
 
 def _badge_sidecar(tmp_path: Path, defect: Defect | None = None) -> "Sidecar":

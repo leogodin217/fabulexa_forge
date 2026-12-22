@@ -4,9 +4,10 @@
 # (4 vCPUs). pytest-split assigns every test to one shard by the per-test seconds
 # in `.test_durations` (`make test-durations` rewrites it; a test it does not list
 # is weighted as the average test). The job named `lint + typecheck + test`
-# passes only when lint, typecheck and every shard passed and the shard guard
-# (`tools/ci_shard_guard.py`) finds that the shards ran the full collection,
-# each test once. Locally `make check` still runs the whole suite in one process.
+# passes only when lint, typecheck, every shard and the Kafka rig passed and the
+# shard guard (`tools/ci_shard_guard.py`) finds that the shards ran the full
+# collection, each test once. Locally `make check` still runs the whole suite in
+# one process, with the rig's tests skipped (no broker).
 #
 # What is NOT here, and why: the gates under `tools/qa/` all read a base-layer
 # bundle, and `docs/examples/*/bundle/` is gitignored (the binaries ship as
@@ -114,11 +115,13 @@ jobs:
           path: shard-${{ matrix.group }}.jsonl
           overwrite: true
 
-  # The one check to read on the PR page: red if lint, typecheck or any shard
-  # failed, or if the shards did not run the full collection exactly once.
+  # The one check to read on the PR page, and the one `factory land` waits for
+  # (factory.toml names it; keep the name): red if lint, typecheck, any shard or
+  # the Kafka rig failed, or if the shards did not run the full collection
+  # exactly once.
   check:
     name: lint + typecheck + test
-    needs: [lint, test]
+    needs: [lint, test, kafka]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     steps:
@@ -132,13 +135,15 @@ jobs:
       - name: Every test ran in exactly one shard
         run: python3 tools/ci_shard_guard.py collection.txt shard-*.jsonl
 
-      - name: Lint, typecheck and every shard passed
+      - name: Lint, typecheck, every shard and the Kafka rig passed
         if: success() || failure()
         run: |
           echo "lint + typecheck: ${{ needs.lint.result }}"
           echo "test shards: ${{ needs.test.result }}"
+          echo "kafka integration rig: ${{ needs.kafka.result }}"
           test "${{ needs.lint.result }}" = success
           test "${{ needs.test.result }}" = success
+          test "${{ needs.kafka.result }}" = success
 
   kafka:
     name: kafka integration rig

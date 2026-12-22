@@ -12,6 +12,7 @@ emptied by UPDATE, are judged at the end. `to_csv_text` is exercised directly.
 from __future__ import annotations
 
 import json
+import math
 from dataclasses import dataclass
 from functools import partial
 from typing import TYPE_CHECKING
@@ -1657,6 +1658,9 @@ def _bounded(
 
 
 _OUT_OF_BOUNDS = "a bounded cell and its history value lie outside the bounds"
+_OUT_OF_BOUNDS_MARK = pytest.mark.nonconformant_emit(
+    checks={"C24"}, reason=_OUT_OF_BOUNDS
+)
 
 
 def _set_history_value(emit_dir: Path, value: str) -> None:
@@ -1749,6 +1753,82 @@ class TestC24:
         side of it."""
         emit_dir = _write_bounded_world(tmp_path, _bounded("BIGINT", **bounds), value)
         assert _check(emit_dir, "C24").passed is passes
+
+    @pytest.mark.parametrize(
+        ("bounds", "value"),
+        [
+            pytest.param({"max": -1e19}, -(2**63), id="least_bigint_above_max"),
+            pytest.param({"max": -1e19}, -(2**63) + 1, id="next_bigint_above_max"),
+            pytest.param({"min": 1e19}, 2**63 - 1, id="greatest_bigint_below_min"),
+        ],
+    )
+    @pytest.mark.nonconformant_emit(checks={"C24"}, reason=_OUT_OF_BOUNDS)
+    def test_bigint_bound_beyond_every_bigint(
+        self, bounds: dict[str, float], value: int, tmp_path: Path
+    ) -> None:
+        """A `max` below every BIGINT holds no BIGINT within it, the least
+        included; nor does a `min` above every BIGINT: cell and history fail."""
+        emit_dir = _write_bounded_world(tmp_path, _bounded("BIGINT", **bounds), value)
+        result = _check(emit_dir, "C24")
+        assert result.passed is False
+        assert len(result.messages) == 2, result.messages
+
+    @pytest.mark.parametrize(
+        ("column", "value", "passes"),
+        [
+            pytest.param(
+                _bounded("DOUBLE", max=9.5),
+                9.75,
+                False,
+                id="double_above_a_fractional_max",
+                marks=_OUT_OF_BOUNDS_MARK,
+            ),
+            pytest.param(_bounded("DOUBLE", max=9.5), 9.25, True, id="double_below_it"),
+            pytest.param(
+                _bounded("DOUBLE", max=-math.inf),
+                0.0,
+                False,
+                id="double_above_a_max_of_minus_infinity",
+                marks=_OUT_OF_BOUNDS_MARK,
+            ),
+            pytest.param(
+                _bounded("BIGINT", min=-math.inf),
+                -(2**63),
+                True,
+                id="least_bigint_above_a_min_of_minus_infinity",
+            ),
+            pytest.param(
+                _bounded("DOUBLE", min=10**400),
+                1e308,
+                False,
+                id="greatest_double_below_a_min_past_every_double",
+                marks=_OUT_OF_BOUNDS_MARK,
+            ),
+            pytest.param(
+                _bounded("DOUBLE", max=2**53 + 3),
+                float(2**53 + 4),
+                False,
+                id="double_a_max_rounds_up_to",
+                marks=_OUT_OF_BOUNDS_MARK,
+            ),
+            pytest.param(
+                _bounded("DOUBLE", max=2**53 + 3),
+                float(2**53 + 2),
+                True,
+                id="double_below_that_max",
+            ),
+        ],
+    )
+    def test_bound_a_value_meets_as_the_bound_itself(
+        self, column: dict[str, object], value: float, passes: bool, tmp_path: Path
+    ) -> None:
+        """A fractional, infinite, or no-double bound holds a cell and its
+        history to the bound itself: a value fails, twice, exactly when the
+        bound excludes it."""
+        emit_dir = _write_bounded_world(tmp_path, column, value)
+        result = _check(emit_dir, "C24")
+        assert result.passed is passes, result.messages
+        assert len(result.messages) == (0 if passes else 2), result.messages
 
     @pytest.mark.parametrize(
         ("value", "passes"),
@@ -2297,7 +2377,8 @@ class _ReadColumn:
         checks: The checks that read it.
         also: The further checks its absence from a table with rows fails.
         also_empty: The checks its absence fails when `_EMPTIED[table]` hold
-            no row.
+            no row (C17 among them where a table left with rows names a row
+            of the emptied one).
     """
 
     table: str
@@ -2349,15 +2430,53 @@ def _reads(
     also: frozenset[str] = frozenset(),
     also_empty: frozenset[str] = frozenset(),
 ) -> tuple[_ReadColumn, ...]:
-    """One `_ReadColumn` per column of `columns`, all read by `checks`."""
+    """One `_ReadColumn` per column of `columns`, all read by `checks` and by
+    the identity checks `_IDENTITY_READS` names for it."""
     return tuple(
-        _ReadColumn(table, column, frozenset(checks), also, also_empty)
+        _ReadColumn(
+            table,
+            column,
+            frozenset(checks) | _IDENTITY_READS.get((table, column), frozenset()),
+            also,
+            also_empty,
+        )
         for column in columns
     )
 
 
 _C4 = frozenset({"C4"})
 _C5 = frozenset({"C5"})
+
+_C17 = frozenset({"C17"})
+_C20 = frozenset({"C20"})
+_C17_C19 = frozenset({"C17", "C19"})
+_C17_C20 = frozenset({"C17", "C20"})
+
+_IDENTITY_READS: dict[tuple[str, str], frozenset[str]] = {
+    **{(_HOLDERS, column): _C20 for column in ("fork_path", "joined_sim_time")},
+    (_HOLDERS, "join_index"): _C20,
+    (_HOLDERS, "record_id"): _C17_C20,
+    (_WAITERS, "fork_path"): _C17_C20,
+    (_WAITERS, "record_id"): _C17_C20,
+    (_WAITERS, "joined_sim_time"): _C20,
+    **{(_ROLES_BOUND, column): _C20 for column in ("fork_path", "joined_sim_time")},
+    (_ROLES_BOUND, "record_id"): _C17_C20,
+    (_DECISION_BINDINGS, "fork_path"): _C20,
+    (_DECISION_BINDINGS, "record_id"): _C17_C20,
+    **{(table, "fork_path"): _C17 for table in (_REQUESTS, _DECISIONS, _QUEUES)},
+    **{(table, "record_id"): _C17_C19 for table in (_REQUESTS, _DECISIONS, _QUEUES)},
+    **{(table, "ref_kind__subject"): _C17 for table in (_REQUESTS, _DECISIONS)},
+    (_DECISIONS, "origin"): frozenset({"C19"}),
+    **{
+        (table, column): _C17_C19
+        for table in (_PATIENTS, _WARDS)
+        for column in ("fork_path", "record_id")
+    },
+}
+"""The columns C17 (a reference's source and target, an `ids_of_kind_in`
+element's membership and owner, a member kind), C19 (a type's or engine kind's
+origins) and C20 (a membership's join order) read, by table, beyond the checks
+`_READ_COLUMNS` lists with them."""
 
 _READ_COLUMNS = (
     *_reads(
@@ -2415,7 +2534,7 @@ _READ_COLUMNS = (
         ("fork_path", "record_id"),
         {"C10", "C18", "C21", "C23", "C24", "C26"},
         _C5,
-        frozenset({"C5", "C6"}),
+        frozenset({"C5", "C6", "C17"}),
     ),
     *_reads(
         _PATIENTS,
@@ -2511,10 +2630,14 @@ _READ_COLUMNS = (
         ("fork_path", "record_id"),
         {"C10", "C21", "C23", "C24", "C25"},
         _C5,
-        frozenset({"C5", "C6"}),
+        frozenset({"C5", "C6", "C17"}),
     ),
     *_reads(
-        _QUEUES, ("fork_path", "record_id"), {"C10", "C21", "C23", "C24"}, _C5, _C5
+        _QUEUES,
+        ("fork_path", "record_id"),
+        {"C10", "C21", "C23", "C24"},
+        _C5,
+        frozenset({"C5", "C17"}),
     ),
 )
 """Every column C10, C18 and C21 to C26 read through the sidecar's
@@ -2609,7 +2732,13 @@ class TestUndeclaredColumn:
         )
         assert _failed(results) == read.also_empty
         for check in read.checks:
-            assert results[check].messages == (), results[check].messages
+            messages = results[check].messages
+            if check in read.also_empty:
+                # It fails for what the emptying broke elsewhere, never for
+                # the column.
+                assert not any(repr(read.column) in m for m in messages), messages
+            else:
+                assert messages == (), messages
         assert _column_skips(results, read) == []
 
     @pytest.mark.parametrize("read", _READ_COLUMNS, ids=_read_id)
@@ -2632,6 +2761,57 @@ class TestUndeclaredColumn:
                 and repr(read.column) in skip
                 for skip in results[check].skips
             ), results[check].skips
+
+
+@pytest.mark.nonconformant_emit(
+    checks={"C5", "C17"},
+    reason="ward's entry and table lack record_id while a patient names a ward",
+)
+def test_a_reference_into_an_empty_target_lacking_its_identity_fails_c17(
+    tmp_path: Path,
+) -> None:
+    """The ward table is empty and lacks `record_id`: it breaks nothing of its
+    own, but a patient's reference into it resolves to no row, so C17 fails
+    naming the patient, with no skip."""
+    listed = (OriginDecl("listed", "listed"),)
+    write_emit(
+        tmp_path,
+        types=(
+            TypeDecl(name="ward", role="dimension", origins=listed),
+            TypeDecl(
+                name="patient",
+                role="fact",
+                origins=listed,
+                properties=(
+                    prop_column(
+                        "prop__ward",
+                        "VARCHAR",
+                        history_tracked=False,
+                        temporal_class="constant",
+                        references="ward",
+                    ),
+                ),
+            ),
+        ),
+        rows={
+            "records__patient": [
+                {**structural_row("p1", 0, 0, 0, "listed", None), "prop__ward": "w1"}
+            ],
+        },
+        branches=(
+            {"fork_path": "trunk", "parent": None, "slice_at": 100, "replication": ""},
+        ),
+        defect=_drop_column_defect(
+            "ward_without_record_id", "records__ward", "record_id"
+        ),
+    )
+    result = _check(tmp_path, "C17")
+    assert result.passed is False
+    assert any(
+        "'p1'" in message and "resolves to 0 rows of 'records__ward'" in message
+        for message in result.messages
+    ), result.messages
+    assert result.skips == ()
 
 
 # ---------------------------------------------------------------------------

@@ -33,7 +33,11 @@ from fabulexa_forge.corrupters.impact.oracles_rows import (
     quoted,
     row_clause_drafts,
 )
-from fabulexa_forge.corrupters.impact.touched import act_images, written_specs
+from fabulexa_forge.corrupters.impact.touched import (
+    act_images,
+    undeclared_column_drafts,
+    written_specs,
+)
 from fabulexa_forge.reader.carriage import is_text_carried
 from fabulexa_forge.reader.conformance import (
     PS_ENGINE_ORIGIN,
@@ -213,7 +217,9 @@ def _origin_group_drafts(
 def c19_declaring_drafts(scope: "ResolutionScope") -> frozenset[int]:
     """The drafts declaring C19 (`_check_c19`): those reaching a type row
     whose origin clauses fail, an origin group more than one row shares, or
-    an engine row whose origin is not `engine`, after the operation.
+    an engine row whose origin is not `engine`, after the operation; on an
+    entry lacking a column C19 reads, those reaching the entry
+    (`undeclared_column_drafts`).
 
     Args:
         scope: The operation's resolution scope.
@@ -228,10 +234,22 @@ def c19_declaring_drafts(scope: "ResolutionScope") -> frozenset[int]:
         if kind in types:
             type_entry = types[kind]
             links = _links(spec, _origins(type_entry))
+            undeclared = undeclared_column_drafts(
+                scope,
+                spec,
+                ("fork_path", "record_id", "origin", "origin_number", *links),
+            )
+            if undeclared is not None:
+                declaring |= undeclared
+                continue
             clause = origin_clause(type_entry, links)
             declaring |= row_clause_drafts(scope, spec.name, (clause,), {})
             declaring |= _origin_group_drafts(scope, spec, type_entry)
         elif kind in engine_kinds:
+            undeclared = undeclared_column_drafts(scope, spec, ("record_id", "origin"))
+            if undeclared is not None:
+                declaring |= undeclared
+                continue
             clause = _engine_origin_clause()
             declaring |= row_clause_drafts(scope, spec.name, (clause,), {})
     return frozenset(declaring)
@@ -242,7 +260,8 @@ def c20_declaring_drafts(scope: "ResolutionScope") -> frozenset[int]:
     rows in a membership table (an added or removed row, or a write to its
     owner, join_index or joined_sim_time) whose join_index does not run
     0..n-1 or whose joined_sim_time decreases as it rises, after the
-    operation.
+    operation; on an entry lacking a column C20 reads, those reaching the
+    entry (`undeclared_column_drafts`).
 
     Args:
         scope: The operation's resolution scope.
@@ -253,6 +272,10 @@ def c20_declaring_drafts(scope: "ResolutionScope") -> frozenset[int]:
     declaring: set[int] = set()
     for spec in written_specs(scope):
         if spec.category != "membership":
+            continue
+        undeclared = undeclared_column_drafts(scope, spec, _JOIN_ORDER_COLUMNS)
+        if undeclared is not None:
+            declaring |= undeclared
             continue
         touches = [
             (draft, (image["fork_path"], image["record_id"]))

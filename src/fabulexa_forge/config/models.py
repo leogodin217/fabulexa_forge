@@ -2131,6 +2131,10 @@ class IncrementalConfig(StrictBaseModel):
         return self
 
 
+_ISO_DATE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
+"""A `date_dimension` bound's one written form."""
+
+
 class DateDimensionConfig(StrictBaseModel):
     """The inclusive calendar range the generated `dim_date` covers."""
 
@@ -2142,24 +2146,29 @@ class DateDimensionConfig(StrictBaseModel):
     @model_validator(mode="before")
     @classmethod
     def bounds_are_strings(cls, data: object) -> object:
-        """Refuse any non-string value for either bound.
+        """Refuse anything but a `YYYY-MM-DD` string for either bound.
 
-        Both bounds must arrive as `str` and be parsed here, so the author
-        sees this rule rather than a type-union failure — and so no other
-        input Pydantic's `date` would accept (an unquoted YAML date, or an
-        integer read as a Unix timestamp) can parse silently to a wrong day.
-        Reads the alias key `from` (and `from_` under populate_by_name).
+        Both bounds must arrive as `YYYY-MM-DD` strings, so the author sees
+        this rule rather than a type-union failure — and so no other input
+        Pydantic's `date` would accept (an unquoted YAML date, an integer or
+        a numeric string read as a Unix timestamp, a datetime read as its
+        day) can parse silently to a wrong day. Reads the alias key `from`
+        (and `from_` under populate_by_name).
 
         Raises:
-            ValueError: `from` or `to` is present and not a `str`.
+            ValueError: `from` or `to` is present and not a `YYYY-MM-DD`
+                string.
         """
         if not isinstance(data, dict):
             return data
         for data_key, label in (("from", "from"), ("from_", "from"), ("to", "to")):
-            if data_key in data and not isinstance(data[data_key], str):
+            if data_key in data and not (
+                isinstance(data[data_key], str)
+                and _ISO_DATE.fullmatch(data[data_key]) is not None
+            ):
                 raise ValueError(
-                    f"date_dimension.{label} must be a quoted ISO date string"
-                    f" (got {data[data_key]!r})"
+                    f"date_dimension.{label} must be a quoted ISO date string,"
+                    f" YYYY-MM-DD (got {data[data_key]!r})"
                 )
         return data
 

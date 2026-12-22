@@ -4,12 +4,21 @@ forge-pinned `dim_date` / `date_ref` dictionary and README prose."""
 
 from __future__ import annotations
 
+import json
 from dataclasses import replace
 from datetime import date
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
 from _support.computed_columns import exported_column_docs
+from _support.emit_rows import structural_row
+from _support.sidecar_builder import (
+    OriginDecl,
+    TypeDecl,
+    prop_column,
+    reference_columns,
+    write_emit,
+)
 from _support.spanning import write_spanning
 from _support.table_shapes import bare_shape
 
@@ -18,6 +27,7 @@ from exporters.companion._fixtures import (
     write_documented_emit,
     write_minimal_emit,
 )
+from fabulexa_forge import cli
 from fabulexa_forge.config.models import ExportConfig
 from fabulexa_forge.exporters.companion import dictionary as dictionary_module
 from fabulexa_forge.exporters.companion.dictionary import (
@@ -769,3 +779,109 @@ def test_readme_bound_shape_column_line_renders_pinned_bound_prose(
         " version ended, as `yyyymmdd`; NULL on the latest."
     )
     assert expected_line in text.splitlines()
+
+
+def test_fk_into_an_author_table_named_dim_date_is_no_calendar_key(
+    tmp_path: Path,
+) -> None:
+    """Without a `date_dimension` block the name `dim_date` is the author's:
+    an fk into such a table exports, and its manifest entry is an ordinary
+    reference to the table's key, not a calendar key (the nightly review's
+    trial found an older forge crash here with a KeyError)."""
+    listed = OriginDecl("listed", "listed")
+    emit_dir = tmp_path / "emit"
+    emit_dir.mkdir()
+    write_emit(
+        emit_dir,
+        types=(
+            TypeDecl(
+                name="actor",
+                role="dimension",
+                origins=(listed,),
+                properties=(
+                    prop_column(
+                        "prop__name",
+                        "VARCHAR",
+                        history_tracked=False,
+                        temporal_class="constant",
+                    ),
+                ),
+            ),
+            TypeDecl(
+                name="journey",
+                role="fact",
+                origins=(listed,),
+                properties=reference_columns(
+                    "actor_id",
+                    "actor",
+                    history_tracked=False,
+                    temporal_class="constant",
+                ),
+            ),
+        ),
+        rows={
+            "records__actor": [
+                {**structural_row("a001", 0, 0, 0, "listed", None), "prop__name": "Ann"}
+            ],
+            "records__journey": [
+                {
+                    **structural_row("j001", 0, 10, 10, "listed", None),
+                    "prop__actor_id": "a001",
+                    "ref_index__actor_id": 0,
+                }
+            ],
+        },
+        branches=(
+            {"fork_path": "trunk", "parent": None, "slice_at": 100, "replication": ""},
+        ),
+    )
+    config = {
+        "title": "Test export",
+        "mode": "dimensional",
+        "dimensional": {
+            "tables": [
+                {
+                    "name": DATE_DIMENSION_TABLE_NAME,
+                    "role": "dim",
+                    "scd": "type1",
+                    "source": {"grain": "records", "kind": "actor"},
+                    "key": ["id"],
+                    "columns": [
+                        {"name": "id", "from": "record_id"},
+                        {"name": "name", "from": "prop__name"},
+                    ],
+                },
+                {
+                    "name": "fact_journey",
+                    "role": "fact",
+                    "source": {"grain": "records", "kind": "journey"},
+                    "key": ["journey_id"],
+                    "columns": [
+                        {"name": "journey_id", "from": "record_id"},
+                        {
+                            "name": "actor_fk",
+                            "fk": {"to": DATE_DIMENSION_TABLE_NAME, "via": "reference"},
+                        },
+                    ],
+                },
+            ]
+        },
+    }
+    config_path = tmp_path / "config.yaml"
+    config_path.write_text(json.dumps(config), encoding="utf-8")
+    out = tmp_path / "out"
+    out.mkdir()
+
+    argv = ["export", str(emit_dir), str(config_path), str(out), "--fmt", "csv"]
+    assert cli.main(argv) == 0
+
+    (manifest_path,) = out.glob("*-manifest.json")
+    tables = json.loads(manifest_path.read_text(encoding="utf-8"))["tables"]
+    (fact,) = (table for table in tables if table["name"] == "fact_journey")
+    (actor_fk,) = (column for column in fact["columns"] if column["name"] == "actor_fk")
+    assert actor_fk["references"] == [
+        {"column": "id", "partial": False, "table": "dim_date", "when": None}
+    ]
+    assert "Calendar key" not in actor_fk["description"]
+    (dim,) = (table for table in tables if table["name"] == DATE_DIMENSION_TABLE_NAME)
+    assert dim["calendar"] is None

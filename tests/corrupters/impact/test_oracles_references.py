@@ -510,6 +510,18 @@ def test_c18_undeclared_binding_role_declares(
     assert bindings.declared(C18Oracle(), breaking, bound_id) == {0}
 
 
+def test_c18_decision_entry_lacking_its_lifecycle_declares_once(
+    bindings: Working,
+) -> None:
+    """With the decisions' `prop__lifecycle` dropped their entry fails (the
+    engine clause's to declare); the bindings clause, which reads it to name
+    a binding's roles, declares nothing of its own and does not fail."""
+    dropped = draft(bindings.drop(_DECISIONS, "prop__lifecycle"))
+    bound_id = draft(bindings.write(BINDINGS, _D0, "member__bound__id", "n1"))
+
+    assert bindings.declared(C18Oracle(), dropped, bound_id) == {0}
+
+
 def test_c18_binding_reached_through_its_decision_lifecycle(
     bindings: Working,
 ) -> None:
