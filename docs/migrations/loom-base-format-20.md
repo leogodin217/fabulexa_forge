@@ -85,3 +85,29 @@ ends at `slice_at`.
   A board text or test that quotes one is stale. Ids, counts, keys, event dates, amounts
   and states did not change. From these emits on, rewording a projection's description
   renames nobody.
+
+## An ask forge cannot answer
+
+A playback ask that forge cannot answer raises `PlaybackRefused`, imported from
+`fabulexa_forge.playback`: a statement that failed (DuckDB's memory limit, an unreadable
+`run.duckdb`) or a data guard that refuses the ask whole (a key the shape declares unique
+is not, a calendar key outside its range). It covers every ask: tier 1's `events`,
+`snapshot` tables and both halves of `seek`, tier 2's `window` and `state`, and a stream
+head's `events` and `seek`; for a lazy ask it comes from the pull. Its message is the
+reader's or the exporters' own, and that error is its `__cause__`. `PlaybackError` still
+means the caller broke the seam's contract. Opening a head is not an ask: what it raises
+is unchanged. Loom's `heads.asking` can narrow its catch-all to `PlaybackRefused`.
+
+## Fixed bounds and one rendering
+
+- **A range or `--next` window across a clock change.** Forge counted a wall-clock bound
+  from the tape's start on the two wall clocks, so between November and March a bound in
+  Portland was an hour early (`--to 2025-12-07T00:00:00` ended at 23:00 PST on the 6th).
+  A bound is now the zone's own instant. Loom's `wall` workaround in
+  `tests/integration/test_cascade_board.py` (the start's wall clock plus the elapsed
+  time) can go. A drip begun before the fix refuses its next window (fingerprint
+  mismatch, naming the clock change); start it again into a fresh target.
+- **Instants inside `changes`.** A whole export and a range of one config write them
+  alike. The log takes an instant's rendering from the declared table whose `render`
+  elects it, so a config without `invoices` writes `issued_at` as nanoseconds on every
+  path. Compare `versions` whole at the daily edge with the same config on both sides.

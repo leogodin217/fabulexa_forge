@@ -67,6 +67,7 @@ reads no row beyond it and releases its cursors there
 |---|---|
 | `events(T, T)` | Empty iterator |
 | `start > end`, or a negative bound | `PlaybackError` (caller-contract violation, never a data condition) |
+| A pull forge cannot answer (a failed statement, a data guard) | `PlaybackRefused`, chained from the reader's or exporters' error |
 | Bound beyond the tape's last event | Exhaustion — total, no range check |
 | Declared stream with zero in-window events | Yields nothing; `topics()` still lists it (declared intent drives topic existence) |
 
@@ -313,7 +314,8 @@ The identity pre-pass ([`streaming.md`](streaming.md) § Message key) reads
 rows, so it runs at the first pull of any answer, not at open, and once per
 head: the head memoizes it, so a seek's two phases and later asks share one
 index and deliver its `elected-key-duplicate` and `json-key-unseen` notices once. On an unmarked
-bundle its `ElectedKeyDuplicate` raises from that first pull, before any event
+bundle its `ElectedKeyDuplicate` refuses that first pull (`PlaybackRefused`, chained
+from it; [`playback.md`](playback.md) § Edge and error semantics), before any event
 is yielded.
 
 Permissive totality is inherited: semantic defects flow through verbatim; a

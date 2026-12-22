@@ -32,6 +32,7 @@ from fabulexa_forge.errors import DateRefOutOfRange
 from fabulexa_forge.exporters.dimensional.engine import build_query_specs
 from fabulexa_forge.incremental.windows import Window
 from fabulexa_forge.playback.errors import PlaybackError
+from fabulexa_forge.playback.refusal import PlaybackRefused
 from fabulexa_forge.playback.shaped import ShapedTable, open_shaped_playback
 from fabulexa_forge.reader.emit import open_emit
 
@@ -276,8 +277,9 @@ def test_window_out_of_range_key_raises_date_ref_out_of_range(tmp_path: Path) ->
     config = _recipe_config(_out_of_range_date_dimension())
     with open_emit(emit_dir) as emit:
         head = _open_head(emit, config, _anchor_for(emit))
-        with pytest.raises(DateRefOutOfRange):
+        with pytest.raises(PlaybackRefused) as refused:
             head.window(0, _TAPE_END)
+    assert isinstance(refused.value.__cause__, DateRefOutOfRange)
 
 
 def test_state_out_of_range_key_raises_date_ref_out_of_range(tmp_path: Path) -> None:
@@ -285,8 +287,9 @@ def test_state_out_of_range_key_raises_date_ref_out_of_range(tmp_path: Path) -> 
     config = _recipe_config(_out_of_range_date_dimension())
     with open_emit(emit_dir) as emit:
         head = _open_head(emit, config, _anchor_for(emit))
-        with pytest.raises(DateRefOutOfRange):
+        with pytest.raises(PlaybackRefused) as refused:
             head.state(_TAPE_END)
+    assert isinstance(refused.value.__cause__, DateRefOutOfRange)
 
 
 # ---------------------------------------------------------------------------

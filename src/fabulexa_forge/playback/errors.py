@@ -1,9 +1,10 @@
 """The playback-seam exception surface.
 
-One exception type; playback raises it for every contract violation. Never
-raised for a data condition — corrupted, drifted, or otherwise defective tape
-data flows through untouched (permissive playback); only a business rule over
-the sidecar or an ask argument can fail.
+Two exception types. `PlaybackError`: the caller broke the seam's contract.
+Never raised for a data condition — corrupted, drifted, or otherwise defective
+tape data flows through untouched (permissive playback); only a business rule
+over the sidecar or an ask argument can fail. Forge's refusal of an ask it
+cannot answer, `PlaybackRefused`, lives in `fabulexa_forge.playback.refusal`.
 
 Layer-direction invariant: imports nothing but stdlib. Never imports
 exporters.*, config, or the reader.

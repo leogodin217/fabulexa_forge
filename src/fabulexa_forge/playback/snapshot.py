@@ -38,6 +38,7 @@ from fabulexa_forge.playback.events import (
     scope_restriction,
     varchar_nulls_first_order,
 )
+from fabulexa_forge.playback.refusal import refuses, refusing_iter
 
 if TYPE_CHECKING:
     import pyarrow
@@ -358,6 +359,7 @@ class PlaybackSnapshot:
         self._record_tables: dict[str, "pyarrow.Table"] = {}
         self._membership_tables: dict[tuple[str, str], "pyarrow.Table"] = {}
 
+    @refuses
     def record_state(self, kind: str) -> "pyarrow.Table":
         """The kind's state table at T.
 
@@ -380,6 +382,7 @@ class PlaybackSnapshot:
 
         Raises:
             PlaybackError: kind is not in the head's selection.
+            PlaybackRefused: Forge cannot answer the ask.
         """
         if kind not in self._record_tables:
             resolved_record = _find_resolved_record(self._resolved, kind)
@@ -392,6 +395,7 @@ class PlaybackSnapshot:
             )
         return self._record_tables[kind]
 
+    @refuses
     def membership_state(
         self,
         owner_kind: str,
@@ -419,6 +423,7 @@ class PlaybackSnapshot:
         Raises:
             PlaybackError: (owner_kind, property_name) is not in the head's
                 selection.
+            PlaybackRefused: Forge cannot answer the ask.
         """
         key = (owner_kind, property_name)
         if key not in self._membership_tables:
@@ -474,12 +479,17 @@ class PlaybackPosition:
 
         Returns:
             A lazy iterator with entry-point-invariant seq.
+
+        Raises:
+            PlaybackRefused: From a pull forge cannot answer.
         """
-        return iter_playback_events(
-            self._emit,
-            self._resolved,
-            self._anchor,
-            self._fork_path,
-            self.at_sim_time + 1,
-            None,
+        return refusing_iter(
+            iter_playback_events(
+                self._emit,
+                self._resolved,
+                self._anchor,
+                self._fork_path,
+                self.at_sim_time + 1,
+                None,
+            )
         )

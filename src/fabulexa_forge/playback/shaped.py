@@ -85,6 +85,7 @@ from fabulexa_forge.exporters.supplements import (
 )
 from fabulexa_forge.incremental.windows import Window
 from fabulexa_forge.playback.errors import PlaybackError
+from fabulexa_forge.playback.refusal import refuses
 from fabulexa_forge.reader.emit import Emit, pin_session_timezone
 
 if TYPE_CHECKING:
@@ -601,6 +602,7 @@ class ShapedPlayback:
         """
         return self._table_decls
 
+    @refuses
     def window(
         self,
         start_sim_time: int,
@@ -643,18 +645,20 @@ class ShapedPlayback:
             PlaybackError: Negative bounds or start > end; `tables` a bare
                 str, or empty; a name tables() does not report. All before
                 any compile.
-            ExportError: WindowKeyDuplicate for a selected 'upsert' table at
-                the end horizon, on an unmarked bundle (on a marked bundle
-                the table is delivered 'snapshot' with one
-                `window-key-duplicate` notice); ElectedKeyDuplicate on a
-                selected table's guarded edge or a dim it reaches
-                (dimensional); a source
-                business rule for a plan at an opened horizon (source). The
-                ask is atomic: any of these refuses every selected table.
-            TemporalClassUnavailableError: A consulted column's temporal pair
-                is absent or out of enum (non-conformant emit).
-            DateRefOutOfRange: A selected table's `date_ref` value lies
-                outside the declared `date_dimension` range.
+            PlaybackRefused: Forge cannot answer the ask, chained from
+                the reader's or exporters' error: WindowKeyDuplicate for a
+                selected 'upsert' table at the end horizon, on an unmarked
+                bundle (on a marked bundle the table is delivered
+                'snapshot' with one `window-key-duplicate` notice);
+                ElectedKeyDuplicate on a selected table's guarded edge or a
+                dim it reaches (dimensional); a source business rule for a
+                plan at an opened horizon (source); a consulted column's
+                temporal pair absent or out of enum
+                (TemporalClassUnavailableError, non-conformant emit); a
+                selected table's `date_ref` value outside the declared
+                `date_dimension` range (DateRefOutOfRange); a statement
+                that failed (RunDatabaseError). The ask is atomic: any of
+                these refuses every selected table.
         """
         if start_sim_time < 0 or end_sim_time < start_sim_time:
             raise PlaybackError(
@@ -697,6 +701,7 @@ class ShapedPlayback:
         )
         return dimensional_tables + static_tables
 
+    @refuses
     def state(
         self,
         at_sim_time: int,
@@ -743,14 +748,16 @@ class ShapedPlayback:
                 every openable plan binds against the truncated tape.
                 last_mutation_sim_time reads bind against the recorded
                 trail the view presents, honest at T.
-            ExportError: ElectedKeyDuplicate on a selected table's guarded
-                edge or a dim it reaches (dimensional); a source business
-                rule for the plan at T (source). The ask
-                is atomic: any of these refuses every selected table.
-            TemporalClassUnavailableError: A consulted column's temporal pair
-                is absent or out of enum (non-conformant emit).
-            DateRefOutOfRange: A selected table's `date_ref` value lies
-                outside the declared `date_dimension` range.
+            PlaybackRefused: Forge cannot answer the ask, chained from
+                the reader's or exporters' error: ElectedKeyDuplicate on a
+                selected table's guarded edge or a dim it reaches
+                (dimensional); a source business rule for the plan at T
+                (source); a consulted column's temporal pair absent or out
+                of enum (TemporalClassUnavailableError, non-conformant
+                emit); a selected table's `date_ref` value outside the
+                declared `date_dimension` range (DateRefOutOfRange); a
+                statement that failed (RunDatabaseError). The ask is
+                atomic: any of these refuses every selected table.
         """
         if at_sim_time < 0:
             raise PlaybackError(_STATE_TIME_INVALID_MSG.format(at_sim_time=at_sim_time))
