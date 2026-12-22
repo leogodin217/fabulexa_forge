@@ -532,3 +532,92 @@ Not measured anywhere, so a loss of this round's gains would not show:
 
 Tonight's nightly runs on main 0d7aa9dc, i.e. this plan's baseline: its figures become the
 "before" the build's gain checks can be read against.
+
+## Decisions (recorded; none needs control)
+
+1. **The horizon store stages relations on the emit's connection, lazily, per relation.**
+   Options: (a) `AS MATERIALIZED` CTEs per statement (today's partial form): still derived once per
+   statement, and DuckDB derives every materialized CTE a wrap declares even unread (the source log
+   wraps all 100: the `versions` refusals); (b) materialize a whole horizon eagerly: pays every
+   relation of the tape (100 on Cascade) for an ask that reads 6; (c) hold horizons as Arrow in
+   Python: outside DuckDB's memory limit and spill, the very thing `corrupt`'s finding warns of; (d)
+   advance a horizon incrementally (§ 3 option 1): design-sized, not needed for G2. (e) was chosen:
+   lazy, per relation, temp tables, two horizons held, named by their recipe so compiles share them.
+   What would change it: a consumer that asks many distinct instants out of order (then (d)).
+2. **Temp tables, not an attached database.** A read-only DuckDB instance refuses `ATTACH ':memory:'`
+   and a file attach; temp tables are per connection, so a batched cursor cannot read them: the
+   reader refuses that combination (no shipped path does it) rather than open the emit read-write.
+3. **One staging surface for three causes** (horizons, the event log, the guarded results): one
+   lifecycle, one memory accounting, one refusal; the alternative, three private materializations,
+   lost on duplicated lifetime rules. Each phase still has one cause and keeps only if it gains.
+4. **No sprint worktree now** (create-sprint steps 10–11 skipped): the build is cut from main
+   after control accepts this plan, by control's launch; a worktree from today's plan branch would
+   only duplicate that.
+5. **Medians of two, three only near a line; single runs where the effect is several times the line**
+   (control 2026-12-22: figures good enough to decide). Every gain check in the build is held to
+   the same rule.
+6. **Phase 0 first**: the build needs § 3's rounds as a repo command for its own gain checks;
+   the nightly takes the same command.
+7. **Dropped under the line, not stretched**: four items within 1 to 6 points of their line (the
+   S5 rises at −15 %, −19.5 %, −4 %; C1 at 3 %) are dropped, not combined into one phase to clear
+   the line together: the policy reads per item, and combining would hide which change costs memory.
+8. **The CSV writer**, which no finding names, is planned because the measurement found it ⟨C⟩
+   (policy § Deciding: adding scope is allowed with notice; this is the notice).
+
+## Risks
+
+- **Row order from a staged table.** A guarded result and the event log's arms are read back from a
+  temp table; DuckDB returns a table's rows in insertion order while `preserve_insertion_order` is on
+  (its default; forge never turns it off). Every prototype output was byte-identical; the phases'
+  tests pin order on fixtures with ties.
+- **Memory held between asks.** The store keeps two horizons; on Cascade the rounds peaked at 1.3 GiB
+  with it, against 3.3 to 3.7 GiB without. A consumer asking two far-apart instants alternately
+  re-stages each time (correct, slower): the finding of § 3 covers it.
+- **Phase 6 may not keep** (−21 % on one run against a 20 % line).
+- **The tests that pin the old wrap** are rewritten on purpose (phase 1); a reviewer must read them
+  as such, not as weakened tests. The fixture-level comparisons of § 4 item 2 replace what they pinned.
+- **Shared gate.** The build's gain checks share `gate --exclusive` with composite's round; each
+  phase's check is about 5–10 minutes of exclusive time, batched.
+
+## Visible to authors and consumers
+
+- **No output changes**: every export, stream, drip, corrupted bundle and `validate` message is
+  byte-identical (§ 4). No config key, CLI flag or table changes.
+- **Refusals that go away**: playback asks refused today with DuckDB's out-of-memory error at the
+  default 3 GB (Cascade: `versions`, most dimensions' `state`, `fact_shift`, `fact_roster_assignment`)
+  answer; Cascade's dimensional drip (`export ... --from/--to`), refused today, runs.
+- **One new internal refusal**: a statement over a staged relation through `Emit.query_batches`
+  (no shipped caller; a library user of the reader could meet it only by composing a truncated tape
+  themselves).
+- Timing and memory figures in `docs/architecture/playback.md` § Real-scale bounds change (after
+  the sprint).
+
+## What Doesn't Change
+
+- The base-format contract and `contract/`; the reader's version gate and conformance verdicts.
+- The streaming engine and tier-1 playback (`exporters/streaming/`, `playback/events.py`): they read
+  physical tables through batched cursors.
+- Every compile's SQL text apart from the wrap; the derivations' recipes (`build_truncated_*_sql`)
+  are staged as they are.
+- The one-shot dimensional and source compiles (no tape); the base exporter outside phase 5.
+- DuckDB settings on the emit connection (threads, memory limit, spill directory).
+
+## Module Changes Summary
+
+| File | Change |
+|---|---|
+| `tools/qa/asks_cost.py` | new: § 1 rows and § 3 rounds as one command (phase 0) |
+| `src/fabulexa_forge/reader/staging.py` | new: `StagedRelation` (phase 1) |
+| `src/fabulexa_forge/reader/emit.py` | `register_staged`, staging on first read, eviction, batched refusal (1) |
+| `src/fabulexa_forge/derivations/truncated_tape.py` | the tape's relations staged (1) |
+| `src/fabulexa_forge/exporters/base_relations.py` | wrap pruned to read names, `materialized` removed (1) |
+| `src/fabulexa_forge/exporters/dimensional/engine.py` | registers the tape; `_wrap_horizon_sql` simplified (1) |
+| `src/fabulexa_forge/exporters/source/engine.py` | registers the tape (1) and the log's arms (2) |
+| `src/fabulexa_forge/playback/shaped.py` | registers the tape for `state` (1) |
+| `src/fabulexa_forge/exporters/source/events.py` | the log's arms staged (2) |
+| ⟨guard files⟩ | (3) |
+| `src/fabulexa_forge/reader/conformance.py` | one catalog snapshot; C6/C22 compare in SQL (4) |
+| `src/fabulexa_forge/exporters/base/engine.py`, `renders.py` | total copy order only where copied (5) |
+| `src/fabulexa_forge/corrupters/engine.py`, `base_writer.py`, `state.py` | drop kept tables; write without the Arrow copy; allocator thresholds (6) |
+| ⟨csv files⟩ | (7) |
+| tests and demos | as each phase's table |
