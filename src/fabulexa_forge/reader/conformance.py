@@ -3056,6 +3056,41 @@ def _row_message(
     return f"{check}: {at} record_id {record_id!r}: {reason}"
 
 
+def _c17_target_relation(
+    emit: "Emit",
+    target: "TableSpec",
+    read: tuple[str, ...],
+    catalog_tables: set[str],
+    messages: list[str],
+    skips: list[str],
+) -> str | None:
+    """The relation C17 resolves ids against in `target`, or None when it
+    cannot: the table itself; an empty relation of `read` when the table is
+    empty and its entry lacks one of `read` (no row to resolve to, and no
+    row of its own breaks anything); None when its entry lacks one on a
+    table with rows (a C17 failure) or the catalog lacks one (a skip).
+
+    Args:
+        emit: An open emit.
+        target: The records table ids name.
+        read: Its columns the resolution reads.
+        catalog_tables: Pre-fetched set of table names in the catalog.
+        messages: Accumulator for failure messages.
+        skips: Accumulator for skip messages.
+
+    Returns:
+        A SQL relation, or None.
+    """
+    if not _columns_declared(target, read, "C17", messages):
+        if target.rows > 0:
+            return None
+        columns = ", ".join(f"NULL AS {_quote_identifier(column)}" for column in read)
+        return f"(SELECT {columns} WHERE FALSE)"
+    if not _catalog_ready(emit, catalog_tables, target.name, read, "C17", skips):
+        return None
+    return _quote_identifier(target.name)
+
+
 def _c17_resolve(
     emit: "Emit",
     source: "TableSpec",
@@ -3117,11 +3152,10 @@ def _c17_resolve(
     target_columns = ("fork_path", "record_id") + (
         ("record_index",) if ref_index is not None else ()
     )
-    if not _columns_declared(
-        target, target_columns, "C17", messages
-    ) or not _catalog_ready(
-        emit, catalog_tables, target.name, target_columns, "C17", skips
-    ):
+    target_relation = _c17_target_relation(
+        emit, target, target_columns, catalog_tables, messages, skips
+    )
+    if target_relation is None:
         return
     index_select = (
         f', min(t."record_index"), TRY_CAST(r.{_quote_identifier(ref_index)} AS BIGINT)'
@@ -3131,7 +3165,7 @@ def _c17_resolve(
     index_group = f", r.{_quote_identifier(ref_index)}" if ref_index is not None else ""
     rows = emit.query(
         f'SELECT r."record_id", r.{cq}, count(t."record_id"){index_select} '
-        f"FROM {sq} r LEFT JOIN {_quote_identifier(target.name)} t "
+        f"FROM {sq} r LEFT JOIN {target_relation} t "
         f'ON t."fork_path" = r."fork_path" AND t."record_id" = r.{cq} '
         f"WHERE r.{cq} IS NOT NULL{kind_filter} "
         f'GROUP BY r.rowid, r."record_id", r.{cq}{index_group} '
@@ -3331,17 +3365,16 @@ def _check_c17_ids_of_kind_in(
                 f"name kind {kind!r}, which has no records table"
             )
             continue
-        if not _columns_declared(
-            target, ("fork_path", "record_id"), "C17", messages
-        ) or not _catalog_ready(
-            emit, catalog_tables, target.name, ("fork_path", "record_id"), "C17", skips
-        ):
+        target_relation = _c17_target_relation(
+            emit, target, ("fork_path", "record_id"), catalog_tables, messages, skips
+        )
+        if target_relation is None:
             continue
         unresolved = emit.query(
             f"SELECT x.record_id, x.id FROM ("
             f'  SELECT m."fork_path" AS fork_path, m."record_id" AS record_id, '
             f"    unnest(string_split(m.{eq}, ',')) AS id {joined} AND {kq} = ?"
-            f") x LEFT JOIN {_quote_identifier(target.name)} t "
+            f") x LEFT JOIN {target_relation} t "
             f'ON t."fork_path" = x.fork_path AND t."record_id" = x.id '
             f'WHERE t."record_id" IS NULL ORDER BY x.record_id, x.id',
             (kind,),

@@ -603,8 +603,8 @@ selection naming no declared table materializes it without opening a horizon
 or a truncated tape, and its answer is identical at every `T` and every
 window. The range guard is data-dependent and so runs per ask, over the ask's
 materialized tables, after the selection gates and `WindowKeyDuplicate` and
-before the ask returns; a violation raises `DateRefOutOfRange` from the ask —
-the one way a `date_ref`-bearing ask refuses after open.
+before the ask returns; a violation refuses the ask (`PlaybackRefused`, chained
+from `DateRefOutOfRange`) — the one way a `date_ref`-bearing ask refuses after open.
 
 **Table selection.** `tables` is any non-empty collection of the names
 `tables()` reports (a singleton included), or `None` for the whole shape. Set

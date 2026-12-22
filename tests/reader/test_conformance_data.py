@@ -2691,6 +2691,57 @@ class TestUndeclaredColumn:
             ), results[check].skips
 
 
+@pytest.mark.nonconformant_emit(
+    checks={"C5", "C17"},
+    reason="ward's entry and table lack record_id while a patient names a ward",
+)
+def test_a_reference_into_an_empty_target_lacking_its_identity_fails_c17(
+    tmp_path: Path,
+) -> None:
+    """The ward table is empty and lacks `record_id`: it breaks nothing of its
+    own, but a patient's reference into it resolves to no row, so C17 fails
+    naming the patient, with no skip."""
+    listed = (OriginDecl("listed", "listed"),)
+    write_emit(
+        tmp_path,
+        types=(
+            TypeDecl(name="ward", role="dimension", origins=listed),
+            TypeDecl(
+                name="patient",
+                role="fact",
+                origins=listed,
+                properties=(
+                    prop_column(
+                        "prop__ward",
+                        "VARCHAR",
+                        history_tracked=False,
+                        temporal_class="constant",
+                        references="ward",
+                    ),
+                ),
+            ),
+        ),
+        rows={
+            "records__patient": [
+                {**structural_row("p1", 0, 0, 0, "listed", None), "prop__ward": "w1"}
+            ],
+        },
+        branches=(
+            {"fork_path": "trunk", "parent": None, "slice_at": 100, "replication": ""},
+        ),
+        defect=_drop_column_defect(
+            "ward_without_record_id", "records__ward", "record_id"
+        ),
+    )
+    result = _check(tmp_path, "C17")
+    assert result.passed is False
+    assert any(
+        "'p1'" in message and "resolves to 0 rows of 'records__ward'" in message
+        for message in result.messages
+    ), result.messages
+    assert result.skips == ()
+
+
 # ---------------------------------------------------------------------------
 # DuckDB's filter pushdown on a column emptied by UPDATE
 # ---------------------------------------------------------------------------

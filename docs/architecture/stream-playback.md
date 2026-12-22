@@ -374,7 +374,7 @@ arguments. All checks are open-, resolve-, or call-time business rules:
 | Open gates | The streaming eager pass: resolvability, vocabulary, naming, selection, change scope, elections; single-branch | The pass's `ExportError` / election identities (plus the reader-domain `TemporalClassUnavailableError`), at `open_stream_playback` |
 | Bound validity | `start ≤ end`, both non-negative when given; `seek` position non-negative and its `end`, when given, greater than the position | `PlaybackError` (seam contract) |
 | Render self-vetting | `resolve_stream_render` runs the eager pass verbatim, head or no head | The same identities, at `resolve_stream_render` |
-| A selection's database read | A `where` selection's spine runs inside the stream's query | `RunDatabaseError`, from the first pull of an answer, never at open |
+| A selection's database read | A `where` selection's spine runs inside the stream's query | `PlaybackRefused`, chained from the reader's `RunDatabaseError`, from the first pull of an answer, never at open |
 | Debezium anchor | `fmt='debezium'` requires a resolved anchor | The format's `ExportError` identity, at `resolve_stream_render` |
 | Debezium block | `fmt='debezium'` requires the `debezium` block (the source identity) | The format's `ExportError` identity, at `resolve_stream_render` |
 | Timestamp anchor | `timestamp_ms` requires a render resolved with an anchor | `ExportError` — the render surface's own anchor-requirement rule, at the call |

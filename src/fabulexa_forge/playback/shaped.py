@@ -507,9 +507,10 @@ def _open_source(
 
     Open validates the FULL-export shape. A config whose `columns` /
     `rename` names `last_mutation_sim_time` therefore opens and serves
-    `state()`; its first `window()` ask raises `SourceColumnUnresolved` from
-    the windowed plan build — the source mode's one windowed refusal,
-    surfaced as a plan-time error rather than a decl field (the refusal is
+    `state()`; its first `window()` ask refuses with `PlaybackRefused`,
+    chained from the windowed plan build's `SourceColumnUnresolved` — the
+    source mode's one windowed refusal, surfaced as a plan-time error
+    rather than a decl field (the refusal is
     per-column, not per-table-class; a dimensional decl's class is never a
     refusal).
 
@@ -828,8 +829,8 @@ def open_shaped_playback(
     last_mutation_sim_time by the mode's reserved output-name check (the
     presentation-name posture). After open, the only ask-time refusals are
     the data guards (WindowKeyDuplicate on an unmarked bundle,
-    ElectedKeyDuplicate, a source business rule) and the selection gates
-    (`PlaybackError`). The shape is the config's mode + mode
+    ElectedKeyDuplicate, a source business rule), each as `PlaybackRefused`,
+    and the selection gates (`PlaybackError`). The shape is the config's mode + mode
     section + shared exporter features; the config's rebase block is not
     read (the caller resolves the anchor) and its incremental block is not
     read (cadence-boundary sequences are the caller's job — the seam speaks

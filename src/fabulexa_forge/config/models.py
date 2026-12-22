@@ -2146,7 +2146,7 @@ class DateDimensionConfig(StrictBaseModel):
     @model_validator(mode="before")
     @classmethod
     def bounds_are_strings(cls, data: object) -> object:
-        """Refuse any non-string value for either bound.
+        """Refuse anything but a `YYYY-MM-DD` string for either bound.
 
         Both bounds must arrive as `YYYY-MM-DD` strings, so the author sees
         this rule rather than a type-union failure — and so no other input
