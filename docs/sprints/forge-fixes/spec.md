@@ -93,7 +93,13 @@ b. **C17, C19 and C20 skip an undeclared identity column** (`fork_path`, `record
    C10/C18/C24 do. Test: `TestUndeclaredColumn` gains these checks' identity reads.
 c. **Coverage gaps of revendor-20's review (items 5, 6):** `_bound_literal`'s edge branches; C25's oracle
    body and C18's oracle paths. Measured on the whole suite first; a test only where nothing decides the
-   branch.
+   branch. Measured (branch coverage over phase 1's gate run, `a051f18f`, 14,524 tests): `_bound_literal`
+   missed four branches (a non-finite bound, a float bound on DOUBLE, an integer bound past every double, an
+   integer `max` a double rounds up), now decided by `TestC24::test_bound_a_value_meets_as_the_bound_itself`;
+   C18's oracles missed one line (a decision entry without `prop__lifecycle` on the bindings emit), now
+   `test_c18_decision_entry_lacking_its_lifecycle_declares_once`; C25's oracle body is covered and its one
+   missed line, the guard for a keyed kind with no table or no key columns, is unreachable through `corrupt`
+   (it refuses a non-conformant source; drift never touches `presentation_id`), so no test.
 d. **The nightly review's trial:** `DateDimensionConfig.bounds_are_strings` takes `'86400'` as 1970-01-02
    (fix: a bound is `YYYY-MM-DD` exactly); `_bound_literal` clamps a `max` below every BIGINT to -2^63, so
    -2^63 passes it (fix: clamp the upper side one below); an fk into an author table named `dim_date`

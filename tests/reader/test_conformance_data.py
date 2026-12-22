@@ -12,6 +12,7 @@ emptied by UPDATE, are judged at the end. `to_csv_text` is exercised directly.
 from __future__ import annotations
 
 import json
+import math
 from dataclasses import dataclass
 from functools import partial
 from typing import TYPE_CHECKING
@@ -1657,6 +1658,9 @@ def _bounded(
 
 
 _OUT_OF_BOUNDS = "a bounded cell and its history value lie outside the bounds"
+_OUT_OF_BOUNDS_MARK = pytest.mark.nonconformant_emit(
+    checks={"C24"}, reason=_OUT_OF_BOUNDS
+)
 
 
 def _set_history_value(emit_dir: Path, value: str) -> None:
@@ -1768,6 +1772,63 @@ class TestC24:
         result = _check(emit_dir, "C24")
         assert result.passed is False
         assert len(result.messages) == 2, result.messages
+
+    @pytest.mark.parametrize(
+        ("column", "value", "passes"),
+        [
+            pytest.param(
+                _bounded("DOUBLE", max=9.5),
+                9.75,
+                False,
+                id="double_above_a_fractional_max",
+                marks=_OUT_OF_BOUNDS_MARK,
+            ),
+            pytest.param(_bounded("DOUBLE", max=9.5), 9.25, True, id="double_below_it"),
+            pytest.param(
+                _bounded("DOUBLE", max=-math.inf),
+                0.0,
+                False,
+                id="double_above_a_max_of_minus_infinity",
+                marks=_OUT_OF_BOUNDS_MARK,
+            ),
+            pytest.param(
+                _bounded("BIGINT", min=-math.inf),
+                -(2**63),
+                True,
+                id="least_bigint_above_a_min_of_minus_infinity",
+            ),
+            pytest.param(
+                _bounded("DOUBLE", min=10**400),
+                1e308,
+                False,
+                id="greatest_double_below_a_min_past_every_double",
+                marks=_OUT_OF_BOUNDS_MARK,
+            ),
+            pytest.param(
+                _bounded("DOUBLE", max=2**53 + 3),
+                float(2**53 + 4),
+                False,
+                id="double_a_max_rounds_up_to",
+                marks=_OUT_OF_BOUNDS_MARK,
+            ),
+            pytest.param(
+                _bounded("DOUBLE", max=2**53 + 3),
+                float(2**53 + 2),
+                True,
+                id="double_below_that_max",
+            ),
+        ],
+    )
+    def test_bound_a_value_meets_as_the_bound_itself(
+        self, column: dict[str, object], value: float, passes: bool, tmp_path: Path
+    ) -> None:
+        """A fractional, infinite, or no-double bound holds a cell and its
+        history to the bound itself: a value fails, twice, exactly when the
+        bound excludes it."""
+        emit_dir = _write_bounded_world(tmp_path, column, value)
+        result = _check(emit_dir, "C24")
+        assert result.passed is passes, result.messages
+        assert len(result.messages) == (0 if passes else 2), result.messages
 
     @pytest.mark.parametrize(
         ("value", "passes"),
