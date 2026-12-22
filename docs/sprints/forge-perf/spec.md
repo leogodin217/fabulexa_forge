@@ -1,0 +1,417 @@
+# Sprint: forge-perf — forge's performance round (plan finish item H1)
+
+## Purpose
+
+Cut the wall time and peak memory of forge's runs that cost the most, with every output
+byte-identical, so that QA (plan items E1 to E3) runs on the final, faster code and loom's
+Cascade board (G2) can play the whole tape: a playback ask should cost about the tables it
+returns, not a whole re-derivation of the tape up to its instant.
+
+Standard tier (plan note). Built from forge main **0d7aa9dc** (stream-created, cascade-exports
+and origin-off are in); the build takes its final baseline there. This plan changes no source:
+every figure below is from prototypes in a scratch clone (`proto*` branches, thrown away).
+
+## How it was measured
+
+- Trees: `landed` = forge main 5bd7eb3d + the three accepted branches merged (787458a0), and
+  main 0d7aa9dc once it landed. The two have the same `src/` and `tests/`; they differ only in
+  Cascade's `base.yaml` (comments) and `stream.yaml` (`created_sim_time` on six topics), so
+  only Cascade's stream rows are re-measured on main.
+- Emits: `~/.cache/forge-control/emits/65e40fad5/<world>/bundle` (nhs, security-logs, retail,
+  cascade-coffee-supply), read only.
+- Each row is one process under `~/.claude/handoffs/control2/gate --exclusive`
+  `/usr/bin/time -v`: wall, peak RSS (GiB = kB / 1024²), CPU seconds (user + sys) and the
+  1-minute load at its start. **THP `always [madvise] never` for every figure.** DuckDB at
+  forge's defaults (4 threads, 3 GB limit). The harness (`m.sh`, `asks.py`, `baseline.sh`) is
+  described in § Measurement kit; outputs and logs are kept in `~/.cache/forge-perf-plan/`.
+- Disturbance: all runs share the machine with other sessions' editors and agents (load 2 to
+  4 at most starts). Rows whose start load exceeded 8 are marked `*`: their wall may be
+  disturbed, and their CPU seconds are given instead where it matters. The baseline agrees
+  with the 2026-12-22 nightly on the same code (nhs drip 36.0 s nightly vs 35.5 s here; nhs
+  dimensional 6.63 vs 6.58 s; security-logs dimensional 9.03 vs 8.97 s).
+- Decisive before/after figures are medians of two or three runs where the effect is near a
+  line; an effect far past its line (a factor of two or more) is decided on one run each side,
+  as control allowed (2026-12-22: "figures good enough to decide each item").
+
+## 1. Where the time and memory go today
+
+`F` = `<tree>/.venv/bin/fabulexa-forge`, `E` = the emit root, `X` = `<tree>/docs/examples`.
+Peaks in GiB. One run each on `landed` (787458a0, same src as main).
+
+| Row | Command | nhs | security-logs | retail | Cascade |
+|---|---|---|---|---|---|
+| validate | `F validate E/<w>/bundle` | 2.98 s / 0.27 | 2.46 s / 0.56 | 2.06 s / 0.36 | 15.49 s / 0.48 |
+| base | `F export E/<w>/bundle X/<w>/base.yaml OUT --fmt csv` | 1.91 s / 0.40 | 3.02 s / 0.84 | 1.84 s / 0.56 | 4.98 s / 0.46 |
+| source | same, `source.yaml` | 4.68 s / 1.37 | 4.25 s / 0.64 | 2.10 s / 0.56 | 13.70 s / **2.65** |
+| dimensional | same, `dimensional.yaml` | 6.58 s / 0.46 | 8.97 s / 1.22 | 2.21 s / 0.51 | 11.18 s / 0.55 |
+| stream | `F stream E/<w>/bundle X/<w>/stream.yaml --fmt jsonl --sink file --out OUT --fast` | 7.56 s / 1.10 | 6.12 s / 0.79 | 2.53 s / 0.59 | 12.79 s / 1.30 (main: ⟨S⟩) |
+| drip (the tape's last day) | `F export ... dimensional.yaml OUT --fmt csv --from D --to D+1` | **35.45 s / 2.10** | 10.26 s / 2.03 | 2.38 s / 1.01 | **refused**: DuckDB out of memory at 3 GB after 27-36 s (two runs) |
+| corrupt | `F corrupt E/<w>/bundle --config X/<w>/corrupt.yaml --out OUT` (Cascade: `tools/every_operation.py`'s config, it publishes none) | 9.83 s / 1.80 | **45.61 s / 3.42** | 7.28 s / 1.94 | **75.7 s* / 6.98** (over the 4 GiB bound) |
+
+The board's asks (Cascade, `docs/sprints/cascade-board/asks.md` on loom-port, reproduced
+through forge's own API with `asks.py`: `open_shaped_playback(...).window(T1, T2, tables=(t,))`
+or `.state(T, tables=(t,))`, one table per ask as loom asks; "mid" = the cadence edge after half
+the tape). One process per round; peak is the round's.
+
+| Round (Cascade) | Asks | Command | Wall / peak | Refused (out of memory at 3 GB) |
+|---|---|---|---|---|
+| the board's app (11 source tables), window 4 h, mid | 11 | `asks.py E/cascade/bundle X/cascade/source.yaml --at 0.5 --cadence 4h --tables <app>` | 24.7 s / 3.32 | `versions` |
+| app, state at day 0 (what a relation connector provisions) | 11 | `... --at 0 --ask state` | 17.3 s / 2.38 | `versions` |
+| the board's warehouse (14 dimensional tables), window 24 h, mid | 14 | `... dimensional.yaml --at 0.5 --cadence 24h --tables <warehouse>` | 11.4 s / 1.59 | none |
+| warehouse, state at day 0 | 14 | `... --at 0 --ask state` | 58.8 s / 3.35 | `dim_account`, `dim_order`, `dim_employee` |
+| warehouse, state mid | 14 | `... --at 0.5 --ask state` | 104.4 s / 3.62 | 5 |
+| every source table, window 1 h, mid | 52 | `... source.yaml --at 0.5 --cadence 1h` | 58.4 s / 3.32 | `versions` |
+| every dimensional table, window 24 h, mid | 56 | `... dimensional.yaml --at 0.5 --cadence 24h` | 76.9 s / 3.40 | `fact_shift`, `fact_roster_assignment` |
+| every dimensional table, state mid | 56 | `... --ask state` | 357.7 s / 3.65 | most dimensions (asks.md's list) |
+| the stream's one pull (cdc head) | 1 | `asks.py E/cascade/bundle X/cascade/stream.yaml` | 9.1 s / 1.28 (main: ⟨P⟩) | — |
+
+**Where it goes** (statement-level profiles: every DuckDB statement on the emit's connection
+timed, and the peak-RSS rise attributed to the statement that caused it; `expprof.py`, `sqlprof.py`):
+
+1. **Every playback ask and every drip window re-derives the tape up to its instant inside each
+   statement.** A truncated-tape relation (`records__<kind>` as of T: one history as-of join per
+   tracked property, three translation joins per reference) is a CTE that DuckDB inlines at each
+   read site. One source ask on Cascade (`support_cases`, 1,697 rows) runs 17 statements, each
+   carrying all 100 CTEs (368 KB of SQL); its main statement takes 2.8 s. The same statement over
+   the 10 relations it reads, each materialized once, takes 0.99 s to materialize and **0.05 s**
+   to run, and a second ask at the same instant pays only the 0.05 s. `dim_account`'s state ask
+   at mid-tape is refused for memory after 23.5 s as sent; over its 6 relations materialized
+   (0.66 s) it answers in 0.05 s. The nhs drip runs 216 statements of 0.5 to 0.8 s each, every
+   one re-deriving the horizon; its range-guard aggregates set most of the peak's rises.
+   Pruning the 90 unread CTEs alone gains nothing (2.87 vs 2.76 s): the cost is the inlined
+   derivation, not the SQL text.
+2. **The source event log is one statement.** On Cascade, 23 arms (one per events source,
+   358 `LAG` windows) under one global `ROW_NUMBER` sort of 714,645 wide rows: 5.2 s of 13.3 s,
+   lifting the peak from 0.47 to 2.78 GiB alone. Thread count, a batched fetch and
+   `preserve_insertion_order=false` do not move it (2.3 to 3.0 GiB in every variant): the memory is
+   the plan, not the result. Run arm by arm into one staged table and numbered over it, the same
+   rows come out (identical digest) in 3.4 s at 1.5 GiB.
+3. **The date-range guard runs each guarded fact query twice** (MIN/MAX, then the write): 32
+   statements, 1.5 s of nhs dimensional's 6.6 s (23 %); 0.3 s of security-logs' 9.0 s (3 %).
+4. **The CSV writer is most of a large CSV export.** security-logs dimensional: 3.4 s converting
+   Arrow columns to Python values (`_converted_at_once`, a round-trip check per temporal column)
+   and 2.6 s in `csv.writerows`, of 9.0 s. No finding names it; found by this measurement.
+5. `corrupt`, `validate` and the three S5 memory rises: § 2, items 3, 11, 12 and 8 to 10 (agents'
+   profiles).
+
+## 2. Each finding: build, drop or file
+
+The bar (policy § Performance): build only what cuts a run's wall time by more than 10 % or its
+peak memory by more than 20 %, output byte-identical; smaller wins are dropped or filed.
+
+| # | Finding (slug) | Measured | Fate |
+|---|---|---|---|
+| 1 | `a-board-whose-asks-cost-more-than-their-windows-cover-runs-away-and-stops-answering` (forge's part) | horizon store prototype: app round 24.7 → 6.2 s, 3.32 → 1.19 GiB; warehouse state mid 104.4 s → 5.2 s, 3.62 → 0.66 GiB; every dimensional window 76.9 → 17.5 s; **no ask refused** (fact_shift and fact_roster_assignment, refused at 6 GB today, answer at 3 GB) | **Build**, phase 1 |
+| 2 | `source-event-log-s-lag-json-stage-is-the-largest-share-of-a-source-export-s-peak-memory` | Cascade log stage 2.68 → 1.5 GiB, 5.1 → 3.4 s; source export ⟨L⟩ | **Build**, phase 2 |
+| 5 | `the-date-reference-range-guard-re-runs-every-fact-query-...` | nhs dimensional ⟨G1⟩; nhs drip after phase 1 ⟨G2⟩ | ⟨fate⟩, phase 3 |
+| 6 | `nhs-drip-s-peak-memory-rose-27-1-48-to-1-88-gib-...` | nhs drip 36.0 s / 2.10 GiB → 8.2 s / 1.03 GiB with the horizon store (−77 % wall, −53 % peak) | **Closed by phase 1** (its cause, the hash joins' retained memory across the range-guard queries, disappears with the inline re-derivation) |
+| 4 | `forge-s-export-writers-open-duckdb-without-the-reader-s-thread-cap-memory-limit-and-spill-directory` | ⟨W⟩ | ⟨fate⟩ |
+| 3 | `corrupt-holds-its-working-set-in-arrow-...` | ⟨agent corrupt⟩ | ⟨fate⟩ |
+| 7 | `security-logs-s-dimensional-export-peak-rose-from-0-78-to-1-05-gib-in-s5-sprint-1` | ⟨agent marked⟩ | ⟨fate⟩ |
+| 8 | `s5-sprint-4-s-always-ranked-carry-raised-retail-stream-peak-memory-...` | ⟨agent marked⟩ | ⟨fate⟩ |
+| 9 | `s5-sprint-4-s-total-copy-order-raised-base-records-exports-peak-memory-...` | ⟨agent marked⟩ | ⟨fate⟩ |
+| 10 | `s5-sprint-5-s-per-row-closing-version-relation-raised-a-clean-nhs-dimensional-export-s-peak-...` | ⟨agent marked⟩ | ⟨fate⟩ |
+| 11 | `conformance-check-c1-re-checks-the-vendored-json-schema-on-every-call-...` | ⟨agent validate⟩ | ⟨fate⟩ |
+| 12 | `validate-on-cascade-43-at-base-format-20` | ⟨agent validate⟩ | ⟨fate⟩ |
+| + | (new) the CSV writer renders cell by cell | ⟨C⟩ | ⟨fate⟩ |
+
+## 3. The playback asks
+
+**What forge must change.** An ask today costs its horizon because every statement of every ask
+re-derives the truncated tape inline (§ 1, cause 1): the cost is per statement, and an ask has
+10 to 20 statements. The change is a **horizon store**: each truncated-tape relation an ask reads
+is materialized once per horizon, on the emit's own connection, and every later statement at that
+horizon (the same ask's checks and notices, the next table's ask, the next window's start horizon)
+reads it. Phase 1 builds it. Measured on the prototype (Cascade, the board's own tables):
+
+| Round | Today | With the store |
+|---|---|---|
+| app (11 source tables), window 4 h, mid | 24.7 s, 3.32 GiB, `versions` refused | 6.2 s, 1.19 GiB, all answered |
+| app, state at day 0 | 17.3 s, 2.38 GiB, `versions` refused | 4.0 s, 0.48 GiB |
+| warehouse (14), window 24 h, mid | 11.4 s, 1.59 GiB | 6.5 s, 1.13 GiB |
+| warehouse, state day 0 / mid | 58.8 s / 104.4 s, 3 / 5 refused | 4.4 s / 5.2 s, 0.34 / 0.66 GiB, none refused |
+| all 52 source tables, window 1 h, mid | 58.4 s | 10.4 s, 1.28 GiB |
+| all 56 dimensional tables, window 24 h, mid | 76.9 s, 2 refused | 17.5 s, 1.18 GiB, none refused |
+| all 56 dimensional tables, state mid | 357.7 s, most refused | 12.9 s, 0.80 GiB, none refused |
+
+Per ask after the store: median 0.1 to 0.3 s; the dearest are `versions` (the event log, 2.2 s)
+and `fact_order_line` (0.9 s). **The whole-world asks fit in memory**: no round of the board's
+tables passes 1.3 GiB, and every ask refused today at 3 GB (and at 6 GB) answers at 3 GB.
+
+**Does an ask then cost about its window?** Close to it, not literally. With the store a
+cadenced round pays one horizon's materialization (the relations its tables read, at the new
+window end; the start horizon is the previous round's end, already held) plus each table's
+compile over materialized relations, which grows with the state at T, not with the window. For
+the board that is the difference that matters: loom's sustainable speed is cadence ÷ round
+time, and the app's 4-hour round drops from 24.7 s to about 6 s (speed ≈ 2,300 instead of ≈ 580),
+the warehouse's daily round from 11.4 s to 6.5 s. The one whole-tape play (G2's last proof) then
+needs no ask over 3 GB and no round over about 18 s at the board's cadences.
+
+**A literal per-window cost is design-sized**, and this plan files it rather than builds it
+(it is not needed for G2 by these numbers). Options, for the finding:
+1. *Advance the horizon*: derive the relations at T2 from those at T1 by applying only the
+   history in (T1, T2] (records touched in the window recomputed, the rest carried). Cost ∝
+   window for the store; each table's compile still reads the whole state at T.
+2. *Per-table delta compile*: each output table compiled as a delta over the window's events
+   (incremental view maintenance). Cost ∝ window end to end; a second compile path per mode
+   to keep identical to the full export — the largest risk to fidelity.
+3. *Batch the round on loom's side*: one ask naming all of a head's tables (forge supports
+   `tables=S` today); with the store it saves only the per-ask Python (about 0.05 s per table).
+Recommendation recorded in the finding: 1 if a later board needs sub-second rounds on a tape
+longer than Cascade's; nothing before.
+
+
+## Scope
+
+**Capabilities touched** (`docs/CAPABILITIES.md`): the reader (a staged-relation surface on the
+emit connection), derivations (the truncated tape presented through staged relations), playback
+tier 2 and the incremental driver (both read the tape), the source exporter (the event log), the
+dimensional exporter (the date-range guard), ⟨writers⟩, ⟨others by § 2⟩.
+
+**Not included**
+- A literal per-window ask cost (§ 3, options 1 and 2): filed as a large finding.
+- The streaming engine and tier-1 playback: they read physical tables through batched cursors
+  (`Emit.query_batches`), never a truncated tape; nothing of theirs was over a line.
+- Anything that changes what an author writes or a consumer reads (§ Visible).
+
+## Breaking changes
+
+None outside forge. Inside: `shadow_base_relations` no longer wraps every base table into every
+statement, only those it reads, and no longer declares any `MATERIALIZED`; the tests that pin the
+old wrap text and the two that run compiled SQL on a raw DuckDB connection (`tests/_support/query_peak.py`)
+change with it (phase 1). `docs/architecture/playback.md` § Realization: name shadowing (a
+normative algorithm) is rewritten after the sprint to say the replacing relations are staged.
+
+## Success criteria
+
+- [ ] Every phase's named rows gain what its section says, measured on the real emits at the
+      phase's end (median of two; three when within 5 points of a line), or the phase is reverted.
+- [ ] Every output byte-identical (§ 4): no golden under `tests/**/golden/**` moves; the
+      clean-identity kit's `compare` matches on every published config (Cascade's included);
+      the answer digests of § 4 match; drips and corrupted bundles equal.
+- [ ] Every ask of § 3's rounds answers at DuckDB's default 3 GB; Cascade's drip of its last day runs.
+- [ ] `make check` green at every phase (`flock -o ~/.claude/handoffs/control2/forge-suite.lock ~/.claude/handoffs/control2/gate make check`).
+
+## Contracts
+
+Signatures and docstrings only; no defaults (Principle 7); nothing for later work (Principle 8).
+
+```python
+# src/fabulexa_forge/reader/staging.py  (new)
+
+STAGED_SCHEMA_PREFIX: str
+"""`temp."_forge_staged_` — the reserved name prefix of a staged relation. No compiled
+query, sidecar name or author name can begin with it (forge's internal CTE aliases begin
+with `_` and are never schema-qualified; base tables are never `temp`)."""
+
+
+@dataclass(frozen=True)
+class StagedRelation:
+    """A relation forge materializes on the emit's own connection before a statement reads it.
+
+    name: `_forge_staged_<sha256 of statements, first 16 hex>`; a pure function of the
+        statements, so the same recipe is staged once however many compiles name it.
+    statements: The ordered statements that build it: the first creates the temp table
+        (`CREATE TEMP TABLE "<name>" AS <select>`), any later one inserts into it
+        (`INSERT INTO "<name>" <select>`) — the event log's arms, one at a time.
+    horizon: The truncation position T the relation presents, for a truncated-tape
+        relation; None for a relation with no horizon (an event log, a guarded result).
+    single_read: True when the relation is dropped after the first statement that reads it
+        completes (a guarded result, an event log: read once, then its memory returned);
+        False for a horizon relation, kept until evicted.
+    """
+
+    name: str
+    statements: tuple[str, ...]
+    horizon: int | None
+    single_read: bool
+
+
+def staged_relation(
+    statements_of: "Callable[[str], tuple[str, ...]]",
+    horizon: int | None,
+    single_read: bool,
+) -> StagedRelation:
+    """Build a StagedRelation whose statements name it.
+
+    Args:
+        statements_of: Given the relation's quoted temp-table name, its build statements.
+        horizon: As StagedRelation.horizon.
+        single_read: As StagedRelation.single_read.
+
+    Returns:
+        The relation, its name derived from the statements built for a placeholder name
+        and then substituted (so the name does not depend on itself).
+    """
+
+
+def staged_reference(relation: StagedRelation) -> str:
+    """`SELECT * FROM temp."<name>"` — the replacing SELECT a compile uses in place of the
+    relation's recipe."""
+
+
+# src/fabulexa_forge/reader/emit.py  (Emit, modified)
+
+class Emit:
+    def register_staged(self, relations: "Iterable[StagedRelation]") -> None:
+        """Make relations stageable on this emit's connection; build none of them yet.
+
+        A registered relation is built (its statements run, in order) the first time a
+        statement run through `query` or `query_typed` names it, and only then: a compile
+        that wraps every base table names only those its query reads, so an ask builds only
+        what it reads. Registration is shared with every `with_sidecar` view of this emit.
+        Registering a name already registered with the same statements does nothing.
+
+        Horizon relations are held for the two most recently used horizons; building one for
+        a third horizon first drops every relation of the least recently used horizon that
+        the statement being run does not read. A single-read relation is dropped once the
+        first statement that reads it has completed (DESCRIBE excluded). Every staged table
+        is temporary to this connection and goes with it at `close`. No setting changes what
+        a statement returns: a statement over staged relations returns exactly the rows, in
+        exactly the order, of the same statement over their recipes.
+
+        Args:
+            relations: The relations to register.
+
+        Raises:
+            RunDatabaseError: A relation's build statement fails (raised from the `query` or
+                `query_typed` that needed it); DuckDB's out-of-memory error carries the
+                FABULEXA_FORGE_DUCKDB_MEMORY_LIMIT sentence as every query's does.
+        """
+
+    def query_batches(self, sql: str, parameters: tuple[object, ...], batch_rows: int) -> ...:
+        """As today, and: a statement that names a staged relation is refused with
+        RunDatabaseError before it runs (a batched cursor is its own connection and cannot
+        see the emit connection's temporary tables). No shipped caller does: the streaming
+        engine and tier-1 playback read physical tables."""
+
+
+# src/fabulexa_forge/derivations/truncated_tape.py  (modified)
+
+@dataclass(frozen=True)
+class TruncatedTape:
+    """As today, and:
+
+    base_relations: physical base-table name -> `staged_reference(...)` of that table's
+        truncated relation (no longer the recipe itself).
+    staged: one StagedRelation per base table (horizon = at_sim_time, single_read False),
+        whose single statement creates it from today's recipe (build_truncated_history_sql,
+        build_truncated_records_sql, build_truncated_membership_sql, unchanged). Whoever
+        compiles against the tape registers `staged` on the emit that will run the compile
+        (`Emit.register_staged`) before running any statement of it.
+    """
+
+
+def open_truncated_tape(sidecar: Sidecar, fork_path: str, at_sim_time: int) -> TruncatedTape:
+    """As today; still pure (no connection). The same (sidecar, fork_path, T) gives the same
+    staged names, so two compiles at one horizon share every relation they both read."""
+
+
+# src/fabulexa_forge/exporters/base_relations.py  (modified)
+
+def shadow_base_relations(sql: str, base_relations: "Mapping[str, str]") -> str:
+    """Wrap a compiled query so the mapped base-table names it reads resolve to their
+    replacements: one CTE per mapped name whose quoted identifier occurs in `sql`, none for
+    the others (a replacing relation reads no sibling, so the CTEs have no edges among
+    them). The `materialized` flag is removed: staging replaced it. Binding rules unchanged.
+    `sql` must read at least one mapped name; a query over no base table is not wrapped."""
+
+
+# src/fabulexa_forge/exporters/source/events.py  (modified)
+
+def build_event_log_sql(...) -> "EventLogSql":
+    """As today, except the arms are no longer one UNION ALL: returns the numbering query
+    over one single-read StagedRelation whose statements are the arms, in today's arm order
+    (create from the first, insert each later one), and that relation, for the caller to
+    register. The numbered rows and their order are today's: ROW_NUMBER over the same order
+    key, over the same rows."""
+
+
+# src/fabulexa_forge/exporters/date_dimension.py  (modified; phase 3 if kept)
+
+def stage_guarded_specs(emit: "Emit", specs: "Sequence[QuerySpec]") -> "list[QuerySpec]":
+    """Stage each part of every spec the range guard probes, and return the specs with those
+    parts replaced by `staged_reference(...)` of their single-read relation (the others
+    unchanged). `check_date_refs_in_range` and the writers then read the staged rows: the
+    fact query runs once, the guard still refuses before any write, and the rows written are
+    the staged rows in their staged order."""
+```
+
+## Phases
+
+Gates, every phase (policy § Verification budget, forge; control 2026-12-22): `flock -o
+~/.claude/handoffs/control2/forge-suite.lock ~/.claude/handoffs/control2/gate make check`
+(lint, mypy strict, the whole suite at 12 workers; queue for the lock, never drop to 6). A
+failing run stops early; after a fix the failed tests first, then `make check` once. Each phase
+ends with its **gain check** on the real emits: its named rows, before (the phase's base commit)
+and after, one exclusive run at a time, batched, letting waiting suites through after about ten
+minutes of exclusive time. A phase that does not gain what it names is reverted and filed with its
+numbers. The byte-identity check of § 4 for the rows it touches runs in the same batch.
+
+⟨PHASES⟩
+
+## 4. How byte-identical output is proven
+
+No row may move: this round has no named cause for any output change, so every golden and
+capture is held to "no move" (control's allowed-moves file for the sprint lists none). The proof,
+in the order a phase meets it:
+
+1. **forge's own goldens**, `tests/**/golden/**` (factory.toml `repos.goldens`; the corrupter
+   goldens, the clean-identity goldens of `tests/integration/test_clean_identity.py`, the playback
+   and streaming goldens): `make check` at every phase, and `git diff --stat <phase base> --
+   'tests/**/golden/**'` empty at every phase end. A golden that moves stops the phase.
+2. **The new and migrated tests** of each phase compare the staged path with the inline path
+   on the fixture worlds, row for row and in order (phase 1: every truncated relation, staged vs
+   recipe, at several T on the spanning fixture and a marked bundle; phase 2: the event log arm by
+   arm vs one statement; phase 3: guarded tables written from the staged result vs the part).
+   The existing consistency algebra (`tests/playback`, `tests/incremental` horizon acceptance:
+   `window` deltas reconcile to `state`, `state(slice_at)` equals the export) runs unchanged.
+3. **The clean-identity kit** (`~/.claude/handoffs/s5-design/clean-identity`, read by the nightly):
+   `run_all.sh capture` on main 0d7aa9dc before phase 1 into the sprint's own baseline directory,
+   then `run_all.sh compare` after each phase whose rows it covers (every published world and config,
+   Cascade's four now that main carries them): every line `match`, exit 0.
+4. **The real-emit captures this plan made** (`~/.cache/forge-perf-plan/base1/out/`: every mode,
+   the drips and the corrupted bundles of nhs, security-logs, retail and Cascade on 787458a0, the
+   same src as main): `diff -r` of each phase's outputs, drips included (the nhs and security-logs
+   drips are the horizon store's one-shot evidence). Cascade's drip has no baseline (it is refused
+   today); its proof is the fixture algebra plus `state(T)` = export at the tape's end.
+5. **Answer digests of playback asks** (`asks.py --hash`: per table its name, delivery class, Arrow
+   schema and every row in order, SHA-256): Cascade source windows at ¼, ½, 0.97 and states at 0,
+   ¼, end; dimensional windows at ¼, ½, 0.97 and states at 0, ¼, end; nhs and security-logs source
+   and dimensional windows at ¼ and ¾, dimensional states at ½ and end. Every ask that answers on
+   main must give the same digest; an ask refused on main has no digest to hold (its answer is held
+   by 2 and by the bridging theorem at the end).
+6. **Corrupt and validate** (if their phases are kept): the corrupted bundle's `defects.json` and
+   `base.json` byte-identical and every table equal both ways (EXCEPT ALL); `validate`'s stdout,
+   stderr and exit identical on the four clean emits and on the three corrupted bundles of item 4.
+
+The prototypes passed 1, 2 (with the named test migrations), 4 and 5 where run: ⟨IDENT⟩.
+
+## 5. Phases: see § Phases above.
+
+## 6. What tonight's nightly measures, and what to add
+
+The nightly (`factory.toml` `[nightly]`, 02:00, forge's checks) measures today:
+- `clean-identity`: every published (world, config) exported once, compared with the accepted
+  records, wall and peak per export (22 configs; **Cascade's four join from main 0d7aa9dc**, since
+  `run_all.sh` runs every world with a `docs/examples/<world>/`).
+- `drip-timings`: nhs and security-logs drips (the peaks kit), one run, wall and peak.
+- `real-emit-nhs`, `real-emit-security-logs`: corrupt (every operation and the packed config) and
+  every export of the corrupted bundles, wall and peak per step.
+- `coverage`, `kit-selftests`.
+
+Not measured anywhere, so a loss of this round's gains would not show:
+1. **The playback asks.** Add a nightly check `asks` that runs a fixed round on Cascade through
+   forge's own API: the board's app tables (window 4 h at ½, state at 0), its warehouse tables
+   (window 24 h at ½, state at ½), every dimensional table's state at ½, with wall, peak and the
+   number of refused asks. The driver belongs in forge (`tools/qa/asks_cost.py`, phase ⟨n⟩), the
+   check line in factory.toml (control's). Flag: any refused ask; wall or peak drift as configured.
+2. **Cascade's drip** in `drip-timings` (`peaks.sh <tree> night nhs security-logs cascade-coffee-supply`):
+   it is refused today, so add it only after phase 1 lands (it would fail tonight).
+3. **validate** and **corrupt** wall and peak as rows of their own for Cascade (the largest emit):
+   `validate` is timed nowhere; corrupt on Cascade (6.98 GiB today, over the 4 GiB bound) is not run.
+   ⟨depends on § 2 items 3, 12⟩
+4. The source export of Cascade is in clean-identity from tonight (2.65 GiB today): no new check.
+
+Tonight's nightly runs on main 0d7aa9dc, i.e. this plan's baseline: its figures become the
+"before" the build's gain checks can be read against.
