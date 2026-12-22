@@ -29,8 +29,8 @@ every figure below is from prototypes in a scratch clone (`proto*` branches, thr
   disturbed, and their CPU seconds are given instead where it matters. The baseline agrees
   with the 2026-12-22 nightly on the same code (nhs drip 36.0 s nightly vs 35.5 s here; nhs
   dimensional 6.63 vs 6.58 s; security-logs dimensional 9.03 vs 8.97 s).
-- Decisive before/after figures are medians of two or three runs where the effect is near a
-  line; an effect far past its line (a factor of two or more) is decided on one run each side,
+- Before/after figures are medians of two or three runs where the effect is small against run-to-run
+  noise (up to 15 % on one tree); an effect of a factor of two or more is shown on one run each side,
   as control allowed (2026-12-22: "figures good enough to decide each item").
 
 ## 1. Where the time and memory go today
@@ -91,8 +91,8 @@ timed, and the peak-RSS rise attributed to the statement that caused it; `exppro
 4. **The CSV writer is most of a large CSV export.** security-logs dimensional: 3.4 s converting
    Arrow columns to Python values (`_converted_at_once`, a round-trip check per temporal column)
    and 2.6 s in `csv.writerows`, of 9.0 s. No finding names it; found by this measurement.
-5. `corrupt`, `validate` and the three S5 memory rises: § 2, items 3, 11, 12 and 8 to 10 (agents'
-   profiles).
+5. `corrupt`, `validate`, the base copy order and the S5 memory rises: § 2 (profiles by three
+   prototype agents in scratch worktrees, each measured through the same gate).
 
 ## 2. Each item: build, leave or file, ranked by what the data says it is worth
 
@@ -173,7 +173,7 @@ dimensional exporter (the date-range guard), the writers (CSV streaming and rend
 **Not included**
 - A literal per-window ask cost (§ 3, options 1 and 2): filed as a large finding.
 - The streaming engine and tier-1 playback: they read physical tables through batched cursors
-  (`Emit.query_batches`), never a truncated tape; nothing of theirs was over a line.
+  (`Emit.query_batches`), never a truncated tape; their profiles showed nothing worth a change (the stream rank item, § 2).
 - Anything that changes what an author writes or a consumer reads (§ Visible).
 
 ## Breaking changes
@@ -608,9 +608,8 @@ Tonight's nightly runs on main 0d7aa9dc, i.e. this plan's baseline: its figures 
 4. **No sprint worktree now** (create-sprint steps 10–11 skipped): the build is cut from main
    after control accepts this plan, by control's launch; a worktree from today's plan branch would
    only duplicate that.
-5. **Medians of two, three only near a line; single runs where the effect is several times the line**
-   (control 2026-12-22: figures good enough to decide). Every gain check in the build is held to
-   the same rule.
+5. **Medians of three where an effect is small against noise; single runs where it is several times
+   larger** (control 2026-12-22: figures good enough to decide). The build's gain checks follow the same rule.
 6. **Phase 0 first**: the build needs § 3's rounds as a repo command for its own gain checks;
    the nightly takes the same command.
 7. **Ranked by worth, not by a line** (owner, 2026-12-22): built where the gain or the design pays for
@@ -628,7 +627,7 @@ Tonight's nightly runs on main 0d7aa9dc, i.e. this plan's baseline: its figures 
 - **Memory held between asks.** The store keeps two horizons; on Cascade the rounds peaked at 1.3 GiB
   with it, against 3.3 to 3.7 GiB without. A consumer asking two far-apart instants alternately
   re-stages each time (correct, slower): the finding of § 3 covers it.
-- **Phase 6 may not keep** (−21 % on one run against a 20 % line).
+- **Phase 6's gain is from one run** (−21 % peak on security-logs); the median may be smaller. It is kept on its design either way.
 - **The tests that pin the old wrap** are rewritten on purpose (phase 1); a reviewer must read them
   as such, not as weakened tests. The fixture-level comparisons of § 4 item 2 replace what they pinned.
 - **Shared gate.** The build's gain checks share `gate --exclusive` with composite's round; each
