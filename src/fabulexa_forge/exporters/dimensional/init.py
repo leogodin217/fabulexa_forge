@@ -12,6 +12,7 @@ the export never disagree on what an edge is.
 
 from __future__ import annotations
 
+from collections import Counter
 from itertools import groupby
 from typing import TYPE_CHECKING
 
@@ -32,6 +33,11 @@ from fabulexa_forge.exporters.init_annotations import (
 from fabulexa_forge.exporters.keys_init import propose_key_election, render_keys_block
 from fabulexa_forge.exporters.slice_only import is_slice_only
 from fabulexa_forge.notices import Notice
+from fabulexa_forge.predicate_values import (
+    ELEM_LIFECYCLE_COLUMN,
+    ELEM_ROLE_NAME_COLUMN,
+    ROLES_ENGINE_WRITTEN,
+)
 from fabulexa_forge.reader.records_columns import (
     PROP_PREFIX,
     RECORDS_TABLE_PREFIX,
@@ -79,8 +85,8 @@ _LIFECYCLE_ENGINE_WRITTEN: frozenset[str] = frozenset(
 #: ones as commented candidates (`_is_supply_timeline`).
 _SUPPLY_ENGINE_WRITTEN: frozenset[str] = frozenset({"capacity", "booking_supply"})
 
-#: The contract's `engine_written` value of a collection of role bindings.
-_ROLES_ENGINE_WRITTEN = "roles"
+#: The one reference field of a collection of role bindings (C18).
+_ROLE_MEMBER_FIELD = "bound"
 
 
 def _versions_per_record(sidecar: Sidecar, kind: str, prop: str) -> str:
@@ -456,10 +462,10 @@ def _membership_candidates(
 ) -> list[str]:
     """Commented `fk via: membership` candidates for a kind's collections.
 
-    One candidate per dimension-role kind in a reference field's
-    `member__<f>__kind` `references_kinds`; `elem__` columns get none. A role
-    collection's note adds the `where` its edge needs: the sidecar declares no
-    role names, and without one the edge repeats a record bound to several.
+    A collection of role bindings gives its role candidates
+    (`_role_candidates`). Any other gives one candidate per dimension-role kind
+    in a reference field's `member__<f>__kind` `references_kinds`; `elem__`
+    columns get none.
 
     Args:
         sidecar: The open emit's sidecar.
@@ -474,12 +480,9 @@ def _membership_candidates(
         membership = find_membership_table(
             sidecar, kind, collection, f"{kind}.{collection}"
         )
-        role_note = (
-            "; add where: {elem__role_name: <role>} to the fk, or a record bound"
-            " to several repeats its row"
-            if membership.engine_written == _ROLES_ENGINE_WRITTEN
-            else ""
-        )
+        if membership.engine_written == ROLES_ENGINE_WRITTEN:
+            lines += _role_candidates(sidecar, kind, collection)
+            continue
         for field in reference_fields(membership):
             member_kinds = sidecar.column(
                 membership.name, f"member__{field}__kind"
@@ -492,10 +495,58 @@ def _membership_candidates(
                         f"{{name: {field}_{target}_id, fk: {{to:"
                         f" {_target_stub_name(sidecar, target)}, via: membership,"
                         f" property: {collection}, member_field: {field}}}}}",
-                        f"member of '{collection}' of dimension-role '{target}'"
-                        f"{role_note}",
+                        f"member of '{collection}' of dimension-role '{target}'",
                     )
                 )
+    return lines
+
+
+def _role_candidates(sidecar: Sidecar, kind: str, collection: str) -> list[str]:
+    """Commented role-bound `fk via: membership` candidates for one roles
+    collection of a type.
+
+    One per role its lifecycles declare in `collection` whose kind has role
+    `dimension`, in lifecycle then role order: `{name: <role>_id, fk: {to:
+    <target's stub name>, via: membership, property: <collection>,
+    member_field: bound, where: {elem__role_name: <role>}}}`. A role name two
+    of the type's lifecycles declare in the collection adds `elem__lifecycle:
+    <L>` to the `where`, which then picks one lifecycle's bindings. A role no
+    row holds is proposed too, and the comment says so.
+
+    Args:
+        sidecar: The open emit's sidecar.
+        kind: The type owning the collection.
+        collection: `roles__bound` or `roles__output`.
+
+    Returns:
+        Commented column-entry lines.
+    """
+    registry = sidecar.lifecycles()
+    roles = [
+        (lifecycle, role)
+        for lifecycle in sidecar.types()[kind].lifecycles
+        for role in registry[lifecycle].roles.values()
+        if role.collection == collection
+    ]
+    declared_by = Counter(role.name for _lifecycle, role in roles)
+    lines: list[str] = []
+    for lifecycle, role in roles:
+        if sidecar.role_of(role.kind) != "dimension":
+            continue
+        where = f"{ELEM_ROLE_NAME_COLUMN}: {role.name}"
+        if declared_by[role.name] > 1:
+            where = f"{ELEM_LIFECYCLE_COLUMN}: {lifecycle}, {where}"
+        lines.append(
+            _candidate_line(
+                f"{{name: {role.name}_id, fk: {{to:"
+                f" {_target_stub_name(sidecar, role.kind)}, via: membership,"
+                f" property: {collection}, member_field: {_ROLE_MEMBER_FIELD},"
+                f" where: {{{where}}}}}}}",
+                f"role '{role.name}' of lifecycle '{lifecycle}', dimension-role"
+                f" '{role.kind}'; declared, so proposed whether or not a row holds"
+                " it",
+            )
+        )
     return lines
 
 
@@ -804,8 +855,9 @@ def generate_init_config(emit: Emit, notice_sink: NoticeSink) -> str:
     `correlation` candidates to fact-role targets (any-kind, tracked and
     engine-kind edges of a fact type stay here), and `fk via: membership`
     candidates per dimension-role kind of a reference field
-    (`find_membership_table`, `reference_fields`), a role collection's naming
-    the `where` its edge needs. A target's stub name is `dim_<T>` for a type and
+    (`find_membership_table`, `reference_fields`), or, on a role collection,
+    one per declared dimension-role role, bound by its `where`
+    (`_role_candidates`). A target's stub name is `dim_<T>` for a type and
     `<name of the K table>` for an engine kind `K`. No candidate carries
     `target_key`.
 

@@ -15,7 +15,8 @@ Shared by the predicate value-check, every-mode and events-gate tests
   - `prop__code` (constant VARCHAR, `enum_domains` `CODES`: 45 values, more
     than a refusal lists).
 - `bed` (dimension, lifecycle `stay`; no row): its roles collections'
-  `elem__lifecycle` is bound to `stay`.
+  `elem__lifecycle` is bound to `stay`; `stay` declares the role `carer` (a
+  patient, `roles__bound`) and `porter` (a patient, `roles__output`).
 - `engine__occurrence` (fact engine kind; no row): the any-kind reference
   `subject` over bed / patient, and the collection `attendees` whose field
   `who` references patient.
@@ -36,6 +37,7 @@ from _support.sidecar_builder import (
     EngineKindDecl,
     LifecycleDecl,
     OriginDecl,
+    RoleDecl,
     StateDecl,
     TypeDecl,
     any_kind_reference_columns,
@@ -54,6 +56,7 @@ PATIENTS_TABLE = "records__patient"
 OCCURRENCES_TABLE = "records__engine__occurrence"
 ATTENDEES_TABLE = "membership__engine__occurrence__attendees"
 ROLES_BOUND_TABLE = "membership__bed__roles__bound"
+ROLES_OUTPUT_TABLE = "membership__bed__roles__output"
 
 WARDS: dict[str, str | None] = {
     "p1": "north",
@@ -123,7 +126,10 @@ _STAY = LifecycleDecl(
         StateDecl("waiting"),
         StateDecl("discharged", terminal=True, deactivates_record=True),
     ),
-    roles=(),
+    roles=(
+        RoleDecl("carer", PATIENT, "roles__bound"),
+        RoleDecl("porter", PATIENT, "roles__output"),
+    ),
 )
 
 _OCCURRENCE_DECL = EngineKindDecl(

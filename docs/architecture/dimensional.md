@@ -1318,8 +1318,10 @@ stub for every key of `Sidecar.types()` and `Sidecar.engine_kinds()` — one stu
 over its one `records__<kind>` table — and takes each kind's role from
 `Sidecar.role_of(kind)`. The registry's contract tokens `"dimension"` / `"fact"` map to
 the config `role` tokens `dim` / `fact` — the only transformation between registry
-value and emitted token. `init` proposes no `where` and no `state`: splitting one kind
-into several output tables is the author's (§ Selecting rows: `where` and `state`).
+value and emitted token. `init` proposes no `source.where` and no `state`: splitting one
+kind into several output tables is the author's (§ Selecting rows: `where` and `state`).
+The one `where` it writes is a role candidate's `fk.where`, which binds the edge to the
+role the lifecycle declares (§ Edge candidates).
 
 **Order and names.** The `keys` block, then one entry per type in name order — the
 type's stub followed by its one journey fact when the type runs a lifecycle — then one
@@ -1379,8 +1381,9 @@ unedited proposal's facts carry their dimension keys:
 Every other edge of a fact type stays a candidate: an any-kind reference, a tracked
 reference (the records grain would read the record's last value, not the fact's), a
 reference into an engine kind (its stub is commented out and its name is the author's),
-and every membership edge (it fans the fact out per binding without the role `where`,
-whose values are data `init` does not read). Dimension stubs, journey facts and
+and every membership edge (without a role `where` it fans the fact out per binding; a
+role candidate carries its declared role's `where`, but which roles a fact keys on is
+the author's, and a declared role may bind no row). Dimension stubs, journey facts and
 engine-kind stubs gain no active edge. The `fk` renders the target's `record_index`
 election and the correlation stays `record_id`-space, as the dim and fact ids do
 ([`key-election.md`](key-election.md) § Boundaries), so the two agree.
@@ -1402,7 +1405,8 @@ and membership locator the export uses:
 | fixed reference `prop__<p>` to a dimension-role kind | `{name: <p>_id, fk: {to: <target's stub name>, via: reference, path: [prop__<p>]}}` |
 | fixed reference `prop__<p>` to a fact-role kind | `{name: <p>_id, correlation: prop__<p>}` |
 | any-kind reference `prop__<p>` | one `fk` candidate per dimension-role kind in `references_kinds`, named `<p>_<kind>_id`, with `path: [{column: prop__<p>, kind: <kind>}]`; and, when any listed kind is fact-role, `{name: <p>_id, correlation: prop__<p>}` followed by `{name: <p>_kind, from: ref_kind__<p>}` |
-| membership reference field `<f>` of a collection `<c>` the kind owns | one `fk via: membership` candidate per dimension-role kind in `member__<f>__kind`'s `references_kinds`, with `property: <c>` and `member_field: <f>`. On a collection of role bindings (`engine_written: roles`) its comment also says to add `where: {elem__role_name: <role>}`: without it a record bound to several roles repeats its row, and the sidecar declares no role names for `init` to fill in |
+| membership reference field `<f>` of a collection `<c>` the kind owns, not a collection of role bindings | one `fk via: membership` candidate per dimension-role kind in `member__<f>__kind`'s `references_kinds`, with `property: <c>` and `member_field: <f>` |
+| a collection of role bindings `<c>` (`engine_written: roles`) of a type | one candidate per role the type's lifecycles declare in `<c>` whose `kind` has role `dimension`, in lifecycle then role order: `{name: <role>_id, fk: {to: <stub of the role's kind>, via: membership, property: <c>, member_field: bound, where: {elem__role_name: <role>}}}`. A role name two of the type's lifecycles declare in `<c>` adds `elem__lifecycle: <L>` to its `where`. Bound to one role, the edge does not repeat a record bound to several. A role no row holds is proposed too, and the comment says so: the declaration, not the rows, is what `init` reads |
 
 A target's stub name is `dim_<T>` for a type and, for an engine kind `K`, the
 placeholder `<name of the K table>`, since that stub's name is the author's.
@@ -1821,8 +1825,8 @@ always receives a validated `Literal["csv","duckdb"]`.
   constant fixed reference to a type is safe to activate: a zero-hop edge to a stub
   `init` proposed, read at the fact's own grain. Tracked references stay candidates (a
   records-grain fact would read the last value, not the fact's), as do any-kind,
-  engine-kind and membership edges (no target name yet, or a role `where` `init`
-  cannot read). Keying fact stubs `from: record_index` instead was rejected: fact ids
+  engine-kind and membership edges (no target name yet, a fan-out per binding, or a
+  role `init` declares but whose use as a fact key is the author's call). Keying fact stubs `from: record_index` instead was rejected: fact ids
   and correlations are `record_id`-space by contract, so it would break fact-to-fact
   joins.
 - **A dimension stub offers its supply timelines as candidates only.** A supply

@@ -91,8 +91,11 @@ spelling to write.
 
 The last one shipped an empty table with a `predicate-value-outside-domain` notice; it is
 an error in every mode, and the notice no longer exists. A value the emit declares and
-no row holds is still fine. A typo'd **role name** is still not caught: the emit does not
-declare role names, so `elem__role_name: drivr` gives an empty table at exit 0.
+no row holds is still fine. A typo'd **role name** was not caught at this pin: the emit
+did not declare role names, so `elem__role_name: drivr` gave an empty table at exit 0.
+From base format 20 the lifecycles declare their roles, and a role name no lifecycle
+declares for that collection is refused at load, with the close match, like any other
+value; a declared role no row holds is still fine.
 
 `init --mode dimensional` proposes one `fact_<T>_journey` per type that runs a lifecycle,
 in place of one `fact_<T>_<L>` per lifecycle.

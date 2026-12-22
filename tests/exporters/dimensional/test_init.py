@@ -1309,31 +1309,214 @@ def test_type2_stub_carries_no_edge_candidate(supply_text: str) -> None:
     ]
 
 
-def test_role_collection_candidate_names_the_where_its_edge_needs(
-    tmp_path: Path,
-) -> None:
-    """A role collection's candidate parses and its note says which `where` to
-    add; the same stub's capacity collection candidate carries no such note."""
+def test_role_collection_candidate_is_bound_by_its_role(tmp_path: Path) -> None:
+    """A role collection's candidate is named for its declared role and
+    carries the `where` that binds it; the same stub's capacity collection
+    candidate carries none."""
     write_roles_emit(tmp_path)
     stub = stub_named(propose(tmp_path), "fact_ticket")
     (role, capacity) = (line for line in stub.lines if "via: membership" in line)
     assert parse_candidate(role) == {
-        "name": "bound_region_id",
+        "name": "desk_id",
         "fk": {
             "to": "dim_region",
             "via": "membership",
             "property": "roles__bound",
             "member_field": "bound",
+            "where": {"elem__role_name": "desk"},
         },
     }
     assert role.endswith(
-        "  # candidate: member of 'roles__bound' of dimension-role 'region'; add"
-        " where: {elem__role_name: <role>} to the fk, or a record bound to several"
-        " repeats its row"
+        "  # candidate: role 'desk' of lifecycle 'triage', dimension-role 'region';"
+        " declared, so proposed whether or not a row holds it"
     )
+    assert "add where" not in "\n".join(stub.lines)
     assert capacity.endswith(
         "  # candidate: member of 'capacity__holders' of dimension-role 'region'"
     )
+
+
+def _role_lifecycle(name: str, roles: tuple[RoleDecl, ...]) -> LifecycleDecl:
+    """A one-state lifecycle of the role-edges emit's `ticket`."""
+    return LifecycleDecl(
+        name=name, initial_state="open", states=(StateDecl("open"),), roles=roles
+    )
+
+
+_ROLE_BINDINGS = (
+    # (ticket, join_index, lifecycle, role, region)
+    ("t1", 0, "triage", "desk", "r1"),
+    ("t1", 1, "triage", "backup", "r2"),
+    ("t1", 2, "billing", "desk", "r2"),
+    ("t2", 0, "triage", "desk", "r2"),
+)
+"""The role-edges emit's `roles__bound` rows: t1 binds three regions."""
+
+
+def write_role_edges_emit(dest: Path) -> None:
+    """The fact type `ticket` (t1, t2) runs `triage` (roles `desk` and
+    `backup`, regions, and `auditor`, a ticket) and `billing` (role `desk`, a
+    region, in `roles__bound`; `receipt`, a region, in `roles__output`, which
+    no row holds), each on run 1; `_ROLE_BINDINGS` are its bindings. Two
+    regions, r1 and r2."""
+    listed = (OriginDecl("listed", "listed"),)
+    lifecycles = ("triage", "billing")
+    write_emit(
+        dest,
+        types=(
+            TypeDecl(
+                name="ticket",
+                role="fact",
+                origins=listed,
+                lifecycles=lifecycles,
+                element_columns={
+                    "roles__bound": role_elements(),
+                    "roles__output": role_elements(),
+                },
+            ),
+            TypeDecl(name="region", role="dimension", origins=listed),
+        ),
+        lifecycles=(
+            _role_lifecycle(
+                "triage",
+                (
+                    RoleDecl("desk", "region", "roles__bound"),
+                    RoleDecl("backup", "region", "roles__bound"),
+                    RoleDecl("auditor", "ticket", "roles__bound"),
+                ),
+            ),
+            _role_lifecycle(
+                "billing",
+                (
+                    RoleDecl("desk", "region", "roles__bound"),
+                    RoleDecl("receipt", "region", "roles__output"),
+                ),
+            ),
+        ),
+        rows={
+            "records__region": [
+                structural_row(region, index, 0, 0, "listed", None)
+                for index, region in enumerate(("r1", "r2"))
+            ],
+            "records__ticket": [
+                {
+                    **structural_row(ticket, index, 0, 0, "listed", None),
+                    **{
+                        f"prop__{cell}__{lifecycle}": value
+                        for lifecycle in lifecycles
+                        for cell, value in (
+                            ("state", "open"),
+                            ("run", 1),
+                            ("entered", 0),
+                        )
+                    },
+                }
+                for index, ticket in enumerate(("t1", "t2"))
+            ],
+            "membership__ticket__roles__bound": [
+                membership_row(
+                    ticket,
+                    0,
+                    None,
+                    join_index,
+                    {
+                        "elem__lifecycle": lifecycle,
+                        "elem__run": 1,
+                        "elem__role_name": role,
+                        "member__bound__kind": "region",
+                        "member__bound__id": region,
+                    },
+                )
+                for ticket, join_index, lifecycle, role, region in _ROLE_BINDINGS
+            ],
+            "history": [
+                history_row("ticket", ticket, f"{series}__{lifecycle}", 0, value)
+                for ticket in ("t1", "t2")
+                for lifecycle in lifecycles
+                for series, value in (("state", "open"), ("run", "1"))
+            ],
+        },
+    )
+
+
+@pytest.fixture(scope="module")
+def role_edges_dir(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """The role-edges emit, built once per module."""
+    dest = tmp_path_factory.mktemp("role_edges")
+    write_role_edges_emit(dest)
+    return dest
+
+
+def _role_fk(collection: str, where: dict[str, str]) -> dict[str, object]:
+    """A role candidate's `fk` into `dim_region`."""
+    return {
+        "to": "dim_region",
+        "via": "membership",
+        "property": collection,
+        "member_field": "bound",
+        "where": where,
+    }
+
+
+def test_one_role_candidate_per_declared_dimension_role(role_edges_dir: Path) -> None:
+    """One candidate per declared role of a dimension kind, in lifecycle then
+    role (the sidecar's name) order, each collection on its own; `auditor` (a fact kind) gets none;
+    `desk`, declared by both lifecycles, names its lifecycle; `receipt`, which
+    no row holds, is proposed."""
+    stub = stub_named(propose(role_edges_dir), "fact_ticket")
+    assert candidates(stub.lines) == [
+        {
+            "name": "backup_id",
+            "fk": _role_fk("roles__bound", {"elem__role_name": "backup"}),
+        },
+        {
+            "name": "desk_id",
+            "fk": _role_fk(
+                "roles__bound",
+                {"elem__lifecycle": "triage", "elem__role_name": "desk"},
+            ),
+        },
+        {
+            "name": "desk_id",
+            "fk": _role_fk(
+                "roles__bound",
+                {"elem__lifecycle": "billing", "elem__role_name": "desk"},
+            ),
+        },
+        {
+            "name": "receipt_id",
+            "fk": _role_fk("roles__output", {"elem__role_name": "receipt"}),
+        },
+    ]
+
+
+def _uncomment_role_candidates(text: str, lifecycles: Sequence[str]) -> str:
+    """The proposal with the role candidates of `lifecycles` uncommented."""
+    return "".join(
+        uncomment(line)
+        if any(f"of lifecycle '{lifecycle}'" in line for lifecycle in lifecycles)
+        else line
+        for line in text.splitlines(keepends=True)
+    )
+
+
+@pytest.mark.parametrize(
+    ("lifecycle", "desk"),
+    [("triage", {"t1": 0, "t2": 1}), ("billing", {"t1": 1, "t2": None})],
+)
+def test_uncommented_role_candidates_load_and_multiply_no_row(
+    role_edges_dir: Path, tmp_path: Path, lifecycle: str, desk: dict[str, int | None]
+) -> None:
+    """One lifecycle's role candidates, uncommented, load and export: one
+    `fact_ticket` row per ticket although t1 binds three regions, each column
+    the dim key of the region bound in its role."""
+    text = _uncomment_role_candidates(propose(role_edges_dir), [lifecycle])
+    out = export_proposal(role_edges_dir, text, tmp_path)
+    with duckdb.connect(str(out), read_only=True) as conn:
+        rows = conn.execute(
+            "SELECT id, desk_id FROM fact_ticket ORDER BY id"
+        ).fetchall()
+    assert rows == list(desk.items())
 
 
 @pytest.mark.parametrize("text_fixture", ["spanning_text", "local_text", "supply_text"])

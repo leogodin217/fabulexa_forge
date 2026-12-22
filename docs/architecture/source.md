@@ -1487,8 +1487,7 @@ writer semantics, CSV posture, and incremental gating are owned by
 - **A value outside its declared domain is refused; an undeclared domain is not
   invented.** Whether a value is checkable is a producer choice: `enum_domains` covers a
   property only where the scenario declared it closed-domain, and a property that
-  partitions a kind's rows often declares none. A typo there, as a typo'd role name,
-  still empties the unit at exit 0, and the net for it is the run-and-profile authoring
+  partitions a kind's rows often declares none. A typo there still empties the unit at exit 0, and the net for it is the run-and-profile authoring
   workflow. That is no reason to let a typo on a declared column ship an empty table
   too.
 - **The log publishes its order in a column.** A relation has no inherent row
