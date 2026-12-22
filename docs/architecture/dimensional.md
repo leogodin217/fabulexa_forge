@@ -1217,6 +1217,206 @@ forge code involved. A determinism check over a DuckDB dataset therefore compare
 table contents, never file bytes (the QA determinism gate,
 [`tools/qa/determinism.sh`](../../tools/qa/determinism.sh)).
 
+### An emptied value
+
+An **emptied** value is one a record held and then lost: a patient leaves her
+ward, an account loses its representative until the next one takes over. The
+bundle's `history` gives the column a NULL row at that instant, and the value
+stays empty until a later row fills it again. Only a column the sidecar marks
+`may_be_emptied` can be emptied; the mark says "may", not "does" (a marked column
+may never be emptied in a given emit). The export shows an emptied value as it is,
+an empty cell from that instant, never as "no change":
+
+| Table | What stands there |
+|---|---|
+| type 2 dimension (one row per version of a record) | a version of its own with the column empty, between the value before and the one after, or last when the record ends empty |
+| type 1 dimension, or a fact's own column | empty when the record ends empty |
+| fact key `fk: {via: reference}` through the column | empty for every fact of a record that ends empty, earlier facts too: the key is read from the record as it stands at the tape's end |
+| history fact, `fk: {via: value}` | a row with an empty key for the gap; `where: {value: {not_in: [null]}}` leaves it out, and the rows before and after keep their own ends |
+| any table, written as CSV | an empty field, the same as an empty text |
+
+The queries below run on this config over the pathway recipe world
+([`../recipes/README.md`](../recipes/README.md) § The pathway world), where Cara
+(`p003`) leaves her ward on 2024-01-03 at 18:00 and her ward is empty from then
+to the tape's end. A test exports the world with this config and runs every query.
+
+```yaml
+# dimensional.yaml
+title: "Riverside Hospital: data warehouse"
+mode: dimensional
+dimensional:
+  tables:
+    - name: dim_ward
+      role: dim
+      scd: type1
+      source: {grain: records, kind: ward}
+      key: [ward_id]
+      columns:
+        - {name: ward_id, from: record_id}
+        - {name: ward_name, from: prop__name}
+    - name: dim_patient                 # one row per version of a patient
+      role: dim
+      scd: type2
+      source: {grain: records, kind: patient}
+      key: [patient_id, valid_from]
+      columns:
+        - {name: patient_id, from: record_id}
+        - {name: patient_name, from: prop__name}
+        - {name: ward_id, from: prop__ward}
+        - {name: valid_from, derived: {scd_window: valid_from}}
+        - {name: valid_to, derived: {scd_window: valid_to}}
+    - name: fact_patient                # one row per patient, as it ends
+      role: fact
+      source: {grain: records, kind: patient}
+      key: [patient_id]
+      columns:
+        - {name: patient_id, from: record_id}
+        - name: ward_id
+          fk: {to: dim_ward, via: reference}
+    - name: fact_inpatient_state        # one row per change of the inpatient stay
+      role: fact
+      source: {grain: history_point, kind: patient, property: state__inpatient_stay}
+      key: [patient_id, entered_at]
+      columns:
+        - {name: patient_id, from: record_id}
+        - {name: state, from: value}
+        - name: ward_id                 # the ward at the tape's end, not then
+          fk: {to: dim_ward, via: reference}
+        - {name: entered_at, derived: {timestamp: {source: sim_time}}}
+```
+
+Each trap below says what a learner would wrongly conclude, then gives the query
+that is right.
+
+**1. "The latest value" skips the gap.** `arg_max(ward_id, valid_from)`, `max_by`
+and `last_value(ward_id IGNORE NULLS)` all pass over NULLs, so each says Cara is
+still on ward `w001`. Take the version whose range holds the instant (the latest
+has `valid_to` NULL), `ORDER BY valid_from DESC LIMIT 1`, or `arg_max_null`, which
+keeps a NULL:
+
+```sql
+-- on the dimensional.yaml export
+select patient_id, arg_max_null(ward_id, valid_from) as ward_id
+from dim_patient
+group by patient_id
+order by patient_id;
+```
+
+Result:
+
+| patient_id | ward_id |
+|---|---|
+| p001 | w002 |
+| p002 | NULL |
+| p003 | NULL |
+
+**2. An `ASOF` join answers the value before the gap.** An `ASOF` join matches
+each row to the latest row at or before its instant. On DuckDB 1.3 (this
+repository's environment runs 1.3.2), an `ASOF` join onto a type 2 dimension or a
+history fact, with fewer than 64 rows on its left side, answers the old value at
+an instant inside the gap: it says Cara was on `w001` at 20:00. DuckDB 1.4 answers
+right. Join on the version's range, `valid_from` to `valid_to`, which every
+version of DuckDB answers right:
+
+```sql
+-- on the dimensional.yaml export
+select asked.patient_id, p.ward_id
+from (values ('p003', timestamp '2024-01-03 20:00')) as asked(patient_id, asked_at)
+join dim_patient p
+  on p.patient_id = asked.patient_id
+ and asked.asked_at >= p.valid_from
+ and (p.valid_to is null or asked.asked_at < p.valid_to);
+```
+
+Result:
+
+| patient_id | ward_id |
+|---|---|
+| p003 | NULL |
+
+**3. A key read through the record loses the owner of earlier rows.**
+`fact_inpatient_state.ward_id` is `fk: {via: reference}`: it reads the ward from
+the patient's record at the tape's end. Once Cara's ward is empty, her admission
+row says she came onto no ward (and Alice's says `w002`, where she moved later).
+Read the ward at the row's own instant, from the version that held it:
+
+```sql
+-- on the dimensional.yaml export
+select s.patient_id, s.entered_at, p.ward_id
+from fact_inpatient_state s
+left join dim_patient p
+  on p.patient_id = s.patient_id
+ and s.entered_at >= p.valid_from
+ and (p.valid_to is null or s.entered_at < p.valid_to)
+where s.state = 'on_ward'
+order by s.patient_id;
+```
+
+Result:
+
+| patient_id | entered_at | ward_id |
+|---|---|---|
+| p001 | 2024-01-02 12:00:00 | w001 |
+| p003 | 2024-01-02 18:00:00 | w001 |
+
+A fact over the column's own history reads it from the row's own value instead:
+`fk: {via: value}` (`examples/recipes/fact-fk-via-value/config.yaml`).
+
+**4. An inner join to the owner drops the rows with none.** Counting patients by
+ward through `join dim_ward` leaves out Cara (emptied) and Bob (never on a ward),
+so the counts add up to 1 patient of 3. Keep them, on a line "nobody":
+
+```sql
+-- on the dimensional.yaml export
+select coalesce(w.ward_name, 'nobody') as ward, count(*) as patients
+from fact_patient f
+left join dim_ward w using (ward_id)
+group by all
+order by ward;
+```
+
+Result:
+
+| ward | patients |
+|---|---:|
+| Surgery | 1 |
+| nobody | 2 |
+
+**5. On a corrupted extract, an empty cell may be planted or real.** A `corrupt`
+run can empty a cell on purpose (a planted defect, § Over a corrupted bundle),
+and a learner takes every empty ward for a patient who left hers. With the bundle,
+a planted empty disagrees with the record's own `history`, and `fabulexa-forge
+validate` fails it under C6. In the export, a type 2 dimension closes with the
+records cells (§ SCD-2 wide reconstruction), so a planted empty opens a version at
+the emit's `slice_at`, its tape's end (here 2024-01-04 00:00), where the record's
+own history has no change. A real change can fall at `slice_at` too, so the
+instant only points; the answer key (`defects.json`, the list of every defect the
+run planted) decides. On the extract of [`source.md`](source.md) § An emptied
+value's `corrupt.yaml`, which plants one empty ward, Alice's:
+
+```sql
+-- on the dimensional.yaml export
+select patient_id, valid_from
+from dim_patient
+where ward_id is null and valid_to is null
+order by patient_id;
+```
+
+Result:
+
+| patient_id | valid_from |
+|---|---|
+| p002 | 2024-01-02 12:00:00 |
+| p003 | 2024-01-03 18:00:00 |
+
+Result on the corrupted extract:
+
+| patient_id | valid_from |
+|---|---|
+| p001 | 2024-01-04 00:00:00 |
+| p002 | 2024-01-02 12:00:00 |
+| p003 | 2024-01-03 18:00:00 |
+
 ### Over a corrupted bundle
 
 A bundle `corrupt` wrote is **marked**: its `base.json` carries a top-level

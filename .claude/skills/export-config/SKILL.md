@@ -791,6 +791,20 @@ by the shape of a name.
   (`examples/recipes/derived-elapsed/config.yaml`), or the time in each state from the
   `history_interval` fact. Ship the waiters too when the queued subset is a question.
 
+- **How a wait ended: the record's next state tells.** A wait does not always end in
+  a hold. Without one it ends three ways: the subject **gave up** (its patience ran
+  out), was **turned away**, or **left** (by a transition of its own, or because its
+  record ended). On a unit queue (`engine__queue.waiters`) such a wait's interval
+  closes and no `capacity__holders` interval of the same record and claim opens; on
+  a booking line (`engine__waiter`) the waiter's `status` is `exited` for every way
+  but patience: it left without an opening before its patience ran out. `exited`
+  also means "left by its own transition" (a book state's `cancels` exit or `wait`
+  way out, a `preempted:` edge), not only "the record ended": compare the subject's
+  `deactivated_at` to tell the two apart. For the reason, read the record's next
+  state from its lifecycle history (a `history_point` or `journey` fact) at the
+  instant the wait closed. A page that says every wait ended in a hold states that
+  count; a page whose waits can end otherwise ships the next state beside the wait.
+
 - **An empty engine kind or collection is a world fact.** `records__engine__pairing`
   with 0 rows says this world ran no matching; `roles__output` with 0 rows says no
   output-only select fired. What that means for the export depends on the mode.
@@ -803,6 +817,171 @@ by the shape of a name.
   the census line in the decision log.
 
 - **Name in the domain, and make the joins match** (§ Naming).
+
+### An emptied value
+
+An **emptied** value is one a record held and then lost: a patient leaves her ward,
+an account loses its representative until the next one takes over. `history` gives
+the column a NULL row at that instant, and the value stays empty until a later row
+fills it again. Only a column the sidecar marks `may_be_emptied` can be emptied; the
+mark says "may", not "does" (count the NULL rows after the first in `history` to
+know). Every mode shows it as the value it is:
+
+| Export | What stands there |
+|---|---|
+| source, state table | the cell is empty when the record ends empty |
+| source, event log | an update from the old value to null, later one from null to the new value |
+| dimensional, type 2 | a version of its own with the column empty, between the value before and the one after |
+| dimensional, type 1 or a fact's own column | empty when the record ends empty |
+| fact key `via: reference` through the column | empty for every fact of a record that ends empty, earlier facts too |
+| history fact, `via: value` | a row with an empty key for the gap; `where: {value: {not_in: [null]}}` leaves it out and the rows before and after keep their ends |
+| base | the reference and its `_key` empty together, at any horizon inside the gap |
+| stream, playback | an update event with null |
+| CSV of any mode | an empty field: the same as an empty text |
+
+Write a config that cannot mislead here: a fact that needs the owner at its own
+instant takes it `via: value` or from a type 2 version, never `via: reference`.
+And warn a page's reader of each trap below, with the query that is right. The
+queries run on the configs of `docs/architecture/dimensional.md` and `source.md`
+§ An emptied value, over the pathway recipe world, where Cara (`p003`) leaves her
+ward on 2024-01-03 at 18:00, and on the extract of that world corrupted by
+`source.md`'s `corrupt.yaml`; a test runs every one. Each trap says what a learner
+would wrongly conclude.
+
+1. **"The latest value" by `arg_max`, `max_by` or `last_value(… IGNORE NULLS)`**
+   passes over NULLs and says Cara is still on `w001`. Use `arg_max_null`,
+   `ORDER BY … DESC LIMIT 1`, or the version whose range holds the instant:
+
+   ```sql
+   -- on the dimensional.yaml export
+   select patient_id, ward_id from dim_patient
+   where valid_to is null and patient_id = 'p003';
+   ```
+
+   Result:
+
+   | patient_id | ward_id |
+   |---|---|
+   | p003 | NULL |
+
+2. **An `ASOF` join onto a type 2 table or a history fact** (it matches each row to
+   the latest row at or before its instant) **on DuckDB 1.3, with fewer than 64
+   rows on its left side,** says Cara was on `w001` at 20:00, inside the gap. Forge's
+   environment runs DuckDB 1.3.2; 1.4 is right. Teach the range join on `valid_from`
+   and `valid_to`:
+
+   ```sql
+   -- on the dimensional.yaml export
+   select asked.patient_id, p.ward_id
+   from (values ('p003', timestamp '2024-01-03 20:00')) as asked(patient_id, asked_at)
+   join dim_patient p
+     on p.patient_id = asked.patient_id
+    and asked.asked_at >= p.valid_from
+    and (p.valid_to is null or asked.asked_at < p.valid_to);
+   ```
+
+   Result:
+
+   | patient_id | ward_id |
+   |---|---|
+   | p003 | NULL |
+
+3. **Dropping the null rows before a window function** lets the old value run on
+   through the gap: stays built from the log's non-null rows keep Cara on `w001` to
+   the tape's end. Find the ends over every row, then drop the empty ones:
+
+   ```sql
+   -- on the source.yaml export
+   select patient_id, ward, entered_at, left_at
+   from (select item_id as patient_id,
+                changes->>'$.ward[1]' as ward,
+                occurred_at as entered_at,
+                lead(occurred_at) over (partition by item_id order by id) as left_at
+         from versions
+         where item_type = 'patient' and json_exists(changes, '$.ward'))
+   where patient_id = 'p003' and ward is not null;
+   ```
+
+   Result:
+
+   | patient_id | ward | entered_at | left_at |
+   |---|---|---|---|
+   | p003 | w001 | 2024-01-02 18:00:00 | 2024-01-03 18:00:00 |
+
+4. **A fact joined to the owner through the record** (`via: reference`) loses the
+   owner of every earlier row once the record ends empty: Cara's admission says she
+   came onto no ward. Read it at the row's own instant:
+
+   ```sql
+   -- on the dimensional.yaml export
+   select s.patient_id, s.ward_id as via_reference, p.ward_id as at_the_time
+   from fact_inpatient_state s
+   join dim_patient p
+     on p.patient_id = s.patient_id
+    and s.entered_at >= p.valid_from
+    and (p.valid_to is null or s.entered_at < p.valid_to)
+   where s.state = 'on_ward' and s.patient_id = 'p003';
+   ```
+
+   Result:
+
+   | patient_id | via_reference | at_the_time |
+   |---|---|---|
+   | p003 | NULL | w001 |
+
+5. **An inner join to the owner drops the rows with none**, so sums by owner fall
+   short of the total. Keep a line "nobody":
+
+   ```sql
+   -- on the dimensional.yaml export
+   select coalesce(w.ward_name, 'nobody') as ward, count(*) as patients
+   from fact_patient f
+   left join dim_ward w using (ward_id)
+   group by all
+   order by ward;
+   ```
+
+   Result:
+
+   | ward | patients |
+   |---|---:|
+   | Surgery | 1 |
+   | nobody | 2 |
+
+6. **On a corrupted extract an empty cell may be planted or real**, and a learner
+   takes every empty ward for a patient who left hers. With the bundle, a planted
+   one disagrees with its `history` and `validate` fails C6; the answer key
+   (`defects.json`) names each. A source export carries both: the state table shows
+   the cells, the log the trail. On the extract of `source.md`'s `corrupt.yaml`,
+   which plants one empty ward (Alice's), the planted one is the empty cell whose
+   last logged ward is not empty:
+
+   ```sql
+   -- on the source.yaml export
+   select p.id as patient_id, p.ward as cell, l.ward as last_logged
+   from patients p
+   left join (select item_id, arg_max_null(changes->>'$.ward[1]', id) as ward
+              from versions
+              where item_type = 'patient' and json_exists(changes, '$.ward')
+              group by item_id) l on l.item_id = p.id
+   where p.ward is null
+   order by patient_id;
+   ```
+
+   Result:
+
+   | patient_id | cell | last_logged |
+   |---|---|---|
+   | p002 | NULL | NULL |
+   | p003 | NULL | NULL |
+
+   Result on the corrupted extract:
+
+   | patient_id | cell | last_logged |
+   |---|---|---|
+   | p001 | NULL | w002 |
+   | p002 | NULL | NULL |
+   | p003 | NULL | NULL |
 
 ### Decision logs
 

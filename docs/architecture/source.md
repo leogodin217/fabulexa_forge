@@ -1059,6 +1059,159 @@ copies, which share every value, are interchangeable. Over a corrupted emit the
 export is as deterministic as over a conformant one, and `defects.json` names the
 injected duplicate.
 
+### An emptied value
+
+An **emptied** value is one a record held and then lost: a patient leaves her
+ward, an account loses its representative until the next one takes over. The
+bundle's `history` gives the column a NULL row at that instant, and the value
+stays empty until a later row fills it again. Only a column the sidecar marks
+`may_be_emptied` can be emptied; the mark says "may", not "does". Source shows it
+as the application database would:
+
+| Output | What stands there |
+|---|---|
+| state table | the cell is empty when the record ends empty |
+| event log | an update from the old value to null (`"ward":["w001",null]`), later one from null to the new value |
+| any table, written as CSV | an empty field, the same as an empty text: read a CSV with empty fields as NULL (DuckDB's `read_csv` does) |
+
+The queries below run on this config over the pathway recipe world
+([`../recipes/README.md`](../recipes/README.md) § The pathway world), where Cara
+(`p003`) leaves her ward on 2024-01-03 at 18:00 and her ward is empty from then
+to the tape's end. A test exports the world with this config and runs every query.
+
+```yaml
+# source.yaml
+title: "Riverside Hospital: app database"
+mode: source
+source:
+  tables:
+    - {name: patients, kind: patient}
+    - {name: wards, kind: ward}
+  events:
+    name: versions
+    sources:
+      - kind: patient
+```
+
+Each trap below says what a learner would wrongly conclude, then gives the query
+that is right. A log entry's `changes` is JSON text, each changed column a pair
+`[old, new]`; `changes->>'$.ward[1]'` is the new ward, NULL when it was emptied.
+
+**1. "The latest value" skips the gap.** `arg_max(new_ward, id)`, `max_by` and
+`last_value(new_ward IGNORE NULLS)` pass over NULLs, so each reads Cara's last
+change as `w001`. Use `arg_max_null`, which keeps a NULL, or
+`ORDER BY id DESC LIMIT 1`:
+
+```sql
+-- on the source.yaml export
+select item_id as patient_id,
+       arg_max_null(changes->>'$.ward[1]', id) as ward
+from versions
+where item_type = 'patient' and json_exists(changes, '$.ward')
+group by item_id
+order by patient_id;
+```
+
+Result:
+
+| patient_id | ward |
+|---|---|
+| p001 | w002 |
+| p003 | NULL |
+
+**2. Dropping the null rows before a window function lets the old value run on.**
+A learner who builds ward stays from the log, keeping only the rows with a ward
+before `lead` finds each stay's end, sees Cara still on `w001`: the row that ended
+her stay is gone. Find the ends over every row, then drop the empty ones:
+
+```sql
+-- on the source.yaml export
+select patient_id, ward, entered_at, left_at
+from (select item_id as patient_id,
+             changes->>'$.ward[1]' as ward,
+             occurred_at as entered_at,
+             lead(occurred_at) over (partition by item_id order by id) as left_at
+      from versions
+      where item_type = 'patient' and json_exists(changes, '$.ward'))
+where ward is not null
+order by patient_id, entered_at;
+```
+
+Result:
+
+| patient_id | ward | entered_at | left_at |
+|---|---|---|---|
+| p001 | w001 | 2024-01-02 12:00:00 | 2024-01-03 12:00:00 |
+| p001 | w002 | 2024-01-03 12:00:00 | NULL |
+| p003 | w001 | 2024-01-02 18:00:00 | 2024-01-03 18:00:00 |
+
+**3. An inner join to the owner drops the rows with none.** Counting patients by
+ward through `join wards` leaves out Cara (emptied) and Bob (never on a ward), so
+the counts add up to 1 patient of 3. Keep them, on a line "nobody":
+
+```sql
+-- on the source.yaml export
+select coalesce(w.name, 'nobody') as ward, count(*) as patients
+from patients p
+left join wards w on w.id = p.ward
+group by all
+order by ward;
+```
+
+Result:
+
+| ward | patients |
+|---|---:|
+| Surgery | 1 |
+| nobody | 2 |
+
+**4. On a corrupted extract, an empty cell may be planted or real.** A `corrupt`
+run can empty a cell on purpose (a planted defect, § Over a corrupted bundle),
+and a learner takes every empty ward for a patient who left hers. The state table
+shows the cells and the log the trail (§ The event log), so a planted empty is an
+empty cell whose last logged ward is not empty; a real one ends empty in the log
+too. With the bundle, `fabulexa-forge validate` fails a planted empty under C6;
+the answer key (`defects.json`, the list of every defect the run planted) names
+each. This corrupt config empties every patient's ward; Bob's and Cara's are
+empty already, so it plants one, Alice's:
+
+```yaml
+# corrupt.yaml
+seed: 1
+operations:
+  - kind: null_cells
+    name: plant_empty_wards
+    target: {table: records__patient, columns: [prop__ward]}
+    amount: {rate: 1.0}
+```
+
+```sql
+-- on the source.yaml export
+select p.id as patient_id, p.ward as cell, l.ward as last_logged
+from patients p
+left join (select item_id, arg_max_null(changes->>'$.ward[1]', id) as ward
+           from versions
+           where item_type = 'patient' and json_exists(changes, '$.ward')
+           group by item_id) l on l.item_id = p.id
+where p.ward is null
+order by patient_id;
+```
+
+Result:
+
+| patient_id | cell | last_logged |
+|---|---|---|
+| p002 | NULL | NULL |
+| p003 | NULL | NULL |
+
+Result on the corrupted extract:
+
+| patient_id | cell | last_logged |
+|---|---|---|
+| p001 | NULL | w002 |
+| p002 | NULL | NULL |
+| p003 | NULL | NULL |
+
 ### Over a corrupted bundle
 
 A bundle `corrupt` wrote is **marked**: its `base.json` carries a top-level

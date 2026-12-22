@@ -1371,6 +1371,85 @@ value bytes equal the Debezium file-sink line minus its newline.
 imported lazily inside the sink only. With the kafka sink selected and the client not
 importable, the run fails with `KafkaClientUnavailable` naming the fix.
 
+### An emptied value
+
+An **emptied** value is one a record held and then lost: a patient leaves her
+ward, an account loses its representative until the next one takes over. The
+bundle's `history` gives the column a NULL row at that instant, and the value
+stays empty until a later row fills it again. Only a column the sidecar marks
+`may_be_emptied` can be emptied; the mark says "may", not "does". A stream, and
+playback, show it as an update event whose after-image holds null for the
+column: a change like any other, never "no change".
+
+The queries below run on this stream over the pathway recipe world
+([`../recipes/README.md`](../recipes/README.md) § The pathway world), where Cara
+(`p003`) leaves her ward on 2024-01-03 at 18:00 and her ward is empty from then
+to the tape's end. The stream is written as JSONL and loaded into DuckDB as one
+table per topic (`create table patient as from read_json('patient.jsonl')`),
+where `ts` reads as text: cast it to `timestamptz` to order or subtract it. A
+test streams the world with this config and runs every query.
+
+```yaml
+# stream.yaml
+content: state-changes
+streams:
+  - name: patient
+    kind: patient
+    properties: [name, ward]
+    only: [ward]          # an event only when the ward changes
+```
+
+Each trap below says what a learner would wrongly conclude, then gives the query
+that is right.
+
+**1. "The latest value" skips the gap.** A consumer that folds the events with
+`arg_max(after.ward, seq)`, `max_by` or `last_value(after.ward IGNORE NULLS)`,
+or that ignores a null in an after-image, keeps Cara on `w001`. Use
+`arg_max_null`, which keeps a NULL, or the last event by `seq`:
+
+```sql
+-- on the stream.yaml export
+select key.record_id as patient_id, arg_max_null(after.ward, seq) as ward
+from patient
+group by all
+order by patient_id;
+```
+
+Result:
+
+| patient_id | ward |
+|---|---|
+| p001 | w002 |
+| p002 | NULL |
+| p003 | NULL |
+
+**2. Dropping the null events before a window function lets the old value run
+on.** A learner who builds ward stays from the events, keeping only those with a
+ward before `lead` finds each stay's end, sees Cara still on `w001`: the event
+that ended her stay is gone. Find the ends over every event, then drop the empty
+ones:
+
+```sql
+-- on the stream.yaml export
+select patient_id, ward, entered_at, left_at
+from (select key.record_id as patient_id,
+             after.ward as ward,
+             ts::timestamptz as entered_at,
+             lead(ts::timestamptz) over (partition by key.record_id order by seq)
+               as left_at
+      from patient)
+where ward is not null
+order by patient_id, entered_at;
+```
+
+Result:
+
+| patient_id | ward | entered_at | left_at |
+|---|---|---|---|
+| p001 | w001 | 2024-01-02 12:00:00+00:00 | 2024-01-03 12:00:00+00:00 |
+| p001 | w002 | 2024-01-03 12:00:00+00:00 | NULL |
+| p003 | w001 | 2024-01-02 18:00:00+00:00 | 2024-01-03 18:00:00+00:00 |
+
 ### Over a corrupted bundle
 
 A bundle `corrupt` wrote is **marked**: its `base.json` carries a top-level

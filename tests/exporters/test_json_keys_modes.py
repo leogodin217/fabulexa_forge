@@ -1,7 +1,8 @@
 """One `json_keys` election in every mode: the same text in every place that
 shows a payload, the refusals of the compile, and what `where` reads.
 
-Every case runs the CLI over the emit of `_support.json_keys_twin`.
+Every case runs the CLI over the emit of `_support.json_keys_twin`, but the
+decision's `context` with a null key, over an emit of its own.
 """
 
 from __future__ import annotations
@@ -11,6 +12,7 @@ from functools import partial
 from typing import TYPE_CHECKING, cast
 
 import pytest
+from _support.emit_rows import history_row, role_elements, structural_row
 from _support.json_keys_twin import (
     HIDDEN_MARKER,
     KEEP,
@@ -23,6 +25,17 @@ from _support.json_keys_twin import (
     kind_stream_config,
     run_forge,
     write_sessions,
+)
+from _support.sidecar_builder import (
+    EngineKindDecl,
+    LifecycleDecl,
+    OriginDecl,
+    StateDecl,
+    TypeDecl,
+    decision_cells,
+    decision_columns,
+    prop_column,
+    write_emit,
 )
 
 if TYPE_CHECKING:
@@ -359,6 +372,104 @@ def test_keep_in_another_order_shares_the_log_rendering(
     assert logged["s1"] == '{"host":"web-1","bytes":856146.9777669674}'
     for table in ("logins", "traffic"):
         assert table_texts(table, "id", "context", written) == logged
+
+
+DECISION_CONTEXTS: Texts = {
+    "d1": '{"rule":"triage","patience":null,"note":"busy"}',
+    "d2": '{"patience":null}',
+}
+"""Each decision's `context`, a key of each null."""
+
+
+def write_decisions(dest: Path) -> Path:
+    """Write into `dest` an emit of one `engine__decision` row per
+    `DECISION_CONTEXTS` entry, each on ticket t0's run 1 of `life`, its
+    `prop__context` that context."""
+    context = prop_column(
+        "prop__context", "VARCHAR", history_tracked=False, temporal_class="constant"
+    )
+    ticket = {
+        "prop__state__life": "open",
+        "prop__run__life": 1,
+        "prop__entered__life": 0,
+    }
+    dest.mkdir()
+    write_emit(
+        dest,
+        types=(
+            TypeDecl(
+                name="ticket",
+                role="dimension",
+                origins=(OriginDecl("listed", "listed"),),
+                lifecycles=("life",),
+                element_columns={
+                    "roles__bound": role_elements(),
+                    "roles__output": role_elements(),
+                },
+            ),
+        ),
+        lifecycles=(LifecycleDecl("life", "open", (StateDecl("open"),), roles=()),),
+        engine_kinds=(
+            EngineKindDecl(
+                name="engine__decision",
+                role="fact",
+                description="One decision a lifecycle made",
+                columns=(*decision_columns(("ticket",)), context),
+            ),
+        ),
+        rows={
+            "records__ticket": [structural_row("t0", 0, 0, 0, "listed", None) | ticket],
+            "records__engine__decision": [
+                structural_row(decision, index, 0, 0, "engine", None)
+                | decision_cells(lifecycle="life", run=1, subject=("ticket", "t0", 0))
+                | {"prop__context": text}
+                for index, (decision, text) in enumerate(DECISION_CONTEXTS.items())
+            ],
+            "history": [
+                history_row("ticket", "t0", "state__life", 0, "open"),
+                history_row("ticket", "t0", "run__life", 0, "1"),
+            ],
+        },
+        branches=[
+            {"fork_path": "trunk", "parent": None, "slice_at": 10, "replication": ""}
+        ],
+        extra={
+            "runtime": {
+                "timezone": "UTC",
+                "start_datetime": "2024-01-01T00:00:00+00:00",
+            }
+        },
+    )
+    return dest
+
+
+def test_keep_carries_a_null_key_of_a_decision_context(tmp_path: Path) -> None:
+    """A decision's `context` may hold a key whose value is null: `keep` keeps
+    that key, its null as written, and leaves out the rest."""
+    bundle = write_decisions(tmp_path / "emit")
+    config = {
+        "title": "Test export",
+        "mode": "source",
+        "source": {
+            "tables": [
+                {
+                    "name": "decisions",
+                    "kind": "engine__decision",
+                    "render": {
+                        "prop__context": {"json_keys": {"keep": ["patience", "rule"]}}
+                    },
+                }
+            ]
+        },
+    }
+
+    written = run_forge(bundle, config, tmp_path / "out")
+
+    assert written.exit_code == 0, written.printed
+    assert table_texts("decisions", "id", "context", written) == {
+        "d1": '{"rule":"triage","patience":null}',
+        "d2": '{"patience":null}',
+    }
 
 
 def test_keep_of_another_key_conflicts_in_the_log(bundle: Path, tmp_path: Path) -> None:
