@@ -15,6 +15,7 @@ capabilities:
   - conformance: [catalog-snapshot, sql-cell-compare]
   - base: [copy-order-where-copied]
   - corrupters: [release-kept-tables]
+  - writers: [csv-streamed-batches, csv-arrow-rendering, duckdb-writers-configured]
 gates:
   tests:
     # Control 2026-12-22: every forge make check takes the suite lock first, outside the gate;
@@ -55,8 +56,8 @@ phases:
     demo: "docs/sprints/forge-perf/demos/phase_2_event_log_staged.py"
   3:
     status: pending
-    name: "PHASE3NAME"
-    demo: "docs/sprints/forge-perf/demos/phase_3_DEMO3.py"
+    name: "The date-range guard reads a staged result"
+    demo: "docs/sprints/forge-perf/demos/phase_3_guard_staged.py"
   4:
     status: pending
     name: "validate reads the catalog once and compares cells in SQL"
@@ -71,9 +72,13 @@ phases:
     demo: "docs/sprints/forge-perf/demos/phase_6_corrupt_memory.py"
   7:
     status: pending
-    name: "PHASE7NAME"
-    demo: "docs/sprints/forge-perf/demos/phase_7_DEMO7.py"
+    name: "The CSV writer streams, writes and renders by column"
+    demo: "docs/sprints/forge-perf/demos/phase_7_csv_writer.py"
   8:
     status: pending
+    name: "The DuckDB writers open under the reader's settings"
+    demo: "docs/sprints/forge-perf/demos/phase_8_duckdb_writers.py"
+  9:
+    status: pending
     name: "Cleanup"
-    demo: "docs/sprints/forge-perf/demos/phase_8_cleanup.py"
+    demo: "docs/sprints/forge-perf/demos/phase_9_cleanup.py"

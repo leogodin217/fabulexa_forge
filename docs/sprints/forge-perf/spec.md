@@ -44,7 +44,7 @@ Peaks in GiB. One run each on `landed` (787458a0, same src as main).
 | base | `F export E/<w>/bundle X/<w>/base.yaml OUT --fmt csv` | 1.91 s / 0.40 | 3.02 s / 0.84 | 1.84 s / 0.56 | 4.98 s / 0.46 |
 | source | same, `source.yaml` | 4.68 s / 1.37 | 4.25 s / 0.64 | 2.10 s / 0.56 | 13.70 s / **2.65** |
 | dimensional | same, `dimensional.yaml` | 6.58 s / 0.46 | 8.97 s / 1.22 | 2.21 s / 0.51 | 11.18 s / 0.55 |
-| stream | `F stream E/<w>/bundle X/<w>/stream.yaml --fmt jsonl --sink file --out OUT --fast` | 7.56 s / 1.10 | 6.12 s / 0.79 | 2.53 s / 0.59 | 12.79 s / 1.30 (main: ⟨S⟩) |
+| stream | `F stream E/<w>/bundle X/<w>/stream.yaml --fmt jsonl --sink file --out OUT --fast` | 7.56 s / 1.10 | 6.12 s / 0.79 | 2.53 s / 0.59 | 12.79 s / 1.30 (main's `stream.yaml` with `created_sim_time`: not measured) |
 | drip (the tape's last day) | `F export ... dimensional.yaml OUT --fmt csv --from D --to D+1` | **35.45 s / 2.10** | 10.26 s / 2.03 | 2.38 s / 1.01 | **refused**: DuckDB out of memory at 3 GB after 27-36 s (two runs) |
 | corrupt | `F corrupt E/<w>/bundle --config X/<w>/corrupt.yaml --out OUT` (Cascade: `tools/every_operation.py`'s config, it publishes none) | 9.83 s / 1.80 | **45.61 s / 3.42** | 7.28 s / 1.94 | **75.7 s* / 6.98** (over the 4 GiB bound) |
 
@@ -63,7 +63,7 @@ the tape). One process per round; peak is the round's.
 | every source table, window 1 h, mid | 52 | `... source.yaml --at 0.5 --cadence 1h` | 58.4 s / 3.32 | `versions` |
 | every dimensional table, window 24 h, mid | 56 | `... dimensional.yaml --at 0.5 --cadence 24h` | 76.9 s / 3.40 | `fact_shift`, `fact_roster_assignment` |
 | every dimensional table, state mid | 56 | `... --ask state` | 357.7 s / 3.65 | most dimensions (asks.md's list) |
-| the stream's one pull (cdc head) | 1 | `asks.py E/cascade/bundle X/cascade/stream.yaml` | 9.1 s / 1.28 (main: ⟨P⟩) | — |
+| the stream's one pull (cdc head) | 1 | `asks.py E/cascade/bundle X/cascade/stream.yaml` | 9.1 s / 1.28 (on main: not measured) | — |
 
 **Where it goes** (statement-level profiles: every DuckDB statement on the emit's connection
 timed, and the peak-RSS rise attributed to the statement that caused it; `expprof.py`, `sqlprof.py`):
@@ -106,11 +106,11 @@ a run is fixed in the same sprint. Ranked by gain × who feels it, against effor
 | 1 | **Horizon store** (`a-board-whose-asks-cost-more-than-their-windows-cover-...`, forge's part; closes `nhs-drip-s-peak-memory-rose-27-...`) | Cascade board rounds 4 to 28 times faster (app 24.7 → 6.2 s, warehouse state 104 → 5.2 s), peaks 3.3-3.7 → 0.3-1.3 GiB, **every refused ask answers**; nhs drip 35.5 → 8.2 s, 2.10 → 1.03 GiB; Cascade's drip, refused today, runs; output identical (306 source answers, 37 drip files) | loom's board (G2's whole-tape play waits on it), every drip (nightly, the One World daily drip), any playback consumer | 8 h | **Better**: a horizon derived once instead of in every statement; the `MATERIALIZED` heuristics go | **Build, phase 1.** The largest gain in the round and the one item that unblocks other work. |
 | 2 | **validate** (`validate-on-cascade-43-at-base-format-20`) and C1's cached validator (`conformance-check-c1-...`) | Cascade 15.2 → 9.1 s, nhs 2.97 → ≈ 2.0 s; C1 alone 0.09 s per run and ≈ 10 s of each `make check`; output identical on three corrupted bundles | every `validate` and `corrupt` run (corrupt validates), the test suite | 4 h | One catalog snapshot: better. C6/C22 compare in SQL with the codec kept for rows that may fail: a second comparison path, kept narrow. C1: better (the schema checked once, its error path kept) | **Build, phase 4**, C1 included. |
 | 3 | **The event log staged arm by arm** (`source-event-log-s-lag-json-stage-...`) | Cascade's source export 13.70 s / 2.65 GiB → 11.65 s / 1.80 GiB (one run each, output identical); the log stage alone 5.1 s / 2.68 GiB → 3.4 s / 1.5 GiB | every source export, source drip and the `versions` ask (the board's app log) | 4 h | Neutral: the same staging surface as rank 1; the arms' SQL unchanged | **Build, phase 2.** The largest peak of any published export. |
-| 4 | **The CSV writer: stream, write, render by column** (new; closes `security-logs-s-dimensional-export-peak-rose-...`) | security-logs dimensional peak 1.23 → 0.99 GiB from streaming DuckDB's batches and writing straight to the file (medians of 3, marked agent); rendering columns in Arrow: ⟨C⟩ | every CSV export of every published dataset | 5 h | Streaming and writing straight: better (no whole table held twice). Arrow rendering: two paths (Arrow for six types, today's Python path for the rest), justified only by its wall gain ⟨C⟩ | **Build, phase 7** ⟨C-reason⟩. |
+| 4 | **The CSV writer: stream, write, render by column** (new; closes `security-logs-s-dimensional-export-peak-rose-...`) | security-logs dimensional peak 1.23 → 0.99 GiB from streaming DuckDB's batches and writing straight to the file (medians of 3, marked agent); rendering columns in Arrow: **not measured** (identical on fixture edge cases; the build measures it first, see phase 7) | every CSV export of every published dataset | 5 h | Streaming and writing straight: better (no whole table held twice). Arrow rendering: two paths (Arrow for six types, today's Python path for the rest), justified only by a wall gain still to be measured | **Build, phase 7**: streaming and the direct write on their measured peak and better design; the Arrow rendering only if the phase's first measurement shows it takes a real share of the 6 s security-logs spends rendering (profile: 3.4 s converting, 2.6 s `writerows`), else left out. |
 | 5 | **corrupt lets go of what it no longer needs** (`corrupt-holds-its-working-set-in-arrow-...`) | security-logs 3.40 → 2.69 GiB (one run), 45.9 → 41.7 s; Cascade 6.98 → 6.02 GiB; output identical | `corrupt` users (workshop's corrupted bundles, later) | 5 h | Better: releases each operation's kept tables, one copy fewer; DuckDB's allocator thresholds set on corrupt's own connections, not process-wide | **Build, phase 6.** |
 | 6 | **Base mode orders copies only where a record is copied** (`s5-sprint-4-s-total-copy-order-...`) | security-logs base 0.84 → 0.64 GiB, retail −10 % (medians of 3); output identical clean and marked | base exports (the answer keys) | 3 h | Equal: the total order stays exactly where it means something (copies); one count decides | **Build, phase 5.** |
 | 7 | **The date-range guard reads a staged result** (`the-date-reference-range-guard-re-runs-every-fact-query-...`) | nhs dimensional 6.82 s / 0.45 GiB / 15.2 CPU-s → 5.48 s / 0.38 GiB / 10.9 CPU-s (one run each, the second at load 11.5, so CPU seconds are the steadier figure: −28 %); output identical; the drip's share comes on top of rank 1's | dimensional exports and drips with a calendar (nhs, Cascade, saas-billing) | 3 h | Better: the fact query runs once; "refuse before any write" kept | **Build, phase 3.** A fifth of a calendar export's time, and the simpler flow (one evaluation). |
-| 8 | **The DuckDB writers under the reader's settings** (`forge-s-export-writers-open-duckdb-without-...`) | ⟨W⟩ | `--fmt duckdb` exports and the incremental cursor | 1 h | Better: every connection under one settings builder, host-independent | **Build, phase 8** (the design reason alone carries it; the measurement only checks it costs nothing). |
+| 8 | **The DuckDB writers under the reader's settings** (`forge-s-export-writers-open-duckdb-without-...`) | not measured on the change (base: security-logs dimensional `--fmt duckdb` 3.98 s / 1.19 GiB, Cascade source 8.89 s / 2.84 GiB, nhs dimensional 4.85 s / 0.45 GiB) | `--fmt duckdb` exports and the incremental cursor | 1 h | Better: every connection under one settings builder, host-independent | **Build, phase 8** (the design reason alone carries it; the measurement only checks it costs nothing). |
 | — | Ranking only tied kinds (`s5-sprint-4-s-always-ranked-carry-...`) | retail stream 0.54 → 0.52 GiB, nhs −2 % | — | 2 h | Worse: a branch for a gain within run-to-run noise | **Leave** (will not fix). |
 | — | The closing-version relation on marked bundles only (`s5-sprint-5-s-per-row-closing-version-...`) | nhs dimensional 0.45 → 0.38 GiB, wall flat | — | 2 h | Worse: clean and marked bundles would compile differently, the uniformity S5 chose | **Leave**; the better remedy the finding names (share the SCD rows' numbering with the `_rows` CTE) is unmeasured: the finding stays open with these numbers. |
 | — | corrupt's per-cell reads and DuckDB's failed `import pandas` per parameterized query | −9 % to −11.5 % of corrupt's wall; the whole-column read (−21 %) broke the operations' memory-scaling tests; the pandas fix as prototyped is a process-wide import hook | `corrupt` users | 6 h | The hook is a hack; a windowed read is fine but unproven | **File** (medium): a scaling-safe column read, and parameter-free hot queries instead of the hook. |
@@ -488,7 +488,7 @@ connection), write each batch straight to the file, and render the six common ty
 integer, boolean, date, timestamptz at µs, nothing else) as Arrow compute does it, byte for byte as
 `csv.writer` would; every other type keeps today's Python path.
 **Gain check:** security-logs dimensional and Cascade source wall and peak (streaming and direct
-write: 1.23 → 0.99 GiB on security-logs, medians of 3); the Arrow rendering ⟨C⟩.
+write: 1.23 → 0.99 GiB on security-logs, medians of 3); the Arrow rendering is measured first, on its own, against `_converted_at_once` + `writerows` (≈ 6 s of security-logs dimensional's 9 s): kept if it takes most of that, left out otherwise.
 **Steps:** none.
 
 | Action | File |
@@ -504,7 +504,7 @@ Prototypes: `forge-csv` (rendering) and the marked agent's `MP_D1`/`MP_D3` (stre
 **Cause:** `writers/duckdb.py` (two sites) and `incremental/cursor.py` call `duckdb.connect` directly,
 taking the host's cores and memory instead of the 4-thread cap, 3 GB limit and spill directory.
 **Purpose:** `connect_configured` at each site. **Gain check:** security-logs dimensional `--fmt duckdb`
-wall and peak no worse (⟨W⟩); the reason to build is the design.
+wall and peak no worse than the base figures in § 2 rank 8; the reason to build is the design.
 **Steps:** none.
 
 | Action | File |
@@ -520,6 +520,20 @@ The small findings of the touched code and the phase reviews; the clean-identity
 answer digests once more over the final tree; `docs/architecture` (`playback.md` § Realization and
 § Real-scale bounds, `derivations.md` § The truncated-tape surface, `reader.md`, `source.md`
 § Forward constraints, `corrupters.md` § Forward constraints) after the sprint, not in a phase.
+Files: those the small findings name. Demo: `docs/sprints/forge-perf/demos/phase_9_cleanup.py` (the
+clean-identity compare and the digest check, as one script).
+
+**Total: 41 h** (phases 0-8: 35 h; cleanup 6 h). Handoffs after phases 2, 5 and 8.
+
+### Where the phases meet the three branches that landed in main
+
+- **origin-off** changed `exporters/base/plan.py`, `exporters/base/renders.py`, `exporters/source/plan.py`
+  and the `init` modules: phase 5 edits `exporters/base/renders.py` after it (already merged in the
+  build's base); nothing else of this plan touches its files.
+- **stream-created** changed `exporters/streaming/engine.py`, `presentation.py`, `playback/stream_render.py`
+  and `config/models.py`: no phase touches them.
+- **cascade-exports** added Cascade's configs and pages: no phase edits them; they are measured rows
+  (§ 1, § 3) and, from tonight, clean-identity captures.
 
 
 ## 4. How byte-identical output is proven
@@ -615,8 +629,8 @@ Tonight's nightly runs on main 0d7aa9dc, i.e. this plan's baseline: its figures 
 7. **Ranked by worth, not by a line** (owner, 2026-12-22): built where the gain or the design pays for
    the effort (C1's cache, the DuckDB writers and corrupt's memory carry themselves on design); left where
    the change adds a branch for a small gain (tie ranking, marked-only closing versions).
-8. **The CSV writer**, which no finding names, is planned because the measurement found it ⟨C⟩
-   (policy § Deciding: adding scope is allowed with notice; this is the notice).
+8. **The CSV writer**, which no finding names, is planned because the measurement found it (two-thirds of security-logs dimensional's wall, and with
+   the marked agent's streaming, its peak) — policy § Deciding: adding scope is allowed with notice; this is the notice.
 
 ## Risks
 
