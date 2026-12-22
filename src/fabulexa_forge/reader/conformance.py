@@ -5346,7 +5346,12 @@ def hold_breaks_sql(rows: str, holders: str, history: str) -> str:
     terminal `state__<L>` row at or after that row, or the first later
     `run__<L>` row of a greater number. The state is left at the first
     `state__<L>` row of another value, or any `run__<L>` row, after the join.
-    A hold or wait whose record has no row is not judged.
+    A hold or wait whose record has no row is not judged: `claimed` keeps
+    only the holds `held` found, so all three instants are NULL for the rest.
+
+    C26 runs with filter pushdown off, and DuckDB 1.3 then plans an inner
+    join beneath an outer join as a cross product filtered after it; the
+    joins to `held` are a SEMI and a LEFT join, which it plans by key.
 
     Args:
         rows: `hold_rows_sql`'s relation.
@@ -5385,7 +5390,7 @@ def hold_breaks_sql(rows: str, holders: str, history: str) -> str:
                 m.hold_waits AND m.hold_state IS NOT NULL AS by_state,
                 '{LIFECYCLE_STATE_PREFIX}' || m.hold_lifecycle AS state_series,
                 '{LIFECYCLE_RUN_PREFIX}' || m.hold_lifecycle AS run_series
-            FROM m JOIN held USING (hold_i)
+            FROM m SEMI JOIN held USING (hold_i)
             LEFT JOIN lifecycles AS l
                 ON l.kind = m.hold_kind AND l.lifecycle = m.hold_lifecycle
         ), series AS MATERIALIZED (
@@ -5426,7 +5431,7 @@ def hold_breaks_sql(rows: str, holders: str, history: str) -> str:
                 AS record_end,
             CASE WHEN {_outlives_sql("r.ended")} THEN r.ended END AS run_end,
             CASE WHEN {_outlives_sql("st.ended")} THEN st.ended END AS state_end
-        FROM m JOIN held USING (hold_i)
+        FROM m LEFT JOIN held USING (hold_i)
         LEFT JOIN run_ends AS r USING (hold_i)
         LEFT JOIN state_ends AS st USING (hold_i)
         WHERE {_outlives_sql("held.ended")} OR {_outlives_sql("r.ended")}
