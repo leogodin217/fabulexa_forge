@@ -87,6 +87,7 @@ _CARE = LifecycleDecl(
         StateDecl("open"),
         StateDecl("closed", terminal=True, deactivates_record=True),
     ),
+    roles=(),
 )
 
 _VISIT = TypeDecl(

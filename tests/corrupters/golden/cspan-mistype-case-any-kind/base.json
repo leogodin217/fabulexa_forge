@@ -1,5 +1,5 @@
 {
-  "base_format_version": 19,
+  "base_format_version": 20,
   "branches": [
     {
       "fork_path": "trunk",
@@ -71,7 +71,16 @@
     "care": {
       "description": "A patient's stay",
       "initial_state": "waiting",
-      "key": "care",
+      "roles": {
+        "newborn": {
+          "collection": "roles__output",
+          "kind": "patient"
+        },
+        "placement": {
+          "collection": "roles__bound",
+          "kind": "ward"
+        }
+      },
       "states": [
         {
           "name": "waiting",
@@ -453,6 +462,7 @@
           "engine_written": "capacity",
           "history_tracked": true,
           "name": "prop__capacity__units",
+          "required": true,
           "temporal_class": "tracked",
           "type": "BIGINT"
         },
@@ -460,6 +470,7 @@
           "engine_written": "capacity",
           "history_tracked": true,
           "name": "prop__capacity__allocated",
+          "required": true,
           "temporal_class": "tracked",
           "type": "BIGINT"
         },
@@ -467,6 +478,7 @@
           "engine_written": "capacity",
           "history_tracked": false,
           "name": "prop__capacity__retiring",
+          "required": true,
           "temporal_class": "slice_only",
           "type": "BOOLEAN"
         },
@@ -475,6 +487,7 @@
           "history_tracked": true,
           "name": "prop__capacity__queue",
           "references": "engine__queue",
+          "required": true,
           "temporal_class": "tracked",
           "type": "VARCHAR"
         },
@@ -520,14 +533,14 @@
           "type": "BIGINT"
         },
         {
-          "name": "member__waiter__kind",
+          "name": "member__subject__kind",
           "references_kinds": [
             "patient"
           ],
           "type": "VARCHAR"
         },
         {
-          "name": "member__waiter__id",
+          "name": "member__subject__id",
           "type": "VARCHAR"
         },
         {
@@ -536,6 +549,10 @@
           "references_kinds": [
             "ward"
           ],
+          "type": "VARCHAR"
+        },
+        {
+          "name": "elem__on_acquired_rule",
           "type": "VARCHAR"
         }
       ],
@@ -575,6 +592,21 @@
         {
           "name": "elem__run",
           "type": "BIGINT"
+        },
+        {
+          "name": "elem__role_name",
+          "type": "VARCHAR"
+        },
+        {
+          "name": "member__bound__kind",
+          "references_kinds": [
+            "ward"
+          ],
+          "type": "VARCHAR"
+        },
+        {
+          "name": "member__bound__id",
+          "type": "VARCHAR"
         }
       ],
       "engine_owned": false,
@@ -614,6 +646,21 @@
         {
           "name": "elem__run",
           "type": "BIGINT"
+        },
+        {
+          "name": "elem__role_name",
+          "type": "VARCHAR"
+        },
+        {
+          "name": "member__bound__kind",
+          "references_kinds": [
+            "patient"
+          ],
+          "type": "VARCHAR"
+        },
+        {
+          "name": "member__bound__id",
+          "type": "VARCHAR"
         }
       ],
       "engine_owned": false,
@@ -682,14 +729,14 @@
           "type": "BIGINT"
         },
         {
-          "name": "member__holder__kind",
+          "name": "member__subject__kind",
           "references_kinds": [
             "patient"
           ],
           "type": "VARCHAR"
         },
         {
-          "name": "member__holder__id",
+          "name": "member__subject__id",
           "type": "VARCHAR"
         },
         {
@@ -713,7 +760,6 @@
         "roles__output",
         "presence__claims"
       ],
-      "key": "patient",
       "lifecycles": [
         "care"
       ],
@@ -757,7 +803,6 @@
         "capacity__holders"
       ],
       "description": "A hospital ward",
-      "key": "ward",
       "lifecycles": [],
       "origins": {
         "listed": {

@@ -1294,7 +1294,7 @@ def test_history_value_installation_via_tie_break_declares_c6_when_round_trip_fa
         where={"value": "Aaron"},
     )
     assert outcome.units_affected == 1
-    assert _impacts(state, outcome)[0] == ("C6",)
+    assert _impacts(state, outcome)[0] == ("C6", "C22")
 
 
 def test_history_value_demotion_of_anchor_declares_c6_when_round_trip_fails() -> None:
@@ -1329,7 +1329,7 @@ def test_history_value_demotion_of_anchor_declares_c6_when_round_trip_fails() ->
         where={"value": "Alice"},
     )
     assert outcome.units_affected == 1
-    assert _impacts(state, outcome)[0] == ("C6",)
+    assert _impacts(state, outcome)[0] == ("C6", "C22")
 
 
 def test_history_value_mutation_restoring_anchor_codec_text_heals_to_none() -> None:
@@ -1359,8 +1359,9 @@ def test_history_value_post_slice_row_never_participates_in_anchor() -> None:
     """A post-slice_at row can never equal a valid anchor pair
     (`series_anchors` excludes rows past `slice_at`): even when the
     series' round-trip fails via the anchor row's own mutation in the same
-    operation, the post-slice row's own defect never declares C6 -- it is
-    `contract-only` (a series row past `slice_at` breaks a contract rule)."""
+    operation, the post-slice row's own defect never declares C6, only C22 (the
+    two rows now hold one value). C21 reads its `sim_time`, which the act did
+    not write."""
     state = _state(
         patient_rows=[_patient_row(record_id="p1", name="Alice")],
         history_rows=[
@@ -1392,8 +1393,8 @@ def test_history_value_post_slice_row_never_participates_in_anchor() -> None:
         dict(d.location.row.keys)["sim_time"]: impact
         for d, impact in zip(outcome.drafts, _impacts(state, outcome), strict=True)
     }
-    assert by_sim_time["40"] == ("C6",)
-    assert by_sim_time["150"] == ("contract-only",)
+    assert by_sim_time["40"] == ("C6", "C22")
+    assert by_sim_time["150"] == ("C22",)
 
 
 def test_mutated_history_value_participates_in_later_operations_anchor_resolution() -> (

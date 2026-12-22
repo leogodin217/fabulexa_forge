@@ -98,19 +98,17 @@ _RUNTIME = _runtime_anchor("UTC")
 
 LISTED = OriginDecl("listed", "listed")
 
-_BOOKING_NULLS: dict[str, object] = {
-    f"prop__booking__{name}": None
-    for name in (
-        "slot_interval",
-        "horizon",
-        "min_lead",
-        "discipline",
-        "window",
-        "next_opening",
-        "retiring",
-    )
+_BOOKING_SCALARS: dict[str, object] = {
+    "prop__booking__slot_interval": 30,
+    "prop__booking__horizon": 240,
+    "prop__booking__min_lead": None,
+    "prop__booking__discipline": "fifo",
+    "prop__booking__window": None,
+    "prop__booking__next_opening": 60,
+    "prop__booking__retiring": False,
 }
-"""A booking owner's seven booking scalars, every one NULL."""
+"""A booking owner's seven booking scalars: the five the contract marks never
+NULL set (C24), `min_lead` and `window` NULL."""
 
 _SUPPLY_MODULATION_ELEMENTS: tuple[dict[str, object], ...] = (
     {"name": "elem__at", "type": "BIGINT"},
@@ -193,7 +191,7 @@ def listed_row(
         deactivated_at: `deactivated_at`; a value also sets `active` False.
         presentation_id: `presentation_id`; the column is written iff not None.
         booking: Whether the row's type is a booking owner (`listed_type`
-            with `members`), adding its NULL booking scalars.
+            with `members`), adding its booking scalars.
 
     Returns:
         The row mapping, keyed by column name.
@@ -205,7 +203,7 @@ def listed_row(
         **values,
     }
     if booking:
-        row.update(_BOOKING_NULLS)
+        row.update(_BOOKING_SCALARS)
     if deactivated_at is not None:
         row.update(active=False, deactivated_at=deactivated_at)
     if presentation_id is not None:

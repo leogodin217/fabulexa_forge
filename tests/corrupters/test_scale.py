@@ -500,7 +500,7 @@ _ITEM = TypeDecl(
     element_columns={
         "capacity__holders": (
             {"name": "elem__role", "type": "VARCHAR"},
-            *member_columns("owner", ("owner",)),
+            *member_columns("subject", ("owner",)),
         )
     },
 )
@@ -610,8 +610,8 @@ def build_world(population: int, dest: Path) -> World:
                 pa.int64(),
             ),
             "elem__role": pa.array(["crew"] * population, pa.string()),
-            "member__owner__kind": pa.array(["owner"] * population, pa.string()),
-            "member__owner__id": pa.array(
+            "member__subject__kind": pa.array(["owner"] * population, pa.string()),
+            "member__subject__id": pa.array(
                 [
                     owner_ids[(row // INTERVALS_PER_TIMELINE) % len(owner_ids)]
                     for row in range(population)

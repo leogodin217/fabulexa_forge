@@ -240,6 +240,7 @@ _COLUMN_ATTRIBUTES: tuple[str, ...] = (
     "max",
     "immutable",
     "required",
+    "may_be_emptied",
     "extra_data",
     "engine_written",
     "references_kind_column",
@@ -268,11 +269,12 @@ def _build_table_entry(
     `{name, type}` per column, and `rows`, come from `written` (the catalog
     and row count just written); `references` / `history_tracked` /
     `temporal_class` / `description` / `unit` / `min` / `max` / `immutable` /
-    `required` / `extra_data` / `engine_written` / `references_kind_column` /
-    `ids_of_kind_in` come from the matching `WorkingTable.spec` `ColumnSpec`,
-    joined by post-drift name, and `references_kinds` as its sorted list --
-    so a renamed or retyped column carries them on its relabeled spec, and a
-    dropped column drops them (it is simply absent from `written.columns`).
+    `required` / `may_be_emptied` / `extra_data` / `engine_written` /
+    `references_kind_column` / `ids_of_kind_in` come from the matching
+    `WorkingTable.spec` `ColumnSpec`, joined by post-drift name, and
+    `references_kinds` as its sorted list -- so a renamed or retyped column
+    carries them on its relabeled spec, and a dropped column drops them (it is
+    simply absent from `written.columns`).
     Each attribute is declared verbatim when the spec carries it and left
     absent otherwise -- never emitted as `null`, never invented for a column
     that carries neither, never re-looked-up from the source sidecar.
@@ -361,8 +363,8 @@ def write_base_emit(
     `WorkingTable.spec` (C1/C3 require the first three; the rest forward when
     carried); per-column `references` / `history_tracked` / `temporal_class` /
     `description` / `unit` / `min` / `max` / `immutable` / `required` /
-    `extra_data` / `engine_written` / `references_kinds` (sorted) /
-    `references_kind_column` / `ids_of_kind_in` read from each column's
+    `may_be_emptied` / `extra_data` / `engine_written` / `references_kinds`
+    (sorted) / `references_kind_column` / `ids_of_kind_in` read from each column's
     `WorkingTable.spec` `ColumnSpec` (joined to the written catalog by post-drift
     name, so they follow a rename and drop with a drop) -- never re-looked-up from
     the source sidecar by name. Two further top-level members are not copied

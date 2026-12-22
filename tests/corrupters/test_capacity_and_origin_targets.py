@@ -2,7 +2,7 @@
 
 `prop__capacity__open` is a never-NULL BOOLEAN capacity column like
 `prop__capacity__retiring`, but tracked like `prop__capacity__allocated`:
-nulling it breaks the same contract rule as nulling `retiring`, and its
+nulling it fails C24 as nulling `retiring` does, and its
 whole declaration is `allocated`'s, compared declaration to declaration. A
 `rate_per` child's origin group is keyed by its link, so moving a trip onto a
 sibling's rider and number declares C19. Each world is
@@ -16,42 +16,37 @@ from typing import TYPE_CHECKING, Any
 from _support.capacity_origin_worlds import write_gated_world, write_rate_per_world
 
 from fabulexa_forge.config.models import Amount, MispointReference, Target
-from fabulexa_forge.corrupters.impact.contract_rules import contract_rules_broken
-from fabulexa_forge.corrupters.impact.drafts import ContractRule
+from fabulexa_forge.corrupters.impact.oracles_rows import C24Oracle
 from fabulexa_forge.reader.emit import open_emit
 
 from ._claims import corrupt_and_validate, null_every
 from .impact._working import Working, draft
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
     from pathlib import Path
 
 _SERVER = "records__server"
 
 
-def _rules_broken_by_null(
-    emit_dir: Path, column: str
-) -> Mapping[int, tuple[ContractRule, ...]]:
-    """`contract_rules_broken` for one draft nulling s01's `column`."""
+def _c24_declared_by_null(emit_dir: Path, column: str) -> frozenset[int]:
+    """The C24 oracle's verdict on one draft nulling s01's `column`."""
     with open_emit(emit_dir) as emit:
         working = Working(emit)
         try:
             act = working.write(_SERVER, {"record_id": "s01"}, column, None)
-            return contract_rules_broken(working.scope(draft(act)))
+            return working.declared(C24Oracle(), draft(act))
         finally:
             working.close()
 
 
 def _declaration(defect: dict[str, Any]) -> dict[str, Any]:
     """A defect's declaration apart from the column it names: its class,
-    rule, impact, contract rules and row (the defect id hashes the column, so it goes too)."""
+    rule, impact and row (the defect id hashes the column, so it goes too)."""
     location = {k: v for k, v in defect["location"].items() if k != "column"}
     return {
         "class": defect["class"],
         "rule": defect["rule"],
         "impact": defect["impact"],
-        "contract_rules": defect.get("contract_rules"),
         "location": location,
     }
 
@@ -64,16 +59,13 @@ def _null_declarations(tmp_path: Path, column: str) -> list[dict[str, Any]]:
     return [_declaration(defect) for defect in corrupted.defects]
 
 
-def test_null_open_breaks_the_contract_rule_null_retiring_breaks(
-    tmp_path: Path,
-) -> None:
-    """Nulling s01's open cell breaks the never-NULL engine column rule, and
-    no other, exactly as nulling its retiring cell does."""
+def test_null_open_declares_c24_as_null_retiring_does(tmp_path: Path) -> None:
+    """Nulling s01's open cell, never NULL, declares C24, exactly as nulling
+    its retiring cell does."""
     write_gated_world(tmp_path)
 
-    broken = {0: (ContractRule.ENGINE_COLUMN_HOLDS_TYPE,)}
-    assert _rules_broken_by_null(tmp_path, "prop__capacity__open") == broken
-    assert _rules_broken_by_null(tmp_path, "prop__capacity__retiring") == broken
+    assert _c24_declared_by_null(tmp_path, "prop__capacity__open") == {0}
+    assert _c24_declared_by_null(tmp_path, "prop__capacity__retiring") == {0}
 
 
 def test_null_open_declares_as_null_allocated(tmp_path: Path) -> None:

@@ -2,8 +2,8 @@
   "drip-base": {
     "exit": 0,
     "files": {
-      ".fabulexa-forge-cursor.json": "1ae2cc920b5a7022c4506ff46f2afae6e9a85cf4f239188ff56cade2701a4be9",
-      "base-manifest.json": "d758967f799abc3325e314853bb1b88e97af577fe8f487ec84cdb8ddd8617916",
+      ".fabulexa-forge-cursor.json": "641b278ccd694d86fe6d1d55a2751a503c666ad88eea5603bf74fce62de770b1",
+      "base-manifest.json": "6a6c08f08376948dc3be88395e4a4a8380bc19c85d18ff2b310d4e9c172dd87d",
       "base-readme.md": "73e7ac8c13d833400f098222da0687e31618c259570520d182955b79407ac1dd",
       "w00000_ns0/courier.csv": "080ea235cb8f58113b9d102afd0061db95398835222facf49e0986ba28296060",
       "w00000_ns0/customer.csv": "b65d69d5e1f11bec2ebf4cdb06a430b777bb94a993c6ca26e57dfe6664768c53",
@@ -64,8 +64,8 @@
   "drip-dimensional": {
     "exit": 0,
     "files": {
-      ".fabulexa-forge-cursor.json": "61c5d2382d79e3b1b7108647ed58a976fc9d9fdceb6210060948103bc501b195",
-      "dimensional-manifest.json": "2631451aa8914541977ebb359c629012ed34ccbb6b4acec0410854c43a598aa8",
+      ".fabulexa-forge-cursor.json": "e6a9c45822a6543195a7db7aabf2748774d067a256518e61010cfbde80e272bf",
+      "dimensional-manifest.json": "3509b449aaf71b93fb2a28669c5fb6884eca722ad733edf3098ce7d6c04a4bf0",
       "dimensional-readme.md": "74f1236cc81e71c420a22dae7d0b8c18970e12ddcd5dc7700348cd7e4ddabc30",
       "w00000_ns0/dim_order.csv": "6622653740e96d7c9db83726dd3d9b7234803907394932cc0ffdb810318568ed",
       "w00000_ns0/fact_allocation.csv": "d30b47e3905a782031195f681d4aae1225942d3d6290b81c17056ef74e41bd64",
@@ -89,8 +89,8 @@
   "drip-source": {
     "exit": 0,
     "files": {
-      ".fabulexa-forge-cursor.json": "7fe1b1695358da5f77205df8fd484872716cdfab058d55d1dae457a6da8b1b79",
-      "source-manifest.json": "fa95ab5c96bf352b585f6779450d6a2a4426708caf5718b2f07b00bda639893a",
+      ".fabulexa-forge-cursor.json": "6f41283155884e88d3ab5d9b70db1c37f9bdf68e3398d661898e561463f97dac",
+      "source-manifest.json": "bfbe4bc715ff39a5811035e1f99c3238177cfdc8c781d4a4586e8e2d8ec73857",
       "source-readme.md": "6121b422574f25dabee1541f49fdc8cc3def07c0e759048c6002ce6a21cc71d5",
       "w00000_2024-01-01/courier.csv": "49b18ab7f679af956383b4cdd3cc728c2f9012bcab8da2d5109d827a15438fa3",
       "w00000_2024-01-01/customer.csv": "a2869f6aa9e0ed9ee29e6b333c306c187eca12067e9cd275c229a1a7cceda019",
@@ -108,7 +108,7 @@
   "export-base": {
     "exit": 0,
     "files": {
-      "base-manifest.json": "0a1b05da473780add955b5b2ba994491da5f8ee35d14c089c854c46a17759f33",
+      "base-manifest.json": "c88c7400adb14cd18012d6ab3db28449c1ab0c02717c0e2406daf52e947fa64a",
       "base-readme.md": "aa5c4e28c9a7cf4699b5eb484994e9c02bb79921e95e26103b368b600c3de4f5",
       "courier.csv": "4c7b931e81a57db46826e07de2a24d22e427430f42ae0b01d2331297311ae4ea",
       "customer.csv": "06652326efe00adf1464fca9d171a5356084903c01b603adbabb31ef5533b048",
@@ -134,7 +134,7 @@
   "export-base-slice-50": {
     "exit": 0,
     "files": {
-      "base-manifest.json": "2083ff6cbd240742eae51d6c2c5d8470f6f3b70478731102b8bcff6a021c6425",
+      "base-manifest.json": "afabeb6a14ad8bd49ebdf87dd9c78a082142b726fcab163277b869900942ec0f",
       "base-readme.md": "aa5c4e28c9a7cf4699b5eb484994e9c02bb79921e95e26103b368b600c3de4f5",
       "courier.csv": "fd875afe7ea8f2ed1b7a88aed01b8e8a4ac7ede7854220c955b5e9b792b07162",
       "customer.csv": "06652326efe00adf1464fca9d171a5356084903c01b603adbabb31ef5533b048",
@@ -163,7 +163,7 @@
       "dim_courier.csv": "e48efe10125b1e88da375a019b7f61dc497bc436fb5c1d208550ec1c0b00a2fc",
       "dim_customer.csv": "0b84b7fd528f24017588093a33ab200762a3e7ecb17e0c6597545d009bafe072",
       "dim_depot.csv": "e70f25650d8a5a7e388212fe913d062af74e25f44f1344c658d84be47cf811d0",
-      "dimensional-manifest.json": "4aa7f78e05bcd485e3513445cc25cbeb228234041e9b0c053c48f37423a7b7ce",
+      "dimensional-manifest.json": "2830582831e9268aa4d405713ee2146203950e3d60121e96dd23210abf267e3f",
       "dimensional-readme.md": "9d91ea25a696e56703dabd5e0f8b22f7ec4794e7a68ae16fbf5c7bdd875599c6",
       "fact_customer_journey.csv": "0e2db038afc2aa90a2594ea4d0f7cd3eff5253c2142aad508540a34afdd315a3",
       "fact_order.csv": "ba05425ae0a6091d3e84538f73459c0734e473d2b1a46acfcb0d7aad10d67535",
@@ -176,7 +176,7 @@
     "exit": 0,
     "files": {
       "dim_order.csv": "89edc0754369715ff14699e26b044337fbae1ec02931997fdc2f8f48cc54749e",
-      "dimensional-manifest.json": "88c6db1c4dd21f3e94731114ddc09368753524f4dbb4011807e05f751b77ea87",
+      "dimensional-manifest.json": "c73420f1e07881cd4c501232e459045657460a4d1d94188effaddd962acc024a",
       "dimensional-readme.md": "8475d221e296fb25bb491d1b24352519918ce1226ab3ded29df993d8e1008d16",
       "fact_allocation.csv": "925b600fcf647d618f9ab6807f4e39e18fd8d82d5ff94cb2bde9e066a14e1709",
       "fact_courier_holder.csv": "f2814ea1ead3e5f95e5bc2fcf2667783d96198b5fb76f0fbfee1c50cca97796e",
@@ -197,7 +197,7 @@
       "pairing.csv": "65bc922a5847554ffa7f8ba8490d5a1349af60be449fd8395d047df27a0d054d",
       "parcel.csv": "6ebe3680b3414bbb4c09af34d722d723a4324978544ede5bd6e36f4bc2577b76",
       "queue.csv": "273320928dc615db68d6d39c7defd60ecc804e9cee910409f0dcddd2ee9b424f",
-      "source-manifest.json": "e8202c7d84cac95427e6b1802698ddb2b926a2cd8747b48e94486cb1e0745950",
+      "source-manifest.json": "eca0c4e9ce881da8e11e32211c9801646a66601830f5e4ef7192f8df91a36593",
       "source-readme.md": "aa1c1b1d8370bfab4ed2533af6c608b46a32eba5168d361ee80bc35a89c30bde",
       "versions.csv": "c82eba10f45b34fe11039ecb7bb7ac982850ede68bdec9bf172f612feb1c517d"
     },
@@ -225,7 +225,7 @@
   "init-dimensional": {
     "exit": 0,
     "files": {
-      "dimensional.yaml": "219c755907595b302f6a05a8c9a51ac62787658dc2cfe1e770393dab6f8bf3c5"
+      "dimensional.yaml": "6563cc555a2122a87c5cd0e812179976cf39e956a19b175e09d71a1c5166e2ed"
     },
     "notices": [
       "notice: kind 'courier': column 'prop__capacity__retiring' is temporal_class: slice_only; omitted from the stub's column proposal",
@@ -259,7 +259,7 @@
   "init-streaming": {
     "exit": 0,
     "files": {
-      "streaming.yaml": "1a6b7185d7d2a9718ef5226135dc7bbaf2e78496b98941c86274c36d765b0ce6"
+      "streaming.yaml": "47910fe0459168e1e97f0ef4d89ad0dcae54be520d2057b10d8c84b3152cba5e"
     },
     "notices": [
       "notice: kind 'courier': column 'prop__capacity__retiring' is temporal_class: slice_only; omitted from the streaming init proposal",
@@ -276,22 +276,22 @@
   "playback-events": {
     "exit": 0,
     "files": {
-      "events": "a412cfb646427b9627feefd171c6b8160ddf8be1cb88fbc246ade71c41637fdc"
+      "events": "73f936918babd6240e1c882d182fac6aab44268a12cf6a6c95bdceec2e962dc3"
     },
     "notices": []
   },
   "playback-snapshot-50": {
     "exit": 0,
     "files": {
-      "membership_state/courier/capacity__holders": "bcc0b46ef3b0e4c50bd11c17ec074e0fcada6b8c7e2d65ca5a593290c9186935",
-      "membership_state/customer/roles__bound": "160f89de0c339dbbb04ed5174747c9d996c16c4523f2597b18b0ae68fc5ad572",
-      "membership_state/customer/roles__output": "160f89de0c339dbbb04ed5174747c9d996c16c4523f2597b18b0ae68fc5ad572",
+      "membership_state/courier/capacity__holders": "e3a23cba0ab08aafef8f61184a4910703dad261d551aacdc2567628dbf5da3eb",
+      "membership_state/customer/roles__bound": "01b3e2980367fc1c81218ccfd8980750c46bf4b66c44f1cc085d1a146e5e052c",
+      "membership_state/customer/roles__output": "01b3e2980367fc1c81218ccfd8980750c46bf4b66c44f1cc085d1a146e5e052c",
       "membership_state/depot/booking__free_list": "4da2d457d6f54c0682b93cb052ee1f17a2678c67ef61468f826b8d90819c42d4",
       "membership_state/depot/booking__supply_modulations": "d574b42cf5ae0af25ec74eb0aecf6a608b9df10f8c457de0d5ae20e9b7cd5098",
       "membership_state/engine__pairing/pairs": "0c45c932d8c3ca7fa74fe6dcd975ed53db375b3650171f71373218bb2796ad77",
-      "membership_state/engine__queue/waiters": "39467ca87548798b457f07cd9586b5e26872753840bedfd8e313b34f693b8d12",
-      "membership_state/order/roles__bound": "160f89de0c339dbbb04ed5174747c9d996c16c4523f2597b18b0ae68fc5ad572",
-      "membership_state/order/roles__output": "160f89de0c339dbbb04ed5174747c9d996c16c4523f2597b18b0ae68fc5ad572",
+      "membership_state/engine__queue/waiters": "f337d077c5c2f2712797d25557a9a07a787fc7fd3b9022f2cde5b4473f26215f",
+      "membership_state/order/roles__bound": "01b3e2980367fc1c81218ccfd8980750c46bf4b66c44f1cc085d1a146e5e052c",
+      "membership_state/order/roles__output": "01b3e2980367fc1c81218ccfd8980750c46bf4b66c44f1cc085d1a146e5e052c",
       "record_state/courier": "356a5f14d3df3621f08d026f356c38885530dc1df16558786069b811cc90d80b",
       "record_state/customer": "56ff071f92eba604432121ae95d2664da7f05cabdcf8e402a2b5b6bbc981b833",
       "record_state/depot": "7d6fe1288092a3ad1d1d1bc1f72a8dfd67e9702725c5ff58430340424bc16d9b",
@@ -306,15 +306,15 @@
   "playback-snapshot-end": {
     "exit": 0,
     "files": {
-      "membership_state/courier/capacity__holders": "8a873467341f28d10f64817d2bc9dca8ef0baa348f49ba508ef98f7b4974953d",
-      "membership_state/customer/roles__bound": "160f89de0c339dbbb04ed5174747c9d996c16c4523f2597b18b0ae68fc5ad572",
-      "membership_state/customer/roles__output": "160f89de0c339dbbb04ed5174747c9d996c16c4523f2597b18b0ae68fc5ad572",
+      "membership_state/courier/capacity__holders": "bdc35e8d282b170c43b58f945cfd17965b63cc84e8165d9b276c1b9d18fb6c54",
+      "membership_state/customer/roles__bound": "01b3e2980367fc1c81218ccfd8980750c46bf4b66c44f1cc085d1a146e5e052c",
+      "membership_state/customer/roles__output": "01b3e2980367fc1c81218ccfd8980750c46bf4b66c44f1cc085d1a146e5e052c",
       "membership_state/depot/booking__free_list": "4da2d457d6f54c0682b93cb052ee1f17a2678c67ef61468f826b8d90819c42d4",
       "membership_state/depot/booking__supply_modulations": "d574b42cf5ae0af25ec74eb0aecf6a608b9df10f8c457de0d5ae20e9b7cd5098",
       "membership_state/engine__pairing/pairs": "0c45c932d8c3ca7fa74fe6dcd975ed53db375b3650171f71373218bb2796ad77",
-      "membership_state/engine__queue/waiters": "e68aa35d9c79d95cbad1a6526e78506bfa3f76cee33724b97b4319a3bfed97f1",
-      "membership_state/order/roles__bound": "160f89de0c339dbbb04ed5174747c9d996c16c4523f2597b18b0ae68fc5ad572",
-      "membership_state/order/roles__output": "160f89de0c339dbbb04ed5174747c9d996c16c4523f2597b18b0ae68fc5ad572",
+      "membership_state/engine__queue/waiters": "128f793f8f44ad092b1c0d5198bf13873d81a1147f30ebbb6844f4476234c772",
+      "membership_state/order/roles__bound": "01b3e2980367fc1c81218ccfd8980750c46bf4b66c44f1cc085d1a146e5e052c",
+      "membership_state/order/roles__output": "01b3e2980367fc1c81218ccfd8980750c46bf4b66c44f1cc085d1a146e5e052c",
       "record_state/courier": "b2f7f2543e9494893f461183ea486e43b511aac70b65417078b0958bfcbecca0",
       "record_state/customer": "56ff071f92eba604432121ae95d2664da7f05cabdcf8e402a2b5b6bbc981b833",
       "record_state/depot": "7d6fe1288092a3ad1d1d1bc1f72a8dfd67e9702725c5ff58430340424bc16d9b",

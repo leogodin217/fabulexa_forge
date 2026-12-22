@@ -48,6 +48,7 @@ _HANDLING = LifecycleDecl(
         StateDecl("open"),
         StateDecl("closed", terminal=True, deactivates_record=True),
     ),
+    roles=(),
 )
 
 _QUEUE = EngineKindDecl(

@@ -59,6 +59,7 @@ _APPROACH_SCAN = LifecycleDecl(
         StateDecl("probing"),
         StateDecl("inside", terminal=True, deactivates_record=False),
     ),
+    roles=(),
 )
 
 
@@ -456,6 +457,7 @@ _SESSION_DEVELOPER = LifecycleDecl(
         StateDecl("picking_destination"),
         StateDecl("stale_destination", terminal=True, deactivates_record=False),
     ),
+    roles=(),
 )
 
 

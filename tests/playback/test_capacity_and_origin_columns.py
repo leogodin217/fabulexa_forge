@@ -95,8 +95,8 @@ def test_snapshot_between_t1_and_t2_reads_open(gated: Path) -> None:
 
 def test_waiters_selection_yields_acquired_delay(tmp_path: Path) -> None:
     """Each waiter's join carries every element field: the waiter
-    reference, `elem__priority`, and `elem__acquired_delay` (p01's 5
-    minutes, p02's 0)."""
+    reference, `elem__priority`, `elem__acquired_delay` (p01's 5
+    minutes, p02's 0) and the NULL `elem__on_acquired_rule`."""
     write_shared_queue_world(tmp_path)
     with open_emit(tmp_path) as emit:
         playback = open_playback(emit, _WAITERS, None, discard_notice_sink)
@@ -108,17 +108,19 @@ def test_waiters_selection_yields_acquired_delay(tmp_path: Path) -> None:
         {
             "record_id": "q01",
             "join_index": "0",
-            "member__waiter__kind": "patient",
-            "member__waiter__id": "p01",
+            "member__subject__kind": "patient",
+            "member__subject__id": "p01",
             "elem__priority": "0",
             "elem__acquired_delay": str(5 * MINUTE),
+            "elem__on_acquired_rule": None,
         },
         {
             "record_id": "q01",
             "join_index": "1",
-            "member__waiter__kind": "patient",
-            "member__waiter__id": "p02",
+            "member__subject__kind": "patient",
+            "member__subject__id": "p02",
             "elem__priority": "0",
             "elem__acquired_delay": "0",
+            "elem__on_acquired_rule": None,
         },
     ]

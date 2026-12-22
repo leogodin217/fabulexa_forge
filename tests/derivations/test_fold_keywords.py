@@ -77,7 +77,7 @@ CUSTOMER = "customer"
 COURIER = "courier"
 """The spanning owner of `capacity__holders`."""
 
-COURIER_FIELDS = ("holder", "claim")
+COURIER_FIELDS = ("subject", "claim")
 """`courier.capacity__holders`' element fields, in column order."""
 
 ITEM_PROPERTIES = frozenset({"name"})
@@ -460,7 +460,7 @@ def test_join_index_follows_op_as_bigint(spanning: dict[str, Path]) -> None:
     assert columns[len(MEMBERSHIP_EVENT_COLUMNS)] == (JOIN_INDEX_COLUMN, "BIGINT")
     assert [name for name, _ in columns] == expected
     assert {
-        str(row["member__holder__id"]): row[JOIN_INDEX_COLUMN]
+        str(row["member__subject__id"]): row[JOIN_INDEX_COLUMN]
         for row in rows
         if row["op"] == "join"
     } == {"o02": 0, "o01": 1}

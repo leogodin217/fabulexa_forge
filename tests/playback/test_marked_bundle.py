@@ -4,7 +4,7 @@ selections (playback.md § Over a marked bundle).
 The marked bundle is the spanning fixture after one `corrupt` run dropping
 `courier.prop__name` and the holders table's `elem__claim`; the Defect bundle
 is the spanning fixture, hand-marked, whose holders table lacks
-`member__holder__id` (`corrupt` cannot drop a reference column).
+`member__subject__id` (`corrupt` cannot drop a reference column).
 """
 
 from __future__ import annotations
@@ -70,23 +70,23 @@ def _mark(sidecar: dict[str, object]) -> dict[str, object]:
 
 
 _HOLDER_ID_DROPPED = Defect(
-    name="holder_id_dropped_marked",
+    name="subject_id_dropped_marked",
     sidecar=partial(
         _chain,
         edits=(
-            partial(_drop_column, table=_HOLDERS_TABLE, column="member__holder__id"),
+            partial(_drop_column, table=_HOLDERS_TABLE, column="member__subject__id"),
             _mark,
         ),
     ),
     database=partial(
         _execute,
         statements=(
-            f'ALTER TABLE "{_HOLDERS_TABLE}" DROP COLUMN "member__holder__id"',
+            f'ALTER TABLE "{_HOLDERS_TABLE}" DROP COLUMN "member__subject__id"',
         ),
     ),
 )
 """Decision 23's hand-made bundle: the holders table keeps
-`member__holder__kind` alone; marked."""
+`member__subject__kind` alone; marked."""
 
 
 @pytest.fixture(scope="module")
@@ -108,9 +108,9 @@ def unmarked(marked: Path) -> Path:
 
 
 @pytest.fixture(scope="module")
-def holder_id_dropped(tmp_path_factory: pytest.TempPathFactory) -> Path:
+def subject_id_dropped(tmp_path_factory: pytest.TempPathFactory) -> Path:
     """Decision 23's Defect bundle."""
-    path = tmp_path_factory.mktemp("holder_id_dropped")
+    path = tmp_path_factory.mktemp("subject_id_dropped")
     write_spanning(path, _HOLDER_ID_DROPPED)
     return path
 
@@ -136,9 +136,9 @@ def _selection(
     )
 
 
-_NAMING_ABSENT = _selection(("name", "capacity__units"), ("claim", "holder"))
+_NAMING_ABSENT = _selection(("name", "capacity__units"), ("claim", "subject"))
 
-_WITHOUT_ABSENT = _selection(("capacity__units",), ("holder",))
+_WITHOUT_ABSENT = _selection(("capacity__units",), ("subject",))
 
 
 def _answers(
@@ -199,8 +199,8 @@ def test_answers_omit_absent_columns_and_equal_the_selection_without_them(
         "record_id",
         "joined_sim_time",
         "join_index",
-        "member__holder__kind",
-        "member__holder__id",
+        "member__subject__kind",
+        "member__subject__id",
     ]
     afters = [event.after for event in events if event.after is not None]
     assert [event.op for event in events].count("join") == 2
@@ -208,7 +208,7 @@ def test_answers_omit_absent_columns_and_equal_the_selection_without_them(
         "prop__name" not in after and "elem__claim" not in after for after in afters
     )
     assert any("prop__capacity__units" in after for after in afters)
-    assert any("member__holder__id" in after for after in afters)
+    assert any("member__subject__id" in after for after in afters)
 
 
 def test_unmarked_copy_raises_todays_error(unmarked: Path) -> None:
@@ -256,8 +256,8 @@ def test_full_sets_are_the_bundles_own_without_notice(marked: Path) -> None:
         "record_id",
         "joined_sim_time",
         "join_index",
-        "member__holder__kind",
-        "member__holder__id",
+        "member__subject__kind",
+        "member__subject__id",
     ]
 
 
@@ -266,19 +266,21 @@ def test_full_sets_are_the_bundles_own_without_notice(marked: Path) -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_half_reference_named_gives_the_notice(holder_id_dropped: Path) -> None:
-    selection = PlaybackSelection(records=(), memberships=(_holders(("holder",)),))
-    assert _open_recording(holder_id_dropped, selection) == [
+def test_half_reference_named_gives_the_notice(subject_id_dropped: Path) -> None:
+    selection = PlaybackSelection(records=(), memberships=(_holders(("subject",)),))
+    assert _open_recording(subject_id_dropped, selection) == [
         column_absent_notice(
-            _HOLDERS_TABLE, "holder", _MEMBERSHIP_SITE, OMITTED_FROM_OUTPUT
+            _HOLDERS_TABLE, "subject", _MEMBERSHIP_SITE, OMITTED_FROM_OUTPUT
         )
     ]
 
 
-def test_half_reference_absent_from_full_set_and_plays(holder_id_dropped: Path) -> None:
-    """fields=None omits `holder` whole; events(None, None) plays to the end."""
+def test_half_reference_absent_from_full_set_and_plays(
+    subject_id_dropped: Path,
+) -> None:
+    """fields=None omits `subject` whole; events(None, None) plays to the end."""
     selection = PlaybackSelection(records=(), memberships=(_holders(None),))
-    with open_emit(holder_id_dropped) as emit:
+    with open_emit(subject_id_dropped) as emit:
         playback = open_playback(emit, selection, None, discard_notice_sink)
         events = list(playback.events(None, None))
         holders = playback.snapshot(_T).membership_state("courier", "capacity__holders")
@@ -291,7 +293,8 @@ def test_half_reference_absent_from_full_set_and_plays(holder_id_dropped: Path) 
     joins = [event.after for event in events if event.op == "join"]
     assert len(joins) == 2
     assert all(
-        after is not None and not any(key.startswith("member__holder") for key in after)
+        after is not None
+        and not any(key.startswith("member__subject") for key in after)
         for after in joins
     )
 

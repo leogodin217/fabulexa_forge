@@ -176,7 +176,7 @@ def test_conformant_emit_joins_no_copy_rank(
 
 
 @pytest.mark.nonconformant_emit(
-    checks=frozenset({"C2", "C17"}),
+    checks=frozenset({"C2", "C17", "C23"}),
     reason="CONFLICTING_K01_ROW repeats customer record_id k01: the copy-rank path "
     "under test exists only where a record_id repeats",
 )

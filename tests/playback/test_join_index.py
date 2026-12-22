@@ -160,12 +160,12 @@ def test_spanning_holders_at_30_list_o02_before_o01(spanning_dir: Path) -> None:
         )
         rows = playback.snapshot(30).membership_state("courier", HOLDERS).to_pylist()
         joins = [e for e in playback.events(30, 31) if e.op == "join"]
-    assert [(row["member__holder__id"], row["join_index"]) for row in rows] == [
+    assert [(row["member__subject__id"], row["join_index"]) for row in rows] == [
         ("o02", 0),
         ("o01", 1),
     ]
     assert [
-        (e.after["member__holder__id"] if e.after else None, e.join_index)
+        (e.after["member__subject__id"] if e.after else None, e.join_index)
         for e in joins
     ] == [("o02", 0), ("o01", 1)]
 

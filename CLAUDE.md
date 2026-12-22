@@ -207,7 +207,7 @@ one external surface: adapting to its version bumps is versioning, not a shim.)
 
 | Stage | Scope | Status |
 |---|---|---|
-| 1 | Reader + conformance (`validate` runs C1–C13 and C15–C20; the contract has no C14), trunk-only | Shipped |
+| 1 | Reader + conformance (`validate` runs C1–C13 and C15–C26; the contract has no C14), trunk-only | Shipped |
 | 2 | Dimensional exporter, config envelope, CSV/DuckDB writers, anchor, `export` + `init` | Shipped |
 | 3 | Source + base + streaming exporters, derivations layer, incremental driver, playback, mixer | Shipped |
 | 4 | Corrupter family + defect manifest | Shipped |

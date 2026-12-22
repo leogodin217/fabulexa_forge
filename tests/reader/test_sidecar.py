@@ -959,6 +959,28 @@ def test_column_immutable_non_bool_parses_as_none() -> None:
     assert col.immutable is None
 
 
+@pytest.mark.parametrize(
+    ("member", "parsed"),
+    [({"may_be_emptied": True}, True), ({"may_be_emptied": 1}, None), ({}, None)],
+    ids=["true", "mis_typed", "absent"],
+)
+def test_column_may_be_emptied_parses(
+    member: dict[str, object], parsed: bool | None
+) -> None:
+    """may_be_emptied parses verbatim when a bool; mis-typed or absent, it is
+    None."""
+    raw = _minimal_raw()
+    raw["tables"] = [
+        {
+            "name": "history",
+            "category": "fixed",
+            "columns": [{"name": "x", "type": "VARCHAR", **member}],
+            "rows": 0,
+        }
+    ]
+    assert Sidecar.from_raw(raw).column("history", "x").may_be_emptied is parsed
+
+
 def test_table_description_parses_verbatim() -> None:
     """tables[].description parses verbatim when present."""
     raw = _minimal_raw()
@@ -1035,14 +1057,15 @@ def test_membership_tables_empty_for_a_kind_owning_no_collection(
 def test_membership_reference_fields_of_the_holders_table(
     spanning_sidecar: Sidecar,
 ) -> None:
-    """The holders table's one reference field is `holder`."""
+    """The holders table's one reference field is `subject`."""
     table = spanning_sidecar.membership_table("courier", "capacity__holders")
-    assert membership_reference_fields(table) == ("holder",)
+    assert membership_reference_fields(table) == ("subject",)
 
 
-def test_membership_reference_fields_of_a_roles_table_is_empty(
+def test_membership_reference_fields_of_scalar_elements_is_empty(
     spanning_sidecar: Sidecar,
 ) -> None:
-    """A roles__* table carries no reference field."""
-    table = spanning_sidecar.membership_table("customer", "roles__bound")
+    """A table whose elements are scalars alone, a depot's free list, carries no
+    reference field."""
+    table = spanning_sidecar.membership_table("depot", "booking__free_list")
     assert membership_reference_fields(table) == ()

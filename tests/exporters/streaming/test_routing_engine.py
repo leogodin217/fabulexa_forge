@@ -15,7 +15,7 @@ from __future__ import annotations
 import json
 from typing import TYPE_CHECKING, Any, Literal
 
-from _support.emit_rows import membership_row, structural_row
+from _support.emit_rows import member_columns, membership_row, structural_row
 from _support.notices import discard_notice_sink
 from _support.sidecar_builder import (
     EngineKindDecl,
@@ -388,15 +388,18 @@ class TestDeterminism:
 
 
 def _membership_owner(
-    name: str, collection: str, columns: tuple[dict[str, object], ...] = ()
+    name: str,
+    collection: str,
+    columns: tuple[dict[str, object], ...] = (),
+    elements: tuple[dict[str, object], ...] = (),
 ) -> EngineKindDecl:
-    """An engine kind owning one element-less membership collection."""
+    """An engine kind owning one membership collection of `elements`."""
     return EngineKindDecl(
         name=name,
         role="dimension",
         description=f"Owner of the {collection} membership.",
         columns=columns,
-        element_columns={collection: ()},
+        element_columns={collection: elements},
     )
 
 
@@ -411,7 +414,14 @@ class TestMembershipDeclaredButEmptyTopic:
             tmp_path,
             types=(),
             engine_kinds=(
-                _membership_owner("engine__queue", "waiters"),
+                _membership_owner(
+                    "engine__queue",
+                    "waiters",
+                    elements=(
+                        {"name": "elem__on_acquired_rule", "type": "VARCHAR"},
+                        *member_columns("subject", ()),
+                    ),
+                ),
                 _membership_owner("engine__decision", "bindings", decision_columns(())),
             ),
             rows={
@@ -419,7 +429,17 @@ class TestMembershipDeclaredButEmptyTopic:
                     structural_row("q1", 0, 10, 10, "engine", None)
                 ],
                 "membership__engine__queue__waiters": [
-                    membership_row("q1", 10, None, 0, {})
+                    membership_row(
+                        "q1",
+                        10,
+                        None,
+                        0,
+                        {
+                            "elem__on_acquired_rule": None,
+                            "member__subject__kind": None,
+                            "member__subject__id": None,
+                        },
+                    )
                 ],
             },
             branches=_BRANCHES,

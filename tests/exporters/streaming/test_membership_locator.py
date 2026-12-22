@@ -96,13 +96,13 @@ def _membership_config(
 def _holders_config(kind_labels: dict[str, str] | None = None) -> StreamConfig:
     """The `courier.capacity__holders` stream, both element fields selected."""
     return _membership_config(
-        "courier", "capacity__holders", ["holder", "claim"], kind_labels
+        "courier", "capacity__holders", ["subject", "claim"], kind_labels
     )
 
 
 def _waiters_config() -> StreamConfig:
     """The `engine__queue.waiters` stream, its reference field selected."""
-    return _membership_config("engine__queue", "waiters", ["waiter"])
+    return _membership_config("engine__queue", "waiters", ["subject"])
 
 
 def _interval_events(
@@ -134,7 +134,7 @@ class TestMembershipResolvable:
         containing `__`) validates and streams its intervals, its reference
         field published as the kind/id pair."""
         events = collect_events(spanning, _holders_config(), discard_notice_sink)
-        assert _interval_events(events, "holder") == sorted(
+        assert _interval_events(events, "subject") == sorted(
             [
                 ("join", "r01", "order", "o01"),
                 ("join", "r01", "order", "o02"),
@@ -148,7 +148,7 @@ class TestMembershipResolvable:
         """Claim 27: a stream over the engine kind `engine__queue`'s
         `waiters` validates and streams its intervals."""
         events = collect_events(spanning, _waiters_config(), discard_notice_sink)
-        assert _interval_events(events, "waiter") == sorted(
+        assert _interval_events(events, "subject") == sorted(
             [
                 ("join", "q02", "order", "o03"),
                 ("join", "q02", "customer", "k02"),
@@ -204,7 +204,7 @@ class TestNoComposedName:
         `membership_reference_fields`, called with the stream's located
         entry (the relocated one, which no composed name reaches), and its
         answer is what presents the member kind (`kind_labels` relabels
-        `holder_kind`, never the plain `claim`)."""
+        `subject_kind`, never the plain `claim`)."""
         assert (
             engine_module.membership_reference_fields
             is sidecar_module.membership_reference_fields
@@ -223,7 +223,7 @@ class TestNoComposedName:
         with open_emit(relocated) as emit:
             located = emit.sidecar.membership_table("courier", "capacity__holders")
         assert seen == [located]
-        assert _interval_events(events, "holder") == sorted(
+        assert _interval_events(events, "subject") == sorted(
             [
                 ("join", "r01", "Order", "o01"),
                 ("join", "r01", "Order", "o02"),

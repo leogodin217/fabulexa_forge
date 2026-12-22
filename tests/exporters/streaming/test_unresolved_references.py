@@ -49,8 +49,8 @@ _WAITER_DANGLE = {
     "kind": "dangle_reference",
     "target": {
         "table": "membership__engine__queue__waiters",
-        "where": {"member__waiter__kind": "customer"},
-        "columns": ["member__waiter__id"],
+        "where": {"member__subject__kind": "customer"},
+        "columns": ["member__subject__id"],
     },
     "amount": {"count": 1},
 }
@@ -69,7 +69,7 @@ content: membership-events
 streams:
   - name: waiters
     membership: {kind: engine__queue, property: waiters}
-    fields: [waiter]
+    fields: [subject]
 """
 
 _SURFACES = ("record_index", "presentation_id")
@@ -182,8 +182,8 @@ def test_member_field_dangle_streams_its_recorded_mint(
             if event.op == "join"
         ]
 
-    customers = [after for after in joins if after["waiter_kind"] == "customer"]
-    assert [after["waiter_id"] for after in customers] == ["-1"]
+    customers = [after for after in joins if after["subject_kind"] == "customer"]
+    assert [after["subject_id"] for after in customers] == ["-1"]
 
 
 @pytest.mark.nonconformant_emit(

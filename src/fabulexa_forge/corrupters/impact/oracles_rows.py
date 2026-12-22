@@ -1,9 +1,10 @@
-"""The oracles for the row-grain checks: C7, C9, C10 and C16.
+"""The oracles for the row-grain checks: C7, C9, C10, C16 and C24.
 
-C7, C10 and C16 are row-local: each evaluates its clauses on the rows the
-acts touched (`touched.act_cells`, a copy counting only the cells it
+C7, C10, C16 and C24 are row-local: each evaluates its clauses on the rows
+the acts touched (`touched.act_cells`, a copy counting only the cells it
 transformed), with one statement per touched table mirroring `validate`'s SQL;
-a column act on a clause's column reaches every row of its table. C9 is
+a column act on a clause's column reaches every row of its table, and one on
+a records column every `history` row of its property that C24 holds. C9 is
 cross-row: it reads every records row carrying a pinned id the acts touched,
 in Arrow, with no statement. See
 `docs/architecture/corrupters.md` § The impact
@@ -21,15 +22,26 @@ import pyarrow as pa
 from fabulexa_forge._sql import quote_identifier
 from fabulexa_forge.corrupters.impact.drafts import ColumnAct
 from fabulexa_forge.corrupters.impact.touched import (
+    HISTORY_TABLE,
     act_cells,
     act_identities,
     column_is,
+    constant_column,
     draft_acts,
     edge_table,
     identity_keys,
     naming_rows,
+    written_specs,
 )
-from fabulexa_forge.reader.conformance import reference_groups
+from fabulexa_forge.reader.conformance import (
+    bound_misplaced,
+    history_rule_sql,
+    history_value_rules,
+    never_null_columns,
+    records_by_kind,
+    reference_groups,
+    value_breaks_sql,
+)
 from fabulexa_forge.reader.records_columns import PROP_PREFIX
 
 if TYPE_CHECKING:
@@ -37,6 +49,8 @@ if TYPE_CHECKING:
 
     from fabulexa_forge.corrupters.impact.drafts import CheckCode, ResolutionScope
     from fabulexa_forge.corrupters.state import CorruptState, WorkingTable
+    from fabulexa_forge.reader.conformance import HistoryRule
+    from fabulexa_forge.reader.sidecar import TableSpec
 
 ROW_ALIAS = "m"
 """The alias a row clause's SQL reads its table's row through."""
@@ -45,14 +59,17 @@ SAME_FORK = '{alias}."fork_path" = m."fork_path"'
 """A row of alias `{alias}` on the clause row's fork_path."""
 
 TIMING_COLUMNS = ("joined_sim_time", "left_sim_time")
-"""A membership row's timing cells, which C10's interval clause and the
-interval rule read."""
+"""A membership row's timing cells, which C10's interval clause reads."""
 
 _PIN_COLUMNS = frozenset({"fork_path", "record_id", "created_sim_time"})
 """The records cells C9 reads of a pinned id's rows."""
 
+_HISTORY_RULE_COLUMNS = ("kind", "property", "value")
+"""The `history` cells C24's clause on a records column's history reads."""
+
 IDENTITY_COLUMNS = frozenset({"fork_path", "record_id"})
-"""The records cells a member pair resolves against (C10)."""
+"""The records cells a member pair and an owner resolve against (C10), and the
+membership cells that name the owner."""
 
 
 @dataclass(frozen=True)
@@ -211,7 +228,8 @@ def _resolvable_kinds(state: "CorruptState") -> list[str]:
 
 
 def c10_clause(working: "WorkingTable", state: "CorruptState") -> RowClause | None:
-    """C10 on one membership row, as `_check_c10`: `left_sim_time` before
+    """C10's interval and reference clauses on one membership row, as
+    `_check_c10_rows` and `_check_c10_member`: `left_sim_time` not after
     `joined_sim_time` (both columns present), or a member pair with a
     non-NULL id whose kind has a resolvable records table but no row of that
     table carries the id on the row's `fork_path`.
@@ -230,7 +248,7 @@ def c10_clause(working: "WorkingTable", state: "CorruptState") -> RowClause | No
     if set(TIMING_COLUMNS) <= names:
         columns.extend(TIMING_COLUMNS)
         joined, left = (quoted(c) for c in TIMING_COLUMNS)
-        failing.append(f"({left} IS NOT NULL AND {left} < {joined})")
+        failing.append(f"({left} IS NOT NULL AND {left} <= {joined})")
     kinds = _resolvable_kinds(state)
     for kind_column, id_column in member_pairs(names):
         columns.extend((kind_column, id_column))
@@ -250,6 +268,21 @@ def c10_clause(working: "WorkingTable", state: "CorruptState") -> RowClause | No
         failing_sql=" OR ".join(failing),
         params=tuple(params),
         reads=tuple(f"records__{kind}" for kind in kinds),
+    )
+
+
+def owner_clause(owner: "TableSpec") -> RowClause:
+    """C10's owner clause on one membership row, as `_check_c10_rows`: no row
+    of `owner`, the owning kind's records table, carries the row's `record_id`
+    on its `fork_path`."""
+    return RowClause(
+        columns=tuple(sorted(IDENTITY_COLUMNS)),
+        failing_sql=(
+            f"NOT EXISTS (SELECT 1 FROM {{0}} AS o WHERE"
+            f' {SAME_FORK.format(alias="o")} AND o."record_id" = m."record_id")'
+        ),
+        params=(),
+        reads=(owner.name,),
     )
 
 
@@ -464,11 +497,128 @@ def c16_declaring_drafts(scope: "ResolutionScope") -> frozenset[int]:
     return frozenset(declaring)
 
 
+def history_rule_clause(rule: HistoryRule) -> RowClause:
+    """C24's clause on a `history` row of one rule's property
+    (`history_rule_sql`)."""
+    return RowClause(
+        columns=_HISTORY_RULE_COLUMNS,
+        failing_sql=history_rule_sql(
+            quoted("kind"), quoted("property"), quoted("value"), rule
+        ),
+        params=(),
+        reads=(),
+    )
+
+
+def c24_clauses(
+    working: "WorkingTable", rules: "Sequence[HistoryRule]"
+) -> tuple[RowClause, ...]:
+    """C24's clauses on one table, as `_check_c24` reads them: a never-NULL
+    column holding NULL, or a value of a bounded BIGINT or DOUBLE column
+    outside its bounds; on `history`, each rule's value clause too.
+
+    Args:
+        working: A working-set table, as of after the operation.
+        rules: `history_value_rules` of the post-operation specs.
+
+    Returns:
+        One clause per column it carries that C24 holds, then one per rule.
+    """
+    spec = working.spec
+    names = set(working.data.schema.names)
+    never_null = never_null_columns(spec)
+    clauses = [
+        RowClause(columns=(column.name,), failing_sql=sql, params=(), reads=())
+        for column in spec.columns
+        if column.name in names
+        and (
+            sql := value_breaks_sql(
+                quoted(column.name),
+                column,
+                never_null=column.name in never_null,
+                encoded=False,
+            )
+        )
+        is not None
+    ]
+    if spec.name == HISTORY_TABLE and carries(working, _HISTORY_RULE_COLUMNS):
+        clauses.extend(history_rule_clause(rule) for rule in rules)
+    return tuple(clauses)
+
+
+def _misbound_drafts(scope: "ResolutionScope") -> frozenset[int]:
+    """The drafts whose column act leaves a bound on a column that is
+    neither BIGINT nor DOUBLE (`bound_misplaced`)."""
+    specs = {spec.name: spec for spec in written_specs(scope)}
+    return frozenset(
+        draft
+        for draft, act in draft_acts(scope, ColumnAct)
+        if act.column_after is not None
+        and any(
+            column.name == act.column_after and bound_misplaced(column)
+            for column in specs[act.table].columns
+        )
+    )
+
+
+def _history_rule_drafts(
+    scope: "ResolutionScope", rules: "Sequence[HistoryRule]"
+) -> frozenset[int]:
+    """The drafts whose column act on a records column (its name before or
+    after) reaches a rule's property, when a `history` row of it fails; one
+    statement over `history` for the rules reached, none when no column act
+    reaches a rule."""
+    kinds = {
+        spec.name: spec.record_kind
+        for spec in written_specs(scope)
+        if spec.category == "records"
+    }
+    reached: dict[int, set[int]] = {}
+    for draft, act in draft_acts(scope, ColumnAct):
+        names = {act.column_before, act.column_after}
+        for index, (kind, name, _column) in enumerate(rules):
+            if kinds.get(act.table) == kind and PROP_PREFIX + name in names:
+                reached.setdefault(index, set()).add(draft)
+    if not reached or HISTORY_TABLE not in scope.state.tables:
+        return frozenset()
+    indices = sorted(reached)
+    failing = failing_rows(
+        scope.state,
+        HISTORY_TABLE,
+        [history_rule_clause(rules[index]) for index in indices],
+        None,
+    )
+    failed = {indices[clause] for clauses in failing.values() for clause in clauses}
+    return frozenset(draft for index in failed for draft in reached[index])
+
+
+def c24_declaring_drafts(scope: "ResolutionScope") -> frozenset[int]:
+    """The drafts declaring C24 (`_check_c24`): an act on a cell C24 holds
+    that fails after the operation, a column act leaving a bound on a type
+    that cannot carry one, or a column act on a records column whose
+    `history` then fails.
+
+    Args:
+        scope: The operation's resolution scope.
+
+    Returns:
+        Indices into scope.drafts.
+    """
+    rules = history_value_rules(written_specs(scope))
+    declaring = set(_misbound_drafts(scope) | _history_rule_drafts(scope, rules))
+    for table in touched_tables(scope):
+        clauses = c24_clauses(scope.state.tables[table], rules)
+        if clauses:
+            declaring |= row_clause_drafts(scope, table, clauses, {})
+    return frozenset(declaring)
+
+
 def _naming_rows(
     working: "WorkingTable", identities: pa.Table
 ) -> dict[tuple[object, ...], set[int]]:
-    """The membership rows a member pair of which names a records identity of
-    `identities` on the row's fork_path, with the drafts touching it.
+    """The membership rows whose owner is, or a member pair of which names, a
+    records identity of `identities` on the row's fork_path, with the drafts
+    touching it.
 
     Args:
         working: A membership-category working-set table.
@@ -479,17 +629,20 @@ def _naming_rows(
     """
     keys = identity_keys(working)
     data = working.data
-    edges = [
+    owner_kind = constant_column(str(working.spec.record_kind), data.num_rows)
+    edges = [edge_table(data, keys, owner_kind, data.column("record_id"))]
+    edges.extend(
         edge_table(data, keys, data.column(kind_column), data.column(id_column))
         for kind_column, id_column in member_pairs(data.schema.names)
-    ]
+    )
     return naming_rows(edges, keys, identities)
 
 
 def c10_declaring_drafts(scope: "ResolutionScope") -> frozenset[int]:
     """The drafts declaring C10: those reaching a membership row that fails
-    on the post-operation state, through its timing or member pair cells, or
-    by removing (or re-keying) a records row one of its member pairs names.
+    on the post-operation state, through its timing, owner or member pair
+    cells, or by removing (or re-keying) the records row of its owner or one
+    that a member pair names.
 
     Args:
         scope: The operation's resolution scope.
@@ -501,6 +654,7 @@ def c10_declaring_drafts(scope: "ResolutionScope") -> frozenset[int]:
     identities = act_identities(
         scope, added=False, removed=True, columns=IDENTITY_COLUMNS
     )
+    records = records_by_kind(written_specs(scope))
     membership = [
         name
         for name, working in sorted(state.tables.items())
@@ -509,11 +663,14 @@ def c10_declaring_drafts(scope: "ResolutionScope") -> frozenset[int]:
     declaring: set[int] = set()
     for table in membership:
         working = state.tables[table]
+        owner = records.get(str(working.spec.record_kind))
+        clauses = [] if owner is None else [owner_clause(owner)]
         clause = c10_clause(working, state)
-        if clause is None:
-            continue
-        naming = _naming_rows(working, identities)
-        declaring |= row_clause_drafts(scope, table, (clause,), naming)
+        if clause is not None:
+            clauses.append(clause)
+        if clauses:
+            naming = _naming_rows(working, identities)
+            declaring |= row_clause_drafts(scope, table, clauses, naming)
     return frozenset(declaring)
 
 
@@ -603,3 +760,13 @@ class C16Oracle:
     def declaring_drafts(self, scope: "ResolutionScope") -> frozenset[int]:
         """See `c16_declaring_drafts`."""
         return c16_declaring_drafts(scope)
+
+
+class C24Oracle:
+    """C24: column values, per cell, `history` row and bounded column."""
+
+    code: "CheckCode" = "C24"
+
+    def declaring_drafts(self, scope: "ResolutionScope") -> frozenset[int]:
+        """See `c24_declaring_drafts`."""
+        return c24_declaring_drafts(scope)

@@ -3,11 +3,12 @@ defect_counts:
 
 impact_union:
   - C6
+  - C22
 
 contains_defects:
   - class: resampled_value
     rule: resample_status_values
-    impact: [C6]
+    impact: [C6, C22]
     location.table: history
     location.column: value
     location.row.keys: [[fork_path, trunk], [kind, patient], [record_id, p001], [property, status], [sim_time, "259200000000000"]]
@@ -35,14 +36,14 @@ contains_defects:
 
   - class: resampled_value
     rule: resample_status_values
-    impact: [contract-only]
+    impact: [C22]
     location.table: history
     location.column: value
     location.row.keys: [[fork_path, trunk], [kind, patient], [record_id, p001], [property, status], [sim_time, "86400000000000"]]
 
   - class: resampled_value
     rule: resample_status_values
-    impact: [contract-only]
+    impact: [C22]
     location.table: history
     location.column: value
     location.row.keys: [[fork_path, trunk], [kind, patient], [record_id, p001], [property, status], [sim_time, "172800000000000"]]

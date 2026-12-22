@@ -5,9 +5,9 @@
 #   count disagrees with the team's history, so the round-trip catches it.
 #
 # validate: C6 (the history round-trip: the latest history headcount, 6, is
-#   not the copy's 11) fails.
+#   not the copy's 11) and C23 (a record has one row) fail.
 #
-# defects.json: near_duplicate_row x1 on t001, impact C6.
+# defects.json: near_duplicate_row x1 on t001, impact C6 and C23.
 #
 # In an export: Run `fabulexa-forge init --mode source` on the corrupted
 #   bundle, then `fabulexa-forge export --fmt csv` with the proposal unedited.

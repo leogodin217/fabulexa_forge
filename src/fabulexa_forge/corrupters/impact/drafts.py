@@ -11,7 +11,6 @@ model and § Surface.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from enum import StrEnum
 from typing import TYPE_CHECKING, Literal, Protocol
 
 if TYPE_CHECKING:
@@ -25,39 +24,12 @@ if TYPE_CHECKING:
 
 CheckCode = Literal[
     "C3", "C6", "C7", "C9", "C10", "C11", "C12", "C13", "C16", "C17", "C18", "C19",
-    "C20",
+    "C20", "C21", "C22", "C23", "C24", "C25", "C26",
 ]  # fmt: skip
 """A conformance check a corrupter can break: the codes an oracle declares."""
 
-Sentinel = Literal["contract-only", "none"]
-"""A defect's impact when no check fires: a broken contract rule, or none."""
-
-
-class ContractRule(StrEnum):
-    """Forge's names for the contract rules no conformance check reads, each
-    stated as the rule that should hold, in table order
-    (`docs/architecture/corrupters.md` § The impact vocabulary)."""
-
-    HISTORY_TIME_INCREASES = "history-time-increases"
-    """A series' `sim_time` strictly increases."""
-    HISTORY_VALUE_CHANGES = "history-value-changes"
-    """Consecutive rows of a series differ in value."""
-    HISTORY_WITHIN_SLICE = "history-within-slice"
-    """`history` ends at `slice_at`."""
-    ONE_ROW_PER_RECORD = "one-row-per-record"
-    """One records row per `(fork_path, record_id)`."""
-    RECORD_INDEX_DENSE = "record-index-dense"
-    """`record_index` runs 0..n-1 in creation order."""
-    DECLARED_VALUE_HOLDS = "declared-value-holds"
-    """A value satisfies its column's `required`, `min` and `max`."""
-    MEMBERSHIP_OWNER_EXISTS = "membership-owner-exists"
-    """A membership row's owner has a records row."""
-    ENGINE_COLUMN_HOLDS_TYPE = "engine-column-holds-type"
-    """An engine-written column keeps its contract type and is never NULL
-    where the contract says so."""
-    INTERVAL_WITHIN_HOLDER = "interval-within-holder"
-    """A holders or waiters interval ends no later than its holder and its
-    run."""
+Sentinel = Literal["none"]
+"""A defect's impact when no check fires."""
 
 
 @dataclass(frozen=True)

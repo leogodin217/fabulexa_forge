@@ -15,9 +15,15 @@ value is still the caller's, with these contract-forced mappings:
 - Authors can no longer declare collections. A collection owned by
   `engine__queue` (or a kind named `queue`) is the engine kind's `waiters`;
   any other owner becomes a unit-capacity type whose collection is
-  `capacity__holders` (its rows get one unit, none allocated, not retiring,
-  no queue). The caller's element columns carry over verbatim. `history`
-  rows and records rows of a remapped kind follow the rename.
+  `capacity__holders` (its rows get one unit, none allocated, not retiring).
+  Each such row names its queue (contract § Engine-written columns: never
+  NULL): the branch's `engine__queue` row of least `record_index` when the
+  caller gives one, else one `UNIT_QUEUE` row the adapter adds, created with
+  the branch's first unit-capacity row. The caller's element columns carry
+  over verbatim; on a collection with rows the claim and the
+  `member__subject__*` pair the caller leaves out follow them, NULL
+  throughout (C26 reads them). `history` rows and records rows of a remapped
+  kind follow the rename.
 - `join_index` is derived from the caller's rows: dense per owner, by
   `joined_sim_time`, ties in the order written (contract § Join order).
 - A `member__<f>__kind` element column the caller declared without
@@ -42,6 +48,7 @@ from functools import partial
 from typing import TYPE_CHECKING, Any, cast
 from zoneinfo import ZoneInfo
 
+from _support.emit_rows import member_columns
 from _support.sidecar_builder import (
     Defect,
     EngineKindDecl,
@@ -83,12 +90,14 @@ _MEMBERSHIP_LEAD = ("fork_path", "record_id", "joined_sim_time", "left_sim_time"
 
 _HISTORY_NAMES = ("fork_path", "kind", "record_id", "property", "sim_time", "value")
 
+UNIT_QUEUE = "q0"
+"""The record id of the `engine__queue` row the adapter adds on a branch whose
+unit-capacity rows the caller gives no queue row to name."""
+
 _UNIT_CAPACITY_ROW: dict[str, object] = {
     "prop__capacity__units": 1,
     "prop__capacity__allocated": 0,
     "prop__capacity__retiring": False,
-    "prop__capacity__queue": None,
-    "ref_index__capacity__queue": None,
 }
 
 
@@ -172,6 +181,84 @@ def _with_member_kinds(
             )
         column["references_kinds"] = kinds
     return elements
+
+
+def _with_interval_columns(
+    collection: str,
+    elements: list[dict[str, object]],
+    rows: list[dict[str, object]],
+) -> tuple[list[dict[str, object]], list[dict[str, object]]]:
+    """The elements and rows of a holders or waiters collection, with every
+    column C26 reads that the caller leaves out appended, NULL on each row.
+
+    Args:
+        collection: `WAITERS` or `HOLDERS`.
+        elements: The caller's element columns.
+        rows: The caller's rows; a collection without any is returned as given.
+
+    Returns:
+        The completed element columns and rows.
+    """
+    claim = "elem__on_acquired_rule" if collection == WAITERS else "elem__claim"
+    declared = {column["name"] for column in elements}
+    left_out = [
+        column
+        for column in (
+            {"name": claim, "type": "VARCHAR"},
+            *member_columns("subject", ()),
+        )
+        if rows and column["name"] not in declared
+    ]
+    nulls = {str(column["name"]): None for column in left_out}
+    return [*elements, *left_out], [{**row, **nulls} for row in rows]
+
+
+def _with_unit_queues(
+    rows: dict[str, list[dict[str, object]]], kinds: list[str]
+) -> None:
+    """Point every unit-capacity row of `kinds` at its branch's queue, adding a
+    `UNIT_QUEUE` row to `records__engine__queue` on a branch that has none.
+
+    Args:
+        rows: The records rows by table, edited in place.
+        kinds: The unit-capacity kinds.
+    """
+    if not kinds:
+        return
+    queues = rows[f"records__{QUEUE_KIND}"]
+    named: dict[object, tuple[str, int]] = {}
+    for queue in sorted(queues, key=lambda row: int(str(row["record_index"]))):
+        named.setdefault(
+            queue["fork_path"],
+            (str(queue["record_id"]), int(str(queue["record_index"]))),
+        )
+    owners = [row for kind in kinds for row in rows[f"records__{kind}"]]
+    for fork_path in dict.fromkeys(row["fork_path"] for row in owners):
+        if fork_path in named:
+            continue
+        created = min(
+            int(str(row["created_sim_time"]))
+            for row in owners
+            if row["fork_path"] == fork_path
+        )
+        queues.append(
+            {
+                "fork_path": fork_path,
+                "record_id": UNIT_QUEUE,
+                "created_sim_time": created,
+                "active": True,
+                "deactivated_at": None,
+                "last_mutation_sim_time": created,
+                "record_index": 0,
+                "origin": "engine",
+                "origin_number": None,
+            }
+        )
+        named[fork_path] = (UNIT_QUEUE, 0)
+    for row in owners:
+        row["prop__capacity__queue"], row["ref_index__capacity__queue"] = named[
+            row["fork_path"]
+        ]
 
 
 def _referenced_kinds(columns: Sequence[Mapping[str, object]]) -> list[str]:
@@ -276,7 +363,10 @@ def write_positional_emit(
         named = _named(columns, row_tuples)
         if not any(column["name"] == "join_index" for column in columns):
             named = _with_join_index(named)
-        owners[kind] = (collection, _with_member_kinds(elements, named), named)
+        elements, named = _with_interval_columns(
+            collection, _with_member_kinds(elements, named), named
+        )
+        owners[kind] = (collection, elements, named)
 
     renamed = {old: collection_of(old)[0] for old, _ in memberships}
     layouts = {renamed.get(kind, kind): pair for kind, pair in records.items()}
@@ -297,6 +387,7 @@ def write_positional_emit(
     types: list[TypeDecl] = []
     engine_kinds: list[EngineKindDecl] = []
     rows: dict[str, list[dict[str, object]]] = {}
+    capacity_kinds: list[str] = []
     for kind in all_kinds:
         columns, row_tuples = layouts.get(kind, ((), ()))
         properties = tuple(
@@ -347,6 +438,7 @@ def write_positional_emit(
             )
             origin = "listed"
             if capacity:
+                capacity_kinds.append(kind)
                 named = [{**_UNIT_CAPACITY_ROW, **row} for row in named]
         rows[f"records__{kind}"] = [
             {"origin": origin, "origin_number": None, **row} for row in named
@@ -354,6 +446,7 @@ def write_positional_emit(
         if owned is not None:
             rows[f"membership__{kind}__{owned[0]}"] = owned[2]
 
+    _with_unit_queues(rows, capacity_kinds)
     rows["history"] = [
         {**row, "kind": renamed.get(str(row["kind"]), row["kind"])}
         for row in _named([{"name": n} for n in _HISTORY_NAMES], history)

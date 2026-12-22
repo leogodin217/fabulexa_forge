@@ -1,7 +1,7 @@
 """Conformance gate for the recipe worlds.
 
 Asserts that each world's emit opens through `open_emit` and passes every
-conformance check C1–C20 (C14 is vacant) with nothing skipped, so that recipe
+conformance check C1–C25 (C14 is vacant) with nothing skipped, so that recipe
 tests always run against a base layer that meets the contract.
 
 Exporters are specified to receive conformant emits; only corrupters are
@@ -28,7 +28,7 @@ from ._recipe_fixture import DAY, HOUR
 def test_recipe_world_passes_all_conformance_checks(
     world: RecipeWorld, recipe_emit_dirs: dict[RecipeWorld, Path]
 ) -> None:
-    """Each recipe world's emit passes C1–C20 with no failures and no skips."""
+    """Each recipe world's emit passes C1–C25 with no failures and no skips."""
     with open_emit(recipe_emit_dirs[world]) as emit:
         report = validate(emit)
 
@@ -48,7 +48,7 @@ def test_claim_41_extended_bed_world_has_21_history_rows_and_3_team_holders(
     recipe_emit_dir: Path,
 ) -> None:
     """Claim 41: the bed world with `team.prop__headcount` and t002's split
-    hold passes C1–C20 and carries 21 `history` rows -- headcount's three
+    hold passes C1–C25 and carries 21 `history` rows -- headcount's three
     among them -- and 3 team holders, s001 held twice by t002 at `join_index`
     0 and 1."""
     with open_emit(recipe_emit_dir) as emit:

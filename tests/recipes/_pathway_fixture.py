@@ -11,7 +11,8 @@ bed world, whose story is told by collections, does not carry.
 
   - records__ward      : w001 "Cardiology", w002 "Surgery", both created at 0.
   - records__patient   : constant ``prop__name`` + ``prop__ward``, a tracked
-                         reference to ward (NULL while on no ward) + the
+                         reference to ward (NULL while on no ward, emptied when
+                         a stay ends: ``may_be_emptied``) + the
                          lifecycles ``ed_visit`` and ``inpatient_stay``, in that
                          order. ``roles__bound`` and ``roles__output`` are empty.
   - records__triage    : t001, the assessment of p001: constant ``prop__patient``, a
@@ -88,6 +89,7 @@ _ED_VISIT = LifecycleDecl(
             description="Left without a bed",
         ),
     ),
+    roles=(),
     description="One emergency department attendance",
 )
 
@@ -103,6 +105,7 @@ _INPATIENT_STAY = LifecycleDecl(
             description="Discharged from the ward",
         ),
     ),
+    roles=(),
     description="One stay on the wards",
 )
 
@@ -197,6 +200,14 @@ _PATIENTS = {
     ),
 }
 
+_PATIENT_INDEX = {
+    patient_id: index
+    for index, patient_id in enumerate(
+        sorted(_PATIENTS, key=lambda patient_id: _PATIENTS[patient_id].wards[0][0])
+    )
+}
+"""Each patient's `record_index`: its place in creation order."""
+
 
 def _types() -> tuple[TypeDecl, ...]:
     """The declared types: patient, triage, ward."""
@@ -211,7 +222,11 @@ def _types() -> tuple[TypeDecl, ...]:
             properties=(
                 name,
                 *reference_columns(
-                    "ward", "ward", history_tracked=True, temporal_class="tracked"
+                    "ward",
+                    "ward",
+                    history_tracked=True,
+                    temporal_class="tracked",
+                    may_be_emptied=True,
                 ),
             ),
             lifecycles=tuple(lifecycle.name for lifecycle in _LIFECYCLES),
@@ -294,7 +309,7 @@ def _triage_record() -> dict[str, object]:
     return {
         **structural_row(_TRIAGE_ID, 0, created, last_mutation, "listed", None),
         "prop__patient": _TRIAGE_PATIENT,
-        "ref_index__patient": list(_PATIENTS).index(_TRIAGE_PATIENT),
+        "ref_index__patient": _PATIENT_INDEX[_TRIAGE_PATIENT],
         "prop__assessment": assessment,
     }
 
@@ -316,8 +331,8 @@ def build_pathway_emit(dest: Path) -> None:
         lifecycles=_LIFECYCLES,
         rows={
             "records__patient": [
-                _patient_record(record_id, index, patient)
-                for index, (record_id, patient) in enumerate(_PATIENTS.items())
+                _patient_record(record_id, _PATIENT_INDEX[record_id], patient)
+                for record_id, patient in _PATIENTS.items()
             ],
             "records__triage": [_triage_record()],
             "records__ward": [

@@ -731,7 +731,7 @@ _ORDER_R01_TO_CUSTOMER_R01 = _copy_row(
 
 
 @pytest.mark.nonconformant_emit(
-    checks={"C17"},
+    checks={"C17", "C23"},
     reason="a second, disagreeing copy of order r01: each copy is its own row",
 )
 def test_per_anchor_row_reads_each_copys_own_first_hop(tmp_path: Path) -> None:
@@ -758,7 +758,7 @@ def test_per_anchor_row_reads_each_copys_own_first_hop(tmp_path: Path) -> None:
 
 
 @pytest.mark.nonconformant_emit(
-    checks={"C17"},
+    checks={"C17", "C23"},
     reason="a second, disagreeing copy of order r01: the least one is read",
 )
 def test_per_record_id_reads_the_least_next_hop_id(tmp_path: Path) -> None:
@@ -774,7 +774,7 @@ def test_per_record_id_reads_the_least_next_hop_id(tmp_path: Path) -> None:
 
 
 @pytest.mark.nonconformant_emit(
-    checks={"C17"},
+    checks={"C17", "C23"},
     reason="a second copy of the hop target order r01: it must add no row",
 )
 def test_duplicated_hop_target_adds_no_row(tmp_path: Path) -> None:
@@ -823,7 +823,7 @@ def test_resolved_index_one_hop_is_the_anchor_rows_cell(tmp_path: Path) -> None:
 
 
 @pytest.mark.nonconformant_emit(
-    checks={"C17"},
+    checks={"C17", "C23"},
     reason="two copies of order r01 whose index cells differ: each keeps its own",
 )
 def test_resolved_index_per_anchor_row_is_each_copys_own_cell(tmp_path: Path) -> None:
@@ -925,7 +925,7 @@ def test_resolved_exists_false_when_the_kind_cell_names_another_kind(
 
 
 @pytest.mark.nonconformant_emit(
-    checks={"C17"},
+    checks={"C17", "C23"},
     reason="a second, disagreeing copy of the lookup target customer r02",
 )
 @pytest.mark.parametrize("per_anchor_row", [True, False], ids=["per_row", "per_id"])
@@ -965,7 +965,7 @@ _CUSTOMER_R01_AARON = _copy_row("records__customer", "r01", "'Aaron' AS \"prop__
 
 
 @pytest.mark.nonconformant_emit(
-    checks={"C17"},
+    checks={"C17", "C23"},
     reason="a second, disagreeing copy of customer r01: each copy is its own row",
 )
 def test_zero_hop_per_anchor_row_projects_each_copys_own_terminal(
@@ -986,7 +986,7 @@ def test_zero_hop_per_anchor_row_projects_each_copys_own_terminal(
 
 
 @pytest.mark.nonconformant_emit(
-    checks={"C17"},
+    checks={"C17", "C23"},
     reason="a second, disagreeing copy of customer r01: the least one is read",
 )
 def test_zero_hop_per_record_id_projects_the_least_terminal(tmp_path: Path) -> None:

@@ -23,6 +23,7 @@ from _support.sidecar_builder import (
     EngineKindDecl,
     LifecycleDecl,
     OriginDecl,
+    RoleDecl,
     StateDecl,
     TypeDecl,
     any_kind_reference_columns,
@@ -38,7 +39,7 @@ from fabulexa_forge.reader.errors import (
     SidecarStructureError,
     UnsupportedBaseFormatVersionError,
 )
-from fabulexa_forge.reader.sidecar import OriginEntry, Sidecar
+from fabulexa_forge.reader.sidecar import OriginEntry, RoleEntry, Sidecar
 
 _SCHEMA_PATH = (
     Path(__file__).resolve().parents[2] / "contract" / "base-format.schema.json"
@@ -102,7 +103,6 @@ def _build_registry_emit(dest: Path) -> None:
             TypeDecl(
                 name="visit",
                 role="fact",
-                key="visit_key",
                 origins=(
                     OriginDecl("zz_walk_in", "arrives", name="walk_in"),
                     OriginDecl(
@@ -135,16 +135,20 @@ def _build_registry_emit(dest: Path) -> None:
                         description="Left the department.",
                     ),
                 ),
+                roles=(
+                    RoleDecl("referrer", "patient", "roles__bound"),
+                    RoleDecl("wait", "engine__waiter", "roles__output"),
+                ),
                 description="One visit's path through the department.",
             ),
             LifecycleDecl(
                 name="upkeep",
-                key="upkeep_key",
                 initial_state="open",
                 states=(
                     StateDecl("open"),
                     StateDecl("closed", terminal=True, deactivates_record=False),
                 ),
+                roles=(),
             ),
         ),
         engine_kinds=(
@@ -296,6 +300,7 @@ _CAPACITY = ("types", "bay", "capacity")
 _QUEUE = ("types", "bay", "capacity", "queue")
 _STAY = ("lifecycles", "stay")
 _STATE = ("lifecycles", "stay", "states", 0)
+_REFERRER = ("lifecycles", "stay", "roles", "referrer")
 _QUEUE_KIND = ("engine_kinds", "engine__queue")
 
 _FLOOR_CASES: list[tuple[_Path, object, tuple[str, ...]]] = [
@@ -311,8 +316,6 @@ _FLOOR_CASES: list[tuple[_Path, object, tuple[str, ...]]] = [
     (_STAY, [], ("lifecycles", "'stay'")),
     (_QUEUE_KIND, 3, ("engine_kinds", "'engine__queue'")),
     # A types entry's floor members.
-    ((*_VISIT, "key"), _DELETE, ("types", "'visit'", "'key'")),
-    ((*_VISIT, "key"), 1, ("types", "'visit'", "'key'")),
     ((*_VISIT, "role"), _DELETE, ("types", "'visit'", "'role'")),
     ((*_VISIT, "role"), 1, ("types", "'visit'", "'role'")),
     ((*_VISIT, "lifecycles"), _DELETE, ("types", "'visit'", "'lifecycles'")),
@@ -340,8 +343,6 @@ _FLOOR_CASES: list[tuple[_Path, object, tuple[str, ...]]] = [
     ((*_QUEUE, "on_full"), _DELETE, ("types", "'bay'", "queue", "'on_full'")),
     ((*_QUEUE, "on_full"), 1, ("types", "'bay'", "queue", "'on_full'")),
     # A lifecycles entry's floor members.
-    ((*_STAY, "key"), _DELETE, ("lifecycles", "'stay'", "'key'")),
-    ((*_STAY, "key"), 1, ("lifecycles", "'stay'", "'key'")),
     ((*_STAY, "subject"), _DELETE, ("lifecycles", "'stay'", "'subject'")),
     ((*_STAY, "subject"), 1, ("lifecycles", "'stay'", "'subject'")),
     ((*_STAY, "initial_state"), _DELETE, ("lifecycles", "'stay'", "'initial_state'")),
@@ -349,6 +350,18 @@ _FLOOR_CASES: list[tuple[_Path, object, tuple[str, ...]]] = [
     ((*_STAY, "states"), _DELETE, ("lifecycles", "'stay'", "'states'")),
     ((*_STAY, "states"), {}, ("lifecycles", "'stay'", "'states'")),
     (_STATE, "waiting", ("lifecycles", "'stay'", "states[0]")),
+    ((*_STAY, "roles"), _DELETE, ("lifecycles", "'stay'", "'roles'")),
+    ((*_STAY, "roles"), [], ("lifecycles", "'stay'", "'roles'")),
+    (_REFERRER, "patient", ("lifecycles", "'stay'", "role", "'referrer'")),
+    # A role's floor members.
+    ((*_REFERRER, "kind"), _DELETE, ("'stay'", "role 'referrer'", "'kind'")),
+    ((*_REFERRER, "kind"), 1, ("'stay'", "role 'referrer'", "'kind'")),
+    (
+        (*_REFERRER, "collection"),
+        _DELETE,
+        ("'stay'", "role 'referrer'", "'collection'"),
+    ),
+    ((*_REFERRER, "collection"), 1, ("'stay'", "role 'referrer'", "'collection'")),
     # A state's floor members.
     ((*_STATE, "name"), _DELETE, ("lifecycles", "'stay'", "states[0]", "'name'")),
     ((*_STATE, "name"), 1, ("lifecycles", "'stay'", "states[0]", "'name'")),
@@ -473,6 +486,10 @@ _ENUM_CASES: list[tuple[_Path, _Path]] = [
     ((*_CAPACITY, "form"), ("types", "bay", "capacity", "form")),
     ((*_QUEUE, "discipline"), ("types", "bay", "capacity", "queue", "discipline")),
     ((*_QUEUE, "on_full"), ("types", "bay", "capacity", "queue", "on_full")),
+    (
+        (*_REFERRER, "collection"),
+        ("lifecycles", "stay", "roles", "referrer", "collection"),
+    ),
 ]
 
 
@@ -480,8 +497,8 @@ _ENUM_CASES: list[tuple[_Path, _Path]] = [
 def test_out_of_enum_registry_value_carried_verbatim(
     registry_emit: Path, path: _Path, accessor: _Path
 ) -> None:
-    """An out-of-enum role, form, capacity form, discipline or on_full parses
-    and is carried verbatim — C1 must be able to see it."""
+    """An out-of-enum role, form, capacity form, discipline, on_full or role
+    collection parses and is carried verbatim — C1 must be able to see it."""
     sidecar = Sidecar.from_raw(_mutated(registry_emit, path, "not_in_enum"))
     assert _descend(sidecar, accessor) == "not_in_enum"
 
@@ -535,7 +552,7 @@ def test_registry_entries_carry_floor_members_verbatim(registry_emit: Path) -> N
     """The parsed entries carry the sidecar's members verbatim."""
     sidecar = _parse(registry_emit)
     visit = sidecar.types()["visit"]
-    assert (visit.key, visit.role, visit.lifecycles) == ("visit_key", "fact", ("stay",))
+    assert (visit.role, visit.lifecycles) == ("fact", ("stay",))
     assert visit.collections == ("roles__bound", "roles__output", "presence__claims")
     assert visit.capacity is None
     assert sidecar.types()["patient"].description == "A person receiving care."
@@ -548,7 +565,7 @@ def test_registry_entries_carry_floor_members_verbatim(registry_emit: Path) -> N
     )
     assert bay.capacity.queue.shared_by is None
     stay = sidecar.lifecycles()["stay"]
-    assert (stay.key, stay.subject, stay.initial_state) == ("stay", "visit", "waiting")
+    assert (stay.subject, stay.initial_state) == ("visit", "waiting")
     assert [
         (s.name, s.terminal, s.occupies, s.deactivates_record) for s in stay.states
     ] == [
@@ -564,6 +581,17 @@ def test_registry_entries_carry_floor_members_verbatim(registry_emit: Path) -> N
         ("members",),
     )
     assert waiter.description == "One wait in a queue."
+
+
+def test_lifecycle_roles_parse(registry_emit: Path) -> None:
+    """Each role parses under its name with its kind, a type's or an engine
+    kind's, and its collection; a lifecycle that binds none answers `{}`."""
+    lifecycles = _parse(registry_emit).lifecycles()
+    assert lifecycles["stay"].roles == {
+        "referrer": RoleEntry("referrer", "patient", "roles__bound"),
+        "wait": RoleEntry("wait", "engine__waiter", "roles__output"),
+    }
+    assert lifecycles["upkeep"].roles == {}
 
 
 def test_empty_registries_answer_empty(tmp_path: Path) -> None:

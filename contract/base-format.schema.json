@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://fabulexa.example/schemas/base-format-v15.schema.json",
+  "$id": "https://fabulexa.example/schemas/base-format.schema.json",
   "title": "Base Format Sidecar (base.json)",
   "description": "Sidecar manifest enumerating the branches and tables present in a base-layer emit's run.duckdb. Defined by base-format.md, beside this schema.",
   "type": "object",
@@ -17,7 +17,7 @@
   "properties": {
     "base_format_version": {
       "type": "integer",
-      "const": 19
+      "const": 20
     },
     "surface": {
       "type": "string",
@@ -97,7 +97,18 @@
       "type": "object",
       "description": "Every engine kind with a table in this emit, by kind name.",
       "propertyNames": {
-        "pattern": "^engine__[a-z][a-z0-9]*(_[a-z0-9]+)*$"
+        "enum": [
+          "engine__booking",
+          "engine__waiter",
+          "engine__queue",
+          "engine__pairing",
+          "engine__decision",
+          "engine__timetable_version",
+          "engine__service",
+          "engine__occurrence",
+          "engine__enrollment",
+          "engine__commitment"
+        ]
       },
       "additionalProperties": {
         "$ref": "#/$defs/engine_kind_entry"
@@ -497,7 +508,7 @@
         },
         "history_tracked": {
           "type": "boolean",
-          "description": "SCD class for records-category prop__<name> columns. true = type-2 (priors recoverable from the history table); false = type-1 (current value only). Present on every records-category prop__<name> column of a base_format_version: 17 emit, and on presentation-property columns. Omitted on structural, provenance, fixed-table, membership, and presentation_id columns."
+          "description": "SCD class for records-category prop__<name> columns. true = type-2 (priors recoverable from the history table); false = type-1 (current value only). Present on every records-category prop__<name> column of every emit, and on presentation-property columns. Omitted on structural, provenance, fixed-table, membership, and presentation_id columns."
         },
         "temporal_class": {
           "type": "string",
@@ -534,7 +545,12 @@
         "required": {
           "type": "boolean",
           "const": true,
-          "description": "Present, and always true, on a prop__<name> column whose property the schema marks required. Omitted otherwise, never written false."
+          "description": "Present, and always true, on a prop__<name> column when every record of the kind carries a value from the instant it is made and ever after: a property declared required, a parent link that every origin entry of its type declares, and an engine-written column that is never NULL. Omitted otherwise, never written false."
+        },
+        "may_be_emptied": {
+          "type": "boolean",
+          "const": true,
+          "description": "Present, and always true, on a records-category prop__<name> column whose property the run may empty after it was filled: a history row of the property after a series' first may hold NULL. Never on a required, engine-written or untracked column, nor on an engine kind's column. Omitted (never rendered false) otherwise."
         },
         "extra_data": {
           "type": "boolean",
@@ -864,7 +880,6 @@
       "type": "object",
       "additionalProperties": false,
       "required": [
-        "key",
         "role",
         "lifecycles",
         "collections",
@@ -872,11 +887,6 @@
         "capacity"
       ],
       "properties": {
-        "key": {
-          "type": "string",
-          "pattern": "^[a-z][a-z0-9]*(_[a-z0-9]+)*$",
-          "description": "The type's stable key. Not a kind name."
-        },
         "role": {
           "enum": [
             "dimension",
@@ -955,7 +965,7 @@
         },
         "step": {
           "type": "string",
-          "description": "<lifecycle>.<state>.<step>, by current names. made_by only."
+          "description": "<lifecycle>.<state>.<step>, by current names, as in the origin id. made_by only."
         },
         "while": {
           "type": [
@@ -984,7 +994,7 @@
             "type": "string"
           },
           "minProperties": 1,
-          "description": "For each property this entry fills by copying, the source path as the author wrote it; a mapped copy is listed with its source path and the map is not shown. Omitted when the entry copies nothing. Never on a listed entry."
+          "description": "For each property this entry fills by copying, the source path as the author wrote it. It starts at self, parent, role.<name> or row.<type>.<label>, or is now (the instant the row was made, equal to created_sim_time) or sibling_number. A mapped copy is listed with its source path and the map is not shown; a property filled by a sum is not listed. Omitted when the entry copies nothing. Never on a listed entry."
         },
         "position": {
           "type": "integer",
@@ -994,7 +1004,7 @@
         "name": {
           "type": "string",
           "pattern": "^[a-z][a-z0-9]*(_[a-z0-9]+)*$",
-          "description": "The stream's name (arrives, rate_per) or a named generated entry's name. The origin id is built from the key and is never parsed."
+          "description": "The stream's name (arrives, rate_per) or a named generated entry's name, as in the origin id, which is never parsed."
         }
       },
       "allOf": [
@@ -1283,16 +1293,12 @@
       "type": "object",
       "additionalProperties": false,
       "required": [
-        "key",
         "subject",
         "initial_state",
-        "states"
+        "states",
+        "roles"
       ],
       "properties": {
-        "key": {
-          "type": "string",
-          "pattern": "^[a-z][a-z0-9]*(_[a-z0-9]+)*$"
-        },
         "subject": {
           "type": "string",
           "pattern": "^[a-z][a-z0-9]*(_[a-z0-9]+)*$",
@@ -1312,6 +1318,36 @@
           "items": {
             "$ref": "#/$defs/state_entry"
           }
+        },
+        "roles": {
+          "type": "object",
+          "description": "Every role the lifecycle's steps bind, by name; empty for none. A role no row holds is still listed.",
+          "additionalProperties": {
+            "$ref": "#/$defs/role_entry"
+          }
+        }
+      }
+    },
+    "role_entry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "collection"
+      ],
+      "properties": {
+        "kind": {
+          "type": "string",
+          "pattern": "^(engine__)?[a-z][a-z0-9]*(_[a-z0-9]+)*$",
+          "description": "The kind of the record the role holds: a type's name or an engine kind's name."
+        },
+        "collection": {
+          "type": "string",
+          "enum": [
+            "roles__bound",
+            "roles__output"
+          ],
+          "description": "The collection of the lifecycle's subject that holds the role's bindings."
         }
       }
     },

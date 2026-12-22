@@ -19,6 +19,7 @@ from _support.sidecar_builder import (
     EngineKindDecl,
     LifecycleDecl,
     OriginDecl,
+    RoleDecl,
     StateDecl,
     TypeDecl,
     enum_options,
@@ -35,6 +36,7 @@ from fabulexa_forge.derivations.truncated_tape import (
 )
 from fabulexa_forge.reader.emit import Emit, open_emit
 from fabulexa_forge.reader.errors import TableNotFoundError
+from fabulexa_forge.reader.sidecar import RoleEntry
 
 from ._fixtures import (
     DESK_KIND,
@@ -140,7 +142,8 @@ def _build_widget_emit(
 
 def _build_registry_emit(dest: Path) -> None:
     """Build, through the fixture builder, an emit with non-empty registries:
-    two types (one running a lifecycle), one lifecycle, one engine kind."""
+    two types (one running a lifecycle, with a property that may be emptied),
+    one lifecycle binding a role, one engine kind."""
     write_emit(
         dest,
         types=(
@@ -153,6 +156,15 @@ def _build_registry_emit(dest: Path) -> None:
                 name="visit",
                 role="fact",
                 origins=(OriginDecl("arrives", "arrives", name="walk_in"),),
+                properties=(
+                    prop_column(
+                        "prop__bed",
+                        "VARCHAR",
+                        history_tracked=True,
+                        temporal_class="tracked",
+                        may_be_emptied=True,
+                    ),
+                ),
                 lifecycles=("stay",),
                 element_columns={
                     name: ({"name": "elem__value", "type": "VARCHAR"},)
@@ -168,6 +180,7 @@ def _build_registry_emit(dest: Path) -> None:
                     StateDecl("waiting"),
                     StateDecl("discharged", terminal=True, deactivates_record=True),
                 ),
+                roles=(RoleDecl("companion", "patient", "roles__bound"),),
             ),
         ),
         engine_kinds=(
@@ -372,7 +385,7 @@ class TestBuildTruncatedMembershipSql:
         ]
 
     @pytest.mark.nonconformant_emit(
-        checks={"C8"},
+        checks={"C8", "C10"},
         reason="a row on a fork_path the sidecar does not declare is the row the "
         "fork_path filter must exclude",
     )
@@ -381,14 +394,15 @@ class TestBuildTruncatedMembershipSql:
 
         Deliberately non-conformant: one waiters row sits on
         `trunk@branch_a`, a fork_path the branches list does not name, which
-        breaks C8 (branch enumeration matches table data).
+        breaks C8 (branch enumeration matches table data) and C10 (its owner has
+        no records row there).
         """
         stray = {
             **waiter("q2", 50, None, 0, None, "stray"),
             "fork_path": OTHER_FORK_PATH,
         }
         emit_dir = build_membership_emit(tmp_path, waiters=[*SCAFFOLD_WAITERS, stray])
-        assert failing_checks(emit_dir) == {"C8"}
+        assert failing_checks(emit_dir) == {"C8", "C10"}
         assert _waiters_at(emit_dir, 150) == [
             _left_masked(_Q1_P1),
             _left_masked(_Q2_P3),
@@ -433,11 +447,14 @@ class TestTruncatedMembershipDistortionVariants:
             },
         )
 
+    @pytest.mark.nonconformant_emit(
+        checks={"C10"},
+        reason="an interval that leaves as it joins: the relation must be total on it",
+    )
     def test_zero_width_interval(self, tmp_path: Path) -> None:
         """Deliberately non-conformant: d2 gains p2 joined and left at 500,
-        which breaks the contract's join-order rule (a member that joins and
-        leaves within one instant has no row); no C1-C20 check flags it.
-        Before the instant it is absent; at it, it is kept, left 500."""
+        which breaks C10 (a member that joins and leaves within one instant
+        has no row). Before the instant it is absent; at it, it is kept, left 500."""
         zero_width = {
             **_D2_P2,
             "joined_sim_time": VARIANT_JOINED,
@@ -447,7 +464,7 @@ class TestTruncatedMembershipDistortionVariants:
         _assert_holders_variant(
             tmp_path,
             zero_width_variant(SCAFFOLD_HOLDERS, "d2"),
-            set(),
+            {"C10"},
             {
                 VARIANT_JOINED - 1: [_D1_P1, _D1_E1, _D2_P2],
                 VARIANT_JOINED: [_D1_P1, _D1_E1, _D2_P2, zero_width],
@@ -586,6 +603,17 @@ class TestBuildTruncatedSidecar:
             assert truncated.lifecycles() == source.lifecycles()
             assert truncated.engine_kinds() == source.engine_kinds()
             assert truncated.role_of("visit") == source.role_of("visit")
+
+    def test_roles_and_may_be_emptied_kept(self, tmp_path: Path) -> None:
+        """The tape's Sidecar keeps a lifecycle's roles and a tracked column's
+        `may_be_emptied`."""
+        _build_registry_emit(tmp_path)
+        with open_emit(tmp_path) as emit:
+            truncated = build_truncated_sidecar(emit.sidecar)
+        assert truncated.lifecycles()["stay"].roles == {
+            "companion": RoleEntry("companion", "patient", "roles__bound")
+        }
+        assert truncated.column("records__visit", "prop__bed").may_be_emptied is True
 
     def test_pure_and_t_independent(self, tmp_path: Path) -> None:
         """Calling build_truncated_sidecar repeatedly yields the same dropped

@@ -201,6 +201,7 @@ def _lifecycle(name: str, description: str, own_state: str, left: str) -> Lifecy
                 description=left,
             ),
         ),
+        roles=(),
     )
 
 
@@ -249,8 +250,8 @@ def write_journey_world(dest: Path) -> None:
             ],
             "records__engine__decision": [
                 _decision_row("x1", 0, 10, "p1", "ed", 1),
-                _decision_row("x2", 1, 55, "p1", "ed", 2),
-                _decision_row("x3", 2, 35, "p2", "ward", 1),
+                _decision_row("x2", 2, 55, "p1", "ed", 2),
+                _decision_row("x3", 1, 35, "p2", "ward", 1),
             ],
             "history": [history_row("patient", *row) for row in _HISTORY],
         },

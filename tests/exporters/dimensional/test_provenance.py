@@ -117,6 +117,7 @@ _DUTY = LifecycleDecl(
         StateDecl("on_duty"),
         StateDecl("off_duty", terminal=True, deactivates_record=False),
     ),
+    roles=(),
 )
 
 _DECISION = EngineKindDecl(

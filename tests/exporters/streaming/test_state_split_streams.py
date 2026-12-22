@@ -355,7 +355,7 @@ content: membership-events
 streams:
   - name: waiters
     membership: {kind: engine__queue, property: waiters}
-    fields: [waiter]
+    fields: [subject]
     state: {loyalty: [gold]}
 """
     with pytest.raises(ValidationError, match=r"(?s)state.*Extra inputs"):

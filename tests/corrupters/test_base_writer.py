@@ -1245,8 +1245,8 @@ def test_schema_drift_renamed_column_keeps_carriage_attributes(
 
 def _write_surge_emit(dest: Path) -> None:
     """A conformant emit on `SURGE_BRANCH`: one listed `item` type, two
-    records carrying a tracked `status` (with its history) and an untracked
-    `label`."""
+    records carrying a tracked `status` that may be emptied (with its history)
+    and an untracked `label`."""
     fork_path = SURGE_BRANCH["fork_path"]
     item = TypeDecl(
         name="item",
@@ -1258,6 +1258,7 @@ def _write_surge_emit(dest: Path) -> None:
                 "VARCHAR",
                 history_tracked=True,
                 temporal_class="tracked",
+                may_be_emptied=True,
             ),
             prop_column(
                 "prop__label",
@@ -1293,11 +1294,9 @@ def _write_surge_emit(dest: Path) -> None:
     )
 
 
-def test_corrupt_over_non_root_emit_keeps_branches(tmp_path: Path) -> None:
-    """`corrupt` over a non-root emit with one `null_cells` act writes a
-    base.json whose `branches` equals the source's (forked_at included), and
-    the output fails exactly the checks defects.json declares (impact `none`
-    declares no check)."""
+def _corrupt_surge_emit(tmp_path: Path) -> tuple[Path, Path]:
+    """Write the surge emit and `corrupt` it with one `null_cells` act on every
+    `label`; return (source, output)."""
     src_dir = tmp_path / "src"
     src_dir.mkdir()
     _write_surge_emit(src_dir)
@@ -1312,9 +1311,30 @@ def test_corrupt_over_non_root_emit_keeps_branches(tmp_path: Path) -> None:
             )
         ],
     )
-
     with open_emit(src_dir) as source:
         corrupt_emit(source, config, out_dir)
+    return src_dir, out_dir
+
+
+def test_may_be_emptied_survives_corrupt(tmp_path: Path) -> None:
+    """The output of `corrupt` marks `may_be_emptied` on the column its source
+    marks, and on no other."""
+    for emit_dir in _corrupt_surge_emit(tmp_path):
+        with open_emit(emit_dir) as emit:
+            marked = {
+                column.name: column.may_be_emptied
+                for column in emit.sidecar.columns("records__item")
+                if column.may_be_emptied is not None
+            }
+        assert marked == {"prop__status": True}, emit_dir
+
+
+def test_corrupt_over_non_root_emit_keeps_branches(tmp_path: Path) -> None:
+    """`corrupt` over a non-root emit with one `null_cells` act writes a
+    base.json whose `branches` equals the source's (forked_at included), and
+    the output fails exactly the checks defects.json declares (impact `none`
+    declares no check)."""
+    src_dir, out_dir = _corrupt_surge_emit(tmp_path)
 
     source_sidecar = json.loads((src_dir / "base.json").read_text(encoding="utf-8"))
     output_sidecar = json.loads((out_dir / "base.json").read_text(encoding="utf-8"))

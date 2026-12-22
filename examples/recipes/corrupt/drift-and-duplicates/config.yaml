@@ -1,14 +1,13 @@
 # Recipe: drift-and-duplicates
 # ============================================================
-# Teaches: The two defects `validate` cannot see. An exact copy of Bob's row
-#   (p002) breaks the contract's one-row-per-record rule (R4), a rule no check
-#   reads. Renaming the untracked `prop__name` to `prop__full_name` breaks
-#   nothing: nothing tracks, constrains or references the name.
+# Teaches: One defect `validate` sees and one it cannot. An exact copy of
+#   Bob's row (p002) is caught: C23 holds a record to one row. Renaming the
+#   untracked `prop__name` to `prop__full_name` is not: nothing tracks,
+#   constrains or references the name, so no check reads it.
 #
-# validate: nothing fails.
+# validate: C23 (a record has one row, and `record_index` no repeat) fails.
 #
-# defects.json: duplicate_row x1 on p002, impact `contract-only` (a contract
-#   rule breaks that no check reads); column_rename x1,
+# defects.json: duplicate_row x1 on p002, impact C23; column_rename x1,
 #   records__patient.prop__name to prop__full_name, impact `none`.
 #
 # In an export: Run `fabulexa-forge init --mode source` on the corrupted

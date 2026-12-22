@@ -156,19 +156,19 @@ def test_every_reference_names_table_and_identity_column(
             )
         },
         "waits": {
-            "waiter_id": (
+            "subject_id": (
                 ColumnReference(
                     "shoppers",
                     "shopper_no",
-                    ReferenceCondition("waiter_kind", "customer"),
+                    ReferenceCondition("subject_kind", "customer"),
                     False,
                 ),
-                _when("orders", "waiter_kind", "order"),
+                _when("orders", "subject_kind", "order"),
             )
         },
         "holders": {
             "courier_id": (ColumnReference("couriers", "courier_no", None, False),),
-            "holder_id": (_when("orders", "holder_kind", "order"),),
+            "subject_id": (_when("orders", "subject_kind", "order"),),
         },
         "log": {
             "item_id": (
@@ -196,7 +196,7 @@ def test_conditions_hold_the_printed_kind_label(spanning: Path) -> None:
 
     for table, column, kind_column in (
         ("decisions", "subject", "subject_kind"),
-        ("waits", "waiter_id", "waiter_kind"),
+        ("waits", "subject_id", "subject_kind"),
         ("log", "item_id", "item_type"),
     ):
         assert references[table][column] == (
@@ -473,8 +473,8 @@ def test_any_kind_without_kind_column_states_only_a_single_target(
             _ORDERS,
             _COURIERS,
             {**_DECISIONS, "columns": ["prop__subject"]},
-            {**_WAITS, "columns": ["member__waiter__id"]},
-            {**_HOLDERS, "columns": ["member__holder__id"]},
+            {**_WAITS, "columns": ["member__subject__id"]},
+            {**_HOLDERS, "columns": ["member__subject__id"]},
         ],
     )
 
@@ -482,7 +482,7 @@ def test_any_kind_without_kind_column_states_only_a_single_target(
     assert references["waits"] == {}
     assert references["holders"] == {
         "courier_id": (ColumnReference("couriers", "id", None, False),),
-        "holder_id": (ColumnReference("orders", "id", None, False),),
+        "subject_id": (ColumnReference("orders", "id", None, False),),
     }
 
 
@@ -512,6 +512,6 @@ def test_target_without_a_table_has_no_entry(spanning: Path) -> None:
     assert references == {
         "orders": {},
         "decisions": {"subject": (_when("orders", "subject_kind", "order"),)},
-        "holders": {"holder_id": (_when("orders", "holder_kind", "order"),)},
+        "holders": {"subject_id": (_when("orders", "subject_kind", "order"),)},
         "log": {},
     }

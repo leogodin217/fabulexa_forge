@@ -1,5 +1,5 @@
 {
-  "base_format_version": 19,
+  "base_format_version": 20,
   "branches": [
     {
       "fork_path": "trunk",
@@ -45,7 +45,7 @@
   "forge_corruption": [
     {
       "code_version": "0.0.1",
-      "config_fingerprint": "8b21373b24400aac706189400eb0660d797fd116db398cf569c6846d8f80384b",
+      "config_fingerprint": "97889251a3ff0475cebddf15317e6a3a6727ddfd686bd04ef10809c25dc596d2",
       "orphan_keys": []
     }
   ],
@@ -135,6 +135,7 @@
           "engine_written": "capacity",
           "history_tracked": true,
           "name": "prop__capacity__units",
+          "required": true,
           "temporal_class": "tracked",
           "type": "BIGINT"
         },
@@ -142,6 +143,7 @@
           "engine_written": "capacity",
           "history_tracked": true,
           "name": "prop__capacity__allocated",
+          "required": true,
           "temporal_class": "tracked",
           "type": "BIGINT"
         },
@@ -149,6 +151,7 @@
           "engine_written": "capacity",
           "history_tracked": false,
           "name": "prop__capacity__retiring",
+          "required": true,
           "temporal_class": "slice_only",
           "type": "BOOLEAN"
         },
@@ -157,6 +160,7 @@
           "history_tracked": true,
           "name": "prop__capacity__queue",
           "references": "engine__queue",
+          "required": true,
           "temporal_class": "tracked",
           "type": "VARCHAR"
         },
@@ -325,7 +329,7 @@
       "engine_owned": true,
       "name": "records__engine__queue",
       "record_kind": "engine__queue",
-      "rows": 0
+      "rows": 1
     },
     {
       "category": "membership",
@@ -355,14 +359,18 @@
           "type": "VARCHAR"
         },
         {
-          "name": "member__doctor__kind",
+          "name": "member__subject__kind",
           "references_kinds": [
             "doctor"
           ],
           "type": "VARCHAR"
         },
         {
-          "name": "member__doctor__id",
+          "name": "member__subject__id",
+          "type": "VARCHAR"
+        },
+        {
+          "name": "elem__claim",
           "type": "VARCHAR"
         }
       ],
@@ -416,7 +424,6 @@
       "collections": [
         "capacity__holders"
       ],
-      "key": "actor",
       "lifecycles": [],
       "origins": {
         "listed": {
@@ -429,7 +436,6 @@
     "doctor": {
       "capacity": null,
       "collections": [],
-      "key": "doctor",
       "lifecycles": [],
       "origins": {
         "listed": {

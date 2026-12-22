@@ -145,7 +145,7 @@ class _World:
 
 _WORLD_FACTS: dict[str, tuple[str, tuple[str, str], int]] = {
     BED_WORLD: ("bed", ("subject", "priority"), DAY),
-    CONFORMANCE_SPANNING: ("ward", ("waiter", "eligible"), 10),
+    CONFORMANCE_SPANNING: ("ward", ("subject", "eligible"), 10),
 }
 """Per world: its unit kind, its waiters' fields, its drip window length."""
 

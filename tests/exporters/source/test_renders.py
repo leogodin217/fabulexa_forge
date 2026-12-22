@@ -351,7 +351,7 @@ def _unrenderable_holder_bundle(root: Path) -> Path:
     with duckdb.connect(str(bundle / "run.duckdb")) as conn:
         conn.execute(
             "UPDATE membership__courier__capacity__holders"
-            " SET member__holder__id = 'o99' WHERE member__holder__id = 'o02'"
+            " SET member__subject__id = 'o99' WHERE member__subject__id = 'o02'"
         )
     return bundle
 
@@ -406,7 +406,7 @@ def test_junction_where_matching_no_row_has_no_unrenderable_site(
     assert narrowed.rows["holders"] == []
     assert narrowed.unrenderable == []
     assert [n.message.split(": ", 1)[0] for n in whole.unrenderable] == [
-        "table 'holders' column 'holder_id'"
+        "table 'holders' column 'subject_id'"
     ]
 
 

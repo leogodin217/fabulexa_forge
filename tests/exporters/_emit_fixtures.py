@@ -71,6 +71,7 @@ _JOURNEY = LifecycleDecl(
         StateDecl("in_progress"),
         StateDecl("completed", terminal=True, deactivates_record=False),
     ),
+    roles=(),
 )
 
 _ENTITY = TypeDecl(
@@ -91,7 +92,7 @@ _JOURNEY_INSTANCE = TypeDecl(
         "roles__bound": role_elements(),
         "roles__output": role_elements(),
         "capacity__holders": (
-            *member_columns("holder", ("entity",)),
+            *member_columns("subject", ("entity",)),
             {"name": "elem__claim", "type": "VARCHAR"},
         ),
     },
@@ -107,7 +108,7 @@ _QUEUE = EngineKindDecl(
         history_tracked=False,
         temporal_class="constant",
     ),
-    element_columns={"waiters": member_columns("waiter", ("entity",))},
+    element_columns={"waiters": member_columns("subject", ("entity",))},
 )
 
 
@@ -171,8 +172,8 @@ def build_test_emit(tmp_path: Path) -> Path:
             None,
             0,
             {
-                "member__holder__kind": "entity",
-                "member__holder__id": "e001",
+                "member__subject__kind": "entity",
+                "member__subject__id": "e001",
                 "elem__claim": "surgeon",
             },
         )

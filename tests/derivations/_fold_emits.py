@@ -24,7 +24,14 @@ from typing import TYPE_CHECKING, Any
 
 import duckdb
 from _support.emit_rows import history_row
-from _support.sidecar_builder import OriginDecl, TypeDecl, prop_column, write_emit
+from _support.sidecar_builder import (
+    OriginDecl,
+    TypeDecl,
+    key_space,
+    partition_key,
+    prop_column,
+    write_emit,
+)
 
 from fabulexa_forge.derivations.row_state_events import build_row_state_events_sql
 from fabulexa_forge.reader.emit import open_emit
@@ -33,17 +40,28 @@ if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
     from pathlib import Path
 
+    from _support.sidecar_builder import Defect
+
 _TRUNK: tuple[dict[str, object], ...] = (
     {"fork_path": "trunk", "parent": None, "slice_at": 9999, "replication": ""},
 )
 
 _LISTED = OriginDecl("listed", "listed")
 
+_COUNTER_KEY = partition_key(key_space("counter", prefix="", width=0, start=1))
+"""The `presentation_keys` entry of a `fold_type` that mints a `presentation_id`:
+an unprefixed counter, so every value is distinct across the table (C25)."""
+
 
 def tracked(name: str) -> dict[str, object]:
-    """A history-tracked, tracked-class VARCHAR property column."""
+    """A history-tracked, tracked-class VARCHAR property column, which the run
+    may empty."""
     return prop_column(
-        f"prop__{name}", "VARCHAR", history_tracked=True, temporal_class="tracked"
+        f"prop__{name}",
+        "VARCHAR",
+        history_tracked=True,
+        temporal_class="tracked",
+        may_be_emptied=True,
     )
 
 
@@ -171,6 +189,8 @@ def write_fold_emit(
     decl: TypeDecl,
     records: Sequence[Mapping[str, object]],
     history: Sequence[Mapping[str, object]],
+    *,
+    defect: Defect | None = None,
 ) -> Path:
     """Write an emit of `decl` alone, on a trunk sliced at 9999, through `write_emit`.
 
@@ -179,6 +199,7 @@ def write_fold_emit(
         decl: The one declared type, from `fold_type`.
         records: Its `records__<kind>` rows, from `record_row`.
         history: The `history` rows.
+        defect: The named defect the rows carry, or None.
 
     Returns:
         dest.
@@ -188,6 +209,12 @@ def write_fold_emit(
         types=(decl,),
         rows={f"records__{decl.name}": records, "history": history},
         branches=_TRUNK,
+        defect=defect,
+        extra=(
+            {"presentation_keys": {decl.name: {"key": _COUNTER_KEY}}}
+            if decl.presentation_id_type is not None
+            else None
+        ),
     )
     return dest
 

@@ -2081,6 +2081,10 @@ def test_windowed_duckdb_declare_keys_constraints_carried_across_windows(
         assert constraints_after_2 == constraints_after_1
 
 
+@pytest.mark.nonconformant_emit(
+    checks={"C25"},
+    reason="p003 repeating p001's presentation_id is the falsifying window",
+)
 def test_windowed_duckdb_declare_keys_falsifying_window_rolls_back(
     tmp_path: Path,
 ) -> None:

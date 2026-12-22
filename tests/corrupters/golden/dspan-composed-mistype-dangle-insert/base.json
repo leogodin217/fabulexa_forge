@@ -1,5 +1,5 @@
 {
-  "base_format_version": 19,
+  "base_format_version": 20,
   "branches": [
     {
       "fork_path": "trunk",
@@ -95,7 +95,7 @@
   "lifecycles": {
     "fulfilment": {
       "initial_state": "placed",
-      "key": "fulfilment",
+      "roles": {},
       "states": [
         {
           "name": "placed",
@@ -118,7 +118,7 @@
     },
     "loyalty": {
       "initial_state": "member",
-      "key": "loyalty",
+      "roles": {},
       "states": [
         {
           "name": "member",
@@ -220,6 +220,7 @@
           "engine_written": "capacity",
           "history_tracked": true,
           "name": "prop__capacity__units",
+          "required": true,
           "temporal_class": "tracked",
           "type": "BIGINT"
         },
@@ -227,6 +228,7 @@
           "engine_written": "capacity",
           "history_tracked": true,
           "name": "prop__capacity__allocated",
+          "required": true,
           "temporal_class": "tracked",
           "type": "BIGINT"
         },
@@ -234,6 +236,7 @@
           "engine_written": "capacity",
           "history_tracked": false,
           "name": "prop__capacity__retiring",
+          "required": true,
           "temporal_class": "slice_only",
           "type": "BOOLEAN"
         },
@@ -242,6 +245,7 @@
           "history_tracked": true,
           "name": "prop__capacity__queue",
           "references": "engine__queue",
+          "required": true,
           "temporal_class": "tracked",
           "type": "VARCHAR"
         },
@@ -378,6 +382,7 @@
           "engine_written": "booking_supply",
           "history_tracked": false,
           "name": "prop__booking__slot_interval",
+          "required": true,
           "temporal_class": "slice_only",
           "type": "BIGINT"
         },
@@ -385,6 +390,7 @@
           "engine_written": "booking_supply",
           "history_tracked": false,
           "name": "prop__booking__horizon",
+          "required": true,
           "temporal_class": "slice_only",
           "type": "BIGINT"
         },
@@ -399,6 +405,7 @@
           "engine_written": "booking_supply",
           "history_tracked": false,
           "name": "prop__booking__discipline",
+          "required": true,
           "temporal_class": "slice_only",
           "type": "VARCHAR"
         },
@@ -413,6 +420,7 @@
           "engine_written": "booking_supply",
           "history_tracked": true,
           "name": "prop__booking__next_opening",
+          "required": true,
           "temporal_class": "tracked",
           "type": "BIGINT"
         },
@@ -420,6 +428,7 @@
           "engine_written": "booking_supply",
           "history_tracked": false,
           "name": "prop__booking__retiring",
+          "required": true,
           "temporal_class": "slice_only",
           "type": "BOOLEAN"
         },
@@ -768,6 +777,7 @@
           "immutable": true,
           "name": "prop__shipment",
           "references": "order",
+          "required": true,
           "temporal_class": "constant",
           "type": "VARCHAR"
         },
@@ -806,14 +816,14 @@
           "type": "BIGINT"
         },
         {
-          "name": "member__holder__kind",
+          "name": "member__subject__kind",
           "references_kinds": [
             "order"
           ],
           "type": "VARCHAR"
         },
         {
-          "name": "member__holder__id",
+          "name": "member__subject__id",
           "type": "VARCHAR"
         },
         {
@@ -858,6 +868,19 @@
         {
           "name": "elem__run",
           "type": "BIGINT"
+        },
+        {
+          "name": "elem__role_name",
+          "type": "VARCHAR"
+        },
+        {
+          "name": "member__bound__kind",
+          "references_kinds": [],
+          "type": "VARCHAR"
+        },
+        {
+          "name": "member__bound__id",
+          "type": "VARCHAR"
         }
       ],
       "engine_owned": false,
@@ -897,6 +920,19 @@
         {
           "name": "elem__run",
           "type": "BIGINT"
+        },
+        {
+          "name": "elem__role_name",
+          "type": "VARCHAR"
+        },
+        {
+          "name": "member__bound__kind",
+          "references_kinds": [],
+          "type": "VARCHAR"
+        },
+        {
+          "name": "member__bound__id",
+          "type": "VARCHAR"
         }
       ],
       "engine_owned": false,
@@ -1049,7 +1085,7 @@
           "type": "BIGINT"
         },
         {
-          "name": "member__waiter__kind",
+          "name": "member__subject__kind",
           "references_kinds": [
             "customer",
             "order"
@@ -1057,7 +1093,11 @@
           "type": "VARCHAR"
         },
         {
-          "name": "member__waiter__id",
+          "name": "member__subject__id",
+          "type": "VARCHAR"
+        },
+        {
+          "name": "elem__on_acquired_rule",
           "type": "VARCHAR"
         }
       ],
@@ -1097,6 +1137,19 @@
         {
           "name": "elem__run",
           "type": "BIGINT"
+        },
+        {
+          "name": "elem__role_name",
+          "type": "VARCHAR"
+        },
+        {
+          "name": "member__bound__kind",
+          "references_kinds": [],
+          "type": "VARCHAR"
+        },
+        {
+          "name": "member__bound__id",
+          "type": "VARCHAR"
         }
       ],
       "engine_owned": false,
@@ -1136,6 +1189,19 @@
         {
           "name": "elem__run",
           "type": "BIGINT"
+        },
+        {
+          "name": "elem__role_name",
+          "type": "VARCHAR"
+        },
+        {
+          "name": "member__bound__kind",
+          "references_kinds": [],
+          "type": "VARCHAR"
+        },
+        {
+          "name": "member__bound__id",
+          "type": "VARCHAR"
         }
       ],
       "engine_owned": false,
@@ -1158,7 +1224,6 @@
       "collections": [
         "capacity__holders"
       ],
-      "key": "courier",
       "lifecycles": [],
       "origins": {
         "arrives:agency": {
@@ -1179,7 +1244,6 @@
         "roles__bound",
         "roles__output"
       ],
-      "key": "customer",
       "lifecycles": [
         "loyalty"
       ],
@@ -1204,7 +1268,6 @@
         "booking__free_list",
         "booking__supply_modulations"
       ],
-      "key": "depot",
       "lifecycles": [],
       "origins": {
         "listed": {
@@ -1220,7 +1283,6 @@
         "roles__bound",
         "roles__output"
       ],
-      "key": "order",
       "lifecycles": [
         "fulfilment"
       ],
@@ -1241,7 +1303,6 @@
     "parcel": {
       "capacity": null,
       "collections": [],
-      "key": "parcel",
       "lifecycles": [],
       "origins": {
         "made_by:order.pack": {

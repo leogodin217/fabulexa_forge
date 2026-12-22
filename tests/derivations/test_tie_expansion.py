@@ -188,7 +188,7 @@ _CARRY_TIE = 5
 def _write_carry_emit(dest: Path) -> Path:
     """One `widget` r1: `alpha` `s@0` then `b, a, NULL` at 5 (in that write
     order), `gamma` `g0@0` then one row `g1` at 5. The tie breaks the contract's
-    one row per series instant, which no check flags; alpha's cell, which the
+    one row per series instant (C22); alpha's cell, which the
     carry does not read, is `b`, the value C6 reads as the tie's latest."""
     return write_fold_emit(
         dest,
@@ -242,6 +242,10 @@ def carried(
     return {rank: (alpha, gamma) for _, _, rank, alpha, gamma in rows}
 
 
+@pytest.mark.nonconformant_emit(
+    checks={"C22"},
+    reason="alpha has three rows at one instant: the tie order is the subject",
+)
 def test_carry_reads_tie_order_row_min_j_n(tmp_path: Path) -> None:
     """§ Mechanism 2 tie order on `b, a, NULL`: NULL, `b`, `a`. A probe at
     rank j carries row min(j, n), at NULL rank the winner `a`; the one-row

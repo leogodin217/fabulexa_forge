@@ -36,6 +36,8 @@ from _support.typed_world import (
     CHANGED_AT,
     DAY_NS,
     GADGET_IDS,
+    GADGET_OWNER_CHANGED,
+    GADGET_OWNER_CREATED,
     PAIR_INTERVALS,
     PAIRS_TABLE,
     typed_uuid,
@@ -309,7 +311,7 @@ UNREADABLE = ("qty", "due", "tag")
 """The properties given one unreadable text, `DAMAGE`'s."""
 
 DAMAGED_AT = 5 * DAY_NS
-"""When the unreadable texts and the NULL state are recorded: between the
+"""When the unreadable texts and the NULL owner are recorded: between the
 creation and the change, so the bundle's records cells still hold."""
 
 CREATED, DAMAGED, CHANGED = "0", str(DAMAGED_AT), str(CHANGED_AT)
@@ -332,19 +334,12 @@ HISTORY_CELLS = {
             ("tag", typed_uuid(901).upper(), typed_uuid(912).upper()),
         )
     },
-    "state__sale": Cells(
-        "listed",
-        "sold",
-        every=frozenset(
-            {
-                *((g, CREATED) for g in GADGET_IDS),
-                ("g0", DAMAGED),
-                ("g0", CHANGED),
-                ("g1", CHANGED),
-            }
-        ),
+    "owner": Cells(
+        GADGET_OWNER_CREATED,
+        GADGET_OWNER_CHANGED,
+        every=_EVERY_CHANGE | {("g0", DAMAGED)},
         holding_first=frozenset((g, CREATED) for g in GADGET_IDS),
-        holding_second=frozenset({("g0", CHANGED), ("g1", CHANGED)}),
+        holding_second=frozenset((g, CHANGED) for g in GADGET_IDS),
         holding_null=frozenset({("g0", DAMAGED)}),
     ),
 }
@@ -354,18 +349,18 @@ UUID and VARCHAR. An unreadable text counts as NULL."""
 
 @pytest.fixture(scope="module")
 def damaged(tmp_path_factory: pytest.TempPathFactory) -> Path:
-    """The typed world with each of `UNREADABLE`'s texts, and a NULL state of
+    """The typed world with each of `UNREADABLE`'s texts, and a NULL owner of
     g0, recorded at `DAMAGED_AT`."""
     texts = {
         (DAMAGE[prop].gadget, prop, DAMAGED_AT): DAMAGE[prop].text
         for prop in UNREADABLE
     }
-    texts["g0", "state__sale", DAMAGED_AT] = "listed"
+    texts["g0", "owner", DAMAGED_AT] = GADGET_OWNER_CREATED
     bundle = write_bundle(tmp_path_factory.mktemp("damaged"), texts)
     execute(
         bundle,
         "UPDATE history SET value = NULL"
-        f" WHERE property = 'state__sale' AND sim_time = {DAMAGED_AT}",
+        f" WHERE property = 'owner' AND sim_time = {DAMAGED_AT}",
     )
     return bundle
 
@@ -449,9 +444,7 @@ def test_history_value_form_removes_what_a_history_fact_selects(
             {("g0", CREATED, "qty"), ("g0", CREATED, "tag")},
             id="none-stored-spelling",
         ),
-        pytest.param(
-            {"value": [None]}, {("g0", DAMAGED, "state__sale")}, id="none-null"
-        ),
+        pytest.param({"value": [None]}, {("g0", DAMAGED, "owner")}, id="none-null"),
     ],
 )
 def test_history_value_of_no_single_property_is_compared_as_text(

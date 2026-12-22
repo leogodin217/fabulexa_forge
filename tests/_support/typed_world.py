@@ -9,7 +9,8 @@ Two types on a trunk sliced at day 20, zone UTC, starting 2024-01-01:
 - `gadget`, four records `g0`..`g3` created at 0: the tracked properties of
   `TRACKED_PROPERTIES` (`qty` BIGINT, `price` DOUBLE, `due` DATE, `tag` UUID,
   `ok` BOOLEAN, `big` HUGEINT) and a tracked reference to `owner`, each written
-  at creation and changed once at `CHANGED_AT` (day 10); the constant `made`
+  at creation, changed once at `CHANGED_AT` (day 10) and marked
+  `may_be_emptied`, so a test may write a later NULL; the constant `made`
   DATE and `batch` UUID of `GADGET_MADE` / `GADGET_BATCH` (NULL on g3); the
   lifecycle `sale` (`listed` initial, `sold` terminal), in which g0 and g1 are
   sold at the change and g2 and g3 stay listed.
@@ -212,6 +213,7 @@ _SALE = LifecycleDecl(
         StateDecl("listed"),
         StateDecl("sold", terminal=True, deactivates_record=False),
     ),
+    roles=(),
 )
 
 _GADGET = TypeDecl(
@@ -226,11 +228,16 @@ _GADGET = TypeDecl(
                 tracked.sql_type,
                 history_tracked=True,
                 temporal_class="tracked",
+                may_be_emptied=True,
             )
             for name, tracked in TRACKED_PROPERTIES.items()
         ),
         *reference_columns(
-            "owner", "owner", history_tracked=True, temporal_class="tracked"
+            "owner",
+            "owner",
+            history_tracked=True,
+            temporal_class="tracked",
+            may_be_emptied=True,
         ),
         prop_column(
             "prop__made", "DATE", history_tracked=False, temporal_class="constant"

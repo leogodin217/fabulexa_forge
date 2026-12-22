@@ -93,7 +93,7 @@ dimensional:
             to: dim_staff_courier
             via: membership
             property: capacity__holders
-            member_field: holder
+            member_field: subject
             as_of: last_mutation_sim_time
             member_path: []
     - name: fact_parcel

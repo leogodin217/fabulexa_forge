@@ -17,7 +17,7 @@ from pydantic import ConfigDict, Field, field_validator, model_validator
 from typing_extensions import Self
 
 from fabulexa_forge.config.models import StrictBaseModel
-from fabulexa_forge.corrupters.impact.drafts import CheckCode, ContractRule, Sentinel
+from fabulexa_forge.corrupters.impact.drafts import CheckCode, Sentinel
 
 # ---------------------------------------------------------------------------
 # Value types
@@ -25,17 +25,15 @@ from fabulexa_forge.corrupters.impact.drafts import CheckCode, ContractRule, Sen
 
 ImpactCode = CheckCode | Sentinel
 """A defect's impact entry: a check an operation can break (C3 and C12
-structural, from `schema_drift`; the rest semantic), or a sentinel when no
-check fires -- `contract-only` (a contract rule the conformance procedure does
-not check is broken) or `none` (the stored values are legal and wrong). A
-defect's impact is a non-empty set of check codes or exactly one sentinel;
-normalize_impact rejects a mix. Every break, structural or semantic, is
-declared: the self-check refuses an output failing a code no defect names."""
+structural, from `schema_drift`; the rest semantic), or the sentinel `none`
+when no check fires (the stored values are legal and wrong). A defect's
+impact is a non-empty set of check codes or exactly `none`; normalize_impact
+rejects a mix. Every break, structural or semantic, is declared: the self-check
+refuses an output failing a code no defect names."""
 
 _CHECK_CODES: frozenset[str] = frozenset(get_args(CheckCode))
-_SENTINEL_ORDER: tuple[str, ...] = get_args(Sentinel)
-"""The sentinels in impact order: `contract-only` before `none`."""
-_IMPACT_CODES: frozenset[str] = _CHECK_CODES | frozenset(_SENTINEL_ORDER)
+_SENTINELS: frozenset[str] = frozenset(get_args(Sentinel))
+_IMPACT_CODES: frozenset[str] = _CHECK_CODES | _SENTINELS
 
 RowCategory = Literal["records", "history", "membership"]
 """The row-identity scheme a RowRef uses -- a RowRef tag, not a base table
@@ -43,7 +41,7 @@ category: `history` tags the fixed-category `history` table's five-column tick
 identity, while `records` and `membership` tag those categories' identity
 prefixes."""
 
-DEFECT_MANIFEST_VERSION = 4
+DEFECT_MANIFEST_VERSION = 5
 """The manifest's own schema version (independent of base_format_version), a
 code constant stamped by build_defect_manifest -- never a caller input."""
 
@@ -64,17 +62,17 @@ key per category (a membership row by its owner's `join_index`)."""
 
 def impact_rank(code: str) -> tuple[int, int]:
     """One impact entry's position in impact order: check codes by number,
-    then the sentinels after every code, `contract-only` before `none`.
+    then `none` after every code.
 
     Args:
         code: An ImpactCode.
 
     Returns:
-        `(0, number)` for a check code, `(1, position)` for a sentinel.
+        `(0, number)` for a check code, `(1, 0)` for `none`.
     """
     if code in _CHECK_CODES:
         return (0, int(code[1:]))
-    return (1, _SENTINEL_ORDER.index(code))
+    return (1, 0)
 
 
 def normalize_impact(v: object) -> tuple[ImpactCode, ...]:
@@ -85,12 +83,11 @@ def normalize_impact(v: object) -> tuple[ImpactCode, ...]:
 
     Returns:
         Check codes sorted by number and de-duplicated, or a one-element
-        sentinel tuple.
+        `("none",)`.
 
     Raises:
         ValueError: v is not a list or tuple; is empty; holds an entry that is
-            not an ImpactCode; mixes a sentinel with a check code; or holds
-            both sentinels.
+            not an ImpactCode; or mixes `none` with a check code.
     """
     if not isinstance(v, (list, tuple)):
         raise ValueError("impact must be a list of ImpactCode values")
@@ -100,11 +97,8 @@ def normalize_impact(v: object) -> tuple[ImpactCode, ...]:
     if unknown:
         raise ValueError(f"impact holds entries that are not ImpactCode: {unknown}")
     codes: list[ImpactCode] = sorted(set(v), key=impact_rank)
-    if len(codes) > 1 and any(code in _SENTINEL_ORDER for code in codes):
-        raise ValueError(
-            "impact cannot mix a sentinel ('contract-only', 'none') with a check "
-            f"code or with the other sentinel; got {codes}"
-        )
+    if len(codes) > 1 and any(code in _SENTINELS for code in codes):
+        raise ValueError(f"impact cannot mix 'none' with a check code; got {codes}")
     return tuple(codes)
 
 
@@ -208,14 +202,8 @@ class DefectRecord(StrictBaseModel):
             `model_json_schema(by_alias=True)` key on `class`.
         rule: The config operation's label that requested this injection (its
             `name`, or the "{kind}#{index}" fallback).
-        impact: The conformance checks this defect breaks, or one sentinel
-            when it breaks none; non-empty.
-        contract_rules: The contract rules this defect breaks that no
-            conformance check reads, in ContractRule order, without repeats:
-            present whenever impact is `contract-only`, and beside check codes
-            when it breaks both; None, and then omitted from the written JSON,
-            when it breaks none. Not part of defect_id, canonical order or
-            counts.
+        impact: The conformance checks this defect breaks, or `none` when
+            it breaks none; non-empty.
         location: The base coordinate where the defect was injected.
         orphan_key: The keys of the id this defect orphans: present on every
             defect that orphans an id whose kind has a records table, and equal
@@ -233,7 +221,6 @@ class DefectRecord(StrictBaseModel):
     defect_class: str = Field(alias="class")
     rule: str
     impact: tuple[ImpactCode, ...]
-    contract_rules: tuple[ContractRule, ...] | None = None
     location: Locator
     orphan_key: OrphanKeyModel | None = None
 
@@ -254,25 +241,6 @@ class DefectRecord(StrictBaseModel):
             raise ValueError(
                 f"defect_class {self.defect_class!r} is not a non-empty "
                 "lower_snake_case identifier"
-            )
-        return self
-
-    @model_validator(mode="after")
-    def check_contract_rules(self) -> Self:
-        """contract_rules, when present, is non-empty, in ContractRule order
-        and without repeats; it is present when impact is `contract-only` and
-        absent when impact is `none`."""
-        rules = self.contract_rules
-        if rules is None:
-            if self.impact == ("contract-only",):
-                raise ValueError("impact 'contract-only' requires contract_rules")
-            return self
-        if self.impact == ("none",):
-            raise ValueError("impact 'none' cannot carry contract_rules")
-        if not rules or rules != tuple(rule for rule in ContractRule if rule in rules):
-            raise ValueError(
-                "contract_rules must be non-empty, in ContractRule order and "
-                f"without repeats; got {[rule.value for rule in rules]}"
             )
         return self
 

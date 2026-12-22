@@ -1,5 +1,5 @@
 {
-  "base_format_version": 19,
+  "base_format_version": 20,
   "branches": [
     {
       "fork_path": "trunk",
@@ -56,7 +56,7 @@
         }
       ],
       "name": "history",
-      "rows": 0
+      "rows": 14
     },
     {
       "category": "records",
@@ -101,20 +101,23 @@
           "engine_written": "capacity",
           "history_tracked": true,
           "name": "prop__capacity__units",
-          "temporal_class": "tracked",
-          "type": "BIGINT"
-        },
-        {
-          "engine_written": "capacity",
-          "history_tracked": true,
-          "name": "prop__capacity__allocated",
+          "required": true,
           "temporal_class": "tracked",
           "type": "BIGINT"
         },
         {
           "engine_written": "capacity",
           "history_tracked": false,
+          "name": "prop__capacity__allocated",
+          "required": true,
+          "temporal_class": "slice_only",
+          "type": "BIGINT"
+        },
+        {
+          "engine_written": "capacity",
+          "history_tracked": false,
           "name": "prop__capacity__retiring",
+          "required": true,
           "temporal_class": "slice_only",
           "type": "BOOLEAN"
         },
@@ -123,6 +126,7 @@
           "history_tracked": true,
           "name": "prop__capacity__queue",
           "references": "engine__queue",
+          "required": true,
           "temporal_class": "tracked",
           "type": "VARCHAR"
         },
@@ -135,7 +139,7 @@
       "engine_owned": false,
       "name": "records__crew",
       "record_kind": "crew",
-      "rows": 0
+      "rows": 7
     },
     {
       "category": "records",
@@ -181,7 +185,7 @@
       "engine_owned": true,
       "name": "records__engine__queue",
       "record_kind": "engine__queue",
-      "rows": 0
+      "rows": 7
     },
     {
       "category": "records",
@@ -262,14 +266,14 @@
           "type": "VARCHAR"
         },
         {
-          "name": "member__worker__kind",
+          "name": "member__subject__kind",
           "references_kinds": [
             "worker"
           ],
           "type": "VARCHAR"
         },
         {
-          "name": "member__worker__id",
+          "name": "member__subject__id",
           "type": "VARCHAR"
         }
       ],
@@ -293,7 +297,6 @@
       "collections": [
         "capacity__holders"
       ],
-      "key": "crew",
       "lifecycles": [],
       "origins": {
         "listed": {
@@ -306,7 +309,6 @@
     "worker": {
       "capacity": null,
       "collections": [],
-      "key": "worker",
       "lifecycles": [],
       "origins": {
         "listed": {

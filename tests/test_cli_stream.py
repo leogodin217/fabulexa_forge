@@ -1300,7 +1300,20 @@ def _build_membership_emit(tmp_path: Path) -> Path:
     # records table, even under the no-`keys` default.
     return write_positional_emit(
         emit_dir,
-        records={"queue": (_RECORD_COLS, []), "team": (_RECORD_COLS, [])},
+        records={
+            "queue": (
+                _RECORD_COLS,
+                [
+                    ("trunk", "r1", 1 * _NS, True, None, 1 * _NS, 0, "open"),
+                    ("trunk", "r2", 2 * _NS, True, None, 2 * _NS, 1, "open"),
+                ],
+            ),
+            "team": (_RECORD_COLS, []),
+        },
+        history=[
+            ("trunk", "queue", "r1", "status", 1 * _NS, "open"),
+            ("trunk", "queue", "r2", "status", 2 * _NS, "open"),
+        ],
         memberships={
             ("queue", "waiters"): (
                 _WAITERS_COLS,

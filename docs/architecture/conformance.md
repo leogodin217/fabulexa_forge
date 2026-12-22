@@ -1,4 +1,4 @@
-# Conformance (C1–C13, C15–C20)
+# Conformance (C1–C13, C15–C26)
 
 **Status:** Implemented. Code is the contract — see
 [`conformance.py`](../../src/fabulexa_forge/reader/conformance.py),
@@ -9,7 +9,7 @@
 `validate`, `run_check`, `CheckResult`, `ConformanceReport`.
 
 `validate(emit)` assesses whether a base-layer emit conforms to the base-format
-contract, running the contract's nineteen checks — C1–C13 and C15–C20; the contract
+contract, running the contract's twenty-five checks — C1–C13 and C15–C26; the contract
 defines no C14 — against an opened [`Emit`](reader.md). It reimplements the
 conformance procedure independently of the producer's reference conformance checker
 — reading the **vendored** JSON Schema and querying the already-open DuckDB
@@ -20,7 +20,7 @@ runs it and exits non-zero on any failing check. It depends on nothing outside t
 vendored `contract/`.
 
 ```
-open_emit(emit_dir) ─► Emit ─► validate(emit) ─► ConformanceReport (C1..C13, C15..C20)
+open_emit(emit_dir) ─► Emit ─► validate(emit) ─► ConformanceReport (C1..C13, C15..C26)
                                                        │
    contract/base-format.schema.json (vendored, C1) ───┤
    sidecar alone (C3, C4, C5, C12, C13 structural, C15) ┤
@@ -33,7 +33,7 @@ open_emit(emit_dir) ─► Emit ─► validate(emit) ─► ConformanceReport (
 
 | Module | Owns |
 |---|---|
-| [`conformance.py`](../../src/fabulexa_forge/reader/conformance.py) | `validate`, `run_check`, `CheckResult`, `ConformanceReport`, the nineteen checks, the pinned spec (PS) column lists, the `to_csv_text` codec, identifier quoting; and the **shared rule surface** (§ The rule surface the corrupter shares) |
+| [`conformance.py`](../../src/fabulexa_forge/reader/conformance.py) | `validate`, `run_check`, `CheckResult`, `ConformanceReport`, the twenty-five checks, the pinned spec (PS) column lists, the `to_csv_text` codec, identifier quoting; and the **shared rule surface** (§ The rule surface the corrupter shares) |
 | [`_schema.py`](../../src/fabulexa_forge/reader/_schema.py) | Loads the vendored JSON Schema from package data (the C1 input); reads only the vendored `contract/`, no other tree |
 | [`cli.py`](../../src/fabulexa_forge/cli.py) | `fabulexa-forge validate` — the thin verb over `open_emit` → `validate` → report → exit code |
 
@@ -46,12 +46,25 @@ keep a second copy that could drift. That set is public and is this module's sur
 not its internals; renaming one is a change to both consumers:
 
 - the clause functions `check_c3_column` and `check_c12_type`, and the helpers
-  `records_by_kind`, `normalize_type`, `reference_groups` and `run_sql`;
+  `records_by_kind`, `normalize_type`, `reference_groups`, `run_sql` and
+  `engine_column_contract` (the engine-written columns' contract types and which of
+  them are never NULL: one copy, read by C12, C24 and their oracles);
+- the statement builders of the checks over rows, which an oracle runs on the
+  subjects its acts reach: `undeclared_role_sql` (C18's roles), `past_slice_sql`
+  (C21), `series_breaks_sql` (C22), `value_breaks_sql` and `history_rule_sql` (C24),
+  `presentation_breaks_sql` (C25), `hold_rows_sql`, `holder_records_sql` and
+  `hold_breaks_sql` (C26), with the sidecar readings they take: `declared_roles`,
+  `reached_instants`, `emptied_properties`, `never_null_columns`,
+  `column_never_null`, `bound_misplaced`, `history_value_rules` and `HistoryRule`,
+  `presentation_key_entries`, `presentation_key_scope`, `hold_table`, `HoldTable`
+  and `hold_lifecycles`;
 - the pinned contract names the oracles key on: `PS_RUN_PREFIX`,
   `PS_LIFECYCLE_COLUMNS`, `PS_PARENT_LINK`, `PS_ROLE_COLLECTIONS`,
-  `PS_ROLE_LIFECYCLE_COLUMN`, `PS_ROLE_RUN_COLUMN`, `PS_LIFECYCLE_ENGINE_KINDS`,
+  `PS_ROLE_LIFECYCLE_COLUMN`, `PS_ROLE_RUN_COLUMN`, `PS_ROLE_NAME_COLUMN`,
+  `PS_ROLE_KIND_COLUMN`, `PS_DECISION_BINDINGS`, `PS_LIFECYCLE_ENGINE_KINDS`,
   `PS_ENGINE_LIFECYCLE_COLUMN`, `PS_ENGINE_RUN_COLUMN`, `PS_ENGINE_SUBJECT_COLUMN`,
-  `PS_ENGINE_SUBJECT_KIND_COLUMN`, `PS_LISTED_FORM`, `PS_ENGINE_ORIGIN`;
+  `PS_ENGINE_SUBJECT_KIND_COLUMN`, `PS_LISTED_FORM`, `PS_ENGINE_ORIGIN`,
+  `PS_WAITER_STATUS`;
 - `ROUND_TRIPPABLE_TYPES`, the declared types C6 round-trips (the corrupter's
   type-shape rules read it too).
 
@@ -62,8 +75,8 @@ public here and lists it above.
 
 - **Input.** An `Emit` already opened — and therefore version-gated and above the
   structural floor, registries included — by `open_emit`.
-- **Output.** A `ConformanceReport`: exactly nineteen `CheckResult`s, C1..C13 then
-  C15..C20.
+- **Output.** A `ConformanceReport`: exactly twenty-five `CheckResult`s, C1..C13 then
+  C15..C26.
 - **Reads.** The vendored `contract/base-format.schema.json` (package data) for C1;
   the typed sidecar and its registries for every check; the DuckDB catalog
   (`information_schema`) and row data through `Emit.query` for the data-reading
@@ -78,7 +91,7 @@ public here and lists it above.
 
 Diagnosing a non-conformant emit is `validate`'s whole job, so a conformance failure
 is always a failing `CheckResult` in the report, never a raised error. `validate`
-returns exactly nineteen `CheckResult`s in check order and never raises a
+returns exactly twenty-five `CheckResult`s in check order and never raises a
 conformance-attributable error; `run_check` obeys the same rule for the single check
 it runs. `RunDatabaseError` is reserved for a `run.duckdb` that cannot be read at all
 (which `open_emit` already surfaces) and never arises from sidecar↔catalog
@@ -100,6 +113,29 @@ A clause that ranges over the rows of a table the emit does not carry — C18's
 `engine__decision` / `engine__waiter` clauses on an emit without those engine kinds
 — holds vacuously, with no skip. The catalog-probe skip is for a table the sidecar
 *declares* but the catalog lacks.
+
+**A column a check reads that the sidecar does not declare fails that check.** On a
+table with rows, a column the contract makes a check read — C10's owner and member
+columns, C18's role and decision columns, C26's `elem__claim`, `elem__on_acquired_rule`,
+`member__subject__*` and `engine__waiter`'s `prop__subject`, `ref_kind__subject`,
+`prop__book_rule` and `prop__requested_at` — that the sidecar's entry lacks is
+a failure of that check, naming table and column; an empty table passes, because no
+row breaks anything. A column the sidecar declares and the catalog lacks stays a skip,
+because C2 owns it. So a renamed role column fails the check about roles, not passes
+it by absence.
+
+### DuckDB's filter pushdown is off for the NULL tests
+
+DuckDB 1.3.2 can answer a NULL test on a stored column wrongly: on a run-length-encoded
+`BIGINT` or `DOUBLE` column emptied whole by an `UPDATE`, `IS NULL` finds no row and
+`IS NOT NULL` finds all of them, when the test is pushed down as a plain filter.
+Equality and range filters, and the values read, stay right. Every check that tests a
+stored column for NULL therefore runs with `disabled_optimizers = 'filter_pushdown'`;
+C6 and C13 test none and keep pushdown on, because they filter `history` once per
+property and the setting would cost them most. `validate` and `run_check` restore the
+setting they found, on an error too. `corrupt` cannot write such a file — its writer
+creates every table fresh, and a fresh all-NULL column reads right — so the fault is
+one of bundles edited by hand.
 
 ### Identifiers vs values in introspection SQL
 
@@ -145,9 +181,11 @@ decode direction is documented as the reader's contract — see [`reader.md`](re
 
 NULL is decoded-value equality's edge case, handled before the codec runs: a
 never-supplied tracked property reads NULL in its genesis `history.value` and in its
-`records__` cell alike (contract § Cross-table round-trip), so latest-pre-slice NULL
-against a NULL records cell passes without invoking `to_csv_text` (there is no NULL
-form to encode). NULL against a non-NULL cell, or a non-NULL series value against a
+`records__` cell alike, and a property emptied later in a column marked
+`may_be_emptied` reads NULL in its latest `history` row and in its cell alike
+(contract § Cross-table round-trip), so latest-pre-slice NULL against a NULL records
+cell passes without invoking `to_csv_text` (there is no NULL form to encode). Whether
+a later NULL may stand in the series at all is C22's question, not C6's. NULL against a non-NULL cell, or a non-NULL series value against a
 NULL cell, is a round-trip mismatch — the decoded values differ.
 
 
@@ -160,7 +198,9 @@ registry entry is closed, so an unknown member there fails C1. C1 is where an
 out-of-enum registry value (`role`, an origin `form`, a capacity `form`,
 `discipline`, `on_full`, `engine_written`), a name off the author pattern, or a
 missing conditional member surfaces — the reader carries those values verbatim
-precisely so C1 can see them ([`reader.md`](reader.md) § Opening is light).
+precisely so C1 can see them ([`reader.md`](reader.md) § Opening is light). An
+engine kind off the contract's list fails C1, and so does a `key` member on a `types`
+or `lifecycles` entry: the published entry is closed.
 
 C1's schema check carries a `category` enum clause that no emit reaches: a table
 `category` outside `{fixed, records, membership}` refuses at the reader's structural
@@ -178,7 +218,7 @@ marks).
 
 ### The checks
 
-`validate` runs nineteen checks. The class column is the contract's: a
+`validate` runs twenty-five checks. The class column is the contract's: a
 **structural** check reads shape (mostly the sidecar alone), a **semantic** check
 reads data. It is documentation, not a field on `CheckResult`. Every check is
 exhaustive. The corrupters break conformance on purpose, structural checks included —
@@ -190,23 +230,29 @@ declare ([`corrupters.md`](corrupters.md) § The impact vocabulary).
 |---|---|---|
 | C1 | structural | `base.json` validates against the unmodified vendored JSON Schema (above) |
 | C2 | structural | DuckDB catalog (table set, column order+types, row counts) matches the sidecar: `information_schema` introspection compared to `TableSpec`/`ColumnSpec` **by ordinal position** (name + normalized-literal type — uppercase then collapse internal whitespace; DuckDB type synonyms are **not** reconciled and nullability is **not** compared, both per the contract) and `count(*)` vs `TableSpec.rows`. Existence is checked before count, so a phantom table/column is a C2 failure, not a raised error. Column comparison is cardinality-strict — unequal length names the surplus/missing column, never zip-truncates |
-| C3 | structural | Sidecar only. `history` exists and no `firings` table does; no name is a key of both `types` and `engine_kinds`; every records and membership entry's `record_kind` is a kind, and its `engine_owned` equals membership of `engine_kinds`; `records__<kind>` / `membership__<kind>__<property>` name composition matches `record_kind` / `property`; every kind has its records table and exactly its `collections` as membership tables; every `references` and `references_kinds` entry names a kind; `references_kind_column` names `ref_kind__<n>`, the next column; `ids_of_kind_in` names a column of the owning kind's records table |
+| C3 | structural | Sidecar only. The `fixed` tables are exactly `history`, and no `firings` table exists; no name is a key of both `types` and `engine_kinds`; every records and membership entry's `record_kind` is a kind, and its `engine_owned` equals membership of `engine_kinds`; `records__<kind>` / `membership__<kind>__<property>` name composition matches `record_kind` / `property`; every kind has its records table and exactly its `collections` as membership tables; every `references` and `references_kinds` entry names a kind; `references_kind_column` names `ref_kind__<n>`, the next column; `ids_of_kind_in` names a column of the owning kind's records table |
 | C4 | structural | `history` columns 1–6 match the pinned spec exactly (names + types + order) and no others; every membership table begins `(fork_path, record_id, joined_sim_time, left_sim_time, join_index)` with the pinned types |
 | C5 | structural | The records layout (§ C5 — the records layout), from the sidecar's column lists, classified through the reader's records-column taxonomy |
-| C6 | semantic | History-tracked property round-trip: for every `(fork_path, kind, record_id, property)` series, the latest pre-slice `history.value` decodes to the same value as the records cell at the same `(fork_path, record_id)` — text-compared via `to_csv_text(records cell)` when both are non-NULL; NULL against NULL passes (a never-supplied tracked property), NULL against non-NULL (either direction) fails. An any-kind reference compares `history.value` against `ref_kind__<n>` + `":"` + `prop__<n>` as text. "Latest pre-slice" = greatest `sim_time` `≤` `BranchEntry.slice_at` (sidecar-sourced, **not** `MAX(sim_time)`). A prop column outside `{BIGINT,DOUBLE,BOOLEAN,VARCHAR}` is not text-round-trippable → recorded in `skips` |
+| C6 | semantic | History-tracked property round-trip: for every `(fork_path, kind, record_id, property)` series, the latest pre-slice `history.value` decodes to the same value as the records cell at the same `(fork_path, record_id)` — text-compared via `to_csv_text(records cell)` when both are non-NULL; NULL against NULL passes (a never-supplied or an emptied tracked property), NULL against non-NULL (either direction) fails. An any-kind reference compares `history.value` against `ref_kind__<n>` + `":"` + `prop__<n>` as text. "Latest pre-slice" = greatest `sim_time` `≤` `BranchEntry.slice_at` (sidecar-sourced, **not** `MAX(sim_time)`). A prop column outside `{BIGINT,DOUBLE,BOOLEAN,VARCHAR}` is not text-round-trippable → recorded in `skips` |
 | C7 | semantic | NULL all-or-none on column groups: `deactivated_at` NULL iff `active`; `(prop__<n>, ref_index__<n>)` together per fixed reference with a sibling; `(prop__<n>, ref_kind__<n>, ref_index__<n>)` together per any-kind reference; each membership reference pair `(member__f__kind, member__f__id)` together |
 | C8 | structural | Exactly one branch, and every `fork_path` in the data is that branch's; `parent` is **not** constrained. A branch without a row conforms, so an emit with no row in any table passes. Each branch's start pairs with its parent: `forked_at` is `null` exactly when `parent` is `null` (a root branch has no start, a non-root branch states one), and a non-null `forked_at` is at most `slice_at` (`forked_at == slice_at` passes). These two clauses read only `branches` |
 | C9 | semantic | Per pinned `(type, label, id)`: `records__<type>` exists (absence fails — a pin must resolve to a type's table); at most one row on the branch carries the id; a row that does has `created_sim_time ≤ slice_at`. A pinned id with zero rows conforms — a listed record the run never created |
-| C10 | semantic | Membership integrity: `left_sim_time IS NULL OR left_sim_time >= joined_sim_time`; each non-NULL member reference resolves to **some** row in `records__<member_kind>` on the same `fork_path`, by identity (regardless of `active`) |
+| C10 | semantic | Membership integrity: the owner has a records row on the same `fork_path`, whatever its `active`; `left_sim_time IS NULL OR left_sim_time > joined_sim_time` (strict: a zero-length interval fails); each non-NULL member reference resolves to **some** row in `records__<member_kind>` on the same `fork_path`, by identity (regardless of `active`) |
 | C11 | semantic | `history_tracked` validity, **bidirectional**. Forward: every `(kind, property)` in `history` maps to a records table of that kind and a `prop__` column flagged `true` — a history kind with no records table fails. Converse: for each `records__<kind>` with at least one row, each round-trippable `prop__` column flagged `true` has at least one `history` row for `(kind, property)` — zero rows violates the unconditional creation seed ([`bundle.md`](bundle.md) § Column temporal classes); collection-struct properties emit membership tables, not `history` rows, and stay outside the converse. Iterates in sorted order for deterministic messages |
 | C12 | structural | Registry consistency, from the sidecar alone (§ C12 — registry consistency) |
 | C13 | structural + semantic | Temporal-class consistency: the attribute pairing, the enum, the implications, and the genesis row (§ C13) |
 | C15 | structural | Sidecar only, never skips. `surface == "published"`; no `projection` block; no top-level `rule_docs`; every `engine_kinds` entry has `machinery: false`; no column entry carries `hidden`. The other invariants of a published emit (no `firings` table, the records layout) are C3's and C5's |
 | C16 | semantic | For each `(kind, property)` in `enum_domains` whose `records__<kind>` table carries `prop__<property>`: every non-NULL value, cast to text, is one of the declared options. A declared option with no live row conforms. Skips when `enum_domains` is absent, or for a registry kind or property the emit's tables do not carry |
 | C17 | semantic | Reference resolution: every non-NULL fixed or any-kind reference resolves to exactly one row of its target table on the same `fork_path`, whatever `active`, whose `record_index` equals `ref_index__<n>` where the column has that sibling; an any-kind row's `ref_kind__<n>` is in `references_kinds`; every element id of an `ids_of_kind_in` column resolves in the named kind's records table; every `member__<f>__kind` value is in its `references_kinds` |
-| C18 | semantic | Lifecycle state: the vendored lifecycle procedure over each type's lifecycle columns, `history`'s state rows, the `roles__bound` / `roles__output` membership runs, and the lifecycle references of `engine__decision` / `engine__waiter` rows (below) |
+| C18 | semantic | Lifecycle state: the vendored lifecycle procedure over each type's lifecycle columns, `history`'s state rows, the `roles__bound` / `roles__output` membership runs and role names, and the lifecycle references and role bindings of `engine__decision` / `engine__waiter` rows (below) |
 | C19 | semantic | Origin and links: every type row's `origin` is a key of its type's `origins`; each link column is non-NULL exactly on the rows of the origin entry declaring it; `origin_number` is NULL exactly on the rows the contract lists; `(origin, origin_number[, link])` is unique per entry on the branch; engine-kind rows carry `origin == "engine"` |
 | C20 | semantic | Join order: per membership table, branch and owner, `join_index` runs `0..n-1` without gap or repeat, and `joined_sim_time` does not decrease as it rises |
+| C21 | semantic | Slice bound: no column that records an instant already reached is after its branch's `slice_at` — `history.sim_time`; a records table's `created_sim_time`, `last_mutation_sim_time`, `deactivated_at` and `entered__<L>` columns; a membership table's `joined_sim_time` and `left_sim_time`. NULL passes |
+| C22 | semantic | History series: within each series no two rows share a `sim_time`, each value differs from the one before it, and no row but the first is NULL unless the property's records column carries `may_be_emptied` (§ C22 and C24 — emptied values) |
+| C23 | semantic | Record order: per records table and `fork_path`, no two rows share a `record_id`, `record_index` runs `0..n-1`, and `created_sim_time` does not decrease as it rises |
+| C24 | semantic | Column values: no NULL in a structural column the contract lists, in a `required` or never-NULL engine-written column, or in the `history` of such a column; every value of a column with `min` or `max`, and every `history` value of it, decodes as its type and lies within them. NaN lies within none; a bound on a column that is neither `BIGINT` nor `DOUBLE` fails |
+| C25 | semantic | Presentation keys: the `presentation_keys` kinds are exactly those whose records table has a `presentation_id`; none is NULL; none repeats within its `unique_within` |
+| C26 | semantic | Holds and waits: no holders or waiters interval outlives its record or the lifecycle run that took it; no waiters interval outlives its record's stay in the state its claim names; no `engine__waiter` row waits past its subject's end or, with a `prop__book_rule`, past its subject's stay in that rule's state (§ C26 — holds and waits) |
 
 The full algorithms are the check functions in
 [`conformance.py`](../../src/fabulexa_forge/reader/conformance.py); the positive and
@@ -273,11 +319,17 @@ reads no data and never skips.
   state of one of its lifecycles occupies), each membership entry carrying its
   `engine_written`. No other column of the type carries `engine_written`, and
   every column whose property name contains `__` is one of the expected
-  engine-written columns.
+  engine-written columns. An engine-written column has its contract type; an
+  engine-written `prop__` column carries `required` exactly when the contract makes
+  it never NULL, and a parent link exactly when every origin entry declares it. A
+  role collection's `member__bound__kind` lists in `references_kinds` exactly the
+  kinds of that collection's roles.
+- **Per records column.** `may_be_emptied` stands only on a tracked column of a type
+  that carries neither `required` nor `engine_written`.
 - **Per lifecycle.** Its `subject` is a type listing it; `initial_state` is one of
   its states; state names are distinct; `deactivates_record` is present exactly on
   terminal states; `enum_domains[subject]["state__<L>"]` lists exactly the state
-  names, in order.
+  names, in order; each role's `kind` is a kind.
 - **Per engine kind.** No table of the kind and no column of those tables carries
   `engine_written`.
 
@@ -325,6 +377,13 @@ so an emit without those engine kinds satisfies them vacuously. A sidecar entry 
 either table that lacks a column the clauses read (`prop__lifecycle`, `prop__run`,
 `prop__subject`, `ref_kind__subject`) fails C18, naming the table and column.
 
+**Roles.** A `roles__bound` / `roles__output` row's `elem__role_name` names a role
+its `elem__lifecycle` declares, in this collection, of the kind its
+`member__bound__kind` holds; an `engine__decision` bindings row's role names a role of
+the decision's lifecycle, of the bound kind. The roles come from the sidecar's
+`lifecycles[L].roles`, so a bundle states who may stand in each role without its rows
+being read.
+
 A decision or waiter row whose subject cannot carry the run comparison fails C18
 for that row, naming the table, the row's `record_id` and the reason, and its run
 bound is not evaluated:
@@ -346,6 +405,30 @@ changes no verdict. It exists so that `validate` returns a verdict on every bund
 `VARCHAR` or `DOUBLE` would otherwise make C18's integer comparison raise, where
 Invariant 3 asks for a report.
 
+### C22 and C24 — emptied values
+
+A `history` row after the first whose `value` is NULL says the property was emptied
+at that instant. The contract allows it only in a column marked `may_be_emptied`;
+C22 fails a late NULL in an unmarked column, naming the series, the instant and the
+column. A NULL to value to NULL series passes in a marked column, and so does an emit
+sliced before the first emptying. The mark says "may", not "does": a marked column
+that is never emptied conforms. C24 holds the other side: no NULL in a `required` or
+never-NULL engine-written column, nor in its `history`. C12 keeps the two apart — the
+mark never stands on a `required`, untracked or engine-written column.
+
+### C26 — holds and waits
+
+C26 binds an interval to what it depends on. A `holders` or `waiters` interval ends
+no later than its record's `deactivated_at` and no later than the end of the lifecycle
+run that took it. A `waiters` interval ends no later than the first `history` row of
+its record, after it joined, that leaves the state its `elem__on_acquired_rule` names
+(another `state__<L>` value, or any `run__<L>` row). An `engine__waiter` row's end
+(its first `status` row other than `waiting`, else never) is no later than its
+subject's `deactivated_at` when that is at or after `prop__requested_at`, and, with a
+`prop__book_rule`, no later than its subject's first leaving of that rule's state after
+`prop__requested_at`. Equal instants pass; a state row at the join instant is not
+counted; holds are bound to no state.
+
 ### Comparison sources
 
 Every check compares a fixed pair of artifacts; naming both sides removes the
@@ -366,7 +449,7 @@ ambiguity of "matches the spec". The five sources:
 | C3, C12 | SC tables | SC registries |
 | C4, C5 | SC columns | PS |
 | C6 | DB-data `history.value` | DB-data records cell, codec re-encoded (SC supplies the codec type and `slice_at`) |
-| C7, C20 | DB-data | — (row-internal and per-owner clauses) |
+| C7, C20, C22, C23 | DB-data | — (row-internal, per-owner and per-series clauses) |
 | C8 | DB-data distinct `fork_path` | SC `branches` |
 | C9 | SC `pinned_ids` | DB-data records rows |
 | C10, C17 | DB-data reference columns | DB-data target records rows |
@@ -375,6 +458,10 @@ ambiguity of "matches the spec". The five sources:
 | C15 | SC top level | the published-surface rule |
 | C16 | DB-data enum columns | SC `enum_domains` |
 | C18, C19 | DB-data records, `history`, membership, engine rows | SC `types` / `lifecycles` |
+| C21 | DB-data instant columns | SC `branches` `slice_at` |
+| C24 | DB-data records and `history` values | SC `required`, `min` / `max`, PS structural and engine-written columns |
+| C25 | DB-data `presentation_id` | SC `presentation_keys` |
+| C26 | DB-data membership intervals, `history`, `engine__waiter` rows | DB-data records rows, SC `lifecycles` |
 
 **C4/C5 read the sidecar, not the catalog.** They check that `base.json`'s declared
 fixed/records/membership columns match the contract (PS); C2 separately checks that
@@ -383,7 +470,7 @@ contract — so catalog conformance to the contract is transitive. This is why a
 sidecar edited to match a broken DuckDB (a `history` col 1 retyped to `BIGINT`)
 passes C2 (catalog == sidecar) but fails C4 (sidecar `BIGINT` ≠ PS `VARCHAR`).
 
-**C5 verifies shape, not scenario declaration order.** A contract-only reader has no
+**C5 verifies shape, not scenario declaration order.** A reader holding only the contract has no
 scenario or `Schemas` to compare against and must not acquire one (the zero-deps
 boundary). The sidecar column list *is* DuckDB-catalog order, and for a records table
 the catalog order of `prop__` columns *is* declaration order (the producer's
@@ -398,7 +485,7 @@ report → exit code.
 
 | Condition | Result |
 |---|---|
-| All nineteen checks pass | print per-check PASS summary (with any skips noted); exit 0 |
+| All twenty-five checks pass | print per-check PASS summary (with any skips noted); exit 0 |
 | Any check fails | print the failing checks + messages (and any skips); exit non-zero |
 | `open_emit` raises (missing files, bad JSON, unsupported version, bad structure, unreadable DB) | print the reader error; exit non-zero |
 
@@ -414,8 +501,8 @@ a scenario. `fabulexa-forge validate` is its only user surface.
 2. **Single coupling.** No dependency on the bundle's producer; the vendored
    `contract/` is the only coupling. The producer's reference conformance checker and
    codec are references read at design time, never imported.
-3. **Total and never-raising.** `validate` returns exactly nineteen `CheckResult`s,
-   C1..C13 then C15..C20. A conformance failure is a failing `CheckResult`, never an
+3. **Total and never-raising.** `validate` returns exactly twenty-five `CheckResult`s,
+   C1..C13 then C15..C26. A conformance failure is a failing `CheckResult`, never an
    exception; only an operational failure (an unreadable `run.duckdb`) raises
    `RunDatabaseError`. Data-reading checks probe the catalog before querying, so a
    sidecar↔catalog disagreement is a C2 failure plus skips, never a raised error.
@@ -447,32 +534,21 @@ a scenario. `fabulexa-forge validate` is its only user surface.
   which own the data side; a sidecar-only C12 also runs, and diagnoses, on an emit
   whose catalog disagrees with its sidecar.
 
-## Forward constraints
-
-- **The contract's C3 accepts a second fixed table.** The contract's text makes
-  `history` "exactly one" fixed table, and its C3 procedure does not check it; forge's
-  C3 mirrors the procedure, so an emit carrying a second `fixed` table passes. The gap
-  is composite's, the producer's, recorded for its next format version, not a forge check (§
-  Boundaries). Retirement trigger: a contract re-vendor whose C3 checks it.
-
 ## Boundaries
 
 - **`validate` reimplements the contract's procedure, which is itself narrower than
-  the producer's full QA suite.** Neither the procedure nor `validate` asserts
-  duplicate-tick suppression. A defect outside the procedure — a duplicate
-  `(…, sim_time)` history row — *passes* `validate` by design. Those deeper
-  guarantees belong to the producer's separate QA tooling, not the bundle
-  conformance contract; a checker for them would be a separate checker, not an
-  extension of `validate`. C1–C13 and C15–C20 likewise pass tied `history` rows, a `NULL` write
-  after creation, an exact duplicate row, a zero-width membership interval, and a
-  fixed table other than `history`. Forge adds no check beyond the contract's
-  procedure: a forge-only check would make "conformant" mean one thing to forge and
-  another to the producer's own checker, and `corrupt`'s source gate would refuse emits
-  the producer calls conformant. Where a corrupter-made defect breaks a contract rule no
-  check reads, the corrupter names the rule in `defects.json` (`contract_rules`) rather than
-  checking it ([`corrupters.md`](corrupters.md) § The impact vocabulary); no operation
-  writes a zero-width interval or adds a table. The second fixed table is the
-  procedure's own gap (§ Forward constraints).
+  the producer's full QA suite.** Those deeper guarantees belong to the producer's
+  separate QA tooling, not the bundle conformance contract; a checker for them would be
+  a separate checker, not an extension of `validate`. Since C21–C26, the contract's
+  statements about rows in order are checks: tied or past-the-slice `history` rows,
+  a repeated value, a late NULL in an unmarked column, an exact duplicate row, a gap in
+  `record_index`, a zero-length membership interval, an ownerless membership row and a
+  fixed table other than `history` each fail one. What the contract states and no
+  check reads is that `last_mutation_sim_time` is the instant of the record's latest
+  change (contract § Guarantees, "no conformance check"): a defect that breaks only it passes `validate` and is `none` in `defects.json`. Forge
+  adds no check beyond the contract's procedure: a forge-only check would make
+  "conformant" mean one thing to forge and another to the producer's own checker, and
+  `corrupt`'s source gate would refuse emits the producer calls conformant.
 - **Pair agreement is checked where the contract checks it.** C7 holds a reference's
   identity columns NULL-together, and C17 resolves each reference to one target row
   whose `record_index` equals its `ref_index__<n>` sibling. Beyond those clauses,
@@ -503,7 +579,7 @@ a scenario. `fabulexa-forge validate` is its only user surface.
 | [`../../contract/base-format.md`](../../contract/base-format.md) § Conformance procedure | The vendored conformance procedure this reimplements |
 | [`../../contract/base-format.schema.json`](../../contract/base-format.schema.json) | The vendored JSON Schema C1 validates against |
 | [`bundle.md`](bundle.md) | Consumer-side orientation — the column temporal classes and the genesis guarantee C11/C13 judge |
-| [`corrupters.md`](corrupters.md) | Corrupting on purpose — every break declared against these checks, `contract_rules` for a contract rule no check reads, and `corrupt`'s refusal of an undeclared failure (§ The impact vocabulary) |
+| [`corrupters.md`](corrupters.md) | Corrupting on purpose — every break declared against these checks, and `corrupt`'s refusal of an undeclared failure (§ The impact vocabulary) |
 | [`README.md`](README.md) § Inputs and fixtures | The spanning and negative fixtures that give every clause live input |
 | [`../CAPABILITIES.md`](../CAPABILITIES.md) | Feature inventory and status |
 | [`../../CLAUDE.md`](../../CLAUDE.md) | Principles, the isolation boundary, vocabulary |

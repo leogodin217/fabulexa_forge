@@ -8,7 +8,13 @@ import json
 from typing import TYPE_CHECKING
 
 import pytest
-from _support.sidecar_builder import OriginDecl, TypeDecl, write_emit
+from _support.sidecar_builder import (
+    OriginDecl,
+    TypeDecl,
+    key_space,
+    partition_key,
+    write_emit,
+)
 from _support.spanning import write_spanning
 
 from fabulexa_forge.config.models import Amount, CorruptConfig, DeleteRows, Target
@@ -167,6 +173,12 @@ _ORPHAN_TYPES = (
 )
 """`bed` carries a BIGINT presentation_id, `ward` a VARCHAR one, `thing` none."""
 
+_ORPHAN_PRESENTATION_KEYS = {
+    "bed": {"key": partition_key(key_space("counter", prefix="", width=0, start=1))},
+    "ward": {"key": partition_key(key_space("counter", prefix="W", width=3, start=1))},
+}
+"""The two minting kinds' presentation_keys entries (C25)."""
+
 _BED_KEY = {"kind": "bed", "record_id": "b9", "record_index": 4, "presentation_id": 17}
 _WARD_KEY = {
     "kind": "ward",
@@ -182,7 +194,15 @@ def _orphan_sidecar(tmp_path: Path, member: object) -> Sidecar:
     whose forge_corruption is `member`."""
     dest = tmp_path / "orphan_emit"
     dest.mkdir()
-    write_emit(dest, types=_ORPHAN_TYPES, rows={}, extra={"forge_corruption": member})
+    write_emit(
+        dest,
+        types=_ORPHAN_TYPES,
+        rows={},
+        extra={
+            "forge_corruption": member,
+            "presentation_keys": _ORPHAN_PRESENTATION_KEYS,
+        },
+    )
     with open_emit(dest) as emit:
         return emit.sidecar
 

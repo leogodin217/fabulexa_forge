@@ -21,7 +21,7 @@ if TYPE_CHECKING:
     from fabulexa_forge.reader.emit import Emit
 
 _ALL_CHECKS = frozenset(
-    {f"C{n}" for n in range(1, 14)} | {f"C{n}" for n in range(15, 21)}
+    {f"C{n}" for n in range(1, 14)} | {f"C{n}" for n in range(15, 27)}
 )
 _BOOKING_TABLES = frozenset(
     {
@@ -73,8 +73,8 @@ def _set_free_list_engine_written(
 # ---------------------------------------------------------------------------
 
 
-def test_spanning_fixture_passes_all_nineteen_checks(spanning_dir: Path) -> None:
-    """validate returns the nineteen checks C1-C13, C15-C20, every one green."""
+def test_spanning_fixture_passes_all_twenty_five_checks(spanning_dir: Path) -> None:
+    """validate returns the twenty-five checks C1-C13, C15-C26, every one green."""
     with open_emit(spanning_dir) as emit:
         report = validate(emit)
     assert {result.check for result in report.results} == _ALL_CHECKS
