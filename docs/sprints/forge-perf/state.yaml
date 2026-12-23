@@ -49,5 +49,5 @@ phases:
           - "tests/reader/test_staged_relations.py"
           - "tests/derivations/test_horizon_store.py"
   2:
-    status: pending
+    status: complete
     name: "The event log staged arm by arm"

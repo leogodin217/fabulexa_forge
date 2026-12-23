@@ -649,9 +649,10 @@ class Emit:
         A registered relation is built (its statements run, in order) the first time a
         statement run through `query` or `query_typed` names it, and only then: a
         compile that wraps every base table names only those its query reads, so an ask
-        builds only what it reads. Registration is shared with every `with_sidecar` view
-        of this emit. Registering a name already registered with the same statements
-        does nothing.
+        builds only what it reads. A relation whose statements name other registered
+        relations (the event log's arms over a horizon's) is built after them.
+        Registration is shared with every `with_sidecar` view of this emit. Registering
+        a name already registered with the same statements does nothing.
 
         Horizon relations are held for the two most recently used horizons; building one
         for a third horizon first drops every relation of the least recently used

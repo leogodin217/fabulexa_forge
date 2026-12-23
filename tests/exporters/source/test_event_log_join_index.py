@@ -35,7 +35,7 @@ from fabulexa_forge.exporters.source.events import build_event_log_sql
 from fabulexa_forge.exporters.source.plan import build_source_plan
 from fabulexa_forge.reader.emit import open_emit
 
-from ._event_log_helpers import changes_of, event_log_rows
+from ._event_log_helpers import changes_of, staged_log_rows
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -66,7 +66,7 @@ def _log_rows(emit_dir: Path, source: SourceEventSourceDecl) -> list[dict[str, o
         sql = build_event_log_sql(
             emit.sidecar, plan.fork_path, plan.events, plan.anchor
         )
-        return event_log_rows(emit, sql)
+        return staged_log_rows(emit, sql)
 
 
 def _q1_changes(

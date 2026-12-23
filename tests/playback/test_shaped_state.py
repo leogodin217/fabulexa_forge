@@ -36,7 +36,12 @@ from fabulexa_forge.exporters.election import (
     ELECTED_KEY_DUPLICATE_CODE,
     resolve_election,
 )
-from fabulexa_forge.exporters.source.engine import build_source_query_specs
+from fabulexa_forge.exporters.query_spec import register_spec_staging
+from fabulexa_forge.exporters.source.engine import (
+    build_source_horizon_specs,
+    build_source_query_specs,
+)
+from fabulexa_forge.exporters.source.events import build_event_log_window_sql
 from fabulexa_forge.exporters.source.plan import build_source_plan
 from fabulexa_forge.notices import COLUMN_ABSENT_FROM_CORRUPTED_BUNDLE
 from fabulexa_forge.playback.errors import PlaybackError
@@ -63,6 +68,7 @@ if TYPE_CHECKING:
     import pyarrow as pa
 
     from fabulexa_forge.anchor import EffectiveAnchor
+    from fabulexa_forge.exporters.query_spec import QuerySpec
     from fabulexa_forge.notices import NoticeSink
     from fabulexa_forge.reader import CarriedTable
 
@@ -92,12 +98,15 @@ def _open_source(
 
 def _direct_source_full_specs(emit: "Emit", config: "ExportConfig"):
     """Compile the same full export directly through the source engine's own
-    plan-then-compile split (the reference)."""
+    plan-then-compile split (the reference), its staged relations registered
+    on `emit`."""
     election = resolve_election(emit.sidecar, config.keys)
     plan = build_source_plan(
         emit, config, _emit_anchor(emit), election, notices=discard_notice_sink
     )
-    return build_source_query_specs(plan)
+    specs = build_source_query_specs(plan)
+    register_spec_staging(emit, specs)
+    return specs
 
 
 def _materialize_truncated_emit(
@@ -406,8 +415,9 @@ def _reference_state(
     emit: "Emit", config: "ExportConfig", at_sim_time: int
 ) -> list[tuple[str, "pa.Table"]]:
     """The previous `state(T)` path over a source shape: the tape at T, the
-    plan over its sidecar view, the full-export compile, each spec's SQL
-    rewritten onto the tape's relations (`apply_base_relations`)."""
+    plan over its sidecar view, the full-export compile, each table spec's SQL
+    rewritten onto the tape's relations (`apply_base_relations`), the log's
+    staged arms each bound to them (`build_event_log_window_sql` from 0)."""
     tape = open_truncated_tape(
         emit.sidecar, require_single_branch(emit.sidecar), at_sim_time
     )
@@ -418,7 +428,8 @@ def _reference_state(
         resolve_election(emit.sidecar, config.keys),
         discard_notice_sink,
     )
-    return [
+    emit.register_staged(tape.staged)
+    tables = [
         (
             spec.table_name,
             emit.query_typed(
@@ -426,7 +437,15 @@ def _reference_state(
             ).data,
         )
         for spec in build_source_query_specs(plan)
+        if spec.shape.form != "change_log"
     ]
+    if plan.events is None:
+        return tables
+    log = build_event_log_window_sql(
+        plan.sidecar, plan.fork_path, plan.events, plan.anchor, 0, tape.base_relations
+    )
+    emit.register_staged((log.staged,))
+    return [*tables, (plan.events.name, emit.query_typed(log.sql, ()).data)]
 
 
 @pytest.mark.parametrize(
@@ -875,9 +894,10 @@ def _capturing_query_typed(
     return original(self, sql, parameters)
 
 
-def _state_log_sql(emit_dir: "Path", monkeypatch: pytest.MonkeyPatch) -> str:
-    """The SQL a source head's `state(_WIDE_STATE_AT)` executes for the log,
-    captured from the head's `Emit.query_typed`."""
+def _state_log_spec(emit_dir: "Path", monkeypatch: pytest.MonkeyPatch) -> QuerySpec:
+    """The log spec of the horizon compile `state(_WIDE_STATE_AT)` runs, its
+    SQL the one the head's `Emit.query_typed` executes for the log (captured)."""
+    assert _WIDE_ANCHOR is not None
     captured: list[str] = []
     with open_emit(emit_dir) as emit:
         head = open_shaped_playback(
@@ -890,12 +910,22 @@ def _state_log_sql(emit_dir: "Path", monkeypatch: pytest.MonkeyPatch) -> str:
                 partialmethod(_capturing_query_typed, captured, Emit.query_typed),
             )
             (table,) = head.state(_WIDE_STATE_AT)
+        (spec,) = build_source_horizon_specs(
+            emit,
+            _WIDE_CONFIG,
+            _WIDE_ANCHOR,
+            resolve_election(emit.sidecar, None),
+            _WIDE_STATE_AT,
+            0,
+            discard_notice_sink,
+            tables=None,
+        )
     assert table.name == _WIDE_LOG
-    (sql,) = captured
-    return sql
+    assert captured == [spec.sql]
+    return spec
 
 
-def _one_shot_log_sql(emit_dir: "Path") -> str:
+def _one_shot_log_spec(emit_dir: "Path") -> QuerySpec:
     """The wide log's one-shot (full-export) compiled spec."""
     assert _WIDE_ANCHOR is not None
     with open_emit(emit_dir) as emit:
@@ -911,7 +941,7 @@ def _one_shot_log_sql(emit_dir: "Path") -> str:
         for spec in build_source_query_specs(plan)
         if spec.shape.form == "change_log"
     ]
-    return log_spec.sql
+    return log_spec
 
 
 def test_state_log_peak_stays_near_its_one_shot(
@@ -922,10 +952,11 @@ def test_state_log_peak_stays_near_its_one_shot(
 
     40 records of one kind, 12 tracked properties, 20 changes each in
     (0, 200), seed 7 (the windowed log test's emit). Guards the horizon
-    compile's peak (the log under the plain wrap, its base relations read
-    from the truncated tape's staged relations, each built once before the
-    log runs) staying within the limit of its one-shot. Shipped:
-    112,197,632 / 32,505,856 bytes = 3.45, the windowed log test's figure.
+    compile's peak (the log's staged arms, each bound to the truncated
+    tape's staged relations, every relation built once before the log's
+    numbering runs, the build statements counted in the peak) staying within
+    the limit of its one-shot. Shipped:
+    112,197,632 / 32,509,952 bytes = 3.45, the windowed log test's figure.
     """
     emit_dir = tmp_path / "wide_emit"
     emit_dir.mkdir()
@@ -940,14 +971,16 @@ def test_state_log_peak_stays_near_its_one_shot(
     with open_emit(emit_dir) as emit:
         sidecar = emit.sidecar
     tape = open_truncated_tape(sidecar, require_single_branch(sidecar), _WIDE_STATE_AT)
+    state_spec = _state_log_spec(emit_dir, monkeypatch)
     state, delivered = measure_query_peak(
         emit_dir,
-        (_state_log_sql(emit_dir, monkeypatch),),
-        tape.staged,
+        state_spec.parts,
+        (*tape.staged, *state_spec.staged),
         tmp_path / "s.json",
     )
+    one_shot_spec = _one_shot_log_spec(emit_dir)
     one_shot, _ = measure_query_peak(
-        emit_dir, (_one_shot_log_sql(emit_dir),), (), tmp_path / "o.json"
+        emit_dir, one_shot_spec.parts, one_shot_spec.staged, tmp_path / "o.json"
     )
     assert delivered
     assert state / one_shot <= _PEAK_RATIO_LIMIT, (state, one_shot)

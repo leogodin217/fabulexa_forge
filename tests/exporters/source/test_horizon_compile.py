@@ -39,6 +39,7 @@ from fabulexa_forge.exporters.election import (
     ELECTED_KEY_DUPLICATE_CODE,
     resolve_election,
 )
+from fabulexa_forge.exporters.query_spec import register_spec_staging
 from fabulexa_forge.exporters.source import engine as source_engine
 from fabulexa_forge.exporters.source.engine import (
     build_source_horizon_specs,
@@ -226,7 +227,8 @@ def _windowed(
 
 
 def _full_specs(emit: Emit, config: ExportConfig) -> tuple[QuerySpec, ...]:
-    """The full-export compile of `config` over the open emit."""
+    """The full-export compile of `config` over the open emit, its staged
+    relations registered on it."""
     plan = build_source_plan(
         emit,
         config,
@@ -234,7 +236,9 @@ def _full_specs(emit: Emit, config: ExportConfig) -> tuple[QuerySpec, ...]:
         resolve_election(emit.sidecar, config.keys),
         discard_notice_sink,
     )
-    return build_source_query_specs(plan)
+    specs = build_source_query_specs(plan)
+    register_spec_staging(emit, specs)
+    return specs
 
 
 def _log_of(emit: Emit, specs: Collection[QuerySpec]) -> list[LogRow]:

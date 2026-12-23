@@ -44,7 +44,7 @@ from fabulexa_forge.exporters.source.plan import build_source_plan
 from fabulexa_forge.incremental.windows import Window
 from fabulexa_forge.reader.emit import open_emit
 
-from ._event_log_helpers import changes_of, event_log_rows
+from ._event_log_helpers import changes_of, event_log_rows, staged_log_rows
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -130,7 +130,7 @@ def one_shot_log(emit_dir: Path) -> LogRows:
         sql = build_event_log_sql(
             plan.sidecar, plan.fork_path, plan.events, plan.anchor
         )
-        return event_log_rows(emit, sql)
+        return staged_log_rows(emit, sql)
 
 
 def drip_log(emit_dir: Path) -> LogRows:

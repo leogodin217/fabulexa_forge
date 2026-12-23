@@ -4,10 +4,11 @@ A staged relation is a temporary table on the emit's connection, built from its
 recipe the first time a statement reads it, so every later statement reads the
 table instead of re-deriving the recipe inline. `StagedRelation` names one;
 `StagingStore` is the per-connection lifecycle `Emit` runs every `query` and
-`query_typed` statement under (`Emit.register_staged`): build on first read,
-the two most recently used horizons held, a single-read relation dropped once
-the statement that read it has completed. A batched cursor is its own
-connection and cannot see these tables (`Emit.query_batches` refuses).
+`query_typed` statement under (`Emit.register_staged`): build on first read (a
+relation's own staged reads first), the two most recently used horizons held, a
+single-read relation dropped once the statement that read it has completed. A
+batched cursor is its own connection and cannot see these tables
+(`Emit.query_batches` refuses).
 """
 
 from __future__ import annotations
@@ -149,9 +150,10 @@ class StagingStore:
     ) -> "Generator[None, None, None]":
         """Run the body with every registered relation `sql` reads built.
 
-        Builds what is not built yet (evicting first, `_evict_for`), then runs the
-        body; once the body has completed, drops each single-read relation `sql`
-        read, unless `sql` is a DESCRIBE.
+        Builds what is not built yet (evicting first, `_evict_for`), a relation's
+        own reads before it (`_reads_of`), then runs the body; once the body has
+        completed, drops each single-read relation `sql` read, unless `sql` is a
+        DESCRIBE.
 
         Args:
             conn: The emit's connection.
@@ -161,11 +163,7 @@ class StagingStore:
             duckdb.Error: A build statement fails (propagated; no partial table
                 is left behind).
         """
-        reads = [
-            self.registered[name]
-            for name in _read_names(sql)
-            if name in self.registered
-        ]
+        reads = self._reads_of(sql)
         try:
             self._prepare(conn, reads)
             yield
@@ -175,6 +173,20 @@ class StagingStore:
                     if relation.single_read and relation.name in self.built:
                         _drop(conn, relation.name)
                         del self.built[relation.name]
+
+    def _reads_of(self, sql: str) -> "list[StagedRelation]":
+        """The registered relations `sql` reads, each once, each after every
+        registered relation its own statements read (an event log's arms over a
+        horizon's relations), so a build finds every table it reads."""
+        ordered: dict[str, StagedRelation] = {}
+        for name in _read_names(sql):
+            if name in ordered or name not in self.registered:
+                continue
+            relation = self.registered[name]
+            for read in self._reads_of("\n".join(relation.statements)):
+                ordered.setdefault(read.name, read)
+            ordered[name] = relation
+        return list(ordered.values())
 
     def _prepare(
         self, conn: "_duckdb.DuckDBPyConnection", reads: "list[StagedRelation]"

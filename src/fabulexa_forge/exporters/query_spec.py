@@ -29,6 +29,7 @@ if TYPE_CHECKING:
     from fabulexa_forge.exporters.supplements import SupplementSource
     from fabulexa_forge.reader.documentation import ColumnDoc, EnumOption
     from fabulexa_forge.reader.emit import Emit
+    from fabulexa_forge.reader.staging import StagedRelation
 
 
 @dataclass(frozen=True)
@@ -313,6 +314,10 @@ class QuerySpec:
     it; disjoint from `provenance`. Stamped at dimensional plan compile
     (`_table_computed_docs`) and base plan build (`_number_docs`), empty for
     every other mode, and forwarded to `TableReport` the same way.
+    `staged` is the staged relations (`reader.staging`) the parts read that
+    no truncated tape carries: the source event log's arms, set by the source
+    compile; empty for every other spec. Whoever runs the parts registers them
+    on that emit first (`Emit.register_staged`).
     """
 
     table_name: str
@@ -338,6 +343,7 @@ class QuerySpec:
         default_factory=dict
     )
     computed_docs: "Mapping[str, ColumnDoc]" = field(default_factory=dict)
+    staged: "tuple[StagedRelation, ...]" = ()
 
     @property
     def sql(self) -> str:
@@ -421,6 +427,17 @@ def declare_keys_active(config: "ExportConfig") -> bool:
     if config.mode == "source":
         return config.source is not None and config.source.declare_keys is True
     return False
+
+
+def register_spec_staging(emit: "Emit", specs: "Iterable[QuerySpec]") -> None:
+    """Register every spec's own staged relations (`QuerySpec.staged`) on the
+    emit that will run them (`Emit.register_staged`).
+
+    Args:
+        emit: The emit the specs' parts run on.
+        specs: The compiled specs.
+    """
+    emit.register_staged(relation for spec in specs for relation in spec.staged)
 
 
 def write_query_specs(

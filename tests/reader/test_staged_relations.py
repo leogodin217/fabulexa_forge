@@ -3,7 +3,8 @@
 
 Verifies, over the spanning fixture: registering builds nothing, and a
 relation is built the first time a `query` or `query_typed` statement names
-it, and only then; registration and built tables are shared by every
+it, and only then, a relation's own staged reads before it; registration and
+built tables are shared by every
 `with_sidecar` view; re-registering the same statements does nothing (the
 built table is not rebuilt); the two most recently used horizons are held, a
 third evicting every relation of the least recently used one, never a horizon
@@ -157,6 +158,25 @@ def test_query_typed_builds_what_it_reads(emit: Emit) -> None:
     emit.register_staged([history])
     emit.query_typed(staged_reference(history), ())
     assert _staged_tables(emit) == [history.name]
+
+
+def test_a_relation_over_staged_relations_builds_them_first(emit: Emit) -> None:
+    """A single-read relation whose arms read two horizon relations: one
+    statement reading it builds both horizon relations, then it; once the
+    statement completes it is dropped and they are held."""
+    history, orders = (
+        _horizon_relation(_history_at(10), 10),
+        _horizon_relation(_orders_at(10), 10),
+    )
+    over = _single_read_relation(
+        (
+            f'SELECT "record_id" FROM ({staged_reference(history)})',
+            f'SELECT "record_id" FROM ({staged_reference(orders)})',
+        )
+    )
+    emit.register_staged([over, history, orders])
+    _read(emit, over)
+    assert _staged_tables(emit) == _names(history, orders)
 
 
 def test_with_sidecar_views_share_registration_and_tables(emit: Emit) -> None:

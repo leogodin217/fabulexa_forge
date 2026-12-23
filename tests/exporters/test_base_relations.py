@@ -54,6 +54,7 @@ from fabulexa_forge.exporters.dimensional.grains import build_grain_sql
 from fabulexa_forge.exporters.dimensional.validation import resolve_table
 from fabulexa_forge.exporters.election import resolve_election
 from fabulexa_forge.exporters.source.engine import build_source_query_specs
+from fabulexa_forge.exporters.source.events import build_event_log_window_sql
 from fabulexa_forge.exporters.source.plan import build_source_plan
 from fabulexa_forge.exporters.source.renders import build_state_render_sql
 from fabulexa_forge.reader.emit import open_emit
@@ -387,10 +388,10 @@ def test_dimensional_fk_record_id_terminal_reads_no_target(tmp_path: Path) -> No
 
 
 def test_source_changelog_read_shadowed_total(tmp_path: Path) -> None:
-    """The event log's history read resolves through the mapping (each
-    compiled spec wrapped by `shadow_base_relations`, § 2 — the source
-    engine itself carries no `base_relations` parameter); the unmapped
-    records spine (identity/lifecycle) falls back physical."""
+    """The event log's history read resolves through the mapping (each of
+    the log's staged arms wrapped by `shadow_base_relations`, the
+    `base_relations` of `build_event_log_window_sql`); the unmapped records
+    spine (identity/lifecycle) falls back physical."""
     emit_dir = build_source_test_emit(tmp_path)
     config = ExportConfig(
         title="Test export",
@@ -408,11 +409,12 @@ def test_source_changelog_read_shadowed_total(tmp_path: Path) -> None:
         election = resolve_election(emit.sidecar, config.keys)
         plan = build_source_plan(emit, config, anchor, election, discard_notice_sink)
 
-        specs_physical = build_source_query_specs(plan)
-        visit_physical = next(
-            s for s in specs_physical if s.table_name == "visit_events"
+        assert plan.events is not None
+        physical = build_event_log_window_sql(
+            plan.sidecar, plan.fork_path, plan.events, plan.anchor, 0, None
         )
-        rows_physical = emit.query_typed(visit_physical.sql, ()).data.to_pydict()
+        emit.register_staged((physical.staged,))
+        rows_physical = emit.query_typed(physical.sql, ()).data.to_pydict()
 
         # v002's coincident status+priority change at 150ms coalesces into one
         # 'update' event; excluding those two history rows removes that event.
@@ -425,13 +427,11 @@ def test_source_changelog_read_shadowed_total(tmp_path: Path) -> None:
                 f"{150 * _MS})"
             )
         }
-        sql_shadowed = {
-            s.table_name: shadow_base_relations(s.sql, base_relations)
-            for s in build_source_query_specs(plan)
-        }
-        rows_shadowed = emit.query_typed(
-            sql_shadowed["visit_events"], ()
-        ).data.to_pydict()
+        shadowed = build_event_log_window_sql(
+            plan.sidecar, plan.fork_path, plan.events, plan.anchor, 0, base_relations
+        )
+        emit.register_staged((shadowed.staged,))
+        rows_shadowed = emit.query_typed(shadowed.sql, ()).data.to_pydict()
 
     # Physical: v001 create; v002 create, update; v003 create, delete -> 5 rows.
     assert len(rows_physical["item_id"]) == 5

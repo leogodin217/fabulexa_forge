@@ -19,7 +19,10 @@ Layer-direction invariant: imports the reader (through the derivations
 layer, and directly for the membership locator's
 `membership_reference_fields`), the derivations layer's two event folds and
 its history-value read (`read_history_value`, `election_or_text`),
-the mode-neutral election module (`build_identity_translation_sql`, a
+the reader's staging module (`staged_relation`, the log's arms staged one
+at a time), the mode-neutral `exporters.base_relations`
+(`apply_base_relations`, each arm's horizon wrap), the mode-neutral
+election module (`build_identity_translation_sql`, a
 records source's `item_id`), the mode-neutral edge render module
 (`build_edge_render`, `UnrenderableSite`), the mode-neutral
 `exporters.json_keys` (`kept_keys_by_property`) and
@@ -45,6 +48,7 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass
 from dataclasses import field as _field
+from functools import partial
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -97,6 +101,7 @@ from fabulexa_forge.derivations.row_state_events import (
     TIE_ORDINAL_COLUMN,
     build_row_state_events_sql,
 )
+from fabulexa_forge.exporters.base_relations import apply_base_relations
 from fabulexa_forge.exporters.edge_render import (
     EdgeRender,
     UnrenderableSite,
@@ -116,6 +121,11 @@ from fabulexa_forge.exporters.source.columns import (
     build_kind_label_expr,
 )
 from fabulexa_forge.reader.sidecar import membership_reference_fields
+from fabulexa_forge.reader.staging import (
+    StagedRelation,
+    staged_reference,
+    staged_relation,
+)
 
 _PROP_PREFIX = "prop__"
 #: The event log's pinned output column set, in order — the log's published
@@ -1381,47 +1391,105 @@ def _build_membership_arm_sql(
 # ---------------------------------------------------------------------------
 
 
+@dataclass(frozen=True)
+class EventLogSql:
+    """The event log's render and the staged relation of its arms it reads.
+
+    sql: The render SELECT, reading `staged` (`staged_reference`) where the
+        arms' UNION ALL stood.
+    staged: The log's arms as one single-read StagedRelation (horizon None):
+        created from the first arm, each later arm inserted, in declaration
+        order. Whoever runs `sql` registers it on that emit first
+        (`Emit.register_staged`); the staging store drops it once `sql` has
+        read it.
+    """
+
+    sql: str
+    staged: StagedRelation
+
+
+def _arm_statements(arms: tuple[str, ...], table: str) -> tuple[str, ...]:
+    """The staged log's build statements: create `table` from the first arm,
+    then insert each later arm, in order.
+
+    Args:
+        arms: The arms' SELECTs, declaration order (at least one).
+        table: The staged relation's quoted temp-table name.
+
+    Returns:
+        One statement per arm.
+    """
+    first, *later = arms
+    return (
+        f"CREATE TEMP TABLE {table} AS {first}",
+        *(f"INSERT INTO {table} {arm}" for arm in later),
+    )
+
+
 def _build_numbered_log_sql(
     sidecar: "Sidecar",
     fork_path: str,
     log: "SourceEventLogPlan",
     anchor: "EffectiveAnchor",
-) -> str:
-    """The log's numbered relation: every source's arm, UNION ALL in
-    declaration order, `id` the ROW_NUMBER over the total order key
-    (§ `build_event_log_sql`), projecting `EVENT_LOG_COLUMNS` then the
-    unprojected `event_sim_time` a windowed narrowing reads.
+    base_relations: "Mapping[str, str] | None",
+) -> EventLogSql:
+    """The log's numbered relation: every source's arm staged one at a time in
+    declaration order (`_arm_statements`), `id` the ROW_NUMBER over the total
+    order key (§ `build_event_log_sql`) over the staged rows, projecting
+    `EVENT_LOG_COLUMNS` then the unprojected `event_sim_time` a windowed
+    narrowing reads.
 
     Args:
         sidecar: The plan's sidecar.
         fork_path: The sole branch.
         log: The resolved event-log unit.
         anchor: The resolved wallclock anchor.
+        base_relations: Each arm's compile indirection
+            (`apply_base_relations`): the truncated tape's relations for a
+            horizon compile, None for the physical tables.
 
     Returns:
-        The numbered SELECT, unordered.
+        The numbered SELECT, unordered, and the staged arms it reads.
     """
-    arms = [
-        _build_membership_arm_sql(
-            sidecar, fork_path, anchor, source, log.item_id_type, log.render, log.name
-        )
-        if source.property is not None
-        else _build_records_arm_sql(
-            sidecar, fork_path, anchor, source, log.item_id_type, log.render, log.name
+    arms = tuple(
+        apply_base_relations(
+            _build_membership_arm_sql(
+                sidecar,
+                fork_path,
+                anchor,
+                source,
+                log.item_id_type,
+                log.render,
+                log.name,
+            )
+            if source.property is not None
+            else _build_records_arm_sql(
+                sidecar,
+                fork_path,
+                anchor,
+                source,
+                log.item_id_type,
+                log.render,
+                log.name,
+            ),
+            base_relations,
         )
         for source in log.sources
-    ]
-    union_sql = " UNION ALL ".join(arms)
+    )
+    staged = staged_relation(partial(_arm_statements, arms), None, True)
 
     order_key = (
         '"_log"."event_sim_time", "_log"."item_type", "_log"."event_class",'
         ' "_log"."_order_record_id", "_log"."_order_fields" NULLS FIRST'
     )
-    return (
-        f'SELECT ROW_NUMBER() OVER (ORDER BY {order_key}) AS "id",'
-        ' "_log"."item_type", "_log"."item_id", "_log"."event",'
-        ' "_log"."occurred_at", "_log"."changes", "_log"."event_sim_time"'
-        f' FROM ({union_sql}) AS "_log"'
+    return EventLogSql(
+        sql=(
+            f'SELECT ROW_NUMBER() OVER (ORDER BY {order_key}) AS "id",'
+            ' "_log"."item_type", "_log"."item_id", "_log"."event",'
+            ' "_log"."occurred_at", "_log"."changes", "_log"."event_sim_time"'
+            f' FROM ({staged_reference(staged)}) AS "_log"'
+        ),
+        staged=staged,
     )
 
 
@@ -1430,7 +1498,7 @@ def build_event_log_sql(
     fork_path: str,
     log: "SourceEventLogPlan",
     anchor: "EffectiveAnchor",
-) -> str:
+) -> EventLogSql:
     """The polymorphic event-log render: one audit table, event grain.
 
     Per records source: composes `build_row_state_events_sql(sidecar,
@@ -1476,13 +1544,17 @@ def build_event_log_sql(
     after-image); a membership source's is the owner id through the shared
     edge render; either is typed `log.item_id_type`. `occurred_at` renders
     `log.render`'s elected instant type through the anchor renderer (the
-    mode-definitional default `timestamp` absent an election). Sources UNION ALL in
-    declaration order under the total ORDER BY `(event_sim_time, item_type, event_class,
-    record_id, the records arm's row ordinal then tie ordinal or the membership arm's
-    `join_index` then its fields in element-schema declaration order,
-    VARCHAR-compared, NULLS FIRST)` — `item_type` the plan's resolved value;
-    same-instant joins of one owner number in the engine's join order,
-    whether or not `join_index` is audited.
+    mode-definitional default `timestamp` absent an election). The sources'
+    arms are staged one at a time into one single-read relation, in
+    declaration order (`EventLogSql.staged`: created from the first arm, each
+    later one inserted), so no statement plans every arm at once; the
+    numbering reads those rows under the total ORDER BY `(event_sim_time,
+    item_type, event_class, record_id, the records arm's row ordinal then tie
+    ordinal or the membership arm's `join_index` then its fields in
+    element-schema declaration order, VARCHAR-compared, NULLS FIRST)` —
+    `item_type` the plan's resolved value; same-instant joins of one owner
+    number in the engine's join order, whether or not `join_index` is
+    audited.
 
     `id` is the event's 1-based position in that order over every row the
     log emits for the whole tape, across every source — a ROW_NUMBER,
@@ -1513,11 +1585,16 @@ def build_event_log_sql(
         anchor: The resolved wallclock anchor.
 
     Returns:
-        The render SELECT.
+        The render SELECT over the physical tables and the staged arms it
+        reads, for the caller to register.
     """
-    numbered_sql = _build_numbered_log_sql(sidecar, fork_path, log, anchor)
-    return (
-        f'SELECT {_LOG_PROJECTION} FROM ({numbered_sql}) AS "_numbered" ORDER BY "id"'
+    numbered = _build_numbered_log_sql(sidecar, fork_path, log, anchor, None)
+    return EventLogSql(
+        sql=(
+            f'SELECT {_LOG_PROJECTION} FROM ({numbered.sql}) AS "_numbered"'
+            ' ORDER BY "id"'
+        ),
+        staged=numbered.staged,
     )
 
 
@@ -1527,7 +1604,8 @@ def build_event_log_window_sql(
     log: "SourceEventLogPlan",
     anchor: "EffectiveAnchor",
     from_sim_time: int,
-) -> str:
+    base_relations: "Mapping[str, str] | None",
+) -> EventLogSql:
     """The event log's rows whose event instant is at or after `from_sim_time`.
 
     The same render as `build_event_log_sql` over the same arms, the same
@@ -1551,14 +1629,22 @@ def build_event_log_window_sql(
         log: The resolved event-log unit.
         anchor: The resolved wallclock anchor.
         from_sim_time: The window's `start_ns` (0 keeps every row).
+        base_relations: Each arm's compile indirection: the truncated tape's
+            relations (`TruncatedTape.base_relations`) the horizon compile
+            binds every arm to, or None for the physical tables.
 
     Returns:
-        The render SELECT, `EVENT_LOG_COLUMNS` in order, ordered by `id`.
+        The render SELECT, `EVENT_LOG_COLUMNS` in order, ordered by `id`, and
+        the staged arms it reads, for the caller to register.
     """
-    numbered_sql = _build_numbered_log_sql(sidecar, fork_path, log, anchor)
-    return (
-        f'SELECT {_LOG_PROJECTION} FROM ({numbered_sql}) AS "_numbered"'
-        f' WHERE "_numbered"."event_sim_time" >= {int(from_sim_time)} ORDER BY "id"'
+    numbered = _build_numbered_log_sql(sidecar, fork_path, log, anchor, base_relations)
+    return EventLogSql(
+        sql=(
+            f'SELECT {_LOG_PROJECTION} FROM ({numbered.sql}) AS "_numbered"'
+            f' WHERE "_numbered"."event_sim_time" >= {int(from_sim_time)}'
+            ' ORDER BY "id"'
+        ),
+        staged=numbered.staged,
     )
 
 
