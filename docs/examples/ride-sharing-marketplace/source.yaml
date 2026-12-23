@@ -185,13 +185,14 @@ source:
           declined, abandoned or no_show. It never reads waiting: its seeking
           is dispatch_state's waiting.
         prop__zone: >-
-          The zone the rider hails from, whose signup chain made the rider;
-          join to zones.zone_id.
+          The zone the rider signed up in and hails every ride from; join to
+          zones.zone_id.
         prop__dest_zone: The zone the rider's trips end in; join to zones.zone_id.
         prop__ride_count: Completed rides; enough lift the loyalty band.
         prop__loyalty_band: >-
           new, silver or gold. It climbs with completed rides and drops a
-          tier after an abandoned request, a driver's decline or a no-show.
+          tier after an abandoned request, a driver's decline or a no-show (new
+          is the lowest).
         prop__age: The rider's age in years at signup.
         prop__account_id: The rider's app account identifier (UUID).
         prop__home_place_city: City of the rider's home.
@@ -235,8 +236,8 @@ source:
           dispatch), driving, repositioning (deadheading home) or offline.
         prop__status: The app's stage (available, driving or offline).
         prop__base_zone: >-
-          The driver's home zone, whose log-on chain made the driver; join to
-          zones.zone_id.
+          The driver's home zone, where the driver logs on and repositions back
+          to; join to zones.zone_id.
         prop__zone: >-
           The zone the driver is in now; join to zones.zone_id. Its changes
           in versions are the driver's moves.
@@ -278,14 +279,14 @@ source:
           Surge's factor on the zone's driver log-ons (1.0 none, above 1.0
           lifted).
         prop__demand_pressure: >-
-          The zone's riders still waiting for a driver, through the surge
-          transfer curve (1.0 is neutral). Its changes in versions are the
+          The zone's riders still waiting for a driver, as a factor (1.0 with
+          none, 0.5 more for each, 3.0 at most). Its changes in versions are the
           demand series.
         prop__supply_pressure: >-
-          The zone's available drivers through the same curve. Read against
+          The zone's available drivers, on the same scale. Read against
           demand_pressure for where waiting riders outnumber free drivers; a
-          zone with no available driver surges with both at 1.0, so the pulls
-          show every surge.
+          zone with no available driver surges even when nobody waits and both
+          read 1.0, so the pulls show every surge.
         prop__place_city: The neighborhood the zone covers.
         prop__place_subdivision: Two-letter state code of the zone.
 

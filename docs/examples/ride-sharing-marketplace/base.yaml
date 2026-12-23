@@ -14,9 +14,10 @@
 #
 # The warehouse (dimensional.yaml) and the app database (source.yaml) leave
 # things out on purpose: the generator's behaviour classes, the zones'
-# drop-off weights, the columns that hold one value on every row. Base hides
-# nothing. Every kind ships, every column the
-# emit carries ships (bar the slice_only ones, below), and the ids are the
+# drop-off weights, the columns that hold one value on every row. Base adds
+# them. Every kind ships, every column the
+# emit carries ships (bar the slice_only ones, below, and
+# last_mutation_sim_time), and the ids are the
 # ones source and the live feed use, so a teacher can check a student's
 # answer against it row by row.
 #
