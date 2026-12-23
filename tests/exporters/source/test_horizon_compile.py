@@ -369,8 +369,8 @@ def test_before_the_first_event_every_table_is_empty_and_typed(
         spec.table_name for spec in full_specs
     ]
     for spec, full in zip(specs, full_specs, strict=True):
-        assert emit.query(spec.sql, ()) == [], spec.table_name
         assert _described(emit, spec.sql) == _described(emit, full.sql)
+        assert emit.query(spec.sql, ()) == [], spec.table_name
     assert sink.notices == _plan_notices(emit, config, at_sim_time)
     later = _horizon(emit, config, _RECIPE_FIRST_EVENT, 0, discard_notice_sink)
     assert any(emit.query(spec.sql, ()) for spec in later)

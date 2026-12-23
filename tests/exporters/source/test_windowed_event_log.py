@@ -298,7 +298,7 @@ def test_each_unit_binds_the_staged_relations_it_reads(emit_dir: Path) -> None:
             tables=None,
         )
     by_name = {spec.table_name: spec for spec in specs}
-    (log_arms,) = by_name[_LOG].staged
+    (log_arms,) = [r for r in by_name[_LOG].staged if r.single_read]
     log_text = "\n".join(log_arms.statements)
     queues = by_name["queues"].sql
 
@@ -458,9 +458,10 @@ def test_from_sim_time_zero_is_the_whole_log(emit: Emit) -> None:
     windowed = build_event_log_window_sql(
         plan.sidecar, plan.fork_path, plan.events, plan.anchor, 0, None
     )
-    emit.register_staged((whole.staged, windowed.staged))
+    emit.register_staged((whole.staged,))
     rows = emit.query(whole.sql, ())
     assert rows
+    emit.register_staged((windowed.staged,))
     assert emit.query(windowed.sql, ()) == rows
 
 

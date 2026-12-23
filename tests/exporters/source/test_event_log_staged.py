@@ -201,6 +201,6 @@ def test_windowed_log_equals_the_one_statement_log(spanning: Path, end_ns: int) 
             discard_notice_sink,
             tables=[_LOG],
         )
-        (staged,) = spec.staged
+        (staged,) = [r for r in spec.staged if r.single_read]
         rows = _assert_staged_equals_one_statement(emit, spec.sql, staged)
     assert [row[0] for row in rows] == list(range(1, len(rows) + 1))

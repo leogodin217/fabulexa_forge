@@ -593,7 +593,9 @@ class TruncatedTape:
         build_truncated_records_sql, build_truncated_membership_sql).
         Whoever compiles against the tape registers `staged` on the emit
         that will run the compile (`Emit.register_staged`) before running
-        any statement of it.
+        any statement of it; the registration lives only while its horizon
+        is held, so a compiled spec carries the relations it reads
+        (`QuerySpec.staged`) and is registered again whenever it is run.
     at_sim_time: the inclusive truncation position T (ns).
     tape_end: the sole branch's slice_at when at_sim_time >= it (the
         presentation is the identity: a compile under it reads the bundle's

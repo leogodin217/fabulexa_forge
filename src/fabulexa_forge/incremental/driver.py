@@ -52,6 +52,7 @@ from fabulexa_forge.exporters.query_spec import (
     TableReport,
     declare_keys_active,
     keys_not_declarable_csv_notice,
+    register_spec_staging,
 )
 from fabulexa_forge.exporters.supplements import (
     check_supplement_sources_not_outputs,
@@ -440,7 +441,8 @@ def export_window(
     source-is-output gate and the overlay check, before the `declare_keys`
     notice and the fmt dispatch — runs `check_date_refs_in_range(emit, specs,
     config.date_dimension)` over the window's compiled dimensional relations
-    when `config.date_dimension` is present. Dispatches to the fmt's windowed
+    when `config.date_dimension` is present. Registers every spec's staged
+    relations (`register_spec_staging`), then dispatches to the fmt's windowed
     write path — the CSV write path derives
     its staging and drop directories from `csv_removed_dirs`, the one naming
     authority. A supplement is delivered as `snapshot` — DuckDB `replace`,
@@ -578,6 +580,7 @@ def export_window(
     if fmt == "csv" and declare_keys_active(config):
         notice_sink(keys_not_declarable_csv_notice())
 
+    register_spec_staging(emit, all_specs)
     if fmt == "duckdb":
         # A range is written whole or not at all; under --next the cursor
         # decides what the target may already hold.

@@ -80,6 +80,7 @@ from fabulexa_forge.exporters.query_spec import (
     declare_keys_active,
     keys_not_declarable_csv_notice,
     register_spec_staging,
+    with_staged_reads,
     write_query_specs,
 )
 from fabulexa_forge.exporters.source.elected_keys import check_source_elected_keys
@@ -430,7 +431,9 @@ def build_source_horizon_specs(
       log_from_sim_time, tape.base_relations)`: the log numbered over every
       row the tape at `at_sim_time` gives and kept from `log_from_sim_time`,
       each kept row with its whole-tape `id`, each of its staged arms under
-      the same wrap; its `staged` (the arms) is registered on `emit` too.
+      the same wrap; its `staged` (the arms) is registered on `emit` too;
+    - every spec's `staged` is led by the tape's relations it reads
+      (`with_staged_reads`), so whoever runs it later registers them again.
     Then runs the elected-key check (`check_source_elected_keys`) once over
     the plan's selected units against the tape's `base_relations`, so its
     `elected-key-duplicate` notices follow the plan notices; then counts the
@@ -510,10 +513,13 @@ def build_source_horizon_specs(
         )
     )
     specs = [
-        replace(spec, parts=(log.sql,), staged=(log.staged,))
-        if _is_log(spec) and log is not None
-        else replace(
-            spec, parts=(shadow_base_relations(spec.sql, tape.base_relations),)
+        with_staged_reads(
+            replace(spec, parts=(log.sql,), staged=(log.staged,))
+            if _is_log(spec) and log is not None
+            else replace(
+                spec, parts=(shadow_base_relations(spec.sql, tape.base_relations),)
+            ),
+            tape.staged,
         )
         for spec in build_source_query_specs(plan, cell_sites=cell_sites)
         if tables is None or spec.table_name in tables

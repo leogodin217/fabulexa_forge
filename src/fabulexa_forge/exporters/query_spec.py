@@ -12,11 +12,12 @@ when `declare_keys` meets a CSV target.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Literal
 
 from fabulexa_forge.errors import MultiPartQuery
 from fabulexa_forge.notices import Notice
+from fabulexa_forge.reader.staging import relations_read
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping
@@ -314,10 +315,15 @@ class QuerySpec:
     it; disjoint from `provenance`. Stamped at dimensional plan compile
     (`_table_computed_docs`) and base plan build (`_number_docs`), empty for
     every other mode, and forwarded to `TableReport` the same way.
-    `staged` is the staged relations (`reader.staging`) the parts read that
-    no truncated tape carries: the source event log's arms, set by the source
-    compile; empty for every other spec. Whoever runs the parts registers them
-    on that emit first (`Emit.register_staged`).
+    `staged` is every staged relation (`reader.staging`) the parts read: the
+    truncated tape's relations a horizon compile's parts (or the log's arms)
+    read, stamped by every horizon compile (`with_staged_reads`; a window's
+    delta carries both horizons'), and the source event log's arms, set by the
+    source compile; empty for a spec reading no staged relation. Every site
+    that runs a spec's parts registers `staged` on its emit immediately before
+    (`register_spec_staging`, `query_spec_arrow`; idempotent), so a spec held
+    while any number of other asks evict its horizon answers when run: its
+    relations are registered again and rebuilt.
     """
 
     table_name: str
@@ -359,6 +365,39 @@ class QuerySpec:
                 " parts; this consumer runs one query and cannot deliver it"
             )
         return self.parts[0]
+
+
+def with_staged_reads(
+    spec: QuerySpec, relations: "tuple[StagedRelation, ...]"
+) -> QuerySpec:
+    """`spec`, its `staged` led by every relation of `relations` (a truncated
+    tape's) that its parts or its own staged relations' statements read.
+
+    Args:
+        spec: A spec compiled against the relations.
+        relations: The candidate relations (`TruncatedTape.staged`).
+
+    Returns:
+        The spec with `staged` = the relations read, `relations` order, then
+        its own.
+    """
+    sqls = (*spec.parts, *(s for own in spec.staged for s in own.statements))
+    return replace(spec, staged=relations_read(relations, sqls) + spec.staged)
+
+
+def query_spec_arrow(emit: "Emit", spec: QuerySpec) -> "pa.Table":
+    """Run one spec's parts as one Arrow table, its staged relations registered
+    first (`register_spec_staging`, then `query_parts_arrow`).
+
+    Args:
+        emit: The open emit.
+        spec: The compiled spec.
+
+    Returns:
+        As `query_parts_arrow` over `spec.parts`.
+    """
+    register_spec_staging(emit, (spec,))
+    return query_parts_arrow(emit, spec.parts)
 
 
 def query_parts_arrow(emit: "Emit", parts: tuple[str, ...]) -> "pa.Table":
@@ -430,8 +469,12 @@ def declare_keys_active(config: "ExportConfig") -> bool:
 
 
 def register_spec_staging(emit: "Emit", specs: "Iterable[QuerySpec]") -> None:
-    """Register every spec's own staged relations (`QuerySpec.staged`) on the
-    emit that will run them (`Emit.register_staged`).
+    """Register every spec's staged relations (`QuerySpec.staged`) on the emit
+    that will run them (`Emit.register_staged`), in one registration (so every
+    horizon they read is held).
+
+    Called immediately before running the specs' parts by every site that runs
+    them; idempotent.
 
     Args:
         emit: The emit the specs' parts run on.
@@ -452,7 +495,8 @@ def write_query_specs(
     this one shape and shares this dispatch: flattens to name -> parts and
     hands off to `writers.duckdb.write_duckdb`, or one `writers.csv.write_csv`
     call per table, each running the spec's ordered parts one at a time
-    and appending. Every full-export spec is `write_mode='create'`.
+    and appending, every spec's staged relations registered first
+    (`register_spec_staging`). Every full-export spec is `write_mode='create'`.
 
     Args:
         emit: The open emit.
@@ -474,6 +518,7 @@ def write_query_specs(
     Raises:
         ExportRuntimeError: A writer fails.
     """
+    register_spec_staging(emit, specs)
     queries = {spec.table_name: spec.parts for spec in specs}
 
     if fmt == "duckdb":

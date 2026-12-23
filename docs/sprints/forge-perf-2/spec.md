@@ -19,8 +19,8 @@ or peak to a run is fixed in the same phase.
 
 **Base and baselines.** The base is forge main once forge-perf has landed (forge-fixes and
 format-20-examples are in it). Take every "before" of § 4 (items 3 to 6) again on that base before
-phase 3: the captures of forge-perf (`~/.cache/forge-perf-build/`, on b0b1992a and on forge-perf's
-own commits) are not proof of identity for a later base. A difference between captures on two bases
+phase 3: forge-perf's captures (on b0b1992a and on its own commits, deleted after it landed) are
+not proof of identity for a later base. A difference between captures on two bases
 is the base's, not this sprint's. forge-fixes (on main) changed `incremental/driver.py` and
 `reader/conformance.py`, which phases 3 and 4 edit; read them on the base, not in the prototypes.
 The figures below were taken on 787458a0 (the same `src/` as main 0d7aa9dc) and are the plan's;

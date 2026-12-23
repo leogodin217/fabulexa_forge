@@ -532,7 +532,8 @@ class Emit:
                 The connection is read-only, so a non-read statement (DML/DDL) is
                 rejected by DuckDB and surfaces here. DuckDB's out-of-memory
                 error carries one appended sentence naming
-                FABULEXA_FORGE_DUCKDB_MEMORY_LIMIT.
+                FABULEXA_FORGE_DUCKDB_MEMORY_LIMIT. Refused before it runs when
+                it names a staged relation not registered (`register_staged`).
         """
         try:
             with self._staging.reading(self._conn, sql):
@@ -564,7 +565,9 @@ class Emit:
             RunDatabaseError: The statement fails, DuckDB refuses to describe
                 it, or a column's type cannot be carried (`survives_arrow`).
                 DuckDB's out-of-memory error carries one appended sentence
-                naming FABULEXA_FORGE_DUCKDB_MEMORY_LIMIT.
+                naming FABULEXA_FORGE_DUCKDB_MEMORY_LIMIT. Refused before it
+                runs when it names a staged relation not registered
+                (`register_staged`).
         """
         try:
             with self._staging.reading(self._conn, sql):
@@ -652,16 +655,28 @@ class Emit:
         builds only what it reads. A relation whose statements name other registered
         relations (the event log's arms over a horizon's) is built after them.
         Registration is shared with every `with_sidecar` view of this emit. Registering
-        a name already registered with the same statements does nothing.
+        a name already registered with the same statements does nothing but use its
+        horizon.
 
-        Horizon relations are held for the two most recently used horizons; building one
-        for a third horizon first drops every relation of the least recently used
-        horizon that the statement being run does not read. A single-read relation is
-        dropped once the first statement that reads it has completed (DESCRIBE
-        excluded). Every staged table is temporary to this connection and goes with it
-        at `close`. No setting changes what a statement returns: a statement over staged
-        relations returns exactly the rows, in exactly the order, of the same statement
-        over their recipes.
+        Registrations live and die with their horizon. Registering or reading a horizon
+        relation uses its horizon (the most recently used). A registration holds the
+        two most recently used horizons besides every horizon it names, evicting the
+        others; a statement evicts nothing, so it never loses a horizon it reads.
+        Evicting a horizon drops its built tables and forgets its registrations (and
+        every registered relation whose statements read one). A single-read relation
+        is dropped and forgotten once the first statement that reads it has completed
+        (DESCRIBE excluded). So what is registered and built is bounded by the held
+        horizons, never by the number of asks. Every staged table is temporary to this
+        connection and goes with it at `close`. No setting changes what a statement
+        returns: a statement over staged relations returns exactly the rows, in exactly
+        the order, of the same statement over their recipes.
+
+        Held SQL: a statement naming a staged relation that is not registered now (its
+        horizon evicted, or a single-read relation already read) is refused by `query`
+        and `query_typed` before it runs, with RunDatabaseError naming the relation. A
+        held compiled spec is answered by running it, since every site that runs a
+        spec's statements registers the relations they read first (`QuerySpec.staged`);
+        raw held SQL is answered by registering its relations again first.
 
         Args:
             relations: The relations to register.
@@ -672,7 +687,7 @@ class Emit:
                 carries the FABULEXA_FORGE_DUCKDB_MEMORY_LIMIT sentence as every query's
                 does.
         """
-        self._staging.register(relations)
+        self._staging.register(self._conn, relations)
 
     def close(self) -> None:
         """Close the DuckDB connection. Idempotent."""

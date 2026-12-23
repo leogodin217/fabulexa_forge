@@ -116,7 +116,11 @@ from fabulexa_forge.exporters.output_target import (
     full_export_files,
     refuse_existing_outputs,
 )
-from fabulexa_forge.exporters.query_spec import QuerySpec, write_query_specs
+from fabulexa_forge.exporters.query_spec import (
+    QuerySpec,
+    with_staged_reads,
+    write_query_specs,
+)
 from fabulexa_forge.exporters.selection_spine import matching_no_row_sql
 from fabulexa_forge.exporters.supplements import (
     check_supplement_sources_not_outputs,
@@ -730,24 +734,28 @@ def build_tape_query_specs(
 
     Returns:
         One QuerySpec per compiled table, declaration order, write_mode
-        'create'.
+        'create', its `staged` led by the tape's relations it reads
+        (`with_staged_reads`).
 
     Raises:
         ExportError: As `build_query_specs`' full-export compile.
     """
     _assert_tables_declared(config, tables)
-    return _build_full_query_specs(
-        emit.with_sidecar(tape.sidecar),
-        config,
-        anchor,
-        notice_sink,
-        tape.base_relations,
-        require_single_branch(tape.sidecar),
-        tape.tape_end,
-        _reconstructed_at(tape),
-        election,
-        tables,
-    )
+    return [
+        with_staged_reads(spec, tape.staged)
+        for spec in _build_full_query_specs(
+            emit.with_sidecar(tape.sidecar),
+            config,
+            anchor,
+            notice_sink,
+            tape.base_relations,
+            require_single_branch(tape.sidecar),
+            tape.tape_end,
+            _reconstructed_at(tape),
+            election,
+            tables,
+        )
+    ]
 
 
 def _reconstructed_at(tape: "TruncatedTape") -> int | None:
@@ -1024,23 +1032,27 @@ def _compile_horizon(
 
     Returns:
         One _CompiledTable per compiled table, declaration order, its spec
-        and sites wrapped.
+        and sites wrapped, the spec's `staged` the tape's relations it reads
+        (`with_staged_reads`).
     """
     sidecar = emit.sidecar
     tape = open_truncated_tape(sidecar, require_single_branch(sidecar), at_sim_time)
     emit.register_staged(tape.staged)
-    return _compile_tables(
-        emit.with_sidecar(tape.sidecar),
-        config,
-        anchor,
-        notice_sink,
-        tape.base_relations,
-        require_single_branch(tape.sidecar),
-        tape.tape_end,
-        _reconstructed_at(tape),
-        election,
-        tables,
-    )
+    return [
+        replace(table, spec=with_staged_reads(table.spec, tape.staged))
+        for table in _compile_tables(
+            emit.with_sidecar(tape.sidecar),
+            config,
+            anchor,
+            notice_sink,
+            tape.base_relations,
+            require_single_branch(tape.sidecar),
+            tape.tape_end,
+            _reconstructed_at(tape),
+            election,
+            tables,
+        )
+    ]
 
 
 def _build_windowed_query_specs(
@@ -1088,7 +1100,7 @@ def _build_windowed_query_specs(
         other the `end EXCEPT ALL start` delta part by part (a journey's
         parts are its lifecycles at both horizons, so no row of one part
         meets another's) with write_mode 'append' / 'upsert' (+
-        `upsert_key`).
+        `upsert_key`), its `staged` both horizons' relations it reads.
 
     Raises:
         ExportError: WindowKeyDuplicate on a compiled 'upsert' table of an
@@ -1162,6 +1174,7 @@ def _build_windowed_query_specs(
                 ),
                 write_mode=delivery,
                 upsert_key=tuple(table_decl.key) if delivery == "upsert" else None,
+                staged=tuple(dict.fromkeys(end_spec.staged + start_spec.staged)),
             )
         )
     return specs

@@ -5,10 +5,16 @@ recipe the first time a statement reads it, so every later statement reads the
 table instead of re-deriving the recipe inline. `StagedRelation` names one;
 `StagingStore` is the per-connection lifecycle `Emit` runs every `query` and
 `query_typed` statement under (`Emit.register_staged`): build on first read (a
-relation's own staged reads first), the two most recently used horizons held, a
-single-read relation dropped once the statement that read it has completed. A
-batched cursor is its own connection and cannot see these tables
-(`Emit.query_batches` refuses).
+relation's own staged reads first), the two most recently used horizons held
+(registering or reading a horizon's relations uses it; a registration evicts
+beyond them), a horizon's registrations forgotten with its tables when it is
+evicted, a single-read relation dropped and forgotten once the statement that
+read it has completed, so what is registered and built is bounded by the held
+horizons, never by the number of asks. A statement naming a relation that is
+not registered is refused before it runs: whoever holds compiled SQL past its
+registration registers its relations again first (a compiled spec carries them,
+`QuerySpec.staged`). A batched cursor is its own connection and cannot see
+these tables (`Emit.query_batches` refuses).
 """
 
 from __future__ import annotations
@@ -20,6 +26,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 from fabulexa_forge._sql import quote_identifier
+from fabulexa_forge.reader.errors import RunDatabaseError
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator, Iterable
@@ -99,6 +106,15 @@ def staged_reference(relation: StagedRelation) -> str:
     return f"SELECT * FROM temp.{quote_identifier(relation.name)}"
 
 
+def relations_read(
+    relations: "Iterable[StagedRelation]", sqls: "Iterable[str]"
+) -> tuple[StagedRelation, ...]:
+    """The relations of `relations` some statement of `sqls` names, in `relations`
+    order."""
+    names = {name for sql in sqls for name in _read_names(sql)}
+    return tuple(relation for relation in relations if relation.name in names)
+
+
 def _read_names(sql: str) -> tuple[str, ...]:
     """The staged names `sql` reads, first occurrence order, each once."""
     return tuple(
@@ -128,9 +144,25 @@ def _build(conn: "_duckdb.DuckDBPyConnection", relation: StagedRelation) -> None
 class StagingStore:
     """One connection's staged relations: those registered, and those built.
 
-    registered: name -> relation, every relation registered on the connection.
-    built: name -> relation, the relations whose temp table exists now.
-    recency: horizons in least-to-most recently used order.
+    registered: name -> relation, every relation stageable on the connection now.
+    built: name -> relation, the relations whose temp table exists now; every one
+        registered.
+    recency: the held horizons (those with a registered relation), least to most
+        recently used.
+
+    A horizon is used when one of its relations is registered or read. A
+    registration holds at most `_HELD_HORIZONS` horizons besides every one it
+    names, evicting the least recently used others; a read evicts nothing (it reads
+    registered relations only), so no statement loses a horizon it reads. Evicting
+    a horizon drops its built tables and forgets its registrations, and every
+    registered relation whose statements read a forgotten one. A single-read
+    relation is dropped and forgotten once the statement that read it completes. So
+    `registered`, `built` and `recency` stay bounded by the held horizons (and what
+    one registration names), whatever the number of asks. A statement naming a
+    staged relation not registered is refused before it runs (`reading`): SQL held
+    past its horizon's eviction, or past its single-read relation's read, has its
+    relations registered again first (a held spec: by running it,
+    `QuerySpec.staged`).
 
     Shared by every `Emit.with_sidecar` view of one emit; never closed by itself
     (its tables go with the connection).
@@ -140,33 +172,56 @@ class StagingStore:
     built: dict[str, StagedRelation] = field(default_factory=dict)
     recency: list[int] = field(default_factory=list)
 
-    def register(self, relations: "Iterable[StagedRelation]") -> None:
-        """Make relations stageable; a name already registered is left as it is."""
-        for relation in relations:
+    def register(
+        self,
+        conn: "_duckdb.DuckDBPyConnection",
+        relations: "Iterable[StagedRelation]",
+    ) -> None:
+        """Make relations stageable, their horizons the most recently used.
+
+        A name already registered is left as it is. Then evicts the least
+        recently used other horizons beyond `_HELD_HORIZONS` (`_hold`): every
+        horizon `relations` names is kept, however many.
+
+        Args:
+            conn: The emit's connection (an evicted horizon's tables are dropped).
+            relations: The relations to register.
+        """
+        batch = list(relations)
+        for relation in batch:
             self.registered.setdefault(relation.name, relation)
+        self._hold(conn, [r.horizon for r in batch if r.horizon is not None])
 
     @contextmanager
     def reading(
         self, conn: "_duckdb.DuckDBPyConnection", sql: str
     ) -> "Generator[None, None, None]":
-        """Run the body with every registered relation `sql` reads built.
+        """Run the body with every relation `sql` reads built.
 
-        Builds what is not built yet (evicting first, `_evict_for`), a relation's
-        own reads before it (`_reads_of`), then runs the body; once the body has
-        completed, drops each single-read relation `sql` read, unless `sql` is a
-        DESCRIBE.
+        Refuses `sql` when it, or a registered relation it reads, names a staged
+        relation not registered. Otherwise marks the read horizons most recently
+        used (evicting nothing), builds what is not built yet, a relation's own
+        reads before it (`_reads_of`), then runs the body; once the body has
+        completed, drops and forgets each single-read relation `sql` read, unless
+        `sql` is a DESCRIBE.
 
         Args:
             conn: The emit's connection.
             sql: The statement the body runs.
 
         Raises:
+            RunDatabaseError: `sql` reads a staged relation not registered, before
+                anything is built or run.
             duckdb.Error: A build statement fails (propagated; no partial table
                 is left behind).
         """
         reads = self._reads_of(sql)
+        self._use([r.horizon for r in reads if r.horizon is not None])
         try:
-            self._prepare(conn, reads)
+            for relation in reads:
+                if relation.name not in self.built:
+                    _build(conn, relation)
+                    self.built[relation.name] = relation
             yield
         finally:
             if _DESCRIBE_RE.match(sql) is None:
@@ -174,51 +229,65 @@ class StagingStore:
                     if relation.single_read and relation.name in self.built:
                         _drop(conn, relation.name)
                         del self.built[relation.name]
+                        del self.registered[relation.name]
 
     def _reads_of(self, sql: str) -> "list[StagedRelation]":
         """The registered relations `sql` reads, each once, each after every
         registered relation its own statements read (an event log's arms over a
-        horizon's relations), so a build finds every table it reads."""
+        horizon's relations), so a build finds every table it reads.
+
+        Raises:
+            RunDatabaseError: `sql`, or a relation it reads, names a staged
+                relation not registered.
+        """
         ordered: dict[str, StagedRelation] = {}
         for name in _read_names(sql):
-            if name in ordered or name not in self.registered:
+            if name in ordered:
                 continue
+            if name not in self.registered:
+                raise RunDatabaseError(
+                    f"reads staged relation {name}, which is not registered on this"
+                    " emit: its horizon was evicted or it was read once already; run"
+                    " the spec it came from again (which registers it) or register it"
+                    " first"
+                )
             relation = self.registered[name]
             for read in self._reads_of("\n".join(relation.statements)):
                 ordered.setdefault(read.name, read)
             ordered[name] = relation
         return list(ordered.values())
 
-    def _prepare(
-        self, conn: "_duckdb.DuckDBPyConnection", reads: "list[StagedRelation]"
-    ) -> None:
-        """Mark the read horizons most recently used, then build each unbuilt read."""
-        reading = {r.horizon for r in reads if r.horizon is not None}
-        self.recency = [h for h in self.recency if h not in reading] + [
-            h for h in dict.fromkeys(r.horizon for r in reads) if h is not None
-        ]
-        for relation in reads:
-            if relation.name in self.built:
-                continue
-            if relation.horizon is not None:
-                self._evict_for(conn, relation.horizon, reading)
-            _build(conn, relation)
-            self.built[relation.name] = relation
+    def _use(self, using: "list[int]") -> None:
+        """Make the `using` horizons the most recently used, in `using` order."""
+        kept = set(using)
+        self.recency = [h for h in self.recency if h not in kept] + list(
+            dict.fromkeys(using)
+        )
 
-    def _evict_for(
-        self, conn: "_duckdb.DuckDBPyConnection", horizon: int, reading: "set[int]"
-    ) -> None:
-        """Drop least recently used horizons until `horizon` fits among those held.
+    def _hold(self, conn: "_duckdb.DuckDBPyConnection", using: "list[int]") -> None:
+        """Use the `using` horizons (`_use`), then evict the least recently used
+        others until at most `_HELD_HORIZONS` are held.
 
-        Never drops a horizon in `reading` (the running statement reads it), so a
-        statement reading more horizons than are held keeps them all.
+        Never evicts a horizon in `using`, so a registration naming more
+        horizons than are held keeps them all.
         """
-        held = {r.horizon for r in self.built.values() if r.horizon is not None}
-        evictable = [h for h in self.recency if h in held and h not in reading]
-        while len(held | {horizon}) > _HELD_HORIZONS and evictable:
-            oldest = evictable.pop(0)
-            for name in [n for n, r in self.built.items() if r.horizon == oldest]:
-                _drop(conn, name)
-                del self.built[name]
-            held.discard(oldest)
-            self.recency.remove(oldest)
+        self._use(using)
+        kept = set(using)
+        while len(self.recency) > _HELD_HORIZONS and self.recency[0] not in kept:
+            self._forget(conn, self.recency.pop(0))
+
+    def _forget(self, conn: "_duckdb.DuckDBPyConnection", horizon: int) -> None:
+        """Drop and unregister every relation of `horizon`, then every registered
+        relation whose statements read a relation so forgotten."""
+        gone = {n for n, r in self.registered.items() if r.horizon == horizon}
+        while gone:
+            for name in gone:
+                if name in self.built:
+                    _drop(conn, name)
+                    del self.built[name]
+                del self.registered[name]
+            gone = {
+                n
+                for n, r in self.registered.items()
+                if not gone.isdisjoint(_read_names("\n".join(r.statements)))
+            }

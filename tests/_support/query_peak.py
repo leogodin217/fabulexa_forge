@@ -85,7 +85,7 @@ def measure_query_peak(
     )
     profiled = _ProfiledConnection(conn, profile_path)
     store = StagingStore()
-    store.register(staged)
+    store.register(conn, staged)
     rows = 0
     try:
         register_render_functions(conn)

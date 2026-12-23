@@ -71,7 +71,7 @@ from fabulexa_forge.exporters.dimensional.validation import resolve_table
 from fabulexa_forge.exporters.dimensional.windowing import window_delivery_class
 from fabulexa_forge.exporters.election import resolve_election
 from fabulexa_forge.exporters.horizon import WindowDelivery
-from fabulexa_forge.exporters.query_spec import query_parts_arrow
+from fabulexa_forge.exporters.query_spec import query_spec_arrow
 from fabulexa_forge.exporters.source.engine import (
     build_source_horizon_specs,
     build_windowed_source_query_specs,
@@ -319,7 +319,7 @@ def _materialize_static_tables(
         ShapedTable(
             name=spec.table_name,
             delivery="snapshot",
-            table=query_parts_arrow(emit, spec.parts),
+            table=query_spec_arrow(emit, spec),
         )
         for spec in specs
     )
@@ -694,7 +694,7 @@ class ShapedPlayback:
                 ShapedTable(
                     name=spec.table_name,
                     delivery=_delivery_for_write_mode(spec.write_mode),
-                    table=query_parts_arrow(self._emit, spec.parts),
+                    table=query_spec_arrow(self._emit, spec),
                 )
                 for spec in specs
             )
@@ -799,7 +799,7 @@ class ShapedPlayback:
                 ShapedTable(
                     name=spec.table_name,
                     delivery="snapshot",
-                    table=query_parts_arrow(self._emit, spec.parts),
+                    table=query_spec_arrow(self._emit, spec),
                 )
                 for spec in specs
             )

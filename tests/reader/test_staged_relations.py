@@ -7,8 +7,10 @@ it, and only then, a relation's own staged reads before it; registration and
 built tables are shared by every
 `with_sidecar` view; re-registering the same statements does nothing (the
 built table is not rebuilt); the two most recently used horizons are held, a
-third evicting every relation of the least recently used one, never a horizon
-the running statement reads; a single-read relation is dropped once the first
+third (registered or read) evicting every relation of the least recently used
+one and forgetting its registrations, never a horizon the running statement
+reads or the registration names; registered and built counts stay flat over
+many horizons; a single-read relation is dropped and forgotten once the first
 statement that reads it completes, a DESCRIBE excluded; `query_batches`
 refuses a statement naming a staged relation before it runs; the staged
 tables go with the connection at `close`, the bundle untouched; a statement
@@ -16,7 +18,8 @@ over a staged relation returns the rows, in order, of the same statement over
 its recipe; a failing build statement raises RunDatabaseError and leaves no
 table; a build interrupted between its statements leaves no table and the
 relation unbuilt, so the next read rebuilds it; a statement naming an
-unregistered staged name builds nothing and fails in DuckDB.
+unregistered staged name (never registered, evicted, or read once already) is
+refused before it runs, building nothing.
 
 Which staged tables exist is read from DuckDB's catalog through the emit.
 """
@@ -31,6 +34,7 @@ import duckdb
 import pytest
 from _support.spanning import write_spanning
 
+from fabulexa_forge.derivations import open_truncated_tape, require_single_branch
 from fabulexa_forge.reader.emit import open_emit
 from fabulexa_forge.reader.errors import RunDatabaseError
 from fabulexa_forge.reader.staging import (
@@ -211,32 +215,41 @@ def test_reregistering_same_statements_does_nothing(emit: Emit) -> None:
 
 
 def test_third_horizon_evicts_least_recently_used(emit: Emit) -> None:
-    """Building a third horizon drops every relation of the least recently
-    used horizon, reading a horizon making it the most recently used."""
+    """Registering a third horizon drops every relation of the least recently
+    used horizon and forgets its registrations, reading a horizon making it
+    the most recently used."""
     h10 = _horizon_relation(_history_at(10), 10)
     o10 = _horizon_relation(_orders_at(10), 10)
     h20 = _horizon_relation(_history_at(20), 20)
     h30 = _horizon_relation(_history_at(30), 30)
-    emit.register_staged([h10, o10, h20, h30])
+    emit.register_staged([h10, o10])
     _read(emit, h10, o10)
+    emit.register_staged([h20])
     _read(emit, h20)
     _read(emit, h10)
     assert _staged_tables(emit) == _names(h10, o10, h20)
+    emit.register_staged([h30])
+    assert _staged_tables(emit) == _names(h10, o10)
+    assert sorted(emit._staging.registered) == _names(h10, o10, h30)
     _read(emit, h30)
     assert _staged_tables(emit) == _names(h10, o10, h30)
+    emit.register_staged([h20])
     _read(emit, h20)
     assert _staged_tables(emit) == _names(h20, h30)
 
 
 def test_eviction_never_drops_a_horizon_the_statement_reads(emit: Emit) -> None:
-    """A statement reading a held horizon and a new one evicts the other held
-    horizon, not the one it reads, and returns every relation's rows."""
+    """A registration naming a held horizon and a new one evicts the other held
+    horizon, not the one it names, and the statement reading both returns every
+    relation's rows."""
     h10 = _horizon_relation(_history_at(10), 10)
     h20 = _horizon_relation(_history_at(20), 20)
     h30 = _horizon_relation(_history_at(30), 30)
-    emit.register_staged([h10, h20, h30])
+    emit.register_staged([h10])
     _read(emit, h10)
+    emit.register_staged([h20])
     _read(emit, h20)
+    emit.register_staged([h10, h30])
     rows = emit.query(
         f"SELECT (SELECT COUNT(*) FROM ({staged_reference(h10)})), "
         f"(SELECT COUNT(*) FROM ({staged_reference(h30)}))",
@@ -253,11 +266,51 @@ def test_eviction_never_drops_a_horizon_the_statement_reads(emit: Emit) -> None:
 
 def test_statement_reading_three_horizons_keeps_them_all(emit: Emit) -> None:
     """A statement reading more horizons than are held builds and keeps every
-    one it reads."""
+    one it reads, all three registered at once; a later horizon trims the
+    store back to those held."""
     relations = [_horizon_relation(_history_at(t), t) for t in (10, 20, 30)]
     emit.register_staged(relations)
     _read(emit, *relations)
     assert _staged_tables(emit) == _names(*relations)
+    h40 = _horizon_relation(_history_at(40), 40)
+    emit.register_staged([h40])
+    assert sorted(emit._staging.registered) == _names(relations[2], h40)
+    assert emit._staging.recency == [30, 40]
+
+
+def test_counts_stay_flat_over_many_truncated_tape_horizons(emit: Emit) -> None:
+    """Registering and reading a truncated tape at 60 horizons in turn keeps
+    the registered and built relations at two horizons' worth, and the recency
+    list at two.
+
+    Guards against: registrations accumulating one tape per ask, never
+    forgotten when their horizon's tables are evicted.
+    """
+    fork_path = require_single_branch(emit.sidecar)
+    per_horizon = len(emit.sidecar.tables())
+    for at_sim_time in range(-1, 119, 2):
+        tape = open_truncated_tape(emit.sidecar, fork_path, at_sim_time)
+        emit.register_staged(tape.staged)
+        _read(emit, *tape.staged)
+        assert len(emit._staging.registered) <= 2 * per_horizon
+        assert len(emit._staging.built) <= 2 * per_horizon
+        assert len(emit._staging.recency) <= 2
+    assert len(emit._staging.registered) == 2 * per_horizon
+    assert len(_staged_tables(emit)) == 2 * per_horizon
+
+
+def test_evicting_a_horizon_forgets_a_relation_over_it(emit: Emit) -> None:
+    """A single-read relation over a horizon's relation, registered and never
+    read, is forgotten when that horizon is evicted."""
+    h10 = _horizon_relation(_history_at(10), 10)
+    over = _single_read_relation(
+        (f'SELECT "record_id" FROM ({staged_reference(h10)})',)
+    )
+    emit.register_staged([h10, over])
+    emit.register_staged([_horizon_relation(_history_at(20), 20)])
+    emit.register_staged([_horizon_relation(_history_at(30), 30)])
+    assert h10.name not in emit._staging.registered
+    assert over.name not in emit._staging.registered
 
 
 def test_single_read_dropped_after_first_reading_statement(emit: Emit) -> None:
@@ -270,6 +323,7 @@ def test_single_read_dropped_after_first_reading_statement(emit: Emit) -> None:
     rows = emit.query(staged_reference(log), ())
     assert rows == emit.query(" UNION ALL ".join(f"({arm})" for arm in _ARMS), ())
     assert _staged_tables(emit) == []
+    assert log.name not in emit._staging.registered
 
 
 def test_query_batches_refuses_a_staged_relation(emit: Emit) -> None:
@@ -344,9 +398,9 @@ def test_interrupted_build_leaves_no_table_and_rebuilds_on_next_read() -> None:
     arms = ("SELECT 1 AS n", "SELECT 2 AS n")
     log = _single_read_relation(arms)
     store = StagingStore()
-    store.register([log])
     sql = staged_reference(log)
     with duckdb.connect() as conn:
+        store.register(conn, [log])
         interrupting = cast(
             "duckdb.DuckDBPyConnection", _InterruptOnce(conn, "INSERT INTO")
         )
@@ -359,11 +413,79 @@ def test_interrupted_build_leaves_no_table_and_rebuilds_on_next_read() -> None:
     assert rows == [(1,), (2,)]
 
 
-def test_unregistered_staged_name_builds_nothing_and_fails(emit: Emit) -> None:
+_REFUSAL = (
+    "reads staged relation {name}, which is not registered on this emit: its"
+    " horizon was evicted or it was read once already; run the spec it came from"
+    " again (which registers it) or register it first"
+)
+"""The refusal of a statement naming an unregistered staged relation."""
+
+
+class _RecordingConnection:
+    """A connection recording every statement it is asked to execute."""
+
+    def __init__(self, conn: duckdb.DuckDBPyConnection) -> None:
+        self.conn = conn
+        self.statements: list[str] = []
+
+    def execute(
+        self, statement: str, parameters: object = None
+    ) -> duckdb.DuckDBPyConnection:
+        """Record `statement`, then run it."""
+        self.statements.append(statement)
+        return self.conn.execute(statement, parameters)
+
+
+def test_unregistered_staged_name_is_refused_building_nothing(emit: Emit) -> None:
     """A statement naming a staged relation never registered builds nothing
-    and raises RunDatabaseError from DuckDB (no such table)."""
+    and is refused with RunDatabaseError naming the relation, before DuckDB
+    runs it."""
     unregistered = _horizon_relation(_history_at(10), 10)
-    emit.register_staged([_horizon_relation(_orders_at(10), 10)])
+    orders = _horizon_relation(_orders_at(10), 10)
+    emit.register_staged([orders])
+    recording = _RecordingConnection(emit._conn)
+    emit._conn = cast("duckdb.DuckDBPyConnection", recording)
+    sql = f"{staged_reference(orders)} UNION ALL {staged_reference(unregistered)}"
+    with pytest.raises(RunDatabaseError) as raised:
+        emit.query(sql, ())
     with pytest.raises(RunDatabaseError):
-        _read(emit, unregistered)
+        emit.query_typed(sql, ())
+    emit._conn = recording.conn
+    assert str(raised.value) == "query failed: " + _REFUSAL.format(
+        name=unregistered.name
+    )
+    assert recording.statements == []
     assert _staged_tables(emit) == []
+
+
+def test_sql_held_past_eviction_is_refused_then_answers_reregistered(
+    emit: Emit,
+) -> None:
+    """Raw SQL over a horizon held while two later horizons evict it is
+    refused before it runs, naming the evicted relation; registering the
+    relation again answers it with the recipe's rows."""
+    h10 = _horizon_relation(_history_at(10), 10)
+    emit.register_staged([h10])
+    held = staged_reference(h10)
+    first = emit.query(held, ())
+    for at_sim_time in (20, 30):
+        later = _horizon_relation(_history_at(at_sim_time), at_sim_time)
+        emit.register_staged([later])
+        _read(emit, later)
+    with pytest.raises(RunDatabaseError) as raised:
+        emit.query_typed(held, ())
+    assert str(raised.value) == "query_typed failed: " + _REFUSAL.format(name=h10.name)
+    emit.register_staged([h10])
+    assert emit.query(held, ()) == first
+
+
+def test_single_read_relation_read_again_is_refused(emit: Emit) -> None:
+    """A single-read relation's second read is refused (it was forgotten with
+    its read), until it is registered again."""
+    log = _single_read_relation(_ARMS)
+    emit.register_staged([log])
+    rows = emit.query(staged_reference(log), ())
+    with pytest.raises(RunDatabaseError, match=f"reads staged relation {log.name}"):
+        emit.query(staged_reference(log), ())
+    emit.register_staged([log])
+    assert emit.query(staged_reference(log), ()) == rows
