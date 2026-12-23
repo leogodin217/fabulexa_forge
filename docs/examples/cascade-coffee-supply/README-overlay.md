@@ -141,7 +141,7 @@ Questions to try, two for each level. None of the answers is on this page.
 
 ### Reading a process
 
-An order goes through a dozen steps or more, over weeks or months. Here is one that
+An order goes through ten steps or more, over weeks or months. Here is one that
 went in two boxes, because part of it was out of stock:
 
 ```sql
@@ -208,8 +208,8 @@ Result:
 The funnel, the bills, the cases, the jobs, the machines and the boxes have the same
 kind of table, and it reads the same way.
 
-A repair crosses four departments. This follows one from the customer's call
-to the part that was fitted:
+A repair crosses two departments, support and field service. This follows one from
+the customer's call to the part that was fitted:
 
 ```sql
 -- on the dimensional.yaml export
@@ -237,8 +237,9 @@ Result:
 
 ### When a value is emptied
 
-Most columns here fill up and stay filled. Three facts of this company end, and
-the data says so by emptying the value again:
+Most columns here fill up and stay filled. Two facts of this company end, and the
+data says so by emptying the value again; an order placed in between is empty from
+the start:
 
 - **A customer without a representative.** When a representative leaves, their
   customers have nobody until a colleague takes them over, usually some two and a
@@ -560,8 +561,8 @@ most of them apart, and the list of planted mistakes the rest.
   | false | 18,130 | 11,178,725 |
   | true | 262 | 144,786.5 |
 - **An amount here is the settled one.** A customer whose order is too small for
-  free delivery may add something to it: one order in five grows in its first
-  hour, before anything is picked. These tables have what each order came
+  free delivery may add something to it: one order in eight grows this way in its
+  first hour, before anything is picked. These tables have what each order came
   to. The systems this warehouse is filled from recorded the steps as well.
 - **One table, two meanings.** `dim_product` has two keys to
   `dim_product_category`, `dim_support_case` three to `dim_employee`, and `dim_employee` and `dim_place` point at

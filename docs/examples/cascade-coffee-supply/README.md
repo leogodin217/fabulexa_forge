@@ -3,10 +3,10 @@
 Cascade Coffee Supply of Portland, Oregon sells coffee equipment, parts and
 cups to about 600 cafés, roasters, bakeries, hotels and offices in Oregon and
 the south-west of Washington, repairs what it sells, and bills on account. From
-2025-10-01 to the end of 2026 its six departments share one set of customers,
+2025-10-01 to the end of 2026 its seven departments share one set of customers,
 machines and staff: 18,243 orders,
-18,392 bills, 4,115 support cases, 3,624 technicians' jobs and 20,253 shifts of 69
-people. The business and its people are invented; the cities are real.
+18,392 bills, 4,115 support cases, 3,624 technicians' jobs and 20,253 shifts, with a
+staff of 69 over the time. The business and its people are invented; the cities are real.
 
 It is the world for a course that starts at the first `SELECT` and ends at change
 streams, and the first here with processes that run for months: a sales
@@ -17,13 +17,14 @@ funnel, order to cash, dispatch.
 Every command reads one emit (`run.duckdb` + `base.json`) from
 `docs/examples/cascade-coffee-supply/bundle`. The bundle is not committed. It is
 the published copy of the world's one pinned run, not a run of your own: point
-the commands at it.
+the commands at it. It has no `ATLAS.md`, on purpose: an atlas would name what
+the lessons ask you to find.
 
 ## The configs
 
 | Config | Shape | What it teaches |
 |---|---|---|
-| `dimensional.yaml` | The warehouse, 56 tables in five levels. Seven make a tidy star: `dim_account`, `dim_city`, `dim_territory`, `dim_product`, `dim_product_category`, `dim_order`, `fact_order_line`. The rest holds processes as status tables (`fact_order_status`, `fact_case_status`, ...), bridges (`fact_payment_application`, `fact_part_used`), versions (`dim_product_price`, `dim_account_terms`, `dim_policy`), and people's work and time (`fact_job_assignment`, `fact_shift`, `fact_payslip`, ...) | First queries; funnels and window functions; slowly changing dimensions; accumulating snapshots; joins across six departments |
+| `dimensional.yaml` | The warehouse, 56 tables in five levels. Seven make a tidy star: `dim_account`, `dim_city`, `dim_territory`, `dim_product`, `dim_product_category`, `dim_order`, `fact_order_line`. The rest holds processes as status tables (`fact_order_status`, `fact_case_status`, ...), bridges (`fact_payment_application`, `fact_part_used`), versions (`dim_product_price`, `dim_account_terms`, `dim_policy`), and people's work and time (`fact_job_assignment`, `fact_shift`, `fact_payslip`, ...) | First queries; funnels and window functions; slowly changing dimensions; accumulating snapshots; joins across seven departments |
 | `source.yaml` | The app database: 47 tables at their current state, four tables of who had what in hand, and the `versions` audit log | Modeling: this into that |
 | `stream.yaml` | The live feed: `cascade.account`, `cascade.order`, `cascade.order_line`, `cascade.shipment`, `cascade.invoice`, `cascade.payment`, `cascade.payment_application`, `cascade.support_case`, `cascade.work_order` | The app database going live, joined to it by the same names and ids |
 | `base.yaml` | The flat records: 48 tables under the app database's names and ids, with the columns its users have no use for | Checking an answer |

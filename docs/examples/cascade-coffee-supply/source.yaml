@@ -40,7 +40,8 @@
 #   status), truck.capacity__holders (the job's hold again), presence__claims
 #   (absences), roles__bound (each repeats a column or a hold), and the three
 #   engine kinds with 0 rows.
-# - versions audits the kinds whose rows change, over the columns their tables
+# - versions audits most kinds whose rows change (not absences, overtime, conversations
+#   and their members, places, rosters and their places, or shifts), over the columns their tables
 #   ship and under the same names. It carries the emptied values as they are: an update
 #   from a value to null.
 # - Times are the emit's own anchor, America/Los_Angeles: no `rebase:`.
@@ -243,6 +244,12 @@ source:
           When it came in.
         prop__state__sales_pursuit: >-
           The stage it is in; a finished one is won, lost or went_quiet.
+        prop__plan_for: >-
+          The machine without a plan that a service plan is wanted for; empty when it is
+          about something else, and until they have talked.
+        prop__expected_value: >-
+          What the sale would bring: the list price of what they want, or the amount of the
+          quote once there is one for it. Empty until they have talked.
 
     - name: quotes
       kind: quote
@@ -272,8 +279,8 @@ source:
         prop__sent_on: >-
           When it was sent; empty while it is being written.
         prop__valid_until: >-
-          When it runs out: the time the sales policy gives from its sending, and then to
-          the end of that evening. 0 while it is being written.
+          When it runs out: the time the sales policy gives from its sending. The quote
+          stays open to the end of that evening. 2025-10-01 00:00 while it is being written.
 
 
     # ---- orders --------------------------------------------------------------------------
@@ -315,6 +322,9 @@ source:
           The order line's number.
         created_sim_time: >-
           When it came into these books.
+        prop__unit_price_charged: >-
+          The price of one: the catalog's when it was ordered, or the quote's on the product a
+          quote offered.
 
     - name: shipments
       kind: shipment
@@ -669,7 +679,7 @@ source:
         prop__state__plan_term: >-
           Whether it is in force.
         prop__started_on: >-
-          When cover began. It is renewed on the same day of the year.
+          When cover began. It comes up for renewal on the same day of the year.
 
     - name: work_orders
       kind: work_order
@@ -751,6 +761,9 @@ source:
       descriptions:
         record_index: >-
           The truck's number.
+        prop__place: >-
+          The truck as a place people and parts can be in; that place's inside_place_id in
+          places says where the truck is.
 
 
     # ---- catalog, places, policies -------------------------------------------------------
@@ -764,6 +777,9 @@ source:
       descriptions:
         record_index: >-
           The product's number.
+        prop__fits: >-
+          The kind of machine a part is for, or a service plan covers; empty on a few
+          generic parts and on everything else.
 
     - name: product_categories
       kind: product_category
@@ -1012,6 +1028,8 @@ source:
       descriptions:
         record_index: >-
           The payslip's number.
+        prop__base_pay: >-
+          Ordinary pay for the period.
         prop__paid_on: >-
           When it was paid.
 
