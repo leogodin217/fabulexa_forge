@@ -30,8 +30,8 @@
 # Census (trunk, row_census):
 #   records__patient             15,359  76 deactivated (died in hospital)
 #   records__consultant              33  5 in each of 110, 180, 300, 301, 320
-#                                        and 340, 3 in obstetrics and
-#                                        gynaecology (501); each references
+#                                        and 340, 3 in obstetrics
+#                                        (501); each references
 #                                        its specialty's consultant queue
 #   records__ward                    10  2 per ward specialty (110, 300, 301,
 #                                        320, 340), 75 beds; capacity equals
@@ -426,7 +426,9 @@ base:
 
     - table: records__cancer_clinic
       name: cancer_clinics
-      description: One specialty's two-week-wait cancer clinic diary.
+      description: >-
+        One specialty's cancer clinic diary, for urgent suspected-cancer
+        referrals (the two-week wait, retired as a standard on 1 October 2023).
       columns: *diary_columns
       descriptions: *diary_descriptions
 

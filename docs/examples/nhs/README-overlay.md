@@ -110,10 +110,17 @@ pathway_number)` plus the `pathway_type` its milestones belong to.
    [target: 75%, rising to 80% by March 2026](https://www.england.nhs.uk/statistics/statistical-work-areas/cancer-waiting-times/).
    Per cancer referral (`fact_cancer_pathway`): the `cancer_referral`
    milestone's `occurred_at` to the `cancer_diagnosis_confirmed` milestone's
-   (28 days). The same pair of instants reads the two-week-wait first-seen
-   standard (`cancer_first_seen`, 14 days) and the 62-day standard
-   (`cancer_treatment_decision`, 62 days). There are 2,346 referrals; 2,270
-   reach a confirmed diagnosis, and only 36.3% of those within 28 days.
+   (28 days). There are 2,346 referrals; 2,270 reach a confirmed diagnosis,
+   and only 36.3% of those within 28 days. The 62-day standard runs from the
+   same referral to the first treatment. That is not a milestone: it is the
+   `entered_at` of the state `treatment_started` in `fact_pathway_state`
+   (`pathway_type = 'cancer_pathway'`, joined on `patient_id` and
+   `pathway_number`), and 2,213 of the 2,346 referrals reach it. The decision
+   to treat (`cancer_treatment_decision`) starts the 31-day standard instead,
+   which ends at the same treatment. The two-week wait, from the referral to
+   `cancer_first_seen` (14 days), was
+   [retired as a standard on 1 October 2023](https://www.england.nhs.uk/long-read/changes-to-cancer-waiting-times-standards-from-1-october-2023/),
+   inside this data's years.
 3. **Diagnostic 6-week wait (DM01)** —
    [target: ≥99% within 42 days](https://www.england.nhs.uk/statistics/statistical-work-areas/diagnostics-waiting-times-and-activity/monthly-diagnostics-waiting-times-and-activity/).
    Per diagnostic request (`fact_diagnostics`): `diagnostic_ordered` to
@@ -261,7 +268,7 @@ metric) is unique, so set-diff verification against a known-good pack works row-
   `dim_specialty_queue` all carry `main_specialty`) may use their own; the reference query documents
   which rule each family uses. Specialties are NHS treatment-function codes
   held as text (`'110'`, `'180'`, `'300'`, `'301'`, `'320'`, `'340'`,
-  `'501'`). Obstetrics and gynaecology (`'501'`) has consultants and a
+  `'501'`). Obstetrics (`'501'`) has consultants and a
   consultant queue but no ward, clinic or operating list of its own: its
   patients' beds, clinics and operating lists are general medicine's (`'300'`).
 - **Patient attributes as of an event** are the `dim_patient` version whose

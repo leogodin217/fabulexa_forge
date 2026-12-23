@@ -57,7 +57,7 @@
 #   total_beds (the same number on every ward), so dim_ward ships total_beds
 #   alone.
 # - Queues: engine__queue holds 12 queues, one per consultant specialty (7,
-#   obstetrics and gynaecology's 501 among them) and one per ward specialty (5), each by `priority`. dim_specialty_queue
+#   obstetrics' 501 among them) and one per ward specialty (5), each by `priority`. dim_specialty_queue
 #   names each by what its patients wait for and the specialty that shares them. The
 #   capacity__queue reference on consultant and ward is stamped once at
 #   creation and adds nothing main_specialty does not say: left off the dims.
@@ -200,7 +200,9 @@
 #   fact_diagnostics, fact_diagnostic_test, dim_diagnostic_test: the DM01
 #     six-week diagnostic wait, by modality
 #   fact_cancer_pathway, fact_pathway_state (cancer_pathway),
-#     dim_cancer_clinic: the two-week-wait and 62-day cancer standards
+#     dim_cancer_clinic: the 62-day cancer standard (referral to the state
+#     treatment_started), the 31-day one (from the decision to treat) and the
+#     two-week wait (a standard until 1 October 2023)
 #   fact_surgical_pathway, fact_procedure, fact_theatre_session,
 #     dim_operating_list: referral-to-treatment for surgery, theatre use, tariff
 #   fact_consultant_allocation, fact_consultant_caseload: consultant
@@ -367,7 +369,7 @@ dimensional:
     - name: dim_cancer_clinic
       role: dim
       scd: type1
-      description: "One row per specialty two-week-wait cancer clinic book."
+      description: "One row per specialty cancer clinic book, for urgent suspected-cancer referrals (the two-week wait, retired as a standard on 1 October 2023)."
       source: {grain: records, kind: cancer_clinic}
       key: [cancer_clinic_id]
       columns:
@@ -504,7 +506,7 @@ dimensional:
 
     - name: fact_cancer_pathway
       role: fact
-      description: "Suspected-cancer milestones: one row per referral, first appointment, confirmed diagnosis or decision to treat."
+      description: "Suspected-cancer milestones: one row per referral, first appointment, confirmed diagnosis or decision to treat. The first treatment, where the 62-day standard ends, is not among them: it is the state treatment_started in fact_pathway_state."
       source:
         grain: records
         kind: engine__decision

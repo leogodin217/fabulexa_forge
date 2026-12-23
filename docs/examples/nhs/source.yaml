@@ -105,8 +105,8 @@
 #   diary when respiratory medicine's extra sessions begin: the audit log
 #   holds each move). working_window and min_lead_ns are NULL on every row (24/7
 #   diaries, no minimum lead): faithful, not filled.
-# - specialty_queues: one per consultant specialty (7, obstetrics and
-#   gynaecology's 501 among them) and one per ward specialty (5); waiting_for says which (consultant or ward), main_specialty
+# - specialty_queues: one per consultant specialty (7, obstetrics'
+#   501 among them) and one per ward specialty (5); waiting_for says which (consultant or ward), main_specialty
 #   whose, priority_rule is priority on every row. on_full (queue on every
 #   row: a request that finds nobody free waits) is not shipped.
 # - clinical_events: one immutable row per decision a pathway made: id, when
@@ -384,7 +384,9 @@ source:
       kind: cancer_clinic
       rename: *diary_rename
       render: *diary_render
-      description: One specialty's two-week-wait cancer clinic diary.
+      description: >-
+        One specialty's cancer clinic diary, for urgent suspected-cancer
+        referrals (the two-week wait, retired as a standard on 1 October 2023).
       descriptions: *diary_descriptions
 
     - name: operating_lists

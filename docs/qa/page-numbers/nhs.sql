@@ -571,6 +571,35 @@ SELECT count(referred_at), count(diagnosed_at),
 FROM referral;
 
 -- @ README-overlay.md
+-- > {That is not a milestone}: it is the `entered_at` of the state `treatment_started` in
+--   `fact_pathway_state` (`pathway_type = 'cancer_pathway'`, joined on `patient_id` and
+--   `pathway_number`), and {} of the {} referrals reach it.
+SELECT
+  (SELECT count(*) = 0 FROM dimensional.fact_cancer_pathway WHERE milestone LIKE '%started%'),
+  count(s.entered_at), count(*)
+FROM dimensional.fact_cancer_pathway r LEFT JOIN dimensional.fact_pathway_state s
+  ON s.patient_id = r.patient_id AND s.pathway_number = r.pathway_number
+  AND s.pathway_type = 'cancer_pathway' AND s.state = 'treatment_started'
+WHERE r.milestone = 'cancer_referral';
+
+-- @ README-overlay.md
+-- > {The decision to treat (`cancer_treatment_decision`) starts the 31-day standard instead, which
+--   ends at the same treatment}.
+-- In the data: every first treatment comes after a decision to treat in the same pass.
+SELECT count(*) > 0 AND bool_and(d.occurred_at < s.entered_at)
+FROM dimensional.fact_pathway_state s LEFT JOIN dimensional.fact_cancer_pathway d
+  ON d.patient_id = s.patient_id AND d.pathway_number = s.pathway_number
+  AND d.milestone = 'cancer_treatment_decision'
+WHERE s.pathway_type = 'cancer_pathway' AND s.state = 'treatment_started';
+
+-- @ README-overlay.md
+-- > (14 days), was [retired as a standard on {1 October 2023}](https://www.england.nhs.uk/long-read/changes-to-cancer-waiting-times-standards-from-1-october-2023/),
+--   {inside this data's years}.
+SELECT DATE '2023-10-01' BETWEEN min(occurred_at) AND max(occurred_at),
+  bool_or(occurred_at < '2023-10-01') AND bool_or(occurred_at >= '2023-10-01')
+FROM dimensional.fact_cancer_pathway WHERE milestone = 'cancer_first_seen';
+
+-- @ README-overlay.md
 -- > A request ordered but never performed ({} of {} at the extract's end) is still waiting
 SELECT count(*) FILTER (WHERE performed_at IS NULL), count(*)
 FROM (
@@ -717,7 +746,7 @@ WHERE database_name = 'dimensional' AND column_name = 'main_specialty'
     'dim_cancer_clinic', 'dim_operating_list', 'dim_specialty_queue');
 
 -- @ README-overlay.md
--- > {(`'110'`, `'180'`, `'300'`, `'301'`, `'320'`, `'340'`, `'501'`)}. Obstetrics and gynaecology
+-- > {(`'110'`, `'180'`, `'300'`, `'301'`, `'320'`, `'340'`, `'501'`)}. Obstetrics
 --   (`'501'`) has {consultants and a consultant queue but no ward, clinic or operating list of its
 --   own}: {its patients' beds, clinics and operating lists are general medicine's (`'300'`)}.
 SELECT
@@ -1508,9 +1537,13 @@ SELECT list(DISTINCT milestone ORDER BY milestone)
   = ['appointment_attended', 'appointment_dna', 'referral_created'] FROM dimensional.fact_outpatient;
 
 -- @ dimensional.yaml
--- > {one row per referral, first appointment, confirmed diagnosis or decision to treat}.
+-- > {one row per referral, first appointment, confirmed diagnosis or decision to treat}. {The first
+--   treatment, where the 62-day standard ends, is not among them: it is the state treatment_started
+--   in fact_pathway_state}.
 SELECT list(DISTINCT milestone ORDER BY milestone) = ['cancer_diagnosis_confirmed',
-  'cancer_first_seen', 'cancer_referral', 'cancer_treatment_decision']
+  'cancer_first_seen', 'cancer_referral', 'cancer_treatment_decision'],
+  (SELECT count(*) > 0 FROM dimensional.fact_pathway_state
+    WHERE pathway_type = 'cancer_pathway' AND state = 'treatment_started')
 FROM dimensional.fact_cancer_pathway;
 
 -- @ dimensional.yaml
@@ -2002,7 +2035,7 @@ WHERE allocation_reason NOT LIKE 'inpatient_spell:admission_triage%';
 -- > (Type 2,
 -- > the three diary dims
 -- > The A&E 4-hour standard, length of stay and bed occupancy, the DM01 diagnostic wait, the
---   two-week-wait and 62-day cancer standards
+--   62-day cancer standard and the two-week wait ([retired as a standard on 1 October 2023]
 -- > two joins, `nhs.appointment` and `nhs.clinical_event` to `nhs.patient`
 -- > double-keyed appointments
 -- > `defects.json` names every defect
@@ -2021,8 +2054,9 @@ WHERE allocation_reason NOT LIKE 'inpatient_spell:admission_triage%';
 -- > **The true 4-hour standard.** The old data had no ED departure event
 -- > **A&E 4-hour standard** — [target: 78% by March 2026, 95% constitutional]
 -- > **Cancer 28-day Faster Diagnosis Standard** — [target: 75%, rising to 80% by March 2026]
--- > milestone's (28 days). The same pair of instants reads the two-week-wait first-seen standard
---   (`cancer_first_seen`, 14 days) and the 62-day standard (`cancer_treatment_decision`, 62 days).
+-- > milestone's (28 days).
+-- > The 62-day standard runs from the same referral to the first treatment.
+-- > The two-week wait, from the referral to `cancer_first_seen` (14 days)
 -- > within 28 days
 -- > **Diagnostic 6-week wait (DM01)** — [target: ≥99% within 42 days]
 -- > **30-day emergency readmission rate** — [benchmark: 12–14%]
@@ -2059,5 +2093,5 @@ WHERE allocation_reason NOT LIKE 'inpatient_spell:admission_triage%';
 -- > Comparing whole-table counts across the two "systems" is a scope error
 
 -- @ dimensional.yaml, base.yaml, source.yaml
--- no query: the clinic's NHS name
--- > two-week-wait cancer clinic
+-- no query: the clinic's NHS name, and the day NHS England retired the standard
+-- > (the two-week wait, retired as a standard on 1 October 2023)
