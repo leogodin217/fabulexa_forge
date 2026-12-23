@@ -103,10 +103,10 @@ operation touches the bed stays or the queue waits.
   patients by distinct `patient_id`.
 - `fact_pathway_state` holds all nine pathways: filter `pathway_type` to
   read one. A patient who never entered a pathway has no rows for it.
-- One attendance, spell or referral is `patient_id` + `episode_number`, and
-  `episode_number` counts per lifecycle, not per patient: in
-  `fact_pathway_state` an episode is `(patient_id, pathway_type,
-  episode_number)`.
+- One attendance, spell or referral is `patient_id` + `pathway_number`, and
+  `pathway_number` counts per lifecycle, not per patient: in
+  `fact_pathway_state` one is `(patient_id, pathway_type,
+  pathway_number)`.
 - `fact_booking` fills exactly one of its three diary keys per row.
 - `fact_ward_stay` names no clinical event: join it to `fact_admitted_care`
   on `patient_id` and `assigned_at = occurred_at` (2,843 stays, one

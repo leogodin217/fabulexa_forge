@@ -17,7 +17,7 @@
 | patients | 15359 | 42 | 15359 |
 | procedures | 30 | 12 | 30 |
 | specialty_queue_waits | 42 | 8 | 2 |
-| specialty_queues | 12 | 9 | 12 |
+| specialty_queues | 12 | 8 | 12 |
 | theatres | 5 | 10 | 5 |
 | versions | 245212 | 6 | 245212 |
 | ward_stays | 2843 | 6 | 10 |
@@ -40,14 +40,14 @@
 - outpatient_clinics.min_lead_ns: 100 % NULL
 - outpatient_clinics.working_window: 100 % NULL
 - patients.deactivated_at: 99.5 % NULL
-- patients.state__ed_attendance: 57.2 % NULL
-- patients.state__inpatient_spell: 87.0 % NULL
-- patients.state__outpatient_pathway: 65.1 % NULL
-- patients.state__diagnostic_request: 69.5 % NULL
-- patients.state__cancer_pathway: 84.7 % NULL
-- patients.state__surgical_pathway: 87.8 % NULL
-- patients.state__post_discharge_followup: 87.5 % NULL
-- patients.state__fft_survey: 87.9 % NULL
+- patients.ed_attendance_status: 57.2 % NULL
+- patients.inpatient_spell_status: 87.0 % NULL
+- patients.outpatient_pathway_status: 65.1 % NULL
+- patients.diagnostic_request_status: 69.5 % NULL
+- patients.cancer_pathway_status: 84.7 % NULL
+- patients.surgical_pathway_status: 87.8 % NULL
+- patients.post_discharge_followup_status: 87.5 % NULL
+- patients.fft_survey_status: 87.9 % NULL
 - procedures.deactivated_at: 100 % NULL
 - specialty_queue_waits: 42 rows over 2 distinct specialty_queue_id
 - specialty_queues.deactivated_at: 100 % NULL
@@ -90,14 +90,14 @@
 ### patients
 
 - deactivated_at (TIMESTAMP): 99.5 %
-- state__ed_attendance (VARCHAR): 57.2 %
-- state__inpatient_spell (VARCHAR): 87.0 %
-- state__outpatient_pathway (VARCHAR): 65.1 %
-- state__diagnostic_request (VARCHAR): 69.5 %
-- state__cancer_pathway (VARCHAR): 84.7 %
-- state__surgical_pathway (VARCHAR): 87.8 %
-- state__post_discharge_followup (VARCHAR): 87.5 %
-- state__fft_survey (VARCHAR): 87.9 %
+- ed_attendance_status (VARCHAR): 57.2 %
+- inpatient_spell_status (VARCHAR): 87.0 %
+- outpatient_pathway_status (VARCHAR): 65.1 %
+- diagnostic_request_status (VARCHAR): 69.5 %
+- cancer_pathway_status (VARCHAR): 84.7 %
+- surgical_pathway_status (VARCHAR): 87.8 %
+- post_discharge_followup_status (VARCHAR): 87.5 %
+- fft_survey_status (VARCHAR): 87.9 %
 
 ### procedures
 

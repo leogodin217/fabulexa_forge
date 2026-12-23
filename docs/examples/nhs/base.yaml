@@ -93,7 +93,7 @@
 #            this world never uses. Columns lose the prop__ prefix and take
 #            source.yaml's column words where it renames one (consultant_code,
 #            case_capacity, active_cases, occupied_beds, the diary settings,
-#            occurred_at, pathway, episode_number, event_type, appointment_at,
+#            occurred_at, pathway, pathway_number, event_type, appointment_at,
 #            book_type); created_sim_time is otherwise created_at; each table's
 #            identity takes a domain name (patient_id / patient_key, event_key,
 #            the key clinical_event_resources.event_id names in the extract;
@@ -116,8 +116,8 @@
 #            nanoseconds: elected `instant: timestamp`, as source.yaml does.
 #            engine__waiter's requested_at and deadline stay raw BIGINT: the
 #            table is empty, so there is no row to check their meaning on.
-#            patients.birth_date stays the VARCHAR the emit carries (%Y-%m-%d
-#            on all 15,359 rows), as in the extract.
+#            patients.birth_date is a %Y-%m-%d string on all 15,359 rows:
+#            rendered a DATE, as in the extract.
 #
 # Columns dropped, but not by us: a `temporal_class: slice_only` column is
 # always omitted with a notice: the patient's nine entered__<pathway> instants
@@ -150,6 +150,9 @@ keys:
 
 base:
   render:
+    - table: records__patient
+      render:
+        prop__birth_date: {date_parse: "%Y-%m-%d"}
     - table: records__engine__booking
       render:
         prop__requested_at: {instant: timestamp}
@@ -173,24 +176,24 @@ base:
       columns:
         presentation_id: patient_id
         created_sim_time: created_at
-        prop__state__patient_intake: state__patient_intake
-        prop__run__patient_intake: run__patient_intake
-        prop__state__ed_attendance: state__ed_attendance
-        prop__run__ed_attendance: run__ed_attendance
-        prop__state__inpatient_spell: state__inpatient_spell
-        prop__run__inpatient_spell: run__inpatient_spell
-        prop__state__outpatient_pathway: state__outpatient_pathway
-        prop__run__outpatient_pathway: run__outpatient_pathway
-        prop__state__diagnostic_request: state__diagnostic_request
-        prop__run__diagnostic_request: run__diagnostic_request
-        prop__state__cancer_pathway: state__cancer_pathway
-        prop__run__cancer_pathway: run__cancer_pathway
-        prop__state__surgical_pathway: state__surgical_pathway
-        prop__run__surgical_pathway: run__surgical_pathway
-        prop__state__post_discharge_followup: state__post_discharge_followup
-        prop__run__post_discharge_followup: run__post_discharge_followup
-        prop__state__fft_survey: state__fft_survey
-        prop__run__fft_survey: run__fft_survey
+        prop__state__patient_intake: patient_intake_status
+        prop__run__patient_intake: patient_intake_count
+        prop__state__ed_attendance: ed_attendance_status
+        prop__run__ed_attendance: ed_attendance_count
+        prop__state__inpatient_spell: inpatient_spell_status
+        prop__run__inpatient_spell: inpatient_spell_count
+        prop__state__outpatient_pathway: outpatient_pathway_status
+        prop__run__outpatient_pathway: outpatient_pathway_count
+        prop__state__diagnostic_request: diagnostic_request_status
+        prop__run__diagnostic_request: diagnostic_request_count
+        prop__state__cancer_pathway: cancer_pathway_status
+        prop__run__cancer_pathway: cancer_pathway_count
+        prop__state__surgical_pathway: surgical_pathway_status
+        prop__run__surgical_pathway: surgical_pathway_count
+        prop__state__post_discharge_followup: post_discharge_followup_status
+        prop__run__post_discharge_followup: post_discharge_followup_count
+        prop__state__fft_survey: fft_survey_status
+        prop__run__fft_survey: fft_survey_count
         prop__gender_code: gender_code
         prop__imd_decile: imd_decile
         prop__primary_condition: primary_condition
@@ -202,7 +205,7 @@ base:
         prop__comorbidity_count: comorbidity_count
         prop__frailty_band: frailty_band
         prop__gp_practice_code: gp_practice_code
-        prop__age: age
+        prop__age: age_at_first_contact
         prop__surgical_referred: surgical_referred
         prop__cancer_referred: cancer_referred
         prop__diagnostic_required: diagnostic_required
@@ -262,7 +265,7 @@ base:
         created_sim_time: created_at
         prop__capacity__units: case_capacity
         prop__capacity__allocated: active_cases
-        prop__capacity__retiring: retiring
+        prop__capacity__retiring: closing_to_new_patients
         ref_index__capacity__queue: specialty_queue_key
         prop__entity_code: consultant_code
         prop__main_specialty: main_specialty
@@ -289,7 +292,7 @@ base:
         created_sim_time: created_at
         prop__capacity__units: bed_capacity
         prop__capacity__allocated: occupied_beds
-        prop__capacity__retiring: retiring
+        prop__capacity__retiring: closing_to_new_patients
         ref_index__capacity__queue: specialty_queue_key
         prop__entity_code: ward_code
         prop__main_specialty: main_specialty
@@ -367,7 +370,7 @@ base:
         prop__booking__discipline: booking_discipline
         prop__booking__window: working_window
         prop__booking__next_opening: next_opening_at
-        prop__booking__retiring: retiring
+        prop__booking__retiring: closing_to_new_patients
         prop__main_specialty: main_specialty
       descriptions: &diary_descriptions
         prop__booking__next_opening: >-
@@ -400,7 +403,7 @@ base:
         ref_kind__subject: subject_kind
         ref_index__subject: patient_key
         prop__lifecycle: pathway
-        prop__run: episode_number
+        prop__run: pathway_number
         prop__decision_type: event_type
         prop__context: context
       descriptions:
@@ -411,8 +414,8 @@ base:
         ref_index__subject: Integer key of that patient; join to patients.patient_key.
         prop__lifecycle: The care pathway that recorded the event.
         prop__run: >-
-          Which episode of that pathway for this patient, from 1: patient,
-          pathway and episode_number together are one attendance, spell or
+          Which time through that pathway for this patient, from 1: patient,
+          pathway and pathway_number together are one attendance, spell or
           referral.
         prop__decision_type: The kind of event (ed_arrival, triage, ...).
         prop__context: >-
@@ -467,15 +470,15 @@ base:
       columns:
         record_index: specialty_queue_key
         created_sim_time: created_at
-        prop__serves: serves
-        prop__discipline: discipline
+        prop__serves: waiting_for
+        prop__discipline: priority_rule
         prop__on_full: on_full
         prop__shared__main_specialty: main_specialty
       descriptions:
         record_index: >-
           Integer key of this queue; consultants' and wards'
           specialty_queue_key joins it.
-        prop__serves: What the queue hands out, consultant or ward (a bed).
+        prop__serves: What its patients wait for, a consultant or a bed on a ward.
         prop__discipline: The order waiters are served in; priority on every row.
         prop__on_full: What a request does when none is free; queue on every row.
         prop__shared__main_specialty: The specialty whose consultants or wards share this queue.
@@ -508,7 +511,7 @@ base:
         prop__deadline: deadline
         prop__attend_rule: attend_rule
         prop__lifecycle: pathway
-        prop__run: episode_number
+        prop__run: pathway_number
         prop__book_rule: book_rule
         prop__on_renege: on_renege
         prop__status: status

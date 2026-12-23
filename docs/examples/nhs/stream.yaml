@@ -35,8 +35,8 @@
 #   nhs.clinical_event   119,757  the clinical event log: c only
 #
 # - nhs.patient: the after-image is the patients table's row: demographics,
-#   clinical attributes, care status, and each lifecycle's state__<pathway>
-#   (current state, NULL until it starts) and run__<pathway> (episode number).
+#   clinical attributes, care status, and each lifecycle's <pathway>_status
+#   (current state, NULL until it starts) and <pathway>_count (times started).
 #   The change scope is the kind's full audited set: every pathway step, status
 #   or flag change is a `u`. Not projected, as in source: the pathway dice the
 #   simulation pre-rolls at arrival (admission_disposition, diagnostic_required,
@@ -59,12 +59,12 @@
 #   ignores it: it equals total_beds on every ward. Which patient took or
 #   freed the bed is a collection (ward.capacity__holders, the source
 #   export's ward_stays): a config carries one `content`, so it cannot ride
-#   beside these state-changes topics; nhs.patient's state__inpatient_spell
+#   beside these state-changes topics; nhs.patient's inpatient_spell_status
 #   moving to ward_assignment, and later to inpatient_discharged or deceased,
 #   is the same moment from the patient's side.
 # - nhs.clinical_event: one `c` per decision a pathway made (the kind has no
 #   tracked property): event_id (the source's clinical_events.id), patient_id,
-#   pathway, episode_number and event_type. Not projected, as in source:
+#   pathway, pathway_number and event_type. Not projected, as in source:
 #   context (on every row only {"stage": ...}, the pathway state nhs.patient
 #   already carries).
 #
@@ -140,6 +140,25 @@ streams:
                  full_name, birth_date]
     rename:
       presentation_id: patient_id
+      state__patient_intake: patient_intake_status
+      run__patient_intake: patient_intake_count
+      state__ed_attendance: ed_attendance_status
+      run__ed_attendance: ed_attendance_count
+      state__inpatient_spell: inpatient_spell_status
+      run__inpatient_spell: inpatient_spell_count
+      state__outpatient_pathway: outpatient_pathway_status
+      run__outpatient_pathway: outpatient_pathway_count
+      state__diagnostic_request: diagnostic_request_status
+      run__diagnostic_request: diagnostic_request_count
+      state__cancer_pathway: cancer_pathway_status
+      run__cancer_pathway: cancer_pathway_count
+      state__surgical_pathway: surgical_pathway_status
+      run__surgical_pathway: surgical_pathway_count
+      state__post_discharge_followup: post_discharge_followup_status
+      run__post_discharge_followup: post_discharge_followup_count
+      state__fft_survey: fft_survey_status
+      run__fft_survey: fft_survey_count
+      age: age_at_first_contact
 
   - name: nhs.appointment
     kind: engine__booking
@@ -163,7 +182,7 @@ streams:
       entity_code: consultant_code
       capacity__units: case_capacity
       capacity__allocated: active_cases
-      capacity__retiring: retiring
+      capacity__retiring: closing_to_new_patients
       capacity__queue: specialty_queue_id
 
   - name: nhs.ward
@@ -177,7 +196,7 @@ streams:
       presentation_id: ward_id
       entity_code: ward_code
       capacity__allocated: occupied_beds
-      capacity__retiring: retiring
+      capacity__retiring: closing_to_new_patients
       capacity__queue: specialty_queue_id
 
   - name: nhs.clinical_event
@@ -187,5 +206,5 @@ streams:
       record_index: event_id
       subject: patient_id
       lifecycle: pathway
-      run: episode_number
+      run: pathway_number
       decision_type: event_type

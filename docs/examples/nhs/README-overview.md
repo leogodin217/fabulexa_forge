@@ -24,5 +24,5 @@ which visit, what happened next. Then look at `appointments`: how many were
 attended, and how many did the patient miss? Two things to know before you
 count. An appointment can be booked for a date after the data ends, in some
 cases months after, so some are still only confirmed. And
-`clinical_events.episode_number` counts from 1 on each path, so one visit is
+`clinical_events.pathway_number` counts from 1 on each path, so one visit is
 the patient, the path and that number together.
