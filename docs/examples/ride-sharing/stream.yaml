@@ -5,9 +5,9 @@
 #
 # Written from `fabulexa-forge init --mode streaming` on the 4a284c048
 # ride-sharing emit, its ATLAS.md and the export-config skill. Every count
-# below was queried on that emit (run.duckdb opened read-only, and the feed
-# written once with --fast).
-# Counts checked on composite 65e40fad5 (base format 20): no row moved.
+# below was first queried on that emit (run.duckdb opened read-only, and the
+# feed written once with --fast).
+# Counts checked on composite fdd34de09 (base format 20): rows moved (composite #221, 10,000 generated riders); the counts below are of that emit.
 #
 # What it teaches: a CDC feed over a normalized schema carries a record's own
 # fields (the trip's rider rides along) but no link table (its pickup zone
@@ -21,11 +21,11 @@
 # and its payload keys use the source table's column names, so a consumer
 # joins the feed against the source export without meeting an engine noun.
 #
-# Topic set (two topics, events on 4a284c048)
+# Topic set (two topics, events on fdd34de09)
 # -------------------------------------------
-#   rides.trip      7,971  the trips table's changes: 1,454 c, 5,066 u, 1,451 d
+#   rides.trip      8,465  the trips table's changes: 1,531 c, 5,406 u, 1,528 d
 #                          (3 trips still underway at the horizon)
-#   rides.driver    1,083  the fleet's allocation: 6 c, 1,077 u (each a busy
+#   rides.driver    1,009  the fleet's allocation: 6 c, 1,003 u (each a busy
 #                          change); no driver leaves the fleet
 #
 # - rides.trip: the after-image is the trips row: rider_id (the rider who
@@ -54,10 +54,11 @@
 #     state = 'matching' events mark each wait's start.
 #
 # Not streamed, and why (the init proposal streams seven kinds):
-#   - rider (12) and zone (5): no tracked property, created at seed and never
-#     changed; consumers take them from the source export's riders and zones
+#   - rider (10,000) and zone (5): created at seed and never changed (a
+#     rider's one tracked property, name, is written once at the start);
+#     consumers take them from the source export's riders and zones
 #     (rides.trip's rider_id joins riders.id).
-#   - engine__decision (1,454): the pickup zone assignments, `c` only, whose
+#   - engine__decision (1,531): the pickup zone assignments, `c` only, whose
 #     payload names only the trip; they repeat trip_parties.
 #   - engine__queue (1 row of configuration, never changed): the source
 #     export's dispatch_queues.

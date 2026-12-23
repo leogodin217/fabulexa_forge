@@ -1,10 +1,11 @@
 # ride-sharing — one week of rider match-wait
 
-One region, one week from 2026-01-05: twelve riders each request their own
-trips through the day, 1,454 in all, and a fleet of six drivers picks them
-up. Every driver shares one dispatch queue, so at the morning and evening
-rush, when all six are busy, a trip waits for a driver; 914 trips waited,
-from eight seconds to 98 minutes.
+One region, one week from 2026-01-05: 10,000 registered riders each request
+their own trips through the day, 1,531 in all, and a fleet of six drivers
+picks them up. Most riders never ride that week: 1,406 of them made a trip.
+Every driver shares one dispatch queue, so at the morning and evening rush,
+when all six are busy, a trip waits for a driver; 1,028 trips waited, from
+about a second to 79 minutes.
 
 Five configs read the same emit. The warehouse (`dimensional.yaml`) and the
 app database (`source.yaml`) show that wait; the answer key (`base.yaml`)
@@ -68,10 +69,10 @@ Result:
 
 | waits | mean_wait_minutes |
 |---:|---:|
-| 914 | 21.9 |
+| 1028 | 28.2 |
 
 The journey gives the same answer: the rows of `fact_trip_state` where
-`fact_trip_state.state` is `matching` are the same 914 waits at the same
+`fact_trip_state.state` is `matching` are the same 1,028 waits at the same
 instants, one the queue's record of the wait and one the trip's.
 
 ```sql
@@ -86,7 +87,7 @@ Result:
 
 | waits | mean_wait_minutes |
 |---:|---:|
-| 914 | 21.9 |
+| 1028 | 28.2 |
 
 A wait can also end without a driver, three ways: the rider gives up (their
 patience runs out), the trip is turned away, or it leaves the line on its own (a
@@ -95,9 +96,9 @@ wait's row then closes at that instant all the same, so `matched_at` is when the
 trip left the queue, not proof of a match. The trip's next state tells which: in
 `fact_trip_state`, the row whose `fact_trip_state.entered_at` is the wait's end is
 `en_route` after a match, and anything else is a wait that ended without one.
-In this world none did: the drivers' capacity holds number 1,454, one per
+In this world none did: the drivers' capacity holds number 1,531, one per
 trip (the decision log of [`dimensional.yaml`](dimensional.yaml)), so every one
-of the 914 waits ended in a match and `matched_at` is its instant.
+of the 1,028 waits ended in a match and `matched_at` is its instant.
 
 When do they wait? Demand peaks at the morning and evening rush, the waits
 pile up there, and they grow longest late in each rush, as the queue backs
@@ -117,16 +118,17 @@ Result:
 
 | hour_of_day | waits | mean_wait_minutes |
 |---:|---:|---:|
-| 7 | 93 | 8.1 |
-| 8 | 135 | 17.7 |
-| 9 | 197 | 32.1 |
-| 10 | 29 | 32.0 |
-| 11 | 7 | 33.6 |
-| 12 | 1 | 13.5 |
-| 16 | 102 | 9.4 |
-| 17 | 165 | 19.0 |
-| 18 | 161 | 29.6 |
-| 19 | 24 | 21.9 |
+| 7 | 137 | 12.5 |
+| 8 | 191 | 29.7 |
+| 9 | 172 | 44.0 |
+| 10 | 28 | 32.9 |
+| 11 | 15 | 8.4 |
+| 12 | 1 | 1.9 |
+| 16 | 119 | 9.2 |
+| 17 | 169 | 25.7 |
+| 18 | 165 | 40.6 |
+| 19 | 21 | 31.1 |
+| 20 | 10 | 16.7 |
 
 No trip waited in any other hour.
 
@@ -164,7 +166,7 @@ Result:
 
 | waits | mean_wait_minutes |
 |---:|---:|
-| 914 | 21.9 |
+| 1028 | 28.2 |
 
 `dispatch_queue_waits.trip_id` joins `trips.id`, and
 `drivers.dispatch_queue_id` joins `dispatch_queues.id`: the one queue, `fifo`,
@@ -179,9 +181,51 @@ same trip in request order).
 
 Exercise: find each rider's third trip. Number every rider's trips in the
 order they were requested, starting again for each rider, and keep the third.
-Which riders made their third request on the first day?
+How many riders have one, and on which day did each make it?
 
-Who rides, and who waits? Each loyalty tier is four riders:
+Most riders never ride. `dim_rider` holds every registered rider, and a rider
+with no trip has no row in `fact_trip`, so an average per rider depends on
+which riders it counts: over the rider table it is a fraction of a trip, over
+the riders who rode it is about one.
+
+```sql
+-- on the dimensional.yaml export
+select count(*) as riders,
+       count(*) filter (where trips > 0) as riders_with_trips,
+       round(avg(trips), 2) as trips_per_rider,
+       round(avg(trips) filter (where trips > 0), 2) as trips_per_rider_who_rode
+from (select r.rider_id, count(t.trip_id) as trips
+      from dim_rider r
+      left join fact_trip t using (rider_id)
+      group by 1);
+```
+
+Result:
+
+| riders | riders_with_trips | trips_per_rider | trips_per_rider_who_rode |
+|---:|---:|---:|---:|
+| 10000 | 1406 | 0.15 | 1.09 |
+
+An inner join from `fact_trip` to `dim_rider` sees only the 1,406. And
+`dim_rider.rider_name` is a first name, shared by many riders: the 10,000
+riders carry 647 names, so count or join riders by `dim_rider.rider_id`,
+never by name.
+
+```sql
+-- on the dimensional.yaml export
+select count(*) as riders, count(distinct rider_name) as first_names
+from dim_rider;
+```
+
+Result:
+
+| riders | first_names |
+|---:|---:|
+| 10000 | 647 |
+
+Who rides, and who waits? Each loyalty tier is about a third of the riders
+(bronze 3,432, silver 3,331, gold 3,237), and this query counts trips, not
+riders: a rider with no trip is not in it.
 
 ```sql
 -- on the dimensional.yaml export
@@ -200,9 +244,9 @@ Result:
 
 | loyalty | trips | waits | mean_wait_minutes |
 |---|---:|---:|---:|
-| bronze | 461 | 288 | 22.4 |
-| gold | 498 | 322 | 22.8 |
-| silver | 495 | 304 | 20.5 |
+| bronze | 509 | 336 | 28.1 |
+| gold | 529 | 360 | 26.9 |
+| silver | 493 | 332 | 29.5 |
 
 The queue serves every tier alike: loyalty is carried on the rider, and no
 rule of this world reads it. In the app database the same link is
@@ -226,7 +270,7 @@ Result:
 
 | status_matching | state_matching |
 |---:|---:|
-| 0 | 914 |
+| 0 | 1028 |
 
 `trips.state` is the trip lifecycle's state, and its changes in `versions`
 enter `matching` at exactly each wait's `dispatch_queue_waits.joined_at`. The

@@ -3,9 +3,9 @@
 # uv run fabulexa-forge export docs/examples/ride-sharing/bundle docs/examples/ride-sharing/base.yaml <out>.duckdb --fmt duckdb
 #
 # Written from the 4a284c048 ride-sharing emit's sidecar, its ATLAS.md and the
-# export-config skill. Every count below was queried on that emit (row_census,
-# or run.duckdb opened read-only).
-# Counts checked on composite 65e40fad5 (base format 20): no row moved.
+# export-config skill. Every count below was first queried on that emit
+# (row_census, or run.duckdb opened read-only).
+# Counts checked on composite fdd34de09 (base format 20): rows moved (composite #221, 10,000 generated riders); the counts below are of that emit.
 #
 # What it teaches: the answer key. Base mode reconstructs one flat table per
 # records kind at the tape's end: every tracked property carries its LATEST
@@ -20,19 +20,20 @@
 # ones source uses.
 #
 # Census (trunk, row_census):
-#   records__trip              1,454  completed 1,246, cancelled 205, 3 still
+#   records__trip              1,531  completed 1,316, cancelled 212, 3 still
 #                                     underway at the horizon; each made by
 #                                     its rider (rate_per, link rider)
-#   records__rider                12
+#   records__rider            10,000  1,406 of them made a trip; name a first
+#                                     name (647 distinct), not an id
 #   records__zone                  5
 #   records__driver                6  unit capacity, region metro; each
 #                                     references the one dispatch queue
-#   records__engine__decision  1,454  pickup_assigned, one per trip; subject
+#   records__engine__decision  1,531  pickup_assigned, one per trip; subject
 #                                     a trip, context {} on every row
 #   records__engine__queue         1  serves driver, fifo, on_full queue,
 #                                     region metro
 #   records__engine__pairing       0  the world declares no match
-#   history                   14,675  the tracked series base reads
+#   history                   25,398  the tracked series base reads
 #   membership__* (5 tables)          trip.roles__output 0 rows; base writes
 #                                     none
 #
@@ -140,6 +141,9 @@ base:
       descriptions:
         record_index: Integer key of this rider.
         presentation_id: The rider's id; source's riders.id.
+        prop__name: >-
+          The rider's first name, shared by many riders: tell riders apart
+          by rider_id.
         prop__loyalty: Loyalty tier (gold, silver or bronze).
 
     - table: records__zone
