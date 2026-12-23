@@ -54,15 +54,12 @@ class TestVariants:
     def test_variant_fails_exactly_its_checks(
         self, variant: SpanningVariant, base_fixtures: dict[str, Path]
     ) -> None:
-        """The set of failed check ids equals variant.fails."""
-        with open_emit(base_fixtures[variant.defect.name]) as emit:
-            report = conformance.validate(emit)
-        failed = {r.check for r in report.results if not r.passed}
-        assert failed == variant.fails, (variant.clause, report.results)
-
-    def test_variant_opens(
-        self, variant: SpanningVariant, base_fixtures: dict[str, Path]
-    ) -> None:
-        """open_emit accepts the variant; validate, not the reader, judges it."""
+        """open_emit accepts the variant; validate, not the reader, judges it, with
+        a full report whose set of failed check ids equals variant.fails."""
         with open_emit(base_fixtures[variant.defect.name]) as emit:
             assert emit.sidecar.base_format_version == SUPPORTED_BASE_FORMAT_VERSION
+            report = conformance.validate(emit)
+        assert tuple(r.check for r in report.results) == _VALIDATE_IDS
+        assert report.ok is False
+        failed = {r.check for r in report.results if not r.passed}
+        assert failed == variant.fails, (variant.clause, report.results)
