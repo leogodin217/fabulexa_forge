@@ -91,7 +91,7 @@ Result:
   `_ns` and are nanoseconds: a day is 86,400,000,000,000. Times are Portland's
   own, and the clock changes on 2025-11-02, 2026-03-08 and 2026-11-01.
 - **`shifts` holds the finance calendar too**: the paydays, the sending of reminders and the month
-  ends are rows of it, under the `shift_patterns` that have no `turn`.
+  ends are rows of it, under the `shift_patterns` that have no `shift_type`.
 - **`old_site_cards`** is what was copied from the system before this one, on
   2025-10-01. Everything that names a card was there before that day.
 

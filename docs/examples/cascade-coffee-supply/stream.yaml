@@ -94,7 +94,7 @@ streams:
       credit_limit: credit_limit_cents
       last_statement_on: last_statement_at
       last_paid_on: last_paid_at
-      latest_quote: latest_quote_id
+      latest_quote: last_accepted_quote_id
       awaits_hire: awaits_vacancy_id
     render:
       onboarded_on: {instant: timestamp}
@@ -149,6 +149,7 @@ streams:
       state__delivery: status
       for_order: order_id
       deliver_to: deliver_to_site_id
+      sent_again: replacement_sent
     render:
       promised_by: {instant: timestamp}
       delivered_at: {instant: timestamp}
@@ -174,6 +175,7 @@ streams:
       delivery_charge: delivery_charge_cents
       amount: amount_cents
       amount_outstanding: balance_cents
+      days_past_due: aging_bucket_days
     render:
       issued_on: {instant: timestamp}
       due_on: {instant: timestamp}
@@ -226,6 +228,9 @@ streams:
       work_order: work_order_id
       technician: technician_id
       technician_on_call: on_call_technician_id
+      machine_is: reported_condition
+      came_in_by: channel
+      seen_to_by: last_handled_by
       charge_taken_off: delivery_charge_taken_off
 
   - name: cascade.work_order
