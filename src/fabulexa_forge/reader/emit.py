@@ -3,7 +3,7 @@
 Provides open_emit (file-location, JSON-parse, Sidecar.from_raw delegation,
 read-only DuckDB open), the Emit handle (query, query_typed,
 query_typed_batches, query_batches, register_staged, close, context manager),
-and connect_configured (any other DuckDB database under the emit connection's
+and configured_connection (any other DuckDB database under the emit connection's
 resource settings).
 """
 
@@ -72,6 +72,12 @@ _PYTHON_TRACE_RE = re.compile(r"\n\nAt:\n(?:  .+\(\d+\): .+\n)+\Z")
 
 # Per-process spill directories already scheduled for removal at exit.
 _REMOVE_AT_EXIT: set[Path] = set()
+
+# The spill subdirectories of the configured connections open now: one entry per
+# open `configured_connection`, removed (from disk and here) when it closes, and
+# whatever remains removed at exit by one hook (`_remove_live_spill_dirs`).
+_LIVE_SPILL_DIRS: set[Path] = set()
+_live_spill_hook_registered = False
 
 # Numbers each configured connection's spill subdirectory, per process.
 _CONNECTION_NUMBERS = itertools.count(1)
@@ -218,7 +224,7 @@ class _DuckDBSettings:
 def _duckdb_settings() -> _DuckDBSettings:
     """Build the emit connection's DuckDB settings from the environment.
 
-    The one settings builder: `_open_duckdb_readonly` and `connect_configured`
+    The one settings builder: `_open_duckdb_readonly` and `configured_connection`
     both read through it, so every reader-opened connection carries the same
     thread cap, memory limit and spill directory, with the same refusals.
 
@@ -242,9 +248,9 @@ def _connection_spill_dir(process_spill_dir: Path) -> Path:
 
     `<process_spill_dir>/conn-<n>-<random>`, `n` a per-process counter, created
     atomically now (`tempfile.mkdtemp`, so a name is never shared, even with another
-    process spilling into the same user-set directory) and registered for removal
-    at process exit, so two configured connections never share spill files and
-    none is left behind under a user-set directory.
+    process spilling into the same user-set directory) and entered in
+    `_LIVE_SPILL_DIRS` until `_release_spill_dir`. The process's first call
+    registers `_remove_live_spill_dirs` at exit, its only registration.
 
     Args:
         process_spill_dir: The process spill directory (`_duckdb_temp_dir`).
@@ -255,6 +261,7 @@ def _connection_spill_dir(process_spill_dir: Path) -> Path:
     Raises:
         RuntimeEnvironmentError: The subdirectory cannot be created.
     """
+    global _live_spill_hook_registered
     prefix = f"{_CONNECTION_SPILL_PREFIX}{next(_CONNECTION_NUMBERS)}-"
     try:
         path = Path(tempfile.mkdtemp(prefix=prefix, dir=process_spill_dir))
@@ -264,8 +271,24 @@ def _connection_spill_dir(process_spill_dir: Path) -> Path:
             "could not be created "
             f"(set {_DUCKDB_TEMP_DIR_ENV} to a writable directory): {exc}"
         ) from exc
-    atexit.register(shutil.rmtree, path, ignore_errors=True)
+    if not _live_spill_hook_registered:
+        atexit.register(_remove_live_spill_dirs)
+        _live_spill_hook_registered = True
+    _LIVE_SPILL_DIRS.add(path)
     return path
+
+
+def _release_spill_dir(path: Path) -> None:
+    """Remove a configured connection's spill subdirectory from disk and from
+    `_LIVE_SPILL_DIRS`."""
+    shutil.rmtree(path, ignore_errors=True)
+    _LIVE_SPILL_DIRS.discard(path)
+
+
+def _remove_live_spill_dirs() -> None:
+    """Release every spill subdirectory still live (the exit hook)."""
+    for path in sorted(_LIVE_SPILL_DIRS):
+        _release_spill_dir(path)
 
 
 def _memory_limit_refused(memory_limit: str) -> bool:
@@ -313,7 +336,7 @@ def run_database_error(prefix: str, exc: Exception) -> RunDatabaseError:
     carries one appended sentence naming FABULEXA_FORGE_DUCKDB_MEMORY_LIMIT, and
     an error raised in a registered Python function loses the trace of local
     paths DuckDB appends to it (the chained `exc` still holds it). Public
-    so a connection opened by `connect_configured` reports running out of memory
+    so a connection opened by `configured_connection` reports running out of memory
     exactly as the emit connection does.
 
     Args:
@@ -373,47 +396,59 @@ def _open_duckdb_readonly(run_duckdb_path: Path) -> "_duckdb.DuckDBPyConnection"
     return conn
 
 
-def connect_configured(database: str) -> "_duckdb.DuckDBPyConnection":
-    """Open a DuckDB database under the reader's three resource settings.
+@contextmanager
+def configured_connection(
+    database: str,
+) -> "Iterator[_duckdb.DuckDBPyConnection]":
+    """Open a DuckDB database under the reader's three resource settings, for
+    the length of the `with` block.
 
     The thread cap, memory limit and spill directory `open_emit` applies to the
     emit connection, read from the same environment variables, with the same
     defaults and the same refusals (one shared builder; `_open_duckdb_readonly`
     uses it too). The connection spills into its own subdirectory of the
     process spill directory (`conn-<n>-<random>`, `n` a per-process counter),
-    created atomically on open and registered for removal at process exit, so
-    two configured connections never share spill files and none is left behind under
-    FABULEXA_FORGE_DUCKDB_TEMP_DIR. No setting changes what a statement returns.
-    The session starts in UTC (`_INITIAL_ZONE_SQL`).
+    created atomically on open, so two configured connections never share spill
+    files. On leaving the block the connection is closed and its subdirectory
+    removed, so what the process keeps is bounded by the connections open at
+    once; one exit hook removes those still open at process exit. No setting
+    changes what a statement returns. The session starts in UTC
+    (`_INITIAL_ZONE_SQL`).
 
     Args:
         database: ":memory:" for an in-memory instance, or the path of a
             database file to create or open read-write.
 
-    Returns:
+    Yields:
         An open connection with `threads`, `memory_limit` and `temp_directory`
         set.
 
     Raises:
         RuntimeEnvironmentError: An environment variable carries a value
             `open_emit` would refuse, or the subdirectory cannot be created.
-        ExportRuntimeError: The database file cannot be created or opened.
+        ExportRuntimeError: The database file cannot be created or opened;
+            DuckDB's error is its cause.
     """
     import duckdb
 
     settings = _duckdb_settings()
-    settings = dataclasses.replace(
-        settings, temp_directory=_connection_spill_dir(settings.temp_directory)
-    )
+    spill_dir = _connection_spill_dir(settings.temp_directory)
     try:
-        conn = duckdb.connect(database, config=settings.config())
-        conn.execute(_INITIAL_ZONE_SQL)
-    except Exception as exc:
-        _raise_if_memory_limit_refused(settings.memory_limit, exc)
-        raise ExportRuntimeError(
-            f"failed to open DuckDB database at {database}: {exc}"
-        ) from exc
-    return conn
+        settings = dataclasses.replace(settings, temp_directory=spill_dir)
+        try:
+            conn = duckdb.connect(database, config=settings.config())
+            conn.execute(_INITIAL_ZONE_SQL)
+        except Exception as exc:
+            _raise_if_memory_limit_refused(settings.memory_limit, exc)
+            raise ExportRuntimeError(
+                f"failed to open DuckDB database at {database}: {exc}"
+            ) from exc
+        try:
+            yield conn
+        finally:
+            conn.close()
+    finally:
+        _release_spill_dir(spill_dir)
 
 
 def _open_batch_cursor(

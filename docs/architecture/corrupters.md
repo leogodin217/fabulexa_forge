@@ -67,7 +67,7 @@ run.duckdb + base.json (conformant)
         ▼
    CorruptState: {table_name → WorkingTable(spec, arrow)}   ← every source table,
         │        + one working connection                     materialized once (verbatim)
-        │          (connect_configured: the reader's thread cap, memory limit, spill dir)
+        │          (configured_connection: the reader's thread cap, memory limit, spill dir)
         │  for each operation, in order (seeded from (seed, op_index)):
         │    Target → resolve tables (lexicographic) → filter each CURRENT WorkingTable
         │             by where → canonical content order → pooled unit sequence
@@ -113,7 +113,7 @@ out/
 | [`corrupters/mirrors.py`](../../src/fabulexa_forge/corrupters/mirrors.py) | The set-based `history` mirrors the history oracles and the handlers read, each one statement over a relation of touched keys whatever the key count: each series' anchor (`series_anchors`), the C6 round-trip verdict (`c6_failures`), C13's genesis clause (`c13_genesis_failures`), a `(kind, property)` pair's presence (`pairs_present`) and the series timelines (`series_timelines`) |
 | [`corrupters/self_check.py`](../../src/fabulexa_forge/corrupters/self_check.py) | `check_output_against_manifest` — the runtime agreement guarantee (§ The self-check and the agreement harness) |
 | [`corrupters/engine.py`](../../src/fabulexa_forge/corrupters/engine.py) | `corrupt_emit` — the driver: guard single-branch, verify source conformance, validate the config, materialize the working set and open the working connection, thread the operations and resolve each one's impact, write the output, assemble the manifest, run the self-check, write the manifest |
-| [`corrupters/base_writer.py`](../../src/fabulexa_forge/corrupters/base_writer.py) | `write_base_emit` — the base-emit writer (the output opened through `connect_configured`, `row_census` recomputed, the `forge_corruption` marker written with each run's `orphan_keys`); the one place in the package that writes base-format knowledge, deliberately kept out of the schema-agnostic `writers/` |
+| [`corrupters/base_writer.py`](../../src/fabulexa_forge/corrupters/base_writer.py) | `write_base_emit` — the base-emit writer (the output opened through `configured_connection`, `row_census` recomputed, the `forge_corruption` marker written with each run's `orphan_keys`); the one place in the package that writes base-format knowledge, deliberately kept out of the schema-agnostic `writers/` |
 | [`corrupters/manifest.py`](../../src/fabulexa_forge/corrupters/manifest.py) | The manifest value/model types — `CheckCode`, `Sentinel`, `ImpactCode`, `DEFECT_MANIFEST_VERSION` (5), `normalize_impact`, `RowCategory`, `RowRef`, `Locator` (`ColumnLocator` / `RowLocator` / `CellLocator`), `OrphanKeyModel`, `DefectRecord`, `ManifestDefect`, `DefectSource`, `DefectCounts`, `DefectManifest` |
 | [`corrupters/manifest_build.py`](../../src/fabulexa_forge/corrupters/manifest_build.py) | `build_defect_manifest`, `write_defect_manifest`, `derive_defect_id` — canonicalization, id assignment, locator checks against the source sidecar's table registry, and byte-deterministic serialization |
 | [`corrupters/fingerprint.py`](../../src/fabulexa_forge/corrupters/fingerprint.py) | `fingerprint_config` — the config fingerprint |
@@ -139,7 +139,7 @@ out/
   layer's `require_single_branch` guard and reads table category, column type, identity
   columns, and reference targets from the typed `Sidecar`.
 - **The reader's resource settings bind every DuckDB instance.** The run's one working
-  connection and the output `run.duckdb` open through the reader's `connect_configured`
+  connection and the output `run.duckdb` open through the reader's `configured_connection`
   ([`reader.md`](reader.md)), so `FABULEXA_FORGE_DUCKDB_THREADS`,
   `FABULEXA_FORGE_DUCKDB_MEMORY_LIMIT` and `FABULEXA_FORGE_DUCKDB_TEMP_DIR` govern a
   corrupt run exactly as they govern an export, with the same refusals; an out-of-memory
@@ -725,7 +725,7 @@ and `mutate_cells` ever reach `history` — near-duplicate `jitter` is confined 
 The working set is one Arrow table per sidecar table, materialized once through
 `Emit.query_typed`. The operations' DuckDB work goes through one **working connection**: an
 in-memory DuckDB instance the `CorruptState` opens on construction through
-`connect_corrupt(":memory:")`: the reader's `connect_configured`, under the emit
+`corrupt_connection(":memory:")`: the reader's `configured_connection`, under the emit
 connection's thread cap, memory limit and spill directory, spilling into its own
 subdirectory, with DuckDB's two allocator flush thresholds lowered to 16 MiB on that
 instance alone, so freed buffers go back between operations. Working tables register on it under
@@ -734,7 +734,7 @@ run-unique relation names, each unregistered when the code that registered it is
 placement evaluation, the canonical ordering of populations, the `sentinel` and
 `resample` donor-pool queries, the mutation and retype casts and every impact oracle run
 there. The base-emit writer's canonical sort does not: the writer opens its output
-database through the same `connect_corrupt` and sorts each working table straight into it
+database through the same `corrupt_connection` and sorts each working table straight into it
 on that **output connection**, holding no sorted Arrow copy.
 
 | Holder | Size |
@@ -1930,7 +1930,7 @@ across operations.
 `write_base_emit` serializes the final `CorruptState` to `out_dir`. `run.duckdb`: every
 working table is written from its Arrow table (untouched tables verbatim, corrupted
 tables as the operation output) into a **fresh output DuckDB**, opened through the
-reader's `connect_configured` — the read-only source is never touched — in source table order, each table's columns in working-schema order
+reader's `configured_connection` — the read-only source is never touched — in source table order, each table's columns in working-schema order
 (source order minus any dropped columns), each table's rows in canonical content order.
 `base.json`: the `tables` array is rebuilt **from the written catalog** — each table's
 `rows` is the written row count and each column's `{name, type}` is read back from what

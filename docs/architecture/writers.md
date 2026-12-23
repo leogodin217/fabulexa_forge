@@ -126,20 +126,16 @@ the caller's decision, never the writer's ([`declared-keys.md`](declared-keys.md
 
 ## Forward constraints
 
-- **The export writers open DuckDB outside the reader's settings.** The DuckDB writer's
-  output file ([`writers/duckdb.py`](../../src/fabulexa_forge/writers/duckdb.py)), the
-  relation writer's in-memory instance
-  ([`writers/relation.py`](../../src/fabulexa_forge/writers/relation.py)), the
-  incremental cursor's output file
-  ([`incremental/cursor.py`](../../src/fabulexa_forge/incremental/cursor.py)),
-  the in-memory instance `duckdb_texts` opens per column batch for a CSV's nested cells
+- **Some export instances open DuckDB outside the reader's settings.** The
+  in-memory instance `duckdb_texts` opens per column batch for a CSV's nested cells
   ([`_arrow_cells.py`](../../src/fabulexa_forge/_arrow_cells.py)) and
   `compare`'s instances ([`compare/`](../../src/fabulexa_forge/compare/)) connect
-  without the reader's thread cap, memory limit and spill directory, where the
-  corrupter opens its databases through `connect_configured`
-  ([`reader.md`](reader.md) § DuckDB resources). It is unmeasured as a cost: the
-  export real-emit measurements put the peak in the compile, not the write.
-  Retirement trigger: these instances open through `connect_configured`.
+  without the reader's thread cap, memory limit and spill directory, where the DuckDB
+  writer's output file, the incremental cursor's read of it and the corrupter's
+  databases open through `configured_connection` ([`reader.md`](reader.md) § DuckDB
+  resources). It is unmeasured as a cost: the export real-emit measurements put the
+  peak in the compile, not the write.
+  Retirement trigger: these instances open through `configured_connection`.
 
 ## Boundaries
 

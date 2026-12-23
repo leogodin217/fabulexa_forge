@@ -32,7 +32,7 @@ open_emit(emit_dir)
 
 | Module | Owns |
 |---|---|
-| [`emit.py`](../../src/fabulexa_forge/reader/emit.py) | `open_emit`, the `Emit` handle (`query` row-tuples, `query_batches` batched on a per-answer cursor, `query_typed` columnar, `close`, context manager), the read-only DuckDB open under the thread cap, memory limit and spill directory; `connect_configured`, any other DuckDB database opened under the same three settings; `run_database_error`, the one translation of a DuckDB failure (§ DuckDB resources) |
+| [`emit.py`](../../src/fabulexa_forge/reader/emit.py) | `open_emit`, the `Emit` handle (`query` row-tuples, `query_batches` batched on a per-answer cursor, `query_typed` columnar, `close`, context manager), the read-only DuckDB open under the thread cap, memory limit and spill directory; `configured_connection`, any other DuckDB database opened under the same three settings; `run_database_error`, the one translation of a DuckDB failure (§ DuckDB resources) |
 | [`sidecar.py`](../../src/fabulexa_forge/reader/sidecar.py) | `Sidecar` and its frozen descriptors `ColumnSpec` / `TableSpec` / `BranchEntry` / `RuntimeAnchor`; the three registry views — `Sidecar.types()` (`TypeEntry` / `OriginEntry` / `CapacitySpec` / `QueueSpec`), `Sidecar.lifecycles()` (`LifecycleEntry` / `StateEntry`), `Sidecar.engine_kinds()` (`EngineKindEntry`) — and `Sidecar.role_of()`, the one narrowing point for a kind's `Role`; the typed `PresentationKeys` view (`KeyClaim` / `KeySpace`) + `Sidecar.presentation_keys()`; the advisory row census (`BranchCensus` / `SeriesCensus`); the corruption marks (`CorruptionMark`, `Sidecar.forge_corruption`) and the orphan keys they record (`OrphanKey`, `Sidecar.orphan_keys`); the per-column temporal pair — the `history_tracked` flag + `history_tracked_available()`, the `TemporalClass` literal, and the `Sidecar.temporal_class()` accessor (the single narrowing point); the version gate + structural floor (`Sidecar.from_raw`), registries included |
 | [`records_columns.py`](../../src/fabulexa_forge/reader/records_columns.py) | The records-column taxonomy — `records_column_role`, `ref_index_sibling`, `REF_INDEX_PREFIX`, `REF_KIND_PREFIX`: the one classifier every records-column consumer reads through (§ The records-column taxonomy); the one presentation-type lookup, `presentation_id_type` (§ The records-column taxonomy). The structural-temporal surface — `StructuralInstant`, `structural_instant_columns`, `records_structural_column_is_mutable`: the one answer to which structural columns carry a sim-time instant and which may change after creation (§ The structural-temporal surface) |
 | [`slice_only.py`](../../src/fabulexa_forge/reader/slice_only.py) | `is_slice_only` — the declared-class predicate every mode's `slice_only` policy reads ([`slice-only.md`](slice-only.md)) |
@@ -791,15 +791,18 @@ be read-only and is the author's. DuckDB refuses a second connection to one data
 under a different configuration, and refuses to move a spill directory it has used, so
 a process keeps one setting of each for its life.
 
-**Other databases under the same settings.** `connect_configured(database)` opens any
-other DuckDB database — `":memory:"` or a file created or opened read-write — under the
+**Other databases under the same settings.** `with configured_connection(database) as
+conn:` opens any other DuckDB database for the length of the block — `":memory:"` or a file created or opened read-write — under the
 emit connection's three settings, built by the one settings builder `open_emit` also
 reads, so every reader-opened connection carries the same thread cap, memory limit and
 spill directory, with the same refusals (`RuntimeEnvironmentError`). Each configured
 connection spills into its own `conn-<n>-<random>` subdirectory of the process spill
 directory (`n` a per-process counter, the directory created atomically on open and
-removed at process exit, under a user-set `FABULEXA_FORGE_DUCKDB_TEMP_DIR` too — the
-user's directory itself is left in place); the emit connection spills into the process
+removed, with the connection closed, when the block ends, under a user-set
+`FABULEXA_FORGE_DUCKDB_TEMP_DIR` too — the user's directory itself is left in place).
+What the process keeps is bounded by the connections open at once: a registry of the
+open connections' subdirectories, and one exit hook, registered on the first open,
+that removes those still open at exit; the emit connection spills into the process
 spill directory itself. Two configured connections therefore never share spill files,
 and two processes sharing one user-set directory never remove each other's. A database
 that cannot be created or opened raises `ExportRuntimeError` reading `failed to open
@@ -1116,7 +1119,7 @@ What the reader deliberately does not own:
 | [`derivations.md`](derivations.md) | The interpretive layer that composes the faithful-read builders — the home for reads that reconstruct versions or resolve references |
 | [`row-predicates.md`](row-predicates.md) | The predicate grammar and the rendering authority the builders' predicate conditions compile through |
 | [`dimensional.md`](dimensional.md) | The first reshaping consumer — uses `query_typed`, the `history_tracked` flag, and the faithful-read builders |
-| [`corrupters.md`](corrupters.md) | The base-emit-writing consumer — materializes every table via `query_typed`, reads column metadata and reference targets from the `Sidecar`, reuses the single-branch guard, opens its working and output databases through `connect_configured`, and reads and extends the corruption marks |
+| [`corrupters.md`](corrupters.md) | The base-emit-writing consumer — materializes every table via `query_typed`, reads column metadata and reference targets from the `Sidecar`, reuses the single-branch guard, opens its working and output databases through `configured_connection`, and reads and extends the corruption marks |
 | [`declared-keys.md`](declared-keys.md) | The `declare_keys` capability — the consumer the strict `presentation_keys` accessor exists for |
 | [`documentation-channel.md`](documentation-channel.md) | The downstream documentation channel — the inheritance/provenance rules and render sites built on the documentation view |
 | [`temporal-elections.md`](temporal-elections.md) | The session-zone pin's consumer — the elected temporal renderings whose zone-bearing serialization the pin makes machine-independent |

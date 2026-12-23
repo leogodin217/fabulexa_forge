@@ -8,12 +8,14 @@ inside the window's transaction). CSV: cursor lives in out/.fabulexa-forge-curso
 from __future__ import annotations
 
 import json
+from contextlib import ExitStack
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
 from fabulexa_forge.errors import ExportRuntimeError, IncrementalCursorInvalid
 from fabulexa_forge.exporters.companion import is_companion_artifact_name
+from fabulexa_forge.writers.duckdb import enter_configured_file
 
 _CURSOR_FILE = ".fabulexa-forge-cursor.json"
 _CURRENT_CURSOR_FORMAT_VERSION = 1
@@ -29,7 +31,8 @@ class Cursor:
 
 
 def _read_duckdb_cursor(out: Path) -> Cursor | None:
-    """Read the cursor from a DuckDB warehouse file.
+    """Read the cursor from a DuckDB warehouse file, opened by
+    `configured_connection` under the reader's resource settings.
 
     Args:
         out: Warehouse .duckdb file path.
@@ -38,21 +41,16 @@ def _read_duckdb_cursor(out: Path) -> Cursor | None:
         The stored Cursor, or None for a fresh target.
 
     Raises:
-        IncrementalCursorInvalid: Non-empty catalog without _export_meta.
+        IncrementalCursorInvalid: The file cannot be opened as a DuckDB
+            database, or a non-empty catalog without _export_meta.
+        RuntimeEnvironmentError: A FABULEXA_FORGE_DUCKDB_* variable carries a
+            value the reader refuses.
     """
-    import duckdb
-
     if not out.exists():
         return None
 
-    try:
-        conn = duckdb.connect(str(out))
-    except Exception as exc:
-        raise IncrementalCursorInvalid(
-            f"failed to open warehouse DuckDB at {out}: {exc}"
-        ) from exc
-
-    try:
+    with ExitStack() as stack:
+        conn = enter_configured_file(stack, out, "warehouse", IncrementalCursorInvalid)
         # Check catalog: count all tables and views
         rows = conn.execute("SELECT COUNT(*) FROM information_schema.tables").fetchone()
         total_objects = int(rows[0]) if rows else 0
@@ -106,8 +104,6 @@ def _read_duckdb_cursor(out: Path) -> Cursor | None:
             fingerprint=fingerprint,
             next_window_index=next_window_index,
         )
-    finally:
-        conn.close()
 
 
 def _list_non_hidden(out: Path) -> list[Path]:

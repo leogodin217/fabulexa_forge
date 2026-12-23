@@ -11,13 +11,14 @@ this module just wrote is what makes C2 hold by construction. See
 from __future__ import annotations
 
 import json
+from contextlib import ExitStack
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from fabulexa_forge._sql import quote_identifier
 from fabulexa_forge.corrupters.impact.touched import HISTORY_TABLE
 from fabulexa_forge.corrupters.selection import build_canonical_order_clause
-from fabulexa_forge.corrupters.state import connect_corrupt
+from fabulexa_forge.corrupters.state import corrupt_connection
 from fabulexa_forge.errors import ExportRuntimeError
 from fabulexa_forge.reader.carriage import typed_relation
 
@@ -155,7 +156,7 @@ def _write_run_duckdb(
     insertion order), each in working-schema column order and canonical
     content row order, each column in its own type (`_write_table`). The
     read-only source is never touched; this always opens a fresh output file,
-    through `connect_corrupt` (the reader's thread cap, memory limit and spill
+    through `corrupt_connection` (the reader's thread cap, memory limit and spill
     directory, and corrupt's allocator flush thresholds).
     On any mid-write failure
     the partial `run.duckdb` is removed (best-effort) before the error
@@ -188,11 +189,12 @@ def _write_run_duckdb(
     import duckdb
 
     db_path = out_dir / "run.duckdb"
-    conn = connect_corrupt(str(db_path))
+    stack = ExitStack()
+    conn = stack.enter_context(corrupt_connection(str(db_path)))
 
     written: dict[str, _WrittenTable] = {}
     try:
-        try:
+        with stack:
             for table_name, working_table in state.tables.items():
                 try:
                     _write_table(conn, table_name, working_table)
@@ -222,8 +224,6 @@ def _write_run_duckdb(
                         "failed to count the written history series in"
                         f" {db_path}: {exc}"
                     ) from exc
-        finally:
-            conn.close()
     except BaseException:
         _remove_partial_output(out_dir)
         raise

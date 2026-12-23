@@ -47,7 +47,7 @@ from fabulexa_forge.corrupters.engine import corrupt_emit
 from fabulexa_forge.corrupters.operations import CORRUPTER_REGISTRY
 from fabulexa_forge.corrupters.state import CorruptState
 from fabulexa_forge.errors import CorruptValidationError
-from fabulexa_forge.reader import RunDatabaseError, connect_configured, open_emit
+from fabulexa_forge.reader import RunDatabaseError, configured_connection, open_emit
 from fabulexa_forge.reader.carriage import survives_arrow
 from fabulexa_forge.reader.emit import _OUT_OF_MEMORY_SENTENCE
 
@@ -184,7 +184,7 @@ def test_thread_variable_reaches_working_and_output_connections(
 
 def test_no_direct_duckdb_connect_in_corrupters() -> None:
     """No module under the corrupters package calls `duckdb.connect(`; every
-    connection opens through the reader's `connect_configured`."""
+    connection opens through the reader's `configured_connection`."""
     package_dir = Path(fabulexa_forge.corrupters.__file__).parent
     offenders = [
         str(path.relative_to(package_dir))
@@ -402,21 +402,22 @@ def flush_thresholds(conn: duckdb.DuckDBPyConnection) -> list[object]:
 def test_corrupt_connections_lower_the_allocator_thresholds(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The working and the output connection open through `connect_corrupt`
+    """The working and the output connection open through `corrupt_connection`
     with both flush thresholds lowered; a connection opened after them, by the
     reader or by DuckDB directly, keeps DuckDB's defaults (not process-wide)."""
     monkeypatch.setenv(TEMP_DIR_ENV, str(tmp_path / "spill"))
     defaults = flush_thresholds(duckdb.connect(":memory:"))
-    real_connect = state_module.connect_corrupt
+    real_connect = state_module.corrupt_connection
     opened: list[tuple[str, list[object]]] = []
 
-    def recording_connect(database: str) -> duckdb.DuckDBPyConnection:
-        conn = real_connect(database)
-        opened.append((database, flush_thresholds(conn)))
-        return conn
+    @contextmanager
+    def recording_connect(database: str) -> Iterator[duckdb.DuckDBPyConnection]:
+        with real_connect(database) as conn:
+            opened.append((database, flush_thresholds(conn)))
+            yield conn
 
-    monkeypatch.setattr(state_module, "connect_corrupt", recording_connect)
-    monkeypatch.setattr(base_writer, "connect_corrupt", recording_connect)
+    monkeypatch.setattr(state_module, "corrupt_connection", recording_connect)
+    monkeypatch.setattr(base_writer, "corrupt_connection", recording_connect)
     record = run_recorded(tmp_path, monkeypatch)
 
     lowered = ["16.0 MiB", "16.0 MiB"]
@@ -424,7 +425,8 @@ def test_corrupt_connections_lower_the_allocator_thresholds(
     assert opened == [(":memory:", lowered), (output, lowered)]
     assert defaults != lowered
     assert flush_thresholds(duckdb.connect(":memory:")) == defaults
-    assert flush_thresholds(connect_configured(":memory:")) == defaults
+    with configured_connection(":memory:") as configured:
+        assert flush_thresholds(configured) == defaults
 
 
 class ReleaseWatch:
