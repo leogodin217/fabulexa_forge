@@ -65,8 +65,8 @@
     "exit": 0,
     "files": {
       ".fabulexa-forge-cursor.json": "49deffc0ef43ff4b36fcd1bc60ed42327fd8bfad49019e67813b2714aaa0c841",
-      "dimensional-manifest.json": "67ee6787b0fe3fe91e49fb73c4dabc7518a05cfa25cbd47bcc2126a10814d915",
-      "dimensional-readme.md": "74f1236cc81e71c420a22dae7d0b8c18970e12ddcd5dc7700348cd7e4ddabc30",
+      "dimensional-manifest.json": "9841a75417e9b4f980eaa932a535e1b9bd18dca1defd2af8a08ea5383550294d",
+      "dimensional-readme.md": "58c80d22ece8c936a5335ae04de86c9b00a6cda7bcdb043936187c86b82a49f2",
       "w00000_ns0/dim_order.csv": "6622653740e96d7c9db83726dd3d9b7234803907394932cc0ffdb810318568ed",
       "w00000_ns0/fact_allocation.csv": "d30b47e3905a782031195f681d4aae1225942d3d6290b81c17056ef74e41bd64",
       "w00000_ns0/fact_holding.csv": "29f1e7833555cba681dbd0726f778daaea03681b028ce2626d91928fa9ff38c6",
@@ -176,8 +176,8 @@
     "exit": 0,
     "files": {
       "dim_order.csv": "89edc0754369715ff14699e26b044337fbae1ec02931997fdc2f8f48cc54749e",
-      "dimensional-manifest.json": "40ca40517af68b43d20eed1e5205938ce4a6ade146c1a2c2c4bfa42a1823e712",
-      "dimensional-readme.md": "283a725efd09e628b6ed274026cfc4d5be6c110182d357fa75ec3137712a6f79",
+      "dimensional-manifest.json": "2c167ce3731d688e960d4c2fe32c0ae77cff1bc68e5439b80ed595e7aeff1f05",
+      "dimensional-readme.md": "4e1984a79afd84f55aa715d8fc553ae988ee3d314149b546be80485ee9ab782d",
       "fact_allocation.csv": "925b600fcf647d618f9ab6807f4e39e18fd8d82d5ff94cb2bde9e066a14e1709",
       "fact_courier_holder.csv": "f2814ea1ead3e5f95e5bc2fcf2667783d96198b5fb76f0fbfee1c50cca97796e",
       "fact_holding.csv": "7d3d63bb0c206aa5d08dfee1ebd078ba51ea007b44bf5e37b3db07f29ab31158",
@@ -330,7 +330,7 @@
     "exit": 0,
     "files": {
       "dim_order:snapshot": "535098367327f24066462ce4fec13aba310ccc6af9be61e83564c04c2175f60c",
-      "fact_allocation:append": "8aca7298c394e59905610779f22b17586c905f0d92c3852cdd129488b7f3586b",
+      "fact_allocation:append": "6791f1037017beb74477812030a2612339618d697a7e20cff12152a9bdc39571",
       "fact_holding:upsert": "8da8ca5c8b60ebb2d7192d2094f0bace06f1654357fbbf5bf657e5b349372383",
       "fact_order_state:append": "b8ebc697153395470beec523d772a389455441aa1614860b9b8909e7321e6ab6",
       "fact_queue_head:append": "9cc1ae7f44b0895f1dfd225aa25ffc1df055f625857916edb9d0fca779943cf4"
