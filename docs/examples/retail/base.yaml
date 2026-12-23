@@ -137,11 +137,11 @@ base:
         prop__tier: loyalty_tier
         prop__segment: price_segment
         prop__income: household_income
-        prop__age: age
+        prop__age: age_at_signup
         prop__country: country
         prop__store: storefront_host_id
         ref_index__store: storefront_host_key
-        prop__total_purchases: total_purchases
+        prop__total_purchases: purchase_session_count
         prop__first_name: first_name
         prop__last_name: last_name
         prop__name: name

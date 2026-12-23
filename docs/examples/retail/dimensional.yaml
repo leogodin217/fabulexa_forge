@@ -61,8 +61,8 @@
 # - keys: customer, product and infrastructure elect presentation_id, the
 #   codes the world mints (CUST_000001, SKU_00001, INFRA_0001). Every dim keys
 #   on it and every fact reaches a dim through `fk`.
-# - dim_customer is Type 1. init proposed Type 2 because total_purchases is
-#   tracked; its series is 13,445 rows over 11,447 customers (1.2x): the
+# - dim_customer is Type 1. init proposed Type 2 because total_purchases
+#   (purchase_session_count here) is tracked; its series is 13,445 rows over 11,447 customers (1.2x): the
 #   11,447 zeros at arrival and 1,998 increments, one per visit that bought
 #   (deal visits included). 1,696 customers ever buy. A lifetime counter that versions one customer in
 #   seven once is a current attribute: dim_customer carries its value at
@@ -84,8 +84,8 @@
 #   and deals timeline; an action joins the version open at its occurred_at.
 #   primary_ip and domain (constant on the one host) do not ship.
 # - fact_customer_action: records grain over engine__decision, one row per
-#   action (128,865). action_id is the engine's record_id (a fact's id is
-#   record_id-space), action_number the world's 1-based number beside it.
+#   action (128,865). action_id is the world's 1-based number of the action,
+#   the id the app database and the feed carry too (128,865 distinct).
 #   customer_id is an fk through the decision's subject (always a customer).
 #   session_key names the visit; visit_type (the decision's lifecycle) says
 #   whether it was an ordinary visit (shopping_session) or a Black Friday
@@ -101,7 +101,9 @@
 #   where the role is compared_products (8,090 rows, two per comparison). A
 #   comparison binds two products, so a single product_id on the action would
 #   drop one: the binding is the grain. Keyed (action_id, pick_index); here
-#   join_index equals pick_index on every row.
+#   join_index equals pick_index on every row. A collection fact can carry
+#   its owner's own number only through a dimension over that owner, so
+#   dim_product_comparison holds the 4,045 comparisons, one row each.
 # - The shopping-session state journey (state__shopping_session, 401,157 rows)
 #   does not ship: most rows are gate and loop states a shop never observes
 #   (browse_view_gate, browse_loop), and its milestones repeat the actions.
@@ -153,7 +155,7 @@
 #     traffic and the funnel mix the two. session_number restarts at 1 for a
 #     customer's first deal visit: count a customer's visits as distinct
 #     session_key, not max(session_number).
-#   - dim_customer.total_purchases is the count at the horizon, not at the
+#   - dim_customer.purchase_session_count is the count at the horizon, not at the
 #     time of an action.
 #   - session_key is the engine's own name for the visit: its first part is
 #     the customer's engine id, not customer_id. Group by it; do not parse it.
@@ -167,6 +169,7 @@ keys:
   customer: presentation_id
   product: presentation_id
   infrastructure: presentation_id
+  engine__decision: presentation_id
 
 date_dimension:
   from: "2022-03-01"
@@ -197,14 +200,16 @@ dimensional:
         - name: household_income
           from: prop__income
           description: "Household income in whole dollars."
-        - {name: age, from: prop__age}
+        - name: age_at_signup
+          from: prop__age
+          description: "The customer's age in years when they first arrived at the shop."
         - name: birth_date
           derived: {date_parse: {from: prop__birth_date, format: "%Y-%m-%d"}}
         - {name: country, from: prop__country}
         - {name: city, from: prop__place_city}
         - {name: region, from: prop__place_subdivision}
         - {name: postal_code, from: prop__place_postal_code}
-        - name: total_purchases
+        - name: purchase_session_count
           from: prop__total_purchases
           description: "Sessions in which the customer bought, counted at the end of the data (2025-01-01)."
         - name: arrived_at
@@ -258,6 +263,20 @@ dimensional:
         - {name: valid_from, derived: {scd_window: valid_from}}
         - {name: valid_to, derived: {scd_window: valid_to}}
 
+    - name: dim_product_comparison
+      role: dim
+      scd: type1
+      description: "One row per side-by-side comparison a customer made: the product_comparison actions of fact_customer_action, under the same action_id."
+      source: {grain: records, kind: engine__decision, where: {prop__decision_type: product_comparison}}
+      key: [action_id]
+      columns:
+        - name: action_id
+          from: presentation_id
+          description: "The comparison action's number; the same value as fact_customer_action.action_id."
+        - name: compared_at
+          derived: {timestamp: {source: created_sim_time}}
+          description: "When the comparison happened."
+
     # ---- the clickstream --------------------------------------------------
     - name: fact_customer_action
       role: fact
@@ -266,11 +285,8 @@ dimensional:
       key: [action_id]
       columns:
         - name: action_id
-          from: record_id
-          description: "The action's id; fact_product_comparison.action_id joins it."
-        - name: action_number
           from: presentation_id
-          description: "The action's number in time order, starting at 1."
+          description: "The action's number in time order, from 1; the same number as customer_actions.id in the app database. fact_product_comparison.action_id joins it."
         - name: customer_id
           fk: {to: dim_customer, via: reference, path: [{column: prop__subject, kind: customer}]}
           description: "The customer who acted; joins dim_customer.customer_id."
@@ -315,8 +331,8 @@ dimensional:
       key: [action_id, pick_index]
       columns:
         - name: action_id
-          correlation: record_id
-          description: "The comparison action; joins fact_customer_action.action_id."
+          fk: {to: dim_product_comparison, via: reference}
+          description: "The comparison action; joins dim_product_comparison.action_id and fact_customer_action.action_id."
         - name: pick_index
           from: elem__pick_index
           description: "Which side of the comparison: 0 or 1."

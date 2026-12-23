@@ -28,7 +28,7 @@ or point the commands at any retail emit.
 
 | Config | Shape | What it teaches |
 |---|---|---|
-| `dimensional.yaml` | The analytics star: `dim_customer`, `dim_product`, `dim_storefront` (the host's health and Black Friday deals, one row per version), `dim_date`, `fact_customer_action` (the clickstream, ordinary and deal visits) and `fact_product_comparison` (one row per product compared) | Funnel conversion, incident impact on checkout, the October 2024 VIP push, Black Friday and its deal visits |
+| `dimensional.yaml` | The analytics star: `dim_customer`, `dim_product`, `dim_storefront` (the host's health and Black Friday deals, one row per version), `dim_date`, `fact_customer_action` (the clickstream, ordinary and deal visits) `dim_product_comparison` (one row per comparison) and `fact_product_comparison` (one row per product compared) | Funnel conversion, incident impact on checkout, the October 2024 VIP push, Black Friday and its deal visits |
 | `source.yaml` | The shop's database: `customers`, `products`, `storefront_hosts`, `customer_actions`, `customer_action_products` (which product each action touched) and the `versions` audit log | A normalized schema: an action's products live in a link table |
 | `base.yaml` | The answer key: one table per kind, every column but `origin` and `origin_number`, the same ids as `source.yaml` (`customers`, `products`, `storefront_hosts`, `customer_actions`, `engine__pairing`) | Checking a student's answer row by row, the shopping session's state included |
 | `stream.yaml` | The live feed: `retail.customer_action` (the clickstream), `retail.customer`, `retail.product` and `retail.storefront_host` (the incident timeline) | A clickstream as it arrives, one event per action |
@@ -224,14 +224,14 @@ exercise.
   products are in `fact_product_comparison`, one row per side.
 - `dim_storefront` has 125 rows for one host: join on time, not on
   `dim_storefront.storefront_id` alone.
-- `dim_customer.total_purchases` is the count at the end of the data, not
+- `dim_customer.purchase_session_count` is the count at the end of the data, not
   at the time of an action.
 - `fact_customer_action.session_key` only names the visit: group by it, do
   not parse it.
 - On the live feed, `retail.customer_action` names its customer in
   `customer_id` beside `customer_id_kind` (always `customer`) and its
-  `visit_type`, and a `retail.customer` update is a total_purchases
-  increment, nothing else.
+  `visit_type`, and a `retail.customer` update is a
+  `purchase_session_count` increment, nothing else.
 
 ## Pointers
 

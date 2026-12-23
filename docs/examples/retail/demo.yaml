@@ -10,7 +10,7 @@
 #                           visit, view, cart add, comparison, checkout and
 #                           product line bought
 #   retail.customer         the accounts: each new customer, and each
-#                           total_purchases increment
+#                           purchase_session_count increment
 #   retail.product          the catalogue: each listing and retirement
 #   retail.storefront_host  the incident timeline: status and error_rate
 #
