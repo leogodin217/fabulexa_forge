@@ -33,7 +33,7 @@
 # - keys: customer, product and infrastructure elect presentation_id, the
 #   codes the world mints (CUST_000001, SKU_00001, INFRA_0001), as the
 #   warehouse does. engine__decision elects presentation_id too: the action's
-#   number, 1 to 123,565 in time order, the id a shop's event table carries.
+#   number, 1 to 128,865 in time order, the id a shop's event table carries.
 #   Every reference and junction id renders its target's key, so
 #   customer_actions.customer_id joins customers.id and
 #   customer_action_products.customer_action_id joins customer_actions.id.
@@ -84,7 +84,7 @@
 #   status and error_rate at the horizon, and deal_day (true only on Black
 #   Friday). The health lifecycle's state and run do not
 #   ship: the state equals status at all 119 changes, and the run is 1.
-# - customer_actions: the clickstream, one row per action: visit 31,300,
+# - customer_actions: the clickstream, one row per action: visit 32,184,
 #   product_view 48,689, add_to_cart 38,032, product_comparison 4,045,
 #   begin_checkout 2,612, purchase 3,303 (one row per product line bought, in
 #   1,998 visits). action_type is its type, session_key the visit it belongs

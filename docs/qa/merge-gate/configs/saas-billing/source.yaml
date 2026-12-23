@@ -88,6 +88,8 @@ source:
   events:
     name: versions
     sources:
+      # a source's render: {<property>: {instant: timestamp}} shows a property that is an instant as a time in changes;
+      # a table of the kind that publishes the property must elect the same
       - kind: company
       - kind: user
       # - kind: credit  # lifecycle-only: no tracked property

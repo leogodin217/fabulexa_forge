@@ -6,13 +6,13 @@
 |---|---:|---:|---:|
 | company | 533 | 28 | 533 |
 | credit | 370 | 10 | 370 |
-| engine__decision | 425794 | 12 | 425794 |
+| engine__decision | 432720 | 12 | 432720 |
 | engine__pairing | 0 | 12 | 0 |
 | plan_terms | 3 | 11 | 3 |
 | promotion | 5 | 11 | 5 |
 | rate_tier | 10 | 12 | 10 |
 | sku | 7 | 11 | 7 |
-| user | 10132 | 19 | 10132 |
+| user | 10281 | 19 | 10281 |
 
 ## Signatures
 

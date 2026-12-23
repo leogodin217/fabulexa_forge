@@ -99,8 +99,8 @@
 #            windows (unique per company). term_commit, allowance_override
 #            and pct_of_list_rate change only on the 83 enterprise companies
 #            (69 of them reach a pct_of_list_rate below 100).
-#   TIMELINES the company's engagement_score (10,245 rows / 533 = 19.2x; 2 to
-#            76 per company) is the daily health roll-up, a timeline, not a
+#   TIMELINES the company's engagement_score (8,948 rows / 533 = 16.8x; 2 to
+#            62 per company) is the daily health roll-up, a timeline, not a
 #            term: on dim_account_terms it would start ~19 versions per
 #            company that change no price. It ships as the interval fact
 #            fact_account_engagement; its score is a DOUBLE (its property's
