@@ -170,9 +170,8 @@
 # - A driver's last stay in a zone stays open after it logs off: 2,073 stays
 #   have no exited_at, but only 13 drivers are online at the horizon. Time in
 #   a zone ends at the driver's offline row in fact_driver_journey.
-# - The pressure, pull and loyalty values are the history value verbatim, so
-#   they export as VARCHAR; cast the pressures and pulls to DOUBLE before
-#   comparing.
+# - The pressure and pull values are DOUBLE and the loyalty band is text:
+#   each history value has its property's declared type.
 # - One match (its rider en route) is still open at the horizon: its
 #   released_at is NULL, as is the en route rider's exited_at.
 
@@ -391,7 +390,7 @@ dimensional:
           description: "The zone; joins dim_zone.zone_id."
         - name: demand_pressure
           from: value
-          description: "The zone's pending-rider count through the transfer curve (1.0 neutral, higher is more demand). Exported as VARCHAR (the history value verbatim): cast to DOUBLE."
+          description: "The zone's pending-rider count through the transfer curve (1.0 neutral, higher is more demand). A DOUBLE (the property's declared type)."
         - name: entered_at
           derived: {timestamp: {source: sim_time}}
           description: "When the zone's demand pressure took this value."
@@ -413,7 +412,7 @@ dimensional:
           description: "The zone; joins dim_zone.zone_id."
         - name: supply_pressure
           from: value
-          description: "The zone's available-driver count through the transfer curve (1.0 neutral, higher is more supply). Exported as VARCHAR (the history value verbatim): cast to DOUBLE."
+          description: "The zone's available-driver count through the transfer curve (1.0 neutral, higher is more supply). A DOUBLE (the property's declared type)."
         - name: entered_at
           derived: {timestamp: {source: sim_time}}
           description: "When the zone's supply pressure took this value."
@@ -435,7 +434,7 @@ dimensional:
           description: "The zone; joins dim_zone.zone_id."
         - name: rider_pull
           from: value
-          description: "The factor on the zone's rider signups (1.0 none; below 1.0 surge is turning riders away). Exported as VARCHAR (the history value verbatim): cast to DOUBLE."
+          description: "The factor on the zone's rider signups (1.0 none; below 1.0 surge is turning riders away). A DOUBLE (the property's declared type)."
         - name: entered_at
           derived: {timestamp: {source: sim_time}}
           description: "When the zone's rider pull took this value."
@@ -457,7 +456,7 @@ dimensional:
           description: "The zone; joins dim_zone.zone_id."
         - name: driver_pull
           from: value
-          description: "The factor on the zone's driver log-ons (1.0 none; above 1.0 surge is pulling drivers in). Exported as VARCHAR (the history value verbatim): cast to DOUBLE."
+          description: "The factor on the zone's driver log-ons (1.0 none; above 1.0 surge is pulling drivers in). A DOUBLE (the property's declared type)."
         - name: entered_at
           derived: {timestamp: {source: sim_time}}
           description: "When the zone's driver pull took this value."

@@ -529,9 +529,9 @@ admission waits, 0 on the others.
   beds, nothing holds a theatre to `dim_theatre.sessions_per_day`: on 26
   theatre-days a theatre runs one more operation than it. Theatre
   utilisation above 100% is data, not a join error.
-- **Text that looks numeric.** `fact_consultant_caseload.caseload`,
-  `dim_patient.imd_decile` and `dim_patient.comorbidity_count` are
-  `VARCHAR`: cast before aggregating or comparing. Sorted as text, decile
+- **Text that looks numeric.** `dim_patient.imd_decile` and
+  `dim_patient.comorbidity_count` are `VARCHAR`: cast before aggregating or
+  comparing. Sorted as text, decile
   `'10'` lands between `'1'` and `'2'`.
 - **`fact_fft_response` records changes of answer, not answers.** It is
   the patient's `fft_outcome` history, which records a value only when it
