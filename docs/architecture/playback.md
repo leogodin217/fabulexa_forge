@@ -885,14 +885,15 @@ Peaks are the whole measuring process's (for source `state`, which also ran the
 one-shot export it compared against). The source `state` peak grows with T — its log
 is numbered over every event up to T — and security-logs at `slice_at`, 0.48 GiB under
 the rule, is the tightest published call (§ Forward constraints). Each run first passed
-the same check on a synthetic emit of the same shape, with a mutant killed. The same
-run held, on both emits: the event count equal to the fold's row count, `seq` gapless;
-the first tail `seq` of `seek(T)` equal to 1 + the count of events ≤ T, at T and at
-T = e for an event instant e (where the snapshot includes the event at e); the
-consistency algebra exactly, for (¼, ½) and (½, ¾); a source `state` log equal to the
-leading prefix of the one-shot export's; a marked bundle opening with one notice per
-absent name and refusing once unmarked; a duplicated record's copies in one order across
-two runs; and every event and table hash equal on a repeat.
+the same check on a synthetic emit of the same shape, where it was also shown to fail
+on a deliberately broken build. The same run held, on both emits: the event count equal
+to the fold's row count, `seq` gapless; the first tail `seq` of `seek(T)` equal to 1 +
+the count of events ≤ T, at T and at T = e for an event instant e (where the snapshot
+includes the event at e); the consistency algebra exactly, for (¼, ½) and (½, ¾); a
+source `state` log equal to the leading prefix of the one-shot export's; a marked
+bundle opening with one notice per absent name and refusing once unmarked; a duplicated
+record's copies in one order across two runs; and every event and table hash equal on a
+repeat.
 
 ## Invariants
 

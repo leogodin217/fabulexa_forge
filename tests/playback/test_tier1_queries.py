@@ -6,15 +6,16 @@ runs; each answer statement's columns are read back through
 
 - On a conformant emit no batch statement joins `copy_rank`: the no-repeat
   path reads the plain fold (playback.md: the copy order is computed only
-  where a `record_id` repeats; mutant: always the copy-ranked fold).
-  On `CONFLICTING_K01_ROW` exactly the repeated kind's (`customer`) statement
-  does.
+  where a `record_id` repeats). On `CONFLICTING_K01_ROW` exactly the repeated
+  kind's (`customer`) statement does. Guards against: every statement reading
+  the copy-ranked fold.
 - The record answer carries `record_index` / `origin` / `origin_number` as
   VARCHAR payload, never as outermost sort keys; the membership answer carries
   `join_index` as one BIGINT payload column and as its sort component right
   after `record_id`, before the field tail.
 - The record `seq` count statement carries no `prop__` and no identity column
-  (playback.md § Canonical total order; mutant: the count over the answer's fold).
+  (playback.md § Canonical total order). Guards against: the count read over
+  the answer's fold.
 """
 
 from __future__ import annotations

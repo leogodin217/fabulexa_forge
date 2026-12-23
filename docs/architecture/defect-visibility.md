@@ -320,29 +320,29 @@ manifest declares one of the replay algebra's four conditions
 ## Evidence: the real-emit check
 
 Every rule is proven on synthetic fixture emits built with forge's own builder, each
-test killing a mutant that restores the hidden or mangled rendering. The real-emit
-check then holds the whole promise on two published worlds: `nhs` (presentation-id
-elections, multi-hop dimensional paths, SCD-2, collections, four example configs)
-and `security-logs` (`record_index` everywhere, the widest emit and the peak
-driver). Each run goes through the machine-wide exclusive gate, one at a time, after
-a synthetic run of the same commands. It shows:
+test failing on code that hides or mangles the rendering the rule promises. The
+real-emit check then holds the whole promise on two published worlds: `nhs`
+(presentation-id elections, multi-hop dimensional paths, SCD-2, collections, four
+example configs) and `security-logs` (`record_index` everywhere, the widest emit and
+the peak driver). Each run goes through the machine-wide exclusive gate, one at a
+time, after a synthetic run of the same commands. It shows:
 
 1. **Corrupt.** An every-operation config and the world's packed `corrupt.yaml` each
    write a corrupted bundle and its `defects.json`.
 2. **Export every mode** with the world's example configs: source, dimensional, base
    (tape's end and one `slice_at` between two declared `history` defects),
    streaming (JSONL) and a whole-tape tier-1 play. A checker, first proven on a
-   synthetic emit with its mutants killed, asserts for every declared defect the
-   visible form its class has in § The defect × mode table, and lists each
-   (defect, mode) pair as found or against a § Visibility scope limit. For every
-   `orphan_key`-carrying defect it asserts that every integer- or
-   presentation-surface column referencing the orphan carries exactly that key. On
-   the tier-1 play it asserts that replay to the end differs from
-   `snapshot(slice_at)` only where the manifest declares one of the replay
-   algebra's four conditions: an inverted interval, a duplicated row, a `history`
-   row past `slice_at`, or a history-tracked column retyped by `schema_drift`
-   (declared by its `column_retype` defect: the snapshot renders the retyped cell,
-   the events the `history` text, and the typed reconciliation emits no `r`).
+   synthetic emit to fail where a defect's visible form is missing, asserts for
+   every declared defect the visible form its class has in § The defect × mode
+   table, and lists each (defect, mode) pair as found or against a § Visibility
+   scope limit. For every `orphan_key`-carrying defect it asserts that every
+   integer- or presentation-surface column referencing the orphan carries exactly
+   that key. On the tier-1 play it asserts that replay to the end differs from
+   `snapshot(slice_at)` only where the manifest declares one of the replay algebra's
+   four conditions: an inverted interval, a duplicated row, a `history` row past
+   `slice_at`, or a history-tracked column retyped by `schema_drift` (declared by
+   its `column_retype` defect: the snapshot renders the retyped cell, the events the
+   `history` text, and the typed reconciliation emits no `r`).
 3. **Export the clean world** in the same modes and assert every absence of § What
    `defects.json` promises a grader, rule 4, and an empty `Sidecar.orphan_keys`.
 4. **Determinism.** A second run of every export is byte-identical, notices

@@ -433,8 +433,8 @@ def test_each_window_carries_the_one_shots_fk(unresolved: Path, surface: str) ->
     exactly those values (k02's own key before k02's creation, the orphan's
     key before the tape's end), and the windows together deliver every order.
 
-    Mutant: the truncated presenter's step 3 removed (o02 NULL in w1 under
-    `record_index`)."""
+    Guards against: the truncated presenter's step 3 skipped (o02 NULL in w1
+    under `record_index`)."""
     config = order_customer_config(surface)
     one_shot = export_dimensional_tables(unresolved, config)
 
@@ -483,8 +483,8 @@ def test_filter_closes_over_a_target_created_after_the_window(
     `retail` excludes k02, so o01's fk is NULL in the one-shot and in w0
     alike; one keeping `business` keeps it, so both carry k02's own index.
 
-    Mutant: the population closure skipped for a target found only at the
-    emit's own tape's end (w0 carries k02's 1 under `retail`)."""
+    Guards against: the population closure skipped for a target found only at
+    the emit's own tape's end (w0 carries k02's 1 under `retail`)."""
     config = order_customer_config("record_index", {"prop__segment": segment})
 
     one_shot = export_dimensional_tables(unresolved, config)

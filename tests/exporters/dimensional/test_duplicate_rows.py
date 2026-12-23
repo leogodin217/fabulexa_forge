@@ -203,9 +203,9 @@ def test_duplicated_order_adds_exactly_one_fact_row(
     """A duplicated order o02 adds exactly one `fact_order` row, o02's second
     copy, with the clean row's FK and lookup.
 
-    Mutant: the reference path joined on record_id alone, without row_ordinal
-    (fk.reference_path_join) — each o02 copy then fans out across both
-    copies' rows of the FK and the lookup joins."""
+    Guards against: the reference path joined on record_id alone, without
+    row_ordinal (fk.reference_path_join) — each o02 copy then fans out across
+    both copies' rows of the FK and the lookup joins."""
     clean = _rows(exports["clean"][1], "fact_order")
     o02 = [row for row in clean if row["order_id"] == "o02"]
 
@@ -221,8 +221,9 @@ def test_duplicated_customer_adds_no_fact_row_and_is_a_duplicate_member(
     """A duplicated customer k01 adds no `fact_order` row and is two
     `dim_customer` rows.
 
-    Mutant: every hop-target copy read (no least-copy QUALIFY in
-    reference_resolution._least_copy_sql)."""
+    Guards against: every hop-target copy read (no least-copy QUALIFY in
+    reference_resolution._least_copy_sql), so an order naming k01 gains a fact
+    row."""
     assert _ids(exports, "customer", "fact_order") == _ids(
         exports, "clean", "fact_order"
     )
@@ -235,7 +236,7 @@ def test_lookup_over_a_conflicting_customer_renders_the_least_segment(
     """k01's copies disagree on `segment`; every order naming k01 (o01, o03)
     looks up the least of the two.
 
-    Mutant: the hop target read greatest first (`DESC` in
+    Guards against: the hop target read greatest first (`DESC` in
     reference_resolution._least_copy_sql)."""
     bundle, out = exports["customer"]
     segments = sorted(
@@ -263,7 +264,7 @@ def test_duplicate_then_dangle_renders_each_copys_own_fk(
     `record_id` surface that copy's FK is the dangling sentinel and its
     sibling's the clean k02.
 
-    Mutant: the per-row anchor read one row per record_id (least copy,
+    Guards against: the per-row anchor read one row per record_id (least copy,
     row_ordinal 1, in reference_resolution.build_reference_path_sql) — both
     copies then render the sentinel."""
     bundle, out = exports["dangle"]
@@ -291,8 +292,8 @@ def test_duplicated_membership_row_adds_no_via_membership_row(
     """r01's holder row for o02 copied: `fact_courier_hold` keeps one row per
     membership row key.
 
-    Mutant: the membership edge read every row (today's plain SELECT in
-    reference_resolution.build_membership_edge_sql)."""
+    Guards against: the membership edge reading every row (a plain SELECT in
+    reference_resolution.build_membership_edge_sql, no least-copy collapse)."""
     assert _rows(exports["hold"][1], "fact_courier_hold") == _rows(
         exports["clean"][1], "fact_courier_hold"
     )
@@ -302,7 +303,7 @@ def test_rejoin_is_one_row_per_member(exports: dict[str, tuple[Path, Path]]) -> 
     """The clean rejoin variant: r01 holds o01 at join_index 1 and again at 2,
     so its `via: membership` FK fans out to one row per member: o01 once.
 
-    Mutant: no collapse per (owner, member) in
+    Guards against: no collapse per (owner, member) in
     reference_resolution.build_membership_edge_sql (o01 twice)."""
     rows = _rows(exports["rejoin"][1], "fact_courier_hold")
 
@@ -319,8 +320,8 @@ def test_history_point_over_a_duplicated_anchor_adds_no_row(
     """`fact_order_state` (history-point over `order`, with a reference FK)
     over the duplicated o02 equals the clean export's.
 
-    Mutant: every anchor copy read (no least-copy QUALIFY in
-    reference_resolution._least_copy_sql)."""
+    Guards against: every anchor copy read (no least-copy QUALIFY in
+    reference_resolution._least_copy_sql), so o02's copy adds rows."""
     assert _rows(exports["order"][1], "fact_order_state") == _rows(
         exports["clean"][1], "fact_order_state"
     )
@@ -337,9 +338,9 @@ def test_fan_out_reads_in_join_order(
     FABULEXA_FORGE_DUCKDB_THREADS cap) its `via: membership` fan-out renders
     o02 then o01, the membership's join order.
 
-    Mutant: the records grain ordered by (record_id, row_ordinal) alone, no
-    edge join_index (grains.build_records_sql) — the fan-out then reads in
-    the join's order, here o01 first."""
+    Guards against: the records grain ordered by (record_id, row_ordinal)
+    alone, without the edge's join_index (grains.build_records_sql) — the
+    fan-out then follows whatever order the SQL join yields, here o01 first."""
     monkeypatch.setenv("FABULEXA_FORGE_DUCKDB_THREADS", "4")
     emit = _written(lambda dest: write_spanning(dest, None), tmp_path / "emit")
     with duckdb.connect(str(emit / "run.duckdb")) as conn:

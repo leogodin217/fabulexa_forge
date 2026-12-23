@@ -568,9 +568,9 @@ def test_copies_export_identically_whatever_the_physical_order(
     its physically reversed twin each export twice on 4-thread connections
     to the same bytes in every file, `team.csv` and the log included.
 
-    Mutant: the records render's ORDER BY `(created_sim_time, record_id)`
-    alone (`records_render_order_by_sql`) -- the typo twin's `team.csv`
-    then lists `Alpha` before `Alpah`."""
+    Guards against: the records render ordered by `(created_sim_time,
+    record_id)` alone (`records_render_order_by_sql`) -- the typo twin's
+    `team.csv` then lists `Alpha` before `Alpah`."""
     differing = copy_order_differences(
         copy_bundles, name, partial(_export_csv, bed_proposal), tmp_path, monkeypatch
     )
