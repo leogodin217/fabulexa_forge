@@ -169,6 +169,19 @@ source:
 """
 """A state table's `render` election."""
 
+_EVENT_RENDER = """
+title: Test export
+mode: source
+source:
+  events:
+    name: log
+    sources:
+      - kind: {kind}
+        render:
+          {bare}: {{date_parse: "%Y-%m-%d"}}
+"""
+"""An events source's `render` election."""
+
 _STATE_COLUMN_ERROR = (
     "SourceColumnUnresolved",
     "table '{kind}_state': '{column}' not a column of its source",
@@ -189,11 +202,12 @@ _TODAYS_ERRORS: dict[str, tuple[str, str]] = {
     _ONLY: _EVENT_FIELD_ERROR,
     _IGNORE: _EVENT_FIELD_ERROR,
     _RENDER: _STATE_COLUMN_ERROR,
+    _EVENT_RENDER: _EVENT_FIELD_ERROR,
 }
 """Per config: today's (exception class, message template) on a bundle
 lacking its column."""
 
-_CONFIG_IDS = ["state_and_only", "wheres", "only", "ignore", "render"]
+_CONFIG_IDS = ["state_and_only", "wheres", "only", "ignore", "render", "event_render"]
 
 _STATE_COLUMN_PREFIX = "prop__state__"
 """A lifecycle's state column: a `where` key naming one is refused with
@@ -451,6 +465,29 @@ def test_render_on_dropped_name_drops_the_entry(
         _absent(kind, column, f"table '{kind}_state' (render)", _ENTRY_DROPPED)
     ]
     assert column not in _header(tmp_path / f"{kind}_state.csv")
+
+
+def test_event_source_render_on_dropped_name_drops_the_entry(
+    bed_bundles: dict[str, Path], tmp_path: Path
+) -> None:
+    """An events source's `render` naming `patient.name` on the name-dropped
+    bed bundle exports with its one notice, the source's other entries kept."""
+    kind, column = _BED_VANISHED
+
+    notices = _export(
+        bed_bundles["patient_name_dropped"],
+        _config(_EVENT_RENDER, kind, column),
+        tmp_path,
+    )
+
+    assert notices == [
+        _absent(
+            kind,
+            column.removeprefix("prop__"),
+            "events source #1 (render)",
+            _ENTRY_DROPPED,
+        )
+    ]
 
 
 # ---------------------------------------------------------------------------

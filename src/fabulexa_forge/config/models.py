@@ -1725,6 +1725,14 @@ class SourceEventSourceDecl(StrictBaseModel):
     the source logs a record's events while it is selected, `create` on
     entering and `destroy` on leaving (state-selection.md). On the `membership` form a
     set `state` is refused at parse, as on SourceTableDecl."""
+    render: "dict[str, RenderElection] | None" = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+    """Per-property rendering election for this source's `changes` entries,
+    keyed by audited bare name (as `rename` is). Typed elections only; must
+    agree with every declared table of the kind publishing the property
+    (`ElectionKindConflict`). Validated at plan time. Absent = the tables'
+    elections, else raw text, and left out of the config's dump."""
     description: str | None = None
     """Author-supplied gloss for this source's item-type label in the
     companion README's `item_type` value list. Replaces the gloss the emit's
@@ -1741,8 +1749,9 @@ class SourceEventSourceDecl(StrictBaseModel):
                 carries a duplicate entry; both `only` and `ignore` are set;
                 `item_type` is empty; `rename` is present-but-empty, has an
                 empty key or value, or two keys share a target value;
-                `where` is present-but-empty or has an empty key;
-                `description` is present and empty or whitespace-only.
+                `where` is present-but-empty or has an empty key; `render` is
+                present-but-empty or has an empty key; `description` is
+                present and empty or whitespace-only.
         """
         label = "events source"
         _require_exactly_one_population_source(self.kind, self.membership, label)
@@ -1755,6 +1764,7 @@ class SourceEventSourceDecl(StrictBaseModel):
         _require_rename_map_valid(self.rename, "SourceEventSourceDecl.rename")
         _require_dict_entries_nonempty(self.rename, "SourceEventSourceDecl.rename")
         _require_where_map_valid(self.where, "SourceEventSourceDecl.where")
+        _require_render_map_valid(self.render, "SourceEventSourceDecl.render")
         _require_nonblank_str(self.description, "SourceEventSourceDecl.description")
         return self
 
