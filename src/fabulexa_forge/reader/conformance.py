@@ -11,14 +11,16 @@ from __future__ import annotations
 import math
 import re
 from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Callable, get_args
+from typing import TYPE_CHECKING, Any, Callable, cast, get_args
 
 import jsonschema
+from jsonschema.exceptions import best_match
 
 from fabulexa_forge._sql import quote_identifier as _quote_identifier
 from fabulexa_forge._sql import sql_literal
-from fabulexa_forge.reader._schema import _load_vendored_schema
+from fabulexa_forge.reader._schema import _vendored_validator
 from fabulexa_forge.reader.records_columns import (
     LIFECYCLE_RUN_PREFIX,
     LIFECYCLE_STATE_PREFIX,
@@ -356,39 +358,111 @@ _IDENTITY_READ: tuple[str, ...] = ("fork_path", "record_id")
 # ---------------------------------------------------------------------------
 
 
-def _catalog_tables(emit: "Emit") -> set[str]:
-    """Return the set of table names present in the DuckDB catalog.
+@dataclass(frozen=True)
+class _CatalogSnapshot:
+    """The catalog of one emit, read once for a `validate` or `run_check`.
+
+    The emit's connection is read-only and no check writes to it, so the
+    catalog cannot change while the checks run.
+    """
+
+    emit: "Emit"
+    tables: frozenset[str]
+    columns: "Mapping[str, tuple[tuple[str, str], ...]]"
+    """Table name -> its (column_name, data_type) pairs, ordered by ordinal."""
+
+
+# The snapshot in place while a `validate` or `run_check` runs; None outside
+# one. It holds one emit's catalog and is released when the run ends, so it
+# never grows with the number of emits validated or checks run.
+_CATALOG: ContextVar[_CatalogSnapshot | None] = ContextVar("_CATALOG", default=None)
+
+
+def _read_catalog(emit: "Emit") -> _CatalogSnapshot:
+    """Read the emit's table names and every table's columns, one query each.
 
     Args:
         emit: An open emit.
 
     Returns:
-        The set of table names in the catalog.
+        The snapshot the catalog probes serve from.
     """
-    rows = emit.query(
+    tables = emit.query(
         "SELECT table_name FROM information_schema.tables WHERE table_schema = 'main'",
         (),
     )
-    return {str(row[0]) for row in rows}
+    columns: dict[str, list[tuple[str, str]]] = {}
+    for table_name, column_name, data_type in emit.query(
+        "SELECT table_name, column_name, data_type FROM information_schema.columns "
+        "WHERE table_schema = 'main' ORDER BY table_name, ordinal_position",
+        (),
+    ):
+        columns.setdefault(str(table_name), []).append(
+            (str(column_name), str(data_type))
+        )
+    return _CatalogSnapshot(
+        emit=emit,
+        tables=frozenset(str(row[0]) for row in tables),
+        columns={name: tuple(pairs) for name, pairs in columns.items()},
+    )
+
+
+@contextmanager
+def _catalog_snapshot(emit: "Emit") -> "Iterator[None]":
+    """Read the catalog once and serve every catalog probe of the body from it.
+
+    A snapshot already in place for the same emit (a `run_check` inside
+    `validate`) is kept; a snapshot this call reads is released on exit, on an
+    error too.
+
+    Args:
+        emit: An open emit.
+
+    Yields:
+        None, with the emit's snapshot in place.
+    """
+    snapshot = _CATALOG.get()
+    if snapshot is not None and snapshot.emit is emit:
+        yield
+        return
+    token = _CATALOG.set(_read_catalog(emit))
+    try:
+        yield
+    finally:
+        _CATALOG.reset(token)
+
+
+def _catalog(emit: "Emit") -> _CatalogSnapshot:
+    """The snapshot of `emit`'s catalog `run_check` put in place."""
+    snapshot = _CATALOG.get()
+    assert snapshot is not None and snapshot.emit is emit
+    return snapshot
+
+
+def _catalog_tables(emit: "Emit") -> set[str]:
+    """Return the set of table names present in the DuckDB catalog.
+
+    Args:
+        emit: An open emit, its catalog snapshot in place.
+
+    Returns:
+        The set of table names in the catalog.
+    """
+    return set(_catalog(emit).tables)
 
 
 def _catalog_columns(emit: "Emit", table_name: str) -> list[tuple[str, str]]:
     """Return the (column_name, data_type) list for a table, ordered by ordinal.
 
     Args:
-        emit: An open emit.
+        emit: An open emit, its catalog snapshot in place.
         table_name: The DuckDB table name to introspect.
 
     Returns:
-        Ordered list of (name, data_type) pairs.
+        Ordered list of (name, data_type) pairs; empty for a table the catalog
+        lacks.
     """
-    rows = emit.query(
-        "SELECT column_name, data_type FROM information_schema.columns "
-        "WHERE table_schema = 'main' AND table_name = ? "
-        "ORDER BY ordinal_position",
-        (table_name,),
-    )
-    return [(str(row[0]), str(row[1])) for row in rows]
+    return list(_catalog(emit).columns.get(table_name, ()))
 
 
 def _catalog_row_count(emit: "Emit", table_name: str) -> int:
@@ -528,11 +602,13 @@ def _check_c1(emit: "Emit") -> CheckResult:
     """
     messages: list[str] = []
     try:
-        jsonschema.validate(instance=emit.sidecar.raw, schema=_load_vendored_schema())
-    except jsonschema.ValidationError as exc:
-        messages.append(str(exc.message))
+        instance = cast("Mapping[str, Any]", emit.sidecar.raw)
+        error = best_match(_vendored_validator().iter_errors(instance))
     except jsonschema.SchemaError as exc:
         messages.append(f"schema error: {exc.message}")
+    else:
+        if error is not None:
+            messages.append(str(error.message))
 
     return CheckResult(
         check="C1",
@@ -1108,6 +1184,61 @@ def to_csv_text(value: object, duckdb_type: str) -> str:
     )
 
 
+def _sql_csv_text(cell_expr: str, duckdb_type: str) -> str | None:
+    """The SQL expression rendering a non-NULL cell as `to_csv_text` does, for
+    the types SQL renders exactly.
+
+    Args:
+        cell_expr: The SQL expression of the cell.
+        duckdb_type: The cell's DuckDB type literal.
+
+    Returns:
+        The VARCHAR expression; None for DOUBLE, whose text only the codec's
+        `repr` gives, and for a type `to_csv_text` does not encode.
+    """
+    norm = duckdb_type.upper().strip()
+    if norm == "BIGINT":
+        return f"CAST({cell_expr} AS VARCHAR)"
+    if norm == "BOOLEAN":
+        return f"CASE WHEN {cell_expr} THEN 'true' ELSE 'false' END"
+    if norm == "VARCHAR":
+        return cell_expr
+    return None
+
+
+def _c6_may_fail(cell_expr: str, cell_type: str, history_value_type: str) -> str:
+    """The C6 filter keeping only the rows whose verdict the codec may fail.
+
+    A row may fail when it has no records row, when exactly one of its
+    history value and cell is NULL, or when SQL's text of the cell differs from
+    the history value. The texts are compared as bytes, as the codec compares
+    them: a VARCHAR comparison would honour a column's collation, which the
+    catalog's `data_type` does not show. Where SQL cannot render the cell as
+    the codec does (a DOUBLE), or history.value is not VARCHAR (so SQL would
+    cast where the codec compares text to a value of another type), every row
+    is left to the codec.
+
+    Its NULL tests read the outer join of `latest` to the records table and
+    sit in the filter above that join; DuckDB pushes none of them into a scan,
+    so 1.3.2's wrong answer to a pushed-down NULL test cannot reach them.
+
+    Args:
+        cell_expr: The SQL expression of the records cell.
+        cell_type: The cell's DuckDB type literal, as the codec reads it.
+        history_value_type: The catalog type of history.value.
+
+    Returns:
+        A predicate over `l` (the latest history row) and `r` (its records row).
+    """
+    encoded = _sql_csv_text(cell_expr, cell_type)
+    if encoded is None or normalize_type(history_value_type) != "VARCHAR":
+        return "TRUE"
+    return (
+        f'r."record_id" IS NULL OR (l.val IS NULL) <> ({cell_expr} IS NULL) '
+        f"OR encode(l.val) <> encode({encoded})"
+    )
+
+
 # ---------------------------------------------------------------------------
 # Data checks (C6–C10)
 # ---------------------------------------------------------------------------
@@ -1131,7 +1262,10 @@ def _check_c6(emit: "Emit") -> CheckResult:
 
     Resolved set-based: one window+join query per distinct (kind, property)
     series-class (not two queries per series), with the codec applied in Python so
-    the encoding is identical to the per-series form. The "latest" row per
+    the encoding is identical to the per-series form. Where SQL renders the cell
+    as the codec does (every round-trippable type but DOUBLE), the rows it finds
+    agreeing never leave DuckDB; the codec judges the rest, so every message is
+    the codec's. The "latest" row per
     (fork_path, record_id) is selected by ROW_NUMBER ordered by sim_time DESC with a
     deterministic value tie-break, so a series with two rows sharing the maximum
     sim_time resolves to one fixed value (Determinism invariant). The contract marks
@@ -1157,7 +1291,7 @@ def _check_c6(emit: "Emit") -> CheckResult:
 
     # Probe every history column the queries below reference (a C4 failure when
     # missing) — validate() never raises on a malformed catalog.
-    history_cat_cols = {name for name, _ in _catalog_columns(emit, "history")}
+    history_cat_cols = dict(_catalog_columns(emit, "history"))
     missing_history_cols = [
         c
         for c in ("fork_path", "kind", "record_id", "property", "sim_time", "value")
@@ -1248,6 +1382,9 @@ def _check_c6(emit: "Emit") -> CheckResult:
             cell_expr = f"(r.{_quote_identifier(kind_col)} || ':' || {cell_expr})"
             prop_col_type = "VARCHAR"
 
+        # Only the rows that may fail leave DuckDB; the codec below judges
+        # each of them, so every message is the codec's.
+        may_fail = _c6_may_fail(cell_expr, prop_col_type, history_cat_cols["value"])
         tq = _quote_identifier(records_table)
         rows = emit.query(
             f"WITH bounds AS ({bounds_select}), "
@@ -1267,7 +1404,7 @@ def _check_c6(emit: "Emit") -> CheckResult:
             f'SELECT l.fp, l.rid, l.val, r."record_id", {cell_expr} '
             f"FROM latest l "
             f'LEFT JOIN {tq} r ON r."fork_path" = l.fp AND r."record_id" = l.rid '
-            f"WHERE l.rn = 1",
+            f"WHERE l.rn = 1 AND ({may_fail})",
             tuple(bounds_params) + (kind, prop),
         )
 
@@ -3091,6 +3228,36 @@ def _c17_target_relation(
     return _quote_identifier(target.name)
 
 
+def _c17_may_fail(emit: "Emit", target_name: str, ref_index: str | None) -> str:
+    """The C17 HAVING filter keeping only the reference rows that may fail.
+
+    A row may fail when it resolves to other than one target row, or, with a
+    ref_index__<n> sibling, when the target's record_index differs from it.
+    SQL's comparison of the two indexes is the codec's only where the target's
+    record_index is BIGINT; with any other type (or no such catalog column)
+    every row is left to the comparison in Python.
+
+    Args:
+        emit: An open emit, its catalog snapshot in place.
+        target_name: The target kind's records table.
+        ref_index: The reference's ref_index__<n> sibling, or None.
+
+    Returns:
+        A predicate over the grouped join of `r` (the source) to `t` (the
+        target).
+    """
+    may_fail = 'count(t."record_id") <> 1'
+    if ref_index is None:
+        return may_fail
+    index_type = dict(_catalog_columns(emit, target_name)).get("record_index")
+    if index_type is None or normalize_type(index_type) != "BIGINT":
+        return "TRUE"
+    return (
+        f'{may_fail} OR min(t."record_index") IS DISTINCT FROM '
+        f"TRY_CAST(r.{_quote_identifier(ref_index)} AS BIGINT)"
+    )
+
+
 def _c17_resolve(
     emit: "Emit",
     source: "TableSpec",
@@ -3169,6 +3336,7 @@ def _c17_resolve(
         f'ON t."fork_path" = r."fork_path" AND t."record_id" = r.{cq} '
         f"WHERE r.{cq} IS NOT NULL{kind_filter} "
         f'GROUP BY r.rowid, r."record_id", r.{cq}{index_group} '
+        f"HAVING {_c17_may_fail(emit, target.name, ref_index)} "
         f'ORDER BY r."record_id"',
         kind_params,
     )
@@ -5726,8 +5894,9 @@ _RECOGNIZED_IDS: tuple[str, ...] = (
 _DISABLED_OPTIMIZERS: str = "disabled_optimizers"
 _FILTER_PUSHDOWN: str = "filter_pushdown"
 
-# The checks that put no NULL test to a stored column and filter `history`
-# once per property: they keep the filter pushdown.
+# The checks that filter `history` once per property and put no NULL test
+# DuckDB can push into a scan of a stored column (C6's sit above its outer
+# join): they keep the filter pushdown.
 _PUSHDOWN_CHECKS: frozenset[str] = frozenset({"C6", "C13"})
 
 
@@ -5784,9 +5953,13 @@ def validate(emit: "Emit") -> ConformanceReport:
     slice bound, history series, record order, column values, presentation
     keys, holds and waits).
     Every check that tests a stored column for NULL runs with DuckDB's filter
-    pushdown off, because 1.3.2 can answer such a test wrongly; C6 and C13
-    test none and keep it, because they filter `history` once per property.
-    The setting found is restored, on an error too.
+    pushdown off, because 1.3.2 can answer such a test wrongly when it pushes
+    the test into a scan; C6 and C13 keep it, because they filter `history`
+    once per property: C13 tests no stored column for NULL, and C6 tests them
+    only above an outer join, where none is pushed into a scan.
+    The setting found is restored, on an error too. The catalog is read once,
+    and every check's catalog probe is served from that one snapshot, released
+    when the run returns.
 
     A conformance failure is reported as a failing CheckResult, never raised:
     callers inspect the report and choose an exit code. Operational failures
@@ -5804,7 +5977,8 @@ def validate(emit: "Emit") -> ConformanceReport:
             failure (and a skip on any other check that needed it), not a raised
             error — data-reading checks probe the catalog before querying.
     """
-    results = tuple(run_check(emit, cid) for cid in _RECOGNIZED_IDS)
+    with _catalog_snapshot(emit):
+        results = tuple(run_check(emit, cid) for cid in _RECOGNIZED_IDS)
     return ConformanceReport(results=results)
 
 
@@ -5830,7 +6004,8 @@ def run_check(emit: "Emit", check_id: str) -> CheckResult:
             f"unrecognized check id {check_id!r}; recognized: {_RECOGNIZED_IDS}"
         )
     check = _CHECKS[check_id]
-    if check_id in _PUSHDOWN_CHECKS:
-        return check(emit)
-    with _without_filter_pushdown(emit):
-        return check(emit)
+    with _catalog_snapshot(emit):
+        if check_id in _PUSHDOWN_CHECKS:
+            return check(emit)
+        with _without_filter_pushdown(emit):
+            return check(emit)

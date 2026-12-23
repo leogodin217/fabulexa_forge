@@ -296,7 +296,7 @@ date-dimension, incremental, playback and recipe tests passed (but for phase 1's
 ### Phase 4: validate reads the catalog once and compares cells in SQL — 4 h
 **Cause:** each check re-reads the catalog, and C6 (and C22) render every cell in Python to
 compare it (finding `validate-on-cascade-43-at-base-format-20`). **Purpose:** one catalog snapshot
-per run; C6 and C22 compare in SQL and send only the rows that may fail to the codec, so every
+per run; C6 and C17 compare in SQL (built: C22 already compares in SQL on a0ee43a1, `_series_breaks`; the prototype's second compare is C17's) and send only the rows that may fail to the codec, so every
 message is the codec's as today. C1's validator is built and schema-checked once per process, its `SchemaError` path kept inside C1.
 **Gain check:** Cascade and nhs `validate` wall (prototype −40 %, −30 %); its first check is `validate`'s
 stdout, stderr and exit identical on the four clean emits and three corrupted bundles.
