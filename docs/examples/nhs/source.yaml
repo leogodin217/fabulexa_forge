@@ -257,6 +257,42 @@ source:
         presentation_id: >-
           The patient's trust number; join target of every patient_id.
         prop__age: The patient's age in years when they first came to the trust.
+        prop__state__patient_intake: >-
+          Where the patient stands in their routing at the front door,
+          or how the last one ended.
+        prop__run__patient_intake: How many times the patient has started routing at the front door.
+        prop__state__ed_attendance: >-
+          Where the patient stands in A&E, or how the last
+          one ended; NULL if they never had one.
+        prop__run__ed_attendance: How many times the patient has started A&E.
+        prop__state__inpatient_spell: >-
+          Where the patient stands in an inpatient spell, or how the last
+          one ended; NULL if they never had one.
+        prop__run__inpatient_spell: How many times the patient has started an inpatient spell.
+        prop__state__outpatient_pathway: >-
+          Where the patient stands in the outpatient pathway, or how the last
+          one ended; NULL if they never had one.
+        prop__run__outpatient_pathway: How many times the patient has started the outpatient pathway.
+        prop__state__diagnostic_request: >-
+          Where the patient stands in a diagnostic request, or how the last
+          one ended; NULL if they never had one.
+        prop__run__diagnostic_request: How many times the patient has started a diagnostic request.
+        prop__state__cancer_pathway: >-
+          Where the patient stands in the suspected-cancer pathway, or how the last
+          one ended; NULL if they never had one.
+        prop__run__cancer_pathway: How many times the patient has started the suspected-cancer pathway.
+        prop__state__surgical_pathway: >-
+          Where the patient stands in the elective surgery pathway, or how the last
+          one ended; NULL if they never had one.
+        prop__run__surgical_pathway: How many times the patient has started the elective surgery pathway.
+        prop__state__post_discharge_followup: >-
+          Where the patient stands in follow-up after discharge, or how the last
+          one ended; NULL if they never had one.
+        prop__run__post_discharge_followup: How many times the patient has started follow-up after discharge.
+        prop__state__fft_survey: >-
+          Where the patient stands in the Friends and Family Test, or how the last
+          one ended; NULL if they never had one.
+        prop__run__fft_survey: How many times the patient has started the Friends and Family Test.
 
     # ---- staff and catalogues ----------------------------------------------
     - name: consultants
@@ -278,6 +314,9 @@ source:
           How many patients this consultant can carry at once (A&E
           attendances, inpatient spells and operations together).
         prop__capacity__allocated: How many patients this consultant carries now.
+        prop__capacity__retiring: >-
+          Whether the consultant is taking no new patients while those already in
+          their care are seen through.
         prop__capacity__queue: >-
           The queue this consultant's specialty shares; join to
           specialty_queues.id.
@@ -297,6 +336,9 @@ source:
       descriptions:
         presentation_id: The ward's code in the trust; join target of ward_stays.ward_id.
         prop__capacity__allocated: How many of the ward's beds are taken now.
+        prop__capacity__retiring: >-
+          Whether the ward is taking no new patients while those already in its
+          beds stay to the end.
         prop__capacity__queue: >-
           The bed queue this ward's specialty shares; join to
           specialty_queues.id.
@@ -513,19 +555,23 @@ source:
         elem__acquired_delay: acquired_delay_ns
       description: >-
         One patient's wait for a consultant or a bed of a specialty, from
-        enqueue to promotion.
+        joining the queue to getting it.
       descriptions:
         record_id: The queue waited in; join to specialty_queues.id.
         joined_sim_time: Time the patient joined the queue.
-        left_sim_time: Time the patient was promoted; NULL while still waiting.
+        left_sim_time: Time the patient got the consultant or the bed; NULL while still waiting.
         member__subject__id: The patient; join to patients.id.
         elem__on_acquired_rule: >-
-          The pathway step the promotion resumes, the allocation_reason its
-          consultant assignment or bed then carries.
-        elem__priority: The priority frozen at enqueue; the queue promotes by it.
+          The pathway step the patient goes on to once the consultant or the bed
+          is theirs; a consultant assignment that ends the wait carries the same
+          allocation_reason.
+        elem__priority: >-
+          The patient's clinical priority when they joined the queue, 1 to 5; the
+          highest is taken first.
         elem__acquired_delay: >-
-          Nanoseconds the promoted patient waits after the grant before the
-          step resumes; 0 when the step declares no delay.
+          How long the patient waited on after getting the consultant or the bed,
+          before care went ahead, in nanoseconds; 0 for a bed and for an
+          operation.
 
   # ---- the audit log of tracked changes -------------------------------------
   events:

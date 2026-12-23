@@ -414,9 +414,9 @@ Result:
 
 | waiting_for | main_specialty | allocation_reason | waits | median_hours | longest_hours | winter_waits |
 |---|---|---|---:|---:|---:|---:|
-| consultant | 300 | inpatient_spell:admission_triage:advance_to_ward_assignment | 23 | 24.2 | 94.4 | 9 |
-| consultant | 300 | surgical_pathway:surgery_day:begin_operation | 10 | 62.0 | 92.0 | 3 |
-| ward | 340 | inpatient_spell:awaiting_bed:take_bed | 9 | 30.8 | 83.9 | 9 |
+| consultant | 300 | inpatient_admission | 23 | 24.2 | 94.4 | 9 |
+| consultant | 300 | operation | 10 | 62.0 | 92.0 | 3 |
+| ward | 340 | ward_bed | 9 | 30.8 | 83.9 | 9 |
 
 Specialty 300's consultants make 33 of the waits: 23 admitted patients
 waiting to be triaged in (a median 24.2 hours, the longest 94.4) and 10 on
@@ -571,9 +571,14 @@ admission waits, 0 on the others.
   `cancer_first_seen`; its operating-list attendances (1,747) match the
   operations (distinct `surgery_performed` passes, see above). Comparing whole-table counts across the two
   "systems" is a scope error, not a data gap.
+- **Respiratory medicine's extra sessions are in no table.** Specialty 340
+  runs extra cancer clinics and operating lists from 2023-04-01 and extra
+  outpatient clinics from 2023-08-01, to the end of the data, and its booking
+  waits shorten after each. The tables show the shorter waits and not the
+  cause: a query over `fact_booking` finds the change, this line dates it.
 - **A booking's slot can lie past the calendar.** `fact_booking.status` is
   the status at the extract's end, and every one of the 179 bookings still
   `confirmed` opens after it (up to 2026-07-07). `fact_booking.opening_at`
-  therefore has no date key: a list of months built from it runs years past
+  therefore has no date key: a list of months built from it runs months past
   `dim_date`, and a join from it to `dim_date` drops 174 of the 179. The
   other 5 open on 2025-12-31, the calendar's last day.

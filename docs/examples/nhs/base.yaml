@@ -228,6 +228,42 @@ base:
           The patient's trust number (PAT_0000001); every patient_id joins
           it, here and in the source extract.
         created_sim_time: Time the patient arrived.
+        prop__state__patient_intake: >-
+          Where the patient stands in their routing at the front door,
+          or how the last one ended.
+        prop__run__patient_intake: How many times the patient has started routing at the front door.
+        prop__state__ed_attendance: >-
+          Where the patient stands in A&E, or how the last
+          one ended; NULL if they never had one.
+        prop__run__ed_attendance: How many times the patient has started A&E.
+        prop__state__inpatient_spell: >-
+          Where the patient stands in an inpatient spell, or how the last
+          one ended; NULL if they never had one.
+        prop__run__inpatient_spell: How many times the patient has started an inpatient spell.
+        prop__state__outpatient_pathway: >-
+          Where the patient stands in the outpatient pathway, or how the last
+          one ended; NULL if they never had one.
+        prop__run__outpatient_pathway: How many times the patient has started the outpatient pathway.
+        prop__state__diagnostic_request: >-
+          Where the patient stands in a diagnostic request, or how the last
+          one ended; NULL if they never had one.
+        prop__run__diagnostic_request: How many times the patient has started a diagnostic request.
+        prop__state__cancer_pathway: >-
+          Where the patient stands in the suspected-cancer pathway, or how the last
+          one ended; NULL if they never had one.
+        prop__run__cancer_pathway: How many times the patient has started the suspected-cancer pathway.
+        prop__state__surgical_pathway: >-
+          Where the patient stands in the elective surgery pathway, or how the last
+          one ended; NULL if they never had one.
+        prop__run__surgical_pathway: How many times the patient has started the elective surgery pathway.
+        prop__state__post_discharge_followup: >-
+          Where the patient stands in follow-up after discharge, or how the last
+          one ended; NULL if they never had one.
+        prop__run__post_discharge_followup: How many times the patient has started follow-up after discharge.
+        prop__state__fft_survey: >-
+          Where the patient stands in the Friends and Family Test, or how the last
+          one ended; NULL if they never had one.
+        prop__run__fft_survey: How many times the patient has started the Friends and Family Test.
         prop__admission_disposition: >-
           Pre-rolled at arrival: where an A&E attendance sends the patient.
           Ground truth the extract and the warehouse leave out.
@@ -278,6 +314,9 @@ base:
           How many patients this consultant can carry at once (A&E
           attendances, inpatient spells and operations together).
         prop__capacity__allocated: How many patients this consultant carries at the end of the data.
+        prop__capacity__retiring: >-
+          Whether the consultant is taking no new patients while those already in
+          their care are seen through.
         ref_index__capacity__queue: >-
           The specialty queue a patient waits in when every consultant of
           this specialty is busy; join to specialty_queues.specialty_queue_key.
@@ -304,6 +343,9 @@ base:
       descriptions:
         prop__capacity__units: The ward's capacity in beds; equals total_beds.
         prop__capacity__allocated: How many of the ward's beds are taken at the end of the data.
+        prop__capacity__retiring: >-
+          Whether the ward is taking no new patients while those already in its
+          beds stay to the end.
         ref_index__capacity__queue: >-
           The specialty queue a patient waits in when every bed of this
           specialty is taken; join to specialty_queues.specialty_queue_key.
