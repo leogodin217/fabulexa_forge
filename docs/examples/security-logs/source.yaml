@@ -4,7 +4,7 @@
 #
 # Every count below was queried on the emit built at composite 4a284c048
 # (world security-logs, base format 19).
-# Counts checked on composite 65e40fad5 (base format 20): no row moved.
+# Counts checked on composite fdd34de09 (base format 20): no row moved.
 #
 # The UNLABELED tier. This is the database students hunt in: no row names the
 # attack, a session or the generator's intent for one (labels.yaml lists
@@ -236,9 +236,10 @@ source:
         prop__decision_type: >-
           Event category, in the collector's raw vocabulary:
           destination_chosen (a connection attempt), firewall_evaluated (an
-          allow/deny firewall decision), account_presented (an authentication
-          attempt), auth_rejected (a failed authentication), session_opened
-          (a session established).
+          allow/deny firewall decision), account_presented (the account the
+          host picked for the session, logged before the firewall decision,
+          so a denied connection has one too), auth_rejected (a failed
+          authentication), session_opened (a session established).
         prop__context: >-
           JSON detail of the event. On session_opened, the bytes the session
           transferred.
