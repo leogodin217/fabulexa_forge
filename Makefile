@@ -15,8 +15,10 @@ lint:
 typecheck:
 	uv run mypy src tests/_support tests/recipes/_recipe_fixture.py tests/recipes/_pathway_fixture.py
 
+# worksteal: each worker starts on one contiguous share and takes from a slower
+# one when it runs out, so fewer workers sit idle at the end.
 test:
-	uv run pytest -n auto --maxprocesses 12
+	uv run pytest -n auto --maxprocesses 12 --dist worksteal
 
 # Rewrite .test_durations, the per-test seconds CI's test shards are balanced by
 # (pytest-split, .github/workflows/ci.yml). Commit the result. A test the file
