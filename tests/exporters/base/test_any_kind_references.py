@@ -63,7 +63,9 @@ def _render_sql(
     plan = build_base_plan(emit.sidecar, config, discard_notice_sink, election=election)
     spec = next(t for t in plan.tables if t.kind == QUEUE_KIND)
     fork_path = require_single_branch(emit.sidecar)
-    return build_base_render_sql(emit.sidecar, fork_path, spec, None, horizon_ns)
+    return build_base_render_sql(
+        emit.sidecar, fork_path, spec, None, horizon_ns, copied=True
+    )
 
 
 def _column_types(emit: Emit, sql: str) -> dict[str, str]:

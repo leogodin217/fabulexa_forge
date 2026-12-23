@@ -63,7 +63,9 @@ def records_render_order_by_sql(
     Args:
         created_sim_time: The qualified raw created_sim_time expression.
         record_id: The qualified record_id expression.
-        width: The number of output columns the SELECT projects.
+        width: The number of output columns the tail orders by: the SELECT's
+            width, or 0 for a caller that knows no record_id repeats (the key
+            alone is total).
 
     Returns:
         The clause, with its leading ' ORDER BY '.
